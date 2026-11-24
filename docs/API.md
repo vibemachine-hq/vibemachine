@@ -120,7 +120,7 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | GET/PATCH | /config | O, C(global) | `vibem config get|set --global` |
 | GET/PUT | /prompts/:name (global) | O C(global) | `vibem prompt … --global` |
 | GET/POST/PATCH/DELETE | /mcp[/:name], POST /mcp/:name/check | O | `vibem mcp …` |
-| GET/POST/DELETE | /secrets[/:name] (values write-only) | O | `vibem secret set|ls|rm` |
+| GET/POST/DELETE | /secrets[/:name] (values write-only; POST creates or replaces `{name, value, project_ids?}` → 201 metadata; `project_ids` accept ULIDs or slugs, kept on replace) | O | `vibem secret set|ls|rm` |
 | GET/POST/DELETE | /tokens | O | `vibem token …` |
 | GET/POST/PATCH/DELETE | /schedules | O C | `vibem schedule …` |
 | POST | /import/legacyagent `{path}` | O | `vibem import legacyagent <dir>` |

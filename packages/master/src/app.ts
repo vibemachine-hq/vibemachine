@@ -15,13 +15,16 @@ import Fastify, {
   type FastifyReply,
   type FastifyRequest,
 } from 'fastify';
+import { randomBytes } from 'node:crypto';
+import { registerSecretRoutes } from './api/secrets.js';
 import { registerTokenRoutes } from './api/tokens.js';
 import { AuthService, BrowserGuard, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase } from './db/index.js';
 import { EventBus, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
 import { installErrorHandlers } from './errors.js';
-import { redactUrl } from './redact.js';
+import { Redactor, redactUrl } from './redact.js';
+import { SecretVault } from './secrets/index.js';
 
 export interface AppDeps {
   env: MasterEnv;
@@ -36,6 +39,10 @@ export interface AppDeps {
   tokens?: TokenService;
   /** Event bus behind `/events` (SPEC §4.11); built from `db` when omitted. */
   events?: EventBus;
+  /** Redaction registry shared with the logger; a fresh one when omitted. */
+  redactor?: Redactor;
+  /** Secrets vault (SPEC §12); built from `db` with an ephemeral key when omitted (tests). */
+  vault?: SecretVault;
 }
 
 /** API version segment of `API_PREFIX` (`v1`). */
@@ -50,6 +57,8 @@ export async function buildApp({
   auth,
   tokens,
   events,
+  vault,
+  redactor = vault?.redactor ?? new Redactor(),
 }: AppDeps): Promise<FastifyInstance> {
   const startedAt = now();
   const app = Fastify({
@@ -69,6 +78,8 @@ export async function buildApp({
   const authService =
     auth ?? (db ? new AuthService({ repos: db.repos, now, trustedCidrs: env.trustedCidrs }) : undefined);
   const tokenService = tokens ?? (db ? new TokenService({ repos: db.repos, now }) : undefined);
+  const bus = events ?? (db ? new EventBus({ repos: db.repos, now, redactor }) : undefined);
+  const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
 
   await app.register(
     async (api) => {
@@ -77,9 +88,8 @@ export async function buildApp({
         await registerAuth(api, authService, tokenService, browser);
       }
       if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService);
-      if (db && authService) {
-        registerEventsWs(api, { bus: events ?? new EventBus({ repos: db.repos, now }), repos: db.repos });
-      }
+      if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
+      if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
       api.get('/health', async (): Promise<Health> => ({
         status: 'ok',
         role: env.role,

@@ -110,3 +110,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   same-origin is computed from the request's scheme/host/port as resolved through trusted proxies
   (`X-Forwarded-Host/-Proto`). The session cookie is re-issued whenever the expiry slides (at most once per touch
   interval). Free-text inputs got limits: names 100, titles 200, bodies 64 KiB (`TEXT_LIMITS` in shared).
+- 2026-11-24 (task 18): secrets vault. Without `VIBEM_MASTER_KEY`/`VIBEM_MASTER_KEY_FILE` the master generates
+  `<data dir>/master.key` (0600) instead of refusing to start, so a fresh install works out of the box; the key then
+  lives in the same volume as the database (a backup of the volume contains both — set a docker secret to separate
+  them). Values are stored as `v1.<base64url(iv|tag|ciphertext)>` with the secret name as AAD. A wrong key does not
+  stop the master (secret metadata stays listable, decrypting fails with 500 `internal`, unreadable names are logged);
+  there is no key-check record, so with zero stored secrets a changed key goes unnoticed. Secret names must be env
+  var names (they become run env vars). Deleted/rotated values stay registered with the redactor for the process
+  lifetime (they may still appear in running containers' output). The event bus redacts every summary/data (vault
+  values + token patterns, now including `vbm_` tokens) before storing or broadcasting. `vibem secret` lands with the
+  CLI task (26).

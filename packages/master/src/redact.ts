@@ -3,7 +3,7 @@ export const REDACTED = '[REDACTED]';
 
 /** Object keys whose values are always redacted (case-insensitive, matched on the last path segment). */
 const SECRET_KEYS =
-  /^(password|passwd|secret|token|api[_-]?key|authorization|cookie|set-cookie|private[_-]?key|.*_token|.*_secret)$/i;
+  /^(password|passwd|secret|token|api[_-]?key|master[_-]?key|authorization|cookie|set-cookie|private[_-]?key|.*_token|.*_secret)$/i;
 
 /** Query parameter names whose values are always redacted in logged URLs (case-insensitive). */
 const SECRET_QUERY_KEYS =
@@ -40,7 +40,8 @@ const SECRET_PATTERNS: RegExp[] = [
   /\bsk-ant-[A-Za-z0-9_-]{8,}/g, // Anthropic keys
   /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}/g, // OpenAI keys
   /\bgh[pousr]_[A-Za-z0-9]{20,}/g, // GitHub tokens
-  /\bvibem_[A-Za-z0-9_-]{16,}/g, // VibeMachine API tokens
+  /\bvbm_[A-Za-z0-9_-]{16,}/g, // VibeMachine API tokens (`TOKEN_SECRET_PREFIX`)
+  /\bvibem_[A-Za-z0-9_-]{16,}/g, // legacy VibeMachine token shape
   /(\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi,
 ];
 

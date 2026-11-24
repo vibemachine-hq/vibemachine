@@ -5,3 +5,4 @@ export { errorBody, HttpError, installErrorHandlers } from './errors.js';
 export { createLogger } from './logger.js';
 export { REDACTED, Redactor, redactUrl } from './redact.js';
 export { installShutdown, startMaster, type RunningMaster } from './server.js';
+export * from './secrets/index.js';

@@ -16,6 +16,8 @@ describe('loadEnv', () => {
       trustedProxies: [],
       publicHosts: [],
       allowedOrigins: [],
+      masterKey: undefined,
+      masterKeyFile: undefined,
     });
   });
 

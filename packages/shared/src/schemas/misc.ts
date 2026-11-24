@@ -8,11 +8,23 @@ import { ConfigOverridesSchema, type ConfigOverrides } from '../config/schema.js
 export const GlobalConfig = named('GlobalConfig', ConfigOverridesSchema, 'Global configuration layer (SPEC §5)');
 export type GlobalConfig = ConfigOverrides;
 
+/**
+ * Secret names double as the environment variable a run receives (SPEC §8), so they must be valid env var names.
+ */
+export const SECRET_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+export const SecretName = named(
+  'SecretName',
+  z.string().regex(SECRET_NAME_PATTERN),
+  'Secret name (= environment variable name in runs)',
+);
+/** Maximum secret value length (bytes of UTF-8 are not counted separately; 64 KiB of characters). */
+export const SECRET_VALUE_MAX = 65_536;
+
 /** Secret metadata; values are write-only and never returned. */
 export const Secret = named(
   'Secret',
   z.object({
-    name: NonEmptyString,
+    name: SecretName,
     /** Project ids allowed to use the secret; empty = none (global use only by privileged jobs). */
     project_ids: z.array(Ulid),
     created_at: Timestamp,
@@ -21,12 +33,14 @@ export const Secret = named(
 );
 export type Secret = z.infer<typeof Secret>;
 
+/** `POST /secrets` — creates or replaces a secret (the value is write-only). */
 export const SecretPut = named(
   'SecretPut',
   z.object({
-    name: NonEmptyString,
-    value: z.string(),
-    project_ids: z.array(Ulid).optional(),
+    name: SecretName,
+    value: z.string().min(1).max(SECRET_VALUE_MAX),
+    /** Project ULIDs or slugs allowed to use it (stored as ULIDs). Kept on replace when omitted. */
+    project_ids: z.array(NonEmptyString).optional(),
   }),
 );
 export type SecretPut = z.input<typeof SecretPut>;

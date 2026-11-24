@@ -1,5 +1,6 @@
 import { EVENT_TYPES, type ActivityEvent, type EventEnvelope, type EventType, type JsonObject } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import { Redactor } from '../redact.js';
 
 /** Live-only event types: high volume, not written to the audit log and not replayed on resume. */
 export const EPHEMERAL_EVENT_TYPES: ReadonlySet<string> = new Set(['run.event', 'node.heartbeat']);
@@ -52,6 +53,8 @@ export function matches(event: EventEnvelope, filter: EventFilter): boolean {
 export interface EventBusOptions {
   repos: Pick<Repositories, 'events'>;
   now?: () => number;
+  /** Summaries and data are redacted before they are stored or sent (vault values + token patterns, task 18). */
+  redactor?: Redactor;
 }
 
 /**
@@ -65,9 +68,12 @@ export class EventBus {
   private readonly listeners = new Set<EventListener>();
   private seq: number | undefined;
 
+  private readonly redactor: Redactor;
+
   constructor(opts: EventBusOptions) {
     this.repos = opts.repos;
     this.now = opts.now ?? Date.now;
+    this.redactor = opts.redactor ?? new Redactor();
   }
 
   /** Seq of the newest durable event (0 when there is none). */
@@ -75,7 +81,12 @@ export class EventBus {
     return (this.seq ??= this.repos.events.list({ limit: 1 })[0]?.seq ?? 0);
   }
 
-  publish(input: PublishInput): EventEnvelope {
+  publish(raw: PublishInput): EventEnvelope {
+    const input: PublishInput = {
+      ...raw,
+      ...(raw.summary !== undefined ? { summary: this.redactor.redactString(raw.summary) } : {}),
+      ...(raw.data !== undefined ? { data: this.redactor.redact(raw.data) } : {}),
+    };
     let event: EventEnvelope;
     if (EPHEMERAL_EVENT_TYPES.has(input.type)) {
       event = {

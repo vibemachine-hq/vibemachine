@@ -357,6 +357,10 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   precedence over the session cookie and trusted networks.
 - Secrets vault: AES-256-GCM with a master key from env/docker secret; secrets scoped to projects; injected only
   into runs that are allowed; redacted from transcripts, logs and events (exact-value + pattern redaction).
+  Master key: `VIBEM_MASTER_KEY` (32 bytes, hex or base64), else `VIBEM_MASTER_KEY_FILE` (docker secret), else
+  `<data dir>/master.key` (generated with mode 0600 on first start — back it up with the database). Secret names are
+  env var names (`[A-Za-z_][A-Za-z0-9_]{0,127}`); the name is bound into the ciphertext (AAD). With a wrong key the
+  master still starts, logs the unreadable secret names and never returns garbage (reveal → 500).
 - Runs: non-root user in container, no host network, resource limits, no docker socket (only a filtered socket proxy
   when `docker_in_run.enabled`, label-scoped to the run), devices only if exposed + requested.
 - The master container may be privileged / have the docker socket (it is also a node); this is documented as the

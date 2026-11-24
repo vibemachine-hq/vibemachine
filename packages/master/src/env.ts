@@ -22,6 +22,10 @@ export interface MasterEnv {
   publicHosts: string[];
   /** `VIBEM_ALLOWED_ORIGINS`: extra browser origins allowed to use cookie/trusted access (e.g. a dev server). */
   allowedOrigins: string[];
+  /** `VIBEM_MASTER_KEY`: vault master key (hex/base64, 32 bytes). Never log it (the redactor masks `masterKey`). */
+  masterKey: string | undefined;
+  /** `VIBEM_MASTER_KEY_FILE`: file holding the master key (docker secret). Default: `<dataDir>/master.key`. */
+  masterKeyFile: string | undefined;
 }
 
 export class EnvError extends Error {
@@ -83,6 +87,8 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     trustedProxies,
     publicHosts,
     allowedOrigins,
+    masterKey: env.VIBEM_MASTER_KEY?.trim() || undefined,
+    masterKeyFile: env.VIBEM_MASTER_KEY_FILE?.trim() ? resolve(env.VIBEM_MASTER_KEY_FILE.trim()) : undefined,
   };
 }
 

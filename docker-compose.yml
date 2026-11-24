@@ -27,6 +27,8 @@ services:
       VIBEM_PUBLIC_HOSTS: ${VIBEM_PUBLIC_HOSTS:-}
       # Extra browser origins allowed to use cookie/trusted access (e.g. a UI dev server "http://localhost:5173").
       VIBEM_ALLOWED_ORIGINS: ${VIBEM_ALLOWED_ORIGINS:-}
+      # Secrets vault master key file (e.g. a docker secret); empty = /data/master.key, generated on first start.
+      VIBEM_MASTER_KEY_FILE: ${VIBEM_MASTER_KEY_FILE:-}
     ports:
       - '${VIBEM_PORT:-3100}:3100'
     volumes:

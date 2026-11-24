@@ -19,6 +19,7 @@ import { Node } from '../schemas/node.js';
 import { Project, ProjectCreate, ProjectPatch } from '../schemas/project.js';
 import { Repo, RepoCreate, RepoPatch } from '../schemas/repo.js';
 import { Run, RunListQuery, RunStart, RunSummary } from '../schemas/run.js';
+import { Secret, SecretName, SecretPut } from '../schemas/misc.js';
 import { Health, VersionInfo } from '../schemas/system.js';
 import {
   CrossProjectRequest,
@@ -46,6 +47,7 @@ const MilestoneParams = z.object({
 });
 const TaskParams = z.object({ id: described(NonEmptyString, 'Task ULID or key') });
 const IdParams = z.object({ id: Ulid });
+const SecretParams = z.object({ name: SecretName });
 const NodeParams = z.object({ id: described(NonEmptyString, 'Node ULID or name') });
 
 const O = 'owner';
@@ -58,7 +60,7 @@ const PUBLIC = 'public';
  * The REST endpoint registry. Keys are operation ids. The master registers its Fastify routes from it, the OpenAPI
  * document and the typed client are derived from it. Not yet listed (added with their tasks): project config,
  * prompts, chats/controllers, run transcript/takeover/input, node admin and join, devices, accounts write, usage,
- * global config, MCP, secrets, schedules, import, backup, search, push.
+ * global config, MCP, schedules, import, backup, search, push.
  */
 export const routes = defineRoutes({
   // ── System ────────────────────────────────────────────────────────────────
@@ -704,6 +706,35 @@ export const routes = defineRoutes({
     tags: ['tokens'],
     scopes: [O],
     params: IdParams,
+    response: OkResponse,
+  },
+
+  // ── Secrets vault ─────────────────────────────────────────────────────────
+  listSecrets: {
+    method: 'GET',
+    path: '/secrets',
+    summary: 'List secrets (metadata only; values are write-only)',
+    tags: ['secrets'],
+    scopes: [O],
+    response: listOf(Secret),
+  },
+  putSecret: {
+    method: 'POST',
+    path: '/secrets',
+    summary: 'Create or replace a secret',
+    tags: ['secrets'],
+    scopes: [O],
+    body: SecretPut,
+    response: Secret,
+    status: 201,
+  },
+  deleteSecret: {
+    method: 'DELETE',
+    path: '/secrets/:name',
+    summary: 'Delete a secret',
+    tags: ['secrets'],
+    scopes: [O],
+    params: SecretParams,
     response: OkResponse,
   },
 });
