@@ -1,0 +1,143 @@
+import { z } from 'zod';
+import type { WORK_MODES } from '../schemas/common.js';
+import { PROVIDERS } from '../schemas/common.js';
+
+/** Reasoning effort levels accepted by the provider CLIs (adapters map them to provider flags). */
+export const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+/** What happens when a run hits a usage limit (SPEC §6.4). */
+export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
+export const NOTIFICATION_CHANNELS = ['webpush', 'telegram'] as const;
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const TIME_RANGE = /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
+
+const obj = <S extends z.ZodRawShape>(shape: S) => z.strictObject(shape);
+/** Object keyed by work mode (dev, test, merge), every mode required in the effective config. */
+const byMode = <T extends z.ZodType>(value: T) =>
+  z.strictObject({ dev: value, test: value, merge: value } satisfies Record<(typeof WORK_MODES)[number], T>);
+
+/**
+ * Builds the effective config schema (SPEC §5). Objects are strict, so typos in keys are validation errors with a
+ * path instead of being silently ignored.
+ */
+function build() {
+  const provider = z.enum(PROVIDERS);
+  const runProfile = obj({
+    provider,
+    model: z.string().min(1),
+    effort: z.enum(EFFORTS),
+    max_run_minutes: z.number().int().positive(),
+  });
+  const labels = z.record(z.string(), z.string());
+
+  return obj({
+    modes: byMode(runProfile),
+    controller: obj({
+      provider,
+      model: z.string().min(1),
+      effort: z.enum(EFFORTS),
+      refresh_after_tokens: z.number().int().positive(),
+    }),
+    alternation: obj({
+      test_every_runs: z.number().int().positive(),
+      test_max_hours: z.number().positive(),
+      test_review_threshold: z.number().int().positive(),
+    }),
+    require_test_verification: z.boolean(),
+    stall: obj({ limit: z.number().int().positive(), cooldown_minutes: z.number().int().nonnegative() }),
+    limits: obj({
+      on_limit: z.enum(ON_LIMIT_POLICIES),
+      /** Fallback provider per mode (`none` = no fallback). */
+      fallback: byMode(z.enum([...PROVIDERS, 'none'])),
+      wait: obj({ max_hours: z.number().positive(), then: z.enum(['ask', 'fallback']) }),
+      /** Account names in selection order. */
+      account_order: z.array(z.string().min(1)),
+    }),
+    budget: obj({ daily_usd: z.number().positive().nullable(), per_run_usd: z.number().positive().nullable() }),
+    placement: byMode(obj({ require: labels, prefer: labels })),
+    resources: obj({
+      mem_limit_mb: z.number().int().min(256),
+      cpus: z.number().positive(),
+      pids: z.number().int().positive(),
+    }),
+    docker_in_run: obj({ enabled: z.boolean(), mem_limit_mb: z.number().int().min(256) }),
+    /** MCP catalog names enabled per mode. */
+    mcp: byMode(z.array(z.string().min(1))),
+    /** Gated actions that need owner approval. */
+    gates: z.array(z.string().min(1)),
+    context: obj({ dynamic_budget_tokens: z.number().int().positive() }),
+    schedule: obj({
+      /** Allowed work windows (`HH:MM-HH:MM`); empty = always. */
+      work_windows: z.array(z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM')),
+      quiet_hours: z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM').nullable(),
+    }),
+    notifications: obj({
+      channels: z.array(z.enum(NOTIFICATION_CHANNELS)),
+      urgent_bypass_quiet: z.boolean(),
+      digest: z.string().regex(HHMM, 'expected HH:MM').nullable(),
+    }),
+    cluster: obj({ max_parallel_runs: z.number().int().positive(), slice_hours: z.number().positive() }),
+  });
+}
+
+/** Full effective configuration: every key present (SPEC §5). */
+export const ConfigSchema = build();
+export type Config = z.infer<typeof ConfigSchema>;
+
+/** Makes every object level optional, keeping strictness; leaves (arrays, records, scalars) are unchanged. */
+function deepPartial(schema: z.ZodType): z.ZodType {
+  if (schema instanceof z.ZodObject) {
+    const shape = Object.fromEntries(
+      Object.entries(schema.shape as Record<string, z.ZodType>).map(([k, v]) => [k, deepPartial(v).optional()]),
+    );
+    return z.strictObject(shape);
+  }
+  return schema;
+}
+
+/** One override layer (global, project, mode or task): any subset of the config, strict keys. */
+export const ConfigOverridesSchema = deepPartial(ConfigSchema) as z.ZodType<ConfigOverrides>;
+
+/** Deep-partial config document as stored per layer. */
+export type ConfigOverrides = DeepPartial<Config>;
+
+export type DeepPartial<T> = T extends readonly unknown[]
+  ? T
+  : T extends object
+    ? { [K in keyof T]?: DeepPartial<T[K]> }
+    : T;
+
+/** Defaults from SPEC §5. Every layer is merged on top of these. */
+export const DEFAULT_CONFIG: Config = {
+  modes: {
+    dev: { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', max_run_minutes: 120 },
+    test: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low', max_run_minutes: 60 },
+    merge: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low', max_run_minutes: 30 },
+  },
+  controller: { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', refresh_after_tokens: 150000 },
+  alternation: { test_every_runs: 2, test_max_hours: 4, test_review_threshold: 5 },
+  require_test_verification: true,
+  stall: { limit: 3, cooldown_minutes: 60 },
+  limits: {
+    on_limit: 'wait',
+    fallback: { dev: 'codex', test: 'none', merge: 'none' },
+    wait: { max_hours: 6, then: 'ask' },
+    account_order: ['claude-main', 'codex-main'],
+  },
+  budget: { daily_usd: null, per_run_usd: null },
+  placement: {
+    dev: { require: {}, prefer: {} },
+    test: { require: {}, prefer: {} },
+    merge: { require: {}, prefer: {} },
+  },
+  resources: { mem_limit_mb: 3072, cpus: 2, pids: 1024 },
+  docker_in_run: { enabled: false, mem_limit_mb: 2048 },
+  mcp: { dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] },
+  gates: ['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write'],
+  context: { dynamic_budget_tokens: 6000 },
+  schedule: { work_windows: [], quiet_hours: '23:00-08:00' },
+  notifications: { channels: ['webpush'], urgent_bypass_quiet: true, digest: '08:30' },
+  cluster: { max_parallel_runs: 2, slice_hours: 4 },
+};

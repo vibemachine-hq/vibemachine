@@ -216,21 +216,26 @@ require_test_verification: true
 stall: { limit: 3, cooldown_minutes: 60 }
 limits:
   on_limit: wait                 # wait | fallback | ask
-  fallback: { dev: codex, test: none }
+  fallback: { dev: codex, test: none, merge: none }
   wait: { max_hours: 6, then: ask }
   account_order: [claude-main, codex-main]
 budget: { daily_usd: null, per_run_usd: null }
 placement:
-  dev:  { require: {}, prefer: {} }
-  test: { require: {}, prefer: {} }
+  dev:   { require: {}, prefer: {} }
+  test:  { require: {}, prefer: {} }
+  merge: { require: {}, prefer: {} }
 resources: { mem_limit_mb: 3072, cpus: 2, pids: 1024 }
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval
+context: { dynamic_budget_tokens: 6000 }   # §6.3 dynamic prompt budget
 schedule: { work_windows: [], quiet_hours: "23:00-08:00" }
 notifications: { channels: [webpush], urgent_bypass_quiet: true, digest: "08:30" }
 cluster: { max_parallel_runs: 2, slice_hours: 4 }
 ```
+Merge rules: objects merge key by key; arrays and label maps (`placement.*.require|prefer`) are replaced whole;
+`null` replaces (e.g. removes a budget). Keys are strict: unknown keys are validation errors with their dotted path.
+Per-mode maps (`modes`, `limits.fallback`, `placement`, `mcp`) have exactly the work modes `dev`, `test`, `merge`.
 
 ## 6. Runs
 

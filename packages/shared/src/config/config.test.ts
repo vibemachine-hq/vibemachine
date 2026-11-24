@@ -1,0 +1,224 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ConfigValidationError,
+  getConfigPath,
+  mergeConfig,
+  overrideAtPath,
+  resolveConfig,
+  validateConfig,
+  validateConfigOverrides,
+} from './merge.js';
+import { ConfigSchema, DEFAULT_CONFIG } from './schema.js';
+
+describe('defaults', () => {
+  it('are a valid complete config', () => {
+    expect(ConfigSchema.safeParse(DEFAULT_CONFIG).success).toBe(true);
+  });
+
+  it('match SPEC §5', () => {
+    const c = DEFAULT_CONFIG;
+    expect(c.modes.dev).toEqual({
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      effort: 'medium',
+      max_run_minutes: 120,
+    });
+    expect(c.modes.test).toEqual({
+      provider: 'claude',
+      model: 'claude-sonnet-5-5',
+      effort: 'low',
+      max_run_minutes: 60,
+    });
+    expect(c.modes.merge).toEqual({
+      provider: 'claude',
+      model: 'claude-sonnet-5-5',
+      effort: 'low',
+      max_run_minutes: 30,
+    });
+    expect(c.controller).toEqual({
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      effort: 'medium',
+      refresh_after_tokens: 150000,
+    });
+    expect(c.alternation).toEqual({ test_every_runs: 2, test_max_hours: 4, test_review_threshold: 5 });
+    expect(c.require_test_verification).toBe(true);
+    expect(c.stall).toEqual({ limit: 3, cooldown_minutes: 60 });
+    expect(c.limits.on_limit).toBe('wait');
+    expect(c.limits.fallback.dev).toBe('codex');
+    expect(c.limits.fallback.test).toBe('none');
+    expect(c.limits.wait).toEqual({ max_hours: 6, then: 'ask' });
+    expect(c.limits.account_order).toEqual(['claude-main', 'codex-main']);
+    expect(c.budget).toEqual({ daily_usd: null, per_run_usd: null });
+    expect(c.placement.dev).toEqual({ require: {}, prefer: {} });
+    expect(c.resources).toEqual({ mem_limit_mb: 3072, cpus: 2, pids: 1024 });
+    expect(c.docker_in_run).toEqual({ enabled: false, mem_limit_mb: 2048 });
+    expect(c.mcp).toEqual({ dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] });
+    expect(c.gates).toEqual(['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write']);
+    expect(c.schedule).toEqual({ work_windows: [], quiet_hours: '23:00-08:00' });
+    expect(c.notifications).toEqual({ channels: ['webpush'], urgent_bypass_quiet: true, digest: '08:30' });
+    expect(c.cluster).toEqual({ max_parallel_runs: 2, slice_hours: 4 });
+  });
+
+  it('resolve to the defaults with no layers, all from `default`', () => {
+    const { config, explain } = resolveConfig();
+    expect(config).toEqual(DEFAULT_CONFIG);
+    expect(explain.every((e) => e.source === 'default' && e.overridden.length === 0)).toBe(true);
+  });
+});
+
+describe('mergeConfig', () => {
+  it('merges objects deeply, later wins', () => {
+    const out = mergeConfig({ a: { b: 1, c: 2 }, d: 3 }, { a: { c: 9 } });
+    expect(out).toEqual({ a: { b: 1, c: 9 }, d: 3 });
+  });
+
+  it('replaces arrays instead of concatenating', () => {
+    expect(mergeConfig({ gates: ['a', 'b'] }, { gates: ['c'] })).toEqual({ gates: ['c'] });
+  });
+
+  it('null replaces, undefined is skipped', () => {
+    expect(mergeConfig({ x: 5, y: 1 }, { x: null, y: undefined })).toEqual({ x: null, y: 1 });
+  });
+
+  it('does not mutate inputs', () => {
+    const base = { a: { b: [1] } };
+    const over = { a: { b: [2] } };
+    const out = mergeConfig(base, over);
+    out.a.b.push(3);
+    expect(base).toEqual({ a: { b: [1] } });
+    expect(over).toEqual({ a: { b: [2] } });
+  });
+
+  it('replaces placement label maps whole', () => {
+    const { config } = resolveConfig({
+      global: { placement: { dev: { require: { arch: 'arm64', gpu: 'no' } } } },
+      project: { placement: { dev: { require: { arch: 'amd64' } } } },
+    });
+    expect(config.placement.dev.require).toEqual({ arch: 'amd64' });
+  });
+});
+
+describe('resolveConfig layering and provenance', () => {
+  const layers = {
+    global: { modes: { dev: { effort: 'high' as const } }, resources: { cpus: 3 } },
+    project: { modes: { dev: { effort: 'low' as const, model: 'claude-sonnet-5-5' } }, gates: ['deploy'] },
+    mode: { resources: { mem_limit_mb: 4096 } },
+    task: { modes: { dev: { effort: 'max' as const } } },
+  };
+
+  it('applies global → project → mode → task', () => {
+    const { config } = resolveConfig(layers);
+    expect(config.modes.dev).toEqual({
+      provider: 'claude',
+      model: 'claude-sonnet-5-5',
+      effort: 'max',
+      max_run_minutes: 120,
+    });
+    expect(config.resources).toEqual({ mem_limit_mb: 4096, cpus: 3, pids: 1024 });
+    expect(config.gates).toEqual(['deploy']);
+    expect(config.modes.test).toEqual(DEFAULT_CONFIG.modes.test);
+  });
+
+  it('explains every leaf with its source and overridden values', () => {
+    const { explain } = resolveConfig(layers);
+    const byPath = new Map(explain.map((e) => [e.path, e]));
+    expect(byPath.get('modes.dev.effort')).toEqual({
+      path: 'modes.dev.effort',
+      value: 'max',
+      source: 'task',
+      overridden: [
+        { source: 'default', value: 'medium' },
+        { source: 'global', value: 'high' },
+        { source: 'project', value: 'low' },
+      ],
+    });
+    expect(byPath.get('modes.dev.model')?.source).toBe('project');
+    expect(byPath.get('resources.cpus')?.source).toBe('global');
+    expect(byPath.get('resources.mem_limit_mb')?.source).toBe('mode');
+    expect(byPath.get('resources.pids')).toMatchObject({ source: 'default', value: 1024, overridden: [] });
+    expect(byPath.get('gates')).toMatchObject({ source: 'project', value: ['deploy'] });
+    expect(byPath.get('placement.dev.require')).toMatchObject({ source: 'default', value: {} });
+    // Every leaf of the effective config is explained exactly once.
+    expect(new Set(explain.map((e) => e.path)).size).toBe(explain.length);
+    for (const e of explain) {
+      const { config } = resolveConfig(layers);
+      expect(getConfigPath(config, e.path)).toEqual(e.value);
+    }
+  });
+
+  it('skips null / missing layers', () => {
+    expect(resolveConfig({ global: null, project: undefined }).config).toEqual(DEFAULT_CONFIG);
+  });
+});
+
+describe('validation', () => {
+  it('accepts partial overrides', () => {
+    expect(validateConfigOverrides({ stall: { limit: 5 } }).ok).toBe(true);
+    expect(validateConfigOverrides({}).ok).toBe(true);
+  });
+
+  it('reports wrong types with dotted paths', () => {
+    const r = validateConfigOverrides({ modes: { dev: { effort: 'ultra', max_run_minutes: -1 } } });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.errors.map((e) => e.path).sort()).toEqual(['modes.dev.effort', 'modes.dev.max_run_minutes']);
+  });
+
+  it('reports unknown keys with their path', () => {
+    const r = validateConfigOverrides({ modes: { dev: { efort: 'low' } }, bogus: 1 });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.errors).toEqual(
+      expect.arrayContaining([
+        { path: 'modes.dev.efort', message: 'unknown key' },
+        { path: 'bogus', message: 'unknown key' },
+      ]),
+    );
+  });
+
+  it('rejects unknown modes and bad time formats', () => {
+    const r = validateConfigOverrides({ mcp: { chat: [] }, schedule: { quiet_hours: '25:00-08:00' } });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.errors.map((e) => e.path).sort()).toEqual(['mcp.chat', 'schedule.quiet_hours']);
+  });
+
+  it('allows null budgets and rejects non-positive ones', () => {
+    expect(validateConfigOverrides({ budget: { daily_usd: null, per_run_usd: 2.5 } }).ok).toBe(true);
+    expect(validateConfigOverrides({ budget: { daily_usd: 0 } }).ok).toBe(false);
+  });
+
+  it('requires every key in a complete config', () => {
+    const r = validateConfig({ ...DEFAULT_CONFIG, stall: { limit: 3 } });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.errors[0]?.path).toBe('stall.cooldown_minutes');
+  });
+
+  it('resolveConfig names the invalid layer', () => {
+    try {
+      resolveConfig({ project: { resources: { cpus: 'two' } } as never });
+      expect.unreachable();
+    } catch (e) {
+      expect(e).toBeInstanceOf(ConfigValidationError);
+      const err = e as ConfigValidationError;
+      expect(err.layer).toBe('project');
+      expect(err.errors[0]?.path).toBe('resources.cpus');
+      expect(err.message).toContain('resources.cpus');
+    }
+  });
+});
+
+describe('path helpers', () => {
+  it('overrideAtPath builds a nested document that validates', () => {
+    const doc = overrideAtPath('modes.dev.effort', 'high');
+    expect(doc).toEqual({ modes: { dev: { effort: 'high' } } });
+    expect(validateConfigOverrides(doc).ok).toBe(true);
+  });
+
+  it('getConfigPath reads values and returns undefined for missing paths', () => {
+    expect(getConfigPath(DEFAULT_CONFIG, 'modes.test.model')).toBe('claude-sonnet-5-5');
+    expect(getConfigPath(DEFAULT_CONFIG, 'modes.nope.model')).toBeUndefined();
+  });
+});

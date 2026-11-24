@@ -2,10 +2,11 @@
 import { z } from 'zod';
 import { JsonObject, NonEmptyString, Timestamp, Ulid, WorkMode } from './common.js';
 import { named } from './registry.js';
+import { ConfigOverridesSchema, type ConfigOverrides } from '../config/schema.js';
 
-/** Global config document. Its detailed schema (SPEC §5) is defined by the config module (task 4). */
-export const GlobalConfig = named('GlobalConfig', z.record(z.string(), z.unknown()), 'Global configuration (SPEC §5)');
-export type GlobalConfig = z.infer<typeof GlobalConfig>;
+/** Global config document: an override layer on top of the SPEC §5 defaults (config module). */
+export const GlobalConfig = named('GlobalConfig', ConfigOverridesSchema, 'Global configuration layer (SPEC §5)');
+export type GlobalConfig = ConfigOverrides;
 
 /** Secret metadata; values are write-only and never returned. */
 export const Secret = named(

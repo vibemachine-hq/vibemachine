@@ -48,3 +48,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `proto` is the field name inside node WS messages, not this endpoint). `GET /openapi.json` is **public** — it
   describes the API and holds no data. Logged request URLs have secret-looking query parameters (`token`,
   `access_token`, `key`, `*_token`, …) redacted, and 404 messages never echo the query string.
+- 2026-11-24 (task 4): config module in `packages/shared/src/config` (`ConfigSchema`, `DEFAULT_CONFIG`,
+  `resolveConfig` with provenance). SPEC §5 gained `merge` entries in the per-mode maps (`limits.fallback`,
+  `placement`) and `context.dynamic_budget_tokens` (the §6.3 "configurable" budget); arrays and label maps replace
+  instead of merging; strict keys. `GlobalConfig` is now the override-layer schema. Where the *mode* layer is
+  stored is left to the config API task; `resolveConfig` takes it as an explicit layer.
