@@ -8,6 +8,16 @@ The CLI `vibem` mirrors the API 1:1 (`vibem <resource> <action>`); default outpu
 (one line per item, only key fields); `--json` for full objects. `VIBEM_API` and `VIBEM_TOKEN` come from env (runs and
 controllers get them automatically). Inside a run, `--project` defaults to the run's project.
 
+## Conventions
+- Route definitions (method, path, scopes, zod schemas) live in `packages/shared/src/api/routes.ts`; the master
+  registers routes from them, `buildOpenApi()` generates the OpenAPI 3.1 document and `createClient()` (typed client,
+  used by CLI and web) is derived from them. Paths use `:param`, relative to `/api/v1`.
+- Lists return `{items: [...]}`. Creates return **201** with the object; deletes and fire-and-forget actions return
+  **200** `{ok: true}`. Bodies whose fields are all optional may be omitted (the master treats a missing body as `{}`).
+- `:id` of a project accepts its ULID or slug; `:id` of a task accepts its ULID or key (`SM-123`).
+- Token creation returns the secret once: `{token, secret}`. `GET tasks/next` returns `{task | null, answers}`.
+- Scope letters map to `owner` (O), `controller` / `global_controller` (C), `run` (R), `node` (N), `public` (any).
+
 ## Projects
 | Method | Path | Scopes | CLI |
 |---|---|---|---|

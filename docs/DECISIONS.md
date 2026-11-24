@@ -40,3 +40,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   arm64). Git work (merges, pushes) runs on nodes in `vibemachine-run` containers, matching SPEC §6.5 "master
   (via a node)". npm/yarn/corepack are also removed from the runtime image. tini is the entrypoint.
 - 2026-11-24 (task 1): TypeScript 6.0 rather than 7.0 because typescript-eslint does not support TS 7 yet.
+- 2026-11-24 (task 3): API conventions not fixed by the planning docs, now in API.md "Conventions": `{items}` list
+  envelope, 201 on create / 200 `{ok:true}` on delete and actions, id-or-slug/key path params. Schema additions:
+  task `waiting_on`, inbox item `gate`, account `usage_windows {five_hour, weekly}`, milestone `acceptance` as a
+  list of strings. OpenAPI is built with zod's `z.toJSONSchema` + a small builder (no extra dependency).
