@@ -96,3 +96,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `?project=` or body `project_id`/`project`: another project → 403 `forbidden`, a missing object → 404 for confined
   tokens; routes without a project target (lists) must filter by `projectRestriction(grant)` in their handler.
   Global inbox items are reachable only by owner and global controller.
+- 2026-11-24 (task 13): the WS event `seq` is the `events` table seq — every durable bus event is an activity-log
+  row (task/run/inbox/… changes double as the audit trail), so resume needs no second log. High-volume `run.event`
+  and `node.heartbeat` are not stored (transcripts have their own storage) and carry the last durable seq.
+  Replay and subscription happen in one synchronous step (SQLite and publishing are synchronous), so no event can
+  fall between them. `@fastify/websocket` (MIT, on `ws`) is registered on the root app for all WS routes.

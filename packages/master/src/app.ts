@@ -7,6 +7,7 @@ import {
   type OpenApiDocument,
   type VersionInfo,
 } from '@vibem/shared';
+import websocket from '@fastify/websocket';
 import Fastify, {
   LogController,
   type FastifyBaseLogger,
@@ -17,6 +18,7 @@ import Fastify, {
 import { registerTokenRoutes } from './api/tokens.js';
 import { AuthService, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase } from './db/index.js';
+import { EventBus, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
 import { installErrorHandlers } from './errors.js';
 import { redactUrl } from './redact.js';
@@ -32,13 +34,23 @@ export interface AppDeps {
   auth?: AuthService;
   /** API tokens (SPEC §12); built from `db` when omitted. */
   tokens?: TokenService;
+  /** Event bus behind `/events` (SPEC §4.11); built from `db` when omitted. */
+  events?: EventBus;
 }
 
 /** API version segment of `API_PREFIX` (`v1`). */
 const API_VERSION = API_PREFIX.split('/').pop() ?? 'v1';
 
 /** Builds the master HTTP app without listening, so tests can use `app.inject`. */
-export async function buildApp({ env, logger, db, now = Date.now, auth, tokens }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({
+  env,
+  logger,
+  db,
+  now = Date.now,
+  auth,
+  tokens,
+  events,
+}: AppDeps): Promise<FastifyInstance> {
   const startedAt = now();
   const app = Fastify({
     loggerInstance: logger,
@@ -50,6 +62,8 @@ export async function buildApp({ env, logger, db, now = Date.now, auth, tokens }
     logController: new RedactingLogController(),
   });
   installErrorHandlers(app);
+  // Root-level so `injectWS` and every WebSocket route (events, node channel) share one server.
+  await app.register(websocket);
 
   let openApi: OpenApiDocument | undefined;
   const authService =
@@ -60,6 +74,9 @@ export async function buildApp({ env, logger, db, now = Date.now, auth, tokens }
     async (api) => {
       if (authService) await registerAuth(api, authService, tokenService);
       if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService);
+      if (db && authService) {
+        registerEventsWs(api, { bus: events ?? new EventBus({ repos: db.repos, now }), repos: db.repos });
+      }
       api.get('/health', async (): Promise<Health> => ({
         status: 'ok',
         role: env.role,

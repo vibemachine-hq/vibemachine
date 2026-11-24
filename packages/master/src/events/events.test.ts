@@ -1,0 +1,231 @@
+import type { EventEnvelope } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
+import { freeTestPort } from '../../test/ports.js';
+import { fakeClock, memoryDb } from '../../test/db.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { EventBus, matches } from './bus.js';
+import { WS_CLOSE } from './ws.js';
+
+let mdb: MasterDatabase;
+let bus: EventBus;
+
+beforeEach(() => {
+  mdb = memoryDb();
+  bus = new EventBus({ repos: mdb.repos, now: fakeClock() });
+});
+afterEach(() => mdb.close());
+
+describe('EventBus', () => {
+  it('persists durable events with increasing seq and delivers them to subscribers', () => {
+    const got: EventEnvelope[] = [];
+    const off = bus.subscribe((e) => got.push(e));
+    const a = bus.publish({ type: 'task.created', actor: 'owner', data: { key: 'A-1' } });
+    const b = bus.publish({ type: 'task.updated', actor: 'owner', project_id: 'P1', data: { key: 'A-1' } });
+    expect(b.seq).toBe(a.seq + 1);
+    expect(got.map((e) => e.type)).toEqual(['task.created', 'task.updated']);
+    expect(b).toMatchObject({ type: 'task.updated', project_id: 'P1', data: { key: 'A-1' } });
+    expect(a).not.toHaveProperty('project_id');
+    expect(mdb.repos.events.list()).toHaveLength(2);
+    off();
+    bus.publish({ type: 'task.deleted', actor: 'owner' });
+    expect(got).toHaveLength(2);
+  });
+
+  it('keeps ephemeral events out of the log and gives them the last durable seq', () => {
+    const d = bus.publish({ type: 'run.started', actor: 'system' });
+    const e = bus.publish({ type: 'run.event', actor: 'node:n', data: { chunk: 'hi' } });
+    expect(e.seq).toBe(d.seq);
+    expect(mdb.repos.events.list()).toHaveLength(1);
+    expect(bus.replay(0).map((x) => x.type)).toEqual(['run.started']);
+  });
+
+  it('sends free-form activity types as `activity` with the whole row', () => {
+    const e = bus.publish({ type: 'milestone.done', actor: 'system', summary: 'M1 done', project_id: 'P1' });
+    expect(e.type).toBe('activity');
+    expect(e.data).toMatchObject({ type: 'milestone.done', summary: 'M1 done', actor: 'system' });
+  });
+
+  it('resumes lastSeq from the database and replays in pages with filters', () => {
+    for (let i = 0; i < 1203; i++) {
+      bus.publish({ type: i % 2 ? 'task.updated' : 'inbox.created', actor: 'owner', project_id: i % 3 ? 'P1' : 'P2' });
+    }
+    const fresh = new EventBus({ repos: mdb.repos });
+    expect(fresh.lastSeq()).toBe(1203);
+    const all = fresh.replay(0);
+    expect(all).toHaveLength(1203);
+    expect(all.every((e, i) => e.seq === i + 1)).toBe(true);
+    const tasksP1 = fresh.replay(600, { topics: ['task'], projects: ['P1'] });
+    expect(tasksP1.every((e) => e.type === 'task.updated' && e.project_id === 'P1' && e.seq > 600)).toBe(true);
+    expect(tasksP1.length).toBeGreaterThan(100);
+    expect(fresh.replay(0, {}, 10)).toHaveLength(10);
+  });
+
+  it('a throwing subscriber does not break others', () => {
+    const got: string[] = [];
+    bus.subscribe(() => {
+      throw new Error('boom');
+    });
+    bus.subscribe((e) => got.push(e.type));
+    bus.publish({ type: 'inbox.created', actor: 'owner' });
+    expect(got).toEqual(['inbox.created']);
+  });
+
+  it('matches topics by type or prefix and projects strictly', () => {
+    const e = { seq: 1, ts: '', type: 'task.updated', project_id: 'P1', data: {} } as EventEnvelope;
+    expect(matches(e, {})).toBe(true);
+    expect(matches(e, { topics: ['task'] })).toBe(true);
+    expect(matches(e, { topics: ['task.updated'] })).toBe(true);
+    expect(matches(e, { topics: ['ta'] })).toBe(false);
+    expect(matches(e, { topics: ['inbox'] })).toBe(false);
+    expect(matches(e, { projects: ['P2'] })).toBe(false);
+    expect(matches({ ...e, project_id: undefined } as unknown as EventEnvelope, { projects: ['P1'] })).toBe(false);
+  });
+});
+
+describe('WebSocket /events', () => {
+  let app: FastifyInstance;
+  let tokens: TokenService;
+  let base: string;
+  const open: WebSocket[] = [];
+
+  beforeEach(async () => {
+    tokens = new TokenService({ repos: mdb.repos });
+    const env = loadEnv({ VIBEM_ROLE: 'master' });
+    app = await buildApp({ env, logger: pino({ level: 'silent' }), db: mdb, events: bus, tokens });
+    const port = await freeTestPort();
+    await app.listen({ port, host: '127.0.0.1' });
+    base = `ws://127.0.0.1:${port}/api/v1/events`;
+  });
+  afterEach(async () => {
+    for (const ws of open.splice(0)) ws.terminate();
+    await app.close();
+  });
+
+  /** Opens a socket and collects its messages. */
+  async function connect(query: string, secret: string) {
+    const messages: EventEnvelope[] = [];
+    const waiters: Array<() => void> = [];
+    const ws = new WebSocket(base + query, { headers: { authorization: `Bearer ${secret}` } });
+    open.push(ws);
+    ws.on('message', (raw) => {
+      messages.push(JSON.parse(String(raw)) as EventEnvelope);
+      for (const w of waiters.splice(0)) w();
+    });
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    const until = async (n: number) => {
+      const deadline = Date.now() + 2000;
+      while (messages.length < n) {
+        if (Date.now() > deadline) throw new Error(`timed out: ${messages.length}/${n} messages`);
+        await new Promise<void>((r) => {
+          waiters.push(r);
+          setTimeout(r, 50);
+        });
+      }
+      return messages;
+    };
+    return { ws, messages, until };
+  }
+
+  const project = (slug: string) => mdb.repos.projects.create({ slug, name: slug });
+  const owner = () => tokens.create({ scope: 'owner' }).secret;
+
+  it('a client receives task.updated in order and resumes after reconnect', async () => {
+    const p = project('alpha');
+    const secret = owner();
+    const c1 = await connect('?topics=task', secret);
+    for (let i = 1; i <= 5; i++)
+      bus.publish({ type: 'task.updated', actor: 'owner', project_id: p.id, data: { n: i } });
+    bus.publish({ type: 'inbox.created', actor: 'owner', project_id: p.id }); // filtered out by topic
+    const first = await c1.until(5);
+    expect(first.map((e) => (e.data as { n: number }).n)).toEqual([1, 2, 3, 4, 5]);
+    expect(first.every((e) => e.type === 'task.updated')).toBe(true);
+    const lastSeq = first[4]!.seq;
+    c1.ws.terminate();
+
+    // Missed while disconnected.
+    for (let i = 6; i <= 8; i++)
+      bus.publish({ type: 'task.updated', actor: 'owner', project_id: p.id, data: { n: i } });
+
+    const c2 = await connect(`?topics=task&since_seq=${lastSeq}`, secret);
+    bus.publish({ type: 'task.updated', actor: 'owner', project_id: p.id, data: { n: 9 } });
+    const resumed = await c2.until(4);
+    expect(resumed.map((e) => (e.data as { n: number }).n)).toEqual([6, 7, 8, 9]);
+    const seqs = resumed.map((e) => e.seq);
+    expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
+    expect(seqs[0]).toBeGreaterThan(lastSeq);
+  });
+
+  it('confines run and project-controller tokens to their project', async () => {
+    const a = project('alpha');
+    const b = project('beta');
+    const run = mdb.repos.runs.create({
+      project_id: a.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    });
+    const runSecret = tokens.create({ scope: `run:${run.id}` }).secret;
+    const c = await connect('', runSecret);
+    bus.publish({ type: 'task.updated', actor: 'owner', project_id: b.id });
+    bus.publish({ type: 'config.changed', actor: 'owner' }); // global
+    bus.publish({ type: 'task.updated', actor: 'owner', project_id: a.id, data: { mine: true } });
+    const got = await c.until(1);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ project_id: a.id, data: { mine: true } });
+
+    const forbidden = await app.inject({
+      method: 'GET',
+      url: '/api/v1/events?project=beta',
+      headers: { authorization: `Bearer ${tokens.create({ scope: 'controller:alpha' }).secret}` },
+    });
+    expect(forbidden.statusCode).toBe(403);
+  });
+
+  it('rejects anonymous, node and malformed subscriptions before the upgrade', async () => {
+    const get = (url: string, secret?: string) =>
+      app.inject({ method: 'GET', url, headers: secret ? { authorization: `Bearer ${secret}` } : {} });
+    expect((await get('/api/v1/events')).statusCode).toBe(401);
+    expect((await get('/api/v1/events', 'vbm_bogus')).json().error.message).toMatch(/invalid or expired/);
+    const node = mdb.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+    expect((await get('/api/v1/events', tokens.create({ scope: `node:${node.id}` }).secret)).statusCode).toBe(403);
+    const o = owner();
+    const badTopic = await get('/api/v1/events?topics=task,bogus', o);
+    expect(badTopic.statusCode).toBe(400);
+    expect(badTopic.json().error.details).toEqual({ topics: ['bogus'] });
+    expect((await get('/api/v1/events?since_seq=-1', o)).statusCode).toBe(400);
+    expect((await get('/api/v1/events?project=ghost', o)).statusCode).toBe(404);
+  });
+
+  it('asks a client that is too far behind to resync', async () => {
+    const secret = owner();
+    const many = Array.from({ length: 10_001 }, () => ({ type: 'task.updated', actor: 'owner' }));
+    mdb.transaction(() => {
+      for (const e of many) mdb.repos.events.append(e);
+    });
+    const ws = new WebSocket(`${base}?since_seq=0`, { headers: { authorization: `Bearer ${secret}` } });
+    open.push(ws);
+    const code = await new Promise<number>((resolve) => ws.on('close', (c) => resolve(c)));
+    expect(code).toBe(WS_CLOSE.resyncRequired);
+  });
+
+  it('unsubscribes when the socket closes', async () => {
+    const c = await connect('', owner());
+    expect(bus.subscriberCount).toBe(1);
+    c.ws.close();
+    const deadline = Date.now() + 2000;
+    while (bus.subscriberCount > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(bus.subscriberCount).toBe(0);
+  });
+});
