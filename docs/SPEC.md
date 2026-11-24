@@ -342,7 +342,10 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
 - Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax; 30-day sliding expiry; only its hash is
   stored). The password is set on first run (`POST /auth/setup`, allowed only while none exists). **Trusted networks** (`trusted_cidrs`,
   e.g. LAN + VPN subnet): automatic owner session without password. `X-Forwarded-For` is honoured only from
-  `trusted_proxies`. Login rate limiting (5 failures per IP per 15 min → 429).
+  `trusted_proxies`; both are master env settings `VIBEM_TRUSTED_CIDRS` / `VIBEM_TRUSTED_PROXIES`, comma-separated
+  CIDRs or addresses, empty by default). A trusted client is the owner on every request without a cookie
+  (`/auth/me` → `via: trusted`); an explicit session cookie takes precedence. Login rate limiting (5 failures per
+  client IP per 15 min → 429; the IP is the one resolved through trusted proxies).
 - API tokens (hashed): `owner`, `controller:<project>|global`, `run:<id>` (expires at run end, project-scoped),
   `node:<id>`. Every endpoint declares allowed scopes.
 - Secrets vault: AES-256-GCM with a master key from env/docker secret; secrets scoped to projects; injected only

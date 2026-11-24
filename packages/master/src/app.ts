@@ -39,7 +39,9 @@ export async function buildApp({ env, logger, db, now = Date.now, auth }: AppDep
   const startedAt = now();
   const app = Fastify({
     loggerInstance: logger,
-    trustProxy: false,
+    // X-Forwarded-For / -Proto are honoured only from the configured proxies (SPEC §12): `request.ip` is then the
+    // first untrusted hop, never a client-supplied value from an untrusted peer.
+    trustProxy: env.trustedProxies.length > 0 ? env.trustedProxies : false,
     bodyLimit: 5 * 1024 * 1024,
     // Fastify's built-in request log writes `req.url` verbatim; ours redacts query secrets (task 116).
     logController: new RedactingLogController(),
@@ -47,7 +49,8 @@ export async function buildApp({ env, logger, db, now = Date.now, auth }: AppDep
   installErrorHandlers(app);
 
   let openApi: OpenApiDocument | undefined;
-  const authService = auth ?? (db ? new AuthService({ repos: db.repos, now }) : undefined);
+  const authService =
+    auth ?? (db ? new AuthService({ repos: db.repos, now, trustedCidrs: env.trustedCidrs }) : undefined);
 
   await app.register(
     async (api) => {

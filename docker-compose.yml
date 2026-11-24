@@ -18,6 +18,10 @@ services:
     environment:
       VIBEM_ROLE: ${VIBEM_ROLE:-master+node}
       VIBEM_LOG_LEVEL: ${VIBEM_LOG_LEVEL:-info}
+      # Owner auto-login from these networks (e.g. "10.0.1.0/24,10.8.0.0/24"); empty = always ask for the password.
+      VIBEM_TRUSTED_CIDRS: ${VIBEM_TRUSTED_CIDRS:-}
+      # Reverse proxies whose X-Forwarded-For/-Proto are honoured (e.g. a TLS proxy's address); empty = none.
+      VIBEM_TRUSTED_PROXIES: ${VIBEM_TRUSTED_PROXIES:-}
     ports:
       - '${VIBEM_PORT:-3100}:3100'
     volumes:

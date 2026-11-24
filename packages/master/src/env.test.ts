@@ -12,6 +12,8 @@ describe('loadEnv', () => {
       host: '0.0.0.0',
       logLevel: 'info',
       shutdownTimeoutMs: 10_000,
+      trustedCidrs: [],
+      trustedProxies: [],
     });
   });
 
@@ -34,6 +36,28 @@ describe('loadEnv', () => {
   it('accepts an explicit database path', () => {
     expect(loadEnv({ VIBEM_DB_PATH: '/var/lib/vibem/main.db' }).dbPath).toBe('/var/lib/vibem/main.db');
     expect(loadEnv({ VIBEM_DB_PATH: ':memory:' }).dbPath).toBe(':memory:');
+  });
+
+  it('reads trusted networks and proxies', () => {
+    const env = loadEnv({
+      VIBEM_TRUSTED_CIDRS: '10.0.1.0/24, 10.8.0.0/16 fd00::/8',
+      VIBEM_TRUSTED_PROXIES: '172.17.0.1',
+    });
+    expect(env.trustedCidrs).toEqual(['10.0.1.0/24', '10.8.0.0/16', 'fd00::/8']);
+    expect(env.trustedProxies).toEqual(['172.17.0.1']);
+  });
+
+  it('rejects invalid trusted networks', () => {
+    try {
+      loadEnv({ VIBEM_TRUSTED_CIDRS: '10.0.1.0/33,lan', VIBEM_TRUSTED_PROXIES: '10.0.0.1/x' });
+      expect.unreachable();
+    } catch (err) {
+      expect((err as EnvError).problems).toEqual([
+        'VIBEM_TRUSTED_CIDRS: "10.0.1.0/33" has an invalid prefix length (0..32)',
+        'VIBEM_TRUSTED_CIDRS: "lan" is not an IP address or CIDR',
+        'VIBEM_TRUSTED_PROXIES: "10.0.0.1/x" has an invalid prefix length (0..32)',
+      ]);
+    }
   });
 
   it('reports every problem at once', () => {

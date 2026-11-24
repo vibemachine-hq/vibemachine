@@ -7,8 +7,11 @@ import type { AuthService, NewSession } from './service.js';
 
 export const SESSION_COOKIE = 'vibem_session';
 
-/** The authenticated caller of a request. Task 12 adds API tokens, task 11 trusted networks. */
-export type Principal = { via: 'session'; scope: 'owner'; session: SessionRecord };
+/** The authenticated caller of a request. Task 12 adds API tokens. */
+export type Principal =
+  | { via: 'session'; scope: 'owner'; session: SessionRecord }
+  /** Client in a trusted network (SPEC §12): owner without password or cookie. */
+  | { via: 'trusted'; scope: 'owner' };
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -26,8 +29,12 @@ export async function registerAuth(api: FastifyInstance, auth: AuthService): Pro
   api.decorateRequest('principal', null);
 
   api.addHook('onRequest', async (request) => {
+    // An explicit session wins (so logout/expiry are visible), then the trusted-network check on the client IP
+    // (`request.ip` honours X-Forwarded-For only from trusted proxies).
     const session = auth.resolveSession(request.cookies[SESSION_COOKIE]);
-    request.principal = session ? { via: 'session', scope: 'owner', session } : null;
+    if (session) request.principal = { via: 'session', scope: 'owner', session };
+    else if (auth.isTrusted(request.ip)) request.principal = { via: 'trusted', scope: 'owner' };
+    else request.principal = null;
   });
 
   const me = (principal: Principal | null): AuthMe => ({
@@ -35,7 +42,7 @@ export async function registerAuth(api: FastifyInstance, auth: AuthService): Pro
     authenticated: principal !== null,
     via: principal?.via ?? null,
     scope: principal?.scope ?? null,
-    expires_at: principal?.session.expires_at ?? null,
+    expires_at: principal?.via === 'session' ? principal.session.expires_at : null,
   });
 
   const startSession = (request: FastifyRequest, reply: FastifyReply, { secret, session }: NewSession): AuthMe => {
@@ -74,7 +81,7 @@ export async function registerAuth(api: FastifyInstance, auth: AuthService): Pro
 
   api.post('/auth/logout', async (request, reply): Promise<OkResponse> => {
     auth.logout(request.cookies[SESSION_COOKIE]);
-    request.principal = null;
+    request.principal = auth.isTrusted(request.ip) ? { via: 'trusted', scope: 'owner' } : null;
     reply.clearCookie(SESSION_COOKIE, { path: '/' });
     return { ok: true };
   });

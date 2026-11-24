@@ -77,3 +77,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   IP within 15 min → 429 `rate_limited` with `Retry-After`; logins are serialised so parallel guesses cannot outrun
   it; in memory (reset on restart). Before setup, anyone who can reach the master can claim it — first-run setup is
   expected right after install (task 11 trusted networks / deployment docs should say so).
+- 2026-11-24 (task 11): trusted networks are **master env settings** (`VIBEM_TRUSTED_CIDRS`,
+  `VIBEM_TRUSTED_PROXIES`), not keys of the layered config: project config is writable by controller tokens, so a
+  `trusted_cidrs` there would let a controller grant owner access to any network. Empty by default (always ask).
+  Proxies are passed to Fastify `trustProxy` (proxy-addr), so `request.ip`/`request.protocol` come from
+  `X-Forwarded-For`/`-Proto` only through trusted hops; the first untrusted hop is the client. Trusted clients get a
+  per-request owner principal (`via: trusted`), no cookie is issued. With Docker port publishing, LAN clients keep
+  their source IP, but connections from the host itself arrive from the bridge gateway — trust the host via its
+  LAN address or the gateway explicitly. A UI editor for these settings (Settings screen) needs a non-layered,
+  owner-only settings store; it is left to the Settings task.

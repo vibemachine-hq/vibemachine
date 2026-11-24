@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Repositories, SessionRecord } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import { TrustedNetworks } from './network.js';
 import { argon2idHasher, type PasswordHasher } from './password.js';
 import { LoginRateLimiter } from './rate-limit.js';
 
@@ -15,6 +16,8 @@ export interface AuthServiceOptions {
   /** Clock in ms (tests). */
   now?: () => number;
   sessionTtlMs?: number;
+  /** Client networks that are the owner without a password (SPEC §12 trusted networks). */
+  trustedCidrs?: readonly string[];
 }
 
 export interface ClientInfo {
@@ -40,6 +43,7 @@ export class AuthService {
   private readonly limiter: LoginRateLimiter;
   private readonly now: () => number;
   readonly sessionTtlMs: number;
+  private readonly trusted: TrustedNetworks;
   /** Logins are serialised per process so parallel guesses cannot outrun the failure counter. */
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -49,6 +53,12 @@ export class AuthService {
     this.now = opts.now ?? Date.now;
     this.limiter = opts.limiter ?? new LoginRateLimiter({ now: this.now });
     this.sessionTtlMs = opts.sessionTtlMs ?? SESSION_TTL_MS;
+    this.trusted = new TrustedNetworks(opts.trustedCidrs ?? []);
+  }
+
+  /** True when the client address (already resolved through trusted proxies) is in a trusted network. */
+  isTrusted(ip: string | undefined): boolean {
+    return this.trusted.contains(ip);
   }
 
   setupRequired(): boolean {

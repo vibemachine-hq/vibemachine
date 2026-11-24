@@ -1,3 +1,4 @@
+export { cidrProblems, normalizeIp, parseCidr, TrustedNetworks } from './network.js';
 export { argon2idHasher, type PasswordHasher } from './password.js';
 export { LoginRateLimiter, type LoginRateLimitOptions, type RateLimitDecision } from './rate-limit.js';
 export { registerAuth, SESSION_COOKIE, type Principal } from './routes.js';

@@ -1,5 +1,6 @@
 import { join, resolve } from 'node:path';
 import { DEFAULT_PORT, isRole, type Role } from '@vibem/shared';
+import { cidrProblems } from './auth/network.js';
 
 export interface MasterEnv {
   role: Role;
@@ -11,6 +12,10 @@ export interface MasterEnv {
   logLevel: string;
   /** Max time for graceful shutdown before the process exits anyway. */
   shutdownTimeoutMs: number;
+  /** `VIBEM_TRUSTED_CIDRS`: client networks that get an owner session without a password (SPEC §12). */
+  trustedCidrs: string[];
+  /** `VIBEM_TRUSTED_PROXIES`: reverse proxies whose `X-Forwarded-For` / `-Proto` headers are honoured. */
+  trustedProxies: string[];
 }
 
 export class EnvError extends Error {
@@ -45,6 +50,10 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
   const dataDir = env.VIBEM_DATA_DIR?.trim() || '.data';
   const host = env.VIBEM_HOST?.trim() || '0.0.0.0';
   const dbPathRaw = env.VIBEM_DB_PATH?.trim();
+  const trustedCidrs = parseList(env.VIBEM_TRUSTED_CIDRS);
+  const trustedProxies = parseList(env.VIBEM_TRUSTED_PROXIES);
+  for (const p of cidrProblems(trustedCidrs)) problems.push(`VIBEM_TRUSTED_CIDRS: ${p}`);
+  for (const p of cidrProblems(trustedProxies)) problems.push(`VIBEM_TRUSTED_PROXIES: ${p}`);
 
   if (problems.length > 0) throw new EnvError(problems);
   const dataDirAbs = resolve(dataDir);
@@ -53,7 +62,22 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     : dbPathRaw === ':memory:'
       ? dbPathRaw
       : resolve(dbPathRaw);
-  return { role: role as Role, dataDir: dataDirAbs, dbPath, port, host, logLevel, shutdownTimeoutMs };
+  return {
+    role: role as Role,
+    dataDir: dataDirAbs,
+    dbPath,
+    port,
+    host,
+    logLevel,
+    shutdownTimeoutMs,
+    trustedCidrs,
+    trustedProxies,
+  };
+}
+
+/** Comma- or whitespace-separated list; empty entries are dropped. */
+function parseList(raw: string | undefined): string[] {
+  return (raw ?? '').split(/[\s,]+/).filter(Boolean);
 }
 
 function parseIntVar(
