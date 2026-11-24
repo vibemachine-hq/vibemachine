@@ -261,8 +261,9 @@ export function apiTokenRepository({ db, newId, now }: RepoContext) {
       return db.update(apiTokens).set(values).where(eq(apiTokens.id, id)).returning(tokenMeta).get();
     },
 
-    touch(id: string): void {
-      db.update(apiTokens).set({ last_used_at: now() }).where(eq(apiTokens.id, id)).run();
+    /** Records use at `at` (default: the repository clock). */
+    touch(id: string, at: string = now()): void {
+      db.update(apiTokens).set({ last_used_at: at }).where(eq(apiTokens.id, id)).run();
     },
 
     delete(id: string): boolean {

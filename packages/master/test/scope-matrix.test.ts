@@ -1,0 +1,172 @@
+/**
+ * Task 12 acceptance: every registry route × every token scope. Each route is registered with a stub handler
+ * through `registerRoute`, so the guard (scopes + project isolation) is what is under test. Path targets all belong
+ * to project A, so project-confined tokens of project B must get 403 wherever a route names a project.
+ */
+import { routeList, type RouteDef } from '@vibem/shared';
+import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { registerRoute } from '../src/api/register.js';
+import { AuthService } from '../src/auth/service.js';
+import { registerAuth } from '../src/auth/routes.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { installErrorHandlers } from '../src/errors.js';
+import { memoryDb } from './db.js';
+
+let mdb: MasterDatabase;
+let app: FastifyInstance;
+const secrets: Record<string, string> = {};
+const ids: Record<string, string> = {};
+
+type Who = 'anon' | 'invalid' | 'owner' | 'cg' | 'cA' | 'cB' | 'runA' | 'runB' | 'node' | 'join';
+const WHO: Who[] = ['anon', 'invalid', 'owner', 'cg', 'cA', 'cB', 'runA', 'runB', 'node', 'join'];
+
+beforeAll(async () => {
+  mdb = memoryDb();
+  const r = mdb.repos;
+  const a = r.projects.create({ slug: 'alpha', name: 'Alpha' });
+  const b = r.projects.create({ slug: 'beta', name: 'Beta' });
+  const run = (project_id: string) =>
+    r.runs.create({ project_id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low', status: 'running' });
+  const runA = run(a.id);
+  const runB = run(b.id);
+  const node = r.nodes.create({ name: 'pi', arch: 'arm64' });
+  ids.project = a.slug;
+  ids.task = r.tasks.create({ project_id: a.id, title: 't' }).key;
+  ids.run = run(a.id).id;
+  ids.memory = r.memory.create({ project_id: a.id, kind: 'note', title: 'm', source: 'owner' }).id;
+  ids.inbox = r.inbox.create({ project_id: a.id, type: 'question', title: 'q' }).id;
+  ids.node = node.id;
+
+  const tokens = new TokenService({ repos: r });
+  const mk = (scope: string) => tokens.create({ scope }).secret;
+  secrets.owner = mk('owner');
+  secrets.cg = mk('controller:global');
+  secrets.cA = mk('controller:alpha');
+  secrets.cB = mk(`controller:${b.id}`);
+  secrets.runA = mk(`run:${runA.id}`);
+  secrets.runB = mk(`run:${runB.id}`);
+  secrets.node = mk(`node:${node.id}`);
+  secrets.join = mk('join');
+  secrets.invalid = 'vbm_not-a-real-token';
+  ids.token = tokens.list()[0]!.id;
+
+  const auth = new AuthService({ repos: r });
+  app = Fastify({ loggerInstance: pino({ level: 'silent' }) as FastifyBaseLogger });
+  installErrorHandlers(app);
+  await app.register(
+    async (api) => {
+      await registerAuth(api, auth, tokens);
+      // `/auth/*` are served by registerAuth itself (all public).
+      for (const route of routeList.filter((x) => !x.path.startsWith('/auth/')))
+        registerRoute(api, route, { repos: r }, () => ({ ok: true }));
+    },
+    { prefix: '/api/v1' },
+  );
+});
+
+afterAll(async () => {
+  await app.close();
+  mdb.close();
+});
+
+const PARAM_BY_HEAD: Record<string, string> = {
+  projects: 'project',
+  tasks: 'task',
+  runs: 'run',
+  memory: 'memory',
+  inbox: 'inbox',
+  nodes: 'node',
+  tokens: 'token',
+};
+
+function url(route: RouteDef): string {
+  const head = route.path.split('/')[1] ?? '';
+  return (
+    '/api/v1' +
+    route.path
+      .replace(':id', ids[PARAM_BY_HEAD[head] ?? ''] ?? 'x')
+      .replace(':repo', 'web')
+      .replace(':mid', 'M1')
+  );
+}
+
+/** Whether the route names a project-A object in its path (all path targets are in project A). */
+function namesProject(route: RouteDef): boolean {
+  const [, head, param] = route.path.split('/');
+  return param === ':id' && ['projects', 'tasks', 'runs', 'memory', 'inbox'].includes(head ?? '');
+}
+
+/** Expected outcome, written from the API.md rules independently of `authorize`. */
+function expected(who: Who, route: RouteDef): 'allow' | 401 | 403 {
+  const s = route.scopes;
+  if (s.includes('public')) return 'allow';
+  if (who === 'anon' || who === 'invalid') return 401;
+  const foreign = namesProject(route); // targets project A
+  const ok = {
+    owner: s.includes('owner'),
+    cg: s.includes('controller') || s.includes('global_controller'),
+    cA: s.includes('controller'),
+    cB: s.includes('controller') && !foreign,
+    runA: s.includes('run'),
+    runB: s.includes('run') && !foreign,
+    node: s.includes('node'),
+    join: s.includes('join'),
+  }[who];
+  return ok ? 'allow' : 403;
+}
+
+describe('route × scope matrix', () => {
+  const cases = routeList.flatMap((route) => WHO.map((who) => ({ route, who })));
+
+  it('covers every registry route', () => {
+    expect(routeList.length).toBeGreaterThan(60);
+    expect(cases.length).toBe(routeList.length * WHO.length);
+  });
+
+  it.each(cases.map((c) => [`${c.route.method} ${c.route.path} as ${c.who}`, c] as const))('%s', async (_n, c) => {
+    const res = await app.inject({
+      method: c.route.method,
+      url: url(c.route),
+      remoteAddress: '203.0.113.9',
+      headers: c.who === 'anon' ? {} : { authorization: `Bearer ${secrets[c.who]}` },
+    });
+    const want = expected(c.who, c.route);
+    if (want === 'allow') expect([401, 403], res.body).not.toContain(res.statusCode);
+    else expect(res.statusCode, res.body).toBe(want);
+  });
+});
+
+describe('project isolation beyond path params', () => {
+  const as = (who: Who, method: 'GET' | 'POST', path: string, payload?: object) =>
+    app.inject({
+      method,
+      url: `/api/v1${path}`,
+      headers: { authorization: `Bearer ${secrets[who]}` },
+      ...(payload ? { payload } : {}),
+    });
+
+  it('a run token cannot list another project through ?project=', async () => {
+    expect((await as('runB', 'GET', '/inbox?project=alpha')).statusCode).toBe(403);
+    expect((await as('runA', 'GET', '/inbox?project=alpha')).statusCode).toBe(200);
+  });
+
+  it('a run token cannot create items in another project through the body', async () => {
+    const alpha = mdb.repos.projects.resolve('alpha')!.id;
+    const res = await as('runB', 'POST', '/inbox', { type: 'question', title: 'x', project_id: alpha });
+    expect(res.statusCode).toBe(403);
+  });
+
+  it('a confined token gets 404 for objects that do not exist, an owner reaches the handler', async () => {
+    expect((await as('runA', 'GET', `/tasks/${ids.task!.split('-')[0]}-999`)).statusCode).toBe(404);
+    expect((await as('owner', 'GET', `/tasks/${ids.task!.split('-')[0]}-999`)).statusCode).toBe(200);
+  });
+
+  it('a project controller cannot touch a global inbox item', async () => {
+    const g = mdb.repos.inbox.create({ type: 'question', title: 'global' });
+    expect((await as('cA', 'POST', `/inbox/${g.id}/resolve`)).statusCode).toBe(403);
+    expect((await as('cg', 'POST', `/inbox/${g.id}/resolve`)).statusCode).toBe(200);
+  });
+});

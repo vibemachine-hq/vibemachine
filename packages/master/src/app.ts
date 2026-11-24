@@ -14,7 +14,8 @@ import Fastify, {
   type FastifyReply,
   type FastifyRequest,
 } from 'fastify';
-import { AuthService, registerAuth } from './auth/index.js';
+import { registerTokenRoutes } from './api/tokens.js';
+import { AuthService, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase } from './db/index.js';
 import type { MasterEnv } from './env.js';
 import { installErrorHandlers } from './errors.js';
@@ -29,13 +30,15 @@ export interface AppDeps {
   now?: () => number;
   /** Owner auth (SPEC §12); built from `db` when omitted. Without either, `/auth/*` is not served. */
   auth?: AuthService;
+  /** API tokens (SPEC §12); built from `db` when omitted. */
+  tokens?: TokenService;
 }
 
 /** API version segment of `API_PREFIX` (`v1`). */
 const API_VERSION = API_PREFIX.split('/').pop() ?? 'v1';
 
 /** Builds the master HTTP app without listening, so tests can use `app.inject`. */
-export async function buildApp({ env, logger, db, now = Date.now, auth }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({ env, logger, db, now = Date.now, auth, tokens }: AppDeps): Promise<FastifyInstance> {
   const startedAt = now();
   const app = Fastify({
     loggerInstance: logger,
@@ -51,10 +54,12 @@ export async function buildApp({ env, logger, db, now = Date.now, auth }: AppDep
   let openApi: OpenApiDocument | undefined;
   const authService =
     auth ?? (db ? new AuthService({ repos: db.repos, now, trustedCidrs: env.trustedCidrs }) : undefined);
+  const tokenService = tokens ?? (db ? new TokenService({ repos: db.repos, now }) : undefined);
 
   await app.register(
     async (api) => {
-      if (authService) await registerAuth(api, authService);
+      if (authService) await registerAuth(api, authService, tokenService);
+      if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService);
       api.get('/health', async (): Promise<Health> => ({
         status: 'ok',
         role: env.role,

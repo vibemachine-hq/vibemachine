@@ -3,15 +3,37 @@ import { Timestamp, Ulid } from './common.js';
 import { named } from './registry.js';
 
 /**
- * Token scopes (SPEC §12): `owner`, `controller:<project>|controller:global`, `run:<id>`, `node:<id>`.
+ * Token scopes (SPEC §12): `owner`, `controller:<project>|controller:global`, `run:<id>`, `node:<id>`, and `join`
+ * (single-use node join token, only valid for `POST /nodes/join`).
  */
-export const TOKEN_SCOPE_PATTERN = /^(?:owner|controller:global|controller:[^\s:]+|run:[^\s:]+|node:[^\s:]+)$/;
+export const TOKEN_SCOPE_PATTERN = /^(?:owner|join|controller:global|controller:[^\s:]+|run:[^\s:]+|node:[^\s:]+)$/;
 export const TokenScope = named(
   'TokenScope',
   z.string().regex(TOKEN_SCOPE_PATTERN),
-  'owner | controller:<project> | controller:global | run:<id> | node:<id>',
+  'owner | controller:<project> | controller:global | run:<id> | node:<id> | join',
 );
 export type TokenScope = z.infer<typeof TokenScope>;
+
+/** A token scope split into its kind and subject. `controller` with `project: null` is the global controller. */
+export type ParsedTokenScope =
+  | { kind: 'owner' }
+  | { kind: 'join' }
+  | { kind: 'controller'; project: string | null }
+  | { kind: 'run'; run: string }
+  | { kind: 'node'; node: string };
+
+/** Parses a scope string; undefined when it does not match `TOKEN_SCOPE_PATTERN`. */
+export function parseTokenScope(scope: string): ParsedTokenScope | undefined {
+  if (!TOKEN_SCOPE_PATTERN.test(scope)) return undefined;
+  if (scope === 'owner' || scope === 'join') return { kind: scope };
+  const [kind, subject] = scope.split(':') as [string, string];
+  if (kind === 'controller') return { kind, project: subject === 'global' ? null : subject };
+  if (kind === 'run') return { kind, run: subject };
+  return { kind: 'node', node: subject };
+}
+
+/** Prefix of every API token secret, so secrets are recognisable (redaction, secret scanners). */
+export const TOKEN_SECRET_PREFIX = 'vbm_';
 
 /** SPEC §4.11 `api_tokens` (the hash is never exposed). */
 export const ApiToken = named(

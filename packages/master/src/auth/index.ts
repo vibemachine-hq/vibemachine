@@ -1,7 +1,23 @@
 export { cidrProblems, normalizeIp, parseCidr, TrustedNetworks } from './network.js';
 export { argon2idHasher, type PasswordHasher } from './password.js';
 export { LoginRateLimiter, type LoginRateLimitOptions, type RateLimitDecision } from './rate-limit.js';
-export { registerAuth, SESSION_COOKIE, type Principal } from './routes.js';
+export {
+  authorize,
+  projectRestriction,
+  resolveTarget,
+  scopeAllows,
+  type AccessTarget,
+  type RequestParts,
+} from './authorize.js';
+export { bearerSecret, registerAuth, SESSION_COOKIE, type Principal } from './routes.js';
+export {
+  TERMINAL_RUN_STATUSES,
+  TOKEN_TOUCH_INTERVAL_MS,
+  TokenService,
+  type Grant,
+  type TokenGrant,
+  type TokenServiceOptions,
+} from './tokens.js';
 export {
   AuthService,
   hashSecret,

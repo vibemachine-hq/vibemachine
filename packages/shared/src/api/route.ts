@@ -5,10 +5,11 @@ export type HttpMethod = (typeof HTTP_METHODS)[number];
 
 /**
  * Who may call an endpoint (API.md scope letters): O = `owner`, C = `controller` (project or global),
- * C(global) = `global_controller`, R = `run` (own project only), N = `node`, `public` = no token needed.
+ * C(global) = `global_controller`, R = `run` (own project only), N = `node`, `join` = a node join token,
+ * `public` = no token needed.
  * Finer rules (e.g. which task actions dev vs test runs may use, "R read only") are enforced by the master.
  */
-export const ROUTE_SCOPES = ['owner', 'controller', 'global_controller', 'run', 'node', 'public'] as const;
+export const ROUTE_SCOPES = ['owner', 'controller', 'global_controller', 'run', 'node', 'join', 'public'] as const;
 export type RouteScope = (typeof ROUTE_SCOPES)[number];
 
 /** A single REST endpoint, as plain data. Paths are relative to `API_PREFIX` and use Fastify `:param` syntax. */

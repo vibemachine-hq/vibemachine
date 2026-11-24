@@ -15,7 +15,12 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 - Lists return `{items: [...]}`. Creates return **201** with the object; deletes and fire-and-forget actions return
   **200** `{ok: true}`. Bodies whose fields are all optional may be omitted (the master treats a missing body as `{}`).
 - `:id` of a project accepts its ULID or slug; `:id` of a task accepts its ULID or key (`SM-123`).
-- Token creation returns the secret once: `{token, secret}`. `GET tasks/next` returns `{task | null, answers}`.
+- Auth: owner session cookie (web UI), trusted network, or `Authorization: Bearer <secret>` with an API token
+  (secrets start with `vbm_`). A bearer header always takes precedence and is never widened; an unknown/expired token
+  → 401. Scope not allowed → 403 `forbidden`; controller:<project> and run tokens reaching another project's object
+  (path `:id`, `?project=`, body `project_id`) → 403, a missing object → 404.
+- Token creation returns the secret once: `{token, secret}`. Scopes: `owner`, `controller:global`,
+  `controller:<project id|slug>` (stored as the ULID), `run:<id>` (dies when the run ends), `node:<id>`, `join`. `GET tasks/next` returns `{task | null, answers}`.
 - Scope letters map to `owner` (O), `controller` / `global_controller` (C), `run` (R), `node` (N), `public` (any).
 
 ## Projects

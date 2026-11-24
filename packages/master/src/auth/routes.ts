@@ -1,39 +1,64 @@
 import cookie from '@fastify/cookie';
 import { AuthPasswordBody, type AuthMe, type OkResponse } from '@vibem/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { ApiToken } from '@vibem/shared';
 import type { SessionRecord } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { AuthService, NewSession } from './service.js';
+import type { Grant, TokenService } from './tokens.js';
 
 export const SESSION_COOKIE = 'vibem_session';
 
-/** The authenticated caller of a request. Task 12 adds API tokens. */
+const OWNER: Grant = { kind: 'owner' };
+
+/** The authenticated caller of a request. `grant` is what it may do (see `authorize`). */
 export type Principal =
-  | { via: 'session'; scope: 'owner'; session: SessionRecord }
+  | { via: 'session'; scope: 'owner'; grant: Grant; session: SessionRecord }
   /** Client in a trusted network (SPEC §12): owner without password or cookie. */
-  | { via: 'trusted'; scope: 'owner' };
+  | { via: 'trusted'; scope: 'owner'; grant: Grant }
+  /** `Authorization: Bearer <secret>` API token. */
+  | { via: 'token'; scope: string; grant: Grant; token: ApiToken };
 
 declare module 'fastify' {
   interface FastifyRequest {
     /** Set by the auth hook; null for anonymous requests. */
     principal: Principal | null;
+    /** A bearer token was sent but is unknown, expired or dead (the request is then anonymous). */
+    invalidToken: boolean;
   }
+}
+
+/** The secret of an `Authorization: Bearer …` header, if any. */
+export function bearerSecret(header: string | undefined): string | undefined {
+  const m = header ? /^Bearer\s+(\S+)\s*$/i.exec(header) : null;
+  return m?.[1];
 }
 
 /**
  * Registers cookie parsing, the principal hook and `/auth/*` routes (SPEC §12) on the API scope. Call it inside the
  * `/api/v1` plugin so the hook covers every API route.
  */
-export async function registerAuth(api: FastifyInstance, auth: AuthService): Promise<void> {
+export async function registerAuth(api: FastifyInstance, auth: AuthService, tokens?: TokenService): Promise<void> {
   await api.register(cookie);
   api.decorateRequest('principal', null);
+  api.decorateRequest('invalidToken', false);
 
   api.addHook('onRequest', async (request) => {
-    // An explicit session wins (so logout/expiry are visible), then the trusted-network check on the client IP
-    // (`request.ip` honours X-Forwarded-For only from trusted proxies).
+    // A bearer token wins and is never widened: a run/controller token from a trusted network stays scoped, and an
+    // invalid token leaves the request anonymous. Then an explicit session (so logout/expiry are visible), then the
+    // trusted-network check on the client IP (`request.ip` honours X-Forwarded-For only from trusted proxies).
+    const bearer = bearerSecret(request.headers.authorization);
+    if (bearer !== undefined) {
+      const found = tokens?.resolve(bearer);
+      request.principal = found
+        ? { via: 'token', scope: found.token.scope, grant: found.grant, token: found.token }
+        : null;
+      request.invalidToken = !found;
+      return;
+    }
     const session = auth.resolveSession(request.cookies[SESSION_COOKIE]);
-    if (session) request.principal = { via: 'session', scope: 'owner', session };
-    else if (auth.isTrusted(request.ip)) request.principal = { via: 'trusted', scope: 'owner' };
+    if (session) request.principal = { via: 'session', scope: 'owner', grant: OWNER, session };
+    else if (auth.isTrusted(request.ip)) request.principal = { via: 'trusted', scope: 'owner', grant: OWNER };
     else request.principal = null;
   });
 
@@ -42,7 +67,12 @@ export async function registerAuth(api: FastifyInstance, auth: AuthService): Pro
     authenticated: principal !== null,
     via: principal?.via ?? null,
     scope: principal?.scope ?? null,
-    expires_at: principal?.via === 'session' ? principal.session.expires_at : null,
+    expires_at:
+      principal?.via === 'session'
+        ? principal.session.expires_at
+        : principal?.via === 'token'
+          ? principal.token.expires_at
+          : null,
   });
 
   const startSession = (request: FastifyRequest, reply: FastifyReply, { secret, session }: NewSession): AuthMe => {
@@ -53,7 +83,7 @@ export async function registerAuth(api: FastifyInstance, auth: AuthService): Pro
       secure: request.protocol === 'https',
       maxAge: Math.floor(auth.sessionTtlMs / 1000),
     });
-    request.principal = { via: 'session', scope: 'owner', session };
+    request.principal = { via: 'session', scope: 'owner', grant: OWNER, session };
     return me(request.principal);
   };
 
@@ -81,7 +111,9 @@ export async function registerAuth(api: FastifyInstance, auth: AuthService): Pro
 
   api.post('/auth/logout', async (request, reply): Promise<OkResponse> => {
     auth.logout(request.cookies[SESSION_COOKIE]);
-    request.principal = auth.isTrusted(request.ip) ? { via: 'trusted', scope: 'owner' } : null;
+    if (request.principal?.via === 'session') {
+      request.principal = auth.isTrusted(request.ip) ? { via: 'trusted', scope: 'owner', grant: OWNER } : null;
+    }
     reply.clearCookie(SESSION_COOKIE, { path: '/' });
     return { ok: true };
   });

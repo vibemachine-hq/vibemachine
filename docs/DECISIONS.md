@@ -86,3 +86,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   their source IP, but connections from the host itself arrive from the bridge gateway — trust the host via its
   LAN address or the gateway explicitly. A UI editor for these settings (Settings screen) needs a non-layered,
   owner-only settings store; it is left to the Settings task.
+- 2026-11-24 (task 12): API tokens are sent as `Authorization: Bearer vbm_<43 chars>`; only the SHA-256 of the
+  secret is stored. A bearer header always wins over cookie and trusted network and is never widened: a run token
+  from a trusted LAN address stays run-scoped, an invalid/expired one makes the request anonymous (401). Scopes:
+  `controller:<project>` is stored with the project ULID (slug accepted on create); `run:<id>` tokens die as soon as
+  the run reaches a terminal status (no expiry bookkeeping needed); tokens of deleted projects/nodes die too; a new
+  scope `join` (route scope `join`) is reserved for single-use node join tokens. Project isolation is enforced by
+  the route guard from the path (`/projects/:id…`, `/tasks/:id…`, `/runs/:id…`, `/memory/:id`, `/inbox/:id…`),
+  `?project=` or body `project_id`/`project`: another project → 403 `forbidden`, a missing object → 404 for confined
+  tokens; routes without a project target (lists) must filter by `projectRestriction(grant)` in their handler.
+  Global inbox items are reachable only by owner and global controller.

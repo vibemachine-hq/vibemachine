@@ -346,8 +346,10 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   CIDRs or addresses, empty by default). A trusted client is the owner on every request without a cookie
   (`/auth/me` → `via: trusted`); an explicit session cookie takes precedence. Login rate limiting (5 failures per
   client IP per 15 min → 429; the IP is the one resolved through trusted proxies).
-- API tokens (hashed): `owner`, `controller:<project>|global`, `run:<id>` (expires at run end, project-scoped),
-  `node:<id>`. Every endpoint declares allowed scopes.
+- API tokens (hashed, `Authorization: Bearer vbm_…`): `owner`, `controller:<project>|global`, `run:<id>` (expires
+  at run end, project-scoped), `node:<id>`, `join` (node join). Every endpoint declares allowed scopes; the route
+  guard enforces them and confines project/run tokens to their project (403 for other projects). A bearer token takes
+  precedence over the session cookie and trusted networks.
 - Secrets vault: AES-256-GCM with a master key from env/docker secret; secrets scoped to projects; injected only
   into runs that are allowed; redacted from transcripts, logs and events (exact-value + pattern redaction).
 - Runs: non-root user in container, no host network, resource limits, no docker socket (only a filtered socket proxy
