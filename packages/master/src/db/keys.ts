@@ -9,7 +9,7 @@
  * - a prefix must start with a letter, so `3d-print` → `P3P` style results get a leading `P`.
  * Collisions with existing prefixes get a numeric suffix (`SM`, `SM2`, `SM3`, …).
  */
-export const KEY_PREFIX_PATTERN = /^[A-Z][A-Z0-9]{0,9}$/;
+export { KEY_PREFIX_PATTERN } from '@vibem/shared';
 
 export function deriveKeyPrefix(slug: string, name?: string): string {
   const words = slug.split('-').filter(Boolean);

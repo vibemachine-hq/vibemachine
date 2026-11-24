@@ -4,8 +4,8 @@ import { deriveKeyPrefix, KEY_PREFIX_PATTERN, uniqueKeyPrefix } from '../keys.js
 import { projects } from '../schema.js';
 import { defined, hasKeys, type RepoContext } from './context.js';
 
-/** Project as stored: the API shape plus its immutable task key prefix. */
-export type ProjectRecord = Project & { key_prefix: string };
+/** Project as stored (= the API shape, including the immutable task key prefix). */
+export type ProjectRecord = Project;
 
 export interface ProjectInput {
   slug: string;

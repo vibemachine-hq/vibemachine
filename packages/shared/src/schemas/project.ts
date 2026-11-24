@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { JsonObject, NonEmptyString, Slug, Timestamp, Ulid } from './common.js';
+import { JsonObject, KeyPrefix, NonEmptyString, Slug, Timestamp, Ulid } from './common.js';
 import { named } from './registry.js';
 import { RepoCreate } from './repo.js';
 
@@ -13,6 +13,8 @@ export const Project = named(
   z.object({
     id: Ulid,
     slug: Slug,
+    /** Immutable; tasks get keys `PREFIX-N`. */
+    key_prefix: KeyPrefix,
     name: NonEmptyString,
     description: z.string(),
     status: ProjectStatus,
@@ -34,6 +36,8 @@ export const ProjectCreate = named(
     description: z.string().optional(),
     repos: z.array(RepoCreate).optional(),
     template: z.string().optional(),
+    /** Explicit task key prefix; derived from the slug when omitted (SPEC §4.1). */
+    key_prefix: KeyPrefix.optional(),
   }),
 );
 export type ProjectCreate = z.input<typeof ProjectCreate>;

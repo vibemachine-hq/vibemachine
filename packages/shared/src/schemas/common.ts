@@ -15,6 +15,11 @@ export const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 export const Slug = named('Slug', z.string().regex(SLUG_PATTERN), 'Immutable project slug (= folder name)');
 export type Slug = z.infer<typeof Slug>;
 
+/** Immutable per-project task key prefix (SPEC §4.1), e.g. `SM`. */
+export const KEY_PREFIX_PATTERN = /^[A-Z][A-Z0-9]{0,9}$/;
+export const KeyPrefix = named('KeyPrefix', z.string().regex(KEY_PREFIX_PATTERN), 'Immutable task key prefix, e.g. SM');
+export type KeyPrefix = z.infer<typeof KeyPrefix>;
+
 /** Short per-project task key, e.g. `SM-123`. */
 export const TASK_KEY_PATTERN = /^[A-Z][A-Z0-9]*-\d+$/;
 export const TaskKey = named('TaskKey', z.string().regex(TASK_KEY_PATTERN), 'Per-project task key, e.g. SM-123');

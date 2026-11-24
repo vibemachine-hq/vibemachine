@@ -103,14 +103,14 @@ describe('repository records match the shared API schemas (strict)', () => {
     expect(strictIssues(McpServer, mcp)).toEqual([]);
   });
 
-  // Task 120: SPEC §4.1 has `key_prefix`, the shared Project schema does not — clients drop it.
-  it.fails('project record (key_prefix) matches the shared Project schema (task 120)', () => {
+  // Task 120: SPEC §4.1 `key_prefix` is part of the shared Project schema.
+  it('project record (key_prefix) matches the shared Project schema (task 120)', () => {
     const { project } = seed();
     expect(strictIssues(Project, project)).toEqual([]);
   });
 
-  // Task 120: SPEC §4.6 has `created_at` (queue order), the shared Run schema does not.
-  it.fails('run record (created_at) matches the shared Run schema (task 120)', () => {
+  // Task 120: SPEC §4.6 `created_at` (queue order) is part of the shared Run schema.
+  it('run record (created_at) matches the shared Run schema (task 120)', () => {
     const { r, project } = seed();
     const run = r.runs.create({ project_id: project.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
     expect(strictIssues(Run, run)).toEqual([]);

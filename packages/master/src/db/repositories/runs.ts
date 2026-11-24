@@ -3,8 +3,8 @@ import { and, desc, eq, gte } from 'drizzle-orm';
 import { runs } from '../schema.js';
 import { defined, hasKeys, type RepoContext } from './context.js';
 
-/** Run as stored: the API shape plus `created_at` (queue order; `started_at` is null while queued). */
-export type RunRecord = Run & { created_at: string };
+/** Run as stored (= the API shape; `created_at` gives queue order, `started_at` is null while queued). */
+export type RunRecord = Run;
 
 export const EMPTY_USAGE: Usage = { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_usd: 0 };
 

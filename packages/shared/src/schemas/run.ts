@@ -58,6 +58,8 @@ export const Run = named(
     status: RunStatus,
     reason: z.string().nullable(),
     task_ids: z.array(Ulid),
+    /** Queue order; `started_at` stays null while queued. */
+    created_at: Timestamp,
     started_at: Timestamp.nullable(),
     ended_at: Timestamp.nullable(),
     usage: Usage,

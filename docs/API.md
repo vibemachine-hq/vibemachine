@@ -22,7 +22,7 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
 | GET | /projects | O C | `vibem project ls` |
-| POST | /projects `{name, description?, repos?, template?}` | O C(global) | `vibem project new <name>` |
+| POST | /projects `{name, description?, repos?, template?, key_prefix?}` | O C(global) | `vibem project new <name>` |
 | GET | /projects/:id | O C R | `vibem project show` |
 | PATCH | /projects/:id `{name, description, priority, definition_of_done}` | O C | `vibem project set` |
 | POST | /projects/:id/pause · /resume · /archive · /done | O C | `vibem project pause|resume|archive` |

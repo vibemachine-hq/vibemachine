@@ -36,6 +36,7 @@ const TS = '2026-11-24T10:00:00.000Z';
 const project = {
   id: ID,
   slug: 'sync-music',
+  key_prefix: 'SM',
   name: 'SyncMusic',
   description: '',
   status: 'active',
@@ -124,6 +125,7 @@ const run = {
   provider: 'claude',
   model: 'claude-opus-5-5',
   effort: 'medium',
+  created_at: TS,
   image_digest: null,
   status: 'running',
   reason: null,
@@ -228,6 +230,10 @@ describe('entity schemas reject invalid samples', () => {
   it.each([
     ['bad project status', Project, { ...project, status: 'deleted' }],
     ['bad slug', Project, { ...project, slug: 'Sync Music' }],
+    ['lower-case key prefix', Project, { ...project, key_prefix: 'sm' }],
+    ['key prefix starting with a digit', Project, { ...project, key_prefix: '3D' }],
+    ['missing key prefix', Project, { ...project, key_prefix: undefined }],
+    ['missing run created_at', Run, { ...run, created_at: undefined }],
     ['missing project name', Project, { ...project, name: undefined }],
     ['bad repo role', Repo, { ...repo, role: 'mirror' }],
     ['bad task status', Task, { ...task, status: 'doing' }],
@@ -280,6 +286,8 @@ describe('request schemas', () => {
     expect(ProjectCreate.parse({ name: 'SyncMusic' })).toEqual({ name: 'SyncMusic' });
     expect(ProjectCreate.safeParse({}).success).toBe(false);
     expect(ProjectCreate.safeParse({ name: '  ' }).success).toBe(false);
+    expect(ProjectCreate.parse({ name: 'SyncMusic', key_prefix: 'SYM' }).key_prefix).toBe('SYM');
+    expect(ProjectCreate.safeParse({ name: 'SyncMusic', key_prefix: 'sym' }).success).toBe(false);
   });
 
   it('project patch cannot change the slug', () => {
