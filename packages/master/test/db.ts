@@ -1,0 +1,12 @@
+import { createMasterDatabase, type MasterDatabase } from '../src/db/index.js';
+
+/** Fake clock: starts at a fixed instant, each call advances by 1 s, so timestamps are distinct and ordered. */
+export function fakeClock(start = Date.parse('2026-11-24T10:00:00.000Z')): () => number {
+  let t = start - 1000;
+  return () => (t += 1000);
+}
+
+/** Fresh in-memory master database with migrations applied. Close it in `afterEach`. */
+export function memoryDb(): MasterDatabase {
+  return createMasterDatabase({ path: ':memory:', clock: fakeClock() });
+}

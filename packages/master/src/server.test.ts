@@ -26,6 +26,9 @@ describe('startMaster', () => {
     });
     master = await startMaster(env);
     expect((await stat(join(dir, 'data'))).isDirectory()).toBe(true);
+    // The database is created and migrated at startup.
+    expect((await stat(join(dir, 'data', 'vibemachine.db'))).isFile()).toBe(true);
+    expect(master.db.repos.projects.list()).toEqual([]);
 
     const res = await fetch(`http://127.0.0.1:${port}/api/v1/health`);
     expect(res.status).toBe(200);

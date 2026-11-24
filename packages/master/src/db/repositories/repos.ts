@@ -1,0 +1,90 @@
+import { DEFAULT_AGENT_BRANCH_PATTERN, type Repo, type RepoRole } from '@vibem/shared';
+import { and, asc, eq } from 'drizzle-orm';
+import { repos } from '../schema.js';
+import { defined, hasKeys, type RepoContext } from './context.js';
+
+export interface RepoInput {
+  project_id: string;
+  name: string;
+  role?: RepoRole;
+  remote?: string;
+  /** Default: "." for the workspace repo, the repo name otherwise. */
+  path?: string;
+  default_branch?: string;
+  /** Default: true for `reference` repos. */
+  readonly?: boolean;
+  push_allow?: string[];
+  push_deny?: string[];
+  agent_branch_pattern?: string;
+  /** Default: `default_branch`. */
+  merge_to?: string;
+}
+
+export type RepoUpdate = Partial<Omit<Repo, 'id' | 'project_id' | 'role'>>;
+
+export function repoRepository({ db, newId }: RepoContext) {
+  return {
+    create(input: RepoInput): Repo {
+      const role = input.role ?? 'code';
+      const defaultBranch = input.default_branch ?? 'main';
+      return db
+        .insert(repos)
+        .values({
+          id: newId(),
+          project_id: input.project_id,
+          name: input.name,
+          role,
+          remote: input.remote ?? '',
+          path: input.path ?? (role === 'workspace' ? '.' : input.name),
+          default_branch: defaultBranch,
+          readonly: input.readonly ?? role === 'reference',
+          push_allow: input.push_allow ?? [],
+          push_deny: input.push_deny ?? [],
+          agent_branch_pattern: input.agent_branch_pattern ?? DEFAULT_AGENT_BRANCH_PATTERN,
+          merge_to: input.merge_to ?? defaultBranch,
+        })
+        .returning()
+        .get();
+    },
+
+    get(id: string): Repo | undefined {
+      return db.select().from(repos).where(eq(repos.id, id)).get();
+    },
+
+    getByName(projectId: string, name: string): Repo | undefined {
+      return db
+        .select()
+        .from(repos)
+        .where(and(eq(repos.project_id, projectId), eq(repos.name, name)))
+        .get();
+    },
+
+    /** Repos of a project, the workspace repo first. */
+    list(projectId: string): Repo[] {
+      return db
+        .select()
+        .from(repos)
+        .where(eq(repos.project_id, projectId))
+        .all()
+        .sort(
+          (a, b) => Number(b.role === 'workspace') - Number(a.role === 'workspace') || a.name.localeCompare(b.name),
+        );
+    },
+
+    listAll(): Repo[] {
+      return db.select().from(repos).orderBy(asc(repos.project_id), asc(repos.name)).all();
+    },
+
+    update(id: string, patch: RepoUpdate): Repo | undefined {
+      const values = defined(patch);
+      if (!hasKeys(values)) return this.get(id);
+      return db.update(repos).set(values).where(eq(repos.id, id)).returning().get();
+    },
+
+    delete(id: string): boolean {
+      return db.delete(repos).where(eq(repos.id, id)).run().changes > 0;
+    },
+  };
+}
+
+export type RepoRepository = ReturnType<typeof repoRepository>;

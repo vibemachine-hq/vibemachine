@@ -1,0 +1,418 @@
+/**
+ * Drizzle schema of the master database (SPEC §4). Column names are the snake_case API field names, so rows map
+ * almost 1:1 onto the shared zod types. Arrays and objects are JSON text columns; booleans are 0/1 integers;
+ * timestamps are UTC ISO strings; ids are ULIDs.
+ *
+ * After changing this file run `pnpm --filter @vibem/master db:generate` and commit the new SQL migration in
+ * `packages/master/drizzle/`.
+ *
+ * Only type imports from `@vibem/shared` here: drizzle-kit loads this file on its own and must not resolve the
+ * workspace package at runtime.
+ */
+import { sql } from 'drizzle-orm';
+import {
+  check,
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  uniqueIndex,
+  type AnySQLiteColumn,
+} from 'drizzle-orm/sqlite-core';
+import type {
+  AccountKind,
+  AccountState,
+  DeviceKind,
+  DeviceMatch,
+  DeviceProtect,
+  InboxAnswer,
+  InboxMessage,
+  InboxOption,
+  InboxStatus,
+  InboxType,
+  JsonObject,
+  McpTransport,
+  MemoryKind,
+  MemorySource,
+  MilestoneStatus,
+  ModelOverride,
+  NodeCapacity,
+  NodeHeartbeat,
+  NodeStatus,
+  ProjectStatus,
+  PromptScope,
+  Provider,
+  RepoRole,
+  RunCommit,
+  RunMode,
+  RunStatus,
+  TaskMode,
+  TaskRequirements,
+  TaskStatus,
+  TaskType,
+  Urgency,
+  Usage,
+  UsageWindow,
+  WorkMode,
+} from '@vibem/shared';
+
+const json = <T>(name: string) => text(name, { mode: 'json' }).$type<T>();
+const bool = (name: string) => integer(name, { mode: 'boolean' });
+
+/** SPEC §4.1. `key_prefix` + `task_counter` allocate per-project task keys (`PREFIX-N`). */
+export const projects = sqliteTable('projects', {
+  id: text('id').primaryKey(),
+  slug: text('slug').notNull().unique(),
+  key_prefix: text('key_prefix').notNull().unique(),
+  task_counter: integer('task_counter').notNull().default(0),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  status: text('status').$type<ProjectStatus>().notNull().default('active'),
+  priority: integer('priority').notNull().default(0),
+  created_at: text('created_at').notNull(),
+  config_overrides: json<JsonObject>('config_overrides').notNull(),
+  definition_of_done: text('definition_of_done').notNull().default(''),
+});
+
+/** SPEC §4.2 */
+export const repos = sqliteTable(
+  'repos',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    role: text('role').$type<RepoRole>().notNull(),
+    remote: text('remote').notNull().default(''),
+    path: text('path').notNull(),
+    default_branch: text('default_branch').notNull(),
+    readonly: bool('readonly').notNull().default(false),
+    push_allow: json<string[]>('push_allow').notNull(),
+    push_deny: json<string[]>('push_deny').notNull(),
+    agent_branch_pattern: text('agent_branch_pattern').notNull(),
+    merge_to: text('merge_to').notNull(),
+  },
+  (t) => [
+    uniqueIndex('repos_project_name_uq').on(t.project_id, t.name),
+    // Exactly one workspace repo per project (SPEC §4.2): at most one enforced here.
+    uniqueIndex('repos_one_workspace_uq')
+      .on(t.project_id)
+      .where(sql`role = 'workspace'`),
+  ],
+);
+
+/** SPEC §4.4 */
+export const milestones = sqliteTable(
+  'milestones',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    title: text('title').notNull(),
+    acceptance: json<string[]>('acceptance').notNull(),
+    order: integer('order').notNull().default(0),
+    status: text('status').$type<MilestoneStatus>().notNull().default('open'),
+  },
+  (t) => [uniqueIndex('milestones_project_key_uq').on(t.project_id, t.key)],
+);
+
+/** SPEC §4.3. `seq` is the number in the key (`PREFIX-<seq>`). */
+export const tasks = sqliteTable(
+  'tasks',
+  {
+    id: text('id').primaryKey(),
+    key: text('key').notNull().unique(),
+    seq: integer('seq').notNull(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    acceptance: json<string[]>('acceptance').notNull(),
+    type: text('type').$type<TaskType>().notNull(),
+    status: text('status').$type<TaskStatus>().notNull(),
+    source: text('source').notNull(),
+    priority: integer('priority').notNull(),
+    milestone_id: text('milestone_id').references(() => milestones.id, { onDelete: 'set null' }),
+    parent_id: text('parent_id').references((): AnySQLiteColumn => tasks.id, { onDelete: 'set null' }),
+    depends_on: json<string[]>('depends_on').notNull(),
+    labels: json<string[]>('labels').notNull(),
+    mode: text('mode').$type<TaskMode>().notNull(),
+    requirements: json<TaskRequirements>('requirements').notNull(),
+    model_override: json<ModelOverride>('model_override').notNull(),
+    owner_review: bool('owner_review').notNull().default(false),
+    attempts: integer('attempts').notNull().default(0),
+    max_attempts: integer('max_attempts').notNull(),
+    handoff: text('handoff'),
+    assumptions: json<string[]>('assumptions').notNull(),
+    waiting_on: text('waiting_on'),
+    created_by: text('created_by').notNull(),
+    created_at: text('created_at').notNull(),
+    updated_at: text('updated_at').notNull(),
+    started_at: text('started_at'),
+    done_at: text('done_at'),
+  },
+  (t) => [
+    uniqueIndex('tasks_project_seq_uq').on(t.project_id, t.seq),
+    index('tasks_project_status_idx').on(t.project_id, t.status),
+    index('tasks_milestone_idx').on(t.milestone_id),
+    index('tasks_parent_idx').on(t.parent_id),
+  ],
+);
+
+/** SPEC §4.7 */
+export const nodes = sqliteTable('nodes', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull().unique(),
+  arch: text('arch').notNull(),
+  status: text('status').$type<NodeStatus>().notNull().default('ready'),
+  labels: json<Record<string, string>>('labels').notNull(),
+  taints: json<string[]>('taints').notNull(),
+  capacity: json<NodeCapacity>('capacity').notNull(),
+  work_windows: json<string[]>('work_windows').notNull(),
+  last_heartbeat: json<NodeHeartbeat>('last_heartbeat'),
+  version: text('version').notNull().default(''),
+});
+
+/** SPEC §4.9 */
+export const accounts = sqliteTable(
+  'accounts',
+  {
+    id: text('id').primaryKey(),
+    provider: text('provider').$type<Provider>().notNull(),
+    name: text('name').notNull(),
+    kind: text('kind').$type<AccountKind>().notNull(),
+    nodes: json<string[]>('nodes').notNull(),
+    priority: integer('priority').notNull().default(0),
+    state: text('state').$type<AccountState>().notNull().default('ok'),
+    limited_until: text('limited_until'),
+    usage_windows: json<{ five_hour: UsageWindow; weekly: UsageWindow }>('usage_windows').notNull(),
+    allowed_projects: json<string[]>('allowed_projects').notNull(),
+  },
+  (t) => [uniqueIndex('accounts_name_uq').on(t.name)],
+);
+
+/** SPEC §4.6 */
+export const runs = sqliteTable(
+  'runs',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    mode: text('mode').$type<RunMode>().notNull(),
+    node_id: text('node_id').references(() => nodes.id, { onDelete: 'set null' }),
+    account_id: text('account_id').references(() => accounts.id, { onDelete: 'set null' }),
+    provider: text('provider').$type<Provider>().notNull(),
+    model: text('model').notNull(),
+    effort: text('effort').notNull(),
+    image_digest: text('image_digest'),
+    status: text('status').$type<RunStatus>().notNull().default('queued'),
+    reason: text('reason'),
+    task_ids: json<string[]>('task_ids').notNull(),
+    created_at: text('created_at').notNull(),
+    started_at: text('started_at'),
+    ended_at: text('ended_at'),
+    usage: json<Usage>('usage').notNull(),
+    branches: json<Record<string, string>>('branches').notNull(),
+    commits: json<RunCommit[]>('commits').notNull(),
+    progress: bool('progress').notNull().default(false),
+    transcript_ref: text('transcript_ref'),
+    session_ref: text('session_ref'),
+    takeover: bool('takeover').notNull().default(false),
+  },
+  (t) => [
+    index('runs_project_idx').on(t.project_id, t.created_at),
+    index('runs_status_idx').on(t.status),
+    index('runs_node_idx').on(t.node_id),
+  ],
+);
+
+/** SPEC §4.8 */
+export const devices = sqliteTable(
+  'devices',
+  {
+    id: text('id').primaryKey(),
+    node_id: text('node_id')
+      .notNull()
+      .references(() => nodes.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<DeviceKind>().notNull(),
+    match: json<DeviceMatch>('match').notNull(),
+    label: text('label').notNull().default(''),
+    connected: bool('connected').notNull().default(false),
+    expose: bool('expose').notNull().default(false),
+    exclusive: bool('exclusive').notNull().default(false),
+    protect: text('protect').$type<DeviceProtect>().notNull().default('none'),
+    lock_run_id: text('lock_run_id').references(() => runs.id, { onDelete: 'set null' }),
+  },
+  (t) => [index('devices_node_idx').on(t.node_id)],
+);
+
+/** SPEC §4.5. `project_id` null = global item. */
+export const inboxItems = sqliteTable(
+  'inbox_items',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    type: text('type').$type<InboxType>().notNull(),
+    title: text('title').notNull(),
+    context: text('context').notNull().default(''),
+    options: json<InboxOption[]>('options').notNull(),
+    default_option: text('default_option'),
+    urgency: text('urgency').$type<Urgency>().notNull().default('normal'),
+    blocking: bool('blocking').notNull().default(false),
+    task_ids: json<string[]>('task_ids').notNull(),
+    run_id: text('run_id').references(() => runs.id, { onDelete: 'set null' }),
+    gate: text('gate'),
+    status: text('status').$type<InboxStatus>().notNull().default('open'),
+    answer: json<InboxAnswer>('answer'),
+    thread: json<InboxMessage[]>('thread').notNull(),
+    created_by: text('created_by').notNull(),
+    created_at: text('created_at').notNull(),
+  },
+  (t) => [index('inbox_status_idx').on(t.status, t.created_at), index('inbox_project_idx').on(t.project_id)],
+);
+
+/** SPEC §4.10 */
+export const memories = sqliteTable(
+  'memories',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<MemoryKind>().notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull().default(''),
+    tags: json<string[]>('tags').notNull(),
+    task_ids: json<string[]>('task_ids').notNull(),
+    source: text('source').$type<MemorySource>().notNull(),
+    created_at: text('created_at').notNull(),
+    superseded_by: text('superseded_by').references((): AnySQLiteColumn => memories.id, {
+      onDelete: 'set null',
+    }),
+  },
+  (t) => [index('memories_project_kind_idx').on(t.project_id, t.kind)],
+);
+
+/** SPEC §4.11 `prompts`: the current version lives on the row, every version in `prompt_versions`. */
+export const prompts = sqliteTable(
+  'prompts',
+  {
+    id: text('id').primaryKey(),
+    scope: text('scope').$type<PromptScope>().notNull(),
+    project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    body: text('body').notNull(),
+    version: integer('version').notNull(),
+    agent_editable: bool('agent_editable').notNull().default(false),
+    updated_at: text('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('prompts_global_name_uq')
+      .on(t.name)
+      .where(sql`project_id IS NULL`),
+    uniqueIndex('prompts_project_name_uq')
+      .on(t.project_id, t.name)
+      .where(sql`project_id IS NOT NULL`),
+    check('prompts_scope_ck', sql`(scope = 'global') = (project_id IS NULL)`),
+  ],
+);
+
+export const promptVersions = sqliteTable(
+  'prompt_versions',
+  {
+    prompt_id: text('prompt_id')
+      .notNull()
+      .references(() => prompts.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    body: text('body').notNull(),
+    diff: text('diff').notNull(),
+    author: text('author').notNull(),
+    created_at: text('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.prompt_id, t.version] })],
+);
+
+/** SPEC §4.11 `config`: one global JSON document (single row, id = 1). */
+export const config = sqliteTable(
+  'config',
+  {
+    id: integer('id').primaryKey(),
+    data: json<JsonObject>('data').notNull(),
+    updated_at: text('updated_at').notNull(),
+  },
+  () => [check('config_single_row_ck', sql`id = 1`)],
+);
+
+/**
+ * SPEC §4.11 `secrets`. `value_enc` is opaque to the DB layer: the vault (task 16) encrypts before writing and
+ * decrypts after reading. Values never leave through the metadata accessors.
+ */
+export const secrets = sqliteTable('secrets', {
+  name: text('name').primaryKey(),
+  value_enc: text('value_enc').notNull(),
+  project_ids: json<string[]>('project_ids').notNull(),
+  created_at: text('created_at').notNull(),
+  updated_at: text('updated_at').notNull(),
+});
+
+/** SPEC §4.11 `events`: activity / audit log. `seq` is the monotonic cursor (`since_seq`). */
+export const events = sqliteTable(
+  'events',
+  {
+    seq: integer('seq').primaryKey({ autoIncrement: true }),
+    id: text('id').notNull().unique(),
+    ts: text('ts').notNull(),
+    type: text('type').notNull(),
+    // No FK: the audit log outlives deleted projects.
+    project_id: text('project_id'),
+    actor: text('actor').notNull(),
+    summary: text('summary').notNull().default(''),
+    data: json<JsonObject>('data').notNull(),
+  },
+  (t) => [index('events_project_idx').on(t.project_id, t.seq), index('events_type_idx').on(t.type)],
+);
+
+export const pushSubscriptions = sqliteTable('push_subscriptions', {
+  id: text('id').primaryKey(),
+  endpoint: text('endpoint').notNull().unique(),
+  keys: json<{ p256dh: string; auth: string }>('keys').notNull(),
+  created_at: text('created_at').notNull(),
+});
+
+/** SPEC §4.11 `api_tokens`: only the hash of the secret is stored. */
+export const apiTokens = sqliteTable('api_tokens', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull().default(''),
+  hash: text('hash').notNull().unique(),
+  scope: text('scope').notNull(),
+  expires_at: text('expires_at'),
+  created_at: text('created_at').notNull(),
+  last_used_at: text('last_used_at'),
+});
+
+export const schedules = sqliteTable('schedules', {
+  id: text('id').primaryKey(),
+  project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  cron: text('cron').notNull(),
+  action: json<JsonObject>('action').notNull(),
+  enabled: bool('enabled').notNull().default(true),
+  last_run_at: text('last_run_at'),
+  next_run_at: text('next_run_at'),
+});
+
+export const mcpCatalog = sqliteTable('mcp_catalog', {
+  name: text('name').primaryKey(),
+  transport: text('transport').$type<McpTransport>().notNull(),
+  command: text('command'),
+  args: json<string[]>('args').notNull(),
+  url: text('url'),
+  needs_secret: text('needs_secret'),
+  default_modes: json<WorkMode[]>('default_modes').notNull(),
+});

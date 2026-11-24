@@ -1,9 +1,11 @@
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { DEFAULT_PORT, isRole, type Role } from '@vibem/shared';
 
 export interface MasterEnv {
   role: Role;
   dataDir: string;
+  /** SQLite database file (`VIBEM_DB_PATH`, default `<dataDir>/vibemachine.db`; `:memory:` for throwaway runs). */
+  dbPath: string;
   port: number;
   host: string;
   logLevel: string;
@@ -42,9 +44,16 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
 
   const dataDir = env.VIBEM_DATA_DIR?.trim() || '.data';
   const host = env.VIBEM_HOST?.trim() || '0.0.0.0';
+  const dbPathRaw = env.VIBEM_DB_PATH?.trim();
 
   if (problems.length > 0) throw new EnvError(problems);
-  return { role: role as Role, dataDir: resolve(dataDir), port, host, logLevel, shutdownTimeoutMs };
+  const dataDirAbs = resolve(dataDir);
+  const dbPath = !dbPathRaw
+    ? join(dataDirAbs, 'vibemachine.db')
+    : dbPathRaw === ':memory:'
+      ? dbPathRaw
+      : resolve(dbPathRaw);
+  return { role: role as Role, dataDir: dataDirAbs, dbPath, port, host, logLevel, shutdownTimeoutMs };
 }
 
 function parseIntVar(
