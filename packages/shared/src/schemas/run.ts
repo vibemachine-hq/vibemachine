@@ -1,0 +1,100 @@
+import { z } from 'zod';
+import { NonEmptyString, Provider, RUN_MODES, Timestamp, Ulid, WorkMode } from './common.js';
+import { named } from './registry.js';
+
+/** SPEC §4.6 */
+export const RunMode = named('RunMode', z.enum(RUN_MODES));
+export type RunMode = z.infer<typeof RunMode>;
+
+export const RUN_STATUSES = [
+  'queued',
+  'starting',
+  'running',
+  'succeeded',
+  'failed',
+  'stopped',
+  'lost',
+  'yielded',
+  'limited',
+] as const;
+export const RunStatus = named('RunStatus', z.enum(RUN_STATUSES));
+export type RunStatus = z.infer<typeof RunStatus>;
+
+export const Usage = named(
+  'Usage',
+  z.object({
+    input: z.int().min(0),
+    output: z.int().min(0),
+    cache_read: z.int().min(0),
+    cache_write: z.int().min(0),
+    cost_usd: z.number().min(0),
+  }),
+  'Token usage and cost',
+);
+export type Usage = z.infer<typeof Usage>;
+
+export const RunCommit = named(
+  'RunCommit',
+  z.object({
+    repo: z.string(),
+    sha: z.string(),
+    message: z.string().optional(),
+  }),
+);
+export type RunCommit = z.infer<typeof RunCommit>;
+
+export const Run = named(
+  'Run',
+  z.object({
+    id: Ulid,
+    project_id: Ulid,
+    mode: RunMode,
+    node_id: Ulid.nullable(),
+    account_id: Ulid.nullable(),
+    provider: Provider,
+    model: z.string(),
+    effort: z.string(),
+    image_digest: z.string().nullable(),
+    status: RunStatus,
+    reason: z.string().nullable(),
+    task_ids: z.array(Ulid),
+    started_at: Timestamp.nullable(),
+    ended_at: Timestamp.nullable(),
+    usage: Usage,
+    /** repo name → branch */
+    branches: z.record(z.string(), z.string()),
+    commits: z.array(RunCommit),
+    progress: z.boolean(),
+    transcript_ref: z.string().nullable(),
+    /** Provider session id, for resume. */
+    session_ref: z.string().nullable(),
+    takeover: z.boolean(),
+  }),
+  'One agent session in a container (SPEC §4.6)',
+);
+export type Run = z.infer<typeof Run>;
+
+/** `GET /runs` */
+export const RunListQuery = z.object({
+  project: z.string().optional(),
+  node: z.string().optional(),
+  status: RunStatus.optional(),
+  mode: RunMode.optional(),
+  since: z.iso.datetime().optional(),
+});
+export type RunListQuery = z.input<typeof RunListQuery>;
+
+/** `POST /projects/:id/runs` */
+export const RunStart = named(
+  'RunStart',
+  z.object({
+    mode: WorkMode.optional(),
+    node: z.string().optional(),
+    task: z.string().optional(),
+  }),
+);
+export type RunStart = z.input<typeof RunStart>;
+
+/** `POST /runs/:id/summary` */
+export const RunSummary = named('RunSummary', z.object({ text: NonEmptyString }));
+export type RunSummary = z.input<typeof RunSummary>;

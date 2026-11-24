@@ -1,0 +1,63 @@
+import type { z } from 'zod';
+
+export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+export type HttpMethod = (typeof HTTP_METHODS)[number];
+
+/**
+ * Who may call an endpoint (API.md scope letters): O = `owner`, C = `controller` (project or global),
+ * C(global) = `global_controller`, R = `run` (own project only), N = `node`, `public` = no token needed.
+ * Finer rules (e.g. which task actions dev vs test runs may use, "R read only") are enforced by the master.
+ */
+export const ROUTE_SCOPES = ['owner', 'controller', 'global_controller', 'run', 'node', 'public'] as const;
+export type RouteScope = (typeof ROUTE_SCOPES)[number];
+
+/** A single REST endpoint, as plain data. Paths are relative to `API_PREFIX` and use Fastify `:param` syntax. */
+export interface RouteDef {
+  method: HttpMethod;
+  path: string;
+  operationId: string;
+  summary: string;
+  tags: readonly string[];
+  scopes: readonly RouteScope[];
+  params?: z.ZodObject;
+  query?: z.ZodObject;
+  body?: z.ZodType;
+  response: z.ZodType;
+  /** Success status code (default 200). */
+  status?: number;
+}
+
+type RouteSpec = Omit<RouteDef, 'operationId'>;
+
+/** Turns `{ opId: spec }` into `{ opId: spec & { operationId: opId } }`, keeping precise schema types. */
+export function defineRoutes<const T extends Record<string, RouteSpec>>(
+  specs: T,
+): { [K in keyof T]: T[K] & { operationId: K & string } } {
+  const out: Record<string, RouteDef> = {};
+  for (const [operationId, spec] of Object.entries(specs)) out[operationId] = { ...spec, operationId };
+  return out as { [K in keyof T]: T[K] & { operationId: K & string } };
+}
+
+/** Names of the `:params` in a path, in order. */
+export function pathParamNames(path: string): string[] {
+  return [...path.matchAll(/:([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1] as string);
+}
+
+/** `/projects/:id` → `/projects/{id}` (OpenAPI path template). */
+export function toOpenApiPath(path: string): string {
+  return path.replace(/:([A-Za-z_][A-Za-z0-9_]*)/g, '{$1}');
+}
+
+type InputParams<R> = R extends { params: infer P extends z.ZodType } ? { params: z.input<P> } : { params?: never };
+type InputQuery<R> = R extends { query: infer Q extends z.ZodType } ? { query?: z.input<Q> } : { query?: never };
+type InputBody<R> = R extends { body: infer B extends z.ZodType }
+  ? Record<string, never> extends z.input<B>
+    ? { body?: z.input<B> }
+    : { body: z.input<B> }
+  : { body?: never };
+
+/** What a caller passes for route `R`: path params, query and body, typed from the route's schemas. */
+export type RouteInput<R> = InputParams<R> & InputQuery<R> & InputBody<R>;
+
+/** Parsed success response of route `R`. */
+export type RouteOutput<R> = R extends { response: infer S extends z.ZodType } ? z.output<S> : never;

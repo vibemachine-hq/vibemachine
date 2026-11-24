@@ -1,0 +1,57 @@
+import { z } from 'zod';
+import { JsonObject, NonEmptyString, Slug, Timestamp, Ulid } from './common.js';
+import { named } from './registry.js';
+import { RepoCreate } from './repo.js';
+
+/** SPEC §4.1 */
+export const PROJECT_STATUSES = ['active', 'paused', 'archived', 'done'] as const;
+export const ProjectStatus = named('ProjectStatus', z.enum(PROJECT_STATUSES));
+export type ProjectStatus = z.infer<typeof ProjectStatus>;
+
+export const Project = named(
+  'Project',
+  z.object({
+    id: Ulid,
+    slug: Slug,
+    name: NonEmptyString,
+    description: z.string(),
+    status: ProjectStatus,
+    /** Lower = earlier. */
+    priority: z.int(),
+    created_at: Timestamp,
+    config_overrides: JsonObject,
+    definition_of_done: z.string(),
+  }),
+  'A project (SPEC §4.1)',
+);
+export type Project = z.infer<typeof Project>;
+
+/** `POST /projects` — only `name` is required (owner decision 8). */
+export const ProjectCreate = named(
+  'ProjectCreate',
+  z.object({
+    name: NonEmptyString,
+    description: z.string().optional(),
+    repos: z.array(RepoCreate).optional(),
+    template: z.string().optional(),
+  }),
+);
+export type ProjectCreate = z.input<typeof ProjectCreate>;
+
+/** `PATCH /projects/:id` — the slug is immutable. */
+export const ProjectPatch = named(
+  'ProjectPatch',
+  z
+    .object({
+      name: NonEmptyString,
+      description: z.string(),
+      priority: z.int(),
+      definition_of_done: z.string(),
+    })
+    .partial(),
+);
+export type ProjectPatch = z.input<typeof ProjectPatch>;
+
+/** Status actions: `POST /projects/:id/<action>`. */
+export const PROJECT_ACTIONS = ['pause', 'resume', 'archive', 'done'] as const;
+export type ProjectAction = (typeof PROJECT_ACTIONS)[number];

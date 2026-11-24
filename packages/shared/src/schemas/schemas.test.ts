@@ -1,0 +1,352 @@
+import { describe, expect, it } from 'vitest';
+import {
+  Account,
+  ApiErrorBody,
+  ApiToken,
+  ApiTokenCreate,
+  Device,
+  EventEnvelope,
+  InboxAnswerRequest,
+  InboxCreate,
+  InboxItem,
+  Memory,
+  MemoryCreate,
+  Milestone,
+  Node,
+  Project,
+  ProjectCreate,
+  ProjectPatch,
+  QueryFlag,
+  Repo,
+  RepoCreate,
+  Run,
+  Task,
+  TaskBulkRequest,
+  TaskCreate,
+  TaskPatch,
+  TASK_STATUSES,
+  Ulid,
+  errorBody,
+} from '../index.js';
+
+const ID = '01JDQ8Z5X3V6M2N4P7R9S0T1W2';
+const ID2 = '01JDQ8Z5X3V6M2N4P7R9S0T1W3';
+const TS = '2026-11-24T10:00:00.000Z';
+
+const project = {
+  id: ID,
+  slug: 'sync-music',
+  name: 'SyncMusic',
+  description: '',
+  status: 'active',
+  priority: 10,
+  created_at: TS,
+  config_overrides: {},
+  definition_of_done: '',
+};
+
+const repo = {
+  id: ID,
+  project_id: ID2,
+  name: 'internal',
+  role: 'workspace',
+  remote: 'gitea:owner/syncmusic-internal',
+  path: '.',
+  default_branch: 'main',
+  readonly: false,
+  push_allow: ['origin'],
+  push_deny: [],
+  agent_branch_pattern: 'vibem/run-{run}',
+  merge_to: 'main',
+};
+
+const task = {
+  id: ID,
+  key: 'SM-123',
+  project_id: ID2,
+  title: 'Add login',
+  description: 'desc',
+  acceptance: ['login works'],
+  type: 'feature',
+  status: 'ready',
+  source: 'project:01JDQ8Z5X3V6M2N4P7R9S0T1W3',
+  priority: 1,
+  milestone_id: null,
+  parent_id: null,
+  depends_on: [ID2],
+  labels: ['ui'],
+  mode: 'dev',
+  requirements: { labels: { arch: 'arm64' }, devices: ['esp32'] },
+  model_override: { test: 'claude-sonnet-5-5' },
+  owner_review: false,
+  attempts: 0,
+  max_attempts: 3,
+  handoff: null,
+  assumptions: [],
+  waiting_on: null,
+  created_by: 'owner',
+  created_at: TS,
+  updated_at: TS,
+  started_at: null,
+  done_at: null,
+};
+
+const inbox = {
+  id: ID,
+  project_id: null,
+  type: 'question',
+  title: 'Which DB?',
+  context: '**context**',
+  options: [
+    { key: 'a', label: 'SQLite' },
+    { key: 'b', label: 'Postgres', description: 'heavier' },
+  ],
+  default_option: 'a',
+  urgency: 'normal',
+  blocking: false,
+  task_ids: [ID2],
+  run_id: null,
+  gate: null,
+  status: 'answered',
+  answer: { option: 'a', text: null, by: 'owner', at: TS },
+  thread: [{ by: 'owner', text: 'ok', at: TS }],
+  created_by: 'run:01JDQ8Z5X3V6M2N4P7R9S0T1W3',
+  created_at: TS,
+};
+
+const usage = { input: 1, output: 2, cache_read: 3, cache_write: 4, cost_usd: 0.5 };
+const run = {
+  id: ID,
+  project_id: ID2,
+  mode: 'dev',
+  node_id: ID2,
+  account_id: null,
+  provider: 'claude',
+  model: 'claude-opus-5-5',
+  effort: 'medium',
+  image_digest: null,
+  status: 'running',
+  reason: null,
+  task_ids: [ID2],
+  started_at: TS,
+  ended_at: null,
+  usage,
+  branches: { code: 'vibem/run-1' },
+  commits: [{ repo: 'code', sha: 'abc123' }],
+  progress: true,
+  transcript_ref: null,
+  session_ref: null,
+  takeover: false,
+};
+
+const device = {
+  id: ID,
+  node_id: ID2,
+  kind: 'usb',
+  match: { vendor: '10c4', product: 'ea60', serial: 'X1' },
+  label: 'esp32',
+  connected: true,
+  expose: true,
+  exclusive: true,
+  protect: 'no-format',
+  lock_run_id: null,
+};
+
+const node = {
+  id: ID2,
+  name: 'pi5',
+  arch: 'arm64',
+  status: 'ready',
+  labels: { arch: 'arm64' },
+  taints: [],
+  capacity: { max_runs: 1, min_free_ram_mb: 1024, max_temp_c: 80, cpu_limit: 3, mem_limit_mb: 4096 },
+  work_windows: [],
+  last_heartbeat: { cpu: 12.5, temperature: 55, docker_ok: true, extra_field: 'kept' },
+  version: '0.0.0',
+  devices: [device],
+};
+
+const window = { window_start: null, input: 0, output: 0, cache_read: 0, cache_write: 0, cost_usd: 0, runs: 0 };
+const account = {
+  id: ID,
+  provider: 'codex',
+  name: 'codex-main',
+  kind: 'subscription',
+  nodes: [ID2],
+  priority: 1,
+  state: 'limited',
+  limited_until: TS,
+  usage_windows: { five_hour: window, weekly: window },
+  allowed_projects: [],
+};
+
+const memory = {
+  id: ID,
+  project_id: ID2,
+  kind: 'decision',
+  title: 'Use SQLite',
+  body: 'because',
+  tags: ['db'],
+  task_ids: [],
+  source: 'controller',
+  created_at: TS,
+  superseded_by: null,
+};
+
+describe('entity schemas accept valid samples', () => {
+  it.each([
+    ['Project', Project, project],
+    ['Repo', Repo, repo],
+    ['Task', Task, task],
+    ['InboxItem', InboxItem, inbox],
+    ['Run', Run, run],
+    ['Device', Device, device],
+    ['Node', Node, node],
+    ['Account', Account, account],
+    ['Memory', Memory, memory],
+    [
+      'Milestone',
+      Milestone,
+      { id: ID, project_id: ID2, key: 'M0', title: 'Foundation', acceptance: [], order: 0, status: 'open' },
+    ],
+    [
+      'ApiToken',
+      ApiToken,
+      { id: ID, name: 'ci', scope: 'controller:global', expires_at: null, created_at: TS, last_used_at: null },
+    ],
+    ['EventEnvelope', EventEnvelope, { seq: 1, ts: TS, type: 'task.updated', project_id: ID, data: { id: ID } }],
+  ] as const)('%s', (_name, schema, sample) => {
+    expect(schema.safeParse(sample).error).toBeUndefined();
+  });
+
+  it('keeps unknown heartbeat fields', () => {
+    expect(Node.parse(node).last_heartbeat).toMatchObject({ extra_field: 'kept' });
+  });
+});
+
+describe('entity schemas reject invalid samples', () => {
+  it.each([
+    ['bad project status', Project, { ...project, status: 'deleted' }],
+    ['bad slug', Project, { ...project, slug: 'Sync Music' }],
+    ['missing project name', Project, { ...project, name: undefined }],
+    ['bad repo role', Repo, { ...repo, role: 'mirror' }],
+    ['bad task status', Task, { ...task, status: 'doing' }],
+    ['bad task type', Task, { ...task, type: 'epic' }],
+    ['task priority > 3', Task, { ...task, priority: 4 }],
+    ['bad task key', Task, { ...task, key: 'sm-1' }],
+    ['bad task source', Task, { ...task, source: 'robot' }],
+    ['bad task mode', Task, { ...task, mode: 'merge' }],
+    ['missing acceptance', Task, { ...task, acceptance: undefined }],
+    ['bad ulid', Task, { ...task, id: 'not-a-ulid' }],
+    ['bad timestamp', Task, { ...task, created_at: '24.11.2026' }],
+    ['bad inbox type', InboxItem, { ...inbox, type: 'chat' }],
+    ['bad urgency', InboxItem, { ...inbox, urgency: 'high' }],
+    ['bad run status', Run, { ...run, status: 'done' }],
+    ['bad run mode', Run, { ...run, mode: 'review' }],
+    ['bad provider', Run, { ...run, provider: 'gemini' }],
+    ['bad device protect', Device, { ...device, protect: 'wipe' }],
+    ['bad node status', Node, { ...node, status: 'down' }],
+    ['bad account state', Account, { ...account, state: 'blocked' }],
+    ['bad memory kind', Memory, { ...memory, kind: 'todo' }],
+    ['bad token scope', ApiTokenCreate, { scope: 'admin' }],
+  ] as const)('%s', (_name, schema, sample) => {
+    expect(schema.safeParse(sample).success).toBe(false);
+  });
+});
+
+describe('enums match SPEC §4', () => {
+  it('task statuses', () => {
+    expect(TASK_STATUSES).toEqual([
+      'backlog',
+      'ready',
+      'in_progress',
+      'review',
+      'verified',
+      'done',
+      'blocked',
+      'waiting',
+      'cancelled',
+    ]);
+  });
+
+  it('accepts lowercase ULIDs and rejects ambiguous letters', () => {
+    expect(Ulid.safeParse(ID.toLowerCase()).success).toBe(true);
+    expect(Ulid.safeParse('01JDQ8Z5X3V6M2N4P7R9S0T1WU').success).toBe(false);
+  });
+});
+
+describe('request schemas', () => {
+  it('creates a project by name only', () => {
+    expect(ProjectCreate.parse({ name: 'SyncMusic' })).toEqual({ name: 'SyncMusic' });
+    expect(ProjectCreate.safeParse({}).success).toBe(false);
+    expect(ProjectCreate.safeParse({ name: '  ' }).success).toBe(false);
+  });
+
+  it('project patch cannot change the slug', () => {
+    expect(ProjectPatch.parse({ slug: 'x', name: 'New' })).toEqual({ name: 'New' });
+  });
+
+  it('repo create defaults the role to code', () => {
+    expect(RepoCreate.parse({ name: 'repo' }).role).toBe('code');
+  });
+
+  it('task create needs a title; status only backlog|ready', () => {
+    expect(TaskCreate.safeParse({ title: 'x', depends_on: ['SM-1', ID] }).success).toBe(true);
+    expect(TaskCreate.safeParse({}).success).toBe(false);
+    expect(TaskCreate.safeParse({ title: 'x', status: 'done' }).success).toBe(false);
+  });
+
+  it('task patch does not carry status', () => {
+    expect(TaskPatch.parse({ status: 'done', title: 'y' })).toEqual({ title: 'y' });
+  });
+
+  it('bulk ops are discriminated by op', () => {
+    const ok = TaskBulkRequest.safeParse({
+      ops: [
+        { op: 'create', project_id: ID, task: { title: 'a' } },
+        { op: 'update', id: 'SM-1', patch: { priority: 0 } },
+        { op: 'delete', id: ID },
+        { op: 'action', id: 'SM-2', action: 'done', note: 'verified' },
+      ],
+    });
+    expect(ok.error).toBeUndefined();
+    expect(TaskBulkRequest.safeParse({ ops: [] }).success).toBe(false);
+    expect(TaskBulkRequest.safeParse({ ops: [{ op: 'action', id: ID, action: 'finish' }] }).success).toBe(false);
+    expect(TaskBulkRequest.safeParse({ ops: [{ op: 'create', task: { title: 'a' } }] }).success).toBe(false);
+  });
+
+  it('inbox create checks default option and approval gate', () => {
+    const opts = [{ key: 'a', label: 'A' }];
+    expect(InboxCreate.safeParse({ type: 'question', title: 'q', options: opts, default: 'a' }).success).toBe(true);
+    expect(InboxCreate.safeParse({ type: 'question', title: 'q', options: opts, default: 'z' }).success).toBe(false);
+    expect(InboxCreate.safeParse({ type: 'approval', title: 'publish' }).success).toBe(false);
+    expect(InboxCreate.safeParse({ type: 'approval', title: 'publish', gate: 'publish' }).success).toBe(true);
+  });
+
+  it('inbox answer needs an option or text', () => {
+    expect(InboxAnswerRequest.safeParse({ option: 'a' }).success).toBe(true);
+    expect(InboxAnswerRequest.safeParse({ text: 'use b' }).success).toBe(true);
+    expect(InboxAnswerRequest.safeParse({}).success).toBe(false);
+    expect(InboxAnswerRequest.safeParse({ text: ' ' }).success).toBe(false);
+  });
+
+  it('memory create needs kind and title', () => {
+    expect(MemoryCreate.safeParse({ kind: 'fact', title: 't' }).success).toBe(true);
+    expect(MemoryCreate.safeParse({ title: 't' }).success).toBe(false);
+  });
+
+  it('query flags parse 1/0/true/false', () => {
+    expect(QueryFlag.parse('1')).toBe(true);
+    expect(QueryFlag.parse('false')).toBe(false);
+    expect(QueryFlag.parse(true)).toBe(true);
+    expect(QueryFlag.safeParse('yes').success).toBe(false);
+  });
+});
+
+describe('error format', () => {
+  it('matches API.md', () => {
+    expect(errorBody('not_found', 'no such task')).toEqual({ error: { code: 'not_found', message: 'no such task' } });
+    expect(ApiErrorBody.safeParse(errorBody('validation_failed', 'bad', [{ path: ['x'] }])).success).toBe(true);
+    expect(ApiErrorBody.safeParse({ code: 'x', message: 'y' }).success).toBe(false);
+  });
+});

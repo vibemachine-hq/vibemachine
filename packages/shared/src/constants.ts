@@ -1,0 +1,17 @@
+export const PRODUCT_NAME = 'VibeMachine';
+export const CLI_NAME = 'vibem';
+/** Version of the VibeMachine packages (kept in sync across the monorepo). */
+export const VERSION = '0.0.0';
+/** Master ⇄ node protocol version (SPEC §3.3). */
+export const PROTOCOL_VERSION = 1;
+/** Default HTTP port of the master during development (CLAUDE.md rule 2). */
+export const DEFAULT_PORT = 3100;
+/** Prefix of every REST endpoint (API.md). */
+export const API_PREFIX = '/api/v1';
+
+export const ROLES = ['master', 'node', 'master+node'] as const;
+export type Role = (typeof ROLES)[number];
+
+export function isRole(value: unknown): value is Role {
+  return typeof value === 'string' && (ROLES as readonly string[]).includes(value);
+}
