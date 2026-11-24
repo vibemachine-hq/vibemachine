@@ -1,3 +1,4 @@
+import { Writable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -29,7 +30,37 @@ describe('master app', () => {
   it('answers /api/v1/version', async () => {
     const res = await (await make()).inject({ method: 'GET', url: '/api/v1/version' });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ version: '0.0.0', proto: 1 });
+    expect(res.json()).toEqual({ version: '0.0.0', protocol: 1, api: 'v1' });
+  });
+
+  it('serves the OpenAPI document publicly', async () => {
+    const res = await (await make()).inject({ method: 'GET', url: '/api/v1/openapi.json' });
+    expect(res.statusCode).toBe(200);
+    const doc = res.json<{ openapi: string; paths: Record<string, unknown> }>();
+    expect(doc.openapi).toBe('3.1.0');
+    expect(doc.paths).toHaveProperty('/version');
+  });
+
+  it('logs request URLs with query secrets redacted, also for 404 and 5xx', async () => {
+    const lines: string[] = [];
+    const sink = new Writable({
+      write(chunk: Buffer, _enc, cb) {
+        lines.push(chunk.toString());
+        cb();
+      },
+    });
+    app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'info' }, sink) });
+    app.get('/t/boom', async () => {
+      throw new Error('boom');
+    });
+    for (const url of ['/api/v1/health', '/api/v1/nope', '/t/boom']) {
+      await app.inject({ method: 'GET', url: `${url}?topics=x&token=plain-opaque-value` });
+    }
+    const out = lines.join('');
+    expect(out).toContain('incoming request');
+    expect(out).toContain('token=[REDACTED]');
+    expect(out).toContain('topics=x');
+    expect(out).not.toContain('plain-opaque-value');
   });
 
   it('uses the error format for unknown routes', async () => {

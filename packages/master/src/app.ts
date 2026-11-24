@@ -1,7 +1,22 @@
-import { API_PREFIX, PROTOCOL_VERSION, VERSION } from '@vibem/shared';
-import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
+import {
+  API_PREFIX,
+  PROTOCOL_VERSION,
+  VERSION,
+  buildOpenApi,
+  type Health,
+  type OpenApiDocument,
+  type VersionInfo,
+} from '@vibem/shared';
+import Fastify, {
+  LogController,
+  type FastifyBaseLogger,
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+} from 'fastify';
 import type { MasterEnv } from './env.js';
 import { installErrorHandlers } from './errors.js';
+import { redactUrl } from './redact.js';
 
 export interface AppDeps {
   env: MasterEnv;
@@ -10,17 +25,8 @@ export interface AppDeps {
   now?: () => number;
 }
 
-export interface HealthResponse {
-  status: 'ok';
-  role: MasterEnv['role'];
-  uptime_s: number;
-}
-
-export interface VersionResponse {
-  version: string;
-  proto: number;
-  node: string;
-}
+/** API version segment of `API_PREFIX` (`v1`). */
+const API_VERSION = API_PREFIX.split('/').pop() ?? 'v1';
 
 /** Builds the master HTTP app without listening, so tests can use `app.inject`. */
 export async function buildApp({ env, logger, now = Date.now }: AppDeps): Promise<FastifyInstance> {
@@ -29,24 +35,59 @@ export async function buildApp({ env, logger, now = Date.now }: AppDeps): Promis
     loggerInstance: logger,
     trustProxy: false,
     bodyLimit: 5 * 1024 * 1024,
+    // Fastify's built-in request log writes `req.url` verbatim; ours redacts query secrets (task 116).
+    logController: new RedactingLogController(),
   });
   installErrorHandlers(app);
 
+  let openApi: OpenApiDocument | undefined;
+
   await app.register(
     async (api) => {
-      api.get('/health', async (): Promise<HealthResponse> => ({
+      api.get('/health', async (): Promise<Health> => ({
         status: 'ok',
         role: env.role,
         uptime_s: Math.floor((now() - startedAt) / 1000),
       }));
-      api.get('/version', async (): Promise<VersionResponse> => ({
+      api.get('/version', async (): Promise<VersionInfo> => ({
         version: VERSION,
-        proto: PROTOCOL_VERSION,
-        node: process.version,
+        protocol: PROTOCOL_VERSION,
+        api: API_VERSION,
       }));
+      // Public: the document only describes the API (API.md header), it holds no data.
+      api.get('/openapi.json', async () => (openApi ??= buildOpenApi()));
     },
     { prefix: API_PREFIX },
   );
 
   return app;
+}
+
+/** Request as logged: the query string has its secret parameters redacted. */
+function safeReq(request: FastifyRequest): Record<string, unknown> {
+  return { method: request.method, url: redactUrl(request.url), remoteAddress: request.ip };
+}
+
+/** Fastify's request log lines, but every logged URL passes through `redactUrl` (task 116). */
+class RedactingLogController extends LogController {
+  override incomingRequest(request: FastifyRequest): void {
+    if (this.isLogDisabled(request)) return;
+    request.log.info({ req: safeReq(request) }, 'incoming request');
+  }
+
+  override defaultErrorLog(error: Error, request: FastifyRequest, reply: FastifyReply): void {
+    if (this.isLogDisabled(request)) return;
+    if (reply.statusCode >= 500) reply.log.error({ req: safeReq(request), res: reply, err: error }, error.message);
+    else reply.log.info({ res: reply, err: error }, error.message);
+  }
+
+  override routeNotFound(request: FastifyRequest): void {
+    if (this.isLogDisabled(request)) return;
+    request.log.info(`Route ${request.method}:${redactUrl(request.url)} not found`);
+  }
+
+  override writeHeadError(error: Error, request: FastifyRequest, reply: FastifyReply): void {
+    if (this.isLogDisabled(request)) return;
+    reply.log.warn({ req: safeReq(request), res: reply, err: error }, error.message);
+  }
 }

@@ -52,6 +52,8 @@ export function installErrorHandlers(app: FastifyInstance): void {
   });
 
   app.setNotFoundHandler((request, reply) => {
-    reply.status(404).send(errorBody('not_found', `route ${request.method} ${request.url} not found`));
+    // The query is never echoed back: it may carry tokens (e.g. WebSocket or download links).
+    const path = request.url.split('?', 1)[0] ?? '';
+    reply.status(404).send(errorBody('not_found', `route ${request.method} ${path} not found`));
   });
 }

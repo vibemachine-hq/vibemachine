@@ -1,6 +1,6 @@
 // Contract tests: master responses must match the shared route registry (packages/shared/src/api/routes.ts),
-// and request handling must not leak secrets. Written by the testing session; `it.fails` cases pin open bugs —
-// flip them to `it` when the referenced task is fixed.
+// and request handling must not leak secrets. Written by the testing session; the task numbers name the bugs
+// these cases pinned (fixed).
 import { Writable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -36,7 +36,7 @@ describe('master ⇄ shared route registry contract', () => {
   });
 
   // Task 115: master returns {version, proto, node}, VersionInfo expects {version, protocol, api}.
-  it.fails('GET /version matches the getVersion response schema (task 115)', async () => {
+  it('GET /version matches the getVersion response schema (task 115)', async () => {
     const { app } = await make();
     const res = await app.inject({ method: 'GET', url: '/api/v1/version' });
     expect(res.statusCode).toBe(200);
@@ -44,7 +44,7 @@ describe('master ⇄ shared route registry contract', () => {
   });
 
   // Task 117: API.md says the OpenAPI document is served at /api/v1/openapi.json.
-  it.fails('serves /api/v1/openapi.json (task 117)', async () => {
+  it('serves /api/v1/openapi.json (task 117)', async () => {
     const { app } = await make();
     const res = await app.inject({ method: 'GET', url: '/api/v1/openapi.json' });
     expect(res.statusCode).toBe(200);
@@ -62,7 +62,7 @@ describe('secret redaction on the request path', () => {
   });
 
   // Task 116: req.url with a token in the query is logged verbatim.
-  it.fails('redacts tokens in the URL query from the request log (task 116)', async () => {
+  it('redacts tokens in the URL query from the request log (task 116)', async () => {
     const { app, logs } = await make();
     await app.inject({ method: 'GET', url: `/api/v1/health?token=${secret}` });
     expect(logs()).toContain('incoming request');
@@ -70,7 +70,7 @@ describe('secret redaction on the request path', () => {
   });
 
   // Task 116: the not-found message echoes the full URL including the query.
-  it.fails('does not echo query secrets in the 404 error message (task 116)', async () => {
+  it('does not echo query secrets in the 404 error message (task 116)', async () => {
     const { app } = await make();
     const res = await app.inject({ method: 'GET', url: `/api/v1/nope?token=${secret}` });
     expect(res.statusCode).toBe(404);

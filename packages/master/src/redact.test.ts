@@ -1,7 +1,7 @@
 import { Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { createLogger } from './logger.js';
-import { REDACTED, Redactor } from './redact.js';
+import { REDACTED, Redactor, redactUrl } from './redact.js';
 
 describe('Redactor', () => {
   it('redacts secret keys, patterns and registered values without mutating input', () => {
@@ -63,5 +63,22 @@ describe('createLogger', () => {
       svc: 'vibem-master',
     });
     expect(lines[0]).not.toContain('s3cr3t-value');
+  });
+});
+
+describe('redactUrl', () => {
+  it('redacts secret query parameters and keeps the rest', () => {
+    expect(redactUrl('/api/v1/events?topics=task&token=abc123&since_seq=4')).toBe(
+      `/api/v1/events?topics=task&token=${REDACTED}&since_seq=4`,
+    );
+    expect(redactUrl('/x?Access_Token=a&api-key=b&github_token=c&q=d')).toBe(
+      `/x?Access_Token=${REDACTED}&api-key=${REDACTED}&github_token=${REDACTED}&q=d`,
+    );
+  });
+
+  it('leaves URLs without a query or with flags untouched', () => {
+    expect(redactUrl('/api/v1/health')).toBe('/api/v1/health');
+    expect(redactUrl('/x?flag&a=1')).toBe('/x?flag&a=1');
+    expect(redactUrl('/x?%E0%A4%A=1')).toBe('/x?%E0%A4%A=1');
   });
 });

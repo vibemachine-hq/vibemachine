@@ -5,6 +5,36 @@ export const REDACTED = '[REDACTED]';
 const SECRET_KEYS =
   /^(password|passwd|secret|token|api[_-]?key|authorization|cookie|set-cookie|private[_-]?key|.*_token|.*_secret)$/i;
 
+/** Query parameter names whose values are always redacted in logged URLs (case-insensitive). */
+const SECRET_QUERY_KEYS =
+  /^(password|passwd|secret|token|access[_-]?token|auth|key|api[_-]?key|sig|signature|code|.*_token|.*_secret)$/i;
+
+/**
+ * Returns `url` with the values of secret-looking query parameters replaced by `[REDACTED]`. The path is kept as is;
+ * pattern redaction (token shapes anywhere in the string) is left to `Redactor.redactString`.
+ */
+export function redactUrl(url: string): string {
+  const q = url.indexOf('?');
+  if (q < 0) return url;
+  const path = url.slice(0, q);
+  const query = url
+    .slice(q + 1)
+    .split('&')
+    .map((pair) => {
+      const eq = pair.indexOf('=');
+      if (eq < 0) return pair;
+      let key = pair.slice(0, eq);
+      try {
+        key = decodeURIComponent(key.replace(/\+/g, ' '));
+      } catch {
+        // keep the raw key
+      }
+      return SECRET_QUERY_KEYS.test(key) ? `${pair.slice(0, eq)}=${REDACTED}` : pair;
+    })
+    .join('&');
+  return `${path}?${query}`;
+}
+
 /** Well-known secret shapes, redacted wherever they appear inside strings. */
 const SECRET_PATTERNS: RegExp[] = [
   /\bsk-ant-[A-Za-z0-9_-]{8,}/g, // Anthropic keys

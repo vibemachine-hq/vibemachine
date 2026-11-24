@@ -44,3 +44,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   envelope, 201 on create / 200 `{ok:true}` on delete and actions, id-or-slug/key path params. Schema additions:
   task `waiting_on`, inbox item `gate`, account `usage_windows {five_hour, weekly}`, milestone `acceptance` as a
   list of strings. OpenAPI is built with zod's `z.toJSONSchema` + a small builder (no extra dependency).
+- 2026-11-24 (tasks 115–117): `GET /version` returns the shared `VersionInfo` `{version, protocol, api}` (SPEC's
+  `proto` is the field name inside node WS messages, not this endpoint). `GET /openapi.json` is **public** — it
+  describes the API and holds no data. Logged request URLs have secret-looking query parameters (`token`,
+  `access_token`, `key`, `*_token`, …) redacted, and 404 messages never echo the query string.

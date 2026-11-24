@@ -114,7 +114,8 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | POST | /import/legacyagent `{path}` | O | `vibem import legacyagent <dir>` |
 | POST | /backup | O | `vibem backup` |
 | GET | /search `?q&types` | O C | `vibem search "<q>"` |
-| GET | /health · /version | any | `vibem status` |
+| GET | /health · /version (`{version, protocol, api}`) | any | `vibem status` |
+| GET | /openapi.json (OpenAPI 3.1 of this API) | any | — |
 | POST/DELETE | /auth/login · /auth/logout, GET /auth/me | — | `vibem login` |
 | POST | /push/subscribe | O | — |
 
