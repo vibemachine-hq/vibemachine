@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NonEmptyString, Ulid } from './common.js';
+import { NonEmptyString, Ulid, BodyText, TitleText } from './common.js';
 import { named } from './registry.js';
 
 /** SPEC §4.4 */
@@ -31,8 +31,8 @@ export const MilestoneCreate = named(
   z.object({
     /** Derived (next `M<n>`) when omitted. */
     key: z.string().regex(MILESTONE_KEY_PATTERN).optional(),
-    title: NonEmptyString,
-    acceptance: z.array(z.string()).optional(),
+    title: TitleText,
+    acceptance: z.array(BodyText).optional(),
     order: z.int().optional(),
   }),
 );
@@ -42,8 +42,8 @@ export const MilestonePatch = named(
   'MilestonePatch',
   z
     .object({
-      title: NonEmptyString,
-      acceptance: z.array(z.string()),
+      title: TitleText,
+      acceptance: z.array(BodyText),
       order: z.int(),
       status: MilestoneStatus,
     })

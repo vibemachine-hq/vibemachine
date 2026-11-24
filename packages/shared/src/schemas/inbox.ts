@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NonEmptyString, QueryFlag, TaskRef, Timestamp, Ulid } from './common.js';
+import { BodyText, NonEmptyString, TitleText, QueryFlag, TaskRef, Timestamp, Ulid } from './common.js';
 import { named } from './registry.js';
 
 /** SPEC §4.5 */
@@ -92,8 +92,8 @@ export const InboxCreate = named(
       type: InboxType,
       /** Defaults to the caller's project for run/controller tokens; omit for global items. */
       project_id: Ulid.nullable().optional(),
-      title: NonEmptyString,
-      context: z.string().optional(),
+      title: TitleText,
+      context: BodyText.optional(),
       options: z.array(InboxOption).optional(),
       /** Key of the default option (stored as `default_option`). */
       default: z.string().optional(),

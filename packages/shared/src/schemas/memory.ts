@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NonEmptyString, TaskRef, Timestamp, Ulid } from './common.js';
+import { NonEmptyString, TaskRef, Timestamp, Ulid, BodyText, TitleText } from './common.js';
 import { named } from './registry.js';
 
 /** SPEC §4.10 */
@@ -34,8 +34,8 @@ export const MemoryCreate = named(
   'MemoryCreate',
   z.object({
     kind: MemoryKind,
-    title: NonEmptyString,
-    body: z.string().optional(),
+    title: TitleText,
+    body: BodyText.optional(),
     tags: z.array(z.string()).optional(),
     task_ids: z.array(TaskRef).optional(),
     /** Derived from the token scope when omitted. */

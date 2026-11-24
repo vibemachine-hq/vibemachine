@@ -172,5 +172,12 @@ describe('/tokens API and bearer auth', () => {
     expect(bad.json().error.code).toBe('validation_failed');
     const missing = await call('POST', '/tokens', { bearer: owner, payload: { scope: 'controller:ghost' } });
     expect(missing.statusCode).toBe(404);
+    const long = await call('POST', '/tokens', {
+      bearer: owner,
+      payload: { scope: 'owner', name: 'n'.repeat(100_000) },
+    });
+    expect(long.statusCode).toBe(400);
+    expect(long.json().error.code).toBe('validation_failed');
+    expect(long.body.length).toBeLessThan(2_000);
   });
 });

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Timestamp, Ulid } from './common.js';
+import { Timestamp, Ulid, TEXT_LIMITS } from './common.js';
 import { named } from './registry.js';
 
 /**
@@ -54,7 +54,7 @@ export type ApiToken = z.infer<typeof ApiToken>;
 export const ApiTokenCreate = named(
   'ApiTokenCreate',
   z.object({
-    name: z.string().optional(),
+    name: z.string().trim().max(TEXT_LIMITS.name).optional(),
     scope: TokenScope,
     expires_at: Timestamp.nullable().optional(),
   }),

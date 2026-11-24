@@ -38,6 +38,15 @@ export const StringMap = z.record(z.string(), z.string());
 
 export const NonEmptyString = z.string().trim().min(1);
 
+/** Input length limits for free text (task 124): names, titles and long bodies (descriptions, notes). */
+export const TEXT_LIMITS = { name: 100, title: 200, body: 65_536 } as const;
+/** Short non-empty name (project, token, prompt). */
+export const NameText = NonEmptyString.max(TEXT_LIMITS.name);
+/** Non-empty one-line title (task, milestone, inbox item). */
+export const TitleText = NonEmptyString.max(TEXT_LIMITS.title);
+/** Long free text (descriptions, notes, definition of done). */
+export const BodyText = z.string().max(TEXT_LIMITS.body);
+
 /** Response of endpoints that only acknowledge (deletes, fire-and-forget actions). */
 export const OkResponse = named('OkResponse', z.object({ ok: z.literal(true) }));
 export type OkResponse = z.infer<typeof OkResponse>;

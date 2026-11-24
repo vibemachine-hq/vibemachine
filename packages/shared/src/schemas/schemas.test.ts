@@ -25,6 +25,7 @@ import {
   TaskCreate,
   TaskPatch,
   TASK_STATUSES,
+  TEXT_LIMITS,
   Ulid,
   errorBody,
 } from '../index.js';
@@ -288,6 +289,18 @@ describe('request schemas', () => {
     expect(ProjectCreate.safeParse({ name: '  ' }).success).toBe(false);
     expect(ProjectCreate.parse({ name: 'SyncMusic', key_prefix: 'SYM' }).key_prefix).toBe('SYM');
     expect(ProjectCreate.safeParse({ name: 'SyncMusic', key_prefix: 'sym' }).success).toBe(false);
+  });
+
+  it('limits free-text lengths (task 124)', () => {
+    const long = (n: number) => 'x'.repeat(n);
+    expect(ApiTokenCreate.safeParse({ scope: 'owner', name: long(TEXT_LIMITS.name) }).success).toBe(true);
+    expect(ApiTokenCreate.safeParse({ scope: 'owner', name: long(TEXT_LIMITS.name + 1) }).success).toBe(false);
+    expect(ApiTokenCreate.safeParse({ scope: 'owner', name: long(100_000) }).success).toBe(false);
+    expect(ProjectCreate.safeParse({ name: long(TEXT_LIMITS.name + 1) }).success).toBe(false);
+    expect(ProjectPatch.safeParse({ description: long(TEXT_LIMITS.body + 1) }).success).toBe(false);
+    expect(TaskCreate.safeParse({ title: long(TEXT_LIMITS.title) }).success).toBe(true);
+    expect(TaskCreate.safeParse({ title: long(TEXT_LIMITS.title + 1) }).success).toBe(false);
+    expect(TaskPatch.safeParse({ description: long(TEXT_LIMITS.body + 1) }).success).toBe(false);
   });
 
   it('project patch cannot change the slug', () => {

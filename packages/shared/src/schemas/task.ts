@@ -1,5 +1,16 @@
 import { z } from 'zod';
-import { NonEmptyString, StringMap, TaskKey, TaskRef, Timestamp, Ulid, WorkMode } from './common.js';
+import {
+  BodyText,
+  NonEmptyString,
+  TEXT_LIMITS,
+  TitleText,
+  StringMap,
+  TaskKey,
+  TaskRef,
+  Timestamp,
+  Ulid,
+  WorkMode,
+} from './common.js';
 import { InboxItem } from './inbox.js';
 import { named } from './registry.js';
 
@@ -98,9 +109,9 @@ export type Task = z.infer<typeof Task>;
 export const TaskCreate = named(
   'TaskCreate',
   z.object({
-    title: NonEmptyString,
-    description: z.string().optional(),
-    acceptance: z.array(z.string()).optional(),
+    title: TitleText,
+    description: BodyText.optional(),
+    acceptance: z.array(BodyText).optional(),
     type: TaskType.optional(),
     /** Only `backlog` or `ready` on creation (default `ready`). */
     status: z.enum(['backlog', 'ready']).optional(),
@@ -124,9 +135,9 @@ export const TaskPatch = named(
   'TaskPatch',
   z
     .object({
-      title: NonEmptyString,
-      description: z.string(),
-      acceptance: z.array(z.string()),
+      title: TitleText,
+      description: BodyText,
+      acceptance: z.array(BodyText),
       type: TaskType,
       priority: TaskPriority,
       milestone_id: Ulid.nullable(),
@@ -149,11 +160,11 @@ export const TaskAction = named('TaskAction', z.enum(TASK_ACTIONS));
 export type TaskAction = z.infer<typeof TaskAction>;
 
 /** Body of a status action (`vibem task <action> <key> -m note`). */
-export const TaskActionBody = named('TaskActionBody', z.object({ note: z.string().optional() }));
+export const TaskActionBody = named('TaskActionBody', z.object({ note: BodyText.optional() }));
 export type TaskActionBody = z.input<typeof TaskActionBody>;
 
 /** `POST /tasks/:id/handoff` and `POST /tasks/:id/assumptions` */
-export const TextBody = named('TextBody', z.object({ text: NonEmptyString }));
+export const TextBody = named('TextBody', z.object({ text: NonEmptyString.max(TEXT_LIMITS.body) }));
 export type TextBody = z.input<typeof TextBody>;
 
 /** `GET /projects/:id/tasks` */
@@ -207,9 +218,9 @@ export const CrossProjectRequest = named(
   z.object({
     /** Target project id or slug. */
     to_project: NonEmptyString,
-    title: NonEmptyString,
-    description: z.string().optional(),
-    acceptance: z.array(z.string()).optional(),
+    title: TitleText,
+    description: BodyText.optional(),
+    acceptance: z.array(BodyText).optional(),
     priority: TaskPriority.optional(),
     /** The calling task, set to `waiting` on the created request. */
     ref_task: TaskRef.optional(),
