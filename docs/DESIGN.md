@@ -6,7 +6,7 @@ is the implementation contract for milestone M4 (React + Vite + Tailwind). Where
 this file wins. All UI copy is English (owner decision); no i18n layer.
 
 ## 1. Look: "Graphite Signal"
-Dense dev-tool UI. Graphite surfaces, one acid-lime signal accent used only for the primary action, the active
+Dense dev-tool UI. Graphite surfaces, one orange signal accent used only for the primary action, the active
 nav/tab marker and counters that need the owner. Status colours carry meaning, never decoration. Inter for UI,
 JetBrains Mono for identifiers, numbers, commands, paths, metrics. No gradients, no shadows except overlays,
 1 px borders define structure. Dark is default; light is a full theme, not an afterthought.
@@ -25,12 +25,12 @@ Expose as CSS custom properties on `.vm-dark` / `.vm-light` (root class chosen f
 | `--tx` | `#E7E9EC` | `#14171C` | primary text |
 | `--tx2` | `#A9B1BD` | `#454D5A` | secondary text |
 | `--tx3` | `#8B94A1` | `#5B6371` | labels, meta (passes 4.5:1 on s1) |
-| `--ac` / `--acTx` | `#C3F25C` / `#0D0F12` | `#3E6A00` / `#FFFFFF` | primary button, active tab underline, owner-action badges |
+| `--ac` / `--acTx` | `#FF8C42` / `#1A0F05` | `#C2410C` / `#FFFFFF` | primary button, active tab underline, owner-action badges, blocked, approvals |
+| `--ac2` | `#FFB07A` | `#9A3412` | accent hover / secondary orange (charts, focus ring) |
 | `--blue` | `#6CB6FF` | `#0B5FBF` | in progress, dev mode, info, links |
-| `--purple` | `#B79CFF` | `#6A3FC4` | review, test mode, proposals |
+| `--yellow` | `#E9C46A` | `#8A6A00` | review, test mode, proposals, warm temperature |
 | `--teal` | `#4FD1C5` | `#08747D` | verified, task-level provenance |
 | `--green` | `#5BD47A` | `#1A7A35` | done, ok, healthy |
-| `--orange` | `#F0A04B` | `#A85500` | blocked, waiting, approvals, warm temperature, merge mode |
 | `--red` | `#FF7B72` | `#C22F28` | urgent, failed, limited, destructive |
 | `--gray` | `#8B94A1` | `#5B6371` | backlog, idle, disconnected |
 | `--addBg` / `--delBg` | green/red at 12 % | 10 % | diff lines |
@@ -49,40 +49,40 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 ## 3. Layout and navigation
 - **Shell**: left sidebar 232 px (logo, nav, pinned project list, "Global controller" button at the bottom) + main.
   On dense screens (Board, Run, Nodes, Accounts, Settings) the sidebar collapses to a 56 px **icon rail**; the user can
-  toggle and the choice is remembered (localStorage). Below 768 px: no sidebar, **bottom tab bar** (Огляд, Інбокс ·N,
-  Проєкти, Ноди, Ще) with 52 px targets.
-- **Nav items**: Огляд (Dashboard), Інбокс (badge = open items, lime), Активність, Проєкти, Ноди, Акаунти,
-  Налаштування. Global search in the top bar (Ctrl K opens a command palette).
+  toggle and the choice is remembered (localStorage). Below 768 px: no sidebar, **bottom tab bar** (Dashboard, Inbox ·N,
+  Projects, Nodes, More) with 52 px targets.
+- **Nav items**: Dashboard, Inbox (badge = open items, orange), Activity, Projects, Nodes, Accounts,
+  Settings. Global search in the top bar (Ctrl K opens a command palette).
 - **Project page**: header (name, status pill, meta in mono, Pause, "Run now ▾" split button with mode choice) +
-  tab bar: Контролер (default) · Дошка · Етапи · Запуски (live count) · Чати · Пам'ять · Репо · Налаштування.
-  Active tab = 2 px lime underline.
+  tab bar: Controller (default) · Board · Milestones · Runs (live count) · Chats · Memory · Repos · Settings.
+  Active tab = 2 px orange underline.
 - Everything is reachable by URL (`/projects/:slug/board?task=SM-312`), drawers included.
 - Live data via WS `/events`; new items fade in, never reorder under the cursor.
 
 ## 4. Components
 | Component | Notes |
 |---|---|
-| `StatusPill` | task status (backlog gray, ready tx2, in progress blue, review purple, verified teal, done green, blocked/waiting orange, cancelled tx3); also run status and node state |
-| `ModePill` | mono text: dev blue, test purple, merge orange, controller/chat gray |
-| `ProvenanceBadge` | outlined micro badge: global tx3, project blue, mode purple, task teal |
+| `StatusPill` | task status (backlog gray, ready tx2, in progress blue, review yellow, verified teal, done green, blocked orange (accent), waiting tx2 + clock icon, cancelled tx3); also run status and node state |
+| `ModePill` | mono text: dev blue, test yellow, merge teal, controller/chat gray |
+| `ProvenanceBadge` | outlined micro badge: global tx3, project blue, mode yellow, task teal |
 | `Tag` | mono 11 px on s3 — labels, node labels; taints in orange text |
-| `Button` | primary (lime, one per view), secondary, danger (outlined red), icon-only (needs aria-label) |
-| `SplitButton` | "Запустити зараз ▾" → dev/test/merge |
-| `Card` | s1 + 1 px border; selected = lime or tx3 border |
+| `Button` | primary (orange, one per view), secondary, danger (outlined red), icon-only (needs aria-label) |
+| `SplitButton` | "Run now ▾" → dev/test/merge |
+| `Card` | s1 + 1 px border; selected = orange or tx3 border |
 | `TaskCard` | key (mono), priority P0–P3 (red/orange/tx2/tx3), source tag (owner/controller/agent/test/project:X), title, optional flag pill (blocked/waiting/rejected/owner review), meta line (run, node, attempts) |
 | `TaskDrawer` | 380 px right drawer: key + status, title, fields grid, acceptance checklist, handoff (mono block), assumptions, runs/commits/inbox links |
-| `InboxCard` | type pill (urgent red / approval orange / question blue / proposal purple / blocked orange / limit red), blocking pill, project, age, title, meta. Expanded: context block, **option buttons** (letter + label + hint, default marked with lime border + "дефолт" badge), free-text answer, Discuss (opens controller), Snooze |
+| `InboxCard` | type pill (urgent red / approval orange / question blue / proposal yellow / blocked orange / limit red), blocking pill, project, age, title, meta. Expanded: context block, **option buttons** (letter + label + hint, default marked with orange border + "default" badge), free-text answer, Discuss (opens controller), Snooze |
 | `ApprovalCard` | gate name, summary of what will happen, evidence (tests, run link), Approve (primary) / Reject |
 | `TranscriptMessage` | assistant text (13 px, max 72ch), owner bubble (s3, right aligned) |
-| `ToolCallRow` | collapsed by default: status icon, tool name, one-line args (ellipsis), result summary (green/red), chevron; `vibem` calls use a lime diamond |
+| `ToolCallRow` | collapsed by default: status icon, tool name, one-line args (ellipsis), result summary (green/red), chevron; `vibem` calls use a orange diamond |
 | `DiffBlock` | mono, hunk header tx3, add/del backgrounds, collapsible per file |
-| `PromptRow` | first row of a run: "Промпт: harness dev v7 + rules + стан + task · 9.8k tok", expandable |
+| `PromptRow` | first row of a run: "Prompt: harness dev v7 + rules + state + task · 9.8k tok", expandable |
 | `ReadOnlyBanner` | blue tint + lock icon on runs; explains Takeover |
-| `ResourceMeter` | label + 6 px bar + value (CPU blue, RAM purple, temperature green→orange→red by threshold) |
+| `ResourceMeter` | label + 6 px bar + value (CPU blue, RAM teal, temperature green→yellow→red by threshold) |
 | `Sparkline` / `BarChart` | simple bars, no axes clutter; legend chips |
 | `Switch` | 34×20 toggle (checkbox semantics) — device expose/exclusive, MCP per mode |
 | `ConfigTable` | key (mono tx2), effective value, provenance badge, overridden value struck through, Override/Reset |
-| `ExplainPanel` | provenance chain global → project → mode → task with the effective value in lime |
+| `ExplainPanel` | provenance chain global → project → mode → task with the effective value in orange |
 | `KPI` | label, mono 24 px value, sub line |
 | `Segmented` | on_limit policy (wait/fallback/ask), view toggles |
 | `CommandPalette` | Ctrl K: search + actions (`vibem`-like verbs) |
@@ -93,15 +93,15 @@ No emoji in UI.
 ## 5. Screens (artboards)
 - **Dashboard** (`Main`): KPI row (runs/slots, open questions, tasks today, tokens today); left column: live run
   cards (project, mode, task, node, account·model, tokens, commits, progress vs `max_run_minutes`, last tool line)
-  and activity feed; right column: "Потрібна ваша дія" (top 3 inbox), nodes meters, accounts 5 h window bars.
-- **Inbox desktop** (`Inbox`): header counters + view chips (Відкриті/Відповіді/Архів), type chips + project filter;
+  and activity feed; right column: "Needs you" (top 3 inbox), nodes meters, accounts 5 h window bars.
+- **Inbox desktop** (`Inbox`): header counters + view chips (Open/Answered/Archive), type chips + project filter;
   two panes: list (440 px) and detail (context, options, text answer, Answer/Discuss/Snooze, note where the answer
   goes).
 - **Inbox phone** (`InboxPhone`): mobile-first — urgent card expanded with full-width 48 px option buttons, approval
   card with two equal buttons, compact rows for the rest; bottom tab bar. One tap answers.
 - **Dashboard phone** (`DashPhone`): owner-action card first, then runs, nodes, limits.
 - **Project · Controller** (`Controller`): pinned chat (header shows scope, model, context usage `118k / 150k` and
-  "Свіжий контекст" button); tool calls collapsed; controller results summarised as task lists with status pills;
+  "Fresh context" button); tool calls collapsed; controller results summarised as task lists with status pills;
   composer with @task mentions; right panel: milestone progress, live run, counters, latest ADRs.
 - **Project · Board** (`Board`): toolbar (Kanban/List, milestone, source, labels, mode filters, + Task); columns
   backlog, ready, in progress, review, verified, done, waiting (horizontal scroll); blocked/waiting/rejected are
@@ -131,8 +131,11 @@ scope "global").
 - Phone width 390 px: no horizontal page scroll; tables and kanban scroll inside their own box.
 - Touch targets ≥ 44 px on phone; focus rings visible (2 px `--ac` outline, offset 2).
 - Numbers, ids, paths, commands, token counts always mono.
-- Relative times ("12 хв") with absolute time in `title`.
+- Relative times ("12 min") with absolute time in `title`.
 - Destructive actions (Stop run, Drain, Delete) confirm in a dialog naming the object.
-- Empty states say what will appear and offer the one next action (e.g. Inbox empty: "Агентам нічого від вас не
-  потрібно").
+- Empty states say what will appear and offer the one next action (e.g. Inbox empty: "Agents need nothing from you
+  right now").
 - Skeletons for loading; errors inline with retry.
+
+## Palette rule (owner 2026-11-24)
+Orange is the brand/accent family; **no purple or violet anywhere** (tokens, charts, illustrations). Orange = "needs you / primary"; status colours stay distinguishable by hue and lightness (blue, yellow, teal, green, red, gray).

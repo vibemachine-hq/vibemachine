@@ -33,6 +33,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     development (port 3100) and does not replace them until the owner decides.
 21. **Everything in English**: docs, prompts, code and the UI (English-only, no uk locale). The owner may still
     chat in Ukrainian.
+22. **UI palette: orange shades, no purple/violet.** Orange is the accent (primary action, "needs you", blocked,
+    approvals); review/test use yellow instead of purple. Tokens in `docs/DESIGN.md`.
 
 ## Agent decisions
 
