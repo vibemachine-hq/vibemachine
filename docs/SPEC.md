@@ -345,7 +345,12 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   `trusted_proxies`; both are master env settings `VIBEM_TRUSTED_CIDRS` / `VIBEM_TRUSTED_PROXIES`, comma-separated
   CIDRs or addresses, empty by default). A trusted client is the owner on every request without a cookie
   (`/auth/me` → `via: trusted`); an explicit session cookie takes precedence. Login rate limiting (5 failures per
-  client IP per 15 min → 429; the IP is the one resolved through trusted proxies).
+  client IP per 15 min → 429; the IP is the one resolved through trusted proxies). The session cookie is re-issued
+  with a fresh Max-Age whenever the server slides the expiry.
+- Browser protections for cookie/trusted callers (requests without a bearer token): **DNS rebinding** — trusted-network
+  access only when the `Host` is an IP literal, `localhost` or a name in `VIBEM_PUBLIC_HOSTS` (other hosts must log
+  in); **CSRF / cross-site WebSocket hijacking** — a request with an `Origin` header that is neither the master's own
+  origin (scheme, host and port of the request, through trusted proxies) nor in `VIBEM_ALLOWED_ORIGINS` → 403.
 - API tokens (hashed, `Authorization: Bearer vbm_…`): `owner`, `controller:<project>|global`, `run:<id>` (expires
   at run end, project-scoped), `node:<id>`, `join` (node join). Every endpoint declares allowed scopes; the route
   guard enforces them and confines project/run tokens to their project (403 for other projects). A bearer token takes

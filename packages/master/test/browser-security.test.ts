@@ -1,5 +1,4 @@
-// Browser-facing auth hardening found by the testing session 2026-11-24 (4). Each `it.fails` pins an open bug and
-// must be flipped to `it` by the task that fixes it.
+// Browser-facing auth hardening found by the testing session 2026-11-24 (4), fixed by tasks 121-123.
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -22,8 +21,8 @@ let mdb: MasterDatabase;
 let app: FastifyInstance | undefined;
 let clock = Date.parse('2026-11-24T10:00:00.000Z');
 
-async function make(trusted: string): Promise<FastifyInstance> {
-  const env = loadEnv({ VIBEM_ROLE: 'master', VIBEM_TRUSTED_CIDRS: trusted });
+async function make(trusted: string, extra: Record<string, string> = {}): Promise<FastifyInstance> {
+  const env = loadEnv({ VIBEM_ROLE: 'master', VIBEM_TRUSTED_CIDRS: trusted, ...extra });
   const now = () => clock;
   const auth = new AuthService({ repos: mdb.repos, hasher: fakeHasher, trustedCidrs: env.trustedCidrs, now });
   app = await buildApp({ env, logger: pino({ level: 'silent' }), db: mdb, auth, now });
@@ -43,7 +42,7 @@ afterEach(async () => {
 describe('cross-site access to a trusted-network master', () => {
   // Task 121: a page on any site the owner visits from the LAN can open ws://<master>/api/v1/events; the trusted
   // network makes it the owner, and WebSockets are not covered by CORS (cross-site WebSocket hijacking).
-  it.fails('rejects a WebSocket upgrade from a foreign Origin (task 121)', async () => {
+  it('rejects a WebSocket upgrade from a foreign Origin (task 121)', async () => {
     await make('127.0.0.1/32');
     const port = await freeTestPort();
     await app!.listen({ port, host: '127.0.0.1' });
@@ -82,7 +81,7 @@ describe('cross-site access to a trusted-network master', () => {
   // Task 122: with DNS rebinding, an attacker domain resolves to the master's LAN address; the browser then treats
   // the master as same-origin with the attacker page, and the trusted network makes every request the owner
   // (e.g. POST /tokens {scope: owner} and read the secret). The Host header is not checked.
-  it.fails('does not grant owner access to a request for a foreign Host (task 122)', async () => {
+  it('does not grant owner access to a request for a foreign Host (task 122)', async () => {
     await make('10.0.1.0/24');
     const res = await app!.inject({
       method: 'GET',
@@ -94,10 +93,79 @@ describe('cross-site access to a trusted-network master', () => {
   });
 });
 
+describe('Host and Origin checks for cookie/trusted callers', () => {
+  const lan = { remoteAddress: '10.0.1.42' } as const;
+
+  it('grants trusted access for IP hosts, localhost and VIBEM_PUBLIC_HOSTS names', async () => {
+    await make('10.0.1.0/24', { VIBEM_PUBLIC_HOSTS: 'myagent.local' });
+    for (const host of ['10.0.1.5:3100', 'localhost:3100', 'myagent.local:3100']) {
+      const res = await app!.inject({ method: 'GET', url: '/api/v1/auth/me', ...lan, headers: { host } });
+      expect(res.json(), host).toMatchObject({ authenticated: true, via: 'trusted' });
+    }
+    const foreign = await app!.inject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      ...lan,
+      headers: { host: 'rebind.evil.example:3100' },
+    });
+    expect(foreign.json()).toMatchObject({ authenticated: false });
+  });
+
+  it('rejects state-changing requests from a foreign Origin, allows same-origin and bearer callers', async () => {
+    await make('10.0.1.0/24');
+    const headers = { host: '10.0.1.5:3100', 'content-type': 'application/json' };
+    const create = (origin: string | undefined, extra: Record<string, string> = {}) =>
+      app!.inject({
+        method: 'POST',
+        url: '/api/v1/tokens',
+        ...lan,
+        headers: { ...headers, ...(origin ? { origin } : {}), ...extra },
+        payload: { scope: 'owner' },
+      });
+    const evil = await create('http://evil.example');
+    expect(evil.statusCode).toBe(403);
+    expect(evil.json().error.code).toBe('forbidden');
+    expect((await create('null')).statusCode).toBe(403);
+    expect((await create('http://10.0.1.5:3100')).statusCode).toBe(201);
+    const noOrigin = await create(undefined);
+    expect(noOrigin.statusCode).toBe(201);
+    const bearer = { authorization: `Bearer ${noOrigin.json().secret as string}` };
+    expect((await create('http://evil.example', bearer)).statusCode).toBe(201);
+  });
+
+  it('rejects logout from a foreign Origin (no body CSRF)', async () => {
+    await make('');
+    const res = await app!.inject({
+      method: 'POST',
+      url: '/api/v1/auth/logout',
+      headers: { origin: 'https://evil.example' },
+    });
+    expect(res.statusCode).toBe(403);
+  });
+
+  it('accepts VIBEM_ALLOWED_ORIGINS (dev server) on a WebSocket upgrade', async () => {
+    await make('127.0.0.1/32', { VIBEM_ALLOWED_ORIGINS: 'http://localhost:5173' });
+    const port = await freeTestPort();
+    await app!.listen({ port, host: '127.0.0.1' });
+    const opened = await new Promise<boolean>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/api/v1/events`, {
+        headers: { origin: 'http://localhost:5173' },
+      });
+      ws.on('open', () => {
+        ws.terminate();
+        resolve(true);
+      });
+      ws.on('unexpected-response', () => resolve(false));
+      ws.on('error', () => resolve(false));
+    });
+    expect(opened).toBe(true);
+  });
+});
+
 describe('session cookie lifetime', () => {
   // Task 123: SPEC §12 promises a 30-day sliding expiry. The server slides `expires_at`, but the cookie's Max-Age is
   // only set at login, so the browser drops the cookie 30 days after login however active the owner is.
-  it.fails('re-issues the session cookie with a fresh Max-Age when the session slides (task 123)', async () => {
+  it('re-issues the session cookie with a fresh Max-Age when the session slides (task 123)', async () => {
     await make('');
     const setup = await app!.inject({ method: 'POST', url: '/api/v1/auth/setup', payload: { password: 'Passw0rd!' } });
     expect(setup.statusCode).toBe(201);
@@ -108,5 +176,10 @@ describe('session cookie lifetime', () => {
     expect(res.json()).toMatchObject({ authenticated: true });
     const refreshed = res.cookies.find((c) => c.name === SESSION_COOKIE);
     expect(refreshed?.maxAge).toBe(Math.floor(SESSION_TTL_MS / 1000));
+    expect(refreshed).toMatchObject({ value: secret, httpOnly: true, sameSite: 'Lax', path: '/' });
+
+    // Within the touch interval nothing slides and no cookie is sent.
+    const again = await app!.inject({ method: 'GET', url: '/api/v1/auth/me', cookies: { [SESSION_COOKIE]: secret } });
+    expect(again.cookies.find((c) => c.name === SESSION_COOKIE)).toBeUndefined();
   });
 });

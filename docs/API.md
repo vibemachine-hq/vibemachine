@@ -19,6 +19,13 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
   (secrets start with `vbm_`). A bearer header always takes precedence and is never widened; an unknown/expired token
   → 401. Scope not allowed → 403 `forbidden`; controller:<project> and run tokens reaching another project's object
   (path `:id`, `?project=`, body `project_id`) → 403, a missing object → 404.
+- Browser checks (requests without a bearer token, incl. WebSocket upgrades): an `Origin` header other than the
+  master's own origin or a `VIBEM_ALLOWED_ORIGINS` entry → 403 `forbidden` (`Origin: null` included); no `Origin` →
+  not checked. Trusted-network access is granted only when `Host` is an IP literal, `localhost` or a
+  `VIBEM_PUBLIC_HOSTS` name (otherwise the request is anonymous). A session whose expiry slides gets a fresh
+  `Set-Cookie: vibem_session` (Max-Age 30 d).
+- Free-text limits (→ 400 `validation_failed`): names (project, token) ≤ 100 chars, titles (task, milestone, inbox,
+  memory) ≤ 200, bodies (descriptions, acceptance items, notes, comments, context) ≤ 65 536.
 - Token creation returns the secret once: `{token, secret}`. Scopes: `owner`, `controller:global`,
   `controller:<project id|slug>` (stored as the ULID), `run:<id>` (dies when the run ends), `node:<id>`, `join`. `GET tasks/next` returns `{task | null, answers}`.
 - Scope letters map to `owner` (O), `controller` / `global_controller` (C), `run` (R), `node` (N), `public` (any).

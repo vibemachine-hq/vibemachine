@@ -16,7 +16,7 @@ import Fastify, {
   type FastifyRequest,
 } from 'fastify';
 import { registerTokenRoutes } from './api/tokens.js';
-import { AuthService, registerAuth, TokenService } from './auth/index.js';
+import { AuthService, BrowserGuard, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase } from './db/index.js';
 import { EventBus, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
@@ -72,7 +72,10 @@ export async function buildApp({
 
   await app.register(
     async (api) => {
-      if (authService) await registerAuth(api, authService, tokenService);
+      if (authService) {
+        const browser = new BrowserGuard({ publicHosts: env.publicHosts, allowedOrigins: env.allowedOrigins });
+        await registerAuth(api, authService, tokenService, browser);
+      }
       if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService);
       if (db && authService) {
         registerEventsWs(api, { bus: events ?? new EventBus({ repos: db.repos, now }), repos: db.repos });

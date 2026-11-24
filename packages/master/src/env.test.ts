@@ -14,7 +14,28 @@ describe('loadEnv', () => {
       shutdownTimeoutMs: 10_000,
       trustedCidrs: [],
       trustedProxies: [],
+      publicHosts: [],
+      allowedOrigins: [],
     });
+  });
+
+  it('reads public hosts and allowed origins, rejecting malformed entries', () => {
+    const env = loadEnv({
+      VIBEM_PUBLIC_HOSTS: 'myagent.local, vibe.example.com',
+      VIBEM_ALLOWED_ORIGINS: 'http://localhost:5173',
+    });
+    expect(env.publicHosts).toEqual(['myagent.local', 'vibe.example.com']);
+    expect(env.allowedOrigins).toEqual(['http://localhost:5173']);
+    try {
+      loadEnv({ VIBEM_PUBLIC_HOSTS: 'https://x.example', VIBEM_ALLOWED_ORIGINS: 'x.example,http://a.example/path' });
+      expect.unreachable();
+    } catch (err) {
+      expect((err as EnvError).problems).toEqual([
+        'VIBEM_PUBLIC_HOSTS: "https://x.example" is not a host name (no scheme, port or path)',
+        'VIBEM_ALLOWED_ORIGINS: "x.example" is not an origin like https://host[:port]',
+        'VIBEM_ALLOWED_ORIGINS: "http://a.example/path" is not an origin like https://host[:port]',
+      ]);
+    }
   });
 
   it('reads VIBEM_* variables', () => {

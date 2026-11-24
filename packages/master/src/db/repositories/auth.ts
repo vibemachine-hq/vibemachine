@@ -94,9 +94,9 @@ export function sessionRepository({ db, newId, now }: RepoContext) {
       return db.select(sessionCols).from(sessions).where(eq(sessions.hash, hash)).get();
     },
 
-    /** Records activity and optionally extends the expiry (sliding sessions). */
-    touch(id: string, expires_at?: string): void {
-      const set = expires_at ? { last_seen_at: now(), expires_at } : { last_seen_at: now() };
+    /** Records activity (at `seen_at`, default now) and optionally extends the expiry (sliding sessions). */
+    touch(id: string, expires_at?: string, seen_at: string = now()): void {
+      const set = expires_at ? { last_seen_at: seen_at, expires_at } : { last_seen_at: seen_at };
       db.update(sessions).set(set).where(eq(sessions.id, id)).run();
     },
 

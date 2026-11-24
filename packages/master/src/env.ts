@@ -1,5 +1,6 @@
 import { join, resolve } from 'node:path';
 import { DEFAULT_PORT, isRole, type Role } from '@vibem/shared';
+import { browserGuardProblems } from './auth/browser.js';
 import { cidrProblems } from './auth/network.js';
 
 export interface MasterEnv {
@@ -16,6 +17,11 @@ export interface MasterEnv {
   trustedCidrs: string[];
   /** `VIBEM_TRUSTED_PROXIES`: reverse proxies whose `X-Forwarded-For` / `-Proto` headers are honoured. */
   trustedProxies: string[];
+  /** `VIBEM_PUBLIC_HOSTS`: host names the master is reached by (trusted-network auto-login works only for these,
+   * IP literals and localhost — DNS rebinding protection, SPEC §12). */
+  publicHosts: string[];
+  /** `VIBEM_ALLOWED_ORIGINS`: extra browser origins allowed to use cookie/trusted access (e.g. a dev server). */
+  allowedOrigins: string[];
 }
 
 export class EnvError extends Error {
@@ -54,6 +60,9 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
   const trustedProxies = parseList(env.VIBEM_TRUSTED_PROXIES);
   for (const p of cidrProblems(trustedCidrs)) problems.push(`VIBEM_TRUSTED_CIDRS: ${p}`);
   for (const p of cidrProblems(trustedProxies)) problems.push(`VIBEM_TRUSTED_PROXIES: ${p}`);
+  const publicHosts = parseList(env.VIBEM_PUBLIC_HOSTS);
+  const allowedOrigins = parseList(env.VIBEM_ALLOWED_ORIGINS);
+  problems.push(...browserGuardProblems(publicHosts, allowedOrigins));
 
   if (problems.length > 0) throw new EnvError(problems);
   const dataDirAbs = resolve(dataDir);
@@ -72,6 +81,8 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     shutdownTimeoutMs,
     trustedCidrs,
     trustedProxies,
+    publicHosts,
+    allowedOrigins,
   };
 }
 

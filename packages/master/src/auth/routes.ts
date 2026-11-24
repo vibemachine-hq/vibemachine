@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiToken } from '@vibem/shared';
 import type { SessionRecord } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import { BrowserGuard } from './browser.js';
 import type { AuthService, NewSession } from './service.js';
 import type { Grant, TokenService } from './tokens.js';
 
@@ -38,12 +39,30 @@ export function bearerSecret(header: string | undefined): string | undefined {
  * Registers cookie parsing, the principal hook and `/auth/*` routes (SPEC §12) on the API scope. Call it inside the
  * `/api/v1` plugin so the hook covers every API route.
  */
-export async function registerAuth(api: FastifyInstance, auth: AuthService, tokens?: TokenService): Promise<void> {
+export async function registerAuth(
+  api: FastifyInstance,
+  auth: AuthService,
+  tokens?: TokenService,
+  browser: BrowserGuard = new BrowserGuard(),
+): Promise<void> {
   await api.register(cookie);
   api.decorateRequest('principal', null);
   api.decorateRequest('invalidToken', false);
 
-  api.addHook('onRequest', async (request) => {
+  const setSessionCookie = (request: FastifyRequest, reply: FastifyReply, secret: string) =>
+    reply.setCookie(SESSION_COOKIE, secret, {
+      path: '/',
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: request.protocol === 'https',
+      maxAge: Math.floor(auth.sessionTtlMs / 1000),
+    });
+
+  // Trusted-network owner access only for requests addressed to the master itself (DNS rebinding, task 122).
+  const trustedOwner = (request: FastifyRequest): boolean =>
+    auth.isTrusted(request.ip) && browser.isKnownHost(request.host);
+
+  api.addHook('onRequest', async (request, reply) => {
     // A bearer token wins and is never widened: a run/controller token from a trusted network stays scoped, and an
     // invalid token leaves the request anonymous. Then an explicit session (so logout/expiry are visible), then the
     // trusted-network check on the client IP (`request.ip` honours X-Forwarded-For only from trusted proxies).
@@ -56,9 +75,17 @@ export async function registerAuth(api: FastifyInstance, auth: AuthService, toke
       request.invalidToken = !found;
       return;
     }
-    const session = auth.resolveSession(request.cookies[SESSION_COOKIE]);
-    if (session) request.principal = { via: 'session', scope: 'owner', grant: OWNER, session };
-    else if (auth.isTrusted(request.ip)) request.principal = { via: 'trusted', scope: 'owner', grant: OWNER };
+    // Without a bearer token the request may come from a browser: a foreign Origin must not ride on the owner's
+    // cookie or trusted network (CSRF, cross-site WebSocket hijacking — WebSockets are not covered by CORS; task 121).
+    if (!browser.isAllowedOrigin(request.headers.origin, request.host, request.protocol)) {
+      throw new HttpError(403, 'forbidden', 'cross-origin request rejected');
+    }
+    const secret = request.cookies[SESSION_COOKIE];
+    const checked = auth.checkSession(secret);
+    if (checked) {
+      request.principal = { via: 'session', scope: 'owner', grant: OWNER, session: checked.session };
+      if (checked.slid && secret) setSessionCookie(request, reply, secret);
+    } else if (trustedOwner(request)) request.principal = { via: 'trusted', scope: 'owner', grant: OWNER };
     else request.principal = null;
   });
 
@@ -76,13 +103,7 @@ export async function registerAuth(api: FastifyInstance, auth: AuthService, toke
   });
 
   const startSession = (request: FastifyRequest, reply: FastifyReply, { secret, session }: NewSession): AuthMe => {
-    reply.setCookie(SESSION_COOKIE, secret, {
-      path: '/',
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: request.protocol === 'https',
-      maxAge: Math.floor(auth.sessionTtlMs / 1000),
-    });
+    setSessionCookie(request, reply, secret);
     request.principal = { via: 'session', scope: 'owner', grant: OWNER, session };
     return me(request.principal);
   };
@@ -112,7 +133,7 @@ export async function registerAuth(api: FastifyInstance, auth: AuthService, toke
   api.post('/auth/logout', async (request, reply): Promise<OkResponse> => {
     auth.logout(request.cookies[SESSION_COOKIE]);
     if (request.principal?.via === 'session') {
-      request.principal = auth.isTrusted(request.ip) ? { via: 'trusted', scope: 'owner', grant: OWNER } : null;
+      request.principal = trustedOwner(request) ? { via: 'trusted', scope: 'owner', grant: OWNER } : null;
     }
     reply.clearCookie(SESSION_COOKIE, { path: '/' });
     return { ok: true };

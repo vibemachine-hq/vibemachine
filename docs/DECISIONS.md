@@ -101,3 +101,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   and `node.heartbeat` are not stored (transcripts have their own storage) and carry the last durable seq.
   Replay and subscription happen in one synchronous step (SQLite and publishing are synchronous), so no event can
   fall between them. `@fastify/websocket` (MIT, on `ws`) is registered on the root app for all WS routes.
+- 2026-11-24 (tasks 121–124): browser hardening for cookie/trusted callers. An unknown `Host` is not rejected (the
+  master must stay reachable under names the owner has not configured yet); it only loses trusted-network auto-login
+  and must log in — DNS rebinding cannot reach the cookie of the real host, so this closes the hole without a
+  hard 421. New env `VIBEM_PUBLIC_HOSTS` (names, no port) and `VIBEM_ALLOWED_ORIGINS` (full origins, for a UI dev
+  server or a separate UI host). Every request without a bearer token that carries a foreign `Origin` is rejected
+  with 403 (all methods and WS upgrades, also anonymous ones such as `/auth/logout`), so CSRF needs no token scheme;
+  same-origin is computed from the request's scheme/host/port as resolved through trusted proxies
+  (`X-Forwarded-Host/-Proto`). The session cookie is re-issued whenever the expiry slides (at most once per touch
+  interval). Free-text inputs got limits: names 100, titles 200, bodies 64 KiB (`TEXT_LIMITS` in shared).

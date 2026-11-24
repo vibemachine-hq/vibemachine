@@ -1,3 +1,4 @@
+export { BrowserGuard, browserGuardProblems, type BrowserGuardOptions } from './browser.js';
 export { cidrProblems, normalizeIp, parseCidr, TrustedNetworks } from './network.js';
 export { argon2idHasher, type PasswordHasher } from './password.js';
 export { LoginRateLimiter, type LoginRateLimitOptions, type RateLimitDecision } from './rate-limit.js';

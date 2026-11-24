@@ -99,6 +99,14 @@ export class AuthService {
 
   /** Resolves a cookie secret to a live session (refreshing it), or undefined. */
   resolveSession(secret: string | undefined): SessionRecord | undefined {
+    return this.checkSession(secret)?.session;
+  }
+
+  /**
+   * Like `resolveSession`, and reports whether the expiry slid on this call — the caller then re-issues the cookie
+   * with a fresh Max-Age so the browser keeps it as long as the server does (task 123).
+   */
+  checkSession(secret: string | undefined): { session: SessionRecord; slid: boolean } | undefined {
     if (!secret) return undefined;
     const session = this.repos.sessions.findByHash(hashSecret(secret));
     if (!session) return undefined;
@@ -109,10 +117,11 @@ export class AuthService {
     }
     if (now - Date.parse(session.last_seen_at) >= SESSION_TOUCH_INTERVAL_MS) {
       const expires_at = new Date(now + this.sessionTtlMs).toISOString();
-      this.repos.sessions.touch(session.id, expires_at);
-      return { ...session, last_seen_at: new Date(now).toISOString(), expires_at };
+      const last_seen_at = new Date(now).toISOString();
+      this.repos.sessions.touch(session.id, expires_at, last_seen_at);
+      return { session: { ...session, last_seen_at, expires_at }, slid: true };
     }
-    return session;
+    return { session, slid: false };
   }
 
   logout(secret: string | undefined): void {
