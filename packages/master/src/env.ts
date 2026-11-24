@@ -1,0 +1,65 @@
+import { resolve } from 'node:path';
+import { DEFAULT_PORT, isRole, type Role } from '@vibem/shared';
+
+export interface MasterEnv {
+  role: Role;
+  dataDir: string;
+  port: number;
+  host: string;
+  logLevel: string;
+  /** Max time for graceful shutdown before the process exits anyway. */
+  shutdownTimeoutMs: number;
+}
+
+export class EnvError extends Error {
+  constructor(public readonly problems: string[]) {
+    super(`invalid environment: ${problems.join('; ')}`);
+    this.name = 'EnvError';
+  }
+}
+
+const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'];
+
+/** Reads the master configuration from environment variables (VIBEM_*). Throws EnvError listing every problem. */
+export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
+  const problems: string[] = [];
+
+  const role = env.VIBEM_ROLE ?? 'master+node';
+  if (!isRole(role)) problems.push(`VIBEM_ROLE must be master, node or master+node (got "${role}")`);
+
+  const port = parseIntVar(env.VIBEM_PORT, DEFAULT_PORT, 'VIBEM_PORT', problems, 1, 65535);
+  const shutdownTimeoutMs = parseIntVar(
+    env.VIBEM_SHUTDOWN_TIMEOUT_MS,
+    10_000,
+    'VIBEM_SHUTDOWN_TIMEOUT_MS',
+    problems,
+    0,
+    600_000,
+  );
+
+  const logLevel = env.VIBEM_LOG_LEVEL ?? 'info';
+  if (!LOG_LEVELS.includes(logLevel)) problems.push(`VIBEM_LOG_LEVEL must be one of ${LOG_LEVELS.join(', ')}`);
+
+  const dataDir = env.VIBEM_DATA_DIR?.trim() || '.data';
+  const host = env.VIBEM_HOST?.trim() || '0.0.0.0';
+
+  if (problems.length > 0) throw new EnvError(problems);
+  return { role: role as Role, dataDir: resolve(dataDir), port, host, logLevel, shutdownTimeoutMs };
+}
+
+function parseIntVar(
+  raw: string | undefined,
+  fallback: number,
+  name: string,
+  problems: string[],
+  min: number,
+  max: number,
+): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    problems.push(`${name} must be an integer in ${min}..${max} (got "${raw}")`);
+    return fallback;
+  }
+  return value;
+}
