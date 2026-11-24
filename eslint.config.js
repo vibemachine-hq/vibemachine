@@ -5,7 +5,7 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['**/dist/**', '**/node_modules/**', '**/coverage/**', '.taskmaster/**', '.legacyagent/**'],
+    ignores: ['.claude/**', '**/dist/**', '**/node_modules/**', '**/coverage/**', '.taskmaster/**', '.legacyagent/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

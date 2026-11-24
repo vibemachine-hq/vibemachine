@@ -37,3 +37,6 @@ test-results/
 !.env.example
 *.sqlite
 *.db
+
+# Claude Code local state (agent worktrees)
+.claude/
