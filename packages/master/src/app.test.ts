@@ -66,7 +66,7 @@ describe('master app', () => {
   it('uses the error format for unknown routes', async () => {
     const res = await (await make()).inject({ method: 'GET', url: '/api/v1/nope' });
     expect(res.statusCode).toBe(404);
-    expect(res.json()).toEqual({ error: { code: 'not_found', message: 'route GET /api/v1/nope not found' } });
+    expect(res.json()).toEqual({ error: { code: 'not_found', message: 'no route for GET request' } });
   });
 
   it('maps HttpError, validation errors and hides internal errors', async () => {
@@ -84,7 +84,7 @@ describe('master app', () => {
 
     const valid = await a.inject({ method: 'POST', url: '/t/valid', payload: {} });
     expect(valid.statusCode).toBe(400);
-    expect(valid.json().error.code).toBe('validation_error');
+    expect(valid.json().error.code).toBe('validation_failed');
 
     const bad = await a.inject({
       method: 'POST',
@@ -97,6 +97,6 @@ describe('master app', () => {
 
     const boom = await a.inject({ method: 'GET', url: '/t/boom' });
     expect(boom.statusCode).toBe(500);
-    expect(boom.json()).toEqual({ error: { code: 'internal_error', message: 'internal server error' } });
+    expect(boom.json()).toEqual({ error: { code: 'internal', message: 'internal server error' } });
   });
 });

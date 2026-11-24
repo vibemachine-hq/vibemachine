@@ -78,7 +78,7 @@ describe('secret redaction on the request path', () => {
   });
 
   // Task 119: the 404 handler strips only a literal '?query'; path segments and %3F-encoded queries are echoed.
-  it.fails('does not echo path secrets in the 404 message (task 119)', async () => {
+  it('does not echo path secrets in the 404 message (task 119)', async () => {
     const { app } = await make();
     for (const url of [`/api/v1/nope%3Ftoken=${secret}`, `/api/v1/${secret}`]) {
       const res = await app.inject({ method: 'GET', url });
@@ -90,7 +90,7 @@ describe('secret redaction on the request path', () => {
 
 describe('error codes', () => {
   // Task 118: master emits validation_error / internal_error / raw Fastify codes (ctp_invalid_json_body).
-  it.fails('error codes are from shared ERROR_CODES (task 118)', async () => {
+  it('error codes are from shared ERROR_CODES (task 118)', async () => {
     const { app } = await make();
     const res = await app.inject({
       method: 'POST',
