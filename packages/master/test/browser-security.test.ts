@@ -1,0 +1,112 @@
+// Browser-facing auth hardening found by the testing session 2026-11-24 (4). Each `it.fails` pins an open bug and
+// must be flipped to `it` by the task that fixes it.
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
+import { buildApp } from '../src/app.js';
+import type { PasswordHasher } from '../src/auth/password.js';
+import { SESSION_COOKIE } from '../src/auth/routes.js';
+import { AuthService, SESSION_TOUCH_INTERVAL_MS, SESSION_TTL_MS } from '../src/auth/service.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { memoryDb } from './db.js';
+import { freeTestPort } from './ports.js';
+
+const fakeHasher: PasswordHasher = {
+  hash: async (p) => `fake:${p}`,
+  verify: async (h, p) => h === `fake:${p}`,
+};
+
+let mdb: MasterDatabase;
+let app: FastifyInstance | undefined;
+let clock = Date.parse('2026-11-24T10:00:00.000Z');
+
+async function make(trusted: string): Promise<FastifyInstance> {
+  const env = loadEnv({ VIBEM_ROLE: 'master', VIBEM_TRUSTED_CIDRS: trusted });
+  const now = () => clock;
+  const auth = new AuthService({ repos: mdb.repos, hasher: fakeHasher, trustedCidrs: env.trustedCidrs, now });
+  app = await buildApp({ env, logger: pino({ level: 'silent' }), db: mdb, auth, now });
+  return app;
+}
+
+beforeEach(() => {
+  mdb = memoryDb();
+  clock = Date.parse('2026-11-24T10:00:00.000Z');
+});
+afterEach(async () => {
+  await app?.close();
+  app = undefined;
+  mdb.close();
+});
+
+describe('cross-site access to a trusted-network master', () => {
+  // Task 121: a page on any site the owner visits from the LAN can open ws://<master>/api/v1/events; the trusted
+  // network makes it the owner, and WebSockets are not covered by CORS (cross-site WebSocket hijacking).
+  it.fails('rejects a WebSocket upgrade from a foreign Origin (task 121)', async () => {
+    await make('127.0.0.1/32');
+    const port = await freeTestPort();
+    await app!.listen({ port, host: '127.0.0.1' });
+    const status = await new Promise<number>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/api/v1/events`, {
+        headers: { origin: 'http://evil.example' },
+      });
+      ws.on('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0));
+      ws.on('open', () => {
+        ws.terminate();
+        resolve(101);
+      });
+      ws.on('error', () => resolve(-1));
+    });
+    expect(status).toBe(403);
+  });
+
+  it('still accepts a same-origin WebSocket upgrade (control)', async () => {
+    await make('127.0.0.1/32');
+    const port = await freeTestPort();
+    await app!.listen({ port, host: '127.0.0.1' });
+    const opened = await new Promise<boolean>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/api/v1/events`, {
+        headers: { origin: `http://127.0.0.1:${port}` },
+      });
+      ws.on('open', () => {
+        ws.terminate();
+        resolve(true);
+      });
+      ws.on('unexpected-response', () => resolve(false));
+      ws.on('error', () => resolve(false));
+    });
+    expect(opened).toBe(true);
+  });
+
+  // Task 122: with DNS rebinding, an attacker domain resolves to the master's LAN address; the browser then treats
+  // the master as same-origin with the attacker page, and the trusted network makes every request the owner
+  // (e.g. POST /tokens {scope: owner} and read the secret). The Host header is not checked.
+  it.fails('does not grant owner access to a request for a foreign Host (task 122)', async () => {
+    await make('10.0.1.0/24');
+    const res = await app!.inject({
+      method: 'GET',
+      url: '/api/v1/tokens',
+      remoteAddress: '10.0.1.42',
+      headers: { host: 'rebind.evil.example:3100' },
+    });
+    expect(res.statusCode).not.toBe(200);
+  });
+});
+
+describe('session cookie lifetime', () => {
+  // Task 123: SPEC §12 promises a 30-day sliding expiry. The server slides `expires_at`, but the cookie's Max-Age is
+  // only set at login, so the browser drops the cookie 30 days after login however active the owner is.
+  it.fails('re-issues the session cookie with a fresh Max-Age when the session slides (task 123)', async () => {
+    await make('');
+    const setup = await app!.inject({ method: 'POST', url: '/api/v1/auth/setup', payload: { password: 'Passw0rd!' } });
+    expect(setup.statusCode).toBe(201);
+    const secret = setup.cookies.find((c) => c.name === SESSION_COOKIE)?.value as string;
+
+    clock += 20 * 24 * 60 * 60_000 + SESSION_TOUCH_INTERVAL_MS; // day 20: still valid, slides
+    const res = await app!.inject({ method: 'GET', url: '/api/v1/auth/me', cookies: { [SESSION_COOKIE]: secret } });
+    expect(res.json()).toMatchObject({ authenticated: true });
+    const refreshed = res.cookies.find((c) => c.name === SESSION_COOKIE);
+    expect(refreshed?.maxAge).toBe(Math.floor(SESSION_TTL_MS / 1000));
+  });
+});
