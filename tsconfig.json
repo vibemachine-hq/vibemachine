@@ -1,0 +1,10 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/shared" },
+    { "path": "packages/agent-adapters" },
+    { "path": "packages/master" },
+    { "path": "packages/node" },
+    { "path": "packages/cli" }
+  ]
+}

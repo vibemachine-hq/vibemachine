@@ -1,0 +1,26 @@
+{
+  "name": "@vibem/cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "vibem CLI",
+  "type": "module",
+  "exports": {
+    ".": {
+      "@vibem/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "bin": {
+    "vibem": "./dist/bin.js"
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@vibem/shared": "workspace:*"
+  }
+}

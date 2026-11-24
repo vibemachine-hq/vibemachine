@@ -1,0 +1,24 @@
+{
+  "name": "@vibem/node",
+  "version": "0.0.0",
+  "private": true,
+  "description": "VibeMachine node daemon: Docker runtime, devices, metrics",
+  "type": "module",
+  "exports": {
+    ".": {
+      "@vibem/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@vibem/shared": "workspace:*",
+    "@vibem/agent-adapters": "workspace:*"
+  }
+}
