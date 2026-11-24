@@ -8,6 +8,7 @@ import { milestoneRepository } from './repositories/milestones.js';
 import { deviceRepository, nodeRepository } from './repositories/nodes.js';
 import { projectRepository } from './repositories/projects.js';
 import { promptRepository } from './repositories/prompts.js';
+import { ownerRepository, sessionRepository } from './repositories/auth.js';
 import { repoRepository } from './repositories/repos.js';
 import { runRepository } from './repositories/runs.js';
 import { mcpCatalogRepository, scheduleRepository } from './repositories/schedules.js';
@@ -25,6 +26,7 @@ export { createIdGenerator, newId, type IdGenerator } from './ids.js';
 export { deriveKeyPrefix, formatTaskKey, KEY_PREFIX_PATTERN, uniqueKeyPrefix } from './keys.js';
 export type { RepoContext } from './repositories/context.js';
 export type * from './repositories/accounts.js';
+export type * from './repositories/auth.js';
 export type * from './repositories/inbox.js';
 export type * from './repositories/memory.js';
 export type * from './repositories/milestones.js';
@@ -58,6 +60,8 @@ export function createRepositories(ctx: RepoContext) {
     apiTokens: apiTokenRepository(ctx),
     schedules: scheduleRepository(ctx),
     mcpCatalog: mcpCatalogRepository(ctx),
+    owner: ownerRepository(ctx),
+    sessions: sessionRepository(ctx),
   };
 }
 

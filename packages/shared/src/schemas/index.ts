@@ -2,6 +2,7 @@ export * from './registry.js';
 export * from './common.js';
 export * from './error.js';
 export * from './system.js';
+export * from './auth.js';
 export * from './project.js';
 export * from './repo.js';
 export * from './task.js';

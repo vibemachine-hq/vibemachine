@@ -22,6 +22,8 @@
     "db:check": "drizzle-kit check"
   },
   "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@node-rs/argon2": "^2.2.2",
     "@vibem/shared": "workspace:*",
     "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.4",

@@ -1,0 +1,120 @@
+/** SPEC §12 owner credentials and login sessions. Hashing happens in the auth service; this layer stores hashes. */
+import { eq, lte } from 'drizzle-orm';
+import { owner, sessions } from '../schema.js';
+import type { RepoContext } from './context.js';
+
+const OWNER_ROW_ID = 1;
+
+export interface OwnerRecord {
+  password_hash: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** The owner password (single row). */
+export function ownerRepository({ db, now }: RepoContext) {
+  return {
+    get(): OwnerRecord | undefined {
+      return db
+        .select({ password_hash: owner.password_hash, created_at: owner.created_at, updated_at: owner.updated_at })
+        .from(owner)
+        .where(eq(owner.id, OWNER_ROW_ID))
+        .get();
+    },
+
+    /** Sets the password only if none is set yet (first-run setup). Returns false when one already exists. */
+    initialize(password_hash: string): boolean {
+      const ts = now();
+      const res = db
+        .insert(owner)
+        .values({ id: OWNER_ROW_ID, password_hash, created_at: ts, updated_at: ts })
+        .onConflictDoNothing()
+        .run();
+      return res.changes === 1;
+    },
+
+    /** Replaces the password hash (password change / reset). */
+    setPassword(password_hash: string): void {
+      const ts = now();
+      db.insert(owner)
+        .values({ id: OWNER_ROW_ID, password_hash, created_at: ts, updated_at: ts })
+        .onConflictDoUpdate({ target: owner.id, set: { password_hash, updated_at: ts } })
+        .run();
+    },
+  };
+}
+
+export interface SessionRecord {
+  id: string;
+  created_at: string;
+  expires_at: string;
+  last_seen_at: string;
+  ip: string | null;
+  user_agent: string | null;
+}
+
+export interface SessionInput {
+  /** SHA-256 of the session secret. */
+  hash: string;
+  expires_at: string;
+  ip?: string | null;
+  user_agent?: string | null;
+}
+
+const sessionCols = {
+  id: sessions.id,
+  created_at: sessions.created_at,
+  expires_at: sessions.expires_at,
+  last_seen_at: sessions.last_seen_at,
+  ip: sessions.ip,
+  user_agent: sessions.user_agent,
+};
+
+/** Owner login sessions, looked up by the hash of the cookie secret. */
+export function sessionRepository({ db, newId, now }: RepoContext) {
+  return {
+    create(input: SessionInput): SessionRecord {
+      const ts = now();
+      return db
+        .insert(sessions)
+        .values({
+          id: newId(),
+          hash: input.hash,
+          created_at: ts,
+          expires_at: input.expires_at,
+          last_seen_at: ts,
+          ip: input.ip ?? null,
+          user_agent: input.user_agent ?? null,
+        })
+        .returning(sessionCols)
+        .get();
+    },
+
+    findByHash(hash: string): SessionRecord | undefined {
+      return db.select(sessionCols).from(sessions).where(eq(sessions.hash, hash)).get();
+    },
+
+    /** Records activity and optionally extends the expiry (sliding sessions). */
+    touch(id: string, expires_at?: string): void {
+      const set = expires_at ? { last_seen_at: now(), expires_at } : { last_seen_at: now() };
+      db.update(sessions).set(set).where(eq(sessions.id, id)).run();
+    },
+
+    delete(id: string): boolean {
+      return db.delete(sessions).where(eq(sessions.id, id)).run().changes > 0;
+    },
+
+    /** Logs out everywhere (password change). Returns the number of sessions removed. */
+    deleteAll(): number {
+      return db.delete(sessions).run().changes;
+    },
+
+    /** Removes sessions that expired at or before `at` (default now). */
+    deleteExpired(at: string = now()): number {
+      return db.delete(sessions).where(lte(sessions.expires_at, at)).run().changes;
+    },
+  };
+}
+
+export type OwnerRepository = ReturnType<typeof ownerRepository>;
+export type SessionRepository = ReturnType<typeof sessionRepository>;

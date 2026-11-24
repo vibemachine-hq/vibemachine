@@ -1,0 +1,124 @@
+import { createHash, randomBytes } from 'node:crypto';
+import type { Repositories, SessionRecord } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import { argon2idHasher, type PasswordHasher } from './password.js';
+import { LoginRateLimiter } from './rate-limit.js';
+
+export const SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
+/** Sessions are refreshed (last_seen + sliding expiry) at most this often, so reads don't write on every request. */
+export const SESSION_TOUCH_INTERVAL_MS = 60_000;
+
+export interface AuthServiceOptions {
+  repos: Pick<Repositories, 'owner' | 'sessions'>;
+  hasher?: PasswordHasher;
+  limiter?: LoginRateLimiter;
+  /** Clock in ms (tests). */
+  now?: () => number;
+  sessionTtlMs?: number;
+}
+
+export interface ClientInfo {
+  ip: string;
+  userAgent?: string | undefined;
+}
+
+export interface NewSession {
+  /** Cookie value; only its SHA-256 is stored. */
+  secret: string;
+  session: SessionRecord;
+}
+
+/** SHA-256 hex of a session/token secret (high-entropy secrets need no slow hash). */
+export function hashSecret(secret: string): string {
+  return createHash('sha256').update(secret).digest('hex');
+}
+
+/** Owner password and cookie sessions (SPEC §12). Throws HttpError for API-visible failures. */
+export class AuthService {
+  private readonly repos: AuthServiceOptions['repos'];
+  private readonly hasher: PasswordHasher;
+  private readonly limiter: LoginRateLimiter;
+  private readonly now: () => number;
+  readonly sessionTtlMs: number;
+  /** Logins are serialised per process so parallel guesses cannot outrun the failure counter. */
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(opts: AuthServiceOptions) {
+    this.repos = opts.repos;
+    this.hasher = opts.hasher ?? argon2idHasher;
+    this.now = opts.now ?? Date.now;
+    this.limiter = opts.limiter ?? new LoginRateLimiter({ now: this.now });
+    this.sessionTtlMs = opts.sessionTtlMs ?? SESSION_TTL_MS;
+  }
+
+  setupRequired(): boolean {
+    return this.repos.owner.get() === undefined;
+  }
+
+  /** First-run setup: sets the password if none exists yet and opens a session. */
+  async setup(password: string, client: ClientInfo): Promise<NewSession> {
+    if (!this.setupRequired()) throw HttpError.conflict('owner password is already set');
+    const hash = await this.hasher.hash(password);
+    // A concurrent setup may have won while hashing; the insert only succeeds once.
+    if (!this.repos.owner.initialize(hash)) throw HttpError.conflict('owner password is already set');
+    return this.openSession(client);
+  }
+
+  async login(password: string, client: ClientInfo): Promise<NewSession> {
+    const run = this.queue.then(() => this.loginNow(password, client));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async loginNow(password: string, client: ClientInfo): Promise<NewSession> {
+    const decision = this.limiter.check(client.ip);
+    if (!decision.allowed) {
+      throw new HttpError(429, 'rate_limited', 'too many failed logins; try again later', {
+        retry_after_s: decision.retryAfterS,
+      });
+    }
+    const owner = this.repos.owner.get();
+    if (!owner) throw HttpError.conflict('owner password is not set; use /auth/setup', { reason: 'setup_required' });
+    if (!(await this.hasher.verify(owner.password_hash, password))) {
+      this.limiter.fail(client.ip);
+      throw new HttpError(401, 'unauthorized', 'wrong password');
+    }
+    this.limiter.succeed(client.ip);
+    return this.openSession(client);
+  }
+
+  /** Resolves a cookie secret to a live session (refreshing it), or undefined. */
+  resolveSession(secret: string | undefined): SessionRecord | undefined {
+    if (!secret) return undefined;
+    const session = this.repos.sessions.findByHash(hashSecret(secret));
+    if (!session) return undefined;
+    const now = this.now();
+    if (Date.parse(session.expires_at) <= now) {
+      this.repos.sessions.delete(session.id);
+      return undefined;
+    }
+    if (now - Date.parse(session.last_seen_at) >= SESSION_TOUCH_INTERVAL_MS) {
+      const expires_at = new Date(now + this.sessionTtlMs).toISOString();
+      this.repos.sessions.touch(session.id, expires_at);
+      return { ...session, last_seen_at: new Date(now).toISOString(), expires_at };
+    }
+    return session;
+  }
+
+  logout(secret: string | undefined): void {
+    const session = secret ? this.repos.sessions.findByHash(hashSecret(secret)) : undefined;
+    if (session) this.repos.sessions.delete(session.id);
+  }
+
+  private openSession(client: ClientInfo): NewSession {
+    this.repos.sessions.deleteExpired(new Date(this.now()).toISOString());
+    const secret = randomBytes(32).toString('base64url');
+    const session = this.repos.sessions.create({
+      hash: hashSecret(secret),
+      expires_at: new Date(this.now() + this.sessionTtlMs).toISOString(),
+      ip: client.ip,
+      user_agent: client.userAgent?.slice(0, 512) ?? null,
+    });
+    return { secret, session };
+  }
+}

@@ -116,7 +116,8 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | GET | /search `?q&types` | O C | `vibem search "<q>"` |
 | GET | /health · /version (`{version, protocol, api}`) | any | `vibem status` |
 | GET | /openapi.json (OpenAPI 3.1 of this API) | any | — |
-| POST/DELETE | /auth/login · /auth/logout, GET /auth/me | — | `vibem login` |
+| GET | /auth/me → `{setup_required, authenticated, via, scope, expires_at}` | any | `vibem status` |
+| POST | /auth/setup `{password}` (first run only, 409 afterwards) · /auth/login `{password}` (rate limited, 429) · /auth/logout — set/clear the `vibem_session` cookie | any | `vibem login` |
 | POST | /push/subscribe | O | — |
 
 ## WebSocket events

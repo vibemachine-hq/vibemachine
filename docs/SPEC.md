@@ -208,7 +208,8 @@ controller), created_at, superseded_by`.
 `prompt_versions`), `config` (global json, single row), `secrets` (keyed by name; encrypted value stored opaque, scoped
 to projects), `events` (activity/audit log; integer `seq` cursor + ULID id; no FK so it outlives deleted projects),
 `push_subscriptions` (unique endpoint), `api_tokens` (hash, scope, expiry), `schedules` (cron tasks), `mcp_catalog`
-(keyed by server name).
+(keyed by server name), `owner` (single row: argon2id password hash), `sessions` (owner login sessions: secret hash,
+expiry, last seen, ip, user agent).
 
 ## 5. Configuration
 
@@ -338,9 +339,10 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   Per-type routing, quiet hours with morning digest, urgent bypass.
 
 ## 12. Security
-- Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax). **Trusted networks** (`trusted_cidrs`,
+- Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax; 30-day sliding expiry; only its hash is
+  stored). The password is set on first run (`POST /auth/setup`, allowed only while none exists). **Trusted networks** (`trusted_cidrs`,
   e.g. LAN + VPN subnet): automatic owner session without password. `X-Forwarded-For` is honoured only from
-  `trusted_proxies`. Login rate limiting.
+  `trusted_proxies`. Login rate limiting (5 failures per IP per 15 min → 429).
 - API tokens (hashed): `owner`, `controller:<project>|global`, `run:<id>` (expires at run end, project-scoped),
   `node:<id>`. Every endpoint declares allowed scopes.
 - Secrets vault: AES-256-GCM with a master key from env/docker secret; secrets scoped to projects; injected only

@@ -1,0 +1,248 @@
+import { pino } from 'pino';
+import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import { buildApp } from '../app.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { argon2idHasher, type PasswordHasher } from './password.js';
+import { LoginRateLimiter } from './rate-limit.js';
+import { SESSION_COOKIE } from './routes.js';
+import { AuthService, SESSION_TTL_MS } from './service.js';
+
+/** Fast fake: these tests exercise the flow; the argon2id test at the bottom covers the real hasher. */
+const fakeHasher: PasswordHasher = {
+  hash: async (p) => `fake:${p}`,
+  verify: async (h, p) => h === `fake:${p}`,
+};
+
+const PASSWORD = 'correct horse battery';
+let mdb: MasterDatabase;
+let app: FastifyInstance | undefined;
+let clock: number;
+
+async function make(limiter?: LoginRateLimiter): Promise<FastifyInstance> {
+  const now = () => clock;
+  const auth = new AuthService({ repos: mdb.repos, hasher: fakeHasher, now, ...(limiter ? { limiter } : {}) });
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db: mdb,
+    auth,
+    now,
+  });
+  return app;
+}
+
+beforeEach(() => {
+  clock = Date.parse('2026-11-24T10:00:00.000Z');
+  mdb = memoryDb();
+});
+afterEach(async () => {
+  await app?.close();
+  app = undefined;
+  mdb.close();
+});
+
+function sessionCookie(res: LightMyRequestResponse) {
+  return res.cookies.find((c) => c.name === SESSION_COOKIE);
+}
+
+function post(url: string, payload?: object, cookie?: string, ip = '10.0.0.5') {
+  return app!.inject({
+    method: 'POST',
+    url: `/api/v1${url}`,
+    remoteAddress: ip,
+    ...(payload ? { payload } : {}),
+    ...(cookie !== undefined ? { cookies: { [SESSION_COOKIE]: cookie } } : {}),
+  });
+}
+
+function me(cookie?: string) {
+  return app!.inject({
+    method: 'GET',
+    url: '/api/v1/auth/me',
+    ...(cookie !== undefined ? { cookies: { [SESSION_COOKIE]: cookie } } : {}),
+  });
+}
+
+describe('first-run setup', () => {
+  it('reports setup_required until a password is set, then logs the owner in', async () => {
+    await make();
+    expect((await me()).json()).toEqual({
+      setup_required: true,
+      authenticated: false,
+      via: null,
+      scope: null,
+      expires_at: null,
+    });
+
+    const res = await post('/auth/setup', { password: PASSWORD });
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({ setup_required: false, authenticated: true, via: 'session', scope: 'owner' });
+    const c = sessionCookie(res);
+    expect(c).toMatchObject({ httpOnly: true, sameSite: 'Lax', path: '/', maxAge: SESSION_TTL_MS / 1000 });
+    // Plain http (LAN without TLS) must keep working, so the cookie is only Secure over https.
+    expect(c?.secure).toBeFalsy();
+
+    const after = await me(c?.value);
+    expect(after.json()).toMatchObject({ setup_required: false, authenticated: true, scope: 'owner' });
+    expect(mdb.repos.owner.get()?.password_hash).toBe(`fake:${PASSWORD}`);
+  });
+
+  it('refuses a second setup (409) and does not change the password', async () => {
+    await make();
+    await post('/auth/setup', { password: PASSWORD });
+    const res = await post('/auth/setup', { password: 'attacker password' });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe('conflict');
+    expect(sessionCookie(res)).toBeUndefined();
+    expect(mdb.repos.owner.get()?.password_hash).toBe(`fake:${PASSWORD}`);
+  });
+
+  it('only one of two concurrent setups wins', async () => {
+    await make();
+    const [a, b] = await Promise.all([
+      post('/auth/setup', { password: 'password-a' }),
+      post('/auth/setup', { password: 'password-b' }),
+    ]);
+    expect([a.statusCode, b.statusCode].sort()).toEqual([201, 409]);
+  });
+
+  it('validates the password without echoing it', async () => {
+    await make();
+    const res = await post('/auth/setup', { password: 'shrt123' });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe('validation_failed');
+    expect(res.body).not.toContain('shrt123');
+    expect((await post('/auth/setup', {})).statusCode).toBe(400);
+    expect((await post('/auth/setup')).statusCode).toBe(400);
+    expect(mdb.repos.owner.get()).toBeUndefined();
+  });
+
+  it('login before setup answers 409 setup_required', async () => {
+    await make();
+    const res = await post('/auth/login', { password: PASSWORD });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.details).toEqual({ reason: 'setup_required' });
+  });
+});
+
+describe('login and logout', () => {
+  beforeEach(async () => {
+    await make();
+    await post('/auth/setup', { password: PASSWORD });
+  });
+
+  it('logs in with the right password and sets a fresh session cookie', async () => {
+    const res = await post('/auth/login', { password: PASSWORD });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ authenticated: true, via: 'session', scope: 'owner' });
+    const c = sessionCookie(res);
+    expect(c?.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect((await me(c?.value)).json().authenticated).toBe(true);
+  });
+
+  it('rejects a wrong password with 401 and no cookie', async () => {
+    const res = await post('/auth/login', { password: 'wrong password' });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.code).toBe('unauthorized');
+    expect(sessionCookie(res)).toBeUndefined();
+  });
+
+  it('stores only the hash of the session secret', async () => {
+    const c = sessionCookie(await post('/auth/login', { password: PASSWORD }));
+    const rows = mdb.sqlite.prepare('select hash from sessions').all() as { hash: string }[];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) {
+      expect(r.hash).toMatch(/^[0-9a-f]{64}$/);
+      expect(r.hash).not.toBe(c?.value);
+    }
+  });
+
+  it('logout ends the session and clears the cookie', async () => {
+    const c = sessionCookie(await post('/auth/login', { password: PASSWORD }))?.value;
+    const res = await post('/auth/logout', undefined, c);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: true });
+    expect(sessionCookie(res)?.value).toBe('');
+    expect((await me(c)).json().authenticated).toBe(false);
+    // Logging out without a session is harmless.
+    expect((await post('/auth/logout')).statusCode).toBe(200);
+  });
+
+  it('ignores unknown cookies', async () => {
+    expect((await me('not-a-session')).json().authenticated).toBe(false);
+    expect((await me('')).json().authenticated).toBe(false);
+  });
+
+  it('slides active sessions and expires idle ones', async () => {
+    const c = sessionCookie(await post('/auth/login', { password: PASSWORD }))?.value;
+    const first = (await me(c)).json().expires_at as string;
+    clock += SESSION_TTL_MS / 2;
+    const slid = (await me(c)).json();
+    expect(slid.authenticated).toBe(true);
+    expect(Date.parse(slid.expires_at)).toBeGreaterThan(Date.parse(first));
+    clock += SESSION_TTL_MS + 1;
+    expect((await me(c)).json().authenticated).toBe(false);
+  });
+});
+
+describe('login rate limiting', () => {
+  beforeEach(async () => {
+    await make(new LoginRateLimiter({ maxFailures: 3, windowMs: 60_000, now: () => clock }));
+    await post('/auth/setup', { password: PASSWORD });
+  });
+
+  it('blocks an IP after repeated failures, even with the right password, until the window passes', async () => {
+    for (let i = 0; i < 3; i++) expect((await post('/auth/login', { password: `wrong-${i}-xx` })).statusCode).toBe(401);
+    const blocked = await post('/auth/login', { password: PASSWORD });
+    expect(blocked.statusCode).toBe(429);
+    expect(blocked.json().error.code).toBe('rate_limited');
+    expect(blocked.headers['retry-after']).toBe('60');
+    expect(sessionCookie(blocked)).toBeUndefined();
+
+    // Another client is not affected.
+    expect((await post('/auth/login', { password: PASSWORD }, undefined, '10.0.0.9')).statusCode).toBe(200);
+
+    clock += 60_001;
+    expect((await post('/auth/login', { password: PASSWORD })).statusCode).toBe(200);
+  });
+
+  it('a success resets the failure count', async () => {
+    for (let i = 0; i < 2; i++) await post('/auth/login', { password: 'wrong password' });
+    expect((await post('/auth/login', { password: PASSWORD })).statusCode).toBe(200);
+    for (let i = 0; i < 2; i++) await post('/auth/login', { password: 'wrong password' });
+    expect((await post('/auth/login', { password: PASSWORD })).statusCode).toBe(200);
+  });
+
+  it('parallel guesses cannot exceed the limit', async () => {
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => post('/auth/login', { password: `guess-${i}-xxxx` })),
+    );
+    const codes = results.map((r) => r.statusCode);
+    expect(codes.filter((c) => c === 401)).toHaveLength(3);
+    expect(codes.filter((c) => c === 429)).toHaveLength(5);
+  });
+});
+
+describe('LoginRateLimiter', () => {
+  it('caps the number of tracked keys', () => {
+    const limiter = new LoginRateLimiter({ maxFailures: 1, maxKeys: 2, now: () => 0 });
+    limiter.fail('a');
+    limiter.fail('b');
+    limiter.fail('c');
+    expect(limiter.check('a').allowed).toBe(true);
+    expect(limiter.check('c').allowed).toBe(false);
+  });
+});
+
+describe('argon2id hasher', () => {
+  it('hashes with argon2id and verifies', async () => {
+    const h = await argon2idHasher.hash(PASSWORD);
+    expect(h).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/);
+    expect(await argon2idHasher.verify(h, PASSWORD)).toBe(true);
+    expect(await argon2idHasher.verify(h, 'wrong password')).toBe(false);
+    expect(await argon2idHasher.verify('garbage', PASSWORD)).toBe(false);
+  });
+});

@@ -1,0 +1,12 @@
+export { argon2idHasher, type PasswordHasher } from './password.js';
+export { LoginRateLimiter, type LoginRateLimitOptions, type RateLimitDecision } from './rate-limit.js';
+export { registerAuth, SESSION_COOKIE, type Principal } from './routes.js';
+export {
+  AuthService,
+  hashSecret,
+  SESSION_TOUCH_INTERVAL_MS,
+  SESSION_TTL_MS,
+  type AuthServiceOptions,
+  type ClientInfo,
+  type NewSession,
+} from './service.js';

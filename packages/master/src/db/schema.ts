@@ -416,3 +416,30 @@ export const mcpCatalog = sqliteTable('mcp_catalog', {
   needs_secret: text('needs_secret'),
   default_modes: json<WorkMode[]>('default_modes').notNull(),
 });
+
+/** SPEC §12 owner credentials: one row (id = 1) holding the argon2id hash of the owner password. */
+export const owner = sqliteTable(
+  'owner',
+  {
+    id: integer('id').primaryKey(),
+    password_hash: text('password_hash').notNull(),
+    created_at: text('created_at').notNull(),
+    updated_at: text('updated_at').notNull(),
+  },
+  () => [check('owner_single_row_ck', sql`id = 1`)],
+);
+
+/** SPEC §12 owner login sessions (cookie). Only the SHA-256 of the session secret is stored. */
+export const sessions = sqliteTable(
+  'sessions',
+  {
+    id: text('id').primaryKey(),
+    hash: text('hash').notNull().unique(),
+    created_at: text('created_at').notNull(),
+    expires_at: text('expires_at').notNull(),
+    last_seen_at: text('last_seen_at').notNull(),
+    ip: text('ip'),
+    user_agent: text('user_agent'),
+  },
+  (t) => [index('sessions_expires_idx').on(t.expires_at)],
+);

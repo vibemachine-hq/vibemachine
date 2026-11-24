@@ -63,5 +63,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `prompt_versions` table, `events.seq` as the integer cursor. Enum values are not CHECK-constrained in SQL (zod
   validates at the API boundary); FKs cascade from projects/nodes/prompts and set null for optional links (milestone,
   parent task, node/account of a run, device lock, superseded memory). Repositories return the shared zod shapes
-  (plus `key_prefix` / run `created_at`). The Dockerfile prunes better-sqlite3 sources/other-platform prebuilds and
+  (`key_prefix` / run `created_at` were added to them in task 120). The Dockerfile prunes better-sqlite3 sources/other-platform prebuilds and
   drizzle-orm maps/CJS/typings from the master bundle (~73 MB → ~10 MB added) to stay within the 400 MB image budget.
+- 2026-11-24 (task 120): vitest resolves workspace packages to their **sources** in the SSR environment too
+  (`ssr.resolve.conditions` with `@vibem/source` in `vitest.config.ts`); before, master tests silently ran against a
+  stale `packages/shared/dist`.
+- 2026-11-24 (task 10): owner auth details not fixed by SPEC §12: first run uses **`POST /auth/setup {password}`**
+  (public, only while no password exists; 409 afterwards; it opens a session). Logout is `POST /auth/logout`.
+  `GET /auth/me` is public and returns `{setup_required, authenticated, via, scope, expires_at}`. Password 8–1024
+  chars, argon2id via `@node-rs/argon2` (19 MiB, t=2, p=1). Session cookie `vibem_session` (HttpOnly, SameSite=Lax,
+  Path=/, Secure only over https so LAN http keeps working), 30-day sliding expiry, only the SHA-256 of the 32-byte
+  secret is stored (`sessions` table; password hash in the single-row `owner` table). Login rate limit: 5 failures per
+  IP within 15 min → 429 `rate_limited` with `Retry-After`; logins are serialised so parallel guesses cannot outrun
+  it; in memory (reset on restart). Before setup, anyone who can reach the master can claim it — first-run setup is
+  expected right after install (task 11 trusted networks / deployment docs should say so).

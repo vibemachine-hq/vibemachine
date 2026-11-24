@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Account } from '../schemas/account.js';
+import { AuthMe, AuthPasswordBody } from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, Ulid } from '../schemas/common.js';
 import { described } from '../schemas/registry.js';
 import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
@@ -57,7 +58,7 @@ const PUBLIC = 'public';
  * The REST endpoint registry. Keys are operation ids. The master registers its Fastify routes from it, the OpenAPI
  * document and the typed client are derived from it. Not yet listed (added with their tasks): project config,
  * prompts, chats/controllers, run transcript/takeover/input, node admin and join, devices, accounts write, usage,
- * global config, MCP, secrets, schedules, import, backup, search, auth, push.
+ * global config, MCP, secrets, schedules, import, backup, search, push.
  */
 export const routes = defineRoutes({
   // ── System ────────────────────────────────────────────────────────────────
@@ -76,6 +77,44 @@ export const routes = defineRoutes({
     tags: ['system'],
     scopes: [PUBLIC],
     response: VersionInfo,
+  },
+
+  // ── Auth (SPEC §12) ───────────────────────────────────────────────────────
+  // Public: they establish or report the caller's identity. Setup and login set the HttpOnly session cookie.
+  getAuthMe: {
+    method: 'GET',
+    path: '/auth/me',
+    summary: 'Current caller and whether first-run setup is pending',
+    tags: ['auth'],
+    scopes: [PUBLIC],
+    response: AuthMe,
+  },
+  authSetup: {
+    method: 'POST',
+    path: '/auth/setup',
+    summary: 'First-run setup: set the owner password and log in (409 once a password exists)',
+    tags: ['auth'],
+    scopes: [PUBLIC],
+    body: AuthPasswordBody,
+    response: AuthMe,
+    status: 201,
+  },
+  authLogin: {
+    method: 'POST',
+    path: '/auth/login',
+    summary: 'Owner login with the password; sets the session cookie (rate limited)',
+    tags: ['auth'],
+    scopes: [PUBLIC],
+    body: AuthPasswordBody,
+    response: AuthMe,
+  },
+  authLogout: {
+    method: 'POST',
+    path: '/auth/logout',
+    summary: 'End the current owner session and clear the cookie',
+    tags: ['auth'],
+    scopes: [PUBLIC],
+    response: OkResponse,
   },
 
   // ── Projects ──────────────────────────────────────────────────────────────
