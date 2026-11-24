@@ -13,9 +13,25 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
 ```
 
 ## Commands
-- pnpm via corepack (`corepack enable --install-directory ~/.local/bin` if `pnpm` is missing; no sudo needed).
-- Quality gate (once it exists): `scripts/gate.sh` = lint + typecheck + unit tests + licence check + build.
-- Targeted tests before each commit (`pnpm --filter <pkg> test -- <file>`), full gate once at the end of a session.
+- pnpm via corepack (`corepack enable --install-directory ~/.local/bin` if `pnpm` is missing; no sudo needed). Node 22.
+- Quality gate: `scripts/gate.sh` = install (frozen lockfile) + prettier check + lint + typecheck + unit tests +
+  licence check + build (`--fast` skips the build). It runs every step and prints a summary; must be green before push.
+- Single steps: `pnpm build` · `pnpm test` (vitest, root `vitest.config.ts`) · `pnpm lint` · `pnpm typecheck` ·
+  `pnpm format` / `pnpm format:check` · `pnpm license:check`.
+- Targeted tests before each commit (`pnpm vitest run packages/<pkg>` or a single file), full gate once at the end of
+  a session.
+
+## Development rules
+- TypeScript strict, ESM, `NodeNext` modules (relative imports end in `.js`). Packages export a `@vibem/source`
+  condition pointing at `src/index.ts`, so vitest/vite run on sources without a build; `tsc -b` uses `dist/`.
+- Tests live next to the code (`src/**/*.test.ts`); helpers for tests in `packages/<pkg>/test/`.
+- Every external dependency (Docker, git provider, provider CLIs, clock, node transport) sits behind an interface
+  with a fake for unit tests. Tests never spend provider limits.
+- Servers in tests bind ports 3101–3119 only (`freeTestPort()` in `packages/master/test/ports.ts`).
+- Pi limits: builds with `-j2` / `--workspace-concurrency=2`, vitest at most 3 workers, memory limit on every
+  container, tear test stacks down, `df -h /` before big image builds.
+- New dependencies must be permissive (see `scripts/license-policy.json`, `CONTRIBUTING.md`).
+- `AGENTS.md` is a symlink to this file (for Codex).
 
 ## Hard rules
 1. **Coexistence.** AgentWebUI (`agentwebui.service`, port 3001) and LegacyAgent (`legacyagent*` units,
