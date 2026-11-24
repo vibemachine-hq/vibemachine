@@ -14,6 +14,7 @@ import Fastify, {
   type FastifyReply,
   type FastifyRequest,
 } from 'fastify';
+import type { MasterDatabase } from './db/index.js';
 import type { MasterEnv } from './env.js';
 import { installErrorHandlers } from './errors.js';
 import { redactUrl } from './redact.js';
@@ -21,6 +22,8 @@ import { redactUrl } from './redact.js';
 export interface AppDeps {
   env: MasterEnv;
   logger: FastifyBaseLogger;
+  /** Database with repositories; routes added in M1 use `db.repos` (no SQL in routes). */
+  db?: MasterDatabase;
   /** Injectable clock for tests. */
   now?: () => number;
 }

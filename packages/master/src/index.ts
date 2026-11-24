@@ -1,4 +1,5 @@
 export { buildApp, type AppDeps } from './app.js';
+export * from './db/index.js';
 export { EnvError, loadEnv, type MasterEnv } from './env.js';
 export { errorBody, HttpError, installErrorHandlers, type ErrorBody } from './errors.js';
 export { createLogger } from './logger.js';

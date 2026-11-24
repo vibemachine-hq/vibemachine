@@ -1,0 +1,92 @@
+import { openDatabase, type DatabaseHandle, type OpenDatabaseOptions } from './database.js';
+import { createIdGenerator, type IdGenerator } from './ids.js';
+import { accountRepository } from './repositories/accounts.js';
+import type { RepoContext } from './repositories/context.js';
+import { inboxRepository } from './repositories/inbox.js';
+import { memoryRepository } from './repositories/memory.js';
+import { milestoneRepository } from './repositories/milestones.js';
+import { deviceRepository, nodeRepository } from './repositories/nodes.js';
+import { projectRepository } from './repositories/projects.js';
+import { promptRepository } from './repositories/prompts.js';
+import { repoRepository } from './repositories/repos.js';
+import { runRepository } from './repositories/runs.js';
+import { mcpCatalogRepository, scheduleRepository } from './repositories/schedules.js';
+import {
+  apiTokenRepository,
+  configRepository,
+  eventRepository,
+  pushSubscriptionRepository,
+  secretRepository,
+} from './repositories/system.js';
+import { taskRepository } from './repositories/tasks.js';
+
+export { MIGRATIONS_DIR, openDatabase, runMigrations, type Db, type DatabaseHandle } from './database.js';
+export { createIdGenerator, newId, type IdGenerator } from './ids.js';
+export { deriveKeyPrefix, formatTaskKey, KEY_PREFIX_PATTERN, uniqueKeyPrefix } from './keys.js';
+export type { RepoContext } from './repositories/context.js';
+export type * from './repositories/accounts.js';
+export type * from './repositories/inbox.js';
+export type * from './repositories/memory.js';
+export type * from './repositories/milestones.js';
+export type * from './repositories/nodes.js';
+export type * from './repositories/projects.js';
+export type * from './repositories/prompts.js';
+export type * from './repositories/repos.js';
+export type * from './repositories/runs.js';
+export type * from './repositories/schedules.js';
+export type * from './repositories/system.js';
+export type * from './repositories/tasks.js';
+
+/** Typed data access for the master; routes use these instead of SQL. */
+export function createRepositories(ctx: RepoContext) {
+  return {
+    projects: projectRepository(ctx),
+    repos: repoRepository(ctx),
+    milestones: milestoneRepository(ctx),
+    tasks: taskRepository(ctx),
+    inbox: inboxRepository(ctx),
+    runs: runRepository(ctx),
+    nodes: nodeRepository(ctx),
+    devices: deviceRepository(ctx),
+    accounts: accountRepository(ctx),
+    memory: memoryRepository(ctx),
+    prompts: promptRepository(ctx),
+    config: configRepository(ctx),
+    secrets: secretRepository(ctx),
+    events: eventRepository(ctx),
+    pushSubscriptions: pushSubscriptionRepository(ctx),
+    apiTokens: apiTokenRepository(ctx),
+    schedules: scheduleRepository(ctx),
+    mcpCatalog: mcpCatalogRepository(ctx),
+  };
+}
+
+export type Repositories = ReturnType<typeof createRepositories>;
+
+export interface MasterDatabase extends DatabaseHandle {
+  repos: Repositories;
+  /** Runs `fn` in one SQLite transaction (better-sqlite3 is synchronous, so `fn` must be too). */
+  transaction: <T>(fn: () => T) => T;
+}
+
+export interface CreateMasterDatabaseOptions extends OpenDatabaseOptions {
+  /** Clock in ms (tests). */
+  clock?: () => number;
+  newId?: IdGenerator;
+}
+
+/** Opens the database, applies migrations and builds the repositories. */
+export function createMasterDatabase(opts: CreateMasterDatabaseOptions): MasterDatabase {
+  const handle = openDatabase(opts);
+  const clock = opts.clock ?? Date.now;
+  const ctx: RepoContext = {
+    db: handle.db,
+    newId: opts.newId ?? createIdGenerator(clock),
+    now: () => new Date(clock()).toISOString(),
+  };
+  return {
+    ...handle,
+    repos: createRepositories(ctx),
+    transaction: (fn) => handle.sqlite.transaction(fn)(),
+  };
+}

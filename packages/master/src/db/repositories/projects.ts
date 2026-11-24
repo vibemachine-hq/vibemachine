@@ -1,0 +1,119 @@
+import type { JsonObject, Project, ProjectStatus } from '@vibem/shared';
+import { asc, eq, or } from 'drizzle-orm';
+import { deriveKeyPrefix, KEY_PREFIX_PATTERN, uniqueKeyPrefix } from '../keys.js';
+import { projects } from '../schema.js';
+import { defined, hasKeys, type RepoContext } from './context.js';
+
+/** Project as stored: the API shape plus its immutable task key prefix. */
+export type ProjectRecord = Project & { key_prefix: string };
+
+export interface ProjectInput {
+  slug: string;
+  name: string;
+  description?: string;
+  status?: ProjectStatus;
+  priority?: number;
+  config_overrides?: JsonObject;
+  definition_of_done?: string;
+  /** Explicit task key prefix; derived from the slug when omitted (see `deriveKeyPrefix`). */
+  key_prefix?: string;
+}
+
+/** The slug and key prefix are immutable. */
+export type ProjectUpdate = Partial<
+  Pick<Project, 'name' | 'description' | 'status' | 'priority' | 'config_overrides' | 'definition_of_done'>
+>;
+
+export interface ProjectListFilter {
+  status?: ProjectStatus;
+}
+
+function toRecord(row: typeof projects.$inferSelect): ProjectRecord {
+  const { task_counter: _counter, ...rest } = row;
+  return rest;
+}
+
+export function projectRepository({ db, newId, now }: RepoContext) {
+  return {
+    create(input: ProjectInput): ProjectRecord {
+      return db.transaction((tx) => {
+        let keyPrefix: string;
+        if (input.key_prefix !== undefined) {
+          if (!KEY_PREFIX_PATTERN.test(input.key_prefix)) throw new Error(`invalid key prefix "${input.key_prefix}"`);
+          keyPrefix = input.key_prefix;
+        } else {
+          const taken = new Set(
+            tx
+              .select({ p: projects.key_prefix })
+              .from(projects)
+              .all()
+              .map((r) => r.p),
+          );
+          keyPrefix = uniqueKeyPrefix(deriveKeyPrefix(input.slug, input.name), taken);
+        }
+        const row = tx
+          .insert(projects)
+          .values({
+            id: newId(),
+            slug: input.slug,
+            key_prefix: keyPrefix,
+            name: input.name,
+            description: input.description ?? '',
+            status: input.status ?? 'active',
+            priority: input.priority ?? 0,
+            created_at: now(),
+            config_overrides: input.config_overrides ?? {},
+            definition_of_done: input.definition_of_done ?? '',
+          })
+          .returning()
+          .get();
+        return toRecord(row);
+      });
+    },
+
+    get(id: string): ProjectRecord | undefined {
+      const row = db.select().from(projects).where(eq(projects.id, id)).get();
+      return row && toRecord(row);
+    },
+
+    getBySlug(slug: string): ProjectRecord | undefined {
+      const row = db.select().from(projects).where(eq(projects.slug, slug)).get();
+      return row && toRecord(row);
+    },
+
+    /** Path parameter lookup: ULID or slug (API.md conventions). */
+    resolve(ref: string): ProjectRecord | undefined {
+      const row = db
+        .select()
+        .from(projects)
+        .where(or(eq(projects.id, ref), eq(projects.slug, ref)))
+        .get();
+      return row && toRecord(row);
+    },
+
+    /** Ordered by priority (lower first), then age. */
+    list(filter: ProjectListFilter = {}): ProjectRecord[] {
+      return db
+        .select()
+        .from(projects)
+        .where(filter.status ? eq(projects.status, filter.status) : undefined)
+        .orderBy(asc(projects.priority), asc(projects.created_at), asc(projects.id))
+        .all()
+        .map(toRecord);
+    },
+
+    update(id: string, patch: ProjectUpdate): ProjectRecord | undefined {
+      const values = defined(patch);
+      if (!hasKeys(values)) return this.get(id);
+      const row = db.update(projects).set(values).where(eq(projects.id, id)).returning().get();
+      return row && toRecord(row);
+    },
+
+    /** Deletes the project and (FK cascade) its repos, milestones, tasks, runs, inbox items, memory, prompts. */
+    delete(id: string): boolean {
+      return db.delete(projects).where(eq(projects.id, id)).run().changes > 0;
+    },
+  };
+}
+
+export type ProjectRepository = ReturnType<typeof projectRepository>;

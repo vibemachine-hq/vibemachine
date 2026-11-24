@@ -1,0 +1,278 @@
+/** SPEC §4.11 system tables: global config, secrets, activity events, push subscriptions, API tokens. */
+import type { ActivityEvent, ApiToken, JsonObject, PushSubscription, Secret } from '@vibem/shared';
+import { and, asc, desc, eq, gt, gte, lt } from 'drizzle-orm';
+import { apiTokens, config, events, pushSubscriptions, secrets } from '../schema.js';
+import { defined, hasKeys, type RepoContext } from './context.js';
+
+const CONFIG_ROW_ID = 1;
+
+export interface StoredConfig {
+  data: JsonObject;
+  updated_at: string;
+}
+
+/** The global config document (single row). Validation against the config schema is the caller's job. */
+export function configRepository({ db, now }: RepoContext) {
+  return {
+    get(): StoredConfig | undefined {
+      return db
+        .select({ data: config.data, updated_at: config.updated_at })
+        .from(config)
+        .where(eq(config.id, CONFIG_ROW_ID))
+        .get();
+    },
+
+    put(data: JsonObject): StoredConfig {
+      const updated_at = now();
+      db.insert(config)
+        .values({ id: CONFIG_ROW_ID, data, updated_at })
+        .onConflictDoUpdate({ target: config.id, set: { data, updated_at } })
+        .run();
+      return { data, updated_at };
+    },
+  };
+}
+
+export interface SecretPutInput {
+  name: string;
+  /** Already encrypted by the vault; stored as is. */
+  value_enc: string;
+  project_ids?: string[];
+}
+
+const secretMeta = {
+  name: secrets.name,
+  project_ids: secrets.project_ids,
+  created_at: secrets.created_at,
+  updated_at: secrets.updated_at,
+};
+
+/** Secrets: metadata accessors never return the value; `getValue` returns the encrypted value for the vault. */
+export function secretRepository({ db, now }: RepoContext) {
+  return {
+    /** Creates or replaces a secret. `project_ids` is kept on replace unless given. */
+    put(input: SecretPutInput): Secret {
+      const ts = now();
+      const set = defined({ value_enc: input.value_enc, project_ids: input.project_ids, updated_at: ts });
+      return db
+        .insert(secrets)
+        .values({
+          name: input.name,
+          value_enc: input.value_enc,
+          project_ids: input.project_ids ?? [],
+          created_at: ts,
+          updated_at: ts,
+        })
+        .onConflictDoUpdate({ target: secrets.name, set })
+        .returning(secretMeta)
+        .get();
+    },
+
+    get(name: string): Secret | undefined {
+      return db.select(secretMeta).from(secrets).where(eq(secrets.name, name)).get();
+    },
+
+    getValue(name: string): string | undefined {
+      return db.select({ v: secrets.value_enc }).from(secrets).where(eq(secrets.name, name)).get()?.v;
+    },
+
+    list(): Secret[] {
+      return db.select(secretMeta).from(secrets).orderBy(asc(secrets.name)).all();
+    },
+
+    /** Secrets usable by a project. */
+    listForProject(projectId: string): Secret[] {
+      return this.list().filter((s) => s.project_ids.includes(projectId));
+    },
+
+    setProjects(name: string, projectIds: string[]): Secret | undefined {
+      return db
+        .update(secrets)
+        .set({ project_ids: projectIds, updated_at: now() })
+        .where(eq(secrets.name, name))
+        .returning(secretMeta)
+        .get();
+    },
+
+    delete(name: string): boolean {
+      return db.delete(secrets).where(eq(secrets.name, name)).run().changes > 0;
+    },
+  };
+}
+
+export interface EventInput {
+  type: string;
+  project_id?: string | null;
+  actor: string;
+  summary?: string;
+  data?: JsonObject;
+}
+
+export interface EventListFilter {
+  project_id?: string;
+  type?: string;
+  /** `ts >= since` */
+  since?: string;
+  /** `seq > after_seq` (WS resume cursor). */
+  after_seq?: number;
+  limit?: number;
+  /** Default `desc` (newest first); `asc` for replay. */
+  order?: 'asc' | 'desc';
+}
+
+/** Append-only activity / audit log. */
+export function eventRepository({ db, newId, now }: RepoContext) {
+  return {
+    append(input: EventInput): ActivityEvent {
+      return db
+        .insert(events)
+        .values({
+          id: newId(),
+          ts: now(),
+          type: input.type,
+          project_id: input.project_id ?? null,
+          actor: input.actor,
+          summary: input.summary ?? '',
+          data: input.data ?? {},
+        })
+        .returning()
+        .get();
+    },
+
+    get(id: string): ActivityEvent | undefined {
+      return db.select().from(events).where(eq(events.id, id)).get();
+    },
+
+    list(filter: EventListFilter = {}): ActivityEvent[] {
+      const query = db
+        .select()
+        .from(events)
+        .where(
+          and(
+            filter.project_id ? eq(events.project_id, filter.project_id) : undefined,
+            filter.type ? eq(events.type, filter.type) : undefined,
+            filter.since ? gte(events.ts, filter.since) : undefined,
+            filter.after_seq !== undefined ? gt(events.seq, filter.after_seq) : undefined,
+          ),
+        )
+        .orderBy(filter.order === 'asc' ? asc(events.seq) : desc(events.seq));
+      return filter.limit !== undefined ? query.limit(filter.limit).all() : query.all();
+    },
+
+    /** Retention: removes events older than `ts`; returns how many were removed. */
+    deleteBefore(ts: string): number {
+      return db.delete(events).where(lt(events.ts, ts)).run().changes;
+    },
+  };
+}
+
+export interface PushSubscriptionInput {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+}
+
+export function pushSubscriptionRepository({ db, newId, now }: RepoContext) {
+  return {
+    /** Idempotent per endpoint: re-subscribing updates the keys and keeps the id. */
+    create(input: PushSubscriptionInput): PushSubscription {
+      return db
+        .insert(pushSubscriptions)
+        .values({ id: newId(), endpoint: input.endpoint, keys: input.keys, created_at: now() })
+        .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: { keys: input.keys } })
+        .returning()
+        .get();
+    },
+
+    get(id: string): PushSubscription | undefined {
+      return db.select().from(pushSubscriptions).where(eq(pushSubscriptions.id, id)).get();
+    },
+
+    list(): PushSubscription[] {
+      return db.select().from(pushSubscriptions).orderBy(asc(pushSubscriptions.created_at)).all();
+    },
+
+    delete(id: string): boolean {
+      return db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, id)).run().changes > 0;
+    },
+
+    /** Used when the push service reports the endpoint gone (404/410). */
+    deleteByEndpoint(endpoint: string): boolean {
+      return db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, endpoint)).run().changes > 0;
+    },
+  };
+}
+
+export interface ApiTokenInput {
+  name?: string;
+  /** Hash of the secret (hashing is the auth module's job); the plaintext is never stored. */
+  hash: string;
+  scope: string;
+  expires_at?: string | null;
+}
+
+const tokenMeta = {
+  id: apiTokens.id,
+  name: apiTokens.name,
+  scope: apiTokens.scope,
+  expires_at: apiTokens.expires_at,
+  created_at: apiTokens.created_at,
+  last_used_at: apiTokens.last_used_at,
+};
+
+/** API token metadata; the hash is only used for lookup and never returned. */
+export function apiTokenRepository({ db, newId, now }: RepoContext) {
+  return {
+    create(input: ApiTokenInput): ApiToken {
+      return db
+        .insert(apiTokens)
+        .values({
+          id: newId(),
+          name: input.name ?? '',
+          hash: input.hash,
+          scope: input.scope,
+          expires_at: input.expires_at ?? null,
+          created_at: now(),
+          last_used_at: null,
+        })
+        .returning(tokenMeta)
+        .get();
+    },
+
+    get(id: string): ApiToken | undefined {
+      return db.select(tokenMeta).from(apiTokens).where(eq(apiTokens.id, id)).get();
+    },
+
+    findByHash(hash: string): ApiToken | undefined {
+      return db.select(tokenMeta).from(apiTokens).where(eq(apiTokens.hash, hash)).get();
+    },
+
+    list(filter: { scope?: string } = {}): ApiToken[] {
+      return db
+        .select(tokenMeta)
+        .from(apiTokens)
+        .where(filter.scope ? eq(apiTokens.scope, filter.scope) : undefined)
+        .orderBy(asc(apiTokens.created_at), asc(apiTokens.id))
+        .all();
+    },
+
+    update(id: string, patch: Partial<Pick<ApiToken, 'name' | 'expires_at'>>): ApiToken | undefined {
+      const values = defined(patch);
+      if (!hasKeys(values)) return this.get(id);
+      return db.update(apiTokens).set(values).where(eq(apiTokens.id, id)).returning(tokenMeta).get();
+    },
+
+    touch(id: string): void {
+      db.update(apiTokens).set({ last_used_at: now() }).where(eq(apiTokens.id, id)).run();
+    },
+
+    delete(id: string): boolean {
+      return db.delete(apiTokens).where(eq(apiTokens.id, id)).run().changes > 0;
+    },
+  };
+}
+
+export type ConfigRepository = ReturnType<typeof configRepository>;
+export type SecretRepository = ReturnType<typeof secretRepository>;
+export type EventRepository = ReturnType<typeof eventRepository>;
+export type PushSubscriptionRepository = ReturnType<typeof pushSubscriptionRepository>;
+export type ApiTokenRepository = ReturnType<typeof apiTokenRepository>;

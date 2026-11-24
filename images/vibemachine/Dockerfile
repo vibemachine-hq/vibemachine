@@ -20,9 +20,13 @@ RUN --mount=type=cache,id=vibem-pnpm-store,target=/pnpm/store pnpm install --fro
 COPY tsconfig.base.json tsconfig.json ./
 COPY packages packages
 RUN pnpm build
-# Self-contained production bundle of the master (workspace deps injected, dev deps dropped).
+# Self-contained production bundle of the master (workspace deps injected, dev deps dropped). The bundle keeps the
+# package `files`: dist/ and drizzle/ (SQL migrations, applied at startup from ../../drizzle relative to dist/db/).
+COPY images/vibemachine/prune-deploy.sh /usr/local/bin/vibem-prune-deploy
 RUN --mount=type=cache,id=vibem-pnpm-store,target=/pnpm/store \
     pnpm --filter @vibem/master --prod deploy --legacy /out/master \
+ && test -f /out/master/drizzle/meta/_journal.json \
+ && sh /usr/local/bin/vibem-prune-deploy /out/master \
  && pnpm --filter @vibem/cli --prod deploy --legacy /out/cli \
  && cp -r packages/web/dist /out/web
 

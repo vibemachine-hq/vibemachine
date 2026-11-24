@@ -1,0 +1,197 @@
+import { ActivityEvent, ApiToken, McpServer, Prompt, PushSubscription, Schedule, Secret } from '@vibem/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../../test/db.js';
+import type { MasterDatabase, ProjectRecord } from '../index.js';
+
+let mdb: MasterDatabase;
+let project: ProjectRecord;
+beforeEach(() => {
+  mdb = memoryDb();
+  project = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+});
+afterEach(() => mdb.close());
+
+describe('prompts', () => {
+  it('versions every put, separates global and project scope', () => {
+    const { prompts } = mdb.repos;
+    const g1 = prompts.put({ project_id: null, name: 'dev', body: 'v1', author: 'owner' });
+    expect(Prompt.parse(g1)).toEqual(g1);
+    expect(g1).toMatchObject({ scope: 'global', project_id: null, version: 1, agent_editable: false });
+    const g2 = prompts.put({
+      project_id: null,
+      name: 'dev',
+      body: 'v2',
+      author: 'controller:global',
+      diff: '-v1\n+v2',
+    });
+    expect(g2).toMatchObject({ id: g1.id, version: 2, body: 'v2' });
+    const p1 = prompts.put({
+      project_id: project.id,
+      name: 'dev',
+      body: 'local',
+      author: 'owner',
+      agent_editable: true,
+    });
+    expect(p1).toMatchObject({ scope: 'project', version: 1, agent_editable: true });
+    expect(p1.id).not.toBe(g1.id);
+
+    expect(prompts.getByName(null, 'dev')?.body).toBe('v2');
+    expect(prompts.getByName(project.id, 'dev')?.body).toBe('local');
+    expect(prompts.list(null).map((p) => p.id)).toEqual([g1.id]);
+    expect(prompts.list(project.id).map((p) => p.id)).toEqual([p1.id]);
+    expect(prompts.versions(g1.id).map((v) => [v.version, v.body, v.author, v.diff])).toEqual([
+      [2, 'v2', 'controller:global', '-v1\n+v2'],
+      [1, 'v1', 'owner', ''],
+    ]);
+    expect(prompts.getVersion(g1.id, 1)?.body).toBe('v1');
+    expect(prompts.setAgentEditable(g1.id, true)?.agent_editable).toBe(true);
+    // agent_editable is kept when a later put does not mention it
+    expect(prompts.put({ project_id: null, name: 'dev', body: 'v3', author: 'owner' }).agent_editable).toBe(true);
+
+    expect(prompts.delete(g1.id)).toBe(true);
+    expect(prompts.versions(g1.id)).toEqual([]);
+    expect(prompts.get(g1.id)).toBeUndefined();
+  });
+});
+
+describe('config', () => {
+  it('stores one global JSON document', () => {
+    const { config } = mdb.repos;
+    expect(config.get()).toBeUndefined();
+    const doc = { modes: { dev: { provider: 'claude', effort: 'medium' } }, gates: ['deploy'], n: 1.5, f: false };
+    expect(config.put(doc).data).toEqual(doc);
+    expect(config.get()?.data).toEqual(doc);
+    config.put({ other: true });
+    expect(config.get()?.data).toEqual({ other: true });
+    const { n } = mdb.sqlite.prepare('SELECT count(*) AS n FROM config').get() as { n: number };
+    expect(n).toBe(1);
+  });
+});
+
+describe('secrets', () => {
+  it('never returns the value from metadata accessors', () => {
+    const { secrets } = mdb.repos;
+    const s = secrets.put({ name: 'GITHUB_TOKEN', value_enc: 'enc:abc', project_ids: [project.id] });
+    expect(Secret.parse(s)).toEqual(s);
+    expect(s).not.toHaveProperty('value_enc');
+    expect(secrets.get('GITHUB_TOKEN')).toEqual(s);
+    expect(secrets.getValue('GITHUB_TOKEN')).toBe('enc:abc');
+    expect(secrets.list()).toEqual([s]);
+    expect(secrets.listForProject(project.id)).toHaveLength(1);
+    expect(secrets.listForProject('other')).toHaveLength(0);
+
+    const replaced = secrets.put({ name: 'GITHUB_TOKEN', value_enc: 'enc:def' });
+    expect(replaced.project_ids).toEqual([project.id]);
+    expect(replaced.created_at).toBe(s.created_at);
+    expect(secrets.getValue('GITHUB_TOKEN')).toBe('enc:def');
+    expect(secrets.setProjects('GITHUB_TOKEN', [])?.project_ids).toEqual([]);
+    expect(secrets.delete('GITHUB_TOKEN')).toBe(true);
+    expect(secrets.getValue('GITHUB_TOKEN')).toBeUndefined();
+  });
+});
+
+describe('events', () => {
+  it('appends with increasing seq and filters', () => {
+    const { events } = mdb.repos;
+    const e1 = events.append({
+      type: 'task.done',
+      project_id: project.id,
+      actor: 'run:1',
+      data: { key: 'AL-1', n: [1] },
+    });
+    const e2 = events.append({ type: 'run.failed', actor: 'system', summary: 'oops' });
+    const e3 = events.append({ type: 'task.done', project_id: project.id, actor: 'owner' });
+    expect(ActivityEvent.parse(e1)).toEqual(e1);
+    expect(e1.data).toEqual({ key: 'AL-1', n: [1] });
+    expect(e2.seq).toBeGreaterThan(e1.seq);
+    expect(events.list().map((e) => e.id)).toEqual([e3.id, e2.id, e1.id]);
+    expect(events.list({ order: 'asc', after_seq: e1.seq }).map((e) => e.id)).toEqual([e2.id, e3.id]);
+    expect(events.list({ project_id: project.id, type: 'task.done' })).toHaveLength(2);
+    expect(events.list({ since: e2.ts, limit: 1 }).map((e) => e.id)).toEqual([e3.id]);
+    expect(events.get(e2.id)).toEqual(e2);
+    expect(events.deleteBefore(e3.ts)).toBe(2);
+    // The audit log outlives deleted projects.
+    mdb.repos.projects.delete(project.id);
+    expect(events.list()).toHaveLength(1);
+  });
+});
+
+describe('push subscriptions', () => {
+  it('is idempotent per endpoint', () => {
+    const { pushSubscriptions } = mdb.repos;
+    const s = pushSubscriptions.create({ endpoint: 'https://push.example/a', keys: { p256dh: 'p', auth: 'a' } });
+    expect(PushSubscription.parse(s)).toEqual(s);
+    const again = pushSubscriptions.create({ endpoint: 'https://push.example/a', keys: { p256dh: 'p2', auth: 'a2' } });
+    expect(again.id).toBe(s.id);
+    expect(again.keys).toEqual({ p256dh: 'p2', auth: 'a2' });
+    expect(pushSubscriptions.list()).toHaveLength(1);
+    expect(pushSubscriptions.get(s.id)).toEqual(again);
+    expect(pushSubscriptions.deleteByEndpoint('https://push.example/a')).toBe(true);
+    expect(pushSubscriptions.delete(s.id)).toBe(false);
+  });
+});
+
+describe('api tokens', () => {
+  it('stores the hash for lookup but never returns it', () => {
+    const { apiTokens } = mdb.repos;
+    const t = apiTokens.create({ name: 'cli', hash: 'h1', scope: 'owner' });
+    expect(ApiToken.parse(t)).toEqual(t);
+    expect(t).not.toHaveProperty('hash');
+    expect(apiTokens.findByHash('h1')).toEqual(t);
+    expect(apiTokens.findByHash('nope')).toBeUndefined();
+    apiTokens.create({ hash: 'h2', scope: 'run:01ARZ3NDEKTSV4RRFFQ69G5FAV', expires_at: '2026-11-25T00:00:00.000Z' });
+    expect(apiTokens.list()).toHaveLength(2);
+    expect(apiTokens.list({ scope: 'owner' }).map((x) => x.id)).toEqual([t.id]);
+    apiTokens.touch(t.id);
+    expect(apiTokens.get(t.id)?.last_used_at).not.toBeNull();
+    expect(apiTokens.update(t.id, { name: 'laptop' })?.name).toBe('laptop');
+    expect(() => apiTokens.create({ hash: 'h1', scope: 'owner' })).toThrow(/UNIQUE/);
+    expect(apiTokens.delete(t.id)).toBe(true);
+    expect(apiTokens.findByHash('h1')).toBeUndefined();
+  });
+});
+
+describe('schedules', () => {
+  it('CRUD for global and project schedules', () => {
+    const { schedules } = mdb.repos;
+    const s = schedules.create({
+      project_id: project.id,
+      name: 'nightly',
+      cron: '0 3 * * *',
+      action: { task: { title: 'Full test', mode: 'test' } },
+    });
+    expect(Schedule.parse(s)).toEqual(s);
+    expect(s.enabled).toBe(true);
+    const g = schedules.create({ name: 'backup', cron: '0 2 * * *', action: { kind: 'backup' }, enabled: false });
+    expect(schedules.list().map((x) => x.name)).toEqual(['backup', 'nightly']);
+    expect(schedules.list(null).map((x) => x.id)).toEqual([g.id]);
+    expect(schedules.list(project.id).map((x) => x.id)).toEqual([s.id]);
+    expect(
+      schedules.update(s.id, { enabled: false, last_run_at: '2026-11-24T03:00:00.000Z', action: { a: [1, 2] } }),
+    ).toMatchObject({ enabled: false, last_run_at: '2026-11-24T03:00:00.000Z', action: { a: [1, 2] } });
+    expect(schedules.delete(g.id)).toBe(true);
+    expect(schedules.get(g.id)).toBeUndefined();
+  });
+});
+
+describe('mcp catalog', () => {
+  it('upserts by name', () => {
+    const { mcpCatalog } = mdb.repos;
+    const c = mcpCatalog.upsert({
+      name: 'context7',
+      transport: 'stdio',
+      command: 'npx',
+      args: ['-y', '@upstash/context7-mcp'],
+      default_modes: ['dev'],
+    });
+    expect(McpServer.parse(c)).toEqual(c);
+    expect(c).toMatchObject({ url: null, needs_secret: null });
+    mcpCatalog.upsert({ name: 'gitea', transport: 'http', url: 'http://gitea/mcp', needs_secret: 'GITEA_TOKEN' });
+    expect(mcpCatalog.upsert({ ...c, default_modes: ['dev', 'test'] }).default_modes).toEqual(['dev', 'test']);
+    expect(mcpCatalog.list().map((m) => m.name)).toEqual(['context7', 'gitea']);
+    expect(mcpCatalog.update('gitea', { args: ['--x'] })?.args).toEqual(['--x']);
+    expect(mcpCatalog.get('gitea')?.needs_secret).toBe('GITEA_TOKEN');
+    expect(mcpCatalog.delete('gitea')).toBe(true);
+    expect(mcpCatalog.get('gitea')).toBeUndefined();
+  });
+});

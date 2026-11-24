@@ -1,0 +1,104 @@
+import type { Provider, Run, RunMode, RunStatus, Usage } from '@vibem/shared';
+import { and, desc, eq, gte } from 'drizzle-orm';
+import { runs } from '../schema.js';
+import { defined, hasKeys, type RepoContext } from './context.js';
+
+/** Run as stored: the API shape plus `created_at` (queue order; `started_at` is null while queued). */
+export type RunRecord = Run & { created_at: string };
+
+export const EMPTY_USAGE: Usage = { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_usd: 0 };
+
+export interface RunInput {
+  project_id: string;
+  mode: RunMode;
+  provider: Provider;
+  model: string;
+  effort: string;
+  node_id?: string | null;
+  account_id?: string | null;
+  image_digest?: string | null;
+  status?: RunStatus;
+  task_ids?: string[];
+  takeover?: boolean;
+}
+
+export type RunUpdate = Partial<Omit<RunRecord, 'id' | 'project_id' | 'created_at'>>;
+
+export interface RunListFilter {
+  project_id?: string;
+  node_id?: string;
+  status?: RunStatus;
+  mode?: RunMode;
+  /** Created at or after this timestamp. */
+  since?: string;
+  limit?: number;
+}
+
+export function runRepository({ db, newId, now }: RepoContext) {
+  return {
+    create(input: RunInput): RunRecord {
+      return db
+        .insert(runs)
+        .values({
+          id: newId(),
+          project_id: input.project_id,
+          mode: input.mode,
+          node_id: input.node_id ?? null,
+          account_id: input.account_id ?? null,
+          provider: input.provider,
+          model: input.model,
+          effort: input.effort,
+          image_digest: input.image_digest ?? null,
+          status: input.status ?? 'queued',
+          reason: null,
+          task_ids: input.task_ids ?? [],
+          created_at: now(),
+          started_at: null,
+          ended_at: null,
+          usage: EMPTY_USAGE,
+          branches: {},
+          commits: [],
+          progress: false,
+          transcript_ref: null,
+          session_ref: null,
+          takeover: input.takeover ?? false,
+        })
+        .returning()
+        .get();
+    },
+
+    get(id: string): RunRecord | undefined {
+      return db.select().from(runs).where(eq(runs.id, id)).get();
+    },
+
+    /** Newest first. */
+    list(filter: RunListFilter = {}): RunRecord[] {
+      const query = db
+        .select()
+        .from(runs)
+        .where(
+          and(
+            filter.project_id ? eq(runs.project_id, filter.project_id) : undefined,
+            filter.node_id ? eq(runs.node_id, filter.node_id) : undefined,
+            filter.status ? eq(runs.status, filter.status) : undefined,
+            filter.mode ? eq(runs.mode, filter.mode) : undefined,
+            filter.since ? gte(runs.created_at, filter.since) : undefined,
+          ),
+        )
+        .orderBy(desc(runs.created_at), desc(runs.id));
+      return filter.limit !== undefined ? query.limit(filter.limit).all() : query.all();
+    },
+
+    update(id: string, patch: RunUpdate): RunRecord | undefined {
+      const values = defined(patch);
+      if (!hasKeys(values)) return this.get(id);
+      return db.update(runs).set(values).where(eq(runs.id, id)).returning().get();
+    },
+
+    delete(id: string): boolean {
+      return db.delete(runs).where(eq(runs.id, id)).run().changes > 0;
+    },
+  };
+}
+
+export type RunRepository = ReturnType<typeof runRepository>;

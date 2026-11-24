@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { EnvError, loadEnv } from './env.js';
 
@@ -7,6 +7,7 @@ describe('loadEnv', () => {
     expect(loadEnv({})).toEqual({
       role: 'master+node',
       dataDir: resolve('.data'),
+      dbPath: join(resolve('.data'), 'vibemachine.db'),
       port: 3100,
       host: '0.0.0.0',
       logLevel: 'info',
@@ -21,7 +22,18 @@ describe('loadEnv', () => {
       VIBEM_DATA_DIR: '/data',
       VIBEM_LOG_LEVEL: 'debug',
     });
-    expect(env).toMatchObject({ role: 'master', port: 3105, dataDir: '/data', logLevel: 'debug' });
+    expect(env).toMatchObject({
+      role: 'master',
+      port: 3105,
+      dataDir: '/data',
+      dbPath: '/data/vibemachine.db',
+      logLevel: 'debug',
+    });
+  });
+
+  it('accepts an explicit database path', () => {
+    expect(loadEnv({ VIBEM_DB_PATH: '/var/lib/vibem/main.db' }).dbPath).toBe('/var/lib/vibem/main.db');
+    expect(loadEnv({ VIBEM_DB_PATH: ':memory:' }).dbPath).toBe(':memory:');
   });
 
   it('reports every problem at once', () => {

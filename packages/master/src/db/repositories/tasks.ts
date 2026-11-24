@@ -1,0 +1,175 @@
+import {
+  DEFAULT_MAX_ATTEMPTS,
+  type ModelOverride,
+  type Task,
+  type TaskMode,
+  type TaskRequirements,
+  type TaskStatus,
+  type TaskType,
+} from '@vibem/shared';
+import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
+import { formatTaskKey } from '../keys.js';
+import { projects, tasks } from '../schema.js';
+import { defined, hasKeys, type RepoContext } from './context.js';
+
+export const DEFAULT_TASK_PRIORITY = 2;
+
+export interface TaskInput {
+  project_id: string;
+  title: string;
+  description?: string;
+  acceptance?: string[];
+  type?: TaskType;
+  status?: TaskStatus;
+  /** Default `owner`. */
+  source?: string;
+  priority?: number;
+  milestone_id?: string | null;
+  parent_id?: string | null;
+  depends_on?: string[];
+  labels?: string[];
+  mode?: TaskMode;
+  requirements?: TaskRequirements;
+  model_override?: ModelOverride;
+  owner_review?: boolean;
+  max_attempts?: number;
+  /** Default: the source. */
+  created_by?: string;
+}
+
+/** Everything except identity, key and project; `updated_at` is set automatically. */
+export type TaskUpdate = Partial<Omit<Task, 'id' | 'key' | 'project_id' | 'created_at' | 'updated_at' | 'created_by'>>;
+
+export interface TaskListFilter {
+  status?: TaskStatus | TaskStatus[];
+  mode?: TaskMode;
+  milestone_id?: string;
+  source?: string;
+}
+
+function toTask(row: typeof tasks.$inferSelect): Task {
+  const { seq: _seq, ...rest } = row;
+  return rest;
+}
+
+export function taskRepository({ db, newId, now }: RepoContext) {
+  return {
+    /**
+     * Creates a task and allocates its key atomically: the project's `task_counter` is incremented in the same
+     * transaction, so keys are unique per project, gap-free under concurrency and never reused after a delete.
+     */
+    create(input: TaskInput): Task {
+      return db.transaction((tx) => {
+        const counter = tx
+          .update(projects)
+          .set({ task_counter: sql`${projects.task_counter} + 1` })
+          .where(eq(projects.id, input.project_id))
+          .returning({ seq: projects.task_counter, prefix: projects.key_prefix })
+          .get();
+        if (!counter) throw new Error(`project ${input.project_id} not found`);
+        const ts = now();
+        const source = input.source ?? 'owner';
+        const row = tx
+          .insert(tasks)
+          .values({
+            id: newId(),
+            key: formatTaskKey(counter.prefix, counter.seq),
+            seq: counter.seq,
+            project_id: input.project_id,
+            title: input.title,
+            description: input.description ?? '',
+            acceptance: input.acceptance ?? [],
+            type: input.type ?? 'feature',
+            status: input.status ?? 'ready',
+            source,
+            priority: input.priority ?? DEFAULT_TASK_PRIORITY,
+            milestone_id: input.milestone_id ?? null,
+            parent_id: input.parent_id ?? null,
+            depends_on: input.depends_on ?? [],
+            labels: input.labels ?? [],
+            mode: input.mode ?? 'any',
+            requirements: input.requirements ?? {},
+            model_override: input.model_override ?? {},
+            owner_review: input.owner_review ?? false,
+            attempts: 0,
+            max_attempts: input.max_attempts ?? DEFAULT_MAX_ATTEMPTS,
+            handoff: null,
+            assumptions: [],
+            waiting_on: null,
+            created_by: input.created_by ?? source,
+            created_at: ts,
+            updated_at: ts,
+            started_at: null,
+            done_at: null,
+          })
+          .returning()
+          .get();
+        return toTask(row);
+      });
+    },
+
+    get(id: string): Task | undefined {
+      const row = db.select().from(tasks).where(eq(tasks.id, id)).get();
+      return row && toTask(row);
+    },
+
+    getByKey(key: string): Task | undefined {
+      const row = db.select().from(tasks).where(eq(tasks.key, key)).get();
+      return row && toTask(row);
+    },
+
+    /** Path parameter lookup: ULID or key (`SM-123`). */
+    resolve(ref: string): Task | undefined {
+      const row = db
+        .select()
+        .from(tasks)
+        .where(or(eq(tasks.id, ref), eq(tasks.key, ref)))
+        .get();
+      return row && toTask(row);
+    },
+
+    getMany(ids: string[]): Task[] {
+      if (ids.length === 0) return [];
+      return db.select().from(tasks).where(inArray(tasks.id, ids)).all().map(toTask);
+    },
+
+    /** Tasks of a project in key order. */
+    list(projectId: string, filter: TaskListFilter = {}): Task[] {
+      const statuses = filter.status === undefined ? undefined : [filter.status].flat();
+      return db
+        .select()
+        .from(tasks)
+        .where(
+          and(
+            eq(tasks.project_id, projectId),
+            statuses ? inArray(tasks.status, statuses) : undefined,
+            filter.mode ? eq(tasks.mode, filter.mode) : undefined,
+            filter.milestone_id ? eq(tasks.milestone_id, filter.milestone_id) : undefined,
+            filter.source ? eq(tasks.source, filter.source) : undefined,
+          ),
+        )
+        .orderBy(asc(tasks.seq))
+        .all()
+        .map(toTask);
+    },
+
+    update(id: string, patch: TaskUpdate): Task | undefined {
+      const values = defined(patch);
+      if (!hasKeys(values)) return this.get(id);
+      const row = db
+        .update(tasks)
+        .set({ ...values, updated_at: now() })
+        .where(eq(tasks.id, id))
+        .returning()
+        .get();
+      return row && toTask(row);
+    },
+
+    /** Subtasks keep existing with `parent_id = null`. The key number is not reused. */
+    delete(id: string): boolean {
+      return db.delete(tasks).where(eq(tasks.id, id)).run().changes > 0;
+    },
+  };
+}
+
+export type TaskRepository = ReturnType<typeof taskRepository>;
