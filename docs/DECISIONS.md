@@ -33,3 +33,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     development (port 3100) and does not replace them until the owner decides.
 21. **Everything in English**: docs, prompts, code and the UI (English-only, no uk locale). The owner may still
     chat in Ukrainian.
+
+## Agent decisions
+
+- 2026-11-24 (task 7): the `vibemachine` image has **no git binary** (keeps it under the 400 MB budget: 363 MB
+  arm64). Git work (merges, pushes) runs on nodes in `vibemachine-run` containers, matching SPEC §6.5 "master
+  (via a node)". npm/yarn/corepack are also removed from the runtime image. tini is the entrypoint.
+- 2026-11-24 (task 1): TypeScript 6.0 rather than 7.0 because typescript-eslint does not support TS 7 yet.

@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.git
+.claude
+.legacyagent
+.taskmaster
+.data
+coverage
+logs
+*.log

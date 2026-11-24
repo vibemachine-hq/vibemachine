@@ -18,6 +18,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   licence check + build (`--fast` skips the build). It runs every step and prints a summary; must be green before push.
 - Single steps: `pnpm build` · `pnpm test` (vitest, root `vitest.config.ts`) · `pnpm lint` · `pnpm typecheck` ·
   `pnpm format` / `pnpm format:check` · `pnpm license:check`.
+- Image/compose smoke (M0 acceptance): `scripts/compose-smoke.sh` builds `vibemachine:dev`, starts the master
+  profile as `vibem-test-compose` on port 3119, checks `/api/v1/health` and tears it down.
 - Targeted tests before each commit (`pnpm vitest run packages/<pkg>` or a single file), full gate once at the end of
   a session.
 

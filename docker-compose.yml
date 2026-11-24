@@ -1,0 +1,56 @@
+# VibeMachine compose file. Profiles: master (master+node), node, gitea (bundled Gitea, stub).
+# Dev instance on the Pi: docker compose -p vibem-dev --profile master up -d --build
+# All names start with "vibem-" (CLAUDE.md rule 2); every service has a memory limit (rule 4).
+name: vibem-dev
+
+x-vibem-image: &vibem-image
+  image: vibemachine:${VIBEM_TAG:-dev}
+  build:
+    context: .
+    dockerfile: images/vibemachine/Dockerfile
+  init: false # tini is the entrypoint
+  restart: unless-stopped
+
+services:
+  master:
+    <<: *vibem-image
+    profiles: [master]
+    environment:
+      VIBEM_ROLE: ${VIBEM_ROLE:-master+node}
+      VIBEM_LOG_LEVEL: ${VIBEM_LOG_LEVEL:-info}
+    ports:
+      - '${VIBEM_PORT:-3100}:3100'
+    volumes:
+      - vibem-data:/data
+    mem_limit: ${VIBEM_MEM_LIMIT:-512m}
+    cpus: 2
+
+  node:
+    <<: *vibem-image
+    profiles: [node]
+    environment:
+      VIBEM_ROLE: node
+      VIBEM_MASTER_URL: ${VIBEM_MASTER_URL:-}
+      VIBEM_JOIN_TOKEN: ${VIBEM_JOIN_TOKEN:-}
+    volumes:
+      - vibem-node-data:/data
+    mem_limit: ${VIBEM_NODE_MEM_LIMIT:-256m}
+    cpus: 1
+
+  gitea:
+    # Stub of the bundled Gitea profile (configured in M8, task "bundled Gitea profile").
+    image: gitea/gitea:1
+    profiles: [gitea]
+    environment:
+      GITEA__security__INSTALL_LOCK: 'true'
+    ports:
+      - '${VIBEM_GITEA_PORT:-3120}:3000'
+    volumes:
+      - vibem-gitea-data:/data
+    mem_limit: 512m
+    restart: unless-stopped
+
+volumes:
+  vibem-data:
+  vibem-node-data:
+  vibem-gitea-data:
