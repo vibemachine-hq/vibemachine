@@ -1,0 +1,235 @@
+import { z } from 'zod';
+import { NonEmptyString, StringMap, TaskKey, TaskRef, Timestamp, Ulid, WorkMode } from './common.js';
+import { InboxItem } from './inbox.js';
+import { named } from './registry.js';
+
+/** SPEC §4.3 */
+export const TASK_TYPES = ['feature', 'bug', 'chore', 'research', 'test', 'merge', 'request'] as const;
+export const TaskType = named('TaskType', z.enum(TASK_TYPES));
+export type TaskType = z.infer<typeof TaskType>;
+
+export const TASK_STATUSES = [
+  'backlog',
+  'ready',
+  'in_progress',
+  'review',
+  'verified',
+  'done',
+  'blocked',
+  'waiting',
+  'cancelled',
+] as const;
+export const TaskStatus = named('TaskStatus', z.enum(TASK_STATUSES));
+export type TaskStatus = z.infer<typeof TaskStatus>;
+
+export const TASK_MODES = ['dev', 'test', 'any'] as const;
+export const TaskMode = named('TaskMode', z.enum(TASK_MODES));
+export type TaskMode = z.infer<typeof TaskMode>;
+
+/** `owner | controller | agent | test | project:<id> | external:<kind>` */
+export const TASK_SOURCE_PATTERN = /^(?:owner|controller|agent|test|project:[^\s:]+|external:[^\s:]+)$/;
+export const TaskSource = named(
+  'TaskSource',
+  z.string().regex(TASK_SOURCE_PATTERN),
+  'owner | controller | agent | test | project:<id> | external:<kind>',
+);
+export type TaskSource = z.infer<typeof TaskSource>;
+
+/** Priority 0..3, 0 = urgent. */
+export const TaskPriority = z.int().min(0).max(3);
+
+/** Placement constraints of a task (SPEC §8): node labels and device labels it needs. */
+export const TaskRequirements = named(
+  'TaskRequirements',
+  z.object({
+    labels: StringMap.optional(),
+    devices: z.array(z.string()).optional(),
+  }),
+);
+export type TaskRequirements = z.infer<typeof TaskRequirements>;
+
+/** Optional model override per work mode. */
+export const ModelOverride = named('ModelOverride', z.partialRecord(WorkMode, z.string()));
+export type ModelOverride = z.infer<typeof ModelOverride>;
+
+export const DEFAULT_MAX_ATTEMPTS = 3;
+
+export const Task = named(
+  'Task',
+  z.object({
+    id: Ulid,
+    key: TaskKey,
+    project_id: Ulid,
+    title: NonEmptyString,
+    description: z.string(),
+    acceptance: z.array(z.string()),
+    type: TaskType,
+    status: TaskStatus,
+    source: TaskSource,
+    priority: TaskPriority,
+    milestone_id: Ulid.nullable(),
+    parent_id: Ulid.nullable(),
+    /** Task ids, may be cross-project. */
+    depends_on: z.array(Ulid),
+    labels: z.array(z.string()),
+    mode: TaskMode,
+    requirements: TaskRequirements,
+    model_override: ModelOverride,
+    owner_review: z.boolean(),
+    attempts: z.int().min(0),
+    max_attempts: z.int().min(1),
+    /** Latest handoff note. */
+    handoff: z.string().nullable(),
+    /** Assumptions made by agents, to be reviewed by the owner. */
+    assumptions: z.array(z.string()),
+    /** What a `waiting` task waits on (task id, project or resource); null otherwise. */
+    waiting_on: z.string().nullable(),
+    created_by: z.string(),
+    created_at: Timestamp,
+    updated_at: Timestamp,
+    started_at: Timestamp.nullable(),
+    done_at: Timestamp.nullable(),
+  }),
+  'A backlog task (SPEC §4.3)',
+);
+export type Task = z.infer<typeof Task>;
+
+/** `POST /projects/:id/tasks` */
+export const TaskCreate = named(
+  'TaskCreate',
+  z.object({
+    title: NonEmptyString,
+    description: z.string().optional(),
+    acceptance: z.array(z.string()).optional(),
+    type: TaskType.optional(),
+    /** Only `backlog` or `ready` on creation (default `ready`). */
+    status: z.enum(['backlog', 'ready']).optional(),
+    source: TaskSource.optional(),
+    priority: TaskPriority.optional(),
+    milestone_id: Ulid.nullable().optional(),
+    parent_id: TaskRef.nullable().optional(),
+    depends_on: z.array(TaskRef).optional(),
+    labels: z.array(z.string()).optional(),
+    mode: TaskMode.optional(),
+    requirements: TaskRequirements.optional(),
+    model_override: ModelOverride.optional(),
+    owner_review: z.boolean().optional(),
+    max_attempts: z.int().min(1).optional(),
+  }),
+);
+export type TaskCreate = z.input<typeof TaskCreate>;
+
+/** `PATCH /tasks/:id` — status changes go through the action endpoints. */
+export const TaskPatch = named(
+  'TaskPatch',
+  z
+    .object({
+      title: NonEmptyString,
+      description: z.string(),
+      acceptance: z.array(z.string()),
+      type: TaskType,
+      priority: TaskPriority,
+      milestone_id: Ulid.nullable(),
+      parent_id: TaskRef.nullable(),
+      depends_on: z.array(TaskRef),
+      labels: z.array(z.string()),
+      mode: TaskMode,
+      requirements: TaskRequirements,
+      model_override: ModelOverride,
+      owner_review: z.boolean(),
+      max_attempts: z.int().min(1),
+    })
+    .partial(),
+);
+export type TaskPatch = z.input<typeof TaskPatch>;
+
+/** Status actions: `POST /tasks/:id/<action>` (API.md). */
+export const TASK_ACTIONS = ['start', 'review', 'verify', 'done', 'reject', 'block', 'reopen', 'cancel'] as const;
+export const TaskAction = named('TaskAction', z.enum(TASK_ACTIONS));
+export type TaskAction = z.infer<typeof TaskAction>;
+
+/** Body of a status action (`vibem task <action> <key> -m note`). */
+export const TaskActionBody = named('TaskActionBody', z.object({ note: z.string().optional() }));
+export type TaskActionBody = z.input<typeof TaskActionBody>;
+
+/** `POST /tasks/:id/handoff` and `POST /tasks/:id/assumptions` */
+export const TextBody = named('TextBody', z.object({ text: NonEmptyString }));
+export type TextBody = z.input<typeof TextBody>;
+
+/** `GET /projects/:id/tasks` */
+export const TaskListQuery = z.object({
+  status: TaskStatus.optional(),
+  source: z.string().optional(),
+  mode: TaskMode.optional(),
+  milestone: z.string().optional(),
+  label: z.string().optional(),
+  q: z.string().optional(),
+});
+export type TaskListQuery = z.input<typeof TaskListQuery>;
+
+/** `GET /projects/:id/tasks/next?mode=` */
+export const TaskNextQuery = z.object({ mode: z.enum(['dev', 'test']).optional() });
+export type TaskNextQuery = z.input<typeof TaskNextQuery>;
+
+/** `POST /tasks/bulk` operations. Creates carry the target project (the path has none). */
+export const TaskBulkOp = named(
+  'TaskBulkOp',
+  z.discriminatedUnion('op', [
+    z.object({ op: z.literal('create'), project_id: Ulid, task: TaskCreate }),
+    z.object({ op: z.literal('update'), id: TaskRef, patch: TaskPatch }),
+    z.object({ op: z.literal('delete'), id: TaskRef }),
+    z.object({ op: z.literal('action'), id: TaskRef, action: TaskAction, note: z.string().optional() }),
+  ]),
+);
+export type TaskBulkOp = z.input<typeof TaskBulkOp>;
+
+export const TaskBulkRequest = named('TaskBulkRequest', z.object({ ops: z.array(TaskBulkOp).min(1) }));
+export type TaskBulkRequest = z.input<typeof TaskBulkRequest>;
+
+export const TaskBulkResult = named(
+  'TaskBulkResult',
+  z.object({
+    results: z.array(
+      z.object({
+        index: z.int().min(0),
+        ok: z.boolean(),
+        task: Task.optional(),
+        error: z.object({ code: z.string(), message: z.string() }).optional(),
+      }),
+    ),
+  }),
+);
+export type TaskBulkResult = z.infer<typeof TaskBulkResult>;
+
+/** `POST /projects/:id/requests` — cross-project request (SPEC §4.3). */
+export const CrossProjectRequest = named(
+  'CrossProjectRequest',
+  z.object({
+    /** Target project id or slug. */
+    to_project: NonEmptyString,
+    title: NonEmptyString,
+    description: z.string().optional(),
+    acceptance: z.array(z.string()).optional(),
+    priority: TaskPriority.optional(),
+    /** The calling task, set to `waiting` on the created request. */
+    ref_task: TaskRef.optional(),
+  }),
+);
+export type CrossProjectRequest = z.input<typeof CrossProjectRequest>;
+
+export const CrossProjectRequestResult = named(
+  'CrossProjectRequestResult',
+  z.object({ request: Task, waiting: Task.nullable() }),
+);
+export type CrossProjectRequestResult = z.infer<typeof CrossProjectRequestResult>;
+
+/** `GET /projects/:id/tasks/next` — the task (with acceptance + handoff) and answered inbox items linked to it. */
+export const TaskNext = named(
+  'TaskNext',
+  z.object({
+    /** null when there is no actionable task in this mode. */
+    task: Task.nullable(),
+    answers: z.array(InboxItem),
+  }),
+);
+export type TaskNext = z.infer<typeof TaskNext>;

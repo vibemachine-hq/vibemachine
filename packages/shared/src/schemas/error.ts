@@ -1,0 +1,36 @@
+import { z } from 'zod';
+import { named } from './registry.js';
+
+/** Well-known error codes. `code` is an open string so new codes stay compatible. */
+export const ERROR_CODES = [
+  'bad_request',
+  'validation_failed',
+  'unauthorized',
+  'forbidden',
+  'not_found',
+  'conflict',
+  'invalid_transition',
+  'rate_limited',
+  'internal',
+  'unavailable',
+] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+/** API error format (API.md): `{error: {code, message, details?}}` with HTTP 4xx/5xx. */
+export const ApiErrorBody = named(
+  'ApiErrorBody',
+  z.object({
+    error: z.object({
+      code: z.string().min(1),
+      message: z.string(),
+      details: z.unknown().optional(),
+    }),
+  }),
+  'Error response (API.md)',
+);
+export type ApiErrorBody = z.infer<typeof ApiErrorBody>;
+
+/** Builds an error body. */
+export function errorBody(code: ErrorCode | (string & {}), message: string, details?: unknown): ApiErrorBody {
+  return details === undefined ? { error: { code, message } } : { error: { code, message, details } };
+}
