@@ -3,7 +3,7 @@
 Mockups (Design canvas, private to the owner): https://claude.ai/artifact/QUNbKoWfYfghD1WSjuEKRk
 Source of the mockups (static HTML per screen, useful as markup reference) was published from the canvas; this file
 is the implementation contract for milestone M4 (React + Vite + Tailwind). Where the mockups and this file differ,
-this file wins. Mockup copy is Ukrainian; the app ships en + uk via i18n keys.
+this file wins. All UI copy is English (owner decision); no i18n layer.
 
 ## 1. Look: "Graphite Signal"
 Dense dev-tool UI. Graphite surfaces, one acid-lime signal accent used only for the primary action, the active

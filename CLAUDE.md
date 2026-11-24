@@ -41,6 +41,6 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
    at the end of a session with a green gate: `git push origin main`.
 8. **Spec is the contract.** If reality forces a change, update `docs/SPEC.md`/`API.md` in the same commit and add
    an entry to `docs/DECISIONS.md`. Owner decisions in `DECISIONS.md` are not reversed.
-9. Docs, code comments and agent prompts in English; UI strings via i18n (en + uk).
+9. Everything in English: docs, code comments, agent prompts and the UI (English-only, no locales).
 10. No long-lived processes via nohup; a dev instance you leave running must be a compose project `vibem-dev`
     with a memory limit (systemd units only when a task says so, and logged in `~/CHANGELOG.md`).

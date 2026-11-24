@@ -1,7 +1,7 @@
 # VibeMachine — specification
 
 Status: draft v1 (2026-11-24), agreed with the owner in planning chat. Language of this file: English (it is read by
-the agents that build VibeMachine). The owner talks Ukrainian; UI strings are i18n-ready (en + uk).
+the agents that build VibeMachine). The UI is English-only (owner decision).
 
 ## 1. What it is
 
@@ -360,7 +360,7 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
 8. **Settings**: global config, MCP catalog, prompts, notifications, trusted networks, Gitea/git provider,
    secrets, backups, API tokens.
 9. **Search** (tasks, inbox, memory, transcripts).
-Desktop + phone (390 px) layouts; dark/light; en + uk.
+Desktop + phone (390 px) layouts; dark/light; English only.
 
 ## 15. Operations
 - **Backups**: scheduled SQLite online backup + config + transcripts index to a configured path; retention.
