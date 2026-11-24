@@ -1,0 +1,33 @@
+# VibeMachine — owner decisions
+
+Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never reversed without the owner.
+
+1. VibeMachine is a new product, not a AgentWebUI fork; AgentWebUI (AGPL-3.0) is used for ideas only, **no code
+   copied** (option A). All dependencies permissive so the licence stays the owner's choice.
+2. Providers v1: **Claude Code and Codex CLI** only.
+3. Architecture like Kubernetes: **master + nodes**; the master is also a node with its own rules. **One image**
+   `vibemachine` with roles master / node / master+node; compose profiles for master, node, bundled Gitea.
+4. Git provider: **bundled Gitea or the owner's existing Gitea**; code moves between machines through git, not NFS.
+   NFS/Samba only for large data, decided separately.
+5. **One run per project at a time** (v1). Merge conflicts handled by merge runs with a separate prompt the agent
+   may edit (versioned).
+6. **Docker runtime from the start** (per-project run image built on top of `vibemachine-run`).
+7. **Single owner**; access only from LAN + VPN in v1; **login + automatic login from trusted networks**; TLS later.
+8. Projects are created **by name only**; display name renameable; folder slug is immutable.
+9. A project has **N repos** (workspace / code / reference), e.g. SyncMusic internal + public repo.
+10. **Controllers**: one pinned controller per project + one global controller. Runs are read-only in UI;
+    manual chats remain.
+11. **Inbox**: structured questions/approvals from agents in one inbox for all projects, separate menu with badge;
+    push via PWA web push, Telegram optional.
+12. Memory: **structured memory in the DB replaces PROGRESS.md**; git gets a generated export.
+13. `done` only via a **testing session** (as in LegacyAgent), switchable per project.
+14. On usage limits: **default wait**, behaviour configurable (wait / fallback / ask). **Account pool** with
+    switching between accounts when limits run out.
+15. **Hardware is a node resource**; node settings decide what may be passed into Docker.
+16. Default MCP servers preinstalled: only those without paid keys (playwright, chrome-devtools, context7,
+    deepwiki, fetch for codex, gitea with auto-provisioned token).
+17. CLI name: **`vibem`**. Product name: VibeMachine.
+18. Default models: **dev on Opus**, test/merge on Sonnet, controller on Opus.
+19. UI: **own visual style** (not the owner's generic design system); design in `docs/DESIGN.md`.
+20. Development of VibeMachine runs under **LegacyAgent** with Task Master; it runs beside AgentWebUI/LegacyAgent during
+    development (port 3100) and does not replace them until the owner decides.

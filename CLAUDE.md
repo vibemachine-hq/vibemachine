@@ -1,0 +1,46 @@
+# CLAUDE.md — VibeMachine (rules for agents building it)
+
+## What this is
+VibeMachine: self-hosted platform for autonomous development by Claude Code and Codex agents on the owner's
+machines (master + nodes, Docker runtime, inbox, controllers). Read in this order: `README.md`, `docs/SPEC.md`,
+`docs/ROADMAP.md`, `docs/API.md`, `docs/DECISIONS.md`, and for UI work `docs/DESIGN.md`.
+Backlog: Task Master (`.taskmaster/`); task N = `VM-N` in `docs/tasks.yaml` (titles prefixed `[M<k>]`).
+
+## Layout (target, created in M0)
+```
+packages/shared  packages/master  packages/node  packages/cli (bin: vibem)  packages/web  packages/agent-adapters
+images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh  docs/
+```
+
+## Commands
+- pnpm via corepack (`corepack enable --install-directory ~/.local/bin` if `pnpm` is missing; no sudo needed).
+- Quality gate (once it exists): `scripts/gate.sh` = lint + typecheck + unit tests + licence check + build.
+- Targeted tests before each commit (`pnpm --filter <pkg> test -- <file>`), full gate once at the end of a session.
+
+## Hard rules
+1. **Coexistence.** AgentWebUI (`agentwebui.service`, port 3001) and LegacyAgent (`legacyagent*` units,
+   `/home/user/projects/LegacyAgent`) are how the owner reaches this host and how *you* are running. Never stop,
+   restart, reconfigure or modify them, and never touch other projects in `/home/user/projects/`.
+2. **Ports and names.** VibeMachine dev instance: port **3100**; tests use 3101–3119 (check the port is free).
+   Docker compose project names, container names, networks and volumes start with `vibem-` (e.g. `vibem-dev`,
+   `vibem-test-<suite>`). Never touch containers/volumes without that prefix.
+3. **No AgentWebUI code.** AgentWebUI is AGPL-3.0: read it only for ideas/behaviour
+   (`/home/agent/.npm-global/lib/node_modules/@agentwebui/agentwebui`), never copy code. Dependencies must be
+   permissive (MIT/Apache-2.0/BSD/ISC/0BSD); the licence check in the gate enforces it. Copied third-party snippets
+   (permissive only) are attributed in `THIRD_PARTY.md`.
+4. **Host limits (Raspberry Pi 5, 8 GB, arm64).** Every container you start has a memory limit; tear test stacks
+   down; builds with `-j2`; `df -h /` before big image builds/downloads. Images are built natively for arm64 (no
+   QEMU emulation of amd64 on the Pi; the amd64 build is verified later on an x86 node).
+5. **Provider usage costs the owner's limits.** Tests use the fake provider / recorded fixtures. Real Claude/Codex
+   smoke runs inside containers: only when a task's acceptance requires it, small prompt, low effort, at most a few
+   per session. Never bake credentials into images, git, logs or fixtures; mount them read-only at runtime.
+6. **Gitea.** Integration tests of the git provider use a throwaway Gitea container (`vibem-test-gitea`, memory
+   capped). The owner's Gitea (`http://10.0.1.185:8085`, ssh `gitea.example.com:2222`) is used only as this repo's
+   remote — never create/delete repos or tokens there from tests.
+7. **Git.** Work on `main`; conventional commits referencing the task (`feat(master): tasks API (task 19)`);
+   at the end of a session with a green gate: `git push origin main`.
+8. **Spec is the contract.** If reality forces a change, update `docs/SPEC.md`/`API.md` in the same commit and add
+   an entry to `docs/DECISIONS.md`. Owner decisions in `DECISIONS.md` are not reversed.
+9. Docs, code comments and agent prompts in English; UI strings via i18n (en + uk).
+10. No long-lived processes via nohup; a dev instance you leave running must be a compose project `vibem-dev`
+    with a memory limit (systemd units only when a task says so, and logged in `~/CHANGELOG.md`).

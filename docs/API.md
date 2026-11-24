@@ -1,0 +1,117 @@
+# VibeMachine — API and CLI
+
+REST over HTTP (JSON), prefix `/api/v1`. Events over WebSocket `/api/v1/events`. Node channel `/api/v1/nodes/ws`.
+Schemas: zod in `packages/shared` → OpenAPI at `/api/v1/openapi.json`. Every endpoint lists its allowed token scopes:
+**O** owner, **C** controller (project or global), **R** run (own project only), **N** node.
+
+The CLI `vibem` mirrors the API 1:1 (`vibem <resource> <action>`); default output is compact text designed for agents
+(one line per item, only key fields); `--json` for full objects. `VIBEM_API` and `VIBEM_TOKEN` come from env (runs and
+controllers get them automatically). Inside a run, `--project` defaults to the run's project.
+
+## Projects
+| Method | Path | Scopes | CLI |
+|---|---|---|---|
+| GET | /projects | O C | `vibem project ls` |
+| POST | /projects `{name, description?, repos?, template?}` | O C(global) | `vibem project new <name>` |
+| GET | /projects/:id | O C R | `vibem project show` |
+| PATCH | /projects/:id `{name, description, priority, definition_of_done}` | O C | `vibem project set` |
+| POST | /projects/:id/pause · /resume · /archive · /done | O C | `vibem project pause|resume|archive` |
+| GET / PATCH | /projects/:id/config (`?effective=1&explain=1`) | O C, R read | `vibem config get|set` |
+| GET / POST / PATCH / DELETE | /projects/:id/repos[/:repo] | O C | `vibem repo ls|add|set|rm` |
+| GET | /projects/:id/prompts · /prompts/:name (`?version=`) | O C R | `vibem prompt show` |
+| PUT | /projects/:id/prompts/:name `{body}` | O C, R if agent_editable | `vibem prompt edit` |
+| POST | /projects/:id/prompts/:name/revert `{version}` | O C | `vibem prompt revert` |
+
+## Tasks and milestones
+| Method | Path | Scopes | CLI |
+|---|---|---|---|
+| GET | /projects/:id/tasks `?status&source&mode&milestone&label&q` | O C R | `vibem task ls` |
+| GET | /projects/:id/tasks/next `?mode` | R C | `vibem next` (task + acceptance + handoff + answers) |
+| POST | /projects/:id/tasks | O C R | `vibem task add "<title>" [-d] [--acc …] [--dep …]` |
+| GET | /tasks/:id | O C R | `vibem task show <key>` |
+| PATCH | /tasks/:id | O C R | `vibem task set <key> …` |
+| DELETE | /tasks/:id | O C | `vibem task rm <key>` |
+| POST | /tasks/:id/start · /review · /verify · /done · /reject · /block · /reopen · /cancel | per rules¹ | `vibem task <action> <key> [-m note]` |
+| POST | /tasks/:id/handoff `{text}` | R C | `vibem handoff <key> "<text>"` |
+| POST | /tasks/:id/assumptions `{text}` | R | `vibem assume <key> "<text>"` |
+| POST | /tasks/bulk `{ops:[…]}` | O C | `vibem task bulk < file.yaml` |
+| GET/POST/PATCH/DELETE | /projects/:id/milestones[/:mid] | O C, R read | `vibem milestone …` |
+| POST | /projects/:id/requests `{to_project, title, …, ref_task}` | R C O | `vibem request <project> "<title>" …` |
+
+¹ Dev runs: start, review, block, handoff. Test runs: verify, done, reject. Owner/controller: all.
+
+## Runs
+| Method | Path | Scopes | CLI |
+|---|---|---|---|
+| GET | /runs `?project&node&status&mode&since` | O C | `vibem run ls` |
+| GET | /runs/:id | O C R(self) | `vibem run show` |
+| GET | /runs/:id/transcript `?format=normalized|raw&after_seq` | O C | `vibem run log <id>` |
+| POST | /projects/:id/runs `{mode?, node?, task?}` | O C | `vibem run start [--mode test]` |
+| POST | /runs/:id/stop · /takeover · /release | O C | `vibem run stop|takeover|release` |
+| POST | /runs/:id/input `{text}` (controller/chat/takeover only) | O | — |
+| POST | /runs/:id/summary `{text}` | R(self) | `vibem summary "<text>"` |
+
+## Chats and controllers
+| Method | Path | Scopes | CLI |
+|---|---|---|---|
+| GET | /controllers/global · /projects/:id/controller | O | — |
+| POST | /controllers/:id/message `{text, attachments?}` | O | — |
+| POST | /controllers/:id/refresh | O | — |
+| GET/POST | /projects/:id/chats `{provider, model?}` | O | — |
+| POST | /chats/:id/message · /stop | O | — |
+
+## Inbox, activity
+| Method | Path | Scopes | CLI |
+|---|---|---|---|
+| GET | /inbox `?status&project&type&urgency` | O C, R(own items) | `vibem inbox ls` / `vibem inbox mine` |
+| POST | /inbox `{type, title, context, options, default, urgency, blocking, task_ids}` | O C R | `vibem ask "<q>" --opt a:"…" --opt b:"…" --default a [--blocking] [--urgent] [--task K]` |
+| POST | /inbox (type=proposal) | C R | `vibem propose "<title>" -d …` |
+| POST | /inbox (type=approval, gate) | R C | `vibem approve-request <gate> "<what>"` |
+| POST | /inbox/:id/answer `{option?, text?}` | O, C(if told) | `vibem inbox answer <id> …` |
+| POST | /inbox/:id/resolve · /discuss | O C | — |
+| GET | /activity `?project&type&since` | O C | `vibem activity` |
+
+## Memory
+| Method | Path | Scopes | CLI |
+|---|---|---|---|
+| GET | /projects/:id/memory `?kind&tag&q` | O C R | `vibem memory search "<q>"` |
+| POST | /projects/:id/memory | O C R | `vibem memory add --kind decision "<title>" -b …` |
+| PATCH/DELETE | /memory/:id | O C | `vibem memory set|rm` |
+| GET/PUT | /projects/:id/state | O C, R read | `vibem state` |
+| POST | /projects/:id/memory/export | O C | `vibem memory export` |
+
+## Nodes, devices, accounts
+| Method | Path | Scopes | CLI |
+|---|---|---|---|
+| GET | /nodes · /nodes/:id | O C(global), R(read own) | `vibem node ls|show` |
+| PATCH | /nodes/:id `{name, labels, taints, capacity, work_windows}` | O | `vibem node set` |
+| POST | /nodes/:id/cordon · /uncordon · /drain · /update | O | `vibem node cordon …` |
+| POST | /nodes/tokens | O | `vibem node token create` |
+| POST | /nodes/join `{token, hello}` | join token | `vibem node join --master URL --token T` |
+| GET / PATCH | /nodes/:id/devices[/:dev] `{label, expose, exclusive, protect}` | O | `vibem device ls|set` |
+| GET/POST/PATCH/DELETE | /accounts[/:id] | O | `vibem account …` |
+| GET | /usage `?account&project&period` | O C | `vibem usage` |
+
+## Global
+| Method | Path | Scopes | CLI |
+|---|---|---|---|
+| GET/PATCH | /config | O, C(global) | `vibem config get|set --global` |
+| GET/PUT | /prompts/:name (global) | O C(global) | `vibem prompt … --global` |
+| GET/POST/PATCH/DELETE | /mcp[/:name], POST /mcp/:name/check | O | `vibem mcp …` |
+| GET/POST/DELETE | /secrets[/:name] (values write-only) | O | `vibem secret set|ls|rm` |
+| GET/POST/DELETE | /tokens | O | `vibem token …` |
+| GET/POST/PATCH/DELETE | /schedules | O C | `vibem schedule …` |
+| POST | /import/legacyagent `{path}` | O | `vibem import legacyagent <dir>` |
+| POST | /backup | O | `vibem backup` |
+| GET | /search `?q&types` | O C | `vibem search "<q>"` |
+| GET | /health · /version | any | `vibem status` |
+| POST/DELETE | /auth/login · /auth/logout, GET /auth/me | — | `vibem login` |
+| POST | /push/subscribe | O | — |
+
+## WebSocket events
+`/api/v1/events?topics=…` — envelope `{seq, ts, type, project_id?, data}`. Types: `task.created|updated|deleted`,
+`run.queued|started|event|ended`, `inbox.created|answered|resolved`, `node.heartbeat|status|device`,
+`account.state`, `memory.created`, `config.changed`, `prompt.changed`, `activity`. Clients resume with `since_seq`.
+
+## Error format
+`{error: {code, message, details?}}`, HTTP 4xx/5xx; CLI prints `error <code>: <message>` and exits non-zero.

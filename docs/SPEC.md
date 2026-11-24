@@ -1,0 +1,384 @@
+# VibeMachine — specification
+
+Status: draft v1 (2026-11-24), agreed with the owner in planning chat. Language of this file: English (it is read by
+the agents that build VibeMachine). The owner talks Ukrainian; UI strings are i18n-ready (en + uk).
+
+## 1. What it is
+
+VibeMachine is a self-hosted platform for **autonomous software development by AI coding agents** (Claude Code and
+Codex CLI) on a small cluster of the owner's machines. It replaces the current pair *AgentWebUI (web UI) + LegacyAgent
+(bash supervisor + Task Master)* on the owner's Raspberry Pi 5.
+
+The owner talks to a **controller** (one pinned chat per project + one global). Controllers plan, create and edit
+tasks, change configuration and answer for the owner where allowed. **Runs** (unattended dev / test / merge
+sessions) execute tasks in Docker containers on **nodes**. Everything an agent needs from the owner goes to one
+**inbox**. The goal is maximum useful work per token: cheap structured tools, small context, no idle runs.
+
+### 1.1 Principles
+1. **State lives in the master database, not in chats or markdown files.** Chats can be restarted at any moment.
+2. **One tool surface for everyone**: REST API ⇄ CLI `vibem` (1:1). Controllers, run agents, scripts and the UI use it.
+   No MCP server for our own tools (MCP schemas cost context in every session).
+3. **Hard guarantees in the runtime, not in prompts**: push targets, secrets, devices, resource limits, token scopes.
+4. **Token economy**: compact CLI output, task-scoped context assembly, stable prompt prefixes (prompt caching),
+   cheaper models for test mode where configured, stall detection, no idle sessions.
+5. **Single owner.** No multi-user model. Auth = owner session + scoped API tokens.
+6. **Written from scratch** (no code copied from AgentWebUI — it is AGPL-3.0). AgentWebUI may be read for ideas and
+   behaviour only. Building blocks are permissive libraries (MIT/Apache/BSD/ISC). VibeMachine's own licence is chosen
+   by the owner (default: keep all deps permissive so any licence stays possible). Third-party code that is copied
+   must be permissive and attributed in `THIRD_PARTY.md`.
+
+### 1.2 Out of scope for v1
+Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code and Codex CLI, TLS termination
+(added later; v1 = LAN + VPN), parallel runs within one project.
+
+## 2. Glossary
+
+| Term | Meaning |
+|---|---|
+| **Master** | The process with API, UI, scheduler, DB, inbox, notifications. One per cluster. |
+| **Node** | A machine that executes runs in Docker. The master host is also a node (role `master+node`). |
+| **Project** | A unit of work: name, N repos, config overrides, tasks, memory, controller, runs. |
+| **Controller** | A pinned, long-lived interactive agent chat. Global (all projects) or per project. |
+| **Run** | One unattended agent session in a container: mode `dev`, `test` or `merge`. |
+| **Chat** | A manual interactive session in a project (like AgentWebUI today). |
+| **Task** | Unit of work in a project backlog. |
+| **Inbox item** | Something that needs the owner: question, approval, blocked, owner task, proposal, limit. |
+| **Account** | A Claude or Codex login (subscription or API key) with its own usage limits. |
+| **Memory** | Structured project knowledge: decisions, facts, run summaries, project state. |
+
+## 3. Architecture
+
+```
+               ┌───────────────────────── master (role=master[+node]) ─────────────────────────┐
+ Browser/PWA ──┤ HTTP API + WS /events · Web UI · Scheduler · Inbox · Push · Controllers mgr    │
+ Telegram   ───┤ SQLite (WAL) · secrets vault · transcripts/artifacts volume · Git provider     │
+               └───────▲───────────────────────────────▲────────────────────────────────────────┘
+                       │ WSS, node-initiated            │
+               ┌───────┴────────┐               ┌──────┴─────────┐
+               │ node (Pi 5)    │               │ node (x86_64)  │  …
+               │ docker runtime │               │ docker runtime │
+               │ device manager │               │ device manager │
+               └───────┬────────┘               └──────┬─────────┘
+                       └──────── git (Gitea: bundled or external) ────────┘
+```
+
+### 3.1 Packaging
+- **One Docker image `vibemachine`** (multi-arch arm64 + amd64), role chosen by env `VIBEM_ROLE=master|node|master+node`.
+- **Run base image `vibemachine-run`** (multi-arch): git, Claude Code CLI, Codex CLI, Node 22, Python 3 + uv,
+  Playwright + Chromium, common build tools, the `vibem` CLI, preinstalled default MCP servers. Projects extend it with
+  `.vibemachine/Dockerfile` (in the workspace repo).
+- `docker compose` with profiles: `master` (master+node by default), `node`, `gitea` (bundled Gitea),
+  `proxy` (later: Caddy/TLS).
+- During development VibeMachine runs **next to** LegacyAgent and AgentWebUI: own directory, own systemd unit / compose
+  project, own port (default **3100**), own data dir. It must never touch LegacyAgent/AgentWebUI units or project
+  folders it was not given.
+
+### 3.2 Tech stack
+- TypeScript everywhere, Node 22, pnpm workspaces monorepo:
+  - `packages/shared` — zod schemas (single source of truth for API types), config schema + merge, constants.
+  - `packages/master` — Fastify HTTP + `ws`, SQLite via `better-sqlite3` + Drizzle (migrations), scheduler, inbox,
+    notifications, git provider, controllers manager.
+  - `packages/node` — node daemon: WS client, Docker runtime (`dockerode`), device manager, workspace manager, metrics.
+  - `packages/cli` — `vibem` CLI (commander), talks HTTP to the master; compact text output by default, `--json`.
+  - `packages/web` — React + Vite + TanStack Query + Tailwind; PWA (service worker, web push).
+  - `packages/agent-adapters` — provider adapters: Claude Code (`claude -p --output-format stream-json`
+    `--input-format stream-json`, `--resume`), Codex (`codex exec --json`, resume); transcript normalisation.
+  - `images/` — Dockerfiles for `vibemachine` and `vibemachine-run`.
+- OpenAPI generated from zod schemas; CLI and web client typed from the same schemas.
+- Terminal for chats/takeover: `node-pty` + `xterm.js` (MIT).
+- Logs: pino (JSON), secrets redacted.
+
+### 3.3 Master ⇄ node protocol
+- Node connects with **WSS** to `/nodes/ws` using its node token (obtained once via join token). Node-initiated,
+  so nodes may sit behind NAT/VPN.
+- Messages (JSON, versioned `proto: 1`): `hello` (version, arch, capabilities), `heartbeat` (every 10 s: cpu, load,
+  ram, disk, temperature, throttling, running runs, docker ok, CLIs and logged-in accounts, devices), `device.added`
+  / `device.removed`, `run.start` (master→node), `run.event` (node→master: transcript chunks, status, usage),
+  `run.stop`, `run.input` (controller/chat/takeover input), `image.build`, `node.update`.
+- **Resilience**: node buffers run events on disk while the master is unreachable and replays them on reconnect
+  (idempotent by `run_id` + sequence number). A node that misses heartbeats for 60 s → `unreachable`; its runs →
+  `lost` after a grace period (default 10 min) and their tasks return to `ready` with the last handoff.
+- Incompatible protocol version → node is cordoned, UI offers "update node".
+
+## 4. Data model (SQLite)
+
+All ids are ULIDs internally; tasks also have a short per-project key (`SM-123`). Timestamps UTC ISO.
+
+### 4.1 Project
+`id, slug (immutable, = folder name), name (display, renameable), description, status (active|paused|archived|done),
+priority (int, lower = earlier), created_at, config_overrides (json), definition_of_done (text)`.
+Creating a project needs only a name. The master derives the slug, creates the repos in the git provider, seeds the
+workspace repo from the project template (rules file, `.vibemachine/` dir) and creates the project controller.
+Renaming changes `name` only (CLI session stores are keyed by path, so the slug/path never changes).
+
+### 4.2 Repo (N per project)
+`id, project_id, name, role (workspace|code|reference), remote (provider ref or URL), path (relative mount path in
+the workspace; workspace repo = "."), default_branch, readonly (bool), push_allow[] (remote names), push_deny[],
+agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_branch)`.
+- Exactly one `workspace` repo per project (agent rules, spec, `.vibemachine/`). `code` repos hold the product.
+  `reference` repos are cloned read-only (e.g. a dependency developed by another project).
+- Example (SyncMusic): `internal` (workspace, "."), `code` (code, "repo", push only to Gitea; GitHub publishing is an
+  owner approval).
+
+### 4.3 Task
+```
+id, key, project_id, title, description, acceptance (list of strings), type (feature|bug|chore|research|test|merge|request),
+status, source (owner|controller|agent|test|project:<id>|external:<kind>), priority (0..3, 0 = urgent), milestone_id,
+parent_id, depends_on[] (task ids, may be cross-project), labels[], mode (dev|test|any), requirements (placement
+constraints, devices), model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3),
+handoff (text, latest), assumptions[] (text, to review), created_by, created_at, updated_at, started_at, done_at
+```
+**Statuses**: `backlog` (idea, not actionable) → `ready` → `in_progress` → `review` (dev claims done) →
+`verified` (test passed, only when `owner_review`) → `done`. Side states: `blocked` (needs owner; always has an open
+inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `cancelled`.
+- Dev runs never set `done`; a test run verifies acceptance → `done` (or `verified` + approval inbox item), or back to
+  `ready` with a rejection note and `attempts+1`. Projects may switch this off (`require_test_verification: false`).
+- `attempts >= max_attempts` → `blocked` + inbox item with the diagnosis.
+- Links: task ↔ runs, task ↔ commits (per repo), task ↔ inbox items, task ↔ memory entries.
+- **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done`, requirements satisfiable on the
+  current node, mode matches; order by priority, milestone order, `source=owner` first on ties, then age.
+- **Cross-project request**: `vibem request <project> …` creates a `request` task in the target project
+  (`source: project:<from>`) and sets the calling task to `waiting` on it. When the request is `done`, its delivery
+  note is attached and the waiting task returns to `ready`.
+
+### 4.4 Milestone
+`id, project_id, key (M0…), title, acceptance, order, status (open|done)`. Done when all its tasks are done and a test
+run checked the milestone acceptance.
+
+### 4.5 Inbox item
+```
+id, project_id (null = global), type (question|decision|approval|blocked|owner_task|proposal|limit|node),
+title, context (markdown), options [{key,label,description}], default_option, urgency (low|normal|urgent),
+blocking (bool), task_ids[], run_id, status (open|answered|resolved|expired), answer {option,text,by,at},
+thread (messages), created_by, created_at
+```
+- Agents create items via `vibem ask` (question), `vibem propose` (proposal), `vibem approve-request` (approval for gated
+  actions); the runtime creates `blocked`, `limit`, `node` items.
+- **Non-blocking questions**: the agent records its default as an assumption and continues; the answer later either
+  confirms it (auto-resolve) or creates a follow-up task.
+- **Blocking**: linked tasks → `blocked`; answering moves them back to `ready` and the answer is injected into the
+  next run's context.
+- "Discuss" opens the project controller with the item in context; the controller may answer on the owner's behalf
+  only if the owner tells it to.
+- Answered by click (option) or text; one tap from a phone.
+
+### 4.6 Run
+```
+id, project_id, mode (dev|test|merge|controller|chat), node_id, account_id, provider, model, effort, image_digest,
+status (queued|starting|running|succeeded|failed|stopped|lost|yielded|limited), reason, task_ids[], started_at,
+ended_at, usage {input,output,cache_read,cache_write,cost_usd}, branches {repo: branch}, commits[], progress (bool),
+transcript_ref, session_ref (provider session id, for resume), takeover (bool)
+```
+
+### 4.7 Node
+`id, name, arch, status (ready|cordoned|draining|unreachable), labels {}, taints [], capacity {max_runs,
+min_free_ram_mb, max_temp_c, cpu_limit, mem_limit_mb}, work_windows [], last_heartbeat (json), version, devices[]`.
+
+### 4.8 Device (node resource)
+`id, node_id, kind (usb|block|serial|kvm|gpu|other), match {vendor, product, serial, path}, label, connected (bool),
+expose (bool — may be passed into containers), exclusive (bool), protect (none|readonly|no-format), lock_run_id`.
+Devices are discovered via udev/sysfs; the owner names them and sets `expose`/`protect` in node settings. Matching is
+by vendor:product:serial, never by `/dev/sdX`. Projects request devices by label in `requirements`.
+
+### 4.9 Account
+`id, provider (claude|codex), name, kind (subscription|api_key), nodes[] (where it is logged in), priority,
+state (ok|limited|exhausted|invalid), limited_until, usage windows (5 h / weekly counters from run usage),
+allowed_projects[] (empty = all)`.
+Credentials stay on nodes (mounted volume per account); API keys may be stored in the vault.
+
+### 4.10 Memory
+`id, project_id, kind (decision|fact|run_summary|state|note), title, body, tags[], task_ids[], source (agent|owner|
+controller), created_at, superseded_by`.
+- `decision` = ADR (what, why, alternatives, who).
+- `state` = one compact "project state" document, regenerated by the controller every N runs or on demand.
+- Export: `vibem memory export` writes `docs/vibemachine/` (state, decisions, changelog) into the workspace repo so
+  history is in git too. The DB is the source of truth.
+
+### 4.11 Other
+`prompts` (versioned: scope global|project, name, body, agent_editable, versions with diff and author),
+`config` (global json), `secrets` (encrypted, scoped to projects), `events` (activity/audit log), `push_subscriptions`,
+`api_tokens` (hash, scope, expiry), `schedules` (cron tasks), `mcp_catalog`.
+
+## 5. Configuration
+
+Layered: **global → project → mode → task** (deep merge, later wins). Stored in the DB, editable in UI and via
+`vibem config`. Schema in `packages/shared` (zod), validated on write, effective config visible with provenance
+(`vibem config get --effective --explain`).
+
+```yaml
+modes:
+  dev:   { provider: claude, model: claude-opus-5-5,   effort: medium, max_run_minutes: 120 }
+  test:  { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 60 }
+  merge: { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 30 }
+controller: { provider: claude, model: claude-opus-5-5, effort: medium, refresh_after_tokens: 150000 }
+alternation: { test_every_runs: 2, test_max_hours: 4, test_review_threshold: 5 }
+require_test_verification: true
+stall: { limit: 3, cooldown_minutes: 60 }
+limits:
+  on_limit: wait                 # wait | fallback | ask
+  fallback: { dev: codex, test: none }
+  wait: { max_hours: 6, then: ask }
+  account_order: [claude-main, codex-main]
+budget: { daily_usd: null, per_run_usd: null }
+placement:
+  dev:  { require: {}, prefer: {} }
+  test: { require: {}, prefer: {} }
+resources: { mem_limit_mb: 3072, cpus: 2, pids: 1024 }
+docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
+mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
+gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval
+schedule: { work_windows: [], quiet_hours: "23:00-08:00" }
+notifications: { channels: [webpush], urgent_bypass_quiet: true, digest: "08:30" }
+cluster: { max_parallel_runs: 2, slice_hours: 4 }
+```
+
+## 6. Runs
+
+### 6.1 Lifecycle
+1. Scheduler picks a project (§7) and a node (§8) and an account (§9); creates run `queued`.
+2. Node prepares the **workspace**: per-project volume on the node; clone/fetch every repo; checkout
+   `vibem/run-<id>` from `merge_to` (rebased on latest); reference repos at the pinned ref.
+3. Node builds/pulls the project run image (cached by Dockerfile hash, built natively for the node arch).
+4. Node starts the container with: workspace mount, per-project cache volumes (uv/npm/pnpm/cargo/pip),
+   account credentials (read-only), allowed secrets as env, generated MCP config, `VIBEM_API`, `VIBEM_TOKEN` (run-scoped),
+   resource limits, exposed devices, network policy (push targets enforced by a git credential helper that only
+   knows allowed remotes).
+5. Adapter starts the CLI with the assembled prompt (§6.3); events stream to the master.
+6. On exit: push agent branches, report commits, usage, progress; master merges (§6.5), updates tasks, decides next.
+7. `MAX_RUN_MINUTES` → graceful interrupt (SIGINT, then wait 2 min, then kill), counts as completed.
+
+### 6.2 Mode choice (per project, at run start)
+`merge` if a merge task exists → `test` if forced, or every `test_every_runs` dev runs, or `test_max_hours` since
+last test, or ≥ `test_review_threshold` tasks in `review`, or no dev task available but review tasks exist →
+otherwise `dev`. Owner can force a mode once (`vibem run start --mode test`).
+
+### 6.3 Prompt and context assembly
+Order (stable → dynamic, so prompt caching hits):
+1. **Harness** (global prompt, per mode): run protocol, `vibem` usage, commit discipline, test rules, UI testing rules,
+   background-process rules, safety gates. Ported and condensed from LegacyAgent `template/HARNESS.md`.
+2. **Project rules** (workspace `CLAUDE.md` / `AGENTS.md`, generated from one source `.vibemachine/rules.md`).
+3. **Project state** (memory `state`, capped size).
+4. **Dynamic**: chosen task(s) with acceptance, handoff, answered inbox items, relevant memory (tag/task match,
+   capped), last run summary of this mode. Total dynamic budget configurable (default ~6k tokens).
+The agent fetches more with `vibem` on demand (`vibem task show`, `vibem memory search`, `vibem inbox mine`).
+
+### 6.4 Progress, stall and limits
+- Progress = new commits, task status change, or memory/handoff written. `stall.limit` runs without progress →
+  cooldown + inbox `blocked` (diagnosis from last transcripts).
+- Usage-limit detection from adapter output (structured where available, text fallback like LegacyAgent's
+  `seconds_until_reset`; never match the agent's own prose). → account `limited_until`, run `limited`, then
+  `limits.on_limit` policy: wait (requeue at reset), fallback (next account / provider for that mode), ask (inbox).
+- Spend/credit exhaustion → account `exhausted`, inbox item.
+
+### 6.5 Git and merge
+- One active run per project (v1). Manual chats while a run is active work on `vibem/chat-<id>` branches.
+- After a run: for each repo, master (via a node) tries fast-forward, then a clean merge into `merge_to`.
+  Conflict → `merge` task (priority 0) → next run is a merge run with the **agent-editable** prompt `merge.md`.
+- Agent edits of agent-editable prompts create a new prompt version + activity event; owner can diff and revert.
+- Push to remotes not in `push_allow` is impossible from runs; publishing is a gated action: the agent files an
+  approval, the owner approves, then a privileged master job performs it.
+
+### 6.6 Takeover
+`Take over` on a running run: interrupts it, pauses the project loop, opens the same provider session (resume) as an
+interactive chat (or a terminal in the container). `Release` → project loop resumes.
+
+## 7. Scheduler
+- Ticks every 15 s and on events. Candidate projects: active, not paused, no cooldown, not blocked-on-everything,
+  inside work windows, has work in some mode.
+- Global cap `cluster.max_parallel_runs` + per-node `capacity.max_runs`. Order: priority, then least recently run.
+  Fairness: a project running longer than `slice_hours` while others wait gets *yield* (finishes current run).
+- Controllers and chats don't count toward run caps but count toward node resources.
+
+## 8. Placement
+Filter nodes: `ready`, version ok, inside work windows, `require` labels match, taints tolerated, requested devices
+present + exposed + unlocked, provider CLI + an eligible account available, free RAM ≥ `min_free_ram_mb`, temperature
+< `max_temp_c`, not throttled. Score: `prefer` label matches, lower load, fewer runs, locality (workspace already
+cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of running containers.
+
+## 9. Accounts and limits
+- Account pool per provider with order. Selection: first `ok` account allowed for the project and logged in on the
+  chosen node. Usage per account tracked from run usage; limits from provider responses.
+- Switching: when a run hits a limit, the account becomes `limited_until`; the next run picks the next account
+  (same provider first, then fallback provider if policy allows). UI shows each account's state and reset time.
+
+## 10. Controllers, chats
+- **Project controller**: pinned interactive chat, one per project, runs as a `controller` run on the master node
+  (or a configured node) in the project workspace (read-mostly; may edit rules/prompts/docs, not product code unless
+  the owner asks). Built-in role = LegacyAgent skill phases: proposal → setup; roadmap, milestones, tasks, config,
+  prompts, priority, pause/resume, answering inbox items with the owner. Token scope `controller:<project>`.
+- **Global controller**: same tools, scope all projects + nodes + accounts + global config; creates projects.
+- **Refresh**: state is in the DB, so a controller can be restarted with a generated summary (button, or automatic
+  past `refresh_after_tokens`).
+- **Runs group**: read-only transcripts under each project (live stream for running ones).
+- **Manual chats**: free sessions in the project (claude or codex), on a `vibem/chat-<id>` branch if a run is active.
+- Chat UI renders normalised transcripts: messages, tool calls (collapsible), diffs, todo lists, images, usage.
+
+## 11. Inbox, activity, notifications
+- **Inbox** menu with badge (open items count, urgent highlighted); filters by project/type/urgency; mobile-first
+  cards: title, project, context (collapsible), option buttons, text answer, "discuss", links to tasks/runs.
+- **Activity** menu: tasks done, milestones, failed tests, run results, limits, node up/down, prompt edits, config
+  changes (audit).
+- **Push**: Web Push (VAPID, PWA) built-in; Telegram bot optional (send + answer options via inline buttons).
+  Per-type routing, quiet hours with morning digest, urgent bypass.
+
+## 12. Security
+- Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax). **Trusted networks** (`trusted_cidrs`,
+  e.g. LAN + VPN subnet): automatic owner session without password. `X-Forwarded-For` is honoured only from
+  `trusted_proxies`. Login rate limiting.
+- API tokens (hashed): `owner`, `controller:<project>|global`, `run:<id>` (expires at run end, project-scoped),
+  `node:<id>`. Every endpoint declares allowed scopes.
+- Secrets vault: AES-256-GCM with a master key from env/docker secret; secrets scoped to projects; injected only
+  into runs that are allowed; redacted from transcripts, logs and events (exact-value + pattern redaction).
+- Runs: non-root user in container, no host network, resource limits, no docker socket (only a filtered socket proxy
+  when `docker_in_run.enabled`, label-scoped to the run), devices only if exposed + requested.
+- The master container may be privileged / have the docker socket (it is also a node); this is documented as the
+  trust boundary.
+
+## 13. MCP and skills
+- **MCP catalog** (global): name, transport, command/url, needs_secret, default modes. Preinstalled in
+  `vibemachine-run` (no keys needed): `playwright`, `chrome-devtools`, `context7`, `deepwiki` (remote), `fetch`
+  (codex only), `gitea` (token auto-provisioned per project by the master). Not included (redundant/costly):
+  filesystem, git, memory, sequential-thinking.
+- Enabled per project/mode (config `mcp`), rendered into `.mcp.json` (Claude) and `config.toml` (Codex) at run start.
+- "Check MCP" action: start each enabled MCP in the run image on a node and report health.
+- **Skills**: global + project skill library mounted into runs/controllers; the LegacyAgent skill becomes the
+  controller role.
+
+## 14. Web UI (screens)
+1. **Login** (only outside trusted networks).
+2. **Dashboard**: running runs (live), nodes (cpu/ram/temp), accounts & limits, inbox count, recent activity.
+3. **Inbox** (badge) and **Activity**.
+4. **Projects** list (status, current task, last run, today's usage) → **Project**:
+   - *Controller* (pinned chat, default tab) · *Board* (kanban by status + list view, filters, task drawer with
+     description/acceptance/handoff/runs/commits/inbox) · *Milestones* · *Runs* (group, read-only, live) ·
+     *Chats* (manual) · *Memory* (decisions, facts, state) · *Repos* · *Settings* (config overrides with effective
+     values, prompts with versions, MCP, placement, gates, danger zone).
+5. **Global controller**.
+6. **Nodes** → node detail: resources history, devices (name, expose, exclusive, protect), labels/taints/capacity,
+   work windows, runs, cordon/drain/update.
+7. **Accounts**: pool, states, reset times, usage charts.
+8. **Settings**: global config, MCP catalog, prompts, notifications, trusted networks, Gitea/git provider,
+   secrets, backups, API tokens.
+9. **Search** (tasks, inbox, memory, transcripts).
+Desktop + phone (390 px) layouts; dark/light; en + uk.
+
+## 15. Operations
+- **Backups**: scheduled SQLite online backup + config + transcripts index to a configured path; retention.
+- **Transcript retention**: keep N per mode per project + all runs linked to open tasks; compress older.
+- **Metrics**: per run/task/project/account: tokens, cost, duration, success; per node: resource history.
+- **Schedules**: cron-like recurring tasks (nightly full test, dependency updates).
+- **External triggers** (later): Gitea issue/webhook → task, CI failure → task.
+- **Import from LegacyAgent**: `vibem import legacyagent <dir>` maps `.legacyagent/config.env` → project config,
+  Task Master `tasks.json` → tasks (ids preserved as keys), PROGRESS.md *Owner notes* / *Blocked* /
+  *Assumptions to review* → inbox items, the rest of PROGRESS.md → archived memory note; repos from `ADD_DIRS` and
+  git remotes.
+
+## 16. Lessons carried over from LegacyAgent (must keep)
+- Fresh session per run; everything the next session needs is in the DB/git (commit often, write handoff).
+- Never idle, never loop on checks that cannot change; exit when there is no work in this mode.
+- Background wait loops: wait on PIDs, every loop has a timeout, `pgrep -f` self-match trap.
+- Every test container has a memory limit; tear down test stacks; Pi 5 hung once under test load.
+- Dev sessions run targeted tests before commits and the full gate once at the end; test sessions run full suites
+  and do real-browser UI checks at 1280 px and 390 px with screenshots they actually look at.
+- Usage-limit text detection must not match the agent's own summary text.
+- Keep only the newest N transcripts per mode; delete provider session files the platform created.
