@@ -1,0 +1,5 @@
+import type { Command } from '../command.js';
+import { coreCommands } from './core.js';
+
+/** Every CLI command (groups are added by tasks 194–197). */
+export const COMMANDS: readonly Command[] = [...coreCommands];

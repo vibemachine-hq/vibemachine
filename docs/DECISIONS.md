@@ -268,3 +268,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (≤ 16 384 chars) instead of a separate table, so its history comes for free. The memory export commits through the
   git provider API (new `GitProvider.commitFiles`) rather than a git checkout, because the master image has no git;
   it is synchronous (three small files) and returns `commit: null` when nothing changed.
+- 2026-11-25 (tasks 26, 193): the CLI parses arguments with Node's built-in `util.parseArgs` and a small command
+  registry instead of commander: the CLI ships in the master image, which is at its size budget, and startup must
+  stay under 300 ms on the Pi (measured ≈ 0.2 s for `vibem --version`). Task 26 is split into 193–197 by command
+  group.

@@ -1,0 +1,153 @@
+import { parseArgs } from 'node:util';
+import type { CliIO } from './io.js';
+import type { Context } from './context.js';
+
+export interface OptionSpec {
+  type: 'string' | 'boolean';
+  short?: string;
+  multiple?: boolean;
+  /** Placeholder shown in help (`--limit <n>`). */
+  value?: string;
+  description: string;
+}
+
+export interface ArgSpec {
+  name: string;
+  required?: boolean;
+  /** Takes every remaining positional. */
+  rest?: boolean;
+}
+
+export interface Command {
+  /** Words that select the command (`['task', 'ls']`). */
+  path: readonly string[];
+  summary: string;
+  args?: readonly ArgSpec[];
+  options?: Readonly<Record<string, OptionSpec>>;
+  /** Adds the list flags (`--limit --cursor --all --fields --filter`). */
+  list?: boolean;
+  /** Adds `--if-version <n>` (If-Match). */
+  write?: boolean;
+  run(ctx: Context): Promise<number | void>;
+}
+
+/** Wrong usage: exit code 2 with the command's usage line. */
+export class UsageError extends Error {
+  constructor(
+    message: string,
+    readonly command?: Command,
+  ) {
+    super(message);
+  }
+}
+
+export const GLOBAL_OPTIONS: Record<string, OptionSpec> = {
+  json: { type: 'boolean', description: 'machine-readable JSON output' },
+  api: { type: 'string', value: '<url>', description: 'master URL (default $VIBEM_API, config file, localhost:3100)' },
+  help: { type: 'boolean', short: 'h', description: 'show help' },
+};
+
+export const LIST_OPTIONS: Record<string, OptionSpec> = {
+  limit: { type: 'string', short: 'n', value: '<n>', description: 'items per page (1-500)' },
+  cursor: { type: 'string', value: '<cursor>', description: 'continue after a previous page' },
+  all: { type: 'boolean', description: 'follow next_cursor and print every page' },
+  fields: { type: 'string', value: '<a,b>', description: 'only these fields (with --json)' },
+  filter: {
+    type: 'string',
+    multiple: true,
+    value: '<field[op]=value>',
+    description: 'filter, e.g. status=ready or created_at[gt]=2026-11-01 (repeatable)',
+  },
+};
+
+export const WRITE_OPTIONS: Record<string, OptionSpec> = {
+  'if-version': { type: 'string', value: '<n>', description: 'fail with a conflict unless the entity is at version n' },
+};
+
+export function optionsOf(cmd: Command): Record<string, OptionSpec> {
+  return {
+    ...GLOBAL_OPTIONS,
+    ...(cmd.list ? LIST_OPTIONS : {}),
+    ...(cmd.write ? WRITE_OPTIONS : {}),
+    ...cmd.options,
+  };
+}
+
+export interface Parsed {
+  command: Command;
+  values: Record<string, string | boolean | string[] | undefined>;
+  args: Record<string, string | string[] | undefined>;
+}
+
+/** The command whose path is the longest prefix of the leading words of `argv`. */
+export function findCommand(commands: readonly Command[], argv: readonly string[]): Command | undefined {
+  let best: Command | undefined;
+  for (const c of commands) {
+    if (c.path.length <= argv.length && c.path.every((w, i) => argv[i] === w)) {
+      if (!best || c.path.length > best.path.length) best = c;
+    }
+  }
+  return best;
+}
+
+export function parseCommand(cmd: Command, rest: readonly string[]): Parsed {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: [...rest],
+      options: Object.fromEntries(
+        Object.entries(optionsOf(cmd)).map(([name, o]) => [
+          name,
+          { type: o.type, ...(o.short ? { short: o.short } : {}), ...(o.multiple ? { multiple: true } : {}) },
+        ]),
+      ),
+      allowPositionals: true,
+      strict: true,
+    });
+  } catch (err) {
+    throw new UsageError((err as Error).message.replace(/\. To specify a positional.*$/s, ''), cmd);
+  }
+  const positionals = [...parsed.positionals];
+  const args: Record<string, string | string[] | undefined> = {};
+  for (const spec of cmd.args ?? []) {
+    if (spec.rest) {
+      args[spec.name] = positionals.splice(0);
+      if (spec.required && (args[spec.name] as string[]).length === 0) {
+        throw new UsageError(`missing <${spec.name}>`, cmd);
+      }
+    } else {
+      const v = positionals.shift();
+      if (v === undefined && spec.required) throw new UsageError(`missing <${spec.name}>`, cmd);
+      args[spec.name] = v;
+    }
+  }
+  if (positionals.length > 0) throw new UsageError(`unexpected argument ${positionals[0]}`, cmd);
+  return { command: cmd, values: parsed.values as Parsed['values'], args };
+}
+
+export function usageOf(cmd: Command): string {
+  const args = (cmd.args ?? []).map((a) =>
+    a.required ? `<${a.name}${a.rest ? '…' : ''}>` : `[${a.name}${a.rest ? '…' : ''}]`,
+  );
+  return ['vibem', ...cmd.path, ...args, '[options]'].join(' ');
+}
+
+export function helpOf(cmd: Command): string[] {
+  const lines = [`usage: ${usageOf(cmd)}`, '', cmd.summary, '', 'options:'];
+  for (const [name, o] of Object.entries(optionsOf(cmd))) {
+    const flag = `${o.short ? `-${o.short}, ` : '    '}--${name}${o.value ? ` ${o.value}` : ''}`;
+    lines.push(`  ${flag.padEnd(34)}${o.description}`);
+  }
+  return lines;
+}
+
+/** Top-level help: every command, grouped by its first word. */
+export function overview(commands: readonly Command[]): string[] {
+  const lines = ['usage: vibem <command> [options]   (vibem <command> --help for details)', ''];
+  for (const c of [...commands].sort((a, b) => a.path.join(' ').localeCompare(b.path.join(' ')))) {
+    lines.push(`  ${c.path.join(' ').padEnd(24)}${c.summary}`);
+  }
+  return lines;
+}
+
+export type { CliIO };

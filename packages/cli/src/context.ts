@@ -1,0 +1,196 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import {
+  ApiError,
+  createClient,
+  type OperationId,
+  type RequestOptions,
+  type RouteInput,
+  type RouteOutput,
+  type Routes,
+  type VibemClient,
+} from '@vibem/shared';
+import { UsageError, type Command } from './command.js';
+import type { CliIO } from './io.js';
+import { json } from './output.js';
+import type { Settings } from './settings.js';
+
+type Values = Record<string, string | boolean | string[] | undefined>;
+type UntypedRequest = (operationId: string, input: unknown, options: RequestOptions) => Promise<unknown>;
+
+/** Statuses worth one more try with the same Idempotency-Key (no response, gateway errors). */
+const RETRY_STATUSES = new Set([0, 502, 503, 504]);
+const RETRIES = 2;
+
+/** Everything a command needs for one invocation. */
+export class Context {
+  readonly client: VibemClient;
+  /** One id per invocation: `X-Request-Id`, the trace of `traceparent` and the prefix of idempotency keys. */
+  readonly invocation = randomUUID();
+  private readonly traceId = randomBytes(16).toString('hex');
+  private calls = 0;
+
+  constructor(
+    readonly io: CliIO,
+    readonly settings: Settings,
+    readonly command: Command,
+    readonly values: Values,
+    readonly args: Record<string, string | string[] | undefined>,
+  ) {
+    this.client = createClient({
+      baseUrl: settings.api,
+      ...(settings.token ? { token: settings.token } : {}),
+      ...(io.fetch ? { fetch: io.fetch } : {}),
+      headers: {
+        'x-request-id': this.invocation,
+        traceparent: `00-${this.traceId}-${randomBytes(8).toString('hex')}-01`,
+        'user-agent': 'vibem-cli',
+      },
+    });
+  }
+
+  get json(): boolean {
+    return this.values.json === true;
+  }
+
+  str(name: string): string | undefined {
+    const v = this.values[name];
+    return typeof v === 'string' ? v : undefined;
+  }
+
+  flag(name: string): boolean {
+    return this.values[name] === true;
+  }
+
+  strs(name: string): string[] {
+    const v = this.values[name];
+    return Array.isArray(v) ? v : typeof v === 'string' ? [v] : [];
+  }
+
+  arg(name: string): string | undefined {
+    const v = this.args[name];
+    return typeof v === 'string' ? v : undefined;
+  }
+
+  int(name: string, opts: { min?: number; max?: number } = {}): number | undefined {
+    const raw = this.str(name);
+    if (raw === undefined) return undefined;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || (opts.min !== undefined && n < opts.min) || (opts.max !== undefined && n > opts.max)) {
+      throw new UsageError(
+        `--${name} must be an integer${opts.min !== undefined ? ` ≥ ${opts.min}` : ''}`,
+        this.command,
+      );
+    }
+    return n;
+  }
+
+  /** `--project`, else `$VIBEM_PROJECT` / config default; usage error when none. */
+  project(): string {
+    const p = this.str('project') ?? this.settings.project;
+    if (!p) throw new UsageError('no project: pass --project <slug> or set VIBEM_PROJECT', this.command);
+    return p;
+  }
+
+  out(line: string): void {
+    this.io.out(line);
+  }
+
+  /** Prints `value` as JSON with --json, else the given lines. */
+  print(value: unknown, lines: () => string[]): void {
+    if (this.json) this.io.out(json(value));
+    else for (const l of lines()) this.io.out(l);
+  }
+
+  /**
+   * Calls an operation: `--if-version` becomes If-Match on writes, POSTs carry an Idempotency-Key unique per call of
+   * this invocation and reused for the retries (network failures, 502–504), so a retry never runs twice.
+   */
+  async call<K extends OperationId>(
+    operationId: K,
+    input?: RouteInput<Routes[K]>,
+    options: RequestOptions = {},
+  ): Promise<RouteOutput<Routes[K]>> {
+    const ifVersion = this.command.write ? this.int('if-version', { min: 1 }) : undefined;
+    const req: RequestOptions = {
+      ...options,
+      ...(ifVersion !== undefined && options.ifVersion === undefined ? { ifVersion } : {}),
+      idempotencyKey: options.idempotencyKey ?? `${this.invocation}-${++this.calls}`,
+    };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const request = this.client.request as unknown as UntypedRequest;
+        const body: unknown = input;
+        return (await request(operationId, body ?? {}, req)) as RouteOutput<Routes[K]>;
+      } catch (err) {
+        if (!(err instanceof ApiError) || !RETRY_STATUSES.has(err.status) || attempt >= RETRIES) throw err;
+      }
+    }
+  }
+
+  /** List query from the list flags (`filter[field][op]=value`, `fields=a,b`, limit, cursor). */
+  listQuery(): Record<string, unknown> {
+    const filter: Record<string, Record<string, string>> = {};
+    for (const raw of this.strs('filter')) {
+      const m = /^([A-Za-z_][\w.]*)(?:\[(\w+)\])?=(.*)$/s.exec(raw);
+      if (!m) throw new UsageError(`--filter ${raw}: expected field=value or field[op]=value`, this.command);
+      const [, field, op, value] = m as unknown as [string, string, string | undefined, string];
+      (filter[field] ??= {})[op ?? 'eq'] = value;
+    }
+    const limit = this.int('limit', { min: 1, max: 500 });
+    return {
+      ...(limit !== undefined ? { limit } : {}),
+      ...(this.str('cursor') ? { cursor: this.str('cursor') } : {}),
+      ...(this.str('fields') ? { fields: this.str('fields') } : {}),
+      ...(Object.keys(filter).length > 0 ? { filter } : {}),
+    };
+  }
+
+  /**
+   * Fetches a list page (every page with `--all`) and prints it: `--json` → `{items, next_cursor}`, else one line
+   * per item and a hint with the next cursor.
+   */
+  async list<T>(
+    fetchPage: (query: Record<string, unknown>) => Promise<{ items: T[]; next_cursor: string | null }>,
+    format: (item: T) => string,
+    extraQuery: Record<string, unknown> = {},
+  ): Promise<T[]> {
+    const query = { ...extraQuery, ...this.listQuery() };
+    const items: T[] = [];
+    let next: string | null = null;
+    for (let page = 0; page < 1000; page++) {
+      const res = await fetchPage(next ? { ...query, cursor: next } : query);
+      items.push(...res.items);
+      next = res.next_cursor;
+      if (!this.flag('all') || !next) break;
+    }
+    if (this.json) {
+      this.io.out(json({ items, next_cursor: next }));
+    } else {
+      for (const item of items) this.io.out(format(item));
+      if (next) this.io.err(`more: --cursor ${next}`);
+    }
+    return items;
+  }
+}
+
+/** Human error lines for an API error (validation paths, current version on conflicts, auth hints). */
+export function describeError(err: ApiError): string[] {
+  const lines = [`error: ${err.code}: ${err.message}`];
+  const details = err.details as Record<string, unknown> | unknown[] | undefined;
+  if (Array.isArray(details)) {
+    for (const d of details.slice(0, 10)) {
+      const issue = d as { path?: unknown; message?: unknown };
+      if (issue && typeof issue === 'object' && 'message' in issue) {
+        lines.push(`  ${String(issue.path ?? '')}${issue.path ? ': ' : ''}${String(issue.message)}`);
+      }
+    }
+  } else if (details && typeof details === 'object') {
+    const current = (details as { current?: { version?: unknown } }).current;
+    if (err.code === 'version_conflict' && current && typeof current === 'object' && 'version' in current) {
+      lines.push(`  current version: ${String(current.version)} (retry with --if-version ${String(current.version)})`);
+    }
+  }
+  if (err.status === 401) lines.push('  hint: set VIBEM_TOKEN or run `vibem login`');
+  if (err.status === 0) lines.push('  hint: is the master running? check VIBEM_API or --api');
+  return lines;
+}

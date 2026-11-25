@@ -1,16 +1,31 @@
 import { describe, expect, it } from 'vitest';
 import { main } from './index.js';
+import { fakeIO } from '../test/io.js';
 
 describe('cli smoke', () => {
-  it('prints the version', () => {
-    const lines: string[] = [];
-    expect(main(['--version'], (l) => lines.push(l))).toBe(0);
-    expect(lines).toEqual(['0.0.0']);
+  it('prints the version', async () => {
+    const io = fakeIO();
+    expect(await main(['--version'], io)).toBe(0);
+    expect(io.stdout).toEqual(['0.0.0']);
   });
 
-  it('prints usage and fails on unknown input', () => {
-    const lines: string[] = [];
-    expect(main(['bogus'], (l) => lines.push(l))).toBe(1);
-    expect(lines[0]).toContain('usage: vibem');
+  it('prints the overview, and fails with usage on unknown input', async () => {
+    const io = fakeIO();
+    expect(await main([], io)).toBe(0);
+    expect(io.stdout[0]).toContain('usage: vibem');
+    expect(io.stdout.some((l) => l.includes('status'))).toBe(true);
+    const bad = fakeIO();
+    expect(await main(['bogus'], bad)).toBe(2);
+    expect(bad.stderr[0]).toContain('unknown command bogus');
+  });
+
+  it('reports unknown options with the usage line', async () => {
+    const io = fakeIO();
+    expect(await main(['status', '--bogus'], io)).toBe(2);
+    expect(io.stderr[0]).toMatch(/Unknown option '--bogus'/);
+    expect(io.stderr[1]).toBe('usage: vibem status [options]');
+    const help = fakeIO();
+    expect(await main(['status', '--help'], help)).toBe(0);
+    expect(help.stdout.join('\n')).toContain('--json');
   });
 });

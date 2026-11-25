@@ -1,0 +1,39 @@
+import type { FetchLike } from '@vibem/shared';
+
+/** Everything the CLI touches outside itself, injectable for tests (SPEC: external dependencies behind interfaces). */
+export interface CliIO {
+  out(line: string): void;
+  err(line: string): void;
+  env: Readonly<Record<string, string | undefined>>;
+  /** Reads all of stdin (secrets, bodies from `-`). */
+  readStdin(): Promise<string>;
+  readFile(path: string): Promise<string>;
+  writeFile(path: string, content: string, mode?: number): Promise<void>;
+  fetch?: FetchLike;
+  /** Host name for token names (`vibem login`). */
+  hostname(): string;
+}
+
+/** The real process IO. */
+export async function processIO(): Promise<CliIO> {
+  const fs = await import('node:fs/promises');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  return {
+    out: (line) => process.stdout.write(`${line}\n`),
+    err: (line) => process.stderr.write(`${line}\n`),
+    env: process.env,
+    readStdin: async () => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+      return Buffer.concat(chunks).toString('utf8');
+    },
+    readFile: (p) => fs.readFile(p, 'utf8'),
+    writeFile: async (p, content, mode) => {
+      await fs.mkdir(path.dirname(p), { recursive: true, mode: 0o700 });
+      await fs.writeFile(p, content, { mode: mode ?? 0o644 });
+      if (mode !== undefined) await fs.chmod(p, mode);
+    },
+    hostname: () => os.hostname(),
+  };
+}

@@ -1,0 +1,46 @@
+// A real master for CLI e2e tests: in-memory DB, fake git provider, listening on a free test port (3101–3119).
+import { buildApp } from '../../master/src/app.js';
+import { TokenService } from '../../master/src/auth/tokens.js';
+import type { MasterDatabase } from '../../master/src/db/index.js';
+import { loadEnv } from '../../master/src/env.js';
+import { createLogger } from '../../master/src/logger.js';
+import { Redactor } from '../../master/src/redact.js';
+import { FakeGitProvider } from '../../master/src/git/index.js';
+import { memoryDb } from '../../master/test/db.js';
+import { freeTestPort } from '../../master/test/ports.js';
+
+export interface TestMaster {
+  url: string;
+  app: Awaited<ReturnType<typeof buildApp>>;
+  db: MasterDatabase;
+  tokens: TokenService;
+  /** An owner token. */
+  owner: string;
+  close(): Promise<void>;
+}
+
+export async function startTestMaster(): Promise<TestMaster> {
+  const db = memoryDb();
+  const tokens = new TokenService({ repos: db.repos });
+  const owner = tokens.create({ scope: 'owner', name: 'test owner' }).secret;
+  const app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: createLogger({ level: 'silent', redactor: new Redactor() }),
+    db,
+    tokens,
+    git: new FakeGitProvider(),
+  });
+  const port = await freeTestPort();
+  await app.listen({ port, host: '127.0.0.1' });
+  return {
+    url: `http://127.0.0.1:${port}`,
+    app,
+    db,
+    tokens,
+    owner,
+    close: async () => {
+      await app.close();
+      db.close();
+    },
+  };
+}

@@ -7,6 +7,14 @@ Schemas: zod in `packages/shared` → OpenAPI at `/api/v1/openapi.json`. Every e
 The CLI `vibem` mirrors the API 1:1 (`vibem <resource> <action>`); default output is compact text designed for agents
 (one line per item, only key fields); `--json` for full objects. `VIBEM_API` and `VIBEM_TOKEN` come from env (runs and
 controllers get them automatically). Inside a run, `--project` defaults to the run's project.
+CLI details (task 193): settings come from env (`VIBEM_API`, `VIBEM_TOKEN`, `VIBEM_PROJECT`), then the config file
+(`$VIBEM_CONFIG`, default `~/.config/vibem/config.json`, 0600), then `http://localhost:3100`; `--api` overrides.
+`vibem login` reads the owner password from stdin, creates an owner token `vibem-cli@<host>` and stores it;
+`vibem logout` revokes it. Every invocation sends one `X-Request-Id` and a W3C `traceparent`; each POST carries an
+`Idempotency-Key` that is reused when the CLI retries (network failure, 502–504; at most 2 retries). Write commands
+take `--if-version <n>` (If-Match; a conflict prints the current version). List commands take `--limit`, `--cursor`,
+`--all` (follow `next_cursor`), `--fields a,b` and repeatable `--filter field[op]=value` (`field=value` = `eq`); the
+next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or network, 2 usage error.
 
 ## Conventions
 - Route definitions (method, path, scopes, zod schemas) live in `packages/shared/src/api/routes.ts`; the master
