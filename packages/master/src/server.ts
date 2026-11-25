@@ -1,5 +1,5 @@
-import { mkdirSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { mkdirSync, realpathSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { FileTranscriptStore } from './transcripts/index.js';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app.js';
@@ -115,8 +115,9 @@ export async function startMaster(
 }
 
 /**
- * Single-master locks (SPEC §17.27): `<data>/master.lock`, plus `<db>.lock` when the database lives outside the data
- * dir. In-memory databases need none.
+ * Single-master locks (SPEC §17.27): `<data>/master.lock` and `<db>.lock` next to the database (always — a second
+ * master with another data dir may point `VIBEM_DB_PATH` at this database; task 249). The database directory is
+ * resolved through symlinks so two spellings of one file share a lock. In-memory databases need none.
  */
 async function acquireMasterLocks(
   env: MasterEnv,
@@ -124,12 +125,11 @@ async function acquireMasterLocks(
   waitMs?: number,
 ): Promise<MasterLock[]> {
   if (env.dbPath === ':memory:') return [];
-  const files = [join(env.dataDir, 'master.lock')];
-  const rel = relative(env.dataDir, dirname(env.dbPath));
-  if (rel.startsWith('..') || rel.startsWith('/')) {
-    mkdirSync(dirname(env.dbPath), { recursive: true, mode: 0o700 });
-    files.push(`${env.dbPath}.lock`);
-  }
+  mkdirSync(dirname(env.dbPath), { recursive: true, mode: 0o700 });
+  const files = [
+    join(env.dataDir, 'master.lock'),
+    join(realpathSync(dirname(env.dbPath)), `${basename(env.dbPath)}.lock`),
+  ];
   const locks: MasterLock[] = [];
   try {
     for (const file of files) {

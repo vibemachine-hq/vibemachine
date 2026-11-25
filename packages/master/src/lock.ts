@@ -9,7 +9,7 @@ export interface MasterLockInfo {
 }
 
 export interface MasterLockOptions {
-  /** Lock file, e.g. `<data>/master.lock` (and `<db>.lock` when the database lives elsewhere). */
+  /** Lock file, e.g. `<data>/master.lock` or `<db>.lock`. */
   file: string;
   /** The holder refreshes the file's mtime this often. */
   heartbeatMs?: number;

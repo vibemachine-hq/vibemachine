@@ -1,4 +1,4 @@
-import { appendFile, chmod, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -83,6 +83,36 @@ describe('single-master lock (task 179)', () => {
     await expect(other).rejects.toThrow(/vm\.db\.lock/);
     // The refused master released the data-dir lock it had already taken.
     await expect(stat(join(dir, 'b', 'master.lock'))).rejects.toThrow();
+  });
+});
+
+describe('single-master lock on a shared database (task 249)', () => {
+  it("a master with another data dir but VIBEM_DB_PATH inside A's data dir refuses; A's DB is locked", async () => {
+    dir = await mkdtemp(join(tmpdir(), 'vibem-master-lock-'));
+    const base = { VIBEM_ROLE: 'master', VIBEM_HOST: '127.0.0.1', VIBEM_LOG_LEVEL: 'silent' };
+    master = await startMaster(
+      loadEnv({ ...base, VIBEM_DATA_DIR: join(dir, 'data'), VIBEM_PORT: String(await freeTestPort()) }),
+    );
+    expect((await stat(join(dir, 'data', 'vibemachine.db.lock'))).isFile()).toBe(true);
+    // Another spelling of the same directory (symlink) shares the lock.
+    await symlink(join(dir, 'data'), join(dir, 'alias'));
+    for (const dbDir of ['data', 'alias']) {
+      const other = startMaster(
+        loadEnv({
+          ...base,
+          VIBEM_DATA_DIR: join(dir, 'd2'),
+          VIBEM_DB_PATH: join(dir, dbDir, 'vibemachine.db'),
+          VIBEM_PORT: String(await freeTestPort()),
+        }),
+        undefined,
+        { VIBEM_MASTER_LOCK_WAIT_MS: '100' },
+      );
+      await expect(other).rejects.toThrow(/another master is using this data .*vibemachine\.db\.lock/);
+      await expect(stat(join(dir, 'd2', 'master.lock'))).rejects.toThrow();
+    }
+    await master.close();
+    master = undefined;
+    await expect(stat(join(dir, 'data', 'vibemachine.db.lock'))).rejects.toThrow();
   });
 });
 

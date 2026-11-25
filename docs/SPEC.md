@@ -849,7 +849,8 @@ Master upgrades: automatic DB backup before migrations, migrations are forward-o
 data, protocol compatibility matrix (master supports node protocol N and N-1), nodes keep running sessions while the
 master restarts (§3.3 buffering), UI shows "reconnecting". A **single-master lock** in the data dir (and DB) prevents
 two masters on the same database.
-Implementation (task 179): `<data>/master.lock` (plus `<db>.lock` when `VIBEM_DB_PATH` is outside the data dir) holds
+Implementation (task 179): `<data>/master.lock` and `<db>.lock` next to the database (always, its directory resolved
+through symlinks — another master may point `VIBEM_DB_PATH` at this database; task 249) hold
 `{pid, host, started_at}` (0600, created exclusively) and its mtime is refreshed every 10 s. A starting master takes
 over a lock only when it is provably dead — same host and the pid is gone (or is its own pid from an earlier start of
 the same container), or no heartbeat for 30 s (another host/container) — and otherwise waits up to 35 s
