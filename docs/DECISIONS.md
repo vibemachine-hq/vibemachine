@@ -80,6 +80,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 38. **Provider test kit** (owner 2026-11-25): mock `claude`/`codex` CLIs with the real output formats, scenario DSL
     with real tool effects and failure injection, scenario library for acceptance, record/replay, format-drift
     conformance. Tests never need a subscription. SPEC §17.31.
+39. **Dogfooding after M5, gated by owner testing** (owner 2026-11-25): after M5 acceptance the agent pauses for
+    the owner's manual testing (`docs/MANUAL-TEST.md`); only after the owner's OK VibeMachine's own development moves
+    from LegacyAgent to a stable VibeMachine **prod** instance (port 3200) that never deploys itself; new builds go to
+    the dev instance (3100) and are promoted to prod only with the owner's approval. LegacyAgent stays paused as
+    fallback; other projects stay on LegacyAgent until later. ROADMAP M5.5.
 
 ## Agent decisions
 
