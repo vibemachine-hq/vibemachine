@@ -27,7 +27,8 @@ const COUNTED: Record<string, (body: unknown) => Partial<Record<GuardKind, numbe
   createInboxItem: () => ({ inbox_items: 1 }),
   createMemory: () => ({ memory_entries: 1 }),
   putPrompt: () => ({ prompt_edits: 1 }),
-  updatePrompt: () => ({ prompt_edits: 1 }),
+  putGlobalPrompt: () => ({ prompt_edits: 1 }),
+  revertPrompt: () => ({ prompt_edits: 1 }),
 };
 
 const SAMPLES = 10;

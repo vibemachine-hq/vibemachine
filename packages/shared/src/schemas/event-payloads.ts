@@ -15,6 +15,7 @@ import { Job } from './job.js';
 import { Repo } from './repo.js';
 import { Milestone } from './milestone.js';
 import { Memory } from './memory.js';
+import { Prompt } from './prompt.js';
 
 export interface EventPayloadVersion {
   version: number;
@@ -118,6 +119,12 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('memory.created', Memory))
   .define(v1('memory.updated', loose({ memory: Memory, fields: z.array(z.string()) })))
   .define(v1('memory.deleted', loose({ id: Ulid, kind: z.string() })))
+  .define(
+    v1(
+      'prompt.changed',
+      loose({ prompt: Prompt, version: z.number(), author: z.string(), reverted_from: z.number().optional() }),
+    ),
+  )
   .define(
     v1(
       'project.created',

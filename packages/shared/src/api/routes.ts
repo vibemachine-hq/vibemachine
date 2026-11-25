@@ -47,6 +47,7 @@ import {
   TextBody,
 } from '../schemas/task.js';
 import { ApiToken, ApiTokenCreate, ApiTokenCreated } from '../schemas/token.js';
+import { Prompt, PromptGetQuery, PromptListQuery, PromptName, PromptPut, PromptRevert } from '../schemas/prompt.js';
 import { listQuery } from './list.js';
 import { defineRoutes, type RouteDef } from './route.js';
 
@@ -59,6 +60,8 @@ const MilestoneParams = z.object({
 });
 const TaskParams = z.object({ id: described(NonEmptyString, 'Task ULID or key') });
 const IdParams = z.object({ id: Ulid });
+const ProjectPromptParams = z.object({ id: described(NonEmptyString, 'Project ULID or slug'), name: PromptName });
+const PromptParams = z.object({ name: PromptName });
 const SecretParams = z.object({ name: SecretName });
 const NodeParams = z.object({ id: described(NonEmptyString, 'Node ULID or name') });
 
@@ -70,8 +73,7 @@ const PUBLIC = 'public';
 
 /**
  * The REST endpoint registry. Keys are operation ids. The master registers its Fastify routes from it, the OpenAPI
- * document and the typed client are derived from it. Not yet listed (added with their tasks): project config,
- * prompts, chats/controllers, run transcript/takeover/input, node admin and join, devices, accounts write, usage,
+ * document and the typed client are derived from it. Not yet listed (added with their tasks): chats/controllers, run transcript/takeover/input, node admin and join, devices, accounts write, usage,
  * global config, MCP, schedules, import, backup, search, push.
  */
 export const routes = defineRoutes({
@@ -704,6 +706,87 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: ProjectParams,
     response: MemoryExportResult,
+  },
+
+  // ── Prompts ───────────────────────────────────────────────────────────────
+  listProjectPrompts: {
+    method: 'GET',
+    path: '/projects/:id/prompts',
+    summary: 'Prompts of a project (current versions, by name)',
+    tags: ['prompts'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: PromptListQuery,
+    response: listOf(Prompt),
+  },
+  getProjectPrompt: {
+    method: 'GET',
+    path: '/projects/:id/prompts/:name',
+    summary: 'A project prompt (falls back to the global prompt of that name); ?version=, ?history=1',
+    tags: ['prompts'],
+    scopes: [O, C, R],
+    params: ProjectPromptParams,
+    query: PromptGetQuery,
+    response: Prompt,
+  },
+  putPrompt: {
+    method: 'PUT',
+    path: '/projects/:id/prompts/:name',
+    summary: 'Create a project prompt or add a version (runs: only agent-editable prompts)',
+    tags: ['prompts'],
+    scopes: [O, C, R],
+    params: ProjectPromptParams,
+    body: PromptPut,
+    response: Prompt,
+  },
+  revertPrompt: {
+    method: 'POST',
+    path: '/projects/:id/prompts/:name/revert',
+    summary: 'Revert a project prompt to an earlier version (as a new version)',
+    tags: ['prompts'],
+    scopes: [O, C],
+    params: ProjectPromptParams,
+    body: PromptRevert,
+    response: Prompt,
+  },
+  listGlobalPrompts: {
+    method: 'GET',
+    path: '/prompts',
+    summary: 'Global prompts (harness prompts per mode, …)',
+    tags: ['prompts'],
+    scopes: [O, C],
+    query: PromptListQuery,
+    response: listOf(Prompt),
+  },
+  getGlobalPrompt: {
+    method: 'GET',
+    path: '/prompts/:name',
+    summary: 'A global prompt; ?version=, ?history=1',
+    tags: ['prompts'],
+    scopes: [O, C],
+    params: PromptParams,
+    query: PromptGetQuery,
+    response: Prompt,
+  },
+  putGlobalPrompt: {
+    method: 'PUT',
+    path: '/prompts/:name',
+    summary: 'Create a global prompt or add a version',
+    tags: ['prompts'],
+    scopes: [O, CG],
+    params: PromptParams,
+    body: PromptPut,
+    response: Prompt,
+  },
+  revertGlobalPrompt: {
+    method: 'POST',
+    path: '/prompts/:name/revert',
+    summary: 'Revert a global prompt to an earlier version (as a new version)',
+    tags: ['prompts'],
+    scopes: [O, CG],
+    params: PromptParams,
+    body: PromptRevert,
+    response: Prompt,
   },
 
   // ── Runs ──────────────────────────────────────────────────────────────────

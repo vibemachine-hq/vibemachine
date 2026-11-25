@@ -87,10 +87,19 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | POST | /projects/:id/pause · /resume · /archive · /done | O C | `vibem project pause|resume|archive` |
 | GET / PATCH | /projects/:id/config (`?effective=1&explain=1`) → ConfigDocument | O C, R read | `vibem config get|set` |
 | GET / POST / PATCH / DELETE | /projects/:id/repos[/:repo] (`:repo` = name, case-insensitive, or ULID) | O C | `vibem repo ls|add|set|rm` |
-| GET | /projects/:id/prompts · /prompts/:name (`?version=`) | O C R | `vibem prompt show` |
-| PUT | /projects/:id/prompts/:name `{body}` | O C, R if agent_editable | `vibem prompt edit` |
+| GET | /projects/:id/prompts · /prompts/:name (`?version=&history=1`) | O C R | `vibem prompt show` |
+| PUT | /projects/:id/prompts/:name `{body, agent_editable?}` | O C, R if agent_editable | `vibem prompt edit` |
 | POST | /projects/:id/prompts/:name/revert `{version}` | O C | `vibem prompt revert` |
 
+- Prompts (SPEC §4.11): names are `[a-z0-9][a-z0-9._-]{0,63}`; `PUT` creates the prompt or appends a version when
+  the body changes (same body → unchanged; a flag-only change adds no version) with a unified diff against the
+  previous version and the author; `version` is the If-Match version. `GET …/prompts/:name` falls back to the global
+  prompt of that name (`scope: global`); `?version=N` returns that version's body, `?history=1` adds `versions` (newest
+  first). Runs may only `PUT` an existing project prompt with `agent_editable: true` and never change the flag (403);
+  global prompts are never agent-editable (400). `revert` appends a version with the old body (no-op when equal; 404
+  unknown version). Every change is a `prompt.changed` event `{prompt, version, author, reverted_from?}` and counts
+  against the run guard `prompt_edits`. The harness prompts `dev`, `test`, `merge`, `controller` are seeded as global
+  prompts (author `system`) when missing.
 - `POST /projects`: 201 with the project; 400 for an unknown `template` or invalid `repos` (names, paths — no `.git`
   segment, not under `.vibemachine/`, no path equal to/inside another repo path, case-insensitive —, two
   workspace repos, reference repo without remote); 409 when `key_prefix` is taken or a remote repo with the derived
@@ -267,7 +276,8 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
 | GET/PATCH | /config (`?effective=1&explain=1`) → ConfigDocument | O, C(global) | `vibem config get|set --global` |
-| GET/PUT | /prompts/:name (global) | O C(global) | `vibem prompt … --global` |
+| GET | /prompts · /prompts/:name (global; `?version=&history=1`) | O C | `vibem prompt … --global` |
+| PUT · POST | /prompts/:name `{body}` · /prompts/:name/revert `{version}` | O C(global) | `vibem prompt edit|revert --global` |
 | GET/POST/PATCH/DELETE | /mcp[/:name], POST /mcp/:name/check | O | `vibem mcp …` |
 | GET/POST/DELETE | /secrets[/:name] (values write-only; POST creates or replaces `{name, value, project_ids?}` → 201 metadata; `project_ids` accept ULIDs or slugs, kept on replace) | O | `vibem secret set|ls|rm` |
 | GET/POST/DELETE | /tokens | O | `vibem token …` |

@@ -26,6 +26,8 @@ import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { InboxService } from './inbox/index.js';
 import { MemoryService } from './memory/index.js';
+import { PromptService } from './prompts/index.js';
+import { registerPromptRoutes } from './api/prompts.js';
 import { registerMemoryRoutes } from './api/memory.js';
 import { registerConfigRoutes } from './api/config.js';
 import { ConfigService } from './config/index.js';
@@ -245,6 +247,9 @@ export async function buildApp({
         });
         inboxService = inbox;
         registerInboxRoutes(api, { repos: db.repos }, inbox, taskService);
+        const promptService = new PromptService({ db, ...(bus ? { events: bus } : {}) });
+        promptService.seedHarness();
+        registerPromptRoutes(api, { repos: db.repos }, promptService, taskService);
         registerMemoryRoutes(
           api,
           { repos: db.repos },
