@@ -17,6 +17,7 @@ import Fastify, {
 } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import { registerActivityRoutes } from './api/activity.js';
+import { registerProjectRoutes } from './api/projects.js';
 import { registerSecretRoutes } from './api/secrets.js';
 import { registerTokenRoutes } from './api/tokens.js';
 import { AuthService, BrowserGuard, registerAuth, TokenService } from './auth/index.js';
@@ -25,6 +26,7 @@ import { EventBus, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
 import { installErrorHandlers } from './errors.js';
 import { createGitProvider, type GitProvider } from './git/index.js';
+import { ProjectService } from './projects/index.js';
 import { Redactor, redactUrl } from './redact.js';
 import { SecretVault } from './secrets/index.js';
 
@@ -92,7 +94,9 @@ export async function buildApp({
   const tokenService = tokens ?? (db ? new TokenService({ repos: db.repos, now }) : undefined);
   const bus = events ?? (db ? new EventBus({ repos: db.repos, now, redactor }) : undefined);
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
-  app.decorate('git', git ?? createGitProvider(env, secretVault));
+  const gitProvider = git ?? createGitProvider(env, secretVault);
+  app.decorate('git', gitProvider);
+  const projectService = db ? new ProjectService({ db, git: gitProvider, ...(bus ? { events: bus } : {}) }) : undefined;
 
   await app.register(
     async (api) => {
@@ -102,6 +106,7 @@ export async function buildApp({
       }
       if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService, bus);
       if (db) registerActivityRoutes(api, { repos: db.repos });
+      if (db && projectService) registerProjectRoutes(api, { repos: db.repos }, projectService);
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
       api.get('/health', async (): Promise<Health> => ({

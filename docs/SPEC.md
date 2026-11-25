@@ -119,6 +119,17 @@ as the insert; numbers are never reused after a delete.
 Creating a project needs only a name. The master derives the slug, creates the repos in the git provider, seeds the
 workspace repo from the project template (rules file, `.vibemachine/` dir) and creates the project controller.
 Renaming changes `name` only (CLI session stores are keyed by path, so the slug/path never changes).
+- **Slug** (task 15): lower-case ASCII words of the name joined by `-` (camelCase split, Cyrillic transliterated,
+  diacritics dropped, ≤ 64 chars, `project` if nothing is left); taken slugs get `-2`, `-3`, ….
+- **Repos on create**: the given `repos` plus a workspace repo `workspace` (path ".") when none is listed. Repos
+  without a `remote` (workspace/code) are created in the git provider as `<slug>-<name>`; reference repos need a
+  remote. The workspace repo is seeded from the template (`default`: `.vibemachine/rules.md`, generated `CLAUDE.md`
+  and `AGENTS.md`, `.vibemachine/Dockerfile` `FROM vibemachine-run`, `.vibemachine/README.md`, `.gitignore`). If the
+  provider fails, the project and every repo created so far are removed (409 on a remote name clash, 503 otherwise);
+  without a configured provider the project is created with empty remotes.
+- **Status actions**: `pause` (active → paused), `resume` (paused|archived|done → active), `archive`
+  (active|paused|done → archived), `done` (active|paused → done); repeating the current status is a no-op, other
+  moves → 409 `invalid_transition`. Create, update and status changes are activity entries (`project.*`).
 
 ### 4.2 Repo (N per project)
 `id, project_id, name, role (workspace|code|reference), remote (provider ref or URL), path (relative mount path in

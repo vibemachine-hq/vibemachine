@@ -55,6 +55,23 @@ export interface ScopedToken {
   token: string;
 }
 
+/** A file written by {@link GitProvider.seedFiles}. */
+export interface SeedFile {
+  /** Repo-relative path with `/` separators. */
+  path: string;
+  content: string;
+}
+
+export interface SeedInput {
+  /** Repo name under the provider owner. */
+  repo: string;
+  files: SeedFile[];
+  message: string;
+  /** Branch to commit to (created in an empty repo); default `main`. */
+  branch?: string;
+  author?: { name: string; email: string };
+}
+
 export interface GitProviderStatus {
   kind: GitProviderKind;
   ok: boolean;
@@ -89,6 +106,8 @@ export interface GitProvider {
   getRepo(name: string): Promise<RemoteRepo | null>;
   /** Deletes a repo under the provider owner; false when it did not exist. */
   deleteRepo(name: string): Promise<boolean>;
+  /** Commits new files in one commit (also into an empty repo, creating the branch). */
+  seedFiles(input: SeedInput): Promise<void>;
   /**
    * Issues a token that reaches exactly the listed repos: a dedicated machine account per principal is created (or
    * reused), granted collaborator access to those repos and given a fresh token; access to repos no longer listed
@@ -112,6 +131,9 @@ export class NoGitProvider implements GitProvider {
     return Promise.reject(notConfigured());
   }
   deleteRepo(): Promise<boolean> {
+    return Promise.reject(notConfigured());
+  }
+  seedFiles(): Promise<void> {
     return Promise.reject(notConfigured());
   }
   issueScopedToken(): Promise<ScopedToken> {

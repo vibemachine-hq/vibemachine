@@ -1,0 +1,36 @@
+import { routes, type Project, type ProjectAction } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { projectRestriction } from '../auth/authorize.js';
+import { HttpError } from '../errors.js';
+import type { ProjectService } from '../projects/index.js';
+import { actorOf } from './actor.js';
+import { registerRoute, type RegisterDeps, type RouteCall } from './register.js';
+
+/** Projects API (API.md "Projects"): list, create by name, show, update, status actions. */
+export function registerProjectRoutes(api: FastifyInstance, deps: RegisterDeps, service: ProjectService): void {
+  const load = (ref: string): Project => {
+    const project = deps.repos.projects.resolve(ref);
+    if (!project) throw HttpError.notFound('project not found');
+    return project;
+  };
+
+  registerRoute(api, routes.listProjects, deps, ({ principal }) => {
+    const own = principal ? projectRestriction(principal.grant) : null;
+    const items = deps.repos.projects.list();
+    return { items: own === null ? items : items.filter((p) => p.id === own) };
+  });
+  registerRoute(api, routes.createProject, deps, ({ body, principal }) => service.create(body, actorOf(principal)));
+  registerRoute(api, routes.getProject, deps, ({ params }) => load(params.id));
+  registerRoute(api, routes.updateProject, deps, ({ params, body, principal }) =>
+    service.update(load(params.id), body, actorOf(principal)),
+  );
+
+  const action =
+    (name: ProjectAction) =>
+    ({ params, principal }: Pick<RouteCall<typeof routes.pauseProject>, 'params' | 'principal'>) =>
+      service.act(load(params.id), name, actorOf(principal));
+  registerRoute(api, routes.pauseProject, deps, action('pause'));
+  registerRoute(api, routes.resumeProject, deps, action('resume'));
+  registerRoute(api, routes.archiveProject, deps, action('archive'));
+  registerRoute(api, routes.completeProject, deps, action('done'));
+}

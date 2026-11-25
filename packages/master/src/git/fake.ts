@@ -8,6 +8,7 @@ import {
   type RepoAccess,
   type ScopedToken,
   type ScopedTokenInput,
+  type SeedInput,
 } from './provider.js';
 
 /** In-memory {@link GitProvider} for unit tests: records repos, machine accounts and tokens. */
@@ -16,6 +17,8 @@ export class FakeGitProvider implements GitProvider {
   readonly repos = new Map<string, RemoteRepo>();
   /** Machine accounts: username → repo access and live tokens (label → secret). */
   readonly principals = new Map<string, { access: Map<string, RepoAccess>; tokens: Map<string, string> }>();
+  /** Files committed by `seedFiles`, by repo name → path → content. */
+  readonly files = new Map<string, Map<string, string>>();
   /** Calls in order, for assertions (`createRepo:<name>` …). */
   readonly calls: string[] = [];
   /** When set, the next calls fail with this error. */
@@ -57,6 +60,19 @@ export class FakeGitProvider implements GitProvider {
     this.guard(`deleteRepo:${name}`);
     for (const p of this.principals.values()) p.access.delete(name);
     return this.repos.delete(name);
+  }
+
+  async seedFiles(input: SeedInput): Promise<void> {
+    this.guard(`seedFiles:${input.repo}`);
+    const repo = this.repos.get(input.repo);
+    if (!repo) throw new GitProviderError('not_found', `repo ${input.repo} not found`, 404);
+    const files = this.files.get(input.repo) ?? new Map<string, string>();
+    for (const f of input.files) {
+      if (files.has(f.path)) throw new GitProviderError('exists', `file ${f.path} already exists`, 422);
+      files.set(f.path, f.content);
+    }
+    this.files.set(input.repo, files);
+    repo.empty = false;
   }
 
   async issueScopedToken(input: ScopedTokenInput): Promise<ScopedToken> {

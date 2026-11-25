@@ -7,7 +7,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, describe, expect, it } from 'vitest';
+import { pino } from 'pino';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import { loadEnv } from '../src/env.js';
 import { GiteaProvider } from '../src/git/index.js';
+import { memoryDb } from './db.js';
 
 const run = promisify(execFile);
 const url = process.env.VIBEM_IT_GITEA_URL;
@@ -60,6 +65,34 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     expect(await git.deleteRepo('it-proj-workspace')).toBe(false);
   });
 
+  it('seeds files into an empty repo, then adds more to the branch', async () => {
+    await git.createRepo({ name: 'it-seed-workspace' });
+    await git.seedFiles({
+      repo: 'it-seed-workspace',
+      message: 'Seed from template',
+      files: [
+        { path: '.vibemachine/rules.md', content: '# Rules\n\nПравила 😀\n' },
+        { path: 'CLAUDE.md', content: '# Generated\n' },
+      ],
+    });
+    const repo = await git.getRepo('it-seed-workspace');
+    expect(repo).toMatchObject({ empty: false, defaultBranch: 'main' });
+    const read = async (path: string) => {
+      const res = await fetch(`${url}/api/v1/repos/${owner}/it-seed-workspace/raw/${path}?ref=main`, {
+        headers: { authorization: `token ${token}` },
+      });
+      return res.ok ? res.text() : `HTTP ${res.status}`;
+    };
+    expect(await read('.vibemachine/rules.md')).toBe('# Rules\n\nПравила 😀\n');
+    await git.seedFiles({ repo: 'it-seed-workspace', message: 'more', files: [{ path: 'b.txt', content: 'b' }] });
+    expect(await read('b.txt')).toBe('b');
+    expect(await read('CLAUDE.md')).toBe('# Generated\n');
+    await expect(
+      git.seedFiles({ repo: 'it-seed-workspace', message: 'dup', files: [{ path: 'b.txt', content: 'x' }] }),
+    ).rejects.toBeInstanceOf(Error);
+    await git.deleteRepo('it-seed-workspace');
+  });
+
   it('issues a token scoped to the project repos only, rotates and revokes it', async () => {
     await git.createRepo({ name: 'it-a-code' });
     await git.createRepo({ name: 'it-a-ref' });
@@ -97,6 +130,43 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     expect(await api(`/repos/${owner}/it-a-code`, `token ${t2.token}`)).toBe(401);
     expect(await git.revokePrincipal('it-a')).toBe(false);
     for (const r of ['it-a-code', 'it-a-ref', 'it-b-code']) await git.deleteRepo(r);
+  });
+
+  it('POST /projects creates the repos in Gitea with the workspace template (task 15)', async () => {
+    const mdb = memoryDb();
+    const tokens = new TokenService({ repos: mdb.repos });
+    const ownerToken = tokens.create({ scope: 'owner' }).secret;
+    const app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      logger: pino({ level: 'silent' }),
+      db: mdb,
+      tokens,
+      git,
+    });
+    try {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/projects',
+        headers: { authorization: `Bearer ${ownerToken}` },
+        payload: { name: 'IT Test Proj', repos: [{ name: 'code' }] },
+      });
+      expect(res.statusCode).toBe(201);
+      expect(res.json()).toMatchObject({ slug: 'it-test-proj', key_prefix: 'ITP' });
+      const ws = await git.getRepo('it-test-proj-workspace');
+      expect(ws).toMatchObject({ empty: false, defaultBranch: 'main', private: true });
+      expect(await git.getRepo('it-test-proj-code')).toMatchObject({ empty: true });
+      const raw = await fetch(`${url}/api/v1/repos/${owner}/it-test-proj-workspace/raw/.vibemachine/rules.md`, {
+        headers: { authorization: `token ${token}` },
+      });
+      expect(await raw.text()).toContain('# IT Test Proj — agent rules');
+      const rows = mdb.repos.repos.list((res.json() as { id: string }).id);
+      expect(rows.find((r) => r.name === 'code')?.remote).toBe(`${url}/${owner}/it-test-proj-code.git`);
+    } finally {
+      await app.close();
+      mdb.close();
+      await git.deleteRepo('it-test-proj-workspace');
+      await git.deleteRepo('it-test-proj-code');
+    }
   });
 
   it('rejects a wrong admin token', async () => {

@@ -126,3 +126,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   value (admin API), uses it once and never stores it. The Gitea URL/owner come from env (`VIBEM_GITEA_*`), the
   admin token from the vault — no settings API for the provider yet (Settings screen, M4). Integration test:
   `scripts/gitea-it.sh` (throwaway `vibem-test-gitea`, 512 MB, port 3118); not part of the gate (needs Docker).
+- 2026-11-25 (task 15): project creation does **not** create a controller record yet — a controller is a
+  `controller` run (SPEC §10) and lands with the controllers manager (M5). Repo provisioning is synchronous in the
+  request (Gitea calls take well under a second); on failure the project row and created remote repos are rolled
+  back. Without a configured git provider projects are still created (empty remotes) so the master is usable
+  stand-alone; repos can get remotes later via `PATCH /projects/:id/repos/:repo` (task 16). The workspace repo is
+  seeded through Gitea's contents API, so the master needs no git binary (DECISIONS task 7).

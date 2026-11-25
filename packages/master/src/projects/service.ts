@@ -1,0 +1,225 @@
+import type { Project, ProjectAction, ProjectCreate, ProjectPatch, ProjectStatus, RepoCreate } from '@vibem/shared';
+import type { MasterDatabase, Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/bus.js';
+import { GitProviderError, remoteRepoName, type GitProvider, type RemoteRepo } from '../git/index.js';
+import { slugify, uniqueSlug } from './slug.js';
+import { isProjectTemplate, PROJECT_TEMPLATES, templateFiles, type ProjectTemplate } from './template.js';
+
+/** Name of the workspace repo created for every project (SPEC §4.2). */
+export const WORKSPACE_REPO = 'workspace';
+
+/** Repo names and workspace paths: simple relative names, no `..`, no absolute paths. */
+const REPO_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
+const REPO_PATH_PATTERN = /^(?!.*(?:^|\/)\.\.?(?:\/|$))[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+
+/** Status changes of `POST /projects/:id/<action>`: allowed source statuses → target. */
+const TRANSITIONS: Record<ProjectAction, { from: readonly ProjectStatus[]; to: ProjectStatus }> = {
+  pause: { from: ['active'], to: 'paused' },
+  resume: { from: ['paused', 'archived', 'done'], to: 'active' },
+  archive: { from: ['active', 'paused', 'done'], to: 'archived' },
+  done: { from: ['active', 'paused'], to: 'done' },
+};
+
+export interface ProjectServiceOptions {
+  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'projects' | 'repos'> };
+  git: GitProvider;
+  events?: EventBus;
+}
+
+type ProjectCreateInput = Omit<ProjectCreate, 'repos'> & { repos?: RepoCreate[] | undefined };
+
+interface PlannedRepo extends RepoCreate {
+  name: string;
+  role: 'workspace' | 'code' | 'reference';
+  /** Created in the git provider (no explicit remote given). */
+  provision: boolean;
+}
+
+/**
+ * Projects (SPEC §4.1): creation by name with slug/key derivation, repo provisioning in the git provider and the
+ * workspace template; rename keeps the slug; status actions.
+ */
+export class ProjectService {
+  constructor(private readonly opts: ProjectServiceOptions) {}
+
+  async create(input: ProjectCreateInput, actor: string): Promise<Project> {
+    const template = input.template ?? 'default';
+    if (!isProjectTemplate(template)) {
+      throw new HttpError(400, 'validation_failed', `unknown template "${template.slice(0, 64)}"`, {
+        templates: PROJECT_TEMPLATES,
+      });
+    }
+    const planned = planRepos(input.repos ?? []);
+    const { projects, repos } = this.opts.db.repos;
+    if (input.key_prefix && projects.list().some((p) => p.key_prefix === input.key_prefix)) {
+      throw HttpError.conflict(`key prefix ${input.key_prefix} is already used by another project`);
+    }
+
+    // Reserve slug, key prefix and repo rows first (synchronous transaction), then talk to the git provider.
+    const project = this.opts.db.transaction(() => {
+      const slug = uniqueSlug(slugify(input.name), (s) => projects.getBySlug(s) !== undefined);
+      const p = projects.create({
+        slug,
+        name: input.name,
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.key_prefix ? { key_prefix: input.key_prefix } : {}),
+      });
+      for (const r of planned) {
+        const { provision: _provision, ...rest } = r;
+        repos.create({ ...stripUndefined(rest), project_id: p.id });
+      }
+      return p;
+    });
+
+    const git = this.opts.git;
+    const provisioned: string[] = [];
+    let skipped = false;
+    try {
+      if (git.kind === 'none') {
+        skipped = planned.some((r) => r.provision);
+      } else {
+        for (const r of planned.filter((r) => r.provision)) {
+          const remoteName = remoteRepoName(project.slug, r.name);
+          const remote: RemoteRepo = await git.createRepo({
+            name: remoteName,
+            description: `${project.name} — ${r.role} repo (VibeMachine)`,
+            defaultBranch: r.default_branch ?? 'main',
+          });
+          provisioned.push(remoteName);
+          const row = repos.getByName(project.id, r.name);
+          if (row) repos.update(row.id, { remote: remote.cloneUrl });
+          if (r.role === 'workspace') {
+            await git.seedFiles({
+              repo: remoteName,
+              branch: r.default_branch ?? 'main',
+              message: `Seed workspace from the ${template} template`,
+              files: templateFiles(template as ProjectTemplate, {
+                name: project.name,
+                slug: project.slug,
+                keyPrefix: project.key_prefix,
+                description: project.description,
+                repos: planned
+                  .filter((x) => x.role !== 'workspace')
+                  .map((x) => ({ name: x.name, role: x.role, path: x.path ?? x.name })),
+              }),
+            });
+          }
+        }
+      }
+    } catch (err) {
+      for (const name of provisioned.reverse()) await git.deleteRepo(name).catch(() => false);
+      projects.delete(project.id);
+      throw providerHttpError(err);
+    }
+
+    this.opts.events?.publish({
+      type: 'project.created',
+      project_id: project.id,
+      actor,
+      summary: `project ${project.name} created (${project.slug})${skipped ? '; no git provider, repos not provisioned' : ''}`,
+      data: {
+        slug: project.slug,
+        key_prefix: project.key_prefix,
+        repos: planned.map((r) => r.name),
+        provisioned,
+        template,
+      },
+    });
+    return projects.get(project.id) ?? project;
+  }
+
+  update(project: Project, patch: ProjectPatch, actor: string): Project {
+    const changed = Object.keys(patch).filter(
+      (k) =>
+        patch[k as keyof ProjectPatch] !== undefined && patch[k as keyof ProjectPatch] !== project[k as keyof Project],
+    );
+    const updated = this.opts.db.repos.projects.update(project.id, patch) ?? project;
+    if (changed.length > 0) {
+      const renamed = changed.includes('name');
+      this.opts.events?.publish({
+        type: 'project.updated',
+        project_id: project.id,
+        actor,
+        summary: renamed
+          ? `project ${project.name} renamed to ${updated.name}`
+          : `project ${updated.name} updated (${changed.join(', ')})`,
+        data: { fields: changed, ...(renamed ? { from: project.name, to: updated.name } : {}) },
+      });
+    }
+    return updated;
+  }
+
+  /** Applies a status action; the same status again is a no-op, other invalid moves are 409. */
+  act(project: Project, action: ProjectAction, actor: string): Project {
+    const t = TRANSITIONS[action];
+    if (project.status === t.to) return project;
+    if (!t.from.includes(project.status)) {
+      throw new HttpError(409, 'invalid_transition', `cannot ${action} a project that is ${project.status}`, {
+        from: project.status,
+        action,
+      });
+    }
+    const updated = this.opts.db.repos.projects.update(project.id, { status: t.to }) ?? project;
+    this.opts.events?.publish({
+      type: `project.${t.to === 'active' ? 'resumed' : t.to}`,
+      project_id: project.id,
+      actor,
+      summary: `project ${project.name}: ${project.status} → ${t.to}`,
+      data: { from: project.status, to: t.to },
+    });
+    return updated;
+  }
+}
+
+/** Repos of a new project: the given ones plus a workspace repo when none is listed. */
+function planRepos(input: RepoCreate[]): PlannedRepo[] {
+  const out: PlannedRepo[] = [];
+  const names = new Set<string>();
+  const paths = new Set<string>();
+  const list = input.some((r) => r.role === 'workspace')
+    ? input
+    : [{ name: WORKSPACE_REPO, role: 'workspace' as const }, ...input];
+  for (const r of list) {
+    const role = r.role ?? 'code';
+    const where = `repo "${r.name.slice(0, 64)}"`;
+    if (!REPO_NAME_PATTERN.test(r.name)) {
+      throw new HttpError(400, 'validation_failed', `${where}: name must be letters, digits, ".", "_" or "-"`);
+    }
+    if (names.has(r.name.toLowerCase())) throw new HttpError(400, 'validation_failed', `${where} is listed twice`);
+    names.add(r.name.toLowerCase());
+    if (role === 'workspace') {
+      if (out.some((x) => x.role === 'workspace')) {
+        throw new HttpError(400, 'validation_failed', 'a project has exactly one workspace repo');
+      }
+      if (r.path !== undefined && r.path !== '.') {
+        throw new HttpError(400, 'validation_failed', `${where}: the workspace repo is mounted at "."`);
+      }
+    } else {
+      const path = r.path ?? r.name;
+      if (!REPO_PATH_PATTERN.test(path)) {
+        throw new HttpError(400, 'validation_failed', `${where}: path must be a relative path inside the workspace`);
+      }
+      if (paths.has(path)) throw new HttpError(400, 'validation_failed', `${where}: path ${path} is used twice`);
+      paths.add(path);
+    }
+    if (role === 'reference' && !r.remote) {
+      throw new HttpError(400, 'validation_failed', `${where}: a reference repo needs a remote`);
+    }
+    out.push({ ...r, role, provision: !r.remote && role !== 'reference' });
+  }
+  return out;
+}
+
+function stripUndefined<T extends object>(o: T): T {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+}
+
+/** Git provider failures as API errors: name clash → 409, everything else → 503 (provider not usable). */
+function providerHttpError(err: unknown): unknown {
+  if (!(err instanceof GitProviderError)) return err;
+  if (err.code === 'exists') {
+    return HttpError.conflict(`a repo with this name already exists in the git provider: ${err.message}`);
+  }
+  return new HttpError(503, 'unavailable', `git provider: ${err.message}`, { provider_error: err.code });
+}

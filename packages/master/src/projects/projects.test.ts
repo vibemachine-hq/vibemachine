@@ -1,0 +1,296 @@
+import type { ActivityEvent, Project, Repo } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { FakeGitProvider, GitProviderError, NoGitProvider, type GitProvider } from '../git/index.js';
+import { slugify, uniqueSlug } from './slug.js';
+import { templateFiles } from './template.js';
+
+describe('slugify (task 15)', () => {
+  it('derives URL-safe slugs from display names', () => {
+    expect(slugify('Test Proj')).toBe('test-proj');
+    expect(slugify('SyncMusic')).toBe('sync-music');
+    expect(slugify('  VibeMachine 2.0!  ')).toBe('vibe-machine-2-0');
+    expect(slugify('HTTPServer')).toBe('http-server');
+    expect(slugify('Проєкт Жук')).toBe('proyekt-zhuk');
+    expect(slugify('Café déjà vu')).toBe('cafe-deja-vu');
+    expect(slugify('😀😀')).toBe('project');
+    expect(slugify('a'.repeat(100))).toHaveLength(64);
+  });
+
+  it('adds a numeric suffix on collisions, within 64 chars', () => {
+    const taken = new Set(['p', 'p-2', 'a'.repeat(64)]);
+    expect(uniqueSlug('p', (s) => taken.has(s))).toBe('p-3');
+    expect(uniqueSlug('q', (s) => taken.has(s))).toBe('q');
+    const long = uniqueSlug('a'.repeat(64), (s) => taken.has(s));
+    expect(long).toHaveLength(64);
+    expect(long.endsWith('-2')).toBe(true);
+  });
+});
+
+describe('workspace template (task 15)', () => {
+  it('generates rules.md with CLAUDE.md/AGENTS.md copies and the .vibemachine dir', () => {
+    const files = templateFiles('default', {
+      name: 'Sync Music',
+      slug: 'sync-music',
+      keyPrefix: 'SM',
+      description: 'Sync playlists.',
+      repos: [{ name: 'code', role: 'code', path: 'repo' }],
+    });
+    const byPath = new Map(files.map((f) => [f.path, f.content]));
+    expect([...byPath.keys()].sort()).toEqual([
+      '.gitignore',
+      '.vibemachine/Dockerfile',
+      '.vibemachine/README.md',
+      '.vibemachine/rules.md',
+      'AGENTS.md',
+      'CLAUDE.md',
+    ]);
+    const rules = byPath.get('.vibemachine/rules.md') ?? '';
+    expect(rules).toContain('# Sync Music — agent rules');
+    expect(rules).toContain('Sync playlists.');
+    expect(rules).toContain('`repo/` — code repo `code`');
+    expect(rules).toContain('SM-1');
+    expect(byPath.get('CLAUDE.md')).toContain(rules);
+    expect(byPath.get('AGENTS.md')).toBe(byPath.get('CLAUDE.md'));
+    expect(byPath.get('.vibemachine/Dockerfile')).toMatch(/^FROM vibemachine-run/m);
+  });
+});
+
+describe('projects API (task 15)', () => {
+  let mdb: MasterDatabase;
+  let app: FastifyInstance;
+  let git: FakeGitProvider;
+  let tokens: TokenService;
+  let owner: string;
+
+  async function start(provider: GitProvider) {
+    tokens = new TokenService({ repos: mdb.repos });
+    owner = tokens.create({ scope: 'owner' }).secret;
+    app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      logger: pino({ level: 'silent' }),
+      db: mdb,
+      tokens,
+      git: provider,
+    });
+  }
+
+  beforeEach(async () => {
+    mdb = memoryDb();
+    git = new FakeGitProvider('vibem');
+    await start(git);
+  });
+  afterEach(async () => {
+    await app.close();
+    mdb.close();
+  });
+
+  const call = async (method: 'GET' | 'POST' | 'PATCH', url: string, payload?: object, bearer = owner) => {
+    const res = await app.inject({
+      method,
+      url: `/api/v1${url}`,
+      headers: { authorization: `Bearer ${bearer}` },
+      ...(payload ? { payload } : {}),
+    });
+    return { status: res.statusCode, body: res.json() as Record<string, unknown> };
+  };
+  const activity = () => mdb.repos.events.list({ order: 'asc' }) as ActivityEvent[];
+
+  it('creates a project by name: slug, key prefix, workspace repo in the provider, template content', async () => {
+    const res = await call('POST', '/projects', { name: 'Test Proj', description: 'A test project.' });
+    expect(res.status).toBe(201);
+    const project = res.body as unknown as Project;
+    expect(project).toMatchObject({ slug: 'test-proj', key_prefix: 'TP', name: 'Test Proj', status: 'active' });
+
+    expect([...git.repos.keys()]).toEqual(['test-proj-workspace']);
+    const repos = mdb.repos.repos.list(project.id);
+    expect(repos).toHaveLength(1);
+    expect(repos[0]).toMatchObject({
+      name: 'workspace',
+      role: 'workspace',
+      path: '.',
+      default_branch: 'main',
+      remote: 'http://git.fake/vibem/test-proj-workspace.git',
+    } satisfies Partial<Repo>);
+    const files = git.files.get('test-proj-workspace');
+    expect(files?.get('.vibemachine/rules.md')).toContain('# Test Proj — agent rules');
+    expect(files?.get('.vibemachine/rules.md')).toContain('A test project.');
+    expect(files?.has('CLAUDE.md')).toBe(true);
+    expect(files?.has('AGENTS.md')).toBe(true);
+
+    const created = activity().find((e) => e.type === 'project.created');
+    expect(created).toMatchObject({ project_id: project.id, actor: 'owner' });
+    expect(created?.data).toMatchObject({ slug: 'test-proj', provisioned: ['test-proj-workspace'] });
+  });
+
+  it('creates code repos too, honours paths, explicit remotes and reference repos', async () => {
+    const res = await call('POST', '/projects', {
+      name: 'Sync Music',
+      key_prefix: 'SYN',
+      repos: [
+        { name: 'code', path: 'repo' },
+        { name: 'lib', role: 'reference', remote: 'https://example.com/lib.git' },
+        { name: 'mirror', remote: 'ssh://git@example.com/mirror.git' },
+      ],
+    });
+    expect(res.status).toBe(201);
+    const project = res.body as unknown as Project;
+    expect(project.key_prefix).toBe('SYN');
+    expect([...git.repos.keys()].sort()).toEqual(['sync-music-code', 'sync-music-workspace']);
+    const repos = new Map(mdb.repos.repos.list(project.id).map((r) => [r.name, r]));
+    expect(repos.get('code')).toMatchObject({
+      role: 'code',
+      path: 'repo',
+      remote: expect.stringContaining('sync-music-code'),
+    });
+    expect(repos.get('lib')).toMatchObject({
+      role: 'reference',
+      readonly: true,
+      remote: 'https://example.com/lib.git',
+    });
+    expect(repos.get('mirror')?.remote).toBe('ssh://git@example.com/mirror.git');
+    // Only the workspace repo is seeded; it lists the other repos.
+    expect(git.files.has('sync-music-code')).toBe(false);
+    expect(git.files.get('sync-music-workspace')?.get('.vibemachine/rules.md')).toContain('`repo/` — code repo `code`');
+  });
+
+  it('gives a second project with the same name its own slug and prefix', async () => {
+    const a = (await call('POST', '/projects', { name: 'Test Proj' })).body as unknown as Project;
+    const b = (await call('POST', '/projects', { name: 'test proj' })).body as unknown as Project;
+    expect([a.slug, b.slug]).toEqual(['test-proj', 'test-proj-2']);
+    expect(b.key_prefix).toBe('TP2');
+    expect((await call('POST', '/projects', { name: 'Other', key_prefix: 'TP' })).status).toBe(409);
+  });
+
+  it('validates repos and templates', async () => {
+    const bad = [
+      { name: 'X', template: 'fancy' },
+      { name: 'X', repos: [{ name: '../evil' }] },
+      { name: 'X', repos: [{ name: 'a', path: '../../etc' }] },
+      { name: 'X', repos: [{ name: 'a', path: '/abs' }] },
+      { name: 'X', repos: [{ name: 'a' }, { name: 'A' }] },
+      { name: 'X', repos: [{ name: 'a' }, { name: 'b', path: 'a' }] },
+      {
+        name: 'X',
+        repos: [
+          { name: 'w1', role: 'workspace' },
+          { name: 'w2', role: 'workspace' },
+        ],
+      },
+      { name: 'X', repos: [{ name: 'w', role: 'workspace', path: 'sub' }] },
+      { name: 'X', repos: [{ name: 'r', role: 'reference' }] },
+      { name: '' },
+      { name: 'a\nb' },
+    ];
+    for (const payload of bad)
+      expect((await call('POST', '/projects', payload)).status, JSON.stringify(payload)).toBe(400);
+    expect(mdb.repos.projects.list()).toEqual([]);
+    expect(git.repos.size).toBe(0);
+  });
+
+  it('rolls back the project and created repos when the provider fails', async () => {
+    const real = git.seedFiles.bind(git);
+    git.seedFiles = () => Promise.reject(new GitProviderError('unavailable', 'Gitea unreachable'));
+    const res = await call('POST', '/projects', { name: 'Broken', repos: [{ name: 'code' }] });
+    expect(res.status).toBe(503);
+    expect(res.body).toMatchObject({ error: { code: 'unavailable' } });
+    expect(mdb.repos.projects.list()).toEqual([]);
+    expect(git.repos.size).toBe(0);
+    git.seedFiles = real;
+
+    await git.createRepo({ name: 'taken-workspace' });
+    const clash = await call('POST', '/projects', { name: 'Taken' });
+    expect(clash.status).toBe(409);
+    expect(mdb.repos.projects.list()).toEqual([]);
+    expect([...git.repos.keys()]).toEqual(['taken-workspace']);
+    // The slug is free again after a rollback.
+    git.repos.delete('taken-workspace');
+    expect(((await call('POST', '/projects', { name: 'Taken' })).body as unknown as Project).slug).toBe('taken');
+  });
+
+  it('creates projects without remotes when no git provider is configured', async () => {
+    await app.close();
+    await start(new NoGitProvider());
+    const res = await call('POST', '/projects', { name: 'Local' });
+    expect(res.status).toBe(201);
+    const project = res.body as unknown as Project;
+    expect(mdb.repos.repos.list(project.id)).toMatchObject([{ name: 'workspace', remote: '' }]);
+    expect(activity().find((e) => e.type === 'project.created')?.summary).toMatch(/no git provider/);
+  });
+
+  it('renames without changing the slug and audits the change', async () => {
+    const p = (await call('POST', '/projects', { name: 'Test Proj' })).body as unknown as Project;
+    const res = await call('PATCH', '/projects/test-proj', { name: 'Renamed Thing', priority: 5 });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      id: p.id,
+      slug: 'test-proj',
+      key_prefix: 'TP',
+      name: 'Renamed Thing',
+      priority: 5,
+    });
+    expect((await call('GET', '/projects/test-proj')).body).toMatchObject({ name: 'Renamed Thing' });
+    expect((await call('GET', `/projects/${p.id}`)).status).toBe(200);
+    expect((await call('PATCH', '/projects/test-proj', { slug: 'new' })).body).toMatchObject({ slug: 'test-proj' });
+    const updated = activity().filter((e) => e.type === 'project.updated');
+    expect(updated[0]).toMatchObject({ summary: 'project Test Proj renamed to Renamed Thing' });
+    expect(updated[0]?.data).toMatchObject({ fields: ['name', 'priority'], from: 'Test Proj', to: 'Renamed Thing' });
+    // Same values again: no audit entry.
+    await call('PATCH', '/projects/test-proj', { name: 'Renamed Thing' });
+    expect(activity().filter((e) => e.type === 'project.updated')).toHaveLength(1);
+    expect((await call('PATCH', '/projects/nope', { name: 'x' })).status).toBe(404);
+  });
+
+  it('moves through statuses with pause/resume/archive/done; invalid moves are 409', async () => {
+    await call('POST', '/projects', { name: 'Flow' });
+    const status = async (action: string) => {
+      const r = await call('POST', `/projects/flow/${action}`);
+      return r.status === 200 ? (r.body as unknown as Project).status : r.status;
+    };
+    expect(await status('pause')).toBe('paused');
+    expect(await status('pause')).toBe('paused');
+    expect(await status('done')).toBe('done');
+    expect(await status('pause')).toBe(409);
+    expect(await status('archive')).toBe('archived');
+    expect(await status('done')).toBe(409);
+    expect(await status('resume')).toBe('active');
+    expect(activity().map((e) => e.type)).toEqual([
+      'project.created',
+      'project.paused',
+      'project.done',
+      'project.archived',
+      'project.resumed',
+    ]);
+    const conflict = await call('POST', '/projects/flow/pause');
+    expect(conflict.status).toBe(200);
+    await call('POST', '/projects/flow/done');
+    expect((await call('POST', '/projects/flow/pause')).body).toMatchObject({ error: { code: 'invalid_transition' } });
+  });
+
+  it('enforces scopes: project controllers see and change only their project, runs read their own', async () => {
+    const a = (await call('POST', '/projects', { name: 'Alpha' })).body as unknown as Project;
+    const b = (await call('POST', '/projects', { name: 'Beta' })).body as unknown as Project;
+    const ctlA = tokens.create({ scope: `controller:${a.id}` }).secret;
+    const list = await call('GET', '/projects', undefined, ctlA);
+    expect((list.body.items as Project[]).map((p) => p.slug)).toEqual(['alpha']);
+    expect((await call('GET', '/projects/beta', undefined, ctlA)).status).toBe(403);
+    expect((await call('PATCH', '/projects/alpha', { name: 'A2' }, ctlA)).status).toBe(200);
+    expect((await call('POST', '/projects/beta/pause', undefined, ctlA)).status).toBe(403);
+    expect((await call('POST', '/projects', { name: 'Gamma' }, ctlA)).status).toBe(403);
+    expect(activity().find((e) => e.type === 'project.updated')?.actor).toBe(`controller:${a.id}`);
+
+    const global = tokens.create({ scope: 'controller:global' }).secret;
+    expect((await call('POST', '/projects', { name: 'Gamma' }, global)).status).toBe(201);
+    expect(((await call('GET', '/projects', undefined, global)).body.items as Project[]).length).toBe(3);
+    expect((await call('GET', `/projects/${b.id}`, undefined, global)).status).toBe(200);
+
+    const join = tokens.create({ scope: 'join' }).secret;
+    expect((await call('GET', '/projects', undefined, join)).status).toBe(403);
+  });
+});

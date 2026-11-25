@@ -9,6 +9,7 @@ import {
   type RepoAccess,
   type ScopedToken,
   type ScopedTokenInput,
+  type SeedInput,
 } from './provider.js';
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -122,6 +123,29 @@ export class GiteaProvider implements GitProvider {
     const owner = await this.owner();
     const res = await this.request('DELETE', `/repos/${enc(owner.login)}/${enc(name)}`, { allow: [404] });
     return res.status !== 404;
+  }
+
+  async seedFiles(input: SeedInput): Promise<void> {
+    const owner = await this.owner();
+    const branch = input.branch ?? 'main';
+    const repo = await this.getRepo(input.repo);
+    if (!repo) throw new GitProviderError('not_found', `repo ${owner.login}/${input.repo} not found`, 404);
+    const identity = input.author ?? { name: 'VibeMachine', email: 'vibemachine@vibemachine.invalid' };
+    await this.request('POST', `/repos/${enc(owner.login)}/${enc(input.repo)}/contents`, {
+      body: {
+        message: input.message,
+        // An empty repo has no branch yet: Gitea creates it from `branch`.
+        branch: repo.empty ? undefined : branch,
+        new_branch: repo.empty ? branch : undefined,
+        author: identity,
+        committer: identity,
+        files: input.files.map((f) => ({
+          operation: 'create',
+          path: f.path,
+          content: Buffer.from(f.content, 'utf8').toString('base64'),
+        })),
+      },
+    });
   }
 
   async issueScopedToken(input: ScopedTokenInput): Promise<ScopedToken> {

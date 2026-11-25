@@ -46,6 +46,11 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | PUT | /projects/:id/prompts/:name `{body}` | O C, R if agent_editable | `vibem prompt edit` |
 | POST | /projects/:id/prompts/:name/revert `{version}` | O C | `vibem prompt revert` |
 
+- `POST /projects`: 201 with the project; 400 for an unknown `template` or invalid `repos` (names, paths, two
+  workspace repos, reference repo without remote); 409 when `key_prefix` is taken or a remote repo with the derived
+  name already exists; 503 `unavailable` when the git provider fails (nothing is left behind). Slug/repo rules: SPEC
+  §4.1. Project controllers list/see only their project; status actions → 409 `invalid_transition` when not allowed.
+
 ## Tasks and milestones
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
