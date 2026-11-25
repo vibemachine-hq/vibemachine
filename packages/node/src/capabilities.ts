@@ -30,6 +30,8 @@ import { DockerRuntime } from './docker/runtime.js';
 import { RunMonitor, type MonitorEngine } from './run-monitor.js';
 import { RUN_BASE_IMAGE } from './images.js';
 import { containerToolInstaller, npmRegistry, ToolManager, type ToolInstaller, type ToolRegistry } from './tools.js';
+import { stat } from 'node:fs/promises';
+import { AccountLogin, LOGIN_TIMEOUT_MS } from './login.js';
 
 /** The agent options every node sets; the rest (master, token, hello, heartbeat, spool, logging) is per caller. */
 export type NodeCapabilityOptions = Required<
@@ -42,6 +44,7 @@ export type NodeCapabilityOptions = Required<
     | 'diskGc'
     | 'mcpCheck'
     | 'runMonitor'
+    | 'accountLogin'
     | 'allowInsecureSecrets'
   >
 > & {
@@ -60,6 +63,7 @@ export const NODE_CAPABILITIES = [
   'diskGc',
   'mcpCheck',
   'runMonitor',
+  'accountLogin',
   'tools',
   'allowInsecureSecrets',
   'runs',
@@ -123,6 +127,14 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       }),
     inUse: () => runs.toolVersionsInUse(),
   });
+  const nodeUser = process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : undefined;
+  const login = new AccountLogin({
+    runtime: input.runtime ?? new DockerRuntime({ engine: engine(LOGIN_TIMEOUT_MS + 60_000) }),
+    dataDir: input.dataDir,
+    locks: new AccountLocks(input.dataDir.path('locks')),
+    image: runImage,
+    ...(nodeUser ? { user: nodeUser } : {}),
+  });
   return {
     inventory: input.inventory ?? (() => collectInventory(inventoryEngine!)),
     dockerActions: input.dockerActions ?? dockerActions(engine(60_000)),
@@ -146,6 +158,15 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     runMonitor: (runId) => monitor.snapshot(runId),
     runs,
     tools,
+    // The login directory is the account ULID, or its name when a directory of that name exists (task 270).
+    accountLogin: async (account, provider, onDone) => {
+      const named = await stat(input.dataDir.accountDir(account.name)).then(
+        (s) => s.isDirectory(),
+        () => false,
+      );
+      const key = named ? account.name : account.id;
+      return login.start(key, provider, onDone);
+    },
     allowInsecureSecrets: /^(?:1|true|yes)$/i.test(input.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
   };
 }

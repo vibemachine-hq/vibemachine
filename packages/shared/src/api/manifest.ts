@@ -143,6 +143,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getAccount: { operationId: 'getAccount', method: 'GET', path: '/accounts/:id', body: false },
   updateAccount: { operationId: 'updateAccount', method: 'PATCH', path: '/accounts/:id', body: true },
   deleteAccount: { operationId: 'deleteAccount', method: 'DELETE', path: '/accounts/:id', body: false },
+  loginAccount: { operationId: 'loginAccount', method: 'POST', path: '/accounts/:id/login', body: true },
   listTokens: { operationId: 'listTokens', method: 'GET', path: '/tokens', body: false },
   createToken: { operationId: 'createToken', method: 'POST', path: '/tokens', body: true },
   deleteToken: { operationId: 'deleteToken', method: 'DELETE', path: '/tokens/:id', body: false },

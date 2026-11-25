@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Account, AccountCreate, AccountPatch } from '../schemas/account.js';
+import { Account, AccountCreate, AccountLoginPrompt, AccountLoginRequest, AccountPatch } from '../schemas/account.js';
 import { AuthMe, AuthPasswordBody, AuthSetupBody } from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, Ulid } from '../schemas/common.js';
 import { Artifact, ArtifactListQuery, ArtifactUploadQuery } from '../schemas/artifact.js';
@@ -1441,6 +1441,18 @@ export const routes = defineRoutes({
     scopes: [O],
     params: AccountParams,
     response: OkResponse,
+  },
+  loginAccount: {
+    method: 'POST',
+    path: '/accounts/:id/login',
+    summary:
+      'Start the device login of a node account on a node (Codex): returns the URL and one-time code; the login ' +
+      'finishes on the node when the owner confirms (task 281)',
+    tags: ['accounts'],
+    scopes: [O],
+    params: AccountParams,
+    body: AccountLoginRequest,
+    response: AccountLoginPrompt,
   },
 
   // ── API tokens ────────────────────────────────────────────────────────────

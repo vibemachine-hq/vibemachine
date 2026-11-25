@@ -252,6 +252,29 @@ export type NodeDiskGcMessage = z.infer<typeof NodeDiskGcMessage>;
 const ToolName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
 const ToolVersion = z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/);
 
+/**
+ * Master → node (protocol 8, task 281): start the provider's device login of a node account; answered by
+ * `command.result {url, code, expires_at}` once the CLI printed them, then `account.login_done` when it ended.
+ */
+export const NodeAccountLoginMessage = z.object({
+  type: z.literal('account.login'),
+  request_id: z.string().min(1).max(64),
+  account_id: Ulid,
+  /** Account name (the login directory may be named after it, task 270). */
+  name: z.string().min(1).max(200),
+  provider: z.enum(['claude', 'codex']),
+});
+export type NodeAccountLoginMessage = z.infer<typeof NodeAccountLoginMessage>;
+
+/** Node → master (protocol 8, task 281): the device login of an account ended. */
+export const NodeAccountLoginDoneMessage = z.object({
+  type: z.literal('account.login_done'),
+  account_id: Ulid,
+  ok: z.boolean(),
+  error: z.string().max(1000).optional(),
+});
+export type NodeAccountLoginDoneMessage = z.infer<typeof NodeAccountLoginDoneMessage>;
+
 /** Master → node (protocol 8, task 211): the node's tools with their installed versions and `current`. */
 export const NodeToolsListMessage = z.object({ type: z.literal('tools.list'), request_id: z.string().min(1).max(64) });
 export type NodeToolsListMessage = z.infer<typeof NodeToolsListMessage>;
@@ -504,6 +527,7 @@ export const NodeToMasterMessage = z.discriminatedUnion('type', [
   NodeCommandResultMessage,
   NodeRunStatusMessage,
   NodeRunExitMessage,
+  NodeAccountLoginDoneMessage,
   TunnelResponseMessage,
   TunnelDataMessage,
   TunnelEndMessage,
@@ -539,6 +563,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeToolsListMessage,
   NodeToolsUpdateMessage,
   NodeToolsRollbackMessage,
+  NodeAccountLoginMessage,
   TunnelOpenMessage,
   TunnelDataMessage,
   TunnelEndMessage,

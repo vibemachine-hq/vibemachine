@@ -346,3 +346,53 @@ describe('project tool pins (task 280)', () => {
     expect(run.stamps).toMatchObject({ cli_version: '0.150.0', cli_source: 'tools' });
   });
 });
+
+describe('account device login on a node (task 281)', () => {
+  it('relays URL + code, marks the node login ok on completion and resolves the re-login item', async () => {
+    const t = await setup();
+    // The login was refused in a run before: invalid pair + re-login item.
+    t.db.repos.accounts.update(t.account.id, {
+      nodes: [],
+      node_states: { [t.node.id]: { state: 'invalid', reason: 'used', invalid_at: null, last_ok_at: null } },
+    });
+    const item = t.db.repos.inbox.create({
+      project_id: null,
+      type: 'blocked',
+      title: `Re-login account codex-pi on node pi`,
+      created_by: 'system',
+    });
+    t.runtime.script({
+      output: [
+        'Follow these steps to sign in with ChatGPT using device code authorization:',
+        '   \u001b[94mhttps://auth.openai.com/codex/device\u001b[0m',
+        '   \u001b[94mQX7P-4F2K9\u001b[0m',
+        'Successfully logged in',
+      ],
+      exitCode: 0,
+    });
+    const res = await t.call<Record<string, unknown>>('POST', '/accounts/codex-pi/login', { node: 'pi' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      account_id: t.account.id,
+      node_name: 'pi',
+      url: 'https://auth.openai.com/codex/device',
+      code: 'QX7P-4F2K9',
+    });
+    expect(t.runtime.started.at(-1)!.argv).toEqual(['codex', 'login', '--device-auth']);
+    await until(() => t.db.repos.accounts.get(t.account.id)!.node_states[t.node.id]?.state === 'ok');
+    const account = t.db.repos.accounts.get(t.account.id)!;
+    expect(account.nodes).toEqual([t.node.id]);
+    expect(account.node_states[t.node.id]?.last_login_at).toEqual(expect.any(String));
+    expect(t.db.repos.inbox.get(item.id)?.status).toBe('resolved');
+
+    // A vault account stores a fresh credential instead; a failed login is only recorded.
+    expect((await t.call('POST', '/accounts/nope/login', { node: 'pi' })).status).toBe(404);
+    t.runtime.script({
+      output: ['   https://auth.openai.com/codex/device', '   ABCD-12345', 'Error: device code expired'],
+      exitCode: 1,
+    });
+    expect((await t.call('POST', '/accounts/codex-pi/login', { node: 'pi' })).status).toBe(200);
+    await until(() => t.db.repos.events.list({ limit: 50 }).some((e) => e.type === 'account.login_failed'));
+    expect(t.db.repos.accounts.get(t.account.id)!.node_states[t.node.id]?.state).toBe('ok');
+  });
+});

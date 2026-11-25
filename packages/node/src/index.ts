@@ -130,3 +130,12 @@ export {
   type ToolRegistry,
   type ToolState,
 } from './tools.js';
+export {
+  AccountLogin,
+  LOGIN_TIMEOUT_MS,
+  LoginError,
+  parseLoginPrompt,
+  type AccountLoginOptions,
+  type LoginOutcome,
+  type LoginPrompt,
+} from './login.js';

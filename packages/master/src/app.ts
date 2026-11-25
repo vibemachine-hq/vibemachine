@@ -422,6 +422,8 @@ export async function buildApp({
     };
   }
   if (nodeService && mcpService) mcpService.nodes = nodeService;
+  // Device logins on nodes (task 281): completion updates the account's node login state.
+  if (nodeService && accountService) nodeService.loginReports = (nodeId, msg) => accountService.loginDone(nodeId, msg);
   if (nodeService && db && jobs) {
     // `docker.prune` (task 247): removals go through the same authorised, audited path as manual actions.
     jobs.register('docker.prune', pruneRunner(nodeService, new DockerActionService(nodeService, bus), db.repos));
@@ -519,7 +521,7 @@ export async function buildApp({
         registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
       }
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
-      if (db && accountService) registerAccountRoutes(api, { repos: db.repos }, accountService);
+      if (db && accountService) registerAccountRoutes(api, { repos: db.repos }, accountService, nodeService, bus);
       if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs);
       if (db && nodeService) {
         await registerPreviewRoutes(api, { repos: db.repos }, nodeService, {

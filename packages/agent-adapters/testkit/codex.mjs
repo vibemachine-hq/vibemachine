@@ -56,8 +56,12 @@ export async function runCodex(argv) {
     await writeLine(CODEX_MOCK_VERSION);
     return 0;
   }
+  if (argv[0] === 'login') return login(argv.slice(1));
   if (argv[0] !== 'exec' && argv[0] !== 'e') {
-    return fail(`mock codex: only \`codex exec\` is supported (got ${argv[0] ?? 'no subcommand'})`, 2);
+    return fail(
+      `mock codex: only \`codex exec\` and \`codex login --device-auth\` are supported (got ${argv[0] ?? 'no subcommand'})`,
+      2,
+    );
   }
   let rest = argv.slice(1);
   const resume = rest.includes('resume');
@@ -346,4 +350,35 @@ function relative(seconds) {
   const m = total % 60;
   const part = (n, unit) => (n ? `${n} ${unit}${n === 1 ? '' : 's'}` : '');
   return [part(d, 'day'), part(h, 'hour'), part(m, 'minute')].filter(Boolean).join(' ');
+}
+
+/**
+ * `codex login --device-auth` (task 281): prints the verification URL and a one-time code the way codex-cli 0.172 does
+ * (ANSI colours included), then "polls" for `VIBEM_MOCK_LOGIN_MS` (default 300 ms) and writes `$CODEX_HOME/auth.json`.
+ * `VIBEM_MOCK_LOGIN=fail` ends with an error instead (the owner did not confirm in time).
+ * @param {string[]} args
+ */
+async function login(args) {
+  if (args[0] !== '--device-auth') return fail('mock codex: only `codex login --device-auth` is supported', 2);
+  const home = process.env.CODEX_HOME;
+  if (!home) return fail('mock codex: CODEX_HOME is not set', 2);
+  await writeLine('Welcome to Codex [v0.172.0-mock]');
+  await writeLine('Follow these steps to sign in with ChatGPT using device code authorization:');
+  await writeLine('1. Open this link in your browser and sign in to your account');
+  await writeLine('   \u001b[94mhttps://auth.openai.com/codex/device\u001b[0m');
+  await writeLine('2. Enter this one-time code \u001b[90m(expires in 15 minutes)\u001b[0m');
+  await writeLine('   \u001b[94mMOCK-4F2K9\u001b[0m');
+  await sleep(Number(process.env.VIBEM_MOCK_LOGIN_MS ?? 300));
+  if (process.env.VIBEM_MOCK_LOGIN === 'fail') return fail('Error logging in with device code: device code expired', 1);
+  writeFileSync(
+    resolve(home, 'auth.json'),
+    JSON.stringify({
+      OPENAI_API_KEY: null,
+      tokens: { access_token: 'mock', refresh_token: 'mock' },
+      last_refresh: new Date().toISOString(),
+    }),
+    { mode: 0o600 },
+  );
+  await writeLine('Successfully logged in');
+  return 0;
 }

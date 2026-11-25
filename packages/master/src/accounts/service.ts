@@ -130,6 +130,53 @@ export class AccountService {
     });
   }
 
+  /**
+   * A device login on a node ended (task 281, `account.login_done`): on success the node login is `ok` (and listed in
+   * `nodes[]`) and open "Re-login account X on node Y" items are resolved; a failure is only recorded as activity.
+   */
+  loginDone(nodeId: string, msg: { account_id: string; ok: boolean; error?: string | undefined }): void {
+    const account = this.opts.repos.accounts.get(msg.account_id);
+    if (!account) return;
+    const nodeName = this.opts.repos.nodes?.get(nodeId)?.name ?? nodeId;
+    this.atomic(() => {
+      if (!msg.ok) {
+        this.opts.events?.publish({
+          type: 'account.login_failed',
+          actor: `node:${nodeId}`,
+          node_id: nodeId,
+          summary: `login of account ${account.name} on ${nodeName} failed: ${(msg.error ?? 'unknown error').slice(0, 200)}`,
+          data: { account_id: account.id, node_id: nodeId, error: msg.error ?? null },
+        });
+        return;
+      }
+      const at = new Date(this.now()).toISOString();
+      const updated = this.opts.repos.accounts.update(account.id, {
+        nodes: account.nodes.includes(nodeId) ? account.nodes : [...account.nodes, nodeId],
+        node_states: {
+          ...account.node_states,
+          [nodeId]: {
+            state: 'ok',
+            reason: null,
+            invalid_at: null,
+            last_ok_at: account.node_states[nodeId]?.last_ok_at ?? null,
+            last_login_at: at,
+          },
+        },
+      })!;
+      this.opts.events?.publish({
+        type: 'account.state',
+        actor: `node:${nodeId}`,
+        node_id: nodeId,
+        summary: `account ${account.name} logged in on ${nodeName}`,
+        data: { account: updated, node_id: nodeId, previous: account.node_states[nodeId]?.state ?? null },
+      });
+      const title = `Re-login account ${account.name} on node ${nodeName}`;
+      for (const item of this.opts.repos.inbox.list({ status: 'open' })) {
+        if (item.title === title) this.opts.repos.inbox.update(item.id, { status: 'resolved' });
+      }
+    });
+  }
+
   /** `PATCH {state: ok, node}`: clears one node's login state (after a re-login there; task 215). */
   private resetNodeState(account: Account, patch: AccountPatch, actor: string): Account {
     const others = Object.keys(patch).filter((k) => k !== 'node' && k !== 'state');

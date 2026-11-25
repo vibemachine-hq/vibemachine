@@ -100,6 +100,40 @@ export const accountCommands: Command[] = [
     },
   },
   {
+    path: ['account', 'login'],
+    summary: 'log a node account in on a node (Codex device login): prints the URL and code to confirm in a browser',
+    args: [{ name: 'account', required: true }],
+    options: {
+      node: { type: 'string', value: '<node>', description: 'node to log in on' },
+      wait: { type: 'boolean', description: 'wait until the login finished (up to 16 min)' },
+    },
+    async run(ctx) {
+      const node = ctx.str('node');
+      if (!node) throw new UsageError('--node <node> is required', ctx.command);
+      const id = ctx.arg('account') as string;
+      const started = Date.now();
+      const p = await ctx.call('loginAccount', { params: { id }, body: { node } });
+      ctx.print(p, () => [
+        `Open ${p.url} and enter the code ${p.code} (expires ${p.expires_at}).`,
+        ctx.flag('wait')
+          ? `Waiting for the login on ${p.node_name}…`
+          : `The login finishes on ${p.node_name} once confirmed; check with \`vibem account show ${id}\`.`,
+      ]);
+      if (!ctx.flag('wait')) return;
+      const deadline = started + 16 * 60_000;
+      for (;;) {
+        const a = await ctx.call('getAccount', { params: { id } });
+        const at = a.node_states[p.node_id]?.last_login_at;
+        if (at && Date.parse(at) >= started - 5000) {
+          ctx.out(`Logged in: ${a.name} on ${p.node_name}.`);
+          return;
+        }
+        if (Date.now() > deadline) throw new Error('the login did not finish in time (the code expired?)');
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    },
+  },
+  {
     path: ['account', 'add'],
     summary:
       'register an account: --secret NAME for a vault credential (Claude setup-token or API key), ' +

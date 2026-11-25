@@ -82,6 +82,15 @@ export interface NodeAgentOptions {
   mcpCheck?: (server: McpCheckTarget) => Promise<McpCheckResult>;
   /** `disk.gc` (protocol 6, task 132): frees disk in the SPEC §4.7.1 order; without it answered `unsupported`. */
   diskGc?: (input: GcInput) => Promise<GcResult>;
+  /**
+   * `account.login` (protocol 8, task 281): starts a device login and resolves with URL + code; the outcome is
+   * reported as `account.login_done`. Without it `unsupported`.
+   */
+  accountLogin?: (
+    account: { id: string; name: string },
+    provider: string,
+    onDone: (outcome: { ok: boolean; error?: string }) => void,
+  ) => Promise<object>;
   /** `tools.list|update|rollback` (protocol 8, task 211): the node's tool manager; without it `unsupported`. */
   tools?: {
     list(): Promise<object[]>;
@@ -316,6 +325,19 @@ export class NodeAgent {
       const check = this.opts.mcpCheck;
       const server = msg.server;
       void this.command(ws, msg.request_id, check && (() => check(server)), 'this node cannot check MCP servers');
+      return;
+    }
+    if (msg.type === 'account.login') {
+      const login = this.opts.accountLogin;
+      const accountId = msg.account_id;
+      const handler =
+        login &&
+        (() =>
+          login({ id: accountId, name: msg.name }, msg.provider, (outcome) => {
+            if (this.ws?.readyState === OPEN)
+              this.send({ type: 'account.login_done', account_id: accountId, ...outcome });
+          }));
+      void this.command(ws, msg.request_id, handler, 'this node cannot run account logins');
       return;
     }
     if (msg.type === 'tools.list' || msg.type === 'tools.update' || msg.type === 'tools.rollback') {

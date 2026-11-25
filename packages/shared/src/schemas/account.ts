@@ -42,6 +42,8 @@ export const AccountNodeState = named(
     invalid_at: Timestamp.nullable(),
     /** Last run on the node whose session authenticated (a result came back). */
     last_ok_at: Timestamp.nullable(),
+    /** Last completed device login on the node (task 281). */
+    last_login_at: Timestamp.nullable().optional(),
   }),
 );
 export type AccountNodeState = z.infer<typeof AccountNodeState>;
@@ -110,3 +112,22 @@ export const AccountPatch = named(
     .partial(),
 );
 export type AccountPatch = z.input<typeof AccountPatch>;
+
+/** `POST /accounts/:id/login` body (task 281). */
+export const AccountLoginRequest = named('AccountLoginRequest', z.object({ node: NonEmptyString }));
+export type AccountLoginRequest = z.infer<typeof AccountLoginRequest>;
+
+/** URL and one-time code of a device login running on a node (task 281). */
+export const AccountLoginPrompt = named(
+  'AccountLoginPrompt',
+  z.object({
+    account_id: Ulid,
+    node_id: Ulid,
+    node_name: z.string(),
+    url: z.string(),
+    code: z.string(),
+    expires_at: Timestamp,
+  }),
+  'Open the URL, enter the code; the login finishes on the node (SPEC §17.30.1)',
+);
+export type AccountLoginPrompt = z.infer<typeof AccountLoginPrompt>;

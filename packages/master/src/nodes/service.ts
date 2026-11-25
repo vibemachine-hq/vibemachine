@@ -6,6 +6,7 @@
 import type { AccountService } from '../accounts/index.js';
 import type {
   MasterToNodeMessage,
+  NodeAccountLoginDoneMessage,
   NodeCommandResultMessage,
   NodeDiskGcMessage,
   NodeDiskGcRequest,
@@ -289,6 +290,46 @@ export class NodeService {
     }
     if (!this.disk) throw new HttpError(503, 'unavailable', 'disk GC is not available on this master');
     return this.sendDiskGc(node.id, this.disk.gcInput(node.id, target, req.dry_run ?? true));
+  }
+
+  /** Completion of device logins on nodes (task 281); set by the app to the account registry. */
+  loginReports?: (nodeId: string, msg: NodeAccountLoginDoneMessage) => void;
+
+  /**
+   * Starts a device login of a node account on the node (task 281) and returns the URL + one-time code once the CLI
+   * printed them; the outcome comes later as `account.login_done` ({@link loginReports}).
+   */
+  async accountLogin(
+    ref: string,
+    account: { id: string; name: string; provider: 'claude' | 'codex' },
+  ): Promise<{ url: string; code: string; expires_at: string }> {
+    const node = this.load(ref);
+    const res = await this.request<NodeCommandResultMessage>(
+      node.id,
+      TOOLS_PROTOCOL,
+      'account logins',
+      90_000,
+      (request_id) => ({
+        type: 'account.login',
+        request_id,
+        account_id: account.id,
+        name: account.name,
+        provider: account.provider,
+      }),
+    );
+    if (!res.ok) {
+      const code = res.error?.code ?? 'failed';
+      const msg = res.error?.message ?? 'the node could not start the login';
+      if (code === 'unsupported') throw HttpError.conflict(msg, { reason: 'node_unsupported' });
+      if (code === 'busy') throw HttpError.conflict(msg, { reason: 'busy' });
+      if (code === 'unsupported_provider') throw HttpError.badRequest(msg);
+      throw new HttpError(502, 'unavailable', msg, { reason: code });
+    }
+    const r = res.result ?? {};
+    if (typeof r.url !== 'string' || typeof r.code !== 'string' || typeof r.expires_at !== 'string') {
+      throw new HttpError(502, 'unavailable', 'the node sent an invalid login prompt');
+    }
+    return { url: r.url, code: r.code, expires_at: r.expires_at };
   }
 
   /** `GET /nodes/:id/tools` (task 211): the node's tools, installed versions and current. */
@@ -738,6 +779,10 @@ export class NodeService {
     }
     if (msg.type === 'run.exit') {
       this.runReports?.exit(nodeId, msg);
+      return;
+    }
+    if (msg.type === 'account.login_done') {
+      this.loginReports?.(nodeId, msg);
       return;
     }
     if (msg.type === 'secrets.request') {

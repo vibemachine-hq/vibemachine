@@ -1096,8 +1096,15 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
   `blocked` inbox item "Re-login account X on node Y"); placement skips the pair, other nodes keep using the account;
   a run whose session authenticated sets `last_ok_at`. A vault credential is one credential everywhere: its auth
   failure still invalidates the whole account. `PATCH /accounts/:id {state: ok, node}` / `vibem account set X --state ok
-  --node Y` clears one node; `{state: ok}` clears the account and every node. Still open: the device-code login flow
-  on nodes (task 281) and `expires_at`/`last_refresh` read from the login files.
+  --node Y` clears one node; `{state: ok}` clears the account and every node. Device login (task 281, node protocol 8
+  `account.login` → `command.result {url, code, expires_at}`, later `account.login_done {account_id, ok, error?}`):
+  `POST /accounts/:id/login {node}` / `vibem account login X --node Y [--wait]`; the node takes the account's
+  single-writer lock, runs `codex login --device-auth` in a throwaway run-image container with the account dir and the
+  data-dir tools mounted (as a session would), relays URL + code (ANSI stripped) and keeps the container until the CLI
+  exits (code expiry 15 min). Success → the node login is `ok` (`last_login_at`), the node joins `nodes[]` and open
+  "Re-login account X on node Y" items are resolved; failure → `account.login_failed` activity. Claude subscriptions
+  use `claude setup-token` in the vault (400 for vault accounts). Still open: `expires_at`/`last_refresh` read from the
+  login files.
 - The exact CLI behaviour (setup-token + env var, device auth inside containers) is verified by a spike task before
   building on it; results go to DECISIONS.md.
 - Implementation of the delivery (task 214, node protocol 5): right before it starts a session the node sends
