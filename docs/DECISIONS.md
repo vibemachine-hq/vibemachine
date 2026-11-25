@@ -91,6 +91,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 41. **Threat model + security test sessions** (owner 2026-11-25): `docs/SECURITY.md` (trust boundaries, threats,
     controls, how each is verified); every 5th testing session is a security session following it.
 42. **MVP = M0–M5.5** (owner 2026-11-25); M6–M8 = v1 complete.
+43. **Stay on TypeScript; fast CLI + performance budgets** (owner 2026-11-25): no language change (backend is not the
+    bottleneck: master 62 MB RSS, API 3–7 ms on the Pi). The `vibem` CLI is bundled with compile cache (target ≤ 150 ms
+    cold start, was ~350 ms); the gate reports perf budgets (CLI start, API p95, master/node RSS) and warns on >20 %
+    regressions. A Go rewrite of the node daemon stays an option for later only. Tasks 227, 228.
 
 ## Agent decisions
 
