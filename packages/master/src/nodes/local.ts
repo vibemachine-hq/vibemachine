@@ -45,6 +45,8 @@ export interface LocalNodeOptions {
   diskUsage?: () => Promise<DiskReport>;
   /** Tunnel targets (task 158); default: run containers in the local Docker engine. */
   tunnel?: TunnelResolver;
+  /** Remove leftover run containers at start (task 269; the master's own start sets it, tests leave it off). */
+  reapOrphans?: boolean;
   /** Run sessions (tests): runtime and workspace of the executor (task 268). */
   runtime?: Runtime;
   workspace?: RunExecutorOptions['workspace'];
@@ -90,7 +92,8 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
   const agent = new NodeAgent({
     master: opts.url,
     token: joined.token,
-    hello: () => hello,
+    // Live sessions in every hello (task 269): the master ends the node's other active runs as lost.
+    hello: () => ({ ...hello, active_runs: caps.runs.activeRuns() }),
     heartbeat: () => metrics.collect(),
     ...caps,
     ...(opts.spoolDir ? { spool: new TranscriptSpool(opts.spoolDir) } : {}),
@@ -99,6 +102,9 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     onState: (state) => opts.onState?.(state),
   });
   caps.runs.attach(agent);
+  if (opts.reapOrphans === true) {
+    void caps.runs.reapOrphans().catch((err: Error) => opts.log?.(`local node: orphan reaping failed: ${err.message}`));
+  }
   agent.start();
   return { node: joined.node, agent, stop: () => agent.stop() };
 }

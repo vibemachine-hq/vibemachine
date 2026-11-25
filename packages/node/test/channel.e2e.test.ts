@@ -350,6 +350,8 @@ describe('node join and channel (task 30)', () => {
       VIBEM_JOIN_TOKEN: jt,
       VIBEM_NODE_DATA: `${dir}/data`,
       VIBEM_NODE_SPOOL_DIR: `${dir}/spool`,
+      // Never touch run containers of other VibeMachine instances on this host (task 269).
+      VIBEM_NODE_REAP_ORPHANS: '0',
     };
     const io = { env, out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
     expect(await nodeMain(['join', '--master', t.url, '--name', 'cli-node'], io)).toBe(0);

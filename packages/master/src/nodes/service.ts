@@ -152,6 +152,8 @@ export class NodeService {
     | {
         status(nodeId: string, msg: NodeRunStatusMessage): void;
         exit(nodeId: string, msg: NodeRunExitMessage): void;
+        /** The node's live sessions at (re)connect: its other active runs are lost (task 269). */
+        lost(nodeId: string, activeRuns: readonly string[]): void;
       }
     | undefined;
 
@@ -712,6 +714,7 @@ export class NodeService {
     if (node.status === 'unreachable') patch.status = 'ready';
     const updated = Object.keys(patch).length > 0 ? (this.repos.nodes.update(nodeId, patch) ?? node) : node;
     if (patch.status) this.publish('node.status', updated, `node ${node.name} is back`);
+    if (hello.active_runs) this.runReports?.lost(nodeId, hello.active_runs);
     this.send(conn.socket, {
       type: 'welcome',
       node_id: nodeId,

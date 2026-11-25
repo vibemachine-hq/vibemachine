@@ -67,6 +67,11 @@ export const NodeHelloInfo = named(
         docker: z.boolean().optional(),
       })
       .optional(),
+    /**
+     * Runs with a live session on the node (protocol 7, task 269). The master ends the node's other
+     * `starting`/`running` runs as `lost` (their session died with a node restart). Absent = not reported.
+     */
+    active_runs: z.array(Ulid).max(1000).optional(),
   }),
 );
 export type NodeHelloInfo = z.infer<typeof NodeHelloInfo>;

@@ -305,3 +305,28 @@ describe('RunExecutor post-run git (task 269)', () => {
     expect(exitReport()?.git_errors).toBeUndefined();
   });
 });
+
+describe('RunExecutor.reapOrphans (task 269)', () => {
+  it('asks the runtime to remove run containers without a live session here', async () => {
+    const seen: string[][] = [];
+    const reaping = Object.assign(new FakeRuntime(), {
+      reapOrphans: (active: ReadonlySet<string>) => {
+        seen.push([...active]);
+        return Promise.resolve([{ runId: '01M8A0000000000000000000ZZ' }]);
+      },
+    });
+    const ex = new RunExecutor({
+      runtime: reaping,
+      workspace: { prepare: () => Promise.reject(new Error('unused')) },
+      dataDir: data,
+      locks,
+      adapters: {},
+      image: 'img',
+      masterUrl: 'http://m',
+    });
+    expect(await ex.reapOrphans()).toEqual(['01M8A0000000000000000000ZZ']);
+    expect(seen).toEqual([[]]);
+    // A runtime without the capability is left alone.
+    expect(await executor.reapOrphans()).toEqual([]);
+  });
+});

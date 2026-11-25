@@ -469,7 +469,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   TLS/loopback rule of task 214 covers them too. The node decides the outcome (`succeeded` = exit 0 and no failed
   result; a limit event → `limited`; a stop → `stopped` with the owner's reason; OOM/auth failures → `failed` with
   the reason). Until the harness prompts (task 44) the prompt is the task title/description or "pick the next task".
-  Not yet: git credentials for clone/push and post-run commits/push (task 269), MCP config in runs, resume.
+  Post-run git (task 269): the master issues a repo-scoped token of the project's machine account (label `vibem-runs`,
+  replaced per run — runs of a project are sequential until M9) at dispatch and keeps it in memory for the session
+  env; the node clones with it, and after the container exited lists `base..branch` commits and pushes the run branch
+  of repos with commits (never reference/read-only repos); git problems are appended to the run's reason, they do not
+  change the agent's outcome. Recovery: `hello.active_runs` (proto 7) — the master ends the node's other active runs as
+  `lost`; nodes remove leftover `vibem-run-*` containers at start (`VIBEM_NODE_REAP_ORPHANS=0` disables it; the test
+  config sets it so tests never touch real instances on the host). Still open: MCP config in runs, resume.
 - 2026-11-25 (task 227): the `vibem` CLI ships as an esbuild bundle (`packages/cli/dist/bundle/main.mjs`, ~140 KB, all
   workspace code inlined from sources) behind a tiny `vibem.mjs` that enables Node's compile cache
   (`$XDG_CACHE_HOME/vibem/compile-cache`) before importing it. The CLI imports runtime code only from the new zod-free

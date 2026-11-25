@@ -15,5 +15,7 @@ export default defineConfig({
     exclude: ['**/node_modules/**', '**/dist/**'],
     pool: 'forks',
     maxWorkers: 3,
+    // Nodes started by tests never remove run containers of real VibeMachine instances on this host (task 269).
+    env: { VIBEM_NODE_REAP_ORPHANS: '0' },
   },
 });

@@ -402,6 +402,7 @@ export async function buildApp({
     nodeService.runReports = {
       status: (nodeId, msg) => runDispatcher.onStatus(nodeId, msg),
       exit: (nodeId, msg) => runDispatcher.onExit(nodeId, msg),
+      lost: (nodeId, active) => runDispatcher.onNodeSessions(nodeId, active),
     };
   }
   if (nodeService && mcpService) mcpService.nodes = nodeService;

@@ -117,7 +117,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     const agent = new NodeAgent({
       master: cfg.master,
       token: cfg.token,
-      hello: () => nodeHello(),
+      hello: () => ({ ...nodeHello(), active_runs: caps.runs.activeRuns() }),
       heartbeat: () => metrics.collect(),
       spool: new TranscriptSpool(nodeSpoolDir(io.env)),
       // Inventory, Docker actions, tunnel (task 158), account wipes and the secrets policy (task 214) — shared with
@@ -128,6 +128,11 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       onState: (state) => io.err(`${new Date().toISOString()} state ${state}`),
     });
     caps.runs.attach(agent);
+    // Nothing is live after a (re)start: leftover run containers are orphans (task 269).
+    // `VIBEM_NODE_REAP_ORPHANS=0` keeps them (tests on a host with other VibeMachine runs).
+    if (io.env.VIBEM_NODE_REAP_ORPHANS?.trim() !== '0') {
+      void caps.runs.reapOrphans().catch((err: Error) => io.err(`orphan reaping failed: ${err.message}`));
+    }
     agent.start();
     io.onAgent?.(agent);
     // This timer is deliberately *not* unref'd: it keeps the daemon alive while the master is unreachable. Node's

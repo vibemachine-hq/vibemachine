@@ -214,3 +214,26 @@ describe('NodeRunDispatcher git (task 269)', () => {
     expect(() => d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId })).toThrow(/already ended/);
   });
 });
+
+describe('NodeRunDispatcher.onNodeSessions (task 269)', () => {
+  it('ends the active runs a (re)connected node no longer has as lost; live and other nodes untouched', () => {
+    const otherNode = mdb.repos.nodes.create({ name: 'x86', url: 'http://x86', arch: 'amd64' } as never).id;
+    const live = mkRun({ status: 'running' } as never);
+    const gone = mkRun({ status: 'running' } as never);
+    const starting = mkRun({ status: 'starting' } as never);
+    const queued = mkRun({ status: 'queued' } as never);
+    const elsewhere = mkRun({ status: 'running', node_id: otherNode } as never);
+    tokens.create({ scope: `run:${gone.id}` });
+    dispatcher.onNodeSessions(nodeId, [live.id]);
+    const status = (r: Run) => mdb.repos.runs.get(r.id)?.status;
+    expect([live, gone, starting, queued, elsewhere].map(status)).toEqual([
+      'running',
+      'lost',
+      'lost',
+      'queued',
+      'running',
+    ]);
+    expect(mdb.repos.runs.get(gone.id)?.reason).toMatch(/node restarted/);
+    expect(mdb.repos.apiTokens.list({ scope: `run:${gone.id}` })).toHaveLength(0);
+  });
+});

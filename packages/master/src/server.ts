@@ -102,6 +102,7 @@ export async function startMaster(
         url: nodeUrl,
         name: localNodeName(processEnv),
         spoolDir: processEnv.VIBEM_NODE_SPOOL_DIR || join(env.dataDir, 'spool'),
+        reapOrphans: processEnv.VIBEM_NODE_REAP_ORPHANS?.trim() !== '0',
         ...(processEnv.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: processEnv.VIBEM_NODE_ACCOUNTS_DIR } : {}),
         log: (msg) => logger.info(msg),
         onState: (state) => logger.info({ state }, 'local node state'),

@@ -175,7 +175,7 @@ describe('master+node (task 32)', () => {
         VIBEM_LOG_LEVEL: 'silent',
       }),
       undefined,
-      { VIBEM_NODE_NAME: 'pi-master' },
+      { VIBEM_NODE_NAME: 'pi-master', VIBEM_NODE_REAP_ORPHANS: '0' },
     );
 
   it('the master shows itself as a connected node with heartbeats; a restart re-registers the same node', async () => {

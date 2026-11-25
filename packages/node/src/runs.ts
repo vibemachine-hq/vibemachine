@@ -92,6 +92,20 @@ export class RunExecutor {
     this.channel = channel;
   }
 
+  /**
+   * Removes managed run containers without a live session here (after a node restart nothing is live, so every
+   * leftover `vibem-run-*` goes; task 269). Runtimes without the capability are left alone. Returns the run ids.
+   */
+  async reapOrphans(): Promise<string[]> {
+    const runtime = this.opts.runtime as Runtime & {
+      reapOrphans?: (active: ReadonlySet<string>) => Promise<{ runId: string | null }[]>;
+    };
+    if (!runtime.reapOrphans) return [];
+    const reaped = await runtime.reapOrphans(new Set(this.active.keys()));
+    for (const r of reaped) this.opts.log?.(`removed orphan run container of ${r.runId ?? '?'}`);
+    return reaped.map((r) => r.runId ?? '?');
+  }
+
   /** Run ids with a live session on this node. */
   activeRuns(): string[] {
     return [...this.active.keys()];

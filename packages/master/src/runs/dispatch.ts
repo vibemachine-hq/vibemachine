@@ -95,6 +95,22 @@ export class NodeRunDispatcher implements RunDispatcher {
   }
 
   /**
+   * The node (re)connected and reported its live sessions: every other `starting`/`running` run placed on it ended
+   * with the node (restart, crash) and is `lost` (SPEC §8: recovery requeues them in M3/M7).
+   */
+  onNodeSessions(nodeId: string, activeRuns: readonly string[]): void {
+    const live = new Set(activeRuns);
+    for (const status of ['starting', 'running'] as const) {
+      for (const run of this.opts.repos.runs.list({ node_id: nodeId, status }) as Run[]) {
+        if (live.has(run.id)) continue;
+        this.opts.runs.end(run, 'lost', 'the node restarted; the session is gone', 'system');
+        this.opts.tokens.revokeRunTokens(run.id);
+        this.gitEnv.delete(run.id);
+      }
+    }
+  }
+
+  /**
    * Session env added by the master for a run (a `SessionSecretSource`): a fresh run-scoped API token (older tokens of
    * the run are revoked, so a re-request does not pile them up) and the run's identity.
    */
