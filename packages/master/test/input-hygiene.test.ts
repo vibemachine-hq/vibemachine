@@ -1,6 +1,6 @@
 // Input hygiene found by the testing session 2026-11-25 (5): free-text names/titles accept control characters
 // (task 125). Names are printed one per line by the CLI and read in terminals by agents and the owner.
-import { ApiTokenCreate, BodyText, NameText, TitleText } from '@vibem/shared';
+import { ApiTokenCreate, BodyText, InboxCreate, NameText, TitleText } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -44,6 +44,22 @@ describe('free-text control characters (task 125)', () => {
       expect(TitleText.safeParse(s).success, JSON.stringify(s)).toBe(false);
       expect(ApiTokenCreate.safeParse({ scope: 'owner', name: s }).success, JSON.stringify(s)).toBe(false);
     }
+  });
+
+  // Testing session 2026-11-25 (9): POST /inbox accepted ESC/NUL in options → 201.
+  it.fails('rejects control characters in inbox options (task 190)', () => {
+    for (const s of CONTROL) {
+      const opt = (o: object) => ({ type: 'question', title: 'q', options: [{ key: 'a', label: 'A', ...o }] });
+      expect(InboxCreate.safeParse(opt({ key: s })).success, `key ${JSON.stringify(s)}`).toBe(false);
+      expect(InboxCreate.safeParse(opt({ label: s })).success, `label ${JSON.stringify(s)}`).toBe(false);
+    }
+    expect(
+      InboxCreate.safeParse({
+        type: 'question',
+        title: 'q',
+        options: [{ key: 'a', label: 'A', description: '\u001b[2J' }],
+      }).success,
+    ).toBe(false);
   });
 
   it('rejects terminal escape sequences in long bodies (task 125)', () => {
