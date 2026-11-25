@@ -113,3 +113,4 @@ export {
   type ProcSnapshot,
   type RunMonitorOptions,
 } from './run-monitor.js';
+export { outcomeOf, RunExecutor, type RunChannel, type RunExecutorOptions, type RunStart } from './runs.js';

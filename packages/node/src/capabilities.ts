@@ -4,7 +4,10 @@
  * master both build their agent from {@link nodeCapabilities}, so a new capability cannot be wired into one and missed
  * in the other (task 254).
  */
-import type { NodeInventory } from '@vibem/shared';
+import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
+import type { NodeInventory, Runtime } from '@vibem/shared';
+import { RunExecutor, type RunExecutorOptions } from './runs.js';
+import { WorkspaceManager } from './workspace.js';
 import type { NodeAgentOptions } from './agent.js';
 import { dockerActions, type DockerActionHandler } from './docker/actions.js';
 import { DockerEngine } from './docker/engine.js';
@@ -40,7 +43,10 @@ export type NodeCapabilityOptions = Required<
     | 'runMonitor'
     | 'allowInsecureSecrets'
   >
->;
+> & {
+  /** Run sessions (task 268); call `runs.attach(agent)` once the agent exists. */
+  runs: RunExecutor;
+};
 
 /** Names of the capabilities in {@link NodeCapabilityOptions} (for tests that compare nodes). */
 export const NODE_CAPABILITIES = [
@@ -52,6 +58,7 @@ export const NODE_CAPABILITIES = [
   'mcpCheck',
   'runMonitor',
   'allowInsecureSecrets',
+  'runs',
 ] as const;
 
 export interface NodeCapabilitiesInput {
@@ -69,6 +76,11 @@ export interface NodeCapabilitiesInput {
   mcpCheck?: (server: McpCheckTarget) => Promise<McpCheckResult>;
   /** Run monitor engine (tests); default: the local Docker engine. */
   monitorEngine?: MonitorEngine;
+  /** Master URL of the node; runs reach it as `VIBEM_API` unless `VIBEM_RUN_MASTER_URL` says otherwise. */
+  masterUrl?: string;
+  /** Run sessions (tests): runtime and workspace; defaults: Docker and `<data>/workspaces`. */
+  runtime?: Runtime;
+  workspace?: RunExecutorOptions['workspace'];
 }
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
@@ -96,6 +108,15 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
           timeoutMs: 60_000,
         })),
     runMonitor: (runId) => monitor.snapshot(runId),
+    runs: new RunExecutor({
+      runtime: input.runtime ?? new DockerRuntime({ engine: engine(120_000) }),
+      workspace: input.workspace ?? new WorkspaceManager(input.dataDir.path('workspaces')),
+      dataDir: input.dataDir,
+      locks: new AccountLocks(input.dataDir.path('locks')),
+      adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
+      image: input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE,
+      masterUrl: input.env.VIBEM_RUN_MASTER_URL?.trim() || input.masterUrl || 'http://127.0.0.1:3100',
+    }),
     allowInsecureSecrets: /^(?:1|true|yes)$/i.test(input.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
   };
 }

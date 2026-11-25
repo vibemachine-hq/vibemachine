@@ -17,9 +17,10 @@ import {
   type DockerActionHandler,
   type MetricsProbe,
   type NodeDataDir,
+  type RunExecutorOptions,
   type TunnelResolver,
 } from '@vibem/node';
-import { NodeName, type Node, type NodeInventory } from '@vibem/shared';
+import { NodeName, type Node, type NodeInventory, type Runtime } from '@vibem/shared';
 import type { NodeService } from './service.js';
 
 export interface LocalNodeOptions {
@@ -44,6 +45,9 @@ export interface LocalNodeOptions {
   diskUsage?: () => Promise<DiskReport>;
   /** Tunnel targets (task 158); default: run containers in the local Docker engine. */
   tunnel?: TunnelResolver;
+  /** Run sessions (tests): runtime and workspace of the executor (task 268). */
+  runtime?: Runtime;
+  workspace?: RunExecutorOptions['workspace'];
   initialBackoffMs?: number;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
   onState?: (state: AgentState) => void;
@@ -72,24 +76,29 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     ...(opts.probe ? { probe: opts.probe } : {}),
     diskUsage: opts.diskUsage ?? nodeDiskUsage(opts.dataDir),
   });
+  // Same capabilities as `vibem-node run` (task 254).
+  const caps = nodeCapabilities({
+    dataDir: opts.dataDir,
+    env: opts.env ?? process.env,
+    masterUrl: opts.url,
+    ...(opts.inventory ? { inventory: opts.inventory } : {}),
+    ...(opts.dockerActions ? { dockerActions: opts.dockerActions } : {}),
+    ...(opts.tunnel ? { tunnel: opts.tunnel } : {}),
+    ...(opts.runtime ? { runtime: opts.runtime } : {}),
+    ...(opts.workspace ? { workspace: opts.workspace } : {}),
+  });
   const agent = new NodeAgent({
     master: opts.url,
     token: joined.token,
     hello: () => hello,
     heartbeat: () => metrics.collect(),
-    // Same capabilities as `vibem-node run` (task 254).
-    ...nodeCapabilities({
-      dataDir: opts.dataDir,
-      env: opts.env ?? process.env,
-      ...(opts.inventory ? { inventory: opts.inventory } : {}),
-      ...(opts.dockerActions ? { dockerActions: opts.dockerActions } : {}),
-      ...(opts.tunnel ? { tunnel: opts.tunnel } : {}),
-    }),
+    ...caps,
     ...(opts.spoolDir ? { spool: new TranscriptSpool(opts.spoolDir) } : {}),
     ...(opts.initialBackoffMs !== undefined ? { initialBackoffMs: opts.initialBackoffMs } : {}),
     log: (msg) => opts.log?.(`local node: ${msg}`),
     onState: (state) => opts.onState?.(state),
   });
+  caps.runs.attach(agent);
   agent.start();
   return { node: joined.node, agent, stop: () => agent.stop() };
 }

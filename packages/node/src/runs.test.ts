@@ -8,7 +8,7 @@ import type { AgentEvent, NodeRunExitMessage, NodeRunStatusMessage } from '@vibe
 import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AccountLocks, NodeDataDir } from './data-dir.js';
-import { outcomeOf, RunExecutor, type RunChannel, type RunStart } from './runs.js';
+import { outcomeOf, RunExecutor, type RunChannel, type RunExecutorOptions, type RunStart } from './runs.js';
 import type { PrepareInput, PreparedWorkspace } from './workspace.js';
 
 const RUN = '01M8A0000000000000000000R1';
@@ -215,7 +215,7 @@ describe('RunExecutor', () => {
       executor.start(run({ id: '01M8A0000000000000000000R2', provider: 'gemini' as never })),
     ).rejects.toThrow(/no gemini adapter/);
     await executor.stop(RUN, 'cleanup');
-    const lonely = new RunExecutor({ ...({} as never), adapters: {} });
+    const lonely = new RunExecutor({ adapters: {} } as unknown as RunExecutorOptions);
     await expect(lonely.start(run())).rejects.toThrow(/channel is not ready/);
   });
 });

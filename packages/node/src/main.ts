@@ -106,6 +106,14 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       dataAccountsDir: `${dataDir.root}/accounts`,
       diskUsage: io.diskUsage ?? nodeDiskUsage(dataDir),
     });
+    const caps = nodeCapabilities({
+      dataDir,
+      env: io.env,
+      masterUrl: cfg.master,
+      ...(io.inventory ? { inventory: io.inventory } : {}),
+      ...(io.dockerActions ? { dockerActions: io.dockerActions } : {}),
+      ...(io.tunnel ? { tunnel: io.tunnel } : {}),
+    });
     const agent = new NodeAgent({
       master: cfg.master,
       token: cfg.token,
@@ -114,17 +122,12 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       spool: new TranscriptSpool(nodeSpoolDir(io.env)),
       // Inventory, Docker actions, tunnel (task 158), account wipes and the secrets policy (task 214) — shared with
       // the in-process node of a master+node master (task 254).
-      ...nodeCapabilities({
-        dataDir,
-        env: io.env,
-        ...(io.inventory ? { inventory: io.inventory } : {}),
-        ...(io.dockerActions ? { dockerActions: io.dockerActions } : {}),
-        ...(io.tunnel ? { tunnel: io.tunnel } : {}),
-      }),
+      ...caps,
       ...(io.connect ? { connect: io.connect } : {}),
       log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
       onState: (state) => io.err(`${new Date().toISOString()} state ${state}`),
     });
+    caps.runs.attach(agent);
     agent.start();
     io.onAgent?.(agent);
     // This timer is deliberately *not* unref'd: it keeps the daemon alive while the master is unreachable. Node's
