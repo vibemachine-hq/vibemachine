@@ -35,12 +35,17 @@ describe('vibem artifact (task 155)', () => {
       VIBEM_RUN_ID: run.id,
     });
     expect(add.code, add.err.join('\n')).toBe(0);
-    expect(add.out[0]).toMatch(/^\S{26} {2}screenshot {2}login\.png {2}0 KB {2}sha256 [0-9a-f]{16}…$/);
+    expect(add.out[0]).toMatch(/^\S{26} {2}screenshot {2}login\.png {2}8 B {2}sha256 [0-9a-f]{16}…$/);
     const id = add.out[0]!.split('  ')[0]!;
-    const report = await vibem(['artifact', 'add', 'junit.xml', '--run', run.id], (io) =>
+    const task = await vibem(['task', 'add', 'Login page', '--project', 'demo']);
+    expect(task.code, task.err.join('\n')).toBe(0);
+    const report = await vibem(['artifact', 'add', 'junit.xml', '--run', run.id, '--task', 'DEM-1'], (io) =>
       io.bytes.set('junit.xml', new TextEncoder().encode('<testsuite/>')),
     );
-    expect(report.out[0]).toContain('test_report  junit.xml');
+    expect(report.out[0]).toContain('test_report  junit.xml  12 B');
+    // Linked tasks are shown by key, not ULID (task 255).
+    const reportShow = await vibem(['artifact', 'show', report.out[0]!.split('  ')[0]!]);
+    expect(reportShow.out).toContain('tasks: DEM-1');
 
     const ls = await vibem(['artifact', 'ls', '--run', run.id]);
     expect(ls.out.map((l) => l.split('  ').slice(1, 3).join(' '))).toEqual([
@@ -51,7 +56,7 @@ describe('vibem artifact (task 155)', () => {
     expect(show.out).toContain('mime: image/png');
 
     const get = await vibem(['artifact', 'get', id, '-o', 'out.png']);
-    expect(get.out).toEqual(['saved out.png (0 KB)']);
+    expect(get.out).toEqual(['saved out.png (8 B)']);
     expect([...get.io.bytes.get('out.png')!]).toEqual([...png]);
     // Default target is the name; an existing file needs --force.
     const exists = await vibem(['artifact', 'get', id], (io) => io.bytes.set('login.png', new Uint8Array([1])));

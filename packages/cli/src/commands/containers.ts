@@ -9,10 +9,11 @@ import { loadProjectSlugs, type Slugs } from './slugs.js';
 
 type At = { node_name: string };
 
-/** `1.2 GB` / `340 MB` / `12 KB`. */
+/** `1.2 GB` / `340 MB` / `12 KB` / `66 B`. */
 export function bytes(n: number): string {
   if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
   if (n >= 1024 ** 2) return `${Math.round(n / 1024 ** 2)} MB`;
+  if (n < 1024) return `${n} B`;
   return `${Math.round(n / 1024)} KB`;
 }
 

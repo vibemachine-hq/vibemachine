@@ -9,6 +9,8 @@ export interface OptionSpec {
   /** Placeholder shown in help (`--limit <n>`). */
   value?: string;
   description: string;
+  /** The value may start with `-` (`--arg -y`): the next word is always the value (task 255). */
+  dashValue?: boolean;
 }
 
 export interface ArgSpec {
@@ -90,11 +92,29 @@ export function findCommand(commands: readonly Command[], argv: readonly string[
   return best;
 }
 
+/** `--name value` → `--name=value` for `dashValue` options, so `parseArgs` takes `-y` as the value (before `--`). */
+function joinDashValues(options: Record<string, OptionSpec>, rest: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!;
+    if (a === '--') {
+      out.push(...rest.slice(i));
+      break;
+    }
+    const opt = a.startsWith('--') && !a.includes('=') ? options[a.slice(2)] : undefined;
+    if (opt?.dashValue && i + 1 < rest.length) {
+      out.push(`${a}=${rest[i + 1]}`);
+      i++;
+    } else out.push(a);
+  }
+  return out;
+}
+
 export function parseCommand(cmd: Command, rest: readonly string[]): Parsed {
   let parsed;
   try {
     parsed = parseArgs({
-      args: [...rest],
+      args: joinDashValues(optionsOf(cmd), rest),
       options: Object.fromEntries(
         Object.entries(optionsOf(cmd)).map(([name, o]) => [
           name,

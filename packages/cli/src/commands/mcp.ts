@@ -23,7 +23,13 @@ function mcpLine(m: McpServer): string {
 const SERVER_OPTIONS: Record<string, OptionSpec> = {
   transport: { type: 'string', value: '<t>', description: 'stdio|http|sse (default: http with --url, else stdio)' },
   command: { type: 'string', value: '<cmd>', description: 'stdio: the server command' },
-  arg: { type: 'string', multiple: true, value: '<arg>', description: 'stdio: an argument (repeatable, in order)' },
+  arg: {
+    type: 'string',
+    multiple: true,
+    dashValue: true,
+    value: '<arg>',
+    description: 'stdio: an argument (repeatable, in order; may start with -, e.g. --arg -y)',
+  },
   url: { type: 'string', value: '<url>', description: 'http/sse: the server URL' },
   env: {
     type: 'string',
@@ -43,7 +49,11 @@ const SERVER_OPTIONS: Record<string, OptionSpec> = {
     description: 'npx|uvx|pip|docker|binary:<package>@<version>, or preinstalled',
   },
   provider: { type: 'string', multiple: true, value: '<p>', description: 'claude|codex only (default both)' },
-  modes: { type: 'string', value: '<m,m>', description: 'default modes (dev,test,merge)' },
+  modes: {
+    type: 'string',
+    value: '<m,m>',
+    description: 'suggested modes (dev,test,merge); a hint only — runs use the config mcp.<mode>',
+  },
   'allow-tool': {
     type: 'string',
     multiple: true,
@@ -179,8 +189,6 @@ export const mcpCommands: Command[] = [
             'install',
             m.install ? [m.install.kind, m.install.package, m.install.version].filter(Boolean).join(' ') : undefined,
           ],
-          ['providers', m.providers.join(', ')],
-          ['default modes', m.default_modes.join(', ') || '-'],
           ['tools', m.tool_allowlist.length ? m.tool_allowlist.join(', ') : 'all'],
           ['memory', m.resources.memory_mb !== undefined ? `${m.resources.memory_mb} MB` : undefined],
           ['scope', m.scope === 'project' ? `project ${m.project_id}` : 'global'],

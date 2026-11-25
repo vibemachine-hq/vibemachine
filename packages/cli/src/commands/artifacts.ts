@@ -6,6 +6,7 @@ import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
 import { bytes } from './containers.js';
+import { taskKeys } from './slugs.js';
 
 const KINDS = ['screenshot', 'test_report', 'coverage', 'log', 'build', 'diff', 'other'];
 
@@ -130,6 +131,7 @@ export const artifactCommands: Command[] = [
     args: [{ name: 'id', required: true }],
     async run(ctx) {
       const a = await ctx.call('getArtifact', { params: { id: ctx.arg('id') as string } });
+      const tasks = await taskKeys(ctx, a.task_ids);
       ctx.print(a, () =>
         detail([
           ['artifact', `${a.name} (${a.id})`],
@@ -138,7 +140,7 @@ export const artifactCommands: Command[] = [
           ['size', bytes(a.size)],
           ['sha256', a.sha256],
           ['run', a.run_id],
-          ['tasks', a.task_ids],
+          ['tasks', tasks],
           ['created', `${a.created_at} by ${a.created_by}`],
           ['expires', a.expires_at],
         ]),

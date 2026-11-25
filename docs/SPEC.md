@@ -573,7 +573,9 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   `name, scope (global|project), transport (stdio|http|sse), providers (claude|codex|both), description`;
   stdio: `install {kind: npx|uvx|pip|docker|binary|preinstalled, package|image|url, version (pinned)}, command,
   args[], env {}`; http/sse: `url, headers {}`; values in `env`/`headers` may reference vault secrets
-  (`{{secret:NAME}}`, never stored in plain text); `default_modes`, `enabled`, `tool_allowlist[]` (optional, limits
+  (`{{secret:NAME}}`, never stored in plain text); `default_modes` (a **hint** only: the UI pre-selects the server
+  for those modes when the owner edits a project's `mcp.<mode>`; runs get exactly the effective `mcp.<mode>` config,
+  task 255), `enabled`, `tool_allowlist[]` (optional, limits
   exposed tools to save context), `resources` (memory cap for the MCP process), `notes`.
 - **Import**: paste a JSON snippet in Claude Code `.mcp.json` / `mcpServers` format or a Codex `config.toml`
   `[mcp_servers.*]` block → parsed into entries (secrets detected and moved to the vault after confirmation).

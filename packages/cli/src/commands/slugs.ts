@@ -1,4 +1,4 @@
-// Project id → slug mapping for readable text output (tasks 245, 251).
+// Project id → slug and task id → key mapping for readable text output (tasks 245, 251, 255).
 import type { Context } from '../context.js';
 
 /** Project id → slug; ids stay in the output when the project is unknown or not visible. */
@@ -29,4 +29,20 @@ export function scopeProject(scope: string): string | undefined {
 export function scopeLabel(scope: string, slugs: Slugs): string {
   const id = scopeProject(scope);
   return id ? `controller:${slugs.get(id) ?? id}` : scope;
+}
+
+/**
+ * Task ULIDs → keys (`SHO-1`) for text output, one `getTask` per id (lists that link tasks are short); ids stay on
+ * `--json` or when a task is not visible.
+ */
+export async function taskKeys(ctx: Context, ids: readonly string[]): Promise<string[]> {
+  if (ctx.json) return [...ids];
+  return Promise.all(
+    ids.map((id) =>
+      ctx
+        .call('getTask', { params: { id } })
+        .then((t) => t.key)
+        .catch(() => id),
+    ),
+  );
 }

@@ -58,6 +58,26 @@ describe('vibem mcp', () => {
     expect(add.out).toEqual(['added docs (http)']);
     const show = await vibem(['mcp', 'show', 'docs']);
     expect(show.out).toContain('headers: X-Team: core');
+    // Each field once (task 255).
+    expect(show.out.filter((l) => l.startsWith('providers:'))).toHaveLength(1);
+    expect(show.out.filter((l) => l.startsWith('default modes:'))).toHaveLength(1);
+    // --arg takes values starting with '-' (npx -y …), and stays in order (task 255).
+    const npx = await vibem([
+      'mcp',
+      'add',
+      'npxy',
+      '--command',
+      'npx',
+      '--arg',
+      '-y',
+      '--arg',
+      '@scope/pkg',
+      '--arg',
+      '--stdio',
+    ]);
+    expect(npx.code, npx.err.join('\n')).toBe(0);
+    expect((await vibem(['mcp', 'show', 'npxy'])).out).toContain('command: npx -y @scope/pkg --stdio');
+    expect((await vibem(['mcp', 'rm', 'npxy'])).code).toBe(0);
     expect(show.out).toContain('tools: search');
     // A literal secret is refused with the reason.
     const leak = await vibem(['mcp', 'set', 'docs', '--header', 'Authorization=Bearer abcdefghijklmnop']);
