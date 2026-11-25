@@ -1,0 +1,242 @@
+// CLI e2e (task 196): memory add/search/set/rm/export, state, prompt ls/show/edit/revert and search against a real
+// test master.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../src/index.js';
+import { fakeIO } from './io.js';
+import { startTestMaster, type TestMaster } from './master.js';
+
+let m: TestMaster;
+beforeAll(async () => {
+  m = await startTestMaster();
+  await vibem(['project', 'new', 'Know Proj']);
+});
+afterAll(async () => {
+  await m.close();
+});
+
+async function vibem(
+  argv: string[],
+  opts: { stdin?: string; env?: Record<string, string>; files?: Record<string, string> } = {},
+) {
+  const io = fakeIO({
+    env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner, ...opts.env },
+    ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
+  });
+  for (const [path, content] of Object.entries(opts.files ?? {})) io.files.set(path, { content, mode: undefined });
+  const code = await main(argv, io);
+  return { code, out: io.stdout, err: io.stderr, io };
+}
+
+async function newTask(project: string, title: string): Promise<string> {
+  const res = await fetch(`${m.url}/api/v1/projects/${project}/tasks`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${m.owner}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ title }),
+  });
+  return ((await res.json()) as { key: string }).key;
+}
+
+const P = { env: { VIBEM_PROJECT: 'know-proj' } };
+const parse = <T>(out: string[]) => JSON.parse(out.join('\n')) as T;
+const idOf = (out: string[]) => /^added ([0-9A-Z]{26}) /.exec(out[0] ?? '')?.[1] as string;
+
+describe('vibem memory', () => {
+  it('add, search (query, kind, tag, superseded, list flags), set, rm', async () => {
+    const key = await newTask('know-proj', 'Storage');
+    const a = await vibem(
+      [
+        'memory',
+        'add',
+        '--kind',
+        'decision',
+        'Use SQLite for storage',
+        '-b',
+        '-',
+        '--tag',
+        'db',
+        '--tag',
+        'Storage',
+        '--task',
+        key,
+      ],
+      { ...P, stdin: 'Embedded, no server.\n' },
+    );
+    expect(a.code).toBe(0);
+    expect(a.out[0]).toMatch(
+      /^added [0-9A-Z]{26} {2}decision {2}Use SQLite for storage {2}#db #storage {2}owner {2}\d{4}-/,
+    );
+    const first = idOf(a.out);
+    const b = await vibem(['memory', 'add', '-k', 'fact', 'Node 22 is required', '-p', 'know-proj', '--json']);
+    expect(parse<{ kind: string; tags: string[] }>(b.out)).toMatchObject({ kind: 'fact', tags: [] });
+
+    const search = await vibem(['memory', 'search', 'sqlite'], P);
+    expect(search.out).toHaveLength(1);
+    expect(search.out[0]).toContain(first);
+    const withBody = await vibem(['memory', 'search', 'embedded', '--body'], P);
+    expect(withBody.out.join('\n').split('\n')).toEqual([expect.stringContaining(first), '  Embedded, no server.']);
+    expect((await vibem(['memory', 'search', '--kind', 'fact'], P)).out).toEqual([
+      expect.stringMatching(/ {2}fact {2}Node 22 is required {2}owner {2}/),
+    ]);
+    expect((await vibem(['memory', 'search', '--tag', 'storage'], P)).out).toHaveLength(1);
+    const page = await vibem(['memory', 'search', '-n', '1'], P);
+    expect(page.out).toHaveLength(1);
+    expect(page.err[0]).toMatch(/^more: --cursor/);
+    const all = parse<{ items: unknown[] }>((await vibem(['memory', 'search', '-n', '1', '--all', '--json'], P)).out);
+    expect(all.items).toHaveLength(2);
+    expect((await vibem(['memory', 'search', '--fields', 'kind,title', '--filter', 'kind=fact'], P)).out).toEqual([
+      'fact  Node 22 is required',
+    ]);
+
+    // Supersede: the old entry is hidden unless --superseded.
+    const c = await vibem(['memory', 'add', '-k', 'decision', 'Use Postgres for storage', '--supersedes', first], P);
+    expect(c.code).toBe(0);
+    expect((await vibem(['memory', 'search', 'storage'], P)).out).toHaveLength(1);
+    const sup = await vibem(['memory', 'search', 'storage', '--superseded'], P);
+    expect(sup.out.some((l) => l.includes(`superseded by ${idOf(c.out)}`))).toBe(true);
+
+    const set = await vibem(['memory', 'set', first, '--superseded-by', 'none', '--title', 'Use SQLite (revisited)']);
+    expect(set.code).toBe(0);
+    expect(set.out[0]).toMatch(/Use SQLite \(revisited\)/);
+    expect(set.out[0]).not.toMatch(/superseded/);
+    expect((await vibem(['memory', 'set', first, '--no-tags', '--json'])).out.join('')).toMatch(/"tags": \[\]/);
+    expect((await vibem(['memory', 'set', first])).code).toBe(2);
+    const stale = await vibem(['memory', 'set', first, '--title', 'x', '--if-version', '1']);
+    expect(stale.code).toBe(1);
+    expect(stale.err.join('\n')).toMatch(/version_conflict/);
+    expect((await vibem(['memory', 'rm', first])).out).toEqual([`deleted ${first}`]);
+    expect((await vibem(['memory', 'rm', first])).code).toBe(1);
+  });
+
+  it('usage errors: missing --kind, title or project', async () => {
+    expect((await vibem(['memory', 'add', 'x'], P)).code).toBe(2);
+    expect((await vibem(['memory', 'add', '--kind', 'note'], P)).code).toBe(2);
+    expect((await vibem(['memory', 'search', 'x'])).code).toBe(2);
+    const bad = await vibem(['memory', 'add', '--kind', 'gossip', 'x'], P);
+    expect(bad.code).toBe(1);
+    expect(bad.err[0]).toMatch(/validation_failed/);
+  });
+
+  it('export: 409 when the workspace repo has no remote in the git provider', async () => {
+    m.db.repos.projects.create({ slug: 'no-remote', name: 'No Remote' });
+    const res = await vibem(['memory', 'export', '-p', 'no-remote']);
+    expect(res.code).toBe(1);
+    expect(res.err[0]).toMatch(/^error: \w+: /);
+    expect(res.err[0]).toMatch(/conflict|remote|workspace/i);
+  });
+});
+
+describe('vibem state', () => {
+  it('prints, sets from stdin and from a file', async () => {
+    expect((await vibem(['state'], P)).out).toEqual(['(no state yet)']);
+    const set = await vibem(['state', '--set', '-'], { ...P, stdin: 'Phase 1: storage.\nNext: sync.\n' });
+    expect(set.code).toBe(0);
+    expect(set.out[0]).toMatch(/^state updated \d{4}-/);
+    expect((await vibem(['state'], P)).out).toEqual(['Phase 1: storage.', 'Next: sync.']);
+    expect(
+      (await vibem(['state', '--set', '/tmp/state.md'], { ...P, files: { '/tmp/state.md': 'Phase 2.\n' } })).code,
+    ).toBe(0);
+    const json = parse<{ body: string; updated_at: string }>((await vibem(['state', '--json'], P)).out);
+    expect(json.body).toBe('Phase 2.');
+    expect((await vibem(['state', '--set', '-'], { ...P, stdin: '' })).code).toBe(2);
+    expect((await vibem(['state', '--set', '/tmp/missing.md'], P)).code).toBe(1);
+    expect((await vibem(['state'])).code).toBe(2);
+  });
+});
+
+describe('vibem prompt', () => {
+  it('ls, show (fallback, --version, --history), edit (-f file|-, --agent-editable), revert; project and --global', async () => {
+    const globals = await vibem(['prompt', 'ls', '--global']);
+    expect(globals.out.map((l) => l.split('  ')[0])).toEqual(['controller', 'dev', 'merge', 'test']);
+    expect(globals.out[0]).toMatch(/^controller {2}v1 {2}global {2}updated /);
+    expect((await vibem(['prompt', 'ls'], P)).out).toEqual([]);
+
+    // A project prompt falls back to the global one.
+    const fallback = await vibem(['prompt', 'show', 'dev'], P);
+    expect(fallback.out[0]).toMatch(/^dev {2}v1 {2}global/);
+    expect(fallback.out.length).toBeGreaterThan(1);
+
+    const created = await vibem(['prompt', 'edit', 'review', '-f', '-'], { ...P, stdin: 'Review carefully.\n' });
+    expect(created.code).toBe(0);
+    expect(created.out[0]).toMatch(/^review {2}v1 {2}project {2}updated /);
+    expect(
+      (await vibem(['prompt', 'edit', 'review', '-f', 'p.md'], { ...P, files: { 'p.md': 'Review twice.\n' } })).out[0],
+    ).toMatch(/^review {2}v2 /);
+    const flag = await vibem(['prompt', 'edit', 'review', '--agent-editable', 'true'], P);
+    expect(flag.out[0]).toMatch(/^review {2}v2 {2}project {2}agent-editable /);
+    expect((await vibem(['prompt', 'ls'], P)).out).toEqual([
+      expect.stringMatching(/^review {2}v2 {2}project {2}agent-editable/),
+    ]);
+
+    expect((await vibem(['prompt', 'show', 'review'], P)).out.slice(1)).toEqual(['Review twice.', '']);
+    expect((await vibem(['prompt', 'show', 'review', '--version', '1'], P)).out.slice(1)).toEqual([
+      'Review carefully.',
+      '',
+    ]);
+    const history = await vibem(['prompt', 'show', 'review', '--history'], P);
+    expect(history.out.slice(1)).toEqual([
+      expect.stringMatching(/^v2 {2}owner {2}\S+ {2}\+1 -1$/),
+      expect.stringMatching(/^v1 {2}owner {2}\S+$/),
+    ]);
+    const versions = parse<{ versions: { version: number; diff: string }[] }>(
+      (await vibem(['prompt', 'show', 'review', '--history', '--json'], P)).out,
+    ).versions;
+    expect(versions.map((v) => v.version)).toEqual([2, 1]);
+
+    const stale = await vibem(['prompt', 'revert', 'review', '1', '--if-version', '1'], P);
+    expect(stale.code).toBe(1);
+    const reverted = await vibem(['prompt', 'revert', 'review', '1'], P);
+    expect(reverted.out[0]).toMatch(/^reverted review {2}v3 /);
+    expect((await vibem(['prompt', 'show', 'review'], P)).out[1]).toBe('Review carefully.');
+
+    // Global prompts.
+    expect(
+      (await vibem(['prompt', 'edit', 'dev', '--global', '-f', '-'], { stdin: 'Global dev prompt.\n' })).out[0],
+    ).toMatch(/^dev {2}v2 {2}global /);
+    expect((await vibem(['prompt', 'show', 'dev', '--global'])).out[1]).toBe('Global dev prompt.');
+    expect((await vibem(['prompt', 'revert', 'dev', '1', '--global'])).out[0]).toMatch(/^reverted dev {2}v3 {2}global/);
+    const notEditable = await vibem(['prompt', 'edit', 'dev', '--global', '--agent-editable', 'true']);
+    expect(notEditable.code).toBe(1);
+
+    // Usage errors.
+    expect((await vibem(['prompt', 'edit', 'review'], P)).code).toBe(2);
+    expect((await vibem(['prompt', 'edit', 'review', '--agent-editable', 'maybe'], P)).code).toBe(2);
+    expect((await vibem(['prompt', 'edit', 'review', '-f', '-'], { ...P, stdin: ' \n' })).code).toBe(2);
+    expect((await vibem(['prompt', 'revert', 'review', 'latest'], P)).code).toBe(2);
+    expect((await vibem(['prompt', 'show', 'review', '--version', '0'], P)).code).toBe(2);
+    expect((await vibem(['prompt', 'show'], P)).code).toBe(2);
+    expect((await vibem(['prompt', 'show', 'nope'], P)).code).toBe(1);
+  });
+});
+
+describe('vibem search', () => {
+  it('one line per hit: type key/id title (status) snippet; --type, --project, -n', async () => {
+    await vibem(['project', 'new', 'Search Proj']);
+    const key = await newTask('search-proj', 'Implement playlist export');
+    await vibem(['memory', 'add', '-k', 'note', 'Playlist format', '-b', 'M3U playlists only', '-p', 'search-proj']);
+    await vibem(['ask', 'Which playlist format?', '-p', 'search-proj']);
+
+    const res = await vibem(['search', 'playlist', '--project', 'search-proj']);
+    expect(res.code).toBe(0);
+    expect(res.out).toHaveLength(3);
+    expect(res.out).toContainEqual(
+      expect.stringMatching(
+        new RegExp(`^task {2}${key} {2}Implement playlist export \\(\\w+\\) {2}.*\\*\\*playlist\\*\\*`, 'i'),
+      ),
+    );
+    expect(res.out).toContainEqual(expect.stringMatching(/^memory {2}[0-9A-Z]{26} {2}Playlist format \(note\) {2}/));
+    expect(res.out).toContainEqual(expect.stringMatching(/^inbox {2}[0-9A-Z]{26} {2}Which playlist format\? \(open\)/));
+
+    expect(
+      (await vibem(['search', 'playlist', '--type', 'memory,inbox'])).out.map((l) => l.split('  ')[0]).sort(),
+    ).toEqual(['inbox', 'memory']);
+    expect((await vibem(['search', 'playlist', '-n', '1'])).out).toHaveLength(1);
+    const json = parse<{ items: { type: string; rank: number }[] }>(
+      (await vibem(['search', 'playlist', '--json'])).out,
+    );
+    expect(json.items).toHaveLength(3);
+    expect((await vibem(['search', 'zzzznothing'])).out).toEqual(['(no hits)']);
+    expect((await vibem(['search', 'x', '--type', 'bogus'])).code).toBe(1);
+    expect((await vibem(['search', 'x', '-n', '500'])).code).toBe(2);
+    expect((await vibem(['search'])).code).toBe(2);
+  });
+});

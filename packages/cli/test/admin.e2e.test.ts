@@ -150,7 +150,10 @@ describe('list --fields and --help (tasks 200, 202)', () => {
     expect(help.code).toBe(0);
     expect(help.out.join('\n')).toMatch(/usage: vibem project new <name>/);
     expect(help.out.join('\n')).toMatch(/options:/);
-    for (const argv of [['token', 'new', '-h'], ['repo', 'add', '--bogus', '--help']]) {
+    for (const argv of [
+      ['token', 'new', '-h'],
+      ['repo', 'add', '--bogus', '--help'],
+    ]) {
       const r = await vibem(argv);
       expect(r.code).toBe(0);
       expect(r.out[0]).toMatch(/^usage: vibem /);

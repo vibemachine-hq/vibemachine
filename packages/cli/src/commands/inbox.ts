@@ -1,0 +1,323 @@
+// Inbox, ask, propose and approve-request commands (task 196, API.md "Inbox, activity").
+import type { InboxCreate, InboxItem } from '@vibem/shared';
+import { UsageError, type Command } from '../command.js';
+import type { Context } from '../context.js';
+import { detail, line, oneLine } from '../output.js';
+
+/** `-` reads stdin, `@file` reads a file, anything else is the text itself. */
+export async function textArg(ctx: Context, value: string | undefined): Promise<string | undefined> {
+  if (value === undefined) return undefined;
+  if (value === '-') return (await ctx.io.readStdin()).replace(/\r?\n$/, '');
+  if (value.startsWith('@')) return ctx.io.readFile(value.slice(1));
+  return value;
+}
+
+export const projectOpt = {
+  type: 'string',
+  short: 'p',
+  value: '<slug>',
+  description: 'project (default $VIBEM_PROJECT)',
+} as const;
+
+const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
+
+/** Status as shown: an auto-resolved item says which default was applied. */
+function statusOf(i: InboxItem): string {
+  if (i.status === 'expired' && i.answer?.by === 'auto') return `auto-resolved(${i.answer.option ?? '-'})`;
+  return i.status;
+}
+
+export const inboxLine = (i: InboxItem) =>
+  line(
+    i.id,
+    i.type,
+    statusOf(i),
+    i.urgency !== 'normal' && i.urgency,
+    i.blocking && 'blocking',
+    i.gate && `gate:${i.gate}`,
+    oneLine(i.title, 80),
+    i.status === 'open' && i.auto_resolve_at && `auto ${i.default_option ?? ''} at ${i.auto_resolve_at}`,
+  );
+
+function inboxDetail(i: InboxItem): string[] {
+  const answer = i.answer
+    ? line(
+        i.answer.option,
+        i.answer.text && oneLine(i.answer.text, 400),
+        `by ${i.answer.by === 'auto' ? 'auto (auto-resolved default)' : i.answer.by}`,
+        i.answer.at,
+      )
+    : undefined;
+  return [
+    ...detail([
+      ['inbox', i.title],
+      ['id', i.id],
+      ['type', i.type],
+      ['status', statusOf(i)],
+      ['project', i.project_id ?? 'global'],
+      ['urgency', i.urgency],
+      ['blocking', i.blocking ? 'yes' : ''],
+      ['gate', i.gate],
+      ['tasks', i.task_ids],
+      ['run', i.run_id],
+      ['created', `${i.created_at} by ${i.created_by}`],
+      ['default', i.default_option],
+      ['auto resolve at', i.auto_resolve_at],
+      ['version', i.version],
+    ]),
+    ...(i.options.length > 0
+      ? [
+          'options:',
+          ...i.options.map(
+            (o) =>
+              `  ${line(
+                `${oneLine(o.key, 50)}: ${oneLine(o.label, 200)}`,
+                o.key === i.default_option && '(default)',
+                o.description && `- ${oneLine(o.description, 200)}`,
+              )}`,
+          ),
+        ]
+      : []),
+    ...detail([
+      ['context', i.context],
+      ['answer', answer],
+    ]),
+    ...(i.thread.length > 0 ? ['thread:', ...i.thread.map((m) => `  ${line(m.at, m.by, oneLine(m.text, 400))}`)] : []),
+  ];
+}
+
+/** `--opt key=label` (also `key:label`); the key ends at the first `=` or `:`. */
+function parseOptions(ctx: Context): { key: string; label: string }[] {
+  return ctx.strs('opt').map((raw) => {
+    const m = /^([^=:]+)[=:](.+)$/s.exec(raw);
+    if (!m) throw new UsageError(`--opt ${raw}: expected key=label`, ctx.command);
+    return { key: (m[1] as string).trim(), label: (m[2] as string).trim() };
+  });
+}
+
+/** `30` / `30m` / `2h` / `1d` → minutes; `never` → null (no auto-resolve). */
+export function parseDuration(raw: string): number | null | undefined {
+  if (/^(never|none|off)$/i.test(raw)) return null;
+  const m = /^(\d+)\s*(m|min|h|d)?$/i.exec(raw.trim());
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  const unit = (m[2] ?? 'm').toLowerCase();
+  return unit === 'h' ? n * 60 : unit === 'd' ? n * 1440 : n;
+}
+
+/** The item's project as a ULID: `--global` → null, `--project`/`$VIBEM_PROJECT` (slugs are resolved), else omitted. */
+async function itemProject(ctx: Context): Promise<{ project_id?: string | null }> {
+  if (ctx.flag('global')) return { project_id: null };
+  const p = ctx.str('project') ?? ctx.settings.project;
+  if (!p) return {};
+  if (ULID.test(p)) return { project_id: p.toUpperCase() };
+  return { project_id: (await ctx.call('getProject', { params: { id: p } })).id };
+}
+
+const createOptions = {
+  project: projectOpt,
+  global: { type: 'boolean', description: 'a global item (no project)' },
+  task: { type: 'string', short: 't', multiple: true, value: '<KEY>', description: 'linked task (repeatable)' },
+  urgent: { type: 'boolean', description: 'urgency urgent' },
+  low: { type: 'boolean', description: 'urgency low' },
+  blocking: { type: 'boolean', description: 'block the linked tasks until answered' },
+  opt: { type: 'string', multiple: true, value: '<key=label>', description: 'an answer option (repeatable)' },
+} as const;
+
+async function createItem(ctx: Context, body: InboxCreate): Promise<void> {
+  if (ctx.flag('urgent') && ctx.flag('low')) throw new UsageError('--urgent and --low exclude each other', ctx.command);
+  const tasks = ctx
+    .strs('task')
+    .flatMap((t) => t.split(','))
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const options = parseOptions(ctx);
+  const full: InboxCreate = {
+    ...body,
+    ...(await itemProject(ctx)),
+    ...(options.length > 0 ? { options: [...(body.options ?? []), ...options] } : {}),
+    ...(tasks.length > 0 ? { task_ids: tasks } : {}),
+    ...(ctx.flag('urgent') ? { urgency: 'urgent' as const } : ctx.flag('low') ? { urgency: 'low' as const } : {}),
+    ...(ctx.flag('blocking') ? { blocking: true } : {}),
+  };
+  const item = await ctx.call('createInboxItem', { body: full });
+  ctx.print(item, () => [`created ${inboxLine(item)}`]);
+}
+
+const listOptions = {
+  status: { type: 'string', short: 's', value: '<status>', description: 'open|answered|resolved|expired' },
+  type: { type: 'string', value: '<type>', description: 'question|decision|approval|blocked|owner_task|proposal|…' },
+  urgency: { type: 'string', value: '<urgency>', description: 'low|normal|urgent' },
+  project: { ...projectOpt, value: '<slug|global>', description: 'only this project, or global (default all)' },
+} as const;
+
+function listInbox(ctx: Context, mine: boolean): Promise<InboxItem[]> {
+  const project = ctx.str('project');
+  const extra = {
+    ...(ctx.str('status') ? { status: ctx.str('status') } : {}),
+    ...(ctx.str('type') ? { type: ctx.str('type') } : {}),
+    ...(ctx.str('urgency') ? { urgency: ctx.str('urgency') } : {}),
+    ...(project ? { project } : {}),
+    ...(mine ? { mine: true } : {}),
+  };
+  return ctx.list((query) => ctx.call('listInbox', { query: query as never }), inboxLine, extra);
+}
+
+export const inboxCommands: Command[] = [
+  {
+    path: ['inbox', 'ls'],
+    summary: 'list inbox items, newest first (expired = auto-resolved with the default)',
+    list: true,
+    options: listOptions,
+    async run(ctx) {
+      await listInbox(ctx, false);
+    },
+  },
+  {
+    path: ['inbox', 'mine'],
+    summary: 'inbox items created by this token (e.g. the questions of this run)',
+    list: true,
+    options: listOptions,
+    async run(ctx) {
+      await listInbox(ctx, true);
+    },
+  },
+  {
+    path: ['inbox', 'show'],
+    summary: 'show an inbox item with options, answer and thread',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const item = await ctx.call('getInboxItem', { params: { id: ctx.arg('id') as string } });
+      ctx.print(item, () => inboxDetail(item));
+    },
+  },
+  {
+    path: ['inbox', 'say'],
+    summary: "add a message to an item's thread (text, - for stdin, @file)",
+    args: [
+      { name: 'id', required: true },
+      { name: 'text', required: true },
+    ],
+    async run(ctx) {
+      const text = await textArg(ctx, ctx.arg('text'));
+      if (!text?.trim()) throw new UsageError('empty message', ctx.command);
+      const item = await ctx.call('addInboxMessage', { params: { id: ctx.arg('id') as string }, body: { text } });
+      ctx.print(item, () => [`said ${inboxLine(item)}`]);
+    },
+  },
+  {
+    path: ['inbox', 'answer'],
+    summary: 'answer an item with an option key and/or a text',
+    args: [{ name: 'id', required: true }, { name: 'option' }],
+    write: true,
+    options: {
+      text: { type: 'string', short: 'm', value: '<text|-|@file>', description: 'answer text' },
+    },
+    async run(ctx) {
+      const text = await textArg(ctx, ctx.str('text'));
+      const option = ctx.arg('option');
+      if (option === undefined && !text?.trim()) throw new UsageError('give an option and/or --text', ctx.command);
+      const item = await ctx.call('answerInboxItem', {
+        params: { id: ctx.arg('id') as string },
+        body: { ...(option !== undefined ? { option } : {}), ...(text?.trim() ? { text } : {}) },
+      });
+      ctx.print(item, () => [`answered ${inboxLine(item)}`]);
+    },
+  },
+  {
+    path: ['inbox', 'resolve'],
+    summary: 'resolve an item without answering',
+    args: [{ name: 'id', required: true }],
+    write: true,
+    async run(ctx) {
+      const item = await ctx.call('resolveInboxItem', { params: { id: ctx.arg('id') as string } });
+      ctx.print(item, () => [`resolved ${inboxLine(item)}`]);
+    },
+  },
+  {
+    path: ['inbox', 'discuss'],
+    summary: 'open the project controller with the item in context',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const res = await ctx.call('discussInboxItem', { params: { id: ctx.arg('id') as string } });
+      ctx.print(res, () => [`discussing ${ctx.arg('id') as string}`]);
+    },
+  },
+  {
+    path: ['ask'],
+    summary: 'ask the owner a question (options, default, auto-resolve)',
+    args: [{ name: 'question', required: true }],
+    options: {
+      ...createOptions,
+      default: { type: 'string', value: '<key>', description: 'default option (assumed until answered)' },
+      'auto-resolve': {
+        type: 'string',
+        value: '<duration>',
+        description: 'apply the default after 30m/2h/1d (never = off; default from config)',
+      },
+      context: { type: 'string', short: 'c', value: '<text|-|@file>', description: 'context (markdown)' },
+      type: { type: 'string', value: '<type>', description: 'question (default)|decision|blocked|owner_task' },
+    },
+    async run(ctx) {
+      const rawAuto = ctx.str('auto-resolve');
+      const auto = rawAuto === undefined ? undefined : parseDuration(rawAuto);
+      if (rawAuto !== undefined && auto === undefined) {
+        throw new UsageError(`--auto-resolve ${rawAuto}: expected e.g. 30m, 2h, 1d or never`, ctx.command);
+      }
+      const context = await textArg(ctx, ctx.str('context'));
+      await createItem(ctx, {
+        type: (ctx.str('type') ?? 'question') as InboxCreate['type'],
+        title: ctx.arg('question') as string,
+        ...(context !== undefined ? { context } : {}),
+        ...(ctx.str('default') ? { default: ctx.str('default') } : {}),
+        ...(auto !== undefined ? { auto_resolve_after: auto } : {}),
+      });
+    },
+  },
+  {
+    path: ['propose'],
+    summary: 'propose something to the owner (a proposal inbox item)',
+    args: [{ name: 'title', required: true }],
+    options: {
+      ...createOptions,
+      description: { type: 'string', short: 'd', value: '<text|-|@file>', description: 'the proposal (markdown)' },
+    },
+    async run(ctx) {
+      const context = await textArg(ctx, ctx.str('description'));
+      await createItem(ctx, {
+        type: 'proposal',
+        title: ctx.arg('title') as string,
+        ...(context !== undefined ? { context } : {}),
+      });
+    },
+  },
+  {
+    path: ['approve-request'],
+    summary: 'ask the owner to approve a gated action (deploy, publish, …); options approve/reject',
+    args: [
+      { name: 'gate', required: true },
+      { name: 'what', required: true },
+    ],
+    options: {
+      ...createOptions,
+      description: { type: 'string', short: 'd', value: '<text|-|@file>', description: 'details (markdown)' },
+    },
+    async run(ctx) {
+      const context = await textArg(ctx, ctx.str('description'));
+      await createItem(ctx, {
+        type: 'approval',
+        gate: ctx.arg('gate') as string,
+        title: ctx.arg('what') as string,
+        ...(context !== undefined ? { context } : {}),
+        ...(ctx.strs('opt').length === 0
+          ? {
+              options: [
+                { key: 'approve', label: 'Approve' },
+                { key: 'reject', label: 'Reject' },
+              ],
+            }
+          : {}),
+      });
+    },
+  },
+];
