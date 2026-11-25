@@ -74,6 +74,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     image sizes are only reported by the gate/compose smoke, with a warning when an image grows >20 % between builds
     (catches accidental bloat such as dev dependencies), never a failure.
 36. **Licence: MIT** (owner 2026-11-25) — the placeholder stays.
+37. **Provider auth distribution** (owner 2026-11-25): Claude via long-lived `setup-token` in the master vault (env
+    per session); Codex via an independent device-code login per node; API keys from the vault; secrets only over the
+    node channel, never on node disk; account × node state with one-click re-login. SPEC §17.30.1.
+38. **Provider test kit** (owner 2026-11-25): mock `claude`/`codex` CLIs with the real output formats, scenario DSL
+    with real tool effects and failure injection, scenario library for acceptance, record/replay, format-drift
+    conformance. Tests never need a subscription. SPEC §17.31.
 
 ## Agent decisions
 

@@ -884,3 +884,38 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   used" → `invalid` + inbox item "re-login account X").
 - The run image (`vibemachine-run`) still contains fallback copies of the CLIs, but PATH prefers the data dir, so
   updating claude/codex/MCP never needs an image rebuild. Backups (§15) include `accounts/` (encrypted) and `config/`.
+
+#### 17.30.1 Distributing provider auth to nodes (owner 2026-11-25)
+OAuth subscription logins rotate refresh tokens, so one login must never be copied to several nodes. Per type:
+- **Claude subscription**: a long-lived token from `claude setup-token`, stored in the master vault and delivered per
+  session as `CLAUDE_CODE_OAUTH_TOKEN` (no rotation → usable on every node and in parallel sessions). Fallback: per-node
+  OAuth login like Codex.
+- **Codex with ChatGPT login**: **one independent login per node** via device code — owner clicks "Log in account X
+  on node Y" (UI/CLI/inbox); the node runs `codex login --device-auth` in a throwaway container writing to
+  `accounts/<id>/`; the master relays the verification URL + code to the owner. Single writer per node (locks/).
+- **API keys** (Anthropic/OpenAI): master vault → env per session.
+- **Delivery**: secrets travel only over the authenticated node WSS channel; env secrets live in memory/tmpfs of the
+  session, never written to node disk; node-local logins are `0600` (optionally encrypted with a node key). Revoking a
+  node stops delivery; "wipe accounts" removes its local logins.
+- **Account × node state** tracked by the master (ok, expires_at, last_refresh, invalid reason); invalid → inbox item
+  "re-login account X on node Y" with a one-click login flow. Usage limits stay per account (shared across nodes).
+- The exact CLI behaviour (setup-token + env var, device auth inside containers) is verified by a spike task before
+  building on it; results go to DECISIONS.md.
+
+### 17.31 Provider test kit (run without a subscription) (owner 2026-11-25)
+All tests of VibeMachine itself run **without provider subscriptions or API keys**:
+- **Mock CLIs** `claude` and `codex` (in `packages/agent-adapters/testkit`, installable into run images/the node data
+  dir as a tool version `mock`): flag-compatible with the real CLIs for the options the adapters use, emitting the
+  **same output formats** (Claude stream-json, Codex `exec --json`), reading stream-json input (controllers, steer),
+  supporting resume by session id, and exiting with the same codes.
+- **Scenario DSL** (YAML) drives them: turns with assistant text, tool calls that are **really executed** in the
+  environment (shell commands, file edits, `git commit`, `vibem …` calls — so the loop, guards, monitor and merges are
+  exercised for real), delays, subagent events, usage numbers, and failure injections: usage limit with reset time,
+  credit exhaustion, auth invalid / refresh token used, crash, hang/stall, huge output, malformed line.
+- **Scenario library** used by integration and e2e tests and milestone acceptance (M2, M3, M5): happy dev session,
+  test session verifying/rejecting tasks, stall, limit → wait/fallback, auth invalid → inbox, merge conflict → merge
+  run, guard exceeded, steer message, takeover, controller chat that creates tasks/config via vibem-mcp.
+- **Record & replay**: a real session can be recorded (transcript + tool effects) and converted to a scenario.
+- **Format-drift conformance**: after a tool update (§17.30) one cheap real call per CLI (when an account is
+  available) is compared against the mock's output schema; drift → inbox item + failing conformance test, so mocks stay
+  faithful. Real-provider smoke runs remain rare and opt-in (CLAUDE.md rule 5).
