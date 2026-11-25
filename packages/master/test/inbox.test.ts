@@ -1,0 +1,249 @@
+// Inbox API (task 23, SPEC §4.5): blocking questions block and unblock tasks, non-blocking ones record assumptions,
+// approvals decide owner reviews, threads, resolve/discuss, visibility per token.
+import type { InboxItem, Project, Task, TaskNext } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { memoryDb } from './db.js';
+
+let mdb: MasterDatabase;
+let app: FastifyInstance;
+let tokens: TokenService;
+let owner: string;
+let ctl: string;
+let otherCtl: string;
+let project: Project;
+
+beforeEach(async () => {
+  mdb = memoryDb();
+  tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  project = mdb.repos.projects.create({ slug: 'sync-music', name: 'Sync Music' });
+  ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+  const other = mdb.repos.projects.create({ slug: 'other', name: 'Other' });
+  otherCtl = tokens.create({ scope: `controller:${other.id}` }).secret;
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db: mdb,
+    tokens,
+    git: new FakeGitProvider(),
+  });
+});
+afterEach(async () => {
+  await app.close();
+  mdb.close();
+});
+
+function runToken(mode: 'dev' | 'test'): string {
+  const run = mdb.repos.runs.create({
+    project_id: project.id,
+    mode,
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: 'running',
+  });
+  return tokens.create({ scope: `run:${run.id}` }).secret;
+}
+async function call<T = InboxItem>(
+  method: 'GET' | 'POST',
+  url: string,
+  payload?: object,
+  bearer = owner,
+  headers: Record<string, string> = {},
+) {
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers: { authorization: `Bearer ${bearer}`, ...headers },
+    ...(payload ? { payload } : {}),
+  });
+  return { status: res.statusCode, body: res.json() as T };
+}
+const getTask = async (key: string) => (await call<Task>('GET', `/tasks/${key}`)).body;
+async function inProgressTask(dev: string, title = 'work'): Promise<Task> {
+  const t = (await call<Task>('POST', '/projects/sync-music/tasks', { title })).body;
+  expect((await call('POST', `/tasks/${t.key}/start`, undefined, dev)).status).toBe(200);
+  return t;
+}
+const options = [
+  { key: 'a', label: 'Last modified wins' },
+  { key: 'b', label: 'Ask every time' },
+];
+
+describe('blocking questions', () => {
+  it('block the linked task and unblock it on answer; the answer reaches the next run', async () => {
+    const dev = runToken('dev');
+    const t = await inProgressTask(dev);
+    const asked = await call(
+      'POST',
+      '/inbox',
+      { type: 'question', title: 'Conflict policy?', options, default: 'a', blocking: true, task_ids: [t.key] },
+      dev,
+    );
+    expect(asked.status).toBe(201);
+    expect(asked.body).toMatchObject({ project_id: project.id, blocking: true, task_ids: [t.id], status: 'open' });
+    expect(asked.body.run_id).not.toBeNull();
+    expect((await getTask(t.key)).status).toBe('blocked');
+    // The question is the blocker: no extra `blocked` item.
+    expect(mdb.repos.inbox.list({ status: 'open' }).map((i) => i.type)).toEqual(['question']);
+
+    const answered = await call('POST', `/inbox/${asked.body.id}/answer`, { option: 'b', text: 'and log it' });
+    expect(answered.body).toMatchObject({
+      status: 'answered',
+      answer: { option: 'b', text: 'and log it', by: 'owner' },
+    });
+    expect((await getTask(t.key)).status).toBe('ready');
+    const next = (await call<TaskNext>('GET', '/projects/sync-music/tasks/next', undefined, runToken('dev'))).body;
+    expect(next.task?.key).toBe(t.key);
+    expect(next.answers.map((a) => a.id)).toEqual([asked.body.id]);
+  });
+
+  it('a task held by two blocking items stays blocked until both are answered or resolved', async () => {
+    const dev = runToken('dev');
+    const t = await inProgressTask(dev);
+    const q1 = (await call('POST', '/inbox', { type: 'question', title: 'q1', blocking: true, task_ids: [t.id] }, dev))
+      .body;
+    const q2 = (await call('POST', '/inbox', { type: 'question', title: 'q2', blocking: true, task_ids: [t.id] }, dev))
+      .body;
+    await call('POST', `/inbox/${q1.id}/answer`, { text: 'yes' });
+    expect((await getTask(t.key)).status).toBe('blocked');
+    expect((await call('POST', `/inbox/${q2.id}/resolve`)).body.status).toBe('resolved');
+    expect((await getTask(t.key)).status).toBe('ready');
+  });
+});
+
+describe('non-blocking questions', () => {
+  it('keep the task in progress and record the default as an assumption; the default answer auto-resolves', async () => {
+    const dev = runToken('dev');
+    const t = await inProgressTask(dev);
+    const q = (
+      await call(
+        'POST',
+        '/inbox',
+        { type: 'question', title: 'Conflict policy?', options, default: 'a', task_ids: [t.id] },
+        dev,
+      )
+    ).body;
+    const task = await getTask(t.key);
+    expect(task.status).toBe('in_progress');
+    expect(task.assumptions).toEqual([
+      `Assumed "Last modified wins" for: Conflict policy? (inbox ${q.id}; open until answered)`,
+    ]);
+    const answered = await call('POST', `/inbox/${q.id}/answer`, { option: 'a' });
+    expect(answered.body.status).toBe('resolved');
+  });
+
+  it('a different answer creates a follow-up task', async () => {
+    const dev = runToken('dev');
+    const t = await inProgressTask(dev);
+    const q = (
+      await call(
+        'POST',
+        '/inbox',
+        { type: 'question', title: 'Conflict policy?', options, default: 'a', task_ids: [t.id] },
+        dev,
+      )
+    ).body;
+    const answered = await call('POST', `/inbox/${q.id}/answer`, { option: 'b' });
+    expect(answered.body.status).toBe('answered');
+    const tasks = mdb.repos.tasks.list(project.id);
+    const follow = tasks.find((x) => x.title === 'Revisit assumption: Conflict policy?');
+    expect(follow).toMatchObject({ type: 'chore', priority: 1, labels: ['assumption'], status: 'ready' });
+    expect(follow?.description).toContain('Ask every time');
+    expect(follow?.description).toContain(`Affected tasks: ${t.key}`);
+  });
+});
+
+describe('approvals of owner reviews', () => {
+  async function verifiedTask(): Promise<{ task: Task; item: InboxItem }> {
+    const task = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'review me', owner_review: true }))
+      .body;
+    const dev = runToken('dev');
+    await call('POST', `/tasks/${task.key}/start`, undefined, dev);
+    await call('POST', `/tasks/${task.key}/review`, undefined, dev);
+    await call('POST', `/tasks/${task.key}/verify`, { note: 'all good' }, runToken('test'));
+    const item = mdb.repos.inbox.list({ status: 'open', type: 'approval' })[0] as InboxItem;
+    return { task, item };
+  }
+
+  it('approve → done; the approval is resolved', async () => {
+    const { task, item } = await verifiedTask();
+    const res = await call('POST', `/inbox/${item.id}/answer`, { option: 'approve' });
+    expect(res.body.status).toBe('resolved');
+    expect((await getTask(task.key)).status).toBe('done');
+  });
+
+  it('reject → ready with the note and attempts + 1', async () => {
+    const { task, item } = await verifiedTask();
+    await call('POST', `/inbox/${item.id}/answer`, { option: 'reject', text: 'sync loses tags' });
+    const after = await getTask(task.key);
+    expect(after).toMatchObject({ status: 'ready', attempts: 1 });
+    expect(after.handoff).toContain('sync loses tags');
+  });
+});
+
+describe('items', () => {
+  it('threads, discuss, resolve and the illegal moves', async () => {
+    const q = (await call('POST', '/inbox', { type: 'decision', title: 'Pick a DB', options, project_id: project.id }))
+      .body;
+    const msg = await call('POST', `/inbox/${q.id}/messages`, { text: 'Why not both?' }, ctl);
+    expect(msg.body.thread).toEqual([
+      expect.objectContaining({ by: `controller:${project.id}`, text: 'Why not both?' }),
+    ]);
+    expect((await call('POST', `/inbox/${q.id}/discuss`)).status).toBe(200);
+    expect(mdb.repos.events.list({ types: ['inbox.discuss'], limit: 5 })).toHaveLength(1);
+    expect((await call('POST', `/inbox/${q.id}/answer`, { option: 'zzz' })).status).toBe(400);
+    expect((await call('POST', `/inbox/${q.id}/answer`, { option: 'a' }, owner, { 'if-match': '"99"' })).status).toBe(
+      409,
+    );
+    expect((await call('POST', `/inbox/${q.id}/answer`, { option: 'a' })).status).toBe(200);
+    expect((await call('POST', `/inbox/${q.id}/answer`, { option: 'a' })).status).toBe(409);
+    expect((await call('POST', `/inbox/${q.id}/resolve`)).body.status).toBe('resolved');
+    expect((await call('POST', `/inbox/${q.id}/resolve`)).status).toBe(409);
+  });
+
+  it('creation rules: runtime-only types, tasks of the item project, unique option keys', async () => {
+    const dev = runToken('dev');
+    expect((await call('POST', '/inbox', { type: 'limit', title: 'x' }, dev)).status).toBe(403);
+    expect((await call('POST', '/inbox', { type: 'node', title: 'x' })).status).toBe(403);
+    const foreign = mdb.repos.tasks.create({ project_id: mdb.repos.projects.getBySlug('other')!.id, title: 'f' });
+    expect((await call('POST', '/inbox', { type: 'question', title: 'x', task_ids: [foreign.key] }, dev)).status).toBe(
+      400,
+    );
+    const dup = [
+      { key: 'a', label: '1' },
+      { key: 'a', label: '2' },
+    ];
+    expect((await call('POST', '/inbox', { type: 'question', title: 'x', options: dup }, dev)).status).toBe(400);
+    // A global item (owner, no project).
+    expect(
+      (await call('POST', '/inbox', { type: 'owner_task', title: 'Renew the domain' })).body.project_id,
+    ).toBeNull();
+  });
+
+  it('visibility: runs see their own items, controllers their project, the owner everything', async () => {
+    const devA = runToken('dev');
+    const devB = runToken('dev');
+    const a = (await call('POST', '/inbox', { type: 'question', title: 'from A' }, devA)).body;
+    await call('POST', '/inbox', { type: 'question', title: 'from B' }, devB);
+    const global = (await call('POST', '/inbox', { type: 'owner_task', title: 'global' })).body;
+    const titles = async (bearer: string, q = '') =>
+      (await call<{ items: InboxItem[] }>('GET', `/inbox${q}`, undefined, bearer)).body.items.map((i) => i.title);
+    expect(await titles(devA)).toEqual(['from A']);
+    expect(await titles(ctl)).toEqual(['from B', 'from A']);
+    expect(await titles(owner)).toEqual(['global', 'from B', 'from A']);
+    expect(await titles(owner, '?project=global')).toEqual(['global']);
+    expect(await titles(owner, '?filter[title][contains]=from&limit=1')).toEqual(['from B']);
+    expect((await call('GET', `/inbox/${a.id}`, undefined, devB)).status).toBe(404);
+    expect((await call('GET', `/inbox/${a.id}`, undefined, otherCtl)).status).toBe(403);
+    expect((await call('GET', `/inbox/${global.id}`, undefined, ctl)).status).toBe(403);
+    expect((await call('POST', `/inbox/${a.id}/answer`, { text: 'x' }, devA)).status).toBe(403);
+  });
+});

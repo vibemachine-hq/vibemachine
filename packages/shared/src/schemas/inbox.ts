@@ -134,6 +134,7 @@ export type InboxAnswerRequest = z.input<typeof InboxAnswerRequest>;
 export const InboxListQuery = listQuery(
   {
     project_id: 'string',
+    title: 'string',
     type: 'enum',
     urgency: 'enum',
     blocking: 'boolean',
@@ -153,3 +154,7 @@ export const InboxListQuery = listQuery(
   },
 );
 export type InboxListQuery = z.input<typeof InboxListQuery>;
+
+/** `POST /inbox/:id/messages` — a message in the item's thread. */
+export const InboxMessageCreate = named('InboxMessageCreate', z.object({ text: BodyText }));
+export type InboxMessageCreate = z.input<typeof InboxMessageCreate>;

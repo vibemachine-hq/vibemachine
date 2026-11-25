@@ -180,12 +180,28 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 ## Inbox, activity
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
-| GET | /inbox `?status&project&type&urgency` | O C, R(own items) | `vibem inbox ls` / `vibem inbox mine` |
+| GET | /inbox `?status&project (slug, ULID or global)&type&urgency&mine` + list conventions (newest first) | O C, R(own items) | `vibem inbox ls` / `vibem inbox mine` |
+| GET | /inbox/:id | O C, R(own items) | `vibem inbox show <id>` |
+| POST | /inbox/:id/messages `{text}` — append to the thread | O C, R(own items) | `vibem inbox say <id> "…"` |
 | POST | /inbox `{type, title, context, options, default, urgency, blocking, task_ids}` | O C R | `vibem ask "<q>" --opt a:"…" --opt b:"…" --default a [--blocking] [--urgent] [--task K]` |
 | POST | /inbox (type=proposal) | C R | `vibem propose "<title>" -d …` |
 | POST | /inbox (type=approval, gate) | R C | `vibem approve-request <gate> "<what>"` |
 | POST | /inbox/:id/answer `{option?, text?}` | O, C(if told) | `vibem inbox answer <id> …` |
 | POST | /inbox/:id/resolve · /discuss | O C | — |
+
+- Create: runs may create `question|decision|approval|proposal|blocked`, owner/controllers also `owner_task`;
+  `limit`/`node` items come from the runtime (403). Run/controller items belong to their project; `task_ids` (ULIDs
+  or keys) must be tasks of the item's project (400); option keys unique. `blocked` items are blocking by default.
+- Blocking items set their linked tasks to `blocked` (the item is the reason: no second `blocked` item). Answering
+  or resolving moves a task back to `ready` once no other open blocking item holds it; answered items linked to a
+  task are returned by `tasks/next` (`answers`).
+- Non-blocking question with a `default`: the default is recorded as an assumption on the linked tasks, which keep
+  their status. Answering with the default option (no text) resolves the item; any other answer creates a follow-up
+  task "Revisit assumption: …" (chore, P1, label `assumption`).
+- Approvals without a gate (owner review of a `verified` task): option `approve` → task `done`, otherwise `reject`
+  (back to `ready`, attempts + 1, the text as rejection note); the item is resolved.
+- Answer: option must be one of the item's options (400); only `open` items (else 409); `If-Match` on answer and
+  resolve. Events `inbox.created|answered|resolved|message|discuss`.
 | GET | /activity `?project&type&since&limit&cursor` (`before_seq` = older spelling of the cursor) | O C | `vibem activity` |
 
 - `/activity`: newest first; `type` = comma list of types or prefixes (`task` = `task` + `task.*`); `since` = ISO

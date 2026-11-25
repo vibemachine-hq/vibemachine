@@ -109,6 +109,11 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('task.deleted', loose({ id: Ulid, key: z.string() })))
   .define(v1('inbox.created', InboxItem))
   .define(v1('inbox.resolved', InboxItem))
+  .define(v1('inbox.answered', InboxItem))
+  .define(
+    v1('inbox.message', loose({ id: Ulid, message: loose({ by: z.string(), text: z.string(), at: z.string() }) })),
+  )
+  .define(v1('inbox.discuss', loose({ id: Ulid })))
   .define(
     v1(
       'project.created',

@@ -315,8 +315,12 @@ export class TaskService {
   }
 
   /** Status action (SPEC §4.3). Throws 403 for actions the caller's role may not take, 409 for illegal moves. */
-  act(task: Task, action: TaskAction, who: TaskActor, note?: string): Task {
-    return this.atomic(() => this.doAct(task, action, who, note));
+  /**
+   * `opts.blockedBy`: the task is blocked by an existing (blocking) inbox item, so `block` creates no `blocked` item
+   * of its own (task 23).
+   */
+  act(task: Task, action: TaskAction, who: TaskActor, note?: string, opts: { blockedBy?: InboxItem } = {}): Task {
+    return this.atomic(() => this.doAct(task, action, who, note, opts));
   }
 
   private checkAction(task: Task, action: TaskAction, who: TaskActor): void {
@@ -337,7 +341,13 @@ export class TaskService {
     }
   }
 
-  private doAct(task: Task, action: TaskAction, who: TaskActor, note?: string): Task {
+  private doAct(
+    task: Task,
+    action: TaskAction,
+    who: TaskActor,
+    note?: string,
+    opts: { blockedBy?: InboxItem } = {},
+  ): Task {
     this.checkAction(task, action, who);
     const from = task.status;
 
@@ -346,7 +356,7 @@ export class TaskService {
     const resolved: InboxItem[] = [];
     const updated =
       this.opts.db.transaction(() => {
-        const next = this.applyAction(task, action, who, now, created, note);
+        const next = this.applyAction(task, action, who, now, created, note, opts.blockedBy);
         // Inbox items follow the task (task 127): a `blocked` item lives while the task is blocked, an `approval`
         // item while it is verified. Leaving that status (or blocking again) resolves the old items.
         const stale = this.repos.inbox
@@ -399,6 +409,7 @@ export class TaskService {
     now: string,
     created: InboxItem[],
     note: string | undefined,
+    blockedBy?: InboxItem,
   ): Task | undefined {
     const repos = this.repos;
     switch (action) {
@@ -448,7 +459,7 @@ export class TaskService {
         return repos.tasks.update(task.id, { status: 'ready', attempts, handoff });
       }
       case 'block':
-        created.push(this.blockedItem(task, who, note ?? 'Blocked without a note.'));
+        if (!blockedBy) created.push(this.blockedItem(task, who, note ?? 'Blocked without a note.'));
         return repos.tasks.update(task.id, { status: 'blocked' });
       case 'reopen':
         return repos.tasks.update(task.id, { status: 'ready', done_at: null, waiting_on: null });

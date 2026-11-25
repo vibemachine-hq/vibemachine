@@ -13,7 +13,7 @@ import {
   HistoryUndo,
   HistoryUndoResult,
 } from '../schemas/history.js';
-import { InboxAnswerRequest, InboxCreate, InboxItem, InboxListQuery } from '../schemas/inbox.js';
+import { InboxAnswerRequest, InboxCreate, InboxItem, InboxListQuery, InboxMessageCreate } from '../schemas/inbox.js';
 import {
   Memory,
   MemoryCreate,
@@ -540,6 +540,25 @@ export const routes = defineRoutes({
     body: InboxCreate,
     response: InboxItem,
     status: 201,
+  },
+  getInboxItem: {
+    method: 'GET',
+    path: '/inbox/:id',
+    summary: 'Show an inbox item (runs: their own items)',
+    tags: ['inbox'],
+    scopes: [O, C, R],
+    params: IdParams,
+    response: InboxItem,
+  },
+  addInboxMessage: {
+    method: 'POST',
+    path: '/inbox/:id/messages',
+    summary: "Add a message to the item's thread",
+    tags: ['inbox'],
+    scopes: [O, C, R],
+    params: IdParams,
+    body: InboxMessageCreate,
+    response: InboxItem,
   },
   answerInboxItem: {
     method: 'POST',
