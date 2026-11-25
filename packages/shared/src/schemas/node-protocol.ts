@@ -370,6 +370,19 @@ export const RunStartRepo = z.object({
 });
 export type RunStartRepo = z.infer<typeof RunStartRepo>;
 
+/** An MCP server of a run (`run.start` `mcp_servers`, task 292). */
+export const RunMcpServer = z.object({
+  name: z.string().min(1).max(200),
+  transport: z.enum(['stdio', 'http', 'sse']),
+  command: z.string().max(4096).nullable(),
+  args: z.array(z.string().max(4096)).max(256),
+  url: z.string().max(4096).nullable(),
+  env: z.record(EnvName, z.string().max(4096)),
+  headers: z.record(z.string().max(128), z.string().max(4096)),
+  tool_allowlist: z.array(z.string().max(200)).max(500),
+});
+export type RunMcpServer = z.infer<typeof RunMcpServer>;
+
 /**
  * Master → node: start the run's session (answered by `command.result` once the node accepted it; the session then
  * reports `run.status` and `run.exit`). Carries no secrets: the node fetches the session env (run token, account
@@ -418,6 +431,13 @@ export const NodeRunStartMessage = z.object({
     needs: z.array(z.string().max(64)).max(50).optional(),
     /** MCP servers of the run with a node install (task 257): installed when missing, on the session PATH. */
     mcp_installs: z.array(NodeMcpInstallSpec).max(100).optional(),
+    /**
+     * The MCP servers of the run (task 292): its mode's effective `mcp.<mode>` entries the provider can use. Env and
+     * header values are literals, `${VAR}` run-env or `{{secret:NAME}}` references — never secret values; the node
+     * resolves them against the session env and renders the provider's config (Claude `--mcp-config`, Codex `-c`).
+     * Older masters send none (the run gets no MCP servers).
+     */
+    mcp_servers: z.array(RunMcpServer).max(100).optional(),
   }),
 });
 export type NodeRunStartMessage = z.infer<typeof NodeRunStartMessage>;

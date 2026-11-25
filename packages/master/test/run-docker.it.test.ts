@@ -410,3 +410,69 @@ describe.skipIf(!enabled)('run network policy in real Docker (task 272)', () => 
     expect(r['example.org']).not.toMatch(/^[23]\d\d$/);
   });
 });
+
+describe.skipIf(!enabled)('run MCP servers reach the provider CLI in real Docker (task 292)', () => {
+  /**
+   * A mock run whose scenario commits `{{mcp}}` (the servers the CLI was given, `name!missing:VAR` when their env
+   * did not resolve) to `mcp.txt`. Server `probe` needs a vault secret, `nosecret` one that is not in the vault.
+   */
+  async function mcpRun(provider: 'codex' | 'claude') {
+    const dataDir = new NodeDataDir(join(tmp, `mcp-${provider}-node`), { homes: [join(tmp, 'home')] });
+    await dataDir.init();
+    const scenario = JSON.stringify({
+      steps: [{ shell: "printf '%s' '{{mcp}}' > mcp.txt && git add mcp.txt && git commit -qm 'test: mcp'" }, 'ok'],
+    });
+    const kit = join(import.meta.dirname, '..', '..', 'agent-adapters', 'testkit', 'install.mjs');
+    const toolDir = join(dataDir.path('tools'), provider, 'mock');
+    await mkdir(toolDir, { recursive: true });
+    execFileSync('node', [kit, toolDir, provider, '--scenario', scenario]);
+    await symlink('mock', join(dataDir.path('tools'), provider, 'current'));
+    const t = await stack({
+      dataDir,
+      mode: { provider, model: provider === 'codex' ? 'mock' : 'claude-haiku-5-5', effort: 'low', max_run_minutes: 3 },
+      config: { mcp: { dev: ['probe', 'nosecret'] } },
+    });
+    for (const [name, secret] of [
+      ['probe', 'MCP_IT_TOKEN'],
+      ['nosecret', 'MCP_IT_ABSENT'],
+    ] as const) {
+      t.db.repos.mcpCatalog.upsert({
+        name,
+        transport: 'stdio',
+        command: 'true',
+        providers: ['claude', 'codex'],
+        env: { PROBE_TOKEN: `{{secret:${secret}}}` },
+      });
+    }
+    await t.putSecret('MCP_IT_TOKEN', 'mcp-it-secret-value');
+    if (provider === 'codex') {
+      const acc = t.db.repos.accounts.create({ provider: 'codex', name: 'codex-mock', kind: 'subscription' });
+      t.db.repos.accounts.update(acc.id, { nodes: [t.node.id] });
+    } else {
+      await t.putSecret('CLAUDE_SETUP_TOKEN', 'sk-ant-oat01-mock-not-real');
+      t.db.repos.accounts.create({
+        provider: 'claude',
+        name: 'claude-mock',
+        kind: 'subscription',
+        secret: 'CLAUDE_SETUP_TOKEN',
+      });
+    }
+    const run = await t.start();
+    expect(run.status, run.reason ?? '').toBe('succeeded');
+    return git(tmp, '--git-dir', t.bare, 'show', `vibem/run-${run.id}:mcp.txt`);
+  }
+
+  it(
+    'codex: -c mcp_servers with the secret env resolved; a server without its secret is skipped',
+    {
+      timeout: 300_000,
+    },
+    async () => {
+      expect(await mcpRun('codex')).toBe('probe');
+    },
+  );
+
+  it('claude: --mcp-config with the secret env resolved', { timeout: 300_000 }, async () => {
+    expect(await mcpRun('claude')).toBe('probe');
+  });
+});

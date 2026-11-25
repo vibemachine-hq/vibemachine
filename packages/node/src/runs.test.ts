@@ -185,6 +185,108 @@ describe('RunExecutor', () => {
     (await locks.acquire('codex-pi', 'next', { timeoutMs: 50 })).release();
   });
 
+  it('MCP servers (task 292): claude gets --mcp-config with a reference-only file, resolved env in secrets', async () => {
+    const gitChannel: RunChannel = {
+      ...channel,
+      requestSecrets: () =>
+        Promise.resolve({
+          VIBEM_TOKEN: 'vbm_run_token',
+          VIBEM_GIT_TOKEN: 'git-read-tok',
+          VIBEM_GIT_PUSH_TOKEN: 'git-push-tok',
+          SENTRY_KEY: 'sentry-secret',
+        }),
+    };
+    executor.attach(gitChannel);
+    runtime.script({ output: [], exitCode: 0 });
+    const logs: string[] = [];
+    (executor as unknown as { opts: RunExecutorOptions }).opts.log = (m) => logs.push(m);
+    const servers: NonNullable<RunStart['mcp_servers']> = [
+      {
+        name: 'gitea',
+        transport: 'stdio',
+        command: 'gitea-mcp',
+        args: ['-t', 'stdio'],
+        url: null,
+        env: { GITEA_HOST: 'http://gitea:3000', GITEA_ACCESS_TOKEN: '${VIBEM_GIT_TOKEN}' },
+        headers: {},
+        tool_allowlist: [],
+      },
+      {
+        name: 'sentry',
+        transport: 'http',
+        command: null,
+        args: [],
+        url: 'https://sentry.example/mcp',
+        env: {},
+        headers: { Authorization: 'Bearer {{secret:SENTRY_KEY}}' },
+        tool_allowlist: ['list_issues'],
+      },
+      {
+        name: 'pusher',
+        transport: 'stdio',
+        command: 'p',
+        args: [],
+        url: null,
+        env: { T: '${VIBEM_GIT_PUSH_TOKEN}' },
+        headers: {},
+        tool_allowlist: [],
+      },
+    ];
+    await executor.start(run({ provider: 'claude', model: 'claude-haiku-5-5', mcp_servers: servers }));
+    await until(() => exitReport() !== undefined);
+    const spec = runtime.started[0]!;
+    expect(spec.argv).toEqual(
+      expect.arrayContaining(['--mcp-config', '/tmp/vibem-mcp.json', '--allowedTools', 'mcp__sentry__list_issues']),
+    );
+    const file = spec.files?.['/tmp/vibem-mcp.json'];
+    expect(Object.keys(JSON.parse(file!).mcpServers)).toEqual(['gitea', 'sentry']);
+    expect(file).toContain('"GITEA_ACCESS_TOKEN": "${GITEA_ACCESS_TOKEN}"');
+    expect(file).toContain('Bearer ${SENTRY_KEY}');
+    expect(file).not.toMatch(/git-read-tok|sentry-secret|git-push-tok/);
+    // The resolved MCP env travels with the secrets, never in the stored Env; the push token is not resolvable.
+    expect(spec.secretEnv).toMatchObject({ GITEA_ACCESS_TOKEN: 'git-read-tok', SENTRY_KEY: 'sentry-secret' });
+    expect(spec.secretEnv?.VIBEM_GIT_PUSH_TOKEN).toBeUndefined();
+    expect(JSON.stringify(spec.env)).not.toMatch(/git-read-tok|sentry-secret|git-push-tok/);
+    expect(logs).toContain(`run ${RUN}: MCP server pusher skipped: needs VIBEM_GIT_PUSH_TOKEN in the run env`);
+  });
+
+  it('MCP servers (task 292): codex gets -c mcp_servers overrides and no file in CODEX_HOME', async () => {
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.start(
+      run({
+        mcp_servers: [
+          {
+            name: 'playwright',
+            transport: 'stdio',
+            command: 'playwright-mcp',
+            args: [],
+            url: null,
+            env: {},
+            headers: {},
+            tool_allowlist: [],
+          },
+        ],
+      }),
+    );
+    await until(() => exitReport() !== undefined);
+    const spec = runtime.started[0]!;
+    expect(spec.argv).toEqual(
+      expect.arrayContaining(['-c', 'mcp_servers.playwright={ command = "playwright-mcp", args = [] }']),
+    );
+    expect(spec.files).toBeUndefined();
+    expect(spec.argv).not.toContain('--mcp-config');
+  });
+
+  it('without MCP servers: claude gets only --strict-mcp-config and no file', async () => {
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.start(run({ provider: 'claude', model: 'claude-haiku-5-5' }));
+    await until(() => exitReport() !== undefined);
+    const spec = runtime.started[0]!;
+    expect(spec.argv).toContain('--strict-mcp-config');
+    expect(spec.argv).not.toContain('--mcp-config');
+    expect(spec.files).toBeUndefined();
+  });
+
   it('reports limits, auth failures, non-zero exits and OOM as outcomes', () => {
     const exit = (exitCode: number | null, oom = false) => ({ exitCode, killed: false, oom });
     expect(outcomeOf(exit(1), { limit: 'usage limit reached' }, undefined)).toMatchObject({ outcome: 'limited' });

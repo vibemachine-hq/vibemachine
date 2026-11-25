@@ -29,7 +29,7 @@ export interface NodeRunDispatcherOptions {
   /** Run tokens handed to sessions are redacted from logs and transcripts. */
   redactor?: Redactor;
   /** Git provider for run-scoped repo credentials (task 269); without scoped tokens runs clone anonymously. */
-  git?: Pick<GitProvider, 'capabilities' | 'issueScopedToken' | 'revokeScopedTokens'>;
+  git?: Pick<GitProvider, 'capabilities' | 'issueScopedToken' | 'revokeScopedTokens'> & { readonly name?: string };
   log?: (msg: string, data?: Record<string, unknown>) => void;
   now?: () => number;
 }
@@ -220,6 +220,8 @@ export class NodeRunDispatcher implements RunDispatcher {
           VIBEM_GIT_TOKEN: read.token,
           ...(push ? { VIBEM_GIT_PUSH_TOKEN: push.token } : {}),
           VIBEM_GIT_ORIGIN: origin,
+          // The gitea MCP server's host (catalog `GITEA_HOST: ${VIBEM_GITEA_URL}`, task 292).
+          ...(git.name === 'gitea' ? { VIBEM_GITEA_URL: origin } : {}),
         };
       });
       this.gitEnv.set(run.id, env);
@@ -308,6 +310,19 @@ export class NodeRunDispatcher implements RunDispatcher {
         this.mcpServers(run, project.id, config.mcp[mode])
           .filter(nodeInstallable)
           .map((e) => ({ name: e.name, command: e.command, install: e.install })),
+      ),
+      // What the provider CLI is told (task 292): the node resolves the references and renders the config.
+      ...((servers) => (servers.length ? { mcp_servers: servers } : {}))(
+        this.mcpServers(run, project.id, config.mcp[mode]).map((e) => ({
+          name: e.name,
+          transport: e.transport,
+          command: e.command,
+          args: [...e.args],
+          url: e.url,
+          env: { ...e.env },
+          headers: { ...e.headers },
+          tool_allowlist: [...e.tool_allowlist],
+        })),
       ),
       repos: projectRepos.map((r) => ({
         name: r.name,

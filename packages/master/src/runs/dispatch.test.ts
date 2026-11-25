@@ -124,6 +124,24 @@ describe('NodeRunDispatcher', () => {
     expect(sent[3]!.run.mcp_installs).toBeUndefined();
   });
 
+  it('mcp_servers: the effective mcp.<mode> entries for the provider, references kept (task 292)', async () => {
+    seedMcpCatalog(mdb.repos);
+    await dispatcher.start(mkRun());
+    const servers = sent[0]!.run.mcp_servers!;
+    expect(servers.map((s) => s.name)).toEqual(['context7', 'gitea']);
+    expect(servers[1]).toMatchObject({
+      transport: 'stdio',
+      command: 'gitea-mcp',
+      env: { GITEA_HOST: '${VIBEM_GITEA_URL}', GITEA_ACCESS_TOKEN: '${VIBEM_GIT_TOKEN}' },
+      tool_allowlist: [],
+    });
+    await dispatcher.start(mkRun({ mode: 'test' } as never));
+    expect(sent[1]!.run.mcp_servers?.map((s) => s.name)).toContain('playwright');
+    mdb.repos.projects.update(project.id, { config_overrides: { mcp: { dev: [] } } } as never);
+    await dispatcher.start(mkRun());
+    expect(sent[2]!.run.mcp_servers).toBeUndefined();
+  });
+
   it('applies run.status and run.exit from the run node only; exit revokes the run tokens', () => {
     const run = mkRun({ status: 'starting' } as never);
     dispatcher.onStatus('other-node', {
@@ -186,6 +204,28 @@ describe('NodeRunDispatcher', () => {
 });
 
 describe('NodeRunDispatcher git (task 269)', () => {
+  it('a gitea provider adds VIBEM_GITEA_URL (the gitea MCP host) to the session env (task 292)', async () => {
+    const git = new FakeGitProvider();
+    (git as { name: string }).name = 'gitea';
+    await git.createRepo({ name: 'alpha-workspace' } as never);
+    const remote = git.repos.get('alpha-workspace')!.cloneUrl;
+    mdb.repos.repos.update(mdb.repos.repos.list(project.id)[0]!.id, { remote });
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      runs,
+      tokens,
+      events,
+      redactor,
+      git,
+    });
+    const run = mkRun();
+    await d.start(run);
+    expect(d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId }).VIBEM_GITEA_URL).toBe(
+      new URL(remote).origin,
+    );
+  });
+
   it('issues a project-scoped git token for the session env, records pushed branches and commits at exit', async () => {
     const git = new FakeGitProvider();
     await git.createRepo({ name: 'alpha-workspace' } as never);
@@ -215,6 +255,7 @@ describe('NodeRunDispatcher git (task 269)', () => {
     expect(principal.tokens.get('vibem-runs')).toBe(env.VIBEM_GIT_TOKEN);
     expect(principal.scopes?.get('vibem-runs')).toBe('read');
     expect(principal.tokens.get('vibem-runs-push')).toBe(env.VIBEM_GIT_PUSH_TOKEN);
+    expect(env.VIBEM_GITEA_URL).toBeUndefined(); // only a gitea provider names the gitea MCP host (task 292)
     expect(principal.scopes?.get('vibem-runs-push')).toBe('write');
     expect(env.VIBEM_GIT_PUSH_TOKEN).not.toBe(env.VIBEM_GIT_TOKEN);
     expect(redactor.redactString(env.VIBEM_GIT_PUSH_TOKEN!)).not.toContain(env.VIBEM_GIT_PUSH_TOKEN);

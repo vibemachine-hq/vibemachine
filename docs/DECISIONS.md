@@ -630,3 +630,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (the identity the master already uses to seed and commit files) instead of a separate merge machine account; M3's
   merge step (task 52) must push merges with that identity (or add its own account to `protectBranches`). Protection
   failures never undo a project creation (listed as `unprotected` in `project.created`); the start-up reconcile retries.
+- 2026-11-25 (task 292): Codex MCP servers are passed as `-c mcp_servers.<name>={…}` overrides instead of a per-run
+  `CODEX_HOME/config.toml`: `CODEX_HOME` is the node-login account directory (its `auth.json` refreshes in place), so a
+  per-run copy or symlink would risk the refresh token, and writing into it would clobber the account's own config.
+  Overrides merge with the account's `config.toml` (VibeMachine never puts MCP servers there).

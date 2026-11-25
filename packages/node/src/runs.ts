@@ -5,6 +5,7 @@
  * container; its output lines are parsed by the provider adapter and streamed as `run.event`; the exit is reported
  * as `run.exit` with an outcome. Post-run git (commits, push) is task 269.
  */
+import { renderMcpConfig, type RenderedMcpConfig } from '@vibem/agent-adapters';
 import {
   planRunNetwork,
   VIBEM_LABELS,
@@ -22,6 +23,26 @@ import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
 import type { GitCredentials, PreparedWorkspace, PrepareInput, WorkspaceRepo } from './workspace.js';
 
 export type RunStart = NodeRunStartMessage['run'];
+
+/** Where Claude's rendered `.mcp.json` is written in the run container (task 292; references only, no secrets). */
+export const RUN_MCP_CONFIG_PATH = '/tmp/vibem-mcp.json';
+
+/**
+ * The provider config of the run's MCP servers (task 292): their `${VAR}` / `{{secret:NAME}}` references resolved
+ * against what the container sees (session env + container secrets — never the node-only push token). Null without
+ * servers.
+ */
+export function runMcpConfig(
+  run: Pick<RunStart, 'provider' | 'mcp_servers'>,
+  runEnv: Readonly<Record<string, string | undefined>>,
+): RenderedMcpConfig | null {
+  if (!run.mcp_servers?.length) return null;
+  return renderMcpConfig(
+    run.provider,
+    run.mcp_servers.map((s) => ({ ...s, providers: [run.provider] })),
+    runEnv,
+  );
+}
 
 /** What the executor needs from the node channel (the {@link NodeAgent}). */
 export interface RunChannel {
@@ -344,6 +365,12 @@ export class RunExecutor {
         masterUrl: this.opts.masterUrl,
         gitUrls: run.repos.map((r) => r.remote).filter((r) => /^https?:\/\//.test(r)),
       });
+      const visibleSecrets = containerSecrets(secrets);
+      const mcp = runMcpConfig(run, { ...ws.env, ...session.env, VIBEM_API: this.opts.masterUrl, ...visibleSecrets });
+      for (const skipped of mcp?.skipped ?? []) {
+        this.opts.log?.(`run ${run.id}: MCP server ${skipped.name} skipped: ${skipped.reason}`);
+      }
+      const withMcp = mcp && mcp.servers.length > 0 ? mcp : null;
       const command = adapter.command({
         runId: run.id,
         prompt: run.prompt,
@@ -352,7 +379,14 @@ export class RunExecutor {
         cwd: ws.dir,
         root: run.as_root,
         ...(run.resume_session ? { resumeSessionId: run.resume_session } : {}),
+        ...(withMcp?.format === 'json' ? { mcpConfigPath: RUN_MCP_CONFIG_PATH } : {}),
+        ...(withMcp?.allowed_tools.length ? { allowedTools: withMcp.allowed_tools } : {}),
+        ...(withMcp?.overrides.length ? { configOverrides: withMcp.overrides } : {}),
       });
+      const files = {
+        ...command.files,
+        ...(withMcp?.format === 'json' ? { [RUN_MCP_CONFIG_PATH]: withMcp.content } : {}),
+      };
       if (entry.abort.signal.aborted) {
         exit = { ...exit, outcome: 'stopped', reason: entry.stopReason ?? 'stopped before start' };
         return;
@@ -362,15 +396,17 @@ export class RunExecutor {
         runId: run.id,
         image: this.opts.image,
         argv: command.argv,
-        // Later layers win: workspace git env < node data dir < master env (secrets) < network < the CLI's own.
-        // Secrets travel apart from Env (task 252); a key a later layer sets is left to that layer.
-        ...splitSecretEnv({ ...ws.env, ...session.env, VIBEM_API: this.opts.masterUrl }, containerSecrets(secrets), {
-          ...plan.env,
-          ...command.env,
-        }),
+        // Later layers win: workspace git env < node data dir < master env (secrets) < MCP server env < network < the
+        // CLI's own. Secrets travel apart from Env (task 252); a key a later layer sets is left to that layer. The MCP
+        // servers' resolved env may hold secrets (a git token, vault secrets), so it travels with them.
+        ...splitSecretEnv(
+          { ...ws.env, ...session.env, VIBEM_API: this.opts.masterUrl },
+          { ...visibleSecrets, ...withMcp?.env },
+          { ...plan.env, ...command.env },
+        ),
         cwd: ws.dir,
         ...(command.stdin !== undefined ? { stdin: command.stdin } : {}),
-        ...(command.files ? { files: command.files } : {}),
+        ...(Object.keys(files).length ? { files } : {}),
         mounts: [...ws.mounts, ...session.mounts],
         limits: { memoryMb: run.resources.mem_limit_mb, cpus: run.resources.cpus, pids: run.resources.pids },
         labels: {

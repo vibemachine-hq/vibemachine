@@ -621,7 +621,12 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   `vibemachine-run` (no keys needed): `playwright`, `chrome-devtools`, `context7`, `deepwiki` (remote), `fetch`
   (codex only), `gitea` (token auto-provisioned per project by the master). Not included (redundant/costly):
   filesystem, git, memory, sequential-thinking.
-- Enabled per project/mode (config `mcp`), rendered into `.mcp.json` (Claude) and `config.toml` (Codex) at run start.
+- Enabled per project/mode (config `mcp`), rendered at run start into `.mcp.json` (Claude, written to
+  `/tmp/vibem-mcp.json` in the run container, `--mcp-config` + `--strict-mcp-config`) and Codex `-c
+  mcp_servers.<name>={…}` overrides (task 292: `CODEX_HOME` is the account dir and is never written; `-c` also works
+  for `codex exec resume`). The master sends the run's servers with references (`run.start` `mcp_servers`); the node
+  resolves them against what the container sees (never the node-only push token) and passes the resolved env with
+  the session secrets (not Docker `Env`). A gitea git provider adds `VIBEM_GITEA_URL` to the session env.
   Rendering (task 40) never writes secrets: entry `env` values are literals or `${VAR}` references to the run env,
   resolved into the provider CLI's process env; the files only name them (`"K": "${K}"` for Claude, `env_vars =
   ["K"]` for Codex). A server whose references are missing in the run (e.g. `gitea` without `VIBEM_GIT_TOKEN` /
