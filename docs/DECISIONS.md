@@ -67,6 +67,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     containers, browser sessions, subagents of a running run; owner/controller can kill processes, pause/resume, stop
     gracefully or kill, change time and resource limits live, and **steer** the running session with a message.
     SPEC §17.29.
+34. **Node data directory** (owner 2026-11-25): one read-write data dir per node for tools (claude, codex, MCP
+    servers, versioned + autonomous updates without rebuilding images), per-account credentials (mounted read-write
+    into one session at a time) and shared configs. Answers the agent's credentials question (task 41/209). SPEC §17.30.
+35. **Master image size budget raised to 500 MB** (owner 2026-11-25).
+36. **Licence: MIT** (owner 2026-11-25) — the placeholder stays.
 
 ## Agent decisions
 
@@ -348,3 +353,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the data volume (`transcripts/<run>.jsonl`, gzip when finalised — the run lifecycle of task 42 calls
   `finalize`); `buildApp` defaults to an in-memory store so tests never write into `.data`. Entries of runs that do not
   belong to the sending node are acknowledged and dropped.
+- 2026-11-25 (task 40): the MCP catalog got `description`, `providers`, `env`, `builtin` (migration 0013); the six
+  servers of the run image are seeded when missing (owner edits kept). The gitea server gets the run's repo-scoped
+  git token through `${VIBEM_GIT_TOKEN}` (task 14's machine account), not a separate Gitea token. Rendering lives in
+  `@vibem/agent-adapters` (`renderMcpConfig`) and runs on the node at run start; the master resolves which entries a
+  project/mode gets (`GET /projects/:id/mcp`). The check is a node library (`checkMcpServer`: stdio through the
+  runtime in the run image, Streamable HTTP via fetch) verified by a Docker IT over all built-ins; dispatching
+  `POST /mcp/:name/check` from the master to a node needs master→node commands and moves to task 137.

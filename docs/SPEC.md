@@ -536,6 +536,10 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   (codex only), `gitea` (token auto-provisioned per project by the master). Not included (redundant/costly):
   filesystem, git, memory, sequential-thinking.
 - Enabled per project/mode (config `mcp`), rendered into `.mcp.json` (Claude) and `config.toml` (Codex) at run start.
+  Rendering (task 40) never writes secrets: entry `env` values are literals or `${VAR}` references to the run env,
+  resolved into the provider CLI's process env; the files only name them (`"K": "${K}"` for Claude, `env_vars =
+  ["K"]` for Codex). A server whose references are missing in the run (e.g. `gitea` without `VIBEM_GIT_TOKEN` /
+  `VIBEM_GITEA_URL`) is skipped with a reason. Catalog entries carry `description`, `providers`, `env`, `builtin`.
 - "Check MCP" action: start each enabled MCP in the run image on a node and report health.
 - **User-defined MCP servers via UI/API** (owner 2026-11-25). The owner adds servers in Settings → MCP (global) or
   Project → Settings → MCP (project-only entry). Entry fields:
@@ -846,3 +850,34 @@ The owner can see **everything a run has started right now** and control it by h
   - **steer**: send a message into the running unattended session (stream-json input) — e.g. "skip the e2e suite",
     "focus on task 42" — without takeover; the agent sees it as an owner note at its next turn;
   - close a browser session, open a terminal attached to the run (read-only unless takeover).
+
+### 17.30 Node data directory: tools, accounts, configs (owner 2026-11-25)
+Each node has one **read-write data directory** (`VIBEM_NODE_DATA`, default `/var/lib/vibemachine/node`, a named
+volume `vibem-node-data` in compose) that holds everything that must change without rebuilding images:
+```
+<node-data>/
+  tools/<name>/<version>/      claude, codex (npm prefix), MCP servers (§13 cache), other CLIs; `current` symlink each
+  accounts/<account-id>/       provider credentials for one account: claude (~/.claude creds + settings),
+                               codex (~/.codex auth.json + config) — owned by VibeMachine, never the host's own dirs
+  config/                      shared defaults: claude settings.json base, codex config.toml base, git config, npmrc
+  skills/  mcp/                delivered skills and rendered MCP bundles (§13)
+  cache/                       package caches shared by projects where allowed (npm, uv, pip, playwright browsers)
+  locks/                       account single-writer locks
+```
+- **Mounting into sessions** (run/controller/chat/terminal): the data dir is mounted read-write by the node; each
+  session gets `tools/*/current` on its PATH, its account directory as `HOME`-relative credential paths
+  (`~/.claude`, `~/.codex` via bind mounts/symlinks) **read-write**, and `config/` + `skills/` + `mcp/`. An account dir
+  is mounted into **one session at a time** (single-writer lock in `locks/`), because OAuth CLIs rotate refresh tokens
+  on use; a second session needing the same account waits or uses another account (§9). The host user's own
+  `~/.claude` / `~/.codex` are never mounted.
+- **Autonomous tool updates** (job `tool_update`): per tool a policy `auto | notify | manual` (default auto for
+  claude/codex, notify for MCP servers) and a check interval (default daily). Update = install the new version into
+  `tools/<name>/<new>/` → smoke test (`--version`, a no-cost self check; for MCP: start + list tools) → atomically switch
+  `current` → keep the previous N versions for rollback. Running sessions keep the version they started with.
+  Projects may **pin** a tool version (config `tools: {claude: "2.1.325"}`); runs record the version used (§17.7).
+- **Accounts**: `vibem account login <name> [--node]` runs the provider's login (device-code flow where available) in
+  a throwaway container writing into `accounts/<id>/`; or `vibem account import <name> --from <dir>` copies an
+  existing login once. Account state (ok/limited/invalid) is detected from adapter errors (e.g. "refresh token already
+  used" → `invalid` + inbox item "re-login account X").
+- The run image (`vibemachine-run`) still contains fallback copies of the CLIs, but PATH prefers the data dir, so
+  updating claude/codex/MCP never needs an image rebuild. Backups (§15) include `accounts/` (encrypted) and `config/`.

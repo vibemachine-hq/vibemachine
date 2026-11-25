@@ -53,7 +53,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
    QEMU emulation of amd64 on the Pi; the amd64 build is verified later on an x86 node).
 5. **Provider usage costs the owner's limits.** Tests use the fake provider / recorded fixtures. Real Claude/Codex
    smoke runs inside containers: only when a task's acceptance requires it, small prompt, low effort, at most a few
-   per session. Never bake credentials into images, git, logs or fixtures; mount them read-only at runtime.
+   per session. Never bake credentials into images, git, logs or fixtures. Credentials live in the node data dir
+   (`accounts/<id>/`, SPEC §17.30), mounted read-write into **one session at a time**; never mount the host's own
+   `~/.claude` / `~/.codex` into containers (a read-only mount burnt the Codex refresh token, task 209).
 6. **Gitea.** Integration tests of the git provider use a throwaway Gitea container (`vibem-test-gitea`, memory
    capped). The owner's Gitea (`http://10.0.1.185:8085`, ssh `gitea.example.com:2222`) is used only as this repo's
    remote — never create/delete repos or tokens there from tests.
