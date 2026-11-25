@@ -44,6 +44,7 @@ describe('DockerRuntime.createBody (task 36)', () => {
       'vibem.managed': 'true',
       'vibem.kind': 'run',
       'vibem.run': '01RUN',
+      'vibem.created_by': 'system',
     });
     expect(body.HostConfig).toMatchObject({
       Memory: 1024 * 1024 * 1024,

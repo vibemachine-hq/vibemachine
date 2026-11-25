@@ -1,0 +1,143 @@
+// CLI inventory commands (task 180): `vibem container|image|volume ls` over the nodes' inventory reports.
+import { managedLabels, type NodeInventory } from '@vibem/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { NodeAgent, joinMaster, nodeHello } from '../../node/src/index.js';
+import { main } from '../src/index.js';
+import { fakeIO } from './io.js';
+import { startTestMaster, type TestMaster } from './master.js';
+
+let m: TestMaster;
+let agent: NodeAgent | undefined;
+let projectId = '';
+beforeAll(async () => {
+  m = await startTestMaster();
+  projectId = m.db.repos.projects.create({ slug: 'demo', name: 'Demo' }).id;
+});
+afterAll(async () => {
+  agent?.stop();
+  await m.close();
+});
+
+async function vibem(argv: string[]) {
+  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
+  const code = await main(argv, io);
+  return { code, out: io.stdout, err: io.stderr };
+}
+
+function inventory(): NodeInventory {
+  const own = (kind: 'run' | 'image_build') =>
+    managedLabels({ kind, createdBy: 'system', project: projectId, run: kind === 'run' ? '01JRUN' : undefined });
+  const ownership = (l: Record<string, string>) => ({
+    labels: l,
+    managed: l['vibem.managed'] === 'true',
+    project_id: l['vibem.project'] ?? null,
+    kind: l['vibem.kind'] ?? null,
+  });
+  return {
+    collected_at: new Date().toISOString(),
+    containers: [
+      {
+        id: 'c1',
+        name: 'vibem-run-01jrun',
+        image: 'vibem-project-demo:abc',
+        state: 'running',
+        status: 'Up 2 minutes',
+        created_at: '2026-11-25T10:00:00.000Z',
+        ports: [{ private: 3000, public: 3105, ip: '127.0.0.1', type: 'tcp' }],
+        ...ownership(own('run')),
+        run_id: '01JRUN',
+      },
+      {
+        id: 'c2',
+        name: 'someones-postgres',
+        image: 'postgres:16',
+        state: 'exited',
+        status: 'Exited (0) 1 hour ago',
+        created_at: '2026-11-25T09:00:00.000Z',
+        ports: [],
+        ...ownership({}),
+        run_id: null,
+      },
+    ],
+    images: [
+      {
+        id: 'sha256:1',
+        tags: ['vibem-project-demo:abc'],
+        size_bytes: 600 * 1024 * 1024,
+        created_at: '2026-11-25T10:00:00.000Z',
+        containers: 1,
+        ...ownership(own('image_build')),
+      },
+      {
+        id: 'sha256:2',
+        tags: ['postgres:16'],
+        size_bytes: 400 * 1024 * 1024,
+        created_at: '2026-11-20T10:00:00.000Z',
+        containers: 1,
+        ...ownership({}),
+      },
+    ],
+    volumes: [
+      {
+        name: 'vibem-cache-demo',
+        driver: 'local',
+        created_at: null,
+        ...ownership({ 'vibem.managed': 'true', 'vibem.project': projectId }),
+      },
+    ],
+    networks: [],
+    truncated: false,
+    error: null,
+  };
+}
+
+describe('vibem container|image|volume ls (task 180)', () => {
+  it('lists managed objects per node, unmanaged with --unmanaged, a project across nodes with --project', async () => {
+    // A node without a report yet is noted on stderr.
+    const none = await vibem(['node', 'token', 'create', '--name', 'x']);
+    const secret = none.out.join('\n').match(/vbm_\S+/)![0];
+    const joined = await joinMaster({ master: m.url, joinToken: secret, name: 'pi-5', hello: nodeHello() });
+    let ls = await vibem(['container', 'ls']);
+    expect(ls.code).toBe(0);
+    expect(ls.err.join('\n')).toContain('node pi-5: no inventory report yet');
+
+    agent = new NodeAgent({
+      master: m.url,
+      token: joined.token,
+      hello: () => nodeHello(),
+      heartbeat: () => ({ cpu: 1 }),
+      inventory: () => Promise.resolve(inventory()),
+    });
+    agent.start();
+    const end = Date.now() + 8000;
+    ls = await vibem(['container', 'ls']);
+    while (ls.out.length === 0 && Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 50));
+      ls = await vibem(['container', 'ls']);
+    }
+    expect(ls.out).toHaveLength(1);
+    expect(ls.out[0]).toMatch(
+      /^pi-5 {2}vibem-run-01jrun {2}running {2}vibem-project-demo:abc {2}run project \w+ {2}run 01JRUN {2}3105->3000\/tcp/,
+    );
+
+    const all = await vibem(['container', 'ls', '--unmanaged', '--node', 'pi-5']);
+    expect(all.out).toHaveLength(2);
+    expect(all.out[1]).toContain('someones-postgres  exited  postgres:16  unmanaged');
+
+    const images = await vibem(['image', 'ls']);
+    expect(images.out).toEqual([
+      expect.stringMatching(/^pi-5 {2}vibem-project-demo:abc {2}600 MB {2}1 containers {2}image_build project/),
+    ]);
+    expect((await vibem(['image', 'ls', '--unmanaged'])).out).toHaveLength(2);
+    expect((await vibem(['volume', 'ls'])).out).toEqual([
+      expect.stringMatching(/^pi-5 {2}vibem-cache-demo {2}local {2}managed project/),
+    ]);
+
+    const proj = await vibem(['container', 'ls', '--project', 'demo', '--json']);
+    const rows = JSON.parse(proj.out.join('\n')) as { name: string; node_name: string }[];
+    expect(rows.map((r) => [r.name, r.node_name])).toEqual([['vibem-run-01jrun', 'pi-5']]);
+    expect((await vibem(['volume', 'ls', '--project', 'demo'])).out).toHaveLength(1);
+    expect((await vibem(['container', 'ls', '--project', 'nope'])).code).toBe(1);
+    expect((await vibem(['container', 'ls', '--node', 'nope'])).code).toBe(1);
+  });
+});

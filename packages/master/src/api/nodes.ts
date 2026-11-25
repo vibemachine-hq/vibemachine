@@ -15,6 +15,12 @@ export function registerNodeRoutes(api: FastifyInstance, deps: RegisterDeps, nod
     }),
   );
   registerRoute(api, routes.getNode, deps, ({ params }) => nodes.load(params.id));
+  registerRoute(api, routes.getNodeInventory, deps, ({ params }) => nodes.inventory(params.id));
+  registerRoute(api, routes.getProjectContainers, deps, ({ params }) => {
+    const project = deps.repos.projects.resolve(params.id);
+    if (!project) throw HttpError.notFound('project not found');
+    return nodes.projectInventory(project.id);
+  });
   registerRoute(api, routes.patchNode, deps, ({ params, body, ifMatch }) => nodes.patch(params.id, body, ifMatch));
   registerRoute(api, routes.createNodeJoinToken, deps, ({ body }) => nodes.createJoinToken(body));
   registerRoute(api, routes.joinNode, deps, ({ body }) => nodes.join(body));

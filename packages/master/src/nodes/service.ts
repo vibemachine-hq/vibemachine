@@ -24,6 +24,9 @@ import {
   type NodeJoinRequest,
   type NodeJoinTokenCreate,
   type NodeStatus,
+  type NodeInventory,
+  type NodeInventoryView,
+  type ProjectContainers,
 } from '@vibem/shared';
 import type { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
@@ -64,6 +67,8 @@ interface Connection {
 export class NodeService {
   private readonly now: () => number;
   private readonly connections = new Map<string, Connection>();
+  /** Last inventory report per node (task 180; in memory — nodes report again within a minute of a restart). */
+  private readonly inventories = new Map<string, { received_at: string; inventory: NodeInventory }>();
   private timer: NodeJS.Timeout | undefined;
 
   constructor(private readonly opts: NodeServiceOptions) {
@@ -88,6 +93,32 @@ export class NodeService {
     const node = this.repos.nodes.get(ref) ?? this.repos.nodes.getByName(ref);
     if (!node) throw HttpError.notFound('node not found');
     return node;
+  }
+
+  /** `GET /nodes/:id/inventory`: the node's last inventory report (SPEC §17.28). */
+  inventory(ref: string): NodeInventoryView {
+    const node = this.load(ref);
+    const last = this.inventories.get(node.id);
+    return {
+      node_id: node.id,
+      node_name: node.name,
+      received_at: last?.received_at ?? null,
+      inventory: last?.inventory ?? null,
+    };
+  }
+
+  /** Managed containers, images and volumes labelled with the project (`vibem.project`) on every node. */
+  projectInventory(projectId: string): ProjectContainers {
+    const out: ProjectContainers = { containers: [], images: [], volumes: [] };
+    for (const node of this.list()) {
+      const inv = this.inventories.get(node.id)?.inventory;
+      if (!inv) continue;
+      const at = { node_id: node.id, node_name: node.name };
+      for (const c of inv.containers) if (c.managed && c.project_id === projectId) out.containers.push({ ...c, ...at });
+      for (const i of inv.images) if (i.managed && i.project_id === projectId) out.images.push({ ...i, ...at });
+      for (const v of inv.volumes) if (v.managed && v.project_id === projectId) out.volumes.push({ ...v, ...at });
+    }
+    return out;
   }
 
   /** Is the node connected right now (a socket that sent `hello`)? */
@@ -254,6 +285,10 @@ export class NodeService {
         ? this.opts.transcripts.ingest(nodeId, msg.run_id, entries)
         : Math.max(...entries.map((e) => e.seq));
       this.send(conn.socket, { type: 'run.ack', run_id: msg.run_id, seq });
+      return;
+    }
+    if (msg.type === 'inventory') {
+      this.inventories.set(nodeId, { received_at: new Date(this.now()).toISOString(), inventory: msg.inventory });
       return;
     }
     this.onHeartbeat(nodeId, msg.heartbeat);

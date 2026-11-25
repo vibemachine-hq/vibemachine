@@ -6,6 +6,8 @@
  */
 import { hostname } from 'node:os';
 import {
+  collectInventory,
+  DockerEngine,
   MetricsCollector,
   NodeAgent,
   nodeHello,
@@ -13,7 +15,7 @@ import {
   type AgentState,
   type MetricsProbe,
 } from '@vibem/node';
-import { NodeName, type Node } from '@vibem/shared';
+import { NodeName, type Node, type NodeInventory } from '@vibem/shared';
 import type { NodeService } from './service.js';
 
 export interface LocalNodeOptions {
@@ -26,6 +28,8 @@ export interface LocalNodeOptions {
   /** Transcript spool directory of the local node (default: `<data dir>/spool` via server.ts). */
   spoolDir?: string;
   probe?: MetricsProbe;
+  /** Inventory source (task 180); default: the local Docker engine. */
+  inventory?: () => Promise<NodeInventory>;
   initialBackoffMs?: number;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
   onState?: (state: AgentState) => void;
@@ -57,6 +61,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     token: joined.token,
     hello: () => hello,
     heartbeat: () => metrics.collect(),
+    inventory: opts.inventory ?? defaultInventory(),
     ...(opts.spoolDir ? { spool: new TranscriptSpool(opts.spoolDir) } : {}),
     ...(opts.initialBackoffMs !== undefined ? { initialBackoffMs: opts.initialBackoffMs } : {}),
     log: (msg) => opts.log?.(`local node: ${msg}`),
@@ -64,6 +69,11 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
   });
   agent.start();
   return { node: joined.node, agent, stop: () => agent.stop() };
+}
+
+function defaultInventory(): () => Promise<NodeInventory> {
+  const engine = new DockerEngine({ timeoutMs: 10_000 });
+  return () => collectInventory(engine);
 }
 
 /** The loopback URL of a server listening on `address` (0.0.0.0/:: → 127.0.0.1, IPv6 bracketed). */

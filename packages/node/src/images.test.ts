@@ -69,6 +69,9 @@ describe('ProjectImages (task 34)', () => {
     expect(spec.dockerfile).toBe(join(ws, '.vibemachine', 'Dockerfile'));
     expect(spec.tags).toEqual([first.image, 'vibem-project-sync-music:latest']);
     expect(spec.labels).toEqual({
+      'vibem.managed': 'true',
+      'vibem.kind': 'image_build',
+      'vibem.created_by': 'system',
       [IMAGE_LABELS.project]: '01PROJ',
       [IMAGE_LABELS.cacheKey]: first.cacheKey,
       [IMAGE_LABELS.baseId]: 'sha256:base1',

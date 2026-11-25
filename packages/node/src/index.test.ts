@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { PROTOCOL_VERSION } from '@vibem/shared';
 import { nodeChannelUrl, nodeHello } from './index.js';
 
 describe('node smoke', () => {
   it('builds the hello info', () => {
     const hello = nodeHello();
-    expect(hello.proto).toBe(2);
+    expect(hello.proto).toBe(PROTOCOL_VERSION);
     expect(hello.capabilities?.providers).toEqual(['claude', 'codex']);
     expect(hello.arch).toBeTruthy();
   });

@@ -6,10 +6,12 @@
 import {
   MasterToNodeMessage,
   NODE_HEARTBEAT_INTERVAL_MS,
+  NODE_INVENTORY_INTERVAL_MS,
   NODE_WS_CLOSE,
   RUN_EVENT_BATCH,
   type NodeHeartbeat,
   type NodeHelloInfo,
+  type NodeInventory,
   type NodeToMasterMessage,
 } from '@vibem/shared';
 import { nodeChannelUrl } from './join.js';
@@ -55,6 +57,9 @@ export interface NodeAgentOptions {
   onState?: (state: AgentState) => void;
   /** Transcript spool (task 39): run output is spooled on disk and replayed after every reconnect. */
   spool?: TranscriptSpool;
+  /** Node inventory (task 180): sent after every `welcome` and then every `inventoryIntervalMs` (default 60 s). */
+  inventory?: () => Promise<NodeInventory>;
+  inventoryIntervalMs?: number;
 }
 
 const OPEN = 1;
@@ -62,6 +67,7 @@ const OPEN = 1;
 export class NodeAgent {
   private ws: WebSocketLike | undefined;
   private heartbeatTimer: NodeJS.Timeout | undefined;
+  private inventoryTimer: NodeJS.Timeout | undefined;
   private reconnectTimer: NodeJS.Timeout | undefined;
   private connectTimer: NodeJS.Timeout | undefined;
   private attempt = 0;
@@ -187,6 +193,13 @@ export class NodeAgent {
     beat();
     this.heartbeatTimer = setInterval(beat, every);
     this.heartbeatTimer.unref?.();
+    if (this.opts.inventory) {
+      if (this.inventoryTimer) clearInterval(this.inventoryTimer);
+      const report = () => void this.reportInventory(ws);
+      report();
+      this.inventoryTimer = setInterval(report, this.opts.inventoryIntervalMs ?? NODE_INVENTORY_INTERVAL_MS);
+      this.inventoryTimer.unref?.();
+    }
     // Replay what the master has not acknowledged (it skips seqs it already stored).
     this.sent.clear();
     void this.replay();
@@ -253,6 +266,17 @@ export class NodeAgent {
     }
   }
 
+  /** Collects and sends the inventory now (also used after container changes); no-op while disconnected. */
+  async reportInventory(ws: WebSocketLike | undefined = this.ws): Promise<void> {
+    if (!this.opts.inventory || !ws) return;
+    try {
+      const inventory = await this.opts.inventory();
+      if (this.ws === ws && ws.readyState === OPEN) this.send({ type: 'inventory', inventory });
+    } catch (err) {
+      this.opts.log?.(`inventory failed: ${(err as Error).message}`);
+    }
+  }
+
   private send(msg: NodeToMasterMessage): void {
     if (this.ws?.readyState === OPEN) this.ws.send(JSON.stringify(msg));
   }
@@ -269,9 +293,11 @@ export class NodeAgent {
 
   private clearTimers(): void {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    if (this.inventoryTimer) clearInterval(this.inventoryTimer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     if (this.connectTimer) clearTimeout(this.connectTimer);
     this.heartbeatTimer = undefined;
+    this.inventoryTimer = undefined;
     this.reconnectTimer = undefined;
     this.connectTimer = undefined;
   }

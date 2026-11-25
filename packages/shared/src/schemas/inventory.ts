@@ -1,0 +1,190 @@
+/**
+ * Label contract and node inventory (SPEC §17.28, task 180): everything VibeMachine creates on a node carries
+ * `vibem.*` labels; nodes report their containers, images, volumes and networks to the master (`inventory` message
+ * on the node channel), managed and unmanaged alike (unmanaged ones are read-only).
+ */
+import { z } from 'zod';
+import { Timestamp } from './common.js';
+import { named } from './registry.js';
+
+/** Docker label keys of the contract. */
+export const VIBEM_LABELS = {
+  managed: 'vibem.managed',
+  project: 'vibem.project',
+  kind: 'vibem.kind',
+  run: 'vibem.run',
+  task: 'vibem.task',
+  env: 'vibem.env',
+  job: 'vibem.job',
+  createdBy: 'vibem.created_by',
+} as const;
+
+export const MANAGED_KINDS = [
+  'run',
+  'controller',
+  'chat',
+  'test_stack',
+  'environment',
+  'browser',
+  'terminal',
+  'mcp_install',
+  'image_build',
+  'job',
+] as const;
+export const ManagedKind = named('ManagedKind', z.enum(MANAGED_KINDS));
+export type ManagedKind = z.infer<typeof ManagedKind>;
+
+export const CREATED_BY = ['agent', 'owner', 'automation', 'system'] as const;
+export const CreatedBy = named('CreatedBy', z.enum(CREATED_BY));
+export type CreatedBy = z.infer<typeof CreatedBy>;
+
+export interface ManagedLabelInput {
+  kind: ManagedKind;
+  createdBy: CreatedBy;
+  /** Project ULID. */
+  project?: string | undefined;
+  run?: string | undefined;
+  task?: string | undefined;
+  env?: string | undefined;
+  job?: string | undefined;
+}
+
+/** The `vibem.*` labels of a managed object (unset ids are omitted). */
+export function managedLabels(input: ManagedLabelInput): Record<string, string> {
+  const out: Record<string, string> = {
+    [VIBEM_LABELS.managed]: 'true',
+    [VIBEM_LABELS.kind]: input.kind,
+    [VIBEM_LABELS.createdBy]: input.createdBy,
+  };
+  if (input.project) out[VIBEM_LABELS.project] = input.project;
+  if (input.run) out[VIBEM_LABELS.run] = input.run;
+  if (input.task) out[VIBEM_LABELS.task] = input.task;
+  if (input.env) out[VIBEM_LABELS.env] = input.env;
+  if (input.job) out[VIBEM_LABELS.job] = input.job;
+  return out;
+}
+
+/** Most entries per inventory list (a node with more reports the first ones and sets `truncated`). */
+export const INVENTORY_MAX_ITEMS = 500;
+
+const Labels = z.record(z.string().max(256), z.string().max(1024));
+
+/** Ownership fields derived from the labels (`managed` = `vibem.managed=true`). */
+const Ownership = {
+  managed: z.boolean(),
+  project_id: z.string().max(64).nullable(),
+  kind: z.string().max(32).nullable(),
+};
+
+export const InventoryPort = z.object({
+  private: z.int().min(0).max(65535),
+  public: z.int().min(0).max(65535).nullable(),
+  ip: z.string().max(64).nullable(),
+  type: z.string().max(8),
+});
+
+export const InventoryContainer = named(
+  'InventoryContainer',
+  z.object({
+    id: z.string().max(128),
+    name: z.string().max(256),
+    image: z.string().max(512),
+    /** Docker state: created, running, paused, restarting, removing, exited, dead. */
+    state: z.string().max(32),
+    /** Docker status text, e.g. "Up 3 minutes". */
+    status: z.string().max(256),
+    created_at: Timestamp,
+    ports: z.array(InventoryPort).max(64),
+    labels: Labels,
+    ...Ownership,
+    run_id: z.string().max(64).nullable(),
+  }),
+);
+export type InventoryContainer = z.infer<typeof InventoryContainer>;
+
+export const InventoryImage = named(
+  'InventoryImage',
+  z.object({
+    id: z.string().max(128),
+    tags: z.array(z.string().max(512)).max(64),
+    size_bytes: z.number().min(0),
+    created_at: Timestamp,
+    /** Containers (any state) using the image. */
+    containers: z.int().min(0),
+    labels: Labels,
+    ...Ownership,
+  }),
+);
+export type InventoryImage = z.infer<typeof InventoryImage>;
+
+export const InventoryVolume = named(
+  'InventoryVolume',
+  z.object({
+    name: z.string().max(256),
+    driver: z.string().max(64),
+    created_at: Timestamp.nullable(),
+    labels: Labels,
+    ...Ownership,
+  }),
+);
+export type InventoryVolume = z.infer<typeof InventoryVolume>;
+
+export const InventoryNetwork = named(
+  'InventoryNetwork',
+  z.object({
+    id: z.string().max(128),
+    name: z.string().max(256),
+    driver: z.string().max(64),
+    labels: Labels,
+    ...Ownership,
+  }),
+);
+export type InventoryNetwork = z.infer<typeof InventoryNetwork>;
+
+/** What a node reports (node → master `inventory` message). */
+export const NodeInventory = named(
+  'NodeInventory',
+  z.object({
+    collected_at: Timestamp,
+    containers: z.array(InventoryContainer).max(INVENTORY_MAX_ITEMS),
+    images: z.array(InventoryImage).max(INVENTORY_MAX_ITEMS),
+    volumes: z.array(InventoryVolume).max(INVENTORY_MAX_ITEMS),
+    networks: z.array(InventoryNetwork).max(INVENTORY_MAX_ITEMS),
+    /** Some list had more than `INVENTORY_MAX_ITEMS` entries. */
+    truncated: z.boolean(),
+    /** Set when the node could not read its container runtime (no docker); the lists are then empty. */
+    error: z.string().max(1024).nullable(),
+  }),
+);
+export type NodeInventory = z.infer<typeof NodeInventory>;
+
+/** `GET /nodes/:id/inventory`: the node's last report (`inventory: null` before the first one). */
+export const NodeInventoryView = named(
+  'NodeInventoryView',
+  z.object({
+    node_id: z.string(),
+    node_name: z.string(),
+    /** When the master received the report. */
+    received_at: Timestamp.nullable(),
+    inventory: NodeInventory.nullable(),
+  }),
+);
+export type NodeInventoryView = z.infer<typeof NodeInventoryView>;
+
+/** A container of the project-wide view (`GET /projects/:id/containers`) with its node. */
+export const ProjectContainer = named(
+  'ProjectContainer',
+  InventoryContainer.extend({ node_id: z.string(), node_name: z.string() }),
+);
+export type ProjectContainer = z.infer<typeof ProjectContainer>;
+
+/** Project's containers, images and volumes across nodes (from the nodes' last inventory reports). */
+export const ProjectContainers = named(
+  'ProjectContainers',
+  z.object({
+    containers: z.array(ProjectContainer),
+    images: z.array(InventoryImage.extend({ node_id: z.string(), node_name: z.string() })),
+    volumes: z.array(InventoryVolume.extend({ node_id: z.string(), node_name: z.string() })),
+  }),
+);
+export type ProjectContainers = z.infer<typeof ProjectContainers>;

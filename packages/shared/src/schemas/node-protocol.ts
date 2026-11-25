@@ -4,9 +4,12 @@
  * version (`PROTOCOL_VERSION`), an incompatible node is cordoned and the socket closed with
  * `NODE_WS_CLOSE.protocolMismatch`. Protocol 2 adds transcripts (task 39): `run.event` batches with per-run seqs and
  * `run.ack` with the highest seq the master stored, so the node replays its on-disk spool after a reconnect.
+ * Protocol 3 adds the node inventory (task 180): `inventory` with the node's containers, images, volumes and networks
+ * (SPEC §17.28), sent after `welcome` and then periodically.
  */
 import { z } from 'zod';
 import { LINE_CONTROL_CHARS, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
+import { NodeInventory } from './inventory.js';
 import { Node, NodeHeartbeat } from './node.js';
 import { named } from './registry.js';
 
@@ -135,11 +138,16 @@ export const NodeRunEventMessage = z.object({
   run_id: Ulid,
   entries: z.array(TranscriptEntry).min(1).max(RUN_EVENT_BATCH),
 });
+/** How often a node reports its inventory (besides right after `welcome`). */
+export const NODE_INVENTORY_INTERVAL_MS = 60_000;
+/** The node's containers, images, volumes and networks (protocol 3, task 180). */
+export const NodeInventoryMessage = z.object({ type: z.literal('inventory'), inventory: NodeInventory });
 /** Node → master. Unknown types are rejected (close `badMessage`). */
 export const NodeToMasterMessage = z.discriminatedUnion('type', [
   NodeHelloMessage,
   NodeHeartbeatMessage,
   NodeRunEventMessage,
+  NodeInventoryMessage,
 ]);
 export type NodeToMasterMessage = z.infer<typeof NodeToMasterMessage>;
 

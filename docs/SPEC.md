@@ -123,7 +123,7 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
 ### 3.3 Master ⇄ node protocol
 - Node connects with **WSS** to `/nodes/ws` using its node token (obtained once via join token). Node-initiated,
   so nodes may sit behind NAT/VPN.
-- Messages (JSON, versioned `proto: 2`): `hello` (version, arch, capabilities), `heartbeat` (every 10 s: cpu, load,
+- Messages (JSON, versioned `proto: 3`): `hello` (version, arch, capabilities), `heartbeat` (every 10 s: cpu, load,
   ram, disk, temperature, throttling, running runs, docker ok, CLIs and logged-in accounts, devices), `device.added`
   / `device.removed`, `run.start` (master→node), `run.event` (node→master: transcript chunks, status, usage),
   `run.stop`, `run.input` (controller/chat/takeover input), `image.build`, `node.update`.
@@ -836,7 +836,10 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   `vibem.run`, `vibem.task`, `vibem.env`, `vibem.job`, `vibem.created_by (agent|owner|automation|system)`. Containers
   that agents start through the socket proxy (docker-in-run) get these labels **injected by the proxy** (agents can't
   create unlabelled containers). Host-runtime units are tracked the same way (`vibem-run-<id>` systemd units).
-- **Inventory.** Nodes report containers (state, image, uptime, CPU/RAM, ports, restart count, labels), images
+- **Inventory** (task 180, proto 3: node → master `inventory` after `welcome` and every 60 s; the master keeps the
+  last report per node in memory, `GET /nodes/:id/inventory`, `GET /projects/:id/containers`, `vibem container|image|
+  volume ls`; per-container CPU/RAM, restart counts, image lineage/last use, volume sizes and host units come with
+  the live monitor 183 / node GC 132). Nodes report containers (state, image, uptime, CPU/RAM, ports, restart count, labels), images
   (size, digest, built from Dockerfile hash + base digest, last used by run, referenced by), volumes (size, owner
   project), networks, and host units. Unmanaged containers on a node are shown **read-only** in a separate section
   (owner can opt in to control them per node).

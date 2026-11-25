@@ -1,6 +1,12 @@
 // Node channel e2e (task 30, SPEC §3.3): join token → node token, hello/heartbeat over the real WS to a real master,
 // visible in GET /nodes; master restart → the node reconnects; protocol mismatch → cordoned; join token single use.
-import type { Node } from '@vibem/shared';
+import {
+  managedLabels,
+  type Node,
+  type NodeInventory,
+  type NodeInventoryView,
+  type ProjectContainers,
+} from '@vibem/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../../master/src/app.js';
 import { TokenService } from '../../master/src/auth/tokens.js';
@@ -153,6 +159,91 @@ describe('node join and channel (task 30)', () => {
     expect(states).toContain('waiting');
     expect(agent.state).toBe('connected');
     expect(t.app.nodes?.connected(joined.node.id)).toBe(true);
+  });
+
+  it('reports the inventory after welcome; the master serves it per node and per project (task 180)', async () => {
+    const t = await setup();
+    const project = t.db.repos.projects.create({ slug: 'demo', name: 'Demo' });
+    const other = t.db.repos.projects.create({ slug: 'other', name: 'Other' });
+    const jt = await t.call<{ secret: string }>('POST', '/nodes/tokens', {});
+    const joined = await joinMaster({ master: t.url, joinToken: jt.body.secret, name: 'pi-inv', hello: nodeHello() });
+    expect((await t.call<NodeInventoryView>('GET', '/nodes/pi-inv/inventory')).body).toEqual({
+      node_id: joined.node.id,
+      node_name: 'pi-inv',
+      received_at: null,
+      inventory: null,
+    });
+    const labels = managedLabels({ kind: 'run', createdBy: 'automation', project: project.id, run: '01JRUN' });
+    const container = (name: string, l: Record<string, string>, managed: boolean, projectId: string | null) => ({
+      id: name,
+      name,
+      image: 'img',
+      state: 'running',
+      status: 'Up',
+      created_at: '2026-11-25T10:00:00.000Z',
+      ports: [],
+      labels: l,
+      managed,
+      project_id: projectId,
+      kind: managed ? 'run' : null,
+      run_id: l['vibem.run'] ?? null,
+    });
+    const inventory: NodeInventory = {
+      collected_at: '2026-11-25T12:00:00.000Z',
+      containers: [container('vibem-run-01jrun', labels, true, project.id), container('postgres', {}, false, null)],
+      images: [],
+      volumes: [
+        {
+          name: 'vibem-cache-demo',
+          driver: 'local',
+          created_at: null,
+          labels: { 'vibem.managed': 'true', 'vibem.project': project.id },
+          managed: true,
+          project_id: project.id,
+          kind: null,
+        },
+      ],
+      networks: [],
+      truncated: false,
+      error: null,
+    };
+    let reports = 0;
+    const agent = new NodeAgent({
+      master: t.url,
+      token: joined.token,
+      hello: () => nodeHello(),
+      heartbeat: () => ({ cpu: 1 }),
+      inventory: () => {
+        reports++;
+        return Promise.resolve(inventory);
+      },
+      inventoryIntervalMs: 60_000,
+    });
+    cleanups.push(() => agent.stop());
+    agent.start();
+    await until(
+      async () => (await t.call<NodeInventoryView>('GET', '/nodes/pi-inv/inventory')).body.inventory !== null,
+    );
+    expect(reports).toBe(1);
+    const view = (await t.call<NodeInventoryView>('GET', `/nodes/${joined.node.id}/inventory`)).body;
+    expect(view.inventory).toEqual(inventory);
+    expect(view.received_at).toBeTruthy();
+
+    const proj = await t.call<ProjectContainers>('GET', '/projects/demo/containers');
+    expect(proj.status).toBe(200);
+    expect(proj.body.containers.map((c) => [c.name, c.node_name])).toEqual([['vibem-run-01jrun', 'pi-inv']]);
+    expect(proj.body.volumes.map((v) => v.name)).toEqual(['vibem-cache-demo']);
+    expect((await t.call<ProjectContainers>('GET', '/projects/other/containers')).body.containers).toEqual([]);
+    // Project controllers see their project only; node inventories are owner/global-controller only.
+    const ctl = t.tokens.create({ scope: `controller:${project.id}` }).secret;
+    expect((await t.call('GET', '/projects/demo/containers', undefined, ctl)).status).toBe(200);
+    expect((await t.call('GET', `/projects/${other.id}/containers`, undefined, ctl)).status).toBe(403);
+    expect((await t.call('GET', '/nodes/pi-inv/inventory', undefined, ctl)).status).toBe(403);
+    expect((await t.call('GET', '/nodes/nope/inventory')).status).toBe(404);
+
+    // A later report replaces the earlier one.
+    await agent.reportInventory();
+    await until(() => reports === 2);
   });
 
   it('marks silent nodes unreachable and back to ready on reconnect; re-joining replaces the node token', async () => {

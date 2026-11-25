@@ -423,3 +423,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `node:http` (no undici start-up cost, no pooling). Measured on the Pi against a test master: `--version` 50 ms,
   `project ls` 88 ms, `task ls` 92 ms warm; cold (empty compile cache) ≤ 116 ms (was ~200 ms warm). `packages/cli/bench.mjs`
   checks the budgets (cold ≤ 150, warm ≤ 100 ms). The run image link changes with its next rebuild.
+- 2026-11-25 (task 180, part 1): node protocol **3** adds the `inventory` message (node → master, after `welcome` and
+  every 60 s). The master keeps only the last report per node in memory (no table): it is a snapshot that nodes resend
+  within a minute after a master restart, and history of container state is not needed. The label contract is
+  `VIBEM_LABELS`/`managedLabels()` in `@vibem/shared`; the runtime always sets `vibem.managed`, `vibem.kind`,
+  `vibem.run` and `vibem.created_by` (default `system`); MCP health checks use kind `mcp_install` (was the ad-hoc
+  `mcp-check`), project images carry `managed`/`image_build`. Nodes still on protocol 2 are cordoned until updated.
+  Task 180 is split: actions → 233, orphan detection/auto-stop → 234.

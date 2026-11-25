@@ -35,7 +35,7 @@ describe('checkMcpServer (stdio via the runtime)', () => {
     expect(spec.env.A).toBe('1');
     expect(JSON.parse(spec.env.VIBEM_MCP_REQUEST!.split('\n')[2]!)).toMatchObject({ method: 'tools/list' });
     expect(spec.limits?.memoryMb).toBe(1024);
-    expect(spec.labels?.['vibem.kind']).toBe('mcp-check');
+    expect(spec.labels?.['vibem.kind']).toBe('mcp_install');
     expect((await runtime.list())[0]!.state).toBe('exited');
   });
 

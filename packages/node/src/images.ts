@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
+import { managedLabels } from '@vibem/shared';
 
 /** Image labels set on project images (ownership + cache key). */
 export const IMAGE_LABELS = {
@@ -111,6 +112,7 @@ export class ProjectImages {
           dockerfile,
           tags: [image, `${projectImageName(input.projectSlug)}:latest`],
           labels: {
+            ...managedLabels({ kind: 'image_build', createdBy: 'system', project: input.projectId }),
             [IMAGE_LABELS.project]: input.projectId,
             [IMAGE_LABELS.cacheKey]: cacheKey,
             [IMAGE_LABELS.baseId]: baseInfo.id,

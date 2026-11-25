@@ -16,13 +16,11 @@ import type {
   RuntimeInstance,
   RuntimeSpec,
 } from '@vibem/shared';
+import { VIBEM_LABELS } from '@vibem/shared';
 import { DockerApiError, DockerEngine, FrameDecoder, tarFiles, type ContainerSummary } from './engine.js';
 
-export const RUN_LABELS = {
-  managed: 'vibem.managed',
-  kind: 'vibem.kind',
-  run: 'vibem.run',
-} as const;
+/** The label keys the runtime enforces (the full contract is `VIBEM_LABELS`, SPEC §17.28). */
+export const RUN_LABELS = VIBEM_LABELS;
 
 /** Container name of a run (`vibem-` prefix, CLAUDE.md rule 2). */
 export const runContainerName = (runId: string) => `vibem-run-${runId.toLowerCase()}`;
@@ -70,6 +68,7 @@ export class DockerRuntime implements Runtime {
         [RUN_LABELS.managed]: 'true',
         [RUN_LABELS.kind]: spec.labels?.[RUN_LABELS.kind] ?? 'run',
         [RUN_LABELS.run]: spec.runId,
+        [RUN_LABELS.createdBy]: spec.labels?.[RUN_LABELS.createdBy] ?? 'system',
       },
       Tty: false,
       OpenStdin: spec.stdin !== undefined,

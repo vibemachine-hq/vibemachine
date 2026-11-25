@@ -28,6 +28,7 @@ import { GcRequest, Job, JobAccepted, JobListQuery, JobLogLine, JobLogQuery } fr
 import { MilestoneCheck, MilestoneCreate, MilestonePatch, MilestoneView } from '../schemas/milestone.js';
 import { Node, NodePatch } from '../schemas/node.js';
 import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate } from '../schemas/node-protocol.js';
+import { NodeInventoryView, ProjectContainers } from '../schemas/inventory.js';
 import { Project, ProjectCreate, ProjectPatch } from '../schemas/project.js';
 import { Repo, RepoCreate, RepoPatch } from '../schemas/repo.js';
 import {
@@ -851,6 +852,15 @@ export const routes = defineRoutes({
     response: Run,
     status: 201,
   },
+  getProjectContainers: {
+    method: 'GET',
+    path: '/projects/:id/containers',
+    summary: "The project's managed containers, images and volumes across nodes (from the nodes' inventory reports)",
+    tags: ['nodes'],
+    scopes: [O, C],
+    params: ProjectParams,
+    response: ProjectContainers,
+  },
   stopRun: {
     method: 'POST',
     path: '/runs/:id/stop',
@@ -1009,6 +1019,15 @@ export const routes = defineRoutes({
     scopes: [O, CG, R],
     params: NodeParams,
     response: Node,
+  },
+  getNodeInventory: {
+    method: 'GET',
+    path: '/nodes/:id/inventory',
+    summary: "The node's last inventory report: containers, images, volumes, networks (managed and unmanaged)",
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    response: NodeInventoryView,
   },
   patchNode: {
     method: 'PATCH',

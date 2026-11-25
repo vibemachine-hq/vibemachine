@@ -54,3 +54,4 @@ export {
 } from './workspace.js';
 export { DockerApiError, DockerEngine, FrameDecoder, tarFiles, type DockerEngineOptions } from './docker/engine.js';
 export { DockerRuntime, RUN_LABELS, runContainerName, type DockerRuntimeOptions } from './docker/runtime.js';
+export { collectInventory, toContainer, type InventoryEngine } from './docker/inventory.js';

@@ -4,7 +4,7 @@
  * `initialize` + `tools/list`, and report its tools with an estimate of the context they cost (schema tokens ≈ JSON
  * characters / 4). Nothing is installed or downloaded here: stdio servers must already be in the image.
  */
-import type { Runtime } from '@vibem/shared';
+import { managedLabels, type Runtime } from '@vibem/shared';
 
 export interface McpCheckTarget {
   name: string;
@@ -88,7 +88,7 @@ async function checkStdio(target: McpCheckTarget, opts: McpCheckOptions): Promis
     env: { ...target.env, VIBEM_MCP_REQUEST: request, VIBEM_MCP_HOLD: String(Math.ceil(timeoutMs / 1000) + 5) },
     cwd: '/tmp',
     limits: { memoryMb: 1024, cpus: 1, pids: 512 },
-    labels: { 'vibem.kind': 'mcp-check', 'vibem.mcp': target.name },
+    labels: { ...managedLabels({ kind: 'mcp_install', createdBy: 'system' }), 'vibem.mcp': target.name },
   });
   const timer = setTimeout(() => void handle.stop(1000), timeoutMs);
   const stderr: string[] = [];

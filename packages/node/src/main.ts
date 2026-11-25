@@ -1,6 +1,9 @@
 import { hostname } from 'node:os';
 import { parseArgs } from 'node:util';
+import type { NodeInventory } from '@vibem/shared';
 import { NodeAgent, type WebSocketFactory } from './agent.js';
+import { DockerEngine } from './docker/engine.js';
+import { collectInventory } from './docker/inventory.js';
 import { loadNodeConfig, nodeConfigPath, nodeSpoolDir, saveNodeConfig } from './config.js';
 import { TranscriptSpool } from './spool.js';
 import { NodeDataDir, nodeDataDirPath } from './data-dir.js';
@@ -16,6 +19,8 @@ export interface NodeMainIO {
   connect?: WebSocketFactory;
   /** Resolves when the daemon should stop (SIGTERM/SIGINT in production). */
   stopSignal?: Promise<void>;
+  /** Inventory source (task 180); default: the local Docker engine. */
+  inventory?: () => Promise<NodeInventory>;
   /** Called with the running agent (tests). */
   onAgent?: (agent: NodeAgent) => void;
 }
@@ -97,6 +102,12 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       hello: () => nodeHello(),
       heartbeat: () => metrics.collect(),
       spool: new TranscriptSpool(nodeSpoolDir(io.env)),
+      inventory:
+        io.inventory ??
+        (
+          (engine) => () =>
+            collectInventory(engine)
+        )(new DockerEngine({ timeoutMs: 10_000 })),
       ...(io.connect ? { connect: io.connect } : {}),
       log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
       onState: (state) => io.err(`${new Date().toISOString()} state ${state}`),
