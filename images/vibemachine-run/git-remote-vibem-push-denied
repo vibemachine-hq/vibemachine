@@ -1,0 +1,8 @@
+#!/bin/sh
+# git remote helper behind the dead push URL `vibem-push-denied://<repo>/not-in-push_allow` (task 207): repos outside
+# the run's push_allow (or read-only/reference) get that URL, so `git push` ends here with a readable message.
+repo=${2#vibem-push-denied://}
+repo=${repo%%/*}
+echo "vibem: pushing '${repo:-this repo}' is not allowed in this run (not in push_allow, or read-only)." >&2
+echo "vibem: commit your work on the session branch; the node pushes vibem/* branches after the run." >&2
+exit 128

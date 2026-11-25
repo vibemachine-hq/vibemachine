@@ -108,6 +108,11 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     const denied = await runGit(p.dir, p.env, 'push');
     expect(denied.code).toBe(1);
     expect(denied.out).toMatch(/vibem-push-denied/);
+    // With the run image's remote helper on PATH the agent gets a readable reason (task 207).
+    const helperDir = join(import.meta.dirname, '..', '..', '..', 'images', 'vibemachine-run');
+    const readable = await runGit(p.dir, { ...p.env, PATH: `${helperDir}:${process.env.PATH}` }, 'push');
+    expect(readable.code).toBe(1);
+    expect(readable.out).toContain("vibem: pushing 'workspace' is not allowed in this run");
     const allowed = await runGit(join(p.dir, 'repo'), p.env, 'push');
     expect(allowed.code, allowed.out).toBe(0);
     expect(git(code, 'log', '--format=%s', '-1', 'vibem/run-R2')).toBe('work');
@@ -132,10 +137,11 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
         `${join(mirror, 'objects')}\n`,
       );
       expect(s.mounts).toEqual([
-        { source: s.dir, readonly: false },
-        { source: s.metaDir, readonly: true },
-        { source: mirror, readonly: true },
+        { source: s.dir, target: s.dir, readonly: false },
+        { source: s.metaDir, target: s.metaDir, readonly: true },
+        { source: mirror, target: mirror, readonly: true },
       ]);
+      expect(s.user).toBe(`${process.getuid!()}:${process.getgid!()}`);
     }
     expect(git(a.dir, 'rev-parse', 'origin/main')).toBe(git(ws, 'rev-parse', 'main'));
     git(a.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '-qam', 'A work');

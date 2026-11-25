@@ -25,6 +25,7 @@
 import { execFile } from 'node:child_process';
 import { chmod, lstat, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { RuntimeMount } from '@vibem/shared';
 
 /** Runs git; rejects with stderr on a non-zero exit. */
 export interface GitRunner {
@@ -102,12 +103,6 @@ export interface PreparedRepo {
   pushAllowed: boolean;
 }
 
-export interface WorkspaceMount {
-  /** Host path; mounted at the same path in the container. */
-  source: string;
-  readonly: boolean;
-}
-
 export interface PreparedWorkspace {
   sessionId: string;
   /** Workspace root (the run's working directory). */
@@ -115,7 +110,12 @@ export interface PreparedWorkspace {
   /** Session git config + credential helper (mount read-only). */
   metaDir: string;
   /** What the runtime mounts, each at its own path: the session repos (rw), meta and the mirrors (read-only). */
-  mounts: WorkspaceMount[];
+  mounts: RuntimeMount[];
+  /**
+   * `uid:gid` to run the container as: the owner of the session directory (the node user), so the run can write its
+   * repos (task 207). The run image's entrypoint gives an unknown uid a passwd entry and a writable HOME.
+   */
+  user: string;
   repos: PreparedRepo[];
   /** Env for git inside the run (plus `VIBEM_GIT_USER`/`VIBEM_GIT_TOKEN` from the master). */
   env: Record<string, string>;
@@ -230,10 +230,11 @@ export class WorkspaceManager {
       dir: ws,
       metaDir,
       mounts: [
-        { source: ws, readonly: false },
-        { source: metaDir, readonly: true },
-        ...mirrors.map((source) => ({ source, readonly: true })),
+        { source: ws, target: ws, readonly: false },
+        { source: metaDir, target: metaDir, readonly: true },
+        ...mirrors.map((source) => ({ source, target: source, readonly: true })),
       ],
+      user: await ownerOf(ws),
       repos: prepared,
       env: { GIT_CONFIG_GLOBAL: gitconfig, GIT_TERMINAL_PROMPT: '0' },
     };
@@ -395,6 +396,11 @@ async function assertPlainGitDir(gitDir: string, mirrorObjects: string): Promise
     const lines = (await readFile(altPath, 'utf8')).split('\n').filter((l) => l.trim());
     if (lines.some((l) => l !== mirrorObjects)) throw fail('alternates point outside the mirror');
   }
+}
+
+async function ownerOf(path: string): Promise<string> {
+  const st = await stat(path);
+  return `${st.uid}:${st.gid}`;
 }
 
 async function readState(path: string): Promise<SessionState | null> {

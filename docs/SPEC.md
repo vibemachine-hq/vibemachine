@@ -72,7 +72,10 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
 - **Run base image `vibemachine-run`** (multi-arch): git, Claude Code CLI, Codex CLI, Node 22, Python 3 + uv,
   Playwright + Chromium, common build tools, the `vibem` CLI, preinstalled default MCP servers. Projects extend it with
   `.vibemachine/Dockerfile` (in the workspace repo). Every tool is pinned by a build arg and listed in the image label
-  `io.vibemachine.versions`; the run user is `vibem` (uid 1000), workdir `/workspace`; one Chromium
+  `io.vibemachine.versions`; the default user is `vibem` (uid 1000), workdir `/workspace`, but the node starts runs
+  as **its own uid:gid** (owner of the session repos; the entrypoint gives an unknown uid a passwd entry via
+  nss_wrapper and a writable `HOME`, task 207); a push to a repo outside `push_allow` ends in the image's
+  `git-remote-vibem-push-denied` helper with a readable message; one Chromium
   (`/usr/local/bin/chromium`) serves Playwright and both browser MCPs (no Google Chrome on arm64).
 - `docker compose` with profiles: `master` (master+node by default), `node`, `gitea` (bundled Gitea),
   `proxy` (later: Caddy/TLS).
@@ -675,7 +678,7 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    git dir (plain directory, no `commondir`, alternates = the mirror only), imports the session branch into the
    mirror and pushes it to the remote URL from the master record — every node git call runs with
    `core.hooksPath=/dev/null` and `core.fsmonitor=false`. Runs mount the session `ws` (rw), `meta` and the mirrors
-   (ro), each at its own path (absolute paths in the alternates file).
+   (ro), each at its own path (absolute paths in the alternates file), as `PreparedWorkspace.user` (the node uid).
 7. **Full version stamping.** A run records the exact versions of everything that shaped it: provider + CLI version,
    model, effort, image digest (or host toolchain fingerprint), prompt-builder block versions + options hash, skills
    (name@version), MCP entries (name@version + tool allowlist), config snapshot hash, VibeMachine version. Queries

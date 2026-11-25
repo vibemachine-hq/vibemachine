@@ -93,14 +93,23 @@ RUN set -eu; \
     tar -xzf "${file}" gitea-mcp; \
     install -m 755 gitea-mcp /usr/local/bin/gitea-mcp; \
     rm -rf /tmp/*
+# Runs as any uid (task 207): the node starts containers as its own uid:gid; the entrypoint gives an unknown uid a
+# passwd entry (nss_wrapper) and a writable HOME. Dead push URLs end in a readable message (git-remote-vibem-push-denied).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libnss-wrapper \
+ && rm -rf /var/lib/apt/lists/*
+COPY --chmod=755 images/vibemachine-run/entrypoint.sh /usr/local/bin/vibem-run-entrypoint
+COPY --chmod=755 images/vibemachine-run/git-remote-vibem-push-denied /usr/local/bin/git-remote-vibem-push-denied
 # vibem CLI (talks to the master with the run token).
 COPY --from=build /out/cli /opt/vibem/cli
 RUN ln -s /opt/vibem/cli/dist/bin.js /usr/local/bin/vibem && chmod 755 /opt/vibem/cli/dist/bin.js
-# Non-root run user `vibem` (uid 1000, the image's `node` user renamed). Root runs are a per-project option (task 139).
+# Default run user `vibem` (uid 1000, the image's `node` user renamed); its home is writable for any run uid (sticky,
+# like /tmp). Root runs are a per-project option (task 139).
 RUN groupmod -n vibem node \
  && usermod -l vibem -d /home/vibem -m node \
+ && chmod 1777 /home/vibem \
  && mkdir -p /workspace && chown vibem:vibem /workspace
 USER vibem
 WORKDIR /workspace
-ENTRYPOINT ["/usr/bin/tini", "--"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/vibem-run-entrypoint"]
 CMD ["bash"]

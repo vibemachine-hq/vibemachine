@@ -1,0 +1,22 @@
+#!/bin/sh
+# Entrypoint of run containers (task 207). The node starts runs as its own uid:gid so the run can write its session
+# repos; that uid usually has no entry in /etc/passwd here. Give it one through nss_wrapper (ssh, whoami and
+# getpwuid() need it) and a writable HOME, then exec the command.
+uid=$(id -u)
+gid=$(id -g)
+if ! getent passwd "$uid" >/dev/null 2>&1; then
+  if [ -z "$HOME" ] || [ "$HOME" = / ] || ! [ -w "$HOME" ]; then
+    HOME=/home/vibem
+    [ -w "$HOME" ] || HOME=/tmp/vibem-home
+  fi
+  mkdir -p "$HOME" 2>/dev/null
+  nss=$(mktemp -d /tmp/vibem-nss.XXXXXX)
+  { cat /etc/passwd; echo "vibem-run:x:${uid}:${gid}:VibeMachine run:${HOME}:/bin/bash"; } >"$nss/passwd"
+  { cat /etc/group; getent group "$gid" >/dev/null 2>&1 || echo "vibem-run:x:${gid}:"; } >"$nss/group"
+  lib=$(find /usr/lib -name libnss_wrapper.so -print -quit 2>/dev/null)
+  if [ -n "$lib" ]; then
+    export LD_PRELOAD="${LD_PRELOAD:+$LD_PRELOAD:}$lib" NSS_WRAPPER_PASSWD="$nss/passwd" NSS_WRAPPER_GROUP="$nss/group"
+  fi
+  export HOME USER=vibem-run LOGNAME=vibem-run
+fi
+exec "$@"

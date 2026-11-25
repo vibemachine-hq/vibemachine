@@ -314,3 +314,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   disabled on every host git call. `WorkspaceManager.push` takes the session id; `PreparedWorkspace.projectDir` became
   `mounts`. Residual risk: single pack files inside the session `objects` dir are not checked for symlinks — the import
   only takes objects reachable from the run branch, so a run would need the SHA of a foreign object to pull it in. Per-worktree config (`extensions.worktreeConfig`) is no longer used.
+- 2026-11-25 (task 207): run containers run as the **node's uid:gid** (owner of the session repos, from
+  `PreparedWorkspace.user`) instead of the image user 1000, so runs can write their repos and the node can import
+  and delete what they wrote — no chown, no hard-coded uid. The run image entrypoint (`vibem-run-entrypoint`, after
+  tini) adds a passwd entry for an unknown uid through `libnss-wrapper` and points `HOME` at `/home/vibem` (now mode
+  1777); the user shows as `vibem-run`. The dead push URL `vibem-push-denied://<repo>/…` is served by a remote helper
+  in the image that prints why the push is refused and that the node pushes after the run.

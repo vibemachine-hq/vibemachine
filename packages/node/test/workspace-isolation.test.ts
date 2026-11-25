@@ -77,7 +77,7 @@ describe('workspace isolation against a hostile run (task 206)', () => {
     const { p, common, mirror } = await preparedRun();
     expect(common).toBe(join(p.dir, '.git'));
     expect(p.mounts.filter((m) => !m.readonly).map((m) => m.source)).toEqual([p.dir]);
-    expect(p.mounts).toContainEqual({ source: mirror, readonly: true });
+    expect(p.mounts).toContainEqual({ source: mirror, target: mirror, readonly: true });
   });
 
   it('hooks, fsmonitor and pack hooks planted by the run are not executed by the node push on the host', async () => {
