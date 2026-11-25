@@ -1,5 +1,6 @@
 import {
   API_PREFIX,
+  ARTIFACT_MAX_BYTES,
   PROTOCOL_VERSION,
   VERSION,
   buildOpenApi,
@@ -8,6 +9,7 @@ import {
   type OpenApiDocument,
   type VersionInfo,
 } from '@vibem/shared';
+import { join } from 'node:path';
 import websocket from '@fastify/websocket';
 import Fastify, {
   LogController,
@@ -20,6 +22,8 @@ import { randomBytes } from 'node:crypto';
 import { registerActivityRoutes } from './api/activity.js';
 import { registerHistoryRoutes } from './api/history.js';
 import { registerJobRoutes } from './api/jobs.js';
+import { registerArtifactRoutes } from './api/artifacts.js';
+import { ArtifactService, LocalArtifactStore } from './artifacts/index.js';
 import { registerRepoRoutes } from './api/repos.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { MilestoneService } from './milestones/index.js';
@@ -235,6 +239,13 @@ export async function buildApp({
     app.addHook('onReady', async () => outbox.start());
     app.addHook('onClose', async () => outbox.stop());
   }
+  // Artifacts (task 155): the registry's `artifacts` store (plugins) or the local one in the data dir.
+  const artifactStore =
+    registry.list('artifacts')[0] ??
+    new LocalArtifactStore(join(env.dataDir, 'artifacts'), { maxBytes: ARTIFACT_MAX_BYTES });
+  const artifactService = db
+    ? new ArtifactService({ repos: db.repos, store: artifactStore, ...(bus ? { events: bus } : {}), now })
+    : undefined;
   const jobs = db
     ? new JobService({
         db,
@@ -245,7 +256,7 @@ export async function buildApp({
       })
     : undefined;
   if (jobs && db) {
-    jobs.register('gc', gcRunner(db.repos, now));
+    jobs.register('gc', gcRunner(db.repos, now, artifactService));
     app.addHook('onReady', async () => jobs.start());
     app.addHook('onClose', async () => jobs.stop());
   }
@@ -389,6 +400,7 @@ export async function buildApp({
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);
       if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService);
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);
+      if (db && artifactService) await registerArtifactRoutes(api, { repos: db.repos }, artifactService);
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
       api.get('/health', async (): Promise<Health> => ({
         status: 'ok',

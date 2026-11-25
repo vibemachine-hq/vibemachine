@@ -17,6 +17,7 @@ import { repoRepository } from './repositories/repos.js';
 import { runRepository } from './repositories/runs.js';
 import { mcpCatalogRepository, scheduleRepository } from './repositories/schedules.js';
 import { usageRepository } from './repositories/usage.js';
+import { artifactRepository } from './repositories/artifacts.js';
 import {
   apiTokenRepository,
   configRepository,
@@ -80,6 +81,7 @@ export function createRepositories(base: RepoContext) {
     outboxCursors: outboxCursorRepository(ctx),
     jobs: jobRepository(ctx),
     usage: usageRepository(ctx),
+    artifacts: artifactRepository(ctx),
   };
 }
 

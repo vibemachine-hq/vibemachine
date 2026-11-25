@@ -5,6 +5,9 @@ export interface FakeIO extends CliIO {
   stdout: string[];
   stderr: string[];
   files: Map<string, { content: string; mode: number | undefined }>;
+  /** Binary files (readBytes/writeBytes) and raw stdout bytes. */
+  bytes: Map<string, Uint8Array>;
+  stdoutBytes: Uint8Array[];
   /** The fake clock (ms); `sleep` advances it instead of waiting. */
   clock: { now: number; slept: number[] };
 }
@@ -12,10 +15,26 @@ export interface FakeIO extends CliIO {
 /** In-memory IO for CLI tests: captured output, a fake file system, fixed stdin. */
 export function fakeIO(opts: { env?: Record<string, string>; stdin?: string; fetch?: FetchLike } = {}): FakeIO {
   const files = new Map<string, { content: string; mode: number | undefined }>();
+  const bytes = new Map<string, Uint8Array>();
   const io: FakeIO = {
     stdout: [],
     stderr: [],
     files,
+    bytes,
+    stdoutBytes: [],
+    readBytes: (path) => {
+      const b = bytes.get(path);
+      return b ? Promise.resolve(b) : Promise.reject(new Error(`ENOENT: ${path}`));
+    },
+    writeBytes: (path, data, o) => {
+      if (bytes.has(path) && !o?.overwrite) return Promise.reject(new Error(`EEXIST: ${path}`));
+      bytes.set(path, data);
+      return Promise.resolve();
+    },
+    writeStdout: (data) => {
+      io.stdoutBytes.push(data);
+      return Promise.resolve();
+    },
     clock: { now: 0, slept: [] },
     out: (line) => io.stdout.push(line),
     err: (line) => io.stderr.push(line),

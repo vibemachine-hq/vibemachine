@@ -156,7 +156,10 @@ const McpServerFields = z.object({
   command: z.string().min(1).max(500).nullable(),
   args: z.array(z.string().max(2000)).max(64),
   env: McpEnvMap,
-  url: z.url({ protocol: /^https?$/ }).max(2000).nullable(),
+  url: z
+    .url({ protocol: /^https?$/ })
+    .max(2000)
+    .nullable(),
   headers: McpHeaderMap,
   default_modes: z.array(WorkMode).max(8),
   enabled: z.boolean(),
@@ -191,7 +194,10 @@ export const McpImportRequest = named(
   'McpImportRequest',
   z
     .object({
-      text: z.string().min(1).max(256 * 1024),
+      text: z
+        .string()
+        .min(1)
+        .max(256 * 1024),
       format: z.enum(['claude', 'codex']).optional(),
       project: z.string().min(1).max(100).optional(),
       dry_run: z.boolean().default(true),

@@ -18,7 +18,7 @@ export interface RequestParts {
 }
 
 type TargetRepos = Pick<Repositories, 'projects' | 'tasks' | 'runs' | 'memory' | 'inbox'> &
-  Partial<Pick<Repositories, 'jobs'>>;
+  Partial<Pick<Repositories, 'jobs' | 'artifacts'>>;
 
 const str = (o: unknown, key: string): string | undefined => {
   const v = o && typeof o === 'object' ? (o as Record<string, unknown>)[key] : undefined;
@@ -30,7 +30,7 @@ const ofProject = (id: string | null | undefined): AccessTarget =>
 
 /**
  * Resolves the project a request targets from its path (`/projects/:id…`, `/tasks/:id…`, `/runs/:id…`,
- * `/memory/:id`, `/inbox/:id…`), else from `?project=` or a body `project_id`/`project`.
+ * `/memory/:id`, `/inbox/:id…`, `/jobs/:id…`, `/artifacts/:id…`), else from `?project=` or a body `project_id`/`project`.
  */
 export function resolveTarget(route: Pick<RouteDef, 'path'>, parts: RequestParts, repos: TargetRepos): AccessTarget {
   const id = str(parts.params, 'id');
@@ -49,6 +49,8 @@ export function resolveTarget(route: Pick<RouteDef, 'path'>, parts: RequestParts
         return ofProject(repos.inbox.get(id)?.project_id);
       case 'jobs':
         return ofProject(repos.jobs?.get(id)?.project_id);
+      case 'artifacts':
+        return ofProject(repos.artifacts?.get(id)?.project_id);
     }
   }
   const ref = str(parts.query, 'project') ?? str(parts.body, 'project_id') ?? str(parts.body, 'project');

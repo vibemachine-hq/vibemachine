@@ -1,0 +1,172 @@
+/**
+ * Artifacts (SPEC §17.5, task 155): upload of run outputs (streamed, capped per object and per run), metadata,
+ * content and retention. An artifact belongs to its run's project and is linked to the run's tasks plus the tasks
+ * named on upload; after its kind's retention (`ARTIFACT_RETENTION_DAYS`) the `gc` job removes it unless a linked task
+ * is still open (not done/cancelled).
+ */
+import {
+  ARTIFACT_RETENTION_DAYS,
+  ARTIFACT_RUN_MAX_BYTES,
+  type Artifact,
+  type ArtifactKind,
+  type ArtifactStore,
+} from '@vibem/shared';
+import type { Grant } from '../auth/tokens.js';
+import type { Repositories } from '../db/index.js';
+import type { ArtifactRecord } from '../db/repositories/artifacts.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+import { ArtifactTooLargeError } from './local-store.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Task statuses that no longer keep artifacts. */
+const CLOSED = new Set(['done', 'cancelled']);
+/** Mime types: `type/subtype` with optional parameters, no control characters. */
+const MIME = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+(?:\s*;\s*[a-z0-9-]+=[a-z0-9._"-]+)*$/i;
+
+export interface ArtifactUpload {
+  runId: string;
+  name: string;
+  kind: ArtifactKind;
+  mime: string | undefined;
+  tasks: string[];
+  data: AsyncIterable<Uint8Array>;
+  /** Content-Length when the client sent one (checked before reading). */
+  length?: number;
+  grant: Grant;
+  actor: string;
+}
+
+export interface ArtifactServiceOptions {
+  repos: Pick<Repositories, 'artifacts' | 'runs' | 'tasks'>;
+  store: ArtifactStore;
+  events?: EventBus;
+  now?: () => number;
+  runMaxBytes?: number;
+}
+
+export class ArtifactService {
+  private readonly now: () => number;
+
+  constructor(private readonly opts: ArtifactServiceOptions) {
+    this.now = opts.now ?? Date.now;
+  }
+
+  private get repos() {
+    return this.opts.repos;
+  }
+
+  async upload(input: ArtifactUpload): Promise<Artifact> {
+    const run = this.repos.runs.get(input.runId);
+    if (!run) throw HttpError.notFound('run not found');
+    // Run tokens upload for their own run, nodes for runs placed on them (controllers are confined by the guard).
+    if (input.grant.kind === 'run' && input.grant.run !== run.id) {
+      throw new HttpError(403, 'forbidden', 'run tokens may only upload artifacts of their own run');
+    }
+    if (input.grant.kind === 'node' && run.node_id !== input.grant.node) throw HttpError.notFound('run not found');
+    const mime = (input.mime ?? 'application/octet-stream').trim();
+    if (!MIME.test(mime) || mime.length > 200) throw HttpError.badRequest('Content-Type must be a mime type');
+    const taskIds = new Set(run.task_ids);
+    for (const ref of input.tasks) {
+      const task = this.repos.tasks.resolve(ref);
+      if (!task || task.project_id !== run.project_id)
+        throw HttpError.badRequest(`task ${ref} not found in the run's project`);
+      taskIds.add(task.id);
+    }
+    const max = this.opts.store.capabilities.maxBytes;
+    const remaining = (this.opts.runMaxBytes ?? ARTIFACT_RUN_MAX_BYTES) - this.repos.artifacts.runBytes(run.id);
+    const limit = Math.min(max, remaining);
+    if (limit <= 0)
+      throw tooLarge(`the run's artifacts reached ${this.opts.runMaxBytes ?? ARTIFACT_RUN_MAX_BYTES} bytes`);
+    if (input.length !== undefined && input.length > limit) throw tooLarge(`artifact larger than ${limit} bytes`);
+    let stored;
+    try {
+      stored = await this.opts.store.put({
+        key: `${run.id}/${input.name}`,
+        mime,
+        data: input.data,
+        maxBytes: limit,
+      });
+    } catch (err) {
+      if (err instanceof ArtifactTooLargeError) throw tooLarge(`artifact larger than ${limit} bytes`);
+      throw err;
+    }
+    const createdAt = this.now();
+    const record = this.repos.artifacts.create({
+      project_id: run.project_id,
+      run_id: run.id,
+      task_ids: [...taskIds],
+      kind: input.kind,
+      name: input.name,
+      mime,
+      size: stored.size,
+      sha256: stored.sha256,
+      store_ref: stored.storeRef,
+      created_by: input.actor,
+      expires_at: new Date(createdAt + ARTIFACT_RETENTION_DAYS[input.kind] * DAY_MS).toISOString(),
+    });
+    this.opts.events?.publish({
+      type: 'artifact.created',
+      actor: input.actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      summary: `artifact ${record.name} (${record.kind}, ${record.size} bytes)`,
+      data: { artifact_id: record.id, kind: record.kind, name: record.name, size: record.size },
+    });
+    return this.repos.artifacts.publicFields(record);
+  }
+
+  /** The record, or 404 (also for a confined caller of another project). */
+  load(id: string, ownProject: string | null = null): ArtifactRecord {
+    const a = this.repos.artifacts.get(id);
+    if (!a || (ownProject !== null && a.project_id !== ownProject)) throw HttpError.notFound('artifact not found');
+    return a;
+  }
+
+  async content(record: ArtifactRecord): Promise<AsyncIterable<Uint8Array>> {
+    const data = await this.opts.store.get(record.store_ref);
+    if (!data) throw HttpError.notFound('artifact content is missing from the store');
+    return data;
+  }
+
+  async delete(id: string, actor: string): Promise<void> {
+    const a = this.load(id);
+    await this.opts.store.delete(a.store_ref);
+    this.repos.artifacts.delete(a.id);
+    this.opts.events?.publish({
+      type: 'artifact.deleted',
+      actor,
+      project_id: a.project_id,
+      summary: `artifact ${a.name} removed`,
+      data: { artifact_id: a.id },
+    });
+  }
+
+  /**
+   * Retention (`gc` job): removes artifacts past `expires_at` whose linked tasks are all closed (or gone). Returns
+   * what it removed and how many were kept for open tasks.
+   */
+  async gc(): Promise<{ removed: number; bytes: number; kept_for_open_tasks: number }> {
+    const at = new Date(this.now()).toISOString();
+    let removed = 0;
+    let bytes = 0;
+    let kept = 0;
+    for (const a of this.repos.artifacts.expired(at, 10_000)) {
+      const open = a.task_ids.some((id) => {
+        const t = this.repos.tasks.resolve(id);
+        return t !== undefined && !CLOSED.has(t.status);
+      });
+      if (open) {
+        kept++;
+        continue;
+      }
+      await this.opts.store.delete(a.store_ref);
+      this.repos.artifacts.delete(a.id);
+      removed++;
+      bytes += a.size;
+    }
+    return { removed, bytes, kept_for_open_tasks: kept };
+  }
+}
+
+const tooLarge = (message: string) => new HttpError(413, 'bad_request', message, { reason: 'too_large' });

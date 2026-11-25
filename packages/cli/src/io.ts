@@ -11,6 +11,13 @@ export interface CliIO {
   readFile(path: string): Promise<string>;
   writeFile(path: string, content: string, mode?: number): Promise<void>;
   fetch?: FetchLike;
+  /** Binary files (artifacts, task 155). */
+  readBytes?(path: string): Promise<Uint8Array>;
+  writeBytes?(path: string, data: Uint8Array, opts?: { overwrite?: boolean }): Promise<void>;
+  /** Writes raw bytes to stdout (`vibem artifact get <id> -o -`). */
+  writeStdout?(data: Uint8Array): Promise<void>;
+  /** WHATWG fetch for binary bodies (default: the global fetch). */
+  rawFetch?: typeof fetch;
   /** Host name for token names (`vibem login`). */
   hostname(): string;
   /** Waits `ms` (polling loops such as `vibem gc --wait`); default a real timer. */
@@ -41,6 +48,12 @@ export async function processIO(): Promise<CliIO> {
       if (mode !== undefined) await fs.chmod(p, mode);
     },
     fetch: nodeFetch,
+    readBytes: (p) => fs.readFile(p),
+    writeBytes: async (p, data, opts) => {
+      await fs.writeFile(p, data, { mode: 0o644, flag: opts?.overwrite ? 'w' : 'wx' });
+    },
+    writeStdout: (data) =>
+      new Promise<void>((resolve, reject) => process.stdout.write(data, (err) => (err ? reject(err) : resolve()))),
     hostname: () => os.hostname(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now(),

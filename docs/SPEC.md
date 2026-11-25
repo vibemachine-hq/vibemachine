@@ -705,6 +705,12 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    retention}`; uploaded by nodes (streamed, size-capped per run), stored via `ArtifactStore` (local FS on the master
    first; S3/MinIO-compatible later), listed/viewed in run and task pages, `vibem artifact add|ls|get`; retention
    rules per kind (keep artifacts of open tasks).
+   Implemented (task 155): `POST /runs/:id/artifacts` streams the raw body into the store (`LocalArtifactStore`:
+   `<data>/artifacts/<yyyy-mm>/<uuid>`, 0600, sha256 while writing; 100 MiB per artifact, 1 GiB per run), links the
+   run's tasks plus `?task=`, and sets `expires_at` from the kind's retention (`ARTIFACT_RETENTION_DAYS`); the `gc`
+   job removes expired artifacts whose linked tasks are all done/cancelled. Content is served with `nosniff`, a
+   sandbox CSP and active types (HTML, SVG, XML, JS, PDF) only as attachments. A store registered as `artifacts`
+   extension replaces the local one.
 6. **Worktree per run.** The node keeps one bare/mirror clone per repo per project and creates a **separate session
    repo per run** (and per chat/takeover) on `vibem/run-<id>`; removed after merge/retention. No two sessions share a
    working directory or a git dir, which makes parallel runs (M9), chats and takeover safe. Layout (tasks 35, 154,

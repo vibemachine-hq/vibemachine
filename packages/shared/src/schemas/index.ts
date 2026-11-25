@@ -24,3 +24,4 @@ export * from './config-doc.js';
 export * from './event-payloads.js';
 export * from './search.js';
 export * from './inventory.js';
+export * from './artifact.js';

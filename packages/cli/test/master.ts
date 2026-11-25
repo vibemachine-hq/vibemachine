@@ -1,4 +1,7 @@
 // A real master for CLI e2e tests: in-memory DB, fake git provider, listening on a free test port (3101–3119).
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { buildApp } from '../../master/src/app.js';
 import { TokenService } from '../../master/src/auth/tokens.js';
 import type { MasterDatabase } from '../../master/src/db/index.js';
@@ -26,8 +29,10 @@ export async function startTestMaster(): Promise<TestMaster> {
   const db = memoryDb();
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner', name: 'test owner' }).secret;
+  // Files the master writes (artifacts) go to a throwaway data dir, never into the repo.
+  const dataDir = await mkdtemp(join(tmpdir(), 'vibem-cli-master-'));
   const app = await buildApp({
-    env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_SETUP_CODE: TEST_SETUP_CODE }),
+    env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_SETUP_CODE: TEST_SETUP_CODE, VIBEM_DATA_DIR: dataDir }),
     logger: createLogger({ level: 'silent', redactor: new Redactor() }),
     db,
     tokens,
@@ -53,6 +58,7 @@ export async function startTestMaster(): Promise<TestMaster> {
     close: async () => {
       await app.close();
       db.close();
+      await rm(dataDir, { recursive: true, force: true });
     },
   };
 }

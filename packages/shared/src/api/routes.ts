@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { Account } from '../schemas/account.js';
 import { AuthMe, AuthPasswordBody, AuthSetupBody } from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, Ulid } from '../schemas/common.js';
+import { Artifact, ArtifactListQuery, ArtifactUploadQuery } from '../schemas/artifact.js';
 import { described } from '../schemas/registry.js';
 import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
 import {
@@ -106,6 +107,7 @@ const O = 'owner';
 const C = 'controller';
 const CG = 'global_controller';
 const R = 'run';
+const N = 'node';
 const PUBLIC = 'public';
 
 /**
@@ -916,6 +918,56 @@ export const routes = defineRoutes({
     scopes: [O, C],
     query: UsageQuery,
     response: UsageReport,
+  },
+
+  // ── Artifacts (SPEC §17.5) ──────────────────────────────────────────────
+  uploadArtifact: {
+    method: 'POST',
+    path: '/runs/:id/artifacts',
+    summary:
+      'Upload an artifact of a run: the raw body is the content, Content-Type its mime type (run tokens: own run; nodes: runs placed on them)',
+    tags: ['artifacts'],
+    scopes: [O, C, R, N],
+    params: IdParams,
+    query: ArtifactUploadQuery,
+    response: Artifact,
+    status: 201,
+  },
+  listArtifacts: {
+    method: 'GET',
+    path: '/artifacts',
+    summary: 'List artifacts (filter by project, run, task, kind)',
+    tags: ['artifacts'],
+    scopes: [O, C, R],
+    query: ArtifactListQuery,
+    response: listOf(Artifact),
+  },
+  getArtifact: {
+    method: 'GET',
+    path: '/artifacts/:id',
+    summary: 'Artifact metadata',
+    tags: ['artifacts'],
+    scopes: [O, C, R],
+    params: IdParams,
+    response: Artifact,
+  },
+  getArtifactContent: {
+    method: 'GET',
+    path: '/artifacts/:id/content',
+    summary: 'Artifact content (its mime type; HTML/SVG are sent as attachments, sandboxed)',
+    tags: ['artifacts'],
+    scopes: [O, C, R],
+    params: IdParams,
+    response: z.string().describe('binary content'),
+  },
+  deleteArtifact: {
+    method: 'DELETE',
+    path: '/artifacts/:id',
+    summary: 'Remove an artifact',
+    tags: ['artifacts'],
+    scopes: [O],
+    params: IdParams,
+    response: OkResponse,
   },
 
   // ── MCP (SPEC §13) ────────────────────────────────────────────────────────

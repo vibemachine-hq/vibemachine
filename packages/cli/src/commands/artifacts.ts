@@ -1,0 +1,188 @@
+// Artifact commands (SPEC §17.5, API.md "Artifacts"; task 155): upload run outputs, list, show, download, remove.
+// Upload and download move raw bytes, so they use the IO's binary helpers and WHATWG fetch instead of the JSON client.
+import { API_PREFIX, ApiError } from '@vibem/shared/light';
+import type { Artifact } from '@vibem/shared';
+import { UsageError, type Command } from '../command.js';
+import type { Context } from '../context.js';
+import { detail, line, oneLine } from '../output.js';
+import { bytes } from './containers.js';
+
+const KINDS = ['screenshot', 'test_report', 'coverage', 'log', 'build', 'diff', 'other'];
+
+/** Mime type by file extension (the server stores what we send; unknown → octet-stream). */
+const MIME: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  txt: 'text/plain',
+  log: 'text/plain',
+  md: 'text/markdown',
+  json: 'application/json',
+  xml: 'application/xml',
+  html: 'text/html',
+  csv: 'text/csv',
+  diff: 'text/x-diff',
+  patch: 'text/x-diff',
+  pdf: 'application/pdf',
+  zip: 'application/zip',
+  gz: 'application/gzip',
+  tgz: 'application/gzip',
+};
+
+/** Kind guessed from the file name when `--kind` is not given. */
+function guessKind(name: string): string {
+  if (/\.(png|jpe?g|gif|webp)$/i.test(name)) return 'screenshot';
+  if (/junit|\.xml$/i.test(name)) return 'test_report';
+  if (/coverage|lcov/i.test(name)) return 'coverage';
+  if (/\.(log|txt)$/i.test(name)) return 'log';
+  if (/\.(diff|patch)$/i.test(name)) return 'diff';
+  return 'other';
+}
+
+const artifactLine = (a: Artifact) =>
+  line(a.id, a.kind, oneLine(a.name, 80), bytes(a.size), a.run_id ? `run ${a.run_id}` : '', a.created_at);
+
+/** A raw request with the CLI's credentials; API errors become `ApiError` like the JSON client's. */
+async function raw(ctx: Context, method: string, path: string, init: { body?: Uint8Array; type?: string } = {}) {
+  const f = ctx.io.rawFetch ?? fetch;
+  const res = await f(`${ctx.settings.api.replace(/\/+$/, '')}${API_PREFIX}${path}`, {
+    method,
+    headers: {
+      ...(ctx.settings.token ? { authorization: `Bearer ${ctx.settings.token}` } : {}),
+      ...(init.type ? { 'content-type': init.type } : {}),
+      'user-agent': 'vibem-cli',
+      'x-request-id': ctx.invocation,
+    },
+    ...(init.body ? { body: init.body } : {}),
+  }).catch((err: unknown) => {
+    throw new ApiError(0, 'network_error', `cannot reach ${ctx.settings.api}: ${(err as Error).message}`);
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as {
+      error?: { code?: string; message?: string; details?: unknown };
+    };
+    throw new ApiError(
+      res.status,
+      body.error?.code ?? 'error',
+      body.error?.message ?? res.statusText,
+      body.error?.details,
+    );
+  }
+  return res;
+}
+
+export const artifactCommands: Command[] = [
+  {
+    path: ['artifact', 'add'],
+    summary: 'upload a file as an artifact of a run (default run: $VIBEM_RUN_ID inside a run)',
+    args: [{ name: 'file', required: true }],
+    options: {
+      run: { type: 'string', value: '<run-id>', description: 'the run (default $VIBEM_RUN_ID)' },
+      kind: { type: 'string', value: '<kind>', description: `${KINDS.join('|')} (default: from the file name)` },
+      name: { type: 'string', value: '<name>', description: 'artifact name (default: the file name)' },
+      task: { type: 'string', multiple: true, value: '<KEY>', description: 'also link this task (repeatable)' },
+      mime: { type: 'string', value: '<type>', description: 'content type (default: from the extension)' },
+    },
+    async run(ctx) {
+      const file = ctx.arg('file') as string;
+      const run = ctx.str('run') ?? ctx.io.env.VIBEM_RUN_ID;
+      if (!run) throw new UsageError('no run: pass --run <id> (or run inside a run with $VIBEM_RUN_ID)', ctx.command);
+      const name = ctx.str('name') ?? file.split(/[\\/]/).pop() ?? file;
+      const kind = ctx.str('kind') ?? guessKind(name);
+      if (!KINDS.includes(kind)) throw new UsageError(`--kind must be one of ${KINDS.join(', ')}`, ctx.command);
+      if (!ctx.io.readBytes) throw new UsageError('this CLI build cannot read binary files', ctx.command);
+      const data = await ctx.io.readBytes(file);
+      const ext = /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() ?? '';
+      const query = new URLSearchParams({ name, kind });
+      for (const t of ctx.strs('task')) query.append('task', t);
+      const res = await raw(ctx, 'POST', `/runs/${encodeURIComponent(run)}/artifacts?${query.toString()}`, {
+        body: data,
+        type: ctx.str('mime') ?? MIME[ext] ?? 'application/octet-stream',
+      });
+      const a = (await res.json()) as Artifact;
+      ctx.print(a, () => [`${a.id}  ${a.kind}  ${a.name}  ${bytes(a.size)}  sha256 ${a.sha256.slice(0, 16)}…`]);
+    },
+  },
+  {
+    path: ['artifact', 'ls'],
+    summary: 'list artifacts (of a run, a project or a task)',
+    list: true,
+    options: {
+      run: { type: 'string', value: '<run-id>', description: 'only this run' },
+      project: { type: 'string', value: '<slug>', description: 'only this project' },
+      task: { type: 'string', value: '<KEY>', description: 'only artifacts linked to this task' },
+    },
+    async run(ctx) {
+      const extra = {
+        ...(ctx.str('run') ? { run: ctx.str('run') } : {}),
+        ...(ctx.str('project') ? { project: ctx.str('project') } : {}),
+        ...(ctx.str('task') ? { task: ctx.str('task') } : {}),
+      };
+      await ctx.list((query) => ctx.call('listArtifacts', { query: query as never }), artifactLine, extra);
+    },
+  },
+  {
+    path: ['artifact', 'show'],
+    summary: "show an artifact's metadata",
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const a = await ctx.call('getArtifact', { params: { id: ctx.arg('id') as string } });
+      ctx.print(a, () =>
+        detail([
+          ['artifact', `${a.name} (${a.id})`],
+          ['kind', a.kind],
+          ['mime', a.mime],
+          ['size', bytes(a.size)],
+          ['sha256', a.sha256],
+          ['run', a.run_id],
+          ['tasks', a.task_ids],
+          ['created', `${a.created_at} by ${a.created_by}`],
+          ['expires', a.expires_at],
+        ]),
+      );
+    },
+  },
+  {
+    path: ['artifact', 'get'],
+    summary: 'download an artifact (to ./<name>, -o <file>, or -o - for stdout)',
+    args: [{ name: 'id', required: true }],
+    options: {
+      output: { type: 'string', short: 'o', value: '<file>', description: 'target file, - for stdout' },
+      force: { type: 'boolean', description: 'overwrite an existing file' },
+    },
+    async run(ctx) {
+      const id = ctx.arg('id') as string;
+      const meta = await ctx.call('getArtifact', { params: { id } });
+      const res = await raw(ctx, 'GET', `/artifacts/${encodeURIComponent(meta.id)}/content`);
+      const data = new Uint8Array(await res.arrayBuffer());
+      const target = ctx.str('output') ?? meta.name;
+      if (target === '-') {
+        if (!ctx.io.writeStdout) throw new UsageError('this CLI build cannot write binary output', ctx.command);
+        await ctx.io.writeStdout(data);
+        return;
+      }
+      if (!ctx.io.writeBytes) throw new UsageError('this CLI build cannot write binary files', ctx.command);
+      try {
+        await ctx.io.writeBytes(target, data, { overwrite: ctx.flag('force') });
+      } catch (err) {
+        if (/EEXIST/.test((err as Error).message)) {
+          throw new UsageError(`${target} exists: pass --force or -o <file>`, ctx.command);
+        }
+        throw err;
+      }
+      ctx.print({ ...meta, file: target }, () => [`saved ${target} (${bytes(data.byteLength)})`]);
+    },
+  },
+  {
+    path: ['artifact', 'rm'],
+    summary: 'remove an artifact',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      await ctx.call('deleteArtifact', { params: { id: ctx.arg('id') as string } });
+      ctx.print({ ok: true }, () => [`removed ${ctx.arg('id') as string}`]);
+    },
+  },
+];

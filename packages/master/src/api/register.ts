@@ -40,14 +40,15 @@ export type RouteHandler<R extends RouteDef> = (
 
 export interface RegisterDeps {
   repos: Pick<Repositories, 'projects' | 'tasks' | 'runs' | 'memory' | 'inbox'> &
-    Partial<Pick<Repositories, 'idempotency' | 'jobs'>>;
+    Partial<Pick<Repositories, 'idempotency' | 'jobs' | 'artifacts'>>;
 }
 
 /**
  * POST routes where `Idempotency-Key` is ignored: the response carries a one-time secret that must never be stored
  * (a retried token create may mint a second token; revoke the extra one).
  */
-const NOT_IDEMPOTENT = new Set<string>(['createToken', 'createNodeJoinToken', 'joinNode']);
+// `uploadArtifact`: the body is a stream (not fingerprinted, not replayable).
+const NOT_IDEMPOTENT = new Set<string>(['createToken', 'createNodeJoinToken', 'joinNode', 'uploadArtifact']);
 const IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,255}$/;
 /** Keys being executed right now (per repository instance): a concurrent duplicate gets 409. */
 const inflight = new WeakMap<object, Set<string>>();

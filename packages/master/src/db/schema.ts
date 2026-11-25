@@ -23,6 +23,7 @@ import {
 } from 'drizzle-orm/sqlite-core';
 import type {
   AccountKind,
+  ArtifactKind,
   McpInstall,
   AccountState,
   DeviceKind,
@@ -641,5 +642,33 @@ export const usageBuckets = sqliteTable(
   (t) => [
     primaryKey({ columns: [t.minute, t.project_id, t.account_id, t.provider, t.model] }),
     index('usage_buckets_minute_ix').on(t.minute),
+  ],
+);
+
+/** SPEC §17.5 (task 155): run outputs; the content lives in the `ArtifactStore` under `store_ref`. */
+export const artifacts = sqliteTable(
+  'artifacts',
+  {
+    id: text('id').primaryKey(),
+    version: ver(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    run_id: text('run_id'),
+    task_ids: json<string[]>('task_ids').notNull(),
+    kind: text('kind').$type<ArtifactKind>().notNull(),
+    name: text('name').notNull(),
+    mime: text('mime').notNull(),
+    size: integer('size').notNull(),
+    sha256: text('sha256').notNull(),
+    store_ref: text('store_ref').notNull(),
+    created_at: text('created_at').notNull(),
+    created_by: text('created_by').notNull(),
+    expires_at: text('expires_at').notNull(),
+  },
+  (t) => [
+    index('artifacts_project_idx').on(t.project_id, t.created_at),
+    index('artifacts_run_idx').on(t.run_id),
+    index('artifacts_expires_idx').on(t.expires_at),
   ],
 );

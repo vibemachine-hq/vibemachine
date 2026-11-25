@@ -13,6 +13,8 @@ export interface ArtifactPut {
   key: string;
   mime: string;
   data: AsyncIterable<Uint8Array> | Uint8Array;
+  /** A lower limit than `capabilities.maxBytes` for this object (e.g. what is left of a run's quota). */
+  maxBytes?: number;
 }
 
 export interface StoredArtifact {

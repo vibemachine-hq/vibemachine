@@ -11,8 +11,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export function gcRunner(
   repos: Pick<Repositories, 'idempotency' | 'history' | 'config'>,
   now: () => number = Date.now,
+  /** Artifact retention (task 155). */
+  artifacts?: { gc(): Promise<{ removed: number; bytes: number; kept_for_open_tasks: number }> },
 ): JobRunner {
-  return ({ progress, log, signal }) => {
+  return async ({ progress, log, signal }) => {
     signal.throwIfAborted();
     progress(10, 'idempotency keys');
     const purged = repos.idempotency.purgeExpired();
@@ -34,7 +36,19 @@ export function gcRunner(
       history[entity] = repos.history.purge(entity, before);
       log(`${entity} history older than ${days} days removed: ${history[entity]}`);
     }
+    let artifactsResult: { removed: number; bytes: number; kept_for_open_tasks: number } | undefined;
+    if (artifacts) {
+      progress(75, 'artifacts');
+      artifactsResult = await artifacts.gc();
+      log(
+        `expired artifacts removed: ${artifactsResult.removed} (${artifactsResult.bytes} bytes), kept for open tasks: ${artifactsResult.kept_for_open_tasks}`,
+      );
+    }
     progress(100, 'done');
-    return Promise.resolve({ idempotency_keys_purged: purged, history_purged: history });
+    return {
+      idempotency_keys_purged: purged,
+      history_purged: history,
+      ...(artifactsResult ? { artifacts: artifactsResult } : {}),
+    };
   };
 }
