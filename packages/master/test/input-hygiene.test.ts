@@ -1,6 +1,6 @@
 // Input hygiene found by the testing session 2026-11-25 (5): free-text names/titles accept control characters
 // (task 125). Names are printed one per line by the CLI and read in terminals by agents and the owner.
-import { ApiTokenCreate, BodyText, InboxCreate, NameText, TitleText } from '@vibem/shared';
+import { ApiTokenCreate, BodyText, InboxAnswerRequest, InboxCreate, NameText, TitleText } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -47,7 +47,7 @@ describe('free-text control characters (task 125)', () => {
   });
 
   // Testing session 2026-11-25 (9): POST /inbox accepted ESC/NUL in options → 201.
-  it.fails('rejects control characters in inbox options (task 190)', () => {
+  it('rejects control characters in inbox options, default, gate and answers (task 190)', () => {
     for (const s of CONTROL) {
       const opt = (o: object) => ({ type: 'question', title: 'q', options: [{ key: 'a', label: 'A', ...o }] });
       expect(InboxCreate.safeParse(opt({ key: s })).success, `key ${JSON.stringify(s)}`).toBe(false);
@@ -60,6 +60,20 @@ describe('free-text control characters (task 125)', () => {
         options: [{ key: 'a', label: 'A', description: '\u001b[2J' }],
       }).success,
     ).toBe(false);
+    expect(InboxCreate.safeParse({ type: 'approval', title: 'q', gate: 'deploy\u001b[2J' }).success, 'gate').toBe(
+      false,
+    );
+    expect(InboxAnswerRequest.safeParse({ text: 'ok\u001b[2J' }).success, 'answer text').toBe(false);
+    expect(InboxAnswerRequest.safeParse({ option: 'a\u0000' }).success, 'answer option').toBe(false);
+    expect(InboxAnswerRequest.safeParse({ text: 'line 1\nline 2' }).success, 'multi-line answer').toBe(true);
+    expect(
+      InboxCreate.safeParse({
+        type: 'question',
+        title: 'q',
+        options: [{ key: 'a', label: 'A', description: 'multi\nline' }],
+        default: 'a',
+      }).success,
+    ).toBe(true);
   });
 
   it('rejects terminal escape sequences in long bodies (task 125)', () => {

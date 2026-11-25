@@ -40,7 +40,9 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
   `Set-Cookie: vibem_session` (Max-Age 30 d).
 - Free-text limits (→ 400 `validation_failed`): names (project, token) ≤ 100 chars, titles (task, milestone, inbox,
   memory) ≤ 200, bodies (descriptions, acceptance items, notes, comments, context, handoff, assumptions) ≤ 65 536,
-  labels (task labels, requirement label keys/values, device names) ≤ 50 chars and ≤ 50 per task, model names ≤ 100.
+  labels (task labels, requirement label keys/values, device names, inbox option keys, defaults, gates and answer
+  options) ≤ 50 chars and ≤ 50 per task, inbox option labels ≤ 200, option descriptions and answer texts are bodies,
+  ≤ 50 options per inbox item, model names ≤ 100.
   Names, titles, labels and model names must not contain control characters (C0 incl. CR/LF/ESC/NUL, DEL, C1,
   U+2028/2029) or bidi controls (U+202A–202E, U+2066–2069); bodies allow tab, LF and CR only.
 - Token creation returns the secret once: `{token, secret}`. Scopes: `owner`, `controller:global`,

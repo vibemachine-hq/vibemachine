@@ -1,5 +1,15 @@
 import { z } from 'zod';
-import { BodyText, NonEmptyString, TitleText, QueryFlag, TaskRef, Timestamp, Ulid, Version } from './common.js';
+import {
+  BodyText,
+  LabelText,
+  NonEmptyString,
+  TitleText,
+  QueryFlag,
+  TaskRef,
+  Timestamp,
+  Ulid,
+  Version,
+} from './common.js';
 import { listQuery } from '../api/list.js';
 import { named } from './registry.js';
 
@@ -34,6 +44,19 @@ export const InboxOption = named(
   }),
 );
 export type InboxOption = z.infer<typeof InboxOption>;
+
+/**
+ * An option as sent to `POST /inbox` (task 190): options are printed by `vibem inbox ls/show` and the UI and are
+ * written by agents, so key and label are one-line text without control characters, the description a body.
+ */
+export const InboxOptionInput = named(
+  'InboxOptionInput',
+  z.object({
+    key: LabelText,
+    label: TitleText,
+    description: BodyText.optional(),
+  }),
+);
 
 export const InboxAnswer = named(
   'InboxAnswer',
@@ -96,14 +119,14 @@ export const InboxCreate = named(
       project_id: Ulid.nullable().optional(),
       title: TitleText,
       context: BodyText.optional(),
-      options: z.array(InboxOption).optional(),
+      options: z.array(InboxOptionInput).max(50).optional(),
       /** Key of the default option (stored as `default_option`). */
-      default: z.string().optional(),
+      default: LabelText.optional(),
       urgency: Urgency.optional(),
       blocking: z.boolean().optional(),
       task_ids: z.array(TaskRef).optional(),
       /** Required for `approval` items. */
-      gate: z.string().optional(),
+      gate: LabelText.optional(),
     })
     .refine((v) => v.default === undefined || (v.options ?? []).some((o) => o.key === v.default), {
       message: 'default must be the key of one of the options',
@@ -121,8 +144,8 @@ export const InboxAnswerRequest = named(
   'InboxAnswerRequest',
   z
     .object({
-      option: z.string().optional(),
-      text: z.string().optional(),
+      option: LabelText.optional(),
+      text: BodyText.optional(),
     })
     .refine((v) => v.option !== undefined || (v.text !== undefined && v.text.trim() !== ''), {
       message: 'option or text is required',
