@@ -3,8 +3,11 @@ import {
   BodyText,
   NonEmptyString,
   TEXT_LIMITS,
+  lineText,
   TitleText,
-  StringMap,
+  LabelMap,
+  LabelText,
+  LINE_CONTROL_CHARS,
   TaskKey,
   TaskRef,
   Timestamp,
@@ -53,17 +56,29 @@ export const TaskPriority = z.int().min(0).max(3);
 export const TaskRequirements = named(
   'TaskRequirements',
   z.object({
-    labels: StringMap.optional(),
-    devices: z.array(z.string()).optional(),
+    labels: LabelMap.optional(),
+    devices: z.array(LabelText).max(TEXT_LIMITS.labels).optional(),
   }),
 );
 export type TaskRequirements = z.infer<typeof TaskRequirements>;
 
 /** Optional model override per work mode. */
-export const ModelOverride = named('ModelOverride', z.partialRecord(WorkMode, z.string()));
+export const ModelOverride = named('ModelOverride', z.partialRecord(WorkMode, lineText(TEXT_LIMITS.name)));
 export type ModelOverride = z.infer<typeof ModelOverride>;
 
 export const DEFAULT_MAX_ATTEMPTS = 3;
+
+/** Task labels: one-line, at most 50 characters each and 50 per task (task 129). */
+export const TaskLabels = z
+  .array(
+    // Blank entries are allowed and dropped by the master (labels are trimmed, empty ones removed).
+    z
+      .string()
+      .trim()
+      .max(TEXT_LIMITS.label)
+      .refine((l) => !LINE_CONTROL_CHARS.test(l), { message: 'Must not contain control characters' }),
+  )
+  .max(TEXT_LIMITS.labels);
 
 export const Task = named(
   'Task',
@@ -120,7 +135,7 @@ export const TaskCreate = named(
     milestone_id: Ulid.nullable().optional(),
     parent_id: TaskRef.nullable().optional(),
     depends_on: z.array(TaskRef).optional(),
-    labels: z.array(z.string()).optional(),
+    labels: TaskLabels.optional(),
     mode: TaskMode.optional(),
     requirements: TaskRequirements.optional(),
     model_override: ModelOverride.optional(),
@@ -143,7 +158,7 @@ export const TaskPatch = named(
       milestone_id: Ulid.nullable(),
       parent_id: TaskRef.nullable(),
       depends_on: z.array(TaskRef),
-      labels: z.array(z.string()),
+      labels: TaskLabels,
       mode: TaskMode,
       requirements: TaskRequirements,
       model_override: ModelOverride,
@@ -164,7 +179,10 @@ export const TaskActionBody = named('TaskActionBody', z.object({ note: BodyText.
 export type TaskActionBody = z.input<typeof TaskActionBody>;
 
 /** `POST /tasks/:id/handoff` and `POST /tasks/:id/assumptions` */
-export const TextBody = named('TextBody', z.object({ text: NonEmptyString.max(TEXT_LIMITS.body) }));
+export const TextBody = named(
+  'TextBody',
+  z.object({ text: BodyText.refine((t) => t.trim().length > 0, { message: 'Must not be empty' }) }),
+);
 export type TextBody = z.input<typeof TextBody>;
 
 /** `GET /projects/:id/tasks` */

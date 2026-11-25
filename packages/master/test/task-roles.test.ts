@@ -1,4 +1,4 @@
-// Bugs found by testing session 2026-11-25 (6), pinned with it.fails until fixed:
+// Bugs found by testing session 2026-11-25 (6), fixed in the next dev session:
 // - task 126: run tokens can PATCH owner-only task fields and create tasks with any `source`
 // - task 127: stale inbox items stay open after the task leaves `blocked` / `verified`
 // - task 128: bulk create op reported as failed although the task was created; duplicate `ref` aliases
@@ -64,7 +64,7 @@ const openInbox = (taskId: string) =>
   mdb.repos.inbox.list({}).filter((i) => i.status === 'open' && i.task_ids.includes(taskId));
 
 describe('run role rules on task fields (task 126)', () => {
-  it.fails('a dev run cannot switch off owner_review or raise max_attempts', async () => {
+  it('a dev run cannot switch off owner_review or raise max_attempts', async () => {
     const dev = runToken('dev');
     const t = await add({ title: 'gated', owner_review: true, max_attempts: 2 });
     const r = await call<Task>('PATCH', `/tasks/${t.key}`, { owner_review: false, max_attempts: 999 }, dev);
@@ -73,7 +73,7 @@ describe('run role rules on task fields (task 126)', () => {
     expect(after).toMatchObject({ owner_review: true, max_attempts: 2 });
   });
 
-  it.fails('run-created tasks get source agent (dev) / test (test run) whatever the body says', async () => {
+  it('run-created tasks get source agent (dev) / test (test run) whatever the body says', async () => {
     const dev = runToken('dev');
     for (const source of ['test', 'project:other', 'external:github']) {
       const r = await call<Task>('POST', '/projects/sync-music/tasks', { title: 'x', source }, dev);
@@ -84,7 +84,7 @@ describe('run role rules on task fields (task 126)', () => {
 });
 
 describe('inbox items follow the task (task 127)', () => {
-  it.fails('owner reopen of a blocked task resolves its blocked inbox item', async () => {
+  it('owner reopen of a blocked task resolves its blocked inbox item', async () => {
     const t = await add({ title: 'b' });
     expect((await act(t.key, 'block', owner, 'need creds')).status).toBe(200);
     expect(openInbox(t.id)).toHaveLength(1);
@@ -92,7 +92,7 @@ describe('inbox items follow the task (task 127)', () => {
     expect(openInbox(t.id)).toHaveLength(0);
   });
 
-  it.fails('a test run rejecting a verified task resolves the approval item', async () => {
+  it('a test run rejecting a verified task resolves the approval item', async () => {
     const test = runToken('test');
     const t = await add({ title: 'v', owner_review: true });
     await act(t.key, 'start');
@@ -105,7 +105,7 @@ describe('inbox items follow the task (task 127)', () => {
 });
 
 describe('bulk op atomicity (task 128)', () => {
-  it.fails('a create op whose forward dependency fails creates nothing', async () => {
+  it('a create op whose forward dependency fails creates nothing', async () => {
     const ops = [
       { op: 'create', project_id: project.id, ref: 'C1', task: { title: 'c1', depends_on: ['C2'] } },
       { op: 'create', project_id: project.id, ref: 'C2', task: { title: 'c2', depends_on: ['C1'] } },
@@ -119,7 +119,7 @@ describe('bulk op atomicity (task 128)', () => {
     expect(list).toHaveLength(1);
   });
 
-  it.fails('a duplicate ref alias in one request is rejected', async () => {
+  it('a duplicate ref alias in one request is rejected', async () => {
     const ops = [
       { op: 'create', project_id: project.id, ref: 'X', task: { title: 'first' } },
       { op: 'create', project_id: project.id, ref: 'X', task: { title: 'second' } },
@@ -130,14 +130,14 @@ describe('bulk op atomicity (task 128)', () => {
 });
 
 describe('free-text hygiene beyond names/titles/bodies (task 129)', () => {
-  it.fails('labels reject control characters and are length-limited', async () => {
+  it('labels reject control characters and are length-limited', async () => {
     const r1 = await call('POST', '/projects/sync-music/tasks', { title: 't', labels: ['a\u001b[31mred'] });
     expect(r1.status).toBe(400);
     const r2 = await call('POST', '/projects/sync-music/tasks', { title: 't', labels: ['x'.repeat(5000)] });
     expect(r2.status).toBe(400);
   });
 
-  it.fails('handoff and assumption texts reject escape sequences like other bodies', async () => {
+  it('handoff and assumption texts reject escape sequences like other bodies', async () => {
     const dev = runToken('dev');
     const t = await add({ title: 't' });
     expect((await call('POST', `/tasks/${t.key}/handoff`, { text: 'x\u001b[2J' }, dev)).status).toBe(400);
@@ -146,7 +146,7 @@ describe('free-text hygiene beyond names/titles/bodies (task 129)', () => {
 });
 
 describe('repo paths (task 130)', () => {
-  it.fails('rejects repo paths inside .git and nested repo paths', async () => {
+  it('rejects repo paths inside .git and nested repo paths', async () => {
     for (const repos of [
       [{ name: 'code', role: 'code', path: '.git' }],
       [{ name: 'code', role: 'code', path: '.git/hooks' }],

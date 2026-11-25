@@ -172,6 +172,32 @@ export class ProjectService {
   }
 }
 
+/** Workspace directories no repo may live in (case-insensitive first segment). */
+const RESERVED_TOP = ['.vibemachine'];
+
+/**
+ * Why a code/reference repo path is not acceptable inside a workspace, or null when it is (task 130): it must be a
+ * plain relative path, no segment may be `.git` (a clone there corrupts the workspace repo or plants git hooks), it
+ * may not sit in a reserved directory, and it may neither equal nor contain/sit inside another repo path (nested
+ * clones show up as untracked files of the outer one). Comparison is case-insensitive (case-folding filesystems).
+ * Shared by project creation and the repos API.
+ */
+export function repoPathProblem(path: string, others: readonly string[]): string | null {
+  if (!REPO_PATH_PATTERN.test(path)) return 'path must be a relative path inside the workspace';
+  const segments = path.toLowerCase().split('/');
+  if (segments.includes('.git')) return 'path must not contain a .git directory';
+  if (RESERVED_TOP.includes(segments[0] ?? '')) return `path ${path} is reserved by VibeMachine`;
+  const lower = path.toLowerCase();
+  for (const other of others) {
+    const o = other.toLowerCase();
+    if (o === lower) return `path ${path} is used twice`;
+    if (lower.startsWith(`${o}/`) || o.startsWith(`${lower}/`)) {
+      return `path ${path} overlaps the repo path ${other} (nested repos are not allowed)`;
+    }
+  }
+  return null;
+}
+
 /** Repos of a new project: the given ones plus a workspace repo when none is listed. */
 function planRepos(input: RepoCreate[]): PlannedRepo[] {
   const out: PlannedRepo[] = [];
@@ -197,10 +223,8 @@ function planRepos(input: RepoCreate[]): PlannedRepo[] {
       }
     } else {
       const path = r.path ?? r.name;
-      if (!REPO_PATH_PATTERN.test(path)) {
-        throw new HttpError(400, 'validation_failed', `${where}: path must be a relative path inside the workspace`);
-      }
-      if (paths.has(path)) throw new HttpError(400, 'validation_failed', `${where}: path ${path} is used twice`);
+      const problem = repoPathProblem(path, [...paths]);
+      if (problem) throw new HttpError(400, 'validation_failed', `${where}: ${problem}`);
       paths.add(path);
     }
     if (role === 'reference' && !r.remote) {

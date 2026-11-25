@@ -39,14 +39,15 @@ export const StringMap = z.record(z.string(), z.string());
 export const NonEmptyString = z.string().trim().min(1);
 
 /** Input length limits for free text (task 124): names, titles and long bodies (descriptions, notes). */
-export const TEXT_LIMITS = { name: 100, title: 200, body: 65_536 } as const;
+export const TEXT_LIMITS = { name: 100, title: 200, body: 65_536, label: 50, labels: 50 } as const;
 /**
  * Control characters that must never be stored in one-line text (task 125): C0 (incl. NUL, ESC, CR/LF, BEL), DEL,
- * C1 (incl. CSI U+009B) and the Unicode line/paragraph separators. Names and titles are printed one per line by the
- * CLI and read in terminals; an escape sequence could rewrite the terminal.
+ * C1 (incl. CSI U+009B), the Unicode line/paragraph separators and the bidi embedding/override/isolate controls
+ * (U+202A–202E, U+2066–2069, task 129). Names and titles are printed one per line by the CLI and read in terminals;
+ * an escape sequence could rewrite the terminal, a bidi override could disguise the text.
  */
 // eslint-disable-next-line no-control-regex
-export const LINE_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+export const LINE_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
 /** Control characters rejected in multi-line bodies: as above, but tab, LF and CR are allowed. */
 // eslint-disable-next-line no-control-regex
 export const BODY_CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
@@ -61,6 +62,13 @@ export function lineText(max: number) {
 export const NameText = lineText(TEXT_LIMITS.name);
 /** Non-empty one-line title (task, milestone, inbox item). */
 export const TitleText = lineText(TEXT_LIMITS.title);
+/** Short one-line label (task labels, requirement label keys/values, device names, model names). */
+export const LabelText = lineText(TEXT_LIMITS.label);
+/** Label map with one-line keys and values, at most 50 entries (task requirements). */
+export const LabelMap = z
+  .record(LabelText, LabelText)
+  .refine((m) => Object.keys(m).length <= TEXT_LIMITS.labels, { message: `At most ${TEXT_LIMITS.labels} entries` });
+
 /** Long free text (descriptions, notes, definition of done); tab/LF/CR allowed, other control characters not. */
 export const BodyText = z
   .string()

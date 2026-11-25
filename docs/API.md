@@ -25,9 +25,10 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
   `VIBEM_PUBLIC_HOSTS` name (otherwise the request is anonymous). A session whose expiry slides gets a fresh
   `Set-Cookie: vibem_session` (Max-Age 30 d).
 - Free-text limits (→ 400 `validation_failed`): names (project, token) ≤ 100 chars, titles (task, milestone, inbox,
-  memory) ≤ 200, bodies (descriptions, acceptance items, notes, comments, context) ≤ 65 536.
-  Names and titles must not contain control characters (C0 incl. CR/LF/ESC/NUL, DEL, C1, U+2028/2029); bodies
-  allow tab, LF and CR only.
+  memory) ≤ 200, bodies (descriptions, acceptance items, notes, comments, context, handoff, assumptions) ≤ 65 536,
+  labels (task labels, requirement label keys/values, device names) ≤ 50 chars and ≤ 50 per task, model names ≤ 100.
+  Names, titles, labels and model names must not contain control characters (C0 incl. CR/LF/ESC/NUL, DEL, C1,
+  U+2028/2029) or bidi controls (U+202A–202E, U+2066–2069); bodies allow tab, LF and CR only.
 - Token creation returns the secret once: `{token, secret}`. Scopes: `owner`, `controller:global`,
   `controller:<project id|slug>` (stored as the ULID), `run:<id>` (dies when the run ends), `node:<id>`, `join`. `GET tasks/next` returns `{task | null, answers}`.
 - Scope letters map to `owner` (O), `controller` / `global_controller` (C), `run` (R), `node` (N), `public` (any).
@@ -46,7 +47,8 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | PUT | /projects/:id/prompts/:name `{body}` | O C, R if agent_editable | `vibem prompt edit` |
 | POST | /projects/:id/prompts/:name/revert `{version}` | O C | `vibem prompt revert` |
 
-- `POST /projects`: 201 with the project; 400 for an unknown `template` or invalid `repos` (names, paths, two
+- `POST /projects`: 201 with the project; 400 for an unknown `template` or invalid `repos` (names, paths — no `.git`
+  segment, not under `.vibemachine/`, no path equal to/inside another repo path, case-insensitive —, two
   workspace repos, reference repo without remote); 409 when `key_prefix` is taken or a remote repo with the derived
   name already exists; 503 `unavailable` when the git provider fails (nothing is left behind). Slug/repo rules: SPEC
   §4.1. Project controllers list/see only their project; status actions → 409 `invalid_transition` when not allowed.
@@ -75,13 +77,20 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
   attempts+1, note becomes the handoff; at `max_attempts` → blocked + `blocked` inbox item · `block` → blocked +
   `blocked` inbox item (note = context) · `reopen` any other status (incl. backlog) → ready · `cancel` open → cancelled.
   Illegal move → 409 `invalid_transition`; action not allowed for the run's mode → 403 (merge/chat runs act like dev
-  runs). Run-created tasks get `source: agent` (test runs: `test`); only the owner may set `source: owner`.
+  runs). Run-created tasks get `source: agent` (test runs: `test`) whatever the body says; only the owner may set
+  `source: owner`. Runs may not change `owner_review`, `max_attempts`, `mode`, `model_override` or `requirements` of
+  an existing task (403); on create they may not set `max_attempts` above the default 3 or a `model_override`.
+- Inbox items follow their task: when a task leaves `blocked` (or is blocked again) its open `blocked` items, and
+  when it leaves `verified` its open `approval` items, become `resolved` (`inbox.resolved` event) in the same
+  transaction — at most one open `blocked` item per task.
 - `depends_on` may reference tasks of any project (no self-dependency, no cycles → 400); `parent_id` and
   `milestone_id` must belong to the same project. Deleting a task removes it from other tasks' `depends_on` and
   detaches its subtasks; keys are never reused.
 - `POST /tasks/bulk` (≤ 1000 ops): ops run in order and independently (`results[i].ok`, `error.code`); a create op
   may carry `ref` (alias, e.g. an external id) that other ops in the request use as `id`, `depends_on` or
-  `parent_id`; dependencies on aliases created later are applied after all ops. Project controllers only reach their
+  `parent_id`; dependencies on aliases created later are applied after all ops — if they fail, the created task is
+  deleted again and the op reports `ok: false` (a failed op never leaves a task behind). A `ref` repeated in one
+  request → that op fails with `validation_failed`. Project controllers only reach their
   project (others → `not_found` per op).
 
 ## Runs

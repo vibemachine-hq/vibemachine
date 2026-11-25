@@ -1,14 +1,15 @@
-import type {
-  InboxItem,
-  RunMode,
-  Task,
-  TaskAction,
-  TaskBulkOp,
-  TaskBulkResult,
-  TaskCreate,
-  TaskListQuery,
-  TaskPatch,
-  TaskStatus,
+import {
+  DEFAULT_MAX_ATTEMPTS,
+  type InboxItem,
+  type RunMode,
+  type Task,
+  type TaskAction,
+  type TaskBulkOp,
+  type TaskBulkResult,
+  type TaskCreate,
+  type TaskListQuery,
+  type TaskPatch,
+  type TaskStatus,
 } from '@vibem/shared';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
@@ -59,6 +60,12 @@ const OWNER_DONE_FROM: readonly TaskStatus[] = [
 ];
 
 type ParsedCreate = TaskCreate & { title: string };
+
+/**
+ * Fields only the owner or a controller may change on an existing task (task 126): they gate the owner review, the
+ * attempt budget, which kind of run picks the task and what it costs. A run changing them gets 403.
+ */
+const RUN_LOCKED_FIELDS = ['owner_review', 'max_attempts', 'mode', 'model_override', 'requirements'] as const;
 
 /**
  * Tasks (SPEC §4.3): CRUD with dependency/parent/milestone validation, the status machine with role rules,
@@ -116,9 +123,21 @@ export class TaskService {
   }
 
   create(projectId: string, input: ParsedCreate, who: TaskActor, aliases?: Map<string, string>): Task {
-    const source = input.source ?? defaultSource(who);
-    if (who.kind !== 'owner' && source === 'owner') {
+    // Run-created tasks always carry the run's source (API.md); the body cannot spoof it (task 126).
+    const source = who.kind === 'run' ? defaultSource(who) : (input.source ?? defaultSource(who));
+    if (who.kind !== 'owner' && (source === 'owner' || input.source === 'owner')) {
       throw new HttpError(400, 'validation_failed', 'only the owner can create tasks with source "owner"');
+    }
+    if (who.kind === 'run') {
+      // A run may tighten the gates of a task it files, never loosen them or choose its model.
+      if (input.max_attempts !== undefined && input.max_attempts > DEFAULT_MAX_ATTEMPTS) {
+        throw new HttpError(403, 'forbidden', `a run cannot set max_attempts above ${DEFAULT_MAX_ATTEMPTS}`, {
+          field: 'max_attempts',
+        });
+      }
+      if (input.model_override !== undefined && Object.keys(input.model_override).length > 0) {
+        throw new HttpError(403, 'forbidden', 'a run cannot set model_override', { field: 'model_override' });
+      }
     }
     const task = this.opts.db.transaction(() => {
       const depends_on = this.resolveDeps(projectId, input.depends_on ?? [], undefined, aliases);
@@ -150,6 +169,12 @@ export class TaskService {
   }
 
   update(task: Task, patch: TaskPatch, who: TaskActor, aliases?: Map<string, string>): Task {
+    if (who.kind === 'run') {
+      const locked = RUN_LOCKED_FIELDS.filter((k) => patch[k] !== undefined);
+      if (locked.length > 0) {
+        throw new HttpError(403, 'forbidden', `a run cannot change ${locked.join(', ')}`, { fields: locked });
+      }
+    }
     const updated = this.opts.db.transaction(() => {
       const values: Parameters<Repos['tasks']['update']>[1] = {};
       for (const k of ['title', 'description', 'acceptance', 'type', 'priority', 'mode', 'requirements'] as const) {
@@ -214,63 +239,26 @@ export class TaskService {
 
     const now = new Date().toISOString();
     const created: InboxItem[] = [];
+    const resolved: InboxItem[] = [];
     const updated =
       this.opts.db.transaction(() => {
-        const repos = this.repos;
-        switch (action) {
-          case 'start':
-            return repos.tasks.update(task.id, {
-              status: 'in_progress',
-              started_at: task.started_at ?? now,
-              waiting_on: null,
-            });
-          case 'review':
-            return repos.tasks.update(task.id, { status: 'review' });
-          case 'verify': {
-            if (!task.owner_review) return repos.tasks.update(task.id, { status: 'done', done_at: now });
-            created.push(
-              repos.inbox.create({
-                project_id: task.project_id,
-                type: 'approval',
-                title: `Approve ${task.key}: ${task.title}`.slice(0, 200),
-                context: note ?? 'The test run verified the acceptance criteria; owner review is required.',
-                options: [
-                  { key: 'approve', label: 'Approve (done)' },
-                  { key: 'reject', label: 'Reject (back to ready)' },
-                ],
-                default_option: 'approve',
-                task_ids: [task.id],
-                ...(who.kind === 'run' ? { run_id: who.runId } : {}),
-                created_by: who.actor,
-              }),
-            );
-            return repos.tasks.update(task.id, { status: 'verified' });
-          }
-          case 'done':
-            return repos.tasks.update(task.id, { status: 'done', done_at: now, waiting_on: null });
-          case 'reject': {
-            const attempts = task.attempts + 1;
-            const handoff = note ? `Rejected (attempt ${attempts}): ${note}` : task.handoff;
-            if (attempts >= task.max_attempts) {
-              created.push(
-                this.blockedItem(
-                  task,
-                  who,
-                  `Rejected ${attempts} times (max ${task.max_attempts}).${note ? ` Last rejection: ${note}` : ''}`,
-                ),
-              );
-              return repos.tasks.update(task.id, { status: 'blocked', attempts, handoff });
-            }
-            return repos.tasks.update(task.id, { status: 'ready', attempts, handoff });
-          }
-          case 'block':
-            created.push(this.blockedItem(task, who, note ?? 'Blocked without a note.'));
-            return repos.tasks.update(task.id, { status: 'blocked' });
-          case 'reopen':
-            return repos.tasks.update(task.id, { status: 'ready', done_at: null, waiting_on: null });
-          case 'cancel':
-            return repos.tasks.update(task.id, { status: 'cancelled', waiting_on: null });
+        const next = this.applyAction(task, action, who, now, created, note);
+        // Inbox items follow the task (task 127): a `blocked` item lives while the task is blocked, an `approval`
+        // item while it is verified. Leaving that status (or blocking again) resolves the old items.
+        const stale = this.repos.inbox
+          .list({ project_id: task.project_id, status: 'open' })
+          .filter(
+            (i) =>
+              i.task_ids.includes(task.id) &&
+              !created.some((c) => c.id === i.id) &&
+              ((i.type === 'blocked' && (next?.status !== 'blocked' || action === 'block')) ||
+                (i.type === 'approval' && i.gate === null && next?.status !== 'verified')),
+          );
+        for (const i of stale) {
+          const r = this.repos.inbox.update(i.id, { status: 'resolved' });
+          if (r) resolved.push(r);
         }
+        return next;
       }) ?? task;
 
     this.publish('task.updated', updated, who, `${task.key}: ${from} → ${updated.status} (${action})`, {
@@ -279,6 +267,15 @@ export class TaskService {
       to: updated.status,
       ...(note ? { note } : {}),
     });
+    for (const item of resolved) {
+      this.opts.events?.publish({
+        type: 'inbox.resolved',
+        project_id: item.project_id,
+        actor: who.actor,
+        summary: `${item.title} (resolved: ${task.key} is ${updated.status})`,
+        data: item,
+      });
+    }
     for (const item of created) {
       this.opts.events?.publish({
         type: 'inbox.created',
@@ -289,6 +286,71 @@ export class TaskService {
       });
     }
     return updated;
+  }
+
+  private applyAction(
+    task: Task,
+    action: TaskAction,
+    who: TaskActor,
+    now: string,
+    created: InboxItem[],
+    note: string | undefined,
+  ): Task | undefined {
+    const repos = this.repos;
+    switch (action) {
+      case 'start':
+        return repos.tasks.update(task.id, {
+          status: 'in_progress',
+          started_at: task.started_at ?? now,
+          waiting_on: null,
+        });
+      case 'review':
+        return repos.tasks.update(task.id, { status: 'review' });
+      case 'verify': {
+        if (!task.owner_review) return repos.tasks.update(task.id, { status: 'done', done_at: now });
+        created.push(
+          repos.inbox.create({
+            project_id: task.project_id,
+            type: 'approval',
+            title: `Approve ${task.key}: ${task.title}`.slice(0, 200),
+            context: note ?? 'The test run verified the acceptance criteria; owner review is required.',
+            options: [
+              { key: 'approve', label: 'Approve (done)' },
+              { key: 'reject', label: 'Reject (back to ready)' },
+            ],
+            default_option: 'approve',
+            task_ids: [task.id],
+            ...(who.kind === 'run' ? { run_id: who.runId } : {}),
+            created_by: who.actor,
+          }),
+        );
+        return repos.tasks.update(task.id, { status: 'verified' });
+      }
+      case 'done':
+        return repos.tasks.update(task.id, { status: 'done', done_at: now, waiting_on: null });
+      case 'reject': {
+        const attempts = task.attempts + 1;
+        const handoff = note ? `Rejected (attempt ${attempts}): ${note}` : task.handoff;
+        if (attempts >= task.max_attempts) {
+          created.push(
+            this.blockedItem(
+              task,
+              who,
+              `Rejected ${attempts} times (max ${task.max_attempts}).${note ? ` Last rejection: ${note}` : ''}`,
+            ),
+          );
+          return repos.tasks.update(task.id, { status: 'blocked', attempts, handoff });
+        }
+        return repos.tasks.update(task.id, { status: 'ready', attempts, handoff });
+      }
+      case 'block':
+        created.push(this.blockedItem(task, who, note ?? 'Blocked without a note.'));
+        return repos.tasks.update(task.id, { status: 'blocked' });
+      case 'reopen':
+        return repos.tasks.update(task.id, { status: 'ready', done_at: null, waiting_on: null });
+      case 'cancel':
+        return repos.tasks.update(task.id, { status: 'cancelled', waiting_on: null });
+    }
   }
 
   handoff(task: Task, text: string, who: TaskActor): Task {
@@ -314,6 +376,7 @@ export class TaskService {
     // Dependencies on aliases created later in the request are applied after all ops (forward references).
     const pending = new Set(ops.flatMap((op) => (op.op === 'create' && op.ref ? [op.ref] : [])));
     const deferred: { index: number; taskId: string; refs: string[] }[] = [];
+    const seenRefs = new Set<string>();
     ops.forEach((op, index) => {
       try {
         const confine = (projectId: string) => {
@@ -332,6 +395,11 @@ export class TaskService {
             const project = this.repos.projects.get(op.project_id);
             if (!project || (own !== null && project.id !== own)) throw HttpError.notFound('project not found');
             confine(project.id);
+            // A ref names one task per request; rebinding it would retarget later ops silently (task 128).
+            if (op.ref && seenRefs.has(op.ref)) {
+              throw new HttpError(400, 'validation_failed', `duplicate ref ${op.ref} in this request`);
+            }
+            if (op.ref) seenRefs.add(op.ref);
             const deps = op.task.depends_on ?? [];
             const later = deps.filter((d) => pending.has(d) && !aliases.has(d));
             const input = { ...op.task, depends_on: deps.filter((d) => !later.includes(d)) } as ParsedCreate;
@@ -368,7 +436,9 @@ export class TaskService {
         results[d.index] = { ...result, task: updated };
       } catch (err) {
         if (!(err instanceof HttpError)) throw err;
-        results[d.index] = { index: d.index, ok: false, task, error: { code: err.code, message: err.message } };
+        // A failed op leaves nothing behind (task 128): roll the create back so a client can retry failed ops.
+        this.delete(task, who);
+        results[d.index] = { index: d.index, ok: false, error: { code: err.code, message: err.message } };
       }
     }
     return { results };
