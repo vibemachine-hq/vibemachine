@@ -29,7 +29,7 @@ import { registerRepoRoutes } from './api/repos.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { AccountService } from './accounts/index.js';
-import { RunService } from './runs/index.js';
+import { NodeRunDispatcher, RunService } from './runs/index.js';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { InboxService } from './inbox/index.js';
@@ -338,6 +338,9 @@ export async function buildApp({
                             },
                           ]
                         : []),
+                      // Run token and identity (task 268); `runDispatcher` exists by the time a node asks.
+                      (run: { id: string; project_id: string; node_id: string }): Record<string, string> =>
+                        runDispatcher ? runDispatcher.sessionEnv(run) : {},
                       // Provider auth of the run's account (vault-backed accounts, task 41).
                       ...(accountService
                         ? [
@@ -379,6 +382,26 @@ export async function buildApp({
         ...(nodeService ? { connectedNodes: () => nodeService.connectedNodes() } : {}),
       })
     : undefined;
+  // Runs on nodes (task 268): run.start/run.stop, run.status/run.exit reports, run token in the session env.
+  const runDispatcher: NodeRunDispatcher | undefined =
+    db && nodeService && runService && tokenService
+      ? new NodeRunDispatcher({
+          repos: db.repos,
+          nodes: nodeService,
+          runs: runService,
+          tokens: tokenService,
+          redactor,
+          now,
+          ...(bus ? { events: bus } : {}),
+        })
+      : undefined;
+  if (runDispatcher && runService && nodeService) {
+    runService.setDispatcher(runDispatcher);
+    nodeService.runReports = {
+      status: (nodeId, msg) => runDispatcher.onStatus(nodeId, msg),
+      exit: (nodeId, msg) => runDispatcher.onExit(nodeId, msg),
+    };
+  }
   if (nodeService && mcpService) mcpService.nodes = nodeService;
   if (nodeService && db && jobs) {
     // `docker.prune` (task 247): removals go through the same authorised, audited path as manual actions.

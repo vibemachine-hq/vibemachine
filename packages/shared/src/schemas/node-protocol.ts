@@ -268,6 +268,90 @@ export const NodeRunMonitorMessage = z.object({
 });
 export type NodeRunMonitorMessage = z.infer<typeof NodeRunMonitorMessage>;
 
+// ── Runs (protocol 7, task 268) ───────────────────────────────────────────────
+
+/** A repo of the run's workspace as the node clones it (no credentials: those come with the session secrets). */
+export const RunStartRepo = z.object({
+  name: z.string().min(1).max(200),
+  role: z.enum(['workspace', 'code', 'reference']),
+  remote: z.string().max(4096),
+  path: z.string().max(1024),
+  default_branch: z.string().max(255),
+  merge_to: z.string().max(255),
+  readonly: z.boolean(),
+  push_allow: z.array(z.string().max(255)).max(100),
+  push_deny: z.array(z.string().max(255)).max(100),
+});
+export type RunStartRepo = z.infer<typeof RunStartRepo>;
+
+/**
+ * Master → node: start the run's session (answered by `command.result` once the node accepted it; the session then
+ * reports `run.status` and `run.exit`). Carries no secrets: the node fetches the session env (run token, account
+ * credential, vault secrets) with `secrets.request`, which has its own channel rules (task 214).
+ */
+export const NodeRunStartMessage = z.object({
+  type: z.literal('run.start'),
+  request_id: z.string().min(1).max(64),
+  run: z.object({
+    id: Ulid,
+    project_id: Ulid,
+    project_slug: z.string().min(1).max(64),
+    mode: z.enum(['dev', 'test', 'merge', 'controller', 'chat']),
+    provider: z.enum(['claude', 'codex']),
+    model: z.string().min(1).max(200),
+    effort: z.string().min(1).max(32),
+    as_root: z.boolean(),
+    prompt: z.string().max(200_000),
+    resume_session: z.string().max(200).nullable(),
+    branch: z.string().min(1).max(255),
+    max_run_minutes: z
+      .int()
+      .min(1)
+      .max(24 * 60),
+    resources: z.object({ mem_limit_mb: z.int().min(64), cpus: z.number().positive(), pids: z.int().min(16) }),
+    network: z.object({
+      policy: z.enum(['full', 'allowlist', 'none']),
+      allow: z.array(z.string().max(255)).max(500),
+    }),
+    /** Node-local login (`accounts/<id>/`, mounted under a single-writer lease) or null (vault credential / none). */
+    account: z.object({ id: z.string().min(1).max(64), node_login: z.boolean() }).nullable(),
+    repos: z.array(RunStartRepo).max(50),
+  }),
+});
+export type NodeRunStartMessage = z.infer<typeof NodeRunStartMessage>;
+
+/** Master → node: stop the run's session (SIGINT, then kill after the grace period); answered by `command.result`. */
+export const NodeRunStopMessage = z.object({
+  type: z.literal('run.stop'),
+  request_id: z.string().min(1).max(64),
+  run_id: Ulid,
+  reason: z.string().max(500),
+});
+export type NodeRunStopMessage = z.infer<typeof NodeRunStopMessage>;
+
+/** Node → master: the run's container is up (`running`). */
+export const NodeRunStatusMessage = z.object({
+  type: z.literal('run.status'),
+  run_id: Ulid,
+  status: z.literal('running'),
+  at: Timestamp,
+  image: z.string().max(500).nullable(),
+});
+export type NodeRunStatusMessage = z.infer<typeof NodeRunStatusMessage>;
+
+/** Node → master: the session ended; `outcome` is the node's reading of exit code + the adapter's events. */
+export const NodeRunExitMessage = z.object({
+  type: z.literal('run.exit'),
+  run_id: Ulid,
+  outcome: z.enum(['succeeded', 'failed', 'stopped', 'limited']),
+  reason: z.string().max(2000),
+  exit_code: z.int().nullable(),
+  oom: z.boolean(),
+  killed: z.boolean(),
+  at: Timestamp,
+});
+export type NodeRunExitMessage = z.infer<typeof NodeRunExitMessage>;
+
 /** Node → master: the outcome of a node command (`accounts.wipe`: `{removed: [ids], busy: [ids]}`). */
 export const NodeCommandResultMessage = z.object({
   type: z.literal('command.result'),
@@ -362,6 +446,8 @@ export const NodeToMasterMessage = z.discriminatedUnion('type', [
   NodeDockerResultMessage,
   NodeSecretsRequestMessage,
   NodeCommandResultMessage,
+  NodeRunStatusMessage,
+  NodeRunExitMessage,
   TunnelResponseMessage,
   TunnelDataMessage,
   TunnelEndMessage,
@@ -392,6 +478,8 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeDiskGcMessage,
   NodeMcpCheckMessage,
   NodeRunMonitorMessage,
+  NodeRunStartMessage,
+  NodeRunStopMessage,
   TunnelOpenMessage,
   TunnelDataMessage,
   TunnelEndMessage,

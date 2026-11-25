@@ -1,0 +1,157 @@
+// Node run dispatch (task 268): run.start payload, run.status/run.exit reports, run token in the session env.
+import type { NodeRunStartMessage, Project, Run } from '@vibem/shared';
+import { Redactor } from '@vibem/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { NodeRunDispatcher } from './dispatch.js';
+import { RunService } from './service.js';
+
+let mdb: MasterDatabase;
+let events: EventBus;
+let tokens: TokenService;
+let project: Project;
+let sent: { node: string; run: NodeRunStartMessage['run'] }[];
+let stops: string[];
+let dispatcher: NodeRunDispatcher;
+let runs: RunService;
+let nodeId: string;
+const redactor = new Redactor();
+
+beforeEach(() => {
+  mdb = memoryDb();
+  events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+  tokens = new TokenService({ repos: mdb.repos });
+  project = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+  mdb.repos.repos.create({
+    project_id: project.id,
+    name: 'workspace',
+    role: 'workspace',
+    remote: 'http://git/a.git',
+  } as never);
+  nodeId = mdb.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never).id;
+  sent = [];
+  stops = [];
+  runs = new RunService({ db: mdb, repos: mdb.repos, events });
+  dispatcher = new NodeRunDispatcher({
+    repos: mdb.repos,
+    nodes: {
+      startRun: (node, run) => {
+        sent.push({ node, run });
+        return Promise.resolve();
+      },
+      stopRun: (_node, runId, reason) => {
+        stops.push(`${runId}:${reason}`);
+        return Promise.resolve(true);
+      },
+    },
+    runs,
+    tokens,
+    events,
+    redactor,
+  });
+});
+afterEach(() => mdb.close());
+
+const mkRun = (extra: Partial<Run> = {}) =>
+  mdb.repos.runs.create({
+    project_id: project.id,
+    mode: 'dev',
+    provider: 'claude',
+    model: 'claude-opus-5-5',
+    effort: 'medium',
+    node_id: nodeId,
+    ...extra,
+  } as never) as Run;
+
+describe('NodeRunDispatcher', () => {
+  it('sends run.start with config, repos, branch, account and prompt (no secrets); run → starting', async () => {
+    const acc = mdb.repos.accounts.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' });
+    const task = mdb.repos.tasks.create({ project_id: project.id, title: 'Add a README' } as never);
+    const run = mkRun({ account_id: acc.id, task_ids: [task.id], as_root: true } as never);
+    await dispatcher.start(run);
+    expect(sent).toHaveLength(1);
+    const msg = sent[0]!.run;
+    expect(sent[0]!.node).toBe(nodeId);
+    expect(msg).toMatchObject({
+      id: run.id,
+      project_slug: 'alpha',
+      mode: 'dev',
+      as_root: true,
+      branch: `vibem/run-${run.id}`,
+      max_run_minutes: 120,
+      resources: { mem_limit_mb: 3072, cpus: 2, pids: 1024 },
+      network: { policy: 'full' },
+      account: { id: acc.id, node_login: true },
+      resume_session: null,
+    });
+    expect(msg.repos).toEqual([
+      expect.objectContaining({ name: 'workspace', role: 'workspace', remote: 'http://git/a.git' }),
+    ]);
+    expect(msg.prompt).toContain(`Task ${task.key}: Add a README`);
+    expect(JSON.stringify(msg)).not.toMatch(/vbm_|token/i);
+    expect(mdb.repos.runs.get(run.id)?.status).toBe('starting');
+  });
+
+  it('applies run.status and run.exit from the run node only; exit revokes the run tokens', () => {
+    const run = mkRun({ status: 'starting' } as never);
+    dispatcher.onStatus('other-node', {
+      type: 'run.status',
+      run_id: run.id,
+      status: 'running',
+      at: '2026-11-25T18:00:00.000Z',
+      image: null,
+    });
+    expect(mdb.repos.runs.get(run.id)?.status).toBe('starting');
+    dispatcher.onStatus(nodeId, {
+      type: 'run.status',
+      run_id: run.id,
+      status: 'running',
+      at: '2026-11-25T18:00:00.000Z',
+      image: 'vibemachine-run:dev',
+    });
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'running', started_at: '2026-11-25T18:00:00.000Z' });
+    expect(mdb.repos.events.list({ type: 'run.started' })).toHaveLength(1);
+
+    const env = dispatcher.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId });
+    expect(env).toMatchObject({ VIBEM_RUN_ID: run.id, VIBEM_NODE: nodeId, VIBEM_PROJECT: 'alpha' });
+    expect(tokens.resolve(env.VIBEM_TOKEN)?.grant).toEqual({ kind: 'run', run: run.id, project: project.id });
+    expect(redactor.redactString(`t=${env.VIBEM_TOKEN}`)).not.toContain(env.VIBEM_TOKEN);
+
+    const exit = {
+      type: 'run.exit' as const,
+      run_id: run.id,
+      exit_code: 0,
+      oom: false,
+      killed: false,
+      at: '2026-11-25T18:05:00.000Z',
+    };
+    dispatcher.onExit(nodeId, { ...exit, outcome: 'succeeded', reason: 'agent finished' });
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'succeeded', reason: 'agent finished' });
+    expect(tokens.resolve(env.VIBEM_TOKEN)).toBeUndefined();
+    // A late duplicate exit changes nothing.
+    dispatcher.onExit(nodeId, { ...exit, outcome: 'failed', reason: 'dup' });
+    expect(mdb.repos.runs.get(run.id)?.status).toBe('succeeded');
+    expect(mdb.repos.events.list({ type: 'run.ended' })).toHaveLength(1);
+  });
+
+  it('keeps the stop reason of the owner when the node reports stopped', async () => {
+    const run = mkRun({ status: 'running' } as never);
+    runs.setDispatcher(dispatcher);
+    await runs.stop(run, 'owner');
+    expect(stops).toEqual([`${run.id}:stopped by owner`]);
+    dispatcher.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: run.id,
+      outcome: 'stopped',
+      reason: 'interrupted',
+      exit_code: 130,
+      oom: false,
+      killed: false,
+      at: '2026-11-25T18:05:00.000Z',
+    });
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'stopped', reason: 'stopped by owner' });
+  });
+});

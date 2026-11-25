@@ -12,6 +12,9 @@ import type {
   NodeMcpCheckMessage,
   NodeDockerActionMessage,
   NodeDockerResultMessage,
+  NodeRunExitMessage,
+  NodeRunStartMessage,
+  NodeRunStatusMessage,
 } from '@vibem/shared';
 import { randomUUID } from 'node:crypto';
 import {
@@ -112,6 +115,10 @@ interface Connection {
 export const DOCKER_ACTIONS_PROTOCOL = 4;
 /** First protocol with session secrets and `accounts.wipe` (task 214). */
 export const SECRETS_PROTOCOL = 5;
+/** First protocol with `run.start` / `run.stop` (task 268). */
+export const RUNS_PROTOCOL = 7;
+/** The node accepts a run once it validated it (the session itself reports later). */
+export const RUN_START_TIMEOUT_MS = 30_000;
 /** How long the master waits for a `docker.result` (stop/restart wait up to 10 s for the container). */
 export const DOCKER_ACTION_TIMEOUT_MS = 60_000;
 /** `docker exec` + stats of a busy run. */
@@ -140,6 +147,13 @@ export class NodeService {
   orphans: { orphanOf(nodeId: string, containerId: string): ContainerOrphan | null } | undefined;
   /** Disk quotas and automatic GC (task 132; set by the app). */
   disk: NodeDiskMonitor | undefined;
+  /** Run lifecycle reports of the node (`run.status`, `run.exit`; task 268; set by the app). */
+  runReports:
+    | {
+        status(nodeId: string, msg: NodeRunStatusMessage): void;
+        exit(nodeId: string, msg: NodeRunExitMessage): void;
+      }
+    | undefined;
 
   constructor(private readonly opts: NodeServiceOptions) {
     this.now = opts.now ?? Date.now;
@@ -317,6 +331,30 @@ export class NodeService {
       ms: typeof r.ms === 'number' ? Math.max(0, Math.round(r.ms)) : 0,
       error: typeof r.error === 'string' ? r.error.slice(0, 2000) : null,
     };
+  }
+
+  /** `run.start` on the run's node (protocol 7, task 268); rejects with the node's error. */
+  async startRun(nodeId: string, run: NodeRunStartMessage['run']): Promise<void> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      RUNS_PROTOCOL,
+      'runs',
+      RUN_START_TIMEOUT_MS,
+      (request_id) => ({ type: 'run.start', request_id, run }),
+    );
+    if (!res.ok) throw new Error(res.error?.message ?? 'the node refused the run');
+  }
+
+  /** `run.stop` on the run's node; false when the node is not connected or does not know the run. */
+  async stopRun(nodeId: string, runId: string, reason: string): Promise<boolean> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      RUNS_PROTOCOL,
+      'runs',
+      RUN_START_TIMEOUT_MS,
+      (request_id) => ({ type: 'run.stop', request_id, run_id: runId, reason }),
+    );
+    return res.ok;
   }
 
   /** `run.monitor` on the run's node (protocol 6, task 183). */
@@ -595,6 +633,14 @@ export class NodeService {
       msg.type === 'tunnel.error'
     ) {
       conn.tunnel.handle(msg);
+      return;
+    }
+    if (msg.type === 'run.status') {
+      this.runReports?.status(nodeId, msg);
+      return;
+    }
+    if (msg.type === 'run.exit') {
+      this.runReports?.exit(nodeId, msg);
       return;
     }
     if (msg.type === 'secrets.request') {

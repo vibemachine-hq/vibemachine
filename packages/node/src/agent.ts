@@ -15,6 +15,9 @@ import {
   type NodeHelloInfo,
   type NodeDockerActionMessage,
   type NodeInventory,
+  type NodeRunExitMessage,
+  type NodeRunStartMessage,
+  type NodeRunStatusMessage,
   type NodeSecretsResultMessage,
   type NodeToMasterMessage,
 } from '@vibem/shared';
@@ -88,6 +91,15 @@ export interface NodeAgentOptions {
   secretsTimeoutMs?: number;
   /** Tunnel targets (task 158): where a run's port is reachable; without it `tunnel.open` is refused. */
   tunnel?: TunnelResolver;
+  /**
+   * Run sessions (protocol 7, task 268): `start` resolves once the node accepted the run (the session continues in
+   * the background and reports through {@link NodeAgent.reportRun}); `stop` resolves false for an unknown run.
+   * Without it `run.start`/`run.stop` are answered `unsupported`.
+   */
+  runs?: {
+    start(run: NodeRunStartMessage['run']): Promise<void>;
+    stop(runId: string, reason: string): Promise<boolean>;
+  };
 }
 
 /** Why a session env could not be fetched (`code`: `insecure`, `disconnected`, `timeout`, or the master's code). */
@@ -137,6 +149,8 @@ export class NodeAgent {
   >();
   private requestSeq = 0;
   /** Tunnel streams of the current connection (task 158). */
+  /** Run reports waiting for a connection (task 268). */
+  private readonly runReports: (NodeRunStatusMessage | NodeRunExitMessage)[] = [];
   private tunnel: TunnelHandler | undefined;
 
   constructor(private readonly opts: NodeAgentOptions) {}
@@ -266,6 +280,32 @@ export class NodeAgent {
       void this.command(ws, msg.request_id, monitor && (() => monitor(runId)), 'this node has no run monitor');
       return;
     }
+    if (msg.type === 'run.start') {
+      const runs = this.opts.runs;
+      const run = msg.run;
+      void this.command(
+        ws,
+        msg.request_id,
+        runs && (() => runs.start(run).then(() => ({ accepted: true }))),
+        'this node cannot run sessions',
+      );
+      return;
+    }
+    if (msg.type === 'run.stop') {
+      const runs = this.opts.runs;
+      const { run_id, reason } = msg;
+      void this.command(
+        ws,
+        msg.request_id,
+        runs &&
+          (async () => {
+            if (!(await runs.stop(run_id, reason))) throw new Error(`run ${run_id} is not active on this node`);
+            return { stopping: true };
+          }),
+        'this node cannot run sessions',
+      );
+      return;
+    }
     if (msg.type === 'mcp.check') {
       const check = this.opts.mcpCheck;
       const server = msg.server;
@@ -311,6 +351,7 @@ export class NodeAgent {
     this.attempt = 0;
     this.connections++;
     this.setState('connected');
+    for (const report of this.runReports.splice(0)) this.send(report);
     const every = msg.heartbeat_interval_ms > 0 ? msg.heartbeat_interval_ms : NODE_HEARTBEAT_INTERVAL_MS;
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     const beat = () => void this.beat(ws);
@@ -474,6 +515,15 @@ export class NodeAgent {
     } catch (err) {
       this.opts.log?.(`inventory failed: ${(err as Error).message}`);
     }
+  }
+
+  /**
+   * Reports a run's lifecycle (`run.status`, `run.exit`; task 268). Sent now when connected, else queued and sent after
+   * the next `welcome` (the master ignores reports for runs that already ended).
+   */
+  reportRun(msg: NodeRunStatusMessage | NodeRunExitMessage): void {
+    if (this.ws?.readyState === OPEN && this._state === 'connected') this.send(msg);
+    else this.runReports.push(msg);
   }
 
   private send(msg: NodeToMasterMessage): void {

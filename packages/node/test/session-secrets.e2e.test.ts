@@ -115,7 +115,20 @@ describe('session secrets over the node channel (task 214)', () => {
     a.start();
     await until(() => a.state === 'connected');
     const run = t.run();
-    expect(await a.requestSecrets(run.id)).toEqual({ API_KEY: SECRET });
+    const env = await a.requestSecrets(run.id);
+    // Vault secrets plus the run's identity and a fresh run token (task 268).
+    expect(env).toEqual({
+      API_KEY: SECRET,
+      VIBEM_TOKEN: expect.stringMatching(/^vbm_/),
+      VIBEM_RUN_ID: run.id,
+      VIBEM_NODE: run.node_id,
+      VIBEM_PROJECT: t.project.slug,
+    });
+    // Asking again replaces the run token (no pile-up of live tokens).
+    const live = t.db.repos.apiTokens.list({ scope: `run:${run.id}` }).length;
+    const again = await a.requestSecrets(run.id);
+    expect(again.VIBEM_TOKEN).not.toBe(env.VIBEM_TOKEN);
+    expect(t.db.repos.apiTokens.list({ scope: `run:${run.id}` })).toHaveLength(live);
 
     // The agent prints the secret: the spool and the master's transcript get [REDACTED].
     await a.runEvent(run.id, `export API_KEY=${SECRET}; echo ${SECRET}`, [{ kind: 'text', text: `key ${SECRET}` }]);
@@ -129,9 +142,11 @@ describe('session secrets over the node channel (task 214)', () => {
 
     // The delivery is audited by name.
     const audit = t.db.repos.events.list({ limit: 50 }).filter((e) => JSON.stringify(e).includes('secrets.delivered'));
-    expect(audit).toHaveLength(1);
+    expect(audit).toHaveLength(2);
     expect(JSON.stringify(audit[0])).toContain('API_KEY');
-    expect(JSON.stringify(audit[0])).not.toContain(SECRET);
+    expect(JSON.stringify(audit[0])).toContain('VIBEM_TOKEN');
+    expect(JSON.stringify(audit)).not.toContain(SECRET);
+    expect(JSON.stringify(audit)).not.toContain(again.VIBEM_TOKEN);
 
     // Ended runs and runs of another node get nothing.
     expect(await refusal(a.requestSecrets(t.run('succeeded').id))).toBe('forbidden');
@@ -160,7 +175,7 @@ describe('session secrets over the node channel (task 214)', () => {
     const a = t.agent(t.url);
     a.start();
     await until(() => a.state === 'connected');
-    expect(await a.requestSecrets(t.run().id)).toEqual({ API_KEY: SECRET, SENTRY_TOKEN: 'sntrys-value-0123456' });
+    expect(await a.requestSecrets(t.run().id)).toMatchObject({ API_KEY: SECRET, SENTRY_TOKEN: 'sntrys-value-0123456' });
   });
 
   it('a re-joined (revoked) node token loses the channel and gets no secrets', async () => {

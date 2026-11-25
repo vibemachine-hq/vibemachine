@@ -1,0 +1,165 @@
+import {
+  resolveConfig,
+  type ConfigOverrides,
+  type JsonObject,
+  type NodeRunExitMessage,
+  type NodeRunStartMessage,
+  type NodeRunStatusMessage,
+  type Redactor,
+  type Run,
+} from '@vibem/shared';
+import type { TokenService } from '../auth/tokens.js';
+import type { Repositories } from '../db/index.js';
+import type { EventBus } from '../events/index.js';
+import type { NodeService } from '../nodes/index.js';
+import { ENDED_RUN_STATUSES, type RunDispatcher, type RunService } from './service.js';
+
+export interface NodeRunDispatcherOptions {
+  repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'>;
+  nodes: Pick<NodeService, 'startRun' | 'stopRun'>;
+  runs: Pick<RunService, 'end'>;
+  tokens: Pick<TokenService, 'create' | 'revokeRunTokens'>;
+  events?: EventBus;
+  /** Run tokens handed to sessions are redacted from logs and transcripts. */
+  redactor?: Redactor;
+  now?: () => number;
+}
+
+/**
+ * Runs on nodes (task 268, part 2 of 42): `run.start` with everything the node needs except secrets; the node's
+ * `run.status` (container up → `running`) and `run.exit` (→ the run's final status) reports; `run.stop`. The session
+ * env (run token, account credential, vault secrets) is delivered by `secrets.request` (see {@link sessionEnv}).
+ */
+export class NodeRunDispatcher implements RunDispatcher {
+  private readonly now: () => number;
+
+  constructor(private readonly opts: NodeRunDispatcherOptions) {
+    this.now = opts.now ?? Date.now;
+  }
+
+  async start(run: Run): Promise<void> {
+    if (!run.node_id) throw new Error('the run has no node');
+    const payload = this.payload(run);
+    this.opts.repos.runs.update(run.id, { status: 'starting' });
+    await this.opts.nodes.startRun(run.node_id, payload);
+  }
+
+  async stop(run: Run, reason: string): Promise<boolean> {
+    if (!run.node_id) return false;
+    return this.opts.nodes.stopRun(run.node_id, run.id, reason).catch(() => false);
+  }
+
+  /** `run.status` from the run's node. Reports for foreign or ended runs are ignored. */
+  onStatus(nodeId: string, msg: NodeRunStatusMessage): void {
+    const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
+    if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status) || run.status === 'running') return;
+    const apply = () => {
+      const updated = this.opts.repos.runs.update(run.id, { status: 'running', started_at: msg.at }) as Run;
+      this.opts.events?.publish({
+        type: 'run.started',
+        actor: `node:${nodeId}`,
+        project_id: run.project_id,
+        run_id: run.id,
+        node_id: nodeId,
+        summary: `${run.mode} run started (${run.provider} ${run.model})`,
+        data: { run: updated, image: msg.image } as unknown as JsonObject,
+      });
+    };
+    if (this.opts.events) this.opts.events.atomic(apply);
+    else apply();
+  }
+
+  /** `run.exit` from the run's node: final status, run tokens revoked. */
+  onExit(nodeId: string, msg: NodeRunExitMessage): void {
+    const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
+    if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status)) return;
+    // A stop the owner asked for keeps its reason (`stopped by owner`); the node's text is the fallback.
+    const reason = msg.outcome === 'stopped' && run.reason ? run.reason : msg.reason;
+    this.opts.runs.end(run, msg.outcome, reason || msg.outcome, `node:${nodeId}`);
+    this.opts.tokens.revokeRunTokens(run.id);
+  }
+
+  /**
+   * Session env added by the master for a run (a `SessionSecretSource`): a fresh run-scoped API token (older tokens of
+   * the run are revoked, so a re-request does not pile them up) and the run's identity.
+   */
+  sessionEnv(run: { id: string; project_id: string; node_id: string }): Record<string, string> {
+    this.opts.tokens.revokeRunTokens(run.id);
+    const { secret } = this.opts.tokens.create({ scope: `run:${run.id}`, name: `run ${run.id}` });
+    this.opts.redactor?.addSecret(secret);
+    const project = this.opts.repos.projects.get(run.project_id);
+    return {
+      VIBEM_TOKEN: secret,
+      VIBEM_RUN_ID: run.id,
+      VIBEM_NODE: run.node_id,
+      ...(project ? { VIBEM_PROJECT: project.slug } : {}),
+    };
+  }
+
+  private payload(run: Run): NodeRunStartMessage['run'] {
+    const { repos } = this.opts;
+    const project = repos.projects.get(run.project_id);
+    if (!project) throw new Error('the run has no project');
+    const config = resolveConfig({
+      global: (repos.config.get()?.data ?? {}) as ConfigOverrides,
+      project: project.config_overrides as ConfigOverrides,
+    }).config;
+    const mode = run.mode === 'test' || run.mode === 'merge' ? run.mode : 'dev';
+    const projectRepos = repos.repos.list(project.id);
+    const workspace = projectRepos.find((r) => r.role === 'workspace');
+    const branch = (workspace?.agent_branch_pattern ?? 'vibem/run-{run}').replace('{run}', run.id);
+    const account = run.account_id ? repos.accounts.get(run.account_id) : undefined;
+    const network = config.network[mode];
+    return {
+      id: run.id,
+      project_id: project.id,
+      project_slug: project.slug,
+      mode: run.mode,
+      provider: run.provider,
+      model: run.model,
+      effort: run.effort,
+      as_root: run.as_root,
+      prompt: this.prompt(run, project.name),
+      resume_session: null,
+      branch,
+      max_run_minutes: config.modes[mode].max_run_minutes,
+      resources: {
+        mem_limit_mb: config.resources.mem_limit_mb,
+        cpus: config.resources.cpus,
+        pids: config.resources.pids,
+      },
+      network: { policy: network.policy, allow: [...network.allow] },
+      account: account ? { id: account.id, node_login: account.secret === null } : null,
+      repos: projectRepos.map((r) => ({
+        name: r.name,
+        role: r.role,
+        remote: r.remote,
+        path: r.path,
+        default_branch: r.default_branch,
+        merge_to: r.merge_to,
+        readonly: r.readonly,
+        push_allow: r.push_allow,
+        push_deny: r.push_deny,
+      })),
+    };
+  }
+
+  /**
+   * The run's prompt until the harness prompts arrive (M3, task 44): the task when one was given, else a generic
+   * instruction to pick the next task through `vibem`.
+   */
+  private prompt(run: Run, projectName: string): string {
+    const task = run.task_ids[0] ? this.opts.repos.tasks.get(run.task_ids[0]) : undefined;
+    if (task) {
+      return (
+        `You are working on the project "${projectName}" (${run.mode} run ${run.id}).\n` +
+        `Task ${task.key}: ${task.title}\n\n${task.description ?? ''}\n\n` +
+        'Commit your work to the current branch with clear messages. Use `vibem` to report progress.'
+      );
+    }
+    return (
+      `You are working on the project "${projectName}" (${run.mode} run ${run.id}). ` +
+      'Pick the next task with `vibem task next`, implement it, commit to the current branch and report with `vibem`.'
+    );
+  }
+}
