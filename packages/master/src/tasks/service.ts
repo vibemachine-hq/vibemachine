@@ -98,7 +98,10 @@ export class TaskService {
     return { kind: 'owner', actor };
   }
 
-  list(projectId: string, query: TaskListQuery): Task[] {
+  list(
+    projectId: string,
+    query: Pick<TaskListQuery, 'status' | 'source' | 'mode' | 'milestone' | 'label' | 'q'>,
+  ): Task[] {
     let milestoneId: string | undefined;
     if (query.milestone) {
       const m = this.repos.milestones

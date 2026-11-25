@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { NonEmptyString, TaskRef, Timestamp, Ulid, BodyText, TitleText, Version } from './common.js';
+import { listQuery } from '../api/list.js';
 import { named } from './registry.js';
 
 /** SPEC §4.10 */
@@ -61,11 +62,10 @@ export const MemoryPatch = named(
 export type MemoryPatch = z.input<typeof MemoryPatch>;
 
 /** `GET /projects/:id/memory` */
-export const MemoryListQuery = z.object({
-  kind: MemoryKind.optional(),
-  tag: z.string().optional(),
-  q: z.string().optional(),
-});
+export const MemoryListQuery = listQuery(
+  { kind: 'enum', title: 'string', tags: 'array', task_ids: 'array', source: 'enum', created_at: 'time' },
+  { kind: MemoryKind.optional(), tag: z.string().optional(), q: z.string().optional() },
+);
 export type MemoryListQuery = z.input<typeof MemoryListQuery>;
 
 /** `GET|PUT /projects/:id/state` — the compact "project state" document (memory kind `state`). */

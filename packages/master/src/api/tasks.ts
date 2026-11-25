@@ -1,8 +1,9 @@
-import { routes, type TaskAction } from '@vibem/shared';
+import { routes, TASK_FILTERS, type TaskAction } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors.js';
 import type { TaskService } from '../tasks/index.js';
 import { actorOf } from './actor.js';
+import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps, type RouteCall } from './register.js';
 
 type ActionRoute = (typeof routes)[
@@ -25,9 +26,13 @@ export function registerTaskRoutes(api: FastifyInstance, deps: RegisterDeps, ser
   const who = (principal: RouteCall<typeof routes.getTask>['principal']) =>
     service.actorFor(principal?.grant ?? null, actorOf(principal));
 
-  registerRoute(api, routes.listTasks, deps, ({ params, query }) => ({
-    items: service.list(project(params.id).id, query),
-  }));
+  // Sorted by key number (creation order); keyset cursor on it, so new tasks never shift a page.
+  registerRoute(api, routes.listTasks, deps, ({ params, query, principal }) =>
+    pageList(service.list(project(params.id).id, query), query, principal, {
+      filters: TASK_FILTERS,
+      sort: (t) => [Number(t.key.slice(t.key.lastIndexOf('-') + 1)), t.id],
+    }),
+  );
   registerRoute(api, routes.createTask, deps, ({ params, body, principal }) =>
     service.create(project(params.id).id, body, who(principal)),
   );

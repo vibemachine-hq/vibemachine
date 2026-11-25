@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { BodyText, NonEmptyString, TitleText, QueryFlag, TaskRef, Timestamp, Ulid, Version } from './common.js';
+import { listQuery } from '../api/list.js';
 import { named } from './registry.js';
 
 /** SPEC §4.5 */
@@ -130,12 +131,25 @@ export const InboxAnswerRequest = named(
 export type InboxAnswerRequest = z.input<typeof InboxAnswerRequest>;
 
 /** `GET /inbox` */
-export const InboxListQuery = z.object({
-  status: InboxStatus.optional(),
-  project: z.string().optional(),
-  type: InboxType.optional(),
-  urgency: Urgency.optional(),
-  /** Only items created by the calling token (`vibem inbox mine`). */
-  mine: QueryFlag.optional(),
-});
+export const InboxListQuery = listQuery(
+  {
+    project_id: 'string',
+    type: 'enum',
+    urgency: 'enum',
+    blocking: 'boolean',
+    status: 'enum',
+    task_ids: 'array',
+    run_id: 'string',
+    created_by: 'string',
+    created_at: 'time',
+  },
+  {
+    status: InboxStatus.optional(),
+    project: z.string().optional(),
+    type: InboxType.optional(),
+    urgency: Urgency.optional(),
+    /** Only items created by the calling token (`vibem inbox mine`). */
+    mine: QueryFlag.optional(),
+  },
+);
 export type InboxListQuery = z.input<typeof InboxListQuery>;

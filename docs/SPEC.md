@@ -696,7 +696,8 @@ nodes; retries with backoff; idempotent by key.
 ### 17.21 List conventions
 All list endpoints: cursor pagination (`?limit=&cursor=` → `{items, next_cursor}`), stable sort keys, uniform
 filters (`?filter[field]=` with documented operators), `?fields=` projection for compact agent output; CLI/MCP
-expose the same; default limits small for agent scopes.
+expose the same; default limits small for agent scopes (owner 100, run/controller tokens 25; max 500). Details in
+API.md "Conventions".
 
 ### 17.22 Event schema versioning
 Every outbox event has `type` + `schema_version`; payload schemas live in `packages/shared` and are part of OpenAPI

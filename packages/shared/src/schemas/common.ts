@@ -82,9 +82,15 @@ export const Version = named('Version', z.int().positive(), 'Entity version (opt
 export const OkResponse = named('OkResponse', z.object({ ok: z.literal(true) }));
 export type OkResponse = z.infer<typeof OkResponse>;
 
-/** List envelope used by every collection endpoint. */
+/**
+ * List envelope used by every collection endpoint (SPEC §17.21): one page of items and the cursor of the next page
+ * (`null` on the last page). With `?fields=` the items carry only the listed fields.
+ */
 export function listOf<T extends z.ZodType>(item: T) {
-  return z.object({ items: z.array(item) });
+  return z.object({
+    items: z.array(item),
+    next_cursor: z.string().nullable().describe('Cursor of the next page (`?cursor=`); null on the last page'),
+  });
 }
 
 /**

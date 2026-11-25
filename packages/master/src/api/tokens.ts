@@ -1,10 +1,11 @@
-import { routes, type ApiToken } from '@vibem/shared';
+import { filtersOf, routes, type ApiToken } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { TokenService } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import { actorOf } from './actor.js';
+import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
 /** Project a token is confined to (`controller:<ULID>`), for the audit entry's project. */
@@ -20,7 +21,12 @@ export function registerTokenRoutes(
   tokens: TokenService,
   events?: EventBus,
 ): void {
-  registerRoute(api, routes.listTokens, deps, () => ({ items: tokens.list() }));
+  registerRoute(api, routes.listTokens, deps, ({ query, principal }) =>
+    pageList(tokens.list(), query, principal, {
+      filters: filtersOf(routes.listTokens),
+      sort: (t) => [t.created_at, t.id],
+    }),
+  );
   // Writes and their audit events commit together (SPEC §17.3).
   const atomic = <T>(fn: () => T): T => (events ? events.atomic(fn) : fn());
   registerRoute(api, routes.createToken, deps, ({ body, principal }) =>

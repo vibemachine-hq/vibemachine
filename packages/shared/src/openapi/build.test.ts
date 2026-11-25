@@ -120,8 +120,19 @@ describe('buildOpenApi', () => {
       'query:milestone',
       'query:label',
       'query:q',
+      'query:limit',
+      'query:cursor',
+      'query:fields',
+      'query:filter',
     ]);
     expect(list?.parameters?.[1]?.schema).toEqual({ $ref: '#/components/schemas/TaskStatus' });
+    // List conventions (SPEC §17.21): `filter[field][op]=` is a deepObject parameter.
+    const filter = list?.parameters?.find((p) => p.name === 'filter');
+    expect(filter).toMatchObject({ in: 'query', style: 'deepObject', explode: true });
+    expect(JSON.stringify(filter?.schema)).toContain('"done_at"');
+    expect(doc.paths['/projects']?.get?.responses['200']?.content?.['application/json'].schema).toMatchObject({
+      required: ['items', 'next_cursor'],
+    });
 
     const create = doc.paths['/projects']?.post;
     expect(create?.requestBody).toEqual({

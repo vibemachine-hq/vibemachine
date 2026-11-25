@@ -3,6 +3,7 @@ import {
   PROTOCOL_VERSION,
   VERSION,
   buildOpenApi,
+  parseQueryString,
   type Health,
   type OpenApiDocument,
   type VersionInfo,
@@ -107,6 +108,8 @@ export async function buildApp({
     // first untrusted hop, never a client-supplied value from an untrusted peer.
     trustProxy: env.trustedProxies.length > 0 ? env.trustedProxies : false,
     bodyLimit: 5 * 1024 * 1024,
+    // Bracket nesting for list filters (`filter[status][ne]=done`, SPEC §17.21).
+    routerOptions: { querystringParser: parseQueryString },
     // Fastify's built-in request log writes `req.url` verbatim; ours redacts query secrets (task 116).
     logController: new RedactingLogController(),
     // Correlation (SPEC §17.9): `X-Request-Id` is kept when well-formed, `traceparent` continues the caller's trace.

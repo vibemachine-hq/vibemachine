@@ -45,6 +45,7 @@ import {
   TextBody,
 } from '../schemas/task.js';
 import { ApiToken, ApiTokenCreate, ApiTokenCreated } from '../schemas/token.js';
+import { listQuery } from './list.js';
 import { defineRoutes, type RouteDef } from './route.js';
 
 // Path parameter schemas. Projects are addressed by ULID or slug, tasks by ULID or key.
@@ -135,6 +136,7 @@ export const routes = defineRoutes({
     summary: 'List projects',
     tags: ['projects'],
     scopes: [O, C],
+    query: listQuery({ slug: 'string', name: 'string', status: 'enum', priority: 'number', created_at: 'time' }),
     response: listOf(Project),
   },
   createProject: {
@@ -211,6 +213,7 @@ export const routes = defineRoutes({
     tags: ['repos'],
     scopes: [O, C],
     params: ProjectParams,
+    query: listQuery({ name: 'string', role: 'enum', readonly: 'boolean' }),
     response: listOf(Repo),
   },
   createRepo: {
@@ -442,6 +445,7 @@ export const routes = defineRoutes({
     tags: ['milestones'],
     scopes: [O, C, R],
     params: ProjectParams,
+    query: listQuery({ key: 'string', title: 'string', status: 'enum', order: 'number' }),
     response: listOf(Milestone),
   },
   createMilestone: {
@@ -707,6 +711,7 @@ export const routes = defineRoutes({
     summary: 'List nodes',
     tags: ['nodes'],
     scopes: [O, CG, R],
+    query: listQuery({ name: 'string', arch: 'string', status: 'enum', taints: 'array' }),
     response: listOf(Node),
   },
   getNode: {
@@ -724,6 +729,7 @@ export const routes = defineRoutes({
     summary: 'List accounts',
     tags: ['accounts'],
     scopes: [O],
+    query: listQuery({ provider: 'enum', name: 'string', kind: 'enum', state: 'enum', priority: 'number' }),
     response: listOf(Account),
   },
 
@@ -734,6 +740,7 @@ export const routes = defineRoutes({
     summary: 'List API tokens (metadata only)',
     tags: ['tokens'],
     scopes: [O],
+    query: listQuery({ name: 'string', scope: 'string', created_at: 'time', expires_at: 'time', last_used_at: 'time' }),
     response: listOf(ApiToken),
   },
   createToken: {
@@ -763,6 +770,7 @@ export const routes = defineRoutes({
     summary: 'List secrets (metadata only; values are write-only)',
     tags: ['secrets'],
     scopes: [O],
+    query: listQuery({ name: 'string', project_ids: 'array', created_at: 'time', updated_at: 'time' }),
     response: listOf(Secret),
   },
   putSecret: {

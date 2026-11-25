@@ -1,13 +1,14 @@
 import { API_PREFIX, type RouteDef } from '@vibem/shared';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { authorize, resolveTarget, type AccessTarget } from '../auth/authorize.js';
 import type { Principal } from '../auth/routes.js';
 import type { Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import { annotate } from '../observability/context.js';
 import { actorOf } from './actor.js';
+import { projectFields } from './list.js';
 
 export { checkVersion };
 
@@ -131,6 +132,7 @@ export function registerRoute<R extends RouteDef>(
         idemError = err;
       }
       let result: Awaited<ReturnType<RouteHandler<R>>>;
+      let fields: string[] | undefined;
       try {
         request.server.guards?.check(request.principal, route.operationId, route.method, route.path, request.body, {
           replay: idemError !== undefined || idem?.replay !== undefined,
@@ -154,18 +156,42 @@ export function registerRoute<R extends RouteDef>(
           ifMatch,
           expectVersion: <T extends { version: number }>(current: T) => checkVersion(current, ifMatch),
         } as RouteCall<R>;
+        fields = (call.query as { fields?: string[] } | undefined)?.fields;
         result = await handler(call);
         // Only successes are stored: a failed request may be retried with the same key and run again.
         idem?.store(route.status ?? 200, result);
       } finally {
         idem?.release();
       }
+      // `?fields=` projection (SPEC §17.21), uniform for every list route.
+      if (fields && isList(result))
+        result = { ...result, items: projectFields(result.items, fields, itemFields(route)) };
       if (route.status) reply.status(route.status);
       // Single-entity responses carry their version as ETag (SPEC §17.1); lists/results have no top-level version.
       if (isVersioned(result)) reply.header('etag', etagOf(result.version));
       return result;
     },
   });
+}
+
+function isList(value: unknown): value is { items: unknown[] } {
+  return typeof value === 'object' && value !== null && Array.isArray((value as { items?: unknown }).items);
+}
+
+const itemFieldCache = new WeakMap<RouteDef, ReadonlySet<string> | undefined>();
+
+/** Top-level field names of a list route's item schema (for `?fields=` validation). */
+function itemFields(route: RouteDef): ReadonlySet<string> | undefined {
+  if (itemFieldCache.has(route)) return itemFieldCache.get(route);
+  let fields: ReadonlySet<string> | undefined;
+  if (route.response instanceof z.ZodObject) {
+    const items = (route.response.shape as Record<string, unknown>).items;
+    if (items instanceof z.ZodArray && items.element instanceof z.ZodObject) {
+      fields = new Set(Object.keys(items.element.shape as object));
+    }
+  }
+  itemFieldCache.set(route, fields);
+  return fields;
 }
 
 /** Adds the caller's and target's entity ids to the correlation context (logs, events; SPEC §17.9). */

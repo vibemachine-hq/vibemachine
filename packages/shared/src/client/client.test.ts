@@ -127,7 +127,7 @@ describe('createClient', () => {
   it('infers request and response types from the registry', () => {
     const client = createClient({ baseUrl: '', fetch: fakeFetch().fetch });
     expectTypeOf(client.ops.getProject).returns.resolves.toEqualTypeOf<Project>();
-    expectTypeOf(client.ops.listTasks).returns.resolves.toEqualTypeOf<{ items: Task[] }>();
+    expectTypeOf(client.ops.listTasks).returns.resolves.toEqualTypeOf<{ items: Task[]; next_cursor: string | null }>();
     expectTypeOf(client.ops.getNextTask).returns.resolves.toEqualTypeOf<TaskNext>();
     expectTypeOf(client.request<'createProject'>)
       .parameter(1)

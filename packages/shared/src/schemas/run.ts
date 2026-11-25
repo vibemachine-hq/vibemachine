@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { NonEmptyString, Provider, RUN_MODES, Timestamp, Ulid, WorkMode, Version } from './common.js';
+import { listQuery } from '../api/list.js';
 import { named } from './registry.js';
 
 /** SPEC §4.6 */
@@ -78,13 +79,28 @@ export const Run = named(
 export type Run = z.infer<typeof Run>;
 
 /** `GET /runs` */
-export const RunListQuery = z.object({
-  project: z.string().optional(),
-  node: z.string().optional(),
-  status: RunStatus.optional(),
-  mode: RunMode.optional(),
-  since: z.iso.datetime().optional(),
-});
+export const RunListQuery = listQuery(
+  {
+    project_id: 'string',
+    node_id: 'string',
+    mode: 'enum',
+    status: 'enum',
+    provider: 'enum',
+    model: 'string',
+    reason: 'string',
+    task_ids: 'array',
+    created_at: 'time',
+    started_at: 'time',
+    ended_at: 'time',
+  },
+  {
+    project: z.string().optional(),
+    node: z.string().optional(),
+    status: RunStatus.optional(),
+    mode: RunMode.optional(),
+    since: z.iso.datetime().optional(),
+  },
+);
 export type RunListQuery = z.input<typeof RunListQuery>;
 
 /** `POST /projects/:id/runs` */

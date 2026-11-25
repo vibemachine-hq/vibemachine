@@ -1,8 +1,9 @@
-import { ACTIVITY_PAGE, routes } from '@vibem/shared';
+import { routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import { decodeCursor, defaultLimit, encodeCursor } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
 /**
@@ -23,13 +24,21 @@ export function registerActivityRoutes(
     }
     const own = principal ? projectRestriction(principal.grant) : null;
     if (own !== null) projectId = own;
+    // Paged in the database, newest first: the cursor is the last seq (`before_seq` is the older spelling).
+    const cursorSeq = query.cursor === undefined ? undefined : decodeCursor(query.cursor, 1)[0];
+    if (cursorSeq !== undefined && typeof cursorSeq !== 'number')
+      throw new HttpError(400, 'validation_failed', 'invalid cursor');
+    const beforeSeq = cursorSeq ?? query.before_seq;
+    const limit = query.limit ?? defaultLimit(principal);
     const items = deps.repos.events.list({
       ...(projectId ? { project_id: projectId } : {}),
       ...(query.type ? { types: query.type } : {}),
       ...(query.since ? { since: query.since } : {}),
-      ...(query.before_seq !== undefined ? { before_seq: query.before_seq } : {}),
-      limit: query.limit ?? ACTIVITY_PAGE.default,
+      ...(beforeSeq !== undefined ? { before_seq: beforeSeq } : {}),
+      limit: limit + 1,
     });
-    return { items };
+    const page = items.slice(0, limit);
+    const last = page.at(-1);
+    return { items: page, next_cursor: items.length > limit && last ? encodeCursor([last.seq]) : null };
   });
 }

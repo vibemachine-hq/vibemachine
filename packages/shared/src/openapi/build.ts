@@ -16,6 +16,9 @@ export interface OpenApiParameter {
   required: boolean;
   description?: string;
   schema: JsonSchema;
+  /** `deepObject` for nested query objects (`filter[status][ne]=done`). */
+  style?: 'deepObject';
+  explode?: boolean;
 }
 
 export interface OpenApiOperation {
@@ -142,6 +145,8 @@ function parameters(c: ComponentBuilder, schema: z.ZodObject, where: 'path' | 'q
     const { description, ...rest } = s;
     const p: OpenApiParameter = { name, in: where, required: where === 'path' || required.has(name), schema: rest };
     if (typeof description === 'string') p.description = description;
+    const types = [rest.type, ...((rest.anyOf as JsonSchema[] | undefined) ?? []).map((x) => x.type)].flat();
+    if (where === 'query' && types.includes('object')) Object.assign(p, { style: 'deepObject', explode: true });
     return p;
   });
 }

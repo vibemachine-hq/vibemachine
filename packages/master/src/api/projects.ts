@@ -1,9 +1,10 @@
-import { routes, type Project, type ProjectAction } from '@vibem/shared';
+import { filtersOf, routes, type Project, type ProjectAction } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { projectRestriction } from '../auth/authorize.js';
 import { HttpError } from '../errors.js';
 import type { ProjectService } from '../projects/index.js';
 import { actorOf } from './actor.js';
+import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps, type RouteCall } from './register.js';
 
 /** Projects API (API.md "Projects"): list, create by name, show, update, status actions. */
@@ -14,10 +15,13 @@ export function registerProjectRoutes(api: FastifyInstance, deps: RegisterDeps, 
     return project;
   };
 
-  registerRoute(api, routes.listProjects, deps, ({ principal }) => {
+  registerRoute(api, routes.listProjects, deps, ({ principal, query }) => {
     const own = principal ? projectRestriction(principal.grant) : null;
     const items = deps.repos.projects.list();
-    return { items: own === null ? items : items.filter((p) => p.id === own) };
+    return pageList(own === null ? items : items.filter((p) => p.id === own), query, principal, {
+      filters: filtersOf(routes.listProjects),
+      sort: (p) => [p.created_at, p.id],
+    });
   });
   registerRoute(api, routes.createProject, deps, ({ body, principal }) => service.create(body, actorOf(principal)));
   registerRoute(api, routes.getProject, deps, ({ params }) => load(params.id));

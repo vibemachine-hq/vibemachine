@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { JsonObject, Timestamp, Ulid } from './common.js';
+import { listQuery } from '../api/list.js';
 import { named } from './registry.js';
 
 /** WebSocket event types (API.md, "WebSocket events"). */
@@ -80,21 +81,27 @@ export const ACTIVITY_PAGE = { default: 100, max: 500 } as const;
  * `GET /activity` (newest first). `type` is a comma list of types or prefixes (`task` = `task.*`), `since` keeps
  * entries with `ts >= since`, `before_seq` pages backwards (pass the last `seq` of the previous page).
  */
-export const ActivityListQuery = z.object({
-  project: z.string().max(64).optional(),
-  type: z
-    .string()
-    .max(500)
-    .transform((s) =>
-      s
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean),
-    )
-    .pipe(z.array(z.string().regex(ACTIVITY_TYPE_PATTERN, 'invalid activity type')).max(20))
-    .optional(),
-  since: z.iso.datetime().optional(),
-  before_seq: z.coerce.number().int().min(1).optional(),
-  limit: z.coerce.number().int().min(1).max(ACTIVITY_PAGE.max).optional(),
-});
+/**
+ * `GET /activity`, newest first. Paged by `cursor` (or the older `before_seq`); filtered by the shorthands below
+ * (the log is paged in the database, so it takes no `filter[…]`).
+ */
+export const ActivityListQuery = listQuery(
+  {},
+  {
+    project: z.string().max(64).optional(),
+    type: z
+      .string()
+      .max(500)
+      .transform((s) =>
+        s
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean),
+      )
+      .pipe(z.array(z.string().regex(ACTIVITY_TYPE_PATTERN, 'invalid activity type')).max(20))
+      .optional(),
+    since: z.iso.datetime().optional(),
+    before_seq: z.coerce.number().int().min(1).optional(),
+  },
+);
 export type ActivityListQuery = z.input<typeof ActivityListQuery>;

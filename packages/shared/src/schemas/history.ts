@@ -1,6 +1,7 @@
 /** SPEC §17.18 entity history, revert and undo. */
 import { z } from 'zod';
 import { JsonObject, NonEmptyString, Timestamp, Version } from './common.js';
+import { listQuery } from '../api/list.js';
 import { named } from './registry.js';
 
 export const HISTORY_ENTITIES = ['task', 'project', 'milestone', 'config'] as const;
@@ -28,11 +29,11 @@ export const HistoryEntry = named(
 export type HistoryEntry = z.infer<typeof HistoryEntry>;
 
 /** `GET /history?entity=task&id=SM-12` — `id` takes what the entity's own routes take (ULID, task key, slug). */
-export const HistoryQuery = z.object({
-  entity: HistoryEntity,
-  id: NonEmptyString,
-  limit: z.coerce.number().int().min(1).max(500).optional(),
-});
+/** `GET /history`: versions newest first; list conventions with filters on actor/op/time. */
+export const HistoryQuery = listQuery(
+  { op: 'enum', actor: 'string', at: 'time' },
+  { entity: HistoryEntity, id: NonEmptyString },
+);
 
 export const HistoryDiffQuery = z.object({
   entity: HistoryEntity,

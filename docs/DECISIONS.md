@@ -229,3 +229,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   status; run-only statuses (in_progress/review/verified) are never restored. Revert honours `If-Match`.
 - 2026-11-25 (bug 188): an idempotent replay counts as an API call and against the rate bucket, but not against the
   content guards (tasks_created, inbox_items, prompt_edits, memory_entries).
+- 2026-11-25 (task 173): list pagination is keyset with opaque base64url cursors (the encoded sort key of the last
+  item), not offsets. Per-project lists (tasks, history, projects, tokens, secrets) are filtered and paged in memory
+  over the full list (small enough on one master); the activity log pages in SQL by seq and takes only its
+  shorthands, not `filter[…]`. Filters use bracket query syntax parsed by a custom Fastify querystring parser
+  (`parseQueryString` in shared; prototype keys dropped, nesting ≤ 3). Default page size 25 for run/controller
+  tokens, 100 for the owner. `?fields=` projection is generic in `registerRoute`. The `vibem` CLI flags
+  (`--limit/--cursor/--fields/--filter`) arrive with the CLI (task 26).

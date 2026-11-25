@@ -128,7 +128,8 @@ export class HistoryService {
     return found;
   }
 
-  list(entity: HistoryEntity, ref: string, grant: Grant | null, limit = 100): HistoryEntry[] {
+  /** All versions, newest first (the API pages them). */
+  list(entity: HistoryEntity, ref: string, grant: Grant | null, limit = 1_000_000): HistoryEntry[] {
     const { id } = this.resolve(entity, ref, grant);
     return this.repos.history.list(entity, id, limit) as HistoryEntry[];
   }

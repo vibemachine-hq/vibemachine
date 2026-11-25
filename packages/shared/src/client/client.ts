@@ -6,6 +6,7 @@ import { API_PREFIX } from '../constants.js';
 import { routes, type OperationId, type Routes } from '../api/routes.js';
 import { pathParamNames, type RouteDef, type RouteInput, type RouteOutput } from '../api/route.js';
 import { ApiErrorBody } from '../schemas/error.js';
+import { queryPairs } from '../api/list.js';
 
 /** Minimal response shape the client needs (satisfied by the WHATWG `Response`). */
 export interface FetchResponseLike {
@@ -94,14 +95,18 @@ export interface VibemClient {
   url<K extends OperationId>(operationId: K, input?: Pick<RouteInput<Routes[K]>, 'params' | 'query'>): string;
 }
 
-type QueryValue = string | number | boolean | null | undefined | ReadonlyArray<string | number | boolean>;
+type QueryScalar = string | number | boolean;
+type QueryValue = QueryScalar | null | undefined | ReadonlyArray<QueryScalar> | { readonly [key: string]: QueryValue };
 
 function apiRoot(baseUrl: string): string {
   const trimmed = baseUrl.replace(/\/+$/, '');
   return trimmed.endsWith(API_PREFIX) ? trimmed : trimmed + API_PREFIX;
 }
 
-/** Fills `:params` (URL-encoded) and appends the query string (skipping undefined/null, repeating arrays). */
+/**
+ * Fills `:params` (URL-encoded) and appends the query string (skipping undefined/null, repeating arrays, nested
+ * objects in bracket form: `filter[status][ne]=done`).
+ */
 export function buildPath(
   route: RouteDef,
   params?: Record<string, unknown>,
@@ -117,10 +122,7 @@ export function buildPath(
   }
   const parts: string[] = [];
   for (const [key, value] of Object.entries(query ?? {})) {
-    if (value === undefined || value === null) continue;
-    for (const v of Array.isArray(value) ? value : [value]) {
-      parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(v))}`);
-    }
+    for (const [k, v] of queryPairs(key, value)) parts.push(`${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
   }
   return parts.length > 0 ? `${path}?${parts.join('&')}` : path;
 }
@@ -193,7 +195,9 @@ export function createClient(options: ClientOptions): VibemClient {
       }
       throw new ApiError(res.status, `http_${res.status}`, res.statusText || `HTTP ${res.status}`, data, operationId);
     }
-    if (options.validateResponses) {
+    // A `?fields=` projection returns partial items: they cannot match the full item schema.
+    const projected = (input.query as { fields?: unknown } | undefined)?.fields !== undefined;
+    if (options.validateResponses && !projected) {
       const parsed = route.response.safeParse(data);
       if (!parsed.success) {
         throw new ApiError(

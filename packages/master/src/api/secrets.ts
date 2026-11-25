@@ -1,9 +1,10 @@
-import { routes } from '@vibem/shared';
+import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { EventBus } from '../events/bus.js';
 import { HttpError } from '../errors.js';
 import type { SecretVault } from '../secrets/vault.js';
 import { actorOf } from './actor.js';
+import { pageList } from './list.js';
 import { checkVersion, registerRoute, type RegisterDeps } from './register.js';
 
 /** `GET|POST /secrets`, `DELETE /secrets/:name` (owner only; values are write-only, API.md "Global"). */
@@ -13,7 +14,9 @@ export function registerSecretRoutes(
   vault: SecretVault,
   events?: EventBus,
 ): void {
-  registerRoute(api, routes.listSecrets, deps, () => ({ items: vault.list() }));
+  registerRoute(api, routes.listSecrets, deps, ({ query, principal }) =>
+    pageList(vault.list(), query, principal, { filters: filtersOf(routes.listSecrets), sort: (s) => [s.name] }),
+  );
   // Writes and their audit events commit together (SPEC §17.3).
   const atomic = <T>(fn: () => T): T => (events ? events.atomic(fn) : fn());
   registerRoute(api, routes.putSecret, deps, ({ body, principal, ifMatch }) => {

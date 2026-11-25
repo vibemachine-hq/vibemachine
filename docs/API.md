@@ -12,7 +12,21 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 - Route definitions (method, path, scopes, zod schemas) live in `packages/shared/src/api/routes.ts`; the master
   registers routes from them, `buildOpenApi()` generates the OpenAPI 3.1 document and `createClient()` (typed client,
   used by CLI and web) is derived from them. Paths use `:param`, relative to `/api/v1`.
-- Lists return `{items: [...]}`. Creates return **201** with the object; deletes and fire-and-forget actions return
+- Lists (SPEC §17.21, `packages/shared/src/api/list.ts`) return `{items: [...], next_cursor}` and all take:
+  - `?limit=` 1–500 (default 100 for the owner, **25** for run and controller tokens) and `?cursor=` (the previous
+    page's `next_cursor`; `null` on the last page). Pagination is keyset over a stable sort (tasks by key number,
+    projects/tokens by creation, secrets by name, history newest version first, activity newest seq first), so
+    items inserted or deleted while paging never shift a page. A malformed cursor → 400.
+  - `?filter[<field>]=<value>` and `?filter[<field>][<op>]=<value>` on the fields each list declares (OpenAPI
+    `filter` deepObject parameter). Operators by field kind: text `eq|ne|contains` (case-insensitive substring),
+    enums/booleans `eq|ne`, numbers/timestamps `eq|ne|gt|gte|lt|lte`, arrays `eq` (any element) / `ne` (no
+    element). A comma-separated `eq`/`ne` value means any of the values; `null` matches null. Unknown field,
+    unsupported operator or a value of the wrong type → 400 `validation_failed`. Endpoint shorthands (`?status=`,
+    `?label=`, `?q=`, …) keep working and combine with `filter`. The activity log pages in the database and takes
+    only its shorthands.
+  - `?fields=a,b,c` projects every item to the listed top-level fields (unknown field → 400) — compact output for
+    agents. The typed client skips response validation for projected lists.
+- Creates return **201** with the object; deletes and fire-and-forget actions return
   **200** `{ok: true}`. Bodies whose fields are all optional may be omitted (the master treats a missing body as `{}`).
 - `:id` of a project accepts its ULID or slug; `:id` of a task accepts its ULID or key (`SM-123`).
 - Auth: owner session cookie (web UI), trusted network, or `Authorization: Bearer <secret>` with an API token
@@ -152,10 +166,10 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | POST | /inbox (type=approval, gate) | R C | `vibem approve-request <gate> "<what>"` |
 | POST | /inbox/:id/answer `{option?, text?}` | O, C(if told) | `vibem inbox answer <id> …` |
 | POST | /inbox/:id/resolve · /discuss | O C | — |
-| GET | /activity `?project&type&since&before_seq&limit` | O C | `vibem activity` |
+| GET | /activity `?project&type&since&limit&cursor` (`before_seq` = older spelling of the cursor) | O C | `vibem activity` |
 
 - `/activity`: newest first; `type` = comma list of types or prefixes (`task` = `task` + `task.*`); `since` = ISO
-  timestamp (`ts >= since`); `limit` 1–500 (default 100); `before_seq` pages backwards. Project controllers see only
+  timestamp (`ts >= since`); `limit` 1–500 (default 100, 25 for controllers); `next_cursor` pages backwards. Project controllers see only
   their project (another `?project` → 403). Audit entries (`actor` = `owner`, `controller:<id|global>`, `run:<id>`,
   `node:<id>`, `system`) include `token.created|revoked` and `secret.put|deleted` (names/scopes only, never values).
 
