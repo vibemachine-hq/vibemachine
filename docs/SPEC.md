@@ -296,7 +296,8 @@ expiry, last seen, ip, user agent).
 
 Layered: **global → project → mode → task** (deep merge, later wins). Stored in the DB, editable in UI and via
 `vibem config`. Schema in `packages/shared` (zod), validated on write, effective config visible with provenance
-(`vibem config get --effective --explain`).
+(`vibem config get --effective --explain`). Writes are JSON Merge Patches per layer (API.md "Config"); history
+retention is config `history.retention_days` (default: tasks 90 days, everything else kept), applied by the `gc` job.
 
 ```yaml
 modes:

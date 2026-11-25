@@ -83,7 +83,7 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | GET | /projects/:id | O C R | `vibem project show` |
 | PATCH | /projects/:id `{name, description, priority, definition_of_done}` | O C | `vibem project set` |
 | POST | /projects/:id/pause · /resume · /archive · /done | O C | `vibem project pause|resume|archive` |
-| GET / PATCH | /projects/:id/config (`?effective=1&explain=1`) | O C, R read | `vibem config get|set` |
+| GET / PATCH | /projects/:id/config (`?effective=1&explain=1`) → ConfigDocument | O C, R read | `vibem config get|set` |
 | GET / POST / PATCH / DELETE | /projects/:id/repos[/:repo] (`:repo` = name, case-insensitive, or ULID) | O C | `vibem repo ls|add|set|rm` |
 | GET | /projects/:id/prompts · /prompts/:name (`?version=`) | O C R | `vibem prompt show` |
 | PUT | /projects/:id/prompts/:name `{body}` | O C, R if agent_editable | `vibem prompt edit` |
@@ -94,6 +94,16 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
   workspace repos, reference repo without remote); 409 when `key_prefix` is taken or a remote repo with the derived
   name already exists; 503 `unavailable` when the git provider fails (nothing is left behind). Slug/repo rules: SPEC
   §4.1. Project controllers list/see only their project; status actions → 409 `invalid_transition` when not allowed.
+- Config (SPEC §5): `GET` returns a ConfigDocument `{layer: global|project, project_id, data (this layer's
+  overrides), version, updated_at, effective? (with ?effective=1: defaults → global → project merged), explain? (with
+  ?explain=1: `[{path, value, source: default|global|project, overridden: [{source, value}]}]` per leaf)}`. `PATCH`
+  takes a JSON Merge Patch (RFC 7396) of the overrides: objects merge, `null` removes a key (falls back to the lower
+  layer), arrays/scalars replace; objects left empty are dropped (label maps under `placement.*.require|prefer` keep
+  an explicit `{}`). The result is validated on its own and as part of the effective config → 400
+  `validation_failed` with `details[].path` like `body.modes.dev.efort` ("unknown key"). `If-Match`: the global
+  config row version (0 before the first write) or the project version; ETag likewise. A change writes entity
+  history (`config`/`global` or the project) and a `config.changed` event `{layer, paths}`; a no-op patch changes
+  nothing.
 - Repos (SPEC §4.2): list = workspace repo first, then by name. `POST` `{name, role? (code|reference; default code),
   remote?, path? (default = name), default_branch?, readonly?, push_allow?, push_deny?, agent_branch_pattern?,
   merge_to?}` → 201; the same rules as on project creation (400: second workspace repo, bad name, path not relative /
@@ -206,7 +216,7 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 ## Global
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
-| GET/PATCH | /config | O, C(global) | `vibem config get|set --global` |
+| GET/PATCH | /config (`?effective=1&explain=1`) → ConfigDocument | O, C(global) | `vibem config get|set --global` |
 | GET/PUT | /prompts/:name (global) | O C(global) | `vibem prompt … --global` |
 | GET/POST/PATCH/DELETE | /mcp[/:name], POST /mcp/:name/check | O | `vibem mcp …` |
 | GET/POST/DELETE | /secrets[/:name] (values write-only; POST creates or replaces `{name, value, project_ids?}` → 201 metadata; `project_ids` accept ULIDs or slugs, kept on replace) | O | `vibem secret set|ls|rm` |

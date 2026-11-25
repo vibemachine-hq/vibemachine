@@ -23,6 +23,7 @@ import {
   ProjectState,
   ProjectStatePut,
 } from '../schemas/memory.js';
+import { ConfigDocument, ConfigGetQuery, ConfigPatch } from '../schemas/config-doc.js';
 import { GcRequest, Job, JobAccepted, JobListQuery, JobLogLine, JobLogQuery } from '../schemas/job.js';
 import { Milestone, MilestoneCreate, MilestonePatch } from '../schemas/milestone.js';
 import { Node } from '../schemas/node.js';
@@ -204,6 +205,27 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: ProjectParams,
     response: Project,
+  },
+
+  getProjectConfig: {
+    method: 'GET',
+    path: '/projects/:id/config',
+    summary: 'Project config overrides (?effective=1 merged, ?explain=1 with provenance)',
+    tags: ['config'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: ConfigGetQuery,
+    response: ConfigDocument,
+  },
+  patchProjectConfig: {
+    method: 'PATCH',
+    path: '/projects/:id/config',
+    summary: 'Change project config overrides (JSON Merge Patch; null removes a key)',
+    tags: ['config'],
+    scopes: [O, C],
+    params: ProjectParams,
+    body: ConfigPatch,
+    response: ConfigDocument,
   },
 
   // ── Repos ─────────────────────────────────────────────────────────────────
@@ -703,6 +725,26 @@ export const routes = defineRoutes({
     params: IdParams,
     body: RunSummary,
     response: OkResponse,
+  },
+
+  // ── Global config (SPEC §5) ───────────────────────────────────────────────
+  getConfig: {
+    method: 'GET',
+    path: '/config',
+    summary: 'Global config overrides (?effective=1 merged with the defaults, ?explain=1 with provenance)',
+    tags: ['config'],
+    scopes: [O, CG],
+    query: ConfigGetQuery,
+    response: ConfigDocument,
+  },
+  patchConfig: {
+    method: 'PATCH',
+    path: '/config',
+    summary: 'Change the global config (JSON Merge Patch; null removes a key)',
+    tags: ['config'],
+    scopes: [O, CG],
+    body: ConfigPatch,
+    response: ConfigDocument,
   },
 
   // ── Jobs (SPEC §17.20) ────────────────────────────────────────────────────

@@ -170,3 +170,46 @@ export function overrideAtPath(path: string, value: unknown): Record<string, unk
   for (let i = keys.length - 1; i >= 0; i--) doc = { [keys[i] as string]: doc };
   return doc as Record<string, unknown>;
 }
+
+/**
+ * JSON Merge Patch (RFC 7396) for override documents: objects merge key by key, `null` removes a key, anything else
+ * (arrays, scalars) replaces. Returns a new document; `target` is not modified.
+ */
+export function applyMergePatch(target: unknown, patch: unknown): unknown {
+  if (!isPlainObject(patch)) return patch;
+  const out: Record<string, unknown> = isPlainObject(target) ? { ...target } : {};
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (v === null) delete out[k];
+    else out[k] = applyMergePatch(out[k], v);
+  }
+  return out;
+}
+
+/** Dotted paths of the leaves that differ between two override documents (added, removed or changed). */
+export function changedConfigPaths(before: unknown, after: unknown, path = ''): string[] {
+  if (isPlainObject(before) && isPlainObject(after) && !RECORD_PATHS.test(path)) {
+    const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
+    return keys.flatMap((k) => changedConfigPaths(before[k], after[k], path ? `${path}.${k}` : k));
+  }
+  if (isPlainObject(before) && after === undefined && !RECORD_PATHS.test(path)) {
+    return changedConfigPaths(before, {}, path);
+  }
+  if (before === undefined && isPlainObject(after) && !RECORD_PATHS.test(path)) {
+    return changedConfigPaths({}, after, path);
+  }
+  return JSON.stringify(before) === JSON.stringify(after) ? [] : [path || '(root)'];
+}
+
+/** Removes objects left empty (e.g. after `null` removals), except label maps where `{}` is a meaningful override. */
+export function pruneEmptyObjects(doc: unknown, path = ''): unknown {
+  if (!isPlainObject(doc) || RECORD_PATHS.test(path)) return doc;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(doc)) {
+    const p = path ? `${path}.${k}` : k;
+    const pruned = pruneEmptyObjects(v, p);
+    if (isPlainObject(pruned) && Object.keys(pruned).length === 0 && !RECORD_PATHS.test(p)) continue;
+    out[k] = pruned;
+  }
+  return out;
+}

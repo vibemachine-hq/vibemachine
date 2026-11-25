@@ -132,7 +132,16 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('project.done', ProjectStatusChange))
   .define(v1('milestone.updated', loose({ id: Ulid, fields: z.array(z.string()), reverted: z.boolean().optional() })))
   .define(v1('milestone.deleted', loose({ id: Ulid })))
-  .define(v1('config.changed', loose({ reverted: z.boolean().optional() })))
+  .define(
+    v1(
+      'config.changed',
+      loose({
+        reverted: z.boolean().optional(),
+        layer: z.enum(['global', 'project']).optional(),
+        paths: z.array(z.string()).optional(),
+      }),
+    ),
+  )
   .define(v1('secret.put', NamedSecret))
   .define(v1('secret.deleted', NamedSecret))
   .define(v1('token.created', TokenMeta))

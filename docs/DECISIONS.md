@@ -243,3 +243,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   row with a fresh attempt budget instead of creating a new job (history stays in the logs, `attempt` per line).
   Jobs have no FK to projects (they are audit records). `runs_on: node` jobs are only stored until the node
   channel (M2) dispatches them. The first real kind is `gc` (`POST /system/gc`, expired idempotency keys).
+- 2026-11-25 (task 17): config writes are JSON Merge Patches (RFC 7396) per layer with empty objects pruned (label
+  maps excepted); there is no PUT. The mode and task layers of SPEC §5 are not stored yet (the config API serves the
+  global and project layers; mode/task overrides arrive with the run policy in M2/M3). History retention lives in
+  config `history.retention_days` (task 90 d, others null = keep all) and is applied by the `gc` job; nothing
+  schedules gc yet (`POST /system/gc`; schedules come later).

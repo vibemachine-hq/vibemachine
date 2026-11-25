@@ -21,6 +21,8 @@ import { registerActivityRoutes } from './api/activity.js';
 import { registerHistoryRoutes } from './api/history.js';
 import { registerJobRoutes } from './api/jobs.js';
 import { registerRepoRoutes } from './api/repos.js';
+import { registerConfigRoutes } from './api/config.js';
+import { ConfigService } from './config/index.js';
 import { gcRunner, JobService } from './jobs/index.js';
 import { registerProjectRoutes } from './api/projects.js';
 import { registerSecretRoutes } from './api/secrets.js';
@@ -193,7 +195,7 @@ export async function buildApp({
       })
     : undefined;
   if (jobs && db) {
-    jobs.register('gc', gcRunner(db.repos));
+    jobs.register('gc', gcRunner(db.repos, now));
     app.addHook('onReady', async () => jobs.start());
     app.addHook('onClose', async () => jobs.stop());
   }
@@ -212,6 +214,7 @@ export async function buildApp({
       if (db) {
         const repoService = new RepoService({ db, git: gitProvider, ...(bus ? { events: bus } : {}) });
         registerRepoRoutes(api, { repos: db.repos }, repoService);
+        registerConfigRoutes(api, { repos: db.repos }, new ConfigService({ db, ...(bus ? { events: bus } : {}) }));
       }
       if (db) {
         const taskService = new TaskService({ db, ...(bus ? { events: bus } : {}) });

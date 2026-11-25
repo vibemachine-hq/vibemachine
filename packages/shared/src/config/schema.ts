@@ -97,6 +97,15 @@ function build() {
       /** Requests per minute (token bucket) per credential class; the owner only against floods. */
       rate: obj({ run: rate, controller: rate, owner: rate }),
     }),
+    /** Entity history retention (SPEC §17.18): days to keep versions per entity type; null = keep all. */
+    history: obj({
+      retention_days: obj({
+        task: z.number().int().positive().nullable(),
+        project: z.number().int().positive().nullable(),
+        milestone: z.number().int().positive().nullable(),
+        config: z.number().int().positive().nullable(),
+      }),
+    }),
   });
 }
 
@@ -171,4 +180,5 @@ export const DEFAULT_CONFIG: Config = {
       owner: { per_minute: 6000, burst: 1000 },
     },
   },
+  history: { retention_days: { task: 90, project: null, milestone: null, config: null } },
 };

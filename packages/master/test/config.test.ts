@@ -1,0 +1,215 @@
+// Config API (task 17, SPEC §5): global and project layers, merge patch, validation with paths, effective +
+// explain, If-Match, audit events, history, retention in the gc job.
+import {
+  DEFAULT_CONFIG,
+  type ConfigDocument,
+  type HistoryEntry,
+  type JobAccepted,
+  type Job,
+  type Project,
+} from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { memoryDb } from './db.js';
+
+let mdb: MasterDatabase;
+let app: FastifyInstance;
+let owner: string;
+let ctl: string;
+let globalCtl: string;
+let runSecret: string;
+let project: Project;
+
+beforeEach(async () => {
+  mdb = memoryDb();
+  const tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  project = mdb.repos.projects.create({ slug: 'sync-music', name: 'Sync Music' });
+  ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+  globalCtl = tokens.create({ scope: 'controller:global' }).secret;
+  const run = mdb.repos.runs.create({
+    project_id: project.id,
+    mode: 'dev',
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: 'running',
+  });
+  runSecret = tokens.create({ scope: `run:${run.id}` }).secret;
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db: mdb,
+    tokens,
+    git: new FakeGitProvider(),
+    // The app clock (gc retention) runs ahead of the database clock (2026-11-24, memoryDb).
+    now: () => Date.parse('2027-01-01T00:00:00.000Z'),
+  });
+});
+afterEach(async () => {
+  await app.close();
+  mdb.close();
+});
+
+async function call<T = ConfigDocument>(
+  method: 'GET' | 'PATCH' | 'POST',
+  url: string,
+  payload?: object,
+  bearer = owner,
+  headers: Record<string, string> = {},
+) {
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers: { authorization: `Bearer ${bearer}`, ...headers },
+    ...(payload ? { payload } : {}),
+  });
+  return { status: res.statusCode, body: res.json() as T, headers: res.headers };
+}
+type ErrorBody = { error: { code: string; details: { path: string; message: string }[] } };
+
+describe('global config', () => {
+  it('starts empty; ?effective=1 is the defaults, ?explain=1 says where each leaf comes from', async () => {
+    const plain = await call('GET', '/config');
+    expect(plain.body).toEqual({ layer: 'global', project_id: null, data: {}, version: 0, updated_at: null });
+    const eff = await call('GET', '/config?effective=1');
+    expect(eff.body.effective).toEqual(DEFAULT_CONFIG);
+    expect(eff.body.explain).toBeUndefined();
+    const explained = await call('GET', '/config?explain=1');
+    expect(explained.body.explain?.find((e) => e.path === 'modes.dev.effort')).toMatchObject({
+      source: 'default',
+      overridden: [],
+    });
+  });
+
+  it('PATCH merges, validates, versions, records history and announces the changed paths', async () => {
+    const res = await call('PATCH', '/config', { modes: { dev: { effort: 'high' } }, gates: ['push'] }, owner, {
+      'if-match': '"0"',
+    });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ data: { modes: { dev: { effort: 'high' } }, gates: ['push'] }, version: 1 });
+    expect(res.headers.etag).toBe('"1"');
+    const second = await call('PATCH', '/config', { modes: { test: { model: 'cheap' } } });
+    expect(second.body.data).toEqual({ modes: { dev: { effort: 'high' }, test: { model: 'cheap' } }, gates: ['push'] });
+    const explained = await call('GET', '/config?explain=1');
+    expect(explained.body.explain?.find((e) => e.path === 'modes.dev.effort')).toMatchObject({
+      value: 'high',
+      source: 'global',
+      overridden: [{ source: 'default', value: DEFAULT_CONFIG.modes.dev.effort }],
+    });
+    const events = mdb.repos.events.list({ types: ['config.changed'], limit: 10 }).reverse();
+    expect(events.map((e) => (e.data as { paths: string[] }).paths)).toEqual([
+      ['modes.dev.effort', 'gates'],
+      ['modes.test.model'],
+    ]);
+    expect(events[0]?.actor).toBe('owner');
+    const history = await call<{ items: HistoryEntry[] }>('GET', '/history?entity=config&id=global');
+    expect(history.body.items.map((h) => h.version)).toEqual([2, 1]);
+  });
+
+  it('null removes a key (back to the default) and empty objects are pruned; a no-op changes nothing', async () => {
+    await call('PATCH', '/config', { modes: { dev: { effort: 'high' } }, budget: { daily_usd: 5 } });
+    const res = await call('PATCH', '/config', { modes: { dev: { effort: null } } });
+    expect(res.body.data).toEqual({ budget: { daily_usd: 5 } });
+    expect(res.body.version).toBe(2);
+    const noop = await call('PATCH', '/config', { budget: { daily_usd: 5 } });
+    expect(noop.body.version).toBe(2);
+    // Label maps keep an explicit empty override.
+    const labels = await call('PATCH', '/config', { placement: { dev: { require: {} } } });
+    expect(labels.body.data).toMatchObject({ placement: { dev: { require: {} } } });
+  });
+
+  it('rejects unknown keys and bad values with dotted paths; a stale If-Match → 409', async () => {
+    const typo = await call<ErrorBody>('PATCH', '/config', { modes: { dev: { efort: 'high' } } });
+    expect(typo.status).toBe(400);
+    expect(typo.body.error.details).toEqual([{ path: 'body.modes.dev.efort', message: 'unknown key' }]);
+    const bad = await call<ErrorBody>('PATCH', '/config', { resources: { mem_limit_mb: 10 } });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.details[0]?.path).toBe('body.resources.mem_limit_mb');
+    await call('PATCH', '/config', { gates: ['a'] });
+    const stale = await call<ErrorBody>('PATCH', '/config', { gates: ['b'] }, owner, { 'if-match': '"0"' });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.code).toBe('version_conflict');
+    expect((await call('GET', '/config')).body.data).toEqual({ gates: ['a'] });
+  });
+
+  it('owner and global controllers only', async () => {
+    expect((await call('GET', '/config', undefined, globalCtl)).status).toBe(200);
+    expect((await call('PATCH', '/config', { gates: [] }, globalCtl)).status).toBe(200);
+    expect((await call('GET', '/config', undefined, ctl)).status).toBe(403);
+    expect((await call('PATCH', '/config', { gates: [] }, runSecret)).status).toBe(403);
+  });
+});
+
+describe('project config', () => {
+  it('layers defaults → global → project with provenance', async () => {
+    await call('PATCH', '/config', { modes: { dev: { effort: 'high', model: 'big' } } });
+    const res = await call('PATCH', '/projects/sync-music/config', { modes: { dev: { effort: 'low' } } }, ctl);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      layer: 'project',
+      project_id: project.id,
+      data: { modes: { dev: { effort: 'low' } } },
+    });
+    const view = await call('GET', '/projects/sync-music/config?explain=1', undefined, ctl);
+    const leaf = (p: string) => view.body.explain?.find((e) => e.path === p);
+    expect(leaf('modes.dev.effort')).toMatchObject({
+      value: 'low',
+      source: 'project',
+      overridden: [
+        { source: 'default', value: DEFAULT_CONFIG.modes.dev.effort },
+        { source: 'global', value: 'high' },
+      ],
+    });
+    expect(leaf('modes.dev.model')).toMatchObject({ value: 'big', source: 'global' });
+    expect((view.body.effective as { modes: { dev: { effort: string } } }).modes.dev.effort).toBe('low');
+    const ev = mdb.repos.events.list({ types: ['config.changed'], limit: 1 })[0];
+    expect(ev).toMatchObject({ project_id: project.id, actor: `controller:${project.id}` });
+  });
+
+  it('If-Match uses the project version; runs read but cannot write; invalid overrides → 400', async () => {
+    const before = (await call<Project>('GET', '/projects/sync-music')).body.version;
+    const stale = await call('PATCH', '/projects/sync-music/config', { gates: [] }, owner, {
+      'if-match': `"${before + 1}"`,
+    });
+    expect(stale.status).toBe(409);
+    const ok = await call(
+      'PATCH',
+      '/projects/sync-music/config',
+      { guards: { run: { dev: { tasks_created: 5 } } } },
+      owner,
+      {
+        'if-match': `"${before}"`,
+      },
+    );
+    expect(ok.body.version).toBe(before + 1);
+    expect((await call('GET', '/projects/sync-music/config?effective=1', undefined, runSecret)).status).toBe(200);
+    expect((await call('PATCH', '/projects/sync-music/config', { gates: [] }, runSecret)).status).toBe(403);
+    const bad = await call<ErrorBody>('PATCH', '/projects/sync-music/config', {
+      guards: { run: { dev: { tasks_created: 0 } } },
+    });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.details[0]?.path).toBe('body.guards.run.dev.tasks_created');
+  });
+});
+
+describe('history retention (gc job)', () => {
+  it('purges task history older than history.retention_days.task', async () => {
+    const t = (await call<{ key: string }>('POST', '/projects/sync-music/tasks', { title: 'old' })).body;
+    expect((await call<{ items: unknown[] }>('GET', `/history?entity=task&id=${t.key}`)).body.items).toHaveLength(1);
+    // The record is stamped by the database clock (2026-11-24); the gc job runs with the app clock (2027-01-01).
+    await call('PATCH', '/config', { history: { retention_days: { task: 1 } } });
+    const gc = await call<JobAccepted>('POST', '/system/gc', {});
+    await app.jobs?.drain();
+    const job = (await call<Job>('GET', `/jobs/${gc.body.job_id}`)).body;
+    expect(job.status).toBe('succeeded');
+    expect(job.result).toMatchObject({ history_purged: { task: 1 } });
+    expect((await call<{ items: unknown[] }>('GET', `/history?entity=task&id=${t.key}`)).body.items).toEqual([]);
+  });
+});
