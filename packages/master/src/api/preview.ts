@@ -1,0 +1,223 @@
+/**
+ * App previews through the tunnel (SPEC §17.10, task 158): `/api/v1/preview/<run>/<port>/<path>` proxies HTTP (any
+ * method, streamed bodies) and WebSocket upgrades to `<port>` inside an active run, for the owner only, and only for
+ * ports in the project's effective `preview.ports`.
+ *
+ * The previewed app is untrusted code written by an agent and is served from the master's origin, so:
+ * - responses carry `Content-Security-Policy: sandbox …` without `allow-same-origin`: the page runs in an opaque
+ *   origin, its scripts cannot read the master's cookies or call the API with the owner's session (requests from it
+ *   carry `Origin: null` and are refused by the browser guard);
+ * - the owner's credentials never reach the app: `Authorization` and `vibem_*` cookies are stripped from requests;
+ * - the app cannot plant cookies on the master: `Set-Cookie` is confined to the preview path, without `Domain`, and
+ *   `vibem_*` names are dropped; absolute-path redirects stay inside the preview prefix.
+ * Limitation: in the sandbox, the app's own `fetch`/XHR to its backend carry no cookies and an opaque Origin — static
+ * and server-rendered pages work fully; SPAs that call their API need a per-run preview origin (follow-up task).
+ */
+import { API_PREFIX, resolveConfig, type ConfigOverrides } from '@vibem/shared';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { WebSocket } from 'ws';
+import { SESSION_COOKIE } from '../auth/index.js';
+import type { Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { NodeService } from '../nodes/index.js';
+import type { TunnelClient } from '../nodes/tunnel.js';
+
+const ACTIVE = new Set(['starting', 'running']);
+const HOP = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+  'host',
+  'content-length',
+]);
+/** Sandbox without `allow-same-origin`: an opaque origin for the previewed app. */
+export const PREVIEW_CSP =
+  'sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads allow-popups-to-escape-sandbox';
+
+interface PreviewTarget {
+  runId: string;
+  port: number;
+  prefix: string;
+  path: string;
+  tunnel: TunnelClient;
+}
+
+export async function registerPreviewRoutes(
+  api: FastifyInstance,
+  deps: { repos: Pick<Repositories, 'runs' | 'projects' | 'config'> },
+  nodes: NodeService,
+): Promise<void> {
+  const targets = new WeakMap<FastifyRequest, PreviewTarget>();
+
+  /** Owner, active run on a connected node, allowed port — checked before any upgrade or body is read. */
+  const check = async (request: FastifyRequest) => {
+    const grant = request.principal?.grant;
+    if (!grant) {
+      throw new HttpError(
+        401,
+        'unauthorized',
+        request.invalidToken ? 'invalid or expired API token' : 'authentication required',
+      );
+    }
+    if (grant.kind !== 'owner') throw new HttpError(403, 'forbidden', 'previews are for the owner');
+    const { run: runId, port: rawPort } = request.params as { run: string; port: string };
+    const port = Number(rawPort);
+    if (!/^\d{1,5}$/.test(rawPort) || port < 1 || port > 65_535) throw HttpError.badRequest('invalid port');
+    const run = deps.repos.runs.get(runId);
+    if (!run) throw HttpError.notFound('run not found');
+    if (!ACTIVE.has(run.status) || !run.node_id) {
+      throw HttpError.conflict(`run ${run.id} is ${run.status}; previews need an active run`, {
+        reason: 'run_not_active',
+      });
+    }
+    const project = deps.repos.projects.resolve(run.project_id);
+    const ports = resolveConfig({
+      global: (deps.repos.config.get()?.data ?? {}) as ConfigOverrides,
+      project: (project?.config_overrides ?? {}) as ConfigOverrides,
+    }).config.preview.ports;
+    if (!ports.includes(port)) {
+      throw new HttpError(
+        403,
+        'forbidden',
+        `port ${port} is not in preview.ports of the project (${ports.join(', ') || 'none'})`,
+      );
+    }
+    const prefix = `${API_PREFIX}/preview/${run.id}/${port}`;
+    const url = request.url;
+    const rest = url.startsWith(prefix) ? url.slice(prefix.length) : '/';
+    targets.set(request, {
+      runId: run.id,
+      port,
+      prefix,
+      path: rest.startsWith('/') ? rest : `/${rest}`,
+      tunnel: nodes.tunnel(run.node_id),
+    });
+  };
+
+  const http = async (request: FastifyRequest, reply: FastifyReply) => {
+    const t = targets.get(request)!;
+    const res = await t.tunnel.http(
+      {
+        runId: t.runId,
+        port: t.port,
+        method: request.method,
+        path: t.path,
+        headers: forwardHeaders(request, t.prefix),
+      },
+      request.method === 'GET' || request.method === 'HEAD' ? undefined : (request.body as AsyncIterable<Uint8Array>),
+    );
+    reply.status(res.status);
+    for (const [name, value] of responseHeaders(res.headers, t.prefix)) reply.header(name, value);
+    reply.header('content-security-policy', PREVIEW_CSP);
+    return reply.send(res.body);
+  };
+
+  const ws = (socket: WebSocket, request: FastifyRequest) => {
+    const t = targets.get(request)!;
+    const queued: { data: Buffer; binary: boolean }[] = [];
+    let tunnelSocket: Awaited<ReturnType<TunnelClient['ws']>> | undefined;
+    socket.on('message', (data: Buffer, isBinary: boolean) => {
+      if (tunnelSocket) tunnelSocket.send(Buffer.from(data), isBinary);
+      else queued.push({ data: Buffer.from(data), binary: isBinary });
+    });
+    socket.on('close', (code: number) =>
+      tunnelSocket?.close(code >= 1000 && code < 5000 && code !== 1005 && code !== 1006 ? code : 1000),
+    );
+    t.tunnel
+      .ws({
+        runId: t.runId,
+        port: t.port,
+        method: 'GET',
+        path: t.path,
+        headers: forwardHeaders(request, t.prefix, true),
+      })
+      .then(
+        (ts) => {
+          tunnelSocket = ts;
+          ts.onMessage = (data, binary) => socket.send(binary ? data : data.toString('utf8'));
+          ts.onClose = (code) => socket.close(code !== undefined && code !== 1005 && code !== 1006 ? code : 1000);
+          for (const q of queued.splice(0)) ts.send(q.data, q.binary);
+        },
+        (err: unknown) => socket.close(1011, (err as Error).message.slice(0, 120)),
+      );
+  };
+
+  await api.register(async (scope) => {
+    // Bodies are relayed as they arrive (any content type, no JSON parsing, no body limit beyond flow control).
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser('*', (_request, payload, done) => done(null, payload));
+    for (const url of ['/preview/:run/:port', '/preview/:run/:port/*']) {
+      scope.route({ method: 'GET', url, preValidation: check, handler: http, wsHandler: ws });
+      scope.route({
+        method: ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+        url,
+        preValidation: check,
+        handler: http,
+      });
+    }
+  });
+}
+
+/** Request headers for the target: no hop-by-hop, no owner credentials, forwarding info added. */
+export function forwardHeaders(request: FastifyRequest, prefix: string, ws = false): [string, string][] {
+  const out: [string, string][] = [];
+  const raw = request.raw.rawHeaders;
+  for (let i = 0; i + 1 < raw.length; i += 2) {
+    const name = raw[i]!;
+    const key = name.toLowerCase();
+    if (HOP.has(key) || key === 'authorization' || key.startsWith('x-forwarded-')) continue;
+    if (ws && key.startsWith('sec-websocket-') && key !== 'sec-websocket-protocol') continue;
+    if (key === 'cookie') {
+      const kept = raw[i + 1]!.split(';')
+        .map((c) => c.trim())
+        .filter((c) => c && !c.startsWith(`${SESSION_COOKIE}=`) && !/^vibem_/i.test(c));
+      if (kept.length) out.push([name, kept.join('; ')]);
+      continue;
+    }
+    out.push([name, raw[i + 1]!]);
+  }
+  out.push(['x-forwarded-prefix', prefix], ['x-forwarded-proto', request.protocol], ['x-forwarded-host', request.host]);
+  return out;
+}
+
+/** Response headers for the browser: no hop-by-hop, cookies and redirects confined to the preview prefix. */
+export function responseHeaders(headers: [string, string][], prefix: string): [string, string[] | string][] {
+  const out = new Map<string, string[]>();
+  const add = (k: string, v: string) => out.set(k, [...(out.get(k) ?? []), v]);
+  for (const [name, value] of headers) {
+    const key = name.toLowerCase();
+    if (HOP.has(key) && key !== 'content-length') continue;
+    if (key === 'set-cookie') {
+      const cookie = confineCookie(value, prefix);
+      if (cookie) add('set-cookie', cookie);
+      continue;
+    }
+    if (key === 'location' && value.startsWith('/') && !value.startsWith('//')) {
+      add('location', `${prefix}${value}`);
+      continue;
+    }
+    add(key, value);
+  }
+  return [...out].map(([k, v]) => [k, k === 'set-cookie' ? v : v.join(', ')]);
+}
+
+/** `Set-Cookie` of the app: `Path` forced under the prefix, `Domain` removed, master cookie names refused. */
+export function confineCookie(value: string, prefix: string): string | undefined {
+  const [pair, ...attrs] = value.split(';');
+  const name = (pair ?? '').split('=')[0]!.trim();
+  if (!name || /^vibem_/i.test(name) || /^__(?:host|secure)-/i.test(name)) return undefined;
+  const kept = attrs.map((a) => a.trim()).filter((a) => a && !/^(?:path|domain)\s*=/i.test(a));
+  let path = `${prefix}/`;
+  const declared = attrs.map((a) => a.trim()).find((a) => /^path\s*=/i.test(a));
+  if (declared) {
+    const p = declared.split('=')[1]?.trim() ?? '/';
+    if (p.startsWith('/')) path = `${prefix}${p}`;
+  }
+  return [pair!.trim(), `Path=${path}`, ...kept].join('; ');
+}

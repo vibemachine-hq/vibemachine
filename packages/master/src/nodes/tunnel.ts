@@ -1,0 +1,277 @@
+/**
+ * Master side of the tunnel (SPEC §17.10, task 158): one `TunnelClient` per node connection multiplexes HTTP and
+ * WebSocket streams to ports inside runs over the node channel. Flow control mirrors the node: the request body waits
+ * for credit (`tunnel.ack`) when `TUNNEL_WINDOW` bytes are in flight; the response body is a Readable whose consumed
+ * bytes are acknowledged only as the HTTP client drains it, so a slow browser slows the target instead of filling
+ * the master's memory.
+ */
+import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
+import {
+  TUNNEL_CHUNK,
+  TUNNEL_MAX_STREAMS,
+  TUNNEL_WINDOW,
+  type MasterToNodeMessage,
+  type TunnelAckMessage,
+  type TunnelDataMessage,
+  type TunnelEndMessage,
+  type TunnelErrorMessage,
+  type TunnelResponseMessage,
+} from '@vibem/shared';
+import { HttpError } from '../errors.js';
+
+export interface TunnelRequest {
+  runId: string;
+  port: number;
+  method: string;
+  /** Path + query on the target. */
+  path: string;
+  headers: [string, string][];
+}
+
+export interface TunnelHttpResponse {
+  status: number;
+  headers: [string, string][];
+  body: Readable;
+}
+
+/** A WebSocket relayed through the tunnel. */
+export interface TunnelSocket {
+  send(data: Buffer, binary: boolean): void;
+  close(code?: number): void;
+  onMessage: ((data: Buffer, binary: boolean) => void) | undefined;
+  onClose: ((code: number | undefined) => void) | undefined;
+}
+
+type NodeTunnelMessage =
+  TunnelResponseMessage | TunnelDataMessage | TunnelEndMessage | TunnelAckMessage | TunnelErrorMessage;
+
+interface Stream {
+  kind: 'http' | 'ws';
+  /** Waiting for `tunnel.response`. */
+  opened?: { resolve: (msg: TunnelResponseMessage) => void; reject: (err: Error) => void; timer: NodeJS.Timeout };
+  body?: Readable;
+  /** Response bytes pushed but not yet acknowledged to the node. */
+  unacked: number;
+  /** Request bytes sent but not yet acknowledged by the node. */
+  inflight: number;
+  credit?: () => void;
+  socket?: TunnelSocket;
+  failed?: Error;
+}
+
+/** How long the target may take to answer (connect + response headers). */
+export const TUNNEL_RESPONSE_TIMEOUT_MS = 60_000;
+
+export class TunnelClient {
+  private readonly streams = new Map<string, Stream>();
+
+  constructor(
+    private readonly send: (msg: MasterToNodeMessage) => void,
+    private readonly opts: { responseTimeoutMs?: number } = {},
+  ) {}
+
+  get size(): number {
+    return this.streams.size;
+  }
+
+  /** Sends a request (streaming `body` with flow control) and resolves with the response head and a body stream. */
+  async http(req: TunnelRequest, body?: AsyncIterable<Uint8Array>): Promise<TunnelHttpResponse> {
+    const id = this.reserve();
+    const stream: Stream = { kind: 'http', unacked: 0, inflight: 0 };
+    stream.body = new Readable({
+      read: () => this.ackBody(id, stream),
+      destroy: (err, cb) => {
+        // The HTTP client went away before the end: stop the node side.
+        if (this.streams.get(id) === stream) {
+          this.send({ type: 'tunnel.error', stream_id: id, code: 'aborted', message: 'client closed' });
+          this.streams.delete(id);
+        }
+        cb(err);
+      },
+    });
+    this.streams.set(id, stream);
+    const head = this.awaitResponse(id, stream);
+    this.send({
+      type: 'tunnel.open',
+      stream_id: id,
+      kind: 'http',
+      run_id: req.runId,
+      port: req.port,
+      method: req.method,
+      path: req.path,
+      headers: req.headers,
+    });
+    try {
+      if (body) {
+        for await (const chunk of body) {
+          const buf = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+          for (let off = 0; off < buf.length; off += TUNNEL_CHUNK) {
+            if (stream.failed) throw stream.failed;
+            const part = buf.subarray(off, off + TUNNEL_CHUNK);
+            while (stream.inflight >= TUNNEL_WINDOW && !stream.failed) {
+              await new Promise<void>((resolve) => (stream.credit = resolve));
+            }
+            stream.inflight += part.length;
+            this.send({ type: 'tunnel.data', stream_id: id, data: part.toString('base64') });
+          }
+        }
+      }
+      if (!stream.failed) this.send({ type: 'tunnel.end', stream_id: id });
+    } catch (err) {
+      this.abort(id, err as Error);
+    }
+    const msg = await head;
+    return { status: msg.status, headers: msg.headers, body: stream.body };
+  }
+
+  /** Opens a WebSocket to the target; resolves once the target accepted it. */
+  async ws(req: TunnelRequest): Promise<TunnelSocket> {
+    const id = this.reserve();
+    const stream: Stream = { kind: 'ws', unacked: 0, inflight: 0 };
+    const socket: TunnelSocket = {
+      send: (data, binary) => {
+        if (this.streams.get(id) !== stream) return;
+        this.send({ type: 'tunnel.data', stream_id: id, data: data.toString('base64'), binary });
+      },
+      close: (code) => {
+        if (this.streams.get(id) !== stream) return;
+        this.streams.delete(id);
+        this.send({
+          type: 'tunnel.end',
+          stream_id: id,
+          ...(code !== undefined && code >= 1000 && code <= 4999 ? { code } : {}),
+        });
+      },
+      onMessage: undefined,
+      onClose: undefined,
+    };
+    stream.socket = socket;
+    this.streams.set(id, stream);
+    const head = this.awaitResponse(id, stream);
+    this.send({
+      type: 'tunnel.open',
+      stream_id: id,
+      kind: 'ws',
+      run_id: req.runId,
+      port: req.port,
+      method: 'GET',
+      path: req.path,
+      headers: req.headers,
+    });
+    const msg = await head;
+    if (msg.status !== 101) {
+      this.streams.delete(id);
+      throw new HttpError(502, 'unavailable', `the target refused the WebSocket (${msg.status})`, {
+        reason: 'tunnel_refused',
+      });
+    }
+    return socket;
+  }
+
+  handle(msg: NodeTunnelMessage): void {
+    const stream = this.streams.get(msg.stream_id);
+    if (!stream) return;
+    switch (msg.type) {
+      case 'tunnel.response':
+        if (stream.opened) {
+          clearTimeout(stream.opened.timer);
+          stream.opened.resolve(msg);
+          stream.opened = undefined;
+        }
+        return;
+      case 'tunnel.data': {
+        const buf = Buffer.from(msg.data, 'base64');
+        if (stream.kind === 'ws') {
+          stream.socket?.onMessage?.(buf, msg.binary === true);
+          return;
+        }
+        stream.unacked += buf.length;
+        if (stream.body?.push(buf)) this.ackBody(msg.stream_id, stream);
+        return;
+      }
+      case 'tunnel.ack':
+        stream.inflight = Math.max(0, stream.inflight - msg.bytes);
+        stream.credit?.();
+        stream.credit = undefined;
+        return;
+      case 'tunnel.end':
+        this.streams.delete(msg.stream_id);
+        if (stream.kind === 'ws') stream.socket?.onClose?.(msg.code);
+        else stream.body?.push(null);
+        return;
+      case 'tunnel.error':
+        this.fail(msg.stream_id, stream, tunnelError(msg.code, msg.message));
+        return;
+    }
+  }
+
+  /** The node connection closed: every stream fails. */
+  closeAll(): void {
+    for (const [id, stream] of [...this.streams]) {
+      this.fail(
+        id,
+        stream,
+        new HttpError(503, 'unavailable', 'the node disconnected', { reason: 'node_disconnected' }),
+      );
+    }
+  }
+
+  private reserve(): string {
+    if (this.streams.size >= TUNNEL_MAX_STREAMS) {
+      throw new HttpError(503, 'unavailable', 'too many open tunnel streams to this node', { reason: 'tunnel_busy' });
+    }
+    return randomUUID();
+  }
+
+  private awaitResponse(id: string, stream: Stream): Promise<TunnelResponseMessage> {
+    return new Promise<TunnelResponseMessage>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.abort(
+          id,
+          new HttpError(504, 'unavailable', 'the target did not answer in time', { reason: 'tunnel_timeout' }),
+        );
+      }, this.opts.responseTimeoutMs ?? TUNNEL_RESPONSE_TIMEOUT_MS);
+      timer.unref?.();
+      stream.opened = { resolve, reject, timer };
+    });
+  }
+
+  private ackBody(id: string, stream: Stream): void {
+    if (stream.unacked === 0 || this.streams.get(id) !== stream) return;
+    const bytes = stream.unacked;
+    stream.unacked = 0;
+    this.send({ type: 'tunnel.ack', stream_id: id, bytes });
+  }
+
+  /** Aborts a stream from the master side (timeout, request body error). */
+  private abort(id: string, err: Error): void {
+    const stream = this.streams.get(id);
+    if (!stream) return;
+    this.send({ type: 'tunnel.error', stream_id: id, code: 'aborted', message: err.message.slice(0, 2000) });
+    this.fail(id, stream, err);
+  }
+
+  private fail(id: string, stream: Stream, err: Error): void {
+    this.streams.delete(id);
+    stream.failed = err;
+    stream.credit?.();
+    if (stream.opened) {
+      clearTimeout(stream.opened.timer);
+      stream.opened.reject(err);
+      stream.opened = undefined;
+    } else if (stream.kind === 'http') stream.body?.destroy(err);
+    else stream.socket?.onClose?.(1011);
+  }
+}
+
+function tunnelError(code: string, message: string): HttpError {
+  if (code === 'not_found') return new HttpError(404, 'not_found', message, { reason: 'tunnel_not_found' });
+  if (code === 'refused')
+    return new HttpError(502, 'unavailable', `the target refused the connection: ${message}`, {
+      reason: 'tunnel_refused',
+    });
+  if (code === 'limit') return new HttpError(503, 'unavailable', message, { reason: 'tunnel_busy' });
+  if (code === 'unsupported') return new HttpError(409, 'conflict', message, { reason: 'node_outdated' });
+  return new HttpError(502, 'unavailable', message, { reason: `tunnel_${code}` });
+}

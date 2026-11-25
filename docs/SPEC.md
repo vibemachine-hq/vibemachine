@@ -380,6 +380,7 @@ docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via
 network:                         # §17.26 run network policy: full | allowlist | none
   dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
+preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval
 context: { dynamic_budget_tokens: 6000 }   # §6.3 dynamic prompt budget
 schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00" }   # timezone: IANA, null = master host
@@ -745,6 +746,11 @@ existing endpoints are brought in line by the foundation tasks (149–158).
 10. **Master → node → session tunnel.** The node WS protocol multiplexes HTTP and WebSocket streams: the master can
     proxy to a port inside a run container/host unit (app previews `…/preview/<run>/<port>/`), terminals and
     takeover, with the owner's session auth and per-run port allowlist. Nodes never need inbound ports.
+    Implemented (task 158, node protocol 5): `tunnel.*` messages with per-stream credit flow control (256 KiB
+    window); the node connects to the run container's address (`dockerTunnelResolver`); previews are served at
+    `/api/v1/preview/<run>/<port>/` for the owner, for ports in config `preview.ports`, with a sandbox CSP (opaque
+    origin), owner credentials stripped and app cookies confined to the preview path (SECURITY.md T5, G14).
+    Terminals/takeover reuse the WebSocket stream kind with their tasks.
 
 ### 17.11 Automations (hooks)
 Rules `when <event filter> [if <condition>] then <action>` per project or global, evaluated from the outbox.

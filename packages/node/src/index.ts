@@ -76,3 +76,5 @@ export {
   type DockerActionHandler,
   type DockerActionOutcome,
 } from './docker/actions.js';
+export { TunnelHandler, type TunnelHandlerOptions, type TunnelResolver, type TunnelTarget } from './tunnel.js';
+export { dockerTunnelResolver } from './docker/tunnel-target.js';

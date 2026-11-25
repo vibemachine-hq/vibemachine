@@ -1,0 +1,329 @@
+/**
+ * Node side of the master → node → session tunnel (SPEC §17.10, task 158). The master opens streams over the node
+ * channel (`tunnel.open`); the node connects to the port inside the run (resolved by a {@link TunnelResolver}, e.g.
+ * the run container's address) and relays bytes both ways. HTTP bodies are flow-controlled with credits: at most
+ * `TUNNEL_WINDOW` unacknowledged bytes per stream and direction; the target's response is paused while the master
+ * has not acknowledged enough. WebSocket messages are relayed one by one (≤ `TUNNEL_WS_MAX_MESSAGE`).
+ */
+import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http';
+import {
+  TUNNEL_CHUNK,
+  TUNNEL_MAX_STREAMS,
+  TUNNEL_WINDOW,
+  TUNNEL_WS_MAX_MESSAGE,
+  type NodeToMasterMessage,
+  type TunnelAckMessage,
+  type TunnelDataMessage,
+  type TunnelEndMessage,
+  type TunnelErrorMessage,
+  type TunnelOpenMessage,
+} from '@vibem/shared';
+
+export interface TunnelTarget {
+  host: string;
+  port: number;
+}
+
+/** Where `port` of a run is reachable from the node (throws when the run has no session here). */
+export type TunnelResolver = (runId: string, port: number) => Promise<TunnelTarget>;
+
+/** The part of a WHATWG WebSocket the tunnel uses. */
+interface WsLike {
+  binaryType: string;
+  readonly readyState: number;
+  onopen: ((ev: unknown) => void) | null;
+  onmessage: ((ev: { data: unknown }) => void) | null;
+  onclose: ((ev: { code: number; reason: string }) => void) | null;
+  onerror: ((ev: unknown) => void) | null;
+  send(data: string | Uint8Array): void;
+  close(code?: number, reason?: string): void;
+}
+
+export interface TunnelHandlerOptions {
+  resolve: TunnelResolver;
+  send: (msg: NodeToMasterMessage) => void;
+  log?: (msg: string) => void;
+  /** WebSocket client factory (default: the global WebSocket with headers as a non-standard init option). */
+  webSocket?: (url: string, protocols: string[], headers: Record<string, string>) => WsLike;
+  /** Idle streams are aborted after this long (default 5 min). */
+  idleMs?: number;
+}
+
+type TunnelMessage = TunnelOpenMessage | TunnelDataMessage | TunnelEndMessage | TunnelAckMessage | TunnelErrorMessage;
+
+interface HttpStream {
+  kind: 'http';
+  req?: ClientRequest;
+  res?: IncomingMessage;
+  /** Request body chunks that arrived before the target connection existed. */
+  pending: { data: Buffer; ended: boolean }[];
+  inflight: number;
+  paused: boolean;
+  idle?: NodeJS.Timeout;
+}
+
+interface WsStream {
+  kind: 'ws';
+  ws?: WsLike;
+  pending: { data: Buffer; binary: boolean }[];
+  idle?: NodeJS.Timeout;
+}
+
+/** Hop-by-hop and connection-specific headers never relayed. */
+const HOP = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+  'host',
+  'sec-websocket-key',
+  'sec-websocket-version',
+  'sec-websocket-extensions',
+  'sec-websocket-accept',
+]);
+
+const defaultWebSocket = (url: string, protocols: string[], headers: Record<string, string>): WsLike =>
+  new (
+    WebSocket as unknown as new (url: string, init: { protocols?: string[]; headers: Record<string, string> }) => WsLike
+  )(url, { ...(protocols.length ? { protocols } : {}), headers });
+
+export class TunnelHandler {
+  private readonly streams = new Map<string, HttpStream | WsStream>();
+
+  constructor(private readonly opts: TunnelHandlerOptions) {}
+
+  get size(): number {
+    return this.streams.size;
+  }
+
+  handle(msg: TunnelMessage): void {
+    switch (msg.type) {
+      case 'tunnel.open':
+        this.open(msg);
+        return;
+      case 'tunnel.data':
+        this.data(msg);
+        return;
+      case 'tunnel.end':
+        this.end(msg);
+        return;
+      case 'tunnel.ack':
+        this.ack(msg);
+        return;
+      case 'tunnel.error':
+        this.abort(msg.stream_id);
+        return;
+    }
+  }
+
+  /** The channel is gone: every stream is aborted (the master fails its side the same way). */
+  closeAll(): void {
+    for (const id of [...this.streams.keys()]) this.abort(id);
+  }
+
+  private open(msg: TunnelOpenMessage): void {
+    if (this.streams.has(msg.stream_id)) return this.fail(msg.stream_id, 'bad_request', 'stream id in use');
+    if (this.streams.size >= TUNNEL_MAX_STREAMS) {
+      return this.fail(msg.stream_id, 'limit', `more than ${TUNNEL_MAX_STREAMS} tunnel streams`, false);
+    }
+    const headers: Record<string, string> = {};
+    for (const [k, v] of msg.headers) {
+      const key = k.toLowerCase();
+      if (!HOP.has(key)) headers[key] = headers[key] !== undefined ? `${headers[key]}, ${v}` : v;
+    }
+    if (msg.kind === 'http') {
+      const stream: HttpStream = { kind: 'http', pending: [], inflight: 0, paused: false };
+      this.streams.set(msg.stream_id, stream);
+      this.touch(msg.stream_id);
+      void this.opts.resolve(msg.run_id, msg.port).then(
+        (target) => this.startHttp(msg, stream, target, headers),
+        (err: unknown) => this.fail(msg.stream_id, 'not_found', (err as Error).message),
+      );
+    } else {
+      const stream: WsStream = { kind: 'ws', pending: [] };
+      this.streams.set(msg.stream_id, stream);
+      this.touch(msg.stream_id);
+      void this.opts.resolve(msg.run_id, msg.port).then(
+        (target) => this.startWs(msg, stream, target, headers),
+        (err: unknown) => this.fail(msg.stream_id, 'not_found', (err as Error).message),
+      );
+    }
+  }
+
+  private startHttp(msg: TunnelOpenMessage, stream: HttpStream, target: TunnelTarget, headers: Record<string, string>) {
+    if (this.streams.get(msg.stream_id) !== stream) return; // aborted meanwhile
+    const id = msg.stream_id;
+    const req = httpRequest({
+      host: target.host,
+      port: target.port,
+      method: msg.method,
+      path: msg.path,
+      headers: { ...headers, host: `${target.host}:${target.port}` },
+    });
+    stream.req = req;
+    req.on('error', (err) => this.fail(id, 'refused', err.message));
+    req.on('response', (res) => {
+      stream.res = res;
+      const pairs: [string, string][] = [];
+      for (let i = 0; i + 1 < res.rawHeaders.length; i += 2) {
+        if (!HOP.has(res.rawHeaders[i]!.toLowerCase())) pairs.push([res.rawHeaders[i]!, res.rawHeaders[i + 1]!]);
+      }
+      this.opts.send({ type: 'tunnel.response', stream_id: id, status: res.statusCode ?? 502, headers: pairs });
+      res.on('data', (chunk: Buffer) => {
+        this.touch(id);
+        for (let off = 0; off < chunk.length; off += TUNNEL_CHUNK) {
+          const part = chunk.subarray(off, off + TUNNEL_CHUNK);
+          stream.inflight += part.length;
+          this.opts.send({ type: 'tunnel.data', stream_id: id, data: part.toString('base64') });
+        }
+        if (stream.inflight >= TUNNEL_WINDOW && !stream.paused) {
+          stream.paused = true;
+          res.pause();
+        }
+      });
+      res.on('end', () => {
+        this.opts.send({ type: 'tunnel.end', stream_id: id });
+        this.forget(id);
+      });
+      res.on('error', (err) => this.fail(id, 'aborted', err.message));
+    });
+    for (const p of stream.pending.splice(0)) this.writeBody(id, stream, p.data, p.ended);
+  }
+
+  private startWs(msg: TunnelOpenMessage, stream: WsStream, target: TunnelTarget, headers: Record<string, string>) {
+    if (this.streams.get(msg.stream_id) !== stream) return;
+    const id = msg.stream_id;
+    const protocols = (headers['sec-websocket-protocol'] ?? '')
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    delete headers['sec-websocket-protocol'];
+    let ws: WsLike;
+    try {
+      ws = (this.opts.webSocket ?? defaultWebSocket)(
+        `ws://${target.host}:${target.port}${msg.path}`,
+        protocols,
+        headers,
+      );
+    } catch (err) {
+      return this.fail(id, 'refused', (err as Error).message);
+    }
+    stream.ws = ws;
+    ws.binaryType = 'arraybuffer';
+    let opened = false;
+    ws.onopen = () => {
+      opened = true;
+      this.opts.send({ type: 'tunnel.response', stream_id: id, status: 101, headers: [] });
+      for (const p of stream.pending.splice(0)) ws.send(p.binary ? p.data : p.data.toString('utf8'));
+    };
+    ws.onmessage = (ev) => {
+      this.touch(id);
+      const binary = typeof ev.data !== 'string';
+      const buf = binary ? Buffer.from(ev.data as ArrayBuffer) : Buffer.from(ev.data as string, 'utf8');
+      if (buf.length > TUNNEL_WS_MAX_MESSAGE) return this.fail(id, 'limit', 'WebSocket message too large');
+      this.opts.send({ type: 'tunnel.data', stream_id: id, data: buf.toString('base64'), binary });
+    };
+    ws.onerror = () => {
+      if (!opened) this.fail(id, 'refused', 'WebSocket connection failed');
+    };
+    ws.onclose = (ev) => {
+      if (!this.streams.has(id)) return;
+      if (opened)
+        this.opts.send({ type: 'tunnel.end', stream_id: id, ...(validCode(ev.code) ? { code: ev.code } : {}) });
+      else this.opts.send({ type: 'tunnel.error', stream_id: id, code: 'refused', message: 'WebSocket closed' });
+      this.forget(id);
+    };
+  }
+
+  private data(msg: TunnelDataMessage): void {
+    const stream = this.streams.get(msg.stream_id);
+    if (!stream) return;
+    this.touch(msg.stream_id);
+    const buf = Buffer.from(msg.data, 'base64');
+    if (stream.kind === 'http') {
+      if (!stream.req) stream.pending.push({ data: buf, ended: false });
+      else this.writeBody(msg.stream_id, stream, buf, false);
+      return;
+    }
+    const binary = msg.binary === true;
+    if (!stream.ws || stream.ws.readyState !== 1) stream.pending.push({ data: buf, binary });
+    else stream.ws.send(binary ? buf : buf.toString('utf8'));
+  }
+
+  private end(msg: TunnelEndMessage): void {
+    const stream = this.streams.get(msg.stream_id);
+    if (!stream) return;
+    if (stream.kind === 'http') {
+      if (!stream.req) stream.pending.push({ data: Buffer.alloc(0), ended: true });
+      else this.writeBody(msg.stream_id, stream, Buffer.alloc(0), true);
+      return;
+    }
+    stream.ws?.close(validCode(msg.code) ? msg.code : 1000);
+    this.forget(msg.stream_id);
+  }
+
+  /** Request body → target; the master gets credit once the bytes are handed to the socket. */
+  private writeBody(id: string, stream: HttpStream, data: Buffer, ended: boolean): void {
+    const req = stream.req!;
+    if (data.length > 0) {
+      req.write(data, () => this.opts.send({ type: 'tunnel.ack', stream_id: id, bytes: data.length }));
+    }
+    if (ended) req.end();
+  }
+
+  private ack(msg: TunnelAckMessage): void {
+    const stream = this.streams.get(msg.stream_id);
+    if (!stream || stream.kind !== 'http') return;
+    stream.inflight = Math.max(0, stream.inflight - msg.bytes);
+    if (stream.paused && stream.inflight < TUNNEL_WINDOW) {
+      stream.paused = false;
+      stream.res?.resume();
+    }
+  }
+
+  private fail(id: string, code: string, message: string, known = true): void {
+    if (known && !this.streams.has(id)) return;
+    this.opts.send({ type: 'tunnel.error', stream_id: id, code, message: message.slice(0, 2000) });
+    this.abort(id);
+  }
+
+  private abort(id: string): void {
+    const stream = this.streams.get(id);
+    if (!stream) return;
+    this.forget(id);
+    if (stream.kind === 'http') {
+      stream.req?.destroy();
+      stream.res?.destroy();
+    } else {
+      try {
+        stream.ws?.close(1001);
+      } catch {
+        // already closed
+      }
+    }
+  }
+
+  private forget(id: string): void {
+    const stream = this.streams.get(id);
+    if (stream?.idle) clearTimeout(stream.idle);
+    this.streams.delete(id);
+  }
+
+  private touch(id: string): void {
+    const stream = this.streams.get(id);
+    if (!stream) return;
+    if (stream.idle) clearTimeout(stream.idle);
+    stream.idle = setTimeout(() => this.fail(id, 'timeout', 'tunnel stream idle'), this.opts.idleMs ?? 300_000);
+    stream.idle.unref?.();
+  }
+}
+
+/** Close codes a WebSocket may send (1005/1006/1015 are reserved for reporting). */
+const validCode = (code: number | undefined): code is number =>
+  code !== undefined &&
+  ((code >= 1000 && code <= 1014 && ![1004, 1005, 1006].includes(code)) || (code >= 3000 && code <= 4999));

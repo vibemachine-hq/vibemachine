@@ -39,6 +39,7 @@ import {
 import type { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
+import { TunnelClient } from './tunnel.js';
 import type { NodeUpdate } from '../db/repositories/nodes.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { EventBus } from '../events/index.js';
@@ -93,6 +94,8 @@ interface Connection {
   /** `docker.action` / `accounts.wipe` requests waiting for their result. */
   pending: Map<string, Pending>;
   channel: NodeChannelInfo;
+  /** Tunnel streams over this connection (protocol 5, task 158). */
+  tunnel: TunnelClient;
 }
 
 /** First protocol with `docker.action` (task 233). */
@@ -246,6 +249,18 @@ export class NodeService {
     });
   }
 
+  /** The tunnel of a connected node of protocol ≥ 5 (task 158); 409 `node_unavailable` / `node_outdated` otherwise. */
+  tunnel(nodeId: string): TunnelClient {
+    const conn = this.connections.get(nodeId);
+    if (!conn?.greeted) throw HttpError.conflict('the node is not connected', { reason: 'node_unavailable' });
+    if (conn.proto < SECRETS_PROTOCOL) {
+      throw HttpError.conflict(`the node speaks protocol ${conn.proto}; update it for the tunnel`, {
+        reason: 'node_outdated',
+      });
+    }
+    return conn.tunnel;
+  }
+
   /** Is the node connected right now (a socket that sent `hello`)? */
   connected(nodeId: string): boolean {
     return this.connections.get(nodeId)?.greeted === true;
@@ -361,7 +376,15 @@ export class NodeService {
       this.connections.delete(nodeId);
       previous.socket.close(NODE_WS_CLOSE.replaced, 'replaced by a newer connection');
     }
-    const conn: Connection = { socket, greeted: false, helloTimer: undefined, proto: 0, pending: new Map(), channel };
+    const conn: Connection = {
+      socket,
+      greeted: false,
+      helloTimer: undefined,
+      proto: 0,
+      pending: new Map(),
+      channel,
+      tunnel: new TunnelClient((msg) => this.send(socket, msg)),
+    };
     conn.helloTimer = setTimeout(() => {
       if (!conn.greeted) socket.close(NODE_WS_CLOSE.helloTimeout, 'no hello');
     }, this.opts.helloTimeoutMs ?? NODE_HELLO_TIMEOUT_MS);
@@ -384,6 +407,7 @@ export class NodeService {
         );
       }
       conn.pending.clear();
+      conn.tunnel.closeAll();
       if (this.connections.get(nodeId) === conn) this.connections.delete(nodeId);
     });
   }
@@ -417,6 +441,16 @@ export class NodeService {
         ? this.opts.transcripts.ingest(nodeId, msg.run_id, entries)
         : Math.max(...entries.map((e) => e.seq));
       this.send(conn.socket, { type: 'run.ack', run_id: msg.run_id, seq });
+      return;
+    }
+    if (
+      msg.type === 'tunnel.response' ||
+      msg.type === 'tunnel.data' ||
+      msg.type === 'tunnel.end' ||
+      msg.type === 'tunnel.ack' ||
+      msg.type === 'tunnel.error'
+    ) {
+      conn.tunnel.handle(msg);
       return;
     }
     if (msg.type === 'secrets.request') {

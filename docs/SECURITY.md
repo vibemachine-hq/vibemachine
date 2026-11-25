@@ -145,6 +145,7 @@ local logins (task 214). Secrets need TLS or loopback unless `VIBEM_NODE_SECRETS
 | `X-Forwarded-For` only from `VIBEM_TRUSTED_PROXIES`                                                                                              | Fastify `trustProxy` from env; `TrustedNetworks`                                                  | `trusted.test.ts` › 'rejects a spoofed X-Forwarded-For from an untrusted peer', 'a trusted proxy cannot launder a spoofed hop: the first untrusted address counts'                                                                                                                         |
 | Cookie session: hash stored, `HttpOnly`, `SameSite=Lax`, 48 h sliding / 30 d max                                                                   | `AuthService.checkSession`/`expiryFrom` (`master/src/auth/service.ts`), `setSessionCookie`         | `master/src/auth/auth.test.ts` › 'stores only the hash of the session secret', 'keeps a session used within 48 h and ends it after 48 h idle (decision 40, task 225)', 'ends a session 30 days after login even with constant activity (task 225)'; `browser-security.test.ts` › 're-issues the session cookie with a fresh Max-Age when the session slides (task 123)' |
 | Login brute force: 5 failures per IP / 15 min → 429; argon2id                                                                                    | `LoginRateLimiter` (`master/src/auth/rate-limit.ts`), `argon2idHasher` (`password.ts`)             | `auth.test.ts` › 'blocks an IP after repeated failures, even with the right password, until the window passes', 'parallel guesses cannot exceed the limit', 'hashes with argon2id and verifies'                                                                                            |
+| App previews (`/api/v1/preview/<run>/<port>/`, task 158): owner only, active run, port in `preview.ports`; responses get `CSP: sandbox` without `allow-same-origin` (opaque origin, cannot use the owner's session); `Authorization` and `vibem_*` cookies never forwarded; app `Set-Cookie` confined to the preview path, `vibem_*`/`__Host-` names dropped; redirects kept inside the prefix | `registerPreviewRoutes`, `forwardHeaders`, `responseHeaders`, `confineCookie` (`master/src/api/preview.ts`) | `master/test/tunnel.e2e.test.ts` › 'proxies HTTP with the owner credentials stripped…', 'confines cookies and redirects…', 'refuses anonymous callers…' |
 
 Planned: TLS proxy profile (task 110, deferred). First-run setup needs the one-time setup code (G6, task 239);
 clickjacking headers are set (G8, task 241).
@@ -362,6 +363,10 @@ session). Ordered by priority.
   process; a released or taken-over lease is refused. Test: 'mounts an account only with a live lease of this process'.
 - **G13 Spool files relied on the directory mode — fixed (task 243).** `TranscriptSpool` chmods its dir 0700 and its
   files 0600 on load and writes new files 0600. Test: `spool.test.ts` 'keeps the spool private regardless of umask…'.
+- **G14 Previews share the master's origin (medium, task 158).** The sandbox CSP isolates the previewed app, but
+  that also stops its own `fetch`/XHR from carrying cookies (opaque origin), and a browser without CSP sandbox support
+  would run the app same-origin with the master. Fix: a separate preview origin per run (sub-domain or port) with
+  short-lived preview tokens (task 253).
 
 ## 8. Maintenance
 

@@ -21,6 +21,7 @@ import {
 import { isMutatingAction, type DockerActionHandler, type DockerActionOutcome } from './docker/actions.js';
 import { nodeChannelUrl } from './join.js';
 import type { TranscriptSpool } from './spool.js';
+import { TunnelHandler, type TunnelResolver } from './tunnel.js';
 
 /** The part of the WHATWG WebSocket the agent uses (Node's global WebSocket, or a fake in tests). */
 export interface WebSocketLike {
@@ -76,6 +77,8 @@ export interface NodeAgentOptions {
   allowInsecureSecrets?: boolean;
   /** How long `requestSecrets` waits for the master (default 30 s). */
   secretsTimeoutMs?: number;
+  /** Tunnel targets (task 158): where a run's port is reachable; without it `tunnel.open` is refused. */
+  tunnel?: TunnelResolver;
 }
 
 /** Why a session env could not be fetched (`code`: `insecure`, `disconnected`, `timeout`, or the master's code). */
@@ -124,6 +127,8 @@ export class NodeAgent {
     { resolve: (msg: NodeSecretsResultMessage) => void; reject: (err: Error) => void; timer: NodeJS.Timeout }
   >();
   private requestSeq = 0;
+  /** Tunnel streams of the current connection (task 158). */
+  private tunnel: TunnelHandler | undefined;
 
   constructor(private readonly opts: NodeAgentOptions) {}
 
@@ -244,6 +249,35 @@ export class NodeAgent {
     }
     if (msg.type === 'accounts.wipe') {
       void this.wipeAccounts(ws, msg.request_id);
+      return;
+    }
+    if (
+      msg.type === 'tunnel.open' ||
+      msg.type === 'tunnel.data' ||
+      msg.type === 'tunnel.end' ||
+      msg.type === 'tunnel.ack' ||
+      msg.type === 'tunnel.error'
+    ) {
+      const t = msg;
+      if (!this.opts.tunnel) {
+        if (t.type === 'tunnel.open') {
+          this.send({
+            type: 'tunnel.error',
+            stream_id: t.stream_id,
+            code: 'unsupported',
+            message: 'no tunnel on this node',
+          });
+        }
+        return;
+      }
+      this.tunnel ??= new TunnelHandler({
+        resolve: this.opts.tunnel,
+        send: (m) => {
+          if (this.ws === ws) this.send(m);
+        },
+        ...(this.opts.log ? { log: this.opts.log } : {}),
+      });
+      this.tunnel.handle(t);
       return;
     }
     this.nodeId = msg.node_id;
@@ -435,6 +469,9 @@ export class NodeAgent {
 
   private clearTimers(): void {
     this.failSecretWaits();
+    // Tunnel streams belong to one connection: the master fails its side when the socket closes.
+    this.tunnel?.closeAll();
+    this.tunnel = undefined;
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.inventoryTimer) clearInterval(this.inventoryTimer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);

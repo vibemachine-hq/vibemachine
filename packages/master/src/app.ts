@@ -23,6 +23,7 @@ import { registerActivityRoutes } from './api/activity.js';
 import { registerHistoryRoutes } from './api/history.js';
 import { registerJobRoutes } from './api/jobs.js';
 import { registerArtifactRoutes } from './api/artifacts.js';
+import { registerPreviewRoutes } from './api/preview.js';
 import { ArtifactService, LocalArtifactStore } from './artifacts/index.js';
 import { registerRepoRoutes } from './api/repos.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
@@ -396,6 +397,7 @@ export async function buildApp({
       }
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
       if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService, bus);
+      if (db && nodeService) await registerPreviewRoutes(api, { repos: db.repos }, nodeService);
       if (db && transcriptService) registerRunRoutes(api, { repos: db.repos }, transcriptService);
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);
       if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService);

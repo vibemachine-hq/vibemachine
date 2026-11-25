@@ -9,7 +9,10 @@
  * `docker.action {request_id, action, target}`, node → master `docker.result {request_id, ok, result | error}`.
  * Protocol 5 adds session secrets (task 214, SPEC §17.30.1): node → master `secrets.request {request_id, run_id}`,
  * master → node `secrets.result {request_id, ok, env | error}`; and master → node `accounts.wipe {request_id}`
- * answered by `command.result {request_id, ok, result | error}`.
+ * answered by `command.result {request_id, ok, result | error}`. Protocol 5 also carries the tunnel (task 158, SPEC
+ * §17.10): HTTP and WebSocket streams from the master to a port inside a run, multiplexed by `stream_id`, with
+ * credit-based flow control (`tunnel.ack`: the receiver consumed that many bytes; a sender keeps at most
+ * `TUNNEL_WINDOW` unacknowledged bytes in flight per stream).
  */
 import { z } from 'zod';
 import { LINE_CONTROL_CHARS, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
@@ -232,6 +235,78 @@ export const NodeCommandResultMessage = z.object({
 });
 export type NodeCommandResultMessage = z.infer<typeof NodeCommandResultMessage>;
 
+// ── Tunnel (task 158) ─────────────────────────────────────────────────────────
+
+/** Unacknowledged bytes a sender may have in flight per stream. */
+export const TUNNEL_WINDOW = 256 * 1024;
+/** Largest raw chunk per `tunnel.data` (base64 adds a third). */
+export const TUNNEL_CHUNK = 48 * 1024;
+/** Concurrent tunnel streams per node connection. */
+export const TUNNEL_MAX_STREAMS = 64;
+/** Largest WebSocket message relayed through the tunnel. */
+export const TUNNEL_WS_MAX_MESSAGE = 1024 * 1024;
+
+const StreamId = z.string().min(1).max(64);
+const HeaderList = z.array(z.tuple([z.string().max(256), z.string().max(8192)])).max(200);
+
+/** Master → node: open a stream to `port` inside the run's session (`http` request or `ws` upgrade). */
+export const TunnelOpenMessage = z.object({
+  type: z.literal('tunnel.open'),
+  stream_id: StreamId,
+  run_id: Ulid,
+  port: z.int().min(1).max(65_535),
+  kind: z.enum(['http', 'ws']),
+  method: z.string().regex(/^[A-Z]{1,16}$/),
+  /** Path + query on the target (starts with `/`). */
+  path: z.string().startsWith('/').max(8192),
+  headers: HeaderList,
+});
+export type TunnelOpenMessage = z.infer<typeof TunnelOpenMessage>;
+
+/** Node → master: the target answered (`status` 101 = WebSocket open). */
+export const TunnelResponseMessage = z.object({
+  type: z.literal('tunnel.response'),
+  stream_id: StreamId,
+  status: z.int().min(100).max(599),
+  headers: HeaderList,
+});
+export type TunnelResponseMessage = z.infer<typeof TunnelResponseMessage>;
+
+/** Both directions: body bytes / one WebSocket message (`binary` false = text frame). */
+export const TunnelDataMessage = z.object({
+  type: z.literal('tunnel.data'),
+  stream_id: StreamId,
+  /** base64 */
+  data: z.string().max(Math.ceil(TUNNEL_WS_MAX_MESSAGE / 3) * 4 + 4),
+  binary: z.boolean().optional(),
+});
+export type TunnelDataMessage = z.infer<typeof TunnelDataMessage>;
+
+/** Both directions: the sender's side is complete (request/response body ended, WebSocket closed). */
+export const TunnelEndMessage = z.object({
+  type: z.literal('tunnel.end'),
+  stream_id: StreamId,
+  code: z.int().min(1000).max(4999).optional(),
+});
+export type TunnelEndMessage = z.infer<typeof TunnelEndMessage>;
+
+/** Both directions: the receiver consumed `bytes` more of the stream (flow-control credit). */
+export const TunnelAckMessage = z.object({
+  type: z.literal('tunnel.ack'),
+  stream_id: StreamId,
+  bytes: z.int().min(1).max(TUNNEL_WINDOW * 4),
+});
+export type TunnelAckMessage = z.infer<typeof TunnelAckMessage>;
+
+/** Both directions: the stream failed or was aborted (`code`: `refused`, `not_found`, `limit`, `aborted`, …). */
+export const TunnelErrorMessage = z.object({
+  type: z.literal('tunnel.error'),
+  stream_id: StreamId,
+  code: z.string().max(32),
+  message: z.string().max(2000),
+});
+export type TunnelErrorMessage = z.infer<typeof TunnelErrorMessage>;
+
 /** Node → master. Unknown types are rejected (close `badMessage`). */
 export const NodeToMasterMessage = z.discriminatedUnion('type', [
   NodeHelloMessage,
@@ -241,6 +316,11 @@ export const NodeToMasterMessage = z.discriminatedUnion('type', [
   NodeDockerResultMessage,
   NodeSecretsRequestMessage,
   NodeCommandResultMessage,
+  TunnelResponseMessage,
+  TunnelDataMessage,
+  TunnelEndMessage,
+  TunnelAckMessage,
+  TunnelErrorMessage,
 ]);
 export type NodeToMasterMessage = z.infer<typeof NodeToMasterMessage>;
 
@@ -263,5 +343,10 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeDockerActionMessage,
   NodeSecretsResultMessage,
   NodeAccountsWipeMessage,
+  TunnelOpenMessage,
+  TunnelDataMessage,
+  TunnelEndMessage,
+  TunnelAckMessage,
+  TunnelErrorMessage,
 ]);
 export type MasterToNodeMessage = z.infer<typeof MasterToNodeMessage>;

@@ -98,6 +98,8 @@ function build() {
     ),
     /** MCP catalog names enabled per mode. */
     mcp: byMode(z.array(z.string().min(1))),
+    /** Ports inside a run the owner may open through the tunnel (`/preview/<run>/<port>/`, SPEC §17.10, task 158). */
+    preview: obj({ ports: z.array(z.number().int().min(1).max(65_535)).max(64) }),
     /** Gated actions that need owner approval. */
     gates: z.array(z.string().min(1)),
     context: obj({ dynamic_budget_tokens: z.number().int().positive() }),
@@ -219,6 +221,7 @@ export const DEFAULT_CONFIG: Config = {
     merge: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
   },
   mcp: { dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] },
+  preview: { ports: [3000, 4173, 5173, 8000, 8080] },
   gates: ['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write'],
   context: { dynamic_budget_tokens: 6000 },
   schedule: { timezone: null, work_windows: [], quiet_hours: '23:00-08:00' },

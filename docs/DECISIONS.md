@@ -495,3 +495,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (controllers would need per-project confinement of names). Literal secret-looking values are refused instead of
   silently moved to the vault (only import moves them, with the dry-run preview as the confirmation step). The TOML
   import uses a small built-in reader for the `[mcp_servers.*]` subset instead of a new dependency.
+- 2026-11-25 (task 158): previews are served under the API prefix (`/api/v1/preview/<run>/<port>/`) so they reuse
+  the owner authentication and origin checks, and the previewed app is isolated with a **sandbox CSP** (opaque
+  origin) instead of a separate origin for now: an agent-written app must never run same-origin with the master's
+  API and the owner's session. Consequence: client-side requests of the app carry no cookies; a per-run preview
+  origin with preview tokens is follow-up task 253. The tunnel messages joined protocol 5 (not deployed yet) instead
+  of a protocol 6. Flow control is credit-based per stream (the HTTP client's drain paces the target) and the
+  tunnel carries base64 in JSON frames like every other channel message — simple and fast enough for previews;
+  binary frames can come later if terminals need it. The default `preview.ports` (3000, 4173, 5173, 8000, 8080) are
+  common dev-server ports; only the owner can open them.

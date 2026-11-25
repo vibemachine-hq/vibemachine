@@ -8,6 +8,8 @@ import { dockerActions, type DockerActionHandler } from './docker/actions.js';
 import { loadNodeConfig, nodeConfigPath, nodeSpoolDir, saveNodeConfig } from './config.js';
 import { TranscriptSpool } from './spool.js';
 import { AccountLocks, NodeDataDir, nodeDataDirPath } from './data-dir.js';
+import { dockerTunnelResolver } from './docker/tunnel-target.js';
+import type { TunnelResolver } from './tunnel.js';
 import { nodeHello } from './hello.js';
 import { JoinError, joinMaster } from './join.js';
 import { MetricsCollector } from './metrics.js';
@@ -24,6 +26,8 @@ export interface NodeMainIO {
   inventory?: () => Promise<NodeInventory>;
   /** Docker action handler (tests); default: the local Docker engine. */
   dockerActions?: DockerActionHandler;
+  /** Tunnel targets (tests); default: run containers in Docker (task 158). */
+  tunnel?: TunnelResolver;
   /** Called with the running agent (tests). */
   onAgent?: (agent: NodeAgent) => void;
 }
@@ -112,6 +116,8 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
             collectInventory(engine)
         )(new DockerEngine({ timeoutMs: 10_000 })),
       dockerActions: io.dockerActions ?? dockerActions(new DockerEngine({ timeoutMs: 60_000 })),
+      // Tunnel to ports inside run containers (task 158).
+      tunnel: io.tunnel ?? dockerTunnelResolver(new DockerEngine({ timeoutMs: 10_000 })),
       // Session secrets and account wipes (task 214).
       wipeAccounts: () => dataDir.wipeAccounts(new AccountLocks(dataDir.path('locks'))),
       allowInsecureSecrets: /^(?:1|true|yes)$/i.test(io.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
