@@ -137,6 +137,11 @@ describe('session secrets over the node channel (task 214)', () => {
     expect(spooled).not.toContain(SECRET);
     await until(() => t.app.transcripts!.read(run.id, { format: 'raw' }).items.length === 1);
     expect(JSON.stringify(t.app.transcripts!.read(run.id, { format: 'raw' }))).not.toContain(SECRET);
+    // Identity values stay readable (task 273); the run token is still redacted.
+    await a.runEvent(run.id, `RUN=${run.id} NODE=${run.node_id} P=${t.project.slug} T=${again.VIBEM_TOKEN}`, []);
+    const spooled2 = await allText(t.spoolDir);
+    expect(spooled2).toContain(`RUN=${run.id} NODE=${run.node_id} P=${t.project.slug} T=[REDACTED]`);
+    expect(spooled2).not.toContain(again.VIBEM_TOKEN);
     await a.closeRun(run.id);
     expect(await allText(t.dataDir.root)).not.toContain(SECRET);
 

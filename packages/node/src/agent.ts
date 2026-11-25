@@ -48,6 +48,15 @@ export const defaultWebSocketFactory: WebSocketFactory = (url, headers) =>
     headers,
   });
 
+/** Session env keys that identify, not authenticate: never redacted from transcripts (task 273). */
+export const SESSION_PUBLIC_ENV: ReadonlySet<string> = new Set([
+  'VIBEM_RUN_ID',
+  'VIBEM_NODE',
+  'VIBEM_PROJECT',
+  'VIBEM_GIT_USER',
+  'VIBEM_GIT_ORIGIN',
+]);
+
 export type AgentState = 'idle' | 'connecting' | 'connected' | 'waiting' | 'incompatible' | 'stopped';
 
 export interface NodeAgentOptions {
@@ -503,7 +512,14 @@ export class NodeAgent {
         res.error?.message ?? 'the master refused the secrets request',
       );
     }
-    this.opts.spool?.setSecrets(runId, Object.values(res.env));
+    // Identity values (run id, node id, project slug, git user/origin) stay readable in transcripts (task 273); every
+    // other value — tokens, vault secrets, credentials, whatever their names — is redacted.
+    this.opts.spool?.setSecrets(
+      runId,
+      Object.entries(res.env)
+        .filter(([key]) => !SESSION_PUBLIC_ENV.has(key))
+        .map(([, value]) => value),
+    );
     return res.env;
   }
 
