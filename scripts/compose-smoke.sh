@@ -15,6 +15,19 @@ VIBEM_PORT="$port" docker compose -p "$project" --profile master up -d --build
 for _ in $(seq 60); do
   if body=$(curl -sf "http://127.0.0.1:${port}/api/v1/health"); then
     echo "health: ${body}"
+    # master+node (task 32): the master's own node connects over loopback. Logs are captured first: `grep -q` on a
+    # pipe would end it early and fail the pipeline under pipefail.
+    connected=no
+    for _ in $(seq 20); do
+      logs=$(VIBEM_PORT="$port" docker compose -p "$project" --profile master logs master 2>/dev/null || true)
+      if grep -q '"state":"connected".*local node state' <<<"$logs"; then
+        connected=yes
+        break
+      fi
+      sleep 1
+    done
+    [[ $connected == yes ]] || { echo "local node did not connect" >&2; exit 1; }
+    echo "local node: connected"
     arch=$(docker image inspect vibemachine:dev --format '{{.Architecture}}')
     size=$(docker image inspect vibemachine:dev --format '{{.Size}}')
     echo "image: vibemachine:dev arch=${arch} size=$((size / 1024 / 1024)) MB"

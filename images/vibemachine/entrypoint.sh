@@ -7,12 +7,21 @@ if [ "$#" -gt 0 ]; then
 fi
 case "${VIBEM_ROLE:-master+node}" in
   master | master+node)
-    # The node daemon runs inside the master process once packages/node implements it (M2).
+    # master+node: the node agent runs inside the master process and joins it over loopback (task 32).
     exec node /app/master/dist/main.js
     ;;
   node)
-    echo "vibemachine: role 'node' is not implemented yet (M2)" >&2
-    exit 64
+    # A node container: join once with VIBEM_MASTER_URL + VIBEM_JOIN_TOKEN (node token kept in /data), then run.
+    bin=/app/master/node_modules/@vibem/node/dist/bin.js
+    export VIBEM_NODE_CONFIG="${VIBEM_NODE_CONFIG:-/data/node.json}"
+    if [ ! -f "$VIBEM_NODE_CONFIG" ]; then
+      if [ -z "${VIBEM_MASTER_URL:-}" ] || [ -z "${VIBEM_JOIN_TOKEN:-}" ]; then
+        echo "vibemachine: role 'node' needs VIBEM_MASTER_URL and VIBEM_JOIN_TOKEN for the first start" >&2
+        exit 64
+      fi
+      node "$bin" join --master "$VIBEM_MASTER_URL" ${VIBEM_NODE_NAME:+--name "$VIBEM_NODE_NAME"}
+    fi
+    exec node "$bin" run
     ;;
   *)
     echo "vibemachine: unknown VIBEM_ROLE '${VIBEM_ROLE}' (expected master, node or master+node)" >&2

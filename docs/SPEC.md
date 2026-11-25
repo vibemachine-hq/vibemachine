@@ -65,6 +65,10 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
 
 ### 3.1 Packaging
 - **One Docker image `vibemachine`** (multi-arch arm64 + amd64), role chosen by env `VIBEM_ROLE=master|node|master+node`.
+  With `master+node` (default) the master joins itself after it listens (internal single-use join token, node named
+  `$VIBEM_NODE_NAME`, else the host name; compose sets `master`) and runs the node agent in-process over loopback;
+  each start re-registers that node, so no node token is stored (task 32). Role `node` joins once with
+  `VIBEM_MASTER_URL` + `VIBEM_JOIN_TOKEN` (node token in `/data/node.json`) and then runs `vibem-node run`.
 - **Run base image `vibemachine-run`** (multi-arch): git, Claude Code CLI, Codex CLI, Node 22, Python 3 + uv,
   Playwright + Chromium, common build tools, the `vibem` CLI, preinstalled default MCP servers. Projects extend it with
   `.vibemachine/Dockerfile` (in the workspace repo). Every tool is pinned by a build arg and listed in the image label

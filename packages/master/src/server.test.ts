@@ -41,3 +41,55 @@ describe('startMaster', () => {
     await expect(fetch(`http://127.0.0.1:${port}/api/v1/health`)).rejects.toThrow();
   });
 });
+
+describe('master+node (task 32)', () => {
+  const start = async (role: string, port: number) =>
+    startMaster(
+      loadEnv({
+        VIBEM_ROLE: role,
+        VIBEM_PORT: String(port),
+        VIBEM_HOST: '127.0.0.1',
+        VIBEM_DATA_DIR: join(dir!, 'data'),
+        VIBEM_LOG_LEVEL: 'silent',
+      }),
+      undefined,
+      { VIBEM_NODE_NAME: 'pi-master' },
+    );
+
+  it('the master shows itself as a connected node with heartbeats; a restart re-registers the same node', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'vibem-master-'));
+    const port = await freeTestPort();
+    master = await start('master+node', port);
+    const m = master;
+    await vi.waitFor(() => expect(m.localNode?.agent.state).toBe('connected'), { timeout: 5_000 });
+    const [node] = m.db.repos.nodes.list();
+    expect(node).toMatchObject({ name: 'pi-master', status: 'ready' });
+    await vi.waitFor(() => expect(m.db.repos.nodes.get(node!.id)?.last_heartbeat?.ram).toBeDefined(), {
+      timeout: 5_000,
+    });
+    expect(m.app.nodes?.connected(node!.id)).toBe(true);
+    // Its node token works only for the node channel and is replaced on the next start.
+    const tokens = () => m.db.repos.apiTokens.list({ scope: `node:${node!.id}` });
+    expect(tokens()).toHaveLength(1);
+    const first = tokens()[0]!.id;
+    await m.close();
+
+    master = await start('master+node', port);
+    const again = master;
+    await vi.waitFor(() => expect(again.localNode?.agent.state).toBe('connected'), { timeout: 5_000 });
+    expect(again.db.repos.nodes.list().map((n) => n.id)).toEqual([node!.id]);
+    const after = again.db.repos.apiTokens.list({ scope: `node:${node!.id}` });
+    expect(after.map((t) => t.id)).not.toContain(first);
+    expect(after).toHaveLength(1);
+    await again.close();
+    expect(again.localNode?.agent.state).toBe('stopped');
+    master = undefined;
+  });
+
+  it('role master runs no node', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'vibem-master-'));
+    master = await start('master', await freeTestPort());
+    expect(master.localNode).toBeUndefined();
+    expect(master.db.repos.nodes.list()).toEqual([]);
+  });
+});

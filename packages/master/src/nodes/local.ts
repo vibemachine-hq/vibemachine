@@ -1,0 +1,68 @@
+/**
+ * `VIBEM_ROLE=master+node` (SPEC §3.1, task 32): the master is also a node. After the HTTP server listens, the master
+ * joins itself through the regular join flow (an internal single-use join token, so the node is registered and
+ * re-registered exactly like a remote one) and runs the node agent in-process, connected to its own `/nodes/ws`
+ * over loopback. Each start re-registers the node (fresh node token, old ones revoked), so no token is stored.
+ */
+import { hostname } from 'node:os';
+import { MetricsCollector, NodeAgent, nodeHello, type AgentState, type MetricsProbe } from '@vibem/node';
+import { NodeName, type Node } from '@vibem/shared';
+import type { NodeService } from './service.js';
+
+export interface LocalNodeOptions {
+  nodes: NodeService;
+  /** Base URL of this master reachable from inside the process, e.g. `http://127.0.0.1:3100`. */
+  url: string;
+  /** Node name (default `$VIBEM_NODE_NAME`, else the host name). */
+  name?: string;
+  accountsDir?: string;
+  probe?: MetricsProbe;
+  initialBackoffMs?: number;
+  log?: (msg: string, extra?: Record<string, unknown>) => void;
+  onState?: (state: AgentState) => void;
+}
+
+export interface LocalNode {
+  node: Node;
+  agent: NodeAgent;
+  stop(): void;
+}
+
+/** `$VIBEM_NODE_NAME`, else the host name; `local` when neither is a valid node name. */
+export function localNodeName(env: Readonly<Record<string, string | undefined>>, host = hostname()): string {
+  const valid = (s: string | undefined) => (s && NodeName.safeParse(s).success ? s.trim() : undefined);
+  return valid(env.VIBEM_NODE_NAME) ?? valid(host.split('.')[0]) ?? 'local';
+}
+
+export function startLocalNode(opts: LocalNodeOptions): LocalNode {
+  const name = opts.name ?? 'local';
+  const join = opts.nodes.createJoinToken({ name: `local node ${name}`, expires_in_s: 60 });
+  const hello = nodeHello();
+  const joined = opts.nodes.join({ token: join.secret, name, hello });
+  const metrics = new MetricsCollector({
+    ...(opts.accountsDir ? { accountsDir: opts.accountsDir } : {}),
+    ...(opts.probe ? { probe: opts.probe } : {}),
+  });
+  const agent = new NodeAgent({
+    master: opts.url,
+    token: joined.token,
+    hello: () => hello,
+    heartbeat: () => metrics.collect(),
+    ...(opts.initialBackoffMs !== undefined ? { initialBackoffMs: opts.initialBackoffMs } : {}),
+    log: (msg) => opts.log?.(`local node: ${msg}`),
+    onState: (state) => opts.onState?.(state),
+  });
+  agent.start();
+  return { node: joined.node, agent, stop: () => agent.stop() };
+}
+
+/** The loopback URL of a server listening on `address` (0.0.0.0/:: → 127.0.0.1, IPv6 bracketed). */
+export function loopbackUrl(address: { address: string; port: number }): string {
+  const host =
+    address.address === '0.0.0.0' || address.address === '::' || address.address === ''
+      ? '127.0.0.1'
+      : address.address.includes(':')
+        ? `[${address.address}]`
+        : address.address;
+  return `http://${host}:${address.port}`;
+}

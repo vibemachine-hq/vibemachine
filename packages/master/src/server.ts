@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app.js';
 import { createMasterDatabase, type MasterDatabase } from './db/index.js';
+import { localNodeName, loopbackUrl, startLocalNode, type LocalNode } from './nodes/index.js';
 import type { MasterEnv } from './env.js';
 import { createLogger } from './logger.js';
 import { Redactor } from './redact.js';
@@ -13,11 +14,20 @@ export interface RunningMaster {
   /** Address the server listens on, e.g. http://127.0.0.1:3100 */
   url: string;
   db: MasterDatabase;
+  /** The in-process node of `VIBEM_ROLE=master+node` (task 32). */
+  localNode?: LocalNode;
   close: () => Promise<void>;
 }
 
-/** Starts the master: data dir, logger, database (migrations applied), HTTP server. */
-export async function startMaster(env: MasterEnv, redactor = new Redactor()): Promise<RunningMaster> {
+/**
+ * Starts the master: data dir, logger, database (migrations applied), HTTP server, and with `master+node` the
+ * in-process node (`processEnv` gives `VIBEM_NODE_NAME` / `VIBEM_NODE_ACCOUNTS_DIR`).
+ */
+export async function startMaster(
+  env: MasterEnv,
+  redactor = new Redactor(),
+  processEnv: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<RunningMaster> {
   const logger = createLogger({ level: env.logLevel, redactor });
   await mkdir(env.dataDir, { recursive: true });
   const { key, source } = await loadMasterKey({
@@ -51,9 +61,29 @@ export async function startMaster(env: MasterEnv, redactor = new Redactor()): Pr
       else logger.warn({ git: status }, 'git provider not ready');
     });
   }
+  let localNode: LocalNode | undefined;
+  if (env.role === 'master+node' && app.nodes) {
+    const address = app.server.address();
+    if (address && typeof address === 'object') {
+      const nodeUrl = loopbackUrl(address);
+      localNode = startLocalNode({
+        nodes: app.nodes,
+        url: nodeUrl,
+        name: localNodeName(processEnv),
+        ...(processEnv.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: processEnv.VIBEM_NODE_ACCOUNTS_DIR } : {}),
+        log: (msg) => logger.info(msg),
+        onState: (state) => logger.info({ state }, 'local node state'),
+      });
+      logger.info({ node: localNode.node.name, nodeId: localNode.node.id, url: nodeUrl }, 'local node started');
+    }
+  }
   let closing: Promise<void> | undefined;
-  const close = () => (closing ??= app.close().finally(() => db.close()));
-  return { app, url, db, close };
+  const close = () =>
+    (closing ??= Promise.resolve()
+      .then(() => localNode?.stop())
+      .then(() => app.close())
+      .finally(() => db.close()));
+  return { app, url, db, ...(localNode ? { localNode } : {}), close };
 }
 
 /** Closes on SIGTERM/SIGINT; exits non-zero if graceful shutdown takes longer than the timeout. */

@@ -17,6 +17,8 @@ services:
     profiles: [master]
     environment:
       VIBEM_ROLE: ${VIBEM_ROLE:-master+node}
+      # Name of the master's own node (master+node; the container host name is random).
+      VIBEM_NODE_NAME: ${VIBEM_NODE_NAME:-master}
       VIBEM_LOG_LEVEL: ${VIBEM_LOG_LEVEL:-info}
       # Owner auto-login from these networks (e.g. "10.0.1.0/24,10.8.0.0/24"); empty = always ask for the password.
       VIBEM_TRUSTED_CIDRS: ${VIBEM_TRUSTED_CIDRS:-}
@@ -49,6 +51,7 @@ services:
       VIBEM_ROLE: node
       VIBEM_MASTER_URL: ${VIBEM_MASTER_URL:-}
       VIBEM_JOIN_TOKEN: ${VIBEM_JOIN_TOKEN:-}
+      VIBEM_NODE_NAME: ${VIBEM_NODE_NAME:-}
     volumes:
       - vibem-node-data:/data
     mem_limit: ${VIBEM_NODE_MEM_LIMIT:-256m}
