@@ -29,6 +29,12 @@ services:
       VIBEM_ALLOWED_ORIGINS: ${VIBEM_ALLOWED_ORIGINS:-}
       # Secrets vault master key file (e.g. a docker secret); empty = /data/master.key, generated on first start.
       VIBEM_MASTER_KEY_FILE: ${VIBEM_MASTER_KEY_FILE:-}
+      # Git provider: Gitea base URL (bundled or external); empty = no provider. The admin token is the vault secret
+      # named by VIBEM_GITEA_TOKEN_SECRET (default GITEA_ADMIN_TOKEN): `vibem secret set GITEA_ADMIN_TOKEN`.
+      VIBEM_GITEA_URL: ${VIBEM_GITEA_URL:-}
+      # Organisation/user that owns project repos; empty = the admin token's user.
+      VIBEM_GITEA_OWNER: ${VIBEM_GITEA_OWNER:-}
+      VIBEM_GITEA_TOKEN_SECRET: ${VIBEM_GITEA_TOKEN_SECRET:-GITEA_ADMIN_TOKEN}
     ports:
       - '${VIBEM_PORT:-3100}:3100'
     volumes:

@@ -128,6 +128,15 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   `reference` repos are cloned read-only (e.g. a dependency developed by another project).
 - Example (SyncMusic): `internal` (workspace, "."), `code` (code, "repo", push only to Gitea; GitHub publishing is an
   owner approval).
+- **Git provider** (task 14): Gitea (bundled or the owner's), configured with `VIBEM_GITEA_URL`, `VIBEM_GITEA_OWNER`
+  (organisation/user owning project repos, default the admin token's user) and an admin token stored in the vault
+  (secret `GITEA_ADMIN_TOKEN`, name configurable via `VIBEM_GITEA_TOKEN_SECRET`; read on every call, so it can be set
+  after startup). Without a URL there is no provider and repo creation fails with a clear error.
+  Remote names: `<slug>-<repo name>` under the owner (e.g. `sync-music-code`), lowercased, `[a-z0-9_.-]`, ≤ 100
+  chars (a hash suffix keeps cut names distinct). Repo-scoped credentials: one machine account per project
+  (`vibem-<slug>`, ≤ 40 chars) with collaborator access (write or read) to exactly that project's repos and a token
+  (`write:repository, write:issue, read:user`); re-issuing replaces the token and drops repos no longer listed;
+  revoking deletes the account.
 
 ### 4.3 Task
 ```

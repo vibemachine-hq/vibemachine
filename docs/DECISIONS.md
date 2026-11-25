@@ -120,3 +120,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   lifetime (they may still appear in running containers' output). The event bus redacts every summary/data (vault
   values + token patterns, now including `vbm_` tokens) before storing or broadcasting. `vibem secret` lands with the
   CLI task (26).
+- 2026-11-25 (task 14): Gitea tokens are scoped by category, not by repo, so repo-scoped credentials use a
+  **machine account per project** (`vibem-<slug>`) that is a collaborator on that project's repos only. Gitea
+  requires basic auth to manage a user's tokens: each issue resets the machine account's password to a fresh random
+  value (admin API), uses it once and never stores it. The Gitea URL/owner come from env (`VIBEM_GITEA_*`), the
+  admin token from the vault — no settings API for the provider yet (Settings screen, M4). Integration test:
+  `scripts/gitea-it.sh` (throwaway `vibem-test-gitea`, 512 MB, port 3118); not part of the gate (needs Docker).
