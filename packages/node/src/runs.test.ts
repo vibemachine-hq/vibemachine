@@ -219,3 +219,89 @@ describe('RunExecutor', () => {
     await expect(lonely.start(run())).rejects.toThrow(/channel is not ready/);
   });
 });
+
+describe('RunExecutor post-run git (task 269)', () => {
+  it('clones with the session git credentials, lists commits, pushes changed repos after exit, releases the session', async () => {
+    const calls: string[] = [];
+    const repo = (name: string, role: 'workspace' | 'code' | 'reference', readonly = false) => ({
+      name,
+      role,
+      remote: `http://git.example/${name}.git`,
+      path: role === 'workspace' ? '.' : name,
+      default_branch: 'main',
+      merge_to: 'main',
+      readonly,
+      push_allow: [],
+      push_deny: [],
+    });
+    const repos = [repo('workspace', 'workspace'), repo('lib', 'code'), repo('docs', 'reference', true)];
+    let prepareCreds: unknown;
+    const ex = new RunExecutor({
+      runtime,
+      workspace: {
+        prepare: (input) => {
+          prepareCreds = input.credentials;
+          return Promise.resolve({
+            sessionId: input.sessionId,
+            dir: '/w',
+            metaDir: '/m',
+            mounts: [],
+            user: '1000:1000',
+            repos: input.repos.map((r) => ({
+              name: r.name,
+              role: r.role,
+              dir: `/w/${r.path}`,
+              branch: r.role === 'reference' ? null : input.branch,
+              base: 'a'.repeat(40),
+              readonly: r.readonly,
+              pushAllowed: false,
+            })),
+            env: {},
+          });
+        },
+        commits: (_slug, _id, r) => {
+          calls.push(`commits ${r.name}`);
+          return Promise.resolve(r.name === 'workspace' ? [{ sha: 'b'.repeat(40), message: 'add README' }] : []);
+        },
+        push: (_slug, _id, r, branch, creds) => {
+          calls.push(`push ${r.name} ${branch} ${creds?.username ?? 'anon'}`);
+          return Promise.resolve();
+        },
+        release: (_slug, id) => {
+          calls.push(`release ${id}`);
+          return Promise.resolve();
+        },
+      },
+      dataDir: data,
+      locks,
+      adapters: { codex: new CodexAdapter() },
+      image: 'img',
+      masterUrl: 'http://m',
+    });
+    ex.attach({
+      ...channel,
+      requestSecrets: () =>
+        Promise.resolve({
+          VIBEM_GIT_USER: 'vibem-alpha',
+          VIBEM_GIT_TOKEN: 'gt-1',
+          VIBEM_GIT_ORIGIN: 'http://git.example',
+        }),
+    });
+    runtime.script({ output: [], exitCode: 0 });
+    await ex.start(run({ repos }));
+    await until(() => exitReport() !== undefined);
+    expect(prepareCreds).toEqual({ username: 'vibem-alpha', token: 'gt-1', origin: 'http://git.example' });
+    expect(calls).toEqual([
+      'commits workspace',
+      `push workspace vibem/run-${RUN} vibem-alpha`,
+      'commits lib',
+      `release ${RUN}`,
+    ]);
+    expect(exitReport()).toMatchObject({
+      outcome: 'succeeded',
+      branches: { workspace: `vibem/run-${RUN}` },
+      commits: [{ repo: 'workspace', sha: 'b'.repeat(40), message: 'add README' }],
+    });
+    expect(exitReport()?.git_errors).toBeUndefined();
+  });
+});

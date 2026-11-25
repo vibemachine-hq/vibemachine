@@ -8,6 +8,7 @@ import {
   type Redactor,
   type Run,
 } from '@vibem/shared';
+import type { GitProvider } from '@vibem/shared';
 import type { TokenService } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
@@ -22,6 +23,9 @@ export interface NodeRunDispatcherOptions {
   events?: EventBus;
   /** Run tokens handed to sessions are redacted from logs and transcripts. */
   redactor?: Redactor;
+  /** Git provider for run-scoped repo credentials (task 269); without scoped tokens runs clone anonymously. */
+  git?: Pick<GitProvider, 'capabilities' | 'issueScopedToken'>;
+  log?: (msg: string, data?: Record<string, unknown>) => void;
   now?: () => number;
 }
 
@@ -32,6 +36,8 @@ export interface NodeRunDispatcherOptions {
  */
 export class NodeRunDispatcher implements RunDispatcher {
   private readonly now: () => number;
+  /** Git credentials per active run, handed out with the session env (memory only; dropped at the run's end). */
+  private readonly gitEnv = new Map<string, Record<string, string>>();
 
   constructor(private readonly opts: NodeRunDispatcherOptions) {
     this.now = opts.now ?? Date.now;
@@ -41,6 +47,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (!run.node_id) throw new Error('the run has no node');
     const payload = this.payload(run);
     this.opts.repos.runs.update(run.id, { status: 'starting' });
+    await this.issueGitCredentials(run, payload);
     await this.opts.nodes.startRun(run.node_id, payload);
   }
 
@@ -75,8 +82,16 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status)) return;
     // A stop the owner asked for keeps its reason (`stopped by owner`); the node's text is the fallback.
     const reason = msg.outcome === 'stopped' && run.reason ? run.reason : msg.reason;
-    this.opts.runs.end(run, msg.outcome, reason || msg.outcome, `node:${nodeId}`);
+    if (msg.branches || msg.commits) {
+      this.opts.repos.runs.update(run.id, {
+        ...(msg.branches ? { branches: msg.branches } : {}),
+        ...(msg.commits ? { commits: msg.commits } : {}),
+      });
+    }
+    const why = msg.git_errors?.length ? `${reason || msg.outcome}; git: ${msg.git_errors.join('; ')}` : reason;
+    this.opts.runs.end(run, msg.outcome, why || msg.outcome, `node:${nodeId}`);
     this.opts.tokens.revokeRunTokens(run.id);
+    this.gitEnv.delete(run.id);
   }
 
   /**
@@ -89,11 +104,50 @@ export class NodeRunDispatcher implements RunDispatcher {
     this.opts.redactor?.addSecret(secret);
     const project = this.opts.repos.projects.get(run.project_id);
     return {
+      ...this.gitEnv.get(run.id),
       VIBEM_TOKEN: secret,
       VIBEM_RUN_ID: run.id,
       VIBEM_NODE: run.node_id,
       ...(project ? { VIBEM_PROJECT: project.slug } : {}),
     };
+  }
+
+  /**
+   * A repo-scoped token of the project's machine account (write for repos the run may change, read for read-only and
+   * reference repos) for the repos on the git provider's origin; kept for the session env. Best effort: without it
+   * the node clones anonymously and cannot push.
+   */
+  private async issueGitCredentials(run: Run, payload: NodeRunStartMessage['run']): Promise<void> {
+    const git = this.opts.git;
+    if (!git?.capabilities.scopedTokens) return;
+    const onProvider = payload.repos
+      .map((r) => ({ r, url: parseUrl(r.remote) }))
+      .filter((x): x is { r: (typeof payload.repos)[number]; url: URL } => x.url !== null);
+    const origin = onProvider[0]?.url.origin;
+    if (!origin) return;
+    const repos = onProvider
+      .filter((x) => x.url.origin === origin)
+      .map((x) => ({
+        name: x.url.pathname
+          .split('/')
+          .pop()!
+          .replace(/\.git$/, ''),
+        access: (x.r.readonly || x.r.role === 'reference' ? 'read' : 'write') as 'read' | 'write',
+      }));
+    try {
+      const token = await git.issueScopedToken({ principal: payload.project_slug, repos, tokenName: 'vibem-runs' });
+      this.opts.redactor?.addSecret(token.token);
+      this.gitEnv.set(run.id, {
+        VIBEM_GIT_USER: token.username,
+        VIBEM_GIT_TOKEN: token.token,
+        VIBEM_GIT_ORIGIN: origin,
+      });
+    } catch (err) {
+      this.opts.log?.('run git credentials could not be issued', {
+        run_id: run.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   private payload(run: Run): NodeRunStartMessage['run'] {
@@ -161,5 +215,14 @@ export class NodeRunDispatcher implements RunDispatcher {
       `You are working on the project "${projectName}" (${run.mode} run ${run.id}). ` +
       'Pick the next task with `vibem task next`, implement it, commit to the current branch and report with `vibem`.'
     );
+  }
+}
+
+function parseUrl(remote: string): URL | null {
+  if (!/^https?:\/\//.test(remote)) return null;
+  try {
+    return new URL(remote);
+  } catch {
+    return null;
   }
 }

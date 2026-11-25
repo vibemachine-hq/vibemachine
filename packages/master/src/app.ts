@@ -392,6 +392,8 @@ export async function buildApp({
           tokens: tokenService,
           redactor,
           now,
+          git: gitProvider,
+          log: (msg, data) => app.log.warn(data ?? {}, msg),
           ...(bus ? { events: bus } : {}),
         })
       : undefined;

@@ -357,9 +357,66 @@ export class WorkspaceManager {
     branch: string,
     credentials?: GitCredentials,
   ): Promise<void> {
+    if (repo.role === 'reference') throw new GitError(`${repo.name}: reference repos are not pushed`);
+    const mirror = await this.importBranch(slug, sessionId, repo, branch);
+    const env = credentialEnv(credentials);
+    await this.run(
+      [
+        '-C',
+        mirror,
+        ...this.remoteArgs(repo),
+        ...credentialArgs(credentials),
+        'push',
+        '--quiet',
+        repo.remote,
+        `refs/heads/${branch}:refs/heads/${branch}`,
+      ],
+      { env },
+    );
+  }
+
+  /**
+   * The session's commits on `branch` since `base` (newest first, at most 500), read from the mirror after importing
+   * the branch the same hardened way as {@link push} (task 269). A branch the run deleted yields no commits.
+   */
+  async commits(
+    slug: string,
+    sessionId: string,
+    repo: WorkspaceRepo,
+    branch: string,
+    base: string,
+  ): Promise<{ sha: string; message: string }[]> {
+    if (repo.role === 'reference') return [];
+    let mirror: string;
+    try {
+      mirror = await this.importBranch(slug, sessionId, repo, branch);
+    } catch (err) {
+      if (err instanceof GitError && /couldn't find remote ref|invalid refspec|not a valid ref/i.test(err.message))
+        return [];
+      throw err;
+    }
+    if (!/^[0-9a-f]{40,64}$/.test(base)) throw new GitError(`invalid base commit ${base.slice(0, 80)}`);
+    const out = await this.run([
+      '-C',
+      mirror,
+      'log',
+      '--max-count=500',
+      '--format=%H%x09%s',
+      `${base}..refs/heads/${branch}`,
+    ]);
+    return out
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        const tab = l.indexOf('\t');
+        return { sha: l.slice(0, tab), message: l.slice(tab + 1) };
+      });
+  }
+
+  /** Imports the session branch from the (untrusted) session repo into the node-owned mirror; returns the mirror. */
+  private async importBranch(slug: string, sessionId: string, repo: WorkspaceRepo, branch: string): Promise<string> {
     assertSafeName(slug, 'project slug');
     assertSafeName(sessionId, 'session id');
-    if (repo.role === 'reference') throw new GitError(`${repo.name}: reference repos are not pushed`);
     const mirror = this.mirrorDir(slug, repo.name);
     const ws = join(this.sessionDir(slug, sessionId), 'ws');
     const gitDir = join(repo.role === 'workspace' ? ws : join(ws, safeRelPath(repo.path)), '.git');
@@ -379,20 +436,7 @@ export class WorkspaceManager {
       ],
       { env: { GIT_CONFIG_NOSYSTEM: '1' } },
     );
-    const env = credentialEnv(credentials);
-    await this.run(
-      [
-        '-C',
-        mirror,
-        ...this.remoteArgs(repo),
-        ...credentialArgs(credentials),
-        'push',
-        '--quiet',
-        repo.remote,
-        `refs/heads/${branch}:refs/heads/${branch}`,
-      ],
-      { env },
-    );
+    return mirror;
   }
 
   /**

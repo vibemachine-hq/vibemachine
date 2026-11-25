@@ -183,6 +183,11 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     git(a.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '-qam', 'A work');
     await wm.push('p', 'A', repos[0]!, 'vibem/run-A');
     expect(git(mirror, 'branch', '--list', 'vibem/run-A')).toContain('vibem/run-A');
+    // The run's commits since the session base (task 269); B has none; a bad base is refused.
+    const commits = await wm.commits('p', 'A', repos[0]!, 'vibem/run-A', a.repos[0]!.base);
+    expect(commits).toEqual([{ sha: git(a.dir, 'rev-parse', 'HEAD'), message: 'A work' }]);
+    expect(await wm.commits('p', 'B', repos[0]!, 'vibem/chat-B', b.repos[0]!.base)).toEqual([]);
+    await expect(wm.commits('p', 'A', repos[0]!, 'vibem/run-A', 'HEAD~1; rm -rf /')).rejects.toThrow(/invalid base/);
 
     await wm.release('p', 'A', repos, { branch: 'vibem/run-A' });
     await expect(stat(join(tmp, 'nodes', 'p', 'sessions', 'A'))).rejects.toThrow();

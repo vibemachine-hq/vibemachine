@@ -6,6 +6,7 @@ import { memoryDb } from '../../test/db.js';
 import { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
+import { FakeGitProvider } from '../git/index.js';
 import { NodeRunDispatcher } from './dispatch.js';
 import { RunService } from './service.js';
 
@@ -153,5 +154,63 @@ describe('NodeRunDispatcher', () => {
       at: '2026-11-25T18:05:00.000Z',
     });
     expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'stopped', reason: 'stopped by owner' });
+  });
+});
+
+describe('NodeRunDispatcher git (task 269)', () => {
+  it('issues a project-scoped git token for the session env, records pushed branches and commits at exit', async () => {
+    const git = new FakeGitProvider();
+    await git.createRepo({ name: 'alpha-workspace' } as never);
+    const remote = git.repos.get('alpha-workspace')!.cloneUrl;
+    const ws = mdb.repos.repos.list(project.id)[0]!;
+    mdb.repos.repos.update(ws.id, { remote });
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      runs,
+      tokens,
+      events,
+      redactor,
+      git,
+    });
+    const run = mkRun();
+    await d.start(run);
+    const env = d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId });
+    expect(env).toMatchObject({
+      VIBEM_GIT_USER: expect.stringContaining('alpha'),
+      VIBEM_GIT_ORIGIN: new URL(remote).origin,
+    });
+    expect(git.principals.get(env.VIBEM_GIT_USER!)?.access.get('alpha-workspace')).toBe('write');
+    expect(redactor.redactString(env.VIBEM_GIT_TOKEN!)).not.toContain(env.VIBEM_GIT_TOKEN);
+
+    d.onStatus(nodeId, {
+      type: 'run.status',
+      run_id: run.id,
+      status: 'running',
+      at: '2026-11-25T18:00:00.000Z',
+      image: null,
+    });
+    d.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: run.id,
+      outcome: 'succeeded',
+      reason: 'agent finished',
+      exit_code: 0,
+      oom: false,
+      killed: false,
+      at: '2026-11-25T18:05:00.000Z',
+      branches: { workspace: `vibem/run-${run.id}` },
+      commits: [{ repo: 'workspace', sha: 'b'.repeat(40), message: 'add README' }],
+      git_errors: ['lib: push refused'],
+    });
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({
+      status: 'succeeded',
+      reason: 'agent finished; git: lib: push refused',
+      branches: { workspace: `vibem/run-${run.id}` },
+      commits: [{ repo: 'workspace', sha: 'b'.repeat(40), message: 'add README' }],
+    });
+    // Credentials are forgotten with the run; an ended run gets no session env at all.
+    expect((d as unknown as { gitEnv: Map<string, unknown> }).gitEnv.has(run.id)).toBe(false);
+    expect(() => d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId })).toThrow(/already ended/);
   });
 });

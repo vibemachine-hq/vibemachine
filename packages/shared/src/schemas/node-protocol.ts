@@ -349,6 +349,15 @@ export const NodeRunExitMessage = z.object({
   oom: z.boolean(),
   killed: z.boolean(),
   at: Timestamp,
+  /** Repo name → the run branch the node pushed (task 269). */
+  branches: z.record(z.string().max(200), z.string().max(255)).optional(),
+  /** The run's commits since the session base, per repo (newest first). */
+  commits: z
+    .array(z.object({ repo: z.string().max(200), sha: z.string().max(64), message: z.string().max(1000) }))
+    .max(2000)
+    .optional(),
+  /** Post-run git problems (push refused, …); the outcome is still the agent's. */
+  git_errors: z.array(z.string().max(2000)).max(50).optional(),
 });
 export type NodeRunExitMessage = z.infer<typeof NodeRunExitMessage>;
 

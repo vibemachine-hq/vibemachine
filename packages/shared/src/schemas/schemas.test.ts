@@ -195,6 +195,8 @@ const account = {
   limited_until: TS,
   usage_windows: { five_hour: window, weekly: window },
   allowed_projects: [],
+  secret: null,
+  state_reason: null,
 };
 
 const memory = {

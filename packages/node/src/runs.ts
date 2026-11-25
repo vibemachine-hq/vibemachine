@@ -16,7 +16,7 @@ import {
   type RuntimeHandle,
 } from '@vibem/shared';
 import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
-import type { PreparedWorkspace, PrepareInput } from './workspace.js';
+import type { GitCredentials, PreparedWorkspace, PrepareInput, WorkspaceRepo } from './workspace.js';
 
 export type RunStart = NodeRunStartMessage['run'];
 
@@ -30,7 +30,25 @@ export interface RunChannel {
 
 export interface RunExecutorOptions {
   runtime: Runtime;
-  workspace: { prepare(input: PrepareInput): Promise<PreparedWorkspace> };
+  workspace: {
+    prepare(input: PrepareInput): Promise<PreparedWorkspace>;
+    /** Post-run git (task 269); optional for runtimes without repos. */
+    commits?(
+      slug: string,
+      sessionId: string,
+      repo: WorkspaceRepo,
+      branch: string,
+      base: string,
+    ): Promise<{ sha: string; message: string }[]>;
+    push?(
+      slug: string,
+      sessionId: string,
+      repo: WorkspaceRepo,
+      branch: string,
+      credentials?: GitCredentials,
+    ): Promise<void>;
+    release?(slug: string, sessionId: string, repos: readonly WorkspaceRepo[]): Promise<void>;
+  };
   dataDir: Pick<NodeDataDir, 'sessionData'>;
   locks: Pick<AccountLocks, 'acquire'>;
   adapters: Readonly<Record<string, ProviderAdapter>>;
@@ -107,6 +125,9 @@ export class RunExecutor {
     let lease: AccountLease | undefined;
     let timer: NodeJS.Timeout | undefined;
     const tally: Tally = {};
+    let ws: PreparedWorkspace | undefined;
+    let credentials: GitCredentials | undefined;
+    let git: Pick<NodeRunExitMessage, 'branches' | 'commits' | 'git_errors'> = {};
     let exit: Omit<NodeRunExitMessage, 'type' | 'run_id' | 'at'> = {
       outcome: 'failed',
       reason: 'the session did not start',
@@ -115,12 +136,16 @@ export class RunExecutor {
       killed: false,
     };
     try {
-      const ws = await this.opts.workspace.prepare({
+      // The session env first: it carries the run's git credentials for cloning (task 269).
+      const secrets = await channel.requestSecrets(run.id);
+      credentials = gitCredentials(secrets);
+      ws = await this.opts.workspace.prepare({
         projectSlug: run.project_slug,
         sessionId: run.id,
         branch: run.branch,
         repos: run.repos,
         asRoot: run.as_root,
+        ...(credentials ? { credentials } : {}),
       });
       if (run.account?.node_login) {
         lease = await this.opts.locks.acquire(run.account.id, run.id, {
@@ -133,7 +158,6 @@ export class RunExecutor {
         provider: run.provider,
         projectId: run.project_id,
       });
-      const secrets = await channel.requestSecrets(run.id);
       const plan = planRunNetwork({
         runId: run.id,
         policy: run.network.policy,
@@ -199,6 +223,8 @@ export class RunExecutor {
       }
       const ended = await handle.wait();
       exit = outcomeOf(ended, tally, entry.stopReason);
+      // Post-run git only after the container is gone (task 220: nothing of the run can still write the repos).
+      git = await this.postRun(run, ws, credentials);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       exit = entry.stopReason
@@ -208,10 +234,52 @@ export class RunExecutor {
     } finally {
       if (timer) clearTimeout(timer);
       lease?.release();
+      if (ws && this.opts.workspace.release) {
+        await this.opts.workspace
+          .release(run.project_slug, run.id, run.repos)
+          .catch((err: Error) => this.opts.log?.(`run ${run.id}: releasing the workspace failed: ${err.message}`));
+      }
       this.active.delete(run.id);
       await channel.closeRun(run.id).catch(() => undefined);
-      channel.reportRun({ type: 'run.exit', run_id: run.id, at: new Date(this.now()).toISOString(), ...exit });
+      channel.reportRun({ type: 'run.exit', run_id: run.id, at: new Date(this.now()).toISOString(), ...exit, ...git });
     }
+  }
+
+  /**
+   * Commits per repo since the session base and a push of the run branch for repos with new commits (not reference or
+   * read-only repos). Failures are reported, never thrown: the run's outcome stays the agent's.
+   */
+  private async postRun(
+    run: RunStart,
+    ws: PreparedWorkspace | undefined,
+    credentials: GitCredentials | undefined,
+  ): Promise<Pick<NodeRunExitMessage, 'branches' | 'commits' | 'git_errors'>> {
+    const { commits: list, push } = this.opts.workspace;
+    if (!ws || !list) return {};
+    const branches: Record<string, string> = {};
+    const commits: NonNullable<NodeRunExitMessage['commits']> = [];
+    const errors: string[] = [];
+    for (const prepared of ws.repos) {
+      const repo = run.repos.find((r) => r.name === prepared.name);
+      if (!repo || prepared.readonly || repo.role === 'reference' || !prepared.branch) continue;
+      try {
+        const found = await list.call(
+          this.opts.workspace,
+          run.project_slug,
+          run.id,
+          repo,
+          prepared.branch,
+          prepared.base,
+        );
+        for (const c of found) commits.push({ repo: repo.name, sha: c.sha, message: c.message.slice(0, 1000) });
+        if (found.length === 0 || !push) continue;
+        await push.call(this.opts.workspace, run.project_slug, run.id, repo, prepared.branch, credentials);
+        branches[repo.name] = prepared.branch;
+      } catch (err) {
+        errors.push(`${repo.name}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 2000));
+      }
+    }
+    return { branches, commits, ...(errors.length ? { git_errors: errors } : {}) };
   }
 }
 
@@ -237,4 +305,10 @@ export function outcomeOf(
   if (exit.exitCode === 0 && t.result !== false) return { ...base, outcome: 'succeeded', reason: 'agent finished' };
   const why = t.error ?? (t.result === false ? 'the agent reported a failed result' : `exit code ${exit.exitCode}`);
   return { ...base, outcome: 'failed', reason: `${t.auth ? 'login failed: ' : ''}${why}`.slice(0, 2000) };
+}
+
+/** Git credentials from the session env (`VIBEM_GIT_USER`/`VIBEM_GIT_TOKEN`/`VIBEM_GIT_ORIGIN`, task 269). */
+export function gitCredentials(env: Readonly<Record<string, string>>): GitCredentials | undefined {
+  const { VIBEM_GIT_USER: username, VIBEM_GIT_TOKEN: token, VIBEM_GIT_ORIGIN: origin } = env;
+  return username && token && origin ? { username, token, origin } : undefined;
 }
