@@ -13,7 +13,7 @@
  * dropped. The stream names no model: `usage` events carry `model: ''` = the run's model.
  */
 import type { AgentCommand, AgentEvent, AgentRunSpec, ProviderAdapter } from '@vibem/shared';
-import { limitFromText } from './limits.js';
+import { isAuthFailure, limitFromText } from './limits.js';
 
 /**
  * `model_reasoning_effort` values of codex-cli 0.172 (task 38 smoke): models list `none`…`max`, the larger ones also
@@ -130,7 +130,8 @@ export class CodexAdapter implements ProviderAdapter {
 
   private errorOrLimit(message: string): AgentEvent {
     const hit = limitFromText(message, this.now());
-    return hit ? { kind: 'limit', message, ...hit } : { kind: 'error', message };
+    if (hit) return { kind: 'limit', message, ...hit };
+    return isAuthFailure(message) ? { kind: 'error', message, reason: 'auth' } : { kind: 'error', message };
   }
 }
 

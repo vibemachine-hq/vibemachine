@@ -210,6 +210,8 @@ export const accounts = sqliteTable(
     limited_until: text('limited_until'),
     usage_windows: json<{ five_hour: UsageWindow; weekly: UsageWindow }>('usage_windows').notNull(),
     allowed_projects: json<string[]>('allowed_projects').notNull(),
+    secret: text('secret'),
+    state_reason: text('state_reason'),
   },
   (t) => [uniqueIndex('accounts_name_uq').on(t.name)],
 );

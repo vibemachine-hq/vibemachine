@@ -5,10 +5,11 @@
  * its spool. Entries are redacted before they are stored. The first `session` event sets the run's `session_ref`
  * (provider session id for resume); every stored batch is published as an ephemeral `run.event` for live views.
  */
-import type { Run, RunTranscript, TranscriptEntry } from '@vibem/shared';
+import type { AgentEvent, Run, RunTranscript, TranscriptEntry } from '@vibem/shared';
 import type { EventBus } from '../events/bus.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import type { AccountService } from '../accounts/index.js';
 import type { UsageService } from '../usage/index.js';
 import type { TranscriptStore } from './store.js';
 
@@ -18,6 +19,8 @@ export interface TranscriptServiceOptions {
   events?: EventBus;
   /** Records `usage` events (task 157). */
   usage?: Pick<UsageService, 'record'>;
+  /** Account state from `limit` and auth `error` events (task 41). */
+  accounts?: Pick<AccountService, 'observe'>;
   /** Redacts secrets (vault values, token patterns) from stored text. */
   redact?: (text: string) => string;
   log?: (msg: string, data?: Record<string, unknown>) => void;
@@ -99,6 +102,13 @@ export class TranscriptService {
         for (const ev of e.events) {
           if (ev.kind === 'usage')
             this.opts.usage.record(run, e.at, ev as unknown as Parameters<UsageService['record']>[2]);
+        }
+      }
+    }
+    if (this.opts.accounts) {
+      for (const e of fresh) {
+        for (const ev of e.events) {
+          if (ev.kind === 'limit' || ev.kind === 'error') this.opts.accounts.observe(run, ev as unknown as AgentEvent);
         }
       }
     }

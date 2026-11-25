@@ -161,7 +161,13 @@ describe('ClaudeCodeAdapter.parse (limits)', () => {
         message: { content: [{ type: 'text', text: 'Invalid API key · Please run /login' }] },
       }),
     );
-    expect(auth).toEqual([{ kind: 'error', message: 'authentication_failed: Invalid API key · Please run /login' }]);
+    expect(auth).toEqual([
+      { kind: 'error', message: 'authentication_failed: Invalid API key · Please run /login', reason: 'auth' },
+    ]);
+    const expired = adapter.parse(
+      JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'OAuth token has expired' }),
+    );
+    expect(expired[0]).toEqual({ kind: 'error', message: 'OAuth token has expired', reason: 'auth' });
     for (const junk of ['', 'not json', '{broken', '[1,2]', '{"type":"stream_event"}', '{"type":"user"}']) {
       expect(adapter.parse(junk)).toEqual([]);
     }

@@ -21,6 +21,7 @@ export interface AccountInput {
   priority?: number;
   state?: AccountState;
   allowed_projects?: string[];
+  secret?: string | null;
 }
 
 export type AccountUpdate = Partial<Omit<Account, 'id' | 'provider'>>;
@@ -41,6 +42,8 @@ export function accountRepository({ db, newId }: RepoContext) {
           limited_until: null,
           usage_windows: { five_hour: EMPTY_USAGE_WINDOW, weekly: EMPTY_USAGE_WINDOW },
           allowed_projects: input.allowed_projects ?? [],
+          secret: input.secret ?? null,
+          state_reason: null,
         })
         .returning()
         .get();

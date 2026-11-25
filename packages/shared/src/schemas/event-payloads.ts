@@ -11,6 +11,7 @@ import { named } from './registry.js';
 import { Task } from './task.js';
 import { Run } from './run.js';
 import { Ulid } from './common.js';
+import { Account, AccountState } from './account.js';
 import { Job } from './job.js';
 import { Repo } from './repo.js';
 import { Milestone } from './milestone.js';
@@ -176,6 +177,15 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   )
   .define(v1('secret.put', NamedSecret))
   .define(v1('secret.deleted', NamedSecret))
+  .define(v1('account.created', loose({ account: Account })))
+  .define(v1('account.updated', loose({ account: Account, fields: z.array(z.string()) })))
+  .define(v1('account.deleted', loose({ id: Ulid, name: z.string() })))
+  .define(
+    v1(
+      'account.state',
+      loose({ account: Account, previous: AccountState, reason: z.string().nullable(), run_id: Ulid.optional() }),
+    ),
+  )
   .define(v1('auth.password_reset', loose({ sessions_signed_out: z.number().int(), initial: z.boolean() })))
   .define(v1('token.created', TokenMeta))
   .define(v1('token.revoked', TokenMeta))

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Account } from '../schemas/account.js';
+import { Account, AccountCreate, AccountPatch } from '../schemas/account.js';
 import { AuthMe, AuthPasswordBody, AuthSetupBody } from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, Ulid } from '../schemas/common.js';
 import { Artifact, ArtifactListQuery, ArtifactUploadQuery } from '../schemas/artifact.js';
@@ -97,6 +97,7 @@ const IdParams = z.object({ id: Ulid });
 const ProjectPromptParams = z.object({ id: described(NonEmptyString, 'Project ULID or slug'), name: PromptName });
 const PromptParams = z.object({ name: PromptName });
 const SecretParams = z.object({ name: SecretName });
+const AccountParams = z.object({ id: described(NonEmptyString, 'Account ULID or name') });
 const NodeParams = z.object({ id: described(NonEmptyString, 'Node ULID or name') });
 const ContainerParams = NodeParams.extend({
   container: described(NonEmptyString.max(256), 'Container id, unique id prefix or name'),
@@ -115,7 +116,7 @@ const PUBLIC = 'public';
 
 /**
  * The REST endpoint registry. Keys are operation ids. The master registers its Fastify routes from it, the OpenAPI
- * document and the typed client are derived from it. Not yet listed (added with their tasks): chats/controllers, run takeover/input, node admin, devices, accounts write,
+ * document and the typed client are derived from it. Not yet listed (added with their tasks): chats/controllers, run takeover/input, node admin, devices,
  * global config, MCP writes/check, schedules, import, backup, push.
  */
 export const routes = defineRoutes({
@@ -1339,6 +1340,44 @@ export const routes = defineRoutes({
     scopes: [O],
     query: listQuery({ provider: 'enum', name: 'string', kind: 'enum', state: 'enum', priority: 'number' }),
     response: listOf(Account),
+  },
+  createAccount: {
+    method: 'POST',
+    path: '/accounts',
+    summary: 'Register an account (vault secret or node-local login; SPEC §4.9, §17.30.1)',
+    tags: ['accounts'],
+    scopes: [O],
+    body: AccountCreate,
+    response: Account,
+    status: 201,
+  },
+  getAccount: {
+    method: 'GET',
+    path: '/accounts/:id',
+    summary: 'Get an account',
+    tags: ['accounts'],
+    scopes: [O],
+    params: AccountParams,
+    response: Account,
+  },
+  updateAccount: {
+    method: 'PATCH',
+    path: '/accounts/:id',
+    summary: 'Update an account (name, priority, allowed projects, secret; state back to ok)',
+    tags: ['accounts'],
+    scopes: [O],
+    params: AccountParams,
+    body: AccountPatch,
+    response: Account,
+  },
+  deleteAccount: {
+    method: 'DELETE',
+    path: '/accounts/:id',
+    summary: 'Delete an account (its runs keep account_id = null)',
+    tags: ['accounts'],
+    scopes: [O],
+    params: AccountParams,
+    response: OkResponse,
   },
 
   // ── API tokens ────────────────────────────────────────────────────────────

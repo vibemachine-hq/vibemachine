@@ -9,7 +9,7 @@
  * reported by more than one line of the same turn; consumers treat `limit` events as idempotent.
  */
 import type { AgentCommand, AgentEvent, AgentRunSpec, AgentUsage, ProviderAdapter } from '@vibem/shared';
-import { limitFromText } from './limits.js';
+import { isAuthFailure, limitFromText } from './limits.js';
 
 export const CLAUDE_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
@@ -103,7 +103,8 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       if (ev.error === 'rate_limit') return [this.limit(text || 'usage limit reached', 'usage')];
       if (ev.error === 'billing_error') return [this.limit(text || 'credit balance exhausted', 'credits')];
       const fromText = this.limitFromText(text);
-      return fromText ? [fromText] : [{ kind: 'error', message: `${ev.error}: ${text}`.trim() }];
+      if (fromText) return [fromText];
+      return [errorEvent(`${ev.error}: ${text}`.trim(), ev.error === 'authentication_failed')];
     }
     const out: AgentEvent[] = [];
     for (const raw of content) {
@@ -133,7 +134,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     if (isError) {
       const errors = Array.isArray(ev.errors) ? ev.errors.filter((e) => typeof e === 'string') : [];
       const message = [summary, ...errors].filter(Boolean).join('\n') || String(ev.subtype ?? 'error');
-      out.push(this.limitFromText(message) ?? { kind: 'error', message });
+      out.push(this.limitFromText(message) ?? errorEvent(message));
     }
     out.push({ kind: 'result', ok: !isError, ...(summary !== undefined ? { summary } : {}) });
     return out;
@@ -195,4 +196,9 @@ function obj(v: unknown): Json | null {
 
 function num(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
+/** An error event; login failures carry `reason: 'auth'` (task 41). */
+function errorEvent(message: string, auth = false): AgentEvent {
+  return auth || isAuthFailure(message) ? { kind: 'error', message, reason: 'auth' } : { kind: 'error', message };
 }

@@ -1,0 +1,285 @@
+import type {
+  Account,
+  AccountCreate,
+  AccountPatch,
+  AccountState,
+  AgentEvent,
+  JsonObject,
+  Provider,
+  Run,
+} from '@vibem/shared';
+import type { MasterDatabase, Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+import type { SecretVault } from '../secrets/vault.js';
+
+/** How long an account stays `limited` when the provider did not say when the window resets. */
+export const DEFAULT_LIMIT_BACKOFF_MS = 60 * 60_000;
+
+/**
+ * Env names under which a vault-backed account credential reaches a session (SPEC §17.30.1, task 213 spike):
+ * Claude subscription = `claude setup-token` → `CLAUDE_CODE_OAUTH_TOKEN`; API keys per provider (`codex exec` reads
+ * `CODEX_API_KEY`, the OpenAI SDKs `OPENAI_API_KEY`). A Codex subscription has no vault form: per-node device login.
+ */
+export const ACCOUNT_AUTH_ENV: Record<Provider, Record<Account['kind'], readonly string[]>> = {
+  claude: { subscription: ['CLAUDE_CODE_OAUTH_TOKEN'], api_key: ['ANTHROPIC_API_KEY'] },
+  codex: { subscription: [], api_key: ['CODEX_API_KEY', 'OPENAI_API_KEY'] },
+};
+
+export interface AccountServiceOptions {
+  db: Pick<MasterDatabase, 'transaction'>;
+  repos: Pick<Repositories, 'accounts' | 'projects' | 'runs' | 'inbox'>;
+  vault?: Pick<SecretVault, 'get' | 'reveal'>;
+  events?: EventBus;
+  now?: () => number;
+}
+
+/** What a run needs from the pool: provider, project and the node it is placed on. */
+export interface AccountQuery {
+  provider: Provider;
+  projectId: string;
+  nodeId: string;
+}
+
+/**
+ * Account registry (SPEC §4.9, §9, §17.30.1; task 41): CRUD with audit events, selection for a run, the session env of
+ * vault-backed credentials, and account state from the run transcripts (limits → `limited`/`exhausted`, login failures
+ * → `invalid` + inbox item "re-login"). Node-local logins (`<node data>/accounts/<id>/`) never leave the node; the
+ * account lists the nodes that have one in `nodes[]` (task 215 adds the login flow and the per-node state).
+ */
+export class AccountService {
+  private readonly now: () => number;
+
+  constructor(private readonly opts: AccountServiceOptions) {
+    this.now = opts.now ?? Date.now;
+  }
+
+  private atomic<T>(fn: () => T): T {
+    return this.opts.events
+      ? this.opts.events.atomic(() => this.opts.db.transaction(fn))
+      : this.opts.db.transaction(fn);
+  }
+
+  list(filter: { provider?: Provider } = {}): Account[] {
+    return this.opts.repos.accounts.list(filter);
+  }
+
+  /** By ULID or name; 404 otherwise. */
+  load(ref: string): Account {
+    const account = this.opts.repos.accounts.get(ref) ?? this.opts.repos.accounts.getByName(ref);
+    if (!account) throw HttpError.notFound('account not found');
+    return account;
+  }
+
+  create(input: AccountCreate, actor: string): Account {
+    if (this.opts.repos.accounts.getByName(input.name)) {
+      throw HttpError.conflict(`an account named ${input.name} already exists`);
+    }
+    const secret = input.secret ?? null;
+    this.checkCredential(input.provider, input.kind, secret);
+    const allowed = input.allowed_projects ? this.projectIds(input.allowed_projects) : [];
+    return this.atomic(() => {
+      const account = this.opts.repos.accounts.create({
+        provider: input.provider,
+        name: input.name,
+        kind: input.kind,
+        allowed_projects: allowed,
+        secret,
+        ...(input.priority !== undefined ? { priority: input.priority } : {}),
+      });
+      this.opts.events?.publish({
+        type: 'account.created',
+        actor,
+        summary: `account ${account.name} created (${account.provider} ${account.kind}${secret ? `, vault ${secret}` : ', node login'})`,
+        data: { account } as unknown as JsonObject,
+      });
+      return account;
+    });
+  }
+
+  update(account: Account, patch: AccountPatch, actor: string): Account {
+    if (patch.name !== undefined && patch.name !== account.name) {
+      const other = this.opts.repos.accounts.getByName(patch.name);
+      if (other && other.id !== account.id) throw HttpError.conflict(`an account named ${patch.name} already exists`);
+    }
+    const secret = patch.secret === undefined ? account.secret : patch.secret;
+    if (patch.secret !== undefined) this.checkCredential(account.provider, account.kind, secret);
+    const values: Parameters<Repositories['accounts']['update']>[1] = {
+      ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+      ...(patch.allowed_projects !== undefined ? { allowed_projects: this.projectIds(patch.allowed_projects) } : {}),
+      ...(patch.secret !== undefined ? { secret: patch.secret } : {}),
+      ...(patch.state === 'ok' ? { state: 'ok' as const, limited_until: null, state_reason: null } : {}),
+    };
+    const fields = Object.keys(values).filter((k) => k !== 'limited_until' && k !== 'state_reason');
+    if (fields.length === 0) return account;
+    return this.atomic(() => {
+      const updated = this.opts.repos.accounts.update(account.id, values)!;
+      this.opts.events?.publish({
+        type: 'account.updated',
+        actor,
+        summary: `account ${updated.name} updated (${fields.join(', ')})`,
+        data: { account: updated, fields } as unknown as JsonObject,
+      });
+      return updated;
+    });
+  }
+
+  delete(account: Account, actor: string): void {
+    this.atomic(() => {
+      this.opts.repos.accounts.delete(account.id);
+      this.opts.events?.publish({
+        type: 'account.deleted',
+        actor,
+        summary: `account ${account.name} deleted`,
+        data: { id: account.id, name: account.name },
+      });
+    });
+  }
+
+  /**
+   * Whether `account` can serve a run of `q` now: state `ok` (or `limited` whose reset has passed), allowed for the
+   * project, and a credential reachable on the node — vault-backed accounts work on every node, node logins only on
+   * the nodes in `nodes[]`.
+   */
+  usable(account: Account, q: AccountQuery): boolean {
+    if (account.provider !== q.provider) return false;
+    if (account.allowed_projects.length > 0 && !account.allowed_projects.includes(q.projectId)) return false;
+    if (account.state === 'limited') {
+      if (account.limited_until && Date.parse(account.limited_until) > this.now()) return false;
+    } else if (account.state !== 'ok') return false;
+    return account.secret !== null || account.nodes.includes(q.nodeId);
+  }
+
+  /** The first usable account in pool order (priority, then name), or undefined (SPEC §9). */
+  select(q: AccountQuery): Account | undefined {
+    return this.list({ provider: q.provider }).find((a) => this.usable(a, q));
+  }
+
+  /**
+   * Session env of the run's account (a `SessionSecretSource`, task 214): the vault credential under the provider's
+   * env names. Node-login accounts add nothing (the node mounts `accounts/<id>/`). The account grant is the scoping:
+   * the secret itself may be global (like `{{secret:NAME}}` MCP references, task 136).
+   */
+  sessionEnv(run: Pick<Run, 'account_id' | 'project_id'>): Record<string, string> {
+    if (!run.account_id || !this.opts.vault) return {};
+    const account = this.opts.repos.accounts.get(run.account_id);
+    if (!account?.secret) return {};
+    if (account.allowed_projects.length > 0 && !account.allowed_projects.includes(run.project_id)) {
+      throw new HttpError(403, 'forbidden', `account ${account.name} is not allowed for this project`);
+    }
+    let value: string;
+    try {
+      value = this.opts.vault.reveal(account.secret);
+    } catch (err) {
+      if (err instanceof HttpError && err.statusCode === 404) {
+        throw new HttpError(409, 'conflict', `account ${account.name}: vault secret ${account.secret} is missing`);
+      }
+      throw err;
+    }
+    const env: Record<string, string> = {};
+    for (const name of ACCOUNT_AUTH_ENV[account.provider][account.kind]) env[name] = value.trim();
+    return env;
+  }
+
+  /**
+   * Account state from one normalised agent event of a run (transcript ingest): `limit` → `limited` until the reset
+   * (default +1 h) or `exhausted` for spend/credits; `error` with `reason: 'auth'` → `invalid` and, on the transition,
+   * an inbox item asking for a re-login. Other events are ignored.
+   */
+  observe(run: Pick<Run, 'id' | 'account_id' | 'project_id'>, ev: AgentEvent): void {
+    if (!run.account_id) return;
+    if (ev.kind === 'limit') {
+      if (ev.reason === 'credits') this.setState(run, 'exhausted', null, ev.message);
+      else {
+        const until = ev.resetAt ?? new Date(this.now() + DEFAULT_LIMIT_BACKOFF_MS).toISOString();
+        this.setState(run, 'limited', until, ev.message);
+      }
+    } else if (ev.kind === 'error' && ev.reason === 'auth') {
+      this.setState(run, 'invalid', null, ev.message);
+    }
+  }
+
+  private setState(
+    run: Pick<Run, 'id' | 'account_id' | 'project_id'>,
+    state: AccountState,
+    limitedUntil: string | null,
+    message: string,
+  ): void {
+    const account = this.opts.repos.accounts.get(run.account_id!);
+    if (!account) return;
+    const reason = message.slice(0, 500);
+    const stored = state === 'limited' ? null : reason;
+    if (account.state === state && account.limited_until === limitedUntil && account.state_reason === stored) return;
+    this.atomic(() => {
+      const updated = this.opts.repos.accounts.update(account.id, {
+        state,
+        limited_until: limitedUntil,
+        state_reason: stored,
+      })!;
+      this.opts.events?.publish({
+        type: 'account.state',
+        actor: 'system',
+        project_id: run.project_id,
+        run_id: run.id,
+        summary:
+          `account ${account.name}: ${account.state} → ${state}` +
+          (limitedUntil ? ` until ${limitedUntil}` : '') +
+          (state === 'limited' ? '' : ` (${reason.slice(0, 120)})`),
+        data: { account: updated, previous: account.state, reason, run_id: run.id } as unknown as JsonObject,
+      });
+      if (state === 'invalid' && account.state !== 'invalid') this.reloginItem(updated, run, reason);
+    });
+  }
+
+  private reloginItem(account: Account, run: Pick<Run, 'id' | 'project_id'>, reason: string): void {
+    const item = this.opts.repos.inbox.create({
+      project_id: null,
+      type: 'blocked',
+      title: `Re-login account ${account.name}`,
+      context:
+        `Run ${run.id} failed to authenticate with ${account.provider} account ${account.name}: ${reason}\n\n` +
+        (account.secret
+          ? `Store a fresh credential: \`vibem secret set ${account.secret}\` (for Claude: \`claude setup-token\`), ` +
+            `then \`vibem account set ${account.name} --state ok\`.`
+          : `Log in again on the node (device login; task 215) and then \`vibem account set ${account.name} --state ok\`.`) +
+        '\n\nNo run uses this account until it is back to ok.',
+      urgency: 'urgent',
+      run_id: run.id,
+      created_by: 'system',
+    });
+    this.opts.events?.publish({
+      type: 'inbox.created',
+      actor: 'system',
+      summary: item.title,
+      data: item as unknown as JsonObject,
+    });
+  }
+
+  /** Credential rules per provider/kind; the referenced vault secret must exist. */
+  private checkCredential(provider: Provider, kind: Account['kind'], secret: string | null): void {
+    if (kind === 'api_key' && !secret) {
+      throw HttpError.badRequest('an api_key account needs `secret` (the vault secret holding the key)');
+    }
+    if (provider === 'codex' && kind === 'subscription' && secret) {
+      throw HttpError.badRequest(
+        'a Codex subscription logs in per node (device login, SPEC §17.30.1); it cannot use a vault secret',
+      );
+    }
+    if (secret && this.opts.vault && !this.opts.vault.get(secret)) {
+      throw HttpError.notFound(`vault secret ${secret} not found (vibem secret set ${secret})`);
+    }
+  }
+
+  private projectIds(refs: readonly string[]): string[] {
+    return [
+      ...new Set(
+        refs.map((ref) => {
+          const p = this.opts.repos.projects.resolve(ref);
+          if (!p) throw HttpError.notFound(`project not found: ${ref.slice(0, 64)}`);
+          return p.id;
+        }),
+      ),
+    ];
+  }
+}

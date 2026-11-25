@@ -1,0 +1,114 @@
+// Accounts API (task 41, SPEC §4.9): CRUD by id or name, credential validation, versions, owner only.
+import type { Account, Project } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { memoryDb } from './db.js';
+
+let mdb: MasterDatabase;
+let app: FastifyInstance;
+let tokens: TokenService;
+let owner: string;
+let project: Project;
+
+beforeEach(async () => {
+  mdb = memoryDb();
+  tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  project = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+  app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db: mdb, tokens });
+});
+afterEach(async () => {
+  await app.close();
+  mdb.close();
+});
+
+async function call<T = Account>(
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  url: string,
+  payload?: object,
+  bearer = owner,
+  headers: Record<string, string> = {},
+) {
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers: { authorization: `Bearer ${bearer}`, ...headers },
+    ...(payload ? { payload } : {}),
+  });
+  return { status: res.statusCode, body: res.json() as T };
+}
+
+describe('/accounts', () => {
+  it('creates, reads, updates and deletes accounts by id or name', async () => {
+    expect(
+      (
+        await call('POST', '/accounts', {
+          provider: 'claude',
+          name: 'claude-main',
+          kind: 'subscription',
+          secret: 'CLAUDE_SETUP_TOKEN',
+        })
+      ).status,
+    ).toBe(404);
+    expect((await call('POST', '/secrets', { name: 'CLAUDE_SETUP_TOKEN', value: 'sk-ant-oat01-xyz123' })).status).toBe(
+      201,
+    );
+    const created = await call('POST', '/accounts', {
+      provider: 'claude',
+      name: 'claude-main',
+      kind: 'subscription',
+      secret: 'CLAUDE_SETUP_TOKEN',
+      allowed_projects: ['alpha'],
+    });
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ secret: 'CLAUDE_SETUP_TOKEN', allowed_projects: [project.id], version: 1 });
+    expect(
+      (await call('POST', '/accounts', { provider: 'codex', name: 'codex-pi', kind: 'subscription' })).status,
+    ).toBe(201);
+    expect(
+      (await call('POST', '/accounts', { provider: 'codex', name: 'codex-pi', kind: 'subscription' })).status,
+    ).toBe(409);
+    expect((await call('POST', '/accounts', { provider: 'codex', name: 'k', kind: 'api_key' })).status).toBe(400);
+
+    const list = await call<{ items: Account[] }>('GET', '/accounts?filter[provider]=codex');
+    expect(list.body.items.map((a) => a.name)).toEqual(['codex-pi']);
+    expect((await call('GET', '/accounts/claude-main')).body.id).toBe(created.body.id);
+    expect((await call('GET', `/accounts/${created.body.id}`)).body.name).toBe('claude-main');
+    expect((await call('GET', '/accounts/nope')).status).toBe(404);
+
+    const stale = await call('PATCH', '/accounts/claude-main', { priority: 5 }, owner, { 'if-match': '"7"' });
+    expect(stale.status).toBe(409);
+    const patched = await call('PATCH', '/accounts/claude-main', { priority: 5, allowed_projects: [] }, owner, {
+      'if-match': '"1"',
+    });
+    expect(patched.body).toMatchObject({ priority: 5, allowed_projects: [], version: 2 });
+    expect((await call('PATCH', '/accounts/codex-pi', { secret: 'CLAUDE_SETUP_TOKEN' })).status).toBe(400);
+    expect((await call('PATCH', '/accounts/codex-pi', { state: 'invalid' })).status).toBe(400);
+
+    expect((await call('DELETE', '/accounts/codex-pi')).body).toEqual({ ok: true });
+    expect((await call('GET', '/accounts/codex-pi')).status).toBe(404);
+    const audit = mdb.repos.events.list({ types: ['account'] }).map((e) => e.type);
+    expect(audit.sort()).toEqual(['account.created', 'account.created', 'account.deleted', 'account.updated']);
+  });
+
+  it('is owner only', async () => {
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    });
+    const runToken = tokens.create({ scope: `run:${run.id}` }).secret;
+    expect((await call('GET', '/accounts', undefined, runToken)).status).toBe(403);
+    expect(
+      (await call('POST', '/accounts', { provider: 'codex', name: 'x', kind: 'subscription' }, runToken)).status,
+    ).toBe(403);
+  });
+});

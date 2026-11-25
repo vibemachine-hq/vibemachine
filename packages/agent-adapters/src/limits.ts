@@ -108,3 +108,13 @@ function zonedToUtc(y: number, mo: number, d: number, h: number, mi: number, zon
   }
   return new Date(guess);
 }
+
+/**
+ * Login failures in provider error messages (task 41): the account needs a re-login (`invalid`), retrying cannot help.
+ * Like `limitFromText`, call it only on error messages. Transient "Reconnecting… (401)" lines do not count.
+ */
+export function isAuthFailure(text: string): boolean {
+  return /refresh token (?:was |has been )?already (?:been )?used|could not be refreshed|invalid_grant|authentication_error|authentication_failed|invalid (?:x-)?api[ -]?key|incorrect api key|oauth token (?:has )?expired|token_expired|not logged in|please (?:run \/login|log ?in|sign in again)/i.test(
+    text,
+  );
+}

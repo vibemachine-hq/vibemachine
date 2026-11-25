@@ -147,6 +147,8 @@ describe('CodexAdapter.parse', () => {
     const events = parseAll(fixture('auth-failed'));
     expect(events.map((e) => e.kind)).toEqual(['session', 'error', 'error', 'result']);
     expect(ofKind(events, 'error')[0]!.message).toMatch(/refresh token was already used/);
+    // A burnt login is an auth failure (account → invalid, task 41), unlike the transient reconnect lines.
+    expect(ofKind(events, 'error').map((e) => e.reason)).toEqual(['auth', 'auth']);
     expect(ofKind(events, 'result')[0]).toMatchObject({ ok: false });
   });
 

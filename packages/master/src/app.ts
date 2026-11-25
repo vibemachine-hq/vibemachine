@@ -26,7 +26,9 @@ import { registerArtifactRoutes } from './api/artifacts.js';
 import { PreviewSessions, registerPreviewHosts, registerPreviewRoutes } from './api/preview.js';
 import { ArtifactService, LocalArtifactStore } from './artifacts/index.js';
 import { registerRepoRoutes } from './api/repos.js';
+import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
+import { AccountService } from './accounts/index.js';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { InboxService } from './inbox/index.js';
@@ -275,10 +277,21 @@ export async function buildApp({
   app.addHook('onClose', async () => inboxService?.stop());
   // Node registry: unreachable sweep on ready; node sockets closed on shutdown so nodes reconnect (SPEC §3.3).
   const usageService = db ? new UsageService({ repos: db.repos, now }) : undefined;
+  // Account registry (task 41): selection, session env of vault credentials, state from transcripts.
+  const accountService = db
+    ? new AccountService({
+        db,
+        repos: db.repos,
+        now,
+        ...(secretVault ? { vault: secretVault } : {}),
+        ...(bus ? { events: bus } : {}),
+      })
+    : undefined;
   const transcriptService = db
     ? new TranscriptService({
         repos: db.repos,
         ...(usageService ? { usage: usageService } : {}),
+        ...(accountService ? { accounts: accountService } : {}),
         store: transcripts ?? new MemoryTranscriptStore(),
         ...(bus ? { events: bus } : {}),
         redact: (text) => redactor.redactString(text),
@@ -314,14 +327,25 @@ export async function buildApp({
                     ...(bus ? { events: bus } : {}),
                     allowInsecure: env.nodeSecretsInsecure === true,
                     // Vault secrets referenced by the run's MCP servers (`{{secret:NAME}}`, task 136).
-                    sources: mcpService
-                      ? [
-                          (run) => {
-                            const r = db.repos.runs.get(run.id);
-                            return r ? mcpService.sessionSecrets(r) : {};
-                          },
-                        ]
-                      : [],
+                    sources: [
+                      ...(mcpService
+                        ? [
+                            (run: { id: string }) => {
+                              const r = db.repos.runs.get(run.id);
+                              return r ? mcpService.sessionSecrets(r) : {};
+                            },
+                          ]
+                        : []),
+                      // Provider auth of the run's account (vault-backed accounts, task 41).
+                      ...(accountService
+                        ? [
+                            (run: { id: string }) => {
+                              const r = db.repos.runs.get(run.id);
+                              return r ? accountService.sessionEnv(r) : {};
+                            },
+                          ]
+                        : []),
+                    ],
                   });
                   return (nodeId: string, runId: string, channel: NodeChannelInfo) =>
                     sessions.forRun(nodeId, runId, channel);
@@ -426,6 +450,7 @@ export async function buildApp({
         registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
       }
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
+      if (db && accountService) registerAccountRoutes(api, { repos: db.repos }, accountService);
       if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs);
       if (db && nodeService) {
         await registerPreviewRoutes(api, { repos: db.repos }, nodeService, {

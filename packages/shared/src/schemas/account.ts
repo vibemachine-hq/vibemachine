@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { NonEmptyString, Provider, Timestamp, Ulid, Version } from './common.js';
+import { SecretName } from './misc.js';
 import { named } from './registry.js';
 
 /** SPEC §4.9 */
@@ -42,6 +43,14 @@ export const Account = named(
     usage_windows: z.object({ five_hour: UsageWindow, weekly: UsageWindow }),
     /** Empty = all projects. */
     allowed_projects: z.array(Ulid),
+    /**
+     * Vault secret with the account's credential (task 41): a Claude `setup-token` (subscription, delivered as
+     * `CLAUDE_CODE_OAUTH_TOKEN`) or an API key (`ANTHROPIC_API_KEY` / `OPENAI_API_KEY`). Null = node-local login in
+     * `<node data>/accounts/<id>/` (Codex device login, Claude OAuth fallback; SPEC §17.30.1).
+     */
+    secret: SecretName.nullable(),
+    /** Why the account is `invalid`/`exhausted` (last provider error), null otherwise. */
+    state_reason: z.string().nullable(),
   }),
   'A Claude or Codex login (SPEC §4.9)',
 );
@@ -54,7 +63,9 @@ export const AccountCreate = named(
     name: NonEmptyString,
     kind: AccountKind,
     priority: z.int().optional(),
-    allowed_projects: z.array(Ulid).optional(),
+    /** Project ULIDs or slugs (stored as ULIDs); empty = all. */
+    allowed_projects: z.array(NonEmptyString).optional(),
+    secret: SecretName.optional(),
   }),
 );
 export type AccountCreate = z.input<typeof AccountCreate>;
@@ -65,7 +76,10 @@ export const AccountPatch = named(
     .object({
       name: NonEmptyString,
       priority: z.int(),
-      allowed_projects: z.array(Ulid),
+      allowed_projects: z.array(NonEmptyString),
+      secret: SecretName.nullable(),
+      /** Only back to `ok` (after a re-login or a mistaken limit); clears `limited_until` and `state_reason`. */
+      state: z.literal('ok'),
     })
     .partial(),
 );

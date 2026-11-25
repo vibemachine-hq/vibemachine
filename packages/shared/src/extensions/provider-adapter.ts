@@ -70,7 +70,8 @@ export type AgentEvent =
    */
   | { kind: 'limit'; resetAt?: string; message: string; reason?: 'usage' | 'credits' }
   | { kind: 'result'; ok: boolean; summary?: string }
-  | { kind: 'error'; message: string };
+  /** `reason: 'auth'` = the account's login is unusable (expired/rotated token, bad key): re-login needed (task 41). */
+  | { kind: 'error'; message: string; reason?: 'auth' };
 
 export interface ProviderAdapter extends Extension<ProviderAdapterCapabilities> {
   /** Provider id (`claude`, `codex`, `fake`). */
