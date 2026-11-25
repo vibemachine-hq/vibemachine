@@ -387,7 +387,8 @@ describe('binary MCP installs (task 291)', () => {
 
   it('ToolManager hands the asset to the installer (kind binary) and checks bin/<command> exists', async () => {
     const calls: { pkg: string; opts: unknown }[] = [];
-    const dataDir = new NodeDataDir(await mkdtemp(join(tmpdir(), 'vibem-binary-tm-')));
+    const tmpRoot = await mkdtemp(join(tmpdir(), 'vibem-binary-tm-'));
+    const dataDir = new NodeDataDir(tmpRoot);
     await dataDir.init();
     const tm = new ToolManager({
       dataDir,
@@ -405,7 +406,7 @@ describe('binary MCP installs (task 291)', () => {
     expect(r).toEqual({ tool: 'mcp-gitea', version: '1.13.0', installed: true });
     expect(calls[0]!.opts).toMatchObject({ kind: 'binary', bin: 'gitea-mcp', binary: { member: 'gitea-mcp' } });
     expect(calls[0]!.pkg).toMatch(/^https:\/\/gitea\.com\/.*1\.13\.0/);
-    await rm(dataDir.path('.'), { recursive: true, force: true });
+    await rm(tmpRoot, { recursive: true, force: true });
   });
 });
 
