@@ -1,5 +1,7 @@
 # VibeMachine — roadmap
 
+**MVP = M0–M5.5** (owner 2026-11-25): everything up to the owner checkpoint and dogfooding; M6–M8 = "v1 complete"; M9 = later.
+
 Milestones in order. Each has one acceptance check a testing session can run. Task list: `docs/tasks.yaml`.
 During development VibeMachine runs beside LegacyAgent/AgentWebUI (port 3100, own data dir, own compose project) and
 must not touch them.

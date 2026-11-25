@@ -514,6 +514,12 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   (`/auth/me` → `via: trusted`); an explicit session cookie takes precedence. Login rate limiting (5 failures per
   client IP per 15 min → 429; the IP is the one resolved through trusted proxies). The session cookie is re-issued
   with a fresh Max-Age whenever the server slides the expiry.
+- **Owner decision 2026-11-25 (supersedes the trusted-network default above):** login is **always required**;
+  sessions use a **48 h sliding expiry** (every request within 48 h of the last activity extends it and re-issues the
+  cookie, so daily use never asks for the password; 48 h without activity → login) with an absolute maximum of 30 days.
+  Automatic owner sessions exist only for explicitly listed **individual addresses** (`VIBEM_TRUSTED_CIDRS` entries
+  must be single hosts, /32 or /128 — subnets are rejected at startup) and are off by default; intended for e.g. the
+  owner's own workstation over VPN. Login form offers "remember this device" = the same 48 h sliding session.
 - Browser protections for cookie/trusted callers (requests without a bearer token): **DNS rebinding** — trusted-network
   access only when the `Host` is an IP literal, `localhost` or a name in `VIBEM_PUBLIC_HOSTS` (other hosts must log
   in); **CSRF / cross-site WebSocket hijacking** — a request with an `Origin` header that is neither the master's own

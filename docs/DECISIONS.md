@@ -85,6 +85,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     from LegacyAgent to a stable VibeMachine **prod** instance (port 3200) that never deploys itself; new builds go to
     the dev instance (3100) and are promoted to prod only with the owner's approval. LegacyAgent stays paused as
     fallback; other projects stay on LegacyAgent until later. ROADMAP M5.5.
+40. **Login always, 48 h sliding sessions** (owner 2026-11-25): no automatic login for whole networks; sessions
+    slide for 48 h of inactivity (auto-refresh on use), absolute max 30 days; auto-login only for explicitly listed
+    single addresses, off by default. Supersedes the trusted-network part of decision 7. SPEC §12.
+41. **Threat model + security test sessions** (owner 2026-11-25): `docs/SECURITY.md` (trust boundaries, threats,
+    controls, how each is verified); every 5th testing session is a security session following it.
+42. **MVP = M0–M5.5** (owner 2026-11-25); M6–M8 = v1 complete.
 
 ## Agent decisions
 
