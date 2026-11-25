@@ -101,7 +101,9 @@ export class ConfigService {
       const stored = this.repos.config.get();
       checkVersion({ version: stored?.version ?? 0 }, ifMatch);
       const before = stored?.data ?? {};
-      const next = this.validated('global', pruneEmptyObjects(applyMergePatch(before, patch)), (doc) => ({ global: doc }));
+      const next = this.validated('global', pruneEmptyObjects(applyMergePatch(before, patch)), (doc) => ({
+        global: doc,
+      }));
       const paths = changedConfigPaths(before, next);
       if (paths.length > 0) {
         this.repos.config.put(next);
@@ -129,7 +131,10 @@ export class ConfigService {
       checkVersion(current, ifMatch);
       const before = current.config_overrides;
       const global = this.globalData();
-      const next = this.validated('project', pruneEmptyObjects(applyMergePatch(before, patch)), (doc) => ({ global, project: doc }));
+      const next = this.validated('project', pruneEmptyObjects(applyMergePatch(before, patch)), (doc) => ({
+        global,
+        project: doc,
+      }));
       const paths = changedConfigPaths(before, next);
       let updated = current;
       if (paths.length > 0) {

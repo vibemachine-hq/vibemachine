@@ -1,0 +1,208 @@
+// Next-task selection (task 20, SPEC §4.3): candidates per mode, dependencies, placement hook, ordering, answers,
+// compact text under 2 KB.
+import { formatTaskNext, type Project, type Task, type TaskNext } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { TaskService } from '../src/tasks/index.js';
+import { memoryDb } from './db.js';
+
+let mdb: MasterDatabase;
+let app: FastifyInstance;
+let tokens: TokenService;
+let owner: string;
+let ctl: string;
+let project: Project;
+
+beforeEach(async () => {
+  mdb = memoryDb();
+  tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  project = mdb.repos.projects.create({ slug: 'sync-music', name: 'Sync Music' });
+  ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db: mdb,
+    tokens,
+    git: new FakeGitProvider(),
+  });
+});
+afterEach(async () => {
+  await app.close();
+  mdb.close();
+});
+
+function runToken(mode: 'dev' | 'test' | 'merge'): string {
+  const run = mdb.repos.runs.create({
+    project_id: project.id,
+    mode,
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: 'running',
+  });
+  return tokens.create({ scope: `run:${run.id}` }).secret;
+}
+async function call<T>(method: 'GET' | 'POST', url: string, payload?: object, bearer = owner) {
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers: { authorization: `Bearer ${bearer}` },
+    ...(payload ? { payload } : {}),
+  });
+  return { status: res.statusCode, body: res.json() as T };
+}
+const create = async (body: object) => (await call<Task>('POST', '/projects/sync-music/tasks', body)).body;
+const next = async (q = '', bearer = ctl) =>
+  (await call<TaskNext>('GET', `/projects/sync-music/tasks/next${q}`, undefined, bearer)).body;
+const nextKey = async (q = '', bearer = ctl) => (await next(q, bearer)).task?.key ?? null;
+
+describe('ordering', () => {
+  it('priority first, then milestone order (none last), owner source on ties, then age', async () => {
+    const m1 = mdb.repos.milestones.create({ project_id: project.id, key: 'M1', title: 'one', order: 1 });
+    const m2 = mdb.repos.milestones.create({ project_id: project.id, key: 'M2', title: 'two', order: 2 });
+    await create({ title: 'p2', priority: 2 }); // SM-1
+    await create({ title: 'p1 no milestone', priority: 1 }); // SM-2
+    await create({ title: 'p1 m2', priority: 1, milestone_id: m2.id }); // SM-3
+    await create({ title: 'p1 m1 agent', priority: 1, milestone_id: m1.id }); // SM-4
+    // Same priority + milestone, created later but by the owner (SM-4 was created by a controller).
+    mdb.repos.tasks.update((await call<Task>('GET', '/tasks/SM-4')).body.id, { source: 'controller' });
+    await create({ title: 'p1 m1 owner', priority: 1, milestone_id: m1.id }); // SM-5, source owner
+    const order: (string | null)[] = [];
+    for (let i = 0; i < 6; i++) {
+      const key = await nextKey();
+      order.push(key);
+      if (key) await call('POST', `/tasks/${key}/cancel`);
+    }
+    expect(order).toEqual(['SM-5', 'SM-4', 'SM-3', 'SM-2', 'SM-1', null]);
+  });
+
+  it('skips tasks with unfinished dependencies (also missing ones) and non-ready statuses', async () => {
+    const dep = await create({ title: 'dep', priority: 3 });
+    const blocked = await create({ title: 'needs dep', priority: 0, depends_on: [dep.id] });
+    await create({ title: 'idea', priority: 0, status: 'backlog' });
+    expect(await nextKey()).toBe(dep.key);
+    await call('POST', `/tasks/${dep.key}/done`);
+    expect(await nextKey()).toBe(blocked.key);
+    // A dependency that was deleted counts as not done.
+    const gone = await create({ title: 'gone' });
+    const waiting = await create({ title: 'w', priority: 0, depends_on: [gone.id] });
+    mdb.repos.tasks.delete(gone.id);
+    await call('POST', `/tasks/${blocked.key}/cancel`);
+    expect(await nextKey()).not.toBe(waiting.key);
+  });
+});
+
+describe('modes', () => {
+  it('dev takes ready dev|any work; test takes review tasks and ready test|any work; merge takes merge tasks', async () => {
+    const devOnly = await create({ title: 'dev', mode: 'dev', priority: 1 });
+    const testOnly = await create({ title: 'test', mode: 'test', priority: 2 });
+    const merge = await create({ title: 'merge', type: 'merge', priority: 0 });
+    expect(await nextKey('?mode=dev')).toBe(devOnly.key);
+    expect(await nextKey('?mode=test')).toBe(testOnly.key);
+    expect(await nextKey('?mode=merge')).toBe(merge.key);
+    await call('POST', `/tasks/${devOnly.key}/start`);
+    await call('POST', `/tasks/${devOnly.key}/review`);
+    expect(await nextKey('?mode=test')).toBe(devOnly.key); // priority 1 < 2
+    expect(await nextKey('?mode=dev')).toBeNull();
+  });
+
+  it("run tokens get their run's mode; asking for another mode → 403", async () => {
+    await create({ title: 'dev work', mode: 'dev' });
+    const t = await create({ title: 'test work', mode: 'test' });
+    expect(await nextKey('', runToken('test'))).toBe(t.key);
+    expect(await nextKey('', runToken('dev'))).toBe('SM-1');
+    expect((await call('GET', '/projects/sync-music/tasks/next?mode=test', undefined, runToken('dev'))).status).toBe(
+      403,
+    );
+    expect((await call('GET', '/projects/sync-music/tasks/next', undefined, owner)).status).toBe(403); // R C only
+  });
+
+  it('the requirements hook filters out tasks that cannot be placed', () => {
+    const service = new TaskService({ db: mdb, requirementsSatisfiable: (t) => !t.labels.includes('gpu') });
+    const who = { kind: 'owner' as const, actor: 'owner' };
+    service.create(project.id, { title: 'needs gpu', labels: ['gpu'], priority: 0 }, who);
+    service.create(project.id, { title: 'cpu', priority: 3 }, who);
+    expect(service.next(project.id, 'dev').task?.title).toBe('cpu');
+  });
+});
+
+describe('bundle', () => {
+  it('returns answered inbox items of the task and a compact text under 2 KB', async () => {
+    const t = await create({
+      title: 'Sync playlists between Spotify and the local library',
+      description: 'Implement two-way sync. '.repeat(20),
+      acceptance: [
+        'Playlists created on either side appear on the other within one sync',
+        'Deleted tracks are removed on both sides',
+        'Conflicts are resolved by last-modified time and logged',
+        'Sync can be cancelled and resumes safely',
+      ],
+      labels: ['sync', 'api'],
+    });
+    mdb.repos.tasks.update(t.id, {
+      handoff: 'Started the diff engine in src/sync/diff.ts; tests for deletes missing.',
+    });
+    const asked = mdb.repos.inbox.create({
+      project_id: project.id,
+      type: 'question',
+      title: 'Which side wins on conflict?',
+      context: 'Both sides changed',
+      task_ids: [t.id],
+      created_by: 'owner',
+    });
+    mdb.repos.inbox.update(asked.id, {
+      status: 'answered',
+      answer: { option: null, text: 'Last modified wins', by: 'owner', at: new Date().toISOString() },
+    });
+    const other = mdb.repos.inbox.create({
+      project_id: project.id,
+      type: 'question',
+      title: 'unrelated',
+      context: '',
+      task_ids: [],
+      created_by: 'owner',
+    });
+    mdb.repos.inbox.update(other.id, { status: 'answered' });
+    const bundle = await next();
+    expect(bundle.task?.key).toBe(t.key);
+    expect(bundle.answers.map((a) => a.id)).toEqual([asked.id]);
+    const text = formatTaskNext(bundle);
+    expect(Buffer.byteLength(text)).toBeLessThan(2048);
+    expect(text).toContain(`${t.key} Sync playlists`);
+    expect(text).toContain('- Deleted tracks are removed on both sides');
+    expect(text).toContain('Handoff: Started the diff engine');
+    expect(text).toContain('Which side wins on conflict? → Last modified wins');
+    expect(formatTaskNext({ task: null, answers: [] }, { mode: 'test' })).toBe('No actionable task for test.');
+  });
+
+  it('a huge task is cut with a pointer to the full object', () => {
+    const text = formatTaskNext({
+      task: {
+        ...({} as Task),
+        key: 'SM-9',
+        title: 'x'.repeat(300),
+        description: 'd'.repeat(60_000),
+        acceptance: Array.from({ length: 40 }, (_, i) => `criterion ${i} `.repeat(30)),
+        handoff: 'h'.repeat(10_000),
+        assumptions: ['a'],
+        labels: [],
+        status: 'ready',
+        priority: 1,
+        type: 'feature',
+        attempts: 1,
+        max_attempts: 3,
+      },
+      answers: [],
+    });
+    expect(Buffer.byteLength(text)).toBeLessThan(6 * 1024);
+    expect(text).toContain('vibem task show SM-9');
+    expect(text).toContain('Attempt 2 of 3.');
+  });
+});

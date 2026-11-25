@@ -118,7 +118,7 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
 | GET | /projects/:id/tasks `?status&source&mode&milestone&label&q` | O C R | `vibem task ls` |
-| GET | /projects/:id/tasks/next `?mode` | R C | `vibem next` (task + acceptance + handoff + answers) |
+| GET | /projects/:id/tasks/next `?mode=dev\|test\|merge` (run tokens: their run's mode, another → 403; else default dev) → `{task \| null, answers}` (answered inbox items linked to the task) | R C | `vibem next` (compact text: task + acceptance + handoff + answers, `formatTaskNext` in shared) |
 | POST | /projects/:id/tasks | O C R | `vibem task add "<title>" [-d] [--acc …] [--dep …]` |
 | GET | /tasks/:id | O C R | `vibem task show <key>` |
 | PATCH | /tasks/:id | O C R | `vibem task set <key> …` |

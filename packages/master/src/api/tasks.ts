@@ -33,6 +33,22 @@ export function registerTaskRoutes(api: FastifyInstance, deps: RegisterDeps, ser
       sort: (t) => [Number(t.key.slice(t.key.lastIndexOf('-') + 1)), t.id],
     }),
   );
+  registerRoute(api, routes.getNextTask, deps, ({ params, query, principal }) => {
+    const p = project(params.id);
+    const grant = principal?.grant;
+    let mode = query.mode ?? 'dev';
+    let runId: string | undefined;
+    if (grant?.kind === 'run') {
+      const run = deps.repos.runs.get(grant.run);
+      const own = run?.mode === 'test' || run?.mode === 'merge' ? run.mode : 'dev';
+      if (query.mode && query.mode !== own) {
+        throw new HttpError(403, 'forbidden', `a ${own} run picks ${own} work`, { mode: own });
+      }
+      mode = own;
+      runId = grant.run;
+    }
+    return service.next(p.id, mode, runId ? { runId } : {});
+  });
   registerRoute(api, routes.createTask, deps, ({ params, body, principal }) =>
     service.create(project(params.id).id, body, who(principal)),
   );

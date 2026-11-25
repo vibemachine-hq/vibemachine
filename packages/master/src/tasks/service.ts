@@ -24,7 +24,15 @@ type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | '
 export interface TaskServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Repos };
   events?: EventBus;
+  /**
+   * Placement hook for next-task selection (SPEC §4.3): whether a task's requirements can be met where the run is
+   * (the run's node). Default: every task is satisfiable (placement arrives in M2/M7).
+   */
+  requirementsSatisfiable?: (task: Task, context: { runId?: string }) => boolean;
 }
+
+/** Work modes for next-task selection. */
+export type NextMode = 'dev' | 'test' | 'merge';
 
 /** Who acts on a task: the owner, a controller, or a run (with its mode, SPEC §4.3 role rules). */
 export type TaskActor =
@@ -125,6 +133,49 @@ export class TaskService {
       );
     }
     return items;
+  }
+
+  /**
+   * Next-task selection (SPEC §4.3): candidates are actionable for the mode — dev: `ready` tasks with mode dev|any;
+   * test: `review` tasks to verify (any mode) and `ready` tasks with mode test|any; merge: `ready` merge tasks — with
+   * every dependency `done` (missing dependencies block) and requirements satisfiable. Merge tasks only go to merge
+   * runs. Order: priority, milestone order (tasks without a milestone last), `source=owner` first, age, key.
+   * `answers` are the answered (not yet resolved) inbox items linked to the task.
+   */
+  next(
+    projectId: string,
+    mode: NextMode,
+    context: { runId?: string } = {},
+  ): { task: Task | null; answers: InboxItem[] } {
+    const repos = this.repos;
+    const milestoneOrder = new Map(repos.milestones.list(projectId).map((m) => [m.id, m.order]));
+    const candidate = (t: Task): boolean => {
+      if (mode === 'merge') return t.type === 'merge' && t.status === 'ready';
+      if (t.type === 'merge') return false;
+      if (mode === 'dev') return t.status === 'ready' && (t.mode === 'dev' || t.mode === 'any');
+      return t.status === 'review' || (t.status === 'ready' && (t.mode === 'test' || t.mode === 'any'));
+    };
+    const depsDone = (t: Task) => t.depends_on.every((id) => repos.tasks.get(id)?.status === 'done');
+    const placeable = this.opts.requirementsSatisfiable ?? (() => true);
+    const MAX = Number.MAX_SAFE_INTEGER;
+    const keyNumber = (t: Task) => Number(t.key.slice(t.key.lastIndexOf('-') + 1));
+    const ranked = repos.tasks
+      .list(projectId, { status: mode === 'test' ? ['ready', 'review'] : 'ready' })
+      .filter((t) => candidate(t) && depsDone(t) && placeable(t, context))
+      .sort(
+        (a, b) =>
+          a.priority - b.priority ||
+          (a.milestone_id ? (milestoneOrder.get(a.milestone_id) ?? MAX) : MAX) -
+            (b.milestone_id ? (milestoneOrder.get(b.milestone_id) ?? MAX) : MAX) ||
+          Number(b.source === 'owner') - Number(a.source === 'owner') ||
+          (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0) ||
+          keyNumber(a) - keyNumber(b),
+      );
+    const task = ranked[0] ?? null;
+    const answers = task
+      ? repos.inbox.list({ project_id: projectId, status: 'answered' }).filter((i) => i.task_ids.includes(task.id))
+      : [];
+    return { task, answers };
   }
 
   /** Path lookup by ULID or key; 404 when missing. */

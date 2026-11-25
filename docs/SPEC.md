@@ -189,6 +189,9 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
 - Links: task ↔ runs, task ↔ commits (per repo), task ↔ inbox items, task ↔ memory entries.
 - **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done`, requirements satisfiable on the
   current node, mode matches; order by priority, milestone order, `source=owner` first on ties, then age.
+  Per mode (task 20): dev = `ready` tasks with mode dev|any; test = `review` tasks to verify plus `ready` tasks with
+  mode test|any; merge = `ready` merge tasks (merge tasks never go to dev/test runs). A missing dependency counts as
+  not done; tasks without a milestone come after all milestones. Placement is a hook (all tasks placeable until M2).
 - **Cross-project request**: `vibem request <project> …` creates a `request` task in the target project
   (`source: project:<from>`) and sets the calling task to `waiting` on it. When the request is `done`, its delivery
   note is attached and the waiting task returns to `ready`.

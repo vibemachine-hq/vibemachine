@@ -222,7 +222,8 @@ export const TaskListQuery = listQuery(TASK_FILTERS, {
 export type TaskListQuery = z.input<typeof TaskListQuery>;
 
 /** `GET /projects/:id/tasks/next?mode=` */
-export const TaskNextQuery = z.object({ mode: z.enum(['dev', 'test']).optional() });
+/** `mode` defaults to the run's mode for run tokens (another mode → 403), else `dev`. */
+export const TaskNextQuery = z.object({ mode: z.enum(['dev', 'test', 'merge']).optional() });
 export type TaskNextQuery = z.input<typeof TaskNextQuery>;
 
 /** Task ref inside a bulk request: a ULID, a key, or a `ref` alias of an earlier/later create op. */
