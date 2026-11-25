@@ -56,4 +56,21 @@ describe('TranscriptSpool', () => {
     const e = await spool.append(RUN, 'x'.repeat(300 * 1024), []);
     expect(e.line.length).toBe(256 * 1024);
   });
+  // Task 219: load() marks the spool loaded before its awaits finish, so an append() racing the first load (the
+  // reconnect replay vs. live run output) is overwritten by the disk state → lost/duplicate seqs (transcript.e2e flake).
+  it.fails('an append racing the first load keeps consecutive seqs and every entry (task 219)', async () => {
+    const spool = new TranscriptSpool(dir);
+    const loading = spool.load(); // replay after welcome
+    const seqs: number[] = [];
+    for (let i = 1; i <= 5; i++) seqs.push((await spool.append(RUN, `l${i}`, [])).seq);
+    await loading;
+    expect(seqs).toEqual([1, 2, 3, 4, 5]);
+    expect(spool.lastSeq(RUN)).toBe(5);
+    expect(spool.pendingRuns()[0]!.entries.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5]);
+    const onDisk = (await readFile(join(dir, `${RUN}.jsonl`), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((l) => (JSON.parse(l) as { seq: number }).seq);
+    expect(onDisk).toEqual([1, 2, 3, 4, 5]);
+  });
 });
