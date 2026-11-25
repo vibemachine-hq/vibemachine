@@ -67,7 +67,9 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
 - **One Docker image `vibemachine`** (multi-arch arm64 + amd64), role chosen by env `VIBEM_ROLE=master|node|master+node`.
 - **Run base image `vibemachine-run`** (multi-arch): git, Claude Code CLI, Codex CLI, Node 22, Python 3 + uv,
   Playwright + Chromium, common build tools, the `vibem` CLI, preinstalled default MCP servers. Projects extend it with
-  `.vibemachine/Dockerfile` (in the workspace repo).
+  `.vibemachine/Dockerfile` (in the workspace repo). Every tool is pinned by a build arg and listed in the image label
+  `io.vibemachine.versions`; the run user is `vibem` (uid 1000), workdir `/workspace`; one Chromium
+  (`/usr/local/bin/chromium`) serves Playwright and both browser MCPs (no Google Chrome on arm64).
 - `docker compose` with profiles: `master` (master+node by default), `node`, `gitea` (bundled Gitea),
   `proxy` (later: Caddy/TLS).
 - **Native install without Docker** (owner 2026-11-25), §3.4: the same build ships as an installable bundle
@@ -132,6 +134,14 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   The node daemon is `vibem-node` (`join`, `run`) from `packages/node`; its config with the node token lives in
   `~/.config/vibemachine/node.json` (0600, `$VIBEM_NODE_CONFIG`). Runs → `lost` after the grace period arrives with
   the runtime (task 36/39).
+- **Heartbeat fields** (task 31): `cpu` = busy share of all cores since the previous heartbeat (%), `load` (1/5/15
+  min), `ram`/`disk` (MB, disk of `/`), `temperature` (°C: hottest CPU-like thermal zone, else a CPU hwmon sensor,
+  else zone 0, else null), `throttling` (`vcgencmd get_throttled` value, `0x0` = fine; without access to vcgencmd —
+  node user not in the `video` group — only the under-voltage bit from the `rpi_volt` hwmon; null off the Pi),
+  `docker_ok` (Engine `/_ping` on the socket), `clis` (`claude`, `codex`, `git`, `docker` → first line of
+  `--version`), `accounts` (`<provider>/<name>` for every `~/.config/vibemachine/accounts/<provider>/<name>/` holding
+  the provider's credential file — `$VIBEM_NODE_ACCOUNTS_DIR` — plus `<provider>/default` for the node user's own
+  `~/.claude` / `~/.codex` login; only file existence is checked). CLIs and accounts are re-read every 5 min.
 
 ## 4. Data model (SQLite)
 

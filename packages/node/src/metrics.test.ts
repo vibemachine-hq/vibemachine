@@ -1,0 +1,163 @@
+import { describe, expect, it } from 'vitest';
+import { MetricsCollector, type CpuTimes, type MetricsProbe } from './metrics.js';
+
+const GB = 1024 ** 3;
+
+/** A fake OS: files and directories by path, commands by `cmd args`. */
+function fakeProbe(opts: {
+  files?: Record<string, string>;
+  commands?: Record<string, string>;
+  cpu?: CpuTimes[][];
+  docker?: boolean;
+}): MetricsProbe & { execCalls: string[] } {
+  const files = opts.files ?? {};
+  const cpu = [...(opts.cpu ?? [[{ user: 0, nice: 0, sys: 0, idle: 0, irq: 0 }]])];
+  const execCalls: string[] = [];
+  return {
+    execCalls,
+    cpuTimes: () => (cpu.length > 1 ? cpu.shift()! : cpu[0]!),
+    loadavg: () => [1.5, 1.234, 0.5],
+    memory: () => ({ total: 8 * GB, free: 2 * GB }),
+    disk: () => Promise.resolve({ total: 100 * GB, free: 60 * GB }),
+    readFile: (path) => (path in files ? Promise.resolve(files[path]!) : Promise.reject(new Error(`ENOENT ${path}`))),
+    readdir: (path) => {
+      const prefix = `${path.replace(/\/$/, '')}/`;
+      const names = new Set(
+        Object.keys(files)
+          .filter((f) => f.startsWith(prefix))
+          .map((f) => f.slice(prefix.length).split('/')[0]!),
+      );
+      return names.size ? Promise.resolve([...names]) : Promise.reject(new Error(`ENOENT ${path}`));
+    },
+    exec: (cmd, args) => {
+      const key = [cmd, ...args].join(' ');
+      execCalls.push(key);
+      return key in (opts.commands ?? {})
+        ? Promise.resolve(opts.commands![key]!)
+        : Promise.reject(new Error(`ENOENT ${cmd}`));
+    },
+    dockerPing: () => Promise.resolve(opts.docker ?? false),
+  };
+}
+
+const t = (busy: number, idle: number): CpuTimes => ({ user: busy, nice: 0, sys: 0, idle, irq: 0 });
+
+describe('MetricsCollector (task 31)', () => {
+  it('Raspberry Pi: every heartbeat field, vcgencmd throttling, CLIs and accounts', async () => {
+    const probe = fakeProbe({
+      files: {
+        '/sys/class/thermal/thermal_zone0/temp': '54321\n',
+        '/sys/class/thermal/thermal_zone0/type': 'cpu-thermal\n',
+        '/home/n/.claude/.credentials.json': '{}',
+        '/home/n/.config/vibemachine/accounts/claude/work/.credentials.json': '{}',
+        '/home/n/.config/vibemachine/accounts/claude/empty/README': '',
+        '/home/n/.config/vibemachine/accounts/codex/main/auth.json': '{}',
+      },
+      commands: {
+        'vcgencmd get_throttled': 'throttled=0x50000\n',
+        'claude --version': '2.1.325 (Claude Code)\n',
+        'codex --version': 'codex-cli 0.163.0\n',
+        'git --version': 'git version 2.39.5\n',
+      },
+      cpu: [
+        [t(0, 0), t(0, 0)],
+        [t(30, 70), t(10, 90)],
+      ],
+      docker: true,
+    });
+    const c = new MetricsCollector({ probe, home: '/home/n', now: () => Date.parse('2026-11-25T10:00:00Z') });
+    const hb = await c.collect();
+    expect(hb).toEqual({
+      at: '2026-11-25T10:00:00.000Z',
+      cpu: 20,
+      load: [1.5, 1.23, 0.5],
+      ram: { total_mb: 8192, free_mb: 2048 },
+      disk: { total_mb: 102400, free_mb: 61440 },
+      temperature: 54.3,
+      throttling: '0x50000',
+      running_runs: [],
+      docker_ok: true,
+      clis: { claude: '2.1.325 (Claude Code)', codex: 'codex-cli 0.163.0', git: 'git version 2.39.5' },
+      accounts: ['claude/default', 'claude/work', 'codex/main'],
+    });
+  });
+
+  it('without vcgencmd access the rpi_volt under-voltage alarm gives the throttling bit', async () => {
+    const files = {
+      '/sys/class/hwmon/hwmon4/name': 'rpi_volt\n',
+      '/sys/class/hwmon/hwmon4/in0_lcrit_alarm': '1\n',
+    };
+    expect((await new MetricsCollector({ probe: fakeProbe({ files }) }).collect()).throttling).toBe('0x1');
+    files['/sys/class/hwmon/hwmon4/in0_lcrit_alarm'] = '0\n';
+    expect((await new MetricsCollector({ probe: fakeProbe({ files }) }).collect()).throttling).toBe('0x0');
+  });
+
+  it('x86 host: hottest CPU-like thermal zone, no throttling, docker down, nothing logged in', async () => {
+    const probe = fakeProbe({
+      files: {
+        '/sys/class/thermal/thermal_zone0/temp': '27800',
+        '/sys/class/thermal/thermal_zone0/type': 'acpitz',
+        '/sys/class/thermal/thermal_zone1/temp': '61000',
+        '/sys/class/thermal/thermal_zone1/type': 'x86_pkg_temp',
+        '/sys/class/thermal/thermal_zone2/temp': '48000',
+        '/sys/class/thermal/thermal_zone2/type': 'iwlwifi_1',
+      },
+      commands: { 'docker --version': 'Docker version 28.0.1, build x\n' },
+    });
+    const hb = await new MetricsCollector({ probe, home: '/root' }).collect();
+    expect(hb.temperature).toBe(61);
+    expect(hb.throttling).toBeNull();
+    expect(hb.docker_ok).toBe(false);
+    expect(hb.clis).toEqual({ docker: 'Docker version 28.0.1, build x' });
+    expect(hb.accounts).toEqual([]);
+  });
+
+  it('falls back to a CPU hwmon sensor, then to zone 0, then null', async () => {
+    const hwmon = fakeProbe({
+      files: {
+        '/sys/class/hwmon/hwmon0/name': 'nvme',
+        '/sys/class/hwmon/hwmon0/temp1_input': '40000',
+        '/sys/class/hwmon/hwmon1/name': 'coretemp',
+        '/sys/class/hwmon/hwmon1/temp1_input': '55500',
+      },
+    });
+    expect((await new MetricsCollector({ probe: hwmon }).collect()).temperature).toBe(55.5);
+    const zone0 = fakeProbe({
+      files: {
+        '/sys/class/thermal/thermal_zone0/temp': '33000',
+        '/sys/class/thermal/thermal_zone0/type': 'acpitz',
+      },
+    });
+    expect((await new MetricsCollector({ probe: zone0 }).collect()).temperature).toBe(33);
+    expect((await new MetricsCollector({ probe: fakeProbe({}) }).collect()).temperature).toBeNull();
+  });
+
+  it('caches CLI versions and accounts; CPU is the busy share since the previous heartbeat', async () => {
+    let now = 0;
+    const probe = fakeProbe({
+      commands: { 'git --version': 'git version 2\n' },
+      cpu: [[t(0, 0)], [t(50, 50)], [t(50, 150)]],
+    });
+    const c = new MetricsCollector({ probe, now: () => now, slowEveryMs: 60_000, runningRuns: () => ['r1'] });
+    const first = await c.collect();
+    expect(first.cpu).toBe(50);
+    expect(first.running_runs).toEqual(['r1']);
+    const versionCalls = () => probe.execCalls.filter((x) => x.endsWith('--version')).length;
+    expect(versionCalls()).toBe(4);
+    now = 30_000;
+    expect((await c.collect()).cpu).toBe(0);
+    expect(versionCalls()).toBe(4);
+    now = 61_000;
+    await c.collect();
+    expect(versionCalls()).toBe(8);
+  });
+
+  it('the real probe reads this host', async () => {
+    const hb = await new MetricsCollector().collect();
+    expect(hb.ram?.total_mb).toBeGreaterThan(0);
+    expect(hb.disk?.total_mb).toBeGreaterThan(0);
+    expect(hb.cpu).toBeGreaterThanOrEqual(0);
+    expect(typeof hb.docker_ok).toBe('boolean');
+    expect(hb.clis).toBeTypeOf('object');
+  });
+});

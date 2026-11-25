@@ -4,7 +4,7 @@ import { NodeAgent, type WebSocketFactory } from './agent.js';
 import { loadNodeConfig, nodeConfigPath, saveNodeConfig } from './config.js';
 import { nodeHello } from './hello.js';
 import { JoinError, joinMaster } from './join.js';
-import { basicHeartbeat } from './metrics.js';
+import { MetricsCollector } from './metrics.js';
 
 export interface NodeMainIO {
   env: Readonly<Record<string, string | undefined>>;
@@ -82,11 +82,14 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       io.err(`vibem-node: no node config at ${configPath}; run \`vibem-node join\` first`);
       return 1;
     }
+    const metrics = new MetricsCollector(
+      io.env.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: io.env.VIBEM_NODE_ACCOUNTS_DIR } : {},
+    );
     const agent = new NodeAgent({
       master: cfg.master,
       token: cfg.token,
       hello: () => nodeHello(),
-      heartbeat: () => basicHeartbeat(),
+      heartbeat: () => metrics.collect(),
       ...(io.connect ? { connect: io.connect } : {}),
       log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
       onState: (state) => io.err(`${new Date().toISOString()} state ${state}`),

@@ -1,33 +1,265 @@
-import { readFile, statfs } from 'node:fs/promises';
-import { cpus, freemem, loadavg, totalmem } from 'node:os';
+/**
+ * Node metrics collector (SPEC §3.3 heartbeat, task 31): CPU utilisation, load, RAM, disk, temperature, throttling,
+ * Docker health, installed CLIs and logged-in accounts. Every OS access goes through {@link MetricsProbe}, so unit
+ * tests use a fake; the real probe works on the Pi (vcgencmd, rpi hwmon) and on any Linux/x86 host (thermal zones,
+ * hwmon). Expensive facts (CLI versions, accounts) are cached for `slowEveryMs`, the rest is read every heartbeat.
+ */
+import { execFile } from 'node:child_process';
+import { readdir, readFile, statfs } from 'node:fs/promises';
+import { request } from 'node:http';
+import { cpus, freemem, homedir, loadavg, totalmem } from 'node:os';
+import { join } from 'node:path';
 import type { NodeHeartbeat } from '@vibem/shared';
 
 const MB = 1024 * 1024;
 
-/**
- * A basic heartbeat from the OS (load, RAM, disk of `/`, SoC temperature). The full collector (docker, CLIs,
- * accounts, devices, throttling) is task 31; it replaces this function.
- */
+/** CPU time counters of one core (as `os.cpus()[i].times`). */
+export interface CpuTimes {
+  user: number;
+  nice: number;
+  sys: number;
+  idle: number;
+  irq: number;
+}
+
+/** The OS as the collector sees it. */
+export interface MetricsProbe {
+  cpuTimes(): CpuTimes[];
+  loadavg(): number[];
+  memory(): { total: number; free: number };
+  /** Bytes of the filesystem holding `path`. */
+  disk(path: string): Promise<{ total: number; free: number }>;
+  readFile(path: string): Promise<string>;
+  readdir(path: string): Promise<string[]>;
+  /** stdout of a command (rejects on failure or after `timeoutMs`). */
+  exec(cmd: string, args: string[], timeoutMs: number): Promise<string>;
+  /** Docker Engine `/_ping` answered OK. */
+  dockerPing(): Promise<boolean>;
+}
+
+export interface MetricsOptions {
+  probe?: MetricsProbe;
+  /** Filesystem reported as `disk` (default `/`). */
+  root?: string;
+  /** Directory of account credentials: `<dir>/<provider>/<name>/` (default `~/.config/vibemachine/accounts`). */
+  accountsDir?: string;
+  /** Home whose default provider logins count as accounts `<provider>/default` (default the user's home). */
+  home?: string;
+  /** How long CLI versions and accounts are cached (default 5 min). */
+  slowEveryMs?: number;
+  /** Run ids the runtime currently runs on this node (until the runtime exists: none). */
+  runningRuns?: () => string[];
+  now?: () => number;
+}
+
+/** CLIs reported in `clis` (name → first line of `--version`). */
+export const REPORTED_CLIS = ['claude', 'codex', 'git', 'docker'] as const;
+
+/** Credential files that mean "logged in" per provider (only their existence is checked, never the content). */
+export const CREDENTIAL_FILES: Record<string, string[]> = {
+  claude: ['.credentials.json', '.claude/.credentials.json'],
+  codex: ['auth.json', '.codex/auth.json'],
+};
+const DEFAULT_LOGINS: Record<string, string> = { claude: '.claude/.credentials.json', codex: '.codex/auth.json' };
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+export const realProbe: MetricsProbe = {
+  cpuTimes: () => cpus().map((c) => c.times),
+  loadavg: () => loadavg(),
+  memory: () => ({ total: totalmem(), free: freemem() }),
+  async disk(path) {
+    const fs = await statfs(path);
+    return { total: fs.blocks * fs.bsize, free: fs.bavail * fs.bsize };
+  },
+  readFile: (path) => readFile(path, 'utf8'),
+  readdir: (path) => readdir(path),
+  exec: (cmd, args, timeoutMs) =>
+    new Promise((resolve, reject) => {
+      execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 64 * 1024 }, (err, stdout) =>
+        err ? reject(err) : resolve(stdout),
+      );
+    }),
+  dockerPing: () =>
+    new Promise((resolve) => {
+      const socketPath = (process.env.DOCKER_HOST ?? '').replace(/^unix:\/\//, '') || '/var/run/docker.sock';
+      const req = request({ socketPath, path: '/_ping', method: 'GET', timeout: 2000 }, (res) => {
+        res.resume();
+        resolve(res.statusCode === 200);
+      });
+      req.on('timeout', () => req.destroy());
+      req.on('error', () => resolve(false));
+      req.end();
+    }),
+};
+
+export class MetricsCollector {
+  private readonly probe: MetricsProbe;
+  private prevCpu: CpuTimes[] | undefined;
+  private slow: { at: number; clis: Record<string, string>; accounts: string[] } | undefined;
+
+  constructor(private readonly opts: MetricsOptions = {}) {
+    this.probe = opts.probe ?? realProbe;
+    this.prevCpu = this.probe.cpuTimes();
+  }
+
+  async collect(): Promise<NodeHeartbeat> {
+    const now = (this.opts.now ?? Date.now)();
+    const mem = this.probe.memory();
+    const load = this.probe.loadavg().map((l) => Math.round(l * 100) / 100);
+    const [disk, temperature, throttling, docker, slow] = await Promise.all([
+      this.probe.disk(this.opts.root ?? '/').catch(() => undefined),
+      this.temperature(),
+      this.throttling(),
+      this.probe.dockerPing().catch(() => false),
+      this.slowFacts(now),
+    ]);
+    const hb: NodeHeartbeat = {
+      at: new Date(now).toISOString(),
+      cpu: this.cpuPercent(load),
+      load,
+      ram: { total_mb: Math.round(mem.total / MB), free_mb: Math.round(mem.free / MB) },
+      temperature,
+      throttling,
+      running_runs: this.opts.runningRuns?.() ?? [],
+      docker_ok: docker,
+      clis: slow.clis,
+      accounts: slow.accounts,
+    };
+    if (disk) hb.disk = { total_mb: Math.round(disk.total / MB), free_mb: Math.round(disk.free / MB) };
+    return hb;
+  }
+
+  /** Busy share of all cores since the previous heartbeat (0–100); the load average before the first delta. */
+  private cpuPercent(load: number[]): number {
+    const cur = this.probe.cpuTimes();
+    const prev = this.prevCpu;
+    this.prevCpu = cur;
+    let busy = 0;
+    let total = 0;
+    if (prev && prev.length === cur.length) {
+      cur.forEach((c, i) => {
+        const p = prev[i]!;
+        const idle = c.idle - p.idle;
+        const all = c.user - p.user + (c.nice - p.nice) + (c.sys - p.sys) + (c.irq - p.irq) + idle;
+        busy += all - idle;
+        total += all;
+      });
+    }
+    if (total > 0) return Math.min(100, Math.max(0, round1((busy / total) * 100)));
+    const cores = Math.max(1, cur.length);
+    return Math.min(100, Math.round(((load[0] ?? 0) / cores) * 100));
+  }
+
+  /**
+   * SoC/CPU temperature in °C: the hottest CPU-like thermal zone (`cpu-thermal`, `x86_pkg_temp`, `soc`, …), else a
+   * CPU hwmon sensor (`cpu_thermal`, `coretemp`, `k10temp`), else thermal zone 0; null when none is readable.
+   */
+  private async temperature(): Promise<number | null> {
+    const readMilli = async (path: string) => {
+      const v = Number((await this.probe.readFile(path)).trim());
+      return Number.isFinite(v) ? v / 1000 : undefined;
+    };
+    const cpuLike = /cpu|soc|pkg|x86|core|k10|zen|tctl/i;
+    const zones = await this.probe.readdir('/sys/class/thermal').catch(() => [] as string[]);
+    const temps: number[] = [];
+    let fallback: number | undefined;
+    for (const z of zones.filter((x) => x.startsWith('thermal_zone')).sort()) {
+      const t = await readMilli(`/sys/class/thermal/${z}/temp`).catch(() => undefined);
+      if (t === undefined) continue;
+      fallback ??= t;
+      const type = await this.probe.readFile(`/sys/class/thermal/${z}/type`).catch(() => '');
+      if (cpuLike.test(type)) temps.push(t);
+    }
+    if (temps.length === 0) {
+      const mons = await this.probe.readdir('/sys/class/hwmon').catch(() => [] as string[]);
+      for (const h of mons.sort()) {
+        const name = (await this.probe.readFile(`/sys/class/hwmon/${h}/name`).catch(() => '')).trim();
+        if (!/^(cpu_thermal|coretemp|k10temp|zenpower|soc_thermal)$/.test(name)) continue;
+        const t = await readMilli(`/sys/class/hwmon/${h}/temp1_input`).catch(() => undefined);
+        if (t !== undefined) temps.push(t);
+      }
+    }
+    const t = temps.length ? Math.max(...temps) : fallback;
+    return t === undefined ? null : round1(t);
+  }
+
+  /**
+   * Raspberry Pi throttling flags as `vcgencmd get_throttled` prints them (`0x0` = fine). Without access to
+   * vcgencmd (the node user is not in the `video` group) the `rpi_volt` hwmon gives the under-voltage bit (`0x1`).
+   * null on other hardware.
+   */
+  private async throttling(): Promise<string | null> {
+    try {
+      const out = await this.probe.exec('vcgencmd', ['get_throttled'], 2000);
+      const m = /throttled=(0x[0-9a-f]+)/i.exec(out);
+      if (m) return m[1]!.toLowerCase();
+    } catch {
+      // not a Pi, or no access
+    }
+    const mons = await this.probe.readdir('/sys/class/hwmon').catch(() => [] as string[]);
+    for (const h of mons) {
+      const name = (await this.probe.readFile(`/sys/class/hwmon/${h}/name`).catch(() => '')).trim();
+      if (name !== 'rpi_volt') continue;
+      const alarm = (await this.probe.readFile(`/sys/class/hwmon/${h}/in0_lcrit_alarm`).catch(() => '')).trim();
+      if (alarm === '0' || alarm === '1') return alarm === '1' ? '0x1' : '0x0';
+    }
+    return null;
+  }
+
+  private async slowFacts(now: number): Promise<{ clis: Record<string, string>; accounts: string[] }> {
+    if (this.slow && now - this.slow.at < (this.opts.slowEveryMs ?? 5 * 60_000)) return this.slow;
+    const [clis, accounts] = await Promise.all([this.clis(), this.accounts()]);
+    this.slow = { at: now, clis, accounts };
+    return this.slow;
+  }
+
+  /** Installed CLIs: name → version (first line of `--version`, e.g. `2.1.325 (Claude Code)`). */
+  private async clis(): Promise<Record<string, string>> {
+    const out: Record<string, string> = {};
+    await Promise.all(
+      REPORTED_CLIS.map(async (cli) => {
+        try {
+          const v = (await this.probe.exec(cli, ['--version'], 5000)).split('\n')[0]!.trim();
+          if (v) out[cli] = v.slice(0, 120);
+        } catch {
+          // not installed
+        }
+      }),
+    );
+    return Object.fromEntries(Object.entries(out).sort(([a], [b]) => a.localeCompare(b)));
+  }
+
+  /**
+   * Logged-in accounts as `<provider>/<name>`: every `<accountsDir>/<provider>/<name>/` holding the provider's
+   * credential file, plus `<provider>/default` for the login in the node user's home (`~/.claude`, `~/.codex`).
+   */
+  private async accounts(): Promise<string[]> {
+    const home = this.opts.home ?? homedir();
+    const dir = this.opts.accountsDir ?? join(home, '.config', 'vibemachine', 'accounts');
+    const exists = (path: string) =>
+      this.probe.readdir(join(path, '..')).then(
+        (names) => names.includes(path.split('/').pop()!),
+        () => false,
+      );
+    const found: string[] = [];
+    for (const [provider, files] of Object.entries(CREDENTIAL_FILES)) {
+      if (await exists(join(home, DEFAULT_LOGINS[provider]!))) found.push(`${provider}/default`);
+      const names = await this.probe.readdir(join(dir, provider)).catch(() => [] as string[]);
+      for (const name of names.sort()) {
+        for (const f of files) {
+          if (await exists(join(dir, provider, name, f))) {
+            found.push(`${provider}/${name}`);
+            break;
+          }
+        }
+      }
+    }
+    return [...new Set(found)];
+  }
+}
+
+/** One heartbeat with a fresh collector (CPU from the load average): the `join` hello and simple callers. */
 export async function basicHeartbeat(root = '/'): Promise<NodeHeartbeat> {
-  const load = loadavg().map((l) => Math.round(l * 100) / 100);
-  const cores = Math.max(1, cpus().length);
-  const hb: NodeHeartbeat = {
-    cpu: Math.min(100, Math.round(((load[0] ?? 0) / cores) * 100)),
-    load,
-    ram: { total_mb: Math.round(totalmem() / MB), free_mb: Math.round(freemem() / MB) },
-    running_runs: [],
-  };
-  try {
-    const fs = await statfs(root);
-    hb.disk = { total_mb: Math.round((fs.blocks * fs.bsize) / MB), free_mb: Math.round((fs.bavail * fs.bsize) / MB) };
-  } catch {
-    // no disk info
-  }
-  try {
-    const milli = Number((await readFile('/sys/class/thermal/thermal_zone0/temp', 'utf8')).trim());
-    hb.temperature = Number.isFinite(milli) ? Math.round(milli / 100) / 10 : null;
-  } catch {
-    hb.temperature = null;
-  }
-  return hb;
+  return new MetricsCollector({ root }).collect();
 }

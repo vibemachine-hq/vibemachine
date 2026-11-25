@@ -8,6 +8,6 @@ export {
 } from './agent.js';
 export { nodeHello } from './hello.js';
 export { JoinError, joinMaster, nodeChannelUrl, type JoinOptions } from './join.js';
-export { basicHeartbeat } from './metrics.js';
+export { basicHeartbeat, MetricsCollector, realProbe, type MetricsOptions, type MetricsProbe } from './metrics.js';
 export { loadNodeConfig, saveNodeConfig, nodeConfigPath, type NodeConfig } from './config.js';
 export { nodeMain, type NodeMainIO } from './main.js';
