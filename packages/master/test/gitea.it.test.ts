@@ -13,9 +13,10 @@ const run = promisify(execFile);
 const url = process.env.VIBEM_IT_GITEA_URL;
 const token = process.env.VIBEM_IT_GITEA_TOKEN;
 const owner = process.env.VIBEM_IT_GITEA_OWNER ?? 'vibem-it';
+const baseUrl = url ?? 'http://127.0.0.1:1';
 
 describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', () => {
-  const git = new GiteaProvider({ url: url ?? '', owner, token: () => token });
+  const git = new GiteaProvider({ url: baseUrl, owner, token: () => token });
   const tmp: string[] = [];
 
   afterAll(async () => {
@@ -99,7 +100,7 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
   });
 
   it('rejects a wrong admin token', async () => {
-    const bad = new GiteaProvider({ url: url ?? '', owner, token: () => 'not-a-token' });
+    const bad = new GiteaProvider({ url: baseUrl, owner, token: () => 'not-a-token' });
     await expect(bad.getRepo('x')).rejects.toMatchObject({ code: 'unauthorized' });
   });
 });
