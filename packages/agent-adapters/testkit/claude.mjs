@@ -5,11 +5,13 @@
  * of the recorded fixtures (test/fixtures/claude). Each user message on stdin plays one scenario turn.
  */
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { editFile, filler, hangForever, readFile, runShell, sleep, tokens, writeFile, writeLine } from './actions.mjs';
 import {
   MockSession,
   UnknownSessionError,
   logInvocation,
+  mcpSummary,
   one,
   parseArgs,
   readAllStdin,
@@ -96,10 +98,17 @@ export async function runClaude(argv) {
     return fail(`error: option '--effort <level>' argument '${effort}' is invalid.`);
   }
 
+  let mcp;
+  try {
+    mcp = claudeMcp(one(opts['--mcp-config']));
+  } catch (err) {
+    return fail(`Error: Invalid MCP configuration: ${err instanceof Error ? err.message : String(err)}`);
+  }
   const resumeId = one(opts['--resume']);
   let session;
   try {
     session = new MockSession('claude', {
+      mcp,
       ...(resumeId ? { resumeId } : {}),
       ...(one(opts['--session-id']) ? { sessionId: one(opts['--session-id']) } : {}),
       newId: randomUUID,
@@ -118,6 +127,7 @@ export async function runClaude(argv) {
     cwd: process.cwd(),
     session: session.id,
     scenario: session.state.scenario,
+    mcp,
   });
 
   if (inputFormat === 'stream-json') {
@@ -536,4 +546,19 @@ function wallClock(epochSeconds) {
   const m = d.getUTCMinutes();
   const h12 = h % 12 === 0 ? 12 : h % 12;
   return `${h12}${m ? `:${String(m).padStart(2, '0')}` : ''}${h < 12 ? 'am' : 'pm'} (UTC)`;
+}
+
+/**
+ * `{{mcp}}` of a `--mcp-config` file (task 292): its `mcpServers`, with the `${VAR}` references of their env and
+ * headers (Claude expands them from its own env).
+ */
+function claudeMcp(file) {
+  if (!file) return '';
+  const doc = JSON.parse(readFileSync(file, 'utf8'));
+  const servers = Object.entries(doc?.mcpServers ?? {}).map(([name, def]) => {
+    const values = [...Object.values(def?.env ?? {}), ...Object.values(def?.headers ?? {})].map(String);
+    const env = values.flatMap((v) => [...v.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((m) => m[1]));
+    return { name, env };
+  });
+  return mcpSummary(servers);
 }

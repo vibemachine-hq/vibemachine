@@ -62,6 +62,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       // Only the MCP servers VibeMachine rendered for this run (task 40), never ones from the repo or home.
       ...(spec.mcpConfigPath ? ['--mcp-config', spec.mcpConfigPath] : []),
       '--strict-mcp-config',
+      ...(spec.allowedTools?.length ? ['--allowedTools', spec.allowedTools.join(',')] : []),
       ...(spec.resumeSessionId ? ['--resume', spec.resumeSessionId] : []),
     ];
     const message = { type: 'user', message: { role: 'user', content: spec.prompt } };

@@ -30,8 +30,12 @@ export interface AgentRunSpec {
   cwd: string;
   /** Session to resume (takeover/chat), if the adapter can. */
   resumeSessionId?: string;
-  /** Path of the generated MCP config inside the runtime. */
+  /** Claude: path of the generated `.mcp.json` inside the runtime (`--mcp-config`). */
   mcpConfigPath?: string;
+  /** Claude: `mcp__<server>__<tool>` of MCP servers with a tool allowlist (`--allowedTools`). */
+  allowedTools?: readonly string[];
+  /** Codex: `-c key=value` config overrides (the run's `mcp_servers.<name>={…}`, task 292). */
+  configOverrides?: readonly string[];
   /** Extra environment for the CLI (never secrets in logs). */
   env?: Readonly<Record<string, string>>;
   /** The CLI runs as root in its container (config `run_as: root`, task 139). */

@@ -10,7 +10,16 @@ import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { editFile, filler, hangForever, readFile, runShell, sleep, tokens, writeFile, writeLine } from './actions.mjs';
 import { shellQuote } from './scenario.mjs';
-import { MockSession, UnknownSessionError, logInvocation, many, one, parseArgs, readAllStdin } from './session.mjs';
+import {
+  MockSession,
+  UnknownSessionError,
+  logInvocation,
+  many,
+  mcpSummary,
+  one,
+  parseArgs,
+  readAllStdin,
+} from './session.mjs';
 
 export const CODEX_MOCK_VERSION = 'codex-cli mock';
 
@@ -99,11 +108,13 @@ export async function runCodex(argv) {
     return fail(`Error loading config: unknown variant \`${effort}\` for model_reasoning_effort`);
   }
 
+  const mcp = codexMcp(config);
+
   const resumeId = resume && !opts['--last'] ? positional.shift() : undefined;
   if (resume && !resumeId && !opts['--last']) return fail('error: a session id or --last is required', 2);
   let session;
   try {
-    session = new MockSession('codex', { ...(resumeId ? { resumeId } : {}), newId: uuidv7, baseDir });
+    session = new MockSession('codex', { ...(resumeId ? { resumeId } : {}), newId: uuidv7, baseDir, mcp });
   } catch (err) {
     if (err instanceof UnknownSessionError) {
       return fail(`Error: thread/resume failed: no rollout found for thread id ${err.sessionId}`);
@@ -113,7 +124,7 @@ export async function runCodex(argv) {
   const arg = positional[0];
   const prompt = (arg === undefined || arg === '-' ? await readAllStdin() : arg).trim();
   if (!prompt) return fail('No prompt provided. Either specify one as an argument or pipe the prompt into stdin.');
-  logInvocation({ provider: 'codex', argv, cwd, session: session.id, scenario: session.state.scenario, prompt });
+  logInvocation({ provider: 'codex', argv, cwd, session: session.id, scenario: session.state.scenario, prompt, mcp });
 
   const json = Boolean(opts['--json'] || opts['--experimental-json']);
   const out = new CodexStream(session, json);
@@ -381,4 +392,24 @@ async function login(args) {
   );
   await writeLine('Successfully logged in');
   return 0;
+}
+
+/**
+ * `{{mcp}}` of the `-c mcp_servers.<name>={…}` overrides (task 292): the variables named by `env_vars`,
+ * `bearer_token_env_var` and `env_http_headers` must be in the CLI's env.
+ */
+function codexMcp(config) {
+  const servers = Object.entries(config)
+    .filter(([k]) => /^mcp_servers\.[A-Za-z0-9_-]+$/.test(k))
+    .map(([k, v]) => {
+      const env = [];
+      const list = /env_vars\s*=\s*\[([^\]]*)\]/.exec(v);
+      if (list) env.push(...[...list[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]));
+      const bearer = /bearer_token_env_var\s*=\s*"([^"]+)"/.exec(v);
+      if (bearer) env.push(bearer[1]);
+      const headers = /env_http_headers\s*=\s*\{([^}]*)\}/.exec(v);
+      if (headers) env.push(...[...headers[1].matchAll(/=\s*"([^"]+)"/g)].map((m) => m[1]));
+      return { name: k.slice('mcp_servers.'.length), env };
+    });
+  return mcpSummary(servers);
 }

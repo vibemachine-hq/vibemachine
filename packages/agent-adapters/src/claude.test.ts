@@ -48,6 +48,15 @@ describe('ClaudeCodeAdapter.command', () => {
     const root = adapter.command({ runId: 'R1', prompt: 'p', model: 'opus', effort: 'low', cwd: '/ws', root: true });
     expect(root.env).toEqual({ IS_SANDBOX: '1' });
     expect(root.argv).toContain('bypassPermissions');
+    const allowed = adapter.command({
+      runId: 'R1',
+      prompt: 'p',
+      model: 'opus',
+      effort: 'low',
+      cwd: '/ws',
+      allowedTools: ['mcp__s__a', 'mcp__s__b'],
+    });
+    expect(allowed.argv.slice(-3)).toEqual(['--strict-mcp-config', '--allowedTools', 'mcp__s__a,mcp__s__b']);
     expect(cmd.stdin!.endsWith('\n')).toBe(true);
     expect(JSON.parse(cmd.stdin!)).toEqual({
       type: 'user',

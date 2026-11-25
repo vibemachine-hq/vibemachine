@@ -43,7 +43,7 @@ describe('CodexAdapter.command', () => {
     expect(cmd.stdin).toBe('Do it');
   });
 
-  it('resumes by thread id; MCP config = CODEX_HOME/config.toml; validates effort and config path', () => {
+  it('resumes by thread id; MCP servers as -c overrides; validates effort and refuses a config file', () => {
     const cmd = adapter.command({
       runId: 'R',
       prompt: 'again',
@@ -51,17 +51,17 @@ describe('CodexAdapter.command', () => {
       effort: 'high',
       cwd: '/ws',
       resumeSessionId: 'T-1',
-      mcpConfigPath: '/run/codex-home/config.toml',
+      configOverrides: ['mcp_servers.a={ command = "a-mcp", args = [] }'],
     });
     expect(cmd.argv.slice(0, 4)).toEqual(['codex', 'exec', 'resume', '--json']);
-    expect(cmd.argv.slice(-2)).toEqual(['T-1', '-']);
-    expect(cmd.env).toEqual({ CODEX_HOME: '/run/codex-home' });
+    expect(cmd.argv.slice(-4)).toEqual(['-c', 'mcp_servers.a={ command = "a-mcp", args = [] }', 'T-1', '-']);
+    expect(cmd.env).toEqual({});
     expect(() => adapter.command({ runId: 'R', prompt: 'p', model: 'm', effort: 'turbo', cwd: '/' })).toThrow(
       /unknown effort/,
     );
     expect(() =>
       adapter.command({ runId: 'R', prompt: 'p', model: 'm', effort: 'low', cwd: '/', mcpConfigPath: '/x/mcp.json' }),
-    ).toThrow(/CODEX_HOME/);
+    ).toThrow(/configOverrides/);
   });
 });
 

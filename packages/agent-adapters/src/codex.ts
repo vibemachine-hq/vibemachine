@@ -4,9 +4,9 @@
  * `item.updated` / `item.completed` (agent_message, reasoning, command_execution, file_change, mcp_tool_call,
  * web_search, todo_list, error), `turn.completed` (usage), `turn.failed`, `error`. Interrupt = the runtime's stop.
  *
- * MCP servers come from a per-run `CODEX_HOME`: `mcpConfigPath` must name `<CODEX_HOME>/config.toml` (rendered by
- * task 40; the account's `auth.json` lives beside it, task 41), and the adapter points `CODEX_HOME` at that directory
- * — `codex exec resume` has no `--profile`, so a separate profile file would not survive a resume.
+ * MCP servers come as `-c mcp_servers.<name>={…}` overrides (`configOverrides`, rendered by `renderMcpConfig`, task
+ * 292): `CODEX_HOME` is the account directory (its `auth.json`, task 41) and is never written by VibeMachine, and `-c`
+ * works for `codex exec resume` too (which has no `--profile`). `mcpConfigPath` is not used by Codex.
  *
  * Limits: Codex reports them only as error text (`turn.failed` / `error`), so the text fallback runs on those error
  * messages only, never on agent messages. Transient `Reconnecting... n/5` errors and non-fatal error items are
@@ -55,11 +55,7 @@ export class CodexAdapter implements ProviderAdapter {
       throw new Error(`codex: unknown effort "${spec.effort}" (${CODEX_EFFORT_LEVELS.join(', ')})`);
     }
     const env: Record<string, string> = { ...spec.env };
-    if (spec.mcpConfigPath) {
-      const m = /^(.*)\/config\.toml$/.exec(spec.mcpConfigPath);
-      if (!m?.[1]) throw new Error(`codex: mcpConfigPath must be <CODEX_HOME>/config.toml (got ${spec.mcpConfigPath})`);
-      env.CODEX_HOME = m[1];
-    }
+    if (spec.mcpConfigPath) throw new Error('codex: MCP servers are passed as configOverrides, not a config file');
     const common = [
       '--json',
       // Runs are sandboxed by their container; Codex's own sandbox (landlock/seccomp) does not nest in Docker. The
@@ -70,6 +66,7 @@ export class CodexAdapter implements ProviderAdapter {
       spec.model,
       '-c',
       `model_reasoning_effort="${effort}"`,
+      ...(spec.configOverrides ?? []).flatMap((o) => ['-c', o]),
     ];
     const argv = spec.resumeSessionId
       ? [this.bin, 'exec', 'resume', ...common, spec.resumeSessionId, '-']

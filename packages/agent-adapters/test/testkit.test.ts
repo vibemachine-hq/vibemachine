@@ -8,6 +8,7 @@ import type { AgentEvent, AgentRunSpec, ProviderAdapter } from '@vibem/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ClaudeCodeAdapter } from '../src/claude.js';
 import { CodexAdapter } from '../src/codex.js';
+import { renderMcpConfig, type McpServerSpec } from '../src/mcp.js';
 import { CLAUDE_MOCK_VERSION, CODEX_MOCK_VERSION, installMockTools, parseScenario } from '../testkit/index.mjs';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures');
@@ -351,6 +352,46 @@ describe('mock codex: conformance with the Codex fixtures', () => {
       out: expect.stringMatching(/unexpected argument/),
     });
     expect(exec(['exec', '--json', 'x'], workdir())).toMatchObject({ code: 1, out: expect.stringMatching(/trusted/) });
+  });
+});
+
+describe('mock CLIs: the MCP servers they were given (task 292)', () => {
+  const servers: McpServerSpec[] = [
+    { name: 'pw', transport: 'stdio', command: 'playwright-mcp', args: [], env: {}, providers: ['claude', 'codex'] },
+    {
+      name: 'gitea',
+      transport: 'stdio',
+      command: 'gitea-mcp',
+      args: ['-t', 'stdio'],
+      env: { GITEA_HOST: '${VIBEM_GITEA_URL}', GITEA_ACCESS_TOKEN: '${VIBEM_GIT_TOKEN}' },
+      providers: ['claude', 'codex'],
+    },
+  ];
+  const runEnv = { VIBEM_GITEA_URL: 'http://gitea:3000', VIBEM_GIT_TOKEN: 'tok-123' };
+  const scenario = yaml('steps:', '  - text: "mcp={{mcp}}"');
+
+  it('claude: --mcp-config file servers with their env resolved', async () => {
+    const cwd = workdir();
+    const r = renderMcpConfig('claude', servers, runEnv);
+    const file = join(cwd, 'mcp.json');
+    writeFileSync(file, r.content);
+    const ok = await run(claude, { cwd, mcpConfigPath: file }, scenario, { extraEnv: r.env });
+    expect(ofKind(ok.events, 'text')[0]?.text).toBe('mcp=gitea,pw');
+    const missing = await run(claude, { cwd, mcpConfigPath: file }, scenario);
+    expect(ofKind(missing.events, 'text')[0]?.text).toBe('mcp=gitea!missing:GITEA_HOST,pw');
+    const none = await run(claude, { cwd }, scenario);
+    expect(ofKind(none.events, 'text')[0]?.text).toBe('mcp=');
+  });
+
+  it('codex: -c mcp_servers overrides with env_vars resolved', async () => {
+    const cwd = workdir();
+    execFileSync('git', ['init', '-q'], { cwd });
+    const r = renderMcpConfig('codex', servers, runEnv);
+    const ok = await run(codex, { cwd, configOverrides: r.overrides }, scenario, { extraEnv: r.env });
+    expect(ok.code).toBe(0);
+    expect(ofKind(ok.events, 'text')[0]?.text).toBe('mcp=gitea,pw');
+    const missing = await run(codex, { cwd, configOverrides: r.overrides }, scenario);
+    expect(ofKind(missing.events, 'text')[0]?.text).toBe('mcp=gitea!missing:GITEA_HOST,pw');
   });
 });
 

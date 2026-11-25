@@ -52,7 +52,8 @@ turns: # one turn per prompt/message (resume continues with the next unplayed tu
 Turn selection: the first unplayed turn whose `match` fits the prompt, else the first unplayed turn without `match`.
 
 Steps (one key each; a bare string is `text`). Strings support `{{prompt}}`, `{{session}}`, `{{cwd}}`, `{{turn}}`,
-`{{env.NAME}}`.
+`{{env.NAME}}` and `{{mcp}}` — the MCP servers the CLI was given (Claude `--mcp-config`, Codex `-c mcp_servers.<name>=…`),
+sorted and comma-separated, `name!missing:VAR` when a variable the server needs is not in the CLI's env (task 292).
 
 | Step                                                                             | Effect                                                    | Claude output                                                                      | Codex output                                                                       |
 | -------------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |

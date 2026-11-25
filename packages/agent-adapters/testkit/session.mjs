@@ -5,10 +5,12 @@ import { loadScenario, nextTurn, readSession, render, writeSession } from './sce
 export class MockSession {
   /**
    * @param {'claude' | 'codex'} provider
-   * @param {{ resumeId?: string, sessionId?: string, newId: () => string, baseDir: string }} opts
+   * @param {{ resumeId?: string, sessionId?: string, newId: () => string, baseDir: string, mcp?: string }} opts
    */
-  constructor(provider, { resumeId, sessionId, newId, baseDir }) {
+  constructor(provider, { resumeId, sessionId, newId, baseDir, mcp }) {
     this.provider = provider;
+    /** `{{mcp}}`: the MCP servers the CLI was given (see {@link mcpSummary}). */
+    this.mcp = mcp ?? '';
     const { id: scenarioId, scenario } = loadScenario(process.env.VIBEM_MOCK_SCENARIO, baseDir);
     this.scenario = scenario;
     if (resumeId) {
@@ -30,7 +32,7 @@ export class MockSession {
     const { index, turn } = nextTurn(this.scenario, this.state.played, prompt);
     if (index >= 0) this.state.played.push(index);
     this.turnNo += 1;
-    const vars = { prompt, session: this.id, cwd, turn: this.turnNo };
+    const vars = { prompt, session: this.id, cwd, turn: this.turnNo, mcp: this.mcp };
     return { ...turn, steps: turn.steps.map((s) => render(s, vars)) };
   }
 
@@ -50,6 +52,21 @@ export class UnknownSessionError extends Error {
     super(`unknown session ${id}`);
     this.sessionId = id;
   }
+}
+
+/**
+ * The MCP servers a mock CLI was configured with (task 292), sorted: `name` when every env variable the server needs
+ * is set in the CLI's env, else `name!missing:VAR`; comma-separated, '' without servers.
+ * @param {{ name: string, env: string[] }[]} servers
+ */
+export function mcpSummary(servers) {
+  return servers
+    .map(({ name, env }) => {
+      const missing = env.find((k) => !process.env[k]);
+      return missing ? `${name}!missing:${missing}` : name;
+    })
+    .sort()
+    .join(',');
 }
 
 /** `VIBEM_MOCK_LOG=<file>`: one JSON line per invocation (argv, cwd, prompts) for test assertions. */

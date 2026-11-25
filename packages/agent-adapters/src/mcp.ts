@@ -1,6 +1,7 @@
 /**
  * MCP config rendering (SPEC §13, task 40): the servers enabled for a run become Claude Code's `.mcp.json`
- * (`--mcp-config <file>`) or the `[mcp_servers.*]` of Codex's `config.toml` (`<CODEX_HOME>/config.toml`).
+ * (`--mcp-config <file>`) or the `[mcp_servers.*]` of Codex's config — passed as `-c mcp_servers.<name>={…}` overrides
+ * (`overrides`, task 292) so the account's `CODEX_HOME` is never written; `content` is the same as a `config.toml`.
  *
  * No secret is ever written into these files. A server's `env` values are literals or `${VAR}` references to the run
  * env; they are resolved into `env` of the result (added to the provider CLI's process env) and the file only names
@@ -35,6 +36,8 @@ export interface RenderedMcpConfig {
   skipped: { name: string; reason: string }[];
   /** Claude only: `mcp__<server>__<tool>` of servers with an allowlist (Codex has them in the file). */
   allowed_tools: string[];
+  /** Codex only: the servers as `-c` config overrides (`mcp_servers.<name>={…}`, task 292); [] for Claude. */
+  overrides: string[];
 }
 
 const REF = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
@@ -102,6 +105,7 @@ export function renderMcpConfig(
     skipped,
     allowed_tools:
       provider === 'claude' ? used.flatMap((s) => (s.tool_allowlist ?? []).map((t) => `mcp__${s.name}__${t}`)) : [],
+    overrides: provider === 'codex' ? codexOverrides(used) : [],
   };
 }
 
@@ -151,30 +155,50 @@ function claudeJson(servers: readonly McpServerSpec[]): string {
 /** TOML basic strings accept JSON's escapes (`\"`, `\\`, `\n`, `\uXXXX`). */
 const tomlStr = (s: string) => JSON.stringify(s);
 
+/** The `[mcp_servers.<name>]` keys of a server (`key`, TOML value). */
+function codexEntries(s: McpServerSpec): [string, string][] {
+  const out: [string, string][] = [];
+  if (s.transport === 'stdio') {
+    out.push(['command', tomlStr(s.command!)], ['args', `[${s.args.map(tomlStr).join(', ')}]`]);
+    const names = Object.keys(s.env);
+    if (names.length > 0) out.push(['env_vars', `[${names.map(tomlStr).join(', ')}]`]);
+  } else {
+    out.push(['url', tomlStr(s.url!)]);
+    const literal: string[] = [];
+    const fromEnv: string[] = [];
+    for (const [k, v] of Object.entries(s.headers ?? {})) {
+      const ref = codexHeader(k, v);
+      if (ref?.bearer) out.push(['bearer_token_env_var', tomlStr(ref.bearer)]);
+      else if (ref?.env) fromEnv.push(`${tomlStr(k)} = ${tomlStr(ref.env)}`);
+      else literal.push(`${tomlStr(k)} = ${tomlStr(v)}`);
+    }
+    if (literal.length) out.push(['http_headers', `{ ${literal.join(', ')} }`]);
+    if (fromEnv.length) out.push(['env_http_headers', `{ ${fromEnv.join(', ')} }`]);
+  }
+  if (s.tool_allowlist?.length) out.push(['enabled_tools', `[${s.tool_allowlist.map(tomlStr).join(', ')}]`]);
+  return out;
+}
+
 function codexToml(servers: readonly McpServerSpec[]): string {
   const out = ['# VibeMachine: MCP servers of this run (generated; secrets come from the env, see env_vars).'];
   for (const s of servers) {
-    out.push('', `[mcp_servers.${s.name}]`);
-    if (s.transport === 'stdio') {
-      out.push(`command = ${tomlStr(s.command!)}`, `args = [${s.args.map(tomlStr).join(', ')}]`);
-      const names = Object.keys(s.env);
-      if (names.length > 0) out.push(`env_vars = [${names.map(tomlStr).join(', ')}]`);
-    } else {
-      out.push(`url = ${tomlStr(s.url!)}`);
-      const literal: string[] = [];
-      const fromEnv: string[] = [];
-      for (const [k, v] of Object.entries(s.headers ?? {})) {
-        const ref = codexHeader(k, v);
-        if (ref?.bearer) out.push(`bearer_token_env_var = ${tomlStr(ref.bearer)}`);
-        else if (ref?.env) fromEnv.push(`${tomlStr(k)} = ${tomlStr(ref.env)}`);
-        else literal.push(`${tomlStr(k)} = ${tomlStr(v)}`);
-      }
-      if (literal.length) out.push(`http_headers = { ${literal.join(', ')} }`);
-      if (fromEnv.length) out.push(`env_http_headers = { ${fromEnv.join(', ')} }`);
-    }
-    if (s.tool_allowlist?.length) out.push(`enabled_tools = [${s.tool_allowlist.map(tomlStr).join(', ')}]`);
+    out.push('', `[mcp_servers.${s.name}]`, ...codexEntries(s).map(([k, v]) => `${k} = ${v}`));
   }
   return `${out.join('\n')}\n`;
+}
+
+/**
+ * Codex `-c` overrides of the servers (task 292): `mcp_servers.<name>={…}` (an inline table, parsed as TOML by the
+ * CLI). They work for `codex exec resume` as well and leave the account's `CODEX_HOME` (its `auth.json` and own
+ * `config.toml`) untouched.
+ */
+function codexOverrides(servers: readonly McpServerSpec[]): string[] {
+  return servers.map(
+    (s) =>
+      `mcp_servers.${s.name}={ ${codexEntries(s)
+        .map(([k, v]) => `${k} = ${v}`)
+        .join(', ')} }`,
+  );
 }
 
 /** How Codex can take a header value with a reference: as the bearer token variable or a whole-value variable. */

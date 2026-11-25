@@ -70,6 +70,14 @@ describe('renderMcpConfig', () => {
       ].join('\n'),
     );
     expect(r.content).not.toContain('tok-secret-123');
+    // The same servers as `-c` overrides (task 292): no file in the account's CODEX_HOME.
+    expect(r.overrides).toEqual([
+      'mcp_servers.context7={ command = "context7-mcp", args = [] }',
+      'mcp_servers.gitea={ command = "gitea-mcp", args = ["-t", "stdio"], env_vars = ["GITEA_HOST", "GITEA_ACCESS_TOKEN"] }',
+      'mcp_servers.deepwiki={ url = "https://mcp.deepwiki.com/mcp" }',
+      'mcp_servers.fetch={ command = "mcp-server-fetch", args = [] }',
+    ]);
+    expect(renderMcpConfig('claude', servers, runEnv).overrides).toEqual([]);
   });
 
   it('skips servers whose env references are missing, references outside env, bad names and env clashes', () => {
@@ -149,6 +157,11 @@ describe('renderMcpConfig: user servers (task 136)', () => {
     expect(r.content).toContain('env_http_headers = { "X-Org" = "LINEAR_ORG" }');
     for (const v of Object.values(env)) expect(r.content).not.toContain(v);
     expect(r.allowed_tools).toEqual([]);
+    expect(r.overrides.find((o) => o.startsWith('mcp_servers.linear='))).toContain(
+      'bearer_token_env_var = "LINEAR_KEY"',
+    );
+    expect(r.overrides.join('\n')).toContain('enabled_tools = ["list_issues", "get_issue"]');
+    for (const v of Object.values(env)) expect(r.overrides.join('\n')).not.toContain(v);
   });
 
   it('skips a server whose secret is missing, mixed references Codex cannot express and bad headers', () => {
