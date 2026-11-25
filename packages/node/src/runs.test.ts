@@ -1,6 +1,6 @@
 // Node run sessions (task 268): workspace → account lease → session env → container → transcript → exit report.
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
@@ -324,6 +324,7 @@ describe('RunExecutor provider CLI on first use (task 259)', () => {
   const withEnsure = (
     ensureProvider: (p: string) => Promise<string | null>,
     ensureCurrent?: (name: string) => Promise<string | null>,
+    ensureMcp?: RunExecutorOptions['ensureMcp'],
   ) => {
     const ex = new RunExecutor({
       runtime,
@@ -346,10 +347,44 @@ describe('RunExecutor provider CLI on first use (task 259)', () => {
       masterUrl: 'http://m',
       ensureProvider,
       ...(ensureCurrent ? { ensureCurrent } : {}),
+      ...(ensureMcp ? { ensureMcp } : {}),
     });
     ex.attach(channel);
     return ex;
   };
+
+  it('installs the MCP servers of the run (task 257) and puts their pinned version on the session PATH', async () => {
+    await mkdir(join(await data.toolVersionDir('mcp-context7', '4.8.0'), 'bin'), { recursive: true });
+    const asked: string[] = [];
+    runtime.script({ output: [], exitCode: 0 });
+    const server = {
+      name: 'context7',
+      command: 'context7-mcp',
+      install: { kind: 'npx', package: '@upstash/context7-mcp', version: '4.8.0' },
+    };
+    await withEnsure(
+      () => Promise.resolve(null),
+      undefined,
+      (s) => (asked.push(s.name), Promise.resolve({ tool: 'mcp-context7', version: '4.8.0', installed: true })),
+    ).start(run({ mcp_installs: [server] }));
+    await until(() => exitReport() !== undefined);
+    expect(asked).toEqual(['context7']);
+    expect(runtime.started[0]!.env.PATH).toContain('/vibem/tools/mcp-context7/4.8.0/bin');
+
+    reports.length = 0;
+    await withEnsure(
+      () => Promise.resolve(null),
+      undefined,
+      () => Promise.reject(new Error('installing @upstash/context7-mcp@4.8.0 failed: exit 1')),
+    ).start(run({ mcp_installs: [server] }));
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()).toMatchObject({
+      outcome: 'failed',
+      reason: 'installing MCP context7 failed: installing @upstash/context7-mcp@4.8.0 failed: exit 1',
+      tool_failure: { tool: 'mcp-context7' },
+    });
+    expect(runtime.started).toHaveLength(1);
+  });
 
   it('installs the tools the run needs (playwright, task 288); pinned ones and the provider are skipped', async () => {
     const asked: string[] = [];

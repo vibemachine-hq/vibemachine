@@ -2,9 +2,12 @@
  * MCP server check (SPEC §13 "Check", task 40; dispatched from the master by task 137): start the server the way runs
  * do — stdio servers in the run image through the runtime, remote (http) servers over the network — send MCP
  * `initialize` + `tools/list`, and report its tools with an estimate of the context they cost (schema tokens ≈ JSON
- * characters / 4). Nothing is installed or downloaded here: stdio servers must already be in the image.
+ * characters / 4). Nothing is installed or downloaded here: stdio servers are in the image or installed in the node's `tools/` (task 257;
+ * the caller mounts them and puts them on PATH).
  */
-import { managedLabels, type Runtime } from '@vibem/shared';
+import { managedLabels, type Runtime, type RuntimeMount } from '@vibem/shared';
+import { SESSION_PATHS, type NodeDataDir } from './data-dir.js';
+import { mcpToolSpec } from './tools.js';
 
 export interface McpCheckTarget {
   name: string;
@@ -16,6 +19,8 @@ export interface McpCheckTarget {
   env?: Readonly<Record<string, string>>;
   /** HTTP headers of http servers (resolved). */
   headers?: Readonly<Record<string, string>>;
+  /** Node install of the server (task 257): checked against that installed version. */
+  install?: { kind: string; package?: string | undefined; version?: string | undefined } | null | undefined;
 }
 
 export interface McpCheckResult {
@@ -33,6 +38,10 @@ export interface McpCheckOptions {
   /** Run image for stdio servers (default `vibemachine-run:latest`). */
   image?: string;
   timeoutMs?: number;
+  /** Mounts of the server's container (the node's tools for installed servers, task 257). */
+  mounts?: readonly RuntimeMount[];
+  /** Container network (`none` proves an installed server needs no download; default bridge). */
+  network?: string;
   fetch?: typeof fetch;
   now?: () => number;
 }
@@ -89,6 +98,8 @@ async function checkStdio(target: McpCheckTarget, opts: McpCheckOptions): Promis
     ],
     env: { ...target.env, VIBEM_MCP_REQUEST: request, VIBEM_MCP_HOLD: String(Math.ceil(timeoutMs / 1000) + 5) },
     cwd: '/tmp',
+    ...(opts.mounts?.length ? { mounts: [...opts.mounts] } : {}),
+    ...(opts.network ? { network: opts.network } : {}),
     limits: { memoryMb: 1024, cpus: 1, pids: 512 },
     labels: { ...managedLabels({ kind: 'mcp_install', createdBy: 'system' }), 'vibem.mcp': target.name },
   });
@@ -183,4 +194,36 @@ function toolsOf(result: unknown): Tool[] {
 function errorText(e: unknown): string {
   const m = (e as { message?: unknown }).message;
   return typeof m === 'string' ? m : JSON.stringify(e);
+}
+
+/**
+ * A check on this node (task 257): a server with a node install runs from its installed version — `tools/` mounted
+ * read-only at `/vibem/tools` and `tools/mcp-<name>/<version>/bin` first on PATH, exactly as runs see it; a node without
+ * that version reports the check failed (install it first). Other servers check as before.
+ */
+export async function checkOnNode(
+  target: McpCheckTarget,
+  dataDir: Pick<NodeDataDir, 'tools' | 'sessionData'>,
+  opts: McpCheckOptions = {},
+): Promise<McpCheckResult> {
+  const found = target.install
+    ? mcpToolSpec({ name: target.name, command: target.command ?? null, install: target.install })
+    : null;
+  if (!found) return checkMcpServer(target, opts);
+  const installed = (await dataDir.tools()).find((t) => t.name === found.tool)?.versions ?? [];
+  if (!installed.includes(found.version)) {
+    return {
+      name: target.name,
+      ok: false,
+      tools: [],
+      schema_tokens: 0,
+      ms: 0,
+      error: `${target.name} ${found.version} is not installed on this node (vibem mcp install ${target.name})`,
+    };
+  }
+  const session = await dataDir.sessionData({ pins: { [found.tool]: found.version } });
+  return checkMcpServer(
+    { ...target, env: { ...session.env, ...target.env } },
+    { ...opts, mounts: session.mounts.filter((m) => m.target === SESSION_PATHS.tools) },
+  );
 }

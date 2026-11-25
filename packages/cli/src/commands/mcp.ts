@@ -240,6 +240,22 @@ export const mcpCommands: Command[] = [
     },
   },
   {
+    path: ['mcp', 'install'],
+    summary: "install an MCP server's pinned version on nodes (npx/uvx/pip into the node data dir), then check it",
+    args: [{ name: 'name', required: true }],
+    options: {
+      node: { type: 'string', value: '<node>', description: 'only this node (default: every connected node)' },
+    },
+    async run(ctx) {
+      const node = ctx.str('node');
+      const res = await ctx.call('installMcp', {
+        params: { name: ctx.arg('name') as string },
+        body: node ? { node } : {},
+      });
+      ctx.print(res, () => [`queued ${res.job.kind} job ${res.job_id} (vibem job show ${res.job_id})`]);
+    },
+  },
+  {
     path: ['mcp', 'add'],
     summary: 'add an MCP server (global, or project-only with --project)',
     args: [{ name: 'name', required: true }],

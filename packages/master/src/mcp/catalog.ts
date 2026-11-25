@@ -1,5 +1,6 @@
 /**
- * Built-in MCP catalog (SPEC §13, task 40): the servers preinstalled in `vibemachine-run` (no keys needed). Seeded on
+ * Built-in MCP catalog (SPEC §13, task 40): servers that need no keys. Since task 257 they are installed per node into
+ * `tools/mcp-<name>/<version>/` (pinned npx/uvx packages) instead of the run image; gitea-mcp (a binary) is still there. Seeded on
  * master start when missing; an owner's edits of a seeded entry are kept. Env values reference run env vars
  * (`${VAR}`), never secrets: the gitea server gets the run's repo-scoped, read-only git token (`VIBEM_GIT_TOKEN`, task 238) and the git
  * provider URL (`VIBEM_GITEA_URL`) the node passes to the run (task 42) — a run without them skips the server.
@@ -15,6 +16,7 @@ export const BUILTIN_MCP: readonly McpServerInput[] = [
     name: 'playwright',
     transport: 'stdio',
     command: 'playwright-mcp',
+    install: { kind: 'npx', package: '@playwright/mcp', version: '0.0.86' },
     args: ['--headless', '--isolated', '--executable-path', CHROMIUM],
     default_modes: ['test'],
     description: 'Browser automation with Playwright (Chromium, headless): UI checks, screenshots',
@@ -23,6 +25,7 @@ export const BUILTIN_MCP: readonly McpServerInput[] = [
     name: 'chrome-devtools',
     transport: 'stdio',
     command: 'chrome-devtools-mcp',
+    install: { kind: 'npx', package: 'chrome-devtools-mcp', version: '1.14.0' },
     args: ['--headless', '--isolated', '--executablePath', CHROMIUM],
     default_modes: [],
     description: 'Chrome DevTools: console, network, performance traces of a page',
@@ -31,6 +34,7 @@ export const BUILTIN_MCP: readonly McpServerInput[] = [
     name: 'context7',
     transport: 'stdio',
     command: 'context7-mcp',
+    install: { kind: 'npx', package: '@upstash/context7-mcp', version: '4.8.0' },
     args: [],
     default_modes: ['dev'],
     description: 'Up-to-date library documentation and code examples',
@@ -46,6 +50,7 @@ export const BUILTIN_MCP: readonly McpServerInput[] = [
     name: 'fetch',
     transport: 'stdio',
     command: 'mcp-server-fetch',
+    install: { kind: 'uvx', package: 'mcp-server-fetch', version: '2026.11.18' },
     args: [],
     default_modes: [],
     providers: ['codex'],
@@ -55,6 +60,8 @@ export const BUILTIN_MCP: readonly McpServerInput[] = [
     name: 'gitea',
     transport: 'stdio',
     command: 'gitea-mcp',
+    // A release binary, still in the run image until nodes install binaries (task 291).
+    install: { kind: 'preinstalled' },
     args: ['-t', 'stdio'],
     env: { GITEA_HOST: '${VIBEM_GITEA_URL}', GITEA_ACCESS_TOKEN: '${VIBEM_GIT_TOKEN}' },
     default_modes: ['dev', 'test'],
@@ -62,13 +69,23 @@ export const BUILTIN_MCP: readonly McpServerInput[] = [
   },
 ].map((e) => ({ ...e, builtin: true }) as McpServerInput);
 
-/** Inserts the built-in entries that are missing; returns their names. */
+/**
+ * Inserts the built-in entries that are missing; returns their names. A built-in entry seeded before task 257 (no
+ * install or `preinstalled`) gets the built-in node install — the servers left the run image; other owner edits stay.
+ */
 export function seedMcpCatalog(repos: Pick<Repositories, 'mcpCatalog'>): string[] {
   const added: string[] = [];
   for (const entry of BUILTIN_MCP) {
-    if (repos.mcpCatalog.get(entry.name)) continue;
-    repos.mcpCatalog.upsert(entry);
-    added.push(entry.name);
+    const existing = repos.mcpCatalog.get(entry.name);
+    if (!existing) {
+      repos.mcpCatalog.upsert(entry);
+      added.push(entry.name);
+      continue;
+    }
+    const legacy = !existing.install || existing.install.kind === 'preinstalled';
+    if (existing.builtin && legacy && entry.install && entry.install.kind !== 'preinstalled') {
+      repos.mcpCatalog.update(entry.name, { install: entry.install });
+    }
   }
   return added;
 }

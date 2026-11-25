@@ -89,7 +89,7 @@ import { registerNodeRoutes } from './api/nodes.js';
 import { registerRunRoutes, registerUsageRoutes } from './api/runs.js';
 import { UsageService } from './usage/index.js';
 import { registerMcpRoutes } from './api/mcp.js';
-import { McpService, seedMcpCatalog } from './mcp/index.js';
+import { MCP_INSTALL_JOB, McpService, mcpInstallRunner, seedMcpCatalog } from './mcp/index.js';
 import { MemoryTranscriptStore, TranscriptService, type TranscriptStore } from './transcripts/index.js';
 
 export interface AppDeps {
@@ -428,6 +428,8 @@ export async function buildApp({
     };
   }
   if (nodeService && mcpService) mcpService.nodes = nodeService;
+  // MCP installs on nodes run as jobs (task 257).
+  if (jobs && mcpService) jobs.register(MCP_INSTALL_JOB, mcpInstallRunner(mcpService));
   // Device logins on nodes (task 281): completion updates the account's node login state.
   if (nodeService && accountService) nodeService.loginReports = (nodeId, msg) => accountService.loginDone(nodeId, msg);
   if (nodeService && db && jobs) {
@@ -561,7 +563,7 @@ export async function buildApp({
       if (db && transcriptService)
         registerRunRoutes(api, { repos: db.repos }, transcriptService, nodeService, runService);
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);
-      if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService);
+      if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService, jobs);
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);
       if (db && artifactService) await registerArtifactRoutes(api, { repos: db.repos }, artifactService);
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });

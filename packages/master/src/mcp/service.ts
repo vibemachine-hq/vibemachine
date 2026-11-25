@@ -33,6 +33,7 @@ import type { Repositories } from '../db/index.js';
 import type { McpServerInput } from '../db/repositories/schedules.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import type { JobRunner } from '../jobs/index.js';
 import type { SecretVault } from '../secrets/index.js';
 import { parseMcpImport } from './import.js';
 import type { NodeMcpCheckResult } from '../nodes/service.js';
@@ -62,6 +63,11 @@ export interface McpCheckNodes {
   connectedNodes(): Node[];
   channelSecure(nodeId: string): boolean;
   mcpCheck(nodeId: string, server: NodeMcpCheckMessage['server']): Promise<NodeMcpCheckResult>;
+  /** Task 257 (protocol 9). */
+  mcpInstall?(
+    nodeId: string,
+    server: { name: string; command: string | null; install: McpServer['install'] },
+  ): Promise<{ tool: string; version: string; installed: boolean }>;
 }
 
 /** Entry fields that decide how the server starts; changing one forgets its checks. */
@@ -365,6 +371,53 @@ export class McpService {
     return this.checks(name);
   }
 
+  /**
+   * `POST /mcp/:name/install` as a job (task 257): installs the server's pinned version on one node or every connected
+   * node of protocol ≥ 9, then checks it there. Returns per node the install outcome and the check.
+   */
+  async install(
+    name: string,
+    req: McpCheckRequest,
+    log: (msg: string) => void = () => {},
+  ): Promise<{ name: string; nodes: Record<string, JsonObject> }> {
+    const entry = this.get(name);
+    if (!nodeInstallable(entry)) {
+      throw HttpError.badRequest(
+        `${name} has no node install (install.kind npx, uvx or pip with a package and a pinned version)`,
+      );
+    }
+    const nodes = this.nodes;
+    if (!nodes?.mcpInstall) throw new HttpError(503, 'unavailable', 'MCP installs need nodes');
+    const targets = req.node ? [this.repos.nodes.get(this.nodeId(req.node))!] : nodes.connectedNodes();
+    if (targets.length === 0) throw HttpError.conflict('no node is connected', { reason: 'node_unavailable' });
+    const out: Record<string, JsonObject> = {};
+    for (const node of targets) {
+      try {
+        log(`${node.name}: installing ${entry.install!.package}@${entry.install!.version}…`);
+        const r = await nodes.mcpInstall(node.id, { name: entry.name, command: entry.command, install: entry.install });
+        log(`${node.name}: ${r.installed ? 'installed' : 'already installed'} ${r.tool} ${r.version}`);
+        const checked = (await this.check(name, { node: node.id })).checks.find((c) => c.node_id === node.id);
+        log(
+          `${node.name}: check ${checked?.ok ? `ok, ${checked.tools.length} tools` : `failed: ${checked?.error ?? '?'}`}`,
+        );
+        out[node.name] = {
+          ok: checked?.ok === true,
+          tool: r.tool,
+          version: r.version,
+          installed: r.installed,
+          tools: checked?.tools.length ?? 0,
+          schema_tokens: checked?.schema_tokens ?? 0,
+          ...(checked?.error ? { error: checked.error } : {}),
+        };
+      } catch (err) {
+        const message = (err as Error).message;
+        log(`${node.name}: failed: ${message}`);
+        out[node.name] = { ok: false, error: message.slice(0, 1500) };
+      }
+    }
+    return { name, nodes: out };
+  }
+
   /** The server as the node starts it for a check, and what had to be left out. */
   private checkTarget(entry: McpServer, secure: boolean): { server: NodeMcpCheckMessage['server']; skipped: string[] } {
     const skipped: string[] = [];
@@ -401,6 +454,8 @@ export class McpService {
         url: entry.url,
         env,
         headers,
+        // Installed servers are checked against their installed version on the node (task 257).
+        ...(nodeInstallable(entry) ? { install: entry.install } : {}),
       },
       skipped,
     };
@@ -509,4 +564,34 @@ export class McpService {
 
 function stripUndefined<T extends object>(o: T): Partial<T> {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
+
+/** Kinds a node installs into its `tools/` (task 257); `docker`/`binary` are not supported yet, `preinstalled` is in the image. */
+export const NODE_INSTALL_KINDS: readonly string[] = ['npx', 'uvx', 'pip'];
+
+/** Is the entry a stdio server a node installs (pinned npx/uvx/pip package with a command)? */
+export function nodeInstallable(entry: Pick<McpServer, 'transport' | 'command' | 'install'>): boolean {
+  const i = entry.install;
+  return (
+    entry.transport === 'stdio' &&
+    !!entry.command &&
+    !!i &&
+    NODE_INSTALL_KINDS.includes(i.kind) &&
+    !!i.package &&
+    !!i.version
+  );
+}
+
+export const MCP_INSTALL_JOB = 'mcp_install';
+
+/** The `mcp_install` job: params `{name, node?}` (task 257). */
+export function mcpInstallRunner(mcp: Pick<McpService, 'install'>): JobRunner {
+  return async ({ params, log }) => {
+    const node = typeof params.node === 'string' ? params.node : undefined;
+    const result = await mcp.install(String(params.name), node ? { node } : {}, log);
+    if (!Object.values(result.nodes).some((r) => r.ok === true)) {
+      throw new Error(`installing ${result.name} failed on every node: ${JSON.stringify(result.nodes).slice(0, 1000)}`);
+    }
+    return result as unknown as JsonObject;
+  };
 }

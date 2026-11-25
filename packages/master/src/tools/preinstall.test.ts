@@ -7,7 +7,7 @@ describe('tool preinstall list (task 266)', () => {
     expect(preinstallList('recommended')).toEqual(['claude', 'codex', 'playwright']);
     expect(preinstallList('none')).toEqual([]);
     expect(preinstallList('codex, playwright,codex')).toEqual(['codex', 'playwright']);
-    expect(preinstallList(['chrome-devtools-mcp'])).toEqual(['chrome-devtools-mcp']);
+    expect(preinstallList(['playwright'])).toEqual(['playwright']);
     expect(() => preinstallList(['vim'])).toThrow(/unknown tool\(s\) vim/);
   });
 

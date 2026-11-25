@@ -4,8 +4,8 @@
 import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { NodeDataDir } from '@vibem/node';
+import { join, sep } from 'node:path';
+import { NodeDataDir, type ToolInstaller } from '@vibem/node';
 import type { Run } from '@vibem/shared';
 import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -110,14 +110,16 @@ async function setup(
     imageInfo: opts.imageInfo ?? (() => Promise.reject(new Error('no docker in this test'))),
     // First use installs the provider CLI (task 259): offline fakes of the npm registry and the install container.
     toolRegistry: opts.toolRegistry ?? { latest: () => Promise.resolve('0.172.0') },
-    toolInstaller: opts.toolInstaller ?? {
-      async install(_pkg, version, dir) {
-        installs.push(version);
-        await mkdir(join(dir, 'bin'), { recursive: true });
-        await writeFile(join(dir, 'bin', 'VERSION'), `codex-cli ${version}`);
+    toolInstaller: mcpAware(
+      opts.toolInstaller ?? {
+        async install(_pkg, version, dir) {
+          installs.push(version);
+          await mkdir(join(dir, 'bin'), { recursive: true });
+          await writeFile(join(dir, 'bin', 'VERSION'), `codex-cli ${version}`);
+        },
+        smoke: (dir) => readFile(join(dir, 'bin', 'VERSION'), 'utf8'),
       },
-      smoke: (dir) => readFile(join(dir, 'bin', 'VERSION'), 'utf8'),
-    },
+    ),
     initialBackoffMs: 20,
   });
   cleanups.push(() => local.stop());
@@ -141,6 +143,21 @@ async function setup(
   return { db, app, call, runtime, node: local.node, agent: local.agent, account: acc, dataDir, project, installs };
 }
 
+/**
+ * MCP servers of the default dev config (context7, task 257) are installed on the node at run start through the same
+ * installer: the fake writes `bin/<package basename>` for `tools/mcp-*` dirs and leaves the CLI install log alone.
+ */
+function mcpAware(inner: ToolInstaller): ToolInstaller {
+  return {
+    async install(pkg, version, dir, o) {
+      if (!dir.includes(`${sep}tools${sep}mcp-`)) return inner.install(pkg, version, dir, o);
+      await mkdir(join(dir, 'bin'), { recursive: true });
+      await writeFile(join(dir, 'bin', pkg.split('/').pop()!), '#!/bin/sh\n');
+    },
+    smoke: (dir, bin) => inner.smoke(dir, bin),
+  };
+}
+
 describe('run lifecycle over the node channel (task 268)', () => {
   it('start → node runs the session → running → succeeded with transcript and usage', async () => {
     const t = await setup();
@@ -148,6 +165,10 @@ describe('run lifecycle over the node channel (task 268)', () => {
     const started = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
     expect(started.status).toBe(201);
     expect(started.body).toMatchObject({ node_id: t.node.id, account_id: t.account.id, provider: 'codex' });
+    // The dev mode's context7 MCP server is installed on the node and on the session PATH (task 257).
+    await until(() => t.runtime.started.length === 1);
+    expect(await t.dataDir.currentTool('mcp-context7')).toBe('4.8.0');
+    expect(t.runtime.started[0]!.env.PATH).toContain('/vibem/tools/mcp-context7/4.8.0/bin');
     const id = started.body.id;
     await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(id)!.status));
     expect(t.db.repos.runs.get(id)?.status).toBe('succeeded');

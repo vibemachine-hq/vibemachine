@@ -299,6 +299,31 @@ export const NodeToolsRollbackMessage = z.object({
 });
 export type NodeToolsRollbackMessage = z.infer<typeof NodeToolsRollbackMessage>;
 
+/** The installable part of an MCP server (task 257): `npx` → npm, `uvx`/`pip` → uv; the pinned version is required. */
+export const NodeMcpInstallSpec = z.object({
+  name: z.string().min(1).max(200),
+  command: z.string().max(4096).nullable(),
+  install: z
+    .object({
+      kind: z.string().max(32),
+      package: z.string().max(500).optional(),
+      version: z.string().max(100).optional(),
+    })
+    .nullable(),
+});
+export type NodeMcpInstallSpec = z.infer<typeof NodeMcpInstallSpec>;
+
+/**
+ * Master → node (protocol 9, task 257): install an MCP server's pinned version into `tools/mcp-<name>/<version>/`
+ * (made current); answered by `command.result` `{tool, version, installed}`.
+ */
+export const NodeMcpInstallMessage = z.object({
+  type: z.literal('mcp.install'),
+  request_id: z.string().min(1).max(64),
+  server: NodeMcpInstallSpec,
+});
+export type NodeMcpInstallMessage = z.infer<typeof NodeMcpInstallMessage>;
+
 /** Master → node (protocol 6, task 137): start an MCP server the way runs do and list its tools. */
 export const NodeMcpCheckMessage = z.object({
   type: z.literal('mcp.check'),
@@ -312,6 +337,11 @@ export const NodeMcpCheckMessage = z.object({
     /** Resolved env (secrets only over a secure channel); `${VAR}` run-env references are left out. */
     env: z.record(EnvName, z.string().max(65_536)),
     headers: z.record(z.string().max(128), z.string().max(65_536)),
+    /**
+     * Install spec (task 257): a server installed on nodes is checked against its installed version (tools mounted,
+     * on PATH); a node without that version reports the check failed. Older masters send none.
+     */
+    install: NodeMcpInstallSpec.shape.install.optional(),
   }),
 });
 export type NodeMcpCheckMessage = z.infer<typeof NodeMcpCheckMessage>;
@@ -386,6 +416,8 @@ export const NodeRunStartMessage = z.object({
      * servers, e.g. `playwright`): installed (latest, made current) before the session starts unless present or pinned.
      */
     needs: z.array(z.string().max(64)).max(50).optional(),
+    /** MCP servers of the run with a node install (task 257): installed when missing, on the session PATH. */
+    mcp_installs: z.array(NodeMcpInstallSpec).max(100).optional(),
   }),
 });
 export type NodeRunStartMessage = z.infer<typeof NodeRunStartMessage>;
@@ -564,6 +596,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeAccountsWipeMessage,
   NodeDiskGcMessage,
   NodeMcpCheckMessage,
+  NodeMcpInstallMessage,
   NodeRunMonitorMessage,
   NodeRunStartMessage,
   NodeRunStopMessage,

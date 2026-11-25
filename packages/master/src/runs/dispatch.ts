@@ -3,6 +3,7 @@ import {
   resolveConfig,
   type ConfigOverrides,
   type JsonObject,
+  type McpServer,
   type NodeRunExitMessage,
   type NodeRunStartMessage,
   type NodeRunStatusMessage,
@@ -16,6 +17,7 @@ import type { EventBus } from '../events/index.js';
 import type { NodeService } from '../nodes/index.js';
 import { ENDED_RUN_STATUSES, type RunDispatcher, type RunService } from './service.js';
 import { stampHash } from './stamps.js';
+import { nodeInstallable } from '../mcp/service.js';
 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
@@ -301,6 +303,12 @@ export class NodeRunDispatcher implements RunDispatcher {
       ...((needs) => (needs.length ? { needs } : {}))(
         this.needs(run, project.id, config.tools.require, config.mcp[mode]),
       ),
+      // MCP servers a node installs (task 257): installed when missing, on the session PATH at their pinned version.
+      ...((installs) => (installs.length ? { mcp_installs: installs } : {}))(
+        this.mcpServers(run, project.id, config.mcp[mode])
+          .filter(nodeInstallable)
+          .map((e) => ({ name: e.name, command: e.command, install: e.install })),
+      ),
       repos: projectRepos.map((r) => ({
         name: r.name,
         role: r.role,
@@ -321,14 +329,19 @@ export class NodeRunDispatcher implements RunDispatcher {
    */
   private needs(run: Run, projectId: string, require: readonly string[], mcp: readonly string[]): string[] {
     const needs = new Set(require);
-    for (const name of mcp) {
-      const entry = this.opts.repos.mcpCatalog?.get(name);
-      if (!entry?.enabled || !entry.command || !entry.providers.includes(run.provider)) continue;
-      if (entry.scope === 'project' && entry.project_id !== projectId) continue;
-      for (const tool of MCP_COMMAND_TOOLS[entry.command] ?? []) needs.add(tool);
+    for (const entry of this.mcpServers(run, projectId, mcp)) {
+      for (const tool of MCP_COMMAND_TOOLS[entry.command ?? ''] ?? []) needs.add(tool);
     }
     needs.delete(run.provider);
     return [...needs].sort();
+  }
+
+  /** Enabled MCP entries of the run's mode it may use (provider, project scope). */
+  private mcpServers(run: Run, projectId: string, mcp: readonly string[]): McpServer[] {
+    return [...new Set(mcp)]
+      .map((name) => this.opts.repos.mcpCatalog?.get(name))
+      .filter((e): e is McpServer => !!e && e.enabled && e.providers.includes(run.provider))
+      .filter((e) => e.scope !== 'project' || e.project_id === projectId);
   }
 
   /**

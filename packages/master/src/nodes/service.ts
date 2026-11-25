@@ -11,6 +11,7 @@ import type {
   NodeDiskGcMessage,
   NodeDiskGcRequest,
   NodeMcpCheckMessage,
+  NodeMcpInstallSpec,
   NodeDockerActionMessage,
   NodeDockerResultMessage,
   NodeRunExitMessage,
@@ -134,6 +135,10 @@ export const MCP_CHECK_TIMEOUT_MS = 90_000;
 export const DISK_GC_TIMEOUT_MS = 10 * 60_000;
 /** First protocol with `tools.*` (task 211). */
 export const TOOLS_PROTOCOL = 8;
+/** First protocol with `mcp.install` and installed-version checks (task 257). */
+export const MCP_INSTALL_PROTOCOL = 9;
+/** An MCP install downloads packages (and for uv a Python): allow a while. */
+const MCP_INSTALL_TIMEOUT_MS = 15 * 60_000;
 /** A tool install (npm in a container) may take minutes on a Pi. */
 export const TOOLS_TIMEOUT_MS = 15 * 60_000;
 
@@ -441,6 +446,27 @@ export class NodeService {
   }
 
   /** `mcp.check` on a node (protocol 6, task 137): the node starts the server and lists its tools. */
+  /** `mcp.install` (task 257): installs an MCP server's pinned version on the node (made current). */
+  async mcpInstall(
+    nodeId: string,
+    server: NodeMcpInstallSpec,
+  ): Promise<{ tool: string; version: string; installed: boolean }> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      MCP_INSTALL_PROTOCOL,
+      'MCP installs',
+      MCP_INSTALL_TIMEOUT_MS,
+      (request_id) => ({ type: 'mcp.install', request_id, server }),
+    );
+    if (!res.ok) {
+      throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not install the server', {
+        reason: res.error?.code ?? 'failed',
+      });
+    }
+    const r = res.result ?? {};
+    return { tool: String(r.tool ?? ''), version: String(r.version ?? ''), installed: r.installed === true };
+  }
+
   async mcpCheck(nodeId: string, server: NodeMcpCheckMessage['server']): Promise<NodeMcpCheckResult> {
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,

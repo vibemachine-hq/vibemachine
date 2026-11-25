@@ -15,6 +15,7 @@ import {
   type NodeHelloInfo,
   type NodeDockerActionMessage,
   type NodeInventory,
+  type NodeMcpInstallSpec,
   type NodeRunExitMessage,
   type NodeRunStartMessage,
   type NodeRunStatusMessage,
@@ -89,6 +90,8 @@ export interface NodeAgentOptions {
   runMonitor?: (runId: string) => Promise<RunMonitorSnapshot>;
   /** `mcp.check` (protocol 6, task 137): starts an MCP server and lists its tools; without it `unsupported`. */
   mcpCheck?: (server: McpCheckTarget) => Promise<McpCheckResult>;
+  /** `mcp.install` (protocol 9, task 257): installs an MCP server's pinned version into the node data dir. */
+  mcpInstall?: (server: NodeMcpInstallSpec) => Promise<{ tool: string; version: string; installed: boolean }>;
   /** `disk.gc` (protocol 6, task 132): frees disk in the SPEC §4.7.1 order; without it answered `unsupported`. */
   diskGc?: (input: GcInput) => Promise<GcResult>;
   /**
@@ -349,6 +352,12 @@ export class NodeAgent {
       const check = this.opts.mcpCheck;
       const server = msg.server;
       void this.command(ws, msg.request_id, check && (() => check(server)), 'this node cannot check MCP servers');
+      return;
+    }
+    if (msg.type === 'mcp.install') {
+      const install = this.opts.mcpInstall;
+      const server = msg.server;
+      void this.command(ws, msg.request_id, install && (() => install(server)), 'this node cannot install MCP servers');
       return;
     }
     if (msg.type === 'account.login') {

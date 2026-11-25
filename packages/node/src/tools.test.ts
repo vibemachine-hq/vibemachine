@@ -23,7 +23,7 @@ function fakeInstaller(opts: { broken?: string[]; failing?: string[] } = {}) {
   const installer: ToolInstaller = {
     async install(pkg, version, dir, post) {
       installs.push(`${pkg}@${version}`);
-      posts.push(post);
+      posts.push(post?.postInstall);
       if (opts.failing?.includes(version)) throw new Error('npm ERR! 404');
       await mkdir(join(dir, 'bin'), { recursive: true });
       await writeFile(join(dir, 'bin', 'VERSION'), opts.broken?.includes(version) ? 'garbage' : version);
@@ -249,17 +249,17 @@ describe('ToolManager pins (task 280)', () => {
 });
 
 describe('optional tools out of the image (task 288)', () => {
-  it('playwright installs with its browser post-install step; chrome-devtools-mcp is a plain npm tool', async () => {
+  it('playwright installs with its browser post-install step', async () => {
     const { installer, installs, posts } = fakeInstaller();
     const tools = new ToolManager({ dataDir: data, registry: { latest: () => Promise.resolve('1.65.1') }, installer });
     expect(await tools.ensureCurrent('playwright')).toBe('1.65.1');
-    expect(await tools.ensureCurrent('chrome-devtools-mcp')).toBe('1.65.1');
-    expect(installs).toEqual(['playwright@1.65.1', 'chrome-devtools-mcp@1.65.1']);
+    expect(await tools.ensureCurrent('codex')).toBe('1.65.1');
+    expect(installs).toEqual(['playwright@1.65.1', '@openai/codex@1.65.1']);
     expect(posts[0]).toMatch(/playwright" install chromium/);
     expect(posts[0]).toMatch(/PLAYWRIGHT_BROWSERS_PATH="\$TOOL_DIR\/browsers"/);
     expect(posts[0]).toMatch(/bin\/chromium/);
     expect(posts[1]).toBeUndefined();
-    expect((await tools.list()).map((t) => t.name)).toEqual(['chrome-devtools-mcp', 'claude', 'codex', 'playwright']);
+    expect((await tools.list()).map((t) => t.name)).toEqual(['claude', 'codex', 'playwright']);
     expect(toolSessionEnv('playwright', '/vibem/tools/playwright/1.65.1')).toEqual({
       PLAYWRIGHT_BROWSERS_PATH: '/vibem/tools/playwright/1.65.1/browsers',
     });
@@ -273,7 +273,7 @@ describe('optional tools out of the image (task 288)', () => {
     runtime.script({ output: [], exitCode: 0 });
     const { containerToolInstaller } = await import('./tools.js');
     const installer = containerToolInstaller({ runtime, image: 'img' });
-    await installer.install('playwright', '1.65.1', '/d/tools/playwright/1.65.1', 'echo post');
+    await installer.install('playwright', '1.65.1', '/d/tools/playwright/1.65.1', { postInstall: 'echo post' });
     const started = runtime.started[0]!;
     expect(started.argv.slice(0, 2)).toEqual(['sh', '-euc']);
     expect(started.argv[2]).toMatch(/^npm install -g --prefix "\$TOOL_DIR" .* "\$TOOL_PKG"\necho post$/);
@@ -294,5 +294,102 @@ describe('containerToolInstaller labels (task 285)', () => {
     const { containerToolInstaller } = await import('./tools.js');
     await containerToolInstaller({ runtime, image: 'img', nodeId: 'NODE1' }).install('pkg', '1.0.0', '/tmp/x');
     expect(runtime.started[0]!.labels).toMatchObject({ 'vibem.kind': 'job', 'vibem.node': 'NODE1' });
+  });
+});
+
+describe('MCP servers installed on nodes (task 257)', () => {
+  const server = (install: Record<string, string> | null, command: string | null = 'context7-mcp') => ({
+    name: 'context7',
+    command,
+    install: install as never,
+  });
+
+  it('maps npx to npm and uvx/pip to uv; refuses unsupported kinds, unpinned versions and command paths', async () => {
+    const { mcpToolSpec } = await import('./tools.js');
+    expect(mcpToolSpec(server({ kind: 'npx', package: '@upstash/context7-mcp', version: '4.8.0' }))).toMatchObject({
+      tool: 'mcp-context7',
+      version: '4.8.0',
+      spec: { package: '@upstash/context7-mcp', bin: 'context7-mcp', kind: 'npm', smoke: 'exists' },
+    });
+    expect(mcpToolSpec(server({ kind: 'uvx', package: 'mcp-server-fetch', version: '2026.11.18' }))?.spec.kind).toBe(
+      'uv',
+    );
+    expect(mcpToolSpec(server({ kind: 'preinstalled' }))).toBeNull();
+    expect(mcpToolSpec(server(null))).toBeNull();
+    expect(() => mcpToolSpec(server({ kind: 'binary', package: 'https://x/y', version: '1.0.0' }))).toThrow(
+      /binary installs are not supported/,
+    );
+    expect(() => mcpToolSpec(server({ kind: 'npx', package: 'p', version: 'latest' }))).toThrow(/not an exact version/);
+    expect(() => mcpToolSpec(server({ kind: 'npx', package: 'p' }))).toThrow(/pinned version/);
+    expect(() => mcpToolSpec(server({ kind: 'npx', package: 'p', version: '1.0.0' }, '/usr/bin/x'))).toThrow(
+      /bin name, not a path/,
+    );
+  });
+
+  it('ensureMcp installs the pinned version once, makes it current and checks that the bin exists', async () => {
+    const calls: { pkg: string; version: string; opts: unknown }[] = [];
+    let writeBin = true;
+    const installer: ToolInstaller = {
+      async install(pkg, version, dir, opts) {
+        calls.push({ pkg, version, opts });
+        await mkdir(join(dir, 'bin'), { recursive: true });
+        if (writeBin) await writeFile(join(dir, 'bin', 'mcp-server-fetch'), '');
+      },
+      smoke: () => Promise.reject(new Error('MCP servers have no --version smoke')),
+    };
+    const tools = new ToolManager({
+      dataDir: data,
+      registry: { latest: () => Promise.reject(new Error('no')) },
+      installer,
+    });
+    const fetchServer = {
+      name: 'fetch',
+      command: 'mcp-server-fetch',
+      install: { kind: 'uvx', package: 'mcp-server-fetch', version: '2026.11.18' },
+    };
+    expect(await tools.ensureMcp(fetchServer)).toEqual({ tool: 'mcp-fetch', version: '2026.11.18', installed: true });
+    expect(await tools.ensureMcp(fetchServer)).toEqual({ tool: 'mcp-fetch', version: '2026.11.18', installed: false });
+    expect(calls).toEqual([
+      {
+        pkg: 'mcp-server-fetch',
+        version: '2026.11.18',
+        opts: { kind: 'uv', sessionDir: '/vibem/tools/mcp-fetch/2026.11.18' },
+      },
+    ]);
+    expect(await data.currentTool('mcp-fetch')).toBe('2026.11.18');
+    expect(
+      await tools.ensureMcp({ name: 'gitea', command: 'gitea-mcp', install: { kind: 'preinstalled' } }),
+    ).toBeNull();
+
+    // A new pinned version becomes current; an install without the bin fails and leaves nothing behind.
+    writeBin = false;
+    await expect(
+      tools.ensureMcp({ ...fetchServer, install: { ...fetchServer.install, version: '2026.12.1' } }),
+    ).rejects.toMatchObject({ code: 'smoke_failed' });
+    expect(await exists(join(tmp, 'node', 'tools', 'mcp-fetch', '2026.12.1'))).toBe(false);
+    expect(await data.currentTool('mcp-fetch')).toBe('2026.11.18');
+  });
+
+  it('the container installer installs uv tools with the dir mounted at its session path', async () => {
+    const { FakeRuntime } = await import('@vibem/shared/testing');
+    const runtime = new FakeRuntime();
+    runtime.script({ output: [], exitCode: 0 });
+    const { containerToolInstaller } = await import('./tools.js');
+    await containerToolInstaller({ runtime, image: 'img' }).install(
+      'mcp-server-fetch',
+      '2026.11.18',
+      '/d/tools/mcp-fetch/2026.11.18',
+      { kind: 'uv', sessionDir: '/vibem/tools/mcp-fetch/2026.11.18' },
+    );
+    const started = runtime.started[0]!;
+    expect(started.mounts).toEqual([
+      { source: '/d/tools/mcp-fetch/2026.11.18', target: '/vibem/tools/mcp-fetch/2026.11.18', readonly: false },
+    ]);
+    expect(started.env).toMatchObject({
+      TOOL_DIR: '/vibem/tools/mcp-fetch/2026.11.18',
+      TOOL_PKG: 'mcp-server-fetch==2026.11.18',
+    });
+    expect(started.argv[2]).toMatch(/uv tool install --python 3\.12 "\$TOOL_PKG"/);
+    expect(started.argv[2]).toMatch(/UV_TOOL_BIN_DIR="\$TOOL_DIR\/bin"/);
   });
 });

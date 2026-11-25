@@ -9,6 +9,7 @@ import {
   planRunNetwork,
   VIBEM_LABELS,
   type AgentEvent,
+  type NodeMcpInstallSpec,
   type NodeRunExitMessage,
   type NodeRunStartMessage,
   type NodeRunStatusMessage,
@@ -66,6 +67,8 @@ export interface RunExecutorOptions {
    * provider CLIs); resolves with the installed version or null when it was there. Rejects when the install failed.
    */
   ensureProvider?: (provider: string) => Promise<string | null>;
+  /** Installs an MCP server's pinned version when missing (run `mcp_installs`, task 257); null: nothing to install. */
+  ensureMcp?: (server: NodeMcpInstallSpec) => Promise<{ tool: string; version: string; installed: boolean } | null>;
   /** Installs a catalog tool's latest version and makes it current when the node has none (run `needs`, task 288). */
   ensureCurrent?: (name: string) => Promise<string | null>;
   locks: Pick<AccountLocks, 'acquire'>;
@@ -296,12 +299,36 @@ export class RunExecutor {
           signal: entry.abort.signal,
         });
       }
+      // MCP servers installed on nodes (task 257): their pinned versions go on the session PATH like pins.
+      const mcpPins: Record<string, string> = {};
+      for (const server of run.mcp_installs ?? []) {
+        try {
+          if (!this.opts.ensureMcp) throw new Error('this node cannot install MCP servers');
+          const r = await this.opts.ensureMcp(server);
+          if (r) {
+            mcpPins[r.tool] = r.version;
+            if (r.installed) this.opts.log?.(`run ${run.id}: installed MCP ${server.name} ${r.version}`);
+          }
+        } catch (err) {
+          const error = (err instanceof Error ? err.message : String(err)).slice(0, 1500);
+          const tool = `mcp-${server.name}`;
+          exit = {
+            ...exit,
+            outcome: 'failed',
+            reason: `installing MCP ${server.name} failed: ${error}`,
+            tool_failure: { tool, error },
+          };
+          this.opts.log?.(`run ${run.id}: ${exit.reason}`);
+          return;
+        }
+      }
       // Project pins (task 280): install missing versions first; the session PATH uses them instead of current.
-      const pins = run.tools ?? {};
-      for (const [name, version] of Object.entries(pins)) {
+      const projectPins = run.tools ?? {};
+      for (const [name, version] of Object.entries(projectPins)) {
         if (!this.opts.ensureTool) throw new Error(`this node cannot install pinned tools (${name} ${version})`);
         if (await this.opts.ensureTool(name, version)) this.opts.log?.(`installed pinned ${name} ${version}`);
       }
+      const pins = { ...mcpPins, ...projectPins };
       const session = await this.opts.dataDir.sessionData({
         ...(lease ? { account: lease } : {}),
         provider: run.provider,

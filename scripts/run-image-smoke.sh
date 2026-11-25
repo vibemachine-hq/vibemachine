@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Task 33 acceptance: builds vibemachine-run (native arch) and checks it in a throwaway, memory-capped container
 # (vibem-test-run-image): non-root user, every pinned tool answers, MCP servers start, Playwright drives Chromium.
-# No provider CLI, Playwright, browser or chrome-devtools-mcp is in the image (decision 45, tasks 259/288): the check
-# fails when one is found. Playwright (+ its Chromium) and chrome-devtools-mcp are installed the way a node does it
-# (npm + the post-install step of TOOL_CATALOG in packages/node/src/tools.ts, in a throwaway container of the image)
-# into a temp node `tools/` dir, mounted read-only at /vibem/tools like in a session.
+# No provider CLI, Playwright, browser or npm/PyPI MCP server is in the image (decision 45, tasks 259/288/257): the
+# check fails when one is found. Playwright (+ its Chromium) is installed the way a node does it (npm + the
+# post-install step of TOOL_CATALOG in packages/node/src/tools.ts, in a throwaway container of the image) into a temp
+# node `tools/` dir, mounted read-only at /vibem/tools like in a session. The MCP servers a node installs are covered
+# by packages/node/test/mcp-check.it.test.ts (real install, then a check with --network none).
 #   scripts/run-image-smoke.sh            build + check
 #   scripts/run-image-smoke.sh --no-build check an existing vibemachine-run:dev
 set -euo pipefail
@@ -30,11 +31,10 @@ cleanup() {
 trap cleanup EXIT
 docker rm -f "$name" "$name-install" >/dev/null 2>&1 || true
 
-# Node tools as on first use (task 288). Versions: the image's Chromium deps version and the pinned MCP of before.
+# Playwright as on first use (task 288), at the version of the image's Chromium deps.
 pw_version=$(docker image inspect "$image" --format '{{index .Config.Labels "io.vibemachine.versions"}}' |
   tr ' ' '\n' | sed -n 's/^chromium-deps=playwright-//p')
-cdt_version=1.14.0
-mkdir -p "$tools/playwright/$pw_version" "$tools/chrome-devtools-mcp/$cdt_version"
+mkdir -p "$tools/playwright/$pw_version"
 # Same as TOOL_CATALOG.playwright.postInstall (packages/node/src/tools.ts).
 post='set -eu
 export PLAYWRIGHT_BROWSERS_PATH="$TOOL_DIR/browsers"
@@ -50,19 +50,18 @@ install_tool() { # <name> <pkg@version> <dir> [post-install]
 ${4:-true}" | tail -n 3
 }
 install_tool playwright "playwright@$pw_version" "$tools/playwright/$pw_version" "$post"
-install_tool chrome-devtools-mcp "chrome-devtools-mcp@$cdt_version" "$tools/chrome-devtools-mcp/$cdt_version"
 printf '%-22s %s MiB\n' "node tools" "$(du -sm "$tools" | cut -f1)"
-session_path="/vibem/tools/playwright/$pw_version/bin:/vibem/tools/chrome-devtools-mcp/$cdt_version/bin"
+session_path="/vibem/tools/playwright/$pw_version/bin"
 
 # The checks run as one script inside the container; --network none proves that runs never download the
 # preinstalled tools. First without node tools (nothing browser-related may be there), then with them on PATH.
 docker run --rm --name "$name" --memory 512m --network none "$image" bash -euo pipefail -c '
-for bin in claude codex playwright chrome-devtools-mcp; do
+for bin in claude codex playwright chrome-devtools-mcp playwright-mcp context7-mcp mcp-server-fetch; do
   ! command -v "$bin" >/dev/null || { echo "FAIL: $bin must not be in the image (decision 45): $(command -v "$bin")" >&2; exit 1; }
 done
 ! find / -xdev -path "*chrome-linux*/chrome" -type f 2>/dev/null | grep -q . || { echo "FAIL: a Chromium is in the image" >&2; exit 1; }
 out=$(chromium --version 2>&1) && { echo "FAIL: chromium wrapper ran without the playwright tool: $out" >&2; exit 1; }
-printf "%-22s %s\n" "image tools" "no provider CLI, Playwright, browser or chrome-devtools-mcp"
+printf "%-22s %s\n" "image tools" "no provider CLI, Playwright, browser or npm/PyPI MCP server"
 printf "%-22s %s\n" "chromium wrapper" "${out:0:60}…"'
 docker run --rm --name "$name" --memory 2g --memory-swap 2g --pids-limit 512 --network none --shm-size 256m \
   -v "$tools:/vibem/tools:ro" -e "PATH=$session_path:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
@@ -81,7 +80,7 @@ check vibem vibem --version
 check playwright playwright --version
 check gitea-mcp gitea-mcp --version
 check chromium /usr/local/bin/chromium --version
-for bin in playwright-mcp chrome-devtools-mcp context7-mcp mcp-server-fetch gitea-mcp; do
+for bin in gitea-mcp; do
   command -v "$bin" >/dev/null || fail "$bin missing"
 done
 # Each stdio MCP server answers an MCP initialize + tools/list (no keys, no network).
@@ -97,10 +96,6 @@ mcp() {
   [ "$n" -gt 0 ] || fail "$label: no tools/list answer"
   printf "%-22s %s tools\n" "mcp $label" "$n"
 }
-mcp playwright playwright-mcp --headless --isolated --executable-path /usr/local/bin/chromium
-mcp chrome-devtools chrome-devtools-mcp --headless --isolated --executablePath /usr/local/bin/chromium
-mcp context7 context7-mcp
-mcp fetch mcp-server-fetch
 mcp gitea gitea-mcp -t stdio --host http://127.0.0.1:9 --token smoke
 # Playwright drives Chromium on a local page.
 cd "$(mktemp -d)"

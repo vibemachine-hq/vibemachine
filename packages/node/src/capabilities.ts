@@ -25,7 +25,7 @@ import {
   type DiskReport,
 } from './disk.js';
 import type { TunnelResolver } from './tunnel.js';
-import { checkMcpServer, type McpCheckResult, type McpCheckTarget } from './mcp-check.js';
+import { checkOnNode, type McpCheckResult, type McpCheckTarget } from './mcp-check.js';
 import { DockerRuntime } from './docker/runtime.js';
 import { RunMonitor, type MonitorEngine } from './run-monitor.js';
 import { RUN_BASE_IMAGE } from './images.js';
@@ -50,6 +50,7 @@ export type NodeCapabilityOptions = Required<
     | 'wipeAccounts'
     | 'diskGc'
     | 'mcpCheck'
+    | 'mcpInstall'
     | 'runMonitor'
     | 'accountLogin'
     | 'allowInsecureSecrets'
@@ -69,6 +70,7 @@ export const NODE_CAPABILITIES = [
   'wipeAccounts',
   'diskGc',
   'mcpCheck',
+  'mcpInstall',
   'runMonitor',
   'accountLogin',
   'tools',
@@ -123,6 +125,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     // Catalog tools only (claude, codex); other providers (tests' fakes) bring their own CLI.
     ensureProvider: (provider) => (provider in TOOL_CATALOG ? tools.ensureCurrent(provider) : Promise.resolve(null)),
     ensureCurrent: (name) => tools.ensureCurrent(name),
+    ensureMcp: (server) => tools.ensureMcp(server),
   });
   const runImage = input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE;
   const tools: ToolManager = new ToolManager({
@@ -162,11 +165,16 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     mcpCheck:
       input.mcpCheck ??
       ((server) =>
-        checkMcpServer(server, {
+        checkOnNode(server, input.dataDir, {
           runtime: new DockerRuntime({ engine: engine(60_000) }),
-          image: RUN_BASE_IMAGE,
+          image: runImage,
           timeoutMs: 60_000,
         })),
+    mcpInstall: (server) =>
+      tools.ensureMcp(server).then((r) => {
+        if (!r) throw new Error(`${server.name} has no node install (preinstalled or remote)`);
+        return r;
+      }),
     runMonitor: (runId) => monitor.snapshot(runId),
     runs,
     tools,

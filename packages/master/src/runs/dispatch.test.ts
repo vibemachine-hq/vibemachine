@@ -101,16 +101,27 @@ describe('NodeRunDispatcher', () => {
     seedMcpCatalog(mdb.repos);
     await dispatcher.start(mkRun()); // dev: context7 + gitea need no node tool
     expect(sent[0]!.run.needs).toBeUndefined();
+    // context7 is installed on the node (task 257); gitea is still preinstalled in the image.
+    expect(sent[0]!.run.mcp_installs).toEqual([
+      {
+        name: 'context7',
+        command: 'context7-mcp',
+        install: { kind: 'npx', package: '@upstash/context7-mcp', version: '4.8.0' },
+      },
+    ]);
     await dispatcher.start(mkRun({ mode: 'test' } as never)); // test: playwright MCP → Chromium of playwright
     expect(sent[1]!.run.needs).toEqual(['playwright']);
+    expect(sent[1]!.run.mcp_installs?.map((m) => m.name)).toEqual(['playwright']);
     mdb.repos.projects.update(project.id, {
       config_overrides: { tools: { require: ['codex', 'claude'] }, mcp: { dev: ['chrome-devtools'] } },
     } as never);
     await dispatcher.start(mkRun());
-    expect(sent[2]!.run.needs).toEqual(['chrome-devtools-mcp', 'codex', 'playwright']); // the provider itself is not a need
+    expect(sent[2]!.run.needs).toEqual(['codex', 'playwright']); // the provider itself is not a need
+    expect(sent[2]!.run.mcp_installs?.map((m) => m.name)).toEqual(['chrome-devtools']);
     mdb.repos.mcpCatalog.update('chrome-devtools', { enabled: false });
     await dispatcher.start(mkRun());
     expect(sent[3]!.run.needs).toEqual(['codex']);
+    expect(sent[3]!.run.mcp_installs).toBeUndefined();
   });
 
   it('applies run.status and run.exit from the run node only; exit revokes the run tokens', () => {

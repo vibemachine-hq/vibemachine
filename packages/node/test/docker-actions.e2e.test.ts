@@ -152,6 +152,7 @@ async function setup(opts: { proto?: number } = {}) {
     seen,
     outcome,
     agent,
+    nodeId: joined.node.id,
     alpha,
     beta,
     run1,
@@ -273,12 +274,13 @@ describe('docker actions over the node channel (task 233)', () => {
     expect(proj.containers.find((c) => c.id === 'aaaa1111')?.orphan?.reason).toBe('run_ended');
   });
 
-  it('a node of protocol N-1 keeps Docker actions (4) and runs (7) but gets no tool commands (8)', async () => {
+  it('a node of protocol N-1 keeps Docker actions (4) and tools (8) but gets no MCP installs (9)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    expect(PROTOCOL_VERSION - 1).toBe(7);
+    expect(PROTOCOL_VERSION - 1).toBe(8);
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);
-    const tools = await t.call('GET', '/nodes/pi/tools');
-    expect(tools.status).toBe(409);
-    expect(JSON.stringify(tools.body)).toContain('node_outdated');
+    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(8);
+    await expect(
+      t.app.nodes!.mcpInstall(t.nodeId, { name: 'context7', command: 'context7-mcp', install: null }),
+    ).rejects.toMatchObject({ details: { reason: 'node_outdated' } });
   });
 });

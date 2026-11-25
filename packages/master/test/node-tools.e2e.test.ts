@@ -115,7 +115,6 @@ describe('tool updates over the node channel (task 211)', () => {
     const empty = await call('GET', '/nodes/pi/tools');
     expect(empty.status).toBe(200);
     expect(empty.body.tools).toEqual([
-      { name: 'chrome-devtools-mcp', package: 'chrome-devtools-mcp', current: null, versions: [] },
       { name: 'claude', package: '@anthropic-ai/claude-code', current: null, versions: [] },
       { name: 'codex', package: '@openai/codex', current: null, versions: [] },
       { name: 'playwright', package: 'playwright', current: null, versions: [] },
@@ -231,7 +230,7 @@ describe('master-level tool preinstall list (task 266)', () => {
   const settled = (db: ReturnType<typeof memoryDb>) =>
     jobsOf(db).length > 0 && jobsOf(db).every((j) => ['succeeded', 'failed'].includes(j.status));
 
-  it('setup --tools recommended installs claude, codex and playwright on the connected node; list changes and exclusions apply', async () => {
+  it('setup --tools installs the list on the connected node; list changes and exclusions apply', async () => {
     const { call, db, dataDir } = await setup({ env: SETUP });
     expect(jobsOf(db)).toEqual([]); // nothing on the list before setup
     const bad = await call(
@@ -247,40 +246,36 @@ describe('master-level tool preinstall list (task 266)', () => {
     const ok = await call(
       'POST',
       '/auth/setup',
-      { password: 'correct horse battery', setup_code: SETUP.VIBEM_SETUP_CODE, tools: 'recommended' },
+      { password: 'correct horse battery', setup_code: SETUP.VIBEM_SETUP_CODE, tools: ['claude', 'codex'] },
       true,
     );
     expect(ok.status).toBe(201);
     await until(() => settled(db));
-    for (const t of ['claude', 'codex', 'playwright']) expect(await dataDir.currentTool(t)).toBe('0.172.0');
+    for (const t of ['claude', 'codex']) expect(await dataDir.currentTool(t)).toBe('0.172.0');
     const result = jobsOf(db)[0]!.result as { tools: Record<string, { outcome: string; version: string | null }> };
     expect(result.tools).toEqual({
       claude: { outcome: 'installed', version: '0.172.0' },
       codex: { outcome: 'installed', version: '0.172.0' },
-      playwright: { outcome: 'installed', version: '0.172.0' },
     });
     const catalog = await call('GET', '/tools/catalog');
-    expect(catalog.body.preinstall).toEqual(['claude', 'codex', 'playwright']);
+    expect(catalog.body.preinstall).toEqual(['claude', 'codex']);
     expect(catalog.body.tools).toContainEqual(
-      expect.objectContaining({ name: 'chrome-devtools-mcp', recommended: false, preinstall: false }),
+      expect.objectContaining({ name: 'playwright', category: 'browser', recommended: true, preinstall: false }),
     );
 
     // Adding a tool excluded on this node: the pass skips it; lifting the exclusion installs it.
     await call('PATCH', '/config', {
-      tools: {
-        preinstall: ['claude', 'codex', 'playwright', 'chrome-devtools-mcp'],
-        exclude: { pi: ['chrome-devtools-mcp'] },
-      },
+      tools: { preinstall: ['claude', 'codex', 'playwright'], exclude: { pi: ['playwright'] } },
     });
     await until(() => jobsOf(db).length === 2 && settled(db));
-    expect(await dataDir.currentTool('chrome-devtools-mcp')).toBeUndefined();
+    expect(await dataDir.currentTool('playwright')).toBeUndefined();
     await call('PATCH', '/config', { tools: { exclude: { pi: null } } });
     await until(() => jobsOf(db).length === 3 && settled(db));
-    expect(await dataDir.currentTool('chrome-devtools-mcp')).toBe('0.172.0');
+    expect(await dataDir.currentTool('playwright')).toBe('0.172.0');
     const last = jobsOf(db).find(
       (j) =>
-        (j.result as { tools?: Record<string, { outcome: string }> } | null)?.tools?.['chrome-devtools-mcp']
-          ?.outcome === 'installed',
+        (j.result as { tools?: Record<string, { outcome: string }> } | null)?.tools?.playwright?.outcome ===
+        'installed',
     );
     expect((last!.result as { tools: Record<string, { outcome: string }> }).tools.claude!.outcome).toBe('present');
     // Other config changes queue nothing.

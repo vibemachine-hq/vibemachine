@@ -7,15 +7,23 @@
  * the new directory and leaves `current` alone. Sessions run the version they started with: their PATH names the
  * version directory, not `current`, and versions in use are never removed.
  */
-import { rm } from 'node:fs/promises';
+import { lstat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { managedLabels, VIBEM_LABELS, type Runtime } from '@vibem/shared';
 import type { NodeDataDir } from './data-dir.js';
 
-/** One installable tool: an npm package with its bin, optionally a post-install step and session env. */
+/** One installable tool: an npm (or PyPI via uv) package with its bin, optionally a post-install step and session env. */
 export interface ToolSpec {
   package: string;
   bin: string;
+  /**
+   * `npm` (default): `npm install -g --prefix <dir>`. `uv` (task 257): `uv tool install` of a PyPI package on a
+   * uv-managed Python inside the version dir, installed with the dir mounted at its session path (uv writes absolute
+   * paths into scripts).
+   */
+  kind?: 'npm' | 'uv';
+  /** `version` (default): `<bin> --version` must name the version; `exists`: `bin/<bin>` must exist (MCP servers). */
+  smoke?: 'version' | 'exists';
   /** One line for catalog views (`vibem tool catalog`, the setup wizard). */
   description: string;
   category: 'provider' | 'browser' | 'mcp';
@@ -71,14 +79,6 @@ export const TOOL_CATALOG = {
     postInstall: PLAYWRIGHT_POST_INSTALL,
     env: { PLAYWRIGHT_BROWSERS_PATH: '{dir}/browsers' },
   },
-  /** Needs Chromium: runs that use it get `playwright` too (the master adds it, task 288). */
-  'chrome-devtools-mcp': {
-    package: 'chrome-devtools-mcp',
-    bin: 'chrome-devtools-mcp',
-    description: 'Chrome DevTools MCP server (console, network, performance)',
-    category: 'mcp',
-    recommended: false,
-  },
 } as const satisfies Record<string, ToolSpec>;
 export type ToolName = keyof typeof TOOL_CATALOG;
 export const TOOL_NAMES = Object.keys(TOOL_CATALOG) as ToolName[];
@@ -96,12 +96,21 @@ export interface ToolRegistry {
   latest(pkg: string): Promise<string>;
 }
 
+export interface ToolInstallOptions {
+  /** Shell run after the package install (`$TOOL_DIR` = the dir as the install container sees it). */
+  postInstall?: string;
+  /** Package manager (default npm). */
+  kind?: 'npm' | 'uv';
+  /** The dir's path inside sessions (`/vibem/tools/<name>/<version>`): uv installs are mounted there. */
+  sessionDir?: string;
+}
+
 export interface ToolInstaller {
   /**
-   * Installs `pkg@version` with its bin into the npm prefix `dir` (empty, created), then runs `postInstall` (shell,
-   * `$TOOL_DIR` = `dir`) when given.
+   * Installs `pkg@version` with its bin into `dir` (empty, created; npm prefix layout, `bin/<exe>`), then runs
+   * `postInstall` when given.
    */
-  install(pkg: string, version: string, dir: string, postInstall?: string): Promise<void>;
+  install(pkg: string, version: string, dir: string, opts?: ToolInstallOptions): Promise<void>;
   /** Output of `<dir>/bin/<bin> --version`; rejects when it fails. */
   smoke(dir: string, bin: string): Promise<string>;
 }
@@ -143,8 +152,66 @@ export interface ToolManagerOptions {
   log?: (msg: string) => void;
 }
 
+/** Python of uv-installed tools (Debian's 3.11 in the run image is too old for some MCP servers, e.g. mcp-server-fetch). */
+const UV_TOOL_PYTHON = '3.12';
+
+/** Where sessions see the node's `tools/` (= `SESSION_PATHS.tools` of data-dir.ts, not imported: import cycle). */
+const SESSION_TOOLS = '/vibem/tools';
+
+/** The installable part of an MCP catalog entry (SPEC §13; task 257). */
+export interface McpInstallSpec {
+  name: string;
+  command: string | null;
+  install: { kind: string; package?: string | undefined; version?: string | undefined } | null;
+}
+
+/** Node tool name of an installed MCP server. */
+export const mcpToolName = (server: string) => `mcp-${server}`;
+
+/**
+ * The tool spec and pinned version of an MCP server with an `npx` (npm) or `uvx`/`pip` (uv) install; null for servers
+ * that need no install (`preinstalled`, remote). `docker`/`binary` installs are not supported yet.
+ */
+export function mcpToolSpec(server: McpInstallSpec): { tool: string; version: string; spec: ToolSpec } | null {
+  const install = server.install;
+  if (!install || install.kind === 'preinstalled') return null;
+  if (install.kind !== 'npx' && install.kind !== 'uvx' && install.kind !== 'pip') {
+    throw new ToolError(`MCP ${server.name}: ${install.kind} installs are not supported on nodes yet`, 'unknown_tool');
+  }
+  if (!install.package || !install.version || !server.command) {
+    throw new ToolError(
+      `MCP ${server.name}: an install needs a package, a pinned version and a command`,
+      'bad_version',
+    );
+  }
+  if (!SEMVER.test(install.version)) {
+    throw new ToolError(`MCP ${server.name}: version ${install.version} is not an exact version`, 'bad_version');
+  }
+  if (server.command.includes('/')) {
+    throw new ToolError(
+      `MCP ${server.name}: the command of an installed server is a bin name, not a path`,
+      'bad_version',
+    );
+  }
+  return {
+    tool: mcpToolName(server.name),
+    version: install.version,
+    spec: {
+      package: install.package,
+      bin: server.command,
+      kind: install.kind === 'npx' ? 'npm' : 'uv',
+      smoke: 'exists',
+      description: `MCP server ${server.name}`,
+      category: 'mcp',
+      recommended: false,
+    },
+  };
+}
+
 export class ToolManager {
   private readonly busy = new Map<string, Promise<void>>();
+  /** Specs of MCP servers installed through {@link ensureMcp} (task 257), by tool name. */
+  private readonly dynamic = new Map<string, ToolSpec>();
 
   constructor(private readonly opts: ToolManagerOptions) {}
 
@@ -171,7 +238,7 @@ export class ToolManager {
    */
   update(name: string, version?: string, keep: readonly string[] = []): Promise<ToolChange> {
     return this.exclusive(name, async () => {
-      const spec = catalog(name);
+      const spec = catalogSpec(name, this.dynamic);
       const target = version ?? (await this.opts.registry.latest(spec.package));
       const previous = (await this.opts.dataDir.currentTool(name)) ?? null;
       if (previous === target)
@@ -216,28 +283,64 @@ export class ToolManager {
     );
   }
 
+  /**
+   * Installs an MCP server's pinned version (npx → npm, uvx/pip → uv) into `tools/mcp-<name>/<version>/` unless
+   * present and makes it current (task 257). Returns the tool, version and whether it installed now; null for servers
+   * without an install.
+   */
+  async ensureMcp(server: McpInstallSpec): Promise<{ tool: string; version: string; installed: boolean } | null> {
+    const found = mcpToolSpec(server);
+    if (!found) return null;
+    const { tool, version, spec } = found;
+    if (tool in TOOL_CATALOG) throw new ToolError(`MCP tool name ${tool} clashes with the catalog`, 'unknown_tool');
+    this.dynamic.set(tool, spec);
+    return this.exclusive(
+      tool,
+      async () => {
+        const { installed } = await this.installVersion(tool, version, false);
+        if ((await this.opts.dataDir.currentTool(tool)) !== version)
+          await this.opts.dataDir.activateTool(tool, version);
+        if (installed) {
+          this.opts.log?.(`tool ${tool}: installed ${version}`);
+          await this.prune(tool, version, []);
+        }
+        return { tool, version, installed };
+      },
+      true,
+    );
+  }
+
   /** Installs `target` unless present; smoke-tests it when installed now or when `smokeExisting`. */
   private async installVersion(
     name: string,
     target: string,
     smokeExisting: boolean,
   ): Promise<{ installed: boolean; smoke: string | null }> {
-    const spec = catalog(name);
+    const spec = catalogSpec(name, this.dynamic);
     if (!SEMVER.test(target)) throw new ToolError(`invalid version ${target} for ${name}`, 'bad_version');
     const present = (await this.versions(name)).includes(target);
     if (present && !smokeExisting) return { installed: false, smoke: null };
     const dir = await this.opts.dataDir.toolVersionDir(name, target);
     if (!present) {
       try {
-        await (spec.postInstall === undefined
-          ? this.opts.installer.install(spec.package, target, dir)
-          : this.opts.installer.install(spec.package, target, dir, spec.postInstall));
+        const opts: ToolInstallOptions = {
+          ...(spec.postInstall !== undefined ? { postInstall: spec.postInstall } : {}),
+          ...(spec.kind === 'uv' ? { kind: 'uv' as const, sessionDir: `${SESSION_TOOLS}/${name}/${target}` } : {}),
+        };
+        await (Object.keys(opts).length
+          ? this.opts.installer.install(spec.package, target, dir, opts)
+          : this.opts.installer.install(spec.package, target, dir));
       } catch (err) {
         await rm(dir, { recursive: true, force: true });
         throw new ToolError(`installing ${spec.package}@${target} failed: ${message(err)}`, 'install_failed');
       }
     }
     try {
+      if (spec.smoke === 'exists') {
+        // uv links point at the session path, so only the link itself is checked here (the MCP check runs it).
+        if (!(await lstat(join(dir, 'bin', spec.bin)).catch(() => null))) throw new Error(`no bin/${spec.bin}`);
+        return { installed: !present, smoke: null };
+      }
       const smoke = (await this.opts.installer.smoke(dir, spec.bin)).trim();
       if (!smoke.includes(target)) throw new Error(`\`${spec.bin} --version\` printed "${smoke.slice(0, 200)}"`);
       return { installed: !present, smoke };
@@ -301,7 +404,7 @@ export class ToolManager {
 
   /** One change per tool at a time; `wait` queues behind a running one (run starts) instead of failing `busy`. */
   private async exclusive<T>(name: string, fn: () => Promise<T>, wait = false): Promise<T> {
-    catalog(name);
+    catalogSpec(name, this.dynamic);
     while (this.busy.has(name)) {
       if (!wait) throw new ToolError(`an update of ${name} is already running`, 'busy');
       await this.busy.get(name);
@@ -324,6 +427,12 @@ export class ToolManager {
 export function toolSessionEnv(name: string, sessionDir: string): Record<string, string> {
   const spec = (TOOL_CATALOG as Record<string, ToolSpec>)[name];
   return Object.fromEntries(Object.entries(spec?.env ?? {}).map(([k, v]) => [k, v.replaceAll('{dir}', sessionDir)]));
+}
+
+function catalogSpec(name: string, dynamic?: ReadonlyMap<string, ToolSpec>): ToolSpec {
+  const spec = dynamic?.get(name);
+  if (spec) return spec;
+  return catalog(name);
 }
 
 function catalog(name: string): ToolSpec {
@@ -387,6 +496,7 @@ export function containerToolInstaller(opts: {
     dir: string,
     readonly: boolean,
     extraEnv: Record<string, string> = {},
+    target = dir,
   ): Promise<string> => {
     const handle = await opts.runtime.start({
       runId: `tool-${name}-${Date.now().toString(36)}`,
@@ -400,7 +510,7 @@ export function containerToolInstaller(opts: {
         ...extraEnv,
       },
       cwd: '/tmp',
-      mounts: [{ source: dir, target: dir, readonly }],
+      mounts: [{ source: dir, target, readonly }],
       limits: { memoryMb: 1024, cpus: 1, pids: 512 },
       labels: {
         ...managedLabels({ kind: 'job', createdBy: 'system' }),
@@ -422,14 +532,34 @@ export function containerToolInstaller(opts: {
     }
   };
   return {
-    async install(pkg, version, dir, postInstall) {
+    async install(pkg, version, dir, o = {}) {
+      if (o.kind === 'uv') {
+        // A PyPI package as a uv tool on a uv-managed Python, all inside the version dir, mounted where sessions see
+        // it: uv writes absolute paths (venv scripts, bin links), so they must be the session's.
+        const target = o.sessionDir ?? dir;
+        const script =
+          'export UV_TOOL_DIR="$TOOL_DIR/uv" UV_TOOL_BIN_DIR="$TOOL_DIR/bin" UV_PYTHON_INSTALL_DIR="$TOOL_DIR/python" ' +
+          'UV_CACHE_DIR=/tmp/uv-cache UV_LINK_MODE=copy UV_PYTHON_PREFERENCE=only-managed\n' +
+          `uv tool install --python ${UV_TOOL_PYTHON} "$TOOL_PKG"\n` +
+          'chmod -R a+rX "$TOOL_DIR"' +
+          (o.postInstall ? `\n${o.postInstall}` : '');
+        await run(
+          'install',
+          ['sh', '-euc', script],
+          dir,
+          false,
+          { TOOL_DIR: target, TOOL_PKG: `${pkg}==${version}` },
+          target,
+        );
+        return;
+      }
       const npm = ['npm', 'install', '-g', '--prefix', dir, '--no-audit', '--no-fund', `${pkg}@${version}`];
-      if (postInstall === undefined) {
+      if (o.postInstall === undefined) {
         await run('install', npm, dir, false);
         return;
       }
       // npm, then the post-install step in the same container (e.g. Playwright's browser download).
-      const script = `npm install -g --prefix "$TOOL_DIR" --no-audit --no-fund "$TOOL_PKG"\n${postInstall}`;
+      const script = `npm install -g --prefix "$TOOL_DIR" --no-audit --no-fund "$TOOL_PKG"\n${o.postInstall}`;
       await run('install', ['sh', '-euc', script], dir, false, { TOOL_DIR: dir, TOOL_PKG: `${pkg}@${version}` });
     },
     smoke(dir, bin) {

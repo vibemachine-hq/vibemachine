@@ -31,7 +31,13 @@ export {
   type SessionData,
   type SessionDataInput,
 } from './data-dir.js';
-export { checkMcpServer, type McpCheckOptions, type McpCheckResult, type McpCheckTarget } from './mcp-check.js';
+export {
+  checkMcpServer,
+  checkOnNode,
+  type McpCheckOptions,
+  type McpCheckResult,
+  type McpCheckTarget,
+} from './mcp-check.js';
 export { JoinError, joinMaster, nodeChannelUrl, type JoinOptions } from './join.js';
 export { basicHeartbeat, MetricsCollector, realProbe, type MetricsOptions, type MetricsProbe } from './metrics.js';
 export { loadNodeConfig, saveNodeConfig, nodeConfigPath, nodeSpoolDir, type NodeConfig } from './config.js';
@@ -118,6 +124,8 @@ export {
   compareVersions,
   containerToolInstaller,
   KEEP_PREVIOUS,
+  mcpToolName,
+  mcpToolSpec,
   npmRegistry,
   RECOMMENDED_TOOLS,
   sortVersions,
@@ -130,6 +138,7 @@ export {
   type ToolManagerOptions,
   type ToolRegistry,
   type ToolSpec,
+  type McpInstallSpec,
   type ToolState,
 } from './tools.js';
 export {

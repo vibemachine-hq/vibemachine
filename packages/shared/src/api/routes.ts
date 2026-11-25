@@ -1097,6 +1097,19 @@ export const routes = defineRoutes({
     body: McpCheckRequest,
     response: McpCheckList,
   },
+  installMcp: {
+    method: 'POST',
+    path: '/mcp/:name/install',
+    summary:
+      "Install an MCP server's pinned version (install.kind npx → npm, uvx/pip → uv) into tools/mcp-<name>/<version> " +
+      'on one node or every connected node, then check it there; runs as an mcp_install job (task 257)',
+    tags: ['mcp'],
+    scopes: [O],
+    params: z.object({ name: NonEmptyString }),
+    body: McpCheckRequest,
+    response: JobAccepted,
+    status: 202,
+  },
   getMcpChecks: {
     method: 'GET',
     path: '/mcp/:name/checks',
