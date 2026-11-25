@@ -461,6 +461,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   union `none|minimal|low|medium|high|xhigh|max|ultra`; each adapter validates its own subset (Claude `low`…`max`,
   Codex `none`…`ultra`, `minimal` kept as an alias of `none`). Codex usage now reports `cache_write_input_tokens`,
   normalised into `cache_write` (subtracted from input like cache reads).
+- 2026-11-25 (tasks 267/268, runs on nodes): `POST /projects/:id/runs` places a manual run itself (explicit node, else
+  the first ready, connected node that accepts runs and has a usable account) — the M3 scheduler will reuse
+  `RunService.place`. Node protocol **7** adds `run.start`/`run.stop` (master → node) and `run.status`/`run.exit`
+  (node → master). `run.start` carries **no secrets**: the run token (`VIBEM_TOKEN`, minted per `secrets.request`,
+  older tokens of the run revoked), the account credential and vault secrets travel only in `secrets.result`, so the
+  TLS/loopback rule of task 214 covers them too. The node decides the outcome (`succeeded` = exit 0 and no failed
+  result; a limit event → `limited`; a stop → `stopped` with the owner's reason; OOM/auth failures → `failed` with
+  the reason). Until the harness prompts (task 44) the prompt is the task title/description or "pick the next task".
+  Not yet: git credentials for clone/push and post-run commits/push (task 269), MCP config in runs, resume.
 - 2026-11-25 (task 227): the `vibem` CLI ships as an esbuild bundle (`packages/cli/dist/bundle/main.mjs`, ~140 KB, all
   workspace code inlined from sources) behind a tiny `vibem.mjs` that enables Node's compile cache
   (`$XDG_CACHE_HOME/vibem/compile-cache`) before importing it. The CLI imports runtime code only from the new zod-free
