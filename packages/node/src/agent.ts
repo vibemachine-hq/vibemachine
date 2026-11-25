@@ -45,6 +45,8 @@ export interface NodeAgentOptions {
   /** First reconnect delay (default 1 s), doubled per failed attempt up to `maxBackoffMs` (default 30 s). */
   initialBackoffMs?: number;
   maxBackoffMs?: number;
+  /** A handshake that has not opened after this long counts as failed (default 15 s). */
+  connectTimeoutMs?: number;
   /** 0..1, for the ±20 % jitter (default Math.random). */
   random?: () => number;
   log?: (msg: string) => void;
@@ -57,6 +59,7 @@ export class NodeAgent {
   private ws: WebSocketLike | undefined;
   private heartbeatTimer: NodeJS.Timeout | undefined;
   private reconnectTimer: NodeJS.Timeout | undefined;
+  private connectTimer: NodeJS.Timeout | undefined;
   private attempt = 0;
   private _state: AgentState = 'idle';
   /** Node id from the last `welcome`. */
@@ -111,24 +114,43 @@ export class NodeAgent {
       return;
     }
     this.ws = ws;
-    ws.onopen = () => this.send({ type: 'hello', ...this.opts.hello() });
-    ws.onmessage = (ev) => this.onMessage(ws, ev.data);
-    ws.onerror = () => {
-      // `close` follows and handles the reconnect.
-    };
-    ws.onclose = (ev) => {
+    // Each socket ends exactly once: by `close`, by an `error` before it opened (Node 22's WebSocket fires `error`
+    // but never `close` when the handshake fails — the socket stays CONNECTING), or by the handshake timeout.
+    const ended = (code: number, reason: string) => {
       if (this.ws !== ws) return;
       this.ws = undefined;
       this.clearTimers();
       if (this._state === 'stopped') return;
-      if (ev.code === NODE_WS_CLOSE.protocolMismatch) {
-        this.opts.log?.(`master refused the node: ${ev.reason || 'protocol mismatch'} — update the node`);
+      if (code === NODE_WS_CLOSE.protocolMismatch) {
+        this.opts.log?.(`master refused the node: ${reason || 'protocol mismatch'} — update the node`);
         this.setState('incompatible');
         return;
       }
-      this.opts.log?.(`disconnected (${ev.code}${ev.reason ? ` ${ev.reason}` : ''})`);
+      this.opts.log?.(`disconnected (${code}${reason ? ` ${reason}` : ''})`);
       this.scheduleReconnect();
     };
+    const abandon = (reason: string) => {
+      ended(1006, reason);
+      try {
+        ws.close();
+      } catch {
+        // already closing
+      }
+    };
+    this.connectTimer = setTimeout(() => {
+      if (ws.readyState !== OPEN) abandon('connect timeout');
+    }, this.opts.connectTimeoutMs ?? 15_000);
+    ws.onopen = () => {
+      if (this.connectTimer) clearTimeout(this.connectTimer);
+      this.connectTimer = undefined;
+      this.send({ type: 'hello', ...this.opts.hello() });
+    };
+    ws.onmessage = (ev) => this.onMessage(ws, ev.data);
+    ws.onerror = () => {
+      // After open, `close` follows and handles the reconnect; before open it may never come.
+      if (ws.readyState !== OPEN) abandon('connect failed');
+    };
+    ws.onclose = (ev) => ended(ev.code, ev.reason);
   }
 
   private onMessage(ws: WebSocketLike, data: unknown): void {
@@ -183,7 +205,9 @@ export class NodeAgent {
   private clearTimers(): void {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    if (this.connectTimer) clearTimeout(this.connectTimer);
     this.heartbeatTimer = undefined;
     this.reconnectTimer = undefined;
+    this.connectTimer = undefined;
   }
 }

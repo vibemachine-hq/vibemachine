@@ -93,16 +93,20 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     });
     agent.start();
     io.onAgent?.(agent);
+    // This timer is deliberately *not* unref'd: it keeps the daemon alive while the master is unreachable. Node's
+    // WebSocket (undici) does not hold the event loop during a failing handshake, so without it the process ended
+    // with "unsettled top-level await" (exit 13) on the first failed connect (task 30, testing session 11).
+    let check: NodeJS.Timeout | undefined;
     const incompatible = new Promise<void>((resolve) => {
-      const check = setInterval(() => {
-        if (agent.state === 'incompatible') {
-          clearInterval(check);
-          resolve();
-        }
+      check = setInterval(() => {
+        if (agent.state === 'incompatible') resolve();
       }, 500);
-      check.unref();
     });
-    await Promise.race([io.stopSignal ?? new Promise<void>(() => undefined), incompatible]);
+    try {
+      await Promise.race([io.stopSignal ?? new Promise<void>(() => undefined), incompatible]);
+    } finally {
+      clearInterval(check);
+    }
     const code = agent.state === 'incompatible' ? 1 : 0;
     agent.stop();
     return code;
