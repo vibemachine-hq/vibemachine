@@ -673,7 +673,9 @@ reports tokens used; the prompt preview shows them.
 Every version of tasks, milestones, config layers, prompt blocks/options, skills, MCP entries, automations,
 environments and project settings is kept (`entity_history {entity, id, version, data, actor, event_seq, at}`,
 written in the same transaction as the change). API/CLI/MCP/UI: history list, diff between versions, **revert to a
-version** (a new version, never destructive) and **undo by actor/time range** (e.g. "undo everything controller X
+version** (a new version, never destructive; a task's status is not written back directly but moved through the
+state actions with their side effects — reopen/block/cancel/done when legal, otherwise the current status stays;
+`If-Match` applies) and **undo by actor/time range** (e.g. "undo everything controller X
 changed in the last 10 minutes", with preview). Retention configurable (default keep all for config/prompts, 90 days
 for tasks).
 

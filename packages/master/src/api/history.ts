@@ -19,13 +19,14 @@ export function registerHistoryRoutes(
   registerRoute(api, routes.diffHistory, deps, ({ query, principal }) =>
     history.diff(query.entity, query.id, query.from, query.to, grantOf(principal)),
   );
-  registerRoute(api, routes.revertHistory, deps, ({ body, principal }) =>
+  registerRoute(api, routes.revertHistory, deps, ({ body, principal, ifMatch }) =>
     history.revert(
       body.entity,
       body.id,
       body.version,
       grantOf(principal),
       tasks.actorFor(grantOf(principal), actorOf(principal)),
+      ifMatch,
     ),
   );
   registerRoute(api, routes.undoHistory, deps, ({ body, principal }) =>

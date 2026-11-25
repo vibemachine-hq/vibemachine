@@ -13,9 +13,31 @@ import type {
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
-import { HttpError } from '../errors.js';
+import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { TaskActor, TaskService } from '../tasks/index.js';
+
+type TaskAction = Parameters<TaskService['act']>[1];
+
+/**
+ * The state action that moves a task back to a reverted status, when there is a legal one for the owner/controller.
+ * Statuses only a run reaches (in_progress, review, verified) are never restored: the current status stays.
+ */
+function taskStatusAction(from: string, to: unknown): TaskAction | undefined {
+  if (from === to) return undefined;
+  switch (to) {
+    case 'ready':
+      return 'reopen';
+    case 'blocked':
+      return 'block';
+    case 'cancelled':
+      return 'cancel';
+    case 'done':
+      return 'done';
+    default:
+      return undefined;
+  }
+}
 
 type Repos = Pick<Repositories, 'history' | 'tasks' | 'projects' | 'milestones' | 'config'>;
 
@@ -25,14 +47,17 @@ export interface HistoryServiceOptions {
   events?: EventBus;
 }
 
-/** Fields a revert restores per entity (identity, keys, creation data and bookkeeping are kept). */
+/**
+ * Fields a revert restores per entity (identity, keys, creation data and bookkeeping are kept). A task's status and
+ * its state bookkeeping (attempts, started/done timestamps, waiting_on) are not written directly: the status moves
+ * through the state actions with their side effects (inbox items), see `taskStatusAction` (bug 189).
+ */
 const RESTORED: Record<HistoryEntity, readonly string[]> = {
   task: [
     'title',
     'description',
     'acceptance',
     'type',
-    'status',
     'priority',
     'milestone_id',
     'parent_id',
@@ -42,13 +67,9 @@ const RESTORED: Record<HistoryEntity, readonly string[]> = {
     'requirements',
     'model_override',
     'owner_review',
-    'attempts',
     'max_attempts',
     'handoff',
     'assumptions',
-    'waiting_on',
-    'started_at',
-    'done_at',
   ],
   project: ['name', 'description', 'status', 'priority', 'config_overrides', 'definition_of_done'],
   milestone: ['title', 'acceptance', 'order', 'status'],
@@ -129,13 +150,36 @@ export class HistoryService {
     return rec;
   }
 
-  revert(entity: HistoryEntity, ref: string, version: number, grant: Grant | null, who: TaskActor): HistoryEntry {
+  /** Applies `version` as a new version; `ifMatch` (SPEC §17.1) is checked against the current entity. */
+  revert(
+    entity: HistoryEntity,
+    ref: string,
+    version: number,
+    grant: Grant | null,
+    who: TaskActor,
+    ifMatch?: number[],
+  ): HistoryEntry {
     const { id } = this.resolve(entity, ref, grant);
     const target = this.version(entity, id, version);
     return this.atomic(() => {
+      const current = this.current(entity, id);
+      if (current) checkVersion(current, ifMatch);
       this.apply(entity, id, target.data, who, `reverted to version ${version}`);
       return this.repos.history.list(entity, id, 1)[0] as HistoryEntry;
     });
+  }
+
+  private current(entity: HistoryEntity, id: string): { version: number } | undefined {
+    switch (entity) {
+      case 'task':
+        return this.repos.tasks.get(id);
+      case 'project':
+        return this.repos.projects.get(id);
+      case 'milestone':
+        return this.repos.milestones.get(id);
+      case 'config':
+        return this.repos.config.get();
+    }
   }
 
   /** Writes a snapshot's restorable fields as a new version and announces it. */
@@ -168,6 +212,10 @@ export class HistoryService {
           data: { task: updated, fields: Object.keys(values), reverted: true },
         });
         if (ev) this.repos.history.linkEvent('task', id, ev.seq);
+        const action = taskStatusAction(updated.status, data.status);
+        if (action && this.opts.tasks.canAct(updated, action, who)) {
+          this.opts.tasks.act(updated, action, who, `${why} (status ${String(data.status)})`);
+        }
         return;
       }
       case 'project': {

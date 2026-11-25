@@ -243,12 +243,23 @@ export class TaskService {
     if (deleted) this.repos.history?.linkEvent('task', task.id, deleted.seq);
   }
 
+  /** Whether `act` would accept the move from the task's current status (role and transition rules). */
+  canAct(task: Task, action: TaskAction, who: TaskActor): boolean {
+    try {
+      this.checkAction(task, action, who);
+      return true;
+    } catch (err) {
+      if (err instanceof HttpError) return false;
+      throw err;
+    }
+  }
+
   /** Status action (SPEC §4.3). Throws 403 for actions the caller's role may not take, 409 for illegal moves. */
   act(task: Task, action: TaskAction, who: TaskActor, note?: string): Task {
     return this.atomic(() => this.doAct(task, action, who, note));
   }
 
-  private doAct(task: Task, action: TaskAction, who: TaskActor, note?: string): Task {
+  private checkAction(task: Task, action: TaskAction, who: TaskActor): void {
     if (who.kind === 'run') {
       const allowed = RUN_ACTIONS[who.mode === 'test' ? 'test' : 'dev'];
       if (!allowed.includes(action)) {
@@ -264,6 +275,11 @@ export class TaskService {
     if (action === 'done' && !privileged && (from === 'verified' || task.owner_review)) {
       throw new HttpError(409, 'invalid_transition', `${task.key} needs owner review: use verify`, { from, action });
     }
+  }
+
+  private doAct(task: Task, action: TaskAction, who: TaskActor, note?: string): Task {
+    this.checkAction(task, action, who);
+    const from = task.status;
 
     const now = new Date().toISOString();
     const created: InboxItem[] = [];

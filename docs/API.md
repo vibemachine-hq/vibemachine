@@ -196,7 +196,7 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | GET | /openapi.json (OpenAPI 3.1 of this API) | any | — |
 | GET | /history?entity=task\|project\|milestone\|config&id= (versions newest first: `{seq, entity, entity_id, project_id, version, op, data, actor, event_seq, at}`) | O C | `vibem history <entity> <id>` |
 | GET | /history/diff?entity&id&from&to → `{from, to, changes:[{field, from, to}]}` | O C | `vibem history diff` |
-| POST | /history/revert `{entity, id, version}` → the new version (old content applied as a new version; deleted entities → 409) | O C | `vibem history revert` |
+| POST | /history/revert `{entity, id, version}` → the new version (old content applied as a new version; a task's status moves only via its state actions — ready/blocked/cancelled/done, else it stays; `If-Match` on the current version; deleted entities → 409) | O C | `vibem history revert` |
 | POST | /history/undo `{actor, since, until?, dry_run? (default true)}` → `{dry_run, items:[{entity, entity_id, action: revert\|delete\|skip, to_version?, reason?, applied}]}` | O C(global) | `vibem history undo` |
 | GET | /metrics (Prometheus text 0.0.4: HTTP requests/latency by route template, tasks and runs by status, usage tokens/cost by provider+model, outbox last seq + lag per consumer, process uptime/RSS) | O C(global) | — |
 | GET | /auth/me → `{setup_required, authenticated, via, scope, expires_at}` | any | `vibem status` |
