@@ -93,6 +93,33 @@ export class DockerEngine {
     return Buffer.concat(out).toString('utf8');
   }
 
+  /**
+   * Runs a short command in a running container and returns its stdout (`POST /containers/{id}/exec` + start;
+   * task 183). Output beyond `maxBytes` is dropped; stderr is ignored.
+   */
+  async exec(id: string, cmd: readonly string[], opts: { user?: string; maxBytes?: number } = {}): Promise<string> {
+    const created = await this.json<{ Id: string }>('POST', `/containers/${encodeURIComponent(id)}/exec`, {
+      AttachStdout: true,
+      AttachStderr: false,
+      Cmd: cmd,
+      ...(opts.user ? { User: opts.user } : {}),
+    });
+    const res = await this.raw('POST', `/exec/${created.Id}/start`, JSON.stringify({ Detach: false, Tty: false }), {
+      'content-type': 'application/json',
+    });
+    const max = opts.maxBytes ?? 1024 * 1024;
+    const out: Buffer[] = [];
+    let size = 0;
+    const decoder = new FrameDecoder((stream, payload) => {
+      if (stream !== 'stdout' || size >= max) return;
+      out.push(payload.subarray(0, max - size));
+      size += Math.min(payload.length, max - size);
+    });
+    for await (const c of res) decoder.push(c as Buffer);
+    if ((res.statusCode ?? 500) >= 400) throw new DockerApiError(res.statusCode ?? 500, `exec: failed`);
+    return Buffer.concat(out).toString('utf8');
+  }
+
   /** Hijacked attach stream (stdin + multiplexed output). Call before `start` so no output is missed. */
   attach(id: string, stdin: boolean): Promise<Duplex> {
     return new Promise((resolve, reject) => {

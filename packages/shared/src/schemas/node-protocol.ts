@@ -14,7 +14,8 @@
  * credit-based flow control (`tunnel.ack`: the receiver consumed that many bytes; a sender keeps at most
  * `TUNNEL_WINDOW` unacknowledged bytes in flight per stream). Protocol 6 adds the disk GC (task 132, SPEC §4.7.1):
  * master → node `disk.gc {request_id, target_mb, dry_run, projects, active_runs}` answered by `command.result` with
- * the GC result, and `mcp.check {request_id, server}` (task 137) answered by `command.result` with the check result.
+ * the GC result, `mcp.check {request_id, server}` (task 137) answered by `command.result` with the check result, and
+ * `run.monitor {request_id, run_id}` (task 183) answered by `command.result` with a `RunMonitorSnapshot`.
  */
 import { z } from 'zod';
 import { LINE_CONTROL_CHARS, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
@@ -259,6 +260,14 @@ export const NodeMcpCheckMessage = z.object({
 });
 export type NodeMcpCheckMessage = z.infer<typeof NodeMcpCheckMessage>;
 
+/** Master → node (protocol 6, task 183): what the run is doing right now (processes, ports, child containers). */
+export const NodeRunMonitorMessage = z.object({
+  type: z.literal('run.monitor'),
+  request_id: z.string().min(1).max(64),
+  run_id: Ulid,
+});
+export type NodeRunMonitorMessage = z.infer<typeof NodeRunMonitorMessage>;
+
 /** Node → master: the outcome of a node command (`accounts.wipe`: `{removed: [ids], busy: [ids]}`). */
 export const NodeCommandResultMessage = z.object({
   type: z.literal('command.result'),
@@ -382,6 +391,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeAccountsWipeMessage,
   NodeDiskGcMessage,
   NodeMcpCheckMessage,
+  NodeRunMonitorMessage,
   TunnelOpenMessage,
   TunnelDataMessage,
   TunnelEndMessage,

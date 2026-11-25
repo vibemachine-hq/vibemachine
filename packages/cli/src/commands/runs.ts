@@ -1,5 +1,6 @@
-// Run commands (API.md "Runs"). Task 39: `vibem run log` prints a run's transcript; the rest arrives with task 42.
-import type { RunTranscript } from '@vibem/shared';
+// Run commands (API.md "Runs"). Task 39: `vibem run log` prints a run's transcript; task 183: `vibem run top`; the
+// rest arrives with task 42.
+import type { RunMonitor, RunTranscript } from '@vibem/shared';
 import type { Command } from '../command.js';
 import { oneLine } from '../output.js';
 
@@ -33,7 +34,56 @@ export function eventLine(seq: number, ev: Ev): string {
   }
 }
 
+/** `1h02m`, `3m05s`, `42s`. */
+function duration(s: number): string {
+  if (s >= 3600) return `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
+  if (s >= 60) return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s`;
+  return `${s}s`;
+}
+
+/** `vibem run top` text: header, agent line, process table (background jobs marked), ports, child containers. */
+export function monitorLines(m: RunMonitor, now = Date.now()): string[] {
+  const c = m.container;
+  const out = [
+    `run ${m.run_id} on ${m.node_name}  ${m.status}` +
+      (c
+        ? `  container ${c.state}${c.memory_mb !== null ? `, ${c.memory_mb}${c.memory_limit_mb ? `/${c.memory_limit_mb}` : ''} MB` : ''}${c.pids !== null ? `, ${c.pids} pids` : ''}`
+        : ''),
+  ];
+  const tool = m.agent.last_tool;
+  out.push(
+    `agent: ${tool ? `last tool ${tool.name} (${duration(Math.max(0, Math.round((now - Date.parse(tool.at)) / 1000)))} ago)` : 'no tool calls yet'}` +
+      (m.agent.subagent_calls ? `, ${m.agent.subagent_calls} subagent calls` : ''),
+  );
+  if (m.error) out.push(`error: ${m.error}`);
+  if (m.processes.length) {
+    out.push('PID     PPID    CPU%   RSS MB  TIME     CMD');
+    for (const p of m.processes) {
+      out.push(
+        `${String(p.pid).padEnd(8)}${String(p.ppid).padEnd(8)}${String(p.cpu_pct).padEnd(7)}${String(p.rss_mb).padEnd(8)}${duration(p.elapsed_s).padEnd(9)}${p.background ? '[bg] ' : ''}${cut(oneLine(p.cmd), 120)}`,
+      );
+    }
+  }
+  const preview = new Map(m.previews.map((p) => [p.port, p.path]));
+  for (const p of m.ports) {
+    out.push(
+      `port ${p.port} on ${p.address}${p.pid !== null ? ` (pid ${p.pid})` : ''}${preview.has(p.port) ? `  preview ${preview.get(p.port)}` : ''}`,
+    );
+  }
+  for (const ch of m.children) out.push(`child ${ch.name}  ${ch.image}  ${ch.state}${ch.kind ? `  ${ch.kind}` : ''}`);
+  return out;
+}
+
 export const runCommands: Command[] = [
+  {
+    path: ['run', 'top'],
+    summary: 'what an active run is doing now: processes, background jobs, ports (preview links), child containers',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const m = await ctx.call('getRunMonitor', { params: { id: ctx.arg('id') as string } });
+      ctx.print(m, () => monitorLines(m));
+    },
+  },
   {
     path: ['run', 'log'],
     summary: 'print the transcript of a run (normalised events; --raw for the provider output lines)',

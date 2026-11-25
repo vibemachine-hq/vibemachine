@@ -105,3 +105,11 @@ export {
   type GcStep,
   type ProjectDiskState,
 } from './disk.js';
+export {
+  PROC_SCRIPT,
+  RunMonitor,
+  parseProcSnapshot,
+  type MonitorEngine,
+  type ProcSnapshot,
+  type RunMonitorOptions,
+} from './run-monitor.js';

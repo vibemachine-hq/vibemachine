@@ -24,13 +24,21 @@ import {
 import type { TunnelResolver } from './tunnel.js';
 import { checkMcpServer, type McpCheckResult, type McpCheckTarget } from './mcp-check.js';
 import { DockerRuntime } from './docker/runtime.js';
+import { RunMonitor, type MonitorEngine } from './run-monitor.js';
 import { RUN_BASE_IMAGE } from './images.js';
 
 /** The agent options every node sets; the rest (master, token, hello, heartbeat, spool, logging) is per caller. */
 export type NodeCapabilityOptions = Required<
   Pick<
     NodeAgentOptions,
-    'inventory' | 'dockerActions' | 'tunnel' | 'wipeAccounts' | 'diskGc' | 'mcpCheck' | 'allowInsecureSecrets'
+    | 'inventory'
+    | 'dockerActions'
+    | 'tunnel'
+    | 'wipeAccounts'
+    | 'diskGc'
+    | 'mcpCheck'
+    | 'runMonitor'
+    | 'allowInsecureSecrets'
   >
 >;
 
@@ -42,6 +50,7 @@ export const NODE_CAPABILITIES = [
   'wipeAccounts',
   'diskGc',
   'mcpCheck',
+  'runMonitor',
   'allowInsecureSecrets',
 ] as const;
 
@@ -58,11 +67,14 @@ export interface NodeCapabilitiesInput {
   diskDocker?: DiskDocker;
   /** MCP checks (tests); default: stdio servers in the run image through the Docker runtime. */
   mcpCheck?: (server: McpCheckTarget) => Promise<McpCheckResult>;
+  /** Run monitor engine (tests); default: the local Docker engine. */
+  monitorEngine?: MonitorEngine;
 }
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
   const engine = (timeoutMs: number) => new DockerEngine({ timeoutMs });
   const inventoryEngine = input.inventory ? undefined : engine(10_000);
+  const monitor = new RunMonitor(input.monitorEngine ?? engine(15_000));
   return {
     inventory: input.inventory ?? (() => collectInventory(inventoryEngine!)),
     dockerActions: input.dockerActions ?? dockerActions(engine(60_000)),
@@ -83,6 +95,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
           image: RUN_BASE_IMAGE,
           timeoutMs: 60_000,
         })),
+    runMonitor: (runId) => monitor.snapshot(runId),
     allowInsecureSecrets: /^(?:1|true|yes)$/i.test(input.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
   };
 }

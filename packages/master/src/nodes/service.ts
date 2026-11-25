@@ -24,6 +24,7 @@ import {
   PROTOCOL_VERSION,
   DISK_GC_TARGET,
   NodeDiskGcResult,
+  RunMonitorSnapshot,
   effectiveNodeResources,
   nodeResourceProblems,
   type NodePatch,
@@ -110,6 +111,8 @@ export const DOCKER_ACTIONS_PROTOCOL = 4;
 export const SECRETS_PROTOCOL = 5;
 /** How long the master waits for a `docker.result` (stop/restart wait up to 10 s for the container). */
 export const DOCKER_ACTION_TIMEOUT_MS = 60_000;
+/** `docker exec` + stats of a busy run. */
+export const RUN_MONITOR_TIMEOUT_MS = 20_000;
 /** An MCP check may install nothing but still starts a container. */
 export const MCP_CHECK_TIMEOUT_MS = 90_000;
 /** `du` and image removal on a big node take a while. */
@@ -311,6 +314,28 @@ export class NodeService {
       ms: typeof r.ms === 'number' ? Math.max(0, Math.round(r.ms)) : 0,
       error: typeof r.error === 'string' ? r.error.slice(0, 2000) : null,
     };
+  }
+
+  /** `run.monitor` on the run's node (protocol 6, task 183). */
+  async runMonitor(nodeId: string, runId: string): Promise<RunMonitorSnapshot> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      DISK_GC_PROTOCOL,
+      'the run monitor',
+      RUN_MONITOR_TIMEOUT_MS,
+      (request_id) => ({ type: 'run.monitor', request_id, run_id: runId }),
+    );
+    if (!res.ok && res.error?.code === 'unsupported') {
+      throw HttpError.conflict(res.error.message, { reason: 'node_unsupported' });
+    }
+    if (!res.ok) {
+      throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not read the run', {
+        reason: res.error?.code ?? 'failed',
+      });
+    }
+    const parsed = RunMonitorSnapshot.safeParse(res.result);
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid run monitor snapshot');
+    return parsed.data;
   }
 
   /** Did the node's channel arrive over TLS or loopback (task 214)? */

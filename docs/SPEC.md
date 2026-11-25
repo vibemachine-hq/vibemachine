@@ -960,6 +960,14 @@ The owner can see **everything a run has started right now** and control it by h
   - **steer**: send a message into the running unattended session (stream-json input) — e.g. "skip the e2e suite",
     "focus on task 42" — without takeover; the agent sees it as an owner note at its next turn;
   - close a browser session, open a terminal attached to the run (read-only unless takeover).
+- Implemented (task 183, monitor backend): node protocol 6 `run.monitor`; the node reads `/proc` inside the run
+  container with one `docker exec` of a POSIX sh script (no tools needed in the image) — process tree with CPU %, RSS,
+  runtime and command line, listening TCP ports mapped to their process via socket inodes — plus the container's
+  memory/PIDs and the run's child containers from the Engine API. Processes re-parented to the container's init
+  (other than the agent CLI) are flagged `background`. The master adds the last tool call and subagent (`Task`/`Agent`)
+  calls from the transcript and preview links for ports in `preview.ports`: `GET /runs/:id/monitor`, `vibem run top`.
+  Not yet: pushing snapshots as live events (the UI polls; M4), browser sessions (§14.1), open files and disk written
+  per process, manual control (tasks 247 and later).
 
 ### 17.30 Node data directory: tools, accounts, configs (owner 2026-11-25)
 Each node has one **read-write data directory** (`VIBEM_NODE_DATA`, default `/var/lib/vibemachine/node`, a named

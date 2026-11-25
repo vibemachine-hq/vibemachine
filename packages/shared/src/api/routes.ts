@@ -42,6 +42,7 @@ import { Repo, RepoCreate, RepoPatch } from '../schemas/repo.js';
 import {
   Run,
   RunListQuery,
+  RunMonitor,
   RunStart,
   RunSummary,
   RunTranscript,
@@ -870,6 +871,17 @@ export const routes = defineRoutes({
     params: IdParams,
     query: RunTranscriptQuery,
     response: RunTranscript,
+  },
+  getRunMonitor: {
+    method: 'GET',
+    path: '/runs/:id/monitor',
+    summary:
+      'What an active run is doing right now: processes, background jobs, listening ports (with preview links), ' +
+      'child containers, container memory, and the last tool call from the transcript (SPEC §17.29, task 183)',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    response: RunMonitor,
   },
   startRun: {
     method: 'POST',

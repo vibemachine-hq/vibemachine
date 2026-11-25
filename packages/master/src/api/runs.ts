@@ -1,11 +1,60 @@
-import { routes } from '@vibem/shared';
+import { API_PREFIX, resolveConfig, routes, type ConfigOverrides, type RunMonitor } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
+import type { Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { NodeService } from '../nodes/index.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { UsageService } from '../usage/index.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
-/** Run routes implemented so far: the transcript (task 39). The rest of `/runs` arrives with task 42. */
-export function registerRunRoutes(api: FastifyInstance, deps: RegisterDeps, transcripts: TranscriptService): void {
+const ACTIVE = new Set(['starting', 'running']);
+
+/**
+ * `GET /runs/:id/monitor` (SPEC §17.29, task 183): the node's snapshot of an active run merged with the transcript's
+ * view of the agent, plus preview links for listening ports in the project's `preview.ports`.
+ */
+export async function runMonitor(
+  repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'nodes'>,
+  nodes: Pick<NodeService, 'runMonitor'>,
+  transcripts: Pick<TranscriptService, 'activity'>,
+  runId: string,
+): Promise<RunMonitor> {
+  const run = repos.runs.get(runId);
+  if (!run) throw HttpError.notFound('run not found');
+  if (!ACTIVE.has(run.status) || !run.node_id) {
+    throw HttpError.conflict(`run ${run.id} is ${run.status}; the monitor needs an active run`, {
+      reason: 'run_not_active',
+    });
+  }
+  const node = repos.nodes.get(run.node_id);
+  const snapshot = await nodes.runMonitor(run.node_id, run.id);
+  const project = repos.projects.get(run.project_id);
+  const allowed = resolveConfig({
+    global: (repos.config.get()?.data ?? {}) as ConfigOverrides,
+    project: (project?.config_overrides ?? {}) as ConfigOverrides,
+  }).config.preview.ports;
+  const ports = [...new Set(snapshot.ports.map((p) => p.port))].filter((p) => allowed.includes(p));
+  return {
+    ...snapshot,
+    node_id: run.node_id,
+    node_name: node?.name ?? run.node_id,
+    status: run.status,
+    agent: transcripts.activity(run.id),
+    previews: ports.map((port) => ({ port, path: `${API_PREFIX}/preview/${run.id}/${port}/` })),
+  };
+}
+
+/** Run routes implemented so far: transcript (task 39) and monitor (task 183). The rest of `/runs` arrives with 42. */
+export function registerRunRoutes(
+  api: FastifyInstance,
+  deps: RegisterDeps & { repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'nodes'> },
+  transcripts: TranscriptService,
+  nodes?: NodeService,
+): void {
+  registerRoute(api, routes.getRunMonitor, deps, ({ params }) => {
+    if (!nodes) throw new HttpError(503, 'unavailable', 'this master has no nodes');
+    return runMonitor(deps.repos, nodes, transcripts, params.id);
+  });
   registerRoute(api, routes.getRunTranscript, deps, ({ params, query }) =>
     transcripts.read(params.id, {
       ...(query.format ? { format: query.format } : {}),

@@ -412,7 +412,7 @@ export async function buildApp({
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
       if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService, bus);
       if (db && nodeService) await registerPreviewRoutes(api, { repos: db.repos }, nodeService);
-      if (db && transcriptService) registerRunRoutes(api, { repos: db.repos }, transcriptService);
+      if (db && transcriptService) registerRunRoutes(api, { repos: db.repos }, transcriptService, nodeService);
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);
       if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService);
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);

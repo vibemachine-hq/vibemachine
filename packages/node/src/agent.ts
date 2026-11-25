@@ -23,6 +23,7 @@ import { nodeChannelUrl } from './join.js';
 import type { TranscriptSpool } from './spool.js';
 import { TunnelHandler, type TunnelResolver } from './tunnel.js';
 import type { GcInput, GcResult } from './disk.js';
+import type { RunMonitorSnapshot } from '@vibem/shared';
 import type { McpCheckResult, McpCheckTarget } from './mcp-check.js';
 
 /** The part of the WHATWG WebSocket the agent uses (Node's global WebSocket, or a fake in tests). */
@@ -72,6 +73,8 @@ export interface NodeAgentOptions {
   dockerActions?: DockerActionHandler;
   /** `accounts.wipe` (protocol 5, task 214): removes node-local account logins; without it answered `unsupported`. */
   wipeAccounts?: () => Promise<{ removed: string[]; busy: string[] }>;
+  /** `run.monitor` (protocol 6, task 183): a snapshot of what a run is doing; without it `unsupported`. */
+  runMonitor?: (runId: string) => Promise<RunMonitorSnapshot>;
   /** `mcp.check` (protocol 6, task 137): starts an MCP server and lists its tools; without it `unsupported`. */
   mcpCheck?: (server: McpCheckTarget) => Promise<McpCheckResult>;
   /** `disk.gc` (protocol 6, task 132): frees disk in the SPEC §4.7.1 order; without it answered `unsupported`. */
@@ -255,6 +258,12 @@ export class NodeAgent {
     }
     if (msg.type === 'accounts.wipe') {
       void this.command(ws, msg.request_id, this.opts.wipeAccounts, 'this node has no account store');
+      return;
+    }
+    if (msg.type === 'run.monitor') {
+      const monitor = this.opts.runMonitor;
+      const runId = msg.run_id;
+      void this.command(ws, msg.request_id, monitor && (() => monitor(runId)), 'this node has no run monitor');
       return;
     }
     if (msg.type === 'mcp.check') {

@@ -27,8 +27,50 @@ export type TranscriptFormat = 'normalized' | 'raw';
 
 export type TranscriptPage = RunTranscript;
 
+/** What the transcript says the agent is doing (run monitor, task 183). */
+export interface RunActivity {
+  last_tool: { name: string; at: string } | null;
+  subagent_calls: number;
+  last_event_at: string | null;
+}
+
+/** Tool names that start a subagent (Claude `Task`/`Agent`). */
+const SUBAGENT_TOOLS = new Set(['Task', 'Agent']);
+
 export class TranscriptService {
+  /** Per run, the activity up to `seq` (built lazily from the store, then kept current by `ingest`). */
+  private readonly activities = new Map<string, RunActivity & { seq: number }>();
+
   constructor(private readonly opts: TranscriptServiceOptions) {}
+
+  /** The run's latest tool call, subagent calls and last event time (task 183). */
+  activity(runId: string): RunActivity {
+    const last = this.opts.store.lastSeq(runId);
+    let a = this.activities.get(runId);
+    if (!a) {
+      a = { last_tool: null, subagent_calls: 0, last_event_at: null, seq: 0 };
+      this.activities.set(runId, a);
+    }
+    // Catch up from the store (first call after a master start, or entries this process did not see).
+    while (a.seq < last) {
+      const batch = this.opts.store.read(runId, a.seq, 1000);
+      if (batch.length === 0) break;
+      for (const e of batch) this.track(a, e);
+    }
+    const { seq: _seq, ...activity } = a;
+    return activity;
+  }
+
+  private track(a: RunActivity & { seq: number }, e: TranscriptEntry): void {
+    a.seq = e.seq;
+    if (e.events.length > 0) a.last_event_at = e.at;
+    for (const ev of e.events) {
+      if (ev.kind !== 'tool') continue;
+      const name = typeof ev.name === 'string' ? ev.name : '?';
+      a.last_tool = { name, at: e.at };
+      if (SUBAGENT_TOOLS.has(name)) a.subagent_calls++;
+    }
+  }
 
   /** Stores the new entries of a `run.event` from node `nodeId`; returns the seq to acknowledge. */
   ingest(nodeId: string, runId: string, entries: readonly TranscriptEntry[]): number {
@@ -49,6 +91,8 @@ export class TranscriptService {
     }
     if (fresh.length === 0) return last;
     store.append(runId, fresh);
+    const activity = this.activities.get(runId);
+    if (activity && activity.seq === fresh[0]!.seq - 1) for (const e of fresh) this.track(activity, e);
     this.updateRun(run, fresh);
     if (this.opts.usage) {
       for (const e of fresh) {
@@ -71,6 +115,7 @@ export class TranscriptService {
 
   /** Compresses the transcript of a finished run. */
   finalize(runId: string): void {
+    this.activities.delete(runId);
     this.opts.store.finalize(runId);
   }
 

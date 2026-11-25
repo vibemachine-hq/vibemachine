@@ -207,3 +207,68 @@ export const UsageReport = named(
   }),
 );
 export type UsageReport = z.infer<typeof UsageReport>;
+
+// ── Live run monitor (SPEC §17.29, task 183) ───────────────────────────────
+
+/** What a node sees of a run right now (`run.monitor` over the node channel). */
+export const RunMonitorSnapshot = named(
+  'RunMonitorSnapshot',
+  z.object({
+    run_id: Ulid,
+    collected_at: Timestamp,
+    /** The run container; null when it does not exist on the node. */
+    container: z
+      .object({
+        id: z.string(),
+        name: z.string(),
+        state: z.string(),
+        memory_mb: z.number().nullable(),
+        memory_limit_mb: z.number().nullable(),
+        pids: z.int().nullable(),
+      })
+      .nullable(),
+    /** Processes inside the run (container PID namespace), the monitor's own exec left out. */
+    processes: z.array(
+      z.object({
+        pid: z.int(),
+        ppid: z.int(),
+        state: z.string(),
+        /** Since the previous snapshot (within a minute), else the average over the process lifetime. */
+        cpu_pct: z.number(),
+        rss_mb: z.number(),
+        elapsed_s: z.int(),
+        cmd: z.string(),
+        /** Left running by the agent in the background (re-parented to the container's init). */
+        background: z.boolean(),
+      }),
+    ),
+    /** Listening TCP ports inside the run (preview through the tunnel, §17.10). */
+    ports: z.array(z.object({ port: z.int(), address: z.string(), pid: z.int().nullable() })),
+    /** Other containers labelled with the run (test stacks, task 180). */
+    children: z.array(
+      z.object({ id: z.string(), name: z.string(), image: z.string(), state: z.string(), kind: z.string().nullable() }),
+    ),
+    error: z.string().nullable(),
+  }),
+);
+export type RunMonitorSnapshot = z.infer<typeof RunMonitorSnapshot>;
+
+/** `GET /runs/:id/monitor`: the node's snapshot plus what the transcript says the agent is doing. */
+export const RunMonitor = named(
+  'RunMonitor',
+  RunMonitorSnapshot.extend({
+    node_id: Ulid,
+    node_name: z.string(),
+    status: RunStatus,
+    agent: z.object({
+      /** The last tool call in the transcript (the one running, or the last finished one). */
+      last_tool: z.object({ name: z.string(), at: Timestamp }).nullable(),
+      /** Subagent (Task/Agent tool) calls so far. */
+      subagent_calls: z.int(),
+      last_event_at: Timestamp.nullable(),
+    }),
+    /** Preview links of `ports` allowed by the project's `preview.ports` (§17.10). */
+    previews: z.array(z.object({ port: z.int(), path: z.string() })),
+  }),
+);
+export type RunMonitor = z.infer<typeof RunMonitor>;
