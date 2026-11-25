@@ -1,4 +1,5 @@
 export { NodeService, type NodeChannelInfo, type NodeServiceOptions, type NodeSocket } from './service.js';
 export { localNodeName, loopbackUrl, startLocalNode, type LocalNode, type LocalNodeOptions } from './local.js';
 export { ALLOW_UNMANAGED_LABEL, DockerActionService, type DockerActionRequest } from './docker-actions.js';
+export { DISK_GC_COOLDOWN_MS, DISK_GC_PROTOCOL, NodeDiskMonitor, type DiskMonitorOptions } from './disk.js';
 export { OrphanTracker, ORPHAN_GRACE_MS, type Leftover, type OrphanTrackerOptions } from './orphans.js';

@@ -6,6 +6,8 @@
 import type {
   MasterToNodeMessage,
   NodeCommandResultMessage,
+  NodeDiskGcMessage,
+  NodeDiskGcRequest,
   NodeDockerActionMessage,
   NodeDockerResultMessage,
 } from '@vibem/shared';
@@ -19,6 +21,8 @@ import {
   NodeResourceSettings,
   NodeToMasterMessage,
   PROTOCOL_VERSION,
+  DISK_GC_TARGET,
+  NodeDiskGcResult,
   effectiveNodeResources,
   nodeResourceProblems,
   type NodePatch,
@@ -40,6 +44,7 @@ import type { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import { TunnelClient } from './tunnel.js';
+import { DISK_GC_PROTOCOL, type NodeDiskMonitor } from './disk.js';
 import type { NodeUpdate } from '../db/repositories/nodes.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { EventBus } from '../events/index.js';
@@ -104,6 +109,8 @@ export const DOCKER_ACTIONS_PROTOCOL = 4;
 export const SECRETS_PROTOCOL = 5;
 /** How long the master waits for a `docker.result` (stop/restart wait up to 10 s for the container). */
 export const DOCKER_ACTION_TIMEOUT_MS = 60_000;
+/** `du` and image removal on a big node take a while. */
+export const DISK_GC_TIMEOUT_MS = 10 * 60_000;
 
 export class NodeService {
   private readonly now: () => number;
@@ -113,6 +120,8 @@ export class NodeService {
   private timer: NodeJS.Timeout | undefined;
   /** Orphan flags for the views (task 234; set by the app once the tracker exists). */
   orphans: { orphanOf(nodeId: string, containerId: string): ContainerOrphan | null } | undefined;
+  /** Disk quotas and automatic GC (task 132; set by the app). */
+  disk: NodeDiskMonitor | undefined;
 
   constructor(private readonly opts: NodeServiceOptions) {
     this.now = opts.now ?? Date.now;
@@ -221,6 +230,66 @@ export class NodeService {
     return { node_id: node.id, node_name: node.name, removed: ids(res.result?.removed), busy: ids(res.result?.busy) };
   }
 
+  /**
+   * `POST /nodes/:id/gc` (task 132): the node frees disk in the SPEC §4.7.1 order down to `target_mb` (default 80 % of
+   * `allocatable.disk_gb`); `dry_run` (default) only lists what it would remove. 409 without a budget or for
+   * protocol < 6; GC errors of single items are part of the result.
+   */
+  async diskGc(ref: string, req: NodeDiskGcRequest = {}): Promise<NodeDiskGcResult> {
+    const node = this.load(ref);
+    this.connectionFor(node.id, DISK_GC_PROTOCOL, 'disk GC');
+    const budget = node.effective_resources.disk.budget_mb;
+    const target = req.target_mb ?? (budget === null ? undefined : budget * DISK_GC_TARGET);
+    if (target === undefined) {
+      throw HttpError.conflict('the node has no disk budget yet (no heartbeat): pass target_mb', {
+        reason: 'no_budget',
+      });
+    }
+    if (!this.disk) throw new HttpError(503, 'unavailable', 'disk GC is not available on this master');
+    return this.sendDiskGc(node.id, this.disk.gcInput(node.id, target, req.dry_run ?? true));
+  }
+
+  private async sendDiskGc(
+    nodeId: string,
+    input: Omit<NodeDiskGcMessage, 'type' | 'request_id'>,
+  ): Promise<NodeDiskGcResult> {
+    const node = this.load(nodeId);
+    const res = await this.request<NodeCommandResultMessage>(
+      node.id,
+      DISK_GC_PROTOCOL,
+      'disk GC',
+      DISK_GC_TIMEOUT_MS,
+      (request_id) => ({ type: 'disk.gc', request_id, ...input }),
+    );
+    if (!res.ok && res.error?.code === 'unsupported') {
+      throw HttpError.conflict(res.error.message, { reason: 'node_unsupported' });
+    }
+    if (!res.ok) {
+      throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not run the disk GC', {
+        reason: res.error?.code ?? 'failed',
+      });
+    }
+    const parsed = NodeDiskGcResult.safeParse({ ...res.result, node_id: node.id, node_name: node.name });
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid disk GC result');
+    return parsed.data;
+  }
+
+  /** For the disk monitor: an automatic GC of a connected node. */
+  readonly autoDiskGc = (nodeId: string, input: Omit<NodeDiskGcMessage, 'type' | 'request_id'>) =>
+    this.sendDiskGc(nodeId, input);
+
+  /** The connection of a greeted node of at least protocol `minProto`; 409 `node_unavailable` / `node_outdated`. */
+  private connectionFor(nodeId: string, minProto: number, what: string): Connection {
+    const conn = this.connections.get(nodeId);
+    if (!conn?.greeted) throw HttpError.conflict('the node is not connected', { reason: 'node_unavailable' });
+    if (conn.proto < minProto) {
+      throw HttpError.conflict(`the node speaks protocol ${conn.proto}; update it for ${what}`, {
+        reason: 'node_outdated',
+      });
+    }
+    return conn;
+  }
+
   /** Sends a request message to a connected node of at least protocol `minProto` and waits for its result. */
   private request<R>(
     nodeId: string,
@@ -229,16 +298,11 @@ export class NodeService {
     timeoutMs: number,
     message: (requestId: string) => MasterToNodeMessage,
   ): Promise<R> {
-    const conn = this.connections.get(nodeId);
-    if (!conn?.greeted) {
-      return Promise.reject(HttpError.conflict('the node is not connected', { reason: 'node_unavailable' }));
-    }
-    if (conn.proto < minProto) {
-      return Promise.reject(
-        HttpError.conflict(`the node speaks protocol ${conn.proto}; update it for ${what}`, {
-          reason: 'node_outdated',
-        }),
-      );
+    let conn: Connection;
+    try {
+      conn = this.connectionFor(nodeId, minProto, what);
+    } catch (err) {
+      return Promise.reject(err as Error);
     }
     const request_id = randomUUID();
     return new Promise<R>((resolve, reject) => {
@@ -541,6 +605,10 @@ export class NodeService {
     if (!node) return;
     const stamped: NodeHeartbeat = { ...heartbeat, at: new Date(this.now()).toISOString() };
     this.repos.nodes.recordHeartbeat(nodeId, stamped);
+    if (this.disk) {
+      const fresh = this.repos.nodes.get(nodeId);
+      if (fresh) this.disk.onHeartbeat(fresh, stamped, this.connections.get(nodeId)?.proto ?? 0);
+    }
     if (node.status === 'unreachable') {
       const updated = this.repos.nodes.update(nodeId, { status: 'ready' });
       if (updated) this.publish('node.status', updated, `node ${node.name} is back`);

@@ -11,12 +11,21 @@ import { DockerEngine } from './docker/engine.js';
 import { collectInventory } from './docker/inventory.js';
 import { dockerTunnelResolver } from './docker/tunnel-target.js';
 import { AccountLocks, type NodeDataDir } from './data-dir.js';
-import { engineDiskDocker, hostDiskFs, measureDisk, type DiskLayout, type DiskReport } from './disk.js';
+import {
+  engineDiskDocker,
+  hostDiskFs,
+  measureDisk,
+  runDiskGc,
+  type DiskDocker,
+  type DiskFs,
+  type DiskLayout,
+  type DiskReport,
+} from './disk.js';
 import type { TunnelResolver } from './tunnel.js';
 
 /** The agent options every node sets; the rest (master, token, hello, heartbeat, spool, logging) is per caller. */
 export type NodeCapabilityOptions = Required<
-  Pick<NodeAgentOptions, 'inventory' | 'dockerActions' | 'tunnel' | 'wipeAccounts' | 'allowInsecureSecrets'>
+  Pick<NodeAgentOptions, 'inventory' | 'dockerActions' | 'tunnel' | 'wipeAccounts' | 'diskGc' | 'allowInsecureSecrets'>
 >;
 
 /** Names of the capabilities in {@link NodeCapabilityOptions} (for tests that compare nodes). */
@@ -25,6 +34,7 @@ export const NODE_CAPABILITIES = [
   'dockerActions',
   'tunnel',
   'wipeAccounts',
+  'diskGc',
   'allowInsecureSecrets',
 ] as const;
 
@@ -36,6 +46,9 @@ export interface NodeCapabilitiesInput {
   inventory?: () => Promise<NodeInventory>;
   dockerActions?: DockerActionHandler;
   tunnel?: TunnelResolver;
+  /** Disk access for the GC (tests); default: the host filesystem and the local Docker engine. */
+  diskFs?: DiskFs;
+  diskDocker?: DiskDocker;
 }
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
@@ -46,6 +59,13 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     dockerActions: input.dockerActions ?? dockerActions(engine(60_000)),
     tunnel: input.tunnel ?? dockerTunnelResolver(engine(10_000)),
     wipeAccounts: () => input.dataDir.wipeAccounts(new AccountLocks(input.dataDir.path('locks'))),
+    diskGc: (gc) =>
+      runDiskGc(
+        nodeDiskLayout(input.dataDir),
+        input.diskFs ?? hostDiskFs(),
+        input.diskDocker ?? engineDiskDocker(engine(120_000)),
+        gc,
+      ),
     allowInsecureSecrets: /^(?:1|true|yes)$/i.test(input.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
   };
 }

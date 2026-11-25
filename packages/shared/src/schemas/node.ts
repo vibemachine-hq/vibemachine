@@ -106,9 +106,33 @@ export const NodeEffectiveResources = named(
      * reserve that leaves less than the allocatable floor of 0.5 CPU / 256 MB / 1 GB), human-readable (task 224).
      */
     warnings: z.array(z.string()),
+    /** Disk usage against the budget and the host floor (task 132, SPEC §4.7.1). */
+    disk: z.object({
+      /** VibeMachine usage on the node (images, caches, workspaces, run layers; heartbeat `disk_usage`). */
+      used_mb: z.number().nullable(),
+      /** `allocatable.disk_gb` in MB. */
+      budget_mb: z.number().nullable(),
+      used_pct: z.number().nullable(),
+      /** Free space of the host filesystem, percent. */
+      host_free_pct: z.number().nullable(),
+      /** Usage above {@link DISK_GC_THRESHOLD} of the budget: the node GCs and, while it stays there, takes no runs. */
+      pressure: z.boolean(),
+      /** Host free space below {@link HOST_DISK_FLOOR_PCT}: no new runs. */
+      below_floor: z.boolean(),
+      accepting_runs: z.boolean(),
+    }),
   }),
 );
 export type NodeEffectiveResources = z.infer<typeof NodeEffectiveResources>;
+
+/** Node disk GC starts above this share of the budget (SPEC §4.7.1) … */
+export const DISK_GC_THRESHOLD = 0.9;
+/** … and frees down to this share, so it does not run again right away. */
+export const DISK_GC_TARGET = 0.8;
+/** New runs are refused while the host filesystem has less free space than this (percent). */
+export const HOST_DISK_FLOOR_PCT = 10;
+/** A run gets a warning at this share of its `disk_gb` limit and is stopped (`disk_quota`) at 100 %. */
+export const RUN_DISK_WARN = 0.9;
 
 export const NODE_RESERVE_DEFAULT = { cpus: 1, memory_mb: 2048, disk_gb: 20 } as const;
 export const NODE_PIDS_DEFAULT = 8192;
@@ -116,7 +140,12 @@ export const NODE_PIDS_DEFAULT = 8192;
 /** Effective resources of a node from its settings and last heartbeat (`cpus`, `ram`, `disk` totals). */
 export function effectiveNodeResources(
   settings: NodeResourceSettings,
-  heartbeat: { cpus?: number | undefined; ram?: { total_mb: number }; disk?: { total_mb: number } } | null,
+  heartbeat: {
+    cpus?: number | undefined;
+    ram?: { total_mb: number };
+    disk?: { total_mb: number; free_mb?: number };
+    disk_usage?: { total_mb: number };
+  } | null,
 ): NodeEffectiveResources {
   const totals = {
     cpus: heartbeat?.cpus ?? null,
@@ -154,6 +183,32 @@ export function effectiveNodeResources(
       disk_gb: settings.limits_per_run_max?.disk_gb ?? allocatable.disk_gb,
     },
     warnings,
+    disk: diskState(allocatable.disk_gb, heartbeat),
+  };
+}
+
+function diskState(
+  budgetGb: number | null,
+  heartbeat: { disk?: { total_mb: number; free_mb?: number }; disk_usage?: { total_mb: number } } | null,
+): NodeEffectiveResources['disk'] {
+  const pct = (n: number) => Math.round(n * 1000) / 10;
+  const used = heartbeat?.disk_usage?.total_mb ?? null;
+  const budget = budgetGb === null ? null : Math.round(budgetGb * 1024);
+  const hostDisk = heartbeat?.disk;
+  const hostFree =
+    hostDisk && hostDisk.free_mb !== undefined && hostDisk.total_mb > 0
+      ? pct(hostDisk.free_mb / hostDisk.total_mb)
+      : null;
+  const pressure = used !== null && budget !== null && budget > 0 && used > budget * DISK_GC_THRESHOLD;
+  const belowFloor = hostFree !== null && hostFree < HOST_DISK_FLOOR_PCT;
+  return {
+    used_mb: used,
+    budget_mb: budget,
+    used_pct: used !== null && budget ? pct(used / budget) : null,
+    host_free_pct: hostFree,
+    pressure,
+    below_floor: belowFloor,
+    accepting_runs: !pressure && !belowFloor,
   };
 }
 
@@ -229,3 +284,44 @@ export const NodePatch = named(
     .partial(),
 );
 export type NodePatch = z.input<typeof NodePatch>;
+
+// ── Disk GC (task 132) ────────────────────────────────────────────────────
+
+export const DISK_GC_STEPS = ['dangling_image', 'old_run_image', 'inactive_cache', 'archived_workspace'] as const;
+
+/** `POST /nodes/:id/gc` */
+export const NodeDiskGcRequest = named(
+  'NodeDiskGcRequest',
+  z.object({
+    /** Plan only (default true: the CLI previews unless `--apply`). */
+    dry_run: z.boolean().optional(),
+    /** Free down to this usage (default 80 % of `allocatable.disk_gb`). */
+    target_mb: z.number().min(0).optional(),
+  }),
+);
+export type NodeDiskGcRequest = z.infer<typeof NodeDiskGcRequest>;
+
+/** What a node GC removed (or would remove), in the SPEC §4.7.1 order. */
+export const NodeDiskGcResult = named(
+  'NodeDiskGcResult',
+  z.object({
+    node_id: Ulid,
+    node_name: z.string(),
+    dry_run: z.boolean(),
+    before_mb: z.number(),
+    after_mb: z.number(),
+    target_mb: z.number(),
+    over_target: z.boolean(),
+    items: z.array(
+      z.object({
+        step: z.enum(DISK_GC_STEPS),
+        /** Image id or directory on the node. */
+        target: z.string(),
+        label: z.string(),
+        freed_mb: z.number(),
+        error: z.string().optional(),
+      }),
+    ),
+  }),
+);
+export type NodeDiskGcResult = z.infer<typeof NodeDiskGcResult>;

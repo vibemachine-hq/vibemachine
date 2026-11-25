@@ -63,7 +63,7 @@ import {
 import { Redactor, redactUrl } from './redact.js';
 import { TaskService } from './tasks/index.js';
 import { SecretVault, SessionSecrets } from './secrets/index.js';
-import { NodeService, OrphanTracker, type NodeChannelInfo } from './nodes/index.js';
+import { NodeDiskMonitor, NodeService, OrphanTracker, type NodeChannelInfo } from './nodes/index.js';
 import { registerNodeRoutes } from './api/nodes.js';
 import { registerRunRoutes, registerUsageRoutes } from './api/runs.js';
 import { UsageService } from './usage/index.js';
@@ -333,6 +333,17 @@ export async function buildApp({
         })
       : undefined;
   if (nodeService) nodeService.orphans = orphans;
+  if (nodeService && db) {
+    // Disk quotas and automatic node GC (task 132).
+    nodeService.disk = new NodeDiskMonitor({
+      repos: db.repos,
+      transaction: db.transaction,
+      ...(bus ? { events: bus } : {}),
+      now,
+      gc: nodeService.autoDiskGc,
+      onError: (err) => app.log.warn({ err }, 'disk monitor'),
+    });
+  }
   app.addHook('onReady', async () => orphans?.start());
   app.addHook('preClose', async () => orphans?.stop());
   app.decorate('orphans', orphans);

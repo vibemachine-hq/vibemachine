@@ -305,6 +305,20 @@ reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 }               # used to compu
   the node GCs in order: dangling `vibem-` images → old run images → caches of inactive projects → workspaces of
   archived projects; if still over, the node stops accepting runs and raises a `node` inbox item. Free disk on the
   host below a floor (default 10 %) also blocks new runs.
+- Implemented (task 132, node protocol 6): the node measures its VibeMachine disk usage in the background at most once a
+  minute (`du -skx` of `<data>/cache` and `<data>/workspaces` — the workspace root of the node — plus the sizes of
+  `vibem` images and of run containers' writable layers) and reports it in the heartbeat as `disk_usage {images_mb,
+  caches_mb, workspaces_mb, total_mb}` and `run_disk_mb {<run id>: MB}` (session directory + writable layer). Image
+  sizes count shared layers per image, so usage is over- rather than under-estimated. `effective_resources.disk`
+  shows `used_mb`, `budget_mb` (= `allocatable.disk_gb`), `host_free_pct`, `pressure` (> 90 % of the budget),
+  `below_floor` (host < 10 % free) and `accepting_runs` (neither). The master starts a node GC (`disk.gc`) above 90 %,
+  at most every 10 min, down to 80 % of the budget; projects are `active` (status active with a run in the last 7
+  days), `inactive` (others) or `archived` (archived, or unknown to the master). If the GC cannot get below 90 % the
+  owner gets one `node` inbox item per episode. A run's quota is the node's `limits_per_run_max.disk_gb` until runs
+  have their own resource requests (task 212): a `run.disk_warning` event at 90 %, at 100 % the master stops the run
+  (`reason: disk_quota`, `blocked` inbox item, `run.ended`). Still open (task 132 follow-ups): hard quotas with
+  `--storage-opt size=` and the scheduler refusing placement on a node that is not `accepting_runs` (no placement
+  exists before task 42).
 - **GPU**: see 4.8; runs request `gpu: {count, vendor?, min_vram_mb?}`; GPUs are assigned exclusively by default
   (`share: exclusive`) or time-shared (`share: shared`, max N runs). VRAM can't be hard-limited on most consumer
   GPUs: it is monitored (nvidia-smi / rocm-smi) and a run above its `vram_mb` limit gets a warning, then is stopped

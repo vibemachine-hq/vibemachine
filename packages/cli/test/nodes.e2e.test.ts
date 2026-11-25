@@ -32,7 +32,18 @@ describe('vibem node', () => {
       master: m.url,
       token: joined.token,
       hello: () => nodeHello({ arch: 'arm64' }),
-      heartbeat: () => ({ cpu: 7, ram: { total_mb: 8000, free_mb: 6000 }, temperature: 51.5 }),
+      heartbeat: () => ({
+        cpu: 7,
+        ram: { total_mb: 8000, free_mb: 6000 },
+        temperature: 51.5,
+        disk_usage: {
+          measured_at: '2026-11-25T12:00:00.000Z',
+          images_mb: 1000,
+          caches_mb: 200,
+          workspaces_mb: 34,
+          total_mb: 1234,
+        },
+      }),
     });
     agent.start();
     try {
@@ -48,6 +59,8 @@ describe('vibem node', () => {
       const show = await vibem(['node', 'show', 'pi-5']);
       expect(show.out).toContain('status: ready');
       expect(show.out).toContain('ram: 6000 of 8000 MB free');
+      // Task 132: VibeMachine disk usage (no disk totals in this heartbeat, so no budget).
+      expect(show.out).toContain('vibem disk: 1234 of ? MB');
       // Task 131: resources (heartbeat has no cpus/disk here: only memory is known) and node set.
       expect(show.out).toContain('allocatable: memory 5952 MB, pids 8192');
       const set = await vibem([
@@ -84,10 +97,15 @@ describe('vibem node', () => {
       const json = await vibem(['node', 'ls', '--json']);
       expect((JSON.parse(json.out.join('\n')) as { items: { name: string }[] }).items[0]?.name).toBe('pi-5');
       expect((await vibem(['node', 'show', 'nope'])).code).toBe(1);
-      // Task 214: this agent has no account store → the node answers unsupported (502, exit 1).
+      // Task 214: this agent has no account store → the node answers unsupported (409 node_unsupported, exit 1).
       const wipe = await vibem(['node', 'wipe-accounts', 'pi-5']);
       expect(wipe.code).toBe(1);
       expect(wipe.err.join('\n')).toMatch(/no account store/);
+      // Task 132: no budget without disk totals → a target is needed; this agent has no disk GC.
+      expect((await vibem(['node', 'gc', 'pi-5'])).err.join('\n')).toMatch(/no disk budget yet/);
+      const gc = await vibem(['node', 'gc', 'pi-5', '--target-mb', '100']);
+      expect(gc.code).toBe(1);
+      expect(gc.err.join('\n')).toMatch(/no disk GC/);
     } finally {
       agent.stop();
     }

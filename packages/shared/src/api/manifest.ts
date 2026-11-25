@@ -124,6 +124,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   removeImage: { operationId: 'removeImage', method: 'DELETE', path: '/nodes/:id/images/:image', body: false },
   removeVolume: { operationId: 'removeVolume', method: 'DELETE', path: '/nodes/:id/volumes/:volume', body: false },
   wipeNodeAccounts: { operationId: 'wipeNodeAccounts', method: 'POST', path: '/nodes/:id/wipe-accounts', body: false },
+  nodeDiskGc: { operationId: 'nodeDiskGc', method: 'POST', path: '/nodes/:id/gc', body: true },
   patchNode: { operationId: 'patchNode', method: 'PATCH', path: '/nodes/:id', body: true },
   createNodeJoinToken: { operationId: 'createNodeJoinToken', method: 'POST', path: '/nodes/tokens', body: true },
   joinNode: { operationId: 'joinNode', method: 'POST', path: '/nodes/join', body: true },

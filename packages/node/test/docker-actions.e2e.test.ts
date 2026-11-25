@@ -271,12 +271,12 @@ describe('docker actions over the node channel (task 233)', () => {
     expect(proj.containers.find((c) => c.id === 'aaaa1111')?.orphan?.reason).toBe('run_ended');
   });
 
-  it('a node of protocol N-1 keeps Docker actions (4) but gets 409 node_outdated for accounts.wipe (5)', async () => {
+  it('a node of protocol N-1 keeps Docker actions (4) but gets 409 node_outdated for disk.gc (6)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    expect(PROTOCOL_VERSION - 1).toBe(4);
+    expect(PROTOCOL_VERSION - 1).toBe(5);
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);
-    const wipe = await t.call('POST', '/nodes/pi/wipe-accounts');
-    expect(wipe.status).toBe(409);
-    expect(JSON.stringify(wipe.body)).toContain('node_outdated');
+    const gc = await t.call('POST', '/nodes/pi/gc');
+    expect(gc.status).toBe(409);
+    expect(JSON.stringify(gc.body)).toContain('node_outdated');
   });
 });

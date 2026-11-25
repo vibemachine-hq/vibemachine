@@ -102,6 +102,7 @@ export const nodeCommands: Command[] = [
           ['reserve', amounts(n.effective_resources.reserve)],
           ['allocatable', amounts(n.effective_resources.allocatable)],
           ['per-run max', amounts(n.effective_resources.limits_per_run_max)],
+          ['vibem disk', diskLine(n)],
           ['warnings', n.effective_resources.warnings],
           ['devices', n.devices.map((d) => `${d.kind} ${d.label || d.id}`)],
         ]),
@@ -117,6 +118,35 @@ export const nodeCommands: Command[] = [
       ctx.print(res, () => [
         `${res.node_name}: removed ${res.removed.length ? res.removed.join(', ') : 'nothing'}`,
         ...(res.busy.length ? [`busy (in use, kept): ${res.busy.join(', ')}`] : []),
+      ]);
+    },
+  },
+  {
+    path: ['node', 'gc'],
+    summary:
+      'free disk on a node: dangling/old run images, inactive caches, archived workspaces (preview unless --apply)',
+    args: [{ name: 'node', required: true }],
+    options: {
+      apply: { type: 'boolean', description: 'remove (default: only list what would be removed)' },
+      'target-mb': {
+        type: 'string',
+        value: '<mb>',
+        description: 'free down to this usage (default 80 % of the budget)',
+      },
+    },
+    async run(ctx) {
+      const target = ctx.int('target-mb', { min: 0 });
+      const res = await ctx.call('nodeDiskGc', {
+        params: { id: ctx.arg('node') as string },
+        body: { dry_run: !ctx.flag('apply'), ...(target !== undefined ? { target_mb: target } : {}) },
+      });
+      ctx.print(res, () => [
+        ...res.items.map((i) =>
+          line(i.step, i.label, `${i.freed_mb} MB`, i.error ? `error: ${oneLine(i.error, 120)}` : ''),
+        ),
+        `${res.node_name}: ${res.dry_run ? 'would go' : 'went'} from ${res.before_mb} to ${res.after_mb} MB ` +
+          `(target ${res.target_mb} MB${res.over_target ? ', still over' : ''})` +
+          (res.dry_run && res.items.length ? ' — run with --apply to remove' : ''),
       ]);
     },
   },
@@ -201,3 +231,17 @@ export const nodeCommands: Command[] = [
     },
   },
 ];
+
+/** `1234 of 10240 MB (12 %), host 35 % free · not accepting runs (disk pressure)`. */
+function diskLine(n: Node): string | undefined {
+  const d = n.effective_resources.disk;
+  if (d.used_mb === null && d.host_free_pct === null) return undefined;
+  const parts = [
+    d.used_mb !== null
+      ? `${d.used_mb} of ${d.budget_mb ?? '?'} MB${d.used_pct !== null ? ` (${d.used_pct} %)` : ''}`
+      : 'not measured yet',
+    ...(d.host_free_pct !== null ? [`host ${d.host_free_pct} % free`] : []),
+  ];
+  const why = [...(d.pressure ? ['disk pressure'] : []), ...(d.below_floor ? ['host disk below floor'] : [])];
+  return parts.join(', ') + (why.length ? ` · not accepting runs (${why.join(', ')})` : '');
+}

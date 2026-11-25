@@ -45,6 +45,15 @@ describe('effectiveNodeResources', () => {
       allocatable: { cpus: 3, memory_mb: 6016, disk_gb: 437, pids: 8192 },
       limits_per_run_max: { cpus: 3, memory_mb: 6016, disk_gb: 437 },
       warnings: [],
+      disk: {
+        used_mb: null,
+        budget_mb: 437 * 1024,
+        used_pct: null,
+        host_free_pct: 64.1,
+        pressure: false,
+        below_floor: false,
+        accepting_runs: true,
+      },
     });
     // Without a heartbeat only owner values and the pid default are known.
     expect(effectiveNodeResources({ allocatable: { cpus: 2 } }, null).allocatable).toEqual({
@@ -54,6 +63,19 @@ describe('effectiveNodeResources', () => {
       pids: 8192,
     });
     expect(effectiveNodeResources({ reserve: { cpus: 3.8 } }, PI).allocatable.cpus).toBe(0.5);
+  });
+
+  it('disk: pressure above 90 % of the budget, host floor below 10 % free (task 132)', () => {
+    const settings = { allocatable: { disk_gb: 10 } };
+    const at = (used: number, free = 300000) =>
+      effectiveNodeResources(settings, {
+        ...PI,
+        disk: { total_mb: 467968, free_mb: free },
+        disk_usage: { total_mb: used },
+      }).disk;
+    expect(at(9000)).toMatchObject({ used_mb: 9000, budget_mb: 10240, used_pct: 87.9, pressure: false });
+    expect(at(9300)).toMatchObject({ pressure: true, below_floor: false, accepting_runs: false });
+    expect(at(1000, 40000)).toMatchObject({ host_free_pct: 8.5, below_floor: true, accepting_runs: false });
   });
 
   it('warns about settings beyond the totals and about floors that apply (task 224)', () => {

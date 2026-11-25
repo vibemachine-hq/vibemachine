@@ -1,0 +1,138 @@
+import type { NodeDiskGcResult, NodeHeartbeat } from '@vibem/shared';
+import { afterEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import { EventBus } from '../events/index.js';
+import { DISK_GC_COOLDOWN_MS, NodeDiskMonitor } from './disk.js';
+
+const dbs: ReturnType<typeof memoryDb>[] = [];
+afterEach(() => {
+  for (const d of dbs.splice(0)) d.close();
+});
+
+function setup(gcAfterMb = 9500) {
+  const mdb = memoryDb();
+  dbs.push(mdb);
+  let clock = Date.parse('2026-11-25T12:00:00Z');
+  const events = new EventBus({ repos: mdb.repos, now: () => clock });
+  const node = mdb.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+  // Budget 10 GB, per-run max 2 GB.
+  mdb.repos.nodes.update(node.id, { resources: { allocatable: { disk_gb: 10 }, limits_per_run_max: { disk_gb: 2 } } });
+  const shop = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
+  const old = mdb.repos.projects.create({ slug: 'old', name: 'Old' });
+  mdb.repos.projects.update(old.id, { status: 'archived' });
+  const idle = mdb.repos.projects.create({ slug: 'idle', name: 'Idle' });
+  const run = mdb.repos.runs.create({
+    project_id: shop.id,
+    mode: 'dev',
+    node_id: node.id,
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: 'running',
+  } as never);
+  const gcs: Parameters<ConstructorParameters<typeof NodeDiskMonitor>[0]['gc']>[1][] = [];
+  const monitor = new NodeDiskMonitor({
+    repos: mdb.repos,
+    events,
+    transaction: mdb.transaction,
+    now: () => clock,
+    gc: (nodeId, input) => {
+      gcs.push(input);
+      const result: NodeDiskGcResult = {
+        node_id: nodeId,
+        node_name: 'pi',
+        dry_run: input.dry_run,
+        before_mb: 9800,
+        after_mb: gcAfterMb,
+        target_mb: input.target_mb,
+        over_target: gcAfterMb > input.target_mb,
+        items: [{ step: 'dangling_image', target: 'sha256:x', label: 'x', freed_mb: 300 }],
+      };
+      return Promise.resolve(result);
+    },
+  });
+  const beat = async (hb: NodeHeartbeat) => {
+    mdb.repos.nodes.recordHeartbeat(node.id, hb);
+    monitor.onHeartbeat(mdb.repos.nodes.get(node.id)!, hb, 6);
+    await new Promise((r) => setTimeout(r, 10));
+  };
+  const usage = (total_mb: number) => ({
+    measured_at: '2026-11-25T12:00:00.000Z',
+    images_mb: total_mb,
+    caches_mb: 0,
+    workspaces_mb: 0,
+    total_mb,
+  });
+  return {
+    mdb,
+    node,
+    run,
+    shop,
+    old,
+    idle,
+    monitor,
+    gcs,
+    beat,
+    usage,
+    tick: (ms: number) => (clock += ms),
+    events: (type: string) => mdb.repos.events.list({ type }),
+  };
+}
+
+describe('node disk monitor (task 132)', () => {
+  it('warns a run at 90 % of its disk quota once and stops it at 100 % with reason disk_quota', async () => {
+    const t = setup();
+    await t.beat({ run_disk_mb: { [t.run.id]: 1900 } });
+    await t.beat({ run_disk_mb: { [t.run.id]: 1950 } });
+    expect(t.events('run.disk_warning')).toHaveLength(1);
+    expect(t.mdb.repos.runs.get(t.run.id)?.status).toBe('running');
+    await t.beat({ run_disk_mb: { [t.run.id]: 2048 } });
+    expect(t.mdb.repos.runs.get(t.run.id)).toMatchObject({ status: 'stopped', reason: 'disk_quota' });
+    expect(t.events('run.ended')[0]?.data).toMatchObject({ reason: 'disk_quota', limit_mb: 2048 });
+    const [item] = t.mdb.repos.inbox.list({ type: 'blocked' });
+    expect(item).toMatchObject({ run_id: t.run.id, project_id: t.shop.id });
+    expect(item?.title).toMatch(/disk quota exceeded \(2048 of 2048 MB\)/);
+    // A stopped run is not stopped again.
+    await t.beat({ run_disk_mb: { [t.run.id]: 3000 } });
+    expect(t.events('run.ended')).toHaveLength(1);
+  });
+
+  it('GCs a node above 90 % down to 80 %, with project states and active runs, at most every 10 min', async () => {
+    const t = setup(7000);
+    await t.beat({ disk_usage: t.usage(9000) }); // 87.9 %: nothing
+    expect(t.gcs).toHaveLength(0);
+    await t.beat({ disk_usage: t.usage(9300) });
+    expect(t.gcs).toHaveLength(1);
+    expect(t.gcs[0]).toMatchObject({ target_mb: 8192, dry_run: false, active_runs: [t.run.id] });
+    const states = Object.fromEntries(t.gcs[0]!.projects.map((p) => [p.slug, p.state]));
+    expect(states).toEqual({ shop: 'active', old: 'archived', idle: 'inactive' });
+    expect(t.events('node.disk_gc')).toHaveLength(1);
+    // The GC got below 90 %: no inbox item; the cooldown holds back the next one.
+    expect(t.mdb.repos.inbox.list({ type: 'node' })).toHaveLength(0);
+    await t.beat({ disk_usage: t.usage(9300) });
+    expect(t.gcs).toHaveLength(1);
+    t.tick(DISK_GC_COOLDOWN_MS);
+    await t.beat({ disk_usage: t.usage(9300) });
+    expect(t.gcs).toHaveLength(2);
+  });
+
+  it('raises one node inbox item per episode when the GC cannot get below 90 %; the node takes no runs', async () => {
+    const t = setup(9500);
+    await t.beat({ disk_usage: t.usage(9800) });
+    expect(t.mdb.repos.nodes.get(t.node.id)?.effective_resources.disk).toMatchObject({
+      pressure: true,
+      accepting_runs: false,
+    });
+    const items = () => t.mdb.repos.inbox.list({ type: 'node' });
+    expect(items()).toHaveLength(1);
+    expect(items()[0]?.title).toBe('Node pi: disk budget full after GC (9500 of 10240 MB)');
+    t.tick(DISK_GC_COOLDOWN_MS);
+    await t.beat({ disk_usage: t.usage(9800) });
+    expect(items()).toHaveLength(1);
+    // Back below 90 % ends the episode; the next one raises a new item.
+    await t.beat({ disk_usage: t.usage(5000) });
+    t.tick(DISK_GC_COOLDOWN_MS);
+    await t.beat({ disk_usage: t.usage(9800) });
+    expect(items()).toHaveLength(2);
+  });
+});

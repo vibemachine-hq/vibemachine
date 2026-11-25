@@ -27,7 +27,7 @@ import {
 import { ConfigDocument, ConfigGetQuery, ConfigPatch } from '../schemas/config-doc.js';
 import { GcRequest, Job, JobAccepted, JobListQuery, JobLogLine, JobLogQuery } from '../schemas/job.js';
 import { MilestoneCheck, MilestoneCreate, MilestonePatch, MilestoneView } from '../schemas/milestone.js';
-import { Node, NodePatch } from '../schemas/node.js';
+import { Node, NodeDiskGcRequest, NodeDiskGcResult, NodePatch } from '../schemas/node.js';
 import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate } from '../schemas/node-protocol.js';
 import {
   ContainerLogsQuery,
@@ -1227,6 +1227,18 @@ export const routes = defineRoutes({
     scopes: [O],
     params: NodeParams,
     response: NodeAccountsWiped,
+  },
+  nodeDiskGc: {
+    method: 'POST',
+    path: '/nodes/:id/gc',
+    summary:
+      'Disk GC on the node in the SPEC §4.7.1 order (dangling images, old run images, inactive caches, archived ' +
+      'workspaces) down to a target; dry run by default (task 132)',
+    tags: ['nodes'],
+    scopes: [O],
+    params: NodeParams,
+    body: NodeDiskGcRequest,
+    response: NodeDiskGcResult,
   },
   patchNode: {
     method: 'PATCH',

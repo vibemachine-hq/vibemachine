@@ -12,7 +12,9 @@
  * answered by `command.result {request_id, ok, result | error}`. Protocol 5 also carries the tunnel (task 158, SPEC
  * §17.10): HTTP and WebSocket streams from the master to a port inside a run, multiplexed by `stream_id`, with
  * credit-based flow control (`tunnel.ack`: the receiver consumed that many bytes; a sender keeps at most
- * `TUNNEL_WINDOW` unacknowledged bytes in flight per stream).
+ * `TUNNEL_WINDOW` unacknowledged bytes in flight per stream). Protocol 6 adds the disk GC (task 132, SPEC §4.7.1):
+ * master → node `disk.gc {request_id, target_mb, dry_run, projects, active_runs}` answered by `command.result` with
+ * the GC result.
  */
 import { z } from 'zod';
 import { LINE_CONTROL_CHARS, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
@@ -225,6 +227,21 @@ export const NodeAccountsWipeMessage = z.object({
 });
 export type NodeAccountsWipeMessage = z.infer<typeof NodeAccountsWipeMessage>;
 
+/** Master → node (protocol 6, task 132): free disk in the SPEC §4.7.1 GC order down to `target_mb`. */
+export const NodeDiskGcMessage = z.object({
+  type: z.literal('disk.gc'),
+  request_id: z.string().min(1).max(64),
+  target_mb: z.number().min(0),
+  dry_run: z.boolean(),
+  /** The master's projects; projects missing here count as archived on the node. */
+  projects: z
+    .array(z.object({ id: Ulid, slug: z.string().min(1).max(100), state: z.enum(['active', 'inactive', 'archived']) }))
+    .max(100_000),
+  /** Active runs on the node: their sessions are kept. */
+  active_runs: z.array(Ulid).max(100_000),
+});
+export type NodeDiskGcMessage = z.infer<typeof NodeDiskGcMessage>;
+
 /** Node → master: the outcome of a node command (`accounts.wipe`: `{removed: [ids], busy: [ids]}`). */
 export const NodeCommandResultMessage = z.object({
   type: z.literal('command.result'),
@@ -346,6 +363,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeDockerActionMessage,
   NodeSecretsResultMessage,
   NodeAccountsWipeMessage,
+  NodeDiskGcMessage,
   TunnelOpenMessage,
   TunnelDataMessage,
   TunnelEndMessage,
