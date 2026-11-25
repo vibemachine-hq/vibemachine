@@ -299,7 +299,10 @@ export const NodeToolsRollbackMessage = z.object({
 });
 export type NodeToolsRollbackMessage = z.infer<typeof NodeToolsRollbackMessage>;
 
-/** The installable part of an MCP server (task 257): `npx` → npm, `uvx`/`pip` → uv; the pinned version is required. */
+/**
+ * The installable part of an MCP server (task 257): `npx` → npm, `uvx`/`pip` → uv; the pinned version is required.
+ * `binary` (task 291) adds the asset's arch map, checksums and archive member (see `McpInstall`).
+ */
 export const NodeMcpInstallSpec = z.object({
   name: z.string().min(1).max(200),
   command: z.string().max(4096).nullable(),
@@ -308,6 +311,10 @@ export const NodeMcpInstallSpec = z.object({
       kind: z.string().max(32),
       package: z.string().max(500).optional(),
       version: z.string().max(100).optional(),
+      arch: z.record(z.string().max(16), z.string().max(40)).optional(),
+      sha256: z.record(z.string().max(16), z.string().max(64)).optional(),
+      checksums: z.string().max(500).optional(),
+      member: z.string().max(200).optional(),
     })
     .nullable(),
 });

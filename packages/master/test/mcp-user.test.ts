@@ -119,6 +119,34 @@ describe('owner-defined MCP servers (task 136)', () => {
       install: { kind: 'npx', package: 'x-mcp' },
     });
     expect(unpinned.body.error.message).toMatch(/pinned version/);
+    // Binary installs (task 291): https URL templates and a sha256 or checksums file are required.
+    const unverified = await call<{ error: { message: string } }>('POST', '/mcp', {
+      name: 'bin',
+      transport: 'stdio',
+      command: 'bin-mcp',
+      install: { kind: 'binary', package: 'http://example.com/{version}/bin_{arch}', version: '1.0.0' },
+    });
+    expect(unverified.status).toBe(400);
+    expect(unverified.body.error.message).toMatch(/package must be an https URL template/);
+    expect(unverified.body.error.message).toMatch(/needs sha256 \(per arch\) or a checksums URL/);
+    const ok = await call<{ install: unknown }>('POST', '/mcp', {
+      name: 'bin',
+      transport: 'stdio',
+      command: 'bin-mcp',
+      install: {
+        kind: 'binary',
+        package: 'https://example.com/v{version}/bin_{arch}.tar.gz',
+        version: '1.0.0',
+        arch: { amd64: 'x86_64' },
+        sha256: { arm64: 'a'.repeat(64) },
+      },
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.body.install).toMatchObject({
+      kind: 'binary',
+      arch: { amd64: 'x86_64' },
+      sha256: { arm64: 'a'.repeat(64) },
+    });
   });
 
   it('project-only entries and disabled entries are reported as disabled; other projects never get them', async () => {

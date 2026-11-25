@@ -30,11 +30,10 @@ FROM ${NODE_IMAGE}
 ARG TARGETARCH
 # Only for `playwright install-deps` (Chromium's system libraries + fonts); Playwright itself is a node tool (task 288).
 ARG PLAYWRIGHT_VERSION=1.65.1
-ARG GITEA_MCP_VERSION=1.13.0
 LABEL org.opencontainers.image.title="vibemachine-run" \
-      org.opencontainers.image.description="VibeMachine run base image: Node 22, Python + uv, Chromium system libraries, gitea-mcp, vibem (provider CLIs, Playwright + browsers and MCP servers are installed per node, decision 45)" \
+      org.opencontainers.image.description="VibeMachine run base image: Node 22, Python + uv, Chromium system libraries, vibem (provider CLIs, Playwright + browsers and MCP servers are installed per node, decision 45)" \
       org.opencontainers.image.licenses="MIT" \
-      io.vibemachine.versions="chromium-deps=playwright-${PLAYWRIGHT_VERSION} gitea-mcp=${GITEA_MCP_VERSION}"
+      io.vibemachine.versions="chromium-deps=playwright-${PLAYWRIGHT_VERSION}"
 ENV UV_LINK_MODE=copy \
     DISABLE_AUTOUPDATER=1 \
     CI=1 \
@@ -46,8 +45,8 @@ RUN apt-get update \
       build-essential pkg-config python3 python3-venv python3-dev tini \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=uv /uv /uvx /usr/local/bin/
-# No provider CLI (claude, codex), no Playwright, no browser and no npm/PyPI MCP server in any image (decision 45,
-# tasks 259/288/257): nodes install them into the node data dir `tools/` on first use and keep them updated (task 211).
+# No provider CLI (claude, codex), no Playwright, no browser and no MCP server in any image (decision 45,
+# tasks 259/288/257/291): nodes install them into the node data dir `tools/` on first use and keep them updated (task 211).
 # Chromium's system libraries and fonts stay here (what `playwright install --with-deps` would add besides the browser).
 RUN npx -y "playwright@${PLAYWRIGHT_VERSION}" install-deps chromium \
  && npm cache clean --force \
@@ -55,21 +54,8 @@ RUN npx -y "playwright@${PLAYWRIGHT_VERSION}" install-deps chromium \
 # `chromium` = the Chromium of the session's `playwright` tool (`tools/playwright/<v>/bin/chromium` on PATH); the
 # browser MCPs get `--executable-path /usr/local/bin/chromium` (no Google Chrome on arm64).
 COPY --chmod=755 images/vibemachine-run/chromium /usr/local/bin/chromium
-# MCP servers with an npm/PyPI package (Playwright MCP, chrome-devtools, context7, fetch) are installed per node into
-# `tools/mcp-<name>/<version>/` (task 257); gitea-mcp, a release binary, stays here until task 291.
-# gitea-mcp: release binary for the target arch, verified against the release checksums.
-RUN set -eu; \
-    case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
-      arm64) arch=arm64 ;; amd64) arch=x86_64 ;; *) echo "unsupported arch ${TARGETARCH}" >&2; exit 1 ;; \
-    esac; \
-    base="https://gitea.com/gitea/gitea-mcp/releases/download/v${GITEA_MCP_VERSION}"; \
-    file="gitea-mcp_Linux_${arch}.tar.gz"; \
-    cd /tmp; \
-    curl -fsSLO "${base}/${file}"; \
-    curl -fsSL "${base}/gitea-mcp_${GITEA_MCP_VERSION}_checksums.txt" | grep " ${file}\$" | sha256sum -c -; \
-    tar -xzf "${file}" gitea-mcp; \
-    install -m 755 gitea-mcp /usr/local/bin/gitea-mcp; \
-    rm -rf /tmp/*
+# MCP servers are installed per node into `tools/mcp-<name>/<version>/` (npm/PyPI packages, task 257; release
+# binaries such as gitea-mcp, checksum-verified, task 291).
 # Runs as any uid (task 207): the node starts containers as its own uid:gid; the entrypoint gives an unknown uid a
 # passwd entry (nss_wrapper) and a writable HOME. Dead push URLs end in a readable message (git-remote-vibem-push-denied).
 RUN apt-get update \

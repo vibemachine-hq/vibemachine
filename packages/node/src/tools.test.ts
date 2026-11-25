@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readlink, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -297,6 +300,115 @@ describe('containerToolInstaller labels (task 285)', () => {
   });
 });
 
+describe('binary MCP installs (task 291)', () => {
+  const gitea = {
+    kind: 'binary',
+    package: 'https://gitea.com/gitea/gitea-mcp/releases/download/v{version}/gitea-mcp_Linux_{arch}.tar.gz',
+    version: '1.13.0',
+    arch: { arm64: 'arm64', amd64: 'x86_64' },
+    sha256: { arm64: 'a'.repeat(64) },
+    checksums: 'https://gitea.com/gitea/gitea-mcp/releases/download/v{version}/gitea-mcp_{version}_checksums.txt',
+  };
+
+  it('resolves the asset of the node arch (url, sha256, checksums, member = command by default)', async () => {
+    const { mcpToolSpec, nodeArch } = await import('./tools.js');
+    const arm = mcpToolSpec({ name: 'gitea', command: 'gitea-mcp', install: gitea }, 'arm64')!;
+    expect(arm).toMatchObject({ tool: 'mcp-gitea', version: '1.13.0', spec: { kind: 'binary', bin: 'gitea-mcp' } });
+    expect(arm.spec.binary).toEqual({
+      url: 'https://gitea.com/gitea/gitea-mcp/releases/download/v1.13.0/gitea-mcp_Linux_arm64.tar.gz',
+      sha256: 'a'.repeat(64),
+      checksumsUrl: 'https://gitea.com/gitea/gitea-mcp/releases/download/v1.13.0/gitea-mcp_1.13.0_checksums.txt',
+      member: 'gitea-mcp',
+    });
+    const x86 = mcpToolSpec({ name: 'gitea', command: 'gitea-mcp', install: gitea }, 'x64')!;
+    expect(x86.spec.binary).toMatchObject({ url: expect.stringContaining('_Linux_x86_64.tar.gz'), sha256: null });
+    expect(nodeArch('arm64')).toBe('arm64');
+    expect(() => nodeArch('riscv64')).toThrow(/arm64 and amd64/);
+  });
+
+  it('refuses http URLs, unverifiable assets and bad members', async () => {
+    const { mcpToolSpec } = await import('./tools.js');
+    const spec = (install: Record<string, unknown>) => () =>
+      mcpToolSpec({ name: 'g', command: 'g', install: { ...gitea, ...install } as never }, 'arm64');
+    expect(spec({ package: 'http://x/{version}/g' })).toThrow(/must be https/);
+    expect(spec({ package: 'https://x/$(id)/g' })).toThrow(/must be https/);
+    expect(spec({ sha256: undefined, checksums: undefined })).toThrow(/refusing an unverified binary/);
+    expect(spec({ member: '../etc/passwd' })).toThrow(/invalid archive member/);
+  });
+
+  describe('the install script (curl with file:// URLs on the host)', () => {
+    let dir: string;
+    beforeEach(async () => {
+      dir = await mkdtemp(join(tmpdir(), 'vibem-binary-'));
+      await mkdir(join(dir, 'src'));
+      await writeFile(join(dir, 'src', 'tool'), '#!/bin/sh\necho tool 1.0.0\n');
+      execFileSync('tar', ['-czf', join(dir, 'tool_1.0.0.tar.gz'), '-C', join(dir, 'src'), 'tool']);
+    });
+    afterEach(() => rm(dir, { recursive: true, force: true }));
+
+    const install = async (env: Record<string, string>) => {
+      const { BINARY_INSTALL_SCRIPT } = await import('./tools.js');
+      return execFileSync('sh', ['-euc', BINARY_INSTALL_SCRIPT], {
+        env: {
+          PATH: process.env.PATH,
+          TOOL_DIR: join(dir, 'out'),
+          TOOL_BIN: 'tool',
+          ASSET_URL: `file://${join(dir, 'tool_1.0.0.tar.gz')}`,
+          ASSET_MEMBER: 'tool',
+          ...env,
+        },
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    };
+    const digest = () =>
+      createHash('sha256')
+        .update(readFileSync(join(dir, 'tool_1.0.0.tar.gz')))
+        .digest('hex');
+
+    it('installs bin/<command> when the sha256 or the checksums file matches', async () => {
+      await install({ ASSET_SHA256: digest() });
+      expect(execFileSync(join(dir, 'out', 'bin', 'tool'), { encoding: 'utf8' })).toBe('tool 1.0.0\n');
+      await rm(join(dir, 'out'), { recursive: true });
+      await writeFile(join(dir, 'sums.txt'), `${'0'.repeat(64)}  other.tar.gz\n${digest()}  tool_1.0.0.tar.gz\n`);
+      await install({ ASSET_SUMS: `file://${join(dir, 'sums.txt')}` });
+      expect((await stat(join(dir, 'out', 'bin', 'tool'))).mode & 0o111).toBeTruthy();
+    });
+
+    it('a checksum mismatch, an unlisted asset or a missing member fails the install', async () => {
+      await expect(install({ ASSET_SHA256: 'b'.repeat(64) })).rejects.toThrow(/checksum mismatch/);
+      await writeFile(join(dir, 'sums.txt'), `${'c'.repeat(64)}  tool_1.0.0.tar.gz\n`);
+      await expect(install({ ASSET_SUMS: `file://${join(dir, 'sums.txt')}` })).rejects.toThrow(/checksum mismatch/);
+      await writeFile(join(dir, 'sums.txt'), `${digest()}  other.tar.gz\n`);
+      await expect(install({ ASSET_SUMS: `file://${join(dir, 'sums.txt')}` })).rejects.toThrow(/is not listed/);
+      await expect(install({ ASSET_SHA256: digest(), ASSET_MEMBER: 'nope' })).rejects.toThrow();
+    });
+  });
+
+  it('ToolManager hands the asset to the installer (kind binary) and checks bin/<command> exists', async () => {
+    const calls: { pkg: string; opts: unknown }[] = [];
+    const dataDir = new NodeDataDir(await mkdtemp(join(tmpdir(), 'vibem-binary-tm-')));
+    await dataDir.init();
+    const tm = new ToolManager({
+      dataDir,
+      registry: { latest: () => Promise.reject(new Error('no registry for binaries')) },
+      installer: {
+        install: async (pkg, _version, dir, opts) => {
+          calls.push({ pkg, opts });
+          await mkdir(join(dir, 'bin'), { recursive: true });
+          await writeFile(join(dir, 'bin', 'gitea-mcp'), '');
+        },
+        smoke: () => Promise.reject(new Error('not used')),
+      },
+    });
+    const r = await tm.ensureMcp({ name: 'gitea', command: 'gitea-mcp', install: gitea });
+    expect(r).toEqual({ tool: 'mcp-gitea', version: '1.13.0', installed: true });
+    expect(calls[0]!.opts).toMatchObject({ kind: 'binary', bin: 'gitea-mcp', binary: { member: 'gitea-mcp' } });
+    expect(calls[0]!.pkg).toMatch(/^https:\/\/gitea\.com\/.*1\.13\.0/);
+    await rm(dataDir.path('.'), { recursive: true, force: true });
+  });
+});
+
 describe('MCP servers installed on nodes (task 257)', () => {
   const server = (install: Record<string, string> | null, command: string | null = 'context7-mcp') => ({
     name: 'context7',
@@ -316,8 +428,8 @@ describe('MCP servers installed on nodes (task 257)', () => {
     );
     expect(mcpToolSpec(server({ kind: 'preinstalled' }))).toBeNull();
     expect(mcpToolSpec(server(null))).toBeNull();
-    expect(() => mcpToolSpec(server({ kind: 'binary', package: 'https://x/y', version: '1.0.0' }))).toThrow(
-      /binary installs are not supported/,
+    expect(() => mcpToolSpec(server({ kind: 'docker', package: 'img', version: '1.0.0' }))).toThrow(
+      /docker installs are not supported/,
     );
     expect(() => mcpToolSpec(server({ kind: 'npx', package: 'p', version: 'latest' }))).toThrow(/not an exact version/);
     expect(() => mcpToolSpec(server({ kind: 'npx', package: 'p' }))).toThrow(/pinned version/);

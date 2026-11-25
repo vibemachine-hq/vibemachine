@@ -1,9 +1,10 @@
 /**
  * Built-in MCP catalog (SPEC §13, task 40): servers that need no keys. Since task 257 they are installed per node into
- * `tools/mcp-<name>/<version>/` (pinned npx/uvx packages) instead of the run image; gitea-mcp (a binary) is still there. Seeded on
+ * `tools/mcp-<name>/<version>/` (pinned npx/uvx packages; gitea-mcp as a checksummed release binary, task 291) instead
+ * of the run image. Seeded on
  * master start when missing; an owner's edits of a seeded entry are kept. Env values reference run env vars
  * (`${VAR}`), never secrets: the gitea server gets the run's repo-scoped, read-only git token (`VIBEM_GIT_TOKEN`, task 238) and the git
- * provider URL (`VIBEM_GITEA_URL`) the node passes to the run (task 42) — a run without them skips the server.
+ * provider URL (`VIBEM_GITEA_URL`, in the session env with a gitea provider, task 292) — a run without them skips the server.
  */
 import type { McpServerInput } from '../db/repositories/schedules.js';
 import type { Repositories } from '../db/index.js';
@@ -60,8 +61,18 @@ export const BUILTIN_MCP: readonly McpServerInput[] = [
     name: 'gitea',
     transport: 'stdio',
     command: 'gitea-mcp',
-    // A release binary, still in the run image until nodes install binaries (task 291).
-    install: { kind: 'preinstalled' },
+    // A release binary installed on nodes (task 291), checked against the pinned release checksums.
+    install: {
+      kind: 'binary',
+      package: 'https://gitea.com/gitea/gitea-mcp/releases/download/v{version}/gitea-mcp_Linux_{arch}.tar.gz',
+      version: '1.13.0',
+      arch: { arm64: 'arm64', amd64: 'x86_64' },
+      sha256: {
+        arm64: 'b12335dbf1590e3f306a376789de192d37e9ae7729c28272081764d0dca87b07',
+        amd64: '23383ad6adbb7a8a6a848ac736c07de19417d26311c3581160b356db01b3366d',
+      },
+      member: 'gitea-mcp',
+    },
     args: ['-t', 'stdio'],
     env: { GITEA_HOST: '${VIBEM_GITEA_URL}', GITEA_ACCESS_TOKEN: '${VIBEM_GIT_TOKEN}' },
     default_modes: ['dev', 'test'],

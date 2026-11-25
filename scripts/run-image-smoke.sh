@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Task 33 acceptance: builds vibemachine-run (native arch) and checks it in a throwaway, memory-capped container
-# (vibem-test-run-image): non-root user, every pinned tool answers, MCP servers start, Playwright drives Chromium.
-# No provider CLI, Playwright, browser or npm/PyPI MCP server is in the image (decision 45, tasks 259/288/257): the
+# (vibem-test-run-image): non-root user, every pinned tool answers, Playwright drives Chromium.
+# No provider CLI, Playwright, browser or MCP server is in the image (decision 45, tasks 259/288/257/291): the
 # check fails when one is found. Playwright (+ its Chromium) is installed the way a node does it (npm + the
 # post-install step of TOOL_CATALOG in packages/node/src/tools.ts, in a throwaway container of the image) into a temp
 # node `tools/` dir, mounted read-only at /vibem/tools like in a session. The MCP servers a node installs are covered
@@ -56,12 +56,12 @@ session_path="/vibem/tools/playwright/$pw_version/bin"
 # The checks run as one script inside the container; --network none proves that runs never download the
 # preinstalled tools. First without node tools (nothing browser-related may be there), then with them on PATH.
 docker run --rm --name "$name" --memory 512m --network none "$image" bash -euo pipefail -c '
-for bin in claude codex playwright chrome-devtools-mcp playwright-mcp context7-mcp mcp-server-fetch; do
+for bin in claude codex playwright chrome-devtools-mcp playwright-mcp context7-mcp mcp-server-fetch gitea-mcp; do
   ! command -v "$bin" >/dev/null || { echo "FAIL: $bin must not be in the image (decision 45): $(command -v "$bin")" >&2; exit 1; }
 done
 ! find / -xdev -path "*chrome-linux*/chrome" -type f 2>/dev/null | grep -q . || { echo "FAIL: a Chromium is in the image" >&2; exit 1; }
 out=$(chromium --version 2>&1) && { echo "FAIL: chromium wrapper ran without the playwright tool: $out" >&2; exit 1; }
-printf "%-22s %s\n" "image tools" "no provider CLI, Playwright, browser or npm/PyPI MCP server"
+printf "%-22s %s\n" "image tools" "no provider CLI, Playwright, browser or MCP server"
 printf "%-22s %s\n" "chromium wrapper" "${out:0:60}…"'
 docker run --rm --name "$name" --memory 2g --memory-swap 2g --pids-limit 512 --network none --shm-size 256m \
   -v "$tools:/vibem/tools:ro" -e "PATH=$session_path:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
@@ -78,25 +78,7 @@ check python3 python3 --version
 check uv uv --version
 check vibem vibem --version
 check playwright playwright --version
-check gitea-mcp gitea-mcp --version
 check chromium /usr/local/bin/chromium --version
-for bin in gitea-mcp; do
-  command -v "$bin" >/dev/null || fail "$bin missing"
-done
-# Each stdio MCP server answers an MCP initialize + tools/list (no keys, no network).
-mcp() {
-  local label=$1; shift
-  local req='"'"'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}
-{"jsonrpc":"2.0","method":"notifications/initialized"}
-{"jsonrpc":"2.0","id":2,"method":"tools/list"}'"'"'
-  local out
-  out=$( (printf "%s\n" "$req"; sleep 8) | timeout 30 "$@" 2>/dev/null | grep -m1 "\"id\":2" ) || true
-  local n
-  n=$(printf "%s" "$out" | node -e "let s=\"\";process.stdin.on(\"data\",d=>s+=d).on(\"end\",()=>{try{console.log(JSON.parse(s).result.tools.length)}catch{console.log(0)}})")
-  [ "$n" -gt 0 ] || fail "$label: no tools/list answer"
-  printf "%-22s %s tools\n" "mcp $label" "$n"
-}
-mcp gitea gitea-mcp -t stdio --host http://127.0.0.1:9 --token smoke
 # Playwright drives Chromium on a local page.
 cd "$(mktemp -d)"
 cat > pw.mjs <<EOF

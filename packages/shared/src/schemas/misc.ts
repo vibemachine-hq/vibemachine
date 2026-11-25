@@ -91,6 +91,21 @@ export const McpInstall = named(
     package: z.string().min(1).max(500).optional(),
     /** Pinned version (tag, semver); required for every kind but `preinstalled` and `binary` URLs that pin it. */
     version: z.string().min(1).max(100).optional(),
+    /**
+     * `binary` (task 291): `package` is an https URL template of the release asset with `{version}` and `{arch}`;
+     * `arch` maps the node's architecture (`arm64`, `amd64`) to the `{arch}` value (default: the same name). Integrity
+     * is required: `sha256` per architecture (hex) and/or `checksums`, an https URL template of a `sha256sum`-format
+     * file listing the asset. `member` is the file inside a `.tar.gz`/`.tgz`/`.zip` asset (default: the command); a
+     * plain asset is the binary itself. Installed as `bin/<command>`.
+     */
+    arch: z.partialRecord(z.enum(['arm64', 'amd64']), z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/)).optional(),
+    sha256: z.partialRecord(z.enum(['arm64', 'amd64']), z.string().regex(/^[0-9a-f]{64}$/)).optional(),
+    checksums: z.string().min(1).max(500).optional(),
+    member: z
+      .string()
+      .regex(/^[A-Za-z0-9_.][A-Za-z0-9_./-]{0,199}$/)
+      .refine((m) => !m.split('/').includes('..'), 'no .. in member')
+      .optional(),
   }),
 );
 export type McpInstall = z.infer<typeof McpInstall>;

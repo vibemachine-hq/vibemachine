@@ -21,7 +21,9 @@ export interface ToolSpec {
    * uv-managed Python inside the version dir, installed with the dir mounted at its session path (uv writes absolute
    * paths into scripts).
    */
-  kind?: 'npm' | 'uv';
+  kind?: 'npm' | 'uv' | 'binary';
+  /** `binary` (task 291): the release asset of this node's architecture, verified before it is installed. */
+  binary?: BinaryAsset;
   /** `version` (default): `<bin> --version` must name the version; `exists`: `bin/<bin>` must exist (MCP servers). */
   smoke?: 'version' | 'exists';
   /** One line for catalog views (`vibem tool catalog`, the setup wizard). */
@@ -91,6 +93,24 @@ export const KEEP_PREVIOUS = 2;
 /** npm versions we install (`1.2.3`, `0.172.0-alpha.1`); also a valid tool directory name. */
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/;
 
+/** A release binary for one architecture (task 291): resolved URL, integrity and the archive member. */
+export interface BinaryAsset {
+  url: string;
+  /** Expected sha256 (hex), or null when only `checksumsUrl` gives it. */
+  sha256: string | null;
+  /** A `sha256sum`-format file that lists the asset's file name. */
+  checksumsUrl: string | null;
+  /** File inside a `.tar.gz`/`.tgz`/`.zip` asset; ignored for a plain binary. */
+  member: string;
+}
+
+/** The node architecture as release assets name it (`arm64`, `amd64`). */
+export function nodeArch(arch: string = process.arch): 'arm64' | 'amd64' {
+  if (arch === 'arm64') return 'arm64';
+  if (arch === 'x64') return 'amd64';
+  throw new ToolError(`binary installs support arm64 and amd64 nodes (this one is ${arch})`, 'unknown_tool');
+}
+
 export interface ToolRegistry {
   /** Latest published version of an npm package. */
   latest(pkg: string): Promise<string>;
@@ -99,8 +119,11 @@ export interface ToolRegistry {
 export interface ToolInstallOptions {
   /** Shell run after the package install (`$TOOL_DIR` = the dir as the install container sees it). */
   postInstall?: string;
-  /** Package manager (default npm). */
-  kind?: 'npm' | 'uv';
+  /** Package manager (default npm); `binary`: a release download (`binary` describes it). */
+  kind?: 'npm' | 'uv' | 'binary';
+  binary?: BinaryAsset;
+  /** The executable's name in `bin/` (binary installs). */
+  bin?: string;
   /** The dir's path inside sessions (`/vibem/tools/<name>/<version>`): uv installs are mounted there. */
   sessionDir?: string;
 }
@@ -162,21 +185,33 @@ const SESSION_TOOLS = '/vibem/tools';
 export interface McpInstallSpec {
   name: string;
   command: string | null;
-  install: { kind: string; package?: string | undefined; version?: string | undefined } | null;
+  install: {
+    kind: string;
+    package?: string | undefined;
+    version?: string | undefined;
+    arch?: Readonly<Record<string, string>> | undefined;
+    sha256?: Readonly<Record<string, string>> | undefined;
+    checksums?: string | undefined;
+    member?: string | undefined;
+  } | null;
 }
 
 /** Node tool name of an installed MCP server. */
 export const mcpToolName = (server: string) => `mcp-${server}`;
 
 /**
- * The tool spec and pinned version of an MCP server with an `npx` (npm) or `uvx`/`pip` (uv) install; null for servers
- * that need no install (`preinstalled`, remote). `docker`/`binary` installs are not supported yet.
+ * The tool spec and pinned version of an MCP server with an `npx` (npm), `uvx`/`pip` (uv) or `binary` (release
+ * download, task 291) install; null for servers that need no install (`preinstalled`, remote). `docker` installs are
+ * not supported (they would need Docker inside runs, task 97).
  */
-export function mcpToolSpec(server: McpInstallSpec): { tool: string; version: string; spec: ToolSpec } | null {
+export function mcpToolSpec(
+  server: McpInstallSpec,
+  arch?: string,
+): { tool: string; version: string; spec: ToolSpec } | null {
   const install = server.install;
   if (!install || install.kind === 'preinstalled') return null;
-  if (install.kind !== 'npx' && install.kind !== 'uvx' && install.kind !== 'pip') {
-    throw new ToolError(`MCP ${server.name}: ${install.kind} installs are not supported on nodes yet`, 'unknown_tool');
+  if (install.kind !== 'npx' && install.kind !== 'uvx' && install.kind !== 'pip' && install.kind !== 'binary') {
+    throw new ToolError(`MCP ${server.name}: ${install.kind} installs are not supported on nodes`, 'unknown_tool');
   }
   if (!install.package || !install.version || !server.command) {
     throw new ToolError(
@@ -193,13 +228,15 @@ export function mcpToolSpec(server: McpInstallSpec): { tool: string; version: st
       'bad_version',
     );
   }
+  const binary = install.kind === 'binary' ? binaryAsset(server.name, server.command, install, arch) : undefined;
   return {
     tool: mcpToolName(server.name),
     version: install.version,
     spec: {
-      package: install.package,
+      package: binary ? binary.url : install.package,
       bin: server.command,
-      kind: install.kind === 'npx' ? 'npm' : 'uv',
+      kind: install.kind === 'npx' ? 'npm' : install.kind === 'binary' ? 'binary' : 'uv',
+      ...(binary ? { binary } : {}),
       smoke: 'exists',
       description: `MCP server ${server.name}`,
       category: 'mcp',
@@ -207,6 +244,74 @@ export function mcpToolSpec(server: McpInstallSpec): { tool: string; version: st
     },
   };
 }
+
+/** The release asset of a `binary` install for this node's architecture (task 291). */
+export function binaryAsset(
+  name: string,
+  command: string,
+  install: NonNullable<McpInstallSpec['install']>,
+  archName?: string,
+): BinaryAsset {
+  const arch = nodeArch(archName);
+  const archValue = install.arch?.[arch] ?? arch;
+  const fill = (t: string) => t.replaceAll('{version}', install.version!).replaceAll('{arch}', archValue);
+  const url = fill(install.package!);
+  const checksumsUrl = install.checksums ? fill(install.checksums) : null;
+  const sha256 = install.sha256?.[arch] ?? null;
+  const https = /^https:\/\/[^\s'"`$\\]+$/;
+  if (!https.test(url)) throw new ToolError(`MCP ${name}: the binary URL must be https (${url})`, 'bad_version');
+  if (checksumsUrl && !https.test(checksumsUrl)) {
+    throw new ToolError(`MCP ${name}: the checksums URL must be https (${checksumsUrl})`, 'bad_version');
+  }
+  if (sha256 !== null && !/^[0-9a-f]{64}$/.test(sha256)) {
+    throw new ToolError(`MCP ${name}: sha256 for ${arch} is not a hex digest`, 'bad_version');
+  }
+  if (!sha256 && !checksumsUrl) {
+    throw new ToolError(
+      `MCP ${name}: no sha256 for ${arch} and no checksums URL — refusing an unverified binary`,
+      'bad_version',
+    );
+  }
+  const member = install.member ?? command;
+  if (!/^[A-Za-z0-9_.][A-Za-z0-9_./-]{0,199}$/.test(member) || member.split('/').includes('..')) {
+    throw new ToolError(`MCP ${name}: invalid archive member ${member}`, 'bad_version');
+  }
+  return { url, sha256, checksumsUrl, member };
+}
+
+/**
+ * POSIX shell of a binary install in the run image (curl, sha256sum, tar, unzip): downloads `$ASSET_URL`, checks it
+ * against `$ASSET_SHA256` and/or the line for its file name in `$ASSET_SUMS`, extracts `$ASSET_MEMBER` from an archive
+ * (or takes the download as the binary) and installs it as `$TOOL_DIR/bin/$TOOL_BIN`. Values come in as env vars, never
+ * spliced into the script.
+ */
+export const BINARY_INSTALL_SCRIPT = [
+  'set -eu',
+  'work=$(mktemp -d)',
+  'file=${ASSET_URL##*/}',
+  'file=${file%%[?]*}',
+  'curl -fsSL --retry 2 -o "$work/$file" "$ASSET_URL"',
+  'actual=$(sha256sum "$work/$file" | cut -d" " -f1)',
+  'if [ -n "${ASSET_SHA256:-}" ] && [ "$actual" != "$ASSET_SHA256" ]; then',
+  '  echo "checksum mismatch for $file: expected $ASSET_SHA256, got $actual" >&2; exit 1',
+  'fi',
+  'if [ -n "${ASSET_SUMS:-}" ]; then',
+  '  curl -fsSL --retry 2 -o "$work/sums" "$ASSET_SUMS"',
+  '  listed=$(awk -v f="$file" \'($2 == f || $2 == "*" f) && !n++ { print $1 }\' "$work/sums")',
+  '  [ -n "$listed" ] || { echo "$file is not listed in $ASSET_SUMS" >&2; exit 1; }',
+  '  [ "$listed" = "$actual" ] || { echo "checksum mismatch for $file: listed $listed, got $actual" >&2; exit 1; }',
+  'fi',
+  'mkdir -p "$work/x" "$TOOL_DIR/bin"',
+  'case "$file" in',
+  '  *.tar.gz|*.tgz) tar -xzf "$work/$file" -C "$work/x" "$ASSET_MEMBER" ;;',
+  '  *.zip) unzip -q "$work/$file" "$ASSET_MEMBER" -d "$work/x" ;;',
+  '  *) cp "$work/$file" "$work/x/bin.tmp"; ASSET_MEMBER=bin.tmp ;;',
+  'esac',
+  '[ -f "$work/x/$ASSET_MEMBER" ] || { echo "$ASSET_MEMBER not found in $file" >&2; exit 1; }',
+  'install -m 755 "$work/x/$ASSET_MEMBER" "$TOOL_DIR/bin/$TOOL_BIN"',
+  'chmod -R a+rX "$TOOL_DIR"',
+  'rm -rf "$work"',
+].join('\n');
 
 export class ToolManager {
   private readonly busy = new Map<string, Promise<void>>();
@@ -326,6 +431,9 @@ export class ToolManager {
         const opts: ToolInstallOptions = {
           ...(spec.postInstall !== undefined ? { postInstall: spec.postInstall } : {}),
           ...(spec.kind === 'uv' ? { kind: 'uv' as const, sessionDir: `${SESSION_TOOLS}/${name}/${target}` } : {}),
+          ...(spec.kind === 'binary' && spec.binary
+            ? { kind: 'binary' as const, binary: spec.binary, bin: spec.bin }
+            : {}),
         };
         await (Object.keys(opts).length
           ? this.opts.installer.install(spec.package, target, dir, opts)
@@ -533,6 +641,18 @@ export function containerToolInstaller(opts: {
   };
   return {
     async install(pkg, version, dir, o = {}) {
+      if (o.kind === 'binary') {
+        if (!o.binary || !o.bin) throw new Error('binary install without an asset');
+        await run('install', ['sh', '-euc', BINARY_INSTALL_SCRIPT], dir, false, {
+          TOOL_DIR: dir,
+          TOOL_BIN: o.bin,
+          ASSET_URL: o.binary.url,
+          ASSET_SHA256: o.binary.sha256 ?? '',
+          ASSET_SUMS: o.binary.checksumsUrl ?? '',
+          ASSET_MEMBER: o.binary.member,
+        });
+        return;
+      }
       if (o.kind === 'uv') {
         // A PyPI package as a uv tool on a uv-managed Python, all inside the version dir, mounted where sessions see
         // it: uv writes absolute paths (venv scripts, bin links), so they must be the session's.

@@ -383,7 +383,7 @@ export class McpService {
     const entry = this.get(name);
     if (!nodeInstallable(entry)) {
       throw HttpError.badRequest(
-        `${name} has no node install (install.kind npx, uvx or pip with a package and a pinned version)`,
+        `${name} has no node install (install.kind npx, uvx, pip or binary with a package and a pinned version)`,
       );
     }
     const nodes = this.nodes;
@@ -510,7 +510,8 @@ export class McpService {
     }
     if (e.install && e.install.kind !== 'preinstalled') {
       if (!e.install.package) problems.push(`install ${e.install.kind} needs a package`);
-      if (!e.install.version && e.install.kind !== 'binary') problems.push('install needs a pinned version');
+      if (!e.install.version) problems.push('install needs a pinned version');
+      if (e.install.kind === 'binary') problems.push(...binaryInstallProblems(e.install));
     }
     for (const field of ['env', 'headers'] as const) {
       for (const [k, v] of Object.entries(e[field] ?? {})) {
@@ -566,10 +567,25 @@ function stripUndefined<T extends object>(o: T): Partial<T> {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 }
 
-/** Kinds a node installs into its `tools/` (task 257); `docker`/`binary` are not supported yet, `preinstalled` is in the image. */
-export const NODE_INSTALL_KINDS: readonly string[] = ['npx', 'uvx', 'pip'];
+/**
+ * Kinds a node installs into its `tools/` (tasks 257, 291); `docker` is not supported (it would need Docker inside
+ * runs, task 97), `preinstalled` is in the image.
+ */
+export const NODE_INSTALL_KINDS: readonly string[] = ['npx', 'uvx', 'pip', 'binary'];
 
-/** Is the entry a stdio server a node installs (pinned npx/uvx/pip package with a command)? */
+/** Problems of a `binary` install (task 291): an https URL template, a pinned version and an integrity source. */
+export function binaryInstallProblems(i: NonNullable<McpServer['install']>): string[] {
+  const problems: string[] = [];
+  const https = (v: string) => /^https:\/\/[^\s]+$/.test(v);
+  if (i.package && !https(i.package)) problems.push('install binary: package must be an https URL template');
+  if (i.checksums && !https(i.checksums)) problems.push('install binary: checksums must be an https URL template');
+  if (!i.checksums && Object.keys(i.sha256 ?? {}).length === 0) {
+    problems.push('install binary needs sha256 (per arch) or a checksums URL');
+  }
+  return problems;
+}
+
+/** Is the entry a stdio server a node installs (pinned npx/uvx/pip package or binary release with a command)? */
 export function nodeInstallable(entry: Pick<McpServer, 'transport' | 'command' | 'install'>): boolean {
   const i = entry.install;
   return (
@@ -578,7 +594,8 @@ export function nodeInstallable(entry: Pick<McpServer, 'transport' | 'command' |
     !!i &&
     NODE_INSTALL_KINDS.includes(i.kind) &&
     !!i.package &&
-    !!i.version
+    !!i.version &&
+    (i.kind !== 'binary' || binaryInstallProblems(i).length === 0)
   );
 }
 
