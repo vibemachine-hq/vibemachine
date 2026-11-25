@@ -536,6 +536,31 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
 9. **Search** (tasks, inbox, memory, transcripts).
 Desktop + phone (390 px) layouts; dark/light; English only.
 
+### 14.1 Workbench: built-in browser, file viewer, terminals (owner 2026-11-25)
+Project page gets a **Workbench** tab (also openable as a side pane next to Controller/Run/Chat) with three tools.
+All traffic goes through the master → node tunnel (§17.10) with owner auth; nothing needs inbound ports on nodes.
+
+- **Built-in browser** (like AgentWebUI's browser pane): a Chromium session on a node, scoped to a project (and
+  optionally to a run/chat), memory-capped, persistent profile per project optional (cookies/logins), idle timeout.
+  - Live view in the UI via CDP screencast; the owner can click, type, scroll, use the URL bar and tabs, and
+    "take control / hand back".
+  - Agents attach to **the same browser** (Playwright MCP over its CDP endpoint), so the owner watches what the
+    agent does in real time; test sessions can record their browser checks.
+  - Quick links: app previews of the run (§17.10), environment URLs (§17.12). Screenshots go to artifacts (§17.5).
+- **File viewer**: browse a project's repos at a ref (branch/commit, via the node mirror) or a run/chat **worktree**
+  (live, including uncommitted changes); tree with search (name + content via ripgrep), syntax-highlighted code,
+  rendered Markdown, **images** (png, jpg, gif, webp, svg — zoom, fit, side-by-side compare), PDF, binary info +
+  download, diff vs `merge_to` or between refs, size limits with "download instead". Read-only in v1, with
+  "open in chat" to ask an agent about/change a file. Artifacts use the same viewers.
+- **Terminals**: PTY sessions (node-pty + xterm.js) in tabs, reconnectable (server-side scrollback buffer survives
+  page reloads and network drops), resize, copy/paste, search:
+  - *workspace terminal*: shell in the project's run environment (container from the project run image, or host
+    unit for the `host` runtime) on a chosen node, in a worktree;
+  - *run terminal*: into a running run's environment (read-only attach by default; write = takeover, §6.6);
+  - *node terminal*: shell on the node host (owner only, audited, can be disabled per node; root if the node service
+    runs as root).
+  Terminal sessions count toward node resources and are listed on the node page.
+
 ## 15. Operations
 - **Master storage**: data dir `VIBEM_DATA_DIR` (default `.data`, `/data` in the image); SQLite database
   `VIBEM_DB_PATH` (default `<data dir>/vibemachine.db`; `:memory:` for throwaway runs). Pending migrations are applied

@@ -54,6 +54,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     extension interfaces, artifacts, worktree per run, full version stamping of runs, normalised usage, log/trace
     correlation + metrics, master→node tunnel; plus automations (hooks), environments/deployments, integration
     strategy (direct or PR), project templates, project export/import, context providers. SPEC §17.
+30. **Workbench** (owner 2026-11-25): built-in browser (live view, owner and agent share the same Chromium session),
+    file viewer incl. images/PDF/diffs (read-only v1), terminals (workspace, run, node host). SPEC §14.1.
 
 ## Agent decisions
 

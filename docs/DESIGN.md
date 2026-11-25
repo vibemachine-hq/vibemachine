@@ -126,6 +126,10 @@ Projects list (table: status, current task, last run, today's tokens), Milestone
 right panel), Memory (list + markdown viewer), Repos, global Settings (same sub-nav pattern), Search results,
 Login (centered card, password only, shown only outside trusted networks), Global controller (Controller layout,
 scope "global").
+Workbench (SPEC §14.1): project tab + side pane with three sub-tabs — Browser (URL bar, tabs, live view, "take
+control / hand back" toggle, agent-activity indicator), Files (tree + search left, viewer right: code, markdown,
+image viewer with zoom/compare, PDF, diff), Terminal (xterm tabs, node/environment picker, reconnect state). Same
+tokens and components; phone: one sub-tab at a time, terminal with an extra key row (Esc, Tab, Ctrl, arrows).
 
 ## 6. Behaviour rules
 - Phone width 390 px: no horizontal page scroll; tables and kanban scroll inside their own box.
