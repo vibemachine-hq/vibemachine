@@ -14,7 +14,7 @@ export interface MilestoneInput {
   status?: MilestoneStatus;
 }
 
-export type MilestoneUpdate = Partial<Pick<Milestone, 'title' | 'acceptance' | 'order' | 'status'>>;
+export type MilestoneUpdate = Partial<Pick<Milestone, 'title' | 'acceptance' | 'order' | 'status' | 'checked'>>;
 
 export function milestoneRepository({ db, newId, history }: RepoContext) {
   const record = (m: Milestone, op: 'create' | 'update' | 'delete', version = m.version) =>
@@ -43,6 +43,7 @@ export function milestoneRepository({ db, newId, history }: RepoContext) {
             acceptance: input.acceptance ?? [],
             order: input.order ?? (Number(key.slice(1)) || 0),
             status: input.status ?? 'open',
+            checked: null,
           })
           .returning()
           .get();

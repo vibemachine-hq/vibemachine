@@ -127,7 +127,8 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | POST | /tasks/:id/handoff `{text}` | R C | `vibem handoff <key> "<text>"` |
 | POST | /tasks/:id/assumptions `{text}` | R | `vibem assume <key> "<text>"` |
 | POST | /tasks/bulk `{ops:[…]}` | O C | `vibem task bulk < file.yaml` |
-| GET/POST/PATCH/DELETE | /projects/:id/milestones[/:mid] | O C, R read | `vibem milestone …` |
+| GET/POST/PATCH/DELETE | /projects/:id/milestones[/:mid] (`:mid` = key `M1` or ULID; responses add `progress {total, done, cancelled, open}`; list by `order`, then key) | O C, R read | `vibem milestone …` |
+| POST | /projects/:id/milestones/:mid/check `{passed, note?}` — acceptance check: passed sets `checked {at, by, note}`, failed clears it | O C, R (test runs) | `vibem milestone check` |
 | POST | /projects/:id/requests `{to_project, title, …, ref_task}` | R C O | `vibem request <project> "<title>" …` |
 
 ¹ Dev runs: start, review, block, handoff. Test runs: verify, done, reject. Owner/controller: all.

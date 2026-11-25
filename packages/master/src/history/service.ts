@@ -72,7 +72,8 @@ const RESTORED: Record<HistoryEntity, readonly string[]> = {
     'assumptions',
   ],
   project: ['name', 'description', 'status', 'priority', 'config_overrides', 'definition_of_done'],
-  milestone: ['title', 'acceptance', 'order', 'status'],
+  // A milestone's status is derived from its tasks and acceptance check (task 21): never restored.
+  milestone: ['title', 'acceptance', 'order'],
   config: ['data'],
 };
 const BOOKKEEPING = new Set(['version', 'updated_at']);

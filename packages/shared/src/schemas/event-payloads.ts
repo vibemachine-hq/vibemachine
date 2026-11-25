@@ -13,6 +13,7 @@ import { Run } from './run.js';
 import { Ulid } from './common.js';
 import { Job } from './job.js';
 import { Repo } from './repo.js';
+import { Milestone } from './milestone.js';
 
 export interface EventPayloadVersion {
   version: number;
@@ -94,6 +95,11 @@ const TaskChange = loose({
 });
 const ProjectStatusChange = loose({ from: z.string(), to: z.string() });
 const NamedSecret = loose({ name: z.string() });
+const MilestoneFlip = loose({
+  id: Ulid,
+  key: z.string(),
+  progress: loose({ total: z.number(), done: z.number(), cancelled: z.number(), open: z.number() }),
+});
 const TokenMeta = loose({ id: Ulid, name: z.string(), scope: z.string() });
 
 /** Payload schemas of every event type the master emits. */
@@ -130,6 +136,10 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('project.resumed', ProjectStatusChange))
   .define(v1('project.archived', ProjectStatusChange))
   .define(v1('project.done', ProjectStatusChange))
+  .define(v1('milestone.created', loose({ milestone: Milestone })))
+  .define(v1('milestone.checked', loose({ id: Ulid, passed: z.boolean(), note: z.string().nullable() })))
+  .define(v1('milestone.done', MilestoneFlip))
+  .define(v1('milestone.reopened', MilestoneFlip))
   .define(v1('milestone.updated', loose({ id: Ulid, fields: z.array(z.string()), reverted: z.boolean().optional() })))
   .define(v1('milestone.deleted', loose({ id: Ulid })))
   .define(

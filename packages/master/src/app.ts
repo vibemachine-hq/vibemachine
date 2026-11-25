@@ -21,6 +21,8 @@ import { registerActivityRoutes } from './api/activity.js';
 import { registerHistoryRoutes } from './api/history.js';
 import { registerJobRoutes } from './api/jobs.js';
 import { registerRepoRoutes } from './api/repos.js';
+import { registerMilestoneRoutes } from './api/milestones.js';
+import { MilestoneService } from './milestones/index.js';
 import { registerConfigRoutes } from './api/config.js';
 import { ConfigService } from './config/index.js';
 import { gcRunner, JobService } from './jobs/index.js';
@@ -217,7 +219,13 @@ export async function buildApp({
         registerConfigRoutes(api, { repos: db.repos }, new ConfigService({ db, ...(bus ? { events: bus } : {}) }));
       }
       if (db) {
-        const taskService = new TaskService({ db, ...(bus ? { events: bus } : {}) });
+        const milestones = new MilestoneService({ db, now, ...(bus ? { events: bus } : {}) });
+        const taskService = new TaskService({
+          db,
+          ...(bus ? { events: bus } : {}),
+          milestoneTouched: (id, actor) => milestones.refresh(id, actor),
+        });
+        registerMilestoneRoutes(api, { repos: db.repos }, milestones);
         registerTaskRoutes(api, { repos: db.repos }, taskService);
         const history = new HistoryService({ db, tasks: taskService, ...(bus ? { events: bus } : {}) });
         registerHistoryRoutes(api, { repos: db.repos }, history, taskService);

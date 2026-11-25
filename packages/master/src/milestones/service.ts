@@ -1,0 +1,158 @@
+/**
+ * Milestones (SPEC §4.4): CRUD per project, ordering, acceptance checks by test runs, and the derived status —
+ * `done` when every non-cancelled task of the milestone is `done` and its acceptance was checked; otherwise `open`.
+ * The status is recomputed whenever a task of the milestone changes (TaskService hook) or the check changes.
+ */
+import type { Milestone, MilestoneCheck, MilestoneCreate, MilestonePatch, MilestoneView, Project } from '@vibem/shared';
+import type { MasterDatabase, Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+
+export interface MilestoneServiceOptions {
+  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'milestones' | 'tasks'> };
+  events?: EventBus;
+  now?: () => number;
+}
+
+export class MilestoneService {
+  private readonly now: () => number;
+
+  constructor(private readonly opts: MilestoneServiceOptions) {
+    this.now = opts.now ?? Date.now;
+  }
+
+  private get repos() {
+    return this.opts.db.repos;
+  }
+
+  private atomic<T>(fn: () => T): T {
+    return this.opts.events
+      ? this.opts.events.atomic(() => this.opts.db.transaction(fn))
+      : this.opts.db.transaction(fn);
+  }
+
+  private counts(m: Milestone): MilestoneView['progress'] {
+    const tasks = this.repos.tasks.list(m.project_id, { milestone_id: m.id });
+    const done = tasks.filter((t) => t.status === 'done').length;
+    const cancelled = tasks.filter((t) => t.status === 'cancelled').length;
+    return { total: tasks.length, done, cancelled, open: tasks.length - done - cancelled };
+  }
+
+  view(m: Milestone): MilestoneView {
+    return { ...m, progress: this.counts(m) };
+  }
+
+  list(project: Project): MilestoneView[] {
+    return this.repos.milestones.list(project.id).map((m) => this.view(m));
+  }
+
+  /** By key (`M1`, case-insensitive) or ULID within the project. */
+  load(project: Project, ref: string): Milestone {
+    const m =
+      this.repos.milestones.getByKey(project.id, ref.toUpperCase()) ??
+      [this.repos.milestones.get(ref)].find((x) => x?.project_id === project.id);
+    if (!m) throw HttpError.notFound('milestone not found');
+    return m;
+  }
+
+  create(project: Project, input: MilestoneCreate, actor: string): MilestoneView {
+    return this.atomic(() => {
+      if (input.key && this.repos.milestones.getByKey(project.id, input.key)) {
+        throw HttpError.conflict(`milestone ${input.key} already exists`);
+      }
+      const m = this.repos.milestones.create({
+        project_id: project.id,
+        title: input.title,
+        ...(input.key ? { key: input.key } : {}),
+        ...(input.acceptance ? { acceptance: input.acceptance } : {}),
+        ...(input.order !== undefined ? { order: input.order } : {}),
+      });
+      this.opts.events?.publish({
+        type: 'milestone.created',
+        project_id: project.id,
+        actor,
+        summary: `milestone ${m.key} created: ${m.title}`,
+        data: { milestone: m },
+      });
+      return this.view(m);
+    });
+  }
+
+  update(m: Milestone, patch: MilestonePatch, actor: string): MilestoneView {
+    const fields = (Object.keys(patch) as (keyof MilestonePatch)[]).filter(
+      (k) => patch[k] !== undefined && JSON.stringify(patch[k]) !== JSON.stringify(m[k]),
+    );
+    if (fields.length === 0) return this.view(m);
+    return this.atomic(() => {
+      const values = Object.fromEntries(fields.map((f) => [f, patch[f]]));
+      // New acceptance criteria need a new check.
+      if (fields.includes('acceptance') && m.checked) Object.assign(values, { checked: null });
+      const updated = this.repos.milestones.update(m.id, values) ?? m;
+      this.opts.events?.publish({
+        type: 'milestone.updated',
+        project_id: m.project_id,
+        actor,
+        summary: `milestone ${m.key} updated (${fields.join(', ')})`,
+        data: { id: m.id, fields },
+      });
+      return this.view(this.refresh(updated.id, actor) ?? updated);
+    });
+  }
+
+  delete(m: Milestone, actor: string): void {
+    this.atomic(() => {
+      this.repos.milestones.delete(m.id);
+      this.opts.events?.publish({
+        type: 'milestone.deleted',
+        project_id: m.project_id,
+        actor,
+        summary: `milestone ${m.key} deleted (its tasks keep existing without a milestone)`,
+        data: { id: m.id },
+      });
+    });
+  }
+
+  /** Records the result of an acceptance check: passed → `checked` set; failed → cleared (with the note). */
+  check(m: Milestone, input: MilestoneCheck, actor: string): MilestoneView {
+    return this.atomic(() => {
+      const checked = input.passed
+        ? { at: new Date(this.now()).toISOString(), by: actor, note: input.note ?? null }
+        : null;
+      this.repos.milestones.update(m.id, { checked });
+      this.opts.events?.publish({
+        type: 'milestone.checked',
+        project_id: m.project_id,
+        actor,
+        summary: `milestone ${m.key} acceptance ${input.passed ? 'passed' : 'failed'}${input.note ? `: ${input.note.slice(0, 200)}` : ''}`,
+        data: { id: m.id, passed: input.passed, note: input.note ?? null },
+      });
+      const after = this.refresh(m.id, actor);
+      return this.view(after ?? m);
+    });
+  }
+
+  /**
+   * Recomputes the derived status of milestones (after task changes); announces `milestone.done` /
+   * `milestone.reopened` when it flips. Call inside the transaction of the change.
+   */
+  refresh(id: string | null | undefined, actor = 'system'): Milestone | undefined {
+    if (!id) return undefined;
+    const m = this.repos.milestones.get(id);
+    if (!m) return undefined;
+    const c = this.counts(m);
+    const status = c.open === 0 && m.checked !== null ? 'done' : 'open';
+    if (status === m.status) return m;
+    const updated = this.repos.milestones.update(m.id, { status }) ?? m;
+    this.opts.events?.publish({
+      type: status === 'done' ? 'milestone.done' : 'milestone.reopened',
+      project_id: m.project_id,
+      actor,
+      summary:
+        status === 'done'
+          ? `milestone ${m.key} done: ${m.title}`
+          : `milestone ${m.key} reopened (${c.open} open task${c.open === 1 ? '' : 's'}${m.checked ? '' : ', acceptance not checked'})`,
+      data: { id: m.id, key: m.key, progress: c },
+    });
+    return updated;
+  }
+}

@@ -248,3 +248,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   global and project layers; mode/task overrides arrive with the run policy in M2/M3). History retention lives in
   config `history.retention_days` (task 90 d, others null = keep all) and is applied by the `gc` job; nothing
   schedules gc yet (`POST /system/gc`; schedules come later).
+- 2026-11-25 (task 21): milestone `status` is derived, not writable (PATCH ignores it; history revert does not restore
+  it); the acceptance check is a stored `checked {at, by, note}` set by `POST …/milestones/:mid/check` (test runs,
+  owner, controllers). A milestone without tasks is done once checked. Responses carry computed `progress` counts
+  (`MilestoneView`).

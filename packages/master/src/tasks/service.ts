@@ -29,6 +29,8 @@ export interface TaskServiceOptions {
    * (the run's node). Default: every task is satisfiable (placement arrives in M2/M7).
    */
   requirementsSatisfiable?: (task: Task, context: { runId?: string }) => boolean;
+  /** Called after a task of a milestone changed (status, membership, delete): recompute its derived status. */
+  milestoneTouched?: (milestoneId: string, actor: string) => void;
 }
 
 /** Work modes for next-task selection. */
@@ -269,6 +271,9 @@ export class TaskService {
     const fields = Object.keys(patch).filter((k) => patch[k as keyof TaskPatch] !== undefined);
     if (fields.length > 0) {
       this.publish('task.updated', updated, who, `${task.key} updated (${fields.join(', ')})`, { fields });
+      if (task.milestone_id && task.milestone_id !== updated.milestone_id) {
+        this.opts.milestoneTouched?.(task.milestone_id, who.actor);
+      }
     }
     return updated;
   }
@@ -295,6 +300,7 @@ export class TaskService {
       data: { id: task.id, key: task.key },
     });
     if (deleted) this.repos.history?.linkEvent('task', task.id, deleted.seq);
+    if (task.milestone_id) this.opts.milestoneTouched?.(task.milestone_id, who.actor);
   }
 
   /** Whether `act` would accept the move from the task's current status (role and transition rules). */
@@ -688,6 +694,7 @@ export class TaskService {
       data: { task, ...extra },
     });
     if (event) this.repos.history?.linkEvent('task', task.id, event.seq);
+    if (task.milestone_id) this.opts.milestoneTouched?.(task.milestone_id, who.actor);
   }
 }
 

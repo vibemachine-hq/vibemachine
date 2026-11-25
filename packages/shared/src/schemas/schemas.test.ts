@@ -219,7 +219,17 @@ describe('entity schemas accept valid samples', () => {
     [
       'Milestone',
       Milestone,
-      { id: ID, version: 1, project_id: ID2, key: 'M0', title: 'Foundation', acceptance: [], order: 0, status: 'open' },
+      {
+        id: ID,
+        version: 1,
+        project_id: ID2,
+        key: 'M0',
+        title: 'Foundation',
+        acceptance: [],
+        order: 0,
+        status: 'open',
+        checked: null,
+      },
     ],
     [
       'ApiToken',

@@ -25,7 +25,7 @@ import {
 } from '../schemas/memory.js';
 import { ConfigDocument, ConfigGetQuery, ConfigPatch } from '../schemas/config-doc.js';
 import { GcRequest, Job, JobAccepted, JobListQuery, JobLogLine, JobLogQuery } from '../schemas/job.js';
-import { Milestone, MilestoneCreate, MilestonePatch } from '../schemas/milestone.js';
+import { MilestoneCheck, MilestoneCreate, MilestonePatch, MilestoneView } from '../schemas/milestone.js';
 import { Node } from '../schemas/node.js';
 import { Project, ProjectCreate, ProjectPatch } from '../schemas/project.js';
 import { Repo, RepoCreate, RepoPatch } from '../schemas/repo.js';
@@ -469,7 +469,7 @@ export const routes = defineRoutes({
     scopes: [O, C, R],
     params: ProjectParams,
     query: listQuery({ key: 'string', title: 'string', status: 'enum', order: 'number' }),
-    response: listOf(Milestone),
+    response: listOf(MilestoneView),
   },
   createMilestone: {
     method: 'POST',
@@ -479,7 +479,7 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: ProjectParams,
     body: MilestoneCreate,
-    response: Milestone,
+    response: MilestoneView,
     status: 201,
   },
   getMilestone: {
@@ -489,7 +489,7 @@ export const routes = defineRoutes({
     tags: ['milestones'],
     scopes: [O, C, R],
     params: MilestoneParams,
-    response: Milestone,
+    response: MilestoneView,
   },
   updateMilestone: {
     method: 'PATCH',
@@ -499,7 +499,17 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: MilestoneParams,
     body: MilestonePatch,
-    response: Milestone,
+    response: MilestoneView,
+  },
+  checkMilestone: {
+    method: 'POST',
+    path: '/projects/:id/milestones/:mid/check',
+    summary: 'Record the acceptance check of a milestone (test runs, owner, controllers)',
+    tags: ['milestones'],
+    scopes: [O, C, R],
+    params: MilestoneParams,
+    body: MilestoneCheck,
+    response: MilestoneView,
   },
   deleteMilestone: {
     method: 'DELETE',

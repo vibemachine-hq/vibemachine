@@ -197,8 +197,11 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   note is attached and the waiting task returns to `ready`.
 
 ### 4.4 Milestone
-`id, project_id, key (M0…), title, acceptance, order, status (open|done)`. Done when all its tasks are done and a test
-run checked the milestone acceptance.
+`id, project_id, key (M0…), title, acceptance, order, status (open|done), checked ({at, by, note} | null)`. Done when
+all its tasks are done and a test run checked the milestone acceptance (task 21): the status is derived — recomputed
+whenever a task of the milestone changes or a check is recorded (cancelled tasks don't count; new work or a failed
+check reopens it; changed acceptance criteria clear the check). Events `milestone.created|updated|deleted|checked|
+done|reopened`.
 
 ### 4.5 Inbox item
 ```
