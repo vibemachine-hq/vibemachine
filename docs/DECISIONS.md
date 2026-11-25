@@ -95,6 +95,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     bottleneck: master 62 MB RSS, API 3–7 ms on the Pi). The `vibem` CLI is bundled with compile cache (target ≤ 150 ms
     cold start, was ~350 ms); the gate reports perf budgets (CLI start, API p95, master/node RSS) and warns on >20 %
     regressions. A Go rewrite of the node daemon stays an option for later only. Tasks 227, 228.
+44. **Internal master⇄node TLS with a self-signed CA** (owner 2026-11-25): the master's own CA, pinned via the join
+    token; with it nodes receive secrets without the insecure flag. Public HTTPS stays later (M9). Task 260.
+45. **No provider CLIs in images** (owner 2026-11-25): Claude Code and Codex are not baked into `vibemachine-run` (or
+    any image); nodes install them on first use from the official sources into the node data dir and keep them
+    updated (§17.30). Supersedes "fallback copies" in SPEC §17.30. Task 259.
+46. Owner answers 2026-11-25: timezone **Europe/Lisbon**; Codex/OpenAI cost stays `n/a`; MCP `default_modes` is only
+    a UI hint; the run image size (~3.8 GB without the CLIs) is fine.
 
 ## Agent decisions
 
