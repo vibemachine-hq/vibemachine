@@ -448,6 +448,18 @@ export const mcpCatalog = sqliteTable('mcp_catalog', {
   url: text('url'),
   needs_secret: text('needs_secret'),
   default_modes: json<WorkMode[]>('default_modes').notNull(),
+  /** Task 40: what it is for (shown in the UI with its context cost). */
+  description: text('description').notNull().default(''),
+  /** Providers it is rendered for (`fetch` is Codex-only). */
+  providers: json<Provider[]>('providers')
+    .notNull()
+    .default(sql`'["claude","codex"]'`),
+  /** Env of the server process: literals or `${VAR}` references to the run env (never secret values). */
+  env: json<Record<string, string>>('env')
+    .notNull()
+    .default(sql`'{}'`),
+  /** Preinstalled in `vibemachine-run` and seeded by the master. */
+  builtin: integer('builtin', { mode: 'boolean' }).notNull().default(false),
 });
 
 /** SPEC §12 owner credentials: one row (id = 1) holding the argon2id hash of the owner password. */

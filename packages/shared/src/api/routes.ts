@@ -31,7 +31,7 @@ import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate } from '../schemas/nod
 import { Project, ProjectCreate, ProjectPatch } from '../schemas/project.js';
 import { Repo, RepoCreate, RepoPatch } from '../schemas/repo.js';
 import { Run, RunListQuery, RunStart, RunSummary, RunTranscript, RunTranscriptQuery } from '../schemas/run.js';
-import { Secret, SecretName, SecretPut } from '../schemas/misc.js';
+import { McpServer, ProjectMcp, ProjectMcpQuery, Secret, SecretName, SecretPut } from '../schemas/misc.js';
 import { Health, VersionInfo } from '../schemas/system.js';
 import {
   CrossProjectRequest,
@@ -76,7 +76,7 @@ const PUBLIC = 'public';
 /**
  * The REST endpoint registry. Keys are operation ids. The master registers its Fastify routes from it, the OpenAPI
  * document and the typed client are derived from it. Not yet listed (added with their tasks): chats/controllers, run takeover/input, node admin, devices, accounts write, usage,
- * global config, MCP, schedules, import, backup, push.
+ * global config, MCP writes/check, schedules, import, backup, push.
  */
 export const routes = defineRoutes({
   // ── System ────────────────────────────────────────────────────────────────
@@ -860,6 +860,36 @@ export const routes = defineRoutes({
     params: IdParams,
     body: RunSummary,
     response: OkResponse,
+  },
+
+  // ── MCP (SPEC §13) ────────────────────────────────────────────────────────
+  listMcp: {
+    method: 'GET',
+    path: '/mcp',
+    summary: 'MCP catalog (built-in servers of the run image and owner-defined ones)',
+    tags: ['mcp'],
+    scopes: [O, CG],
+    query: listQuery({ name: 'string', transport: 'enum', builtin: 'boolean', providers: 'array' }),
+    response: listOf(McpServer),
+  },
+  getMcp: {
+    method: 'GET',
+    path: '/mcp/:name',
+    summary: 'One MCP catalog entry',
+    tags: ['mcp'],
+    scopes: [O, CG],
+    params: z.object({ name: NonEmptyString }),
+    response: McpServer,
+  },
+  getProjectMcp: {
+    method: 'GET',
+    path: '/projects/:id/mcp',
+    summary: 'MCP servers a run of the project gets in a mode (effective config mcp.<mode> in the catalog)',
+    tags: ['mcp'],
+    scopes: [O, C],
+    params: ProjectParams,
+    query: ProjectMcpQuery,
+    response: ProjectMcp,
   },
 
   // ── Global config (SPEC §5) ───────────────────────────────────────────────

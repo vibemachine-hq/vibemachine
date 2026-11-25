@@ -1,0 +1,106 @@
+// MCP check (task 40) with a scripted runtime (stdio) and a local Streamable HTTP stub.
+import { createServer, type Server } from 'node:http';
+import { FakeRuntime } from '@vibem/shared/testing';
+import { afterEach, describe, expect, it } from 'vitest';
+import { freeTestPort } from '../../master/test/ports.js';
+import { checkMcpServer } from './mcp-check.js';
+
+const tools = [
+  { name: 'resolve-library-id', description: 'Find a library', inputSchema: { type: 'object' } },
+  { name: 'get-library-docs', description: 'Docs', inputSchema: { type: 'object' } },
+];
+const rpc = (id: number, result: unknown) => JSON.stringify({ jsonrpc: '2.0', id, result });
+
+let server: Server | undefined;
+afterEach(async () => {
+  await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
+  server = undefined;
+});
+
+describe('checkMcpServer (stdio via the runtime)', () => {
+  it('starts the server in the run image, reads tools/list and estimates the schema cost', async () => {
+    const runtime = new FakeRuntime().script({
+      output: ['npm notice something', rpc(1, { protocolVersion: '2025-06-18' }), rpc(2, { tools })],
+      hang: true,
+    });
+    const r = await checkMcpServer(
+      { name: 'context7', transport: 'stdio', command: 'context7-mcp', args: ['--x'], env: { A: '1' } },
+      { runtime, image: 'vibemachine-run:dev' },
+    );
+    expect(r).toMatchObject({ name: 'context7', ok: true, tools: ['resolve-library-id', 'get-library-docs'] });
+    expect(r.schema_tokens).toBe(Math.ceil(JSON.stringify(tools).length / 4));
+    const spec = runtime.started[0]!;
+    expect(spec.image).toBe('vibemachine-run:dev');
+    expect(spec.argv.slice(-2)).toEqual(['context7-mcp', '--x']);
+    expect(spec.env.A).toBe('1');
+    expect(JSON.parse(spec.env.VIBEM_MCP_REQUEST!.split('\n')[2]!)).toMatchObject({ method: 'tools/list' });
+    expect(spec.limits?.memoryMb).toBe(1024);
+    expect(spec.labels?.['vibem.kind']).toBe('mcp-check');
+    expect((await runtime.list())[0]!.state).toBe('exited');
+  });
+
+  it('reports a server that exits without answering, with its last stderr lines', async () => {
+    const runtime = new FakeRuntime().script({ output: ['Error: GITEA_ACCESS_TOKEN missing'], exitCode: 1 });
+    const r = await checkMcpServer({ name: 'gitea', transport: 'stdio', command: 'gitea-mcp', args: [] }, { runtime });
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/no tools\/list answer \(exit 1\): Error: GITEA_ACCESS_TOKEN missing/);
+  });
+
+  it('reports JSON-RPC errors and a missing runtime', async () => {
+    const runtime = new FakeRuntime().script({
+      output: [JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32600, message: 'bad protocol' } })],
+    });
+    const r = await checkMcpServer({ name: 'x', transport: 'stdio', command: 'x', args: [] }, { runtime });
+    expect(r).toMatchObject({ ok: false, error: 'initialize failed: bad protocol' });
+    expect((await checkMcpServer({ name: 'x', transport: 'stdio', command: 'x', args: [] })).error).toBe(
+      'stdio check needs a runtime',
+    );
+  });
+});
+
+describe('checkMcpServer (http)', () => {
+  it('speaks Streamable HTTP with a session id and SSE answers', async () => {
+    const seen: { method: string; session: string | undefined }[] = [];
+    server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (c: Buffer) => (body += c.toString()));
+      req.on('end', () => {
+        const msg = JSON.parse(body) as { id?: number; method: string };
+        seen.push({ method: msg.method, session: req.headers['mcp-session-id'] as string | undefined });
+        if (msg.method === 'initialize') {
+          res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'S1' });
+          res.end(rpc(1, { protocolVersion: '2025-06-18' }));
+        } else if (msg.method === 'tools/list') {
+          res.writeHead(200, { 'content-type': 'text/event-stream' });
+          res.end(`event: message\ndata: ${rpc(2, { tools })}\n\n`);
+        } else {
+          res.writeHead(202).end();
+        }
+      });
+    });
+    const port = await freeTestPort(3112);
+    await new Promise<void>((r) => server!.listen(port, '127.0.0.1', r));
+    const r = await checkMcpServer({
+      name: 'remote',
+      transport: 'http',
+      url: `http://127.0.0.1:${port}/mcp`,
+      args: [],
+    });
+    expect(r).toMatchObject({ ok: true, tools: ['resolve-library-id', 'get-library-docs'] });
+    expect(seen).toEqual([
+      { method: 'initialize', session: undefined },
+      { method: 'notifications/initialized', session: 'S1' },
+      { method: 'tools/list', session: 'S1' },
+    ]);
+  });
+
+  it('reports HTTP errors and sse transport', async () => {
+    const f = (async () => new Response('nope', { status: 401 })) as unknown as typeof fetch;
+    const r = await checkMcpServer(
+      { name: 'r', transport: 'http', url: 'http://x.invalid/mcp', args: [] },
+      { fetch: f },
+    );
+    expect(r).toMatchObject({ ok: false, error: 'HTTP 401 from http://x.invalid/mcp' });
+    expect((await checkMcpServer({ name: 's', transport: 'sse', url: 'http://x/sse', args: [] })).error).toMatch(/sse/);
+  });
+});

@@ -196,7 +196,11 @@ export class NodeAgent {
    * Records one provider output line of a run with its normalised events (spooled on disk first) and sends it when
    * connected; otherwise it goes out with the replay after the next `welcome`.
    */
-  async runEvent(runId: string, line: string, events: readonly { kind: string }[]): Promise<void> {
+  async runEvent(
+    runId: string,
+    line: string,
+    events: readonly { kind: string; [k: string]: unknown }[],
+  ): Promise<void> {
     const spool = this.requireSpool();
     await spool.append(runId, line, events);
     this.flush(runId);

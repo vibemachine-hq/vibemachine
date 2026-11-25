@@ -1,5 +1,5 @@
 /** SPEC §4.11 `schedules` and `mcp_catalog`. */
-import type { JsonObject, McpServer, McpTransport, Schedule, WorkMode } from '@vibem/shared';
+import type { JsonObject, McpServer, McpTransport, Provider, Schedule, WorkMode } from '@vibem/shared';
 import { asc, eq, isNull } from 'drizzle-orm';
 import { mcpCatalog, schedules } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
@@ -79,6 +79,10 @@ export interface McpServerInput {
   url?: string | null;
   needs_secret?: string | null;
   default_modes?: WorkMode[];
+  description?: string;
+  providers?: Provider[];
+  env?: Record<string, string>;
+  builtin?: boolean;
 }
 
 /** MCP catalog, keyed by server name. */
@@ -94,6 +98,10 @@ export function mcpCatalogRepository({ db }: RepoContext) {
         url: input.url ?? null,
         needs_secret: input.needs_secret ?? null,
         default_modes: input.default_modes ?? [],
+        description: input.description ?? '',
+        providers: input.providers ?? ['claude', 'codex'],
+        env: input.env ?? {},
+        builtin: input.builtin ?? false,
       };
       return db
         .insert(mcpCatalog)

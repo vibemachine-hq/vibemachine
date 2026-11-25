@@ -61,6 +61,8 @@ import { SecretVault } from './secrets/index.js';
 import { NodeService } from './nodes/index.js';
 import { registerNodeRoutes } from './api/nodes.js';
 import { registerRunRoutes } from './api/runs.js';
+import { registerMcpRoutes } from './api/mcp.js';
+import { McpService, seedMcpCatalog } from './mcp/index.js';
 import { MemoryTranscriptStore, TranscriptService, type TranscriptStore } from './transcripts/index.js';
 
 export interface AppDeps {
@@ -237,6 +239,8 @@ export async function buildApp({
       })
     : undefined;
   app.decorate('transcripts', transcriptService);
+  // Built-in MCP servers of the run image (SPEC §13): inserted when missing, owner edits kept.
+  if (db) seedMcpCatalog(db.repos);
   const nodeService =
     db && tokenService
       ? new NodeService({
@@ -301,6 +305,7 @@ export async function buildApp({
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
       if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService);
       if (db && transcriptService) registerRunRoutes(api, { repos: db.repos }, transcriptService);
+      if (db) registerMcpRoutes(api, { repos: db.repos }, new McpService(db.repos));
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
       api.get('/health', async (): Promise<Health> => ({

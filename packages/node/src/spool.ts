@@ -57,7 +57,11 @@ export class TranscriptSpool {
   }
 
   /** Appends one output line with its normalised events; resolves with the stored entry. */
-  async append(runId: string, line: string, events: readonly { kind: string }[]): Promise<TranscriptEntry> {
+  async append(
+    runId: string,
+    line: string,
+    events: readonly { kind: string; [k: string]: unknown }[],
+  ): Promise<TranscriptEntry> {
     await this.load();
     const run = this.run(runId);
     const entry: TranscriptEntry = {

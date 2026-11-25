@@ -8,6 +8,7 @@ export {
 } from './agent.js';
 export { nodeHello } from './hello.js';
 export { TranscriptSpool } from './spool.js';
+export { checkMcpServer, type McpCheckOptions, type McpCheckResult, type McpCheckTarget } from './mcp-check.js';
 export { JoinError, joinMaster, nodeChannelUrl, type JoinOptions } from './join.js';
 export { basicHeartbeat, MetricsCollector, realProbe, type MetricsOptions, type MetricsProbe } from './metrics.js';
 export { loadNodeConfig, saveNodeConfig, nodeConfigPath, nodeSpoolDir, type NodeConfig } from './config.js';

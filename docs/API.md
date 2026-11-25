@@ -296,7 +296,9 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | GET/PATCH | /config (`?effective=1&explain=1`) → ConfigDocument | O, C(global) | `vibem config get|set --global` |
 | GET | /prompts · /prompts/:name (global; `?version=&history=1`) | O C | `vibem prompt … --global` |
 | PUT · POST | /prompts/:name `{body}` · /prompts/:name/revert `{version}` | O C(global) | `vibem prompt edit|revert --global` |
-| GET/POST/PATCH/DELETE | /mcp[/:name], POST /mcp/:name/check | O | `vibem mcp …` |
+| GET | /mcp (list; built-in entries seeded from the run image) · /mcp/:name | O CG | `vibem mcp ls` · `vibem mcp show <name>` |
+| GET | /projects/:id/mcp `?mode=dev|test|merge&provider=claude|codex` → `{servers, missing, not_for_provider}` (effective config `mcp.<mode>` looked up in the catalog) | O C | `vibem mcp ls --mode <m> [--provider p] [--project p]` |
+| POST/PATCH/DELETE | /mcp[/:name] (owner-defined servers, import; task 136), POST /mcp/:name/check (on nodes; task 137) | O | `vibem mcp add|set|rm|import|check` |
 | GET/POST/DELETE | /secrets[/:name] (values write-only; POST creates or replaces `{name, value, project_ids?}` → 201 metadata; `project_ids` accept ULIDs or slugs, kept on replace) | O | `vibem secret set|ls|rm` |
 | GET/POST/DELETE | /tokens | O | `vibem token …` |
 | GET/POST/PATCH/DELETE | /schedules | O C | `vibem schedule …` |

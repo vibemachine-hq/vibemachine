@@ -8,3 +8,4 @@ export function isProvider(value: unknown): value is Provider {
 export { ClaudeCodeAdapter, CLAUDE_EFFORT_LEVELS, type ClaudeAdapterOptions } from './claude.js';
 export { CodexAdapter, CODEX_EFFORT_LEVELS, type CodexAdapterOptions } from './codex.js';
 export { limitFromText, resetFromText, type TextLimit } from './limits.js';
+export { renderMcpConfig, type McpServerSpec, type RenderedMcpConfig } from './mcp.js';
