@@ -344,6 +344,10 @@ session). Ordered by priority.
   *Verified 2026-11-25 (security session 20): open and exploitable.* A mock-CLI run pushed `HEAD:main` and a new
   branch `evil` to its own workspace repo with `$VIBEM_GIT_TOKEN`, bypassing the credential helper (no branch
   protection on provisioned repos). Task 238 (high).
+  *Second layer (task 287):* the default branch and `merge_to` of every repo the provider hosts are protected —
+  pushes only by the admin account the master acts as, no force push, no deletion — at provisioning, on branch changes
+  and reconciled on every master start, so even a leaked node push token (`vibem-runs-push`) cannot rewrite them.
+  Test: `gitea.it.test.ts` › 'protected branches (task 287)…'.
   *Fixed 2026-11-25 (task 238):* the master issues two tokens of the project's machine account — `vibem-runs`
   (read scopes, `VIBEM_GIT_TOKEN`, the only one the container sees; also the gitea MCP server's token) and
   `vibem-runs-push` (write, `VIBEM_GIT_PUSH_TOKEN`, only when a repo may be changed) which the node strips from the

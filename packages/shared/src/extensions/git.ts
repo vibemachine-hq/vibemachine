@@ -15,6 +15,15 @@ export interface GitProviderCapabilities {
   scopedTokens: boolean;
   /** Can open pull requests (integration strategy `pull_request`, SPEC §17.13). */
   pullRequests: boolean;
+  /** Can protect branches against pushes by anyone but the master (task 287). */
+  branchProtection?: boolean;
+}
+
+export interface ProtectBranchesInput {
+  /** Repo name under the provider owner. */
+  repo: string;
+  /** Branch names (a rule applies before the branch exists). */
+  branches: string[];
 }
 
 /** A repository as the git server reports it. */
@@ -154,6 +163,11 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   revokeScopedTokens(principal: string, tokenNames: readonly string[]): Promise<void>;
   /** Deletes the principal's machine account and with it every token it holds; false when it did not exist. */
   revokePrincipal(principal: string): Promise<boolean>;
+  /**
+   * Protects branches (task 287): no force push or deletion, and only the provider's own identity (the admin account
+   * the master acts as — merges, seeding) may push; machine accounts of runs cannot, whatever their token. Idempotent.
+   */
+  protectBranches?(input: ProtectBranchesInput): Promise<void>;
 }
 
 /** Provider used when none is configured: every operation fails with `not_configured`. */

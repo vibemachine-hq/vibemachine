@@ -10,6 +10,7 @@ export {
   type GitProviderErrorCode,
   type GitProviderKind,
   type GitProviderStatus,
+  type ProtectBranchesInput,
   type RemoteRepo,
   type RepoAccess,
   type ScopedToken,

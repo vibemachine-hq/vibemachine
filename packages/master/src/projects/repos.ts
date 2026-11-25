@@ -7,13 +7,15 @@ import type { Project, Repo, RepoCreate, RepoPatch } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
-import { createProjectRemote, RESERVED_REPO_SUFFIX, type GitProvider } from '../git/index.js';
+import { createProjectRemote, protectRepoBranches, RESERVED_REPO_SUFFIX, type GitProvider } from '../git/index.js';
 import { providerHttpError, REPO_NAME_PATTERN, repoPathProblem } from './service.js';
 
 export interface RepoServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'projects' | 'repos'> };
   git: GitProvider;
   events?: EventBus;
+  /** Background failures (branch protection after a branch change, task 287). */
+  log?: (msg: string) => void;
 }
 
 type RepoCreateInput = Omit<RepoCreate, 'role'> & { role?: RepoCreate['role'] };
@@ -67,6 +69,9 @@ export class RepoService {
           defaultBranch: repo.default_branch,
         });
         remote = created.cloneUrl;
+        await protectRepoBranches(git, { ...repo, remote }, created.name).catch((err: unknown) =>
+          this.opts.log?.(`branch protection of ${created.name} failed: ${(err as Error).message}`),
+        );
       } catch (err) {
         this.repos.delete(repo.id);
         throw providerHttpError(err);
@@ -102,7 +107,7 @@ export class RepoService {
       (k) => JSON.stringify(values[k as keyof typeof values]) !== JSON.stringify(repo[k as keyof Repo]),
     );
     if (fields.length === 0) return repo;
-    return this.atomic(() => {
+    const result = this.atomic(() => {
       const updated = this.repos.update(repo.id, values) ?? repo;
       this.opts.events?.publish({
         type: 'repo.updated',
@@ -113,6 +118,13 @@ export class RepoService {
       });
       return updated;
     });
+    // New branches (or a new hosted remote) get the protection too (task 287), in the background.
+    if (fields.some((f) => f === 'default_branch' || f === 'merge_to' || f === 'remote')) {
+      void protectRepoBranches(this.opts.git, result).catch((err: unknown) =>
+        this.opts.log?.(`branch protection of ${result.name} failed: ${(err as Error).message}`),
+      );
+    }
+    return result;
   }
 
   delete(project: Project, repo: Repo, actor: string): void {

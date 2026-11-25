@@ -7,6 +7,7 @@ import {
   type CreateRepoInput,
   type GitProvider,
   type GitProviderStatus,
+  type ProtectBranchesInput,
   type RemoteRepo,
   type RepoAccess,
   type ScopedToken,
@@ -64,7 +65,7 @@ interface RequestOpts {
 /** Gitea implementation of {@link GitProvider} over its REST API (`/api/v1`). */
 export class GiteaProvider implements GitProvider {
   readonly name = 'gitea';
-  readonly capabilities = { repos: true, scopedTokens: true, pullRequests: false };
+  readonly capabilities = { repos: true, scopedTokens: true, pullRequests: false, branchProtection: true };
   private readonly base: string;
   private readonly fetchFn: FetchLike;
   private readonly timeoutMs: number;
@@ -238,6 +239,32 @@ export class GiteaProvider implements GitProvider {
     const token = created.body?.sha1;
     if (!token) throw new GitProviderError('unavailable', 'Gitea did not return the token');
     return { username, tokenName: input.tokenName, token };
+  }
+
+  /**
+   * Branch protection rules (task 287): pushes only by the admin account the master acts as (the token's user), no
+   * force pushes, no deletion. Run machine accounts are write collaborators (they push `vibem/run-<id>`), so a leaked
+   * push token cannot touch these branches. Created or updated in place (idempotent).
+   */
+  async protectBranches(input: ProtectBranchesInput): Promise<void> {
+    const owner = await this.owner();
+    const admin = await this.tokenUser();
+    const base = `/repos/${enc(owner.login)}/${enc(input.repo)}/branch_protections`;
+    const existing = await this.request<{ rule_name?: string; branch_name?: string }[]>('GET', base);
+    const names = new Set((existing.body ?? []).map((r) => r.rule_name ?? r.branch_name ?? ''));
+    for (const branch of [...new Set(input.branches)]) {
+      const rule = {
+        enable_push: true,
+        enable_push_whitelist: true,
+        push_whitelist_usernames: [admin],
+        push_whitelist_deploy_keys: false,
+        enable_force_push: false,
+        enable_merge_whitelist: true,
+        merge_whitelist_usernames: [admin],
+      };
+      if (names.has(branch)) await this.request('PATCH', `${base}/${enc(branch)}`, { body: rule });
+      else await this.request('POST', base, { body: { rule_name: branch, branch_name: branch, ...rule } });
+    }
   }
 
   async revokeScopedTokens(principal: string, tokenNames: readonly string[]): Promise<void> {

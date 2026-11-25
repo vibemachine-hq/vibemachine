@@ -69,7 +69,7 @@ import type { MasterEnv } from './env.js';
 import { HttpError, installErrorHandlers } from './errors.js';
 import type { ExtensionRegistry } from '@vibem/shared';
 import { registerMasterBuiltins, selectGitProvider } from './extensions.js';
-import type { GitProvider } from './git/index.js';
+import { reconcileBranchProtection, type GitProvider } from './git/index.js';
 import { GuardService } from './guards/index.js';
 import { HistoryService } from './history/index.js';
 import { ProjectService, RepoService } from './projects/index.js';
@@ -506,6 +506,19 @@ export async function buildApp({
     await registerPreviewHosts(app, { repos: db.repos }, nodeService, () => previewHost.suffix(), previewSessions);
   }
   const projectService = db ? new ProjectService({ db, git: gitProvider, ...(bus ? { events: bus } : {}) }) : undefined;
+  // Branch protection of hosted project repos (task 287): reconciled once per start, in the background.
+  if (db && gitProvider.capabilities.branchProtection) {
+    app.addHook('onReady', async () => {
+      const rows = db.repos.projects
+        .list()
+        .filter((p) => p.status !== 'archived')
+        .flatMap((p) => db.repos.repos.list(p.id));
+      void reconcileBranchProtection(gitProvider, rows, (msg) => app.log.warn(msg)).then(
+        (r) => r.protected.length && app.log.info(`branch protection reconciled for ${r.protected.length} repo(s)`),
+        () => undefined,
+      );
+    });
+  }
 
   await app.register(
     async (api) => {
@@ -538,7 +551,12 @@ export async function buildApp({
       if (db) registerActivityRoutes(api, { repos: db.repos });
       if (db && projectService) registerProjectRoutes(api, { repos: db.repos }, projectService);
       if (db) {
-        const repoService = new RepoService({ db, git: gitProvider, ...(bus ? { events: bus } : {}) });
+        const repoService = new RepoService({
+          db,
+          git: gitProvider,
+          log: (msg) => app.log.warn(msg),
+          ...(bus ? { events: bus } : {}),
+        });
         registerRepoRoutes(api, { repos: db.repos }, repoService);
         registerConfigRoutes(api, { repos: db.repos }, new ConfigService({ db, ...(bus ? { events: bus } : {}) }));
       }

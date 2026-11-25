@@ -801,7 +801,10 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    `pushurl` plus a `pushInsteadOf` rewrite in the read-only session config. **Git tokens (task 238):** the
    container's `$VIBEM_GIT_TOKEN` is a **read-only** token of the project's machine account; the push token
    (`VIBEM_GIT_PUSH_TOKEN`, only when a repo may be changed) goes to the node with the session env and never into the
-   container — only the node pushes, and only the run branch. Both are revoked when the run ends. **Run isolation (task 206):** everything a
+   container — only the node pushes, and only the run branch. Both are revoked when the run ends. **Branch
+   protection (task 287):** the default branch and `merge_to` of hosted project repos accept pushes only from the git
+   provider's admin identity the master acts as (no force push/deletion); applied after seeding at provisioning, when a
+   repo's branches or remote change, and reconciled on every master start (`GitProvider.protectBranches`). **Run isolation (task 206):** everything a
    run can write (its session `.git`: config, hooks, refs) is untrusted. After the run the node checks the session
    git dir (plain directory, no `commondir`, alternates = the mirror only, and — task 220 — no symlink or special
    file anywhere below `.git`, checked only after the run's container has exited), imports the session branch into the

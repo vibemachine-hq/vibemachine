@@ -33,7 +33,7 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     return res.status;
   }
 
-  async function push(repo: string, user: string, secret: string): Promise<void> {
+  async function push(repo: string, user: string, secret: string, branch = 'main'): Promise<void> {
     const dir = await mkdtemp(join(tmpdir(), 'vibem-gitea-it-'));
     tmp.push(dir);
     const remote = new URL(`${url}/${owner}/${repo}.git`);
@@ -45,7 +45,7 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     await writeFile(join(dir, 'README.md'), '# it\n');
     await g('add', '.');
     await g('-c', 'user.name=it', '-c', 'user.email=it@vibemachine.invalid', 'commit', '-qm', 'init');
-    await g('push', '-q', remote.toString(), 'main');
+    await g('push', '-q', remote.toString(), `main:${branch}`);
   }
 
   it('reports health', async () => {
@@ -182,6 +182,23 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     await git.revokeScopedTokens('it-nobody', ['vibem-runs']);
     await git.revokePrincipal('it-c');
     await git.deleteRepo('it-c-code');
+  });
+
+  it('protected branches (task 287): the run push token cannot push main or merge_to, only other branches; the admin can', async () => {
+    await git.createRepo({ name: 'it-d-code' });
+    const repos = [{ name: 'it-d-code', access: 'write' as const }];
+    const pushTok = await git.issueScopedToken({ principal: 'it-d', tokenName: 'vibem-runs-push', repos });
+    await git.protectBranches!({ repo: 'it-d-code', branches: ['main', 'release'] });
+    await git.protectBranches!({ repo: 'it-d-code', branches: ['main', 'release'] }); // idempotent
+    await expect(push('it-d-code', pushTok.username, pushTok.token)).rejects.toThrow();
+    await expect(push('it-d-code', pushTok.username, pushTok.token, 'release')).rejects.toThrow();
+    await push('it-d-code', pushTok.username, pushTok.token, 'vibem/run-01it');
+    const me = (await (await fetch(`${url}/api/v1/user`, { headers: { authorization: `token ${token}` } })).json()) as {
+      login: string;
+    };
+    await push('it-d-code', me.login, token!);
+    await git.revokePrincipal('it-d');
+    await git.deleteRepo('it-d-code');
   });
 
   it('POST /projects creates the repos in Gitea with the workspace template (task 15)', async () => {

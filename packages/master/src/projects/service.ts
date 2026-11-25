@@ -5,6 +5,7 @@ import type { EventBus } from '../events/bus.js';
 import {
   createProjectRemote,
   GitProviderError,
+  protectRepoBranches,
   RESERVED_REPO_SUFFIX,
   type GitProvider,
   type RemoteRepo,
@@ -80,6 +81,7 @@ export class ProjectService {
 
     const git = this.opts.git;
     const provisioned: string[] = [];
+    const unprotected: string[] = [];
     let skipped = false;
     try {
       if (!git.capabilities.repos) {
@@ -110,6 +112,10 @@ export class ProjectService {
               }),
             });
           }
+          // After seeding (the seed commit goes to the default branch): only the master may push it from now on.
+          // A failure does not undo the project: the master retries on its next start (and logs it there).
+          const saved = repos.getByName(project.id, r.name);
+          if (saved) await protectRepoBranches(git, saved, remoteName).catch(() => unprotected.push(remoteName));
         }
       }
     } catch (err) {
@@ -132,6 +138,7 @@ export class ProjectService {
           repos: planned.map((r) => r.name),
           provisioned,
           template,
+          ...(unprotected.length ? { unprotected } : {}),
         },
       }),
     );

@@ -6,6 +6,7 @@ import {
   type CreateRepoInput,
   type GitProvider,
   type GitProviderStatus,
+  type ProtectBranchesInput,
   type RemoteRepo,
   type RepoAccess,
   type ScopedToken,
@@ -16,7 +17,9 @@ import {
 /** In-memory {@link GitProvider} for unit tests: records repos, machine accounts and tokens. */
 export class FakeGitProvider implements GitProvider {
   readonly name: string = 'fake';
-  readonly capabilities = { repos: true, scopedTokens: true, pullRequests: false };
+  readonly capabilities = { repos: true, scopedTokens: true, pullRequests: false, branchProtection: true };
+  /** Protected branches by repo name (task 287). */
+  readonly protectedBranches = new Map<string, Set<string>>();
   readonly repos = new Map<string, RemoteRepo>();
   /** Machine accounts: username → repo access and live tokens (label → secret). */
   readonly principals = new Map<
@@ -128,6 +131,14 @@ export class FakeGitProvider implements GitProvider {
       p?.tokens.delete(name);
       p?.scopes?.delete(name);
     }
+  }
+
+  async protectBranches(input: ProtectBranchesInput): Promise<void> {
+    this.guard(`protectBranches:${input.repo}:${input.branches.join(',')}`);
+    if (!this.repos.has(input.repo)) throw new GitProviderError('not_found', `repo ${input.repo} not found`, 404);
+    const set = this.protectedBranches.get(input.repo) ?? new Set<string>();
+    for (const b of input.branches) set.add(b);
+    this.protectedBranches.set(input.repo, set);
   }
 
   async revokePrincipal(principal: string): Promise<boolean> {

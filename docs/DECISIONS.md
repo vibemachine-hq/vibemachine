@@ -626,3 +626,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   a file the agent can read anyway). Consequence: images that replace the `vibemachine-run` entrypoint would pass the
   secrets line to the CLI's stdin — project Dockerfiles must keep it (they extend the image). A key the network plan
   or the CLI adapter sets keeps winning over a secret of the same name, as before.
+- 2026-11-25 (task 287): the push allowlist of protected branches is the **admin account of the git provider token**
+  (the identity the master already uses to seed and commit files) instead of a separate merge machine account; M3's
+  merge step (task 52) must push merges with that identity (or add its own account to `protectBranches`). Protection
+  failures never undo a project creation (listed as `unprotected` in `project.created`); the start-up reconcile retries.
