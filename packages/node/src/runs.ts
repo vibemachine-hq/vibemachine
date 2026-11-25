@@ -1,0 +1,240 @@
+/**
+ * Run sessions on the node (task 268, part 2 of 42; SPEC §6.1): `run.start` from the master → workspace (session
+ * worktrees on `vibem/run-<id>`), node-login account lease + node data dir mounts, the session env from the master
+ * (`secrets.request`: run token, account credential, vault secrets), network plan, the provider CLI in the run
+ * container; its output lines are parsed by the provider adapter and streamed as `run.event`; the exit is reported
+ * as `run.exit` with an outcome. Post-run git (commits, push) is task 269.
+ */
+import {
+  planRunNetwork,
+  type AgentEvent,
+  type NodeRunExitMessage,
+  type NodeRunStartMessage,
+  type NodeRunStatusMessage,
+  type ProviderAdapter,
+  type Runtime,
+  type RuntimeHandle,
+} from '@vibem/shared';
+import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
+import type { PreparedWorkspace, PrepareInput } from './workspace.js';
+
+export type RunStart = NodeRunStartMessage['run'];
+
+/** What the executor needs from the node channel (the {@link NodeAgent}). */
+export interface RunChannel {
+  requestSecrets(runId: string): Promise<Record<string, string>>;
+  runEvent(runId: string, line: string, events: readonly AgentEvent[]): Promise<void>;
+  closeRun(runId: string): Promise<void>;
+  reportRun(msg: NodeRunStatusMessage | NodeRunExitMessage): void;
+}
+
+export interface RunExecutorOptions {
+  runtime: Runtime;
+  workspace: { prepare(input: PrepareInput): Promise<PreparedWorkspace> };
+  dataDir: Pick<NodeDataDir, 'sessionData'>;
+  locks: Pick<AccountLocks, 'acquire'>;
+  adapters: Readonly<Record<string, ProviderAdapter>>;
+  /** Run image (`vibemachine-run`). */
+  image: string;
+  /** Master URL as the run reaches it (`VIBEM_API`). */
+  masterUrl: string;
+  /** How long a run waits for its node-login account (default 60 s). */
+  accountWaitMs?: number;
+  /** Grace between SIGINT and kill on stop/timeout (default 10 s). */
+  stopGraceMs?: number;
+  now?: () => number;
+  log?: (msg: string) => void;
+}
+
+interface ActiveRun {
+  handle?: RuntimeHandle;
+  stopReason?: string;
+  abort: AbortController;
+}
+
+/** One run's reading of its events: the last result, a limit, the last error. */
+interface Tally {
+  result?: boolean;
+  limit?: string;
+  error?: string;
+  auth?: boolean;
+}
+
+export class RunExecutor {
+  private channel: RunChannel | undefined;
+  private readonly active = new Map<string, ActiveRun>();
+  private readonly now: () => number;
+
+  constructor(private readonly opts: RunExecutorOptions) {
+    this.now = opts.now ?? Date.now;
+  }
+
+  /** Binds the node channel (the agent is built after its options). */
+  attach(channel: RunChannel): void {
+    this.channel = channel;
+  }
+
+  /** Run ids with a live session on this node. */
+  activeRuns(): string[] {
+    return [...this.active.keys()];
+  }
+
+  /** Accepts a run (validation only); the session runs in the background. */
+  start(run: RunStart): Promise<void> {
+    if (!this.channel) return Promise.reject(new Error('the node channel is not ready'));
+    if (this.active.has(run.id)) return Promise.reject(new Error(`run ${run.id} is already active on this node`));
+    if (!this.opts.adapters[run.provider]) {
+      return Promise.reject(new Error(`no ${run.provider} adapter on this node`));
+    }
+    const entry: ActiveRun = { abort: new AbortController() };
+    this.active.set(run.id, entry);
+    void this.execute(run, entry, this.channel);
+    return Promise.resolve();
+  }
+
+  /** Stops a run's session: before its container started the run is abandoned, else SIGINT then kill. */
+  stop(runId: string, reason: string): Promise<boolean> {
+    const entry = this.active.get(runId);
+    if (!entry) return Promise.resolve(false);
+    entry.stopReason ??= reason;
+    entry.abort.abort();
+    if (entry.handle) void entry.handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+    return Promise.resolve(true);
+  }
+
+  private async execute(run: RunStart, entry: ActiveRun, channel: RunChannel): Promise<void> {
+    const adapter = this.opts.adapters[run.provider]!;
+    let lease: AccountLease | undefined;
+    let timer: NodeJS.Timeout | undefined;
+    const tally: Tally = {};
+    let exit: Omit<NodeRunExitMessage, 'type' | 'run_id' | 'at'> = {
+      outcome: 'failed',
+      reason: 'the session did not start',
+      exit_code: null,
+      oom: false,
+      killed: false,
+    };
+    try {
+      const ws = await this.opts.workspace.prepare({
+        projectSlug: run.project_slug,
+        sessionId: run.id,
+        branch: run.branch,
+        repos: run.repos,
+        asRoot: run.as_root,
+      });
+      if (run.account?.node_login) {
+        lease = await this.opts.locks.acquire(run.account.id, run.id, {
+          timeoutMs: this.opts.accountWaitMs ?? 60_000,
+          signal: entry.abort.signal,
+        });
+      }
+      const session = await this.opts.dataDir.sessionData({
+        ...(lease ? { account: lease } : {}),
+        provider: run.provider,
+        projectId: run.project_id,
+      });
+      const secrets = await channel.requestSecrets(run.id);
+      const plan = planRunNetwork({
+        runId: run.id,
+        policy: run.network.policy,
+        allow: run.network.allow,
+        provider: run.provider,
+        masterUrl: this.opts.masterUrl,
+        gitUrls: run.repos.map((r) => r.remote).filter((r) => /^https?:\/\//.test(r)),
+      });
+      const command = adapter.command({
+        runId: run.id,
+        prompt: run.prompt,
+        model: run.model,
+        effort: run.effort,
+        cwd: ws.dir,
+        root: run.as_root,
+        ...(run.resume_session ? { resumeSessionId: run.resume_session } : {}),
+      });
+      if (entry.abort.signal.aborted) {
+        exit = { ...exit, outcome: 'stopped', reason: entry.stopReason ?? 'stopped before start' };
+        return;
+      }
+      entry.handle = await this.opts.runtime.start({
+        runId: run.id,
+        image: this.opts.image,
+        argv: command.argv,
+        // Later layers win: workspace git env < node data dir < master env < network < the CLI's own.
+        env: {
+          ...ws.env,
+          ...session.env,
+          VIBEM_API: this.opts.masterUrl,
+          ...secrets,
+          ...plan.env,
+          ...command.env,
+        },
+        cwd: ws.dir,
+        ...(command.stdin !== undefined ? { stdin: command.stdin } : {}),
+        ...(command.files ? { files: command.files } : {}),
+        mounts: [...ws.mounts, ...session.mounts],
+        limits: { memoryMb: run.resources.mem_limit_mb, cpus: run.resources.cpus, pids: run.resources.pids },
+        labels: { 'vibem.run': run.id, 'vibem.project': run.project_id, 'vibem.mode': run.mode },
+        user: ws.user,
+        ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
+      });
+      const handle = entry.handle;
+      channel.reportRun({
+        type: 'run.status',
+        run_id: run.id,
+        status: 'running',
+        at: new Date(this.now()).toISOString(),
+        image: this.opts.image,
+      });
+      // A stop that raced the start.
+      if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+      timer = setTimeout(() => {
+        entry.stopReason ??= `timed out after ${run.max_run_minutes} min`;
+        void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+      }, run.max_run_minutes * 60_000);
+      timer.unref?.();
+      for await (const line of handle.output()) {
+        const events = adapter.parse(line);
+        await channel.runEvent(run.id, line, events);
+        for (const ev of events) tallyEvent(tally, ev);
+      }
+      const ended = await handle.wait();
+      exit = outcomeOf(ended, tally, entry.stopReason);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      exit = entry.stopReason
+        ? { ...exit, outcome: 'stopped', reason: entry.stopReason }
+        : { ...exit, outcome: 'failed', reason: message.slice(0, 2000) };
+      this.opts.log?.(`run ${run.id}: ${message}`);
+    } finally {
+      if (timer) clearTimeout(timer);
+      lease?.release();
+      this.active.delete(run.id);
+      await channel.closeRun(run.id).catch(() => undefined);
+      channel.reportRun({ type: 'run.exit', run_id: run.id, at: new Date(this.now()).toISOString(), ...exit });
+    }
+  }
+}
+
+function tallyEvent(t: Tally, ev: AgentEvent): void {
+  if (ev.kind === 'result') t.result = ev.ok;
+  else if (ev.kind === 'limit') t.limit = ev.message;
+  else if (ev.kind === 'error') {
+    t.error = ev.message;
+    if (ev.reason === 'auth') t.auth = true;
+  }
+}
+
+/** The run's outcome from the container exit and what the adapter saw. */
+export function outcomeOf(
+  exit: { exitCode: number | null; killed: boolean; oom?: boolean },
+  t: Tally,
+  stopReason: string | undefined,
+): Omit<NodeRunExitMessage, 'type' | 'run_id' | 'at'> {
+  const base = { exit_code: exit.exitCode, oom: exit.oom === true, killed: exit.killed };
+  if (stopReason) return { ...base, outcome: 'stopped', reason: stopReason };
+  if (t.limit) return { ...base, outcome: 'limited', reason: t.limit.slice(0, 2000) };
+  if (exit.oom) return { ...base, outcome: 'failed', reason: 'oom: the run exceeded its memory limit' };
+  if (exit.exitCode === 0 && t.result !== false) return { ...base, outcome: 'succeeded', reason: 'agent finished' };
+  const why = t.error ?? (t.result === false ? 'the agent reported a failed result' : `exit code ${exit.exitCode}`);
+  return { ...base, outcome: 'failed', reason: `${t.auth ? 'login failed: ' : ''}${why}`.slice(0, 2000) };
+}

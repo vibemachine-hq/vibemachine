@@ -1,0 +1,221 @@
+// Node run sessions (task 268): workspace → account lease → session env → container → transcript → exit report.
+import { readFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
+import type { AgentEvent, NodeRunExitMessage, NodeRunStatusMessage } from '@vibem/shared';
+import { FakeRuntime } from '@vibem/shared/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AccountLocks, NodeDataDir } from './data-dir.js';
+import { outcomeOf, RunExecutor, type RunChannel, type RunStart } from './runs.js';
+import type { PrepareInput, PreparedWorkspace } from './workspace.js';
+
+const RUN = '01M8A0000000000000000000R1';
+const PROJECT = '01M8A0000000000000000000P1';
+const codexFixture = (name: string) =>
+  readFileSync(
+    join(import.meta.dirname, '..', '..', 'agent-adapters', 'test', 'fixtures', 'codex', `${name}.jsonl`),
+    'utf8',
+  )
+    .split('\n')
+    .filter(Boolean);
+
+let tmp: string;
+let data: NodeDataDir;
+let locks: AccountLocks;
+let runtime: FakeRuntime;
+let prepared: PrepareInput[];
+let events: { line: string; events: readonly AgentEvent[] }[];
+let reports: (NodeRunStatusMessage | NodeRunExitMessage)[];
+let closed: string[];
+let secretsAsked: string[];
+let executor: RunExecutor;
+
+const channel: RunChannel = {
+  requestSecrets: (runId) => {
+    secretsAsked.push(runId);
+    return Promise.resolve({ VIBEM_TOKEN: 'vbm_run_token', CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x' });
+  },
+  runEvent: (_runId, line, evs) => {
+    events.push({ line, events: evs });
+    return Promise.resolve();
+  },
+  closeRun: (runId) => {
+    closed.push(runId);
+    return Promise.resolve();
+  },
+  reportRun: (msg) => reports.push(msg),
+};
+
+function run(extra: Partial<RunStart> = {}): RunStart {
+  return {
+    id: RUN,
+    project_id: PROJECT,
+    project_slug: 'alpha',
+    mode: 'dev',
+    provider: 'codex',
+    model: 'gpt-6-luna',
+    effort: 'low',
+    as_root: false,
+    prompt: 'Run cat note.txt and reply with the secret word.',
+    resume_session: null,
+    branch: `vibem/run-${RUN}`,
+    max_run_minutes: 5,
+    resources: { mem_limit_mb: 1024, cpus: 1, pids: 256 },
+    network: { policy: 'full', allow: [] },
+    account: null,
+    repos: [],
+    ...extra,
+  };
+}
+
+const exitReport = () => reports.find((r): r is NodeRunExitMessage => r.type === 'run.exit');
+const until = async (cond: () => boolean, ms = 3000) => {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error('timeout');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+};
+
+beforeEach(async () => {
+  tmp = await mkdtemp(join(tmpdir(), 'vibem-runs-'));
+  data = new NodeDataDir(join(tmp, 'data'), { homes: [join(tmp, 'home')] });
+  await data.init();
+  locks = new AccountLocks(data.path('locks'));
+  runtime = new FakeRuntime();
+  prepared = [];
+  events = [];
+  reports = [];
+  closed = [];
+  secretsAsked = [];
+  executor = new RunExecutor({
+    runtime,
+    workspace: {
+      prepare: (input) => {
+        prepared.push(input);
+        const ws: PreparedWorkspace = {
+          sessionId: input.sessionId,
+          dir: `/work/${input.sessionId}`,
+          metaDir: `/meta/${input.sessionId}`,
+          mounts: [{ source: `/host/work/${input.sessionId}`, target: `/work/${input.sessionId}`, readonly: false }],
+          user: '1000:1000',
+          repos: [],
+          env: { GIT_CONFIG_GLOBAL: '/meta/gitconfig' },
+        };
+        return Promise.resolve(ws);
+      },
+    },
+    dataDir: data,
+    locks,
+    adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
+    image: 'vibemachine-run:dev',
+    masterUrl: 'http://master:3100',
+    accountWaitMs: 200,
+    stopGraceMs: 10,
+  });
+  executor.attach(channel);
+});
+afterEach(async () => {
+  await rm(tmp, { recursive: true, force: true });
+});
+
+describe('RunExecutor', () => {
+  it('runs the CLI in the run image with workspace, account lease, session env; streams events; reports exit', async () => {
+    runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
+    await executor.start(run({ account: { id: 'codex-pi', node_login: true } }));
+    await until(() => exitReport() !== undefined);
+
+    expect(prepared[0]).toMatchObject({
+      projectSlug: 'alpha',
+      sessionId: RUN,
+      branch: `vibem/run-${RUN}`,
+      asRoot: false,
+    });
+    expect(secretsAsked).toEqual([RUN]);
+    const spec = runtime.started[0]!;
+    expect(spec).toMatchObject({
+      runId: RUN,
+      image: 'vibemachine-run:dev',
+      cwd: `/work/${RUN}`,
+      user: '1000:1000',
+      network: 'bridge',
+      limits: { memoryMb: 1024, cpus: 1, pids: 256 },
+      labels: { 'vibem.run': RUN, 'vibem.project': PROJECT, 'vibem.mode': 'dev' },
+      stdin: 'Run cat note.txt and reply with the secret word.',
+    });
+    expect(spec.argv).toEqual(expect.arrayContaining(['codex', 'exec', '--json', '-m', 'gpt-6-luna']));
+    expect(spec.env).toMatchObject({
+      VIBEM_API: 'http://master:3100',
+      VIBEM_TOKEN: 'vbm_run_token',
+      GIT_CONFIG_GLOBAL: '/meta/gitconfig',
+      CODEX_HOME: '/vibem/account/codex',
+    });
+    // The account dir is mounted read-write under the lease; the workspace mount comes first.
+    expect(spec.mounts?.[0]?.target).toBe(`/work/${RUN}`);
+    expect(spec.mounts).toEqual(
+      expect.arrayContaining([expect.objectContaining({ target: '/vibem/account', readonly: false })]),
+    );
+
+    expect(events.map((e) => e.events.map((x) => x.kind).join(','))).toEqual([
+      'session',
+      '',
+      'tool',
+      '',
+      'text',
+      'usage,result',
+    ]);
+    expect(reports.map((r) => r.type)).toEqual(['run.status', 'run.exit']);
+    expect(exitReport()).toMatchObject({ outcome: 'succeeded', exit_code: 0, reason: 'agent finished' });
+    expect(closed).toEqual([RUN]);
+    expect(executor.activeRuns()).toEqual([]);
+    // The lease was released: the account can be taken again right away.
+    (await locks.acquire('codex-pi', 'next', { timeoutMs: 50 })).release();
+  });
+
+  it('reports limits, auth failures, non-zero exits and OOM as outcomes', () => {
+    const exit = (exitCode: number | null, oom = false) => ({ exitCode, killed: false, oom });
+    expect(outcomeOf(exit(1), { limit: 'usage limit reached' }, undefined)).toMatchObject({ outcome: 'limited' });
+    expect(outcomeOf(exit(1), { error: 'refresh token was already used', auth: true }, undefined)).toMatchObject({
+      outcome: 'failed',
+      reason: 'login failed: refresh token was already used',
+    });
+    expect(outcomeOf(exit(0), { result: false }, undefined)).toMatchObject({ outcome: 'failed' });
+    expect(outcomeOf(exit(137, true), {}, undefined)).toMatchObject({ outcome: 'failed', oom: true });
+    expect(outcomeOf(exit(2), {}, undefined).reason).toBe('exit code 2');
+    expect(outcomeOf(exit(130), { limit: 'x' }, 'stopped by owner')).toMatchObject({ outcome: 'stopped' });
+  });
+
+  it('stop: SIGINT to the running session, outcome stopped with the reason; unknown runs → false', async () => {
+    runtime.script({ hang: true });
+    await executor.start(run({ provider: 'claude', model: 'claude-haiku-5-5' }));
+    await until(() => reports.some((r) => r.type === 'run.status'));
+    expect(await executor.stop('01M8A0000000000000000000XX', 'x')).toBe(false);
+    expect(await executor.stop(RUN, 'stopped by owner')).toBe(true);
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()).toMatchObject({ outcome: 'stopped', reason: 'stopped by owner' });
+  });
+
+  it('a failure before the container (account busy) ends the run failed without starting anything', async () => {
+    const held = await locks.acquire('codex-pi', 'other-run');
+    await executor.start(run({ account: { id: 'codex-pi', node_login: true } }));
+    await until(() => exitReport() !== undefined);
+    held.release();
+    expect(runtime.started).toHaveLength(0);
+    expect(exitReport()?.outcome).toBe('failed');
+    expect(reports.map((r) => r.type)).toEqual(['run.exit']);
+  });
+
+  it('refuses duplicate runs, unknown providers and a missing channel', async () => {
+    runtime.script({ hang: true });
+    await executor.start(run());
+    await expect(executor.start(run())).rejects.toThrow(/already active/);
+    await expect(
+      executor.start(run({ id: '01M8A0000000000000000000R2', provider: 'gemini' as never })),
+    ).rejects.toThrow(/no gemini adapter/);
+    await executor.stop(RUN, 'cleanup');
+    const lonely = new RunExecutor({ ...({} as never), adapters: {} });
+    await expect(lonely.start(run())).rejects.toThrow(/channel is not ready/);
+  });
+});
