@@ -85,6 +85,9 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   known, `project_id`, `task_id`, `run_id`, `node_id`; stored events (`GET /activity`) have the same fields and
   WebSocket envelopes `request_id`/`trace_id`. The CLI/MCP and nodes send `traceparent` + `X-Request-Id` so one
   trace spans CLI → master → node.
+- **Browser security headers** (task 241) on every response: `X-Frame-Options: DENY`,
+  `Content-Security-Policy: frame-ancestors 'none'` (the full CSP arrives with the web UI), `X-Content-Type-Options:
+  nosniff`, `Referrer-Policy: same-origin`.
 
 ## Projects
 | Method | Path | Scopes | CLI |

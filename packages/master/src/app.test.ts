@@ -33,6 +33,19 @@ describe('master app', () => {
     expect(res.json()).toEqual({ version: '0.0.0', protocol: 3, api: 'v1' });
   });
 
+  it('sends browser security headers on every response, errors included (task 241)', async () => {
+    const a = await make();
+    for (const url of ['/api/v1/health', '/api/v1/nope', '/']) {
+      const res = await a.inject({ method: 'GET', url });
+      expect(res.headers, url).toMatchObject({
+        'x-frame-options': 'DENY',
+        'content-security-policy': "frame-ancestors 'none'",
+        'x-content-type-options': 'nosniff',
+        'referrer-policy': 'same-origin',
+      });
+    }
+  });
+
   it('serves the OpenAPI document publicly', async () => {
     const res = await (await make()).inject({ method: 'GET', url: '/api/v1/openapi.json' });
     expect(res.statusCode).toBe(200);

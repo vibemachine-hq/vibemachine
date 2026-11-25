@@ -341,10 +341,9 @@ session). Ordered by priority.
   shape (40 hex), no JWTs (`eyJ…`, Codex `auth.json` access/refresh/id tokens), no PEM private keys, no AWS keys, no
   `CLAUDE_CODE_OAUTH_TOKEN=` values unless they are vault secrets. Node-local files are not redacted at all (spool in
   `node/src/spool.ts`, node logs). Fix idea: add patterns + tests; redact on the node before spooling.
-- **G8 No browser security headers (low–medium).** No `X-Frame-Options` / CSP `frame-ancestors`, no
-  `X-Content-Type-Options` (`master/src/app.ts`). Scenario: a page frames the UI of a master reached by a trusted
-  address (auto-login needs no cookie, so `SameSite` does not help) and clickjacks an action. Fix idea: add the
-  headers for all responses.
+- **G8 No browser security headers — fixed (task 241).** `X-Frame-Options: DENY`, `frame-ancestors 'none'`,
+  `nosniff`, `Referrer-Policy: same-origin` from the `onRequest` hook in `master/src/app.ts`; test `app.test.ts`
+  "sends browser security headers on every response, errors included (task 241)". Full CSP with the M4 UI.
 - **G9 No dependency vulnerability scan (low).** The gate checks lockfile and licences but not advisories
   (`pnpm audit` / OSV) for VibeMachine itself or the npm packages pinned in `images/vibemachine-run/Dockerfile`.
 - **G10 No secret scan of fixtures and commits (low).** Recorded provider fixtures

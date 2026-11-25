@@ -165,6 +165,12 @@ export async function buildApp({
     const ctx = correlationOf.get(request.raw) ?? correlationFromHeaders(request.headers);
     reply.header('x-request-id', ctx.request_id);
     reply.header('traceparent', formatTraceparent(ctx));
+    // Browser hardening (task 241): never framed (clickjacking of an auto-login address), no MIME sniffing, no
+    // cross-origin referrers. The full CSP comes with the web UI (M4).
+    reply.header('x-frame-options', 'DENY');
+    reply.header('content-security-policy', "frame-ancestors 'none'");
+    reply.header('x-content-type-options', 'nosniff');
+    reply.header('referrer-policy', 'same-origin');
     withCorrelation(ctx, done);
   });
   app.addHook('onResponse', (request, reply, done) => {
