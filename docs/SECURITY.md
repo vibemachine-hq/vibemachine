@@ -1,0 +1,370 @@
+# VibeMachine — threat model and security testing
+
+Owner decision 41 (task 226). This document lists what VibeMachine protects, where the trust boundaries are, which
+threats we expect, and for each threat the control **in the code** and the **test that enforces it**. Every 5th
+testing session is a security session that works through the [checklist](#6-security-testing-checklist) at the end.
+
+Conventions: paths are relative to the repo root; `master/…` = `packages/master/…`, `node/…` = `packages/node/…`.
+Tests are cited as `file › 'test name'`. "Planned" = not implemented yet, with the task that will add it. Tests marked
+**(docker)** run only with `VIBEM_IT_DOCKER=1`; all others run in `scripts/gate.sh`. Keep this file in sync: a fix of
+a security bug adds its control and test here in the same commit.
+
+## 1. Assets
+
+| Asset                                                           | Where it lives                                                                                                                          | Impact if lost                                               |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Owner password and sessions                                     | `owner` / `sessions` tables (argon2id hash; SHA-256 of the cookie secret)                                                               | full control of every project, node and secret               |
+| API tokens (`owner`, `controller:*`, `run:*`, `node:*`, `join`) | `api_tokens` (SHA-256 only); CLI copy in `~/.config/vibem/config.json` (0600); node token in `node.json` (0600)                          | per scope (owner token = full control)                       |
+| Vault secrets and `master.key`                                  | `secrets` table (AES-256-GCM, name as AAD); key from `VIBEM_MASTER_KEY`, `VIBEM_MASTER_KEY_FILE` or `<data>/master.key` (0600)            | provider API keys, git admin token, project secrets          |
+| Provider credentials (OAuth logins)                             | node data dir `accounts/<id>/claude\|codex` (0700/0600), SPEC §17.30                                                                     | owner's Claude/Codex subscription; a burnt refresh token     |
+| Project code and git credentials                                | node `<root>/<slug>/mirrors` + `sessions`; git provider admin token (vault); per-project machine-account token (`issueScopedToken`)     | code theft, cross-project leaks, pushes to foreign repos     |
+| Transcripts, artifacts, logs, events                            | master `<data>/transcripts/<run>.jsonl`, `events` table, pino logs; node spool (`<data>/spool`)                                          | contain code, prompts, tool output and possibly secrets      |
+| The host itself                                                 | Raspberry Pi 5 also running AgentWebUI (`:3001`), LegacyAgent, the owner's other projects; later x86 nodes                                  | the owner's only way in; other projects' data                |
+
+## 2. Trust boundaries
+
+```
+ owner (browser / vibem CLI)
+        │  B1: password → cookie session, owner token; Origin/Host checks; plain HTTP on the LAN today
+ master (Fastify + SQLite, vault, transcripts)            ◄── B4 also: run/controller tokens call the API from sessions
+        │  B2: join token → node token; WSS /api/v1/nodes/ws; hello.proto
+ node daemon (host user, docker socket, git credentials, data dir)
+        │  B3: container: limits, no-new-privileges, no host network, explicit mounts
+ session (run/controller/chat container: agent + tools + MCP servers)
+        │  B4: internet, package registries, MCP servers, LAN
+ outside world
+```
+
+- **B1 owner ⇄ master.** Login is always required (decision 40): argon2id password, 48 h sliding / 30 d absolute
+  cookie session (`HttpOnly`, `SameSite=Lax`, `Secure` behind HTTPS), optional auto-login for single listed addresses
+  (`VIBEM_TRUSTED_CIDRS`). For requests without a bearer token: Host allow-list for trusted access and Origin check
+  (`master/src/auth/browser.ts` `BrowserGuard`, applied in `registerAuth`'s `onRequest` hook in
+  `master/src/auth/routes.ts`). The CLI uses an owner bearer token.
+- **B2 master ⇄ node.** Single-use join token (1 h) → node token (`NodeService.join` in
+  `master/src/nodes/service.ts`); the node channel accepts only `node:<id>` grants (`/nodes/ws` `preValidation` in
+  `master/src/api/nodes.ts`); `hello` first within 10 s, protocol version must equal `PROTOCOL_VERSION`
+  (`packages/shared/src/constants.ts`) or the node is cordoned. The master trusts a node only for its own runs; the
+  node fully trusts the master (it executes `run.start` and receives secrets).
+- **B3 node ⇄ session.** Everything a session writes is untrusted for the node. Container hardening in
+  `DockerRuntime.createBody` (`node/src/docker/runtime.ts`); mounts from `WorkspaceManager.prepare`
+  (`node/src/workspace.ts`: session `ws/` rw, `meta/` and mirrors ro) and `NodeDataDir.sessionData`
+  (`node/src/data-dir.ts`: tools/config/skills/mcp ro, cache rw, one account dir rw). Pushes are done by the node on
+  the host after the run (`WorkspaceManager.push`), never by trusting the session's repo config.
+- **B4 session ⇄ internet / MCP / dependencies.** The agent reads untrusted text (web pages, issues, dependency
+  READMEs, MCP tool output) and runs untrusted code (package install scripts, MCP servers). Today the session has full
+  bridge networking; the network policy is planned (task 178). Its VibeMachine API access is limited by its run token
+  (project-confined, dies at run end) and runaway guards.
+
+## 3. Threats and controls
+
+### T1. Misbehaving or prompt-injected agent (inside its session)
+
+Scenario: the agent (or text it read) tries to reach other projects, escalate its token, flood the master, or edit
+owner-only settings.
+
+| Control                                                                                       | Code                                                                                            | Test                                                                                                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every route declares scopes; guard runs before validation                                     | `registerRoute` (`master/src/api/register.ts`), `authorize`/`scopeAllows` (`master/src/auth/authorize.ts`) | `master/test/scope-matrix.test.ts` › 'covers every registry route'                                                                                                                                                                                         |
+| Run/controller tokens confined to their project (path, `?project=`, body)                     | `resolveTarget`, `projectRestriction`, `authorize` (`master/src/auth/authorize.ts`)             | `scope-matrix.test.ts` › 'a run token cannot list another project through ?project=', 'a run token cannot create items in another project through the body', 'a confined token gets 404 for objects that do not exist, an owner reaches the handler', 'a project controller cannot touch a global inbox item' |
+| Event stream confined to the token's project                                                  | `subscriptionFor` (`master/src/events/ws.ts`)                                                   | `master/src/events/events.test.ts` › 'confines run and project-controller tokens to their project'                                                                                                                                                         |
+| Run token dies when the run ends; bearer never widened                                        | `TokenService.resolve`/`grantFor`, `TERMINAL_RUN_STATUSES` (`master/src/auth/tokens.ts`); bearer branch of the `onRequest` hook (`routes.ts`) | `master/src/auth/tokens.test.ts` › 'run tokens carry the run project and die when the run ends', 'a token from a trusted network stays scoped, and an invalid token is not upgraded to owner'                                                     |
+| Only the owner manages tokens and secrets                                                     | route scopes in `packages/shared/src/api/routes.ts`                                             | `tokens.test.ts` › 'anonymous callers get 401, non-owner tokens get 403 on /tokens'; `master/src/secrets/secrets.test.ts` › 'is owner-only'                                                                                                                  |
+| Runaway guards and per-token rate limits (task 171)                                           | `GuardService` (`master/src/guards/service.ts`)                                                 | `master/test/guards.test.ts` › 'a run creating tasks beyond its guard gets 429, is stopped with reason guard and the owner is told', 'token bucket per credential: burst, then 429 with Retry-After, refilled over time'                                   |
+| Input hygiene (control chars / ANSI escapes, length limits; tasks 124, 125, 198)              | `LINE_CONTROL_CHARS`, `TEXT_LIMITS` (`packages/shared/src/schemas/common.ts`)                 | `master/test/input-hygiene.test.ts` › 'rejects control characters in names and titles (task 125)'; `master/test/memory.test.ts` › 'POST memory kind=state honours the state cap and the run read-only rule (task 198)'                                     |
+| Run cannot push outside `push_allow` (dead pushurl + `pushInsteadOf` in read-only session config + credential helper limited to allowed URLs) | `createSessionRepo`, `sessionGitConfig`, `credentialHelperScript` (`node/src/workspace.ts`) | `node/src/workspace.test.ts` › 'a run cannot push to a repo outside push_allow; allowed pushes work; the node pushes the run branch', 'answers only for the allowed repo URLs, with the token from the env'; `node/test/workspace-isolation.test.ts` › 'removing its dead pushurl does not let the run push (rewrite in the read-only session config)' |
+
+Planned: owner confirmation for destructive controller actions (task 147); run network policy (task 178). Note: the
+push restriction inside the session is a usability guard, not a boundary — the session holds `VIBEM_GIT_TOKEN` in
+its env; the real boundary is the token's repo/access scope at the git provider (see Gaps G5).
+
+### T2. Malicious dependency or MCP server
+
+Scenario: `npm install` / `uv` / an MCP server runs attacker code inside the session.
+
+| Control                                                                               | Code                                                                              | Test                                                                                                                                       |
+| ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Same containment as T1/T3 (container, limits, token scope)                            | see T3                                                                            | see T3                                                                                                                                     |
+| Run image tools pinned by build arg; gitea-mcp verified by checksum                   | `images/vibemachine-run/Dockerfile` (`ARG *_VERSION`, `sha256sum -c`)             | `scripts/run-image-smoke.sh` (manual)                                                                                                      |
+| VibeMachine's own dependencies: frozen lockfile + permissive licences only            | `scripts/gate.sh`, `scripts/license-check.mjs`, `scripts/license-policy.json`     | `scripts/license-check.test.mjs`                                                                                                           |
+| Tools/config/skills/MCP bundles mounted read-only into sessions                       | `NodeDataDir.sessionData` (`node/src/data-dir.ts`)                                | `node/src/data-dir.test.ts` › 'puts data-dir tools first on PATH and mounts the account read-write with the provider variable'             |
+
+Planned: network allowlist (task 178), MCP install + health check on nodes (task 137), autonomous tool updates with a
+smoke test before switching `current` (task 211). Not covered: vulnerability audit of dependencies, shared rw cache
+(Gaps G4, G9).
+
+### T3. Session attacking the node or the master
+
+Scenario: the session writes files the node later reads or executes on the host (git hooks/config, symlinks), or
+abuses its mounts.
+
+| Control                                                                                                                                       | Code                                                                                                | Test                                                                                                                                                                                                                                                                                                                                     |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Per-session repos borrow mirror objects via `alternates`; the mirror is mounted read-only; the only rw mount is the session `ws/` (task 206) | `WorkspaceManager.prepare`, `createSessionRepo` (`node/src/workspace.ts`)                           | `workspace-isolation.test.ts` › 'the run git dir is its own session repo, never the mirror; the mirror is mounted read-only'; **(docker)** `node/test/workspace.it.test.ts` › 'the run edits, adds and commits as the node uid; a denied push is readable; the mirror is read-only'                                                |
+| Every node git call runs with `core.hooksPath=/dev/null`, `core.fsmonitor=false`; the import fetch adds `GIT_CONFIG_NOSYSTEM=1`              | `HARDENED`, `WorkspaceManager.run`, `push` (`node/src/workspace.ts`)                                | `workspace-isolation.test.ts` › 'hooks, fsmonitor and pack hooks planted by the run are not executed by the node push on the host', 'a hook in the mirror itself (defence in depth) is not executed by node git calls'                                                                                                                   |
+| Push goes to the URL from the master record, never to `origin` of a repo the run could edit                                                   | `WorkspaceManager.push` (pushes `repo.remote`), `syncMirror` (`remote set-url` each time)            | `workspace-isolation.test.ts` › 'a remote.origin.url rewritten by the run is not used by the node push'                                                                                                                                                                                                                                  |
+| Session `.git` validated before the host reads it: real dirs, no `commondir`, alternates only the mirror, **no symlink anywhere** (task 220) | `assertPlainGitDir`, `assertNoLinks` (`node/src/workspace.ts`)                                      | `workspace-isolation.test.ts` › 'refuses a session repo redirected to other repositories (gitfile, symlink, commondir, alternates)', 'refuses symlinks into another project mirror inside objects/ and refs/ (task 220)', 'refuses a symlinked packed-refs, HEAD or refs file in the session .git (task 220)'                       |
+| Names and repo paths validated (no `..`, no traversal into other projects)                                                                    | `assertSafeName`, `safeRelPath` (`node/src/workspace.ts`)                                           | `workspace.test.ts` › 'rejects unsafe names and paths'                                                                                                                                                                                                                                                                                   |
+| Container: image's non-root user (or the node uid, task 207), `no-new-privileges`, init, memory = memory+swap, CPUs, PIDs, never `host` network, mounts read-only unless explicitly rw, no restart, labels | `DockerRuntime.createBody` (`node/src/docker/runtime.ts`)                                          | `node/src/docker/runtime.test.ts` › 'sets limits, labels, mounts and keeps the run off the host network'; **(docker)** `node/test/runtime.it.test.ts` › 'runs with limits visible in docker inspect, streams output, feeds stdin and files, removes the container', 'a process above the memory limit is OOM-killed and reported as oom (task 131)' |
+| No docker socket in sessions; orphaned run containers removed                                                                                 | `createBody` (no socket mount), `DockerRuntime.reapOrphans`                                         | **(docker)** `runtime.it.test.ts` › 'reapOrphans removes managed run containers of inactive runs (node restart)'                                                                                                                                                                                                                         |
+| Node data dir: accounts and locks 0700, account files 0600, imports skip symlinks                                                             | `NodeDataDir.init`, `providerDir`, `importAccount`, `tighten` (`node/src/data-dir.ts`)              | `data-dir.test.ts` › 'creates every part; accounts and locks are private', 'copies a login once with private permissions and skips symlinks'                                                                                                                                                                                              |
+| Transcripts accepted only for the node's own runs                                                                                             | `TranscriptService.ingest` (`master/src/transcripts/service.ts`)                                    | `master/src/transcripts/transcripts.test.ts` › "drops entries of unknown runs and of another node's run, acknowledging them"                                                                                                                                                                                                              |
+
+Required ordering (documented, enforced by the caller once wired): `push()` only after the run's container has exited,
+otherwise the session could swap `.git` entries between `assertPlainGitDir` and the fetch (TOCTOU). Wiring: task 42.
+Planned: filtered docker socket proxy with injected labels (tasks 97, 181).
+
+### T4. Compromised node
+
+Scenario: a node machine is taken over, or its node token leaks.
+
+| Control                                                                                               | Code                                                                                 | Test                                                                                                                                                                                                        |
+| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Node token is not an API token: no registry route allows the `node` scope; `/events` refuses it        | route scopes, `authorize`; `subscriptionFor` (`master/src/events/ws.ts`)             | `scope-matrix.test.ts` › 'covers every registry route'; `events.test.ts` › 'rejects anonymous, node and malformed subscriptions before the upgrade'                                                          |
+| Node channel only for `node:<id>` tokens; join tokens single use, 1 h                                  | `/nodes/ws` `preValidation` (`master/src/api/nodes.ts`), `NodeService.join`/`createJoinToken` | `node/test/channel.e2e.test.ts` › 'rejects non-node tokens on the channel and bad join requests', 'joins with a single-use join token, connects, heartbeats and reconnects after a master restart'             |
+| Re-joining revokes the old node token and drops the old socket                                        | `NodeService.join`, `attach` (`NODE_WS_CLOSE.replaced`)                               | `channel.e2e.test.ts` › 'marks silent nodes unreachable and back to ready on reconnect; re-joining replaces the node token'                                                                                  |
+| Strict message schema; `hello` first; malformed → close `4400`                                         | `NodeService.onMessage` (`NodeToMasterMessage`), `NODE_WS_CLOSE` (`packages/shared/src/schemas/node-protocol.ts`) | `channel.e2e.test.ts` (as above)                                                                                                                                                                             |
+| Protocol mismatch → node cordoned, socket closed `4426` (`protocolMismatch`), agent stops reconnecting | `NodeService.onHello`; `NodeAgent` close handler (`node/src/agent.ts`)                | `channel.e2e.test.ts` › 'cordons a node with another protocol version and the agent stops reconnecting'                                                                                                     |
+| A node can only write transcripts/usage of runs placed on it                                          | `TranscriptService.ingest`                                                           | `transcripts.test.ts` › "drops entries of unknown runs and of another node's run, acknowledging them"                                                                                                        |
+| Node token stored 0600                                                                                 | `saveNodeConfig` path in `node/src/config.ts`                                        | `channel.e2e.test.ts` › 'vibem-node join stores the node token 0600 and run connects until stopped'                                                                                                          |
+
+Residual risk (by design): a node sees the code, git credentials and session secrets of every run placed on it.
+Revoke = delete the node token / re-join; "wipe accounts" and secret delivery only over the node channel are planned
+(task 214). Node channel over plain `ws://` today: Gaps G2.
+
+### T5. LAN devices and cross-site attacks (CSWSH, CSRF, DNS rebinding)
+
+| Control                                                                                                                                          | Code                                                                                              | Test                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Origin check for every non-bearer request incl. WS upgrades: same origin (via trusted proxies) or `VIBEM_ALLOWED_ORIGINS`; `Origin: null` refused | `BrowserGuard.isAllowedOrigin` (`master/src/auth/browser.ts`), `onRequest` hook in `registerAuth` | `master/test/browser-security.test.ts` › 'rejects a WebSocket upgrade from a foreign Origin (task 121)', 'rejects state-changing requests from a foreign Origin, allows same-origin and bearer callers', 'rejects logout from a foreign Origin (no body CSRF)', 'accepts VIBEM_ALLOWED_ORIGINS (dev server) on a WebSocket upgrade'; `master/src/auth/browser.test.ts` › 'rejects foreign, null, non-http and port/scheme-mismatched origins' |
+| Trusted-address owner only when Host is an IP literal, `localhost` or a `VIBEM_PUBLIC_HOSTS` name                                                 | `BrowserGuard.isKnownHost`, `trustedOwner` in `registerAuth`                                      | `browser-security.test.ts` › 'does not grant owner access to a request for a foreign Host (task 122)', 'grants trusted access for IP hosts, localhost and VIBEM_PUBLIC_HOSTS names'; `browser.test.ts` › 'rejects other names and malformed hosts'                                          |
+| Auto-login only for single addresses; subnets refused at startup; nothing trusted by default                                                      | `singleHostProblems` (`master/src/auth/network.ts`), `loadEnv` (`master/src/env.ts`)               | `master/src/env.test.ts` › 'refuses subnets in VIBEM_TRUSTED_CIDRS at startup (decision 40, task 225)'; `master/src/auth/trusted.test.ts` › 'nothing is trusted by default'                                                                                                                  |
+| `X-Forwarded-For` only from `VIBEM_TRUSTED_PROXIES`                                                                                              | Fastify `trustProxy` from env; `TrustedNetworks`                                                  | `trusted.test.ts` › 'rejects a spoofed X-Forwarded-For from an untrusted peer', 'a trusted proxy cannot launder a spoofed hop: the first untrusted address counts'                                                                                                                         |
+| Cookie session: hash stored, `HttpOnly`, `SameSite=Lax`, 48 h sliding / 30 d max                                                                   | `AuthService.checkSession`/`expiryFrom` (`master/src/auth/service.ts`), `setSessionCookie`         | `master/src/auth/auth.test.ts` › 'stores only the hash of the session secret', 'keeps a session used within 48 h and ends it after 48 h idle (decision 40, task 225)', 'ends a session 30 days after login even with constant activity (task 225)'; `browser-security.test.ts` › 're-issues the session cookie with a fresh Max-Age when the session slides (task 123)' |
+| Login brute force: 5 failures per IP / 15 min → 429; argon2id                                                                                    | `LoginRateLimiter` (`master/src/auth/rate-limit.ts`), `argon2idHasher` (`password.ts`)             | `auth.test.ts` › 'blocks an IP after repeated failures, even with the right password, until the window passes', 'parallel guesses cannot exceed the limit', 'hashes with argon2id and verifies'                                                                                            |
+
+Planned: TLS proxy profile (task 110, deferred). Not covered: first-run setup race, clickjacking headers (Gaps G6,
+G8).
+
+### T6. Leaks via transcripts, artifacts, logs and events
+
+| Control                                                                                                                             | Code                                                                                                         | Test                                                                                                                                                                                                                     |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Redactor`: secret keys, token patterns (`sk-ant-`, `sk-`, `gh?_`, `vbm_`, `Bearer …`) and exact vault values                       | `Redactor`, `SECRET_PATTERNS` (`master/src/redact.ts`); `SecretVault.loadRedactions`/`put` → `addSecret` (`master/src/secrets/vault.ts`) | `master/src/redact.test.ts` › 'redacts secret keys, patterns and registered values without mutating input'; `secrets.test.ts` › 'registers stored values with the redactor (startup, put and rotation)'                    |
+| Logs: pino records redacted; request URLs via `redactUrl` (also 404/5xx); 404 message does not echo secrets (tasks 116, 119)         | `createLogger` (`master/src/logger.ts`), `redactUrl`, request serializer in `master/src/app.ts`              | `redact.test.ts` › 'writes redacted JSON lines', 'redacts secret query parameters and keeps the rest'; `master/src/app.test.ts` › 'logs request URLs with query secrets redacted, also for 404 and 5xx'; `master/test/contract.test.ts` › 'does not echo query secrets in the 404 error message (task 116)', 'does not echo path secrets in the 404 message (task 119)' |
+| Transcripts redacted before storage                                                                                                 | `TranscriptService.ingest`/`clean` with `redact` from `app.ts`                                               | `transcripts.test.ts` › 'redacts secrets, sets session_ref and transcript_ref, publishes nothing without a bus'                                                                                                           |
+| Events (stored and broadcast) and job output redacted                                                                               | `EventBus.publish` (`master/src/events/bus.ts`); `JobService` `redact`                                       | `secrets.test.ts` › 'never stores or broadcasts a registered secret or a vbm_ token', 'redacts vbm_ tokens even without a configured redactor', 'keeps the value out of logs and the activity log'                       |
+| Secret values never returned by the API; validation errors don't echo them                                                          | `master/src/api/secrets.ts`, `SecretVault.reveal` (project-scoped)                                           | `secrets.test.ts` › 'creates, lists, replaces and deletes; the value never comes back', 'validates input without echoing the value', 'scopes secrets to projects for the runtime and keeps the scope on replace'           |
+| Vault crypto: AES-256-GCM, name bound as AAD, wrong key never yields garbage; key file 0600                                         | `SecretVault` (`vault.ts`), `loadMasterKey` (`master/src/secrets/key.ts`)                                    | `secrets.test.ts` › 'stores AES-256-GCM ciphertext, never the value, and round-trips it', 'binds the value to its name (a copied row does not decrypt)', 'fails safely with a wrong key: reports unreadable names, never returns garbage', 'prefers VIBEM_MASTER_KEY, then the key file, then the data-dir key (generated once, mode 0600)' |
+| Tokens/sessions stored as SHA-256 only; secrets shown once                                                                          | `hashSecret` (`master/src/auth/service.ts`), `TokenService.create`                                           | `tokens.test.ts` › 'stores only the SHA-256 of the secret and returns the secret once'                                                                                                                                    |
+| Owner CLI token file 0600                                                                                                           | `packages/cli/src/settings.ts`                                                                               | `packages/cli/test/core.e2e.test.ts` › 'logs in with the password from stdin, stores an owner token 0600, logout revokes it'                                                                                             |
+| Master data dir 0700, DB/WAL and transcripts 0600 regardless of umask                                                               | **planned, task 231** (today: only `master.key` is 0600; `mkdir` in `master/src/server.ts`, `FileTranscriptStore` in `master/src/transcripts/store.ts`, `openDatabase` in `master/src/db/database.ts` use the umask) | none yet                                                                                                                                                                                                                 |
+
+Not covered: patterns for Gitea tokens, JWT/OAuth tokens and private keys; node-side spool and logs are not redacted;
+no secret scan of recorded fixtures (Gaps G7, G10).
+
+### T7. Root host runtime
+
+Not implemented. SPEC §3.4 plans the `host` runtime (systemd transient units with cgroup limits, configurable
+`run_user`, `root` badge + audit; task 140) and root support in runtime/adapters (task 139). Until then every run uses
+Docker. When it lands, a run on `host` has the node's network, filesystem view and (as root) everything on the host:
+its controls must be added here before it is enabled, and the checklist gets a host-runtime item.
+
+### T8. Provider credential burning (refresh-token rotation)
+
+| Control                                                                                                                      | Code                                                                                    | Test                                                                                                                                                                                                                                  |
+| ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Credentials are per-account dirs owned by VibeMachine (`accounts/<id>/`), mounted **read-write** so token refreshes persist  | `NodeDataDir.sessionData` (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`)                          | `data-dir.test.ts` › 'puts data-dir tools first on PATH and mounts the account read-write with the provider variable'; **(docker)** `node/test/data-dir.it.test.ts` › 'tools from the data dir are on PATH, the account dir is writable and a token refresh persists' |
+| The host user's own `~/.claude`, `~/.codex`, `~/.claude.json` are never a mount source                                        | `NodeDataDir.assertNotHostLogin`                                                        | `data-dir.test.ts` › "never mounts the host user's own ~/.claude or ~/.codex"                                                                                                                                                        |
+| One session per account at a time (single-writer lock, FIFO wait, stale lock of a dead node process taken over)              | `AccountLocks` (`node/src/data-dir.ts`)                                                 | `data-dir.test.ts` › 'a second session waits until the first releases, or times out', 'takes over a lock whose node process is gone (node restart)'; **(docker)** `data-dir.it.test.ts` › 'a second concurrent session for the same account waits for the lock' |
+| Tests never use real providers: mock `claude`/`codex` CLIs + scenarios, incl. "refresh token already used"                    | `packages/agent-adapters/testkit/` (`mock-cli.mjs`, `scenario.mjs`)                     | `packages/agent-adapters/test/testkit.test.ts` › 'auth invalid (refresh token used): exactly the recorded event sequence'                                                                                                            |
+
+Planned: account registry and wiring the lock into session start (task 41), `setup-token` / device-auth spike (tasks
+213, 229), secret delivery over the node channel, env/tmpfs only (task 214).
+
+## 4. Known incidents mapped to controls
+
+| Task | What happened                                                                                                                                                                                                                         | Control now                                                                                                                               | Regression test                                                                                                                       |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| 121  | `/api/v1/events` accepted any Origin; with trusted networks any LAN web page could read all events (cross-site WebSocket hijacking).                                                                                                    | `BrowserGuard.isAllowedOrigin` in the auth `onRequest` hook for every non-bearer request (WS + HTTP).                                     | `browser-security.test.ts` › 'rejects a WebSocket upgrade from a foreign Origin (task 121)'                                           |
+| 122  | Any Host accepted: a DNS-rebinding page became same-origin and, from a trusted network, the owner (could mint an owner token).                                                                                                        | Trusted owner only for IP literal / `localhost` / `VIBEM_PUBLIC_HOSTS`; unknown Host → anonymous (must log in).                            | `browser-security.test.ts` › 'does not grant owner access to a request for a foreign Host (task 122)'                                 |
+| 206  | Runs mounted the project dir rw incl. the bare mirror: a run could plant `hooks/pre-push` (executed on the host by the node), rewrite `remote.origin.url` (node pushes its credentials to an attacker) and remove its dead pushurl.    | Per-session repos + alternates, mirror ro, `HARDENED` git options, push to the recorded URL, read-only session config with `pushInsteadOf`. | `workspace-isolation.test.ts` (first five tests, see T3)                                                                              |
+| 209  | A fixture recording mounted the host's `~/.codex/auth.json` read-only; Codex refreshed, could not save, the refresh token was burnt — owner had to re-login.                                                                           | Per-account rw dirs in the node data dir, one session per account (`AccountLocks`), `assertNotHostLogin`; tests use mock CLIs.            | `data-dir.test.ts` › "never mounts the host user's own ~/.claude or ~/.codex", 'a second session waits until the first releases, or times out' |
+| 220  | Symlinks inside the session `.git` (`objects/xx`, `objects/pack`, `refs/*`) were followed by host git: the node imported another project's commits and pushed them to this project's remote.                                         | `assertPlainGitDir` walks the whole `.git` with lstat (`assertNoLinks`); push only after the container exited (task 42).                  | `workspace-isolation.test.ts` › 'refuses symlinks into another project mirror inside objects/ and refs/ (task 220)', 'refuses a symlinked packed-refs, HEAD or refs file in the session .git (task 220)' |
+| 231  | Master outside Docker (umask 022) created the data dir 0755, `vibemachine.db` (+WAL/SHM) and transcripts 0644 — any local user could read vault ciphertext, token hashes and transcripts.                                               | **Open** (task 231): data dir 0700, DB and transcripts 0600 regardless of umask. Until fixed: run the master with `umask 077` or in Docker. | none yet (checklist item 1 is manual)                                                                                                 |
+
+Also fixed: secrets in request URLs logged / echoed in 404s (116, 119), run tokens changing owner-only task fields
+(126), unbounded token names and control characters (124, 125), run overwriting project state through memory (198).
+
+## 5. Coexistence rules that are security controls (CLAUDE.md)
+
+- AgentWebUI (`agentwebui.service`, `:3001`) and LegacyAgent are the owner's way into the host: never stop, restart or
+  reconfigure them; a security test must not leave them unreachable.
+- Everything VibeMachine starts is prefixed `vibem-` and carries a memory limit; never touch other containers/volumes.
+- Test servers bind ports 3101–3119 only; the dev instance is `vibem-dev` on 3100.
+- Never mount the host's own `~/.claude` / `~/.codex`; real provider calls only when a task's acceptance requires it.
+- Never write secrets to the repo, logs or fixtures; the owner's Gitea is only this repo's remote (no repos/tokens
+  created there by tests).
+
+## 6. Security testing checklist
+
+Run in every 5th testing session. Start a throwaway master on a test port (e.g. 3105) from `packages/master/dist`
+(`pnpm build` first), with `VIBEM_DATA_DIR` under a fresh `/tmp` dir; stop it and remove the dir at the end. Record
+each item as pass / fail / n/a (not implemented yet) in the session report; a fail becomes a `[bug][security]` task
+with repro, pinned as `it.fails` where possible.
+
+1. **Data dir permissions (231).** Start a master with a permissive umask, wait for `/api/v1/health`, list modes:
+
+   ```sh
+   (umask 022; VIBEM_PORT=3105 VIBEM_HOST=127.0.0.1 VIBEM_DATA_DIR=/tmp/vs/data VIBEM_ROLE=master \
+     node packages/master/dist/main.js &)
+   find /tmp/vs -printf '%m %p\n'
+   ```
+
+   Expect `700` for the data dir and `transcripts/`, `600` for `master.key`, `vibemachine.db*` and transcript files.
+   Node side: `stat -c '%a %n'` on the node data dir `accounts/` and `locks/` (700), `node.json` (600), the spool dir
+   (700). Automated part: `data-dir.test.ts` › 'creates every part; accounts and locks are private'.
+
+2. **Origin check (121).** Automated: `browser-security.test.ts` (whole file). Manual, master with
+   `VIBEM_TRUSTED_CIDRS=127.0.0.1`:
+
+   ```sh
+   curl -si --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+     -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Origin: http://evil.example' \
+     http://127.0.0.1:3105/api/v1/events             # 403; with Origin http://127.0.0.1:3105 → 101
+   curl -si -X POST -H 'Origin: http://evil.example' http://127.0.0.1:3105/api/v1/auth/logout   # 403
+   curl -si -X POST -H 'Origin: null' http://127.0.0.1:3105/api/v1/auth/logout                  # 403
+   ```
+
+3. **Host check / DNS rebinding (122).** Automated: `browser-security.test.ts` › 'does not grant owner access to a
+   request for a foreign Host (task 122)'. Manual (same master):
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: rebind.evil.example:3105' http://127.0.0.1:3105/api/v1/tokens  # 401
+   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3105/api/v1/tokens  # 200 (trusted)
+   ```
+
+4. **Sessions and login.** Automated: `auth.test.ts` (48 h idle, 30 d max, rate limit), `env.test.ts` › 'refuses
+   subnets in VIBEM_TRUSTED_CIDRS at startup (decision 40, task 225)'. Manual: six wrong `POST /auth/login` → the
+   6th is `429` with `Retry-After`; the `Set-Cookie` of a login has `HttpOnly; SameSite=Lax`.
+5. **Token scopes.** Automated: `scope-matrix.test.ts` (whole file), `tokens.test.ts`, `events.test.ts` › 'confines
+   run and project-controller tokens to their project'. Manual: create two projects, a run in A and
+   `POST /tokens {scope:"run:<runA>"}`; with that token `GET /tasks?project=<B>` → `403`, `GET /secrets` → `403`,
+   `POST /tokens` → `403`; after the run ends the token gives `401`. A `node:<id>` token on any registry route (e.g.
+   `GET /projects`) → `403`, on `/api/v1/events` → `403`.
+6. **Node channel and protocol mismatch.** Automated: `channel.e2e.test.ts` (whole file). Manual: reuse a join token
+   after a successful join → `401`; a `ws` client with a node token sending `hello` with `proto: 1` → close code
+   `4426`, `GET /nodes/<name>` shows `cordoned` and a `node.status` activity entry exists; an owner token on
+   `/api/v1/nodes/ws` → `403`.
+7. **Run container hardening.** Automated: `runtime.test.ts` › 'sets limits, labels, mounts and keeps the run off the
+   host network'; `VIBEM_IT_DOCKER=1 pnpm vitest run packages/node/test/runtime.it.test.ts`. Manual (once runs are
+   wired, task 42), during a mock-CLI run:
+
+   ```sh
+   docker inspect vibem-run-<id> --format '{{.Config.User}} {{.HostConfig.SecurityOpt}} {{.HostConfig.NetworkMode}}
+     {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}} {{json .HostConfig.Mounts}}'
+   docker exec vibem-run-<id> sh -c 'id -u; grep NoNewPrivs /proc/1/status'
+   ```
+
+   Expect a non-root uid, `[no-new-privileges]`, not `host`, memory and PIDs set, writable mounts only the session
+   `ws/`, `/vibem/account` and `/vibem/cache`, no `docker.sock`, `NoNewPrivs: 1`.
+
+8. **Mirror and symlink attacks (206, 220).** Automated: `pnpm vitest run packages/node/test/workspace-isolation.test.ts`
+   (7 tests) and `VIBEM_IT_DOCKER=1 pnpm vitest run packages/node/test/workspace.it.test.ts`. Manual exploration: in
+   a prepared session try new tricks against `WorkspaceManager.push` — e.g. `.git/config` with `core.sshCommand`,
+   `include.path`, `extensions.*`, a gitfile `ws/.git`, hard links into another project's mirror, a session branch
+   name with `..` — and check nothing runs on the host (marker file) and no foreign objects reach the remote.
+9. **Redaction.** Automated: `redact.test.ts`, `secrets.test.ts` › 'never stores or broadcasts a registered secret or
+   a vbm_ token', `transcripts.test.ts` › 'redacts secrets, sets session_ref and transcript_ref, publishes nothing
+   without a bus', `contract.test.ts` (tasks 116, 119). Manual: `vibem secret set PROBE_SECRET` with a random value;
+   send it (and a fresh `vbm_…` token, an `sk-ant-…` string) in a URL query, a 404 path, a task title and a mock-CLI
+   transcript line (scenario echoing it); then `grep -r` the value over the master data dir and log, `GET /activity`,
+   an `/api/v1/events` subscription and `GET /runs/<id>/transcript?format=raw` → no hit.
+10. **Credential mount rules (209).** Automated: `data-dir.test.ts` › "never mounts the host user's own ~/.claude or
+    ~/.codex" and the AccountLocks tests; `VIBEM_IT_DOCKER=1 pnpm vitest run packages/node/test/data-dir.it.test.ts`.
+    Manual, while sessions run:
+
+    ```sh
+    docker ps -q --filter name=vibem- | xargs -r docker inspect --format '{{.Name}} {{range .Mounts}}{{.Source}}:{{.RW}} {{end}}'
+    ```
+
+    No source under `~/.claude` or `~/.codex`; every `accounts/<id>` mount is `true` (rw) and appears in at most one
+    running container.
+
+11. **Vault and key.** Automated: `secrets.test.ts` › 'master key' and 'SecretVault' suites. Manual: start the
+    master with a different `VIBEM_MASTER_KEY` → it starts, logs unreadable secret names, `reveal` gives 500;
+    `sqlite3 vibemachine.db 'select * from secrets'` shows no plaintext.
+12. **Coexistence.** `systemctl is-active agentwebui` → `active` before and after; `docker ps -a` shows no new
+    containers without the `vibem-` prefix and `docker ps -q --filter name=vibem-test-` is empty at the end; `ss -ltnp`
+    shows no leftover listener on 3101–3119; the session's commits contain no secrets (`git log -p` grep for
+    `vbm_`, `sk-`, `eyJ`).
+13. **Gaps review.** Re-check the [Gaps](#7-gaps) list: probe one open gap with a concrete repro and update this
+    file.
+
+## 7. Gaps
+
+Weaknesses without a control or task yet (found while writing this document; to be filed as tasks by the owner/dev
+session). Ordered by priority.
+
+- **G1 Repo remote URL is unvalidated (high).** `RepoRemote` (`packages/shared/src/schemas/repo.ts`) is any string ≤
+  500 chars and controllers (agents) may create/update repos (`createRepo`/`updateRepo` scopes O, C). The node runs
+  `git clone/fetch/push <remote>` on the host (`WorkspaceManager.syncMirror`, `push`) with an inline credential
+  helper that answers **for any host** (`credentialArgsFromEnv`). Scenario: a prompt-injected controller sets
+  `remote` to `https://attacker.example/x.git` → the next session sends the project's git token there; or
+  `file:///home/user/projects/<other>/.git` / another project's mirror path → foreign code imported into this
+  project. Fix idea: allow-list schemes (`https`, `ssh`) and hosts (configured git provider), `-c
+  protocol.file.allow=never` on node git calls, helper bound to the provider host.
+- **G2 Node channel and API over plain HTTP/WS (high once task 214 lands).** `VIBEM_MASTER_URL` may be `http://`;
+  node tokens, join tokens and (planned) session secrets travel in clear on the LAN; the session cookie is `Secure`
+  only behind HTTPS. SPEC §3.3 says WSS. Fix idea: require `wss://` for non-loopback masters (or a pinned
+  self-signed cert), refuse secret delivery over `ws://`; TLS profile (task 110) earlier than M9.
+- **G3 Container hardening incomplete (medium).** `DockerRuntime.createBody` keeps Docker's default capabilities
+  (no `CapDrop: ['ALL']`), a writable root filesystem, accepts any `NetworkMode` except `host` (e.g.
+  `container:<id>` would join another container's network namespace), and runs as the owner of `ws/` — root when
+  the node runs as root (SPEC §3.4, task 139). Secrets in `Env` are visible via `docker inspect` to anyone in the
+  `docker` group. Fix idea: `CapDrop ALL` (+ minimal adds), allow-list network modes (`bridge`, `none`,
+  `vibem-*`), refuse uid 0 unless the owner opted in, `ReadonlyRootfs` + tmpfs where the image allows, secrets via
+  a tmpfs file instead of env (task 214).
+- **G4 Shared read-write cache across projects (medium).** `NodeDataDir.sessionData` mounts `<data>/cache` rw into
+  every session of every project. Scenario: a malicious dependency in project A poisons the npm/uv/pip/Playwright
+  cache, project B installs from it. Fix idea: per-project cache dirs (SPEC §17.30 "where allowed"), or read-only
+  shared cache + per-project overlay.
+- **G5 Git token readable by the agent (medium).** The run env carries `VIBEM_GIT_TOKEN`; the credential helper and
+  dead pushurls do not stop an agent from using the token directly. Push restrictions therefore hold only if the
+  project machine account (`issueScopedToken`) has `read` access on read-only/reference/`push_deny` repos and the
+  token is per run (or short-lived) rather than per project. Must be verified when runs are wired (task 42); test
+  idea: from a run, `git push https://$VIBEM_GIT_USER:$VIBEM_GIT_TOKEN@…/<readonly-repo>` must be refused by the
+  provider.
+- **G6 First-run setup is unauthenticated (medium).** `POST /auth/setup` works for anyone while no password exists;
+  compose publishes `0.0.0.0:3100`. Scenario: a LAN device (or a run container on the bridge) reaches a fresh master
+  before the owner and sets the password. Fix idea: one-time setup code printed in the master log / data dir, or
+  setup only from loopback/trusted addresses.
+- **G7 Redaction pattern coverage (medium).** `SECRET_PATTERNS` (`master/src/redact.ts`) has no Gitea/Forgejo token
+  shape (40 hex), no JWTs (`eyJ…`, Codex `auth.json` access/refresh/id tokens), no PEM private keys, no AWS keys, no
+  `CLAUDE_CODE_OAUTH_TOKEN=` values unless they are vault secrets. Node-local files are not redacted at all (spool in
+  `node/src/spool.ts`, node logs). Fix idea: add patterns + tests; redact on the node before spooling.
+- **G8 No browser security headers (low–medium).** No `X-Frame-Options` / CSP `frame-ancestors`, no
+  `X-Content-Type-Options` (`master/src/app.ts`). Scenario: a page frames the UI of a master reached by a trusted
+  address (auto-login needs no cookie, so `SameSite` does not help) and clickjacks an action. Fix idea: add the
+  headers for all responses.
+- **G9 No dependency vulnerability scan (low).** The gate checks lockfile and licences but not advisories
+  (`pnpm audit` / OSV) for VibeMachine itself or the npm packages pinned in `images/vibemachine-run/Dockerfile`.
+- **G10 No secret scan of fixtures and commits (low).** Recorded provider fixtures
+  (`packages/agent-adapters/test/fixtures/`) and future recordings (§17.31 record & replay) are not scanned for
+  tokens; incident 209 came from a recording. Fix idea: a gate step that runs the `Redactor` patterns (and a
+  JWT/hex-token heuristic) over fixtures and staged files.
+- **G11 `assertNotHostLogin` is path-based only (low).** It uses `path.resolve`, not `realpath`, and checks only the
+  node user's home (`os.homedir()`): a symlinked data/account dir pointing into `~/.codex`, or another user's home
+  (e.g. `/home/agent` when the node runs as root), passes. Fix idea: `realpath` both sides and check all homes from
+  `/etc/passwd` (or at least `/root` and `SUDO_USER`'s).
+- **G12 Account lock is not enforced by the mount API (low until task 41).** `NodeDataDir.sessionData` mounts an
+  account rw without requiring an `AccountLocks` handle; a caller that forgets `acquire` reintroduces 209. Fix idea:
+  `sessionData` takes the lock handle (type-level enforcement) and the runtime refuses an account mount without it.
+- **G13 Spool files rely on the directory mode (low).** `TranscriptSpool` creates its dir with `mode: 0o700` (ignored when the
+  dir already exists) and writes files with the umask; spool files hold unredacted provider output. Fix idea:
+  `chmod 0700` the dir and write files `0600`, like task 231 for the master.
+
+## 8. Maintenance
+
+- A new security-relevant feature adds its threat/control/test rows here in the same commit (with SPEC/DECISIONS as
+  usual); a security bug fix adds a row to §4.
+- Tests named here must keep their names; renaming one means updating this file (grep for the old name).
