@@ -581,3 +581,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   now share one Docker daemon, everything a node creates is labelled `vibem.node=<node id>`, and both the node's
   orphan reaper and the master's orphan auto-stop act only on their own node's containers (unlabelled ones are left
   alone).
+- 2026-11-25 (task 156): run grouping is a separate endpoint `GET /runs/stats?group_by=…` instead of `GET /runs?group_by=…`
+  (SPEC §17.7 wording): the grouped answer has another shape than the paged run list, and one route keeps one response
+  schema. `prompt_hash` masks the run's own id in the prompt (`{run}`), otherwise every manual-run prompt would hash
+  differently and the stamp could not group anything.
