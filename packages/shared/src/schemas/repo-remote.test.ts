@@ -33,16 +33,32 @@ describe('repo remotes (task 235)', () => {
     expect(RepoCreate.safeParse({ name: 'x', remote: 'ext::sh' }).success).toBe(false);
   });
 
-  // Task 244 (testing session 15): expected to fail until the fix; then turn these into plain `it`.
-  it.fails('refuses ssh hosts and users starting with "-" (option injection, task 244)', () => {
-    for (const bad of ['ssh://-oProxyCommand=touch/x', 'ssh://git@-oProxyCommand=x/o/r.git']) {
+  it('refuses ssh hosts and users starting with "-" (option injection, task 244)', () => {
+    for (const bad of [
+      'ssh://-oProxyCommand=touch/x',
+      'ssh://git@-oProxyCommand=x/o/r.git',
+      'ssh://-oProxyCommand=x@host/o/r.git',
+      'ssh://%2DoProxyCommand=x@host/o/r.git',
+      'ssh://%2doProxyCommand=x@host/o/r.git',
+      '-o@host:p',
+      'git@-oProxyCommand=x:o/r.git',
+    ]) {
       expect(repoRemoteProblem(bad), bad).toBeTruthy();
     }
   });
 
-  it.fails('refuses "." and ".." as owner or repo of a provider ref (task 244)', () => {
-    for (const bad of ['gitea:../..', 'gitea:./x', 'gitea:o/..']) {
+  it('refuses "." and ".." as owner or repo of a provider ref (task 244)', () => {
+    for (const bad of ['gitea:../..', 'gitea:./x', 'gitea:o/..', 'github:.../r']) {
       expect(repoRemoteProblem(bad), bad).toBeTruthy();
+    }
+    // Dots inside names stay fine.
+    for (const ok of [
+      'gitea:my.org/repo.js',
+      'gitea:o/.github',
+      'ssh://%ZZ@host/o/r.git',
+      'git-user@host-1.lan:o/r.git',
+    ]) {
+      expect(repoRemoteProblem(ok), ok).toBeUndefined();
     }
   });
 });

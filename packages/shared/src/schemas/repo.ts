@@ -43,11 +43,24 @@ export function repoRemoteProblem(remote: string): string | undefined {
       return 'invalid remote URL';
     }
     if (!u.hostname) return 'remote URL needs a host';
+    // ssh would read `-oProxyCommand=…` as an option (CVE-2017-1000117 class, task 244).
+    if (u.hostname.startsWith('-') || /^(?:-|%2d)/i.test(u.username)) {
+      return 'remote host and user must not start with "-"';
+    }
     if (u.password) return 'put credentials in the vault, not in the remote URL';
     return undefined;
   }
-  if (/^(?:gitea|github|gitlab):[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(remote)) return undefined;
-  if (/^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^:\s]+$/.test(remote)) return undefined;
+  const ref = /^(?:gitea|github|gitlab):([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/.exec(remote);
+  if (ref) {
+    // Resolved to <base>/<owner>/<repo>.git: dot segments would walk the provider's paths (task 244).
+    if (ref.slice(1).some((seg) => /^\.+$/.test(seg))) return 'provider ref owner/repo must not be "." or ".."';
+    return undefined;
+  }
+  const scp = /^([A-Za-z0-9._-]+)@([A-Za-z0-9.-]+):[^:\s]+$/.exec(remote);
+  if (scp) {
+    if (scp[1]!.startsWith('-') || scp[2]!.startsWith('-')) return 'remote host and user must not start with "-"';
+    return undefined;
+  }
   return 'expected an http(s) or ssh URL, user@host:path, or a provider ref like gitea:owner/repo';
 }
 
