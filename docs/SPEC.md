@@ -285,6 +285,11 @@ reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 }               # used to compu
 - Implemented (task 131): owner overrides live in the node's `resources`; `effective_resources` fills the rest
   (totals from the heartbeat: `cpus`, `ram.total_mb`, `disk.total_mb`; reserve default 1 CPU / 2048 MB / 20 GB;
   pids default 8192; per-run max default = allocatable). The Docker runtime reports OOM kills (`exit.oom`).
+  Validation (task 224): with known totals, `PATCH /nodes/:id` refuses an allocatable amount above the node total
+  and a reserve not below it (400, e.g. `allocatable.cpus (16) exceeds the node total (4)`); the per-run max must fit
+  the allocatable. A default allocatable never drops below the floor 0.5 CPU / 256 MB / 1 GB. Without a heartbeat
+  the values are accepted; `effective_resources.warnings` lists every setting that does not fit the totals (also
+  after the node's hardware shrank) and every floor that applies, and `vibem node show/set` prints them.
 - Every run/controller/chat has **requests** (what the scheduler reserves) and **limits** (what Docker enforces),
   from config `resources` (global → project → mode → task). Missing `requests` = `limits`.
 - **CPU**: `--cpus` (CFS quota) = limit; optional `cpuset` pinning per node. **Memory**: `--memory` = limit,

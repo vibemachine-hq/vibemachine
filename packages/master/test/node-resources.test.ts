@@ -44,6 +44,7 @@ describe('effectiveNodeResources', () => {
       reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 },
       allocatable: { cpus: 3, memory_mb: 6016, disk_gb: 437, pids: 8192 },
       limits_per_run_max: { cpus: 3, memory_mb: 6016, disk_gb: 437 },
+      warnings: [],
     });
     // Without a heartbeat only owner values and the pid default are known.
     expect(effectiveNodeResources({ allocatable: { cpus: 2 } }, null).allocatable).toEqual({
@@ -53,6 +54,56 @@ describe('effectiveNodeResources', () => {
       pids: 8192,
     });
     expect(effectiveNodeResources({ reserve: { cpus: 3.8 } }, PI).allocatable.cpus).toBe(0.5);
+  });
+
+  it('warns about settings beyond the totals and about floors that apply (task 224)', () => {
+    expect(effectiveNodeResources({ reserve: { cpus: 3.8 } }, PI).warnings).toEqual([
+      'allocatable.cpus uses the floor of 0.5 (total 4 minus reserve 3.8)',
+    ]);
+    expect(effectiveNodeResources({ allocatable: { cpus: 16 }, reserve: { memory_mb: 9000 } }, PI).warnings).toEqual([
+      'allocatable.cpus (16) exceeds the node total (4)',
+      'reserve.memory_mb (9000) is not below the node total (8064)',
+      'allocatable.memory_mb uses the floor of 256 (total 8064 minus reserve 9000)',
+    ]);
+    // Unknown totals: nothing to compare with yet.
+    expect(effectiveNodeResources({ allocatable: { cpus: 16 } }, null).warnings).toEqual([]);
+  });
+});
+
+describe('PATCH /nodes/:id resources vs. node totals (task 224)', () => {
+  it('refuses allocatable above and reserve at/above the detected totals', async () => {
+    const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+    db.repos.nodes.recordHeartbeat(node.id, { at: new Date().toISOString(), ...PI });
+    const big = await patch('pi', { resources: { allocatable: { cpus: 16 } } });
+    expect(big.status).toBe(400);
+    expect(big.body.error!.message).toBe('allocatable.cpus (16) exceeds the node total (4)');
+    const reserve = await patch('pi', { resources: { reserve: { memory_mb: 8064 } } });
+    expect(reserve.status).toBe(400);
+    expect(reserve.body.error!.message).toBe('reserve.memory_mb (8064) is not below the node total (8064)');
+    const ok = await patch('pi', { resources: { allocatable: { cpus: 4 }, reserve: { memory_mb: 8000 } } });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body.effective_resources.warnings).toEqual([
+      'allocatable.memory_mb uses the floor of 256 (total 8064 minus reserve 8000)',
+    ]);
+  });
+
+  it('accepts any value before the first heartbeat and reports it once totals are known', async () => {
+    const node = db.repos.nodes.create({ name: 'new', arch: 'arm64' });
+    const r = await patch('new', { resources: { allocatable: { cpus: 16 } } });
+    expect(r.status).toBe(200);
+    expect(r.body.effective_resources.warnings).toEqual([]);
+    db.repos.nodes.recordHeartbeat(node.id, { at: new Date().toISOString(), ...PI });
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/v1/nodes/${node.id}`,
+      headers: { authorization: `Bearer ${owner}` },
+    });
+    expect((res.json() as Node).effective_resources.warnings).toEqual([
+      'allocatable.cpus (16) exceeds the node total (4)',
+    ]);
+    // A stale value does not block unrelated resource changes; fixing it works.
+    expect((await patch('new', { resources: { reserve: { disk_gb: 10 } } })).status).toBe(200);
+    expect((await patch('new', { resources: { allocatable: { cpus: 3 } } })).status).toBe(200);
   });
 });
 

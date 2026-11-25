@@ -41,7 +41,7 @@ function resourceOpt(ctx: Context, name: string): Record<string, number | null> 
     }
     if (v === 'default') out[k] = null;
     else if (Number.isFinite(Number(v)) && Number(v) >= 0) out[k] = Number(v);
-    else throw new UsageError(`--${name}: ${k} must be a number or "default"`, ctx.command);
+    else throw new UsageError(`--${name}: ${k} must be a non-negative number or "default"`, ctx.command);
   }
   return out;
 }
@@ -96,6 +96,7 @@ export const nodeCommands: Command[] = [
           ['reserve', amounts(n.effective_resources.reserve)],
           ['allocatable', amounts(n.effective_resources.allocatable)],
           ['per-run max', amounts(n.effective_resources.limits_per_run_max)],
+          ['warnings', n.effective_resources.warnings],
           ['devices', n.devices.map((d) => `${d.kind} ${d.label || d.id}`)],
         ]),
       );
@@ -155,6 +156,7 @@ export const nodeCommands: Command[] = [
       const n = await ctx.call('patchNode', { params: { id: ctx.arg('node') as string }, body: body as never });
       ctx.print(n, () => [
         `${n.name}: allocatable ${amounts(n.effective_resources.allocatable)}; per-run max ${amounts(n.effective_resources.limits_per_run_max)}`,
+        ...n.effective_resources.warnings.map((w) => `warning: ${w}`),
       ]);
     },
   },

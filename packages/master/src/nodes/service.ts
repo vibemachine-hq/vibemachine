@@ -14,6 +14,7 @@ import {
   NodeToMasterMessage,
   PROTOCOL_VERSION,
   effectiveNodeResources,
+  nodeResourceProblems,
   type NodePatch,
   type ApiTokenCreated,
   type Node,
@@ -133,6 +134,15 @@ export class NodeService {
         });
       }
       const eff = effectiveNodeResources(parsed.data, node.last_heartbeat);
+      // Values beyond the detected totals are refused; without a heartbeat they are accepted and reported in
+      // effective_resources.warnings once totals are known (task 224).
+      // Only the keys set by this patch are checked, so an older value beyond shrunk totals does not block the fix.
+      const changed = (path: string) => {
+        const [section, key] = path.split('.') as ['allocatable' | 'reserve', string];
+        return (input.resources?.[section] as Record<string, unknown> | undefined)?.[key] != null;
+      };
+      const problem = nodeResourceProblems(parsed.data, eff.totals).find((p) => changed(p.split(' ')[0]!));
+      if (problem) throw HttpError.badRequest(problem);
       for (const k of ['cpus', 'memory_mb', 'disk_gb'] as const) {
         const max = eff.limits_per_run_max[k];
         const alloc = eff.allocatable[k];

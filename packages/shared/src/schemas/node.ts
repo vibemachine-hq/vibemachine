@@ -89,6 +89,11 @@ export const NodeEffectiveResources = named(
     reserve: Amounts.omit({ pids: true }),
     allocatable: Amounts,
     limits_per_run_max: Amounts.omit({ pids: true }),
+    /**
+     * Settings that do not fit the detected totals (e.g. allocatable above the total after the node shrank, or a
+     * reserve that leaves less than the allocatable floor of 0.5 CPU / 256 MB / 1 GB), human-readable (task 224).
+     */
+    warnings: z.array(z.string()),
   }),
 );
 export type NodeEffectiveResources = z.infer<typeof NodeEffectiveResources>;
@@ -114,6 +119,13 @@ export function effectiveNodeResources(
   };
   const minus = (total: number | null, r: number, min: number) =>
     total === null ? null : Math.max(min, Math.round((total - r) * 10) / 10);
+  const warnings = nodeResourceProblems(settings, totals);
+  for (const [k, min] of Object.entries(NODE_ALLOCATABLE_FLOOR) as [keyof typeof NODE_ALLOCATABLE_FLOOR, number][]) {
+    const total = totals[k];
+    if (settings.allocatable?.[k] === undefined && total !== null && total - reserve[k] < min) {
+      warnings.push(`allocatable.${k} uses the floor of ${min} (total ${total} minus reserve ${reserve[k]})`);
+    }
+  }
   const allocatable = {
     cpus: settings.allocatable?.cpus ?? minus(totals.cpus, reserve.cpus, 0.5),
     memory_mb: settings.allocatable?.memory_mb ?? minus(totals.memory_mb, reserve.memory_mb, 256),
@@ -129,7 +141,33 @@ export function effectiveNodeResources(
       memory_mb: settings.limits_per_run_max?.memory_mb ?? allocatable.memory_mb,
       disk_gb: settings.limits_per_run_max?.disk_gb ?? allocatable.disk_gb,
     },
+    warnings,
   };
+}
+
+/** Smallest default allocatable amount, whatever the reserve (SPEC §4.7.1). */
+export const NODE_ALLOCATABLE_FLOOR = { cpus: 0.5, memory_mb: 256, disk_gb: 1 } as const;
+
+/**
+ * Explicit settings that exceed the node's detected totals (task 224): allocatable above a total, or a reserve that
+ * takes the whole total. Unknown totals (no heartbeat yet) are not checked.
+ */
+export function nodeResourceProblems(
+  settings: NodeResourceSettings,
+  totals: { cpus: number | null; memory_mb: number | null; disk_gb: number | null },
+): string[] {
+  const out: string[] = [];
+  for (const k of ['cpus', 'memory_mb', 'disk_gb'] as const) {
+    const total = totals[k];
+    if (total === null) continue;
+    const alloc = settings.allocatable?.[k];
+    if (alloc !== undefined && alloc > total) out.push(`allocatable.${k} (${alloc}) exceeds the node total (${total})`);
+    const reserve = settings.reserve?.[k];
+    if (reserve !== undefined && reserve >= total) {
+      out.push(`reserve.${k} (${reserve}) is not below the node total (${total})`);
+    }
+  }
+  return out;
 }
 
 export const Node = named(
