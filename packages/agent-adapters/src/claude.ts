@@ -65,7 +65,9 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       ...(spec.resumeSessionId ? ['--resume', spec.resumeSessionId] : []),
     ];
     const message = { type: 'user', message: { role: 'user', content: spec.prompt } };
-    return { argv, env: { ...spec.env }, stdin: `${JSON.stringify(message)}\n` };
+    // As root Claude Code refuses to skip permissions unless told it is in a sandbox; the container is one (task 139).
+    const env = { ...spec.env, ...(spec.root ? { IS_SANDBOX: '1' } : {}) };
+    return { argv, env, stdin: `${JSON.stringify(message)}\n` };
   }
 
   parse(line: string): AgentEvent[] {

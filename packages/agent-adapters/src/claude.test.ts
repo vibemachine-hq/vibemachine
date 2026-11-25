@@ -44,6 +44,10 @@ describe('ClaudeCodeAdapter.command', () => {
       '--strict-mcp-config',
     ]);
     expect(cmd.env).toEqual({ VIBEM_TOKEN: 'x' });
+    // As container root the CLI needs the sandbox marker to bypass permissions (task 139).
+    const root = adapter.command({ runId: 'R1', prompt: 'p', model: 'opus', effort: 'low', cwd: '/ws', root: true });
+    expect(root.env).toEqual({ IS_SANDBOX: '1' });
+    expect(root.argv).toContain('bypassPermissions');
     expect(cmd.stdin!.endsWith('\n')).toBe(true);
     expect(JSON.parse(cmd.stdin!)).toEqual({
       type: 'user',

@@ -23,7 +23,7 @@
  * alternates file), so the runtime mounts {@link PreparedWorkspace.mounts} at the same paths (task 42).
  */
 import { execFile } from 'node:child_process';
-import { chmod, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, lchown, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RuntimeMount } from '@vibem/shared';
 
@@ -90,6 +90,15 @@ export type GitProtocol = 'http' | 'https' | 'ssh' | 'file';
 export interface WorkspaceOptions {
   /** Transports allowed for remotes (default http, https). Local paths and `file://` count as `file`. */
   protocols?: readonly GitProtocol[];
+  /**
+   * `uid:gid` that gets the session directory when the node itself runs as root, so `run_as: user` runs are never
+   * root (task 139; default `1000:1000`, the run image's user).
+   */
+  sessionOwner?: string;
+  /** The node process uid (tests; default `process.getuid()`). */
+  processUid?: number;
+  /** Recursive chown (tests; default walks the tree with `lchown`). */
+  chown?: (path: string, uid: number, gid: number) => Promise<void>;
 }
 
 export interface PrepareInput {
@@ -100,6 +109,8 @@ export interface PrepareInput {
   branch: string;
   repos: readonly WorkspaceRepo[];
   credentials?: GitCredentials;
+  /** The run's container runs as root (config `run_as: root`, task 139): the session stays node-owned. */
+  asRoot?: boolean;
   /**
    * Git provider origin the run's own credentials (`VIBEM_GIT_TOKEN` in its env) are valid for; defaults to
    * `credentials.origin`. The session credential helper answers only for allowed remotes of this origin.
@@ -131,7 +142,8 @@ export interface PreparedWorkspace {
   mounts: RuntimeMount[];
   /**
    * `uid:gid` to run the container as: the owner of the session directory (the node user), so the run can write its
-   * repos (task 207). The run image's entrypoint gives an unknown uid a passwd entry and a writable HOME.
+   * repos (task 207). The run image's entrypoint gives an unknown uid a passwd entry and a writable HOME. `0:0` for
+   * `asRoot`; a root node hands the session to {@link WorkspaceOptions.sessionOwner} instead of running it as root.
    */
   user: string;
   repos: PreparedRepo[];
@@ -157,6 +169,7 @@ const HARDENED = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'
 
 export class WorkspaceManager {
   private readonly protocols: readonly GitProtocol[];
+  private readonly opts: WorkspaceOptions;
 
   constructor(
     private readonly root: string,
@@ -164,6 +177,19 @@ export class WorkspaceManager {
     opts: WorkspaceOptions = {},
   ) {
     this.protocols = opts.protocols ?? ['http', 'https'];
+    this.opts = opts;
+  }
+
+  /** The container user of a session (task 139): see {@link PreparedWorkspace.user}. */
+  private async sessionUser(ws: string, asRoot: boolean): Promise<string> {
+    if (asRoot) return '0:0';
+    const uid = this.opts.processUid ?? process.getuid?.() ?? -1;
+    if (uid !== 0) return ownerOf(ws);
+    const owner = this.opts.sessionOwner ?? '1000:1000';
+    const m = /^(\d+):(\d+)$/.exec(owner);
+    if (!m || m[1] === '0') throw new GitError(`session owner ${owner} must be a non-root uid:gid`);
+    await (this.opts.chown ?? chownTree)(ws, Number(m[1]), Number(m[2]));
+    return owner;
   }
 
   /**
@@ -269,7 +295,7 @@ export class WorkspaceManager {
         { source: metaDir, target: metaDir, readonly: true },
         ...mirrors.map((source) => ({ source, target: source, readonly: true })),
       ],
-      user: await ownerOf(ws),
+      user: await this.sessionUser(ws, input.asRoot === true),
       repos: prepared,
       env: { GIT_CONFIG_GLOBAL: gitconfig, GIT_TERMINAL_PROMPT: '0' },
     };
@@ -450,6 +476,20 @@ async function assertNoLinks(root: string, fail: (why: string) => Error): Promis
       const p = join(dir, ent.name);
       if (ent.isDirectory()) stack.push(p);
       else if (!ent.isFile()) throw fail(`${p.slice(root.length + 1)} is not a regular file or directory`);
+    }
+  }
+}
+
+/** `chown -R` without following symlinks (the session tree is node-created before the run starts). */
+async function chownTree(root: string, uid: number, gid: number): Promise<void> {
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop()!;
+    await lchown(dir, uid, gid);
+    for (const ent of await readdir(dir, { withFileTypes: true })) {
+      const p = join(dir, ent.name);
+      if (ent.isDirectory()) stack.push(p);
+      else await lchown(p, uid, gid);
     }
   }
 }

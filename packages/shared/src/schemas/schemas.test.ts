@@ -148,6 +148,7 @@ const run = {
   transcript_ref: null,
   session_ref: null,
   takeover: false,
+  as_root: false,
 };
 
 const device = {

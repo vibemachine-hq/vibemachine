@@ -134,6 +134,13 @@
       "when": 1795617304357,
       "tag": "0018_artifacts",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1795620813095,
+      "tag": "0019_run_as_root",
+      "breakpoints": true
     }
   ]
 }

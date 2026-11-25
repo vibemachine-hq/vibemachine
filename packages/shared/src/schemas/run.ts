@@ -86,6 +86,8 @@ export const Run = named(
     /** Provider session id, for resume. */
     session_ref: z.string().nullable(),
     takeover: z.boolean(),
+    /** The run's container runs as root (config `run_as`; task 139). */
+    as_root: z.boolean(),
   }),
   'One agent session in a container (SPEC §4.6)',
 );

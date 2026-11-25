@@ -34,6 +34,8 @@ export interface AgentRunSpec {
   mcpConfigPath?: string;
   /** Extra environment for the CLI (never secrets in logs). */
   env?: Readonly<Record<string, string>>;
+  /** The CLI runs as root in its container (config `run_as: root`, task 139). */
+  root?: boolean;
 }
 
 export interface AgentCommand {

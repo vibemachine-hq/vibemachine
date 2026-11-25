@@ -20,6 +20,7 @@ export interface RunInput {
   status?: RunStatus;
   task_ids?: string[];
   takeover?: boolean;
+  as_root?: boolean;
 }
 
 export type RunUpdate = Partial<Omit<RunRecord, 'id' | 'project_id' | 'created_at'>>;
@@ -62,6 +63,7 @@ export function runRepository({ db, newId, now }: RepoContext) {
           transcript_ref: null,
           session_ref: null,
           takeover: input.takeover ?? false,
+          as_root: input.as_root ?? false,
         })
         .returning()
         .get();

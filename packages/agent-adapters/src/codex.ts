@@ -56,7 +56,8 @@ export class CodexAdapter implements ProviderAdapter {
     }
     const common = [
       '--json',
-      // Runs are sandboxed by their container; Codex's own sandbox (landlock/seccomp) does not nest in Docker.
+      // Runs are sandboxed by their container; Codex's own sandbox (landlock/seccomp) does not nest in Docker. The
+      // flag works the same as container root (`spec.root`, task 139): Codex needs no extra marker.
       '--dangerously-bypass-approvals-and-sandbox',
       '--skip-git-repo-check',
       '-m',

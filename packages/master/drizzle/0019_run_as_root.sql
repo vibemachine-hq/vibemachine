@@ -1,0 +1,1 @@
+ALTER TABLE `runs` ADD `as_root` integer DEFAULT false NOT NULL;

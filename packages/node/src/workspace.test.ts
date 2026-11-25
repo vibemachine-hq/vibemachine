@@ -98,6 +98,36 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     expect(git(p.dir, 'status', '--porcelain')).toBe('');
   });
 
+  it('root support (task 139): root runs get 0:0; a root node hands user sessions to the session owner', async () => {
+    const ws = remote('ws', { 'a.md': 'a\n' });
+    const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws })];
+    const root = await wm.prepare({ projectSlug: 'p', sessionId: 'R0', branch: 'vibem/run-R0', repos, asRoot: true });
+    expect(root.user).toBe('0:0');
+    const chowned: [string, number, number][] = [];
+    const asRootNode = new WorkspaceManager(join(tmp, 'nodes'), undefined, {
+      protocols: ['file'],
+      processUid: 0,
+      sessionOwner: '1001:1002',
+      chown: (path, uid, gid) => {
+        chowned.push([path, uid, gid]);
+        return Promise.resolve();
+      },
+    });
+    const user = await asRootNode.prepare({ projectSlug: 'p', sessionId: 'R1', branch: 'vibem/run-R1', repos });
+    expect(user.user).toBe('1001:1002');
+    expect(chowned).toEqual([[user.dir, 1001, 1002]]);
+    // A root node never runs a user session as root.
+    const bad = new WorkspaceManager(join(tmp, 'nodes'), undefined, {
+      protocols: ['file'],
+      processUid: 0,
+      sessionOwner: '0:0',
+      chown: () => Promise.resolve(),
+    });
+    await expect(bad.prepare({ projectSlug: 'p', sessionId: 'R3', branch: 'vibem/run-R3', repos })).rejects.toThrow(
+      /non-root/,
+    );
+  });
+
   it('a run cannot push to a repo outside push_allow; allowed pushes work; the node pushes the run branch', async () => {
     const ws = remote('ws', { 'a.md': 'a\n' });
     const code = remote('code', { 'b.md': 'b\n' });

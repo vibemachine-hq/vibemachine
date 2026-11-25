@@ -104,6 +104,13 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   Provider CLIs restrict permission-skipping flags under root (Claude Code requires a sandbox marker such as
   `IS_SANDBOX=1`); adapters set what each CLI needs and the M2/M7 tasks verify the exact behaviour per CLI version.
   Root runs on `host` are flagged in the UI (`root` badge) and audited.
+  Implemented (task 139, Docker runtime): config `run_as: {dev|test|merge: user|root}` (default `user`); the run
+  record carries `as_root`. `user` runs use the uid of the session directory's owner — when the node itself runs as
+  root it hands the session directory to a non-root `uid:gid` (default `1000:1000`), so a root node never runs
+  `user` sessions as root. `root` runs get `0:0` and only the capabilities package managers need (task 236). The
+  Claude adapter adds `IS_SANDBOX=1` for root runs; Codex's `--dangerously-bypass-approvals-and-sandbox` needs no
+  marker. The run start (task 42) sets `as_root` from the config, publishes the audit event and passes `root` to the
+  adapter; a real container-root smoke is documented there.
 
 ### 3.2 Tech stack
 - TypeScript everywhere, Node 22, pnpm workspaces monorepo:
@@ -390,6 +397,7 @@ resources:                       # per run; see 4.7.1 (requests reserve, limits 
   limits:   { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 20, gpu: null }   # gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
   requests: { cpus: 1, memory_mb: 2048 }
 gpu: { enforce_vram: warn }
+run_as: { dev: user, test: user, merge: user }      # container user per mode: user | root (task 139)
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 network:                         # §17.26 run network policy: full | allowlist | none
   dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR

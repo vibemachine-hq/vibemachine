@@ -243,6 +243,8 @@ export const runs = sqliteTable(
     transcript_ref: text('transcript_ref'),
     session_ref: text('session_ref'),
     takeover: bool('takeover').notNull().default(false),
+    /** The run's container runs as root (config `run_as`, task 139). */
+    as_root: bool('as_root').notNull().default(false),
   },
   (t) => [
     index('runs_project_idx').on(t.project_id, t.created_at),

@@ -12,6 +12,8 @@ export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
 export const NOTIFICATION_CHANNELS = ['webpush', 'telegram'] as const;
 /** Run network policy (SPEC §17.26): `full` internet, `allowlist` (+ required endpoints), `none` (required only). */
 export const NETWORK_POLICIES = ['full', 'allowlist', 'none'] as const;
+/** `run_as` values (task 139). */
+export const RUN_AS = ['user', 'root'] as const;
 export type NetworkPolicy = (typeof NETWORK_POLICIES)[number];
 /** An allow rule: `example.com`, `*.example.com`, an IPv4 address or an IPv4 CIDR. */
 export const EGRESS_RULE =
@@ -84,6 +86,11 @@ function build() {
       cpus: z.number().positive(),
       pids: z.number().int().positive(),
     }),
+    /**
+     * User of the run container per mode (task 139): `user` = the node user's uid (never root, even when the node
+     * runs as root), `root` = container root with the few capabilities package managers need.
+     */
+    run_as: byMode(z.enum(RUN_AS)),
     docker_in_run: obj({ enabled: z.boolean(), mem_limit_mb: z.number().int().min(256) }),
     network: byMode(
       obj({
@@ -214,6 +221,7 @@ export const DEFAULT_CONFIG: Config = {
     merge: { require: {}, prefer: {} },
   },
   resources: { mem_limit_mb: 3072, cpus: 2, pids: 1024 },
+  run_as: { dev: 'user', test: 'user', merge: 'user' },
   docker_in_run: { enabled: false, mem_limit_mb: 2048 },
   network: {
     dev: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
