@@ -12,6 +12,10 @@ export interface CliIO {
   fetch?: FetchLike;
   /** Host name for token names (`vibem login`). */
   hostname(): string;
+  /** Waits `ms` (polling loops such as `vibem gc --wait`); default a real timer. */
+  sleep?(ms: number): Promise<void>;
+  /** Clock in ms for deadlines; default `Date.now`. */
+  now?(): number;
 }
 
 /** The real process IO. */
@@ -35,5 +39,7 @@ export async function processIO(): Promise<CliIO> {
       if (mode !== undefined) await fs.chmod(p, mode);
     },
     hostname: () => os.hostname(),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    now: () => Date.now(),
   };
 }
