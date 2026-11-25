@@ -550,6 +550,12 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   for the password; 48 h without activity → login — with an **absolute maximum of 30 days** after the login (the
   sliding expiry never passes `created_at + 30 d`). The login form offers "remember this device" = this same 48 h
   sliding session. The CLI (`vibem login`) exchanges the session for an owner API token and is not affected.
+  **Local recovery** (task 264): whoever can exec into the master container may run `vibem-master reset-password`
+  (new password on stdin; signs out all browser sessions unless `--keep-sessions`) or `vibem-master token create
+  [--name] [--scope]` (prints a token once). Both open the database next to the running master without migrating
+  (a schema that does not match the binary is refused) and are recorded in the activity log as actor `admin:local`
+  (`auth.password_reset`, `token.created`). On the dev host, `scripts/install-host-vibem.sh` uses this to install a
+  `vibem` wrapper for the owner's terminal (`docker exec` into the master container with a saved owner token; task 265).
 - **Trusted addresses** (optional, off by default): an automatic owner session without password exists only for
   explicitly listed **individual addresses** in `VIBEM_TRUSTED_CIDRS` (plain addresses, `/32` or `/128`; a subnet is
   rejected at startup with a clear error), e.g. the owner's own workstation over VPN. A trusted client is the owner on

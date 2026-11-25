@@ -176,6 +176,7 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   )
   .define(v1('secret.put', NamedSecret))
   .define(v1('secret.deleted', NamedSecret))
+  .define(v1('auth.password_reset', loose({ sessions_signed_out: z.number().int(), initial: z.boolean() })))
   .define(v1('token.created', TokenMeta))
   .define(v1('token.revoked', TokenMeta))
   .define(
