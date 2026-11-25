@@ -662,3 +662,65 @@ Context assembly (§6.3) asks registered `ContextProvider`s for task-relevant sn
 built-ins memory search, last run summaries, **repo map** (file tree + symbol outline, cached per commit),
 **code search** (ripgrep over the worktree for task keywords); optional embeddings provider later. Each provider
 reports tokens used; the prompt preview shows them.
+
+### 17.18 Entity history and undo (owner 2026-11-25)
+Every version of tasks, milestones, config layers, prompt blocks/options, skills, MCP entries, automations,
+environments and project settings is kept (`entity_history {entity, id, version, data, actor, event_seq, at}`,
+written in the same transaction as the change). API/CLI/MCP/UI: history list, diff between versions, **revert to a
+version** (a new version, never destructive) and **undo by actor/time range** (e.g. "undo everything controller X
+changed in the last 10 minutes", with preview). Retention configurable (default keep all for config/prompts, 90 days
+for tasks).
+
+### 17.19 Runaway guards and rate limits
+Per run (configurable per mode): max API calls, max tasks created, max inbox items, max prompt/skill edits, max
+memory entries; per token: requests/minute with burst. Exceeding a guard → `429 guard_exceeded`, the run is stopped
+with reason `guard`, an inbox item explains what happened (counts + sample). Controllers have higher limits; the
+owner token is only rate-limited against floods.
+
+### 17.20 Jobs (long-running operations)
+Entity `job {id, kind (image_build|mcp_install|gc|export|import|deploy|backup|restore|node_update|…), scope
+(project/node/global), status (queued|running|succeeded|failed|cancelled), progress (0–100 + message), logs,
+result, attempts, max_attempts, created_by, started/ended}`. Long operations return `202 {job_id}`; `vibem job
+ls|show|logs|cancel|retry`; events `job.*`; one Jobs view in the UI. Jobs run on the master or are dispatched to
+nodes; retries with backoff; idempotent by key.
+
+### 17.21 List conventions
+All list endpoints: cursor pagination (`?limit=&cursor=` → `{items, next_cursor}`), stable sort keys, uniform
+filters (`?filter[field]=` with documented operators), `?fields=` projection for compact agent output; CLI/MCP
+expose the same; default limits small for agent scopes.
+
+### 17.22 Event schema versioning
+Every outbox event has `type` + `schema_version`; payload schemas live in `packages/shared` and are part of OpenAPI
+(webhook docs). Consumers (webhooks, automations, export/import) declare supported versions; breaking changes bump
+the version and keep the old one emitted/convertible for one release.
+
+### 17.23 Model policy
+The model/effort for a run is chosen by a **policy function**, not a single config field: inputs = mode, task type,
+labels, estimated size, attempts, project budget/limit state, account availability; output = provider, model,
+effort (+ reason recorded on the run, §17.7). Default rules (configurable, layered like config): small bugs/chores →
+cheaper model; architecture/research or `attempts ≥ 2` → stronger model/effort; near limits → fallback per
+`limits.on_limit`. Task-level `model_override` still wins.
+
+### 17.24 Inbox auto-resolve and owner timezone
+Inbox items with a default may set `auto_resolve_after` (per type/urgency defaults in config; never for approvals
+of gated actions): when it expires the default is applied (`answered_by: auto`), linked tasks continue, and the
+item stays visible as auto-resolved for review. Owner timezone (global setting) drives work windows, quiet hours,
+digests and auto-resolve clocks (quiet hours pause the countdown if configured).
+
+### 17.25 Config as code (optional)
+Per project, optional two-way sync between the DB and `.vibemachine/project.yaml` in the workspace repo (config
+overrides, prompt-builder options/free text, MCP/skills selection, automations, environments, milestones optional).
+DB remains the source of truth; changes from git are applied as a new version (history + audit) after validation;
+DB changes are committed by the master to the workspace repo; conflicts → inbox item. Secrets never synced.
+
+### 17.26 Run network policy
+Per project/mode: `network: full | allowlist | none`; allowlist of domains/CIDRs (package registries, git provider,
+provider APIs always allowed as needed). Docker runtime: per-run network with an egress proxy enforcing the list;
+host runtime: nftables/cgroup-based rules for the run unit where available (documented best effort otherwise). The
+prompt builder's "network access" option maps onto this.
+
+### 17.27 Upgrades without killing runs
+Master upgrades: automatic DB backup before migrations, migrations are forward-only and tested on a copy of real
+data, protocol compatibility matrix (master supports node protocol N and N-1), nodes keep running sessions while the
+master restarts (§3.3 buffering), UI shows "reconnecting". A **single-master lock** in the data dir (and DB) prevents
+two masters on the same database.

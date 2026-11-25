@@ -56,6 +56,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     strategy (direct or PR), project templates, project export/import, context providers. SPEC §17.
 30. **Workbench** (owner 2026-11-25): built-in browser (live view, owner and agent share the same Chromium session),
     file viewer incl. images/PDF/diffs (read-only v1), terminals (workspace, run, node host). SPEC §14.1.
+31. **More foundations** (owner 2026-11-25): entity history + undo, runaway guards + rate limits, jobs for long
+    operations, cursor pagination/list conventions, event schema versions, model policy, inbox auto-resolve + owner
+    timezone, optional config-as-code sync, run network policy, upgrades without killing runs + single-master lock.
+    SPEC §17.18–17.27.
 
 ## Agent decisions
 
