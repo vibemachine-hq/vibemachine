@@ -1,0 +1,247 @@
+// Docker actions over the node channel (task 233): a real master and node agent; the node's Docker side is a fake
+// handler plus a fixed inventory, so the test covers routing, authorisation (owner, controllers, run tokens,
+// unmanaged objects, node opt-in), error mapping, audit events and the protocol check.
+import {
+  managedLabels,
+  PROTOCOL_VERSION,
+  type DockerActionResult,
+  type InventoryContainer,
+  type NodeDockerActionMessage,
+  type NodeInventory,
+} from '@vibem/shared';
+import { afterEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../../master/src/app.js';
+import { TokenService } from '../../master/src/auth/tokens.js';
+import { loadEnv } from '../../master/src/env.js';
+import { FakeGitProvider } from '../../master/src/git/index.js';
+import { createLogger } from '../../master/src/logger.js';
+import { Redactor } from '../../master/src/redact.js';
+import { memoryDb } from '../../master/test/db.js';
+import { freeTestPort } from '../../master/test/ports.js';
+import { NodeAgent, joinMaster, nodeHello, type DockerActionOutcome } from '../src/index.js';
+
+/** Each test takes the next free port: fetch keeps idle connections to a closed master's port in its pool. */
+let lastPort = 3100;
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+});
+
+async function until(cond: () => boolean | Promise<boolean>, ms = 8000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await cond())) {
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+function container(id: string, name: string, labels: Record<string, string>): InventoryContainer {
+  return {
+    id,
+    name,
+    image: 'alpine',
+    state: 'running',
+    status: 'Up',
+    created_at: '2026-11-25T10:00:00.000Z',
+    ports: [],
+    labels,
+    managed: labels['vibem.managed'] === 'true',
+    project_id: labels['vibem.project'] ?? null,
+    kind: labels['vibem.kind'] ?? null,
+    run_id: labels['vibem.run'] ?? null,
+  };
+}
+
+async function setup(opts: { proto?: number } = {}) {
+  const db = memoryDb();
+  const tokens = new TokenService({ repos: db.repos });
+  const owner = tokens.create({ scope: 'owner' }).secret;
+  const app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: createLogger({ level: 'silent', redactor: new Redactor() }),
+    db,
+    tokens,
+    git: new FakeGitProvider(),
+  });
+  let port = await freeTestPort(lastPort >= 3119 ? 3101 : lastPort + 1);
+  for (;;) {
+    try {
+      await app.listen({ port, host: '127.0.0.1' });
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || port >= 3119) throw err;
+      port = await freeTestPort(port + 1);
+    }
+  }
+  lastPort = port;
+  cleanups.push(async () => {
+    await app.close();
+    db.close();
+  });
+  const url = `http://127.0.0.1:${port}`;
+  const alpha = db.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+  const beta = db.repos.projects.create({ slug: 'beta', name: 'Beta' });
+  const runOf = (project: string) =>
+    db.repos.runs.create({ project_id: project, mode: 'dev', provider: 'claude', model: 'haiku', effort: 'low' });
+  const run1 = runOf(alpha.id);
+  const run2 = runOf(alpha.id);
+  const label = (project: string, run?: string) =>
+    managedLabels({ kind: run ? 'run' : 'test_stack', createdBy: 'system', project, run });
+  const inventory: NodeInventory = {
+    collected_at: '2026-11-25T10:00:00.000Z',
+    containers: [
+      container('aaaa1111', 'vibem-run-1', label(alpha.id, run1.id)),
+      container('bbbb2222', 'vibem-run-2', label(alpha.id, run2.id)),
+      container('cccc3333', 'vibem-beta-db', label(beta.id)),
+      container('dddd4444', 'someones-postgres', {}),
+    ],
+    images: [
+      {
+        id: 'sha256:eeee5555',
+        tags: ['vibem-project-alpha:v1'],
+        size_bytes: 1,
+        created_at: '2026-11-25T10:00:00.000Z',
+        containers: 0,
+        labels: label(alpha.id),
+        managed: true,
+        project_id: alpha.id,
+        kind: 'image_build',
+      },
+    ],
+    volumes: [],
+    networks: [],
+    truncated: false,
+    error: null,
+  };
+  const seen: NodeDockerActionMessage[] = [];
+  const outcome: { next?: DockerActionOutcome } = {};
+  const jt = app.nodes!.createJoinToken({ name: 'pi' });
+  const joined = await joinMaster({ master: url, joinToken: jt.secret, name: 'pi', hello: nodeHello() });
+  let reports = 0;
+  const agent = new NodeAgent({
+    master: url,
+    token: joined.token,
+    hello: () => nodeHello(opts.proto !== undefined ? { proto: opts.proto } : {}),
+    heartbeat: () => ({}),
+    inventory: async () => {
+      reports++;
+      return inventory;
+    },
+    dockerActions: async (m) => {
+      seen.push(m);
+      const o = outcome.next ?? { ok: true, result: m.action === 'container.logs' ? { logs: 'hello\n' } : {} };
+      outcome.next = undefined;
+      return o;
+    },
+    initialBackoffMs: 20,
+  });
+  cleanups.push(() => agent.stop());
+  agent.start();
+  await until(() => app.nodes!.inventory('pi').inventory !== null);
+  const call = async (method: string, path: string, token = owner) => {
+    const res = await fetch(`${url}/api/v1${path}`, { method, headers: { authorization: `Bearer ${token}` } });
+    return { status: res.status, body: (await res.json()) as DockerActionResult & { error?: { code: string } } };
+  };
+  return {
+    db,
+    app,
+    tokens,
+    call,
+    seen,
+    outcome,
+    agent,
+    alpha,
+    beta,
+    run1,
+    reports: () => reports,
+    token: (scope: string) => tokens.create({ scope }).secret,
+  };
+}
+
+describe('docker actions over the node channel (task 233)', () => {
+  it('owner: logs, inspect, stop, restart, rm of managed containers; audited; fresh inventory after changes', async () => {
+    const t = await setup();
+    const logs = await t.call('GET', '/nodes/pi/containers/vibem-run-1/logs?tail=50');
+    expect(logs.status).toBe(200);
+    expect(logs.body).toMatchObject({ node_name: 'pi', action: 'container.logs', target: 'aaaa1111' });
+    expect(logs.body.result).toEqual({ logs: 'hello\n' });
+    expect(t.seen.at(-1)).toMatchObject({ action: 'container.logs', target: 'aaaa1111', tail: 50 });
+
+    const before = t.reports();
+    expect((await t.call('POST', '/nodes/pi/containers/aaaa/stop')).status).toBe(200);
+    expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/restart')).status).toBe(200);
+    expect((await t.call('DELETE', '/nodes/pi/containers/vibem-run-1?force=true')).status).toBe(200);
+    expect(t.seen.slice(-3).map((m) => [m.action, m.target, m.force ?? false, m.allow_unmanaged ?? false])).toEqual([
+      ['container.stop', 'aaaa1111', false, false],
+      ['container.restart', 'aaaa1111', false, false],
+      ['container.rm', 'aaaa1111', true, false],
+    ]);
+    await until(() => t.reports() >= before + 3);
+    const audit = t.db.repos.events.list({ limit: 50 }).filter((e) => JSON.stringify(e).includes('docker.action'));
+    expect(audit).toHaveLength(3);
+    expect(JSON.stringify(audit[0])).toContain(t.alpha.id);
+
+    const img = await t.call('DELETE', `/nodes/pi/images/${encodeURIComponent('vibem-project-alpha:v1')}`);
+    expect(img.status).toBe(200);
+    expect(img.body.target).toBe('sha256:eeee5555');
+  });
+
+  it('unmanaged containers are read-only unless the node opts in', async () => {
+    const t = await setup();
+    expect((await t.call('GET', '/nodes/pi/containers/someones-postgres/logs')).status).toBe(200);
+    expect(t.seen.at(-1)?.allow_unmanaged).toBe(true);
+    const n = t.seen.length;
+    const stop = await t.call('POST', '/nodes/pi/containers/someones-postgres/stop');
+    expect(stop.status).toBe(403);
+    expect(t.seen).toHaveLength(n);
+    t.app.nodes!.patch('pi', { labels: { 'vibem.allow-unmanaged-control': 'true' } });
+    expect((await t.call('POST', '/nodes/pi/containers/someones-postgres/stop')).status).toBe(200);
+    expect(t.seen.at(-1)).toMatchObject({ action: 'container.stop', target: 'dddd4444', allow_unmanaged: true });
+  });
+
+  it('project controllers act only on their project; run tokens only on their own run containers', async () => {
+    const t = await setup();
+    const ctl = t.token(`controller:${t.alpha.id}`);
+    expect((await t.call('POST', '/nodes/pi/containers/vibem-run-2/stop', ctl)).status).toBe(200);
+    expect((await t.call('POST', '/nodes/pi/containers/vibem-beta-db/stop', ctl)).status).toBe(404);
+    expect((await t.call('POST', '/nodes/pi/containers/someones-postgres/stop', ctl)).status).toBe(404);
+    expect((await t.call('GET', '/nodes/pi/containers/unknown/logs', ctl)).status).toBe(404);
+
+    const run = t.token(`run:${t.run1.id}`);
+    const n = t.seen.length;
+    expect((await t.call('GET', '/nodes/pi/containers/vibem-run-1/logs', run)).status).toBe(200);
+    expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop', run)).status).toBe(200);
+    expect((await t.call('POST', '/nodes/pi/containers/vibem-run-2/stop', run)).status).toBe(403);
+    expect((await t.call('POST', '/nodes/pi/containers/vibem-beta-db/stop', run)).status).toBe(404);
+    expect((await t.call('DELETE', '/nodes/pi/images/sha256:eeee5555', run)).status).toBe(403);
+    expect(t.seen.length).toBe(n + 2);
+    // Global controllers act like the owner.
+    expect((await t.call('POST', '/nodes/pi/containers/vibem-beta-db/stop', t.token('controller:global'))).status).toBe(
+      200,
+    );
+  });
+
+  it('maps node errors and refuses offline or outdated nodes', async () => {
+    const t = await setup();
+    t.outcome.next = { ok: false, error: { code: 'conflict', message: 'container is running' } };
+    const rm = await t.call('DELETE', '/nodes/pi/containers/vibem-run-1');
+    expect(rm.status).toBe(409);
+    t.outcome.next = { ok: false, error: { code: 'not_found', message: 'gone' } };
+    expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(404);
+    t.outcome.next = { ok: false, error: { code: 'failed', message: 'docker down' } };
+    expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(502);
+    t.agent.stop();
+    await until(() => !t.app.nodes!.connected(t.app.nodes!.load('pi').id));
+    const off = await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop');
+    expect(off.status).toBe(409);
+    expect(JSON.stringify(off.body)).toContain('node_unavailable');
+  });
+
+  it('a node of protocol N-1 (no Docker actions) gets 409 node_outdated', async () => {
+    const t = await setup({ proto: PROTOCOL_VERSION - 1 });
+    const res = await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop');
+    expect(res.status).toBe(409);
+    expect(JSON.stringify(res.body)).toContain('node_outdated');
+    expect(t.seen).toEqual([]);
+  });
+});

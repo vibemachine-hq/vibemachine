@@ -338,7 +338,7 @@ export async function buildApp({
         registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
       }
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
-      if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService);
+      if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService, bus);
       if (db && transcriptService) registerRunRoutes(api, { repos: db.repos }, transcriptService);
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);
       if (db) registerMcpRoutes(api, { repos: db.repos }, new McpService(db.repos));

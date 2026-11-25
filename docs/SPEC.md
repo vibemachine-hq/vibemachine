@@ -123,7 +123,7 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
 ### 3.3 Master ⇄ node protocol
 - Node connects with **WSS** to `/nodes/ws` using its node token (obtained once via join token). Node-initiated,
   so nodes may sit behind NAT/VPN.
-- Messages (JSON, versioned `proto: 3`): `hello` (version, arch, capabilities), `heartbeat` (every 10 s: cpu, load,
+- Messages (JSON, versioned `proto: 4`; 4 adds `docker.action`/`docker.result`, task 233): `hello` (version, arch, capabilities), `heartbeat` (every 10 s: cpu, load,
   ram, disk, temperature, throttling, running runs, docker ok, CLIs and logged-in accounts, devices), `device.added`
   / `device.removed`, `run.start` (master→node), `run.event` (node→master: transcript chunks, status, usage),
   `run.stop`, `run.input` (controller/chat/takeover input), `image.build`, `node.update`.
@@ -878,6 +878,12 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
 - **Actions** (API, CLI `vibem container|image|volume …`, MCP, UI): logs (tail/follow), inspect, stop, restart,
   remove, exec into terminal (§14.1), rebuild project image, delete image/volume, prune per project/node (as jobs,
   §17.20, with a preview of what will be removed). Agents may only act on containers of their own run (scope).
+  Implemented (task 233): logs (tail), inspect, stop, restart, remove of containers and remove of images/volumes as
+  `docker.action` requests over the node channel (protocol 4), authorised by the master against the node's last
+  inventory (owner/global controllers: managed objects, unmanaged read-only unless the node label
+  `vibem.allow-unmanaged-control=true`; project controllers: their project's objects; run tokens: their run's
+  containers) and re-checked on the node (`vibem.managed` label). Log follow, prune with preview and exec come later
+  (task 247).
 - **Hygiene.** Orphan detection: a managed container/unit whose run/session/environment has ended (or whose project is
   archived) → auto-stopped after a grace period and listed as orphaned; dangling `vibem` images and stale caches feed
   the node GC (§4.7.1). Test stacks left running by a run are reported in the run summary.

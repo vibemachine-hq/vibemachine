@@ -8,6 +8,7 @@ import { startTestMaster, type TestMaster } from './master.js';
 
 let m: TestMaster;
 let agent: NodeAgent | undefined;
+const actions: string[] = [];
 let projectId = '';
 beforeAll(async () => {
   m = await startTestMaster();
@@ -110,6 +111,12 @@ describe('vibem container|image|volume ls (task 180)', () => {
       hello: () => nodeHello(),
       heartbeat: () => ({ cpu: 1 }),
       inventory: () => Promise.resolve(inventory()),
+      dockerActions: async (msg) => {
+        actions.push(`${msg.action} ${msg.target}${msg.force ? ' force' : ''}`);
+        if (msg.action === 'container.logs') return { ok: true, result: { logs: 'first\nsecond\n' } };
+        if (msg.action === 'container.inspect') return { ok: true, result: { inspect: { Id: msg.target } } };
+        return { ok: true, result: {} };
+      },
     });
     agent.start();
     const end = Date.now() + 8000;
@@ -142,5 +149,34 @@ describe('vibem container|image|volume ls (task 180)', () => {
     expect((await vibem(['volume', 'ls', '--project', 'demo'])).out).toHaveLength(1);
     expect((await vibem(['container', 'ls', '--project', 'nope'])).code).toBe(1);
     expect((await vibem(['container', 'ls', '--node', 'nope'])).code).toBe(1);
+  });
+
+  it('container logs|inspect|stop|restart|rm, image rm, volume rm find the node from the inventory (task 233)', async () => {
+    // Runs after the ls test, which started the agent with the inventory.
+    const logs = await vibem(['container', 'logs', 'vibem-run-01jrun', '--tail', '2']);
+    expect(logs.code).toBe(0);
+    expect(logs.out).toEqual(['first\nsecond']);
+    expect(JSON.parse((await vibem(['container', 'inspect', 'c1'])).out.join('\n'))).toEqual({ Id: 'c1' });
+    expect((await vibem(['container', 'stop', 'vibem-run-01jrun'])).out).toEqual(['pi-5  container.stop  c1  ok']);
+    expect((await vibem(['container', 'restart', 'c1', '--node', 'pi-5'])).code).toBe(0);
+    expect((await vibem(['container', 'rm', 'c1', '--force'])).code).toBe(0);
+    expect((await vibem(['image', 'rm', 'vibem-project-demo:abc'])).code).toBe(0);
+    expect((await vibem(['volume', 'rm', 'vibem-cache-demo'])).code).toBe(0);
+    expect(actions).toEqual([
+      'container.logs c1',
+      'container.inspect c1',
+      'container.stop c1',
+      'container.restart c1',
+      'container.rm c1 force',
+      'image.rm sha256:1',
+      'volume.rm vibem-cache-demo',
+    ]);
+    // Unmanaged: read-only for the owner; not in any inventory → usage error naming --node.
+    const refused = await vibem(['container', 'stop', 'someones-postgres']);
+    expect(refused.code).toBe(1);
+    expect(refused.err.join('\n')).toMatch(/not managed by VibeMachine/);
+    const missing = await vibem(['container', 'stop', 'nope']);
+    expect(missing.code).toBe(2);
+    expect(missing.err.join('\n')).toMatch(/pass --node/);
   });
 });

@@ -11,9 +11,11 @@ import {
   RUN_EVENT_BATCH,
   type NodeHeartbeat,
   type NodeHelloInfo,
+  type NodeDockerActionMessage,
   type NodeInventory,
   type NodeToMasterMessage,
 } from '@vibem/shared';
+import { isMutatingAction, type DockerActionHandler, type DockerActionOutcome } from './docker/actions.js';
 import { nodeChannelUrl } from './join.js';
 import type { TranscriptSpool } from './spool.js';
 
@@ -60,6 +62,8 @@ export interface NodeAgentOptions {
   /** Node inventory (task 180): sent after every `welcome` and then every `inventoryIntervalMs` (default 60 s). */
   inventory?: () => Promise<NodeInventory>;
   inventoryIntervalMs?: number;
+  /** Docker actions requested by the master (protocol 4, task 233); without it they are answered `unsupported`. */
+  dockerActions?: DockerActionHandler;
 }
 
 const OPEN = 1;
@@ -183,6 +187,10 @@ export class NodeAgent {
       void this.opts.spool?.ack(msg.run_id, msg.seq).catch((err: Error) => this.opts.log?.(`spool: ${err.message}`));
       return;
     }
+    if (msg.type === 'docker.action') {
+      void this.dockerAction(ws, msg);
+      return;
+    }
     this.nodeId = msg.node_id;
     this.attempt = 0;
     this.connections++;
@@ -203,6 +211,21 @@ export class NodeAgent {
     // Replay what the master has not acknowledged (it skips seqs it already stored).
     this.sent.clear();
     void this.replay();
+  }
+
+  /** Runs a `docker.action` and answers with `docker.result`; a change is followed by a fresh inventory report. */
+  private async dockerAction(ws: WebSocketLike, msg: NodeDockerActionMessage): Promise<void> {
+    const handler = this.opts.dockerActions;
+    const outcome: DockerActionOutcome = handler
+      ? await handler(msg).catch((err: unknown) => ({
+          ok: false,
+          error: { code: 'failed', message: String((err as Error)?.message ?? err).slice(0, 2000) },
+        }))
+      : { ok: false, error: { code: 'unsupported', message: 'this node does not run Docker actions' } };
+    if (this.ws === ws && ws.readyState === OPEN) {
+      this.send({ type: 'docker.result', request_id: msg.request_id, ...outcome });
+    }
+    if (outcome.ok && isMutatingAction(msg.action)) void this.reportInventory(ws);
   }
 
   /**

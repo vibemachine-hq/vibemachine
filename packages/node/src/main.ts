@@ -4,6 +4,7 @@ import type { NodeInventory } from '@vibem/shared';
 import { NodeAgent, type WebSocketFactory } from './agent.js';
 import { DockerEngine } from './docker/engine.js';
 import { collectInventory } from './docker/inventory.js';
+import { dockerActions, type DockerActionHandler } from './docker/actions.js';
 import { loadNodeConfig, nodeConfigPath, nodeSpoolDir, saveNodeConfig } from './config.js';
 import { TranscriptSpool } from './spool.js';
 import { NodeDataDir, nodeDataDirPath } from './data-dir.js';
@@ -21,6 +22,8 @@ export interface NodeMainIO {
   stopSignal?: Promise<void>;
   /** Inventory source (task 180); default: the local Docker engine. */
   inventory?: () => Promise<NodeInventory>;
+  /** Docker action handler (tests); default: the local Docker engine. */
+  dockerActions?: DockerActionHandler;
   /** Called with the running agent (tests). */
   onAgent?: (agent: NodeAgent) => void;
 }
@@ -108,6 +111,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
           (engine) => () =>
             collectInventory(engine)
         )(new DockerEngine({ timeoutMs: 10_000 })),
+      dockerActions: io.dockerActions ?? dockerActions(new DockerEngine({ timeoutMs: 60_000 })),
       ...(io.connect ? { connect: io.connect } : {}),
       log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
       onState: (state) => io.err(`${new Date().toISOString()} state ${state}`),

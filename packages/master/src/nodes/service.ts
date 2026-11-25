@@ -3,7 +3,8 @@
  * token), `hello`/`heartbeat` on `/nodes/ws`, protocol version check (incompatible → cordoned) and the
  * `unreachable` sweep (no heartbeat for 60 s). Connected sockets are kept so later tasks can send `run.start` etc.
  */
-import type { MasterToNodeMessage } from '@vibem/shared';
+import type { MasterToNodeMessage, NodeDockerActionMessage, NodeDockerResultMessage } from '@vibem/shared';
+import { randomUUID } from 'node:crypto';
 import {
   NODE_HEARTBEAT_INTERVAL_MS,
   NODE_HELLO_TIMEOUT_MS,
@@ -58,11 +59,26 @@ export interface NodeServiceOptions {
   onError?: (err: unknown) => void;
 }
 
+interface Pending {
+  resolve: (msg: NodeDockerResultMessage) => void;
+  reject: (err: Error) => void;
+  timer: NodeJS.Timeout;
+}
+
 interface Connection {
   socket: NodeSocket;
   helloTimer: NodeJS.Timeout | undefined;
   greeted: boolean;
+  /** Protocol the node speaks (from `hello`; N or N-1). */
+  proto: number;
+  /** `docker.action` requests waiting for their `docker.result`. */
+  pending: Map<string, Pending>;
 }
+
+/** First protocol with `docker.action` (task 233). */
+export const DOCKER_ACTIONS_PROTOCOL = 4;
+/** How long the master waits for a `docker.result` (stop/restart wait up to 10 s for the container). */
+export const DOCKER_ACTION_TIMEOUT_MS = 60_000;
 
 export class NodeService {
   private readonly now: () => number;
@@ -119,6 +135,38 @@ export class NodeService {
       for (const v of inv.volumes) if (v.managed && v.project_id === projectId) out.volumes.push({ ...v, ...at });
     }
     return out;
+  }
+
+  /**
+   * Sends a `docker.action` to a connected node and waits for its `docker.result` (task 233). 409 `conflict` with
+   * `reason: node_unavailable` (offline) or `node_outdated` (protocol without Docker actions), 504 on timeout.
+   */
+  dockerAction(
+    nodeId: string,
+    action: Omit<NodeDockerActionMessage, 'type' | 'request_id'>,
+    timeoutMs = DOCKER_ACTION_TIMEOUT_MS,
+  ): Promise<NodeDockerResultMessage> {
+    const conn = this.connections.get(nodeId);
+    if (!conn?.greeted) {
+      return Promise.reject(HttpError.conflict('the node is not connected', { reason: 'node_unavailable' }));
+    }
+    if (conn.proto < DOCKER_ACTIONS_PROTOCOL) {
+      return Promise.reject(
+        HttpError.conflict(`the node speaks protocol ${conn.proto}; update it for Docker actions`, {
+          reason: 'node_outdated',
+        }),
+      );
+    }
+    const request_id = randomUUID();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        conn.pending.delete(request_id);
+        reject(new HttpError(504, 'unavailable', 'the node did not answer in time', { reason: 'node_timeout' }));
+      }, timeoutMs);
+      timer.unref?.();
+      conn.pending.set(request_id, { resolve, reject, timer });
+      this.send(conn.socket, { type: 'docker.action', request_id, ...action });
+    });
   }
 
   /** Is the node connected right now (a socket that sent `hello`)? */
@@ -236,7 +284,7 @@ export class NodeService {
       this.connections.delete(nodeId);
       previous.socket.close(NODE_WS_CLOSE.replaced, 'replaced by a newer connection');
     }
-    const conn: Connection = { socket, greeted: false, helloTimer: undefined };
+    const conn: Connection = { socket, greeted: false, helloTimer: undefined, proto: 0, pending: new Map() };
     conn.helloTimer = setTimeout(() => {
       if (!conn.greeted) socket.close(NODE_WS_CLOSE.helloTimeout, 'no hello');
     }, this.opts.helloTimeoutMs ?? NODE_HELLO_TIMEOUT_MS);
@@ -252,6 +300,13 @@ export class NodeService {
     });
     socket.on('close', () => {
       if (conn.helloTimer) clearTimeout(conn.helloTimer);
+      for (const p of conn.pending.values()) {
+        clearTimeout(p.timer);
+        p.reject(
+          new HttpError(503, 'unavailable', 'the node disconnected before answering', { reason: 'node_disconnected' }),
+        );
+      }
+      conn.pending.clear();
       if (this.connections.get(nodeId) === conn) this.connections.delete(nodeId);
     });
   }
@@ -287,6 +342,15 @@ export class NodeService {
       this.send(conn.socket, { type: 'run.ack', run_id: msg.run_id, seq });
       return;
     }
+    if (msg.type === 'docker.result') {
+      const p = conn.pending.get(msg.request_id);
+      if (p) {
+        conn.pending.delete(msg.request_id);
+        clearTimeout(p.timer);
+        p.resolve(msg);
+      }
+      return;
+    }
     if (msg.type === 'inventory') {
       this.inventories.set(nodeId, { received_at: new Date(this.now()).toISOString(), inventory: msg.inventory });
       return;
@@ -320,6 +384,7 @@ export class NodeService {
       return;
     }
     conn.greeted = true;
+    conn.proto = hello.proto;
     const patch: { vibem_version?: string; arch?: string; status?: NodeStatus } = {};
     if (hello.vibem_version !== node.vibem_version) patch.vibem_version = hello.vibem_version;
     if (hello.arch !== node.arch) patch.arch = hello.arch;

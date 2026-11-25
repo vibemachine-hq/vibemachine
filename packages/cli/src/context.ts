@@ -1,5 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { OperationId, RouteInput, RouteOutput, Routes } from '@vibem/shared';
+import type { OperationId, RouteOutput, RouteParamsInput, Routes } from '@vibem/shared';
+
+/**
+ * Input of `call`: typed path params; query and body are plain objects validated by the server. Typing them from the
+ * route schemas (filter templates, the config patch) made TypeScript give up with TS2590 once the registry grew.
+ */
+type CallInput<R> = RouteParamsInput<R> & { query?: object; body?: object };
 import { ApiError, createClient, type RequestOptions, type VibemClient } from '@vibem/shared/light';
 import { UsageError, type Command } from './command.js';
 import type { CliIO } from './io.js';
@@ -102,11 +108,13 @@ export class Context {
    * Calls an operation: `--if-version` becomes If-Match on writes, POSTs carry an Idempotency-Key unique per call of
    * this invocation and reused for the retries (network failures, 502–504), so a retry never runs twice.
    */
-  async call<K extends OperationId>(
+  call<K extends OperationId>(
     operationId: K,
-    input?: RouteInput<Routes[K]>,
-    options: RequestOptions = {},
-  ): Promise<RouteOutput<Routes[K]>> {
+    input?: CallInput<Routes[K]>,
+    options?: RequestOptions,
+  ): Promise<RouteOutput<Routes[K]>>;
+  // The implementation is untyped; the overload above gives callers the per-operation types.
+  async call(operationId: OperationId, input?: unknown, options: RequestOptions = {}): Promise<unknown> {
     const ifVersion = this.command.write ? this.int('if-version', { min: 1 }) : undefined;
     const req: RequestOptions = {
       ...options,
@@ -116,8 +124,7 @@ export class Context {
     for (let attempt = 0; ; attempt++) {
       try {
         const request = this.client.request as unknown as UntypedRequest;
-        const body: unknown = input;
-        return (await request(operationId, body ?? {}, req)) as RouteOutput<Routes[K]>;
+        return await request(operationId, input ?? {}, req);
       } catch (err) {
         if (!(err instanceof ApiError) || !RETRY_STATUSES.has(err.status) || attempt >= RETRIES) throw err;
       }

@@ -1,9 +1,10 @@
 // Container/image/volume inventory (SPEC §17.28, task 180, API.md "Nodes"): what VibeMachine runs and stores on
-// each node, from the nodes' inventory reports. Actions (logs/stop/rm/prune) arrive with task 233.
+// each node, from the nodes' inventory reports; actions (logs, inspect, stop, restart, rm; task 233) go to the node
+// over the master.
 import type { InventoryContainer, InventoryImage, InventoryVolume, NodeInventoryView } from '@vibem/shared';
-import type { Command } from '../command.js';
+import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
-import { line, oneLine } from '../output.js';
+import { json, line, oneLine } from '../output.js';
 
 type At = { node_name: string };
 
@@ -161,6 +162,164 @@ export const containerCommands: Command[] = [
       }
       const rows = collect(await inventories(ctx), (i) => i.volumes, ctx.flag('unmanaged'));
       await printRows(ctx, rows, volumeLine);
+    },
+  },
+];
+
+type ObjectKind = 'container' | 'image' | 'volume';
+
+/**
+ * The node holding `ref`: `--node`, else `$VIBEM_NODE` (set in runs), else the one node whose inventory lists it
+ * (owner / global controller tokens only; others pass --node).
+ */
+async function nodeOf(ctx: Context, kind: ObjectKind, ref: string): Promise<string> {
+  const given = ctx.str('node') ?? ctx.io.env.VIBEM_NODE;
+  if (given) return given;
+  const views: NodeInventoryView[] = [];
+  try {
+    const page = await ctx.call('listNodes', { query: { limit: 200 } as never });
+    for (const n of page.items) views.push(await ctx.call('getNodeInventory', { params: { id: n.id } }));
+  } catch {
+    throw new UsageError(`--node is required to find ${kind} ${ref}`);
+  }
+  const name = ref.replace(/^\//, '');
+  const bare = ref.replace(/^sha256:/, '');
+  const holds = (v: NodeInventoryView): boolean => {
+    const inv = v.inventory;
+    if (!inv) return false;
+    if (kind === 'container') return inv.containers.some((c) => c.id.startsWith(ref) || c.name === name);
+    if (kind === 'image') {
+      return inv.images.some((i) => i.id.replace(/^sha256:/, '').startsWith(bare) || i.tags.includes(ref));
+    }
+    return inv.volumes.some((x) => x.name === ref);
+  };
+  const hits = views.filter(holds);
+  if (hits.length === 1) return hits[0]!.node_id;
+  if (hits.length === 0) throw new UsageError(`${kind} ${ref} is not in any node inventory; pass --node`);
+  throw new UsageError(`${kind} ${ref} is on several nodes (${hits.map((h) => h.node_name).join(', ')}); pass --node`);
+}
+
+const nodeOption = {
+  node: {
+    type: 'string',
+    value: '<node>',
+    description: 'node holding it (default: $VIBEM_NODE, else found in the inventories)',
+  },
+} as const;
+const forceOption = { force: { type: 'boolean', description: 'also when running / in use' } } as const;
+const forceQuery = (ctx: Context) => (ctx.flag('force') ? { force: 'true' } : {}) as never;
+
+type ActionResult = { node_name: string; action: string; target: string };
+const done = (ctx: Context, r: ActionResult) => ctx.print(r, () => [line(r.node_name, r.action, r.target, 'ok')]);
+
+export const containerActionCommands: Command[] = [
+  {
+    path: ['container', 'logs'],
+    summary: "print a container's last log lines",
+    args: [{ name: 'container', required: true }],
+    options: {
+      ...nodeOption,
+      tail: { type: 'string', value: '<n>', description: 'last n lines (default 200, max 5000)' },
+    },
+    async run(ctx) {
+      const ref = ctx.arg('container') as string;
+      const tail = ctx.int('tail', { min: 1, max: 5000 });
+      const r = await ctx.call('getContainerLogs', {
+        params: { id: await nodeOf(ctx, 'container', ref), container: ref },
+        query: (tail !== undefined ? { tail } : {}) as never,
+      });
+      if (ctx.json) ctx.io.out(json(r));
+      else {
+        const logs = typeof r.result.logs === 'string' ? r.result.logs : '';
+        if (logs) ctx.io.out(logs.replace(/\n$/, ''));
+      }
+    },
+  },
+  {
+    path: ['container', 'inspect'],
+    summary: "Docker's inspect data of a container (JSON)",
+    args: [{ name: 'container', required: true }],
+    options: nodeOption,
+    async run(ctx) {
+      const ref = ctx.arg('container') as string;
+      const r = await ctx.call('inspectContainer', {
+        params: { id: await nodeOf(ctx, 'container', ref), container: ref },
+      });
+      ctx.io.out(json(ctx.json ? r : r.result.inspect));
+    },
+  },
+  {
+    path: ['container', 'stop'],
+    summary: 'stop a managed container (SIGTERM, SIGKILL after 10 s)',
+    args: [{ name: 'container', required: true }],
+    options: nodeOption,
+    async run(ctx) {
+      const ref = ctx.arg('container') as string;
+      done(
+        ctx,
+        await ctx.call('stopContainer', { params: { id: await nodeOf(ctx, 'container', ref), container: ref } }),
+      );
+    },
+  },
+  {
+    path: ['container', 'restart'],
+    summary: 'restart a managed container',
+    args: [{ name: 'container', required: true }],
+    options: nodeOption,
+    async run(ctx) {
+      const ref = ctx.arg('container') as string;
+      done(
+        ctx,
+        await ctx.call('restartContainer', { params: { id: await nodeOf(ctx, 'container', ref), container: ref } }),
+      );
+    },
+  },
+  {
+    path: ['container', 'rm'],
+    summary: 'remove a managed container',
+    args: [{ name: 'container', required: true }],
+    options: { ...nodeOption, ...forceOption },
+    async run(ctx) {
+      const ref = ctx.arg('container') as string;
+      done(
+        ctx,
+        await ctx.call('removeContainer', {
+          params: { id: await nodeOf(ctx, 'container', ref), container: ref },
+          query: forceQuery(ctx),
+        }),
+      );
+    },
+  },
+  {
+    path: ['image', 'rm'],
+    summary: 'remove a managed image',
+    args: [{ name: 'image', required: true }],
+    options: { ...nodeOption, ...forceOption },
+    async run(ctx) {
+      const ref = ctx.arg('image') as string;
+      done(
+        ctx,
+        await ctx.call('removeImage', {
+          params: { id: await nodeOf(ctx, 'image', ref), image: ref },
+          query: forceQuery(ctx),
+        }),
+      );
+    },
+  },
+  {
+    path: ['volume', 'rm'],
+    summary: 'remove a managed volume',
+    args: [{ name: 'volume', required: true }],
+    options: { ...nodeOption, ...forceOption },
+    async run(ctx) {
+      const ref = ctx.arg('volume') as string;
+      done(
+        ctx,
+        await ctx.call('removeVolume', {
+          params: { id: await nodeOf(ctx, 'volume', ref), volume: ref },
+          query: forceQuery(ctx),
+        }),
+      );
     },
   },
 ];

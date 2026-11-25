@@ -188,3 +188,39 @@ export const ProjectContainers = named(
   }),
 );
 export type ProjectContainers = z.infer<typeof ProjectContainers>;
+
+/** `GET /nodes/:id/containers/:container/logs` */
+export const ContainerLogsQuery = named(
+  'ContainerLogsQuery',
+  z.object({
+    /** Last lines only (default 200, max 5000). */
+    tail: z.coerce.number().int().min(1).max(5000).optional(),
+  }),
+);
+export type ContainerLogsQuery = z.input<typeof ContainerLogsQuery>;
+
+/** `DELETE /nodes/:id/{containers|images|volumes}/:ref` */
+export const DockerRemoveQuery = named(
+  'DockerRemoveQuery',
+  z.object({
+    /** Remove a running container / an image or volume in use. */
+    force: z.enum(['true', 'false']).optional(),
+  }),
+);
+export type DockerRemoveQuery = z.input<typeof DockerRemoveQuery>;
+
+/** Result of a container/image/volume action (SPEC §17.28, task 233). */
+export const DockerActionResult = named(
+  'DockerActionResult',
+  z.object({
+    node_id: z.string(),
+    node_name: z.string(),
+    action: z.string(),
+    /** The resolved object: container/image id or volume name. */
+    target: z.string(),
+    /** `{logs}` for logs, `{inspect}` (Docker's inspect JSON) for inspect, `{}` otherwise. */
+    result: z.record(z.string(), z.unknown()),
+  }),
+  'Outcome of a Docker action on a node',
+);
+export type DockerActionResult = z.infer<typeof DockerActionResult>;

@@ -49,7 +49,10 @@ export function toOpenApiPath(path: string): string {
   return path.replace(/:([A-Za-z_][A-Za-z0-9_]*)/g, '{$1}');
 }
 
-type InputParams<R> = R extends { params: infer P extends z.ZodType } ? { params: z.input<P> } : { params?: never };
+/** Path params of route `R` (alone: cheaper for TypeScript than the whole {@link RouteInput}). */
+export type RouteParamsInput<R> = R extends { params: infer P extends z.ZodType }
+  ? { params: z.input<P> }
+  : { params?: never };
 type InputQuery<R> = R extends { query: infer Q extends z.ZodType } ? { query?: z.input<Q> } : { query?: never };
 type InputBody<R> = R extends { body: infer B extends z.ZodType }
   ? Record<string, never> extends z.input<B>
@@ -58,7 +61,7 @@ type InputBody<R> = R extends { body: infer B extends z.ZodType }
   : { body?: never };
 
 /** What a caller passes for route `R`: path params, query and body, typed from the route's schemas. */
-export type RouteInput<R> = InputParams<R> & InputQuery<R> & InputBody<R>;
+export type RouteInput<R> = RouteParamsInput<R> & InputQuery<R> & InputBody<R>;
 
 /** Parsed success response of route `R`. */
 export type RouteOutput<R> = R extends { response: infer S extends z.ZodType } ? z.output<S> : never;

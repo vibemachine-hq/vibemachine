@@ -7,12 +7,14 @@
 import { hostname } from 'node:os';
 import {
   collectInventory,
+  dockerActions,
   DockerEngine,
   MetricsCollector,
   NodeAgent,
   nodeHello,
   TranscriptSpool,
   type AgentState,
+  type DockerActionHandler,
   type MetricsProbe,
 } from '@vibem/node';
 import { NodeName, type Node, type NodeInventory } from '@vibem/shared';
@@ -30,6 +32,8 @@ export interface LocalNodeOptions {
   probe?: MetricsProbe;
   /** Inventory source (task 180); default: the local Docker engine. */
   inventory?: () => Promise<NodeInventory>;
+  /** Docker action handler (task 233); default: the local Docker engine. */
+  dockerActions?: DockerActionHandler;
   initialBackoffMs?: number;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
   onState?: (state: AgentState) => void;
@@ -62,6 +66,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     hello: () => hello,
     heartbeat: () => metrics.collect(),
     inventory: opts.inventory ?? defaultInventory(),
+    dockerActions: opts.dockerActions ?? dockerActions(new DockerEngine({ timeoutMs: 60_000 })),
     ...(opts.spoolDir ? { spool: new TranscriptSpool(opts.spoolDir) } : {}),
     ...(opts.initialBackoffMs !== undefined ? { initialBackoffMs: opts.initialBackoffMs } : {}),
     log: (msg) => opts.log?.(`local node: ${msg}`),

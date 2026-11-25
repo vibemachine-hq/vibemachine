@@ -28,7 +28,13 @@ import { GcRequest, Job, JobAccepted, JobListQuery, JobLogLine, JobLogQuery } fr
 import { MilestoneCheck, MilestoneCreate, MilestonePatch, MilestoneView } from '../schemas/milestone.js';
 import { Node, NodePatch } from '../schemas/node.js';
 import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate } from '../schemas/node-protocol.js';
-import { NodeInventoryView, ProjectContainers } from '../schemas/inventory.js';
+import {
+  ContainerLogsQuery,
+  DockerActionResult,
+  DockerRemoveQuery,
+  NodeInventoryView,
+  ProjectContainers,
+} from '../schemas/inventory.js';
 import { Project, ProjectCreate, ProjectPatch } from '../schemas/project.js';
 import { Repo, RepoCreate, RepoPatch } from '../schemas/repo.js';
 import {
@@ -76,6 +82,13 @@ const ProjectPromptParams = z.object({ id: described(NonEmptyString, 'Project UL
 const PromptParams = z.object({ name: PromptName });
 const SecretParams = z.object({ name: SecretName });
 const NodeParams = z.object({ id: described(NonEmptyString, 'Node ULID or name') });
+const ContainerParams = NodeParams.extend({
+  container: described(NonEmptyString.max(256), 'Container id, unique id prefix or name'),
+});
+const ImageParams = NodeParams.extend({
+  image: described(NonEmptyString.max(512), 'Image id or reference (URL-encoded)'),
+});
+const VolumeParams = NodeParams.extend({ volume: described(NonEmptyString.max(256), 'Volume name') });
 
 const O = 'owner';
 const C = 'controller';
@@ -1029,6 +1042,73 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     params: NodeParams,
     response: NodeInventoryView,
+  },
+  getContainerLogs: {
+    method: 'GET',
+    path: '/nodes/:id/containers/:container/logs',
+    summary: "A container's last log lines (run tokens: only their run's containers)",
+    tags: ['nodes'],
+    scopes: [O, C, R],
+    params: ContainerParams,
+    query: ContainerLogsQuery,
+    response: DockerActionResult,
+  },
+  inspectContainer: {
+    method: 'GET',
+    path: '/nodes/:id/containers/:container',
+    summary: "Docker's inspect data of a container",
+    tags: ['nodes'],
+    scopes: [O, C, R],
+    params: ContainerParams,
+    response: DockerActionResult,
+  },
+  stopContainer: {
+    method: 'POST',
+    path: '/nodes/:id/containers/:container/stop',
+    summary: 'Stop a managed container (SIGTERM, SIGKILL after 10 s)',
+    tags: ['nodes'],
+    scopes: [O, C, R],
+    params: ContainerParams,
+    response: DockerActionResult,
+  },
+  restartContainer: {
+    method: 'POST',
+    path: '/nodes/:id/containers/:container/restart',
+    summary: 'Restart a managed container',
+    tags: ['nodes'],
+    scopes: [O, C, R],
+    params: ContainerParams,
+    response: DockerActionResult,
+  },
+  removeContainer: {
+    method: 'DELETE',
+    path: '/nodes/:id/containers/:container',
+    summary: 'Remove a managed container (?force=true also removes a running one)',
+    tags: ['nodes'],
+    scopes: [O, C, R],
+    params: ContainerParams,
+    query: DockerRemoveQuery,
+    response: DockerActionResult,
+  },
+  removeImage: {
+    method: 'DELETE',
+    path: '/nodes/:id/images/:image',
+    summary: 'Remove a managed image (?force=true even when tagged/used)',
+    tags: ['nodes'],
+    scopes: [O, C],
+    params: ImageParams,
+    query: DockerRemoveQuery,
+    response: DockerActionResult,
+  },
+  removeVolume: {
+    method: 'DELETE',
+    path: '/nodes/:id/volumes/:volume',
+    summary: 'Remove a managed volume (?force=true even when in use)',
+    tags: ['nodes'],
+    scopes: [O, C],
+    params: VolumeParams,
+    query: DockerRemoveQuery,
+    response: DockerActionResult,
   },
   patchNode: {
     method: 'PATCH',

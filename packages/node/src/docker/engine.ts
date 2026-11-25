@@ -74,14 +74,19 @@ export class DockerEngine {
     if ((res.statusCode ?? 500) >= 400) throw new DockerApiError(res.statusCode ?? 500, `archive: ${text.trim()}`);
   }
 
-  /** stdout+stderr written so far by a container without a TTY (`GET /containers/{id}/logs`), decoded. */
-  async logs(id: string): Promise<string> {
-    const res = await this.raw('GET', `/containers/${id}/logs?stdout=1&stderr=1`, undefined, {});
+  /**
+   * stdout+stderr written so far by a container (`GET /containers/{id}/logs`), decoded; `tail` = last lines only,
+   * `tty` = the container has a TTY (its log is a raw stream, not multiplexed frames).
+   */
+  async logs(id: string, opts: { tail?: number; tty?: boolean } = {}): Promise<string> {
+    const tail = opts.tail ? `&tail=${opts.tail}` : '';
+    const res = await this.raw('GET', `/containers/${id}/logs?stdout=1&stderr=1${tail}`, undefined, {});
     const chunks: Buffer[] = [];
     for await (const c of res) chunks.push(c as Buffer);
     const body = Buffer.concat(chunks);
     if ((res.statusCode ?? 500) >= 400)
       throw new DockerApiError(res.statusCode ?? 500, `logs: ${body.toString().trim()}`);
+    if (opts.tty) return body.toString('utf8');
     const out: Buffer[] = [];
     const decoder = new FrameDecoder((_s, payload) => out.push(payload));
     decoder.push(body);

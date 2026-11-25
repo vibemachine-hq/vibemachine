@@ -66,3 +66,10 @@ export {
 } from './docker/runtime.js';
 export { EGRESS_PROXY_SCRIPT } from './egress/script.js';
 export { collectInventory, toContainer, type InventoryEngine } from './docker/inventory.js';
+export {
+  dockerActions,
+  isMutatingAction,
+  type ActionEngine,
+  type DockerActionHandler,
+  type DockerActionOutcome,
+} from './docker/actions.js';

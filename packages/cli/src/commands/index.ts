@@ -1,6 +1,6 @@
 import type { Command } from '../command.js';
 import { adminCommands } from './admin.js';
-import { containerCommands } from './containers.js';
+import { containerActionCommands, containerCommands } from './containers.js';
 import { coreCommands } from './core.js';
 import { inboxCommands } from './inbox.js';
 import { knowledgeCommands } from './knowledge.js';
@@ -21,6 +21,7 @@ export const COMMANDS: readonly Command[] = [
   ...opsCommands,
   ...nodeCommands,
   ...containerCommands,
+  ...containerActionCommands,
   ...runCommands,
   ...mcpCommands,
   ...usageCommands,

@@ -2,12 +2,50 @@ import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
 import { HttpError } from '../errors.js';
-import type { NodeService } from '../nodes/index.js';
+import { DockerActionService, type DockerActionRequest, type NodeService } from '../nodes/index.js';
+import type { EventBus } from '../events/index.js';
+import type { Principal } from '../auth/routes.js';
+import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
 /** `/nodes`, `/nodes/tokens`, `/nodes/join` and the node channel `/nodes/ws` (SPEC §3.3, API.md "Nodes"). */
-export function registerNodeRoutes(api: FastifyInstance, deps: RegisterDeps, nodes: NodeService): void {
+export function registerNodeRoutes(
+  api: FastifyInstance,
+  deps: RegisterDeps,
+  nodes: NodeService,
+  events?: EventBus,
+): void {
+  const docker = new DockerActionService(nodes, events);
+  const act = (principal: Principal | null, req: DockerActionRequest) =>
+    docker.perform(principal!.grant, actorOf(principal), req);
+  const force = (q: { force?: 'true' | 'false' | undefined }) => (q.force === 'true' ? { force: true } : {});
+  registerRoute(api, routes.getContainerLogs, deps, ({ params, query, principal }) =>
+    act(principal, {
+      node: params.id,
+      action: 'container.logs',
+      target: params.container,
+      ...(query.tail !== undefined ? { tail: query.tail } : {}),
+    }),
+  );
+  registerRoute(api, routes.inspectContainer, deps, ({ params, principal }) =>
+    act(principal, { node: params.id, action: 'container.inspect', target: params.container }),
+  );
+  registerRoute(api, routes.stopContainer, deps, ({ params, principal }) =>
+    act(principal, { node: params.id, action: 'container.stop', target: params.container }),
+  );
+  registerRoute(api, routes.restartContainer, deps, ({ params, principal }) =>
+    act(principal, { node: params.id, action: 'container.restart', target: params.container }),
+  );
+  registerRoute(api, routes.removeContainer, deps, ({ params, query, principal }) =>
+    act(principal, { node: params.id, action: 'container.rm', target: params.container, ...force(query) }),
+  );
+  registerRoute(api, routes.removeImage, deps, ({ params, query, principal }) =>
+    act(principal, { node: params.id, action: 'image.rm', target: params.image, ...force(query) }),
+  );
+  registerRoute(api, routes.removeVolume, deps, ({ params, query, principal }) =>
+    act(principal, { node: params.id, action: 'volume.rm', target: params.volume, ...force(query) }),
+  );
   registerRoute(api, routes.listNodes, deps, ({ query, principal }) =>
     pageList(nodes.list(), query, principal, {
       filters: filtersOf(routes.listNodes),

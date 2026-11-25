@@ -465,3 +465,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (true for 2→3: protocol 3 only added the node→master `inventory`); a future protocol bump that changes a
   master→node message must keep the N-1 form for such nodes. The "reconnecting" UI state belongs to the web app shell
   (task 60).
+- 2026-11-25 (task 233): Docker actions are authorised by the **master against the node's last inventory report**
+  (labels), not by asking the node first: project-confined tokens may only name objects the inventory shows for their
+  project/run (a blind request for an unknown object is 404 without reaching the node), and the node re-checks the
+  `vibem.managed` label itself (unmanaged only with `allow_unmanaged`). The per-node opt-in for unmanaged control is a
+  node **label** (`vibem.allow-unmanaged-control=true`, set with `vibem node set`/PATCH) rather than a new column. Actions
+  are synchronous request/response over the channel (60 s timeout), not jobs — prune (many objects, preview) will be a
+  job (task 247). `Context.call` in the CLI got an untyped implementation signature: resolving the typed input over
+  every operation hit TypeScript's union limit (TS2590) once the route registry grew past ~130 operations.

@@ -5,7 +5,8 @@
  * `NODE_WS_CLOSE.protocolMismatch`. Protocol 2 adds transcripts (task 39): `run.event` batches with per-run seqs and
  * `run.ack` with the highest seq the master stored, so the node replays its on-disk spool after a reconnect.
  * Protocol 3 adds the node inventory (task 180): `inventory` with the node's containers, images, volumes and networks
- * (SPEC §17.28), sent after `welcome` and then periodically.
+ * (SPEC §17.28), sent after `welcome` and then periodically. Protocol 4 adds Docker actions (task 233): master → node
+ * `docker.action {request_id, action, target}`, node → master `docker.result {request_id, ok, result | error}`.
  */
 import { z } from 'zod';
 import { LINE_CONTROL_CHARS, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
@@ -142,12 +143,57 @@ export const NodeRunEventMessage = z.object({
 export const NODE_INVENTORY_INTERVAL_MS = 60_000;
 /** The node's containers, images, volumes and networks (protocol 3, task 180). */
 export const NodeInventoryMessage = z.object({ type: z.literal('inventory'), inventory: NodeInventory });
+/** Docker actions the master can ask a node to perform (protocol 4, SPEC §17.28, task 233). */
+export const DOCKER_ACTIONS = [
+  'container.logs',
+  'container.inspect',
+  'container.stop',
+  'container.restart',
+  'container.rm',
+  'image.rm',
+  'volume.rm',
+] as const;
+export const DockerActionName = z.enum(DOCKER_ACTIONS);
+export type DockerActionName = z.infer<typeof DockerActionName>;
+/** Most log lines a `container.logs` action returns. */
+export const DOCKER_LOGS_MAX_TAIL = 5000;
+/** Logs are cut to this many bytes (the newest kept). */
+export const DOCKER_LOGS_MAX_BYTES = 1024 * 1024;
+
+/**
+ * Master → node: perform one Docker action. The master has already authorised the caller; the node additionally
+ * refuses objects without `vibem.managed=true` unless `allow_unmanaged` is set (owner opt-in per node).
+ */
+export const NodeDockerActionMessage = z.object({
+  type: z.literal('docker.action'),
+  request_id: z.string().min(1).max(64),
+  action: DockerActionName,
+  /** Container id/name, image id/reference or volume name. */
+  target: z.string().min(1).max(512),
+  tail: z.int().min(1).max(DOCKER_LOGS_MAX_TAIL).optional(),
+  force: z.boolean().optional(),
+  allow_unmanaged: z.boolean().optional(),
+});
+export type NodeDockerActionMessage = z.infer<typeof NodeDockerActionMessage>;
+
+/** Node → master: the outcome of a `docker.action`. `result`: logs `{logs}`, inspect `{inspect}`, others `{}`. */
+export const NodeDockerResultMessage = z.object({
+  type: z.literal('docker.result'),
+  request_id: z.string().min(1).max(64),
+  ok: z.boolean(),
+  result: z.record(z.string(), z.unknown()).optional(),
+  /** `not_found`, `conflict` (e.g. running container without force), `forbidden` (unmanaged), `failed`. */
+  error: z.object({ code: z.string().max(32), message: z.string().max(2000) }).optional(),
+});
+export type NodeDockerResultMessage = z.infer<typeof NodeDockerResultMessage>;
+
 /** Node → master. Unknown types are rejected (close `badMessage`). */
 export const NodeToMasterMessage = z.discriminatedUnion('type', [
   NodeHelloMessage,
   NodeHeartbeatMessage,
   NodeRunEventMessage,
   NodeInventoryMessage,
+  NodeDockerResultMessage,
 ]);
 export type NodeToMasterMessage = z.infer<typeof NodeToMasterMessage>;
 
@@ -167,5 +213,6 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeWelcomeMessage,
   NodeErrorMessage,
   NodeRunAckMessage,
+  NodeDockerActionMessage,
 ]);
 export type MasterToNodeMessage = z.infer<typeof MasterToNodeMessage>;
