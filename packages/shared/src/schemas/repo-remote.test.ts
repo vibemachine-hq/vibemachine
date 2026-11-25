@@ -32,4 +32,17 @@ describe('repo remotes (task 235)', () => {
     }
     expect(RepoCreate.safeParse({ name: 'x', remote: 'ext::sh' }).success).toBe(false);
   });
+
+  // Task 244 (testing session 15): expected to fail until the fix; then turn these into plain `it`.
+  it.fails('refuses ssh hosts and users starting with "-" (option injection, task 244)', () => {
+    for (const bad of ['ssh://-oProxyCommand=touch/x', 'ssh://git@-oProxyCommand=x/o/r.git']) {
+      expect(repoRemoteProblem(bad), bad).toBeTruthy();
+    }
+  });
+
+  it.fails('refuses "." and ".." as owner or repo of a provider ref (task 244)', () => {
+    for (const bad of ['gitea:../..', 'gitea:./x', 'gitea:o/..']) {
+      expect(repoRemoteProblem(bad), bad).toBeTruthy();
+    }
+  });
 });
