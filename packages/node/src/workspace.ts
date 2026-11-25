@@ -77,6 +77,19 @@ export interface WorkspaceRepo {
 export interface GitCredentials {
   username: string;
   token: string;
+  /**
+   * Origin of the git provider the credentials belong to (`https://gitea.example:3000`). Git only hands them to URLs
+   * of this origin, so a repo whose remote points elsewhere never receives them (task 235).
+   */
+  origin: string;
+}
+
+/** Remote transports the node may use (git `protocol.<name>.allow`); `file` only for tests. */
+export type GitProtocol = 'http' | 'https' | 'ssh' | 'file';
+
+export interface WorkspaceOptions {
+  /** Transports allowed for remotes (default http, https). Local paths and `file://` count as `file`. */
+  protocols?: readonly GitProtocol[];
 }
 
 export interface PrepareInput {
@@ -87,6 +100,11 @@ export interface PrepareInput {
   branch: string;
   repos: readonly WorkspaceRepo[];
   credentials?: GitCredentials;
+  /**
+   * Git provider origin the run's own credentials (`VIBEM_GIT_TOKEN` in its env) are valid for; defaults to
+   * `credentials.origin`. The session credential helper answers only for allowed remotes of this origin.
+   */
+  gitOrigin?: string;
 }
 
 export interface PreparedRepo {
@@ -138,10 +156,27 @@ const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const HARDENED = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] as const;
 
 export class WorkspaceManager {
+  private readonly protocols: readonly GitProtocol[];
+
   constructor(
     private readonly root: string,
     private readonly git: GitRunner = hostGit(),
-  ) {}
+    opts: WorkspaceOptions = {},
+  ) {
+    this.protocols = opts.protocols ?? ['http', 'https'];
+  }
+
+  /**
+   * Config for git calls that talk to a repo's remote: only the allowed transports (never `ext::`/`fd::` helpers or
+   * local paths in production), checked before git runs and enforced by git itself.
+   */
+  private remoteArgs(repo: WorkspaceRepo): string[] {
+    const protocol = remoteProtocol(repo.remote);
+    if (!protocol || !(this.protocols as readonly string[]).includes(protocol)) {
+      throw new GitError(`${repo.name}: remote transport ${protocol ?? 'helper'} is not allowed on this node`);
+    }
+    return ['-c', 'protocol.allow=never', ...this.protocols.flatMap((p) => ['-c', `protocol.${p}.allow=always`])];
+  }
 
   projectDir(slug: string): string {
     return join(this.root, slug);
@@ -214,7 +249,7 @@ export class WorkspaceManager {
       .filter((_, i) => !prepared[i]!.pushAllowed)
       .map((r) => ({ name: r.name, remote: r.remote }));
     const helper = join(metaDir, 'git-credential-vibem');
-    await writeFile(helper, credentialHelperScript(allowedRemotes));
+    await writeFile(helper, credentialHelperScript(allowedRemotes, input.gitOrigin ?? input.credentials?.origin));
     await chmod(helper, 0o755);
     const gitconfig = join(metaDir, 'gitconfig');
     await writeFile(gitconfig, sessionGitConfig(helper, deniedRemotes, allowedRemotes));
@@ -323,6 +358,7 @@ export class WorkspaceManager {
       [
         '-C',
         mirror,
+        ...this.remoteArgs(repo),
         ...credentialArgs(credentials),
         'push',
         '--quiet',
@@ -351,7 +387,10 @@ export class WorkspaceManager {
   /** Clones the repo bare on first use, else fetches; `refs/remotes/origin/*` track the remote branches. */
   private async syncMirror(slug: string, repo: WorkspaceRepo, env: Record<string, string>): Promise<string> {
     const mirror = this.mirrorDir(slug, repo.name);
-    const creds = env.VIBEM_GIT_TOKEN ? credentialArgsFromEnv() : [];
+    const creds = [
+      ...this.remoteArgs(repo),
+      ...(env.VIBEM_GIT_TOKEN && env.VIBEM_GIT_ORIGIN ? credentialArgsFromEnv(env.VIBEM_GIT_ORIGIN) : []),
+    ];
     if (!(await isDir(mirror))) {
       await mkdir(join(mirror, '..'), { recursive: true });
       await this.run([...creds, 'clone', '--bare', '--quiet', repo.remote, mirror], { env });
@@ -430,26 +469,63 @@ async function readState(path: string): Promise<SessionState | null> {
 
 /** Env carrying fetch credentials for the node's own git calls (read by the inline helper, never on disk). */
 function credentialEnv(c: GitCredentials | undefined): Record<string, string> {
-  return c ? { VIBEM_GIT_USER: c.username, VIBEM_GIT_TOKEN: c.token } : {};
+  return c ? { VIBEM_GIT_USER: c.username, VIBEM_GIT_TOKEN: c.token, VIBEM_GIT_ORIGIN: gitOrigin(c.origin) } : {};
 }
-function credentialArgsFromEnv(): string[] {
+/** `scheme://host[:port]` of a URL (git matches `credential.<url>.*` on it). */
+function gitOrigin(url: string): string {
+  const u = new URL(url);
+  if (u.protocol !== 'http:' && u.protocol !== 'https:')
+    throw new GitError(`credential origin must be http(s): ${url}`);
+  return `${u.protocol}//${u.host}`;
+}
+/**
+ * Resets every configured helper, then adds the inline one scoped to the provider origin: git consults it only for
+ * URLs of that origin, so the token never goes to another host (task 235).
+ */
+function credentialArgsFromEnv(origin: string): string[] {
   return [
     '-c',
     'credential.helper=',
     '-c',
-    'credential.helper=!f() { test "$1" = get || exit 0; echo "username=$VIBEM_GIT_USER"; echo "password=$VIBEM_GIT_TOKEN"; }; f',
+    `credential.${origin}.helper=!f() { test "$1" = get || exit 0; echo "username=$VIBEM_GIT_USER"; echo "password=$VIBEM_GIT_TOKEN"; }; f`,
   ];
 }
+/** Git args + env that hand `c` to git for URLs of `c.origin` only (exported for tests). */
+export function nodeCredentials(c: GitCredentials): { args: string[]; env: Record<string, string> } {
+  return { args: credentialArgs(c), env: credentialEnv(c) };
+}
 function credentialArgs(c: GitCredentials | undefined): string[] {
-  return c ? credentialArgsFromEnv() : [];
+  return c ? credentialArgsFromEnv(gitOrigin(c.origin)) : [];
+}
+
+/**
+ * Transport of a git remote: `http`/`https`/`ssh`/`file` (local paths too), or undefined for remote helpers
+ * (`ext::…`, `fd::…`) and unknown schemes.
+ */
+export function remoteProtocol(remote: string): GitProtocol | undefined {
+  if (/^[A-Za-z][A-Za-z0-9+.-]*::/.test(remote)) return undefined;
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(remote)?.[1]?.toLowerCase();
+  if (scheme) {
+    if (scheme === 'git+ssh' || scheme === 'ssh+git') return 'ssh';
+    return (['http', 'https', 'ssh', 'file'] as const).find((p) => p === scheme);
+  }
+  // scp-like `user@host:path` is ssh; everything else is a local path.
+  if (/^[^/:@]+@[^/:]+:/.test(remote)) return 'ssh';
+  return 'file';
 }
 
 /**
  * POSIX sh credential helper for the run: answers `get` only for this session's repo URLs (protocol, host and path
  * must match; `credential.useHttpPath` is on) with `$VIBEM_GIT_USER`/`$VIBEM_GIT_TOKEN` from the run's env.
  */
-export function credentialHelperScript(remotes: readonly string[]): string {
+export function credentialHelperScript(remotes: readonly string[], origin: string | undefined): string {
   const allowed = new Set<string>();
+  let only: string | undefined;
+  try {
+    only = origin ? gitOrigin(origin) : undefined;
+  } catch {
+    only = undefined;
+  }
   for (const r of remotes) {
     let u: URL;
     try {
@@ -458,6 +534,8 @@ export function credentialHelperScript(remotes: readonly string[]): string {
       continue;
     }
     if (u.protocol !== 'http:' && u.protocol !== 'https:') continue;
+    // Only remotes of the provider the run's token belongs to (task 235); no origin → no credentials at all.
+    if (!only || `${u.protocol}//${u.host}` !== only) continue;
     const path = u.pathname.replace(/^\/+/, '').replace(/\.git$/, '');
     allowed.add(`${u.protocol.slice(0, -1)}://${u.host}/${path}`);
   }

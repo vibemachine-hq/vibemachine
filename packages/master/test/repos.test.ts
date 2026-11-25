@@ -199,16 +199,31 @@ describe('update and remove', () => {
     expect(await repos()).toEqual(['internal']);
     expect(git.repos.has('sync-music-code')).toBe(true);
     // The name and path are free again.
-    expect((await call('POST', '/projects/sync-music/repos', { name: 'code', path: 'repo', remote: 'x' })).status).toBe(
-      201,
-    );
+    expect(
+      (
+        await call('POST', '/projects/sync-music/repos', {
+          name: 'code',
+          path: 'repo',
+          remote: 'https://example.com/x.git',
+        })
+      ).status,
+    ).toBe(201);
   });
 });
 
 describe('scopes', () => {
   it('a project controller manages its own repos only', async () => {
     expect((await call('GET', '/projects/sync-music/repos', undefined, ctl)).status).toBe(200);
-    expect((await call('POST', '/projects/sync-music/repos', { name: 'c2', remote: 'r' }, ctl)).status).toBe(201);
+    expect(
+      (await call('POST', '/projects/sync-music/repos', { name: 'c2', remote: 'https://example.com/r.git' }, ctl))
+        .status,
+    ).toBe(201);
+    // Remotes that would make the node run commands or read host paths are refused (task 235).
+    for (const remote of ['ext::sh -c touch% /tmp/pwned', 'file:///home/agent/.ssh', '/srv/other-project.git', 'r']) {
+      const res = await call('POST', '/projects/sync-music/repos', { name: 'c3', remote }, ctl);
+      expect(res.status, remote).toBe(400);
+    }
+    expect((await call('PATCH', '/projects/sync-music/repos/c2', { remote: '../x' }, ctl)).status).toBe(400);
     expect((await call('GET', '/projects/sync-music/repos', undefined, otherCtl)).status).toBe(403);
     expect((await call('DELETE', '/projects/sync-music/repos/c2', undefined, otherCtl)).status).toBe(403);
   });

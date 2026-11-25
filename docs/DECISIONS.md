@@ -437,3 +437,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   master) — a run without them cannot work at all; containers that need truly no network use `network: none`
   directly (e.g. MCP checks). Default policy stays `full` for every mode (no behaviour change until the owner opts in).
   Wiring into run start (task 42) uses `planRunNetwork(config.network[mode], provider, masterUrl, gitUrls)`.
+- 2026-11-25 (task 235): repo remotes are validated for every principal (owner included) instead of restricting
+  controllers to the provider host: what makes a remote dangerous is the transport (local paths, `file://`, `ext::`)
+  and where the node's credentials go, and both are now enforced on the node (http(s)-only `protocol.allow`, credential
+  helper scoped to `GitCredentials.origin`). External http(s) remotes (public upstreams) stay usable by controllers —
+  they simply get no credentials. ssh remotes are accepted by the API but not usable on nodes yet (node allows
+  http/https only); enabling ssh needs per-node key management (later task if needed).

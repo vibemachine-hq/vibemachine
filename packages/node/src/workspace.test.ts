@@ -1,10 +1,16 @@
 // Workspace manager (tasks 35, 154) against real git with local bare repositories as remotes (no network).
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { credentialHelperScript, WorkspaceManager, type WorkspaceRepo } from './workspace.js';
+import {
+  credentialHelperScript,
+  nodeCredentials,
+  remoteProtocol,
+  WorkspaceManager,
+  type WorkspaceRepo,
+} from './workspace.js';
 
 let tmp: string;
 let remotes: string;
@@ -46,7 +52,7 @@ beforeEach(async () => {
   tmp = await mkdtemp(join(tmpdir(), 'vibem-ws-'));
   remotes = join(tmp, 'remotes');
   execFileSync('mkdir', ['-p', remotes]);
-  wm = new WorkspaceManager(join(tmp, 'nodes'));
+  wm = new WorkspaceManager(join(tmp, 'nodes'), undefined, { protocols: ['file'] });
 });
 afterEach(async () => {
   await rm(tmp, { recursive: true, force: true });
@@ -222,7 +228,10 @@ describe('credential helper script', () => {
     });
 
   it('answers only for the allowed repo URLs, with the token from the env', async () => {
-    const script = credentialHelperScript(['http://gitea:3000/org/proj-code.git', 'file:///x', 'not a url']);
+    const script = credentialHelperScript(
+      ['http://gitea:3000/org/proj-code.git', 'http://evil.test/org/proj-code.git', 'file:///x', 'not a url'],
+      'http://gitea:3000/',
+    );
     expect(script).not.toContain('tok');
     expect(await ask(script, 'protocol=http\nhost=gitea:3000\npath=org/proj-code.git\n\n')).toBe(
       'username=vibem-proj\npassword=tok\n',
@@ -231,8 +240,65 @@ describe('credential helper script', () => {
     expect(await ask(script, 'protocol=http\nhost=gitea:3000\npath=org/other.git\n\n')).toBe('');
     expect(await ask(script, 'protocol=https\nhost=gitea:3000\npath=org/proj-code.git\n\n')).toBe('');
     expect(await ask(script, 'protocol=http\nhost=gitea:3000\npath=org/proj-code.git\n\n', '')).toBe('');
-    expect(await ask(credentialHelperScript([]), 'protocol=http\nhost=gitea:3000\npath=org/proj-code.git\n\n')).toBe(
-      '',
-    );
+    expect(
+      await ask(
+        credentialHelperScript([], 'http://gitea:3000'),
+        'protocol=http\nhost=gitea:3000\npath=org/proj-code.git\n\n',
+      ),
+    ).toBe('');
+    // Remotes outside the provider origin get nothing, and without an origin the helper answers nothing (task 235).
+    expect(await ask(script, 'protocol=http\nhost=evil.test\npath=org/proj-code.git\n\n')).toBe('');
+    const noOrigin = credentialHelperScript(['http://gitea:3000/org/proj-code.git'], undefined);
+    expect(await ask(noOrigin, 'protocol=http\nhost=gitea:3000\npath=org/proj-code.git\n\n')).toBe('');
+  });
+});
+
+describe('remote transports and node credentials (task 235)', () => {
+  it('classifies remotes; the default node refuses local paths, file:// and remote helpers before git runs', async () => {
+    expect(remoteProtocol('https://gitea:3000/o/r.git')).toBe('https');
+    expect(remoteProtocol('ssh://git@host/o/r.git')).toBe('ssh');
+    expect(remoteProtocol('git@host:o/r.git')).toBe('ssh');
+    expect(remoteProtocol('/srv/r.git')).toBe('file');
+    expect(remoteProtocol('file:///srv/r.git')).toBe('file');
+    expect(remoteProtocol('ext::sh -c touch% /tmp/x')).toBeUndefined();
+    expect(remoteProtocol('gopher://x/y')).toBeUndefined();
+
+    const calls: string[][] = [];
+    const strict = new WorkspaceManager(join(tmp, 'strict'), {
+      run: (args) => {
+        calls.push([...args]);
+        return Promise.resolve('');
+      },
+    });
+    for (const remote of ['ext::sh -c touch% /tmp/pwned', '/srv/other.git', 'file:///srv/other.git']) {
+      await expect(
+        strict.prepare({
+          projectSlug: 'p',
+          sessionId: 's1',
+          branch: 'vibem/run-1',
+          repos: [repo({ name: 'workspace', role: 'workspace', path: '.', remote })],
+        }),
+      ).rejects.toThrow(/is not allowed on this node/);
+    }
+    expect(calls.some((c) => c.includes('clone') || c.includes('fetch'))).toBe(false);
+  });
+
+  it('git hands the token only to URLs of the provider origin', async () => {
+    const creds = nodeCredentials({ username: 'vibem', token: 'tok-235', origin: 'http://gitea.lan:3000/' });
+    const fill = (url: string) =>
+      new Promise<string>((resolve) => {
+        const child = spawn('git', [...creds.args, 'credential', 'fill'], {
+          env: { ...process.env, ...creds.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '' },
+        });
+        let out = '';
+        child.stdout.on('data', (c: Buffer) => (out += c.toString()));
+        child.on('close', () => resolve(out));
+        child.stdin.end(`url=${url}\n\n`);
+      });
+    expect(await fill('http://gitea.lan:3000/org/repo.git')).toContain('password=tok-235');
+    expect(await fill('http://evil.test/org/repo.git')).not.toContain('tok-235');
+    expect(await fill('http://gitea.lan:3001/org/repo.git')).not.toContain('tok-235');
+    expect(await fill('https://gitea.lan:3000/org/repo.git')).not.toContain('tok-235');
+    expect(creds.args.join(' ')).not.toContain('tok-235');
   });
 });

@@ -95,7 +95,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | PATCH | /projects/:id `{name, description, priority, definition_of_done}` | O C | `vibem project set` |
 | POST | /projects/:id/pause · /resume · /archive · /done | O C | `vibem project pause|resume|archive` |
 | GET / PATCH | /projects/:id/config (`?effective=1&explain=1`) → ConfigDocument | O C, R read | `vibem config get|set` |
-| GET / POST / PATCH / DELETE | /projects/:id/repos[/:repo] (`:repo` = name, case-insensitive, or ULID) | O C | `vibem repo ls|add|set|rm` |
+| GET / POST / PATCH / DELETE | /projects/:id/repos[/:repo] (`:repo` = name, case-insensitive, or ULID). `remote`: http(s) or ssh URL (no password), `user@host:path`, or a provider ref `gitea:owner/repo`; local paths, `file://` and `<transport>::` helpers → 400 | O C | `vibem repo ls|add|set|rm` |
 | GET | /projects/:id/prompts · /prompts/:name (`?version=&history=1`) | O C R | `vibem prompt show` |
 | PUT | /projects/:id/prompts/:name `{body, agent_editable?}` | O C, R if agent_editable | `vibem prompt edit` |
 | POST | /projects/:id/prompts/:name/revert `{version}` | O C | `vibem prompt revert` |

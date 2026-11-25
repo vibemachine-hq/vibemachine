@@ -58,7 +58,7 @@ async function preparedRun() {
     push_allow: [],
     push_deny: [],
   };
-  const wm = new WorkspaceManager(join(tmp, 'nodes'));
+  const wm = new WorkspaceManager(join(tmp, 'nodes'), undefined, { protocols: ['file'] });
   const p = await wm.prepare({ projectSlug: 'demo', sessionId: 'RUN1', branch: 'vibem/run-RUN1', repos: [repo] });
   // What the run sees: the common dir of its repo.
   const common = git(p.dir, 'rev-parse', '--path-format=absolute', '--git-common-dir');

@@ -191,6 +191,9 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
 `id, project_id, name, role (workspace|code|reference), remote (provider ref or URL), path (relative mount path in
 the workspace; workspace repo = "."), default_branch, readonly (bool), push_allow[] (remote names), push_deny[],
 agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_branch)`.
+- `remote` (task 235): http(s)/ssh URL without a password, `user@host:path` or a provider ref; never a local path,
+  `file://` or a git remote helper (`ext::` would run commands on the node). Nodes use only http(s) for remotes and
+  give the git credentials only to the provider origin (`GitCredentials.origin`).
 - Exactly one `workspace` repo per project (agent rules, spec, `.vibemachine/`). `code` repos hold the product.
   `reference` repos are cloned read-only (e.g. a dependency developed by another project).
 - Example (SyncMusic): `internal` (workspace, "."), `code` (code, "repo", push only to Gitea; GitHub publishing is an

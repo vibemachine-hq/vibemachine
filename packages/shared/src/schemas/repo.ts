@@ -23,7 +23,38 @@ export const BranchName = z
   // eslint-disable-next-line no-control-regex -- git forbids control characters in ref names
   .regex(/^(?![-/.])(?!.*(?:\.\.|\/\/|@\{|\/\.|\.lock$|\/$|\.$))[^\x00-\x20\x7f~^:?*[\\]+$/, 'invalid branch name');
 const RepoName = NonEmptyString.max(64);
-const RepoRemote = noControl(500);
+/**
+ * Why a repo remote is refused (task 235), or undefined when it is fine: http(s) URLs (no password in the URL),
+ * `ssh://` and `user@host:path`, or a provider ref like `gitea:owner/repo`; never local paths, `file://` or git
+ * remote helpers (`ext::…` runs commands on the node). Empty = no remote yet.
+ */
+export function repoRemoteProblem(remote: string): string | undefined {
+  if (remote === '') return undefined;
+  if (/^[A-Za-z][A-Za-z0-9+.-]*::/.test(remote)) return 'git remote helpers (<transport>::…) are not allowed';
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(remote)?.[1]?.toLowerCase();
+  if (scheme) {
+    if (!['http', 'https', 'ssh', 'git+ssh', 'ssh+git'].includes(scheme)) {
+      return `remote scheme ${scheme}:// is not allowed (http, https or ssh)`;
+    }
+    let u: URL;
+    try {
+      u = new URL(remote);
+    } catch {
+      return 'invalid remote URL';
+    }
+    if (!u.hostname) return 'remote URL needs a host';
+    if (u.password) return 'put credentials in the vault, not in the remote URL';
+    return undefined;
+  }
+  if (/^(?:gitea|github|gitlab):[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(remote)) return undefined;
+  if (/^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^:\s]+$/.test(remote)) return undefined;
+  return 'expected an http(s) or ssh URL, user@host:path, or a provider ref like gitea:owner/repo';
+}
+
+const RepoRemote = noControl(500).superRefine((s, ctx) => {
+  const problem = repoRemoteProblem(s);
+  if (problem) ctx.addIssue({ code: 'custom', message: problem });
+});
 const RepoPath = NonEmptyString.max(255);
 const RemoteNames = z.array(NonEmptyString.max(100)).max(20);
 /** Branch pattern for run branches; must contain `{run}` so every run gets its own branch. */

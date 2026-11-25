@@ -60,7 +60,7 @@ describe.skipIf(!enabled)('session repos in the run image (tasks 206, 207)', () 
       push_allow: [],
       push_deny: [],
     };
-    const wm = new WorkspaceManager(join(tmp, 'nodes'));
+    const wm = new WorkspaceManager(join(tmp, 'nodes'), undefined, { protocols: ['file'] });
     const p = await wm.prepare({ projectSlug: 'demo', sessionId: 'RUNA', branch: 'vibem/run-RUNA', repos: [repo] });
     const mirror = p.mounts[2]!.target;
     const script = [

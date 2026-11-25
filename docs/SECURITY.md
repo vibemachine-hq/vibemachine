@@ -305,14 +305,13 @@ with repro, pinned as `it.fails` where possible.
 Weaknesses without a control or task yet (found while writing this document; to be filed as tasks by the owner/dev
 session). Ordered by priority.
 
-- **G1 Repo remote URL is unvalidated (high).** `RepoRemote` (`packages/shared/src/schemas/repo.ts`) is any string ≤
-  500 chars and controllers (agents) may create/update repos (`createRepo`/`updateRepo` scopes O, C). The node runs
-  `git clone/fetch/push <remote>` on the host (`WorkspaceManager.syncMirror`, `push`) with an inline credential
-  helper that answers **for any host** (`credentialArgsFromEnv`). Scenario: a prompt-injected controller sets
-  `remote` to `https://attacker.example/x.git` → the next session sends the project's git token there; or
-  `file:///home/user/projects/<other>/.git` / another project's mirror path → foreign code imported into this
-  project. Fix idea: allow-list schemes (`https`, `ssh`) and hosts (configured git provider), `-c
-  protocol.file.allow=never` on node git calls, helper bound to the provider host.
+- **G1 Repo remote URL was unvalidated — fixed (task 235).** `repoRemoteProblem` (`shared/src/schemas/repo.ts`)
+  refuses local paths, `file://`, remote helpers (`ext::`, `fd::`), other schemes and passwords in URLs for every
+  principal; the node allows only http/https transports for remote calls (`WorkspaceManager.remoteArgs`:
+  `protocol.allow=never` + `protocol.http(s).allow=always`, checked before git runs) and scopes its credential
+  helper to the provider origin (`credential.<origin>.helper`, `GitCredentials.origin`); the session helper answers
+  only for allowed remotes of that origin. Tests: `shared/src/schemas/repo-remote.test.ts`, `node/src/workspace.test.ts`
+  "remote transports and node credentials (task 235)", `master/test/repos.test.ts` › scopes.
 - **G2 Node channel and API over plain HTTP/WS (high once task 214 lands).** `VIBEM_MASTER_URL` may be `http://`;
   node tokens, join tokens and (planned) session secrets travel in clear on the LAN; the session cookie is `Secure`
   only behind HTTPS. SPEC §3.3 says WSS. Fix idea: require `wss://` for non-loopback masters (or a pinned
