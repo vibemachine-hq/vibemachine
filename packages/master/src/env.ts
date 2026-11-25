@@ -37,6 +37,11 @@ export interface MasterEnv {
   giteaOwner: string | undefined;
   /** `VIBEM_GITEA_TOKEN_SECRET`: vault secret with the Gitea admin token (default `GITEA_ADMIN_TOKEN`). */
   giteaTokenSecret: string;
+  /**
+   * `VIBEM_SETUP_CODE`: one-time first-run setup code (≥ 12 characters). Default: generated at startup and printed in
+   * the log while no owner password exists (SPEC §12, task 239). Never log a configured code.
+   */
+  setupCode: string | undefined;
 }
 
 export class EnvError extends Error {
@@ -90,6 +95,11 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
   const giteaOwner = env.VIBEM_GITEA_OWNER?.trim() || undefined;
   const giteaTokenSecret = env.VIBEM_GITEA_TOKEN_SECRET?.trim() || 'GITEA_ADMIN_TOKEN';
 
+  const setupCode = env.VIBEM_SETUP_CODE?.trim() || undefined;
+  if (setupCode && setupCode.replace(/[\s-]+/g, '').length < 12) {
+    problems.push('VIBEM_SETUP_CODE must have at least 12 characters (spaces and dashes not counted)');
+  }
+
   if (problems.length > 0) throw new EnvError(problems);
   const dataDirAbs = resolve(dataDir);
   const dbPath = !dbPathRaw
@@ -115,6 +125,7 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     giteaUrl,
     giteaOwner,
     giteaTokenSecret,
+    setupCode,
   };
 }
 

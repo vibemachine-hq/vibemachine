@@ -21,10 +21,18 @@ let mdb: MasterDatabase;
 let app: FastifyInstance | undefined;
 let clock = Date.parse('2026-11-24T10:00:00.000Z');
 
+const SETUP_CODE = 'TEST-SETUP-CODE-0001';
+
 async function make(trusted: string, extra: Record<string, string> = {}): Promise<FastifyInstance> {
   const env = loadEnv({ VIBEM_ROLE: 'master', VIBEM_TRUSTED_CIDRS: trusted, ...extra });
   const now = () => clock;
-  const auth = new AuthService({ repos: mdb.repos, hasher: fakeHasher, trustedCidrs: env.trustedCidrs, now });
+  const auth = new AuthService({
+    repos: mdb.repos,
+    hasher: fakeHasher,
+    trustedCidrs: env.trustedCidrs,
+    now,
+    setupCode: SETUP_CODE,
+  });
   app = await buildApp({ env, logger: pino({ level: 'silent' }), db: mdb, auth, now });
   return app;
 }
@@ -167,7 +175,11 @@ describe('session cookie lifetime', () => {
   // browser drops the cookie at the login-time expiry however active the owner is.
   it('re-issues the session cookie with a fresh Max-Age when the session slides (task 123)', async () => {
     await make('');
-    const setup = await app!.inject({ method: 'POST', url: '/api/v1/auth/setup', payload: { password: 'Passw0rd!' } });
+    const setup = await app!.inject({
+      method: 'POST',
+      url: '/api/v1/auth/setup',
+      payload: { password: 'Passw0rd!', setup_code: SETUP_CODE },
+    });
     expect(setup.statusCode).toBe(201);
     const secret = setup.cookies.find((c) => c.name === SESSION_COOKIE)?.value as string;
 

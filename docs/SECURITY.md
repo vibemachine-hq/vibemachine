@@ -142,8 +142,8 @@ Revoke = delete the node token / re-join; "wipe accounts" and secret delivery on
 | Cookie session: hash stored, `HttpOnly`, `SameSite=Lax`, 48 h sliding / 30 d max                                                                   | `AuthService.checkSession`/`expiryFrom` (`master/src/auth/service.ts`), `setSessionCookie`         | `master/src/auth/auth.test.ts` › 'stores only the hash of the session secret', 'keeps a session used within 48 h and ends it after 48 h idle (decision 40, task 225)', 'ends a session 30 days after login even with constant activity (task 225)'; `browser-security.test.ts` › 're-issues the session cookie with a fresh Max-Age when the session slides (task 123)' |
 | Login brute force: 5 failures per IP / 15 min → 429; argon2id                                                                                    | `LoginRateLimiter` (`master/src/auth/rate-limit.ts`), `argon2idHasher` (`password.ts`)             | `auth.test.ts` › 'blocks an IP after repeated failures, even with the right password, until the window passes', 'parallel guesses cannot exceed the limit', 'hashes with argon2id and verifies'                                                                                            |
 
-Planned: TLS proxy profile (task 110, deferred). Not covered: first-run setup race, clickjacking headers (Gaps G6,
-G8).
+Planned: TLS proxy profile (task 110, deferred). First-run setup needs the one-time setup code (G6, task 239);
+clickjacking headers are set (G8, task 241).
 
 ### T6. Leaks via transcripts, artifacts, logs and events
 
@@ -333,10 +333,10 @@ session). Ordered by priority.
   token is per run (or short-lived) rather than per project. Must be verified when runs are wired (task 42); test
   idea: from a run, `git push https://$VIBEM_GIT_USER:$VIBEM_GIT_TOKEN@…/<readonly-repo>` must be refused by the
   provider.
-- **G6 First-run setup is unauthenticated (medium).** `POST /auth/setup` works for anyone while no password exists;
-  compose publishes `0.0.0.0:3100`. Scenario: a LAN device (or a run container on the bridge) reaches a fresh master
-  before the owner and sets the password. Fix idea: one-time setup code printed in the master log / data dir, or
-  setup only from loopback/trusted addresses.
+- **G6 First-run setup is unauthenticated — fixed (task 239).** `POST /auth/setup` now needs a one-time setup code
+  (80 bits, printed in the master log at startup while no password exists, or `VIBEM_SETUP_CODE`); a LAN device or run
+  container that reaches a fresh master first gets 403, and code guesses share the login rate limit. Tests:
+  `auth.test.ts` (403 without the code, rate limit), `app.test.ts` (log line).
 - **G7 Redaction pattern coverage — patterns fixed (task 240), node side open.** `SECRET_PATTERNS` now also covers
   JWTs, PEM private keys, 40-hex tokens next to a token-ish key or the `token` auth scheme (plain git SHAs stay),
   passwords in URLs and `*_TOKEN=`/`*_SECRET=`/`*_PASSWORD=`/`*_API_KEY=` assignments (`redact.test.ts`, task 240

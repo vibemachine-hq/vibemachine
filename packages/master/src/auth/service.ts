@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Repositories, SessionRecord } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { TrustedNetworks } from './network.js';
@@ -22,6 +22,11 @@ export interface AuthServiceOptions {
   sessionMaxAgeMs?: number;
   /** Client networks that are the owner without a password (SPEC §12 trusted networks). */
   trustedCidrs?: readonly string[];
+  /**
+   * One-time first-run setup code (`VIBEM_SETUP_CODE`); generated when absent. Required by `setup` so a LAN device or
+   * run container cannot claim a fresh master before the owner (SPEC §12, task 239).
+   */
+  setupCode?: string;
 }
 
 export interface ClientInfo {
@@ -33,6 +38,20 @@ export interface NewSession {
   /** Cookie value; only its SHA-256 is stored. */
   secret: string;
   session: SessionRecord;
+}
+
+/** Alphabet of generated setup codes: Crockford base32 (no I, L, O, U — nothing to misread in a log). */
+const SETUP_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+/** A fresh setup code: 16 base32 characters (80 bits) in groups of four, e.g. `7KQ2-M9XD-…`. */
+export function generateSetupCode(): string {
+  const chars = [...randomBytes(16)].map((b) => SETUP_CODE_ALPHABET[b & 31]).join('');
+  return chars.match(/.{4}/g)!.join('-');
+}
+
+/** Codes compare case-insensitively, ignoring spaces and dashes (people retype them from a log). */
+export function normalizeSetupCode(code: string): string {
+  return code.replace(/[\s-]+/g, '').toUpperCase();
 }
 
 /** SHA-256 hex of a session/token secret (high-entropy secrets need no slow hash). */
@@ -49,6 +68,9 @@ export class AuthService {
   readonly sessionTtlMs: number;
   readonly sessionMaxAgeMs: number;
   private readonly trusted: TrustedNetworks;
+  /** The current one-time setup code (normalised); meaningless once a password exists. */
+  private readonly setupCodeValue: string;
+  readonly setupCodeGenerated: boolean;
   /** Logins are serialised per process so parallel guesses cannot outrun the failure counter. */
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -60,7 +82,13 @@ export class AuthService {
     this.sessionTtlMs = opts.sessionTtlMs ?? SESSION_TTL_MS;
     this.sessionMaxAgeMs = opts.sessionMaxAgeMs ?? SESSION_MAX_AGE_MS;
     this.trusted = new TrustedNetworks(opts.trustedCidrs ?? []);
+    this.setupCodeGenerated = !opts.setupCode;
+    this.setupCodeDisplay = opts.setupCode ?? generateSetupCode();
+    this.setupCodeValue = normalizeSetupCode(this.setupCodeDisplay);
   }
+
+  /** The setup code as printed in the startup log (only shown while setup is pending). */
+  readonly setupCodeDisplay: string;
 
   /** Seconds until an expiry on the service clock (the cookie's Max-Age). */
   secondsUntil(expiresAt: string): number {
@@ -77,12 +105,31 @@ export class AuthService {
   }
 
   /** First-run setup: sets the password if none exists yet and opens a session. */
-  async setup(password: string, client: ClientInfo): Promise<NewSession> {
+  async setup(password: string, setupCode: string, client: ClientInfo): Promise<NewSession> {
     if (!this.setupRequired()) throw HttpError.conflict('owner password is already set');
+    // Wrong codes count as failed logins of the client, so the code cannot be brute-forced either.
+    const decision = this.limiter.check(client.ip);
+    if (!decision.allowed) {
+      throw new HttpError(429, 'rate_limited', 'too many failed attempts; try again later', {
+        retry_after_s: decision.retryAfterS,
+      });
+    }
+    if (!this.setupCodeMatches(setupCode)) {
+      this.limiter.fail(client.ip);
+      throw new HttpError(403, 'forbidden', 'wrong or missing setup code (printed in the master log at startup)', {
+        reason: 'setup_code',
+      });
+    }
     const hash = await this.hasher.hash(password);
     // A concurrent setup may have won while hashing; the insert only succeeds once.
     if (!this.repos.owner.initialize(hash)) throw HttpError.conflict('owner password is already set');
     return this.openSession(client);
+  }
+
+  private setupCodeMatches(code: string): boolean {
+    const a = createHash('sha256').update(normalizeSetupCode(code)).digest();
+    const b = createHash('sha256').update(this.setupCodeValue).digest();
+    return timingSafeEqual(a, b);
   }
 
   async login(password: string, client: ClientInfo): Promise<NewSession> {

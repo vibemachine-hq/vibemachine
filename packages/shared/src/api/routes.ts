@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Account } from '../schemas/account.js';
-import { AuthMe, AuthPasswordBody } from '../schemas/auth.js';
+import { AuthMe, AuthPasswordBody, AuthSetupBody } from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, Ulid } from '../schemas/common.js';
 import { described } from '../schemas/registry.js';
 import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
@@ -120,10 +120,11 @@ export const routes = defineRoutes({
   authSetup: {
     method: 'POST',
     path: '/auth/setup',
-    summary: 'First-run setup: set the owner password and log in (409 once a password exists)',
+    summary:
+      'First-run setup: set the owner password and log in; needs the one-time setup code from the master log (403 without it, 409 once a password exists)',
     tags: ['auth'],
     scopes: [PUBLIC],
-    body: AuthPasswordBody,
+    body: AuthSetupBody,
     response: AuthMe,
     status: 201,
   },

@@ -5,7 +5,7 @@ import { main } from '../src/index.js';
 import { Context, describeError } from '../src/context.js';
 import { ApiError } from '@vibem/shared';
 import { fakeIO } from './io.js';
-import { startTestMaster, type TestMaster } from './master.js';
+import { startTestMaster, TEST_SETUP_CODE, type TestMaster } from './master.js';
 
 let m: TestMaster;
 beforeAll(async () => {
@@ -63,7 +63,7 @@ describe('vibem login / logout', () => {
     const setup = await fetch(`${m.url}/api/v1/auth/setup`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ password: 'correct horse battery staple' }),
+      body: JSON.stringify({ password: 'correct horse battery staple', setup_code: TEST_SETUP_CODE }),
     });
     expect(setup.status).toBe(201);
 

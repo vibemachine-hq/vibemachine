@@ -9,6 +9,9 @@ import { FakeGitProvider } from '../../master/src/git/index.js';
 import { memoryDb } from '../../master/test/db.js';
 import { freeTestPort } from '../../master/test/ports.js';
 
+/** First-run setup code of every test master (task 239). */
+export const TEST_SETUP_CODE = 'TEST-SETUP-CODE-0001';
+
 export interface TestMaster {
   url: string;
   app: Awaited<ReturnType<typeof buildApp>>;
@@ -24,7 +27,7 @@ export async function startTestMaster(): Promise<TestMaster> {
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner', name: 'test owner' }).secret;
   const app = await buildApp({
-    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_SETUP_CODE: TEST_SETUP_CODE }),
     logger: createLogger({ level: 'silent', redactor: new Redactor() }),
     db,
     tokens,

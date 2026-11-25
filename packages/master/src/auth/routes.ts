@@ -1,5 +1,6 @@
 import cookie from '@fastify/cookie';
-import { AuthPasswordBody, type AuthMe, type OkResponse } from '@vibem/shared';
+import type { ZodType } from 'zod';
+import { AuthPasswordBody, AuthSetupBody, type AuthMe, type OkResponse } from '@vibem/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiToken } from '@vibem/shared';
 import type { SessionRecord } from '../db/index.js';
@@ -112,21 +113,23 @@ export async function registerAuth(
   api.get('/auth/me', async (request): Promise<AuthMe> => me(request.principal));
 
   api.post('/auth/setup', async (request, reply): Promise<AuthMe> => {
-    const { password } = parseBody(request.body);
-    const result = startSession(request, reply, await auth.setup(password, client(request)));
-    reply.status(201);
-    return result;
+    const { password, setup_code } = parseBody(request.body, AuthSetupBody);
+    try {
+      const result = startSession(request, reply, await auth.setup(password, setup_code, client(request)));
+      reply.status(201);
+      return result;
+    } catch (err) {
+      retryAfter(reply, err);
+      throw err;
+    }
   });
 
   api.post('/auth/login', async (request, reply): Promise<AuthMe> => {
-    const { password } = parseBody(request.body);
+    const { password } = parseBody(request.body, AuthPasswordBody);
     try {
       return startSession(request, reply, await auth.login(password, client(request)));
     } catch (err) {
-      const retry = (err as HttpError).details as { retry_after_s?: number } | undefined;
-      if (err instanceof HttpError && err.statusCode === 429 && retry?.retry_after_s) {
-        reply.header('retry-after', String(retry.retry_after_s));
-      }
+      retryAfter(reply, err);
       throw err;
     }
   });
@@ -145,8 +148,16 @@ function client(request: FastifyRequest) {
   return { ip: request.ip, userAgent: request.headers['user-agent'] };
 }
 
-function parseBody(body: unknown) {
-  const res = AuthPasswordBody.safeParse(body ?? {});
+/** `Retry-After` for a rate-limited setup/login. */
+function retryAfter(reply: FastifyReply, err: unknown): void {
+  const retry = (err as HttpError).details as { retry_after_s?: number } | undefined;
+  if (err instanceof HttpError && err.statusCode === 429 && retry?.retry_after_s) {
+    reply.header('retry-after', String(retry.retry_after_s));
+  }
+}
+
+function parseBody<T>(body: unknown, schema: ZodType<T>): T {
+  const res = schema.safeParse(body ?? {});
   if (!res.success) {
     // Never echo the input: it is a password.
     const issues = res.error.issues.map((i) => ({ path: i.path.map(String).join('.'), message: i.message }));

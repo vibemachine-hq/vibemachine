@@ -5,6 +5,9 @@ import { pino } from 'pino';
 import { buildApp } from './app.js';
 import { loadEnv } from './env.js';
 import { HttpError } from './errors.js';
+import { createLogger } from './logger.js';
+import { Redactor } from './redact.js';
+import { memoryDb } from '../test/db.js';
 
 let app: FastifyInstance | undefined;
 afterEach(async () => {
@@ -74,6 +77,32 @@ describe('master app', () => {
     expect(out).toContain('token=[REDACTED]');
     expect(out).toContain('topics=x');
     expect(out).not.toContain('plain-opaque-value');
+  });
+
+  it('prints a generated setup code while setup is pending, never a configured one (task 239)', async () => {
+    const capture = async (vars: Record<string, string>) => {
+      const lines: string[] = [];
+      const destination = new Writable({
+        write(chunk: Buffer, _enc, cb) {
+          lines.push(chunk.toString());
+          cb();
+        },
+      });
+      const db = memoryDb();
+      const a = await buildApp({
+        env: loadEnv({ VIBEM_ROLE: 'master', ...vars }),
+        logger: createLogger({ level: 'info', redactor: new Redactor(), destination }),
+        db,
+      });
+      await a.close();
+      db.close();
+      return lines.join('');
+    };
+    const generated = await capture({});
+    expect(generated).toMatch(/first-run setup pending: setup code [0-9A-Z]{4}(-[0-9A-Z]{4}){3} /);
+    const configured = await capture({ VIBEM_SETUP_CODE: 'configured-code-4242' });
+    expect(configured).toContain('VIBEM_SETUP_CODE');
+    expect(configured).not.toContain('configured-code-4242');
   });
 
   it('uses the error format for unknown routes', async () => {

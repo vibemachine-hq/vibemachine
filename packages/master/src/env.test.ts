@@ -89,6 +89,12 @@ describe('loadEnv', () => {
     expect(env.trustedProxies).toEqual(['172.17.0.0/16']);
   });
 
+  it('reads VIBEM_SETUP_CODE and refuses short codes (task 239)', () => {
+    expect(loadEnv({}).setupCode).toBeUndefined();
+    expect(loadEnv({ VIBEM_SETUP_CODE: ' abcd-efgh-jkmn ' }).setupCode).toBe('abcd-efgh-jkmn');
+    expect(() => loadEnv({ VIBEM_SETUP_CODE: 'short-code' })).toThrow(/VIBEM_SETUP_CODE/);
+  });
+
   it('refuses subnets in VIBEM_TRUSTED_CIDRS at startup (decision 40, task 225)', () => {
     try {
       loadEnv({ VIBEM_TRUSTED_CIDRS: '10.0.1.0/24,fd00::/8,10.0.0.1' });

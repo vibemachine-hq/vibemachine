@@ -517,7 +517,10 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
 
 ## 12. Security
 - Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax; only its hash is stored). The password
-  is set on first run (`POST /auth/setup`, allowed only while none exists). **Login is always required** (owner
+  is set on first run (`POST /auth/setup {password, setup_code}`, allowed only while none exists). The **one-time
+  setup code** (16 base32 characters, printed as a warning in the master log on every start while no password exists, or
+  fixed with `VIBEM_SETUP_CODE`) is required, so a LAN device or run container cannot claim a fresh master first
+  (wrong code → 403, guesses rate limited like logins; task 239). **Login is always required** (owner
   decision 40, task 225): sessions use a **48 h sliding expiry** — every request within 48 h of the last activity
   extends it and the cookie is re-issued with a Max-Age matching the new server-side expiry, so daily use never asks
   for the password; 48 h without activity → login — with an **absolute maximum of 30 days** after the login (the

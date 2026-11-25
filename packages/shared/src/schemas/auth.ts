@@ -16,6 +16,21 @@ export const AuthPasswordBody = named(
 );
 export type AuthPasswordBody = z.input<typeof AuthPasswordBody>;
 
+/**
+ * `POST /auth/setup` (first run): the password plus the one-time setup code the master prints to its log at startup
+ * (or `VIBEM_SETUP_CODE`), so whoever reaches a fresh master first cannot claim it (SPEC §12, task 239).
+ */
+export const AuthSetupBody = named(
+  'AuthSetupBody',
+  z.object({
+    password: z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH),
+    /** Case-insensitive; spaces and dashes are ignored. */
+    setup_code: z.string().max(128),
+  }),
+  'Owner password and the one-time setup code from the master log',
+);
+export type AuthSetupBody = z.input<typeof AuthSetupBody>;
+
 /** How the caller is authenticated: owner session cookie, trusted network (task 11) or API token (task 12). */
 export const AUTH_METHODS = ['session', 'trusted', 'token'] as const;
 export const AuthMethod = named('AuthMethod', z.enum(AUTH_METHODS));

@@ -17,13 +17,20 @@ const fakeHasher: PasswordHasher = {
 };
 
 const PASSWORD = 'correct horse battery';
+const SETUP_CODE = 'TEST-SETUP-CODE-0001';
 let mdb: MasterDatabase;
 let app: FastifyInstance | undefined;
 let clock: number;
 
 async function make(limiter?: LoginRateLimiter): Promise<FastifyInstance> {
   const now = () => clock;
-  const auth = new AuthService({ repos: mdb.repos, hasher: fakeHasher, now, ...(limiter ? { limiter } : {}) });
+  const auth = new AuthService({
+    repos: mdb.repos,
+    hasher: fakeHasher,
+    now,
+    setupCode: SETUP_CODE,
+    ...(limiter ? { limiter } : {}),
+  });
   app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master' }),
     logger: pino({ level: 'silent' }),
@@ -77,7 +84,7 @@ describe('first-run setup', () => {
       expires_at: null,
     });
 
-    const res = await post('/auth/setup', { password: PASSWORD });
+    const res = await post('/auth/setup', { password: PASSWORD, setup_code: SETUP_CODE });
     expect(res.statusCode).toBe(201);
     expect(res.json()).toMatchObject({ setup_required: false, authenticated: true, via: 'session', scope: 'owner' });
     const c = sessionCookie(res);
@@ -92,8 +99,8 @@ describe('first-run setup', () => {
 
   it('refuses a second setup (409) and does not change the password', async () => {
     await make();
-    await post('/auth/setup', { password: PASSWORD });
-    const res = await post('/auth/setup', { password: 'attacker password' });
+    await post('/auth/setup', { password: PASSWORD, setup_code: SETUP_CODE });
+    const res = await post('/auth/setup', { password: 'attacker password', setup_code: SETUP_CODE });
     expect(res.statusCode).toBe(409);
     expect(res.json().error.code).toBe('conflict');
     expect(sessionCookie(res)).toBeUndefined();
@@ -103,21 +110,61 @@ describe('first-run setup', () => {
   it('only one of two concurrent setups wins', async () => {
     await make();
     const [a, b] = await Promise.all([
-      post('/auth/setup', { password: 'password-a' }),
-      post('/auth/setup', { password: 'password-b' }),
+      post('/auth/setup', { password: 'password-a', setup_code: SETUP_CODE }),
+      post('/auth/setup', { password: 'password-b', setup_code: SETUP_CODE }),
     ]);
     expect([a.statusCode, b.statusCode].sort()).toEqual([201, 409]);
   });
 
   it('validates the password without echoing it', async () => {
     await make();
-    const res = await post('/auth/setup', { password: 'shrt123' });
+    const res = await post('/auth/setup', { password: 'shrt123', setup_code: SETUP_CODE });
     expect(res.statusCode).toBe(400);
     expect(res.json().error.code).toBe('validation_failed');
     expect(res.body).not.toContain('shrt123');
     expect((await post('/auth/setup', {})).statusCode).toBe(400);
     expect((await post('/auth/setup')).statusCode).toBe(400);
     expect(mdb.repos.owner.get()).toBeUndefined();
+  });
+
+  it('refuses setup without the right setup code (403) and leaves the master unclaimed (task 239)', async () => {
+    await make();
+    const missing = await post('/auth/setup', { password: 'attacker-pass-123' });
+    expect(missing.statusCode).toBe(400);
+    const wrong = await post('/auth/setup', { password: 'attacker-pass-123', setup_code: 'AAAA-BBBB-CCCC-DDDD' });
+    expect(wrong.statusCode).toBe(403);
+    expect(wrong.json().error).toMatchObject({ code: 'forbidden', details: { reason: 'setup_code' } });
+    expect(wrong.body).not.toContain(SETUP_CODE);
+    expect(sessionCookie(wrong)).toBeUndefined();
+    expect(mdb.repos.owner.get()).toBeUndefined();
+    expect((await me()).json().setup_required).toBe(true);
+    // Retyped from the log: lower case, spaces instead of dashes.
+    const ok = await post('/auth/setup', { password: PASSWORD, setup_code: ' test setup code 0001 ' });
+    expect(ok.statusCode).toBe(201);
+  });
+
+  it('rate limits setup-code guesses per client (429)', async () => {
+    await make(new LoginRateLimiter({ maxFailures: 2, now: () => clock }));
+    const guess = () => post('/auth/setup', { password: PASSWORD, setup_code: 'WRONG-CODE-0000' });
+    expect((await guess()).statusCode).toBe(403);
+    expect((await guess()).statusCode).toBe(403);
+    const limited = await guess();
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers['retry-after']).toBeDefined();
+    // Even the right code waits: the limit is per client, not per guess.
+    expect((await post('/auth/setup', { password: PASSWORD, setup_code: SETUP_CODE })).statusCode).toBe(429);
+    expect(
+      (await post('/auth/setup', { password: PASSWORD, setup_code: SETUP_CODE }, undefined, '10.0.0.6')).statusCode,
+    ).toBe(201);
+  });
+
+  it('generates a readable 80-bit code when none is configured', () => {
+    const a = new AuthService({ repos: mdb.repos });
+    const b = new AuthService({ repos: mdb.repos });
+    expect(a.setupCodeGenerated).toBe(true);
+    expect(a.setupCodeDisplay).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){3}$/);
+    expect(a.setupCodeDisplay).not.toBe(b.setupCodeDisplay);
+    expect(new AuthService({ repos: mdb.repos, setupCode: 'my-own-code-123' }).setupCodeGenerated).toBe(false);
   });
 
   it('login before setup answers 409 setup_required', async () => {
@@ -131,7 +178,7 @@ describe('first-run setup', () => {
 describe('login and logout', () => {
   beforeEach(async () => {
     await make();
-    await post('/auth/setup', { password: PASSWORD });
+    await post('/auth/setup', { password: PASSWORD, setup_code: SETUP_CODE });
   });
 
   it('logs in with the right password and sets a fresh session cookie', async () => {
@@ -228,7 +275,7 @@ describe('login and logout', () => {
 describe('login rate limiting', () => {
   beforeEach(async () => {
     await make(new LoginRateLimiter({ maxFailures: 3, windowMs: 60_000, now: () => clock }));
-    await post('/auth/setup', { password: PASSWORD });
+    await post('/auth/setup', { password: PASSWORD, setup_code: SETUP_CODE });
   });
 
   it('blocks an IP after repeated failures, even with the right password, until the window passes', async () => {

@@ -186,7 +186,24 @@ export async function buildApp({
 
   let openApi: OpenApiDocument | undefined;
   const authService =
-    auth ?? (db ? new AuthService({ repos: db.repos, now, trustedCidrs: env.trustedCidrs }) : undefined);
+    auth ??
+    (db
+      ? new AuthService({
+          repos: db.repos,
+          now,
+          trustedCidrs: env.trustedCidrs,
+          ...(env.setupCode ? { setupCode: env.setupCode } : {}),
+        })
+      : undefined);
+  if (authService?.setupRequired()) {
+    // A fresh master can only be claimed with this code (task 239); it is printed once per start, never a configured one.
+    if (authService.setupCodeGenerated) {
+      app.log.warn(
+        `first-run setup pending: setup code ${authService.setupCodeDisplay} ` +
+          '(POST /api/v1/auth/setup {password, setup_code}; a new code is generated on every start until setup)',
+      );
+    } else app.log.warn('first-run setup pending: use the setup code from VIBEM_SETUP_CODE');
+  }
   const tokenService = tokens ?? (db ? new TokenService({ repos: db.repos, now }) : undefined);
   const bus =
     events ?? (db ? new EventBus({ repos: db.repos, now, redactor, transaction: db.transaction }) : undefined);

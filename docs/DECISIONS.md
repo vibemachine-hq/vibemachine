@@ -443,3 +443,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   helper scoped to `GitCredentials.origin`). External http(s) remotes (public upstreams) stay usable by controllers —
   they simply get no credentials. ssh remotes are accepted by the API but not usable on nodes yet (node allows
   http/https only); enabling ssh needs per-node key management (later task if needed).
+- 2026-11-25 (task 239): first-run setup needs a **one-time setup code** instead of being restricted to loopback/trusted
+  addresses: in compose the owner's browser arrives through the Docker port mapping (never loopback) and trusted
+  addresses are off by default, so an address rule would either lock the owner out or protect nothing. The code is
+  generated per start (Crockford base32, 4×4, ~80 bits) and printed as a `warn` log line (`docker compose logs`) while no
+  password exists; `VIBEM_SETUP_CODE` fixes it for scripted installs/tests (≥ 12 characters, never logged). Matching
+  ignores case, spaces and dashes; wrong codes count against the per-IP login limiter. The M4 setup screen needs a
+  setup-code field.

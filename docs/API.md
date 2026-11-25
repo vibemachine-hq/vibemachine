@@ -318,7 +318,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | POST | /history/undo `{actor, since, until?, dry_run? (default true)}` → `{dry_run, items:[{entity, entity_id, action: revert\|delete\|skip, to_version?, reason?, applied}]}` | O C(global) | `vibem history undo --actor A --since <iso\|10m\|2h\|1d> [--until …] [--apply]` (preview unless `--apply`) |
 | GET | /metrics (Prometheus text 0.0.4: HTTP requests/latency by route template, tasks and runs by status, usage tokens/cost by provider+model, outbox last seq + lag per consumer, process uptime/RSS) | O C(global) | — |
 | GET | /auth/me → `{setup_required, authenticated, via, scope, expires_at}` | any | `vibem status` |
-| POST | /auth/setup `{password}` (first run only, 409 afterwards) · /auth/login `{password}` (rate limited, 429) · /auth/logout — set/clear the `vibem_session` cookie | any | `vibem login` |
+| POST | /auth/setup `{password, setup_code}` (first run only, 409 afterwards; the one-time code from the master log or `VIBEM_SETUP_CODE`, wrong code → 403 `forbidden` `{reason: setup_code}`, rate limited → 429) · /auth/login `{password}` (rate limited, 429) · /auth/logout — set/clear the `vibem_session` cookie | any | `vibem login` |
 | POST | /push/subscribe | O | — |
 
 - Search (task 28): FTS5 over tasks (key, title, description, acceptance, labels), inbox items (title, context,

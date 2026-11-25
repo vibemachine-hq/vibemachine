@@ -23,6 +23,8 @@ const PROXY = '172.20.0.2';
 let mdb: MasterDatabase;
 let app: FastifyInstance | undefined;
 
+const SETUP_CODE = 'TEST-SETUP-CODE-0001';
+
 async function make(vars: Record<string, string> = {}): Promise<FastifyInstance> {
   const env = loadEnv({
     VIBEM_ROLE: 'master',
@@ -35,6 +37,7 @@ async function make(vars: Record<string, string> = {}): Promise<FastifyInstance>
     hasher: fakeHasher,
     trustedCidrs: env.trustedCidrs,
     limiter: new LoginRateLimiter({ maxFailures: 2 }),
+    setupCode: SETUP_CODE,
   });
   app = await buildApp({ env, logger: pino({ level: 'silent' }), db: mdb, auth });
   return app;
@@ -114,7 +117,7 @@ describe('trusted addresses auto-login', () => {
     const setup = await app!.inject({
       method: 'POST',
       url: '/api/v1/auth/setup',
-      payload: { password: 'correct horse battery' },
+      payload: { password: 'correct horse battery', setup_code: SETUP_CODE },
       remoteAddress: '10.0.1.42',
     });
     const cookie = setup.cookies.find((c) => c.name === SESSION_COOKIE)?.value;
@@ -131,7 +134,11 @@ describe('trusted addresses auto-login', () => {
 
   it('rate limits by the forwarded client address, not by the proxy', async () => {
     await make();
-    await app!.inject({ method: 'POST', url: '/api/v1/auth/setup', payload: { password: 'correct horse battery' } });
+    await app!.inject({
+      method: 'POST',
+      url: '/api/v1/auth/setup',
+      payload: { password: 'correct horse battery', setup_code: SETUP_CODE },
+    });
     const login = (xff: string) =>
       app!.inject({
         method: 'POST',
@@ -151,7 +158,7 @@ describe('trusted addresses auto-login', () => {
     const res = await app!.inject({
       method: 'POST',
       url: '/api/v1/auth/setup',
-      payload: { password: 'correct horse battery' },
+      payload: { password: 'correct horse battery', setup_code: SETUP_CODE },
       remoteAddress: PROXY,
       headers: { 'x-forwarded-for': '8.8.4.4', 'x-forwarded-proto': 'https' },
     });
