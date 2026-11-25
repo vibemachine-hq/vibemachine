@@ -1,0 +1,694 @@
+// Task, next, handoff/assume, milestone, request and history commands (task 195, API.md "Tasks and milestones",
+// "Global" → history).
+import {
+  formatTaskNext,
+  TASK_ACTIONS,
+  type HistoryEntity,
+  type HistoryEntry,
+  type MilestoneView,
+  type Task,
+  type TaskAction,
+} from '@vibem/shared';
+import { UsageError, type Command, type OptionSpec } from '../command.js';
+import type { Context } from '../context.js';
+import { clean, detail, line, oneLine } from '../output.js';
+
+/** `prefix + value`, or nothing when the value is missing (projected `--fields` items, nullable fields). */
+const pre = (prefix: string, value: unknown) =>
+  value === undefined || value === null || value === '' ? undefined : `${prefix}${clean(value)}`;
+
+const taskLine = (t: Task) =>
+  line(
+    t.key,
+    t.status,
+    pre('P', t.priority),
+    t.type,
+    t.title !== undefined ? oneLine(t.title, 80) : undefined,
+    t.labels?.length ? `#${t.labels.join(',')}` : undefined,
+    t.status === 'waiting' ? pre('waiting on ', t.waiting_on) : undefined,
+  );
+const taskDetail = (t: Task) =>
+  detail([
+    ['task', `${t.key} ${t.title}`],
+    ['id', t.id],
+    ['status', t.status],
+    ['type', t.type],
+    ['priority', t.priority],
+    ['mode', t.mode],
+    ['source', t.source],
+    ['labels', t.labels],
+    ['milestone', t.milestone_id],
+    ['parent', t.parent_id],
+    ['depends on', t.depends_on],
+    ['waiting on', t.waiting_on],
+    ['owner review', t.owner_review ? 'yes' : ''],
+    ['attempts', `${t.attempts} of ${t.max_attempts}`],
+    ['requirements', Object.keys(t.requirements ?? {}).length ? t.requirements : undefined],
+    ['model override', Object.keys(t.model_override ?? {}).length ? t.model_override : undefined],
+    ['version', t.version],
+    ['created', `${t.created_at} by ${t.created_by}`],
+    ['started', t.started_at],
+    ['done', t.done_at],
+    ['description', t.description],
+    ['acceptance', t.acceptance?.length ? t.acceptance.map((a) => `- ${a}`).join('\n') : undefined],
+    ['handoff', t.handoff],
+    ['assumptions', t.assumptions?.length ? t.assumptions.map((a) => `- ${a}`).join('\n') : undefined],
+  ]);
+
+const milestoneLine = (m: MilestoneView) =>
+  line(
+    m.key,
+    m.status,
+    m.progress ? `${m.progress.done}/${m.progress.total - m.progress.cancelled} done` : undefined,
+    m.title !== undefined ? oneLine(m.title, 80) : undefined,
+    m.checked ? 'checked' : undefined,
+  );
+const milestoneDetail = (m: MilestoneView) =>
+  detail([
+    ['milestone', `${m.key} ${m.title}`],
+    ['id', m.id],
+    ['status', m.status],
+    ['order', m.order],
+    [
+      'progress',
+      `${m.progress.done} done, ${m.progress.open} open, ${m.progress.cancelled} cancelled (${m.progress.total} total)`,
+    ],
+    ['checked', m.checked ? line(m.checked.at, `by ${m.checked.by}`, m.checked.note ?? '') : undefined],
+    ['version', m.version],
+    ['acceptance', m.acceptance.length ? m.acceptance.map((a) => `- ${a}`).join('\n') : undefined],
+  ]);
+
+const historyLine = (h: HistoryEntry) => line(pre('v', h.version), h.op, h.actor, h.at, pre('event ', h.event_seq));
+
+/** `-` reads stdin, `@file` reads a file, anything else is the text itself. */
+async function textArg(ctx: Context, value: string | undefined): Promise<string | undefined> {
+  if (value === undefined) return undefined;
+  if (value === '-') return (await ctx.io.readStdin()).replace(/\r?\n$/, '');
+  if (value.startsWith('@')) return ctx.io.readFile(value.slice(1));
+  return value;
+}
+
+/** Repeatable, comma-separated values (`--dep SM-1,SM-2 --dep SM-3`). */
+function listOpt(ctx: Context, name: string): string[] {
+  return ctx
+    .strs(name)
+    .flatMap((v) => v.split(','))
+    .map((v) => v.trim())
+    .filter(Boolean);
+}
+
+function intOpt(ctx: Context, name: string, min?: number, max?: number): number | undefined {
+  return ctx.int(name, { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) });
+}
+
+function oneOf<T extends string>(ctx: Context, name: string, allowed: readonly T[]): T | undefined {
+  const v = ctx.str(name);
+  if (v === undefined) return undefined;
+  if (!(allowed as readonly string[]).includes(v)) {
+    throw new UsageError(`--${name} must be one of ${allowed.join('|')}`, ctx.command);
+  }
+  return v as T;
+}
+
+const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
+const MILESTONE_KEY = /^M\d+$/;
+
+/** Milestone ULID from a key (`M1`) or ULID; `none` → null (detach). */
+async function milestoneId(ctx: Context, project: () => Promise<string>, value: string): Promise<string | null> {
+  if (value === 'none') return null;
+  if (ULID.test(value)) return value;
+  if (!MILESTONE_KEY.test(value)) throw new UsageError('--milestone takes a key (M1), a ULID or none', ctx.command);
+  const m = await ctx.call('getMilestone', { params: { id: await project(), mid: value } });
+  return m.id;
+}
+
+const projectOpt = {
+  type: 'string',
+  short: 'p',
+  value: '<slug>',
+  description: 'project (default $VIBEM_PROJECT)',
+} as const;
+
+const TYPES = ['feature', 'bug', 'chore', 'research', 'test', 'merge', 'request'] as const;
+const MODES = ['dev', 'test', 'any'] as const;
+
+/** Fields shared by `task add` and `task set`. */
+const taskFieldOptions: Record<string, OptionSpec> = {
+  description: { type: 'string', short: 'd', value: '<text|-|@file>', description: 'description' },
+  acc: { type: 'string', multiple: true, value: '<text>', description: 'acceptance criterion (repeatable)' },
+  dep: { type: 'string', multiple: true, value: '<KEY,…>', description: 'depends on these tasks (repeatable)' },
+  type: { type: 'string', value: `<${TYPES.join('|')}>`, description: 'task type' },
+  priority: { type: 'string', value: '<0-3>', description: 'priority (0 = urgent)' },
+  label: { type: 'string', multiple: true, value: '<label,…>', description: 'labels (repeatable)' },
+  mode: { type: 'string', value: '<dev|test|any>', description: 'which runs may take it' },
+  milestone: { type: 'string', value: '<M1|ulid>', description: 'milestone' },
+  parent: { type: 'string', value: '<KEY>', description: 'parent task' },
+  'owner-review': { type: 'boolean', description: 'the owner approves after verification' },
+  'max-attempts': { type: 'string', value: '<n>', description: 'attempts before the task blocks' },
+};
+
+/** Body fields from the shared task options (only the given ones). */
+async function taskFields(ctx: Context, project: () => Promise<string>): Promise<Record<string, unknown>> {
+  const body: Record<string, unknown> = {};
+  const description = await textArg(ctx, ctx.str('description'));
+  if (description !== undefined) body.description = description;
+  if (ctx.strs('acc').length) body.acceptance = ctx.strs('acc');
+  if (ctx.strs('dep').length) body.depends_on = listOpt(ctx, 'dep');
+  const type = oneOf(ctx, 'type', TYPES);
+  if (type) body.type = type;
+  const priority = intOpt(ctx, 'priority', 0, 3);
+  if (priority !== undefined) body.priority = priority;
+  if (ctx.strs('label').length) body.labels = listOpt(ctx, 'label');
+  const mode = oneOf(ctx, 'mode', MODES);
+  if (mode) body.mode = mode;
+  const milestone = ctx.str('milestone');
+  if (milestone !== undefined) body.milestone_id = await milestoneId(ctx, project, milestone);
+  const parent = ctx.str('parent');
+  if (parent !== undefined) body.parent_id = parent === 'none' ? null : parent;
+  if (ctx.flag('owner-review')) body.owner_review = true;
+  if (ctx.flag('no-owner-review')) body.owner_review = false;
+  const maxAttempts = intOpt(ctx, 'max-attempts', 1);
+  if (maxAttempts !== undefined) body.max_attempts = maxAttempts;
+  return body;
+}
+
+const ACTION_OPS = {
+  start: 'startTask',
+  review: 'reviewTask',
+  verify: 'verifyTask',
+  done: 'completeTask',
+  reject: 'rejectTask',
+  block: 'blockTask',
+  reopen: 'reopenTask',
+  cancel: 'cancelTask',
+} as const satisfies Record<TaskAction, string>;
+const ACTION_SUMMARY: Record<TaskAction, string> = {
+  start: 'ready → in_progress',
+  review: 'in_progress → review (dev claims done)',
+  verify: 'review → done, or verified when owner review is on (test passed)',
+  done: 'mark done',
+  reject: 'back to ready with the note as handoff, attempts+1 (test failed)',
+  block: 'block the task (the note becomes the inbox context)',
+  reopen: 'back to ready',
+  cancel: 'cancel the task',
+};
+
+const taskActions = TASK_ACTIONS.map((action): Command => ({
+  path: ['task', action],
+  summary: ACTION_SUMMARY[action],
+  args: [{ name: 'key', required: true }],
+  write: true,
+  options: { message: { type: 'string', short: 'm', value: '<note|-|@file>', description: 'note' } },
+  async run(ctx) {
+    const note = await textArg(ctx, ctx.str('message'));
+    // Every action op shares params, body and response; one member keeps the generic call cheap to type-check.
+    const op = ACTION_OPS[action] as 'startTask';
+    const t = await ctx.call(op, {
+      params: { id: ctx.arg('key') as string },
+      body: note !== undefined ? { note } : {},
+    });
+    ctx.print(t, () => [taskLine(t)]);
+  },
+}));
+
+/** `vibem handoff|assume <key> <text>` */
+const textCommand = (name: 'handoff' | 'assume', summary: string): Command => ({
+  path: [name],
+  summary,
+  args: [
+    { name: 'key', required: true },
+    { name: 'text', required: true },
+  ],
+  write: true,
+  async run(ctx) {
+    const text = (await textArg(ctx, ctx.arg('text'))) as string;
+    if (!text.trim()) throw new UsageError('empty text', ctx.command);
+    const t = await ctx.call(name === 'handoff' ? 'writeHandoff' : 'addAssumption', {
+      params: { id: ctx.arg('key') as string },
+      body: { text },
+    });
+    ctx.print(t, () => [
+      name === 'handoff'
+        ? `handoff saved  ${taskLine(t)}`
+        : `assumption ${t.assumptions.length} recorded  ${taskLine(t)}`,
+    ]);
+  },
+});
+
+/** Bulk body: `{ops: […]}` or a bare array of ops; create ops get `project_id` from `--project` (slugs resolved). */
+async function bulkOps(ctx: Context): Promise<Record<string, unknown>[]> {
+  const file = ctx.str('file');
+  const raw = file && file !== '-' ? await ctx.io.readFile(file) : await ctx.io.readStdin();
+  if (!raw.trim()) throw new UsageError('empty body: pipe JSON on stdin or use -f <file>', ctx.command);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new UsageError(`body is not JSON: ${(err as Error).message}`, ctx.command);
+  }
+  const ops = Array.isArray(parsed) ? parsed : (parsed as { ops?: unknown } | null)?.ops;
+  if (!Array.isArray(ops) || ops.some((o) => typeof o !== 'object' || o === null || Array.isArray(o))) {
+    throw new UsageError('body must be {"ops": [...]} or an array of ops', ctx.command);
+  }
+  const ids = new Map<string, string>();
+  const projectUlid = async (ref: string) => {
+    if (ULID.test(ref)) return ref;
+    let id = ids.get(ref);
+    if (!id) {
+      id = (await ctx.call('getProject', { params: { id: ref } })).id;
+      ids.set(ref, id);
+    }
+    return id;
+  };
+  const fallback = ctx.str('project') ?? ctx.settings.project;
+  const out: Record<string, unknown>[] = [];
+  for (const op of ops as Record<string, unknown>[]) {
+    if (op.op === 'create') {
+      const ref = typeof op.project_id === 'string' ? op.project_id : fallback;
+      if (!ref) throw new UsageError('create ops need project_id or --project', ctx.command);
+      out.push({ ...op, project_id: await projectUlid(ref) });
+    } else {
+      out.push(op);
+    }
+  }
+  return out;
+}
+
+/** `10m`, `2h`, `1d`, `30s` before now, or an ISO time as is. */
+function timeArg(ctx: Context, name: string): string | undefined {
+  const v = ctx.str(name);
+  if (v === undefined) return undefined;
+  const m = /^(\d+)([smhd])$/.exec(v);
+  if (m) {
+    const unit = { s: 1, m: 60, h: 3600, d: 86400 }[m[2] as 's' | 'm' | 'h' | 'd'];
+    return new Date(Date.now() - Number(m[1]) * unit * 1000).toISOString();
+  }
+  const t = new Date(v);
+  if (Number.isNaN(t.getTime())) throw new UsageError(`--${name} takes an ISO time or 10m/2h/1d`, ctx.command);
+  return t.toISOString();
+}
+
+const ENTITIES = ['task', 'project', 'milestone', 'config'] as const;
+
+function entityArg(ctx: Context): HistoryEntity {
+  const e = ctx.arg('entity') as string;
+  if (!(ENTITIES as readonly string[]).includes(e)) {
+    throw new UsageError(`<entity> must be one of ${ENTITIES.join('|')}`, ctx.command);
+  }
+  return e as HistoryEntity;
+}
+
+/** History ids: milestone keys (`M1`) are resolved in the project; everything else is passed as is. */
+async function historyId(ctx: Context, entity: HistoryEntity): Promise<string> {
+  const id = ctx.arg('id') as string;
+  if (entity === 'milestone' && MILESTONE_KEY.test(id)) {
+    return (await ctx.call('getMilestone', { params: { id: ctx.project(), mid: id } })).id;
+  }
+  return id;
+}
+
+const historyArgs = [
+  { name: 'entity', required: true },
+  { name: 'id', required: true },
+] as const;
+const historyProjectOpt = { ...projectOpt, description: 'project of a milestone key (default $VIBEM_PROJECT)' };
+
+function versionArg(ctx: Context, name: string): number {
+  const n = Number(ctx.arg(name));
+  if (!Number.isInteger(n) || n < 1) throw new UsageError(`<${name}> must be a version ≥ 1`, ctx.command);
+  return n;
+}
+
+const json = (v: unknown) => oneLine(JSON.stringify(v) ?? 'null', 100);
+
+export const taskCommands: Command[] = [
+  // ── Tasks ───────────────────────────────────────────────────────────────
+  {
+    path: ['task', 'ls'],
+    summary: 'list the tasks of a project (by key)',
+    list: true,
+    options: {
+      project: projectOpt,
+      status: { type: 'string', value: '<status>', description: 'only this status' },
+      mode: { type: 'string', value: '<dev|test|any>', description: 'only this mode' },
+      milestone: { type: 'string', value: '<M1|ulid>', description: 'only this milestone' },
+      label: { type: 'string', value: '<label>', description: 'only tasks with this label' },
+      source: { type: 'string', value: '<source>', description: 'only this source (owner, agent, project:<id>, …)' },
+      query: { type: 'string', short: 'q', value: '<text>', description: 'text search in key, title, description' },
+    },
+    async run(ctx) {
+      const id = ctx.project();
+      const shorthands: Record<string, unknown> = {};
+      for (const [flag, field] of [
+        ['status', 'status'],
+        ['mode', 'mode'],
+        ['milestone', 'milestone'],
+        ['label', 'label'],
+        ['source', 'source'],
+        ['query', 'q'],
+      ] as const) {
+        const v = ctx.str(flag);
+        if (v !== undefined) shorthands[field] = v;
+      }
+      await ctx.list((query) => ctx.call('listTasks', { params: { id }, query: query as never }), taskLine, shorthands);
+    },
+  },
+  {
+    path: ['task', 'show'],
+    summary: 'show a task (key like SM-12 or ULID)',
+    args: [{ name: 'key', required: true }],
+    async run(ctx) {
+      const t = await ctx.call('getTask', { params: { id: ctx.arg('key') as string } });
+      ctx.print(t, () => taskDetail(t));
+    },
+  },
+  {
+    path: ['task', 'add'],
+    summary: 'create a task',
+    args: [{ name: 'title', required: true }],
+    options: {
+      project: projectOpt,
+      ...taskFieldOptions,
+      backlog: { type: 'boolean', description: 'create in backlog instead of ready' },
+    },
+    async run(ctx) {
+      const project = ctx.project();
+      const body = {
+        title: ctx.arg('title') as string,
+        ...(await taskFields(ctx, () => Promise.resolve(project))),
+        ...(ctx.flag('backlog') ? { status: 'backlog' } : {}),
+      };
+      const t = await ctx.call('createTask', { params: { id: project }, body: body as never });
+      ctx.print(t, () => [`created ${taskLine(t)}`]);
+    },
+  },
+  {
+    path: ['task', 'set'],
+    summary: 'change task fields (lists replace; --milestone/--parent none detaches); status via the actions',
+    args: [{ name: 'key', required: true }],
+    write: true,
+    options: {
+      title: { type: 'string', value: '<title>', description: 'new title' },
+      ...taskFieldOptions,
+      'no-owner-review': { type: 'boolean', description: 'no owner approval' },
+    },
+    async run(ctx) {
+      const key = ctx.arg('key') as string;
+      const project = async () => (await ctx.call('getTask', { params: { id: key } })).project_id;
+      const body = await taskFields(ctx, project);
+      if (ctx.str('title') !== undefined) body.title = ctx.str('title');
+      if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
+      const t = await ctx.call('updateTask', { params: { id: key }, body: body as never });
+      ctx.print(t, () => [taskLine(t)]);
+    },
+  },
+  {
+    path: ['task', 'rm'],
+    summary: 'delete a task (removed from other tasks’ dependencies; keys are never reused)',
+    args: [{ name: 'key', required: true }],
+    write: true,
+    async run(ctx) {
+      const res = await ctx.call('deleteTask', { params: { id: ctx.arg('key') as string } });
+      ctx.print(res, () => [`deleted ${ctx.arg('key') as string}`]);
+    },
+  },
+  ...taskActions,
+  {
+    path: ['task', 'bulk'],
+    summary:
+      'apply many task ops: JSON {"ops":[…]} or [ … ] from stdin or -f; create ops default to --project; exit 1 if an op failed',
+    options: {
+      project: projectOpt,
+      file: { type: 'string', short: 'f', value: '<path|->', description: 'read the ops from a file (default stdin)' },
+    },
+    async run(ctx) {
+      const ops = await bulkOps(ctx);
+      const res = await ctx.call('bulkTasks', { body: { ops } as never });
+      ctx.print(res, () =>
+        res.results.map((r) =>
+          r.ok
+            ? line(`#${r.index}`, 'ok', r.task ? taskLine(r.task) : undefined)
+            : line(`#${r.index}`, 'failed', r.error?.code, r.error ? oneLine(r.error.message, 120) : undefined),
+        ),
+      );
+      return res.results.every((r) => r.ok) ? 0 : 1;
+    },
+  },
+
+  // ── Agent loop ──────────────────────────────────────────────────────────
+  {
+    path: ['next'],
+    summary: 'the next actionable task with acceptance, handoff and answers (runs: their mode)',
+    options: {
+      project: projectOpt,
+      mode: { type: 'string', value: '<dev|test|merge>', description: 'mode (default: the run’s mode, else dev)' },
+    },
+    async run(ctx) {
+      const mode = oneOf(ctx, 'mode', ['dev', 'test', 'merge'] as const);
+      const next = await ctx.call('getNextTask', {
+        params: { id: ctx.project() },
+        query: mode ? { mode } : {},
+      });
+      ctx.print(next, () => formatTaskNext(next, mode ? { mode } : {}).split('\n'));
+    },
+  },
+  textCommand('handoff', 'replace the latest handoff note of a task (text, - for stdin or @file)'),
+  textCommand('assume', 'record an assumption for the owner to review (runs; text, - or @file)'),
+
+  // ── Milestones ──────────────────────────────────────────────────────────
+  {
+    path: ['milestone', 'ls'],
+    summary: 'list milestones with progress (by order, then key)',
+    list: true,
+    options: { project: projectOpt },
+    async run(ctx) {
+      const id = ctx.project();
+      await ctx.list((query) => ctx.call('listMilestones', { params: { id }, query: query as never }), milestoneLine);
+    },
+  },
+  {
+    path: ['milestone', 'show'],
+    summary: 'show a milestone (key like M1 or ULID)',
+    args: [{ name: 'milestone', required: true }],
+    options: { project: projectOpt },
+    async run(ctx) {
+      const m = await ctx.call('getMilestone', {
+        params: { id: ctx.project(), mid: ctx.arg('milestone') as string },
+      });
+      ctx.print(m, () => milestoneDetail(m));
+    },
+  },
+  {
+    path: ['milestone', 'add'],
+    summary: 'create a milestone (key defaults to the next M<n>)',
+    args: [{ name: 'title', required: true }],
+    options: {
+      project: projectOpt,
+      key: { type: 'string', value: '<M<n>>', description: 'milestone key' },
+      acc: { type: 'string', multiple: true, value: '<text>', description: 'acceptance criterion (repeatable)' },
+      order: { type: 'string', value: '<n>', description: 'sort order' },
+    },
+    async run(ctx) {
+      const order = ctx.int('order');
+      const m = await ctx.call('createMilestone', {
+        params: { id: ctx.project() },
+        body: {
+          title: ctx.arg('title') as string,
+          ...(ctx.str('key') ? { key: ctx.str('key') } : {}),
+          ...(ctx.strs('acc').length ? { acceptance: ctx.strs('acc') } : {}),
+          ...(order !== undefined ? { order } : {}),
+        },
+      });
+      ctx.print(m, () => [`created ${milestoneLine(m)}`]);
+    },
+  },
+  {
+    path: ['milestone', 'set'],
+    summary: 'change title, acceptance (replaces) or order',
+    args: [{ name: 'milestone', required: true }],
+    write: true,
+    options: {
+      project: projectOpt,
+      title: { type: 'string', value: '<title>', description: 'new title' },
+      acc: { type: 'string', multiple: true, value: '<text>', description: 'acceptance criteria (replace)' },
+      order: { type: 'string', value: '<n>', description: 'sort order' },
+    },
+    async run(ctx) {
+      const order = ctx.int('order');
+      const body = {
+        ...(ctx.str('title') !== undefined ? { title: ctx.str('title') } : {}),
+        ...(ctx.strs('acc').length ? { acceptance: ctx.strs('acc') } : {}),
+        ...(order !== undefined ? { order } : {}),
+      };
+      if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
+      const m = await ctx.call('updateMilestone', {
+        params: { id: ctx.project(), mid: ctx.arg('milestone') as string },
+        body,
+      });
+      ctx.print(m, () => [milestoneLine(m)]);
+    },
+  },
+  {
+    path: ['milestone', 'rm'],
+    summary: 'delete a milestone',
+    args: [{ name: 'milestone', required: true }],
+    write: true,
+    options: { project: projectOpt },
+    async run(ctx) {
+      const mid = ctx.arg('milestone') as string;
+      const res = await ctx.call('deleteMilestone', { params: { id: ctx.project(), mid } });
+      ctx.print(res, () => [`deleted ${mid}`]);
+    },
+  },
+  {
+    path: ['milestone', 'check'],
+    summary: 'record the acceptance check: --passed or --failed [-m note] (test runs, owner, controllers)',
+    args: [{ name: 'milestone', required: true }],
+    options: {
+      project: projectOpt,
+      passed: { type: 'boolean', description: 'the acceptance holds' },
+      failed: { type: 'boolean', description: 'the acceptance does not hold (clears a previous check)' },
+      message: { type: 'string', short: 'm', value: '<note|-|@file>', description: 'note' },
+    },
+    async run(ctx) {
+      if (ctx.flag('passed') === ctx.flag('failed')) {
+        throw new UsageError('pass exactly one of --passed or --failed', ctx.command);
+      }
+      const note = await textArg(ctx, ctx.str('message'));
+      const m = await ctx.call('checkMilestone', {
+        params: { id: ctx.project(), mid: ctx.arg('milestone') as string },
+        body: { passed: ctx.flag('passed'), ...(note !== undefined ? { note } : {}) },
+      });
+      ctx.print(m, () => [milestoneLine(m)]);
+    },
+  },
+
+  // ── Cross-project requests ──────────────────────────────────────────────
+  {
+    path: ['request'],
+    summary:
+      'ask another project for work: vibem request <project> "<title>" (or --to <project> "<title>"); --task waits on it',
+    args: [{ name: 'project' }, { name: 'title' }],
+    options: {
+      to: { type: 'string', value: '<project>', description: 'target project (instead of the first argument)' },
+      project: { type: 'string', value: '<slug>', description: 'calling project (default $VIBEM_PROJECT)' },
+      description: { type: 'string', short: 'd', value: '<text|-|@file>', description: 'description' },
+      acc: { type: 'string', multiple: true, value: '<text>', description: 'acceptance criterion (repeatable)' },
+      priority: { type: 'string', short: 'p', value: '<0-3>', description: 'priority (0 = urgent)' },
+      task: { type: 'string', value: '<KEY>', description: 'calling task: becomes waiting until the request is done' },
+    },
+    async run(ctx) {
+      const first = ctx.arg('project');
+      const second = ctx.arg('title');
+      const to = ctx.str('to');
+      let target: string | undefined;
+      let title: string | undefined;
+      if (to !== undefined) {
+        if (second !== undefined) throw new UsageError(`unexpected argument ${second}`, ctx.command);
+        [target, title] = [to, first];
+      } else {
+        [target, title] = [first, second];
+      }
+      if (!target) throw new UsageError('missing <project> (or --to)', ctx.command);
+      if (!title) throw new UsageError('missing <title>', ctx.command);
+      const description = await textArg(ctx, ctx.str('description'));
+      const priority = intOpt(ctx, 'priority', 0, 3);
+      const res = await ctx.call('createRequest', {
+        params: { id: ctx.project() },
+        body: {
+          to_project: target,
+          title,
+          ...(description !== undefined ? { description } : {}),
+          ...(ctx.strs('acc').length ? { acceptance: ctx.strs('acc') } : {}),
+          ...(priority !== undefined ? { priority } : {}),
+          ...(ctx.str('task') ? { ref_task: ctx.str('task') } : {}),
+        },
+      });
+      ctx.print(res, () => [
+        `requested ${res.request.key} in ${clean(target)}  ${taskLine(res.request)}`,
+        ...(res.waiting ? [`${res.waiting.key} now waits on ${res.request.key}`] : []),
+      ]);
+    },
+  },
+
+  // ── History (SPEC §17.18) ───────────────────────────────────────────────
+  {
+    path: ['history'],
+    summary: 'versions of a task|project|milestone|config (config id: global), newest first',
+    args: historyArgs,
+    list: true,
+    options: { project: historyProjectOpt },
+    async run(ctx) {
+      const entity = entityArg(ctx);
+      const id = await historyId(ctx, entity);
+      await ctx.list((query) => ctx.call('listHistory', { query: query as never }), historyLine, { entity, id });
+    },
+  },
+  {
+    path: ['history', 'diff'],
+    summary: 'changed fields between two versions',
+    args: [...historyArgs, { name: 'from', required: true }, { name: 'to', required: true }],
+    options: { project: historyProjectOpt },
+    async run(ctx) {
+      const entity = entityArg(ctx);
+      const id = await historyId(ctx, entity);
+      const d = await ctx.call('diffHistory', {
+        query: { entity, id, from: versionArg(ctx, 'from'), to: versionArg(ctx, 'to') },
+      });
+      ctx.print(d, () =>
+        d.changes.length
+          ? d.changes.map((c) => `${clean(c.field)}: ${json(c.from)} → ${json(c.to)}`)
+          : [`no changes between v${d.from} and v${d.to}`],
+      );
+    },
+  },
+  {
+    path: ['history', 'revert'],
+    summary: 'restore an entity to an earlier version (as a new version; task status only via legal actions)',
+    args: [...historyArgs, { name: 'version', required: true }],
+    write: true,
+    options: { project: historyProjectOpt },
+    async run(ctx) {
+      const entity = entityArg(ctx);
+      const id = await historyId(ctx, entity);
+      const version = versionArg(ctx, 'version');
+      const h = await ctx.call('revertHistory', { body: { entity, id, version } });
+      ctx.print(h, () => [`reverted ${entity} ${clean(ctx.arg('id'))} to v${version} → now v${h.version}`]);
+    },
+  },
+  {
+    path: ['history', 'undo'],
+    summary: "undo an actor's changes since a time (preview unless --apply)",
+    options: {
+      actor: { type: 'string', value: '<actor>', description: 'owner, controller:<id>, run:<id>, … (required)' },
+      since: { type: 'string', value: '<iso|10m|2h|1d>', description: 'start of the range (required)' },
+      until: { type: 'string', value: '<iso|10m|2h|1d>', description: 'end of the range (default now)' },
+      apply: { type: 'boolean', description: 'apply the plan (default: preview only)' },
+    },
+    async run(ctx) {
+      const actor = ctx.str('actor');
+      const since = timeArg(ctx, 'since');
+      if (!actor) throw new UsageError('missing --actor', ctx.command);
+      if (!since) throw new UsageError('missing --since', ctx.command);
+      const until = timeArg(ctx, 'until');
+      const res = await ctx.call('undoHistory', {
+        body: { actor, since, ...(until ? { until } : {}), dry_run: !ctx.flag('apply') },
+      });
+      ctx.print(res, () => {
+        const lines = res.items.map((i) =>
+          line(
+            i.action,
+            i.entity,
+            i.entity_id,
+            pre('to v', i.to_version),
+            i.reason ? oneLine(i.reason, 80) : undefined,
+            i.applied ? 'applied' : undefined,
+          ),
+        );
+        if (lines.length === 0) lines.push(`nothing to undo for ${clean(actor)}`);
+        else if (res.dry_run) lines.push('(preview; run again with --apply)');
+        return lines;
+      });
+    },
+  },
+];

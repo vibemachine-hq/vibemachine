@@ -1,0 +1,386 @@
+// CLI e2e (task 195): task, next, handoff/assume, milestone, request and history commands against a real test master.
+import type { HistoryUndoResult, Project, Task, TaskBulkResult } from '@vibem/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../src/index.js';
+import { fakeIO } from './io.js';
+import { startTestMaster, type TestMaster } from './master.js';
+
+let m: TestMaster;
+beforeAll(async () => {
+  m = await startTestMaster();
+});
+afterAll(async () => {
+  await m.close();
+});
+
+interface Opts {
+  stdin?: string;
+  env?: Record<string, string>;
+  files?: Record<string, string>;
+}
+async function vibem(argv: string[], opts: Opts = {}) {
+  const io = fakeIO({
+    env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner, ...opts.env },
+    ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
+  });
+  for (const [path, content] of Object.entries(opts.files ?? {})) io.files.set(path, { content, mode: undefined });
+  const code = await main(argv, io);
+  return { code, out: io.stdout, err: io.stderr, io };
+}
+const parse = <T>(out: string[]) => JSON.parse(out.join('\n')) as T;
+
+/** A project via the CLI; returns the stored project (key prefix, ULID). */
+async function project(name: string): Promise<Project> {
+  const res = await vibem(['project', 'new', name, '--json']);
+  expect(res.code, res.err.join('\n')).toBe(0);
+  return parse<Project>(res.out);
+}
+function runToken(p: Project, mode: 'dev' | 'test' = 'dev'): string {
+  const run = m.db.repos.runs.create({
+    project_id: p.id,
+    mode,
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: 'running',
+  });
+  return m.tokens.create({ scope: `run:${run.id}` }).secret;
+}
+const keyOf = (out: string[]) => out[0]!.replace(/^created /, '').split('  ')[0]!;
+
+describe('vibem task', () => {
+  it('add, ls with filters and list flags, show, set, rm, --json, --if-version conflict, usage errors', async () => {
+    const p = await project('Task Proj');
+    const env = { VIBEM_PROJECT: 'task-proj' };
+    const a = await vibem(['task', 'add', 'First task', '-d', 'Do it', '--acc', 'works, really', '--acc', 'tested'], {
+      env,
+    });
+    expect(a.code, a.err.join('\n')).toBe(0);
+    expect(a.out[0]).toMatch(new RegExp(`^created ${p.key_prefix}-1 {2}ready {2}P\\d {2}feature {2}First task$`));
+    const k1 = keyOf(a.out);
+    const b = await vibem([
+      'task',
+      'add',
+      'Second',
+      '-p',
+      'task-proj',
+      '--dep',
+      k1,
+      '--label',
+      'ui,api',
+      '--type',
+      'bug',
+      '--priority',
+      '0',
+      '--backlog',
+    ]);
+    expect(b.out[0]).toMatch(/ {2}backlog {2}P0 {2}bug {2}Second {2}#ui,api$/);
+    const k2 = keyOf(b.out);
+    await vibem(['task', 'add', 'Third', '--mode', 'test'], { env });
+
+    const ls = await vibem(['task', 'ls'], { env });
+    expect(ls.out.map((l) => l.split('  ')[0])).toEqual([k1, k2, `${p.key_prefix}-3`]);
+    expect(ls.out.join('\n')).not.toMatch(/undefined|null/);
+    expect((await vibem(['task', 'ls', '--status', 'backlog'], { env })).out.map((l) => l.split('  ')[0])).toEqual([
+      k2,
+    ]);
+    expect((await vibem(['task', 'ls', '--label', 'ui'], { env })).out).toHaveLength(1);
+    expect((await vibem(['task', 'ls', '-q', 'third'], { env })).out).toHaveLength(1);
+    expect((await vibem(['task', 'ls', '--mode', 'test'], { env })).out).toHaveLength(1);
+    expect((await vibem(['task', 'ls', '--filter', 'priority=0'], { env })).out.map((l) => l.split('  ')[0])).toEqual([
+      k2,
+    ]);
+    const page = await vibem(['task', 'ls', '-n', '2'], { env });
+    expect(page.out).toHaveLength(2);
+    expect(page.err[0]).toMatch(/^more: --cursor /);
+    const cursor = page.err[0]!.replace('more: --cursor ', '');
+    expect((await vibem(['task', 'ls', '--cursor', cursor], { env })).out).toHaveLength(1);
+    expect((await vibem(['task', 'ls', '-n', '1', '--all'], { env })).out).toHaveLength(3);
+    const fields = await vibem(['task', 'ls', '--fields', 'key,status', '--json'], { env });
+    expect(parse<{ items: object[] }>(fields.out).items[0]).toEqual({ key: k1, status: 'ready' });
+
+    const show = await vibem(['task', 'show', k2]);
+    expect(show.out[0]).toBe(`task: ${k2} Second`);
+    expect(show.out).toContain('labels: ui, api');
+    expect(show.out.some((l) => l.startsWith('depends on: '))).toBe(true);
+    const shown = parse<Task>((await vibem(['task', 'show', k1, '--json'])).out);
+    expect(shown.acceptance).toEqual(['works, really', 'tested']);
+    expect((await vibem(['task', 'show', k1])).out).toContain('acceptance:');
+
+    const set = await vibem(['task', 'set', k1, '--title', 'First, renamed', '--priority', '1', '--owner-review']);
+    expect(set.code, set.err.join('\n')).toBe(0);
+    expect(set.out[0]).toMatch(/P1 {2}feature {2}First, renamed$/);
+    const unset = await vibem(['task', 'set', k1, '--no-owner-review', '--if-version', String(shown.version + 1)]);
+    expect(unset.code, unset.err.join('\n')).toBe(0);
+    const stale = await vibem(['task', 'set', k1, '--title', 'X', '--if-version', '1']);
+    expect(stale.code).toBe(1);
+    expect(stale.err.join('\n')).toMatch(/version_conflict[\s\S]*current version: \d+/);
+
+    expect((await vibem(['task', 'set', k1])).code).toBe(2);
+    expect((await vibem(['task', 'show'])).code).toBe(2);
+    expect((await vibem(['task', 'ls'])).code).toBe(2); // no project
+    expect((await vibem(['task', 'add', 'x', '--type', 'epic'], { env })).code).toBe(2);
+    expect((await vibem(['task', 'add', 'x', '--priority', '7'], { env })).code).toBe(2);
+    expect((await vibem(['task', 'add', 'x', '--bogus'], { env })).code).toBe(2);
+    const missing = await vibem(['task', 'show', 'ZZ-999']);
+    expect(missing.code).toBe(1);
+    expect(missing.err[0]).toMatch(/not_found/);
+
+    expect((await vibem(['task', 'rm', `${p.key_prefix}-3`, '--if-version', '9'])).code).toBe(1);
+    expect((await vibem(['task', 'rm', `${p.key_prefix}-3`])).out).toEqual([`deleted ${p.key_prefix}-3`]);
+    expect((await vibem(['task', 'ls'], { env })).out).toHaveLength(2);
+  });
+
+  it('status actions with -m notes (stdin too), --json, illegal moves', async () => {
+    const p = await project('Flow Proj');
+    const env = { VIBEM_PROJECT: 'flow-proj' };
+    const k = keyOf((await vibem(['task', 'add', 'Flow'], { env })).out);
+    expect((await vibem(['task', 'start', k])).out[0]).toMatch(/ {2}in_progress {2}/);
+    expect((await vibem(['task', 'review', k])).out[0]).toMatch(/ {2}review {2}/);
+    const rejected = await vibem(['task', 'reject', k, '-m', '-'], { stdin: 'Fails on empty input\n' });
+    expect(rejected.out[0]).toMatch(/ {2}ready {2}/);
+    expect((await vibem(['task', 'show', k])).out.find((l) => l.startsWith('handoff: '))).toMatch(
+      /Fails on empty input/,
+    );
+    expect((await vibem(['task', 'show', k])).out).toContain('attempts: 1 of 3');
+    await vibem(['task', 'start', k]);
+    await vibem(['task', 'review', k]);
+    const verified = await vibem(['task', 'verify', k, '--json']);
+    expect(parse<Task>(verified.out).status).toBe('done');
+    const illegal = await vibem(['task', 'start', k]);
+    expect(illegal.code).toBe(1);
+    expect(illegal.err[0]).toMatch(/invalid_transition/);
+    expect((await vibem(['task', 'reopen', k])).out[0]).toMatch(/ {2}ready {2}/);
+    expect((await vibem(['task', 'block', k, '-m', 'needs a key'])).out[0]).toMatch(/ {2}blocked {2}/);
+    expect((await vibem(['task', 'reopen', k])).code).toBe(0);
+    expect((await vibem(['task', 'done', k])).out[0]).toMatch(/ {2}done {2}/);
+    const k2 = keyOf((await vibem(['task', 'add', 'Doomed'], { env })).out);
+    const stale = await vibem(['task', 'cancel', k2, '--if-version', '5']);
+    expect(stale.code).toBe(1);
+    expect(stale.err.join('\n')).toMatch(/current version: 1/);
+    expect((await vibem(['task', 'cancel', k2, '--if-version', '1'])).out[0]).toMatch(/ {2}cancelled {2}/);
+    expect((await vibem(['task', 'start'])).code).toBe(2);
+    // A dev run may not verify (403 from the master).
+    const k3 = keyOf((await vibem(['task', 'add', 'Run task'], { env })).out);
+    const dev = await vibem(['task', 'verify', k3], { env: { VIBEM_TOKEN: runToken(p) } });
+    expect(dev.code).toBe(1);
+    expect(dev.err[0]).toMatch(/forbidden/);
+  });
+
+  it('bulk from stdin and -f, bare arrays, project defaults, failed ops → exit 1', async () => {
+    const p = await project('Bulk Proj');
+    const body = {
+      ops: [
+        { op: 'create', ref: 'A', task: { title: 'Bulk A' } },
+        { op: 'create', ref: 'B', task: { title: 'Bulk B', depends_on: ['A'] } },
+      ],
+    };
+    const res = await vibem(['task', 'bulk', '-p', 'bulk-proj'], { stdin: JSON.stringify(body) });
+    expect(res.code, res.err.join('\n')).toBe(0);
+    expect(res.out).toEqual([
+      expect.stringMatching(new RegExp(`^#0 {2}ok {2}${p.key_prefix}-1 {2}ready {2}P\\d {2}feature {2}Bulk A$`)),
+      expect.stringMatching(new RegExp(`^#1 {2}ok {2}${p.key_prefix}-2 `)),
+    ]);
+    const file = JSON.stringify([
+      { op: 'create', project_id: 'bulk-proj', task: { title: 'From file' } },
+      { op: 'action', id: `${p.key_prefix}-1`, action: 'start' },
+      { op: 'update', id: `${p.key_prefix}-2`, patch: { title: 'B2' }, expected_version: 99 },
+    ]);
+    const mixed = await vibem(['task', 'bulk', '-f', '/tmp/ops.json', '--json'], { files: { '/tmp/ops.json': file } });
+    expect(mixed.code).toBe(1);
+    const results = parse<TaskBulkResult>(mixed.out).results;
+    expect(results.map((r) => r.ok)).toEqual([true, true, false]);
+    expect(results[2]!.error!.code).toBe('version_conflict');
+    const compact = await vibem(['task', 'bulk', '-f', '/tmp/ops.json'], {
+      files: { '/tmp/ops.json': JSON.stringify([{ op: 'delete', id: 'NOPE-1' }]) },
+    });
+    expect(compact.out[0]).toMatch(/^#0 {2}failed {2}not_found {2}/);
+    expect((await vibem(['task', 'bulk'], { stdin: '' })).code).toBe(2);
+    expect((await vibem(['task', 'bulk'], { stdin: 'ops: []' })).code).toBe(2);
+    expect((await vibem(['task', 'bulk'], { stdin: '{"ops": 3}' })).code).toBe(2);
+    expect((await vibem(['task', 'bulk'], { stdin: '[{"op":"create","task":{"title":"x"}}]' })).code).toBe(2);
+  });
+});
+
+describe('vibem next / handoff / assume', () => {
+  it('next prints the compact task text; handoff and assume as a run', async () => {
+    const p = await project('Next Proj');
+    const env = { VIBEM_PROJECT: 'next-proj' };
+    const controller = m.tokens.create({ scope: `controller:${p.id}` }).secret;
+    const none = await vibem(['next'], { env: { ...env, VIBEM_TOKEN: controller } });
+    expect(none.out).toEqual(['No actionable task.']);
+    const k = keyOf((await vibem(['task', 'add', 'Build it', '--acc', 'it builds', '--mode', 'dev'], { env })).out);
+    const dev = runToken(p);
+    const next = await vibem(['next'], { env: { ...env, VIBEM_TOKEN: dev } });
+    expect(next.code, next.err.join('\n')).toBe(0);
+    expect(next.out[0]).toMatch(new RegExp(`^${k} Build it \\(ready`));
+    expect(next.out).toContain('- it builds');
+    expect(
+      parse<{ task: Task | null }>((await vibem(['next', '--json'], { env: { ...env, VIBEM_TOKEN: dev } })).out).task
+        ?.key,
+    ).toBe(k);
+    const test = await vibem(['next', '--mode', 'test'], { env: { ...env, VIBEM_TOKEN: controller } });
+    expect(test.out).toEqual(['No actionable task for test.']);
+    expect((await vibem(['next', '--mode', 'prod'], { env })).code).toBe(2);
+    // The owner token has no `next` scope (R C only).
+    expect((await vibem(['next'], { env })).code).toBe(1);
+
+    const h = await vibem(['handoff', k, 'Parser done, CLI next'], { env: { VIBEM_TOKEN: dev } });
+    expect(h.code, h.err.join('\n')).toBe(0);
+    expect(h.out[0]).toMatch(new RegExp(`^handoff saved {2}${k} `));
+    expect(
+      (await vibem(['handoff', k, '@/tmp/h.md'], { env: { VIBEM_TOKEN: dev }, files: { '/tmp/h.md': 'From file' } }))
+        .code,
+    ).toBe(0);
+    expect((await vibem(['task', 'show', k])).out).toContain('handoff: From file');
+    const as = await vibem(['assume', k, '-'], { env: { VIBEM_TOKEN: dev }, stdin: 'UTC everywhere\n' });
+    expect(as.out[0]).toMatch(new RegExp(`^assumption 1 recorded {2}${k} `));
+    expect((await vibem(['task', 'show', k, '--json'])).out.join('\n')).toContain('UTC everywhere');
+    expect((await vibem(['assume', k, 'x'])).err[0]).toMatch(/forbidden/); // runs only
+    expect((await vibem(['handoff', k], { env: { VIBEM_TOKEN: dev } })).code).toBe(2);
+    expect((await vibem(['handoff', k, '   '], { env: { VIBEM_TOKEN: dev } })).code).toBe(2);
+    const stale = await vibem(['handoff', k, 'late', '--if-version', '1'], { env: { VIBEM_TOKEN: dev } });
+    expect(stale.code).toBe(1);
+    expect(stale.err.join('\n')).toMatch(/version_conflict/);
+  });
+});
+
+describe('vibem milestone', () => {
+  it('add, ls, show, set, check, rm and tasks attached by milestone key', async () => {
+    await project('Mile Proj');
+    const env = { VIBEM_PROJECT: 'mile-proj' };
+    const add = await vibem(['milestone', 'add', 'Core', '--acc', 'API works', '--order', '1'], { env });
+    expect(add.code, add.err.join('\n')).toBe(0);
+    expect(add.out).toEqual(['created M0  open  0/0 done  Core']);
+    await vibem(['milestone', 'add', 'Later', '--key', 'M5'], { env });
+    expect((await vibem(['milestone', 'ls'], { env })).out).toEqual([
+      'M0  open  0/0 done  Core',
+      'M5  open  0/0 done  Later',
+    ]);
+    const k = keyOf((await vibem(['task', 'add', 'In M0', '--milestone', 'M0'], { env })).out);
+    const k2 = keyOf((await vibem(['task', 'add', 'Moved'], { env })).out);
+    expect((await vibem(['task', 'set', k2, '--milestone', 'M0'])).code).toBe(0);
+    expect((await vibem(['task', 'ls', '--milestone', 'M0'], { env })).out).toHaveLength(2);
+    expect((await vibem(['task', 'set', k2, '--milestone', 'none'])).code).toBe(0);
+    expect((await vibem(['task', 'ls', '--milestone', 'M0'], { env })).out).toHaveLength(1);
+    expect((await vibem(['task', 'add', 'x', '--milestone', 'first'], { env })).code).toBe(2);
+    expect((await vibem(['task', 'add', 'x', '--milestone', 'M9'], { env })).code).toBe(1);
+    await vibem(['task', 'done', k]);
+
+    const show = await vibem(['milestone', 'show', 'M0'], { env });
+    expect(show.out).toContain('progress: 1 done, 0 open, 0 cancelled (1 total)');
+    expect(show.out).toContain('acceptance: - API works');
+    expect(
+      (await vibem(['milestone', 'set', 'M0', '--title', 'Core API', '--acc', 'a', '--acc', 'b'], { env })).out,
+    ).toEqual(['M0  open  1/1 done  Core API']);
+    expect((await vibem(['milestone', 'set', 'M0', '--title', 'X', '--if-version', '1'], { env })).code).toBe(1);
+    expect((await vibem(['milestone', 'set', 'M0'], { env })).code).toBe(2);
+    const check = await vibem(['milestone', 'check', 'M0', '--passed', '-m', 'all green'], { env });
+    expect(check.out).toEqual(['M0  done  1/1 done  Core API  checked']);
+    expect((await vibem(['milestone', 'show', 'M0'], { env })).out.find((l) => l.startsWith('checked: '))).toMatch(
+      /by owner {2}all green$/,
+    );
+    expect((await vibem(['milestone', 'check', 'M0', '--failed', '--json'], { env })).out.join('\n')).toMatch(
+      /"checked": null/,
+    );
+    expect((await vibem(['milestone', 'check', 'M0'], { env })).code).toBe(2);
+    expect((await vibem(['milestone', 'check', 'M0', '--passed', '--failed'], { env })).code).toBe(2);
+    expect((await vibem(['milestone', 'ls', '--filter', 'key=M5', '--json'], { env })).out.join('\n')).toContain(
+      '"Later"',
+    );
+    expect((await vibem(['milestone', 'rm', 'M5'], { env })).out).toEqual(['deleted M5']);
+    expect((await vibem(['milestone', 'ls'], { env })).out).toHaveLength(1);
+  });
+});
+
+describe('vibem request', () => {
+  it('creates a request in another project and puts the calling task into waiting', async () => {
+    const app = await project('Req App');
+    const lib = await project('Req Lib');
+    const env = { VIBEM_PROJECT: 'req-app' };
+    const k = keyOf((await vibem(['task', 'add', 'Needs lib'], { env })).out);
+    const dev = runToken(app);
+    const res = await vibem(
+      ['request', 'req-lib', 'Export the parser', '-d', 'We need it', '--acc', 'exported', '-p', '1', '--task', k],
+      { env: { ...env, VIBEM_TOKEN: dev } },
+    );
+    expect(res.code, res.err.join('\n')).toBe(0);
+    expect(res.out).toEqual([
+      expect.stringMatching(
+        new RegExp(
+          `^requested ${lib.key_prefix}-1 in req-lib {2}${lib.key_prefix}-1 {2}ready {2}P1 {2}request {2}Export`,
+        ),
+      ),
+      `${k} now waits on ${lib.key_prefix}-1`,
+    ]);
+    expect((await vibem(['task', 'ls', '--status', 'waiting'], { env })).out[0]).toMatch(/waiting on /);
+    const to = await vibem(['request', 'Second ask', '--to', 'req-lib', '--json'], { env });
+    expect(to.code, to.err.join('\n')).toBe(0);
+    const body = parse<{ request: Task; waiting: Task | null }>(to.out);
+    expect(body.request.title).toBe('Second ask');
+    expect(body.waiting).toBeNull();
+    expect((await vibem(['request', 'only-title'], { env })).code).toBe(2);
+    expect((await vibem(['request', '--to', 'req-lib'], { env })).code).toBe(2);
+    expect((await vibem(['request', 'a', 'b', '--to', 'req-lib'], { env })).code).toBe(2);
+    expect((await vibem(['request', 'req-lib', 'x', '-p', '9'], { env })).code).toBe(2);
+    expect((await vibem(['request', 'req-app', 'Self'], { env })).code).toBe(1);
+  });
+});
+
+describe('vibem history', () => {
+  it('lists versions, diffs, reverts (with If-Match) and undoes an actor', async () => {
+    const p = await project('Hist Proj');
+    const env = { VIBEM_PROJECT: 'hist-proj' };
+    const k = keyOf((await vibem(['task', 'add', 'Original', '--priority', '2'], { env })).out);
+    await vibem(['task', 'set', k, '--title', 'Renamed']);
+    const ls = await vibem(['history', 'task', k]);
+    expect(ls.code, ls.err.join('\n')).toBe(0);
+    expect(ls.out.map((l) => l.split('  ').slice(0, 3).join(' '))).toEqual(['v2 update owner', 'v1 create owner']);
+    expect((await vibem(['history', 'task', k, '-n', '1'])).out).toHaveLength(1);
+    expect((await vibem(['history', 'task', k, '--filter', 'op=create'])).out).toHaveLength(1);
+    expect((await vibem(['history', 'diff', 'task', k, '1', '2'])).out).toEqual(['title: "Original" → "Renamed"']);
+    expect((await vibem(['history', 'diff', 'task', k, '2', '2'])).out).toEqual(['no changes between v2 and v2']);
+    expect((await vibem(['history', 'revert', 'task', k, '1', '--if-version', '1'])).code).toBe(1);
+    const rev = await vibem(['history', 'revert', 'task', k, '1', '--if-version', '2']);
+    expect(rev.out).toEqual([`reverted task ${k} to v1 → now v3`]);
+    expect((await vibem(['task', 'show', k])).out[0]).toBe(`task: ${k} Original`);
+
+    await vibem(['milestone', 'add', 'Hist M'], { env });
+    await vibem(['milestone', 'set', 'M0', '--order', '4'], { env });
+    expect((await vibem(['history', 'milestone', 'M0'], { env })).out).toHaveLength(2);
+    expect((await vibem(['history', 'project', 'hist-proj', '--json'])).out.join('\n')).toContain(
+      '"entity": "project"',
+    );
+
+    // Undo a project controller's changes: preview first, then apply.
+    const controller = m.tokens.create({ scope: `controller:${p.id}` }).secret;
+    const ctl = { ...env, VIBEM_TOKEN: controller };
+    const made = keyOf((await vibem(['task', 'add', 'By controller'], { env: ctl })).out);
+    await vibem(['task', 'set', k, '--title', 'Controller title'], { env: ctl });
+    const actor = `controller:${p.id}`;
+    // The test master runs on a fake clock, so absolute times here; relative ones (`1h`) are checked below.
+    const since = '2026-01-01T00:00:00Z';
+    const preview = await vibem(['history', 'undo', '--actor', actor, '--since', since]);
+    expect(preview.code, preview.err.join('\n')).toBe(0);
+    expect(preview.out).toContain('(preview; run again with --apply)');
+    expect(preview.out.some((l) => l.startsWith('delete  task  '))).toBe(true);
+    expect(preview.out.some((l) => /^revert {2}task {2}\S+ {2}to v3$/.test(l))).toBe(true);
+    expect((await vibem(['task', 'show', made])).code).toBe(0);
+    const applied = await vibem(['history', 'undo', '--actor', actor, '--since', since, '--apply', '--json']);
+    const result = parse<HistoryUndoResult>(applied.out);
+    expect(result.dry_run).toBe(false);
+    expect(result.items.every((i) => i.applied)).toBe(true);
+    expect((await vibem(['task', 'show', made])).code).toBe(1);
+    expect((await vibem(['task', 'show', k])).out[0]).toBe(`task: ${k} Original`);
+    expect((await vibem(['history', 'undo', '--actor', 'nobody', '--since', '1h'])).out).toEqual([
+      'nothing to undo for nobody',
+    ]);
+
+    expect((await vibem(['history'])).code).toBe(2);
+    expect((await vibem(['history', 'run', 'x'])).code).toBe(2);
+    expect((await vibem(['history', 'diff', 'task', k, '1', 'two'])).code).toBe(2);
+    expect((await vibem(['history', 'undo', '--since', '1h'])).code).toBe(2);
+    expect((await vibem(['history', 'undo', '--actor', 'owner'])).code).toBe(2);
+    expect((await vibem(['history', 'undo', '--actor', 'owner', '--since', 'yesterday'])).code).toBe(2);
+  });
+});
