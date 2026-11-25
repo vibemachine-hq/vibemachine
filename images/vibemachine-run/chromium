@@ -1,0 +1,13 @@
+#!/bin/sh
+# Chromium of the session's `playwright` node tool (task 288): no browser is baked into vibemachine-run. The node puts
+# /vibem/tools/playwright/<version>/bin (with a `chromium` link into its browsers) on the session PATH when the run
+# needs it (browser MCP servers, config `tools.require`).
+self=$(readlink -f "$0")
+IFS=:
+for d in $PATH; do
+  [ -n "$d" ] && [ -x "$d/chromium" ] || continue
+  [ "$(readlink -f "$d/chromium")" = "$self" ] && continue
+  exec "$d/chromium" "$@"
+done
+echo "chromium: not installed for this session — add 'playwright' to the project's config tools.require (or enable a browser MCP server); the node installs it on the next run" >&2
+exit 127

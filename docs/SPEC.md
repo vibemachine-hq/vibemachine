@@ -69,14 +69,16 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   `$VIBEM_NODE_NAME`, else the host name; compose sets `master`) and runs the node agent in-process over loopback;
   each start re-registers that node, so no node token is stored (task 32). Role `node` joins once with
   `VIBEM_MASTER_URL` + `VIBEM_JOIN_TOKEN` (node token in `/data/node.json`) and then runs `vibem-node run`.
-- **Run base image `vibemachine-run`** (multi-arch): git, Claude Code CLI, Codex CLI, Node 22, Python 3 + uv,
-  Playwright + Chromium, common build tools, the `vibem` CLI, preinstalled default MCP servers. Projects extend it with
+- **Run base image `vibemachine-run`** (multi-arch): git, Node 22, Python 3 + uv, Chromium's system libraries and
+  fonts, common build tools, the `vibem` CLI, preinstalled default MCP servers (until task 257). Claude Code, Codex,
+  Playwright + its Chromium and chrome-devtools-mcp are node tools installed on first use (§17.30, decision 45). Projects extend it with
   `.vibemachine/Dockerfile` (in the workspace repo). Every tool is pinned by a build arg and listed in the image label
   `io.vibemachine.versions`; the default user is `vibem` (uid 1000), workdir `/workspace`, but the node starts runs
   as **its own uid:gid** (owner of the session repos; the entrypoint gives an unknown uid a passwd entry via
   nss_wrapper and a writable `HOME`, task 207); a push to a repo outside `push_allow` ends in the image's
-  `git-remote-vibem-push-denied` helper with a readable message; one Chromium
-  (`/usr/local/bin/chromium`) serves Playwright and both browser MCPs (no Google Chrome on arm64).
+  `git-remote-vibem-push-denied` helper with a readable message; one Chromium — the one the node's `playwright` tool
+  downloaded, reached through the image's `/usr/local/bin/chromium` wrapper — serves Playwright and both browser MCPs
+  (no Google Chrome on arm64).
 - `docker compose` with profiles: `master` (master+node by default), `node`, `gitea` (bundled Gitea),
   `proxy` (later: Caddy/TLS). Runs from a compose master/node (task 232): the service gets the Docker socket
   (`group_add` = the socket's gid `VIBEM_DOCKER_GID`), runs as `VIBEM_UID:VIBEM_GID` (owner of the node data dir, so
@@ -423,7 +425,7 @@ run_as: { dev: user, test: user, merge: user }      # container user per mode: u
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 network:                         # §17.26 run network policy: full | allowlist | none
   dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR
-tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {} }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }
+tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [] }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval
@@ -1084,7 +1086,16 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   provider has no `tools/<provider>/current` on its node first installs the registry's latest version (smoke-tested,
   made current; the run stays `starting` meanwhile, before taking its account); a failed install fails the run with
   `installing <tool> failed: …` and opens one `node` inbox item per tool and node. Updating claude/codex never needs
-  an image rebuild. (Playwright, browsers and MCP servers follow: tasks 288, 257.) Backups (§15) include `accounts/` (encrypted) and `config/`.
+  an image rebuild. Optional tools (task 288): the catalog also has `playwright` (npm, then `playwright install
+  chromium` into `tools/playwright/<v>/browsers` and a `bin/chromium` link; sessions get
+  `PLAYWRIGHT_BROWSERS_PATH=/vibem/tools/playwright/<v>/browsers`) and `chrome-devtools-mcp`. The image keeps only
+  Chromium's system libraries/fonts and a `/usr/local/bin/chromium` wrapper that execs the `chromium` of the session
+  PATH (the browser MCP configs keep pointing at it). `run.start.needs` lists the tools a run needs besides its
+  provider: config `tools.require` plus the tools of the enabled stdio MCP servers of its mode (`playwright-mcp` →
+  playwright; `chrome-devtools-mcp` → chrome-devtools-mcp + playwright; `MCP_COMMAND_TOOLS`); the node installs a
+  missing one (latest, made current) before the session starts, failing like a provider install. A project's own
+  Playwright tests should pin `tools.pins.playwright` to their Playwright version, so the browser revision matches.
+  MCP servers follow with task 257. Backups (§15) include `accounts/` (encrypted) and `config/`.
 
 #### 17.30.1 Distributing provider auth to nodes (owner 2026-11-25)
 OAuth subscription logins rotate refresh tokens, so one login must never be copied to several nodes. Per type:

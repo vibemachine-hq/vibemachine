@@ -28,21 +28,20 @@ FROM ${UV_IMAGE} AS uv
 # ── run image ────────────────────────────────────────────────────────────────────────────────────────────────────
 FROM ${NODE_IMAGE}
 ARG TARGETARCH
+# Only for `playwright install-deps` (Chromium's system libraries + fonts); Playwright itself is a node tool (task 288).
 ARG PLAYWRIGHT_VERSION=1.65.1
 ARG PLAYWRIGHT_MCP_VERSION=0.0.86
-ARG CHROME_DEVTOOLS_MCP_VERSION=1.14.0
 ARG CONTEXT7_MCP_VERSION=4.8.0
 ARG MCP_FETCH_VERSION=2026.11.18
 ARG GITEA_MCP_VERSION=1.13.0
 # Python of the uv tools (Debian's 3.11.2 is too old for mcp-server-fetch); projects use the system python3.
 ARG TOOLS_PYTHON_VERSION=3.12
 LABEL org.opencontainers.image.title="vibemachine-run" \
-      org.opencontainers.image.description="VibeMachine run base image: Node 22, Python + uv, Playwright + Chromium, MCP servers, vibem (provider CLIs are installed per node, decision 45)" \
+      org.opencontainers.image.description="VibeMachine run base image: Node 22, Python + uv, Chromium system libraries, MCP servers, vibem (provider CLIs, Playwright + browsers are installed per node, decision 45)" \
       org.opencontainers.image.licenses="MIT" \
-      io.vibemachine.versions="playwright=${PLAYWRIGHT_VERSION} playwright-mcp=${PLAYWRIGHT_MCP_VERSION} chrome-devtools-mcp=${CHROME_DEVTOOLS_MCP_VERSION} context7-mcp=${CONTEXT7_MCP_VERSION} mcp-server-fetch=${MCP_FETCH_VERSION} gitea-mcp=${GITEA_MCP_VERSION}"
-# Shared, read-only tool locations (the run user only reads them): browsers, uv tools, global npm packages.
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
-    UV_TOOL_DIR=/opt/uv/tools \
+      io.vibemachine.versions="chromium-deps=playwright-${PLAYWRIGHT_VERSION} playwright-mcp=${PLAYWRIGHT_MCP_VERSION} context7-mcp=${CONTEXT7_MCP_VERSION} mcp-server-fetch=${MCP_FETCH_VERSION} gitea-mcp=${GITEA_MCP_VERSION}"
+# Shared, read-only tool locations (the run user only reads them): uv tools, global npm packages.
+ENV UV_TOOL_DIR=/opt/uv/tools \
     UV_TOOL_BIN_DIR=/usr/local/bin \
     UV_LINK_MODE=copy \
     DISABLE_AUTOUPDATER=1 \
@@ -55,24 +54,21 @@ RUN apt-get update \
       build-essential pkg-config python3 python3-venv python3-dev tini \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=uv /uv /uvx /usr/local/bin/
-# Playwright and the npm MCP servers, globally and pinned. No provider CLI (claude, codex) is in any image (decision
-# 45, task 259): nodes install them into the node data dir `tools/` on first use and keep them updated (task 211).
-# Playwright, browsers and MCP servers leave the image with tasks 288/257.
+# No provider CLI (claude, codex), no Playwright, no browser and no chrome-devtools-mcp in any image (decision 45,
+# tasks 259/288): nodes install them into the node data dir `tools/` on first use and keep them updated (task 211).
+# Chromium's system libraries and fonts stay here (what `playwright install --with-deps` would add besides the browser).
+RUN npx -y "playwright@${PLAYWRIGHT_VERSION}" install-deps chromium \
+ && npm cache clean --force \
+ && rm -rf /var/lib/apt/lists/* /root/.npm /tmp/*
+# `chromium` = the Chromium of the session's `playwright` tool (`tools/playwright/<v>/bin/chromium` on PATH); the
+# browser MCPs get `--executable-path /usr/local/bin/chromium` (no Google Chrome on arm64).
+COPY --chmod=755 images/vibemachine-run/chromium /usr/local/bin/chromium
+# The npm MCP servers that remain, globally and pinned (they move to node tools with task 257).
 RUN npm install -g --no-fund --no-audit \
-      "playwright@${PLAYWRIGHT_VERSION}" \
       "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" \
-      "chrome-devtools-mcp@${CHROME_DEVTOOLS_MCP_VERSION}" \
       "@upstash/context7-mcp@${CONTEXT7_MCP_VERSION}" \
  && npm cache clean --force \
  && rm -rf /root/.npm /tmp/*
-# Chromium (+ its system libraries) once for Playwright tests and both browser MCPs (Playwright MCP shares the
-# browser revision; chrome-devtools-mcp gets `--executablePath /usr/local/bin/chromium`, there is no Chrome on arm64).
-RUN playwright install --with-deps chromium \
- && chrome=$(find "$PLAYWRIGHT_BROWSERS_PATH" -path '*chrome-linux*/chrome' -type f | head -n1) \
- && test -x "$chrome" \
- && ln -s "$chrome" /usr/local/bin/chromium \
- && chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH" \
- && rm -rf /var/lib/apt/lists/* /tmp/*
 # Python MCP servers as uv tools on a uv-managed Python (installed read-only under /opt/uv/python).
 RUN UV_PYTHON_INSTALL_DIR=/opt/uv/python uv tool install --managed-python --python "${TOOLS_PYTHON_VERSION}" \
       "mcp-server-fetch==${MCP_FETCH_VERSION}" \

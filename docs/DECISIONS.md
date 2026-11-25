@@ -604,3 +604,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   exited (task 269), so agents lose nothing but the ability to push elsewhere (main, other branches). Consequence: the
   `gitea` MCP server in runs is read-only (no PR/issue writes); publishing stays a gated action (SPEC §6.5). Both
   tokens are revoked when the run ends. Same-label tokens are still replaced per run (one active run per project, v1).
+- 2026-11-25 (task 288): Playwright and its Chromium leave `vibemachine-run` as the node tool `playwright` (its
+  post-install downloads the browser revision into the version dir); the image keeps the system libraries and a
+  `/usr/local/bin/chromium` wrapper so MCP configs keep one stable executable path whatever Playwright version a node
+  has. Which runs get it is computed on the master (`run.start.needs`: config `tools.require` + browser MCP servers of
+  the mode), so the default `test` mode (Playwright MCP) installs it on a node's first test run. `chrome-devtools-mcp`
+  is a node tool too; `@playwright/mcp`, context7, fetch and gitea-mcp stay in the image until task 257. The node
+  protocol stays 8 (`needs` is optional; an older node ignores it and its runs simply lack the browser).
+  Result: `vibemachine-run:dev` 1649 MiB (was 2830 MiB); a node's `tools/playwright/1.65.1` is ~730 MiB (Chrome for
+  Testing + the headless shell).

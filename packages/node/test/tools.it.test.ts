@@ -65,3 +65,51 @@ describe.skipIf(!enabled)('provider CLI on first use (task 259)', () => {
     },
   );
 });
+
+describe.skipIf(!enabled)('playwright as a node tool (task 288)', () => {
+  it(
+    'installs playwright with its Chromium into the version dir; bin/chromium links the browser and runs',
+    { timeout: 900_000 },
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), 'vibem-tools-pw-'));
+      try {
+        const data = new NodeDataDir(join(root, 'node'), { homes: [join(root, 'home')] });
+        await data.init();
+        const runtime = new DockerRuntime();
+        const tools = new ToolManager({
+          dataDir: data,
+          registry: { latest: () => Promise.resolve('1.65.1') },
+          installer: containerToolInstaller({
+            runtime,
+            image: 'vibemachine-run:dev',
+            user: `${process.getuid!()}:${process.getgid!()}`,
+          }),
+        });
+        expect(await tools.ensureCurrent('playwright')).toBe('1.65.1');
+        const dir = join(root, 'node', 'tools', 'playwright', '1.65.1');
+        expect(await readlink(join(dir, 'bin', 'chromium'))).toMatch(
+          /^\.\.\/browsers\/chromium-\d+\/chrome-linux[^/]*\/chrome$/,
+        );
+        const session = await data.sessionData();
+        expect(session.env.PLAYWRIGHT_BROWSERS_PATH).toBe('/vibem/tools/playwright/1.65.1/browsers');
+        // The image's wrapper finds the tool's Chromium on the session PATH (offline, read-only tools).
+        const handle = await runtime.start({
+          runId: `tool-pw-check-${Date.now().toString(36)}`,
+          image: 'vibemachine-run:dev',
+          argv: ['/usr/local/bin/chromium', '--version'],
+          env: session.env,
+          cwd: '/tmp',
+          mounts: session.mounts.filter((m) => m.target === '/vibem/tools'),
+          limits: { memoryMb: 512, cpus: 1, pids: 256 },
+          user: `${process.getuid!()}:${process.getgid!()}`,
+        });
+        const lines: string[] = [];
+        for await (const line of handle.output()) lines.push(line);
+        expect((await handle.wait()).exitCode).toBe(0);
+        expect(lines.join('\n')).toMatch(/(Chromium|Chrome for Testing) \d+/);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+});

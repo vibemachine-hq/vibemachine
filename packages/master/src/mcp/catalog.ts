@@ -7,6 +7,7 @@
 import type { McpServerInput } from '../db/repositories/schedules.js';
 import type { Repositories } from '../db/index.js';
 
+/** The run image's wrapper: execs the Chromium of the session's `playwright` node tool (task 288). */
 const CHROMIUM = '/usr/local/bin/chromium';
 
 export const BUILTIN_MCP: readonly McpServerInput[] = [
