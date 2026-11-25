@@ -4,7 +4,7 @@ import { nodeChannelUrl, nodeHello } from './index.js';
 describe('node smoke', () => {
   it('builds the hello info', () => {
     const hello = nodeHello();
-    expect(hello.proto).toBe(1);
+    expect(hello.proto).toBe(2);
     expect(hello.capabilities?.providers).toEqual(['claude', 'codex']);
     expect(hello.arch).toBeTruthy();
   });

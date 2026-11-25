@@ -1,0 +1,128 @@
+/**
+ * Transcript storage (SPEC §2 data volume, task 39): one JSONL file of `TranscriptEntry`s per run,
+ * `<dir>/<run id>.jsonl` while the run is live, gzip-compressed to `<run id>.jsonl.gz` when it is finalised. Writes
+ * are synchronous appends (called from the node channel handler, in order). Entries are stored once per seq; the
+ * service keeps them contiguous.
+ */
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import type { TranscriptEntry } from '@vibem/shared';
+
+export interface TranscriptStore {
+  /** Highest stored seq of a run (0 = none). */
+  lastSeq(runId: string): number;
+  /** Appends entries (already contiguous after `lastSeq`). */
+  append(runId: string, entries: readonly TranscriptEntry[]): void;
+  /** Entries with `seq > afterSeq`, oldest first, at most `limit`. */
+  read(runId: string, afterSeq: number, limit: number): TranscriptEntry[];
+  /** Compresses a finished run's transcript (no more appends expected; a late append reopens it). */
+  finalize(runId: string): void;
+  /** Reference stored on the run (`transcript_ref`). */
+  ref(runId: string): string;
+}
+
+export class MemoryTranscriptStore implements TranscriptStore {
+  private readonly runs = new Map<string, TranscriptEntry[]>();
+  readonly finalized = new Set<string>();
+
+  lastSeq(runId: string): number {
+    return this.runs.get(runId)?.at(-1)?.seq ?? 0;
+  }
+  append(runId: string, entries: readonly TranscriptEntry[]): void {
+    const list = this.runs.get(runId) ?? [];
+    list.push(...entries);
+    this.runs.set(runId, list);
+    this.finalized.delete(runId);
+  }
+  read(runId: string, afterSeq: number, limit: number): TranscriptEntry[] {
+    return (this.runs.get(runId) ?? []).filter((e) => e.seq > afterSeq).slice(0, limit);
+  }
+  finalize(runId: string): void {
+    this.finalized.add(runId);
+  }
+  ref(runId: string): string {
+    return `memory:${runId}`;
+  }
+}
+
+export class FileTranscriptStore implements TranscriptStore {
+  /** Last seq per run, read from disk once. */
+  private readonly last = new Map<string, number>();
+
+  constructor(private readonly dir: string) {
+    mkdirSync(dir, { recursive: true });
+  }
+
+  private plain(runId: string): string {
+    return join(this.dir, `${safe(runId)}.jsonl`);
+  }
+  private gz(runId: string): string {
+    return `${this.plain(runId)}.gz`;
+  }
+
+  lastSeq(runId: string): number {
+    const known = this.last.get(runId);
+    if (known !== undefined) return known;
+    const all = this.readAll(runId);
+    const seq = all.at(-1)?.seq ?? 0;
+    this.last.set(runId, seq);
+    return seq;
+  }
+
+  append(runId: string, entries: readonly TranscriptEntry[]): void {
+    if (entries.length === 0) return;
+    // A finalised transcript that gets more entries (late replay) is reopened as plain JSONL.
+    if (existsSync(this.gz(runId)) && !existsSync(this.plain(runId))) {
+      writeFileSync(this.plain(runId), gunzipSync(readFileSync(this.gz(runId))));
+      rmSync(this.gz(runId));
+    }
+    appendFileSync(this.plain(runId), entries.map((e) => `${JSON.stringify(e)}\n`).join(''));
+    this.last.set(runId, entries.at(-1)!.seq);
+  }
+
+  read(runId: string, afterSeq: number, limit: number): TranscriptEntry[] {
+    const out: TranscriptEntry[] = [];
+    for (const e of this.readAll(runId)) {
+      if (e.seq <= afterSeq) continue;
+      out.push(e);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  finalize(runId: string): void {
+    const plain = this.plain(runId);
+    if (!existsSync(plain)) return;
+    const tmp = `${this.gz(runId)}.tmp`;
+    writeFileSync(tmp, gzipSync(readFileSync(plain)));
+    renameSync(tmp, this.gz(runId));
+    rmSync(plain);
+  }
+
+  ref(runId: string): string {
+    return `transcripts/${safe(runId)}.jsonl`;
+  }
+
+  private readAll(runId: string): TranscriptEntry[] {
+    let text: string;
+    if (existsSync(this.plain(runId))) text = readFileSync(this.plain(runId), 'utf8');
+    else if (existsSync(this.gz(runId))) text = gunzipSync(readFileSync(this.gz(runId))).toString('utf8');
+    else return [];
+    const out: TranscriptEntry[] = [];
+    for (const line of text.split('\n')) {
+      if (!line) continue;
+      try {
+        out.push(JSON.parse(line) as TranscriptEntry);
+      } catch {
+        // A torn last line (crash mid-append) is skipped; the node replays it (it was never acked).
+      }
+    }
+    return out;
+  }
+}
+
+function safe(runId: string): string {
+  if (!/^[0-9A-Za-z]{26}$/.test(runId)) throw new Error(`invalid run id: ${runId}`);
+  return runId.toUpperCase();
+}

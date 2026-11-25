@@ -24,6 +24,7 @@ import {
 import type { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import type { TranscriptService } from '../transcripts/index.js';
 import type { EventBus } from '../events/index.js';
 
 /** The part of a WebSocket the hub uses (the `ws` socket in production, a fake in unit tests). */
@@ -44,6 +45,8 @@ export interface NodeServiceOptions {
   unreachableAfterMs?: number;
   helloTimeoutMs?: number;
   heartbeatIntervalMs?: number;
+  /** Stores `run.event` transcripts (task 39); without it run events are acknowledged and dropped. */
+  transcripts?: Pick<TranscriptService, 'ingest'>;
   onError?: (err: unknown) => void;
 }
 
@@ -178,6 +181,14 @@ export class NodeService {
     if (!conn.greeted) {
       this.send(conn.socket, { type: 'error', code: 'bad_message', message: 'hello first' });
       conn.socket.close(NODE_WS_CLOSE.badMessage, 'hello first');
+      return;
+    }
+    if (msg.type === 'run.event') {
+      const entries = msg.entries;
+      const seq = this.opts.transcripts
+        ? this.opts.transcripts.ingest(nodeId, msg.run_id, entries)
+        : Math.max(...entries.map((e) => e.seq));
+      this.send(conn.socket, { type: 'run.ack', run_id: msg.run_id, seq });
       return;
     }
     this.onHeartbeat(nodeId, msg.heartbeat);

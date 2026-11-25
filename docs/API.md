@@ -192,7 +192,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 |---|---|---|---|
 | GET | /runs `?project&node&status&mode&since` | O C | `vibem run ls` |
 | GET | /runs/:id | O C R(self) | `vibem run show` |
-| GET | /runs/:id/transcript `?format=normalized|raw&after_seq` | O C | `vibem run log <id>` |
+| GET | /runs/:id/transcript `?format=normalized|raw&after_seq&limit` → `{run_id, format, items[{seq, at, events}|{seq, at, line}], last_seq, next_after_seq}` (normalised pages skip lines without events) | O C | `vibem run log <id> [--raw] [--after N]` |
 | POST | /projects/:id/runs `{mode?, node?, task?}` | O C | `vibem run start [--mode test]` |
 | POST | /runs/:id/stop · /takeover · /release | O C | `vibem run stop|takeover|release` |
 | POST | /runs/:id/input `{text}` (controller/chat/takeover only) | O | — |
@@ -285,7 +285,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | POST | /nodes/:id/cordon · /uncordon · /drain · /update | O | `vibem node cordon …` |
 | POST | /nodes/tokens `{name?, expires_in_s? (60–604800, default 3600)}` → `{token, secret}` (single-use `join` token) | O | `vibem node token create [--name] [--ttl s]` |
 | POST | /nodes/join `{token, name, hello: {proto, vibem_version, arch, capabilities}}` → 201 `{node, token, heartbeat_interval_ms}` (node token returned once; join token used up; an existing name re-registers that node and revokes its old node tokens; bad/used token → 401) | join token (in the body) | on the node: `vibem-node join --master URL --token T [--name N]` (token also `$VIBEM_JOIN_TOKEN`), then `vibem-node run` |
-| WS | /nodes/ws (bearer node token) — node → master `hello {proto, vibem_version, arch, capabilities}` (within 10 s), `heartbeat {heartbeat}`; master → node `welcome {node_id, name, proto, heartbeat_interval_ms, at}`, `error {code, message}`. Close codes: 4400 bad message, 4408 no hello, 4409 replaced by a newer connection / re-joined, 4426 protocol mismatch (node cordoned, do not reconnect) | N | — |
+| WS | /nodes/ws (bearer node token) — node → master `hello {proto, vibem_version, arch, capabilities}` (within 10 s), `heartbeat {heartbeat}`; `run.event {run_id, entries[{seq, at, line, events}]}` (proto 2); master → node `welcome {node_id, name, proto, heartbeat_interval_ms, at}`, `error {code, message}`, `run.ack {run_id, seq}`. Close codes: 4400 bad message, 4408 no hello, 4409 replaced by a newer connection / re-joined, 4426 protocol mismatch (node cordoned, do not reconnect) | N | — |
 | GET / PATCH | /nodes/:id/devices[/:dev] `{label, expose, exclusive, protect}` | O | `vibem device ls|set` |
 | GET/POST/PATCH/DELETE | /accounts[/:id] | O | `vibem account …` |
 | GET | /usage `?account&project&period` | O C | `vibem usage` |

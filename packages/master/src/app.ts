@@ -60,6 +60,8 @@ import { TaskService } from './tasks/index.js';
 import { SecretVault } from './secrets/index.js';
 import { NodeService } from './nodes/index.js';
 import { registerNodeRoutes } from './api/nodes.js';
+import { registerRunRoutes } from './api/runs.js';
+import { MemoryTranscriptStore, TranscriptService, type TranscriptStore } from './transcripts/index.js';
 
 export interface AppDeps {
   env: MasterEnv;
@@ -82,6 +84,8 @@ export interface AppDeps {
   git?: GitProvider;
   /** Extension registry (SPEC §17.4) pre-filled by tests/plugins; built-ins are added to it. */
   extensions?: ExtensionRegistry;
+  /** Run transcript storage (task 39); in memory when omitted (tests), files under the data dir in `server.ts`. */
+  transcripts?: TranscriptStore;
 }
 
 declare module 'fastify' {
@@ -100,6 +104,8 @@ declare module 'fastify' {
     inbox: InboxService | undefined;
     /** Node registry and node channel (SPEC §3.3); undefined without a database. */
     nodes: NodeService | undefined;
+    /** Run transcripts (task 39); undefined without a database. */
+    transcripts: TranscriptService | undefined;
   }
 }
 
@@ -121,6 +127,7 @@ export async function buildApp({
   vault,
   git,
   extensions,
+  transcripts,
   redactor = vault?.redactor ?? new Redactor(),
 }: AppDeps): Promise<FastifyInstance> {
   const startedAt = now();
@@ -220,12 +227,23 @@ export async function buildApp({
   app.addHook('onReady', async () => inboxService?.start());
   app.addHook('onClose', async () => inboxService?.stop());
   // Node registry: unreachable sweep on ready; node sockets closed on shutdown so nodes reconnect (SPEC §3.3).
+  const transcriptService = db
+    ? new TranscriptService({
+        repos: db.repos,
+        store: transcripts ?? new MemoryTranscriptStore(),
+        ...(bus ? { events: bus } : {}),
+        redact: (text) => redactor.redactString(text),
+        log: (msg, data) => app.log.warn(data ?? {}, msg),
+      })
+    : undefined;
+  app.decorate('transcripts', transcriptService);
   const nodeService =
     db && tokenService
       ? new NodeService({
           db,
           tokens: tokenService,
           now,
+          ...(transcriptService ? { transcripts: transcriptService } : {}),
           ...(bus ? { events: bus } : {}),
           onError: (err) => app.log.error({ err }, 'node channel error'),
         })
@@ -282,6 +300,7 @@ export async function buildApp({
       }
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
       if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService);
+      if (db && transcriptService) registerRunRoutes(api, { repos: db.repos }, transcriptService);
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
       api.get('/health', async (): Promise<Health> => ({

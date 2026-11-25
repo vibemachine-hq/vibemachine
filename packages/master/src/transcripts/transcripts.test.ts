@@ -1,0 +1,161 @@
+// Transcript storage and ingestion (task 39): seq dedup/gaps, redaction, session_ref, file store gzip, route scopes.
+import { existsSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { RunTranscript, TranscriptEntry } from '@vibem/shared';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { Redactor } from '../redact.js';
+import { FileTranscriptStore, MemoryTranscriptStore, TranscriptService } from './index.js';
+
+let db: MasterDatabase;
+let tmp: string;
+beforeEach(async () => {
+  db = memoryDb();
+  tmp = await mkdtemp(join(tmpdir(), 'vibem-transcripts-'));
+});
+afterEach(async () => {
+  db.close();
+  await rm(tmp, { recursive: true, force: true });
+});
+
+const entry = (seq: number, events: { kind: string; [k: string]: unknown }[] = [], line = `line ${seq}`) =>
+  ({ seq, at: '2026-11-25T10:00:00.000Z', line, events }) satisfies TranscriptEntry;
+
+function fixture() {
+  const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64', vibem_version: '0.0.0' } as never);
+  const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
+  const run = db.repos.runs.create({
+    project_id: project.id,
+    mode: 'dev',
+    node_id: node.id,
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+  });
+  return { node, project, run };
+}
+
+describe('TranscriptService.ingest', () => {
+  it('stores consecutive seqs once: replays are skipped, a gap stops the batch, the ack is the last stored seq', () => {
+    const { node, run } = fixture();
+    const store = new MemoryTranscriptStore();
+    const svc = new TranscriptService({ repos: db.repos, store });
+    expect(svc.ingest(node.id, run.id, [entry(1), entry(2)])).toBe(2);
+    expect(svc.ingest(node.id, run.id, [entry(1), entry(2), entry(3)])).toBe(3); // replay overlapping the stored
+    expect(svc.ingest(node.id, run.id, [entry(5), entry(6)])).toBe(3); // gap: nothing stored
+    expect(svc.ingest(node.id, run.id, [entry(3), entry(4), entry(6)])).toBe(4);
+    expect(store.read(run.id, 0, 100).map((e) => e.seq)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("drops entries of unknown runs and of another node's run, acknowledging them", () => {
+    const { run } = fixture();
+    const other = db.repos.nodes.create({ name: 'x86', arch: 'amd64', vibem_version: '0.0.0' } as never);
+    const store = new MemoryTranscriptStore();
+    const svc = new TranscriptService({ repos: db.repos, store });
+    expect(svc.ingest(other.id, run.id, [entry(1), entry(2)])).toBe(2);
+    expect(svc.ingest(other.id, '01JZZZZZZZZZZZZZZZZZZZZZZZ', [entry(7)])).toBe(7);
+    expect(store.lastSeq(run.id)).toBe(0);
+  });
+
+  it('redacts secrets, sets session_ref and transcript_ref, publishes nothing without a bus', () => {
+    const { node, run } = fixture();
+    const redactor = new Redactor();
+    redactor.addSecret('hunter2-secret');
+    const store = new MemoryTranscriptStore();
+    const svc = new TranscriptService({ repos: db.repos, store, redact: (t) => redactor.redactString(t) });
+    svc.ingest(node.id, run.id, [
+      entry(1, [{ kind: 'session', sessionId: 'sess-1' }]),
+      entry(2, [{ kind: 'text', text: 'the password is hunter2-secret' }], 'raw hunter2-secret'),
+    ]);
+    const [, second] = store.read(run.id, 0, 10);
+    expect(JSON.stringify(second)).not.toContain('hunter2-secret');
+    expect(db.repos.runs.get(run.id)).toMatchObject({ session_ref: 'sess-1', transcript_ref: `memory:${run.id}` });
+  });
+
+  it('pages normalised entries (skipping lines without events) and raw lines by seq', () => {
+    const { node, run } = fixture();
+    const svc = new TranscriptService({ repos: db.repos, store: new MemoryTranscriptStore() });
+    svc.ingest(node.id, run.id, [
+      entry(1, [{ kind: 'text', text: 'a' }]),
+      entry(2),
+      entry(3, [{ kind: 'text', text: 'b' }]),
+      entry(4, [{ kind: 'result', ok: true }]),
+    ]);
+    const first = svc.read(run.id, { limit: 2 });
+    expect(first.items.map((i) => i.seq)).toEqual([1, 3]);
+    expect(first.next_after_seq).toBe(3);
+    const rest = svc.read(run.id, { afterSeq: 3 });
+    expect(rest.items.map((i) => i.seq)).toEqual([4]);
+    expect(rest.next_after_seq).toBeNull();
+    expect(svc.read(run.id, { format: 'raw' }).items).toHaveLength(4);
+    expect(() => svc.read('01JZZZZZZZZZZZZZZZZZZZZZZZ')).toThrow(/not found/);
+  });
+});
+
+describe('FileTranscriptStore', () => {
+  it('appends JSONL, finalises to gzip, reads both, reopens on a late append and survives a restart', () => {
+    const dir = join(tmp, 'transcripts');
+    const id = '01JABCDEFGHJKMNPQRSTVWXYZ0';
+    const store = new FileTranscriptStore(dir);
+    store.append(id, [entry(1), entry(2)]);
+    expect(existsSync(join(dir, `${id}.jsonl`))).toBe(true);
+    store.finalize(id);
+    expect(existsSync(join(dir, `${id}.jsonl`))).toBe(false);
+    expect(existsSync(join(dir, `${id}.jsonl.gz`))).toBe(true);
+    const again = new FileTranscriptStore(dir);
+    expect(again.lastSeq(id)).toBe(2);
+    expect(again.read(id, 1, 10).map((e) => e.seq)).toEqual([2]);
+    again.append(id, [entry(3)]);
+    expect(again.read(id, 0, 10).map((e) => e.seq)).toEqual([1, 2, 3]);
+    expect(() => store.append('../etc/passwd', [entry(1)])).toThrow(/invalid run id/);
+  });
+});
+
+describe('GET /runs/:id/transcript', () => {
+  it('is served to the owner and the project controller, not to other projects, runs or nodes', async () => {
+    const { node, project, run } = fixture();
+    const otherProject = db.repos.projects.create({ slug: 'other', name: 'Other' });
+    const tokens = new TokenService({ repos: db.repos });
+    const store = new MemoryTranscriptStore();
+    const app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      logger: pino({ level: 'silent' }),
+      db,
+      tokens,
+      transcripts: store,
+    });
+    try {
+      app.transcripts!.ingest(node.id, run.id, [entry(1, [{ kind: 'text', text: 'hi' }])]);
+      const get = (token: string) =>
+        app.inject({
+          method: 'GET',
+          url: `/api/v1/runs/${run.id}/transcript`,
+          headers: { authorization: `Bearer ${token}` },
+        });
+      const owner = await get(tokens.create({ scope: 'owner' }).secret);
+      expect(owner.statusCode).toBe(200);
+      expect((owner.json() as RunTranscript).items).toEqual([
+        { seq: 1, at: expect.any(String), events: [{ kind: 'text', text: 'hi' }] },
+      ]);
+      expect((await get(tokens.create({ scope: `controller:${project.id}` }).secret)).statusCode).toBe(200);
+      expect((await get(tokens.create({ scope: `controller:${otherProject.id}` }).secret)).statusCode).toBe(403);
+      const runToken = tokens.create({ scope: `run:${run.id}` }).secret;
+      expect((await get(runToken)).statusCode).toBe(403);
+      const missing = await app.inject({
+        method: 'GET',
+        url: '/api/v1/runs/01JZZZZZZZZZZZZZZZZZZZZZZZ/transcript',
+        headers: { authorization: `Bearer ${tokens.create({ scope: 'owner' }).secret}` },
+      });
+      expect(missing.statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
+});

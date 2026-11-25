@@ -123,12 +123,18 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
 ### 3.3 Master ⇄ node protocol
 - Node connects with **WSS** to `/nodes/ws` using its node token (obtained once via join token). Node-initiated,
   so nodes may sit behind NAT/VPN.
-- Messages (JSON, versioned `proto: 1`): `hello` (version, arch, capabilities), `heartbeat` (every 10 s: cpu, load,
+- Messages (JSON, versioned `proto: 2`): `hello` (version, arch, capabilities), `heartbeat` (every 10 s: cpu, load,
   ram, disk, temperature, throttling, running runs, docker ok, CLIs and logged-in accounts, devices), `device.added`
   / `device.removed`, `run.start` (master→node), `run.event` (node→master: transcript chunks, status, usage),
   `run.stop`, `run.input` (controller/chat/takeover input), `image.build`, `node.update`.
 - **Resilience**: node buffers run events on disk while the master is unreachable and replays them on reconnect
-  (idempotent by `run_id` + sequence number). A node that misses heartbeats for 60 s → `unreachable`; its runs →
+  (idempotent by `run_id` + sequence number). Transcripts (task 39, proto 2): every provider output line is one entry
+  `{seq, at, line, events}` (seq from 1 per run, no gaps; `events` = the adapter's normalised events), appended to the
+  node spool (`$VIBEM_NODE_SPOOL_DIR`, default `~/.local/state/vibemachine/spool`; `<data>/spool` for the in-process
+  node) before it is sent as `run.event {run_id, entries[≤200]}`; the master stores only the next expected seqs
+  (duplicates skipped, a gap stops the batch), redacts them, appends them to `<data>/transcripts/<run>.jsonl`
+  (gzip on finalise), sets the run's `session_ref`/`transcript_ref` and answers `run.ack {run_id, seq}`; the node
+  replays everything unacknowledged after each `welcome` and drops a closed run once it is fully acknowledged. A node that misses heartbeats for 60 s → `unreachable`; its runs →
   `lost` after a grace period (default 10 min) and their tasks return to `ready` with the last handoff.
 - Incompatible protocol version → node is cordoned, UI offers "update node".
 - **Join and channel details** (task 30): join tokens are single use (1 h default); joining with the name of an

@@ -117,3 +117,35 @@ export type RunStart = z.input<typeof RunStart>;
 /** `POST /runs/:id/summary` */
 export const RunSummary = named('RunSummary', z.object({ text: NonEmptyString }));
 export type RunSummary = z.input<typeof RunSummary>;
+
+/** `GET /runs/:id/transcript` (task 39). */
+export const RunTranscriptQuery = named(
+  'RunTranscriptQuery',
+  z.object({
+    /** `normalized` (default): entries with adapter events; `raw`: the provider output lines. */
+    format: z.enum(['normalized', 'raw']).optional(),
+    /** Only entries after this seq (the `next_after_seq` of the previous page). */
+    after_seq: z.coerce.number().int().min(0).optional(),
+    limit: z.coerce.number().int().min(1).max(5000).optional(),
+  }),
+);
+export type RunTranscriptQuery = z.input<typeof RunTranscriptQuery>;
+
+export const RunTranscript = named(
+  'RunTranscript',
+  z.object({
+    run_id: Ulid,
+    format: z.enum(['normalized', 'raw']),
+    items: z.array(
+      z.union([
+        z.object({ seq: z.int(), at: Timestamp, events: z.array(z.looseObject({ kind: z.string() })) }),
+        z.object({ seq: z.int(), at: Timestamp, line: z.string() }),
+      ]),
+    ),
+    /** Highest seq stored so far (grows while the run is live). */
+    last_seq: z.int(),
+    /** `after_seq` of the next page; null when everything stored so far was returned. */
+    next_after_seq: z.int().nullable(),
+  }),
+);
+export type RunTranscript = z.infer<typeof RunTranscript>;

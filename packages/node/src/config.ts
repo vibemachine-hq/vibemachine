@@ -15,6 +15,11 @@ export function nodeConfigPath(env: Readonly<Record<string, string | undefined>>
   return env.VIBEM_NODE_CONFIG || join(env.HOME || homedir(), '.config', 'vibemachine', 'node.json');
 }
 
+/** Transcript spool of the node (task 39): `$VIBEM_NODE_SPOOL_DIR`, else `~/.local/state/vibemachine/spool`. */
+export function nodeSpoolDir(env: Readonly<Record<string, string | undefined>> = process.env): string {
+  return env.VIBEM_NODE_SPOOL_DIR || join(env.HOME || homedir(), '.local', 'state', 'vibemachine', 'spool');
+}
+
 export async function loadNodeConfig(path: string): Promise<NodeConfig | undefined> {
   try {
     const cfg = JSON.parse(await readFile(path, 'utf8')) as Partial<NodeConfig>;

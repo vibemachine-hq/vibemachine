@@ -1,0 +1,144 @@
+/**
+ * On-disk transcript spool of the node (task 39). Every provider output line of a run becomes a `TranscriptEntry`
+ * with the next seq, appended to `<dir>/<run id>.jsonl` before it is sent; the master acknowledges the highest seq it
+ * stored (`run.ack`, written to `<run id>.ack`). After a reconnect the agent replays every unacknowledged entry, so a
+ * master restart or network gap loses nothing, and the master's seq check makes the replay idempotent. A closed run
+ * whose entries are all acknowledged is deleted from the spool.
+ */
+import { appendFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { TRANSCRIPT_LINE_MAX, type TranscriptEntry } from '@vibem/shared';
+
+interface RunSpool {
+  /** Last assigned seq. */
+  last: number;
+  /** Highest seq the master acknowledged. */
+  acked: number;
+  /** Entries after `acked`, oldest first. */
+  pending: TranscriptEntry[];
+  closed: boolean;
+  /** Serialises file writes of the run. */
+  chain: Promise<void>;
+}
+
+export class TranscriptSpool {
+  private readonly runs = new Map<string, RunSpool>();
+  private loaded = false;
+
+  constructor(
+    private readonly dir: string,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  /** Reads what a previous node process left (unacknowledged entries survive a node restart). */
+  async load(): Promise<void> {
+    if (this.loaded) return;
+    this.loaded = true;
+    await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    for (const name of await readdir(this.dir)) {
+      const m = /^([0-9A-Z]{26})\.jsonl$/.exec(name);
+      if (!m) continue;
+      const runId = m[1]!;
+      const entries = parseLines(await readFile(join(this.dir, name), 'utf8'));
+      const acked = Number((await readFile(join(this.dir, `${runId}.ack`), 'utf8').catch(() => '0')).trim()) || 0;
+      const closed = await readFile(join(this.dir, `${runId}.closed`)).then(
+        () => true,
+        () => false,
+      );
+      this.runs.set(runId, {
+        last: entries.at(-1)?.seq ?? 0,
+        acked,
+        pending: entries.filter((e) => e.seq > acked),
+        closed,
+        chain: Promise.resolve(),
+      });
+      if (closed && acked >= (entries.at(-1)?.seq ?? 0)) await this.drop(runId);
+    }
+  }
+
+  /** Appends one output line with its normalised events; resolves with the stored entry. */
+  async append(runId: string, line: string, events: readonly { kind: string }[]): Promise<TranscriptEntry> {
+    await this.load();
+    const run = this.run(runId);
+    const entry: TranscriptEntry = {
+      seq: ++run.last,
+      at: this.now().toISOString(),
+      line: line.length > TRANSCRIPT_LINE_MAX ? line.slice(0, TRANSCRIPT_LINE_MAX) : line,
+      events: events.slice(0, 64).map((e) => ({ ...e })),
+    };
+    run.pending.push(entry);
+    await this.enqueue(runId, () => appendFile(join(this.dir, `${runId}.jsonl`), `${JSON.stringify(entry)}\n`));
+    return entry;
+  }
+
+  /** The master stored everything up to `seq`. */
+  async ack(runId: string, seq: number): Promise<void> {
+    const run = this.runs.get(runId);
+    if (!run || seq <= run.acked) return;
+    run.acked = Math.min(seq, run.last);
+    run.pending = run.pending.filter((e) => e.seq > run.acked);
+    if (run.closed && run.pending.length === 0) {
+      await this.enqueue(runId, () => this.drop(runId));
+      return;
+    }
+    await this.enqueue(runId, () => writeFile(join(this.dir, `${runId}.ack`), `${run.acked}\n`));
+  }
+
+  /** No more output for the run; its files go once the master acknowledged everything. */
+  async close(runId: string): Promise<void> {
+    await this.load();
+    const run = this.run(runId);
+    run.closed = true;
+    if (run.pending.length === 0) await this.enqueue(runId, () => this.drop(runId));
+    else await this.enqueue(runId, () => writeFile(join(this.dir, `${runId}.closed`), ''));
+  }
+
+  /** Unacknowledged entries per run, oldest first (for the replay after a reconnect). */
+  pendingRuns(): { runId: string; entries: TranscriptEntry[] }[] {
+    return [...this.runs]
+      .filter(([, r]) => r.pending.length > 0)
+      .map(([runId, r]) => ({ runId, entries: [...r.pending] }));
+  }
+
+  /** Last seq assigned for a run (0 = none). */
+  lastSeq(runId: string): number {
+    return this.runs.get(runId)?.last ?? 0;
+  }
+
+  private run(runId: string): RunSpool {
+    if (!/^[0-9A-Z]{26}$/.test(runId)) throw new Error(`invalid run id: ${runId}`);
+    let run = this.runs.get(runId);
+    if (!run) {
+      run = { last: 0, acked: 0, pending: [], closed: false, chain: Promise.resolve() };
+      this.runs.set(runId, run);
+    }
+    return run;
+  }
+
+  private enqueue(runId: string, fn: () => Promise<unknown>): Promise<void> {
+    const run = this.runs.get(runId);
+    const next = (run?.chain ?? Promise.resolve()).then(fn).then(() => undefined);
+    if (run) run.chain = next.catch(() => undefined);
+    return next;
+  }
+
+  private async drop(runId: string): Promise<void> {
+    this.runs.delete(runId);
+    for (const ext of ['jsonl', 'ack', 'closed']) await rm(join(this.dir, `${runId}.${ext}`), { force: true });
+  }
+}
+
+function parseLines(text: string): TranscriptEntry[] {
+  const out: TranscriptEntry[] = [];
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    try {
+      const e = JSON.parse(line) as TranscriptEntry;
+      // A torn last line (crash mid-append) is dropped; seqs stay consecutive.
+      if (typeof e.seq === 'number' && e.seq === (out.at(-1)?.seq ?? e.seq - 1) + 1) out.push(e);
+    } catch {
+      // skip
+    }
+  }
+  return out;
+}

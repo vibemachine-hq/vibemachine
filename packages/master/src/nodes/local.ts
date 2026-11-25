@@ -5,7 +5,14 @@
  * over loopback. Each start re-registers the node (fresh node token, old ones revoked), so no token is stored.
  */
 import { hostname } from 'node:os';
-import { MetricsCollector, NodeAgent, nodeHello, type AgentState, type MetricsProbe } from '@vibem/node';
+import {
+  MetricsCollector,
+  NodeAgent,
+  nodeHello,
+  TranscriptSpool,
+  type AgentState,
+  type MetricsProbe,
+} from '@vibem/node';
 import { NodeName, type Node } from '@vibem/shared';
 import type { NodeService } from './service.js';
 
@@ -16,6 +23,8 @@ export interface LocalNodeOptions {
   /** Node name (default `$VIBEM_NODE_NAME`, else the host name). */
   name?: string;
   accountsDir?: string;
+  /** Transcript spool directory of the local node (default: `<data dir>/spool` via server.ts). */
+  spoolDir?: string;
   probe?: MetricsProbe;
   initialBackoffMs?: number;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
@@ -48,6 +57,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     token: joined.token,
     hello: () => hello,
     heartbeat: () => metrics.collect(),
+    ...(opts.spoolDir ? { spool: new TranscriptSpool(opts.spoolDir) } : {}),
     ...(opts.initialBackoffMs !== undefined ? { initialBackoffMs: opts.initialBackoffMs } : {}),
     log: (msg) => opts.log?.(`local node: ${msg}`),
     onState: (state) => opts.onState?.(state),

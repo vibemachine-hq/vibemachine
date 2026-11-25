@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { FileTranscriptStore } from './transcripts/index.js';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app.js';
 import { createMasterDatabase, type MasterDatabase } from './db/index.js';
@@ -47,7 +48,9 @@ export async function startMaster(
     if (unreadable.length > 0) {
       logger.error({ unreadable }, 'secrets cannot be decrypted with the current master key (wrong key?)');
     }
-    app = await buildApp({ env, logger, db, vault });
+    const transcripts =
+      env.dbPath === ':memory:' ? undefined : new FileTranscriptStore(join(env.dataDir, 'transcripts'));
+    app = await buildApp({ env, logger, db, vault, ...(transcripts ? { transcripts } : {}) });
     url = await app.listen({ port: env.port, host: env.host });
   } catch (err) {
     db.close();
@@ -70,6 +73,7 @@ export async function startMaster(
         nodes: app.nodes,
         url: nodeUrl,
         name: localNodeName(processEnv),
+        spoolDir: processEnv.VIBEM_NODE_SPOOL_DIR || join(env.dataDir, 'spool'),
         ...(processEnv.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: processEnv.VIBEM_NODE_ACCOUNTS_DIR } : {}),
         log: (msg) => logger.info(msg),
         onState: (state) => logger.info({ state }, 'local node state'),

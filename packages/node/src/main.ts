@@ -1,7 +1,8 @@
 import { hostname } from 'node:os';
 import { parseArgs } from 'node:util';
 import { NodeAgent, type WebSocketFactory } from './agent.js';
-import { loadNodeConfig, nodeConfigPath, saveNodeConfig } from './config.js';
+import { loadNodeConfig, nodeConfigPath, nodeSpoolDir, saveNodeConfig } from './config.js';
+import { TranscriptSpool } from './spool.js';
 import { nodeHello } from './hello.js';
 import { JoinError, joinMaster } from './join.js';
 import { MetricsCollector } from './metrics.js';
@@ -90,6 +91,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       token: cfg.token,
       hello: () => nodeHello(),
       heartbeat: () => metrics.collect(),
+      spool: new TranscriptSpool(nodeSpoolDir(io.env)),
       ...(io.connect ? { connect: io.connect } : {}),
       log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
       onState: (state) => io.err(`${new Date().toISOString()} state ${state}`),

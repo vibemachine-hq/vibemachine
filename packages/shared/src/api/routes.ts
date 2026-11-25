@@ -30,7 +30,7 @@ import { Node } from '../schemas/node.js';
 import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate } from '../schemas/node-protocol.js';
 import { Project, ProjectCreate, ProjectPatch } from '../schemas/project.js';
 import { Repo, RepoCreate, RepoPatch } from '../schemas/repo.js';
-import { Run, RunListQuery, RunStart, RunSummary } from '../schemas/run.js';
+import { Run, RunListQuery, RunStart, RunSummary, RunTranscript, RunTranscriptQuery } from '../schemas/run.js';
 import { Secret, SecretName, SecretPut } from '../schemas/misc.js';
 import { Health, VersionInfo } from '../schemas/system.js';
 import {
@@ -75,7 +75,7 @@ const PUBLIC = 'public';
 
 /**
  * The REST endpoint registry. Keys are operation ids. The master registers its Fastify routes from it, the OpenAPI
- * document and the typed client are derived from it. Not yet listed (added with their tasks): chats/controllers, run transcript/takeover/input, node admin, devices, accounts write, usage,
+ * document and the typed client are derived from it. Not yet listed (added with their tasks): chats/controllers, run takeover/input, node admin, devices, accounts write, usage,
  * global config, MCP, schedules, import, backup, push.
  */
 export const routes = defineRoutes({
@@ -820,6 +820,16 @@ export const routes = defineRoutes({
     scopes: [O, C, R],
     params: IdParams,
     response: Run,
+  },
+  getRunTranscript: {
+    method: 'GET',
+    path: '/runs/:id/transcript',
+    summary: 'Transcript of a run: normalised events or raw provider lines, paged by seq (live runs keep growing)',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    query: RunTranscriptQuery,
+    response: RunTranscript,
   },
   startRun: {
     method: 'POST',

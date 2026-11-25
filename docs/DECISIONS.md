@@ -340,3 +340,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `input_tokens`, so `input` = input − cached and `cache_read` = cached; the stream names no model (`model: ''`).
   Fixtures are synthetic except one recorded auth failure — the recording burnt the host's Codex refresh token
   (task 209), so the real Pi smoke run of the acceptance waits for the owner's re-login.
+- 2026-11-25 (task 39): transcripts are stored per provider output **line** (`{seq, at, line, events}`), so one record
+  serves both `format=raw` and `format=normalized` and the seq is assigned on the node before parsing can fail.
+  Protocol bumped to 2 (`run.event`, `run.ack`); a node with protocol 1 is cordoned until updated, as SPEC §3.3 says.
+  The master acknowledges the highest *contiguous* seq it stored; the node resends only on reconnect (one WS
+  connection is ordered, so gaps only come from a disconnect). The transcript store is synchronous file appends in
+  the data volume (`transcripts/<run>.jsonl`, gzip when finalised — the run lifecycle of task 42 calls
+  `finalize`); `buildApp` defaults to an in-memory store so tests never write into `.data`. Entries of runs that do not
+  belong to the sending node are acknowledged and dropped.

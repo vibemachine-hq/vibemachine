@@ -7,11 +7,13 @@ import {
   MasterToNodeMessage,
   NODE_HEARTBEAT_INTERVAL_MS,
   NODE_WS_CLOSE,
+  RUN_EVENT_BATCH,
   type NodeHeartbeat,
   type NodeHelloInfo,
   type NodeToMasterMessage,
 } from '@vibem/shared';
 import { nodeChannelUrl } from './join.js';
+import type { TranscriptSpool } from './spool.js';
 
 /** The part of the WHATWG WebSocket the agent uses (Node's global WebSocket, or a fake in tests). */
 export interface WebSocketLike {
@@ -51,6 +53,8 @@ export interface NodeAgentOptions {
   random?: () => number;
   log?: (msg: string) => void;
   onState?: (state: AgentState) => void;
+  /** Transcript spool (task 39): run output is spooled on disk and replayed after every reconnect. */
+  spool?: TranscriptSpool;
 }
 
 const OPEN = 1;
@@ -66,6 +70,8 @@ export class NodeAgent {
   nodeId: string | undefined;
   /** How often the agent connected successfully (welcome received). */
   connections = 0;
+  /** Highest transcript seq sent per run on the current connection. */
+  private readonly sent = new Map<string, number>();
 
   constructor(private readonly opts: NodeAgentOptions) {}
 
@@ -167,6 +173,10 @@ export class NodeAgent {
       this.opts.log?.(`master: ${msg.code}: ${msg.message}`);
       return;
     }
+    if (msg.type === 'run.ack') {
+      void this.opts.spool?.ack(msg.run_id, msg.seq).catch((err: Error) => this.opts.log?.(`spool: ${err.message}`));
+      return;
+    }
     this.nodeId = msg.node_id;
     this.attempt = 0;
     this.connections++;
@@ -177,6 +187,57 @@ export class NodeAgent {
     beat();
     this.heartbeatTimer = setInterval(beat, every);
     this.heartbeatTimer.unref?.();
+    // Replay what the master has not acknowledged (it skips seqs it already stored).
+    this.sent.clear();
+    void this.replay();
+  }
+
+  /**
+   * Records one provider output line of a run with its normalised events (spooled on disk first) and sends it when
+   * connected; otherwise it goes out with the replay after the next `welcome`.
+   */
+  async runEvent(runId: string, line: string, events: readonly { kind: string }[]): Promise<void> {
+    const spool = this.requireSpool();
+    await spool.append(runId, line, events);
+    this.flush(runId);
+  }
+
+  /** The run produced its last line; the spool forgets it once the master acknowledged everything. */
+  async closeRun(runId: string): Promise<void> {
+    await this.requireSpool().close(runId);
+  }
+
+  private requireSpool(): TranscriptSpool {
+    if (!this.opts.spool) throw new Error('node agent has no transcript spool');
+    return this.opts.spool;
+  }
+
+  private async replay(): Promise<void> {
+    const spool = this.opts.spool;
+    if (!spool) return;
+    try {
+      await spool.load();
+      for (const { runId } of spool.pendingRuns()) this.flush(runId);
+    } catch (err) {
+      this.opts.log?.(`transcript replay failed: ${(err as Error).message}`);
+    }
+  }
+
+  /** Sends the spooled entries of a run that this connection has not sent yet, in order and in batches. */
+  private flush(runId: string): void {
+    const spool = this.opts.spool;
+    if (!spool || this._state !== 'connected' || this.ws?.readyState !== OPEN) return;
+    const sent = this.sent.get(runId) ?? 0;
+    const entries =
+      spool
+        .pendingRuns()
+        .find((r) => r.runId === runId)
+        ?.entries.filter((e) => e.seq > sent) ?? [];
+    for (let i = 0; i < entries.length; i += RUN_EVENT_BATCH) {
+      const batch = entries.slice(i, i + RUN_EVENT_BATCH);
+      this.send({ type: 'run.event', run_id: runId, entries: batch });
+      this.sent.set(runId, batch.at(-1)!.seq);
+    }
   }
 
   private async beat(ws: WebSocketLike): Promise<void> {

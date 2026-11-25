@@ -1,0 +1,80 @@
+// CLI run commands (task 39): `vibem run log` prints the normalised transcript, `--raw` the provider lines.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../src/index.js';
+import { fakeIO } from './io.js';
+import { startTestMaster, type TestMaster } from './master.js';
+
+let m: TestMaster;
+beforeAll(async () => {
+  m = await startTestMaster();
+});
+afterAll(async () => {
+  await m.close();
+});
+
+async function vibem(argv: string[]) {
+  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
+  const code = await main(argv, io);
+  return { code, out: io.stdout, err: io.stderr };
+}
+
+describe('vibem run log', () => {
+  it('prints normalised events, raw lines, pages from --after and JSON', async () => {
+    const node = m.db.repos.nodes.create({ name: 'pi', arch: 'arm64', vibem_version: '0.0.0' } as never);
+    const project = m.db.repos.projects.create({ slug: 'demo', name: 'Demo' });
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      node_id: node.id,
+      provider: 'claude',
+      model: 'haiku',
+      effort: 'low',
+    });
+    const at = '2026-11-25T10:00:00.000Z';
+    m.app.transcripts!.ingest(node.id, run.id, [
+      { seq: 1, at, line: '{"type":"system"}', events: [{ kind: 'session', sessionId: 'S-1' }] },
+      {
+        seq: 2,
+        at,
+        line: '{"type":"assistant"}',
+        events: [{ kind: 'tool', name: 'Read', input: { file_path: 'a.md' } }],
+      },
+      { seq: 3, at, line: '{"type":"user"}', events: [] },
+      { seq: 4, at, line: '{"type":"assistant"}', events: [{ kind: 'text', text: 'Done.' }] },
+      {
+        seq: 5,
+        at,
+        line: '{"type":"result"}',
+        events: [
+          {
+            kind: 'usage',
+            model: 'haiku',
+            usage: { input: 4, output: 9, cache_read: 100, cache_write: 7, requests: 1 },
+          },
+          { kind: 'result', ok: true, summary: 'Done.' },
+        ],
+      },
+    ]);
+    const log = await vibem(['run', 'log', run.id]);
+    expect(log.code, log.err.join('\n')).toBe(0);
+    expect(log.out).toEqual([
+      '#1 session S-1',
+      '#2 → Read {"file_path":"a.md"}',
+      '#4 Done.',
+      '#5 usage haiku: in 4, out 9, cache read 100, write 7',
+      '#5 result ok: Done.',
+    ]);
+    expect((await vibem(['run', 'log', run.id, '--raw', '--after', '3'])).out).toEqual([
+      '#4 {"type":"assistant"}',
+      '#5 {"type":"result"}',
+    ]);
+    const json = JSON.parse((await vibem(['run', 'log', run.id, '--json'])).out.join('\n')) as {
+      items: unknown[];
+      last_seq: number;
+    };
+    expect(json.items).toHaveLength(4);
+    expect(json.last_seq).toBe(5);
+    expect((await vibem(['run', 'log', '01JZZZZZZZZZZZZZZZZZZZZZZZ'])).code).toBe(1);
+    expect((await vibem(['run', 'log', run.id, '--after', '-1'])).code).toBe(2);
+  });
+});

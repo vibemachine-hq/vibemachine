@@ -2,7 +2,8 @@
  * Master ⇄ node protocol (SPEC §3.3, task 30): the join flow (`POST /nodes/join`, join token → node token) and the
  * JSON messages on the node channel `/api/v1/nodes/ws`. Every message carries `type`; `hello` carries the protocol
  * version (`PROTOCOL_VERSION`), an incompatible node is cordoned and the socket closed with
- * `NODE_WS_CLOSE.protocolMismatch`.
+ * `NODE_WS_CLOSE.protocolMismatch`. Protocol 2 adds transcripts (task 39): `run.event` batches with per-run seqs and
+ * `run.ack` with the highest seq the master stored, so the node replays its on-disk spool after a reconnect.
  */
 import { z } from 'zod';
 import { LINE_CONTROL_CHARS, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
@@ -106,8 +107,40 @@ export type NodeJoined = z.infer<typeof NodeJoined>;
 
 export const NodeHelloMessage = NodeHelloInfo.extend({ type: z.literal('hello') });
 export const NodeHeartbeatMessage = z.object({ type: z.literal('heartbeat'), heartbeat: NodeHeartbeat });
+/** Most transcript entries per `run.event` message (the node batches its spool). */
+export const RUN_EVENT_BATCH = 200;
+/** Longest provider output line kept in a transcript (longer lines are cut). */
+export const TRANSCRIPT_LINE_MAX = 256 * 1024;
+
+/**
+ * One transcript entry (task 39): a provider output line with its normalised events (`AgentEvent`s of the adapter,
+ * may be empty). `seq` counts from 1 per run without gaps; the node assigns it and the master stores each seq once.
+ */
+export const TranscriptEntry = named(
+  'TranscriptEntry',
+  z.object({
+    seq: z.int().min(1),
+    at: Timestamp,
+    /** Raw provider output line (`format=raw`). */
+    line: z.string().max(TRANSCRIPT_LINE_MAX),
+    /** Normalised events (`format=normalized`): `{kind: …}` objects (see `AgentEvent`). */
+    events: z.array(z.looseObject({ kind: z.string().max(32) })).max(64),
+  }),
+);
+export type TranscriptEntry = z.infer<typeof TranscriptEntry>;
+
+/** Transcript entries of a run, oldest first, consecutive seqs (replays after a reconnect may repeat stored ones). */
+export const NodeRunEventMessage = z.object({
+  type: z.literal('run.event'),
+  run_id: Ulid,
+  entries: z.array(TranscriptEntry).min(1).max(RUN_EVENT_BATCH),
+});
 /** Node → master. Unknown types are rejected (close `badMessage`). */
-export const NodeToMasterMessage = z.discriminatedUnion('type', [NodeHelloMessage, NodeHeartbeatMessage]);
+export const NodeToMasterMessage = z.discriminatedUnion('type', [
+  NodeHelloMessage,
+  NodeHeartbeatMessage,
+  NodeRunEventMessage,
+]);
 export type NodeToMasterMessage = z.infer<typeof NodeToMasterMessage>;
 
 export const NodeWelcomeMessage = z.object({
@@ -119,6 +152,12 @@ export const NodeWelcomeMessage = z.object({
   at: Timestamp,
 });
 export const NodeErrorMessage = z.object({ type: z.literal('error'), code: z.string(), message: z.string() });
+/** The master stored every entry of the run up to `seq` (the node may drop them from its spool). */
+export const NodeRunAckMessage = z.object({ type: z.literal('run.ack'), run_id: Ulid, seq: z.int().min(0) });
 /** Master → node. */
-export const MasterToNodeMessage = z.discriminatedUnion('type', [NodeWelcomeMessage, NodeErrorMessage]);
+export const MasterToNodeMessage = z.discriminatedUnion('type', [
+  NodeWelcomeMessage,
+  NodeErrorMessage,
+  NodeRunAckMessage,
+]);
 export type MasterToNodeMessage = z.infer<typeof MasterToNodeMessage>;

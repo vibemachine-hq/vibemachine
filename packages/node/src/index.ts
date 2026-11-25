@@ -7,9 +7,10 @@ export {
   type WebSocketLike,
 } from './agent.js';
 export { nodeHello } from './hello.js';
+export { TranscriptSpool } from './spool.js';
 export { JoinError, joinMaster, nodeChannelUrl, type JoinOptions } from './join.js';
 export { basicHeartbeat, MetricsCollector, realProbe, type MetricsOptions, type MetricsProbe } from './metrics.js';
-export { loadNodeConfig, saveNodeConfig, nodeConfigPath, type NodeConfig } from './config.js';
+export { loadNodeConfig, saveNodeConfig, nodeConfigPath, nodeSpoolDir, type NodeConfig } from './config.js';
 export { nodeMain, type NodeMainIO } from './main.js';
 export {
   CONTEXT_IGNORED,

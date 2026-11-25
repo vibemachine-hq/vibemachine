@@ -1,0 +1,59 @@
+// Node transcript spool (task 39): seqs, ack trimming, persistence across node restarts, cleanup of closed runs.
+import { appendFile, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { TranscriptSpool } from './spool.js';
+
+let dir: string;
+const RUN = '01JABCDEFGHJKMNPQRSTVWXYZ0';
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'vibem-spool-'));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe('TranscriptSpool', () => {
+  it('assigns consecutive seqs, keeps unacknowledged entries and trims on ack', async () => {
+    const spool = new TranscriptSpool(dir, () => new Date('2026-11-25T10:00:00Z'));
+    for (let i = 1; i <= 3; i++) await spool.append(RUN, `l${i}`, [{ kind: 'text', text: `t${i}` }]);
+    expect(spool.pendingRuns()).toEqual([
+      { runId: RUN, entries: [1, 2, 3].map((seq) => expect.objectContaining({ seq, line: `l${seq}` })) },
+    ]);
+    await spool.ack(RUN, 2);
+    expect(spool.pendingRuns()[0]!.entries.map((e) => e.seq)).toEqual([3]);
+    expect((await readFile(join(dir, `${RUN}.ack`), 'utf8')).trim()).toBe('2');
+  });
+
+  it('survives a node restart: unacknowledged entries are replayed, seqs continue, a torn line is dropped', async () => {
+    const a = new TranscriptSpool(dir);
+    for (let i = 1; i <= 4; i++) await a.append(RUN, `l${i}`, []);
+    await a.ack(RUN, 1);
+    await appendFile(join(dir, `${RUN}.jsonl`), '{"seq":5,"at":"2026'); // crash mid-write
+    const b = new TranscriptSpool(dir);
+    await b.load();
+    expect(b.pendingRuns()[0]!.entries.map((e) => e.seq)).toEqual([2, 3, 4]);
+    expect((await b.append(RUN, 'l5', [])).seq).toBe(5);
+  });
+
+  it('deletes a closed run once everything is acknowledged (also after a restart)', async () => {
+    const a = new TranscriptSpool(dir);
+    await a.append(RUN, 'l1', []);
+    await a.append(RUN, 'l2', []);
+    await a.close(RUN);
+    expect((await readdir(dir)).sort()).toEqual([`${RUN}.closed`, `${RUN}.jsonl`]);
+    const b = new TranscriptSpool(dir);
+    await b.load();
+    await b.ack(RUN, 2);
+    expect(await readdir(dir)).toEqual([]);
+    expect(b.pendingRuns()).toEqual([]);
+    await expect(b.append('../x', 'l', [])).rejects.toThrow(/invalid run id/);
+  });
+
+  it('cuts overlong lines', async () => {
+    const spool = new TranscriptSpool(dir);
+    const e = await spool.append(RUN, 'x'.repeat(300 * 1024), []);
+    expect(e.line.length).toBe(256 * 1024);
+  });
+});
