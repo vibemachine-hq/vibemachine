@@ -232,11 +232,24 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 ## Memory
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
-| GET | /projects/:id/memory `?kind&tag&q` | O C R | `vibem memory search "<q>"` |
+| GET | /projects/:id/memory `?kind&tag&q&include_superseded` + list conventions | O C R | `vibem memory search "<q>"` |
 | POST | /projects/:id/memory | O C R | `vibem memory add --kind decision "<title>" -b …` |
 | PATCH/DELETE | /memory/:id | O C | `vibem memory set|rm` |
 | GET/PUT | /projects/:id/state | O C, R read | `vibem state` |
 | POST | /projects/:id/memory/export | O C | `vibem memory export` |
+
+- Entries: `{kind, title, body?, tags?, task_ids?, source?, supersedes?}`. Tags are labels (≤ 50 chars, ≤ 50),
+  lower-cased and de-duplicated; `task_ids` (ULIDs or keys) must be tasks of the project; `source` defaults from the
+  token (runs always `agent`, only the owner may write `owner`). `supersedes` sets the old entry's `superseded_by`
+  (400 another project, 409 already superseded); `PATCH superseded_by` rejects self-references and cycles (400),
+  `null` makes an entry current again, deleting the newer entry does too. Events `memory.created|updated|deleted`.
+- Lists hide superseded entries unless `include_superseded=1`; newest first. `q` is a full-text search (SQLite FTS5,
+  unicode61 tokenizer: case- and diacritic-insensitive, Latin and Cyrillic) over title, tags and body: every word is
+  prefix-matched and must occur; FTS operators in `q` are plain words; results are ranked best first (bm25, title
+  weighs most, then tags, then body) and paged in that order.
+- Project state: one document (≤ 16 384 chars). `PUT` (and `POST …/memory` with `kind: state`) creates a new `state`
+  entry that supersedes the current one, so earlier states stay listed with `include_superseded`; `GET` returns
+  `{body, updated_at}` of the current one (`{"", null}` before the first).
 
 ## Nodes, devices, accounts
 | Method | Path | Scopes | CLI |

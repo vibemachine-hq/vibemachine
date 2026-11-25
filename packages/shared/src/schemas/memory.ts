@@ -1,5 +1,15 @@
 import { z } from 'zod';
-import { NonEmptyString, TaskRef, Timestamp, Ulid, BodyText, TitleText, Version } from './common.js';
+import {
+  LabelText,
+  NonEmptyString,
+  QueryFlag,
+  TaskRef,
+  Timestamp,
+  Ulid,
+  BodyText,
+  TitleText,
+  Version,
+} from './common.js';
 import { listQuery } from '../api/list.js';
 import { named } from './registry.js';
 
@@ -31,6 +41,11 @@ export const Memory = named(
 );
 export type Memory = z.infer<typeof Memory>;
 
+/** Tags of a memory entry: one-line labels, at most 50 (normalised to lower case, duplicates dropped). */
+const MemoryTags = z.array(LabelText).max(50);
+/** Longest project state document (SPEC §6.3: the state is compact, it goes into every prompt). */
+export const STATE_MAX_CHARS = 16_384;
+
 /** `POST /projects/:id/memory` */
 export const MemoryCreate = named(
   'MemoryCreate',
@@ -38,10 +53,12 @@ export const MemoryCreate = named(
     kind: MemoryKind,
     title: TitleText,
     body: BodyText.optional(),
-    tags: z.array(z.string()).optional(),
-    task_ids: z.array(TaskRef).optional(),
-    /** Derived from the token scope when omitted. */
+    tags: MemoryTags.optional(),
+    task_ids: z.array(TaskRef).max(100).optional(),
+    /** Derived from the token scope when omitted; runs are always `agent`, only the owner may claim `owner`. */
     source: MemorySource.optional(),
+    /** An entry of the same project this one replaces (its `superseded_by` is set to the new entry). */
+    supersedes: Ulid.optional(),
   }),
 );
 export type MemoryCreate = z.input<typeof MemoryCreate>;
@@ -51,10 +68,10 @@ export const MemoryPatch = named(
   'MemoryPatch',
   z
     .object({
-      title: NonEmptyString,
-      body: z.string(),
-      tags: z.array(z.string()),
-      task_ids: z.array(TaskRef),
+      title: TitleText,
+      body: BodyText,
+      tags: MemoryTags,
+      task_ids: z.array(TaskRef).max(100),
       superseded_by: Ulid.nullable(),
     })
     .partial(),
@@ -64,7 +81,14 @@ export type MemoryPatch = z.input<typeof MemoryPatch>;
 /** `GET /projects/:id/memory` */
 export const MemoryListQuery = listQuery(
   { kind: 'enum', title: 'string', tags: 'array', task_ids: 'array', source: 'enum', created_at: 'time' },
-  { kind: MemoryKind.optional(), tag: z.string().optional(), q: z.string().optional() },
+  {
+    kind: MemoryKind.optional(),
+    tag: z.string().optional(),
+    /** Full-text search (title, body, tags; words are prefix-matched, all must occur); ranked best first. */
+    q: z.string().max(500).optional(),
+    /** Also list entries that have been superseded (hidden by default). */
+    include_superseded: QueryFlag.optional(),
+  },
 );
 export type MemoryListQuery = z.input<typeof MemoryListQuery>;
 
@@ -78,7 +102,10 @@ export const ProjectState = named(
 );
 export type ProjectState = z.infer<typeof ProjectState>;
 
-export const ProjectStatePut = named('ProjectStatePut', z.object({ body: z.string() }));
+export const ProjectStatePut = named(
+  'ProjectStatePut',
+  z.object({ body: BodyText.pipe(z.string().max(STATE_MAX_CHARS)) }),
+);
 export type ProjectStatePut = z.input<typeof ProjectStatePut>;
 
 /** `POST /projects/:id/memory/export` */

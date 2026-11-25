@@ -1,5 +1,5 @@
 import type { Memory, MemoryKind, MemorySource } from '@vibem/shared';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { memories } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
@@ -63,6 +63,18 @@ export function memoryRepository({ db, newId, now }: RepoContext) {
       );
     },
 
+    /**
+     * Full-text search in a project (FTS5, migration 0011): ids with their bm25 rank, best first (title weighs most,
+     * then tags, then body). `match` is an FTS5 query; build it with {@link ftsQuery}.
+     */
+    search(projectId: string, match: string): { id: string; rank: number }[] {
+      return db.all<{ id: string; rank: number }>(sql`
+        SELECT m.id AS id, bm25(memories_fts, 0.0, 10.0, 1.0, 5.0) AS rank
+        FROM memories_fts JOIN memories m ON m.id = memories_fts.id
+        WHERE memories_fts MATCH ${match} AND m.project_id = ${projectId}
+        ORDER BY rank, m.id`);
+    },
+
     update(id: string, patch: MemoryUpdate): Memory | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
@@ -81,3 +93,16 @@ export function memoryRepository({ db, newId, now }: RepoContext) {
 }
 
 export type MemoryRepository = ReturnType<typeof memoryRepository>;
+
+/**
+ * Turns free text into a safe FTS5 query: every word (letters/digits in any script) becomes a quoted prefix term,
+ * all terms must match. Returns null when the text has no words. FTS5 operators in the input have no effect.
+ */
+export function ftsQuery(text: string): string | null {
+  const words = text.match(/[\p{L}\p{N}_]+/gu) ?? [];
+  if (words.length === 0) return null;
+  return words
+    .slice(0, 32)
+    .map((w) => `"${w}"*`)
+    .join(' ');
+}

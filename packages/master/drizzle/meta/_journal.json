@@ -78,6 +78,13 @@
       "when": 1795588826322,
       "tag": "0010_inbox_auto_resolve",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1795589465495,
+      "tag": "0011_memory_fts",
+      "breakpoints": true
     }
   ]
 }

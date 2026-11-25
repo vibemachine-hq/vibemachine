@@ -1,0 +1,238 @@
+// Memory API (task 24, SPEC §4.10): entries with kinds, tags and task links, FTS5 search ranked best first,
+// supersede chains, the project state document, scopes and events.
+import type { Memory, Project, ProjectState, Task } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { ftsQuery } from '../src/db/repositories/memory.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { memoryDb } from './db.js';
+
+let mdb: MasterDatabase;
+let app: FastifyInstance;
+let tokens: TokenService;
+let owner: string;
+let ctl: string;
+let otherCtl: string;
+let project: Project;
+
+beforeEach(async () => {
+  mdb = memoryDb();
+  tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  project = mdb.repos.projects.create({ slug: 'sync-music', name: 'Sync Music' });
+  ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+  const other = mdb.repos.projects.create({ slug: 'other', name: 'Other' });
+  otherCtl = tokens.create({ scope: `controller:${other.id}` }).secret;
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db: mdb,
+    tokens,
+    git: new FakeGitProvider(),
+  });
+});
+afterEach(async () => {
+  await app.close();
+  mdb.close();
+});
+
+function runToken(): string {
+  const run = mdb.repos.runs.create({
+    project_id: project.id,
+    mode: 'dev',
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: 'running',
+  });
+  return tokens.create({ scope: `run:${run.id}` }).secret;
+}
+type ErrorBody = { error: { code: string; message: string } };
+async function call<T = Memory>(
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+  url: string,
+  payload?: object,
+  bearer = owner,
+  headers: Record<string, string> = {},
+) {
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers: { authorization: `Bearer ${bearer}`, ...headers },
+    ...(payload ? { payload } : {}),
+  });
+  return { status: res.statusCode, body: res.json() as T };
+}
+const add = async (body: object, bearer = owner) => {
+  const res = await call('POST', '/projects/sync-music/memory', body, bearer);
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  return res.body;
+};
+const list = async (qs = '', bearer = owner) =>
+  (
+    await call<{ items: Memory[]; next_cursor: string | null }>(
+      'GET',
+      `/projects/sync-music/memory${qs}`,
+      undefined,
+      bearer,
+    )
+  ).body;
+const titles = async (qs = '', bearer = owner) => (await list(qs, bearer)).items.map((m) => m.title);
+
+describe('entries', () => {
+  it('creates entries with kinds, normalised tags, task links and a source from the token', async () => {
+    const t = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'sync engine' })).body;
+    const m = await add({
+      kind: 'decision',
+      title: 'Use SQLite for the index',
+      body: 'Why: single file.\nAlternatives: LevelDB.',
+      tags: ['Storage', 'storage', ' db '],
+      task_ids: [t.key],
+    });
+    expect(m).toMatchObject({
+      project_id: project.id,
+      kind: 'decision',
+      tags: ['storage', 'db'],
+      task_ids: [t.id],
+      source: 'owner',
+      superseded_by: null,
+      version: 1,
+    });
+    expect((await add({ kind: 'fact', title: 'f' }, ctl)).source).toBe('controller');
+    expect((await add({ kind: 'fact', title: 'f', source: 'owner' }, runToken())).source).toBe('agent');
+    expect(
+      (await call<ErrorBody>('POST', '/projects/sync-music/memory', { kind: 'fact', title: 'x', source: 'owner' }, ctl))
+        .status,
+    ).toBe(400);
+    const events = mdb.repos.events.list({ type: 'memory.created' } as never) as unknown[];
+    expect(events.length).toBe(3);
+  });
+
+  it('validates kind, text, tags and task links', async () => {
+    const otherTask = mdb.repos.tasks.create({ project_id: mdb.repos.projects.resolve('other')!.id, title: 'x' });
+    const bad: object[] = [
+      { kind: 'rumour', title: 'x' },
+      { kind: 'fact', title: '' },
+      { kind: 'fact', title: 'x\u001b[2J' },
+      { kind: 'fact', title: 'x', body: 'nul\u0000' },
+      { kind: 'fact', title: 'x', tags: ['a\nb'] },
+      { kind: 'fact', title: 'x', tags: Array.from({ length: 51 }, (_, i) => `t${i}`) },
+      { kind: 'fact', title: 'x', task_ids: [otherTask.id] },
+      { kind: 'fact', title: 'x', supersedes: '01ARZ3NDEKTSV4RRFFQ69G5FAV' },
+    ];
+    for (const body of bad) {
+      expect((await call('POST', '/projects/sync-music/memory', body)).status, JSON.stringify(body)).toBe(400);
+    }
+  });
+
+  it('PATCH and DELETE: owner/controller of the project, If-Match, events; runs read and add only', async () => {
+    const m = await add({ kind: 'note', title: 'old title', tags: ['a'] });
+    const dev = runToken();
+    expect((await call('PATCH', `/memory/${m.id}`, { title: 'x' }, dev)).status).toBe(403);
+    expect((await call('PATCH', `/memory/${m.id}`, { title: 'x' }, otherCtl)).status).toBe(403);
+    const stale = await call<ErrorBody>('PATCH', `/memory/${m.id}`, { title: 'x' }, ctl, { 'if-match': '"7"' });
+    expect(stale.status).toBe(409);
+    const ok = await call('PATCH', `/memory/${m.id}`, { title: 'new title', tags: ['B'] }, ctl, { 'if-match': '"1"' });
+    expect(ok.body).toMatchObject({ title: 'new title', tags: ['b'], version: 2 });
+    expect(await titles('?q=new')).toEqual(['new title']);
+    expect(await titles('?q=old')).toEqual([]);
+    expect((await call('DELETE', `/memory/${m.id}`, undefined, dev)).status).toBe(403);
+    expect((await call('DELETE', `/memory/${m.id}`)).status).toBe(200);
+    expect(await titles('?q=new')).toEqual([]);
+    expect((await call('GET', `/projects/other/memory`, undefined, ctl)).status).toBe(403);
+    expect(await titles('', dev)).toEqual([]);
+  });
+});
+
+describe('search', () => {
+  it('ranks full-text matches best first: title over tags over body; prefixes, Cyrillic, operators are inert', async () => {
+    await add({ kind: 'note', title: 'Unrelated', body: 'conflict resolution is mentioned in passing' });
+    await add({ kind: 'decision', title: 'Conflict resolution policy', body: 'last modified wins' });
+    await add({ kind: 'fact', title: 'Tagged entry', tags: ['conflict'] });
+    await add({ kind: 'fact', title: 'Синхронізація файлів', body: 'Конфлікти вирішує власник' });
+
+    expect(await titles('?q=conflict')).toEqual(['Conflict resolution policy', 'Tagged entry', 'Unrelated']);
+    expect(await titles('?q=confl')).toEqual(['Conflict resolution policy', 'Tagged entry', 'Unrelated']);
+    expect(await titles('?q=conflict%20policy')).toEqual(['Conflict resolution policy']);
+    expect(await titles(`?q=${encodeURIComponent('синхронізація')}`)).toEqual(['Синхронізація файлів']);
+    expect(await titles(`?q=${encodeURIComponent('КОНФЛІКТИ')}`)).toEqual(['Синхронізація файлів']);
+    // FTS syntax in the input is treated as words, never as an error.
+    expect(
+      (await call('GET', `/projects/sync-music/memory?q=${encodeURIComponent('"a" OR NEAR(b*) title:x -')}`)).status,
+    ).toBe(200);
+    expect(await titles(`?q=${encodeURIComponent('*** ---')}`)).toEqual([]);
+    expect(ftsQuery('a "b" c*')).toBe('"a"* "b"* "c"*');
+    // Combined with kind and tag filters and filter[…].
+    expect(await titles('?q=conflict&kind=fact')).toEqual(['Tagged entry']);
+    expect(await titles('?q=conflict&tag=Conflict')).toEqual(['Tagged entry']);
+    expect(await titles('?q=conflict&filter[kind][eq]=decision')).toEqual(['Conflict resolution policy']);
+  });
+
+  it('pages ranked results and newest-first lists with cursors', async () => {
+    for (let i = 0; i < 5; i++) await add({ kind: 'note', title: `alpha ${i}`, body: 'alpha '.repeat(i + 1) });
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await list(`?q=alpha&limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      seen.push(...page.items.map((m) => m.title));
+      cursor = page.next_cursor;
+    } while (cursor);
+    expect(seen.sort()).toEqual(['alpha 0', 'alpha 1', 'alpha 2', 'alpha 3', 'alpha 4']);
+    const first = await list('?limit=2');
+    expect(first.items.map((m) => m.title)).toEqual(['alpha 4', 'alpha 3']);
+    const second = await list(`?limit=2&cursor=${encodeURIComponent(first.next_cursor!)}`);
+    expect(second.items.map((m) => m.title)).toEqual(['alpha 2', 'alpha 1']);
+  });
+});
+
+describe('supersede', () => {
+  it('a new entry supersedes an old one; superseded entries are hidden unless asked for', async () => {
+    const v1 = await add({ kind: 'decision', title: 'Use REST v1' });
+    const v2 = await add({ kind: 'decision', title: 'Use REST v2', supersedes: v1.id });
+    expect((await call('GET', `/projects/sync-music/memory?include_superseded=1`)).status).toBe(200);
+    expect(await titles('?kind=decision')).toEqual(['Use REST v2']);
+    expect(await titles('?kind=decision&include_superseded=true')).toEqual(['Use REST v2', 'Use REST v1']);
+    const old = (await list('?include_superseded=1')).items.find((m) => m.id === v1.id);
+    expect(old?.superseded_by).toBe(v2.id);
+    // Already superseded → 409; cycles and self-references → 400.
+    expect(
+      (await call('POST', '/projects/sync-music/memory', { kind: 'decision', title: 'x', supersedes: v1.id })).status,
+    ).toBe(409);
+    expect((await call('PATCH', `/memory/${v2.id}`, { superseded_by: v2.id })).status).toBe(400);
+    expect((await call('PATCH', `/memory/${v2.id}`, { superseded_by: v1.id })).status).toBe(400);
+    // Un-supersede by PATCH null; deleting the newer entry makes the older current again.
+    expect((await call('PATCH', `/memory/${v1.id}`, { superseded_by: null })).body.superseded_by).toBeNull();
+    const v3 = await add({ kind: 'decision', title: 'Use gRPC', supersedes: v1.id });
+    expect((await call('DELETE', `/memory/${v3.id}`)).status).toBe(200);
+    expect((await titles('?kind=decision')).sort()).toEqual(['Use REST v1', 'Use REST v2']);
+  });
+});
+
+describe('project state', () => {
+  it('is one document: PUT replaces it (history kept as superseded entries), runs read it', async () => {
+    const empty = await call<ProjectState>('GET', '/projects/sync-music/state');
+    expect(empty.body).toEqual({ body: '', updated_at: null });
+    const put = await call<ProjectState>('PUT', '/projects/sync-music/state', { body: '# State\nM1 in progress' }, ctl);
+    expect(put.status).toBe(200);
+    expect(put.body.body).toBe('# State\nM1 in progress');
+    expect(put.body.updated_at).not.toBeNull();
+    await call('PUT', '/projects/sync-music/state', { body: '# State\nM2 started' });
+    const dev = runToken();
+    expect((await call<ProjectState>('GET', '/projects/sync-music/state', undefined, dev)).body.body).toBe(
+      '# State\nM2 started',
+    );
+    expect((await call('PUT', '/projects/sync-music/state', { body: 'x' }, dev)).status).toBe(403);
+    expect(await titles('?kind=state')).toEqual(['Project state']);
+    expect((await list('?kind=state&include_superseded=1')).items).toHaveLength(2);
+    // A state entry created through POST also replaces the current one.
+    await add({ kind: 'state', title: 'State via POST', body: 'posted' }, ctl);
+    expect((await call<ProjectState>('GET', '/projects/sync-music/state')).body.body).toBe('posted');
+    // Capped size.
+    expect((await call('PUT', '/projects/sync-music/state', { body: 'x'.repeat(16_385) })).status).toBe(400);
+  });
+});

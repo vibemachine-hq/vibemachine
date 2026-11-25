@@ -14,6 +14,7 @@ import { Ulid } from './common.js';
 import { Job } from './job.js';
 import { Repo } from './repo.js';
 import { Milestone } from './milestone.js';
+import { Memory } from './memory.js';
 
 export interface EventPayloadVersion {
   version: number;
@@ -114,6 +115,9 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
     v1('inbox.message', loose({ id: Ulid, message: loose({ by: z.string(), text: z.string(), at: z.string() }) })),
   )
   .define(v1('inbox.discuss', loose({ id: Ulid })))
+  .define(v1('memory.created', Memory))
+  .define(v1('memory.updated', loose({ memory: Memory, fields: z.array(z.string()) })))
+  .define(v1('memory.deleted', loose({ id: Ulid, kind: z.string() })))
   .define(
     v1(
       'project.created',

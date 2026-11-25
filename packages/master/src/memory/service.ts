@@ -1,0 +1,228 @@
+/**
+ * Project memory (SPEC §4.10, API.md "Memory"): decisions, facts, run summaries, notes and the compact project state
+ * document; tags and task links; full-text search (FTS5, best match first); supersede chains. Every change is a
+ * `memory.*` event.
+ */
+import type {
+  Memory,
+  MemoryCreate,
+  MemoryListQuery,
+  MemoryPatch,
+  MemorySource,
+  Project,
+  ProjectState,
+} from '@vibem/shared';
+import type { MasterDatabase, Repositories } from '../db/index.js';
+import { ftsQuery } from '../db/repositories/memory.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+import type { TaskActor } from '../tasks/index.js';
+
+export interface MemoryServiceOptions {
+  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'memory' | 'tasks'> };
+  events?: EventBus;
+}
+
+/** A listed entry with its search rank (lower = better; only with `q`). */
+export interface RankedMemory {
+  memory: Memory;
+  rank: number | null;
+}
+
+export class MemoryService {
+  constructor(private readonly opts: MemoryServiceOptions) {}
+
+  private get repos() {
+    return this.opts.db.repos;
+  }
+
+  private atomic<T>(fn: () => T): T {
+    return this.opts.events
+      ? this.opts.events.atomic(() => this.opts.db.transaction(fn))
+      : this.opts.db.transaction(fn);
+  }
+
+  private publish(
+    type: string,
+    m: Pick<Memory, 'id' | 'project_id' | 'title'>,
+    actor: string,
+    summary: string,
+    data: object,
+  ): void {
+    this.opts.events?.publish({ type, project_id: m.project_id, actor, summary, data: data as never });
+  }
+
+  /** An entry of the project (404 otherwise; the route guard already confined tokens to their project). */
+  load(id: string): Memory {
+    const m = this.repos.memory.get(id);
+    if (!m) throw HttpError.notFound('memory entry not found');
+    return m;
+  }
+
+  /**
+   * Entries of a project: filtered by kind and tag, superseded entries hidden unless asked for; with `q` only
+   * full-text matches, ranked best first.
+   */
+  list(project: Project, query: Pick<MemoryListQuery, 'kind' | 'tag' | 'q' | 'include_superseded'>): RankedMemory[] {
+    const all = this.repos.memory.list(project.id, {
+      ...(query.kind ? { kind: query.kind } : {}),
+      ...(query.tag ? { tag: normTag(query.tag) } : {}),
+      current_only: !query.include_superseded,
+    });
+    if (query.q === undefined || query.q.trim() === '') return all.map((memory) => ({ memory, rank: null }));
+    const match = ftsQuery(query.q);
+    if (match === null) return [];
+    const ranks = new Map(this.repos.memory.search(project.id, match).map((r) => [r.id, r.rank]));
+    return all
+      .filter((m) => ranks.has(m.id))
+      .map((memory) => ({ memory, rank: ranks.get(memory.id) ?? 0 }))
+      .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0) || a.memory.id.localeCompare(b.memory.id));
+  }
+
+  create(project: Project, input: MemoryCreate, who: TaskActor): Memory {
+    const source = sourceFor(who, input.source);
+    const task_ids = this.taskIds(project.id, input.task_ids ?? []);
+    const old = input.supersedes !== undefined ? this.supersedable(project.id, input.supersedes) : undefined;
+    return this.atomic(() => {
+      // The project state is one document: a new state entry supersedes the current one.
+      const previous =
+        input.kind === 'state' ? this.repos.memory.list(project.id, { kind: 'state', current_only: true }) : [];
+      const created = this.repos.memory.create({
+        project_id: project.id,
+        kind: input.kind,
+        title: input.title,
+        body: input.body ?? '',
+        tags: normTags(input.tags ?? []),
+        task_ids,
+        source,
+      });
+      for (const p of [...previous, ...(old ? [old] : [])]) {
+        if (p.id !== created.id && p.superseded_by === null)
+          this.repos.memory.update(p.id, { superseded_by: created.id });
+      }
+      this.publish('memory.created', created, who.actor, `${created.kind}: ${created.title}`, created);
+      return created;
+    });
+  }
+
+  update(memory: Memory, patch: MemoryPatch, who: TaskActor): Memory {
+    const values: Parameters<Repositories['memory']['update']>[1] = {};
+    if (patch.title !== undefined) values.title = patch.title;
+    if (patch.body !== undefined) values.body = patch.body;
+    if (patch.tags !== undefined) values.tags = normTags(patch.tags);
+    if (patch.task_ids !== undefined) values.task_ids = this.taskIds(memory.project_id, patch.task_ids);
+    if (patch.superseded_by !== undefined) {
+      if (patch.superseded_by !== null) {
+        if (patch.superseded_by === memory.id) {
+          throw new HttpError(400, 'validation_failed', 'an entry cannot supersede itself', { field: 'superseded_by' });
+        }
+        const by = this.repos.memory.get(patch.superseded_by);
+        if (!by || by.project_id !== memory.project_id) {
+          throw new HttpError(400, 'validation_failed', 'superseded_by must be an entry of the same project', {
+            field: 'superseded_by',
+          });
+        }
+        if (this.chainReaches(by.id, memory.id)) {
+          throw new HttpError(400, 'validation_failed', 'superseded_by would create a cycle', {
+            field: 'superseded_by',
+          });
+        }
+      }
+      values.superseded_by = patch.superseded_by;
+    }
+    return this.atomic(() => {
+      const updated = this.repos.memory.update(memory.id, values) ?? memory;
+      const fields = Object.keys(values);
+      this.publish('memory.updated', updated, who.actor, `${updated.title} updated (${fields.join(', ')})`, {
+        memory: updated,
+        fields,
+      });
+      return updated;
+    });
+  }
+
+  delete(memory: Memory, who: TaskActor): void {
+    this.atomic(() => {
+      // Entries it superseded become current again only if they pointed at it: FK `set null` does that.
+      this.repos.memory.delete(memory.id);
+      this.publish('memory.deleted', memory, who.actor, `${memory.kind} deleted: ${memory.title}`, {
+        id: memory.id,
+        kind: memory.kind,
+      });
+    });
+  }
+
+  /** The current project state document (empty before the first one). */
+  state(project: Project): ProjectState {
+    const current = this.repos.memory.list(project.id, { kind: 'state', current_only: true })[0];
+    return { body: current?.body ?? '', updated_at: current?.created_at ?? null };
+  }
+
+  /** Replaces the project state: a new `state` entry that supersedes the previous one (history is kept). */
+  putState(project: Project, body: string, who: TaskActor): ProjectState {
+    this.create(project, { kind: 'state', title: 'Project state', body }, who);
+    return this.state(project);
+  }
+
+  private taskIds(projectId: string, refs: readonly string[]): string[] {
+    const ids = refs.map((ref) => {
+      const t = this.repos.tasks.resolve(ref);
+      if (!t || t.project_id !== projectId) {
+        throw new HttpError(400, 'validation_failed', `task ${ref.slice(0, 64)} is not a task of this project`, {
+          field: 'task_ids',
+        });
+      }
+      return t.id;
+    });
+    return [...new Set(ids)];
+  }
+
+  private supersedable(projectId: string, id: string): Memory {
+    const old = this.repos.memory.get(id);
+    if (!old || old.project_id !== projectId) {
+      throw new HttpError(400, 'validation_failed', 'supersedes must be an entry of the same project', {
+        field: 'supersedes',
+      });
+    }
+    if (old.superseded_by !== null) {
+      throw new HttpError(409, 'invalid_transition', 'that entry is already superseded', {
+        superseded_by: old.superseded_by,
+      });
+    }
+    return old;
+  }
+
+  /** Whether following `superseded_by` from `start` reaches `target`. */
+  private chainReaches(start: string, target: string): boolean {
+    const seen = new Set<string>();
+    let cur: string | null = start;
+    while (cur !== null && !seen.has(cur)) {
+      if (cur === target) return true;
+      seen.add(cur);
+      cur = this.repos.memory.get(cur)?.superseded_by ?? null;
+    }
+    return false;
+  }
+}
+
+/** Runs always write as `agent`; controllers may not claim `owner`; the owner may set any source. */
+function sourceFor(who: TaskActor, requested: MemorySource | undefined): MemorySource {
+  if (who.kind === 'run') return 'agent';
+  if (who.kind === 'controller') {
+    if (requested === 'owner') {
+      throw new HttpError(400, 'validation_failed', 'only the owner can write entries with source "owner"', {
+        field: 'source',
+      });
+    }
+    return requested ?? 'controller';
+  }
+  return requested ?? 'owner';
+}
+
+function normTag(tag: string): string {
+  return tag.trim().toLowerCase();
+}
+
+function normTags(tags: readonly string[]): string[] {
+  return [...new Set(tags.map(normTag).filter((t) => t !== ''))];
+}

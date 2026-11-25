@@ -25,6 +25,8 @@ import { registerMilestoneRoutes } from './api/milestones.js';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { InboxService } from './inbox/index.js';
+import { MemoryService } from './memory/index.js';
+import { registerMemoryRoutes } from './api/memory.js';
 import { registerConfigRoutes } from './api/config.js';
 import { ConfigService } from './config/index.js';
 import { gcRunner, JobService } from './jobs/index.js';
@@ -243,6 +245,12 @@ export async function buildApp({
         });
         inboxService = inbox;
         registerInboxRoutes(api, { repos: db.repos }, inbox, taskService);
+        registerMemoryRoutes(
+          api,
+          { repos: db.repos },
+          new MemoryService({ db, ...(bus ? { events: bus } : {}) }),
+          taskService,
+        );
         registerTaskRoutes(api, { repos: db.repos }, taskService);
         const history = new HistoryService({ db, tasks: taskService, ...(bus ? { events: bus } : {}) });
         registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
