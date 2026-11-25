@@ -435,6 +435,23 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   filesystem, git, memory, sequential-thinking.
 - Enabled per project/mode (config `mcp`), rendered into `.mcp.json` (Claude) and `config.toml` (Codex) at run start.
 - "Check MCP" action: start each enabled MCP in the run image on a node and report health.
+- **User-defined MCP servers via UI/API** (owner 2026-11-25). The owner adds servers in Settings → MCP (global) or
+  Project → Settings → MCP (project-only entry). Entry fields:
+  `name, scope (global|project), transport (stdio|http|sse), providers (claude|codex|both), description`;
+  stdio: `install {kind: npx|uvx|pip|docker|binary|preinstalled, package|image|url, version (pinned)}, command,
+  args[], env {}`; http/sse: `url, headers {}`; values in `env`/`headers` may reference vault secrets
+  (`{{secret:NAME}}`, never stored in plain text); `default_modes`, `enabled`, `tool_allowlist[]` (optional, limits
+  exposed tools to save context), `resources` (memory cap for the MCP process), `notes`.
+- **Import**: paste a JSON snippet in Claude Code `.mcp.json` / `mcpServers` format or a Codex `config.toml`
+  `[mcp_servers.*]` block → parsed into entries (secrets detected and moved to the vault after confirmation).
+- **Install**: stdio servers are installed on demand per node into a shared, versioned **tool cache volume**
+  (`vibem-mcp-cache`, npm/uv caches + docker images) mounted read-only into runs, so runs never download them;
+  install runs in a throwaway `vibemachine-run` container with a memory cap. Remote (http/sse) servers need no install.
+- **Check**: per node, start the server, list its tools (count + names + estimated schema tokens), stop; result and
+  timestamp shown in UI. A server failing the check is not rendered into runs (inbox item if it is enabled).
+- **Context cost**: the UI shows the estimated tokens each MCP adds per session, summed per project/mode, so the
+  owner sees what an MCP costs before enabling it.
+- Remote MCP servers that need OAuth are out of scope for v1 (M9).
 - **Skills**: global + project skill library mounted into runs/controllers; the LegacyAgent skill becomes the
   controller role.
 

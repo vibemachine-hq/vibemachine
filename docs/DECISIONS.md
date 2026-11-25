@@ -39,6 +39,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     CPU, memory, disk and PIDs; runs have requests (reserved by the scheduler) and limits (enforced by Docker /
     measured for disk). **GPUs** (NVIDIA/AMD/Intel) are node resources usable by runs and limitable (count,
     exclusive/shared, VRAM monitored). SPEC §4.7.1, §4.8.
+24. **MCP servers can be added from the UI** (owner 2026-11-25): global or per project, stdio (npx/uvx/pip/docker/
+    binary) or remote http/sse, secrets from the vault, JSON/TOML import, per-node install into a tool cache, health
+    check with tool list and context-cost estimate. SPEC §13.
 
 ## Agent decisions
 
