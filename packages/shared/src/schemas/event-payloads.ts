@@ -11,6 +11,7 @@ import { named } from './registry.js';
 import { Task } from './task.js';
 import { Run } from './run.js';
 import { Ulid } from './common.js';
+import { Job } from './job.js';
 
 export interface EventPayloadVersion {
   version: number;
@@ -146,4 +147,12 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
         counts: z.record(z.string(), z.number()).optional(),
       }),
     ),
-  );
+  )
+  .define(v1('job.created', loose({ job: Job })))
+  .define(
+    v1(
+      'job.updated',
+      loose({ job: Job, change: z.enum(['started', 'progress', 'retry_scheduled', 'cancel_requested', 'requeued']) }),
+    ),
+  )
+  .define(v1('job.finished', loose({ job: Job })));

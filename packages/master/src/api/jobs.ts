@@ -1,0 +1,56 @@
+import { filtersOf, routes } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { projectRestriction } from '../auth/authorize.js';
+import { HttpError } from '../errors.js';
+import type { JobService } from '../jobs/index.js';
+import { actorOf } from './actor.js';
+import { pageList } from './list.js';
+import { registerRoute, type RegisterDeps } from './register.js';
+
+/**
+ * `/jobs` (SPEC §17.20, API.md "Jobs"): list/show/logs/cancel/retry. Project controllers see their project's jobs
+ * only (global and other projects' jobs → 403 via the guard on `/jobs/:id`, filtered out of lists).
+ */
+export function registerJobRoutes(api: FastifyInstance, deps: RegisterDeps, jobs: JobService): void {
+  registerRoute(api, routes.listJobs, deps, ({ query, principal }) => {
+    let projectId: string | undefined;
+    if (query.project) {
+      const project = deps.repos.projects.resolve(query.project);
+      if (!project) throw HttpError.notFound('project not found');
+      projectId = project.id;
+    }
+    const own = principal ? projectRestriction(principal.grant) : null;
+    if (own !== null) projectId = own;
+    const items = deps.repos.jobs!.list({
+      ...(projectId ? { project_id: projectId } : {}),
+      ...(query.status ? { status: query.status } : {}),
+      ...(query.kind ? { kind: query.kind } : {}),
+    });
+    return pageList(items, query, principal, {
+      filters: filtersOf(routes.listJobs),
+      sort: (j) => [j.created_at, j.id],
+      order: 'desc',
+    });
+  });
+  registerRoute(api, routes.getJob, deps, ({ params }) => jobs.load(params.id));
+  registerRoute(api, routes.listJobLogs, deps, ({ params, query, principal }) =>
+    pageList(deps.repos.jobs!.logs(jobs.load(params.id).id), query, principal, {
+      filters: filtersOf(routes.listJobLogs),
+      sort: (l) => [l.seq],
+    }),
+  );
+  registerRoute(api, routes.cancelJob, deps, ({ params, principal, expectVersion }) =>
+    jobs.cancel(expectVersion(jobs.load(params.id)), actorOf(principal)),
+  );
+  registerRoute(api, routes.retryJob, deps, ({ params, principal, expectVersion }) => {
+    const job = jobs.retry(expectVersion(jobs.load(params.id)), actorOf(principal));
+    return { job_id: job.id, job };
+  });
+  registerRoute(api, routes.runGc, deps, ({ body, principal }) => {
+    const { job } = jobs.enqueue(
+      { kind: 'gc', scope: 'global', key: body.key ?? null, max_attempts: 3, created_by: actorOf(principal) },
+      { reuseActive: true },
+    );
+    return { job_id: job.id, job };
+  });
+}

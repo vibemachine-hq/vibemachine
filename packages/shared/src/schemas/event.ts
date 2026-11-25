@@ -22,6 +22,9 @@ export const EVENT_TYPES = [
   'memory.created',
   'config.changed',
   'prompt.changed',
+  'job.created',
+  'job.updated',
+  'job.finished',
   'activity',
 ] as const;
 export const EventType = named('EventType', z.enum(EVENT_TYPES));

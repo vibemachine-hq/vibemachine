@@ -40,7 +40,7 @@ export type RouteHandler<R extends RouteDef> = (
 
 export interface RegisterDeps {
   repos: Pick<Repositories, 'projects' | 'tasks' | 'runs' | 'memory' | 'inbox'> &
-    Partial<Pick<Repositories, 'idempotency'>>;
+    Partial<Pick<Repositories, 'idempotency' | 'jobs'>>;
 }
 
 /**

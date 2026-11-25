@@ -23,6 +23,7 @@ import {
   ProjectState,
   ProjectStatePut,
 } from '../schemas/memory.js';
+import { GcRequest, Job, JobAccepted, JobListQuery, JobLogLine, JobLogQuery } from '../schemas/job.js';
 import { Milestone, MilestoneCreate, MilestonePatch } from '../schemas/milestone.js';
 import { Node } from '../schemas/node.js';
 import { Project, ProjectCreate, ProjectPatch } from '../schemas/project.js';
@@ -702,6 +703,65 @@ export const routes = defineRoutes({
     params: IdParams,
     body: RunSummary,
     response: OkResponse,
+  },
+
+  // ── Jobs (SPEC §17.20) ────────────────────────────────────────────────────
+  listJobs: {
+    method: 'GET',
+    path: '/jobs',
+    summary: 'List jobs, newest first (project controllers: their project only)',
+    tags: ['jobs'],
+    scopes: [O, C],
+    query: JobListQuery,
+    response: listOf(Job),
+  },
+  getJob: {
+    method: 'GET',
+    path: '/jobs/:id',
+    summary: 'Show a job',
+    tags: ['jobs'],
+    scopes: [O, C],
+    params: IdParams,
+    response: Job,
+  },
+  listJobLogs: {
+    method: 'GET',
+    path: '/jobs/:id/logs',
+    summary: 'Log lines of a job, oldest first',
+    tags: ['jobs'],
+    scopes: [O, C],
+    params: IdParams,
+    query: JobLogQuery,
+    response: listOf(JobLogLine),
+  },
+  cancelJob: {
+    method: 'POST',
+    path: '/jobs/:id/cancel',
+    summary: 'Cancel a queued or running job',
+    tags: ['jobs'],
+    scopes: [O, C],
+    params: IdParams,
+    response: Job,
+  },
+  retryJob: {
+    method: 'POST',
+    path: '/jobs/:id/retry',
+    summary: 'Queue a failed or cancelled job again (fresh attempt budget)',
+    tags: ['jobs'],
+    scopes: [O, C],
+    params: IdParams,
+    response: JobAccepted,
+    status: 202,
+  },
+  runGc: {
+    method: 'POST',
+    path: '/system/gc',
+    summary: 'Garbage collection (expired idempotency keys, …) as a job',
+    tags: ['jobs'],
+    scopes: [O, CG],
+    body: GcRequest,
+    response: JobAccepted,
+    status: 202,
   },
 
   // ── Nodes and accounts (read) ─────────────────────────────────────────────

@@ -1,0 +1,114 @@
+/**
+ * Jobs — long-running operations (SPEC §17.20). Operations that take longer than a request return `202 {job_id}`;
+ * the job runs on the master or (from M2) is dispatched to a node, reports progress and logs, is retried with
+ * backoff and can be cancelled or retried by hand.
+ */
+import { z } from 'zod';
+import { listQuery } from '../api/list.js';
+import { JsonObject, Timestamp, Ulid, Version } from './common.js';
+import { named } from './registry.js';
+
+/** Known job kinds; extensions may add more (lower snake case). */
+export const JOB_KINDS = [
+  'image_build',
+  'mcp_install',
+  'gc',
+  'export',
+  'import',
+  'deploy',
+  'backup',
+  'restore',
+  'node_update',
+  'prune',
+] as const;
+export const JobKind = named(
+  'JobKind',
+  z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),
+  `Job kind, e.g. ${JOB_KINDS.join(', ')}`,
+);
+
+export const JOB_STATUSES = ['queued', 'running', 'succeeded', 'failed', 'cancelled'] as const;
+export const JobStatus = named('JobStatus', z.enum(JOB_STATUSES));
+export type JobStatus = z.infer<typeof JobStatus>;
+export const JOB_TERMINAL: readonly JobStatus[] = ['succeeded', 'failed', 'cancelled'];
+
+export const JobScope = named('JobScope', z.enum(['global', 'project', 'node']));
+export type JobScope = z.infer<typeof JobScope>;
+
+export const Job = named(
+  'Job',
+  z.object({
+    id: Ulid,
+    version: Version,
+    kind: JobKind,
+    scope: JobScope,
+    project_id: Ulid.nullable(),
+    node_id: Ulid.nullable(),
+    /** Where it executes: the master, or a node (dispatched by the node channel, M2). */
+    runs_on: z.enum(['master', 'node']),
+    status: JobStatus,
+    /** 0–100 and a short message. */
+    progress: z.object({ percent: z.number().min(0).max(100), message: z.string() }),
+    params: JsonObject,
+    result: JsonObject.nullable(),
+    error: z.string().nullable(),
+    attempts: z.int().min(0),
+    max_attempts: z.int().min(1),
+    /** Earliest start of the next attempt (backoff after a failure); null = as soon as possible. */
+    next_attempt_at: Timestamp.nullable(),
+    /** Idempotency key: creating a job with the same kind + key returns the existing job unless it failed/was cancelled. */
+    key: z.string().nullable(),
+    cancel_requested: z.boolean(),
+    created_by: z.string(),
+    created_at: Timestamp,
+    updated_at: Timestamp,
+    started_at: Timestamp.nullable(),
+    ended_at: Timestamp.nullable(),
+  }),
+);
+export type Job = z.infer<typeof Job>;
+
+export const JobLogLine = named(
+  'JobLogLine',
+  z.object({ seq: z.int().min(1), at: Timestamp, attempt: z.int().min(0), line: z.string() }),
+);
+export type JobLogLine = z.infer<typeof JobLogLine>;
+
+/** `202 Accepted` body of operations that run as a job. */
+export const JobAccepted = named('JobAccepted', z.object({ job_id: Ulid, job: Job }));
+export type JobAccepted = z.infer<typeof JobAccepted>;
+
+export const JobListQuery = listQuery(
+  {
+    kind: 'string',
+    scope: 'enum',
+    project_id: 'string',
+    node_id: 'string',
+    runs_on: 'enum',
+    status: 'enum',
+    key: 'string',
+    attempts: 'number',
+    created_by: 'string',
+    created_at: 'time',
+    started_at: 'time',
+    ended_at: 'time',
+  },
+  {
+    /** Shorthands. */
+    status: JobStatus.optional(),
+    kind: JobKind.optional(),
+    project: z.string().optional(),
+  },
+);
+
+export const JobLogQuery = listQuery({ attempt: 'number', line: 'string', at: 'time' });
+
+/** `POST /system/gc` */
+export const GcRequest = named(
+  'GcRequest',
+  z.object({
+    /** Dedupe key: a second request with the same key returns the same job (default: one gc at a time). */
+    key: z.string().min(1).max(100).optional(),
+  }),
+);
+export type GcRequest = z.input<typeof GcRequest>;

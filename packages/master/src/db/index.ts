@@ -5,6 +5,7 @@ import { currentCorrelation } from '../observability/context.js';
 import type { RepoContext } from './repositories/context.js';
 import { historyRepository } from './repositories/history.js';
 import { idempotencyRepository } from './repositories/idempotency.js';
+import { jobRepository } from './repositories/jobs.js';
 import { inboxRepository } from './repositories/inbox.js';
 import { memoryRepository } from './repositories/memory.js';
 import { milestoneRepository } from './repositories/milestones.js';
@@ -73,6 +74,7 @@ export function createRepositories(base: RepoContext) {
     sessions: sessionRepository(ctx),
     idempotency: idempotencyRepository(ctx),
     outboxCursors: outboxCursorRepository(ctx),
+    jobs: jobRepository(ctx),
   };
 }
 

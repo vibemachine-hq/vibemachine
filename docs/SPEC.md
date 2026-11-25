@@ -691,7 +691,8 @@ Entity `job {id, kind (image_build|mcp_install|gc|export|import|deploy|backup|re
 (project/node/global), status (queued|running|succeeded|failed|cancelled), progress (0–100 + message), logs,
 result, attempts, max_attempts, created_by, started/ended}`. Long operations return `202 {job_id}`; `vibem job
 ls|show|logs|cancel|retry`; events `job.*`; one Jobs view in the UI. Jobs run on the master or are dispatched to
-nodes; retries with backoff; idempotent by key.
+nodes; retries with backoff; idempotent by key. Details (endpoints, backoff, restart behaviour, events): API.md
+"Jobs". The first job kind on the master is `gc` (`POST /system/gc`); job runners are registered per kind.
 
 ### 17.21 List conventions
 All list endpoints: cursor pagination (`?limit=&cursor=` → `{items, next_cursor}`), stable sort keys, uniform

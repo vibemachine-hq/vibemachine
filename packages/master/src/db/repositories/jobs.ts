@@ -1,0 +1,166 @@
+import type { Job, JobLogLine, JobScope, JobStatus, JsonObject } from '@vibem/shared';
+import { and, asc, desc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { jobLogs, jobs } from '../schema.js';
+import { bump, defined, hasKeys, type RepoContext } from './context.js';
+
+export interface JobInput {
+  kind: string;
+  scope: JobScope;
+  project_id?: string | null;
+  node_id?: string | null;
+  runs_on?: 'master' | 'node';
+  params?: JsonObject;
+  max_attempts?: number;
+  key?: string | null;
+  created_by: string;
+}
+
+export type JobUpdate = Partial<Omit<Job, 'id' | 'version' | 'kind' | 'created_at' | 'created_by'>>;
+
+export interface JobListFilter {
+  project_id?: string;
+  status?: JobStatus;
+  kind?: string;
+}
+
+/** Jobs (SPEC §17.20) and their log lines. */
+export function jobRepository({ db, newId, now }: RepoContext) {
+  return {
+    create(input: JobInput): Job {
+      const at = now();
+      return db
+        .insert(jobs)
+        .values({
+          id: newId(),
+          kind: input.kind,
+          scope: input.scope,
+          project_id: input.project_id ?? null,
+          node_id: input.node_id ?? null,
+          runs_on: input.runs_on ?? 'master',
+          status: 'queued',
+          progress: { percent: 0, message: '' },
+          params: input.params ?? {},
+          result: null,
+          error: null,
+          attempts: 0,
+          max_attempts: input.max_attempts ?? 3,
+          next_attempt_at: null,
+          key: input.key ?? null,
+          cancel_requested: false,
+          created_by: input.created_by,
+          created_at: at,
+          updated_at: at,
+          started_at: null,
+          ended_at: null,
+        })
+        .returning()
+        .get() as Job;
+    },
+
+    get(id: string): Job | undefined {
+      return db.select().from(jobs).where(eq(jobs.id, id)).get() as Job | undefined;
+    },
+
+    /** The newest job of `kind` with `key` whose status is one of `statuses`. */
+    findByKey(kind: string, key: string, statuses: readonly JobStatus[]): Job | undefined {
+      return db
+        .select()
+        .from(jobs)
+        .where(and(eq(jobs.kind, kind), eq(jobs.key, key), inArray(jobs.status, [...statuses])))
+        .orderBy(desc(jobs.created_at), desc(jobs.id))
+        .get() as Job | undefined;
+    },
+
+    list(filter: JobListFilter = {}): Job[] {
+      return db
+        .select()
+        .from(jobs)
+        .where(
+          and(
+            filter.project_id ? eq(jobs.project_id, filter.project_id) : undefined,
+            filter.status ? eq(jobs.status, filter.status) : undefined,
+            filter.kind ? eq(jobs.kind, filter.kind) : undefined,
+          ),
+        )
+        .orderBy(desc(jobs.created_at), desc(jobs.id))
+        .all() as Job[];
+    },
+
+    /** Queued master jobs whose backoff has elapsed, oldest first. */
+    runnable(at: string, limit: number): Job[] {
+      return db
+        .select()
+        .from(jobs)
+        .where(
+          and(
+            eq(jobs.status, 'queued'),
+            eq(jobs.runs_on, 'master'),
+            or(isNull(jobs.next_attempt_at), lte(jobs.next_attempt_at, at)),
+          ),
+        )
+        .orderBy(asc(jobs.created_at), asc(jobs.id))
+        .limit(limit)
+        .all() as Job[];
+    },
+
+    /** Earliest `next_attempt_at` of queued master jobs waiting for their backoff (null when none). */
+    nextWakeup(): string | null {
+      const row = db
+        .select({ at: sql<string | null>`min(${jobs.next_attempt_at})` })
+        .from(jobs)
+        .where(and(eq(jobs.status, 'queued'), eq(jobs.runs_on, 'master')))
+        .get();
+      return row?.at ?? null;
+    },
+
+    byStatus(status: JobStatus): Job[] {
+      return db.select().from(jobs).where(eq(jobs.status, status)).all() as Job[];
+    },
+
+    update(id: string, patch: JobUpdate): Job | undefined {
+      const values = defined(patch);
+      if (!hasKeys(values)) return this.get(id);
+      return db
+        .update(jobs)
+        .set({ ...values, ...bump(), updated_at: now() })
+        .where(eq(jobs.id, id))
+        .returning()
+        .get() as Job | undefined;
+    },
+
+    /** Updates only while the job is in `from` (compare-and-set); undefined when it moved on. */
+    transition(id: string, from: readonly JobStatus[], patch: JobUpdate): Job | undefined {
+      return db
+        .update(jobs)
+        .set({ ...defined(patch), ...bump(), updated_at: now() })
+        .where(and(eq(jobs.id, id), inArray(jobs.status, [...from])))
+        .returning()
+        .get() as Job | undefined;
+    },
+
+    appendLog(jobId: string, attempt: number, line: string): void {
+      db.insert(jobLogs).values({ job_id: jobId, attempt, at: now(), line }).run();
+    },
+
+    logCount(jobId: string): number {
+      return (
+        db
+          .select({ n: sql<number>`count(*)` })
+          .from(jobLogs)
+          .where(eq(jobLogs.job_id, jobId))
+          .get()?.n ?? 0
+      );
+    },
+
+    logs(jobId: string): JobLogLine[] {
+      return db
+        .select({ seq: jobLogs.seq, at: jobLogs.at, attempt: jobLogs.attempt, line: jobLogs.line })
+        .from(jobLogs)
+        .where(eq(jobLogs.job_id, jobId))
+        .orderBy(asc(jobLogs.seq))
+        .all();
+    },
+  };
+}
+
+export type JobRepository = ReturnType<typeof jobRepository>;

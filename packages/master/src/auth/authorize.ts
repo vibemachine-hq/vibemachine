@@ -17,7 +17,8 @@ export interface RequestParts {
   body?: unknown;
 }
 
-type TargetRepos = Pick<Repositories, 'projects' | 'tasks' | 'runs' | 'memory' | 'inbox'>;
+type TargetRepos = Pick<Repositories, 'projects' | 'tasks' | 'runs' | 'memory' | 'inbox'> &
+  Partial<Pick<Repositories, 'jobs'>>;
 
 const str = (o: unknown, key: string): string | undefined => {
   const v = o && typeof o === 'object' ? (o as Record<string, unknown>)[key] : undefined;
@@ -46,6 +47,8 @@ export function resolveTarget(route: Pick<RouteDef, 'path'>, parts: RequestParts
         return ofProject(repos.memory.get(id)?.project_id);
       case 'inbox':
         return ofProject(repos.inbox.get(id)?.project_id);
+      case 'jobs':
+        return ofProject(repos.jobs?.get(id)?.project_id);
     }
   }
   const ref = str(parts.query, 'project') ?? str(parts.body, 'project_id') ?? str(parts.body, 'project');

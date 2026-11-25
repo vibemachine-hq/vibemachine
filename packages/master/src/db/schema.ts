@@ -520,3 +520,55 @@ export const entityHistory = sqliteTable(
     index('history_at_idx').on(t.at),
   ],
 );
+
+/**
+ * SPEC §17.20 jobs: long-running operations with progress, retries and logs. `scope` + `project_id`/`node_id` say
+ * what the job is about (no FKs: a job outlives a deleted project as an audit record); `key` dedupes creates.
+ */
+export const jobs = sqliteTable(
+  'jobs',
+  {
+    id: text('id').primaryKey(),
+    version: ver(),
+    kind: text('kind').notNull(),
+    scope: text('scope').$type<'global' | 'project' | 'node'>().notNull(),
+    project_id: text('project_id'),
+    node_id: text('node_id'),
+    runs_on: text('runs_on').$type<'master' | 'node'>().notNull().default('master'),
+    status: text('status').$type<'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'>().notNull(),
+    progress: json<{ percent: number; message: string }>('progress').notNull(),
+    params: json<JsonObject>('params').notNull(),
+    result: json<JsonObject>('result'),
+    error: text('error'),
+    attempts: integer('attempts').notNull().default(0),
+    max_attempts: integer('max_attempts').notNull().default(3),
+    next_attempt_at: text('next_attempt_at'),
+    key: text('key'),
+    cancel_requested: bool('cancel_requested').notNull().default(false),
+    created_by: text('created_by').notNull(),
+    created_at: text('created_at').notNull(),
+    updated_at: text('updated_at').notNull(),
+    started_at: text('started_at'),
+    ended_at: text('ended_at'),
+  },
+  (t) => [
+    index('jobs_status_idx').on(t.status, t.next_attempt_at),
+    index('jobs_project_idx').on(t.project_id, t.created_at),
+    index('jobs_key_idx').on(t.kind, t.key),
+  ],
+);
+
+/** Log lines of a job (append-only, capped per job by the service). */
+export const jobLogs = sqliteTable(
+  'job_logs',
+  {
+    seq: integer('seq').primaryKey({ autoIncrement: true }),
+    job_id: text('job_id')
+      .notNull()
+      .references(() => jobs.id, { onDelete: 'cascade' }),
+    attempt: integer('attempt').notNull(),
+    at: text('at').notNull(),
+    line: text('line').notNull(),
+  },
+  (t) => [index('job_logs_job_idx').on(t.job_id, t.seq)],
+);

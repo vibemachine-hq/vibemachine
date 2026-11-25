@@ -236,3 +236,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (`parseQueryString` in shared; prototype keys dropped, nesting ≤ 3). Default page size 25 for run/controller
   tokens, 100 for the owner. `?fields=` projection is generic in `registerRoute`. The `vibem` CLI flags
   (`--limit/--cursor/--fields/--filter`) arrive with the CLI (task 26).
+- 2026-11-25 (task 172): jobs run in the master process with concurrency 1 (Pi) and a timer-driven worker; a runner
+  per kind receives an AbortSignal, `progress()` and `log()`. Backoff `2 s · 2^(n-1)` capped at 5 min, no jitter
+  (one master). Crash recovery counts the interrupted attempt; graceful shutdown does not. Idempotency by
+  `kind + key` returns the queued/running/succeeded job (failed/cancelled → a new job). Retry by hand reuses the job
+  row with a fresh attempt budget instead of creating a new job (history stays in the logs, `attempt` per line).
+  Jobs have no FK to projects (they are audit records). `runs_on: node` jobs are only stored until the node
+  channel (M2) dispatches them. The first real kind is `gc` (`POST /system/gc`, expired idempotency keys).

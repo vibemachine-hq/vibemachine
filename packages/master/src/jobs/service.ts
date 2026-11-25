@@ -1,0 +1,447 @@
+/**
+ * Jobs (SPEC §17.20): long-running operations as durable entities. A runner per kind does the work; the service
+ * queues jobs, runs master jobs with bounded concurrency, records progress and logs, retries failures with
+ * exponential backoff, cancels through an AbortSignal and recovers jobs interrupted by a restart. Jobs that run on
+ * a node stay queued here until the node channel dispatches them (M2).
+ */
+import { JOB_TERMINAL, type Job, type JobStatus, type JsonObject } from '@vibem/shared';
+import type { MasterDatabase, Repositories } from '../db/index.js';
+import type { JobInput, JobUpdate } from '../db/repositories/jobs.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+
+/** What a runner gets for one attempt. */
+export interface JobContext {
+  job: Job;
+  params: JsonObject;
+  /** 1-based attempt number. */
+  attempt: number;
+  /** Aborted on cancel or master shutdown: stop promptly and throw/return. */
+  signal: AbortSignal;
+  /** Reports progress (0–100, clamped) and an optional message; persisted and published at most once a second. */
+  progress(percent: number, message?: string): void;
+  /** Appends a log line (secrets redacted, long lines cut, capped per job). */
+  log(line: string): void;
+}
+
+/** Does the work of one job kind; the returned object becomes `job.result`. Throwing fails the attempt. */
+export type JobRunner = (ctx: JobContext) => Promise<JsonObject | void>;
+
+export interface JobServiceOptions {
+  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'jobs'> };
+  events?: EventBus;
+  /** Clock in ms (tests). */
+  now?: () => number;
+  /** Master jobs running at once (default 1: the Pi is not a server). */
+  concurrency?: number;
+  /** Delay before retry n is `base_ms * 2^(n-1)`, capped at `max_ms`. */
+  backoff?: { base_ms: number; max_ms: number };
+  /** Redacts secrets in log lines. */
+  redact?: (text: string) => string;
+  /** Timer functions (tests can stub them). */
+  timers?: { set: (fn: () => void, ms: number) => unknown; clear: (handle: unknown) => void };
+  onError?: (err: unknown, job: Job) => void;
+}
+
+export const JOB_LOG_LIMIT = 2000;
+const LINE_MAX = 4000;
+const PROGRESS_INTERVAL_MS = 1000;
+const SHUTDOWN_GRACE_MS = 5000;
+const SYSTEM = 'system';
+
+type Change = 'started' | 'progress' | 'retry_scheduled' | 'cancel_requested' | 'requeued';
+
+interface Active {
+  controller: AbortController;
+  done: Promise<void>;
+}
+
+export class JobService {
+  private readonly runners = new Map<string, JobRunner>();
+  private readonly active = new Map<string, Active>();
+  private readonly now: () => number;
+  private readonly concurrency: number;
+  private readonly backoff: { base_ms: number; max_ms: number };
+  private readonly timers: NonNullable<JobServiceOptions['timers']>;
+  private started = false;
+  private timer: unknown;
+
+  constructor(private readonly opts: JobServiceOptions) {
+    this.now = opts.now ?? Date.now;
+    this.concurrency = Math.max(1, opts.concurrency ?? 1);
+    this.backoff = opts.backoff ?? { base_ms: 2000, max_ms: 5 * 60_000 };
+    this.timers = opts.timers ?? {
+      set: (fn, ms) => {
+        const t = setTimeout(fn, ms);
+        t.unref();
+        return t;
+      },
+      clear: (h) => clearTimeout(h as NodeJS.Timeout),
+    };
+  }
+
+  private get repo() {
+    return this.opts.db.repos.jobs;
+  }
+
+  private iso(ms = this.now()): string {
+    return new Date(ms).toISOString();
+  }
+
+  private atomic<T>(fn: () => T): T {
+    return this.opts.events
+      ? this.opts.events.atomic(() => this.opts.db.transaction(fn))
+      : this.opts.db.transaction(fn);
+  }
+
+  private publish(type: 'job.created' | 'job.updated' | 'job.finished', job: Job, actor: string, change?: Change) {
+    this.opts.events?.publish({
+      type,
+      project_id: job.project_id,
+      actor,
+      summary: `job ${job.kind} ${change ?? job.status}`,
+      ...(job.node_id ? { node_id: job.node_id } : {}),
+      data: { job, ...(change ? { change } : {}) } as unknown as JsonObject,
+    });
+  }
+
+  register(kind: string, runner: JobRunner): void {
+    if (this.runners.has(kind)) throw new Error(`job runner ${kind} already registered`);
+    this.runners.set(kind, runner);
+  }
+
+  kinds(): string[] {
+    return [...this.runners.keys()];
+  }
+
+  /**
+   * Queues a job. With a `key`, an existing job of the same kind + key that is queued, running or succeeded is
+   * returned instead (idempotent by key). `reuseActive` also returns a queued/running job of the same kind and
+   * scope without a key (one gc at a time).
+   */
+  enqueue(input: JobInput, opts: { reuseActive?: boolean } = {}): { job: Job; created: boolean } {
+    const result = this.atomic(() => {
+      if (input.key) {
+        const existing = this.repo.findByKey(input.kind, input.key, ['queued', 'running', 'succeeded']);
+        if (existing) return { job: existing, created: false };
+      }
+      if (opts.reuseActive) {
+        const existing = [
+          ...this.repo.list({ kind: input.kind, status: 'running' }),
+          ...this.repo.list({ kind: input.kind, status: 'queued' }),
+        ].find(
+          (j) =>
+            j.scope === input.scope &&
+            j.project_id === (input.project_id ?? null) &&
+            j.node_id === (input.node_id ?? null),
+        );
+        if (existing) return { job: existing, created: false };
+      }
+      const job = this.repo.create(input);
+      this.publish('job.created', job, input.created_by);
+      return { job, created: true };
+    });
+    if (result.created) this.schedule();
+    return result;
+  }
+
+  /** Cancels a queued job at once; a running one is aborted and ends `cancelled` when its runner returns. */
+  cancel(job: Job, actor: string): Job {
+    if (JOB_TERMINAL.includes(job.status)) {
+      throw new HttpError(409, 'invalid_transition', `cannot cancel a job that is ${job.status}`, {
+        from: job.status,
+      });
+    }
+    const running = this.active.get(job.id);
+    if (job.status === 'running' && running) {
+      const updated = this.atomic(() => {
+        const j = this.repo.transition(job.id, ['running'], { cancel_requested: true });
+        if (j) {
+          this.repo.appendLog(j.id, j.attempts, `cancel requested by ${actor}`);
+          this.publish('job.updated', j, actor, 'cancel_requested');
+        }
+        return j;
+      });
+      running.controller.abort('cancel');
+      return updated ?? this.repo.get(job.id) ?? job;
+    }
+    // Queued, or running somewhere this process does not control (a node, or a stale row): cancel directly.
+    const cancelled = this.atomic(() => {
+      const j = this.repo.transition(job.id, ['queued', 'running'], {
+        status: 'cancelled',
+        cancel_requested: true,
+        ended_at: this.iso(),
+        next_attempt_at: null,
+      });
+      if (j) {
+        this.repo.appendLog(j.id, j.attempts, `cancelled by ${actor}`);
+        this.publish('job.finished', j, actor);
+      }
+      return j;
+    });
+    if (!cancelled) return this.cancel(this.load(job.id), actor);
+    return cancelled;
+  }
+
+  /** Queues a failed or cancelled job again with a fresh attempt budget. */
+  retry(job: Job, actor: string): Job {
+    const requeued = this.atomic(() => {
+      const j = this.repo.transition(job.id, ['failed', 'cancelled'], {
+        status: 'queued',
+        attempts: 0,
+        error: null,
+        result: null,
+        cancel_requested: false,
+        next_attempt_at: null,
+        started_at: null,
+        ended_at: null,
+        progress: { percent: 0, message: '' },
+      });
+      if (j) {
+        this.repo.appendLog(j.id, 0, `retried by ${actor}`);
+        this.publish('job.updated', j, actor, 'requeued');
+      }
+      return j;
+    });
+    if (!requeued) {
+      const current = this.load(job.id);
+      throw new HttpError(409, 'invalid_transition', `cannot retry a job that is ${current.status}`, {
+        from: current.status,
+      });
+    }
+    this.schedule();
+    return requeued;
+  }
+
+  load(id: string): Job {
+    const job = this.repo.get(id);
+    if (!job) throw HttpError.notFound('job not found');
+    return job;
+  }
+
+  /**
+   * Starts the worker: master jobs left `running` by a crash or kill are queued again (the interrupted attempt
+   * counts; out of attempts → failed), then runnable jobs start.
+   */
+  start(): void {
+    if (this.started) return;
+    this.started = true;
+    for (const job of this.repo.byStatus('running')) {
+      if (job.runs_on !== 'master' || this.active.has(job.id)) continue;
+      this.atomic(() => {
+        const exhausted = job.attempts >= job.max_attempts;
+        const j = this.repo.transition(job.id, ['running'], {
+          status: exhausted ? 'failed' : job.cancel_requested ? 'cancelled' : 'queued',
+          ...(exhausted || job.cancel_requested
+            ? { ended_at: this.iso(), error: exhausted ? 'interrupted by a master restart' : null }
+            : {}),
+        });
+        if (!j) return;
+        this.repo.appendLog(j.id, j.attempts, `master restarted during attempt ${j.attempts}; ${j.status}`);
+        if (j.status === 'queued') this.publish('job.updated', j, SYSTEM, 'requeued');
+        else this.publish('job.finished', j, SYSTEM);
+      });
+    }
+    this.schedule();
+  }
+
+  /** Stops picking jobs; running attempts are aborted and queued again (not counted), waiting up to 5 s. */
+  async stop(): Promise<void> {
+    this.started = false;
+    if (this.timer !== undefined) this.timers.clear(this.timer);
+    this.timer = undefined;
+    const running = [...this.active.values()];
+    for (const a of running) a.controller.abort('shutdown');
+    await Promise.race([
+      Promise.allSettled(running.map((a) => a.done)),
+      new Promise((resolve) => setTimeout(resolve, SHUTDOWN_GRACE_MS).unref()),
+    ]);
+  }
+
+  /** Starts runnable jobs up to the concurrency limit (does not wait for them). Returns the started job ids. */
+  tick(): string[] {
+    const free = this.concurrency - this.active.size;
+    if (free <= 0) return [];
+    const ids: string[] = [];
+    for (const job of this.repo.runnable(this.iso(), free + this.active.size)) {
+      if (ids.length >= free) break;
+      if (this.active.has(job.id)) continue;
+      if (this.execute(job)) ids.push(job.id);
+    }
+    return ids;
+  }
+
+  /** Resolves when no attempt is running in this process. */
+  async idle(): Promise<void> {
+    while (this.active.size > 0) await Promise.allSettled([...this.active.values()].map((a) => a.done));
+  }
+
+  /** Runs everything runnable now until nothing is left (tests and one-shot tools). */
+  async drain(): Promise<void> {
+    for (;;) {
+      const started = this.tick();
+      if (started.length === 0 && this.active.size === 0) return;
+      await Promise.race([...this.active.values()].map((a) => a.done));
+    }
+  }
+
+  /** Arms the wake-up timer: now when work is runnable, else at the earliest backoff expiry. */
+  private schedule(): void {
+    if (!this.started) return;
+    if (this.timer !== undefined) this.timers.clear(this.timer);
+    this.timer = undefined;
+    if (this.active.size < this.concurrency && this.repo.runnable(this.iso(), 1).length > 0) {
+      this.timer = this.timers.set(() => {
+        this.timer = undefined;
+        this.tick();
+        this.schedule();
+      }, 0);
+      return;
+    }
+    const next = this.repo.nextWakeup();
+    if (next !== null) {
+      const delay = Math.max(0, Date.parse(next) - this.now());
+      this.timer = this.timers.set(
+        () => {
+          this.timer = undefined;
+          this.tick();
+          this.schedule();
+        },
+        Math.min(delay, 2_147_000_000),
+      );
+    }
+  }
+
+  private retryDelay(attempt: number): number {
+    return Math.min(this.backoff.max_ms, this.backoff.base_ms * 2 ** Math.max(0, attempt - 1));
+  }
+
+  /** Claims a queued job and runs one attempt in the background; false when another worker claimed it. */
+  private execute(job: Job): boolean {
+    const attempt = job.attempts + 1;
+    const runner = this.runners.get(job.kind);
+    const claimed = this.atomic(() => {
+      const j = this.repo.transition(job.id, ['queued'], {
+        status: runner ? 'running' : 'failed',
+        attempts: attempt,
+        started_at: job.started_at ?? this.iso(),
+        next_attempt_at: null,
+        ...(runner ? {} : { error: `no runner for job kind ${job.kind} on the master`, ended_at: this.iso() }),
+      });
+      if (!j) return undefined;
+      this.repo.appendLog(j.id, attempt, runner ? `attempt ${attempt}/${j.max_attempts} started` : (j.error ?? ''));
+      if (runner) this.publish('job.updated', j, SYSTEM, 'started');
+      else this.publish('job.finished', j, SYSTEM);
+      return j;
+    });
+    if (!claimed || !runner) return false;
+
+    const controller = new AbortController();
+    let lines = this.repo.logCount(job.id);
+    let open = true;
+    let lastProgress = 0;
+    let pendingProgress: { percent: number; message: string } | undefined;
+    const flushProgress = (force: boolean) => {
+      if (!pendingProgress || !open) return;
+      const t = this.now();
+      if (!force && t - lastProgress < PROGRESS_INTERVAL_MS) return;
+      lastProgress = t;
+      const progress = pendingProgress;
+      pendingProgress = undefined;
+      this.atomic(() => {
+        const j = this.repo.transition(job.id, ['running'], { progress });
+        if (j) this.publish('job.updated', j, SYSTEM, 'progress');
+      });
+    };
+    const ctx: JobContext = {
+      job: claimed,
+      params: claimed.params,
+      attempt,
+      signal: controller.signal,
+      progress: (percent, message) => {
+        if (!open) return;
+        const p = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
+        pendingProgress = { percent: p, message: (message ?? '').slice(0, 500) };
+        flushProgress(false);
+      },
+      log: (text) => {
+        if (!open) return;
+        const redacted = this.opts.redact ? this.opts.redact(String(text)) : String(text);
+        for (const raw of redacted.split('\n')) {
+          if (lines > JOB_LOG_LIMIT) return;
+          const line = lines === JOB_LOG_LIMIT ? `… log truncated at ${JOB_LOG_LIMIT} lines` : raw.slice(0, LINE_MAX);
+          this.repo.appendLog(job.id, attempt, line);
+          lines++;
+        }
+      },
+    };
+
+    const done = (async () => {
+      let outcome: { ok: true; result: JsonObject } | { ok: false; error: string };
+      try {
+        const result = await runner(ctx);
+        outcome = { ok: true, result: result ?? {} };
+      } catch (err) {
+        outcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+      flushProgress(true);
+      open = false;
+      this.finish(claimed, attempt, controller.signal, outcome);
+    })()
+      .catch((err: unknown) => this.opts.onError?.(err, claimed))
+      .finally(() => {
+        this.active.delete(job.id);
+        this.schedule();
+      });
+    this.active.set(job.id, { controller, done });
+    return true;
+  }
+
+  private finish(
+    job: Job,
+    attempt: number,
+    signal: AbortSignal,
+    outcome: { ok: true; result: JsonObject } | { ok: false; error: string },
+  ): void {
+    const at = this.iso();
+    const reason: unknown = signal.aborted ? signal.reason : undefined;
+    let patch: JobUpdate;
+    let note: string;
+    let change: Change | undefined;
+    if (reason === 'shutdown') {
+      // Not the job's fault: the attempt does not count.
+      patch = { status: 'queued', attempts: attempt - 1, next_attempt_at: null };
+      note = `attempt ${attempt} interrupted by master shutdown; queued again`;
+      change = 'requeued';
+    } else if (reason === 'cancel') {
+      patch = { status: 'cancelled', ended_at: at };
+      note = `attempt ${attempt} cancelled`;
+    } else if (outcome.ok) {
+      patch = {
+        status: 'succeeded',
+        result: outcome.result,
+        ended_at: at,
+        progress: { percent: 100, message: this.repo.get(job.id)?.progress.message ?? '' },
+      };
+      note = `attempt ${attempt} succeeded`;
+    } else if (attempt < job.max_attempts) {
+      const delay = this.retryDelay(attempt);
+      patch = { status: 'queued', error: outcome.error, next_attempt_at: this.iso(this.now() + delay) };
+      note = `attempt ${attempt} failed: ${outcome.error}; retry in ${Math.round(delay / 1000)} s`;
+      change = 'retry_scheduled';
+    } else {
+      patch = { status: 'failed', error: outcome.error, ended_at: at };
+      note = `attempt ${attempt} failed: ${outcome.error}; no attempts left`;
+    }
+    this.atomic(() => {
+      const j = this.repo.transition(job.id, ['running'], patch);
+      if (!j) return;
+      const line = this.opts.redact ? this.opts.redact(note) : note;
+      this.repo.appendLog(j.id, attempt, line.slice(0, LINE_MAX));
+      if (change) this.publish('job.updated', j, SYSTEM, change);
+      else this.publish('job.finished', j, SYSTEM);
+    });
+  }
+}
+
+export type { JobStatus };

@@ -1,0 +1,270 @@
+// Jobs service (task 172, SPEC §17.20): progress, logs, cancel, retries with backoff, restart recovery, key dedupe.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Job } from '@vibem/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createMasterDatabase, type MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/index.js';
+import { JOB_LOG_LIMIT, JobService } from './service.js';
+
+let t: number;
+const clock = () => t;
+let db: MasterDatabase;
+let bus: EventBus;
+let jobs: JobService;
+
+const service = (database = db) =>
+  new JobService({
+    db: database,
+    events: bus,
+    now: clock,
+    backoff: { base_ms: 2000, max_ms: 60_000 },
+    redact: (s) => s.replaceAll('hunter2', '[REDACTED]'),
+  });
+
+beforeEach(() => {
+  t = Date.parse('2026-11-25T10:00:00.000Z');
+  db = createMasterDatabase({ path: ':memory:', clock });
+  bus = new EventBus({ repos: db.repos, now: clock, transaction: db.transaction });
+  jobs = service();
+});
+afterEach(async () => {
+  await jobs.stop();
+  db.close();
+});
+
+const enqueue = (kind = 'fake', extra: Partial<Parameters<JobService['enqueue']>[0]> = {}) =>
+  jobs.enqueue({ kind, scope: 'global', created_by: 'owner', ...extra }).job;
+const get = (id: string) => db.repos.jobs.get(id) as Job;
+const events = (id: string) =>
+  db.repos.events
+    .list({ types: ['job'], limit: 500 })
+    .filter((e) => (e.data as { job?: { id: string } }).job?.id === id)
+    .map((e) => `${e.type}${(e.data as { change?: string }).change ? `:${(e.data as { change: string }).change}` : ''}`)
+    .reverse();
+
+/** A runner that waits until released or aborted. */
+function gate() {
+  let release!: () => void;
+  const released = new Promise<void>((r) => (release = r));
+  return { release, released };
+}
+
+describe('a fake long job', () => {
+  it('reports progress and logs, succeeds with its result, and announces each step', async () => {
+    const g = gate();
+    jobs.register('fake', async ({ progress, log, params }) => {
+      log(`building ${String(params.what)} with password hunter2`);
+      progress(30, 'step 1');
+      t += 1500;
+      progress(60, 'step 2');
+      progress(61, 'step 2b'); // within a second: not persisted until the end
+      await g.released;
+      return { size: 42 };
+    });
+    const job = enqueue('fake', { params: { what: 'image' }, project_id: null });
+    expect(job.status).toBe('queued');
+    expect(jobs.tick()).toEqual([job.id]);
+    expect(get(job.id)).toMatchObject({ status: 'running', attempts: 1, progress: { percent: 60, message: 'step 2' } });
+    g.release();
+    await jobs.idle();
+    const done = get(job.id);
+    expect(done).toMatchObject({ status: 'succeeded', result: { size: 42 }, error: null, attempts: 1 });
+    expect(done.progress.percent).toBe(100);
+    expect(done.ended_at).not.toBeNull();
+    const lines = db.repos.jobs.logs(job.id).map((l) => l.line);
+    expect(lines).toEqual(['attempt 1/3 started', 'building image with password [REDACTED]', 'attempt 1 succeeded']);
+    expect(events(job.id)).toEqual([
+      'job.created',
+      'job.updated:started',
+      'job.updated:progress',
+      'job.updated:progress',
+      'job.updated:progress',
+      'job.finished',
+    ]);
+  });
+
+  it('can be cancelled while running (runner sees the abort) and while queued', async () => {
+    jobs.register(
+      'fake',
+      ({ signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')))),
+    );
+    const running = enqueue();
+    const queued = enqueue();
+    jobs.tick(); // concurrency 1: only the first starts
+    expect(get(queued.id).status).toBe('queued');
+    expect(jobs.cancel(get(queued.id), 'owner').status).toBe('cancelled');
+    const requested = jobs.cancel(get(running.id), 'owner');
+    expect(requested).toMatchObject({ status: 'running', cancel_requested: true });
+    await jobs.idle();
+    expect(get(running.id)).toMatchObject({ status: 'cancelled', attempts: 1 });
+    expect(get(running.id).ended_at).not.toBeNull();
+    expect(() => jobs.cancel(get(running.id), 'owner')).toThrow(/cannot cancel a job that is cancelled/);
+    expect(events(running.id).at(-1)).toBe('job.finished');
+  });
+
+  it('is retried on failure with exponential backoff and succeeds on the third attempt', async () => {
+    let calls = 0;
+    jobs.register('fake', () => {
+      calls++;
+      return calls < 3 ? Promise.reject(new Error(`boom ${calls}`)) : Promise.resolve({ ok: true });
+    });
+    const job = enqueue();
+    jobs.tick();
+    await jobs.idle();
+    expect(get(job.id)).toMatchObject({ status: 'queued', attempts: 1, error: 'boom 1' });
+    expect(get(job.id).next_attempt_at).toBe(new Date(t + 2000).toISOString());
+    expect(jobs.tick()).toEqual([]); // backoff not elapsed
+    t += 2000;
+    expect(jobs.tick()).toEqual([job.id]);
+    await jobs.idle();
+    expect(get(job.id).next_attempt_at).toBe(new Date(t + 4000).toISOString()); // doubled
+    t += 3999;
+    expect(jobs.tick()).toEqual([]);
+    t += 1;
+    jobs.tick();
+    await jobs.idle();
+    expect(get(job.id)).toMatchObject({ status: 'succeeded', attempts: 3, result: { ok: true } });
+    expect(events(job.id).filter((e) => e === 'job.updated:retry_scheduled')).toHaveLength(2);
+  });
+
+  it('fails after max_attempts; a manual retry queues it with a fresh budget', async () => {
+    let fail = true;
+    jobs.register('fake', () => (fail ? Promise.reject(new Error('nope')) : Promise.resolve()));
+    const job = enqueue('fake', { max_attempts: 2 });
+    jobs.tick();
+    await jobs.idle();
+    t += 2000;
+    jobs.tick();
+    await jobs.idle();
+    expect(get(job.id)).toMatchObject({ status: 'failed', attempts: 2, error: 'nope' });
+    fail = false;
+    const again = jobs.retry(get(job.id), 'owner');
+    expect(again).toMatchObject({ status: 'queued', attempts: 0, error: null, ended_at: null });
+    await jobs.drain();
+    expect(get(job.id)).toMatchObject({ status: 'succeeded', attempts: 1 });
+    expect(() => jobs.retry(get(job.id), 'owner')).toThrow(/cannot retry a job that is succeeded/);
+  });
+
+  it('a kind without a runner fails at once without retries', async () => {
+    const job = enqueue('unknown_kind');
+    await jobs.drain();
+    expect(get(job.id)).toMatchObject({ status: 'failed', attempts: 1 });
+    expect(get(job.id).error).toMatch(/no runner for job kind unknown_kind/);
+  });
+
+  it('node jobs stay queued on the master (dispatched by the node channel)', async () => {
+    jobs.register('fake', () => Promise.resolve());
+    const job = enqueue('fake', { runs_on: 'node', scope: 'node' });
+    await jobs.drain();
+    expect(get(job.id).status).toBe('queued');
+  });
+
+  it('caps the log per job', async () => {
+    jobs.register('fake', ({ log }) => {
+      for (let i = 0; i < JOB_LOG_LIMIT + 50; i++) log(`line ${i}`);
+      return Promise.resolve();
+    });
+    const job = enqueue();
+    await jobs.drain();
+    const lines = db.repos.jobs.logs(job.id);
+    expect(lines.length).toBeLessThanOrEqual(JOB_LOG_LIMIT + 2);
+    expect(lines.some((l) => l.line.includes('log truncated'))).toBe(true);
+  });
+});
+
+describe('idempotency', () => {
+  it('the same kind + key returns the existing job unless it failed or was cancelled', async () => {
+    jobs.register('fake', () => Promise.resolve());
+    const first = jobs.enqueue({ kind: 'fake', scope: 'global', key: 'k1', created_by: 'owner' });
+    const second = jobs.enqueue({ kind: 'fake', scope: 'global', key: 'k1', created_by: 'owner' });
+    expect(first.created).toBe(true);
+    expect(second).toEqual({ job: first.job, created: false });
+    await jobs.drain();
+    expect(jobs.enqueue({ kind: 'fake', scope: 'global', key: 'k1', created_by: 'owner' }).job.id).toBe(first.job.id);
+    jobs.cancel(enqueue('fake', { key: 'k2' }), 'owner');
+    expect(jobs.enqueue({ kind: 'fake', scope: 'global', key: 'k2', created_by: 'owner' }).created).toBe(true);
+  });
+
+  it('reuseActive returns the queued job of the same kind and scope', () => {
+    const a = jobs.enqueue({ kind: 'gc', scope: 'global', created_by: 'owner' }, { reuseActive: true });
+    const b = jobs.enqueue({ kind: 'gc', scope: 'global', created_by: 'owner' }, { reuseActive: true });
+    expect(b.job.id).toBe(a.job.id);
+    expect(b.created).toBe(false);
+  });
+});
+
+describe('restarts', () => {
+  it('a job running during a crash is queued again on start (attempt counted), then completes', async () => {
+    jobs.register('fake', () => new Promise(() => {})); // hangs: the "crash" happens mid-attempt
+    const job = enqueue();
+    jobs.tick();
+    expect(get(job.id).status).toBe('running');
+    // A new master process on the same database (the old one is gone without stop()).
+    const next = service();
+    next.register('fake', () => Promise.resolve({ recovered: true }));
+    next.start();
+    expect(get(job.id)).toMatchObject({ status: 'queued', attempts: 1 });
+    await next.drain();
+    expect(get(job.id)).toMatchObject({ status: 'succeeded', attempts: 2, result: { recovered: true } });
+    await next.stop();
+  });
+
+  it('stop() aborts running attempts and queues them again without counting the attempt', async () => {
+    jobs.register(
+      'fake',
+      ({ signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('stop')))),
+    );
+    const job = enqueue();
+    jobs.start();
+    jobs.tick();
+    await jobs.stop();
+    expect(get(job.id)).toMatchObject({ status: 'queued', attempts: 0 });
+  });
+
+  it('queued jobs survive a restart of a file database', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-jobs-'));
+    try {
+      const path = join(dir, 'master.db');
+      let fileDb = createMasterDatabase({ path, clock });
+      const id = service(fileDb).enqueue({ kind: 'fake', scope: 'global', created_by: 'owner' }).job.id;
+      fileDb.close();
+      fileDb = createMasterDatabase({ path, clock });
+      expect(fileDb.repos.jobs.get(id)?.status).toBe('queued');
+      const svc = service(fileDb);
+      svc.register('fake', () => Promise.resolve());
+      await svc.drain();
+      expect(fileDb.repos.jobs.get(id)?.status).toBe('succeeded');
+      fileDb.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('worker timers', () => {
+  it('start() runs queued work by itself and wakes up when a backoff expires', async () => {
+    const timers: { fn: () => void; ms: number }[] = [];
+    const svc = new JobService({
+      db,
+      now: clock,
+      backoff: { base_ms: 2000, max_ms: 60_000 },
+      timers: { set: (fn, ms) => timers.push({ fn, ms }), clear: () => {} },
+    });
+    let calls = 0;
+    svc.register('fake', () => (++calls === 1 ? Promise.reject(new Error('x')) : Promise.resolve()));
+    const job = svc.enqueue({ kind: 'fake', scope: 'global', created_by: 'owner' }).job;
+    svc.start();
+    expect(timers.at(-1)?.ms).toBe(0);
+    timers.at(-1)?.fn();
+    await svc.idle();
+    expect(get(job.id).status).toBe('queued');
+    expect(timers.at(-1)?.ms).toBe(2000);
+    t += 2000;
+    timers.at(-1)?.fn();
+    await svc.idle();
+    expect(get(job.id).status).toBe('succeeded');
+    await svc.stop();
+  });
+});

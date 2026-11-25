@@ -217,10 +217,29 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | POST | /auth/setup `{password}` (first run only, 409 afterwards) · /auth/login `{password}` (rate limited, 429) · /auth/logout — set/clear the `vibem_session` cookie | any | `vibem login` |
 | POST | /push/subscribe | O | — |
 
+## Jobs (SPEC §17.20)
+Operations that outlast a request return **202** `{job_id, job}`; follow the job with `GET /jobs/:id`, its logs and
+`job.*` events.
+| Method | Path | Scopes | CLI |
+|---|---|---|---|
+| GET | /jobs `?status&kind&project` + list conventions (newest first; filters `kind, scope, project_id, node_id, runs_on, status, key, attempts, created_by, created_at, started_at, ended_at`) | O C | `vibem job ls` |
+| GET | /jobs/:id → `{id, version, kind, scope (global\|project\|node), project_id, node_id, runs_on (master\|node), status (queued\|running\|succeeded\|failed\|cancelled), progress {percent, message}, params, result, error, attempts, max_attempts, next_attempt_at, key, cancel_requested, created_by, created_at, updated_at, started_at, ended_at}` | O C | `vibem job show` |
+| GET | /jobs/:id/logs → list of `{seq, at, attempt, line}`, oldest first (secrets redacted, ≤ 2000 lines per job) | O C | `vibem job logs` |
+| POST | /jobs/:id/cancel → the job: queued → `cancelled` at once; running → `cancel_requested: true`, the runner is aborted and the job ends `cancelled`; finished → 409 `invalid_transition`; `If-Match` | O C | `vibem job cancel` |
+| POST | /jobs/:id/retry → 202 `{job_id, job}`: a `failed`/`cancelled` job is queued again with a fresh attempt budget (else 409); `If-Match` | O C | `vibem job retry` |
+| POST | /system/gc `{key?}` → 202 `{job_id, job}`: garbage collection (expired idempotency keys, …); while a gc job is queued/running the same job is returned | O C(global) | `vibem gc` |
+- Project controllers see and act on their project's jobs only (a global or other project's job → 403).
+- Failed attempts are retried after `2 s · 2^(n-1)` (max 5 min) until `max_attempts` (default 3). A master restart
+  queues jobs it left `running` again (the interrupted attempt counts); a graceful shutdown re-queues them without
+  counting. `runs_on: node` jobs wait for the node channel (M2). Creating a job with a `key` returns the existing
+  job of the same kind + key unless it failed or was cancelled.
+- Events: `job.created {job}`, `job.updated {job, change: started|progress|retry_scheduled|cancel_requested|requeued}`
+  (progress at most once a second), `job.finished {job}`.
+
 ## WebSocket events
 `/api/v1/events?topics=…` — envelope `{seq, ts, type, project_id?, data, schema_version, request_id?, trace_id?}`. Types: `task.created|updated|deleted`,
 `run.queued|started|event|ended`, `inbox.created|answered|resolved`, `node.heartbeat|status|device`,
-`account.state`, `memory.created`, `config.changed`, `prompt.changed`, `activity`. Clients resume with `since_seq`.
+`account.state`, `memory.created`, `config.changed`, `prompt.changed`, `job.created|updated|finished`, `activity`. Clients resume with `since_seq`.
 - Query: `topics` (comma list of types or prefixes, e.g. `task,inbox.created`; unknown → 400; default all),
   `project` (ULID or slug), `since_seq` (replay durable events with a greater seq, then go live).
 - Scopes: O, C, R (cookie or `Authorization: Bearer`; errors are HTTP responses before the upgrade). Project

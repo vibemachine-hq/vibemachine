@@ -19,6 +19,8 @@ import Fastify, {
 import { randomBytes } from 'node:crypto';
 import { registerActivityRoutes } from './api/activity.js';
 import { registerHistoryRoutes } from './api/history.js';
+import { registerJobRoutes } from './api/jobs.js';
+import { gcRunner, JobService } from './jobs/index.js';
 import { registerProjectRoutes } from './api/projects.js';
 import { registerSecretRoutes } from './api/secrets.js';
 import { registerTaskRoutes } from './api/tasks.js';
@@ -78,6 +80,8 @@ declare module 'fastify' {
     guards: GuardService | undefined;
     /** Durable outbox consumers (SPEC §17.3); undefined without a database. Started on ready, stopped on close. */
     outbox: OutboxDispatcher | undefined;
+    /** Jobs (SPEC §17.20); undefined without a database. Worker started on ready, stopped on close. */
+    jobs: JobService | undefined;
   }
 }
 
@@ -178,6 +182,21 @@ export async function buildApp({
     app.addHook('onReady', async () => outbox.start());
     app.addHook('onClose', async () => outbox.stop());
   }
+  const jobs = db
+    ? new JobService({
+        db,
+        now,
+        redact: (text) => redactor.redactString(text),
+        ...(bus ? { events: bus } : {}),
+        onError: (err, job) => app.log.error({ err, job_id: job.id }, 'job bookkeeping failed'),
+      })
+    : undefined;
+  if (jobs && db) {
+    jobs.register('gc', gcRunner(db.repos));
+    app.addHook('onReady', async () => jobs.start());
+    app.addHook('onClose', async () => jobs.stop());
+  }
+  app.decorate('jobs', jobs);
   const projectService = db ? new ProjectService({ db, git: gitProvider, ...(bus ? { events: bus } : {}) }) : undefined;
 
   await app.register(
@@ -196,6 +215,7 @@ export async function buildApp({
         registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
       }
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
+      if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
       api.get('/health', async (): Promise<Health> => ({
         status: 'ok',
