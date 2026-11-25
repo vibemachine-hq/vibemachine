@@ -23,7 +23,10 @@ function fakeEngine() {
         if (!(`${method} ${path}` in objects)) throw new DockerApiError(404, `no such object: ${path}`);
         return objects[`${method} ${path}`];
       }
-      if (path === '/containers/c1?force=false') throw new DockerApiError(409, 'container is running');
+      if (path === '/containers/c1?force=false') {
+        // The engine's message format: request line (query dropped), then Docker's text.
+        throw new DockerApiError(409, 'DELETE /containers/c1: cannot remove container "c1": container is running');
+      }
       return undefined;
     }) as ActionEngine['json'],
     logs: async (id, opts) => {
@@ -79,7 +82,11 @@ describe('node docker actions (task 233)', () => {
     expect(calls.some(([m]) => m === 'POST')).toBe(false);
     expect(await run(msg({ target: 'pg', allow_unmanaged: true }))).toEqual({ ok: true, result: {} });
     expect(await run(msg({ target: 'nope' }))).toMatchObject({ ok: false, error: { code: 'not_found' } });
-    expect(await run(msg({ action: 'container.rm' }))).toMatchObject({ ok: false, error: { code: 'conflict' } });
+    // Without the engine request line (task 250).
+    expect(await run(msg({ action: 'container.rm' }))).toEqual({
+      ok: false,
+      error: { code: 'conflict', message: 'cannot remove container "c1": container is running' },
+    });
   });
 
   it('removes managed images and volumes (URL-encoded refs)', async () => {

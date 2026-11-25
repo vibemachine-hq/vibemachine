@@ -203,8 +203,10 @@ const nodeOption = {
 const forceOption = { force: { type: 'boolean', description: 'also when running / in use' } } as const;
 const forceQuery = (ctx: Context) => (ctx.flag('force') ? { force: 'true' } : {}) as never;
 
-type ActionResult = { node_name: string; action: string; target: string };
-const done = (ctx: Context, r: ActionResult) => ctx.print(r, () => [line(r.node_name, r.action, r.target, 'ok')]);
+type ActionResult = { node_name: string; action: string; target: string; name?: string };
+/** `<node>  <verb>  <name>  ok` — the name (or short id), never the 64-hex id (task 250). */
+const done = (ctx: Context, r: ActionResult) =>
+  ctx.print(r, () => [line(r.node_name, r.action.split('.').pop() ?? r.action, r.name ?? r.target, 'ok')]);
 
 export const containerActionCommands: Command[] = [
   {

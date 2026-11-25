@@ -115,6 +115,11 @@ describe('vibem container|image|volume ls (task 180)', () => {
         actions.push(`${msg.action} ${msg.target}${msg.force ? ' force' : ''}`);
         if (msg.action === 'container.logs') return { ok: true, result: { logs: 'first\nsecond\n' } };
         if (msg.action === 'container.inspect') return { ok: true, result: { inspect: { Id: msg.target } } };
+        if (msg.action === 'container.rm' && !msg.force) {
+          // What the node sends for Docker's 409 (engine request line already stripped; task 250).
+          const m = `cannot remove container "${msg.target}": container is running: stop the container before removing or force remove`;
+          return { ok: false, error: { code: 'conflict', message: m } };
+        }
         return { ok: true, result: {} };
       },
     });
@@ -157,16 +162,25 @@ describe('vibem container|image|volume ls (task 180)', () => {
     expect(logs.code).toBe(0);
     expect(logs.out).toEqual(['first\nsecond']);
     expect(JSON.parse((await vibem(['container', 'inspect', 'c1'])).out.join('\n'))).toEqual({ Id: 'c1' });
-    expect((await vibem(['container', 'stop', 'vibem-run-01jrun'])).out).toEqual(['pi-5  container.stop  c1  ok']);
-    expect((await vibem(['container', 'restart', 'c1', '--node', 'pi-5'])).code).toBe(0);
+    // The name, never the resolved id (task 250).
+    expect((await vibem(['container', 'stop', 'vibem-run-01jrun'])).out).toEqual(['pi-5  stop  vibem-run-01jrun  ok']);
+    expect((await vibem(['container', 'restart', 'c1', '--node', 'pi-5'])).out).toEqual([
+      'pi-5  restart  vibem-run-01jrun  ok',
+    ]);
+    const running = await vibem(['container', 'rm', 'c1']);
+    expect(running.code).toBe(1);
+    expect(running.err[0]).toBe('error: conflict: container vibem-run-01jrun is running (use --force)');
     expect((await vibem(['container', 'rm', 'c1', '--force'])).code).toBe(0);
-    expect((await vibem(['image', 'rm', 'vibem-project-demo:abc'])).code).toBe(0);
+    expect((await vibem(['image', 'rm', 'vibem-project-demo:abc'])).out).toEqual([
+      'pi-5  rm  vibem-project-demo:abc  ok',
+    ]);
     expect((await vibem(['volume', 'rm', 'vibem-cache-demo'])).code).toBe(0);
     expect(actions).toEqual([
       'container.logs c1',
       'container.inspect c1',
       'container.stop c1',
       'container.restart c1',
+      'container.rm c1',
       'container.rm c1 force',
       'image.rm sha256:1',
       'volume.rm vibem-cache-demo',

@@ -95,7 +95,9 @@ export function dockerActions(engine: ActionEngine): DockerActionHandler {
                 ? 'conflict'
                 : 'failed'
             : 'failed';
-      return { ok: false, error: { code, message: (err as Error).message.slice(0, 2000) } };
+      // Engine errors read "DELETE /containers/<id>: <docker message>": the request line is noise for users (task 250).
+      const message = (err as Error).message.replace(/^[A-Z]+ \/\S*: /, '');
+      return { ok: false, error: { code, message: message.slice(0, 2000) } };
     }
   };
 }

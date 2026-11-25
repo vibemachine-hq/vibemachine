@@ -184,6 +184,10 @@ describe('docker actions over the node channel (task 233)', () => {
     const img = await t.call('DELETE', `/nodes/pi/images/${encodeURIComponent('vibem-project-alpha:v1')}`);
     expect(img.status).toBe(200);
     expect(img.body.target).toBe('sha256:eeee5555');
+    // Readable names for output and the activity (task 250).
+    expect(img.body.name).toBe('vibem-project-alpha:v1');
+    expect(logs.body.name).toBe('vibem-run-1');
+    expect(JSON.stringify(audit[0])).toContain('"name":"vibem-run-1"');
   });
 
   it('unmanaged containers are read-only unless the node opts in', async () => {
@@ -223,9 +227,24 @@ describe('docker actions over the node channel (task 233)', () => {
 
   it('maps node errors and refuses offline or outdated nodes', async () => {
     const t = await setup();
-    t.outcome.next = { ok: false, error: { code: 'conflict', message: 'container is running' } };
+    t.outcome.next = {
+      ok: false,
+      error: { code: 'conflict', message: 'cannot remove container "aaaa1111": container is running: stop it first' },
+    };
     const rm = await t.call('DELETE', '/nodes/pi/containers/vibem-run-1');
     expect(rm.status).toBe(409);
+    expect(JSON.stringify(rm.body)).toContain('container vibem-run-1 is running (use --force)');
+    t.outcome.next = { ok: false, error: { code: 'conflict', message: 'image "sha256:eeee5555" is in use' } };
+    const img = await t.call('DELETE', '/nodes/pi/images/sha256:eeee5555');
+    expect(JSON.stringify(img.body)).toContain('image \\"vibem-project-alpha:v1\\" is in use');
+    // A node-side refusal (object not in the last report) carries the opt-in hint too.
+    t.outcome.next = {
+      ok: false,
+      error: { code: 'forbidden', message: 'volume fresh-vol is not managed by VibeMachine' },
+    };
+    const vol = await t.call('DELETE', '/nodes/pi/volumes/fresh-vol');
+    expect(vol.status).toBe(403);
+    expect(JSON.stringify(vol.body)).toContain('vibem.allow-unmanaged-control=true');
     t.outcome.next = { ok: false, error: { code: 'not_found', message: 'gone' } };
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(404);
     t.outcome.next = { ok: false, error: { code: 'failed', message: 'docker down' } };

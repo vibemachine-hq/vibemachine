@@ -240,6 +240,8 @@ export const DockerActionResult = named(
     action: z.string(),
     /** The resolved object: container/image id or volume name. */
     target: z.string(),
+    /** Readable name for output: container name, first image tag (else 12-char id), volume name (task 250). */
+    name: z.string(),
     /** `{logs}` for logs, `{inspect}` (Docker's inspect JSON) for inspect, `{}` otherwise. */
     result: z.record(z.string(), z.unknown()),
   }),

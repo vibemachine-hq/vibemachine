@@ -40,6 +40,8 @@ export interface DockerActionResponse {
   action: DockerActionName;
   /** The resolved object (container/image id or volume name). */
   target: string;
+  /** Readable name: container name, first image tag (else 12-char id), volume name; else what the caller typed. */
+  name: string;
   result: Record<string, unknown>;
 }
 
@@ -67,6 +69,16 @@ function uniquePrefix<T>(list: T[], ref: string, id: (x: T) => string): T | unde
   return hits.length === 1 ? hits[0] : undefined;
 }
 
+/** First 12 hex digits of a Docker id (`sha256:` dropped), as `docker ps` shows it. */
+const shortId = (id: string) => id.replace(/^sha256:/, '').slice(0, 12);
+
+/** A node error with the resolved id (as Docker prints it, maybe `sha256:`-prefixed) replaced by the readable name. */
+function readable(text: string, target: string, name: string): string {
+  if (target === name) return text;
+  const bare = target.replace(/^sha256:/, '');
+  return text.split(target).join(name).split(bare).join(name);
+}
+
 export class DockerActionService {
   constructor(
     private readonly nodes: NodeService,
@@ -79,16 +91,17 @@ export class DockerActionService {
     const inv = this.nodes.inventory(node.id).inventory;
     let found: (Owned & { run_id?: string | null }) | undefined;
     let target = req.target;
+    let name = req.target;
     if (inv) {
       if (kind === 'container') {
         const c = findContainer(inv.containers, req.target);
-        if (c) [found, target] = [c, c.id];
+        if (c) [found, target, name] = [c, c.id, c.name || shortId(c.id)];
       } else if (kind === 'image') {
         const i = findImage(inv.images, req.target);
-        if (i) [found, target] = [i, i.id];
+        if (i) [found, target, name] = [i, i.id, i.tags[0] ?? shortId(i.id)];
       } else {
         const v: InventoryVolume | undefined = inv.volumes.find((x) => x.name === req.target);
-        if (v) [found, target] = [v, v.name];
+        if (v) [found, target, name] = [v, v.name, v.name];
       }
     }
     const readOnly = READ_ONLY.has(req.action);
@@ -103,10 +116,20 @@ export class DockerActionService {
     const res = await this.nodes.dockerAction(node.id, message);
     if (!res.ok) {
       const code = res.error?.code ?? 'failed';
-      const text = res.error?.message ?? 'the node could not perform the action';
+      const text = readable(res.error?.message ?? 'the node could not perform the action', target, name);
       if (code === 'not_found') throw HttpError.notFound(`${kind} not found on node ${node.name}`);
-      if (code === 'conflict') throw HttpError.conflict(text);
-      if (code === 'forbidden') throw new HttpError(403, 'forbidden', text);
+      if (code === 'conflict') {
+        if (req.action === 'container.rm' && /is running/i.test(text)) {
+          throw HttpError.conflict(`container ${name} is running (use --force)`);
+        }
+        throw HttpError.conflict(text);
+      }
+      if (code === 'forbidden') {
+        const hint = /not managed/.test(text)
+          ? ` (read-only; set the node label ${ALLOW_UNMANAGED_LABEL}=true to allow)`
+          : '';
+        throw new HttpError(403, 'forbidden', `${text}${hint}`);
+      }
       throw new HttpError(502, 'unavailable', text, { reason: code });
     }
     if (!readOnly) {
@@ -116,10 +139,10 @@ export class DockerActionService {
         ...(found?.project_id ? { project_id: found.project_id } : {}),
         node_id: node.id,
         summary: `${req.action.replace('.', ' ')} ${req.target} on ${node.name}`,
-        data: { node_id: node.id, action: req.action, target, force: req.force === true },
+        data: { node_id: node.id, action: req.action, target, name, force: req.force === true },
       });
     }
-    return { node_id: node.id, node_name: node.name, action: req.action, target, result: res.result ?? {} };
+    return { node_id: node.id, node_name: node.name, action: req.action, target, name, result: res.result ?? {} };
   }
 
   /** Throws 403/404 unless the grant may perform the action; returns whether unmanaged objects are allowed. */
