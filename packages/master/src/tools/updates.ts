@@ -8,7 +8,7 @@
  * A failed automatic update keeps the old version and raises one inbox item per version. Tools that are not installed
  * on the node are left to their first use (task 259).
  */
-import { TOOL_CATALOG, type ToolRegistry } from '@vibem/node';
+import { compareVersions, TOOL_CATALOG, type ToolRegistry } from '@vibem/node';
 import { resolveConfig, type ConfigOverrides, type Job, type JsonObject, type Node } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
@@ -98,12 +98,15 @@ export function toolUpdateRunner(deps: ToolUpdateDeps): JobRunner {
         record('error', null, (err as Error).message);
         continue;
       }
+      // Offers and failure notices the node's current version made obsolete (task 286).
+      resolveToolOffers(deps.repos, deps.events, node, name, current);
       if (latest === current) {
         record('up_to_date', latest);
         continue;
       }
       if (mode === 'notify') {
         record(notify(deps, node, name, current, latest) ? 'notified' : 'already_notified', latest);
+        resolveToolOffers(deps.repos, deps.events, node, name, current, latest);
         continue;
       }
       try {
@@ -117,6 +120,7 @@ export function toolUpdateRunner(deps: ToolUpdateDeps): JobRunner {
         );
         results[name] = { outcome: 'updated', current: latest, latest };
         log(`${name}: updated ${current} → ${latest}`);
+        resolveToolOffers(deps.repos, deps.events, node, name, latest);
       } catch (err) {
         const message = (err as Error).message;
         record('failed', latest, message);
@@ -126,6 +130,47 @@ export function toolUpdateRunner(deps: ToolUpdateDeps): JobRunner {
     progress(100, 'done');
     return { node_id: node.id, tools: results } as unknown as JsonObject;
   };
+}
+
+/**
+ * Resolves the open tool inbox items of one tool on one node that no longer apply (task 286): "available" offers and
+ * "failed" notices of a version the node's current reached or passed, and — with `supersededBy` — older offers a
+ * newer version replaces. Called by the update job and after manual updates/rollbacks.
+ */
+export function resolveToolOffers(
+  repos: Pick<Repositories, 'inbox'>,
+  events: EventBus | undefined,
+  node: Pick<Node, 'id' | 'name'>,
+  name: string,
+  current: string | null,
+  supersededBy?: string,
+): number {
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const offer = new RegExp(
+    `^Tool update(?: failed)?: ${esc(name)} (\\S+) (?:is available on|on) ${esc(node.name)} \\((?:running|kept) `,
+  );
+  let resolved = 0;
+  for (const item of repos.inbox.list({ status: 'open' })) {
+    const version = offer.exec(item.title)?.[1];
+    if (!version) continue;
+    const reached = current !== null && compareVersions(version, current) <= 0;
+    const replaced =
+      supersededBy !== undefined &&
+      item.title.startsWith('Tool update: ') &&
+      compareVersions(version, supersededBy) < 0;
+    if (!reached && !replaced) continue;
+    const updated = repos.inbox.update(item.id, { status: 'resolved' });
+    if (!updated) continue;
+    resolved++;
+    events?.publish({
+      type: 'inbox.resolved',
+      actor: 'system',
+      node_id: node.id,
+      summary: `${item.title} (${reached ? `${name} ${current} is installed` : `replaced by ${supersededBy}`})`,
+      data: updated as unknown as JsonObject,
+    });
+  }
+  return resolved;
 }
 
 /** One open inbox item per title (tool, version, node): repeated checks do not pile them up. */

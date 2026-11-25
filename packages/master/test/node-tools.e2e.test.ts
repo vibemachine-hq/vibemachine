@@ -200,6 +200,16 @@ describe('tool updates over the node channel (task 211)', () => {
     expect(open()).toContain('Tool update: codex 0.176.0 is available on pi (running 0.175.0)');
     expect(await dataDir.currentTool('codex')).toBe('0.175.0');
 
+    // A newer offer replaces the older one; installing it by hand resolves it; the old failure notice goes too (task 286).
+    setLatest('0.177.0');
+    expect((await check()).tools.codex?.outcome).toBe('notified');
+    const offers = () => open().filter((t) => t.startsWith('Tool update: codex'));
+    expect(offers()).toEqual(['Tool update: codex 0.177.0 is available on pi (running 0.175.0)']);
+    expect((await call('POST', '/nodes/pi/tools/codex/update', { version: '0.177.0' })).status).toBe(200);
+    expect(offers()).toEqual([]);
+    expect(open().filter((t) => t.startsWith('Tool update failed: codex 0.180.0'))).toHaveLength(1); // not reached yet
+    await call('POST', '/nodes/pi/tools/codex/rollback', { version: '0.175.0' });
+
     // manual: only the owner updates.
     await call('PATCH', '/config', { tools: { policy: { codex: 'manual' } } });
     expect((await check()).tools.codex?.outcome).toBe('manual');

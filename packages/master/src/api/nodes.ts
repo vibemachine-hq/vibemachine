@@ -1,4 +1,4 @@
-import { filtersOf, routes, type JsonObject, type PruneRequest } from '@vibem/shared';
+import { filtersOf, routes, type JsonObject, type NodeToolChange, type PruneRequest } from '@vibem/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
 import { HttpError } from '../errors.js';
@@ -11,7 +11,7 @@ import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
-import { pinnedVersions, toolUpdateJob } from '../tools/updates.js';
+import { pinnedVersions, resolveToolOffers, toolUpdateJob } from '../tools/updates.js';
 import { toolCatalog } from '../tools/preinstall.js';
 import type { Repositories } from '../db/index.js';
 
@@ -116,18 +116,33 @@ export function registerNodeRoutes(
     const { job } = jobs.enqueue(toolUpdateJob(node.id, actorOf(principal)), { reuseActive: true });
     return { job_id: job.id, job };
   });
-  registerRoute(api, routes.updateNodeTool, deps, ({ params, body, principal }) =>
-    nodes.changeTool(
-      params.id,
-      params.name,
-      'update',
-      body,
-      actorOf(principal),
-      pinnedVersions(deps.repos, params.name),
+  // A manual update/rollback resolves the tool's inbox offers the new current version made obsolete (task 286).
+  const settleOffers = (change: NodeToolChange) => {
+    if (deps.repos.inbox) {
+      resolveToolOffers(
+        deps.repos as Pick<Repositories, 'inbox'>,
+        events,
+        { id: change.node_id, name: change.node_name },
+        change.name,
+        change.current,
+      );
+    }
+    return change;
+  };
+  registerRoute(api, routes.updateNodeTool, deps, async ({ params, body, principal }) =>
+    settleOffers(
+      await nodes.changeTool(
+        params.id,
+        params.name,
+        'update',
+        body,
+        actorOf(principal),
+        pinnedVersions(deps.repos, params.name),
+      ),
     ),
   );
-  registerRoute(api, routes.rollbackNodeTool, deps, ({ params, body, principal }) =>
-    nodes.changeTool(params.id, params.name, 'rollback', body, actorOf(principal)),
+  registerRoute(api, routes.rollbackNodeTool, deps, async ({ params, body, principal }) =>
+    settleOffers(await nodes.changeTool(params.id, params.name, 'rollback', body, actorOf(principal))),
   );
   registerRoute(api, routes.patchNode, deps, ({ params, body, ifMatch }) => nodes.patch(params.id, body, ifMatch));
   registerRoute(api, routes.createNodeJoinToken, deps, ({ body }) => nodes.createJoinToken(body));
