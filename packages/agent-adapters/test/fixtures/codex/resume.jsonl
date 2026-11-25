@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"019a8c3e-5b21-7f40-9c11-2d3e4f5a6b70"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"MANGO"}}
+{"type":"turn.completed","usage":{"input_tokens":14420,"cached_input_tokens":14080,"output_tokens":9,"reasoning_output_tokens":0}}

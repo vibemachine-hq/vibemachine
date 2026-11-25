@@ -330,3 +330,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `model_usage_since_last_result` (Claude Code 2.1.332), because `total_cost_usd`/`modelUsage` are cumulative over a
   resumed session. Fixtures: two recorded haiku runs (tool call, resume; < $0.01) + synthetic limit/credit/prose
   fixtures in the recorded shapes.
+- 2026-11-25 (task 38): the Codex adapter runs `codex exec --json --dangerously-bypass-approvals-and-sandbox
+  --skip-git-repo-check -m M -c model_reasoning_effort="E" --color never -C <cwd> -` (resume: `codex exec resume
+  … <thread id> -`), prompt on stdin. Codex's own sandbox is bypassed because the run container is the sandbox.
+  MCP config: `codex exec resume` has no `--profile`, so the run gets its own `CODEX_HOME` and `mcpConfigPath` must be
+  `<CODEX_HOME>/config.toml` (tasks 40/41 render it and place the account's `auth.json` beside it). Codex reports
+  limits only as error text (`turn.failed`/`error`), parsed by the shared `limitFromText` (also "try again in 2 hours
+  15 minutes" / "at 3:05 PM"); `Reconnecting... n/5` errors are dropped. Usage: OpenAI counts cached input inside
+  `input_tokens`, so `input` = input − cached and `cache_read` = cached; the stream names no model (`model: ''`).
+  Fixtures are synthetic except one recorded auth failure — the recording burnt the host's Codex refresh token
+  (task 209), so the real Pi smoke run of the acceptance waits for the owner's re-login.

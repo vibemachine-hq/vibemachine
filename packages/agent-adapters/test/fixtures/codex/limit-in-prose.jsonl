@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"019a8c41-1b2c-7d3e-8f40-5b6c7d8e9fa1"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Added handling for \"You've hit your usage limit ... try again in 2 hours\" and \"You exceeded your current quota\" API errors."}}
+{"type":"turn.completed","usage":{"input_tokens":9000,"cached_input_tokens":0,"output_tokens":42}}

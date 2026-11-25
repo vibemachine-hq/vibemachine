@@ -1,7 +1,28 @@
+/** A limit recognised in an error message: plan window (`usage`) or exhausted spend/credits (`credits`). */
+export interface TextLimit {
+  reason: 'usage' | 'credits';
+  resetAt?: string;
+}
+
+/**
+ * Text fallback for limits (SPEC §6.4, LegacyAgent's patterns + Codex/OpenAI wording). Call it **only** on error
+ * messages (error results, API error events), never on the agent's own prose.
+ */
+export function limitFromText(text: string, now: Date): TextLimit | null {
+  if (/credit balance|spend limit|out of credits|insufficient_quota|exceeded your current quota/i.test(text)) {
+    return { reason: 'credits' };
+  }
+  if (/hit your (?:session |weekly |opus |sonnet |usage )?limit|usage limit|limit reached/i.test(text)) {
+    const resetAt = resetFromText(text, now);
+    return { reason: 'usage', ...(resetAt ? { resetAt } : {}) };
+  }
+  return null;
+}
+
 /**
  * Reset times in provider limit messages (SPEC §6.4, the text fallback of LegacyAgent's `seconds_until_reset`):
  * `Claude AI usage limit reached|1795609800` (epoch seconds), `resets 3:30pm`, `resets at 3pm (Europe/Lisbon)`,
- * `resets Mon 12:00am`. Wall-clock times are taken in the zone in parentheses (IANA name), else UTC, and resolve
+ * `resets Mon 12:00am`, Codex's `try again at 3:05 PM` and `try again in 2 days 3 hours 5 minutes`. Wall-clock times are taken in the zone in parentheses (IANA name), else UTC, and resolve
  * to the next such moment after `now`.
  */
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
@@ -9,8 +30,17 @@ const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 export function resetFromText(text: string, now: Date): string | undefined {
   const epoch = /limit reached\|(\d{9,11})\b/i.exec(text);
   if (epoch) return new Date(Number(epoch[1]) * 1000).toISOString();
+  const rel = /try again in\s+((?:\d+\s*(?:days?|hours?|hrs?|minutes?|mins?|seconds?|secs?)[,\s]*(?:and\s+)?)+)/i.exec(
+    text,
+  );
+  if (rel) {
+    const unit: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 };
+    let ms = 0;
+    for (const [, n, u] of rel[1]!.matchAll(/(\d+)\s*([dhms])/gi)) ms += Number(n) * unit[u!.toLowerCase()]!;
+    if (ms > 0) return new Date(now.getTime() + ms).toISOString();
+  }
   const m =
-    /resets?\s+(?:at\s+)?(?:(sun|mon|tue|wed|thu|fri|sat)[a-z]*,?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([^)]+)\))?/i.exec(
+    /(?:resets?|try again)\s+(?:at\s+)?(?:(sun|mon|tue|wed|thu|fri|sat)[a-z]*,?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([^)]+)\))?/i.exec(
       text,
     );
   if (!m) return undefined;

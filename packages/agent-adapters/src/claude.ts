@@ -9,7 +9,7 @@
  * reported by more than one line of the same turn; consumers treat `limit` events as idempotent.
  */
 import type { AgentCommand, AgentEvent, AgentRunSpec, AgentUsage, ProviderAdapter } from '@vibem/shared';
-import { resetFromText } from './limits.js';
+import { limitFromText } from './limits.js';
 
 export const CLAUDE_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
@@ -137,18 +137,15 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     return out;
   }
 
-  /** Text fallback (only called for error messages): LegacyAgent's patterns for plan windows and credits. */
+  /** Text fallback, only ever called for error messages. */
   private limitFromText(text: string): AgentEvent | null {
-    if (/credit balance|spend limit|billing/i.test(text)) return this.limit(text, 'credits');
-    if (/hit your (?:session |weekly |opus |sonnet |usage )?limit|usage limit|limit reached/i.test(text)) {
-      return this.limit(text, 'usage');
-    }
-    return null;
+    const hit = limitFromText(text, this.now());
+    return hit ? { kind: 'limit', message: text, ...hit } : null;
   }
 
   private limit(message: string, reason: 'usage' | 'credits'): AgentEvent {
-    const resetAt = reason === 'usage' ? resetFromText(message, this.now()) : undefined;
-    return { kind: 'limit', message, reason, ...(resetAt ? { resetAt } : {}) };
+    const hit = limitFromText(message, this.now());
+    return { kind: 'limit', message, reason, ...(hit?.resetAt ? { resetAt: hit.resetAt } : {}) };
   }
 }
 

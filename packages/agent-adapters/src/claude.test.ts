@@ -178,6 +178,13 @@ describe('resetFromText', () => {
   ])('%s → %s', (text, iso) => {
     expect(resetFromText(text, now)).toBe(iso);
   });
+  it.each([
+    ['try again at 3:05 PM', '2026-11-25T15:05:00.000Z'],
+    ['or try again in 2 hours 15 minutes.', '2026-11-25T12:15:00.000Z'],
+    ['try again in 1 day, 3 hours and 5 minutes', '2026-11-26T13:05:00.000Z'],
+  ])('codex: %s → %s', (text, iso) => {
+    expect(resetFromText(text, now)).toBe(iso);
+  });
   it.each(['usage limit reached', 'resets 3', 'resets 13pm', 'resets 25:00'])('%s → undefined', (text) => {
     expect(resetFromText(text, now)).toBeUndefined();
   });
