@@ -56,6 +56,11 @@ export interface ScopedTokenInput {
   repos: { name: string; access: RepoAccess }[];
   /** Token label; an existing token with the same label is replaced. */
   tokenName: string;
+  /**
+   * Token scope. Default: `write` when any repo has write access, else `read`. `read` gives a read-only token even
+   * when the account has write access to some repos (run containers get one, the node keeps the push token, task 238).
+   */
+  scope?: RepoAccess;
 }
 
 export interface ScopedToken {
@@ -145,6 +150,8 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * is removed.
    */
   issueScopedToken(input: ScopedTokenInput): Promise<ScopedToken>;
+  /** Deletes the principal's tokens with these labels (missing ones are fine); the account itself stays. */
+  revokeScopedTokens(principal: string, tokenNames: readonly string[]): Promise<void>;
   /** Deletes the principal's machine account and with it every token it holds; false when it did not exist. */
   revokePrincipal(principal: string): Promise<boolean>;
 }
@@ -172,6 +179,9 @@ export class NoGitProvider implements GitProvider {
     return Promise.reject(notConfigured());
   }
   issueScopedToken(): Promise<ScopedToken> {
+    return Promise.reject(notConfigured());
+  }
+  revokeScopedTokens(): Promise<void> {
     return Promise.reject(notConfigured());
   }
   revokePrincipal(): Promise<boolean> {

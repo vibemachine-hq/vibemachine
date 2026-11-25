@@ -510,6 +510,7 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
 - After a run: for each repo, master (via a node) tries fast-forward, then a clean merge into `merge_to`.
   Conflict → `merge` task (priority 0) → next run is a merge run with the **agent-editable** prompt `merge.md`.
 - Agent edits of agent-editable prompts create a new prompt version + activity event; owner can diff and revert.
+- Runs cannot push at all: their git token is read-only; the node pushes the run branch after the session (task 238).
 - Push to remotes not in `push_allow` is impossible from runs; publishing is a gated action: the agent files an
   approval, the owner approves, then a privileged master job performs it.
 
@@ -785,7 +786,10 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    borrow the mirror's objects via `objects/info/alternates` (the mirror never auto-gcs). In the run
    `GIT_CONFIG_GLOBAL` points at the session config: the helper gives `$VIBEM_GIT_USER`/`$VIBEM_GIT_TOKEN` only for
    repos whose `origin` is in `push_allow` (not in `push_deny`, not read-only/reference); the others get a dead
-   `pushurl` plus a `pushInsteadOf` rewrite in the read-only session config. **Run isolation (task 206):** everything a
+   `pushurl` plus a `pushInsteadOf` rewrite in the read-only session config. **Git tokens (task 238):** the
+   container's `$VIBEM_GIT_TOKEN` is a **read-only** token of the project's machine account; the push token
+   (`VIBEM_GIT_PUSH_TOKEN`, only when a repo may be changed) goes to the node with the session env and never into the
+   container — only the node pushes, and only the run branch. Both are revoked when the run ends. **Run isolation (task 206):** everything a
    run can write (its session `.git`: config, hooks, refs) is untrusted. After the run the node checks the session
    git dir (plain directory, no `commondir`, alternates = the mirror only, and — task 220 — no symlink or special
    file anywhere below `.git`, checked only after the run's container has exited), imports the session branch into the

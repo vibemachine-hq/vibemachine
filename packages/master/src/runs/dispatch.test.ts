@@ -180,8 +180,16 @@ describe('NodeRunDispatcher git (task 269)', () => {
       VIBEM_GIT_USER: expect.stringContaining('alpha'),
       VIBEM_GIT_ORIGIN: new URL(remote).origin,
     });
-    expect(git.principals.get(env.VIBEM_GIT_USER!)?.access.get('alpha-workspace')).toBe('write');
+    const principal = git.principals.get(env.VIBEM_GIT_USER!)!;
+    expect(principal.access.get('alpha-workspace')).toBe('write');
     expect(redactor.redactString(env.VIBEM_GIT_TOKEN!)).not.toContain(env.VIBEM_GIT_TOKEN);
+    // Task 238: the container's token is read-only; the push token is a separate one (node-only).
+    expect(principal.tokens.get('vibem-runs')).toBe(env.VIBEM_GIT_TOKEN);
+    expect(principal.scopes?.get('vibem-runs')).toBe('read');
+    expect(principal.tokens.get('vibem-runs-push')).toBe(env.VIBEM_GIT_PUSH_TOKEN);
+    expect(principal.scopes?.get('vibem-runs-push')).toBe('write');
+    expect(env.VIBEM_GIT_PUSH_TOKEN).not.toBe(env.VIBEM_GIT_TOKEN);
+    expect(redactor.redactString(env.VIBEM_GIT_PUSH_TOKEN!)).not.toContain(env.VIBEM_GIT_PUSH_TOKEN);
 
     d.onStatus(nodeId, {
       type: 'run.status',
@@ -212,6 +220,31 @@ describe('NodeRunDispatcher git (task 269)', () => {
     // Credentials are forgotten with the run; an ended run gets no session env at all.
     expect((d as unknown as { gitEnv: Map<string, unknown> }).gitEnv.has(run.id)).toBe(false);
     expect(() => d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId })).toThrow(/already ended/);
+    // ...and revoked at the provider (task 238).
+    await d.gitSettled();
+    expect(principal.tokens.size).toBe(0);
+    expect(git.calls.at(-1)).toBe('revokeScopedTokens:alpha:vibem-runs,vibem-runs-push');
+  });
+
+  it('read-only repos only: no push token at all (task 238)', async () => {
+    const git = new FakeGitProvider();
+    await git.createRepo({ name: 'alpha-workspace' } as never);
+    const ws = mdb.repos.repos.list(project.id)[0]!;
+    mdb.repos.repos.update(ws.id, { remote: git.repos.get('alpha-workspace')!.cloneUrl, readonly: true });
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      runs,
+      tokens,
+      events,
+      redactor,
+      git,
+    });
+    const run = mkRun();
+    await d.start(run);
+    const env = d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId });
+    expect(env.VIBEM_GIT_TOKEN).toEqual(expect.any(String));
+    expect(env.VIBEM_GIT_PUSH_TOKEN).toBeUndefined();
   });
 });
 

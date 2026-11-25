@@ -272,7 +272,7 @@ describe('RunExecutor post-run git (task 269)', () => {
           return Promise.resolve(r.name === 'workspace' ? [{ sha: 'b'.repeat(40), message: 'add README' }] : []);
         },
         push: (_slug, _id, r, branch, creds) => {
-          calls.push(`push ${r.name} ${branch} ${creds?.username ?? 'anon'}`);
+          calls.push(`push ${r.name} ${branch} ${creds?.username ?? 'anon'}${creds ? `:${creds.token}` : ''}`);
           return Promise.resolve();
         },
         release: (_slug, id) => {
@@ -291,17 +291,23 @@ describe('RunExecutor post-run git (task 269)', () => {
       requestSecrets: () =>
         Promise.resolve({
           VIBEM_GIT_USER: 'vibem-alpha',
-          VIBEM_GIT_TOKEN: 'gt-1',
+          VIBEM_GIT_TOKEN: 'gt-read',
+          VIBEM_GIT_PUSH_TOKEN: 'gt-1',
           VIBEM_GIT_ORIGIN: 'http://git.example',
         }),
     });
     runtime.script({ output: [], exitCode: 0 });
     await ex.start(run({ repos }));
     await until(() => exitReport() !== undefined);
+    // The node clones and pushes with the push token; the container only sees the read-only one (task 238).
     expect(prepareCreds).toEqual({ username: 'vibem-alpha', token: 'gt-1', origin: 'http://git.example' });
+    const env = runtime.started.at(-1)!.env;
+    expect(env.VIBEM_GIT_TOKEN).toBe('gt-read');
+    expect(env.VIBEM_GIT_PUSH_TOKEN).toBeUndefined();
+    expect(Object.values(env)).not.toContain('gt-1');
     expect(calls).toEqual([
       'commits workspace',
-      `push workspace vibem/run-${RUN} vibem-alpha`,
+      `push workspace vibem/run-${RUN} vibem-alpha:gt-1`,
       'commits lib',
       `release ${RUN}`,
     ]);

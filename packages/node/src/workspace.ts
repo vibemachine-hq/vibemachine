@@ -17,7 +17,8 @@
  *
  * Inside the container git uses `GIT_CONFIG_GLOBAL=<meta>/gitconfig`, whose credential helper answers only for the
  * URLs of repos the run may push to (`origin` in `push_allow`, not in `push_deny`, not read-only/reference) with the
- * token from `$VIBEM_GIT_TOKEN` (never written to disk). The other repos get a dead `pushurl` plus a
+ * token from `$VIBEM_GIT_TOKEN` (never written to disk; since task 238 a **read-only** token — the push token stays
+ * on the node, so pushes from the run are refused by the provider whatever the agent does). The other repos get a dead `pushurl` plus a
  * `pushInsteadOf` rewrite in the read-only session config, so a push from the run fails with a clear error even if
  * the agent edits its repo config — and gets no credentials even if it bypasses both. Paths are absolute (the
  * alternates file), so the runtime mounts {@link PreparedWorkspace.mounts} at the same paths (task 42).

@@ -73,9 +73,11 @@ owner-only settings.
 | Input hygiene (control chars / ANSI escapes, length limits; tasks 124, 125, 198)              | `LINE_CONTROL_CHARS`, `TEXT_LIMITS` (`packages/shared/src/schemas/common.ts`)                 | `master/test/input-hygiene.test.ts` › 'rejects control characters in names and titles (task 125)'; `master/test/memory.test.ts` › 'POST memory kind=state honours the state cap and the run read-only rule (task 198)'                                     |
 | Run cannot push outside `push_allow` (dead pushurl + `pushInsteadOf` in read-only session config + credential helper limited to allowed URLs) | `createSessionRepo`, `sessionGitConfig`, `credentialHelperScript` (`node/src/workspace.ts`) | `node/src/workspace.test.ts` › 'a run cannot push to a repo outside push_allow; allowed pushes work; the node pushes the run branch', 'answers only for the allowed repo URLs, with the token from the env'; `node/test/workspace-isolation.test.ts` › 'removing its dead pushurl does not let the run push (rewrite in the read-only session config)' |
 
+| Run containers hold only a **read-only** git token; the push token stays on the node, which pushes `vibem/run-<id>` after the container exited; both tokens revoked at the run's end (task 238) | `NodeRunDispatcher.issueGitCredentials`/`endGit` (`master/src/runs/dispatch.ts`), `containerSecrets`/`gitCredentials` (`node/src/runs.ts`), `GiteaProvider.issueScopedToken` `scope`/`revokeScopedTokens` | `dispatch.test.ts` › 'issues a project-scoped git token…', 'read-only repos only: no push token at all (task 238)'; `node/src/runs.test.ts` › push-token case; `master/test/gitea.it.test.ts` › 'run tokens (task 238): the read token of a write collaborator cannot push…' (real Gitea, `scripts/gitea-it.sh`) |
+
 Planned: owner confirmation for destructive controller actions (task 147); run network policy wiring (task 42 on top of 178). Note: the
-push restriction inside the session is a usability guard, not a boundary — the session holds `VIBEM_GIT_TOKEN` in
-its env; the real boundary is the token's repo/access scope at the git provider (see Gaps G5).
+push restriction inside the session is a usability guard; the boundary is the token: the session's `VIBEM_GIT_TOKEN`
+is read-scoped at the git provider (task 238, Gaps G5 — fixed).
 
 ### T2. Malicious dependency or MCP server
 
@@ -341,6 +343,14 @@ session). Ordered by priority.
   *Verified 2026-11-25 (security session 20): open and exploitable.* A mock-CLI run pushed `HEAD:main` and a new
   branch `evil` to its own workspace repo with `$VIBEM_GIT_TOKEN`, bypassing the credential helper (no branch
   protection on provisioned repos). Task 238 (high).
+  *Fixed 2026-11-25 (task 238):* the master issues two tokens of the project's machine account — `vibem-runs`
+  (read scopes, `VIBEM_GIT_TOKEN`, the only one the container sees; also the gitea MCP server's token) and
+  `vibem-runs-push` (write, `VIBEM_GIT_PUSH_TOKEN`, only when a repo may be changed) which the node strips from the
+  container env and uses for its own clone and the post-run push of `vibem/run-<id>`. Both are revoked at the provider
+  when the run ends (or is lost); token calls per project are serialised so a revocation never hits the next run's
+  token. Verified against a real Gitea: the read token of a write collaborator reads but its push is refused.
+  Remaining (task 287): branch protection of `main`/`merge_to` on provisioned repos as a second layer against a leaked
+  node push token.
 - **G6 First-run setup is unauthenticated — fixed (task 239).** `POST /auth/setup` now needs a one-time setup code
   (80 bits, printed in the master log at startup while no password exists, or `VIBEM_SETUP_CODE`); a LAN device or run
   container that reaches a fresh master first gets 403, and code guesses share the login rate limit. Tests:

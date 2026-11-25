@@ -230,7 +230,7 @@ export class GiteaProvider implements GitProvider {
         await this.request('DELETE', `/users/${enc(username)}/tokens/${t.id}`, { basic, allow: [404] });
       }
     }
-    const access: RepoAccess = [...wanted.values()].includes('write') ? 'write' : 'read';
+    const access: RepoAccess = input.scope ?? ([...wanted.values()].includes('write') ? 'write' : 'read');
     const created = await this.request<{ sha1: string }>('POST', `/users/${enc(username)}/tokens`, {
       basic,
       body: { name: input.tokenName, scopes: TOKEN_SCOPES[access] },
@@ -238,6 +238,28 @@ export class GiteaProvider implements GitProvider {
     const token = created.body?.sha1;
     if (!token) throw new GitProviderError('unavailable', 'Gitea did not return the token');
     return { username, tokenName: input.tokenName, token };
+  }
+
+  async revokeScopedTokens(principal: string, tokenNames: readonly string[]): Promise<void> {
+    if (tokenNames.length === 0) return;
+    const username = machineUsername(principal);
+    // Token management needs basic auth of the account: reset its password to a fresh random one (never stored).
+    const password = `${randomBytes(24).toString('base64url')}aA1!`;
+    const reset = await this.request('PATCH', `/admin/users/${enc(username)}`, {
+      body: { login_name: username, source_id: 0, password, must_change_password: false },
+      allow: [404],
+    });
+    if (reset.status === 404) return;
+    const basic = { username, password };
+    const tokens = await this.request<{ id: number; name: string }[]>('GET', `/users/${enc(username)}/tokens`, {
+      basic,
+    });
+    const names = new Set(tokenNames);
+    for (const t of tokens.body ?? []) {
+      if (names.has(t.name)) {
+        await this.request('DELETE', `/users/${enc(username)}/tokens/${t.id}`, { basic, allow: [404] });
+      }
+    }
   }
 
   async revokePrincipal(principal: string): Promise<boolean> {

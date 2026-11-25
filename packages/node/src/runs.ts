@@ -280,7 +280,7 @@ export class RunExecutor {
           ...ws.env,
           ...session.env,
           VIBEM_API: this.opts.masterUrl,
-          ...secrets,
+          ...containerSecrets(secrets),
           ...plan.env,
           ...command.env,
         },
@@ -405,10 +405,20 @@ export function outcomeOf(
   return { ...base, outcome: 'failed', reason: `${t.auth ? 'login failed: ' : ''}${why}`.slice(0, 2000) };
 }
 
-/** Git credentials from the session env (`VIBEM_GIT_USER`/`VIBEM_GIT_TOKEN`/`VIBEM_GIT_ORIGIN`, task 269). */
+/**
+ * The node's own git credentials from the session env (task 269): the push token `VIBEM_GIT_PUSH_TOKEN` when the
+ * master sent one (task 238), else the read-only `VIBEM_GIT_TOKEN`.
+ */
 export function gitCredentials(env: Readonly<Record<string, string>>): GitCredentials | undefined {
-  const { VIBEM_GIT_USER: username, VIBEM_GIT_TOKEN: token, VIBEM_GIT_ORIGIN: origin } = env;
+  const { VIBEM_GIT_USER: username, VIBEM_GIT_ORIGIN: origin } = env;
+  const token = env.VIBEM_GIT_PUSH_TOKEN || env.VIBEM_GIT_TOKEN;
   return username && token && origin ? { username, token, origin } : undefined;
+}
+
+/** Session env without what only the node may hold: the push token never enters the container (task 238). */
+export function containerSecrets(env: Readonly<Record<string, string>>): Record<string, string> {
+  const { VIBEM_GIT_PUSH_TOKEN: _push, ...rest } = env;
+  return rest;
 }
 
 /** Package names of the provider CLIs in the run image's `io.vibemachine.versions` label (`name=version …`). */

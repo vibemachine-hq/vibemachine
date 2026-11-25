@@ -1,7 +1,7 @@
 /**
  * Built-in MCP catalog (SPEC §13, task 40): the servers preinstalled in `vibemachine-run` (no keys needed). Seeded on
  * master start when missing; an owner's edits of a seeded entry are kept. Env values reference run env vars
- * (`${VAR}`), never secrets: the gitea server gets the run's repo-scoped git token (`VIBEM_GIT_TOKEN`) and the git
+ * (`${VAR}`), never secrets: the gitea server gets the run's repo-scoped, read-only git token (`VIBEM_GIT_TOKEN`, task 238) and the git
  * provider URL (`VIBEM_GITEA_URL`) the node passes to the run (task 42) — a run without them skips the server.
  */
 import type { McpServerInput } from '../db/repositories/schedules.js';

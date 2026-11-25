@@ -167,6 +167,23 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     for (const r of ['it-a-code', 'it-a-ref', 'it-b-code']) await git.deleteRepo(r);
   });
 
+  it('run tokens (task 238): the read token of a write collaborator cannot push, the push token can; revoked by label', async () => {
+    await git.createRepo({ name: 'it-c-code' });
+    const repos = [{ name: 'it-c-code', access: 'write' as const }];
+    const read = await git.issueScopedToken({ principal: 'it-c', tokenName: 'vibem-runs', scope: 'read', repos });
+    const pushTok = await git.issueScopedToken({ principal: 'it-c', tokenName: 'vibem-runs-push', repos });
+    // Both coexist; the read token reads but its push is refused by Gitea (SECURITY.md G5).
+    expect(await api(`/repos/${owner}/it-c-code`, `token ${read.token}`)).toBe(200);
+    await expect(push('it-c-code', read.username, read.token)).rejects.toThrow();
+    await push('it-c-code', pushTok.username, pushTok.token);
+    await git.revokeScopedTokens('it-c', ['vibem-runs', 'vibem-runs-push']);
+    expect(await api(`/repos/${owner}/it-c-code`, `token ${read.token}`)).toBe(401);
+    expect(await api(`/repos/${owner}/it-c-code`, `token ${pushTok.token}`)).toBe(401);
+    await git.revokeScopedTokens('it-nobody', ['vibem-runs']);
+    await git.revokePrincipal('it-c');
+    await git.deleteRepo('it-c-code');
+  });
+
   it('POST /projects creates the repos in Gitea with the workspace template (task 15)', async () => {
     const mdb = memoryDb();
     const tokens = new TokenService({ repos: mdb.repos });

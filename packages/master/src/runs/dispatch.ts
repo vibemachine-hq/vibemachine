@@ -25,10 +25,14 @@ export interface NodeRunDispatcherOptions {
   /** Run tokens handed to sessions are redacted from logs and transcripts. */
   redactor?: Redactor;
   /** Git provider for run-scoped repo credentials (task 269); without scoped tokens runs clone anonymously. */
-  git?: Pick<GitProvider, 'capabilities' | 'issueScopedToken'>;
+  git?: Pick<GitProvider, 'capabilities' | 'issueScopedToken' | 'revokeScopedTokens'>;
   log?: (msg: string, data?: Record<string, unknown>) => void;
   now?: () => number;
 }
+
+/** Token labels of a project's machine account for runs (task 238): read-only for the container, push for the node. */
+const GIT_READ_TOKEN = 'vibem-runs';
+const GIT_PUSH_TOKEN = 'vibem-runs-push';
 
 /**
  * Runs on nodes (task 268, part 2 of 42): `run.start` with everything the node needs except secrets; the node's
@@ -39,6 +43,10 @@ export class NodeRunDispatcher implements RunDispatcher {
   private readonly now: () => number;
   /** Git credentials per active run, handed out with the session env (memory only; dropped at the run's end). */
   private readonly gitEnv = new Map<string, Record<string, string>>();
+  /** Machine-account principal (project slug) per run that got git tokens, for revocation at the run's end. */
+  private readonly gitPrincipal = new Map<string, string>();
+  /** Git provider token calls per principal, in order: a run's revocation never races the next run's issue. */
+  private readonly gitQueue = new Map<string, Promise<unknown>>();
 
   constructor(private readonly opts: NodeRunDispatcherOptions) {
     this.now = opts.now ?? Date.now;
@@ -105,7 +113,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     const why = msg.git_errors?.length ? `${reason || msg.outcome}; git: ${msg.git_errors.join('; ')}` : reason;
     this.opts.runs.end(run, msg.outcome, why || msg.outcome, `node:${nodeId}`);
     this.opts.tokens.revokeRunTokens(run.id);
-    this.gitEnv.delete(run.id);
+    this.endGit(run.id);
   }
 
   /**
@@ -119,7 +127,7 @@ export class NodeRunDispatcher implements RunDispatcher {
         if (live.has(run.id)) continue;
         this.opts.runs.end(run, 'lost', 'the node restarted; the session is gone', 'system');
         this.opts.tokens.revokeRunTokens(run.id);
-        this.gitEnv.delete(run.id);
+        this.endGit(run.id);
       }
     }
   }
@@ -143,9 +151,11 @@ export class NodeRunDispatcher implements RunDispatcher {
   }
 
   /**
-   * A repo-scoped token of the project's machine account (write for repos the run may change, read for read-only and
-   * reference repos) for the repos on the git provider's origin; kept for the session env. Best effort: without it
-   * the node clones anonymously and cannot push.
+   * Repo-scoped tokens of the project's machine account for the repos on the git provider's origin (task 269), kept
+   * for the session env. Two tokens (task 238, SECURITY.md G5): `VIBEM_GIT_TOKEN` is **read-only** and is what the
+   * container sees (fetch, the gitea MCP server); `VIBEM_GIT_PUSH_TOKEN` (write, only when a repo may be changed)
+   * stays on the node, which clones and pushes the run branch itself after the container exited. Best effort: without
+   * them the node clones anonymously and cannot push.
    */
   private async issueGitCredentials(run: Run, payload: NodeRunStartMessage['run']): Promise<void> {
     const git = this.opts.git;
@@ -164,20 +174,63 @@ export class NodeRunDispatcher implements RunDispatcher {
           .replace(/\.git$/, ''),
         access: (x.r.readonly || x.r.role === 'reference' ? 'read' : 'write') as 'read' | 'write',
       }));
+    const principal = payload.project_slug;
     try {
-      const token = await git.issueScopedToken({ principal: payload.project_slug, repos, tokenName: 'vibem-runs' });
-      this.opts.redactor?.addSecret(token.token);
-      this.gitEnv.set(run.id, {
-        VIBEM_GIT_USER: token.username,
-        VIBEM_GIT_TOKEN: token.token,
-        VIBEM_GIT_ORIGIN: origin,
+      const env = await this.gitCall(principal, async () => {
+        const read = await git.issueScopedToken({ principal, repos, tokenName: GIT_READ_TOKEN, scope: 'read' });
+        this.opts.redactor?.addSecret(read.token);
+        const push = repos.some((r) => r.access === 'write')
+          ? await git.issueScopedToken({ principal, repos, tokenName: GIT_PUSH_TOKEN, scope: 'write' })
+          : undefined;
+        if (push) this.opts.redactor?.addSecret(push.token);
+        return {
+          VIBEM_GIT_USER: read.username,
+          VIBEM_GIT_TOKEN: read.token,
+          ...(push ? { VIBEM_GIT_PUSH_TOKEN: push.token } : {}),
+          VIBEM_GIT_ORIGIN: origin,
+        };
       });
+      this.gitEnv.set(run.id, env);
+      this.gitPrincipal.set(run.id, principal);
     } catch (err) {
       this.opts.log?.('run git credentials could not be issued', {
         run_id: run.id,
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  }
+
+  /** The run ended: forget its git credentials and revoke its tokens at the provider (best effort, task 238). */
+  private endGit(runId: string): void {
+    this.gitEnv.delete(runId);
+    const principal = this.gitPrincipal.get(runId);
+    const git = this.opts.git;
+    if (!principal || !git) return;
+    this.gitPrincipal.delete(runId);
+    void this.gitCall(principal, () => git.revokeScopedTokens(principal, [GIT_READ_TOKEN, GIT_PUSH_TOKEN])).catch(
+      (err: unknown) =>
+        this.opts.log?.('run git tokens could not be revoked', {
+          run_id: runId,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+    );
+  }
+
+  /** Runs `fn` after the principal's earlier git token calls (each call's failure stays its own). */
+  private gitCall<T>(principal: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.gitQueue.get(principal) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    const settled = next.catch(() => undefined);
+    this.gitQueue.set(principal, settled);
+    void settled.then(() => {
+      if (this.gitQueue.get(principal) === settled) this.gitQueue.delete(principal);
+    });
+    return next;
+  }
+
+  /** Waits for queued git token calls (tests). */
+  async gitSettled(): Promise<void> {
+    await Promise.all([...this.gitQueue.values()]);
   }
 
   private payload(run: Run): NodeRunStartMessage['run'] {

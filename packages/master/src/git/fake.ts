@@ -19,7 +19,10 @@ export class FakeGitProvider implements GitProvider {
   readonly capabilities = { repos: true, scopedTokens: true, pullRequests: false };
   readonly repos = new Map<string, RemoteRepo>();
   /** Machine accounts: username → repo access and live tokens (label → secret). */
-  readonly principals = new Map<string, { access: Map<string, RepoAccess>; tokens: Map<string, string> }>();
+  readonly principals = new Map<
+    string,
+    { access: Map<string, RepoAccess>; tokens: Map<string, string>; scopes?: Map<string, RepoAccess> }
+  >();
   /** Files committed by `seedFiles`, by repo name → path → content. */
   readonly files = new Map<string, Map<string, string>>();
   /** Calls in order, for assertions (`createRepo:<name>` …). */
@@ -104,12 +107,27 @@ export class FakeGitProvider implements GitProvider {
       if (!this.repos.has(r.name)) throw new GitProviderError('not_found', `repo ${r.name} not found`, 404);
     }
     const username = machineUsername(input.principal);
-    const p = this.principals.get(username) ?? { access: new Map(), tokens: new Map() };
+    const p = this.principals.get(username) ?? {
+      access: new Map<string, RepoAccess>(),
+      tokens: new Map<string, string>(),
+      scopes: new Map<string, RepoAccess>(),
+    };
     p.access = new Map(input.repos.map((r) => [r.name, r.access]));
     const token = `fake-token-${++this.seq}`;
     p.tokens.set(input.tokenName, token);
+    p.scopes ??= new Map();
+    p.scopes.set(input.tokenName, input.scope ?? (input.repos.some((r) => r.access === 'write') ? 'write' : 'read'));
     this.principals.set(username, p);
     return { username, tokenName: input.tokenName, token };
+  }
+
+  async revokeScopedTokens(principal: string, tokenNames: readonly string[]): Promise<void> {
+    this.guard(`revokeScopedTokens:${principal}:${tokenNames.join(',')}`);
+    const p = this.principals.get(machineUsername(principal));
+    for (const name of tokenNames) {
+      p?.tokens.delete(name);
+      p?.scopes?.delete(name);
+    }
   }
 
   async revokePrincipal(principal: string): Promise<boolean> {

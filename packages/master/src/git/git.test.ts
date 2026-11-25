@@ -260,6 +260,47 @@ describe('GiteaProvider (task 14)', () => {
     expect(JSON.stringify(token)).not.toContain(password);
   });
 
+  it('a read-scoped token for a write collaborator, and revoking tokens by label (task 238)', async () => {
+    const { calls, fetchFn } = scripted({
+      ...base,
+      'POST /admin/users': () => [422, { message: 'user already exists' }],
+      'PATCH /admin/users/vibem-proj': () => [200, {}],
+      'PUT /repos/vibem/proj-workspace/collaborators/vibem-proj': () => [204],
+      'GET /user/repos': () => [200, [repoJson('vibem', 'proj-workspace')]],
+      'GET /users/vibem-proj/tokens': () => [
+        200,
+        [
+          { id: 7, name: 'vibem-runs' },
+          { id: 8, name: 'vibem-runs-push' },
+          { id: 9, name: 'other' },
+        ],
+      ],
+      'DELETE /users/vibem-proj/tokens/7': () => [204],
+      'DELETE /users/vibem-proj/tokens/8': () => [204],
+      'POST /users/vibem-proj/tokens': () => [201, { id: 10, name: 'vibem-runs', sha1: 'read-sha' }],
+    });
+    const git = provider(fetchFn);
+    await git.issueScopedToken({
+      principal: 'proj',
+      tokenName: 'vibem-runs',
+      scope: 'read',
+      repos: [{ name: 'proj-workspace', access: 'write' }],
+    });
+    const created = calls.find((c) => c.method === 'POST' && c.path === '/users/vibem-proj/tokens');
+    expect(created?.body).toEqual({ name: 'vibem-runs', scopes: ['read:repository', 'read:issue', 'read:user'] });
+    expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ permission: 'write' });
+
+    calls.length = 0;
+    await git.revokeScopedTokens('proj', ['vibem-runs', 'vibem-runs-push']);
+    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+      '/users/vibem-proj/tokens/7',
+      '/users/vibem-proj/tokens/8',
+    ]);
+    // A principal without an account: nothing to revoke.
+    const { fetchFn: none } = scripted({ ...base, 'PATCH /admin/users/vibem-gone': () => [404, {}] });
+    await expect(provider(none).revokeScopedTokens('gone', ['vibem-runs'])).resolves.toBeUndefined();
+  });
+
   it('revokes a principal by deleting its machine account', async () => {
     const { calls, fetchFn } = scripted({ ...base, 'DELETE /admin/users/vibem-proj': () => [204] });
     expect(await provider(fetchFn).revokePrincipal('proj')).toBe(true);

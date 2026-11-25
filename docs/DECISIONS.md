@@ -595,3 +595,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   images), with the version directory mounted at the identical path. Session PATHs name the concrete version
   directory instead of `tools/<name>/current/bin`, which is what makes "running sessions keep their version" true
   (a `current` switch would otherwise change the binary of the next `claude`/`codex` spawn inside a running session).
+- 2026-11-25 (task 238): run containers get a **read-only** git token (`VIBEM_GIT_TOKEN`, Gitea token label
+  `vibem-runs`, read scopes); the push-capable `vibem-runs-push` token (`VIBEM_GIT_PUSH_TOKEN`) is delivered with the
+  session env to the node only, never into the container. The node already pushes the run branch after the container
+  exited (task 269), so agents lose nothing but the ability to push elsewhere (main, other branches). Consequence: the
+  `gitea` MCP server in runs is read-only (no PR/issue writes); publishing stays a gated action (SPEC §6.5). Both
+  tokens are revoked when the run ends. Same-label tokens are still replaced per run (one active run per project, v1).
