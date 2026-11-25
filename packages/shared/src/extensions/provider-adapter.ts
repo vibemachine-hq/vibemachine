@@ -62,8 +62,11 @@ export type AgentEvent =
   | { kind: 'text'; text: string }
   | { kind: 'tool'; name: string; input?: unknown }
   | { kind: 'usage'; model: string; usage: AgentUsage }
-  /** Usage limit hit (SPEC §6.4): structured where available; `resetAt` ISO time when known. */
-  | { kind: 'limit'; resetAt?: string; message: string }
+  /**
+   * Usage limit hit (SPEC §6.4): structured where available; `resetAt` ISO time when known. `reason` tells a plan
+   * window (`usage`, wait for the reset) from exhausted spend/credits (`credits`, account `exhausted`); default usage.
+   */
+  | { kind: 'limit'; resetAt?: string; message: string; reason?: 'usage' | 'credits' }
   | { kind: 'result'; ok: boolean; summary?: string }
   | { kind: 'error'; message: string };
 

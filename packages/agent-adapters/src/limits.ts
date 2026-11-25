@@ -1,0 +1,80 @@
+/**
+ * Reset times in provider limit messages (SPEC §6.4, the text fallback of LegacyAgent's `seconds_until_reset`):
+ * `Claude AI usage limit reached|1795609800` (epoch seconds), `resets 3:30pm`, `resets at 3pm (Europe/Lisbon)`,
+ * `resets Mon 12:00am`. Wall-clock times are taken in the zone in parentheses (IANA name), else UTC, and resolve
+ * to the next such moment after `now`.
+ */
+const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+export function resetFromText(text: string, now: Date): string | undefined {
+  const epoch = /limit reached\|(\d{9,11})\b/i.exec(text);
+  if (epoch) return new Date(Number(epoch[1]) * 1000).toISOString();
+  const m =
+    /resets?\s+(?:at\s+)?(?:(sun|mon|tue|wed|thu|fri|sat)[a-z]*,?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([^)]+)\))?/i.exec(
+      text,
+    );
+  if (!m) return undefined;
+  let hour = Number(m[2]);
+  const minute = m[3] ? Number(m[3]) : 0;
+  const ampm = m[4]?.toLowerCase();
+  if (ampm) {
+    if (hour < 1 || hour > 12) return undefined;
+    hour = (hour % 12) + (ampm === 'pm' ? 12 : 0);
+  } else if (!m[3]) {
+    return undefined; // a bare number ("resets 3") is too ambiguous
+  }
+  if (hour > 23 || minute > 59) return undefined;
+  const zone = m[5] && isZone(m[5].trim()) ? m[5].trim() : 'UTC';
+  const weekday = m[1] ? DAYS.indexOf(m[1].toLowerCase()) : -1;
+
+  const today = wallDate(now, zone);
+  for (let add = 0; add <= 7; add++) {
+    const day = new Date(Date.UTC(today.y, today.m, today.d + add));
+    if (weekday >= 0 && day.getUTCDay() !== weekday) continue;
+    const at = zonedToUtc(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), hour, minute, zone);
+    if (at.getTime() > now.getTime()) return at.toISOString();
+  }
+  return undefined;
+}
+
+function isZone(z: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: z });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parts(date: Date, zone: string): Record<string, number> {
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    second: 'numeric',
+  });
+  const out: Record<string, number> = {};
+  for (const p of fmt.formatToParts(date)) if (p.type !== 'literal') out[p.type] = Number(p.value);
+  return out;
+}
+
+function wallDate(date: Date, zone: string): { y: number; m: number; d: number } {
+  const p = parts(date, zone);
+  return { y: p.year!, m: p.month! - 1, d: p.day! };
+}
+
+/** UTC instant of a wall-clock time in `zone` (two passes settle DST offsets). */
+function zonedToUtc(y: number, mo: number, d: number, h: number, mi: number, zone: string): Date {
+  const want = Date.UTC(y, mo, d, h, mi);
+  let guess = want;
+  for (let i = 0; i < 2; i++) {
+    const p = parts(new Date(guess), zone);
+    const seen = Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!, p.second!);
+    guess += want - seen;
+  }
+  return new Date(guess);
+}

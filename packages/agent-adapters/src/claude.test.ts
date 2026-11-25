@@ -1,0 +1,184 @@
+// Claude Code adapter (task 37) against recorded and synthetic stream-json fixtures (test/fixtures/claude/README.md).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { AgentEvent } from '@vibem/shared';
+import { describe, expect, it } from 'vitest';
+import { ClaudeCodeAdapter } from './claude.js';
+import { resetFromText } from './limits.js';
+
+const fixture = (name: string) =>
+  readFileSync(join(import.meta.dirname, '..', 'test', 'fixtures', 'claude', `${name}.jsonl`), 'utf8').split('\n');
+const NOW = new Date('2026-11-25T10:00:00Z');
+const adapter = new ClaudeCodeAdapter({ now: () => NOW });
+const parseAll = (lines: string[]) => lines.flatMap((l) => adapter.parse(l));
+const ofKind = <K extends AgentEvent['kind']>(events: AgentEvent[], kind: K) =>
+  events.filter((e): e is Extract<AgentEvent, { kind: K }> => e.kind === kind);
+
+describe('ClaudeCodeAdapter.command', () => {
+  it('runs claude -p with stream-json in/out, model, effort, strict MCP config and the prompt on stdin', () => {
+    const cmd = adapter.command({
+      runId: 'R1',
+      prompt: 'Do the task.\n"quoted"',
+      model: 'opus',
+      effort: 'high',
+      cwd: '/ws',
+      mcpConfigPath: '/meta/mcp.json',
+      env: { VIBEM_TOKEN: 'x' },
+    });
+    expect(cmd.argv).toEqual([
+      'claude',
+      '-p',
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--verbose',
+      '--model',
+      'opus',
+      '--effort',
+      'high',
+      '--permission-mode',
+      'bypassPermissions',
+      '--mcp-config',
+      '/meta/mcp.json',
+      '--strict-mcp-config',
+    ]);
+    expect(cmd.env).toEqual({ VIBEM_TOKEN: 'x' });
+    expect(cmd.stdin!.endsWith('\n')).toBe(true);
+    expect(JSON.parse(cmd.stdin!)).toEqual({
+      type: 'user',
+      message: { role: 'user', content: 'Do the task.\n"quoted"' },
+    });
+  });
+
+  it('resumes by session id; without an MCP config no servers are loaded; unknown effort is refused', () => {
+    const cmd = adapter.command({
+      runId: 'R',
+      prompt: 'p',
+      model: 'haiku',
+      effort: 'low',
+      cwd: '/',
+      resumeSessionId: 'S-1',
+    });
+    expect(cmd.argv.slice(-3)).toEqual(['--strict-mcp-config', '--resume', 'S-1']);
+    expect(cmd.argv).not.toContain('--mcp-config');
+    expect(() => adapter.command({ runId: 'R', prompt: 'p', model: 'haiku', effort: 'turbo', cwd: '/' })).toThrow(
+      /unknown effort/,
+    );
+    expect(adapter.capabilities.effortLevels).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+  });
+});
+
+describe('ClaudeCodeAdapter.parse (recorded runs)', () => {
+  it('normal run with a tool call: session, tool, text, usage of the turn, result', () => {
+    const events = parseAll(fixture('tool-call'));
+    expect(events.map((e) => e.kind)).toEqual(['session', 'tool', 'text', 'usage', 'result']);
+    expect(events[0]).toEqual({ kind: 'session', sessionId: 'ab830ce3-7e86-4471-be18-43d09b9670d5' });
+    expect(events[1]).toEqual({ kind: 'tool', name: 'Read', input: { file_path: '/workspace/note.txt' } });
+    expect(events[2]).toEqual({ kind: 'text', text: 'pineapple' });
+    expect(events[3]).toEqual({
+      kind: 'usage',
+      model: 'claude-haiku-5-5',
+      usage: {
+        input: 4,
+        output: 73,
+        cache_read: 30345,
+        cache_write: 6777,
+        requests: 2,
+        cost_usd: 0.0016957500000000004,
+      },
+    });
+    expect(events[4]).toEqual({ kind: 'result', ok: true, summary: 'pineapple' });
+    // An allowed rate_limit_event is not a limit.
+    expect(ofKind(events, 'limit')).toEqual([]);
+  });
+
+  it('resume: same session id, usage of this turn only (not the cumulative session cost)', () => {
+    const events = parseAll(fixture('resume'));
+    expect(ofKind(events, 'session')).toEqual([{ kind: 'session', sessionId: 'ab830ce3-7e86-4471-be18-43d09b9670d5' }]);
+    expect(ofKind(events, 'text')).toEqual([{ kind: 'text', text: 'PINEAPPLE' }]);
+    const [usage] = ofKind(events, 'usage');
+    expect(usage!.usage).toMatchObject({ input: 2, output: 10, requests: 1, cost_usd: 0.00026876 });
+    expect(ofKind(events, 'result')).toEqual([{ kind: 'result', ok: true, summary: 'PINEAPPLE' }]);
+  });
+});
+
+describe('ClaudeCodeAdapter.parse (limits)', () => {
+  it('usage limit: structured from rate_limit_event and the error message, with the reset time', () => {
+    const events = parseAll(fixture('usage-limit'));
+    const limits = ofKind(events, 'limit');
+    expect(limits.length).toBeGreaterThanOrEqual(1);
+    expect(limits.every((l) => l.reason === 'usage')).toBe(true);
+    // rate_limit_event resetsAt 1795609800 = 2026-11-25T12:30:00Z (structured wins over the text).
+    expect(limits[0]).toMatchObject({ resetAt: new Date(1795609800 * 1000).toISOString() });
+    // The assistant error message gives the wall-clock reset: 3:30pm UTC after 10:00Z.
+    expect(limits[1]).toMatchObject({ resetAt: '2026-11-25T15:30:00.000Z' });
+    expect(ofKind(events, 'text')).toEqual([]);
+    expect(ofKind(events, 'result')).toEqual([
+      { kind: 'result', ok: false, summary: "You've hit your session limit · resets 3:30pm (UTC)" },
+    ]);
+  });
+
+  it('credit exhaustion is a credits limit without reset', () => {
+    const limits = ofKind(parseAll(fixture('credits')), 'limit');
+    expect(limits.length).toBeGreaterThanOrEqual(1);
+    for (const l of limits) {
+      expect(l.reason).toBe('credits');
+      expect(l.resetAt).toBeUndefined();
+    }
+  });
+
+  it("never matches the agent's own prose about limits in a successful run", () => {
+    const events = parseAll(fixture('limit-in-prose'));
+    expect(ofKind(events, 'limit')).toEqual([]);
+    expect(ofKind(events, 'error')).toEqual([]);
+    expect(ofKind(events, 'result')[0]).toMatchObject({ ok: true });
+    expect(ofKind(events, 'text')[0]!.text).toContain('session limit');
+  });
+
+  it('error results and other API errors become error events; junk lines are ignored', () => {
+    const ev = adapter.parse(
+      JSON.stringify({
+        type: 'result',
+        subtype: 'error_max_turns',
+        is_error: true,
+        num_turns: 30,
+        errors: ['max turns'],
+      }),
+    );
+    expect(ev).toEqual([
+      { kind: 'error', message: 'max turns' },
+      { kind: 'result', ok: false },
+    ]);
+    const auth = adapter.parse(
+      JSON.stringify({
+        type: 'assistant',
+        error: 'authentication_failed',
+        message: { content: [{ type: 'text', text: 'Invalid API key · Please run /login' }] },
+      }),
+    );
+    expect(auth).toEqual([{ kind: 'error', message: 'authentication_failed: Invalid API key · Please run /login' }]);
+    for (const junk of ['', 'not json', '{broken', '[1,2]', '{"type":"stream_event"}', '{"type":"user"}']) {
+      expect(adapter.parse(junk)).toEqual([]);
+    }
+  });
+});
+
+describe('resetFromText', () => {
+  const now = new Date('2026-11-25T10:00:00Z'); // a Wednesday
+  it.each([
+    ['Claude AI usage limit reached|1795609800', '2026-11-25T12:30:00.000Z'],
+    ["You've hit your session limit · resets 3:30pm", '2026-11-25T15:30:00.000Z'],
+    ['resets 9am (UTC)', '2026-11-26T09:00:00.000Z'],
+    ['resets at 3pm (Europe/Lisbon)', '2026-11-25T15:00:00.000Z'],
+    ['resets 3pm (America/New_York)', '2026-11-25T20:00:00.000Z'],
+    ['weekly limit · resets Mon 12:00am', '2026-11-30T00:00:00.000Z'],
+    ['resets 14:05', '2026-11-25T14:05:00.000Z'],
+    ['resets 3pm (Not/AZone)', '2026-11-25T15:00:00.000Z'],
+  ])('%s → %s', (text, iso) => {
+    expect(resetFromText(text, now)).toBe(iso);
+  });
+  it.each(['usage limit reached', 'resets 3', 'resets 13pm', 'resets 25:00'])('%s → undefined', (text) => {
+    expect(resetFromText(text, now)).toBeUndefined();
+  });
+});

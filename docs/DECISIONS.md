@@ -320,3 +320,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   tini) adds a passwd entry for an unknown uid through `libnss-wrapper` and points `HOME` at `/home/vibem` (now mode
   1777); the user shows as `vibem-run`. The dead push URL `vibem-push-denied://<repo>/…` is served by a remote helper
   in the image that prints why the push is refused and that the node pushes after the run.
+- 2026-11-25 (task 37): the Claude Code adapter runs `claude -p --input-format stream-json --output-format
+  stream-json --verbose --model M --effort E --permission-mode bypassPermissions [--mcp-config F] --strict-mcp-config
+  [--resume S]` with the prompt as one `user` message on stdin (stdin closed → the CLI exits after the turn).
+  Interrupt is the runtime stop (SIGINT, grace, kill); a mid-turn control-message interrupt needs an open stdin and
+  waits for chats (M5). Limits: structural first (`rate_limit_event` with `status: rejected` + `resetsAt`, assistant
+  messages with `error: rate_limit | billing_error`), text fallback only inside error messages; the `limit` event got
+  an optional `reason` (`usage` | `credits`, SPEC §6.4 exhausted). Usage per turn comes from
+  `model_usage_since_last_result` (Claude Code 2.1.332), because `total_cost_usd`/`modelUsage` are cumulative over a
+  resumed session. Fixtures: two recorded haiku runs (tool call, resume; < $0.01) + synthetic limit/credit/prose
+  fixtures in the recorded shapes.
