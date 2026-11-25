@@ -441,6 +441,8 @@ export async function buildApp({
   if (jobs && mcpService) jobs.register(MCP_INSTALL_JOB, mcpInstallRunner(mcpService));
   // Device logins on nodes (task 281): completion updates the account's node login state.
   if (nodeService && accountService) nodeService.loginReports = (nodeId, msg) => accountService.loginDone(nodeId, msg);
+  // Logins a master restart cut off end as failed instead of hanging at "started" (task 290).
+  if (accountService) app.addHook('onReady', async () => void accountService.failInterruptedLogins());
   if (nodeService && db && jobs) {
     // `docker.prune` (task 247): removals go through the same authorised, audited path as manual actions.
     jobs.register('docker.prune', pruneRunner(nodeService, new DockerActionService(nodeService, bus), db.repos));

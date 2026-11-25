@@ -257,3 +257,33 @@ describe('AccountService node-login state (task 215)', () => {
     expect(svc.update(svc.load(claude.id), { state: 'ok' }, 'owner')).toMatchObject({ state: 'ok', node_states: {} });
   });
 });
+
+describe('logins cut off by a master restart (task 290)', () => {
+  it('a login_started without an outcome is reported failed on start; finished ones are left alone', () => {
+    const node = mdb.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never);
+    const a = mdb.repos.accounts.create({ provider: 'codex', name: 'codex-a', kind: 'subscription' });
+    const b = mdb.repos.accounts.create({ provider: 'codex', name: 'codex-b', kind: 'subscription' });
+    const c = mdb.repos.accounts.create({ provider: 'codex', name: 'codex-c', kind: 'subscription' });
+    const started = (id: string) =>
+      events.publish({
+        type: 'account.login_started',
+        actor: 'owner',
+        node_id: node.id,
+        summary: 'started',
+        data: { account_id: id, node_id: node.id },
+      });
+    started(a.id);
+    started(b.id);
+    started(c.id);
+    svc.loginDone(node.id, { account_id: b.id, ok: false, error: 'denied' });
+    svc.loginDone(node.id, { account_id: c.id, ok: true });
+    expect(svc.failInterruptedLogins()).toBe(1);
+    const failed = mdb.repos.events
+      .list({ type: 'account.login_failed', order: 'asc' })
+      .map((e) => e.data as { account_id: string; error: string });
+    expect(failed.map((f) => f.account_id)).toEqual([b.id, a.id]);
+    expect(failed[1]!.error).toBe('the master restarted during the login; start it again');
+    // Idempotent: the failure is an outcome now.
+    expect(svc.failInterruptedLogins()).toBe(0);
+  });
+});

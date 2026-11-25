@@ -28,7 +28,8 @@ export const ACCOUNT_AUTH_ENV: Record<Provider, Record<Account['kind'], readonly
 
 export interface AccountServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
-  repos: Pick<Repositories, 'accounts' | 'projects' | 'runs' | 'inbox'> & Partial<Pick<Repositories, 'nodes'>>;
+  repos: Pick<Repositories, 'accounts' | 'projects' | 'runs' | 'inbox'> &
+    Partial<Pick<Repositories, 'nodes' | 'events'>>;
   vault?: Pick<SecretVault, 'get' | 'reveal'>;
   events?: EventBus;
   now?: () => number;
@@ -128,6 +129,41 @@ export class AccountService {
       });
       return updated;
     });
+  }
+
+  /**
+   * Master start (task 290): device logins whose `account.login_started` has no later outcome (`account.login_failed`
+   * or the success's `account.state`) were cut off by a master restart — the master forgot them and the node reaps
+   * their containers. They are reported failed so the activity does not end at "started". Looks at the last 7 days.
+   */
+  failInterruptedLogins(): number {
+    const events = this.opts.repos.events;
+    if (!events) return 0;
+    const since = new Date(this.now() - 7 * 24 * 3_600_000).toISOString();
+    const rows = events.list({
+      types: ['account.login_started', 'account.login_failed', 'account.state'],
+      since,
+      order: 'asc',
+      limit: 10_000,
+    });
+    const open = new Map<string, { account_id: string; node_id: string }>();
+    for (const e of rows) {
+      const data = (e.data ?? {}) as { account_id?: unknown; node_id?: unknown; account?: { id?: unknown } };
+      const accountId = typeof data.account_id === 'string' ? data.account_id : data.account?.id;
+      const nodeId = typeof data.node_id === 'string' ? data.node_id : e.node_id;
+      if (typeof accountId !== 'string' || typeof nodeId !== 'string') continue;
+      const key = `${accountId}|${nodeId}`;
+      if (e.type === 'account.login_started') open.set(key, { account_id: accountId, node_id: nodeId });
+      else open.delete(key);
+    }
+    for (const login of open.values()) {
+      this.loginDone(login.node_id, {
+        account_id: login.account_id,
+        ok: false,
+        error: 'the master restarted during the login; start it again',
+      });
+    }
+    return open.size;
   }
 
   /**
