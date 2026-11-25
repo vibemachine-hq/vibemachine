@@ -105,6 +105,7 @@ export class MetricsCollector {
   private readonly probe: MetricsProbe;
   private prevCpu: CpuTimes[] | undefined;
   private slow: { at: number; clis: Record<string, string>; accounts: string[] } | undefined;
+  private slowGeneration = 0;
   private diskReport: DiskReport | undefined;
   private diskStarted: number | undefined;
   private diskInflight: Promise<void> | undefined;
@@ -114,17 +115,26 @@ export class MetricsCollector {
     this.prevCpu = this.probe.cpuTimes();
   }
 
+  /** Drops the cached CLI/account facts so the next heartbeat rescans them (after a login or wipe, task 281). */
+  invalidateAccounts(): void {
+    this.slow = undefined;
+    this.slowGeneration++;
+  }
+
   async collect(): Promise<NodeHeartbeat> {
     const now = (this.opts.now ?? Date.now)();
     const mem = this.probe.memory();
     const load = this.probe.loadavg().map((l) => Math.round(l * 100) / 100);
-    const [disk, temperature, throttling, docker, slow] = await Promise.all([
+    const generation = this.slowGeneration;
+    const [disk, temperature, throttling, docker, cached] = await Promise.all([
       this.probe.disk(this.opts.root ?? '/').catch(() => undefined),
       this.temperature(),
       this.throttling(),
       this.probe.dockerPing().catch(() => false),
       this.slowFacts(now),
     ]);
+    // Invalidated while collecting (a login ended mid-heartbeat): rescan rather than send the stale list.
+    const slow = generation === this.slowGeneration ? cached : await this.slowFacts(now);
     const hb: NodeHeartbeat = {
       at: new Date(now).toISOString(),
       cpu: this.cpuPercent(load),
@@ -251,9 +261,11 @@ export class MetricsCollector {
 
   private async slowFacts(now: number): Promise<{ clis: Record<string, string>; accounts: string[] }> {
     if (this.slow && now - this.slow.at < (this.opts.slowEveryMs ?? 5 * 60_000)) return this.slow;
+    const generation = this.slowGeneration;
     const [clis, accounts] = await Promise.all([this.clis(), this.accounts()]);
-    this.slow = { at: now, clis, accounts };
-    return this.slow;
+    const facts = { at: now, clis, accounts };
+    if (generation === this.slowGeneration) this.slow = facts; // not cached when invalidated meanwhile
+    return facts;
   }
 
   /** Installed CLIs: name → version (first line of `--version`, e.g. `2.1.325 (Claude Code)`). */

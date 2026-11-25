@@ -106,6 +106,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     // Live sessions in every hello (task 269): the master ends the node's other active runs as lost.
     hello: () => ({ ...hello, active_runs: caps.runs.activeRuns() }),
     heartbeat: () => metrics.collect(),
+    onAccountsChanged: () => metrics.invalidateAccounts(),
     ...caps,
     ...(opts.spoolDir ? { spool: new TranscriptSpool(opts.spoolDir) } : {}),
     ...(opts.initialBackoffMs !== undefined ? { initialBackoffMs: opts.initialBackoffMs } : {}),

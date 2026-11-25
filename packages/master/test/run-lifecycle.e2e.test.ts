@@ -369,6 +369,10 @@ describe('account device login on a node (task 281)', () => {
       ],
       exitCode: 0,
     });
+    const hb0 = t.db.repos.nodes.get(t.node.id)!.last_heartbeat?.at;
+    // What `codex login` leaves behind in the account's dir of the node data dir.
+    await mkdir(join(t.dataDir.path('accounts'), 'codex-pi', 'codex'), { recursive: true });
+    await writeFile(join(t.dataDir.path('accounts'), 'codex-pi', 'codex', 'auth.json'), '{}');
     const res = await t.call<Record<string, unknown>>('POST', '/accounts/codex-pi/login', { node: 'pi' });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
@@ -383,6 +387,19 @@ describe('account device login on a node (task 281)', () => {
     expect(account.nodes).toEqual([t.node.id]);
     expect(account.node_states[t.node.id]?.last_login_at).toEqual(expect.any(String));
     expect(t.db.repos.inbox.get(item.id)?.status).toBe('resolved');
+
+    // The heartbeat sent right after the login keeps the node in nodes[] (task 281 reopen: a cached account list
+    // dropped it for 5 min) and a run can start right away.
+    const beats = () => t.db.repos.events.list({ limit: 200 }).filter((e) => e.type === 'account.updated').length;
+    const before = beats();
+    await until(() => t.db.repos.nodes.get(t.node.id)!.last_heartbeat?.at !== hb0);
+    expect(t.db.repos.accounts.get(t.account.id)!.nodes).toEqual([t.node.id]);
+    expect(beats()).toBe(before);
+    t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
+    const run = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
+    expect(run.status).toBe(201);
+    expect(run.body).toMatchObject({ node_id: t.node.id, account_id: t.account.id });
+    await until(() => t.db.repos.runs.get(run.body.id)?.status === 'succeeded');
 
     // A vault account stores a fresh credential instead; a failed login is only recorded.
     expect((await t.call('POST', '/accounts/nope/login', { node: 'pi' })).status).toBe(404);

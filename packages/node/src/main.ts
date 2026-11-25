@@ -120,6 +120,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       token: cfg.token,
       hello: () => ({ ...nodeHello(), active_runs: caps.runs.activeRuns() }),
       heartbeat: () => metrics.collect(),
+      onAccountsChanged: () => metrics.invalidateAccounts(),
       spool: new TranscriptSpool(nodeSpoolDir(io.env)),
       // Inventory, Docker actions, tunnel (task 158), account wipes and the secrets policy (task 214) — shared with
       // the in-process node of a master+node master (task 254).

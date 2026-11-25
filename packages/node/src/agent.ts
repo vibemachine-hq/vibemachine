@@ -91,6 +91,11 @@ export interface NodeAgentOptions {
     provider: string,
     onDone: (outcome: { ok: boolean; error?: string }) => void,
   ) => Promise<object>;
+  /**
+   * Called when the node's account logins changed (a device login ended, accounts were wiped) so cached facts such as
+   * the heartbeat's account list are rescanned at once (task 281: a stale list dropped a fresh login for 5 min).
+   */
+  onAccountsChanged?: () => void;
   /** `tools.list|update|rollback` (protocol 8, task 211): the node's tool manager; without it `unsupported`. */
   tools?: {
     list(): Promise<object[]>;
@@ -286,7 +291,17 @@ export class NodeAgent {
       return;
     }
     if (msg.type === 'accounts.wipe') {
-      void this.command(ws, msg.request_id, this.opts.wipeAccounts, 'this node has no account store');
+      const wipe = this.opts.wipeAccounts;
+      void this.command(
+        ws,
+        msg.request_id,
+        wipe &&
+          (() =>
+            wipe().finally(() => {
+              this.accountsChanged();
+            })),
+        'this node has no account store',
+      );
       return;
     }
     if (msg.type === 'run.monitor') {
@@ -336,6 +351,7 @@ export class NodeAgent {
           login({ id: accountId, name: msg.name }, msg.provider, (outcome) => {
             if (this.ws?.readyState === OPEN)
               this.send({ type: 'account.login_done', account_id: accountId, ...outcome });
+            this.accountsChanged();
           }));
       void this.command(ws, msg.request_id, handler, 'this node cannot run account logins');
       return;
@@ -541,6 +557,12 @@ export class NodeAgent {
       this.send({ type: 'run.event', run_id: runId, entries: batch });
       this.sent.set(runId, batch.at(-1)!.seq);
     }
+  }
+
+  /** Account logins changed: rescan cached facts and send a fresh heartbeat now (task 281). */
+  private accountsChanged(): void {
+    this.opts.onAccountsChanged?.();
+    if (this.ws && this.ws.readyState === OPEN) void this.beat(this.ws);
   }
 
   private async beat(ws: WebSocketLike): Promise<void> {

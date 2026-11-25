@@ -163,6 +163,24 @@ describe('MetricsCollector (task 31)', () => {
     expect(versionCalls()).toBe(8);
   });
 
+  it('invalidateAccounts rescans accounts at the next heartbeat, also when it happens mid-heartbeat (task 281)', async () => {
+    const files: Record<string, string> = {};
+    const probe = fakeProbe({ files });
+    const c = new MetricsCollector({ probe, now: () => 0, slowEveryMs: 60_000, dataAccountsDir: '/data/accounts' });
+    expect((await c.collect()).accounts).toEqual([]);
+    files['/data/accounts/codex-pi/codex/auth.json'] = '{}';
+    expect((await c.collect()).accounts).toEqual([]); // cached
+    c.invalidateAccounts();
+    expect((await c.collect()).accounts).toEqual(['codex/codex-pi']);
+    // A login that ends while a heartbeat is being collected: the heartbeat must not carry the old list.
+    delete files['/data/accounts/codex-pi/codex/auth.json'];
+    c.invalidateAccounts();
+    const pending = c.collect();
+    files['/data/accounts/codex-pi/codex/auth.json'] = '{}';
+    c.invalidateAccounts();
+    expect((await pending).accounts).toEqual(['codex/codex-pi']);
+  });
+
   it('the real probe reads this host', async () => {
     const hb = await new MetricsCollector().collect();
     expect(hb.ram?.total_mb).toBeGreaterThan(0);
