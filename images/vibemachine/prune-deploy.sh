@@ -1,5 +1,5 @@
 #!/bin/sh
-# Trims a `pnpm deploy` bundle for the runtime image (400 MB budget, DECISIONS task 7/6):
+# Trims a `pnpm deploy` bundle for the runtime image (keeps it lean; no hard size budget since decision 35):
 # - better-sqlite3: drop the SQLite C sources and the prebuilt binaries of other platforms;
 # - drizzle-orm: drop source maps, CommonJS builds and type declarations (the master runs ESM JS only).
 # Usage: prune-deploy.sh <deploy dir>

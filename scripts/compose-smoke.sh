@@ -28,6 +28,9 @@ for _ in $(seq 60); do
     done
     [[ $connected == yes ]] || { echo "local node did not connect" >&2; exit 1; }
     echo "local node: connected"
+    # The in-process node prepares workspaces with git inside the image (task 205).
+    git_version=$(VIBEM_PORT="$port" docker compose -p "$project" --profile master exec -T master git --version)
+    echo "git: ${git_version}"
     arch=$(docker image inspect vibemachine:dev --format '{{.Architecture}}')
     size=$(docker image inspect vibemachine:dev --format '{{.Size}}')
     echo "image: vibemachine:dev arch=${arch} size=$((size / 1024 / 1024)) MB"
