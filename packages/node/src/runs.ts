@@ -51,7 +51,12 @@ export interface RunExecutorOptions {
     ): Promise<void>;
     release?(slug: string, sessionId: string, repos: readonly WorkspaceRepo[]): Promise<void>;
   };
-  dataDir: Pick<NodeDataDir, 'sessionData'> & Partial<Pick<NodeDataDir, 'accountDir'>>;
+  dataDir: Pick<NodeDataDir, 'sessionData'> & Partial<Pick<NodeDataDir, 'accountDir' | 'currentTool'>>;
+  /**
+   * Id/digest and labels of the run image (version stamping, task 156): the provider CLI version comes from the
+   * image's `io.vibemachine.versions` label when the data dir has no `tools/<provider>/current`.
+   */
+  imageInfo?: (image: string) => Promise<{ digest: string | null; labels: Record<string, string> }>;
   locks: Pick<AccountLocks, 'acquire'>;
   adapters: Readonly<Record<string, ProviderAdapter>>;
   /** Run image (`vibemachine-run`). */
@@ -111,6 +116,27 @@ export class RunExecutor {
     const reaped = await runtime.reapOrphans(new Set(this.active.keys()), this.opts.nodeId);
     for (const r of reaped) this.opts.log?.(`removed orphan run container of ${r.runId ?? '?'}`);
     return reaped.map((r) => r.runId ?? '?');
+  }
+
+  /**
+   * Image digest and provider CLI version of a session (SPEC §17.7): data-dir tools win over the image's own CLI, as
+   * on the session's PATH. Never throws (unknown = null).
+   */
+  private async versionStamps(provider: string): Promise<{
+    image_digest: string | null;
+    cli_version: string | null;
+    cli_source: 'tools' | 'image' | null;
+  }> {
+    const [tool, info] = await Promise.all([
+      this.opts.dataDir.currentTool?.(provider).catch(() => undefined),
+      this.opts.imageInfo?.(this.opts.image).catch(() => undefined),
+    ]);
+    const fromImage = info ? imageCliVersion(info.labels, provider) : null;
+    return {
+      image_digest: info?.digest ?? null,
+      cli_version: tool ?? fromImage,
+      cli_source: tool ? 'tools' : fromImage ? 'image' : null,
+    };
   }
 
   private async accountKey(account: { id: string; name?: string | undefined }): Promise<string> {
@@ -217,6 +243,7 @@ export class RunExecutor {
         exit = { ...exit, outcome: 'stopped', reason: entry.stopReason ?? 'stopped before start' };
         return;
       }
+      const stamps = this.versionStamps(run.provider);
       entry.handle = await this.opts.runtime.start({
         runId: run.id,
         image: this.opts.image,
@@ -251,6 +278,7 @@ export class RunExecutor {
         status: 'running',
         at: new Date(this.now()).toISOString(),
         image: this.opts.image,
+        ...(await stamps),
       });
       // A stop that raced the start.
       if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
@@ -354,4 +382,19 @@ export function outcomeOf(
 export function gitCredentials(env: Readonly<Record<string, string>>): GitCredentials | undefined {
   const { VIBEM_GIT_USER: username, VIBEM_GIT_TOKEN: token, VIBEM_GIT_ORIGIN: origin } = env;
   return username && token && origin ? { username, token, origin } : undefined;
+}
+
+/** Package names of the provider CLIs in the run image's `io.vibemachine.versions` label (`name=version …`). */
+const IMAGE_CLI_PACKAGES: Readonly<Record<string, string>> = { claude: 'claude-code', codex: 'codex' };
+
+/** The provider CLI version the run image declares, or null. */
+export function imageCliVersion(labels: Readonly<Record<string, string>>, provider: string): string | null {
+  const pkg = IMAGE_CLI_PACKAGES[provider];
+  const versions = labels['io.vibemachine.versions'];
+  if (!pkg || !versions) return null;
+  for (const pair of versions.split(/\s+/)) {
+    const eq = pair.indexOf('=');
+    if (eq > 0 && pair.slice(0, eq) === pkg && pair.slice(eq + 1)) return pair.slice(eq + 1);
+  }
+  return null;
 }

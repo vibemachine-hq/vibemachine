@@ -86,6 +86,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   putGlobalPrompt: { operationId: 'putGlobalPrompt', method: 'PUT', path: '/prompts/:name', body: true },
   revertGlobalPrompt: { operationId: 'revertGlobalPrompt', method: 'POST', path: '/prompts/:name/revert', body: true },
   listRuns: { operationId: 'listRuns', method: 'GET', path: '/runs', body: false },
+  getRunStats: { operationId: 'getRunStats', method: 'GET', path: '/runs/stats', body: false },
   getRun: { operationId: 'getRun', method: 'GET', path: '/runs/:id', body: false },
   getRunTranscript: { operationId: 'getRunTranscript', method: 'GET', path: '/runs/:id/transcript', body: false },
   getRunMonitor: { operationId: 'getRunMonitor', method: 'GET', path: '/runs/:id/monitor', body: false },

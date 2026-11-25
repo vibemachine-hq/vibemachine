@@ -123,4 +123,36 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     expect(start.err.join('\n')).toMatch(/no node can take the run|no nodes have joined/);
     expect((await vibem(['run', 'start', '--project', 'runs-cli', '--mode', 'chat'])).code).toBe(2);
   });
+
+  it('shows version stamps and groups runs with run stats (task 156)', async () => {
+    const project = m.db.repos.projects.create({ slug: 'stats-cli', name: 'Stats CLI' });
+    const mk = (model: string, cli: string) =>
+      m.db.repos.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        provider: 'claude',
+        model,
+        effort: 'low',
+        stamps: {
+          cli_version: cli,
+          cli_source: 'tools',
+          image: 'vibemachine-run:dev',
+          config_hash: 'c0ffee0000000000',
+        },
+      });
+    const a = mk('m-a', '2.1.0');
+    mk('m-a', '2.1.0');
+    mk('m-b', '2.2.0');
+    const show = await vibem(['run', 'show', a.id]);
+    expect(show.out).toContain('cli: 2.1.0 (tools)');
+    expect(show.out).toContain('config: c0ffee0000000000');
+    const stats = await vibem(['run', 'stats', '--by', 'model,cli_version', '--project', 'stats-cli']);
+    expect(stats.code).toBe(0);
+    expect(stats.out[0]).toMatch(/^model {2}cli_version {2}runs/);
+    expect(stats.out[1]).toMatch(/^m-a {2}2\.1\.0 {2}2 {2}0 {2}0 {2}0 {2}2 /);
+    expect(stats.out[2]).toMatch(/^m-b {2}2\.2\.0 {2}1 /);
+    expect(stats.out.at(-1)).toBe('3 runs');
+    expect((await vibem(['run', 'stats'])).code).toBe(2);
+    expect((await vibem(['run', 'stats', '--by', 'colour'])).code).toBe(1);
+  });
 });

@@ -57,6 +57,70 @@ export const RunCommit = named(
 );
 export type RunCommit = z.infer<typeof RunCommit>;
 
+/** An MCP server as a run got it: catalog entry revision, pinned package version, tool allowlist (empty = all). */
+export const RunMcpStamp = named(
+  'RunMcpStamp',
+  z.object({
+    name: z.string(),
+    revision: z.int(),
+    version: z.string().nullable(),
+    tools: z.array(z.string()),
+  }),
+);
+export type RunMcpStamp = z.infer<typeof RunMcpStamp>;
+
+/**
+ * Full version stamping (SPEC §17.7, task 156): everything that shaped a run, for A/B comparison and regression hunts.
+ * The master stamps what it decides at creation/dispatch; the node adds the image digest and the provider CLI version
+ * when the session starts (`run.status`). `null` = not known (yet).
+ */
+export const RunStamps = named(
+  'RunStamps',
+  z.object({
+    /** VibeMachine version of the master that created the run. */
+    vibem_version: z.string().nullable(),
+    /** `vibem_version` of the node that ran it. */
+    node_version: z.string().nullable(),
+    /** Provider CLI version (`tools/<provider>/current` of the node data dir, else the run image's label). */
+    cli_version: z.string().nullable(),
+    /** Where `cli_version` came from: the node data dir (`tools`) or the run image (`image`). */
+    cli_source: z.enum(['tools', 'image']).nullable(),
+    /** Run image reference (the digest is `Run.image_digest`). */
+    image: z.string().nullable(),
+    /** Host runtime only (no image): fingerprint of the host toolchain. */
+    host_fingerprint: z.string().nullable(),
+    /** sha256 (16 hex) of the assembled prompt text. */
+    prompt_hash: z.string().nullable(),
+    /** Prompt-builder blocks that made the prompt (`name@version`; the builder comes with task 142). */
+    prompt_blocks: z.array(z.string()),
+    /** sha256 (16 hex) of the prompt-builder options. */
+    options_hash: z.string().nullable(),
+    /** Skills (`name@version`). */
+    skills: z.array(z.string()),
+    /** MCP servers of the run's mode (effective config `mcp.<mode>` for the provider). */
+    mcp: z.array(RunMcpStamp),
+    /** sha256 (16 hex) of the effective config at creation. */
+    config_hash: z.string().nullable(),
+  }),
+  'What shaped a run (SPEC §17.7)',
+);
+export type RunStamps = z.infer<typeof RunStamps>;
+
+export const EMPTY_RUN_STAMPS: RunStamps = {
+  vibem_version: null,
+  node_version: null,
+  cli_version: null,
+  cli_source: null,
+  image: null,
+  host_fingerprint: null,
+  prompt_hash: null,
+  prompt_blocks: [],
+  options_hash: null,
+  skills: [],
+  mcp: [],
+  config_hash: null,
+};
+
 export const Run = named(
   'Run',
   z.object({
@@ -88,6 +152,7 @@ export const Run = named(
     takeover: z.boolean(),
     /** The run's container runs as root (config `run_as`; task 139). */
     as_root: z.boolean(),
+    stamps: RunStamps,
   }),
   'One agent session in a container (SPEC §4.6)',
 );
@@ -117,6 +182,93 @@ export const RunListQuery = listQuery(
   },
 );
 export type RunListQuery = z.input<typeof RunListQuery>;
+
+/** Fields `GET /runs/stats` can group by (task 156). */
+export const RUN_GROUP_FIELDS = [
+  'project_id',
+  'node_id',
+  'account_id',
+  'mode',
+  'status',
+  'provider',
+  'model',
+  'effort',
+  'image_digest',
+  'vibem_version',
+  'node_version',
+  'cli_version',
+  'image',
+  'prompt_hash',
+  'options_hash',
+  'config_hash',
+] as const;
+export type RunGroupField = (typeof RUN_GROUP_FIELDS)[number];
+
+/** `GET /runs/stats`: the filters of `GET /runs` plus `group_by` (comma-separated {@link RUN_GROUP_FIELDS}). */
+export const RunStatsQuery = named(
+  'RunStatsQuery',
+  z.object({
+    project: z.string().optional(),
+    node: z.string().optional(),
+    status: RunStatus.optional(),
+    mode: RunMode.optional(),
+    provider: Provider.optional(),
+    model: z.string().optional(),
+    since: z.iso.datetime().optional(),
+    /** 1-4 comma-separated {@link RUN_GROUP_FIELDS}. */
+    group_by: z
+      .string()
+      .regex(/^\s*[a-z_]+\s*(?:,\s*[a-z_]+\s*){0,3}$/, `1-4 comma-separated fields of: ${RUN_GROUP_FIELDS.join(', ')}`),
+  }),
+);
+export type RunStatsQuery = z.input<typeof RunStatsQuery>;
+export type RunStatsParams = z.output<typeof RunStatsQuery>;
+
+/** The fields of a `group_by` value, and the unknown names. */
+export function parseRunGroupBy(value: string): { fields: RunGroupField[]; unknown: string[] } {
+  const names = [
+    ...new Set(
+      value
+        .split(',')
+        .map((f) => f.trim())
+        .filter(Boolean),
+    ),
+  ];
+  const known = (f: string): f is RunGroupField => (RUN_GROUP_FIELDS as readonly string[]).includes(f);
+  return { fields: names.filter(known), unknown: names.filter((f) => !known(f)) };
+}
+
+/** One group of `GET /runs/stats`: counts per outcome and summed usage. */
+export const RunGroup = named(
+  'RunGroup',
+  z.object({
+    /** Group field → value (`null` = not stamped). */
+    key: z.record(z.string(), z.string().nullable()),
+    runs: z.int(),
+    succeeded: z.int(),
+    failed: z.int(),
+    /** Other ended outcomes (stopped, limited, lost, …). */
+    other: z.int(),
+    /** Queued/starting/running. */
+    active: z.int(),
+    input: z.number(),
+    output: z.number(),
+    cost_usd: z.number(),
+  }),
+);
+export type RunGroup = z.infer<typeof RunGroup>;
+
+export const RunStats = named(
+  'RunStats',
+  z.object({
+    group_by: z.array(z.string()),
+    /** Largest groups first. */
+    groups: z.array(RunGroup),
+    total: z.int(),
+  }),
+  'Runs grouped by stamps (SPEC §17.7)',
+);
+export type RunStats = z.infer<typeof RunStats>;
 
 /** `POST /projects/:id/runs` */
 export const RunStart = named(

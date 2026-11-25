@@ -50,6 +50,8 @@ export interface LocalNodeOptions {
   /** Run sessions (tests): runtime and workspace of the executor (task 268). */
   runtime?: Runtime;
   workspace?: RunExecutorOptions['workspace'];
+  /** Run image inspection for version stamps (tests); default: the local Docker engine. */
+  imageInfo?: RunExecutorOptions['imageInfo'];
   initialBackoffMs?: number;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
   onState?: (state: AgentState) => void;
@@ -89,6 +91,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     ...(opts.tunnel ? { tunnel: opts.tunnel } : {}),
     ...(opts.runtime ? { runtime: opts.runtime } : {}),
     ...(opts.workspace ? { workspace: opts.workspace } : {}),
+    ...(opts.imageInfo ? { imageInfo: opts.imageInfo } : {}),
   });
   const agent = new NodeAgent({
     master: opts.url,

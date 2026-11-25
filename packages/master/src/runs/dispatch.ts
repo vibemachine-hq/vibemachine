@@ -14,6 +14,7 @@ import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import type { NodeService } from '../nodes/index.js';
 import { ENDED_RUN_STATUSES, type RunDispatcher, type RunService } from './service.js';
+import { stampHash } from './stamps.js';
 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'>;
@@ -46,7 +47,10 @@ export class NodeRunDispatcher implements RunDispatcher {
   async start(run: Run): Promise<void> {
     if (!run.node_id) throw new Error('the run has no node');
     const payload = this.payload(run);
-    this.opts.repos.runs.update(run.id, { status: 'starting' });
+    // The prompt as sent, with the run's own id masked so runs of one prompt share the hash (SPEC §17.7);
+    // prompt-builder blocks and options join with task 142.
+    const promptHash = stampHash(payload.prompt.replaceAll(run.id, '{run}'));
+    this.opts.repos.runs.update(run.id, { status: 'starting', stamps: { prompt_hash: promptHash } });
     await this.issueGitCredentials(run, payload);
     await this.opts.nodes.startRun(run.node_id, payload);
   }
@@ -61,7 +65,17 @@ export class NodeRunDispatcher implements RunDispatcher {
     const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
     if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status) || run.status === 'running') return;
     const apply = () => {
-      const updated = this.opts.repos.runs.update(run.id, { status: 'running', started_at: msg.at }) as Run;
+      const updated = this.opts.repos.runs.update(run.id, {
+        status: 'running',
+        started_at: msg.at,
+        // What the node ran (task 156); older nodes send only the image.
+        ...(msg.image_digest ? { image_digest: msg.image_digest } : {}),
+        stamps: {
+          image: msg.image,
+          ...(msg.cli_version !== undefined ? { cli_version: msg.cli_version } : {}),
+          ...(msg.cli_source !== undefined ? { cli_source: msg.cli_source } : {}),
+        },
+      }) as Run;
       this.opts.events?.publish({
         type: 'run.started',
         actor: `node:${nodeId}`,

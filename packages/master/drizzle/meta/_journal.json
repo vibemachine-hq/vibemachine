@@ -155,6 +155,13 @@
       "when": 1795628173568,
       "tag": "0021_account_secret",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1795633145035,
+      "tag": "0022_run_stamps",
+      "breakpoints": true
     }
   ]
 }

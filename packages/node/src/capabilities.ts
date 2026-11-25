@@ -83,6 +83,8 @@ export interface NodeCapabilitiesInput {
   /** Run sessions (tests): runtime and workspace; defaults: Docker and `<data>/workspaces`. */
   runtime?: Runtime;
   workspace?: RunExecutorOptions['workspace'];
+  /** Run image inspection for version stamps (tests); default: the local Docker engine. */
+  imageInfo?: RunExecutorOptions['imageInfo'];
 }
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
@@ -119,6 +121,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       image: input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE,
       masterUrl: input.env.VIBEM_RUN_MASTER_URL?.trim() || input.masterUrl || 'http://127.0.0.1:3100',
       ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+      imageInfo: input.imageInfo ?? engineImageInfo(engine(15_000)),
     }),
     allowInsecureSecrets: /^(?:1|true|yes)$/i.test(input.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
   };
@@ -134,4 +137,21 @@ export function nodeDiskUsage(dataDir: NodeDataDir): () => Promise<DiskReport> {
   const docker = engineDiskDocker(new DockerEngine({ timeoutMs: 60_000 }));
   const fs = hostDiskFs();
   return () => measureDisk(nodeDiskLayout(dataDir), fs, docker);
+}
+
+/**
+ * Id (or registry digest when pulled) and labels of an image over the Docker Engine API (run version stamps, task
+ * 156); the in-process node of a master container has no docker CLI.
+ */
+export function engineImageInfo(
+  engine: Pick<DockerEngine, 'json'>,
+): (image: string) => Promise<{ digest: string | null; labels: Record<string, string> }> {
+  return async (image) => {
+    const info = await engine.json<{
+      Id?: string;
+      RepoDigests?: string[] | null;
+      Config?: { Labels?: Record<string, string> | null };
+    }>('GET', `/images/${encodeURIComponent(image)}/json`);
+    return { digest: info.RepoDigests?.[0] ?? info.Id ?? null, labels: info.Config?.Labels ?? {} };
+  };
 }

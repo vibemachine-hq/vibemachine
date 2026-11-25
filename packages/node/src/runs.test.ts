@@ -8,7 +8,14 @@ import type { AgentEvent, NodeRunExitMessage, NodeRunStatusMessage } from '@vibe
 import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AccountLocks, NodeDataDir } from './data-dir.js';
-import { outcomeOf, RunExecutor, type RunChannel, type RunExecutorOptions, type RunStart } from './runs.js';
+import {
+  imageCliVersion,
+  outcomeOf,
+  RunExecutor,
+  type RunChannel,
+  type RunExecutorOptions,
+  type RunStart,
+} from './runs.js';
 import type { PrepareInput, PreparedWorkspace } from './workspace.js';
 
 const RUN = '01M8A0000000000000000000R1';
@@ -342,5 +349,15 @@ describe('RunExecutor account dir by name (task 270)', () => {
     await until(() => exitReport() !== undefined);
     const mount = runtime.started[0]!.mounts!.find((m) => m.target === '/vibem/account');
     expect(mount?.source).toBe(data.accountDir('codex-pi'));
+  });
+});
+
+describe('imageCliVersion (task 156)', () => {
+  it('reads the provider CLI from the run image label', () => {
+    const labels = { 'io.vibemachine.versions': 'claude-code=2.1.332 codex=0.172.0 playwright=1.65.1' };
+    expect(imageCliVersion(labels, 'claude')).toBe('2.1.332');
+    expect(imageCliVersion(labels, 'codex')).toBe('0.172.0');
+    expect(imageCliVersion(labels, 'other')).toBeNull();
+    expect(imageCliVersion({}, 'claude')).toBeNull();
   });
 });

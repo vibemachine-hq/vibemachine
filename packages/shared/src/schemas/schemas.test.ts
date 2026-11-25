@@ -149,6 +149,20 @@ const run = {
   session_ref: null,
   takeover: false,
   as_root: false,
+  stamps: {
+    vibem_version: '0.0.0',
+    node_version: '0.0.0',
+    cli_version: '2.1.332',
+    cli_source: 'image',
+    image: 'vibemachine-run:dev',
+    host_fingerprint: null,
+    prompt_hash: '0123456789abcdef',
+    prompt_blocks: [],
+    options_hash: null,
+    skills: [],
+    mcp: [{ name: 'fetch', revision: 1, version: '2026.11.18', tools: [] }],
+    config_hash: 'fedcba9876543210',
+  },
 };
 
 const device = {

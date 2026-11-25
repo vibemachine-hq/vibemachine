@@ -22,6 +22,7 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 import type {
+  RunStamps,
   AccountKind,
   ArtifactKind,
   McpInstall,
@@ -247,6 +248,10 @@ export const runs = sqliteTable(
     takeover: bool('takeover').notNull().default(false),
     /** The run's container runs as root (config `run_as`, task 139). */
     as_root: bool('as_root').notNull().default(false),
+    /** Version stamps (SPEC §17.7, task 156); `{}` on runs from before = nothing known. */
+    stamps: json<Partial<RunStamps>>('stamps')
+      .notNull()
+      .default(sql`'{}'`),
   },
   (t) => [
     index('runs_project_idx').on(t.project_id, t.created_at),

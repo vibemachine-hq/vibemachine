@@ -1,0 +1,1 @@
+ALTER TABLE `runs` ADD `stamps` text DEFAULT '{}' NOT NULL;

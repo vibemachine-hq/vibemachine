@@ -786,6 +786,12 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    model, effort, image digest (or host toolchain fingerprint), prompt-builder block versions + options hash, skills
    (name@version), MCP entries (name@version + tool allowlist), config snapshot hash, VibeMachine version. Queries
    and metrics can group by any of them (A/B comparison of prompts/models, regression hunting).
+   Implemented (task 156): `Run.stamps` — the master stamps `vibem_version`, `node_version`, `config_hash` (effective
+   config), `mcp` (the mode's servers for the provider: name, catalog revision, pinned version, tool allowlist) and
+   `skills` at creation and `prompt_hash` at dispatch (the run's own id masked, so runs of one prompt share it); the
+   node adds `image_digest` and the provider CLI version to `run.status` (`tools/<provider>/current` of the node data dir
+   wins, else the run image's `io.vibemachine.versions` label). Prompt-builder `prompt_blocks`/`options_hash` are filled
+   by the builder (task 142), `host_fingerprint` by the host runtime. `GET /runs/stats?group_by=…` / `vibem run stats`.
 8. **Normalised usage.** One schema for all providers: `{input, output, cache_read, cache_write, reasoning?,
    requests, cost_usd (estimated if the provider doesn't report it), window_ids}` per run and per model call where
    available; stored as time series (per account/project/model, 1-minute buckets) for budgets, limits, forecasting.

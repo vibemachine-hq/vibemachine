@@ -64,6 +64,9 @@ export function registerRunRoutes(
         order: 'desc',
       }),
     );
+    registerRoute(api, routes.getRunStats, deps, ({ query, principal }) =>
+      runs.stats(query, principal ? projectRestriction(principal.grant) : null),
+    );
     registerRoute(api, routes.getRun, deps, ({ params, principal }) => {
       // A run token reads only its own run (project confinement alone would show its siblings).
       if (principal?.grant.kind === 'run' && principal.grant.run !== params.id) {

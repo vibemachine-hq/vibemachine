@@ -135,6 +135,48 @@ export const runCommands: Command[] = [
     },
   },
   {
+    path: ['run', 'stats'],
+    summary: 'runs grouped by stamps: --by model,cli_version,… with outcome counts and usage (filters as run ls)',
+    options: {
+      by: {
+        type: 'string',
+        value: '<fields>',
+        description: 'comma-separated: model, provider, cli_version, prompt_hash, …',
+      },
+      project: { type: 'string', value: '<slug>', description: 'only this project' },
+      node: { type: 'string', value: '<node>', description: 'only this node' },
+      status: { type: 'string', value: '<status>', description: 'only runs with this status' },
+      mode: { type: 'string', value: '<mode>', description: 'dev, test, merge, controller, chat' },
+      since: { type: 'string', value: '<iso-time>', description: 'created at or after' },
+    },
+    async run(ctx) {
+      const by = ctx.str('by');
+      if (!by) throw new UsageError('--by <fields> is required (e.g. --by model or --by cli_version,prompt_hash)');
+      const query: Record<string, string> = { group_by: by };
+      for (const k of ['project', 'node', 'status', 'mode', 'since']) {
+        const v = ctx.str(k);
+        if (v) query[k] = v;
+      }
+      const s = await ctx.call('getRunStats', { query: query as never });
+      ctx.print(s, () => [
+        line(...s.group_by, 'runs', 'ok', 'failed', 'other', 'active', 'tokens out', 'cost $'),
+        ...s.groups.map((g) =>
+          line(
+            ...s.group_by.map((f) => g.key[f] ?? '-'),
+            String(g.runs),
+            String(g.succeeded),
+            String(g.failed),
+            String(g.other),
+            String(g.active),
+            String(g.output),
+            g.cost_usd.toFixed(4),
+          ),
+        ),
+        `${s.total} runs`,
+      ]);
+    },
+  },
+  {
     path: ['run', 'show'],
     summary: 'show a run',
     args: [{ name: 'id', required: true }],
@@ -162,6 +204,23 @@ export const runCommands: Command[] = [
           ['commits', r.commits.length || undefined],
           ['usage', usage],
           ['session', r.session_ref],
+          // Version stamps (SPEC §17.7, task 156).
+          [
+            'image',
+            r.stamps.image
+              ? `${r.stamps.image}${r.image_digest ? ` (${r.image_digest.slice(0, 19)})` : ''}`
+              : undefined,
+          ],
+          ['cli', r.stamps.cli_version ? `${r.stamps.cli_version} (${r.stamps.cli_source ?? '?'})` : undefined],
+          [
+            'vibem',
+            r.stamps.vibem_version
+              ? `master ${r.stamps.vibem_version}, node ${r.stamps.node_version ?? '?'}`
+              : undefined,
+          ],
+          ['prompt', r.stamps.prompt_hash],
+          ['config', r.stamps.config_hash],
+          ['mcp', r.stamps.mcp.map((m) => `${m.name}@${m.version ?? `r${m.revision}`}`)],
         ]),
       );
     },

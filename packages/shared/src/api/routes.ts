@@ -42,6 +42,8 @@ import { Repo, RepoCreate, RepoPatch } from '../schemas/repo.js';
 import {
   Run,
   RunListQuery,
+  RunStats,
+  RunStatsQuery,
   RunMonitor,
   RunStart,
   RunSummary,
@@ -853,6 +855,15 @@ export const routes = defineRoutes({
     scopes: [O, C],
     query: RunListQuery,
     response: listOf(Run),
+  },
+  getRunStats: {
+    method: 'GET',
+    path: '/runs/stats',
+    summary: 'Runs grouped by version stamps, model, node, … with counts and usage (SPEC §17.7)',
+    tags: ['runs'],
+    scopes: [O, C],
+    query: RunStatsQuery,
+    response: RunStats,
   },
   getRun: {
     method: 'GET',

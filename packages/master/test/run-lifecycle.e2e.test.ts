@@ -39,7 +39,7 @@ const fixture = (name: string) =>
     .split('\n')
     .filter(Boolean);
 
-async function setup() {
+async function setup(opts: { imageInfo?: Parameters<typeof startLocalNode>[0]['imageInfo'] } = {}) {
   const tmp = await mkdtemp(join(tmpdir(), 'vibem-run-e2e-'));
   const dataDir = new NodeDataDir(join(tmp, 'node'), { homes: [join(tmp, 'home')] });
   await dataDir.init();
@@ -101,6 +101,7 @@ async function setup() {
         error: null,
       }),
     dockerActions: () => Promise.resolve({ ok: false, error: { code: 'unsupported', message: 'test' } }) as never,
+    imageInfo: opts.imageInfo ?? (() => Promise.reject(new Error('no docker in this test'))),
     initialBackoffMs: 20,
   });
   cleanups.push(() => local.stop());
@@ -121,7 +122,7 @@ async function setup() {
     });
     return { status: res.status, body: (await res.json()) as T };
   };
-  return { db, app, call, runtime, node: local.node, account: acc };
+  return { db, app, call, runtime, node: local.node, account: acc, dataDir, project };
 }
 
 describe('run lifecycle over the node channel (task 268)', () => {
@@ -160,5 +161,92 @@ describe('run lifecycle over the node channel (task 268)', () => {
     expect(stop.body.reason).toBe('stopped by owner');
     await until(() => t.db.repos.runs.get(id)?.status === 'stopped');
     expect(t.db.repos.runs.get(id)?.reason).toBe('stopped by owner');
+  });
+});
+
+describe('version stamping (task 156)', () => {
+  it('records what shaped each run; prompt/config changes change the hashes; runs group by stamps', async () => {
+    const t = await setup({
+      imageInfo: (image) =>
+        Promise.resolve({
+          digest: `sha256:${'a'.repeat(64)}`,
+          labels: (image === 'vibemachine-run:latest'
+            ? { 'io.vibemachine.versions': 'claude-code=2.1.332 codex=0.172.0' }
+            : {}) as Record<string, string>,
+        }),
+    });
+    const task = t.db.repos.tasks.create({ project_id: t.project.id, key: 'DEMO-1', title: 'Add a greeting' } as never);
+    const runOnce = async (body: object) => {
+      t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
+      const started = await t.call('POST', '/projects/demo/runs', body);
+      expect(started.status).toBe(201);
+      await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(started.body.id)!.status));
+      return (await t.call('GET', `/runs/${started.body.id}`)).body;
+    };
+
+    // 1: the image's Codex CLI.
+    const first = await runOnce({ mode: 'dev', task: task.id });
+    expect(first.image_digest).toBe(`sha256:${'a'.repeat(64)}`);
+    expect(first.stamps).toMatchObject({
+      vibem_version: expect.any(String),
+      node_version: expect.any(String),
+      cli_version: '0.172.0',
+      cli_source: 'image',
+      image: 'vibemachine-run:latest',
+      prompt_hash: expect.stringMatching(/^[0-9a-f]{16}$/),
+      config_hash: expect.stringMatching(/^[0-9a-f]{16}$/),
+      prompt_blocks: [],
+      skills: [],
+    });
+    expect(first.stamps.mcp.map((m) => m.name)).toEqual(['context7', 'gitea']);
+    expect(first.stamps.mcp[0]).toMatchObject({ revision: expect.any(Number), tools: expect.any(Array) });
+
+    // 2: same inputs → same hashes; a data-dir Codex wins over the image's.
+    await t.dataDir.toolVersionDir('codex', '0.180.0');
+    await t.dataDir.activateTool('codex', '0.180.0');
+    const second = await runOnce({ mode: 'dev', task: task.id });
+    expect(second.stamps).toMatchObject({ cli_version: '0.180.0', cli_source: 'tools' });
+    expect(second.stamps.config_hash).toBe(first.stamps.config_hash);
+
+    // 3: another task text changes the prompt hash; another model the config hash.
+    t.db.repos.tasks.update(task.id, { description: 'Say hello in README.' } as never);
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-sol', effort: 'low' } } },
+    } as never);
+    const third = await runOnce({ mode: 'dev', task: task.id });
+    expect(third.stamps.config_hash).not.toBe(first.stamps.config_hash);
+
+    // Same task text → same prompt hash (the run id is masked); the new description → a new one.
+    expect(second.stamps.prompt_hash).toBe(first.stamps.prompt_hash);
+    expect(third.stamps.prompt_hash).not.toBe(first.stamps.prompt_hash);
+
+    const stats = await t.call<{
+      group_by: string[];
+      total: number;
+      groups: { key: Record<string, string>; runs: number; succeeded: number; output: number }[];
+    }>('GET', '/runs/stats?group_by=model');
+    expect(stats.status).toBe(200);
+    expect(stats.body.total).toBe(3);
+    expect(stats.body.groups).toEqual([
+      expect.objectContaining({ key: { model: 'gpt-6-luna' }, runs: 2, succeeded: 2, output: 82 }),
+      expect.objectContaining({ key: { model: 'gpt-6-sol' }, runs: 1, succeeded: 1, output: 41 }),
+    ]);
+    const byCli = await t.call<{ groups: { key: Record<string, string | null>; runs: number }[] }>(
+      'GET',
+      '/runs/stats?group_by=cli_version,cli_source',
+    );
+    expect(byCli.status).toBe(400);
+    const byCli2 = await t.call<{ groups: { key: Record<string, string | null>; runs: number }[] }>(
+      'GET',
+      '/runs/stats?group_by=cli_version,config_hash&project=demo',
+    );
+    expect(byCli2.body.groups.map((g) => [g.key, g.runs])).toEqual(
+      [
+        [{ cli_version: '0.180.0', config_hash: third.stamps.config_hash }, 1],
+        [{ cli_version: '0.180.0', config_hash: first.stamps.config_hash }, 1],
+        [{ cli_version: '0.172.0', config_hash: first.stamps.config_hash }, 1],
+      ].sort((a, b) => JSON.stringify(a[0]).localeCompare(JSON.stringify(b[0]))),
+    );
+    expect((await t.call('GET', '/runs/stats')).status).toBe(400);
   });
 });

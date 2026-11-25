@@ -1,4 +1,7 @@
 import {
+  RUN_GROUP_FIELDS,
+  VERSION,
+  parseRunGroupBy,
   resolveConfig,
   type ConfigOverrides,
   type JsonObject,
@@ -7,13 +10,17 @@ import {
   type Provider,
   type Run,
   type RunListQuery,
+  type RunMcpStamp,
   type RunStart,
+  type RunStats,
+  type RunStatsParams,
   type WorkMode,
 } from '@vibem/shared';
 import type { AccountService } from '../accounts/index.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { groupRuns, stampHash } from './stamps.js';
 
 /** Statuses after which a run is over (no stop, no dispatch). */
 export const ENDED_RUN_STATUSES: ReadonlySet<Run['status']> = new Set([
@@ -44,6 +51,8 @@ export interface RunServiceOptions {
   /** Nodes with a live channel (default: every `ready` node). */
   connectedNodes?: () => Node[];
   dispatcher?: RunDispatcher;
+  /** MCP servers a run of the project/mode/provider gets (stamped on the run; task 156). */
+  mcpStamps?: (project: Project, mode: WorkMode, provider: Provider) => RunMcpStamp[];
   now?: () => number;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
@@ -104,6 +113,20 @@ export class RunService {
     } as never) as Run[];
   }
 
+  /** `GET /runs/stats` (task 156): the runs matching the filters grouped by `group_by`. */
+  stats(query: RunStatsParams, restrictTo: string | null): RunStats {
+    const { fields, unknown } = parseRunGroupBy(query.group_by);
+    if (unknown.length > 0) {
+      throw new HttpError(400, 'validation_failed', `cannot group runs by ${unknown.join(', ')}`, [
+        { path: 'query.group_by', message: `one of ${RUN_GROUP_FIELDS.join(', ')}` },
+      ]);
+    }
+    const runs = this.list(query, restrictTo).filter(
+      (r) => (!query.provider || r.provider === query.provider) && (!query.model || r.model === query.model),
+    );
+    return groupRuns(runs, fields);
+  }
+
   load(id: string): Run {
     const run = this.opts.repos.runs.get(id);
     if (!run) throw HttpError.notFound('run not found');
@@ -140,6 +163,14 @@ export class RunService {
         effort: profile.effort,
         task_ids: taskIds,
         as_root: asRoot,
+        // Version stamps known at creation (SPEC §17.7); the dispatcher adds the prompt, the node image and CLI.
+        stamps: {
+          vibem_version: VERSION,
+          node_version: node.vibem_version || null,
+          config_hash: stampHash(config),
+          mcp: this.opts.mcpStamps?.(project, mode, profile.provider) ?? [],
+          skills: [],
+        },
       }) as Run;
       this.opts.events?.publish({
         type: 'run.queued',

@@ -1,4 +1,12 @@
-import type { Provider, Run, RunMode, RunStatus, Usage } from '@vibem/shared';
+import {
+  EMPTY_RUN_STAMPS,
+  type Provider,
+  type Run,
+  type RunMode,
+  type RunStamps,
+  type RunStatus,
+  type Usage,
+} from '@vibem/shared';
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { runs } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
@@ -7,6 +15,12 @@ import { defined, hasKeys, type RepoContext, bump } from './context.js';
 export type RunRecord = Run;
 
 export const EMPTY_USAGE: Usage = { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_usd: 0 };
+
+type RunRow = Omit<RunRecord, 'stamps'> & { stamps: Partial<RunStamps> };
+
+/** Runs stored before version stamping (task 156) have `{}`: every stamp unknown. */
+const withStamps = <T extends RunRow | undefined>(row: T): T extends RunRow ? RunRecord : undefined =>
+  (row ? { ...row, stamps: { ...EMPTY_RUN_STAMPS, ...row.stamps } } : undefined) as never;
 
 export interface RunInput {
   project_id: string;
@@ -21,9 +35,13 @@ export interface RunInput {
   task_ids?: string[];
   takeover?: boolean;
   as_root?: boolean;
+  stamps?: Partial<RunStamps>;
 }
 
-export type RunUpdate = Partial<Omit<RunRecord, 'id' | 'project_id' | 'created_at'>>;
+export type RunUpdate = Partial<Omit<RunRecord, 'id' | 'project_id' | 'created_at' | 'stamps'>> & {
+  /** Merged into the stored stamps (only the given keys change). */
+  stamps?: Partial<RunStamps>;
+};
 
 export interface RunListFilter {
   project_id?: string;
@@ -38,39 +56,42 @@ export interface RunListFilter {
 export function runRepository({ db, newId, now }: RepoContext) {
   return {
     create(input: RunInput): RunRecord {
-      return db
-        .insert(runs)
-        .values({
-          id: newId(),
-          project_id: input.project_id,
-          mode: input.mode,
-          node_id: input.node_id ?? null,
-          account_id: input.account_id ?? null,
-          provider: input.provider,
-          model: input.model,
-          effort: input.effort,
-          image_digest: input.image_digest ?? null,
-          status: input.status ?? 'queued',
-          reason: null,
-          task_ids: input.task_ids ?? [],
-          created_at: now(),
-          started_at: null,
-          ended_at: null,
-          usage: EMPTY_USAGE,
-          branches: {},
-          commits: [],
-          progress: false,
-          transcript_ref: null,
-          session_ref: null,
-          takeover: input.takeover ?? false,
-          as_root: input.as_root ?? false,
-        })
-        .returning()
-        .get();
+      return withStamps(
+        db
+          .insert(runs)
+          .values({
+            id: newId(),
+            project_id: input.project_id,
+            mode: input.mode,
+            node_id: input.node_id ?? null,
+            account_id: input.account_id ?? null,
+            provider: input.provider,
+            model: input.model,
+            effort: input.effort,
+            image_digest: input.image_digest ?? null,
+            status: input.status ?? 'queued',
+            reason: null,
+            task_ids: input.task_ids ?? [],
+            created_at: now(),
+            started_at: null,
+            ended_at: null,
+            usage: EMPTY_USAGE,
+            branches: {},
+            commits: [],
+            progress: false,
+            transcript_ref: null,
+            session_ref: null,
+            takeover: input.takeover ?? false,
+            as_root: input.as_root ?? false,
+            stamps: { ...EMPTY_RUN_STAMPS, ...input.stamps },
+          })
+          .returning()
+          .get(),
+      );
     },
 
     get(id: string): RunRecord | undefined {
-      return db.select().from(runs).where(eq(runs.id, id)).get();
+      return withStamps(db.select().from(runs).where(eq(runs.id, id)).get());
     },
 
     /** Newest first. */
@@ -88,7 +109,7 @@ export function runRepository({ db, newId, now }: RepoContext) {
           ),
         )
         .orderBy(desc(runs.created_at), desc(runs.id));
-      return filter.limit !== undefined ? query.limit(filter.limit).all() : query.all();
+      return (filter.limit !== undefined ? query.limit(filter.limit).all() : query.all()).map((r) => withStamps(r));
     },
 
     /** Run counts per status (metrics). */
@@ -119,14 +140,22 @@ export function runRepository({ db, newId, now }: RepoContext) {
     },
 
     update(id: string, patch: RunUpdate): RunRecord | undefined {
-      const values = defined(patch);
+      const { stamps, ...rest } = patch;
+      const values: Partial<RunRow> = defined(rest);
+      if (stamps) {
+        const current = this.get(id);
+        if (!current) return undefined;
+        values.stamps = { ...current.stamps, ...defined(stamps) };
+      }
       if (!hasKeys(values)) return this.get(id);
-      return db
-        .update(runs)
-        .set({ ...values, ...bump() })
-        .where(eq(runs.id, id))
-        .returning()
-        .get();
+      return withStamps(
+        db
+          .update(runs)
+          .set({ ...values, ...bump() })
+          .where(eq(runs.id, id))
+          .returning()
+          .get(),
+      );
     },
 
     delete(id: string): boolean {

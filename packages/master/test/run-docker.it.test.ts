@@ -162,6 +162,9 @@ describe.skipIf(!enabled)('a dev run in real Docker with the mock Codex CLI (tas
     const kinds = app.transcripts!.read(id).items.flatMap((i) => ('events' in i ? i.events.map((e) => e.kind) : []));
     expect(kinds).toEqual(expect.arrayContaining(['session', 'tool', 'text', 'usage', 'result']));
     expect(run.usage.output).toBe(340);
+    // Version stamps from the real engine (task 156): image id and the data-dir CLI.
+    expect(run.image_digest).toMatch(/^sha256:[0-9a-f]{64}$|@sha256:/);
+    expect(run.stamps).toMatchObject({ image: IMAGE, cli_version: 'mock', cli_source: 'tools' });
     // No container is left behind.
     expect(
       execFileSync('docker', ['ps', '-aq', '--filter', `label=vibem.run=${id}`], { encoding: 'utf8' }).trim(),

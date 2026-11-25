@@ -7,7 +7,10 @@ import {
   parseQueryString,
   type Health,
   type OpenApiDocument,
+  type Project,
+  type Provider,
   type VersionInfo,
+  type WorkMode,
 } from '@vibem/shared';
 import { join } from 'node:path';
 import websocket from '@fastify/websocket';
@@ -29,7 +32,7 @@ import { registerRepoRoutes } from './api/repos.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { AccountService } from './accounts/index.js';
-import { NodeRunDispatcher, RunService } from './runs/index.js';
+import { mcpStamp, NodeRunDispatcher, RunService } from './runs/index.js';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { InboxService } from './inbox/index.js';
@@ -380,6 +383,12 @@ export async function buildApp({
         ...(accountService ? { accounts: accountService } : {}),
         ...(bus ? { events: bus } : {}),
         ...(nodeService ? { connectedNodes: () => nodeService.connectedNodes() } : {}),
+        ...(mcpService
+          ? {
+              mcpStamps: (project: Project, mode: WorkMode, provider: Provider) =>
+                mcpService.forProject(project, mode, provider).servers.map(mcpStamp),
+            }
+          : {}),
       })
     : undefined;
   // Runs on nodes (task 268): run.start/run.stop, run.status/run.exit reports, run token in the session env.

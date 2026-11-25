@@ -348,6 +348,11 @@ export const NodeRunStatusMessage = z.object({
   status: z.literal('running'),
   at: Timestamp,
   image: z.string().max(500).nullable(),
+  /** Image id/digest of `image` (task 156; optional for older nodes). */
+  image_digest: z.string().max(200).nullable().optional(),
+  /** Provider CLI version and where it came from (task 156). */
+  cli_version: z.string().max(100).nullable().optional(),
+  cli_source: z.enum(['tools', 'image']).nullable().optional(),
 });
 export type NodeRunStatusMessage = z.infer<typeof NodeRunStatusMessage>;
 
