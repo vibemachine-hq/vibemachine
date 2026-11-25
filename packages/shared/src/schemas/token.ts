@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Timestamp, Ulid, TEXT_LIMITS } from './common.js';
+import { LINE_CONTROL_CHARS, Timestamp, Ulid, TEXT_LIMITS } from './common.js';
 import { named } from './registry.js';
 
 /**
@@ -54,7 +54,12 @@ export type ApiToken = z.infer<typeof ApiToken>;
 export const ApiTokenCreate = named(
   'ApiTokenCreate',
   z.object({
-    name: z.string().trim().max(TEXT_LIMITS.name).optional(),
+    name: z
+      .string()
+      .trim()
+      .max(TEXT_LIMITS.name)
+      .refine((s) => !LINE_CONTROL_CHARS.test(s), { message: 'Must not contain control characters' })
+      .optional(),
     scope: TokenScope,
     expires_at: Timestamp.nullable().optional(),
   }),

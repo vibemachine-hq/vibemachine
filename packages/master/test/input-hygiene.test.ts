@@ -38,7 +38,7 @@ describe('free-text control characters (task 125)', () => {
     expect(ApiTokenCreate.safeParse({ scope: 'owner', name: 'ci token' }).success).toBe(true);
   });
 
-  it.fails('rejects control characters in names and titles (task 125)', () => {
+  it('rejects control characters in names and titles (task 125)', () => {
     for (const s of CONTROL) {
       expect(NameText.safeParse(s).success, JSON.stringify(s)).toBe(false);
       expect(TitleText.safeParse(s).success, JSON.stringify(s)).toBe(false);
@@ -46,12 +46,12 @@ describe('free-text control characters (task 125)', () => {
     }
   });
 
-  it.fails('rejects terminal escape sequences in long bodies (task 125)', () => {
+  it('rejects terminal escape sequences in long bodies (task 125)', () => {
     expect(BodyText.safeParse('\u001b[2J\u001b[Hfake prompt').success).toBe(false);
     expect(BodyText.safeParse('nul\u0000').success).toBe(false);
   });
 
-  it.fails('POST /tokens rejects a control character in the name with 400 (task 125)', async () => {
+  it('POST /tokens rejects a control character in the name with 400 (task 125)', async () => {
     const env = loadEnv({ VIBEM_ROLE: 'master', VIBEM_TRUSTED_CIDRS: '127.0.0.1/32' });
     const auth = new AuthService({ repos: mdb.repos, hasher: fakeHasher, trustedCidrs: env.trustedCidrs });
     app = await buildApp({ env, logger: pino({ level: 'silent' }), db: mdb, auth });

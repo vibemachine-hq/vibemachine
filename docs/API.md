@@ -26,6 +26,8 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
   `Set-Cookie: vibem_session` (Max-Age 30 d).
 - Free-text limits (→ 400 `validation_failed`): names (project, token) ≤ 100 chars, titles (task, milestone, inbox,
   memory) ≤ 200, bodies (descriptions, acceptance items, notes, comments, context) ≤ 65 536.
+  Names and titles must not contain control characters (C0 incl. CR/LF/ESC/NUL, DEL, C1, U+2028/2029); bodies
+  allow tab, LF and CR only.
 - Token creation returns the secret once: `{token, secret}`. Scopes: `owner`, `controller:global`,
   `controller:<project id|slug>` (stored as the ULID), `run:<id>` (dies when the run ends), `node:<id>`, `join`. `GET tasks/next` returns `{task | null, answers}`.
 - Scope letters map to `owner` (O), `controller` / `global_controller` (C), `run` (R), `node` (N), `public` (any).

@@ -40,12 +40,32 @@ export const NonEmptyString = z.string().trim().min(1);
 
 /** Input length limits for free text (task 124): names, titles and long bodies (descriptions, notes). */
 export const TEXT_LIMITS = { name: 100, title: 200, body: 65_536 } as const;
+/**
+ * Control characters that must never be stored in one-line text (task 125): C0 (incl. NUL, ESC, CR/LF, BEL), DEL,
+ * C1 (incl. CSI U+009B) and the Unicode line/paragraph separators. Names and titles are printed one per line by the
+ * CLI and read in terminals; an escape sequence could rewrite the terminal.
+ */
+// eslint-disable-next-line no-control-regex
+export const LINE_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+/** Control characters rejected in multi-line bodies: as above, but tab, LF and CR are allowed. */
+// eslint-disable-next-line no-control-regex
+export const BODY_CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+const NO_CONTROL = { message: 'Must not contain control characters' } as const;
+
+/** One-line text: trimmed, non-empty, at most `max` characters, no control characters. */
+export function lineText(max: number) {
+  return NonEmptyString.max(max).refine((s) => !LINE_CONTROL_CHARS.test(s), NO_CONTROL);
+}
+
 /** Short non-empty name (project, token, prompt). */
-export const NameText = NonEmptyString.max(TEXT_LIMITS.name);
+export const NameText = lineText(TEXT_LIMITS.name);
 /** Non-empty one-line title (task, milestone, inbox item). */
-export const TitleText = NonEmptyString.max(TEXT_LIMITS.title);
-/** Long free text (descriptions, notes, definition of done). */
-export const BodyText = z.string().max(TEXT_LIMITS.body);
+export const TitleText = lineText(TEXT_LIMITS.title);
+/** Long free text (descriptions, notes, definition of done); tab/LF/CR allowed, other control characters not. */
+export const BodyText = z
+  .string()
+  .max(TEXT_LIMITS.body)
+  .refine((s) => !BODY_CONTROL_CHARS.test(s), NO_CONTROL);
 
 /** Response of endpoints that only acknowledge (deletes, fire-and-forget actions). */
 export const OkResponse = named('OkResponse', z.object({ ok: z.literal(true) }));
