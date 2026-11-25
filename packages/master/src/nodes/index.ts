@@ -3,3 +3,4 @@ export { localNodeName, loopbackUrl, startLocalNode, type LocalNode, type LocalN
 export { ALLOW_UNMANAGED_LABEL, DockerActionService, type DockerActionRequest } from './docker-actions.js';
 export { DISK_GC_COOLDOWN_MS, DISK_GC_PROTOCOL, NodeDiskMonitor, type DiskMonitorOptions } from './disk.js';
 export { OrphanTracker, ORPHAN_GRACE_MS, type Leftover, type OrphanTrackerOptions } from './orphans.js';
+export { PRUNABLE_VOLUME_KINDS, planPrune, pruneRunner, type PruneItem, type PruneParams } from './prune.js';

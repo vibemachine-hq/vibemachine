@@ -25,7 +25,7 @@ import {
   ProjectStatePut,
 } from '../schemas/memory.js';
 import { ConfigDocument, ConfigGetQuery, ConfigPatch } from '../schemas/config-doc.js';
-import { GcRequest, Job, JobAccepted, JobListQuery, JobLogLine, JobLogQuery } from '../schemas/job.js';
+import { GcRequest, Job, JobAccepted, JobListQuery, JobLogLine, JobLogQuery, PruneRequest } from '../schemas/job.js';
 import { MilestoneCheck, MilestoneCreate, MilestonePatch, MilestoneView } from '../schemas/milestone.js';
 import { Node, NodeDiskGcRequest, NodeDiskGcResult, NodePatch } from '../schemas/node.js';
 import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate } from '../schemas/node-protocol.js';
@@ -902,6 +902,30 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: ProjectParams,
     response: ProjectContainers,
+  },
+  pruneNode: {
+    method: 'POST',
+    path: '/nodes/:id/prune',
+    summary:
+      'Remove unused managed containers/images/volumes on a node as a job; dry run (preview in the job log) by ' +
+      'default (SPEC §17.28, task 247)',
+    tags: ['nodes'],
+    scopes: [O],
+    params: NodeParams,
+    body: PruneRequest,
+    response: JobAccepted,
+    status: 202,
+  },
+  pruneProject: {
+    method: 'POST',
+    path: '/projects/:id/prune',
+    summary: "Prune the project's unused managed containers/images/volumes on a node as a job (dry run by default)",
+    tags: ['nodes'],
+    scopes: [O, C],
+    params: ProjectParams,
+    body: PruneRequest,
+    response: JobAccepted,
+    status: 202,
   },
   stopRun: {
     method: 'POST',

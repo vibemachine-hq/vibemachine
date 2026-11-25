@@ -193,4 +193,16 @@ describe('vibem container|image|volume ls (task 180)', () => {
     expect(missing.code).toBe(2);
     expect(missing.err.join('\n')).toMatch(/pass --node/);
   });
+
+  it('container prune previews through a job (task 247)', async () => {
+    // Nothing in this inventory is prunable: the run container runs, its image is the newest of the project.
+    const node = await vibem(['container', 'prune', '--node', 'pi-5', '--volumes']);
+    expect(node.code, node.err.join('\n')).toBe(0);
+    expect(node.out.at(-1)).toBe('nothing to remove');
+    expect(node.out[0]).toMatch(/docker\.prune/);
+    const project = await vibem(['container', 'prune', '--project', 'demo']);
+    expect(project.code, project.err.join('\n')).toBe(0);
+    expect(project.out.at(-1)).toBe('nothing to remove');
+    expect((await vibem(['container', 'prune'])).code).toBe(2);
+  });
 });

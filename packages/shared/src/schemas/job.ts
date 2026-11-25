@@ -112,3 +112,21 @@ export const GcRequest = named(
   }),
 );
 export type GcRequest = z.input<typeof GcRequest>;
+
+/** `POST /nodes/:id/prune`, `POST /projects/:id/prune` (SPEC §17.28, task 247). */
+export const PruneRequest = named(
+  'PruneRequest',
+  z.object({
+    /** Stopped managed containers (not of active runs); default true. */
+    containers: z.boolean().optional(),
+    /** Managed images without containers, except the newest of each project; default true. */
+    images: z.boolean().optional(),
+    /** Managed volumes of throwaway kinds (test stacks, environments, MCP installs, jobs, browsers); default false. */
+    volumes: z.boolean().optional(),
+    /** List only (default true): the job log and result say what would be removed. */
+    dry_run: z.boolean().optional(),
+    /** Project prune: the node (default the only node with objects of the project). */
+    node: z.string().min(1).max(200).optional(),
+  }),
+);
+export type PruneRequest = z.infer<typeof PruneRequest>;

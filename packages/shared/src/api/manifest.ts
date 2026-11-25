@@ -91,6 +91,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getRunMonitor: { operationId: 'getRunMonitor', method: 'GET', path: '/runs/:id/monitor', body: false },
   startRun: { operationId: 'startRun', method: 'POST', path: '/projects/:id/runs', body: true },
   getProjectContainers: { operationId: 'getProjectContainers', method: 'GET', path: '/projects/:id/containers', body: false },
+  pruneNode: { operationId: 'pruneNode', method: 'POST', path: '/nodes/:id/prune', body: true },
+  pruneProject: { operationId: 'pruneProject', method: 'POST', path: '/projects/:id/prune', body: true },
   stopRun: { operationId: 'stopRun', method: 'POST', path: '/runs/:id/stop', body: false },
   writeRunSummary: { operationId: 'writeRunSummary', method: 'POST', path: '/runs/:id/summary', body: true },
   getUsage: { operationId: 'getUsage', method: 'GET', path: '/usage', body: false },

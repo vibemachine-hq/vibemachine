@@ -1,9 +1,11 @@
-import { filtersOf, routes } from '@vibem/shared';
+import { filtersOf, routes, type JsonObject, type PruneRequest } from '@vibem/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
 import { HttpError } from '../errors.js';
 import { DockerActionService, type DockerActionRequest, type NodeService } from '../nodes/index.js';
 import type { EventBus } from '../events/index.js';
+import type { JobService } from '../jobs/index.js';
+import type { PruneParams } from '../nodes/prune.js';
 import type { Principal } from '../auth/routes.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
@@ -15,8 +17,48 @@ export function registerNodeRoutes(
   deps: RegisterDeps,
   nodes: NodeService,
   events?: EventBus,
+  jobs?: JobService,
 ): void {
   const docker = new DockerActionService(nodes, events);
+  /** Enqueues a `docker.prune` job (task 247). */
+  const prune = (nodeId: string, projectId: string | null, body: PruneRequest, principal: Principal | null) => {
+    if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
+    const params: PruneParams = {
+      node_id: nodeId,
+      project_id: projectId,
+      containers: body.containers ?? true,
+      images: body.images ?? true,
+      volumes: body.volumes ?? false,
+      dry_run: body.dry_run ?? true,
+    };
+    const { job } = jobs.enqueue({
+      kind: 'docker.prune',
+      scope: projectId ? 'project' : 'node',
+      project_id: projectId,
+      node_id: nodeId,
+      params: params as unknown as JsonObject,
+      max_attempts: 1,
+      created_by: actorOf(principal),
+    });
+    return { job_id: job.id, job };
+  };
+  registerRoute(api, routes.pruneNode, deps, ({ params, body, principal }) =>
+    prune(nodes.load(params.id).id, null, body, principal),
+  );
+  registerRoute(api, routes.pruneProject, deps, ({ params, body, principal }) => {
+    const project = deps.repos.projects.resolve(params.id);
+    if (!project) throw HttpError.notFound('project not found');
+    let nodeId: string;
+    if (body.node) nodeId = nodes.load(body.node).id;
+    else {
+      const inv = nodes.projectInventory(project.id);
+      const ids = new Set([...inv.containers, ...inv.images, ...inv.volumes].map((o) => o.node_id));
+      if (ids.size === 0) throw HttpError.conflict(`no node has containers, images or volumes of ${project.slug}`);
+      if (ids.size > 1) throw HttpError.badRequest(`objects of ${project.slug} are on ${ids.size} nodes: pass node`);
+      nodeId = [...ids][0]!;
+    }
+    return prune(nodeId, project.id, body, principal);
+  });
   const act = (principal: Principal | null, req: DockerActionRequest) =>
     docker.perform(principal!.grant, actorOf(principal), req);
   const force = (q: { force?: 'true' | 'false' | undefined }) => (q.force === 'true' ? { force: true } : {});

@@ -63,7 +63,14 @@ import {
 import { Redactor, redactUrl } from './redact.js';
 import { TaskService } from './tasks/index.js';
 import { SecretVault, SessionSecrets } from './secrets/index.js';
-import { NodeDiskMonitor, NodeService, OrphanTracker, type NodeChannelInfo } from './nodes/index.js';
+import {
+  DockerActionService,
+  NodeDiskMonitor,
+  NodeService,
+  OrphanTracker,
+  pruneRunner,
+  type NodeChannelInfo,
+} from './nodes/index.js';
 import { registerNodeRoutes } from './api/nodes.js';
 import { registerRunRoutes, registerUsageRoutes } from './api/runs.js';
 import { UsageService } from './usage/index.js';
@@ -336,6 +343,10 @@ export async function buildApp({
       : undefined;
   if (nodeService) nodeService.orphans = orphans;
   if (nodeService && mcpService) mcpService.nodes = nodeService;
+  if (nodeService && db && jobs) {
+    // `docker.prune` (task 247): removals go through the same authorised, audited path as manual actions.
+    jobs.register('docker.prune', pruneRunner(nodeService, new DockerActionService(nodeService, bus), db.repos));
+  }
   if (nodeService && db) {
     // Disk quotas and automatic node GC (task 132).
     nodeService.disk = new NodeDiskMonitor({
@@ -410,7 +421,7 @@ export async function buildApp({
         registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
       }
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
-      if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService, bus);
+      if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs);
       if (db && nodeService) await registerPreviewRoutes(api, { repos: db.repos }, nodeService);
       if (db && transcriptService) registerRunRoutes(api, { repos: db.repos }, transcriptService, nodeService);
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);

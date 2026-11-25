@@ -238,6 +238,50 @@ export const opsCommands: Command[] = [
     },
   },
   {
+    path: ['container', 'prune'],
+    summary:
+      'remove unused managed containers/images (and --volumes) of a node or project as a job; preview unless --apply',
+    options: {
+      node: { type: 'string', value: '<node>', description: 'the node (required without --project)' },
+      project: { type: 'string', value: '<slug>', description: 'only objects of this project' },
+      volumes: { type: 'boolean', description: 'also throwaway volumes (test stacks, environments, …)' },
+      'no-images': { type: 'boolean', description: 'keep images' },
+      'no-containers': { type: 'boolean', description: 'keep containers' },
+      apply: { type: 'boolean', description: 'remove (default: only list)' },
+      timeout: waitOptions.timeout!,
+    },
+    async run(ctx) {
+      const node = ctx.str('node');
+      const project = ctx.str('project');
+      if (!node && !project) throw new UsageError('pass --node or --project', ctx.command);
+      const body = {
+        containers: !ctx.flag('no-containers'),
+        images: !ctx.flag('no-images'),
+        volumes: ctx.flag('volumes'),
+        dry_run: !ctx.flag('apply'),
+        ...(project && node ? { node } : {}),
+      };
+      const accepted = project
+        ? await ctx.call('pruneProject', { params: { id: project }, body })
+        : await ctx.call('pruneNode', { params: { id: node! }, body });
+      const code = await follow(ctx, accepted.job);
+      if (ctx.json || code !== 0) return code;
+      const job = await ctx.call('getJob', { params: { id: accepted.job.id } });
+      const r = (job.result ?? {}) as {
+        dry_run?: boolean;
+        would_remove?: { kind: string; name: string; reason: string }[];
+        removed?: { kind: string; name: string; reason: string }[];
+        failed?: { kind: string; name: string; error: string }[];
+      };
+      const items = r.dry_run ? (r.would_remove ?? []) : (r.removed ?? []);
+      for (const i of items) ctx.out(`${r.dry_run ? 'would remove' : 'removed'}  ${i.kind}  ${i.name}  ${i.reason}`);
+      for (const f of r.failed ?? []) ctx.out(`failed  ${f.kind}  ${f.name}  ${oneLine(f.error, 200)}`);
+      if (items.length === 0) ctx.out('nothing to remove');
+      else if (r.dry_run) ctx.out('dry run: repeat with --apply to remove');
+      return (r.failed ?? []).length > 0 ? 1 : 0;
+    },
+  },
+  {
     path: ['gc'],
     summary: 'garbage collection as a job (expired idempotency keys, old history)',
     options: {
