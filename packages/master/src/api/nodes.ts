@@ -10,6 +10,8 @@ import type { Principal } from '../auth/routes.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
+import { TOOLS_PROTOCOL } from '../nodes/service.js';
+import { toolUpdateJob } from '../tools/updates.js';
 
 /** `/nodes`, `/nodes/tokens`, `/nodes/join` and the node channel `/nodes/ws` (SPEC §3.3, API.md "Nodes"). */
 export function registerNodeRoutes(
@@ -104,6 +106,13 @@ export function registerNodeRoutes(
   registerRoute(api, routes.wipeNodeAccounts, deps, ({ params }) => nodes.wipeAccounts(params.id));
   registerRoute(api, routes.nodeDiskGc, deps, ({ params, body }) => nodes.diskGc(params.id, body));
   registerRoute(api, routes.getNodeTools, deps, ({ params }) => nodes.tools(params.id));
+  registerRoute(api, routes.checkNodeTools, deps, ({ params, principal }) => {
+    if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
+    const node = nodes.load(params.id);
+    nodes.connectionCheck(node.id, TOOLS_PROTOCOL, 'tool updates');
+    const { job } = jobs.enqueue(toolUpdateJob(node.id, actorOf(principal)), { reuseActive: true });
+    return { job_id: job.id, job };
+  });
   registerRoute(api, routes.updateNodeTool, deps, ({ params, body, principal }) =>
     nodes.changeTool(params.id, params.name, 'update', body, actorOf(principal)),
   );

@@ -34,6 +34,15 @@ export const toolCommands: Command[] = [
     },
   },
   {
+    path: ['tool', 'check'],
+    summary: 'check a node for tool updates now (acts on tools.policy: auto installs, notify asks in the inbox)',
+    options: { node: { type: 'string', value: '<node>', description: 'node name or ULID' } },
+    async run(ctx) {
+      const res = await ctx.call('checkNodeTools', { params: { id: nodeOf(ctx.str('node')) } });
+      ctx.print(res, () => [`queued ${res.job.kind} job ${res.job_id} (vibem job show ${res.job_id})`]);
+    },
+  },
+  {
     path: ['tool', 'update'],
     summary: 'install a tool version on a node (default: latest), smoke-test it and make it current',
     args: [{ name: 'tool', required: true }],

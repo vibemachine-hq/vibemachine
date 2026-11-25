@@ -57,6 +57,7 @@ describe('defaults', () => {
       requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
     });
     expect(c.docker_in_run).toEqual({ enabled: false, mem_limit_mb: 2048 });
+    expect(c.tools).toEqual({ policy: { claude: 'auto', codex: 'auto' }, check_interval_hours: 24 });
     expect(c.mcp).toEqual({ dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] });
     expect(c.gates).toEqual(['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write']);
     expect(c.schedule).toEqual({ timezone: null, work_windows: [], quiet_hours: '23:00-08:00' });
@@ -174,6 +175,17 @@ describe('run resources (task 212)', () => {
     expect(resolveConfig({ global: both }).config.resources.limits.memory_mb).toBe(2048);
     expect(normalizeConfigLayer({ stall: { limit: 2 } })).toEqual({ stall: { limit: 2 } });
     expect(validateConfigOverrides(legacy).ok).toBe(true);
+  });
+
+  it('tool policies are auto, notify or manual per tool name (task 279)', () => {
+    expect(validateConfigOverrides({ tools: { policy: { 'gitea-mcp': 'notify' } } }).ok).toBe(true);
+    expect(validateConfigOverrides({ tools: { policy: { claude: 'sometimes' } } }).ok).toBe(false);
+    expect(validateConfigOverrides({ tools: { policy: { 'Bad Name': 'auto' } } }).ok).toBe(false);
+    expect(validateConfigOverrides({ tools: { check_interval_hours: 0 } }).ok).toBe(false);
+    expect(resolveConfig({ global: { tools: { policy: { codex: 'manual' } } } }).config.tools.policy).toEqual({
+      claude: 'auto',
+      codex: 'manual',
+    });
   });
 
   it('rejects non-positive amounts', () => {

@@ -33,6 +33,8 @@ import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { AccountService } from './accounts/index.js';
 import { mcpStamp, NodeRunDispatcher, RunService } from './runs/index.js';
+import { TOOL_UPDATE_JOB, ToolUpdateScheduler, toolUpdateRunner } from './tools/updates.js';
+import { npmRegistry, type ToolRegistry } from '@vibem/node';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { InboxService } from './inbox/index.js';
@@ -107,10 +109,14 @@ export interface AppDeps {
   extensions?: ExtensionRegistry;
   /** Run transcript storage (task 39); in memory when omitted (tests), files under the data dir in `server.ts`. */
   transcripts?: TranscriptStore;
+  /** Registry of tool versions for scheduled tool updates (task 279); npm (`VIBEM_NPM_REGISTRY`) when omitted. */
+  toolRegistry?: ToolRegistry;
 }
 
 declare module 'fastify' {
   interface FastifyInstance {
+    /** Scheduled tool updates (task 279); absent without a database or node registry. */
+    toolUpdates?: ToolUpdateScheduler;
     /** Git provider used to create project repos and scoped credentials (task 14). */
     git: GitProvider;
     /** Extension implementations by kind and name (SPEC §17.4). */
@@ -151,6 +157,7 @@ export async function buildApp({
   git,
   extensions,
   transcripts,
+  toolRegistry,
   redactor = vault?.redactor ?? new Redactor(),
 }: AppDeps): Promise<FastifyInstance> {
   const startedAt = now();
@@ -418,6 +425,20 @@ export async function buildApp({
   if (nodeService && db && jobs) {
     // `docker.prune` (task 247): removals go through the same authorised, audited path as manual actions.
     jobs.register('docker.prune', pruneRunner(nodeService, new DockerActionService(nodeService, bus), db.repos));
+    // Scheduled tool updates on nodes (task 279): policy auto|notify|manual per tool, `tools.check_interval_hours`.
+    jobs.register(
+      TOOL_UPDATE_JOB,
+      toolUpdateRunner({
+        nodes: nodeService,
+        registry: toolRegistry ?? npmRegistry(process.env.VIBEM_NPM_REGISTRY?.trim() || undefined),
+        repos: db.repos,
+        ...(bus ? { events: bus } : {}),
+      }),
+    );
+    const toolUpdates = new ToolUpdateScheduler({ jobs, nodes: nodeService, repos: db.repos, now });
+    app.decorate('toolUpdates', toolUpdates);
+    app.addHook('onReady', async () => toolUpdates.start());
+    app.addHook('onClose', async () => toolUpdates.stop());
   }
   if (nodeService && db) {
     // Disk quotas and automatic node GC (task 132).

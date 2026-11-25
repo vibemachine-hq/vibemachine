@@ -15,6 +15,8 @@ export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
 export const NOTIFICATION_CHANNELS = ['webpush', 'telegram'] as const;
 /** Run network policy (SPEC §17.26): `full` internet, `allowlist` (+ required endpoints), `none` (required only). */
 export const NETWORK_POLICIES = ['full', 'allowlist', 'none'] as const;
+/** Tool update policies (SPEC §17.30, task 279): install new versions, ask the owner, or leave it to them. */
+export const TOOL_POLICIES = ['auto', 'notify', 'manual'] as const;
 /** `run_as` values (task 139). */
 export const RUN_AS = ['user', 'root'] as const;
 export type NetworkPolicy = (typeof NETWORK_POLICIES)[number];
@@ -120,6 +122,14 @@ function build() {
         ),
       }),
     ),
+    /**
+     * Tool updates on nodes (SPEC §17.30, task 279): policy per tool (`auto` installs new versions, `notify` asks the
+     * owner in the inbox, `manual` only through `vibem tool update`) and how often nodes are checked.
+     */
+    tools: obj({
+      policy: z.record(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name'), z.enum(TOOL_POLICIES)),
+      check_interval_hours: z.number().positive().max(720),
+    }),
     /** MCP catalog names enabled per mode. */
     mcp: byMode(z.array(z.string().min(1))),
     /** Ports inside a run the owner may open through the tunnel (`/preview/<run>/<port>/`, SPEC §17.10, task 158). */
@@ -248,6 +258,7 @@ export const DEFAULT_CONFIG: Config = {
     test: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
     merge: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
   },
+  tools: { policy: { claude: 'auto', codex: 'auto' }, check_interval_hours: 24 },
   mcp: { dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] },
   preview: { ports: [3000, 4173, 5173, 8000, 8080] },
   gates: ['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write'],

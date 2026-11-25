@@ -472,6 +472,17 @@ export class NodeService {
   readonly autoDiskGc = (nodeId: string, input: Omit<NodeDiskGcMessage, 'type' | 'request_id'>) =>
     this.sendDiskGc(nodeId, input);
 
+  /** Throws 409 `node_unavailable` / `node_outdated` unless the node is connected with at least `minProto`. */
+  connectionCheck(nodeId: string, minProto: number, what: string): void {
+    this.connectionFor(nodeId, minProto, what);
+  }
+
+  /** Protocol of a connected, greeted node; null when it is not connected. */
+  protocolOf(nodeId: string): number | null {
+    const conn = this.connections.get(nodeId);
+    return conn?.greeted ? conn.proto : null;
+  }
+
   /** The connection of a greeted node of at least protocol `minProto`; 409 `node_unavailable` / `node_outdated`. */
   private connectionFor(nodeId: string, minProto: number, what: string): Connection {
     const conn = this.connections.get(nodeId);

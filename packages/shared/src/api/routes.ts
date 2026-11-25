@@ -1329,6 +1329,18 @@ export const routes = defineRoutes({
     params: NodeParams,
     response: NodeTools,
   },
+  checkNodeTools: {
+    method: 'POST',
+    path: '/nodes/:id/tools/check',
+    summary:
+      'Queue a tool_update job for the node now: compare each tool with the registry and act on tools.policy ' +
+      '(auto installs, notify asks in the inbox; task 279)',
+    tags: ['nodes'],
+    scopes: [O],
+    params: NodeParams,
+    response: JobAccepted,
+    status: 202,
+  },
   updateNodeTool: {
     method: 'POST',
     path: '/nodes/:id/tools/:name/update',
