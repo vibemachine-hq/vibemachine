@@ -1,4 +1,12 @@
-import { EVENT_TYPES, type ActivityEvent, type EventEnvelope, type EventType, type JsonObject } from '@vibem/shared';
+import {
+  EVENT_PAYLOADS,
+  EVENT_TYPES,
+  type ActivityEvent,
+  type EventEnvelope,
+  type EventPayloadRegistry,
+  type EventType,
+  type JsonObject,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { currentCorrelation } from '../observability/context.js';
 import { Redactor } from '../redact.js';
@@ -45,6 +53,7 @@ export function envelopeOf(row: ActivityEvent): EventEnvelope {
     type: (typed ? row.type : 'activity') as EventType,
     ...(row.project_id ? { project_id: row.project_id } : {}),
     data: typed ? row.data : row,
+    schema_version: row.schema_version ?? 1,
     ...(row.request_id ? { request_id: row.request_id } : {}),
     ...(row.trace_id ? { trace_id: row.trace_id } : {}),
   };
@@ -64,6 +73,8 @@ export interface EventBusOptions {
    * it `atomic()` only defers delivery (unit tests with a bare repository).
    */
   transaction?: <T>(fn: () => T) => T;
+  /** Payload schemas/versions (SPEC §17.22); default `EVENT_PAYLOADS`. */
+  payloads?: EventPayloadRegistry;
   now?: () => number;
   /** Summaries and data are redacted before they are stored or sent (vault values + token patterns, task 18). */
   redactor?: Redactor;
@@ -87,6 +98,7 @@ export class EventBus {
 
   private readonly redactor: Redactor;
   private readonly transaction: (<T>(fn: () => T) => T) | undefined;
+  readonly payloads: EventPayloadRegistry;
   /** Nesting depth of `atomic()` calls; events published inside wait in `pending` until depth 0 commits. */
   private depth = 0;
   private pending: EventEnvelope[] = [];
@@ -94,6 +106,7 @@ export class EventBus {
   constructor(opts: EventBusOptions) {
     this.repos = opts.repos;
     this.transaction = opts.transaction;
+    this.payloads = opts.payloads ?? EVENT_PAYLOADS;
     this.now = opts.now ?? Date.now;
     this.redactor = opts.redactor ?? new Redactor();
   }
@@ -117,12 +130,14 @@ export class EventBus {
         type: input.type as EventType,
         ...(input.project_id ? { project_id: input.project_id } : {}),
         data: input.data ?? {},
+        schema_version: 1,
       };
     } else {
       const ctx = currentCorrelation();
       const actorRun = /^run:([0-9A-Z]{26})$/.exec(input.actor)?.[1];
       const row = this.repos.events.append({
         ...input,
+        schema_version: this.payloads.versionOf(input.type),
         request_id: ctx?.request_id ?? null,
         trace_id: ctx?.trace_id ?? null,
         task_id: input.task_id ?? ctx?.task_id ?? null,

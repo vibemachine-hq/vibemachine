@@ -120,6 +120,7 @@ export interface EventInput {
   actor: string;
   summary?: string;
   data?: JsonObject;
+  schema_version?: number;
   request_id?: string | null;
   trace_id?: string | null;
   task_id?: string | null;
@@ -157,6 +158,7 @@ export function eventRepository({ db, newId, now }: RepoContext) {
           actor: input.actor,
           summary: input.summary ?? '',
           data: input.data ?? {},
+          schema_version: input.schema_version ?? 1,
           request_id: input.request_id ?? null,
           trace_id: input.trace_id ?? null,
           task_id: input.task_id ?? null,

@@ -35,6 +35,8 @@ export const EventEnvelope = named(
     type: EventType,
     project_id: Ulid.optional(),
     data: z.unknown(),
+    /** Version of the payload schema of `type` (SPEC §17.22); live-only events carry 1. */
+    schema_version: z.int().min(1).optional(),
     /** Request/trace that caused the event (SPEC §17.9), when it came from one. */
     request_id: z.string().optional(),
     trace_id: z.string().optional(),
@@ -56,6 +58,8 @@ export const ActivityEvent = named(
     actor: z.string(),
     summary: z.string(),
     data: JsonObject,
+    /** Payload schema version of `type` (SPEC §17.22). */
+    schema_version: z.int().min(1).optional(),
     /** Correlation (SPEC §17.9); null when the event did not come from a request / concern such an entity. */
     request_id: z.string().nullable().optional(),
     trace_id: z.string().nullable().optional(),

@@ -388,6 +388,8 @@ export const events = sqliteTable(
     actor: text('actor').notNull(),
     summary: text('summary').notNull().default(''),
     data: json<JsonObject>('data').notNull(),
+    /** Payload schema version of `type` (SPEC §17.22). */
+    schema_version: integer('schema_version').notNull().default(1),
     // Correlation (SPEC §17.9): the request/trace that caused the event and the entities it concerns.
     request_id: text('request_id'),
     trace_id: text('trace_id'),

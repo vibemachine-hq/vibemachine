@@ -204,7 +204,7 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | POST | /push/subscribe | O | — |
 
 ## WebSocket events
-`/api/v1/events?topics=…` — envelope `{seq, ts, type, project_id?, data}`. Types: `task.created|updated|deleted`,
+`/api/v1/events?topics=…` — envelope `{seq, ts, type, project_id?, data, schema_version, request_id?, trace_id?}`. Types: `task.created|updated|deleted`,
 `run.queued|started|event|ended`, `inbox.created|answered|resolved`, `node.heartbeat|status|device`,
 `account.state`, `memory.created`, `config.changed`, `prompt.changed`, `activity`. Clients resume with `since_seq`.
 - Query: `topics` (comma list of types or prefixes, e.g. `task,inbox.created`; unknown → 400; default all),
@@ -214,6 +214,10 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 - Durable events are rows of the activity log (`seq` = cursor); activity types outside the list arrive as
   `activity` with the whole log entry as `data`. `run.event` and `node.heartbeat` are live only and repeat the last
   durable `seq` (dedupe by seq only for durable types).
+- Payload schemas (SPEC §17.22): every stored event has `schema_version`; the payload of each type is a component
+  `<Type>EventV<n>` in `/openapi.json` (e.g. `TaskUpdatedEventV1`; registry `EVENT_PAYLOADS` in `@vibem/shared`).
+  A breaking change bumps the version and ships a conversion to the previous one for a release; durable consumers
+  (webhooks, automations) declare the versions they understand and get converted payloads.
 - Close codes: `4410` too far behind (> 10 000 events to replay) → reload state, reconnect without `since_seq`;
   `1013` slow consumer → reconnect with the last seq. The server pings every 30 s.
 

@@ -218,3 +218,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   project layer); an invalid stored layer falls back to the defaults instead of failing requests. Per-credential
   rate limits use `rate_limited` (existing code); run guards use the new `guard_exceeded`. Stopping a guarded run
   only marks it `stopped` here — the node runtime (M2) acts on that status.
+- 2026-11-25 (task 174): payload schemas are zod objects in `packages/shared/src/schemas/event-payloads.ts`
+  (`EVENT_PAYLOADS`), loose (extra fields allowed — additive changes keep the version), exported to OpenAPI. The
+  version is stamped by the bus (`events.schema_version`, migration 0007). Validation is enforced by a test that
+  drives the API and validates every stored event, not at runtime. Free-form activity types without a schema keep
+  version 1. `inbox.created` emitted by the guard now carries the item itself like the task service does.

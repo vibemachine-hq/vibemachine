@@ -15,6 +15,11 @@ export interface OutboxConsumer {
   filter?: EventFilter;
   /** Where a consumer without a stored cursor starts: `now` (default) skips history, `start` replays all. */
   from?: 'now' | 'start';
+  /**
+   * Payload versions the consumer understands, by event type (SPEC §17.22). Newer payloads are converted one version
+   * down; events that cannot be converted are reported via `onError` and skipped. Unlisted types arrive as stored.
+   */
+  versions?: Readonly<Record<string, number>>;
   handle(event: EventEnvelope): void | Promise<void>;
 }
 
@@ -94,6 +99,20 @@ export class OutboxDispatcher {
     return out;
   }
 
+  /** The envelope in the version the consumer asked for; undefined (reported) when it cannot be converted. */
+  private versioned(consumer: OutboxConsumer, row: ActivityEvent): EventEnvelope | undefined {
+    const want = consumer.versions?.[row.type];
+    const have = row.schema_version ?? 1;
+    if (want === undefined || want === have) return envelopeOf(row);
+    const data = this.opts.bus.payloads.convert(row.type, row.data, have, want);
+    if (data === undefined) {
+      const event = envelopeOf(row);
+      this.opts.onError?.(consumer.name, event, new Error(`${row.type} v${have} cannot be converted to v${want}`));
+      return undefined;
+    }
+    return envelopeOf({ ...row, data: data as ActivityEvent['data'], schema_version: want });
+  }
+
   private kick(name: string): void {
     const state = this.consumers.get(name);
     if (!state || this.stopped) return;
@@ -118,7 +137,12 @@ export class OutboxDispatcher {
       const rows = this.opts.repos.events.list({ after_seq: cursor, order: 'asc', limit: PAGE });
       for (const row of rows as ActivityEvent[]) {
         if (this.stopped) return;
-        const event = envelopeOf(row);
+        const event = this.versioned(consumer, row);
+        if (!event) {
+          cursor = row.seq;
+          cursors.set(consumer.name, cursor);
+          continue;
+        }
         if (!consumer.filter || matches(event, consumer.filter)) {
           try {
             await consumer.handle(event);

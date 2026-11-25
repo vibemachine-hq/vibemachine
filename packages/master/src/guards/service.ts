@@ -170,7 +170,7 @@ export class GuardService {
         actor: 'system',
         summary: item.title,
         run_id: runId,
-        data: { item } as unknown as JsonObject,
+        data: item as unknown as JsonObject,
       });
     };
     const tx = this.opts.transaction;

@@ -1,0 +1,149 @@
+/**
+ * Event payload schemas and versions (SPEC §17.22). Every outbox event carries `type` + `schema_version`; the
+ * payload (`data`) of each type is described here and published in the OpenAPI document (components
+ * `<Type>EventV<n>`), so webhook/automation consumers can rely on it. A breaking change bumps the version and adds
+ * a `downgrade` from the new to the previous version: consumers pinned to the previous version get converted
+ * payloads for one release.
+ */
+import { z } from 'zod';
+import { InboxItem } from './inbox.js';
+import { named } from './registry.js';
+import { Task } from './task.js';
+import { Run } from './run.js';
+import { Ulid } from './common.js';
+
+export interface EventPayloadVersion {
+  version: number;
+  schema: z.ZodType;
+}
+
+export interface EventPayloadDef {
+  type: string;
+  current: EventPayloadVersion;
+  /** The previous version and how to turn a current payload into it. */
+  previous?: EventPayloadVersion & { downgrade(payload: unknown): unknown };
+}
+
+export class EventPayloadRegistry {
+  private readonly defs = new Map<string, EventPayloadDef>();
+
+  define(def: EventPayloadDef): this {
+    if (this.defs.has(def.type)) throw new Error(`event type ${def.type} already defined`);
+    if (def.previous && def.previous.version !== def.current.version - 1) {
+      throw new Error(`${def.type}: previous version must be ${def.current.version - 1}`);
+    }
+    this.defs.set(def.type, def);
+    return this;
+  }
+
+  get(type: string): EventPayloadDef | undefined {
+    return this.defs.get(type);
+  }
+
+  types(): string[] {
+    return [...this.defs.keys()];
+  }
+
+  /** Current schema version of a type (1 for types without a definition). */
+  versionOf(type: string): number {
+    return this.defs.get(type)?.current.version ?? 1;
+  }
+
+  /** Validates a payload against `type`@`version`; unknown types/versions are errors. */
+  validate(type: string, version: number, payload: unknown): { ok: true } | { ok: false; error: string } {
+    const def = this.defs.get(type);
+    if (!def) return { ok: false, error: `no payload schema for event type ${type}` };
+    const v = def.current.version === version ? def.current : def.previous?.version === version ? def.previous : null;
+    if (!v) return { ok: false, error: `${type} has no schema version ${version}` };
+    const res = v.schema.safeParse(payload);
+    return res.success ? { ok: true } : { ok: false, error: res.error.issues.map((i) => i.message).join('; ') };
+  }
+
+  /**
+   * Payload of `type` converted from `from` to `to` (same version → unchanged; one step down → `downgrade`).
+   * Undefined when no conversion exists.
+   */
+  convert(type: string, payload: unknown, from: number, to: number): unknown {
+    if (from === to) return payload;
+    const def = this.defs.get(type);
+    if (def?.previous && def.current.version === from && def.previous.version === to) {
+      return def.previous.downgrade(payload);
+    }
+    return undefined;
+  }
+}
+
+const loose = z.looseObject;
+const v1 = (type: string, schema: z.ZodType): EventPayloadDef => {
+  const id = `${type
+    .split(/[._]/)
+    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+    .join('')}EventV1`;
+  return {
+    type,
+    current: { version: 1, schema: named(id, schema.clone(), `Payload of \`${type}\` events, version 1`) },
+  };
+};
+
+const TaskChange = loose({
+  task: Task,
+  fields: z.array(z.string()).optional(),
+  reverted: z.boolean().optional(),
+});
+const ProjectStatusChange = loose({ from: z.string(), to: z.string() });
+const NamedSecret = loose({ name: z.string() });
+const TokenMeta = loose({ id: Ulid, name: z.string(), scope: z.string() });
+
+/** Payload schemas of every event type the master emits. */
+export const EVENT_PAYLOADS = new EventPayloadRegistry()
+  .define(v1('task.created', TaskChange))
+  .define(v1('task.updated', TaskChange))
+  .define(v1('task.deleted', loose({ id: Ulid, key: z.string() })))
+  .define(v1('inbox.created', InboxItem))
+  .define(v1('inbox.resolved', InboxItem))
+  .define(
+    v1(
+      'project.created',
+      loose({
+        slug: z.string(),
+        key_prefix: z.string(),
+        repos: z.array(z.string()),
+        provisioned: z.array(z.string()),
+        template: z.string().nullable().optional(),
+      }),
+    ),
+  )
+  .define(
+    v1(
+      'project.updated',
+      loose({
+        fields: z.array(z.string()),
+        from: z.string().optional(),
+        to: z.string().optional(),
+        reverted: z.boolean().optional(),
+      }),
+    ),
+  )
+  .define(v1('project.paused', ProjectStatusChange))
+  .define(v1('project.resumed', ProjectStatusChange))
+  .define(v1('project.archived', ProjectStatusChange))
+  .define(v1('project.done', ProjectStatusChange))
+  .define(v1('milestone.updated', loose({ id: Ulid, fields: z.array(z.string()), reverted: z.boolean().optional() })))
+  .define(v1('milestone.deleted', loose({ id: Ulid })))
+  .define(v1('config.changed', loose({ reverted: z.boolean().optional() })))
+  .define(v1('secret.put', NamedSecret))
+  .define(v1('secret.deleted', NamedSecret))
+  .define(v1('token.created', TokenMeta))
+  .define(v1('token.revoked', TokenMeta))
+  .define(
+    v1(
+      'run.ended',
+      loose({
+        run: Run.nullable(),
+        reason: z.string(),
+        guard: z.string().optional(),
+        limit: z.number().optional(),
+        counts: z.record(z.string(), z.number()).optional(),
+      }),
+    ),
+  );
