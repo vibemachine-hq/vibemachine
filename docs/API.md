@@ -48,6 +48,12 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
   `POST /tokens` ignores the header (its response holds a one-time secret that is never stored). Typed client:
   `RequestOptions.idempotencyKey`, or `idempotencyKeys: 'auto'` (one random key per call); the CLI/MCP send one key
   per invocation and reuse it on their retries.
+- Guards (SPEC §17.19): every authenticated request takes a token from its credential's bucket
+  (`guards.rate.{run,controller,owner}`: `per_minute` refill, `burst` size) → **429 `rate_limited`** with
+  `Retry-After`. Run tokens also count per run: every request (`api_calls`), task creates (incl. bulk create ops),
+  inbox items, prompt edits and memory entries against `guards.run.<mode>` (`guards.controller` for controller/chat
+  runs); the first excess → **429 `guard_exceeded`** (`details: {guard, limit, count}`), the run is stopped
+  (`reason: guard`, its token dies) and a `blocked` inbox item lists the counts and the last requests.
 - Correlation (SPEC §17.9): every response carries `X-Request-Id` (a well-formed incoming one — `[A-Za-z0-9._:-]`,
   ≤ 128 chars — is kept, otherwise `req-<hex>`) and a W3C `traceparent` (the caller's trace id is continued when
   its `traceparent` is valid, with the master's own span id). Log lines carry `request_id`, `trace_id` and, where

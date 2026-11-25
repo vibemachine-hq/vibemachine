@@ -213,3 +213,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   version before the actor's first change in the range, deletes tasks/milestones the actor created, and skips
   entities changed by someone else afterwards or deleted; it previews by default. Retention: `history.purge()`
   exists; the configurable schedule arrives with the config API (task 17) and jobs (task 172).
+- 2026-11-25 (task 171): guard and rate counters live in memory (a master restart gives running runs a fresh
+  allowance; runs stay bounded by `max_run_minutes`). Limits come from the effective config (defaults → global →
+  project layer); an invalid stored layer falls back to the defaults instead of failing requests. Per-credential
+  rate limits use `rate_limited` (existing code); run guards use the new `guard_exceeded`. Stopping a guarded run
+  only marks it `stopped` here — the node runtime (M2) acts on that status.

@@ -15,6 +15,8 @@ export const ERROR_CODES = [
   /** `Idempotency-Key` reused with a different request (422, SPEC §17.2). */
   'idempotency_mismatch',
   'rate_limited',
+  /** A run exceeded a runaway guard (429, SPEC §17.19); the run is stopped. */
+  'guard_exceeded',
   'internal',
   'unavailable',
 ] as const;

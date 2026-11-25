@@ -328,6 +328,10 @@ context: { dynamic_budget_tokens: 6000 }   # §6.3 dynamic prompt budget
 schedule: { work_windows: [], quiet_hours: "23:00-08:00" }
 notifications: { channels: [webpush], urgent_bypass_quiet: true, digest: "08:30" }
 cluster: { max_parallel_runs: 2, slice_hours: 4 }
+guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
+  run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100 } },
+  controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },
+  rate: { run: { per_minute: 300, burst: 60 }, controller: { per_minute: 1200, burst: 200 }, owner: { per_minute: 6000, burst: 1000 } } }
 ```
 Merge rules: objects merge key by key; arrays and label maps (`placement.*.require|prefer`) are replaced whole;
 `null` replaces (e.g. removes a budget). Keys are strict: unknown keys are validation errors with their dotted path.

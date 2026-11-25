@@ -1,0 +1,192 @@
+/**
+ * Runaway guards and per-credential rate limits (SPEC §17.19). Checked by `registerRoute` before every handler:
+ * - rate: a token bucket per credential (`per_minute` refill, `burst` capacity) → `429 rate_limited` + Retry-After;
+ * - run guards: per run, counts of API calls and of creating actions (tasks, inbox items, prompt edits, memory
+ *   entries) against the effective config → `429 guard_exceeded`; the first excess stops the run (reason `guard`)
+ *   and files a `blocked` inbox item with the counts and the last requests.
+ * Counters are in memory: a master restart gives running runs a fresh allowance (acceptable; runs are bounded by
+ * `max_run_minutes` too).
+ */
+import { DEFAULT_CONFIG, resolveConfig, type Config, type JsonObject } from '@vibem/shared';
+import type { Principal } from '../auth/routes.js';
+import type { Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+
+export const GUARD_KINDS = ['api_calls', 'tasks_created', 'inbox_items', 'prompt_edits', 'memory_entries'] as const;
+export type GuardKind = (typeof GUARD_KINDS)[number];
+
+/** Which operations count against which guard (besides `api_calls`, which counts every request). */
+const COUNTED: Record<string, (body: unknown) => Partial<Record<GuardKind, number>>> = {
+  createTask: () => ({ tasks_created: 1 }),
+  bulkTasks: (body) => ({
+    tasks_created: ((body as { ops?: { op?: string }[] } | undefined)?.ops ?? []).filter((o) => o?.op === 'create')
+      .length,
+  }),
+  createInboxItem: () => ({ inbox_items: 1 }),
+  createMemory: () => ({ memory_entries: 1 }),
+  putPrompt: () => ({ prompt_edits: 1 }),
+  updatePrompt: () => ({ prompt_edits: 1 }),
+};
+
+const SAMPLES = 10;
+
+interface RunCounters {
+  counts: Record<GuardKind, number>;
+  samples: string[];
+  tripped: boolean;
+}
+
+interface Bucket {
+  tokens: number;
+  at: number;
+}
+
+export interface GuardServiceOptions {
+  repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'inbox'>;
+  events?: EventBus;
+  transaction?: <T>(fn: () => T) => T;
+  now?: () => number;
+}
+
+export class GuardService {
+  private readonly runs = new Map<string, RunCounters>();
+  private readonly buckets = new Map<string, Bucket>();
+  private readonly now: () => number;
+
+  constructor(private readonly opts: GuardServiceOptions) {
+    this.now = opts.now ?? Date.now;
+  }
+
+  /** Effective guard config for a project (defaults → global → project layer). */
+  private config(projectId?: string): Config['guards'] {
+    try {
+      const global = this.opts.repos.config.get()?.data;
+      const project = projectId ? this.opts.repos.projects.get(projectId)?.config_overrides : undefined;
+      return resolveConfig({
+        ...(global ? { global } : {}),
+        ...(project ? { project: project as JsonObject } : {}),
+      }).config.guards;
+    } catch {
+      // An invalid stored layer must not open the floodgates nor lock everyone out: fall back to the defaults.
+      return DEFAULT_CONFIG.guards;
+    }
+  }
+
+  /** Throws 429 when the caller is over its rate or (for runs) over a guard. */
+  check(principal: Principal | null, operationId: string, method: string, route: string, body: unknown): void {
+    if (!principal) return;
+    const grant = principal.grant;
+    const guards = this.config(grant.kind === 'run' ? grant.project : undefined);
+    const cls = grant.kind === 'run' ? 'run' : grant.kind === 'controller' ? 'controller' : 'owner';
+    if (grant.kind === 'run' || grant.kind === 'controller' || grant.kind === 'owner') {
+      this.rate(principal.via === 'token' ? `token:${principal.token.id}` : 'owner', guards.rate[cls]);
+    }
+    if (grant.kind === 'run') this.runGuard(grant.run, grant.project, guards, operationId, `${method} ${route}`, body);
+  }
+
+  private rate(key: string, { per_minute, burst }: { per_minute: number; burst: number }): void {
+    const now = this.now();
+    const b = this.buckets.get(key) ?? { tokens: burst, at: now };
+    b.tokens = Math.min(burst, b.tokens + ((now - b.at) / 60_000) * per_minute);
+    b.at = now;
+    this.buckets.set(key, b);
+    if (b.tokens < 1) {
+      const retry = Math.max(1, Math.ceil(((1 - b.tokens) / per_minute) * 60));
+      throw new HttpError(429, 'rate_limited', `rate limit: ${per_minute} requests/minute (burst ${burst})`, {
+        retry_after_s: retry,
+      });
+    }
+    b.tokens -= 1;
+  }
+
+  private runGuard(
+    runId: string,
+    projectId: string,
+    guards: Config['guards'],
+    operationId: string,
+    sample: string,
+    body: unknown,
+  ): void {
+    const run = this.opts.repos.runs.get(runId);
+    if (!run) return;
+    const limits = run.mode === 'controller' || run.mode === 'chat' ? guards.controller : guards.run[run.mode];
+    let c = this.runs.get(runId);
+    if (!c) {
+      c = {
+        counts: { api_calls: 0, tasks_created: 0, inbox_items: 0, prompt_edits: 0, memory_entries: 0 },
+        samples: [],
+        tripped: false,
+      };
+      this.runs.set(runId, c);
+    }
+    const add: Partial<Record<GuardKind, number>> = { api_calls: 1, ...(COUNTED[operationId]?.(body) ?? {}) };
+    c.samples.push(`${new Date(this.now()).toISOString()} ${sample}`);
+    if (c.samples.length > SAMPLES) c.samples.shift();
+    const over = GUARD_KINDS.find((k) => c.counts[k] + (add[k] ?? 0) > limits[k]);
+    if (over) {
+      if (!c.tripped) {
+        c.tripped = true;
+        this.trip(runId, projectId, over, limits[over], c);
+      }
+      throw new HttpError(429, 'guard_exceeded', `run guard ${over} exceeded (limit ${limits[over]})`, {
+        guard: over,
+        limit: limits[over],
+        count: c.counts[over],
+      });
+    }
+    for (const k of GUARD_KINDS) c.counts[k] += add[k] ?? 0;
+  }
+
+  /** Stops the run (reason `guard`) and explains it in the inbox, atomically with the events. */
+  private trip(runId: string, projectId: string, guard: GuardKind, limit: number, c: RunCounters): void {
+    const work = () => {
+      const run = this.opts.repos.runs.update(runId, {
+        status: 'stopped',
+        reason: 'guard',
+        ended_at: new Date(this.now()).toISOString(),
+      });
+      const counts = GUARD_KINDS.map((k) => `${k}: ${c.counts[k]}`).join(', ');
+      const item = this.opts.repos.inbox.create({
+        project_id: projectId,
+        type: 'blocked',
+        title: `Run stopped by the ${guard} guard (limit ${limit})`,
+        context: `The run exceeded its ${guard} guard and was stopped.\n\nCounts: ${counts}\n\nLast requests:\n${c.samples.join('\n')}`,
+        urgency: 'normal',
+        run_id: runId,
+        created_by: 'system',
+      });
+      this.opts.events?.publish({
+        type: 'run.ended',
+        project_id: projectId,
+        actor: 'system',
+        summary: `run stopped: ${guard} guard exceeded (limit ${limit})`,
+        run_id: runId,
+        data: { run: run ?? null, reason: 'guard', guard, limit, counts: { ...c.counts } } as unknown as JsonObject,
+      });
+      this.opts.events?.publish({
+        type: 'inbox.created',
+        project_id: projectId,
+        actor: 'system',
+        summary: item.title,
+        run_id: runId,
+        data: { item } as unknown as JsonObject,
+      });
+    };
+    const tx = this.opts.transaction;
+    const atomic = () => (tx ? tx(work) : work());
+    if (this.opts.events) this.opts.events.atomic(atomic);
+    else atomic();
+  }
+
+  /** Current counts of a run (tests, run page). */
+  counts(runId: string): Record<GuardKind, number> | undefined {
+    const c = this.runs.get(runId);
+    return c && { ...c.counts };
+  }
+
+  /** Drops a finished run's counters. */
+  forget(runId: string): void {
+    this.runs.delete(runId);
+  }
+}

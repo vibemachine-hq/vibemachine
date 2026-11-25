@@ -121,6 +121,7 @@ export function registerRoute<R extends RouteDef>(
       const lazyTarget = () => (target ??= resolveTarget(route, raw, deps.repos));
       authorize(request.principal?.grant ?? null, route, lazyTarget, { invalidToken: request.invalidToken });
       annotateRequest(request.principal, lazyTarget());
+      request.server.guards?.check(request.principal, route.operationId, route.method, route.path, request.body);
       const ifMatch = parseIfMatch(request.headers['if-match']);
       const idem = idempotencyContext(route, request, raw, deps);
       if (idem?.replay) {

@@ -72,6 +72,8 @@ export function installErrorHandlers(app: FastifyInstance): void {
       if (err.code === 'version_conflict' && Number.isInteger(current?.version)) {
         reply.header('etag', `"${String(current?.version)}"`);
       }
+      const retry = (err.details as { retry_after_s?: unknown } | undefined)?.retry_after_s;
+      if (err.statusCode === 429 && typeof retry === 'number') reply.header('retry-after', String(retry));
       return reply.status(err.statusCode).send(errorBody(err.code, err.message, err.details));
     }
     const fe = err as FastifyError;

@@ -30,6 +30,7 @@ import { HttpError, installErrorHandlers } from './errors.js';
 import type { ExtensionRegistry } from '@vibem/shared';
 import { registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import type { GitProvider } from './git/index.js';
+import { GuardService } from './guards/index.js';
 import { HistoryService } from './history/index.js';
 import { ProjectService } from './projects/index.js';
 import {
@@ -72,6 +73,8 @@ declare module 'fastify' {
     git: GitProvider;
     /** Extension implementations by kind and name (SPEC §17.4). */
     extensions: ExtensionRegistry;
+    /** Runaway guards and rate limits (SPEC §17.19); undefined without a database. */
+    guards: GuardService | undefined;
     /** Durable outbox consumers (SPEC §17.3); undefined without a database. Started on ready, stopped on close. */
     outbox: OutboxDispatcher | undefined;
   }
@@ -162,6 +165,12 @@ export async function buildApp({
         })
       : undefined;
   app.decorate('outbox', outbox);
+  app.decorate(
+    'guards',
+    db
+      ? new GuardService({ repos: db.repos, transaction: db.transaction, now, ...(bus ? { events: bus } : {}) })
+      : undefined,
+  );
   if (outbox) {
     app.addHook('onReady', async () => outbox.start());
     app.addHook('onClose', async () => outbox.stop());

@@ -31,6 +31,16 @@ function build() {
     max_run_minutes: z.number().int().positive(),
   });
   const labels = z.record(z.string(), z.string());
+  const count = z.number().int().positive();
+  /** Runaway guards per run (SPEC §17.19): most of each action a single run may take. */
+  const guardLimits = obj({
+    api_calls: count,
+    tasks_created: count,
+    inbox_items: count,
+    prompt_edits: count,
+    memory_entries: count,
+  });
+  const rate = obj({ per_minute: count, burst: count });
 
   return obj({
     modes: byMode(runProfile),
@@ -79,6 +89,14 @@ function build() {
       digest: z.string().regex(HHMM, 'expected HH:MM').nullable(),
     }),
     cluster: obj({ max_parallel_runs: z.number().int().positive(), slice_hours: z.number().positive() }),
+    guards: obj({
+      /** Work runs by mode. */
+      run: byMode(guardLimits),
+      /** Controller and chat runs (higher limits). */
+      controller: guardLimits,
+      /** Requests per minute (token bucket) per credential class; the owner only against floods. */
+      rate: obj({ run: rate, controller: rate, owner: rate }),
+    }),
   });
 }
 
@@ -140,4 +158,17 @@ export const DEFAULT_CONFIG: Config = {
   schedule: { work_windows: [], quiet_hours: '23:00-08:00' },
   notifications: { channels: ['webpush'], urgent_bypass_quiet: true, digest: '08:30' },
   cluster: { max_parallel_runs: 2, slice_hours: 4 },
+  guards: {
+    run: {
+      dev: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100 },
+      test: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 5, memory_entries: 100 },
+      merge: { api_calls: 1000, tasks_created: 10, inbox_items: 5, prompt_edits: 10, memory_entries: 30 },
+    },
+    controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },
+    rate: {
+      run: { per_minute: 300, burst: 60 },
+      controller: { per_minute: 1200, burst: 200 },
+      owner: { per_minute: 6000, burst: 1000 },
+    },
+  },
 };
