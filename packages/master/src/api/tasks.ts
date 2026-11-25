@@ -1,0 +1,64 @@
+import { routes, type TaskAction } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { HttpError } from '../errors.js';
+import type { TaskService } from '../tasks/index.js';
+import { actorOf } from './actor.js';
+import { registerRoute, type RegisterDeps, type RouteCall } from './register.js';
+
+type ActionRoute = (typeof routes)[
+  | 'startTask'
+  | 'reviewTask'
+  | 'verifyTask'
+  | 'completeTask'
+  | 'rejectTask'
+  | 'blockTask'
+  | 'reopenTask'
+  | 'cancelTask'];
+
+/** Tasks API (API.md "Tasks and milestones"): CRUD, status actions per role, handoff, assumptions, bulk. */
+export function registerTaskRoutes(api: FastifyInstance, deps: RegisterDeps, service: TaskService): void {
+  const project = (ref: string) => {
+    const p = deps.repos.projects.resolve(ref);
+    if (!p) throw HttpError.notFound('project not found');
+    return p;
+  };
+  const who = (principal: RouteCall<typeof routes.getTask>['principal']) =>
+    service.actorFor(principal?.grant ?? null, actorOf(principal));
+
+  registerRoute(api, routes.listTasks, deps, ({ params, query }) => ({
+    items: service.list(project(params.id).id, query),
+  }));
+  registerRoute(api, routes.createTask, deps, ({ params, body, principal }) =>
+    service.create(project(params.id).id, body, who(principal)),
+  );
+  registerRoute(api, routes.getTask, deps, ({ params }) => service.load(params.id));
+  registerRoute(api, routes.updateTask, deps, ({ params, body, principal }) =>
+    service.update(service.load(params.id), body, who(principal)),
+  );
+  registerRoute(api, routes.deleteTask, deps, ({ params, principal }) => {
+    service.delete(service.load(params.id), who(principal));
+    return { ok: true as const };
+  });
+
+  const action = (route: ActionRoute, name: TaskAction) =>
+    registerRoute<ActionRoute>(api, route, deps, ({ params, body, principal }) =>
+      service.act(service.load(params.id), name, who(principal), body.note),
+    );
+  action(routes.startTask, 'start');
+  action(routes.reviewTask, 'review');
+  action(routes.verifyTask, 'verify');
+  action(routes.completeTask, 'done');
+  action(routes.rejectTask, 'reject');
+  action(routes.blockTask, 'block');
+  action(routes.reopenTask, 'reopen');
+  action(routes.cancelTask, 'cancel');
+  registerRoute(api, routes.writeHandoff, deps, ({ params, body, principal }) =>
+    service.handoff(service.load(params.id), body.text, who(principal)),
+  );
+  registerRoute(api, routes.addAssumption, deps, ({ params, body, principal }) =>
+    service.addAssumption(service.load(params.id), body.text, who(principal)),
+  );
+  registerRoute(api, routes.bulkTasks, deps, ({ body, principal }) =>
+    service.bulk(body.ops, principal?.grant ?? null, who(principal)),
+  );
+}

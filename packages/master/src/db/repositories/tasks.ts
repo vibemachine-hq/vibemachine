@@ -165,6 +165,21 @@ export function taskRepository({ db, newId, now }: RepoContext) {
       return row && toTask(row);
     },
 
+    /** Tasks (any project) whose `depends_on` contains `id`. */
+    dependents(id: string): Task[] {
+      return db
+        .select()
+        .from(tasks)
+        .where(sql`EXISTS (SELECT 1 FROM json_each(${tasks.depends_on}) WHERE json_each.value = ${id})`)
+        .all()
+        .map(toTask);
+    },
+
+    /** Direct subtasks of `id`. */
+    children(id: string): Task[] {
+      return db.select().from(tasks).where(eq(tasks.parent_id, id)).all().map(toTask);
+    },
+
     /** Subtasks keep existing with `parent_id = null`. The key number is not reused. */
     delete(id: string): boolean {
       return db.delete(tasks).where(eq(tasks.id, id)).run().changes > 0;

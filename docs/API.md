@@ -69,6 +69,21 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 
 ¹ Dev runs: start, review, block, handoff. Test runs: verify, done, reject. Owner/controller: all.
 
+- Status actions (SPEC §4.3): `start` ready → in_progress · `review` in_progress → review · `verify` review → done
+  (or → verified + `approval` inbox item when `owner_review`) · `done` review|verified → done (test runs only from
+  review without `owner_review`; owner/controller from any open status) · `reject` review|verified → ready,
+  attempts+1, note becomes the handoff; at `max_attempts` → blocked + `blocked` inbox item · `block` → blocked +
+  `blocked` inbox item (note = context) · `reopen` any other status (incl. backlog) → ready · `cancel` open → cancelled.
+  Illegal move → 409 `invalid_transition`; action not allowed for the run's mode → 403 (merge/chat runs act like dev
+  runs). Run-created tasks get `source: agent` (test runs: `test`); only the owner may set `source: owner`.
+- `depends_on` may reference tasks of any project (no self-dependency, no cycles → 400); `parent_id` and
+  `milestone_id` must belong to the same project. Deleting a task removes it from other tasks' `depends_on` and
+  detaches its subtasks; keys are never reused.
+- `POST /tasks/bulk` (≤ 1000 ops): ops run in order and independently (`results[i].ok`, `error.code`); a create op
+  may carry `ref` (alias, e.g. an external id) that other ops in the request use as `id`, `depends_on` or
+  `parent_id`; dependencies on aliases created later are applied after all ops. Project controllers only reach their
+  project (others → `not_found` per op).
+
 ## Runs
 | Method | Path | Scopes | CLI |
 |---|---|---|---|

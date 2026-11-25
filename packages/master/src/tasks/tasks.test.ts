@@ -1,0 +1,350 @@
+import { readFileSync } from 'node:fs';
+import type { ActivityEvent, InboxItem, Project, Task, TaskBulkResult } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+
+let mdb: MasterDatabase;
+let app: FastifyInstance;
+let tokens: TokenService;
+let owner: string;
+let project: Project;
+
+beforeEach(async () => {
+  mdb = memoryDb();
+  tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  project = mdb.repos.projects.create({ slug: 'sync-music', name: 'Sync Music' });
+  app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db: mdb, tokens });
+});
+afterEach(async () => {
+  await app.close();
+  mdb.close();
+});
+
+type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+async function call<T = Record<string, unknown>>(method: Method, url: string, payload?: object, bearer = owner) {
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers: { authorization: `Bearer ${bearer}` },
+    ...(payload ? { payload } : {}),
+  });
+  return { status: res.statusCode, body: res.json() as T };
+}
+const add = async (payload: object, bearer = owner, slug = 'sync-music') => {
+  const r = await call<Task>('POST', `/projects/${slug}/tasks`, payload, bearer);
+  expect(r.status, JSON.stringify(r.body)).toBe(201);
+  return r.body;
+};
+const act = (key: string, action: string, bearer = owner, note?: string) =>
+  call<Task & { error?: { code: string } }>('POST', `/tasks/${key}/${action}`, note ? { note } : {}, bearer);
+function runToken(mode: 'dev' | 'test' | 'merge', projectId = project.id) {
+  const run = mdb.repos.runs.create({ project_id: projectId, mode, provider: 'claude', model: 'm', effort: 'low' });
+  return tokens.create({ scope: `run:${run.id}` }).secret;
+}
+const events = () => mdb.repos.events.list({ order: 'asc' }) as ActivityEvent[];
+
+describe('tasks CRUD (task 19)', () => {
+  it('creates with keys, defaults, deps by key, parent and milestone; reads by key or id', async () => {
+    const m = mdb.repos.milestones.create({ project_id: project.id, key: 'M1', title: 'Core' });
+    const a = await add({ title: 'First', acceptance: ['works'], labels: [' api ', 'api', ''] });
+    expect(a).toMatchObject({
+      key: 'SM-1',
+      status: 'ready',
+      source: 'owner',
+      created_by: 'owner',
+      priority: 2,
+      type: 'feature',
+      labels: ['api'],
+      attempts: 0,
+      max_attempts: 3,
+    });
+    const b = await add({
+      title: 'Second',
+      depends_on: ['SM-1'],
+      parent_id: a.id,
+      milestone_id: m.id,
+      status: 'backlog',
+    });
+    expect(b).toMatchObject({
+      key: 'SM-2',
+      depends_on: [a.id],
+      parent_id: a.id,
+      milestone_id: m.id,
+      status: 'backlog',
+    });
+    expect((await call('GET', '/tasks/SM-2')).body).toMatchObject({ id: b.id });
+    expect((await call('GET', `/tasks/${b.id}`)).body).toMatchObject({ key: 'SM-2' });
+    expect((await call('GET', '/tasks/SM-99')).status).toBe(404);
+    expect(events().map((e) => e.type)).toEqual(['task.created', 'task.created']);
+    expect(events()[0]?.data).toMatchObject({ task: { key: 'SM-1' } });
+  });
+
+  it('validates deps, parents, milestones, source and cycles', async () => {
+    const other = mdb.repos.projects.create({ slug: 'other', name: 'Other' });
+    const foreign = await add({ title: 'Foreign' }, owner, 'other');
+    const a = await add({ title: 'A' });
+    // Cross-project dependencies are allowed; a parent must be in the same project.
+    expect((await add({ title: 'X', depends_on: [foreign.key] })).depends_on).toEqual([foreign.id]);
+    const otherM = mdb.repos.milestones.create({ project_id: other.id, key: 'M1', title: 'x' });
+    for (const payload of [
+      { title: 'Y', depends_on: ['SM-404'] },
+      { title: 'Y', parent_id: foreign.id },
+      { title: 'Y', milestone_id: otherM.id },
+      { title: 'Y', status: 'done' },
+      { title: 'Y', priority: 9 },
+      { title: '' },
+    ]) {
+      expect((await call('POST', '/projects/sync-music/tasks', payload)).status, JSON.stringify(payload)).toBe(400);
+    }
+    const b = await add({ title: 'B', depends_on: [a.key] });
+    expect((await call('PATCH', `/tasks/${a.key}`, { depends_on: [b.key] })).status).toBe(400);
+    expect((await call('PATCH', `/tasks/${a.key}`, { depends_on: [a.key] })).status).toBe(400);
+    expect((await call('PATCH', `/tasks/${a.key}`, { parent_id: a.key })).status).toBe(400);
+    const c = await add({ title: 'C', parent_id: a.id });
+    expect((await call('PATCH', `/tasks/${a.key}`, { parent_id: c.key })).status).toBe(400);
+    // Agents cannot pretend to be the owner.
+    const dev = runToken('dev');
+    expect((await call('POST', '/projects/sync-music/tasks', { title: 'Z', source: 'owner' }, dev)).status).toBe(400);
+    expect(await add({ title: 'Z' }, dev)).toMatchObject({
+      source: 'agent',
+      created_by: expect.stringMatching(/^run:/),
+    });
+    expect(await add({ title: 'T' }, runToken('test'))).toMatchObject({ source: 'test' });
+  });
+
+  it('patches fields (not status) and deletes, cleaning dependencies and children', async () => {
+    const a = await add({ title: 'A' });
+    const b = await add({ title: 'B', depends_on: [a.key], parent_id: a.key });
+    const patched = await call<Task>('PATCH', `/tasks/${a.key}`, {
+      title: 'A2',
+      priority: 0,
+      status: 'done',
+      labels: ['x'],
+    });
+    expect(patched.body).toMatchObject({ title: 'A2', priority: 0, status: 'ready', labels: ['x'] });
+    expect((await call('DELETE', `/tasks/${a.key}`)).status).toBe(200);
+    expect((await call('GET', `/tasks/${a.key}`)).status).toBe(404);
+    expect((await call('GET', `/tasks/${b.key}`)).body).toMatchObject({ depends_on: [], parent_id: null });
+    // Keys are never reused.
+    expect((await add({ title: 'C' })).key).toBe('SM-3');
+    expect(events().map((e) => e.type)).toContain('task.deleted');
+    expect((await call('DELETE', `/tasks/${b.key}`, undefined, runToken('dev'))).status).toBe(403);
+  });
+
+  it('filters by status, source, mode, milestone, label and q', async () => {
+    const m = mdb.repos.milestones.create({ project_id: project.id, key: 'M2', title: 'Two' });
+    await add({ title: 'Login page', labels: ['ui'], mode: 'dev' });
+    await add({ title: 'API tokens', description: 'scoped login tokens', milestone_id: m.id, status: 'backlog' });
+    await add({ title: 'Verify', mode: 'test' }, runToken('dev'));
+    const keys = async (q: string) =>
+      (await call<{ items: Task[] }>('GET', `/projects/sync-music/tasks${q}`)).body.items.map((t) => t.key);
+    expect(await keys('')).toEqual(['SM-1', 'SM-2', 'SM-3']);
+    expect(await keys('?status=backlog')).toEqual(['SM-2']);
+    expect(await keys('?source=agent')).toEqual(['SM-3']);
+    expect(await keys('?mode=test')).toEqual(['SM-3']);
+    expect(await keys('?milestone=M2')).toEqual(['SM-2']);
+    expect(await keys(`?milestone=${m.id}`)).toEqual(['SM-2']);
+    expect(await keys('?milestone=M9')).toEqual([]);
+    expect(await keys('?label=ui')).toEqual(['SM-1']);
+    expect(await keys('?q=LOGIN')).toEqual(['SM-1', 'SM-2']);
+    expect(await keys('?q=sm-3')).toEqual(['SM-3']);
+    expect((await call('GET', '/projects/sync-music/tasks?status=nope')).status).toBe(400);
+  });
+});
+
+describe('task status machine (task 19)', () => {
+  it('walks the happy path: ready → in_progress → review → done (dev run, test run)', async () => {
+    const t = await add({ title: 'Feature' });
+    const dev = runToken('dev');
+    const test = runToken('test');
+    const started = await act(t.key, 'start', dev);
+    expect(started.body).toMatchObject({ status: 'in_progress', started_at: expect.any(String) });
+    expect((await act(t.key, 'review', dev)).body.status).toBe('review');
+    // Dev runs never set done; test runs cannot start.
+    expect((await act(t.key, 'done', dev)).status).toBe(403);
+    expect((await act(t.key, 'start', test)).status).toBe(403);
+    const done = await act(t.key, 'verify', test);
+    expect(done.body).toMatchObject({ status: 'done', done_at: expect.any(String) });
+    const upd = events().filter((e) => e.type === 'task.updated');
+    expect(upd.map((e) => [e.data.from, e.data.to])).toEqual([
+      ['ready', 'in_progress'],
+      ['in_progress', 'review'],
+      ['review', 'done'],
+    ]);
+  });
+
+  it('owner_review: verify → verified + approval inbox item; only the owner closes it', async () => {
+    const t = await add({ title: 'Needs review', owner_review: true });
+    const dev = runToken('dev');
+    const test = runToken('test');
+    await act(t.key, 'start', dev);
+    await act(t.key, 'review', dev);
+    expect((await act(t.key, 'done', test)).status).toBe(409);
+    const verified = await act(t.key, 'verify', test, 'all acceptance criteria pass');
+    expect(verified.body.status).toBe('verified');
+    const items = mdb.repos.inbox.list({ project_id: project.id }) as InboxItem[];
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ type: 'approval', task_ids: [t.id], context: 'all acceptance criteria pass' });
+    expect(events().some((e) => e.type === 'inbox.created')).toBe(true);
+    expect((await act(t.key, 'done', test)).status).toBe(409);
+    expect((await act(t.key, 'done')).body.status).toBe('done');
+  });
+
+  it('reject → ready with attempts+1 and the note as handoff; max_attempts → blocked + inbox item', async () => {
+    const t = await add({ title: 'Flaky', max_attempts: 2 });
+    const dev = runToken('dev');
+    const test = runToken('test');
+    const cycle = async (note: string) => {
+      await act(t.key, 'start', dev);
+      await act(t.key, 'review', dev);
+      return act(t.key, 'reject', test, note);
+    };
+    const r1 = await cycle('button misaligned');
+    expect(r1.body).toMatchObject({ status: 'ready', attempts: 1, handoff: 'Rejected (attempt 1): button misaligned' });
+    const r2 = await cycle('still broken');
+    expect(r2.body).toMatchObject({ status: 'blocked', attempts: 2 });
+    const items = mdb.repos.inbox.list({ project_id: project.id }) as InboxItem[];
+    expect(items).toMatchObject([{ type: 'blocked', blocking: true, task_ids: [t.id] }]);
+    expect(items[0]?.context).toMatch(/Rejected 2 times.*still broken/);
+    expect((await act(t.key, 'reopen')).body).toMatchObject({ status: 'ready', attempts: 2 });
+  });
+
+  it('rejects illegal transitions with 409 and role-forbidden actions with 403', async () => {
+    const t = await add({ title: 'T' });
+    const dev = runToken('dev');
+    const merge = runToken('merge');
+    const illegal: [string, string][] = [
+      ['review', 'ready'],
+      ['verify', 'ready'],
+      ['reject', 'ready'],
+    ];
+    for (const [action, from] of illegal) {
+      const r = await act(t.key, action);
+      expect(r.status, `${action} from ${from}`).toBe(409);
+      expect(r.body.error?.code).toBe('invalid_transition');
+    }
+    expect((await act(t.key, 'start', merge)).body.status).toBe('in_progress');
+    expect((await act(t.key, 'start', dev)).status).toBe(409);
+    for (const action of ['verify', 'done', 'reject', 'reopen', 'cancel']) {
+      expect((await act(t.key, action, dev)).status, action).toBe(403);
+    }
+    expect((await act(t.key, 'block', dev, 'need API key')).body.status).toBe('blocked');
+    expect((await act(t.key, 'start')).status).toBe(409);
+    expect((await act(t.key, 'cancel')).body.status).toBe('cancelled');
+    expect((await act(t.key, 'cancel')).status).toBe(409);
+    expect((await act(t.key, 'done')).status).toBe(409);
+    expect((await act(t.key, 'reopen')).body).toMatchObject({ status: 'ready', done_at: null });
+    // Owner may close any open task directly; backlog → ready via reopen.
+    const b = await add({ title: 'Idea', status: 'backlog' });
+    expect((await act(b.key, 'start')).status).toBe(409);
+    expect((await act(b.key, 'reopen')).body.status).toBe('ready');
+    expect((await act(b.key, 'done')).body.status).toBe('done');
+  });
+
+  it('handoff replaces, assumptions append; scopes per API.md', async () => {
+    const t = await add({ title: 'T' });
+    const dev = runToken('dev');
+    await call('POST', `/tasks/${t.key}/handoff`, { text: 'first' }, dev);
+    const h = await call<Task>('POST', `/tasks/${t.key}/handoff`, { text: 'second' }, dev);
+    expect(h.body.handoff).toBe('second');
+    await call('POST', `/tasks/${t.key}/assumptions`, { text: 'uses port 3100' }, dev);
+    const a = await call<Task>('POST', `/tasks/${t.key}/assumptions`, { text: 'English UI' }, dev);
+    expect(a.body.assumptions).toEqual(['uses port 3100', 'English UI']);
+    expect((await call('POST', `/tasks/${t.key}/assumptions`, { text: 'x' })).status).toBe(403);
+    expect((await call('POST', `/tasks/${t.key}/handoff`, { text: '' }, dev)).status).toBe(400);
+  });
+
+  it('confines project controllers and runs to their project', async () => {
+    const other = mdb.repos.projects.create({ slug: 'other', name: 'Other' });
+    const foreign = await add({ title: 'Foreign' }, owner, 'other');
+    const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+    const dev = runToken('dev');
+    expect((await call('GET', '/projects/other/tasks', undefined, ctl)).status).toBe(403);
+    expect((await call('GET', `/tasks/${foreign.key}`, undefined, dev)).status).toBe(403);
+    expect((await act(foreign.key, 'cancel', ctl)).status).toBe(403);
+    expect((await call('POST', '/projects/other/tasks', { title: 'x' }, dev)).status).toBe(403);
+    const otherDev = runToken('dev', other.id);
+    expect((await act(foreign.key, 'start', otherDev)).body.status).toBe('in_progress');
+  });
+});
+
+describe('POST /tasks/bulk (task 19)', () => {
+  it('applies ops independently with per-op results and aliases', async () => {
+    const res = await call<TaskBulkResult>('POST', '/tasks/bulk', {
+      ops: [
+        { op: 'create', project_id: project.id, ref: 'ext-1', task: { title: 'One' } },
+        { op: 'create', project_id: project.id, ref: 'ext-2', task: { title: 'Two', depends_on: ['ext-1'] } },
+        { op: 'update', id: 'ext-2', patch: { priority: 0 } },
+        { op: 'action', id: 'SM-1', action: 'start' },
+        { op: 'action', id: 'SM-1', action: 'verify' },
+        { op: 'delete', id: 'SM-404' },
+        { op: 'create', project_id: project.id, task: { title: 'Three', depends_on: ['ext-3'] } },
+        { op: 'create', project_id: project.id, ref: 'ext-3', task: { title: 'Four' } },
+      ],
+    });
+    expect(res.status).toBe(200);
+    const r = res.body.results;
+    expect(r.map((x) => x.ok)).toEqual([true, true, true, true, false, false, true, true]);
+    expect(r[1]?.task?.depends_on).toEqual([r[0]?.task?.id]);
+    expect(r[2]?.task?.priority).toBe(0);
+    expect(r[4]?.error?.code).toBe('invalid_transition');
+    expect(r[5]?.error?.code).toBe('not_found');
+    // Forward reference resolved after all ops.
+    expect(r[6]?.task?.depends_on).toEqual([r[7]?.task?.id]);
+  });
+
+  it('confines a project controller to its project', async () => {
+    const other = mdb.repos.projects.create({ slug: 'other', name: 'Other' });
+    const foreign = await add({ title: 'Foreign' }, owner, 'other');
+    const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+    const res = await call<TaskBulkResult>(
+      'POST',
+      '/tasks/bulk',
+      {
+        ops: [
+          { op: 'create', project_id: other.id, task: { title: 'x' } },
+          { op: 'delete', id: foreign.key },
+          { op: 'create', project_id: project.id, task: { title: 'mine' } },
+        ],
+      },
+      ctl,
+    );
+    expect(res.body.results.map((x) => [x.ok, x.error?.code])).toEqual([
+      [false, 'not_found'],
+      [false, 'not_found'],
+      [true, undefined],
+    ]);
+    expect((await call('GET', `/tasks/${foreign.key}`)).status).toBe(200);
+    expect((await call('POST', '/tasks/bulk', { ops: [] })).status).toBe(400);
+    expect((await call('POST', '/tasks/bulk', { ops: [{ op: 'delete', id: 'x' }] }, runToken('dev'))).status).toBe(403);
+  });
+
+  it('imports the VibeMachine backlog (docs/tasks.yaml) with dependencies', async () => {
+    const imp = mdb.repos.projects.create({ slug: 'vibe-import', name: 'Vibe Import', key_prefix: 'IMP' });
+    const fixture = JSON.parse(
+      readFileSync(new URL('../../test/fixtures/tasks-yaml-import.json', import.meta.url), 'utf8'),
+    ) as { ops: { ref: string; task: { title: string; depends_on?: string[] } }[] };
+    const ops = fixture.ops.map((o) => ({ op: 'create', project_id: imp.id, ref: o.ref, task: o.task }));
+    const res = await call<TaskBulkResult>('POST', '/tasks/bulk', { ops });
+    expect(res.status).toBe(200);
+    const failed = res.body.results.filter((r) => !r.ok);
+    expect(failed).toEqual([]);
+    const tasks = mdb.repos.tasks.list(imp.id);
+    expect(tasks).toHaveLength(fixture.ops.length);
+    const byRef = new Map(fixture.ops.map((o, i) => [o.ref, res.body.results[i]?.task as Task]));
+    for (const o of fixture.ops) {
+      const t = byRef.get(o.ref) as Task;
+      expect(t.title).toBe(o.task.title);
+      const want = (o.task.depends_on ?? []).map((d) => byRef.get(d)?.id).sort();
+      expect([...(mdb.repos.tasks.get(t.id)?.depends_on ?? [])].sort(), o.ref).toEqual(want);
+    }
+    expect(tasks.filter((t) => t.status === 'backlog').length).toBeGreaterThan(0);
+  });
+});

@@ -132,3 +132,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   back. Without a configured git provider projects are still created (empty remotes) so the master is usable
   stand-alone; repos can get remotes later via `PATCH /projects/:id/repos/:repo` (task 16). The workspace repo is
   seeded through Gitea's contents API, so the master needs no git binary (DECISIONS task 7).
+- 2026-11-25 (task 19): task status rules beyond SPEC §4.3 — `reopen` also moves `backlog` → `ready` (no separate
+  action); owner/controller `done` works from any open status; merge and chat runs follow the dev-run action set;
+  test runs cannot `done` a task with `owner_review` (they `verify`, the owner approves). `require_test_verification:
+  false` is not honoured yet (needs the config API, task 17). Bulk ops are not atomic (per-op results) so a large
+  import reports exactly which items failed.

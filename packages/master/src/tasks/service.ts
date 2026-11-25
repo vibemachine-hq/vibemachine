@@ -1,0 +1,484 @@
+import type {
+  InboxItem,
+  RunMode,
+  Task,
+  TaskAction,
+  TaskBulkOp,
+  TaskBulkResult,
+  TaskCreate,
+  TaskListQuery,
+  TaskPatch,
+  TaskStatus,
+} from '@vibem/shared';
+import { projectRestriction } from '../auth/authorize.js';
+import type { Grant } from '../auth/tokens.js';
+import type { MasterDatabase, Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/bus.js';
+
+type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | 'inbox'>;
+
+export interface TaskServiceOptions {
+  db: Pick<MasterDatabase, 'transaction'> & { repos: Repos };
+  events?: EventBus;
+}
+
+/** Who acts on a task: the owner, a controller, or a run (with its mode, SPEC §4.3 role rules). */
+export type TaskActor =
+  | { kind: 'owner'; actor: string }
+  | { kind: 'controller'; actor: string }
+  | { kind: 'run'; actor: string; runId: string; mode: RunMode };
+
+/** Actions a run may take, by run mode (API.md footnote 1). Owner/controller: all. */
+const RUN_ACTIONS: Record<'dev' | 'test', readonly TaskAction[]> = {
+  dev: ['start', 'review', 'block'],
+  test: ['verify', 'done', 'reject'],
+};
+
+/** Source statuses each action accepts (SPEC §4.3 status machine). */
+const FROM: Record<TaskAction, readonly TaskStatus[]> = {
+  start: ['ready'],
+  review: ['in_progress'],
+  verify: ['review'],
+  done: ['review', 'verified'],
+  reject: ['review', 'verified'],
+  block: ['backlog', 'ready', 'in_progress', 'review', 'verified', 'waiting'],
+  reopen: ['backlog', 'in_progress', 'review', 'verified', 'done', 'blocked', 'waiting', 'cancelled'],
+  cancel: ['backlog', 'ready', 'in_progress', 'review', 'verified', 'blocked', 'waiting'],
+};
+
+/** Owners and controllers may also close a task from any open status. */
+const OWNER_DONE_FROM: readonly TaskStatus[] = [
+  'backlog',
+  'ready',
+  'in_progress',
+  'review',
+  'verified',
+  'blocked',
+  'waiting',
+];
+
+type ParsedCreate = TaskCreate & { title: string };
+
+/**
+ * Tasks (SPEC §4.3): CRUD with dependency/parent/milestone validation, the status machine with role rules,
+ * attempts → blocked, handoff, assumptions, bulk operations. Every change is a `task.*` event.
+ */
+export class TaskService {
+  constructor(private readonly opts: TaskServiceOptions) {}
+
+  private get repos(): Repos {
+    return this.opts.db.repos;
+  }
+
+  /** Maps a request grant to a task actor (run tokens carry their run's mode). */
+  actorFor(grant: Grant | null, actor: string): TaskActor {
+    if (grant?.kind === 'run') {
+      const run = this.repos.runs.get(grant.run);
+      if (!run) throw new HttpError(403, 'forbidden', 'run not found');
+      return { kind: 'run', actor, runId: run.id, mode: run.mode };
+    }
+    if (grant?.kind === 'controller') return { kind: 'controller', actor };
+    return { kind: 'owner', actor };
+  }
+
+  list(projectId: string, query: TaskListQuery): Task[] {
+    let milestoneId: string | undefined;
+    if (query.milestone) {
+      const m = this.repos.milestones
+        .list(projectId)
+        .find((x) => x.id === query.milestone || x.key === query.milestone);
+      if (!m) return [];
+      milestoneId = m.id;
+    }
+    let items = this.repos.tasks.list(projectId, {
+      ...(query.status ? { status: query.status } : {}),
+      ...(query.mode ? { mode: query.mode } : {}),
+      ...(milestoneId ? { milestone_id: milestoneId } : {}),
+      ...(query.source ? { source: query.source } : {}),
+    });
+    if (query.label) items = items.filter((t) => t.labels.includes(query.label as string));
+    if (query.q) {
+      const q = query.q.toLowerCase();
+      items = items.filter(
+        (t) =>
+          t.key.toLowerCase() === q || t.title.toLowerCase().includes(q) || t.description.toLowerCase().includes(q),
+      );
+    }
+    return items;
+  }
+
+  /** Path lookup by ULID or key; 404 when missing. */
+  load(ref: string): Task {
+    const task = this.repos.tasks.resolve(ref);
+    if (!task) throw HttpError.notFound('task not found');
+    return task;
+  }
+
+  create(projectId: string, input: ParsedCreate, who: TaskActor, aliases?: Map<string, string>): Task {
+    const source = input.source ?? defaultSource(who);
+    if (who.kind !== 'owner' && source === 'owner') {
+      throw new HttpError(400, 'validation_failed', 'only the owner can create tasks with source "owner"');
+    }
+    const task = this.opts.db.transaction(() => {
+      const depends_on = this.resolveDeps(projectId, input.depends_on ?? [], undefined, aliases);
+      const parent_id = this.resolveParent(projectId, input.parent_id ?? null, undefined, aliases);
+      const milestone_id = this.checkMilestone(projectId, input.milestone_id ?? null);
+      return this.repos.tasks.create({
+        project_id: projectId,
+        title: input.title,
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.acceptance ? { acceptance: input.acceptance } : {}),
+        ...(input.type ? { type: input.type } : {}),
+        ...(input.status ? { status: input.status } : {}),
+        source,
+        ...(input.priority !== undefined ? { priority: input.priority } : {}),
+        milestone_id,
+        parent_id,
+        depends_on,
+        ...(input.labels ? { labels: normLabels(input.labels) } : {}),
+        ...(input.mode ? { mode: input.mode } : {}),
+        ...(input.requirements ? { requirements: input.requirements } : {}),
+        ...(input.model_override ? { model_override: input.model_override } : {}),
+        ...(input.owner_review !== undefined ? { owner_review: input.owner_review } : {}),
+        ...(input.max_attempts !== undefined ? { max_attempts: input.max_attempts } : {}),
+        created_by: who.actor,
+      });
+    });
+    this.publish('task.created', task, who, `${task.key} created: ${task.title}`);
+    return task;
+  }
+
+  update(task: Task, patch: TaskPatch, who: TaskActor, aliases?: Map<string, string>): Task {
+    const updated = this.opts.db.transaction(() => {
+      const values: Parameters<Repos['tasks']['update']>[1] = {};
+      for (const k of ['title', 'description', 'acceptance', 'type', 'priority', 'mode', 'requirements'] as const) {
+        if (patch[k] !== undefined) (values as Record<string, unknown>)[k] = patch[k];
+      }
+      if (patch.model_override !== undefined) values.model_override = patch.model_override;
+      if (patch.owner_review !== undefined) values.owner_review = patch.owner_review;
+      if (patch.max_attempts !== undefined) values.max_attempts = patch.max_attempts;
+      if (patch.labels !== undefined) values.labels = normLabels(patch.labels);
+      if (patch.depends_on !== undefined) {
+        values.depends_on = this.resolveDeps(task.project_id, patch.depends_on, task.id, aliases);
+      }
+      if (patch.parent_id !== undefined) {
+        values.parent_id = this.resolveParent(task.project_id, patch.parent_id, task.id, aliases);
+      }
+      if (patch.milestone_id !== undefined)
+        values.milestone_id = this.checkMilestone(task.project_id, patch.milestone_id);
+      return this.repos.tasks.update(task.id, values) ?? task;
+    });
+    const fields = Object.keys(patch).filter((k) => patch[k as keyof TaskPatch] !== undefined);
+    if (fields.length > 0) {
+      this.publish('task.updated', updated, who, `${task.key} updated (${fields.join(', ')})`, { fields });
+    }
+    return updated;
+  }
+
+  delete(task: Task, who: TaskActor): void {
+    this.opts.db.transaction(() => {
+      // Drop the task from other tasks' dependencies (they may live in other projects).
+      for (const t of this.repos.tasks.dependents(task.id)) {
+        this.repos.tasks.update(t.id, { depends_on: t.depends_on.filter((d) => d !== task.id) });
+      }
+      for (const child of this.repos.tasks.children(task.id)) this.repos.tasks.update(child.id, { parent_id: null });
+      this.repos.tasks.delete(task.id);
+    });
+    this.opts.events?.publish({
+      type: 'task.deleted',
+      project_id: task.project_id,
+      actor: who.actor,
+      summary: `${task.key} deleted: ${task.title}`,
+      data: { id: task.id, key: task.key },
+    });
+  }
+
+  /** Status action (SPEC §4.3). Throws 403 for actions the caller's role may not take, 409 for illegal moves. */
+  act(task: Task, action: TaskAction, who: TaskActor, note?: string): Task {
+    if (who.kind === 'run') {
+      const allowed = RUN_ACTIONS[who.mode === 'test' ? 'test' : 'dev'];
+      if (!allowed.includes(action)) {
+        throw new HttpError(403, 'forbidden', `a ${who.mode} run cannot ${action} a task`, { action, mode: who.mode });
+      }
+    }
+    const from = task.status;
+    const privileged = who.kind !== 'run';
+    const legal = action === 'done' && privileged ? OWNER_DONE_FROM : FROM[action];
+    if (!legal.includes(from)) {
+      throw new HttpError(409, 'invalid_transition', `cannot ${action} a task that is ${from}`, { from, action });
+    }
+    if (action === 'done' && !privileged && (from === 'verified' || task.owner_review)) {
+      throw new HttpError(409, 'invalid_transition', `${task.key} needs owner review: use verify`, { from, action });
+    }
+
+    const now = new Date().toISOString();
+    const created: InboxItem[] = [];
+    const updated =
+      this.opts.db.transaction(() => {
+        const repos = this.repos;
+        switch (action) {
+          case 'start':
+            return repos.tasks.update(task.id, {
+              status: 'in_progress',
+              started_at: task.started_at ?? now,
+              waiting_on: null,
+            });
+          case 'review':
+            return repos.tasks.update(task.id, { status: 'review' });
+          case 'verify': {
+            if (!task.owner_review) return repos.tasks.update(task.id, { status: 'done', done_at: now });
+            created.push(
+              repos.inbox.create({
+                project_id: task.project_id,
+                type: 'approval',
+                title: `Approve ${task.key}: ${task.title}`.slice(0, 200),
+                context: note ?? 'The test run verified the acceptance criteria; owner review is required.',
+                options: [
+                  { key: 'approve', label: 'Approve (done)' },
+                  { key: 'reject', label: 'Reject (back to ready)' },
+                ],
+                default_option: 'approve',
+                task_ids: [task.id],
+                ...(who.kind === 'run' ? { run_id: who.runId } : {}),
+                created_by: who.actor,
+              }),
+            );
+            return repos.tasks.update(task.id, { status: 'verified' });
+          }
+          case 'done':
+            return repos.tasks.update(task.id, { status: 'done', done_at: now, waiting_on: null });
+          case 'reject': {
+            const attempts = task.attempts + 1;
+            const handoff = note ? `Rejected (attempt ${attempts}): ${note}` : task.handoff;
+            if (attempts >= task.max_attempts) {
+              created.push(
+                this.blockedItem(
+                  task,
+                  who,
+                  `Rejected ${attempts} times (max ${task.max_attempts}).${note ? ` Last rejection: ${note}` : ''}`,
+                ),
+              );
+              return repos.tasks.update(task.id, { status: 'blocked', attempts, handoff });
+            }
+            return repos.tasks.update(task.id, { status: 'ready', attempts, handoff });
+          }
+          case 'block':
+            created.push(this.blockedItem(task, who, note ?? 'Blocked without a note.'));
+            return repos.tasks.update(task.id, { status: 'blocked' });
+          case 'reopen':
+            return repos.tasks.update(task.id, { status: 'ready', done_at: null, waiting_on: null });
+          case 'cancel':
+            return repos.tasks.update(task.id, { status: 'cancelled', waiting_on: null });
+        }
+      }) ?? task;
+
+    this.publish('task.updated', updated, who, `${task.key}: ${from} → ${updated.status} (${action})`, {
+      action,
+      from,
+      to: updated.status,
+      ...(note ? { note } : {}),
+    });
+    for (const item of created) {
+      this.opts.events?.publish({
+        type: 'inbox.created',
+        project_id: item.project_id,
+        actor: who.actor,
+        summary: item.title,
+        data: item,
+      });
+    }
+    return updated;
+  }
+
+  handoff(task: Task, text: string, who: TaskActor): Task {
+    const updated = this.repos.tasks.update(task.id, { handoff: text }) ?? task;
+    this.publish('task.updated', updated, who, `${task.key}: handoff written`, { fields: ['handoff'] });
+    return updated;
+  }
+
+  addAssumption(task: Task, text: string, who: TaskActor): Task {
+    const updated = this.repos.tasks.update(task.id, { assumptions: [...task.assumptions, text] }) ?? task;
+    this.publish('task.updated', updated, who, `${task.key}: assumption recorded`, { fields: ['assumptions'] });
+    return updated;
+  }
+
+  /**
+   * Bulk operations, applied in order and independently (one failing op does not undo the others). Create ops may
+   * carry a `ref` alias; later ops can use it in `depends_on`, `parent_id` or `id` (imports of external backlogs).
+   */
+  bulk(ops: (TaskBulkOp & { ref?: string })[], grant: Grant | null, who: TaskActor): TaskBulkResult {
+    const own = grant ? projectRestriction(grant) : null;
+    const aliases = new Map<string, string>();
+    const results: TaskBulkResult['results'] = [];
+    // Dependencies on aliases created later in the request are applied after all ops (forward references).
+    const pending = new Set(ops.flatMap((op) => (op.op === 'create' && op.ref ? [op.ref] : [])));
+    const deferred: { index: number; taskId: string; refs: string[] }[] = [];
+    ops.forEach((op, index) => {
+      try {
+        const confine = (projectId: string) => {
+          if (own !== null && projectId !== own) {
+            throw new HttpError(403, 'forbidden', 'this token is confined to another project');
+          }
+        };
+        const target = (ref: string) => {
+          const task = this.repos.tasks.resolve(aliases.get(ref) ?? ref);
+          if (!task || (own !== null && task.project_id !== own)) throw HttpError.notFound(`task not found: ${ref}`);
+          return task;
+        };
+        let task: Task | undefined;
+        switch (op.op) {
+          case 'create': {
+            const project = this.repos.projects.get(op.project_id);
+            if (!project || (own !== null && project.id !== own)) throw HttpError.notFound('project not found');
+            confine(project.id);
+            const deps = op.task.depends_on ?? [];
+            const later = deps.filter((d) => pending.has(d) && !aliases.has(d));
+            const input = { ...op.task, depends_on: deps.filter((d) => !later.includes(d)) } as ParsedCreate;
+            task = this.create(project.id, input, who, aliases);
+            if (op.ref) {
+              aliases.set(op.ref, task.id);
+              pending.delete(op.ref);
+            }
+            if (later.length > 0) deferred.push({ index, taskId: task.id, refs: later });
+            break;
+          }
+          case 'update':
+            task = this.update(target(op.id), op.patch as TaskPatch, who, aliases);
+            break;
+          case 'delete':
+            this.delete(target(op.id), who);
+            break;
+          case 'action':
+            task = this.act(target(op.id), op.action, who, op.note);
+            break;
+        }
+        results.push({ index, ok: true, ...(task ? { task } : {}) });
+      } catch (err) {
+        if (!(err instanceof HttpError)) throw err;
+        results.push({ index, ok: false, error: { code: err.code, message: err.message } });
+      }
+    });
+    for (const d of deferred) {
+      const result = results[d.index];
+      const task = this.repos.tasks.get(d.taskId);
+      if (!result || !task) continue;
+      try {
+        const updated = this.update(task, { depends_on: [...task.depends_on, ...d.refs] }, who, aliases);
+        results[d.index] = { ...result, task: updated };
+      } catch (err) {
+        if (!(err instanceof HttpError)) throw err;
+        results[d.index] = { index: d.index, ok: false, task, error: { code: err.code, message: err.message } };
+      }
+    }
+    return { results };
+  }
+
+  private blockedItem(task: Task, who: TaskActor, context: string): InboxItem {
+    return this.repos.inbox.create({
+      project_id: task.project_id,
+      type: 'blocked',
+      title: `${task.key} is blocked: ${task.title}`.slice(0, 200),
+      context,
+      blocking: true,
+      task_ids: [task.id],
+      ...(who.kind === 'run' ? { run_id: who.runId } : {}),
+      created_by: who.actor,
+    });
+  }
+
+  private resolveRef(ref: string, aliases?: Map<string, string>): Task | undefined {
+    return this.repos.tasks.resolve(aliases?.get(ref) ?? ref);
+  }
+
+  /** Dependency refs → ids (any project); rejects unknown refs, self-dependencies and cycles. */
+  private resolveDeps(projectId: string, refs: string[], selfId?: string, aliases?: Map<string, string>): string[] {
+    void projectId;
+    const ids: string[] = [];
+    for (const ref of refs) {
+      const dep = this.resolveRef(ref, aliases);
+      if (!dep) throw new HttpError(400, 'validation_failed', `unknown dependency ${ref.slice(0, 64)}`);
+      if (dep.id === selfId) throw new HttpError(400, 'validation_failed', 'a task cannot depend on itself');
+      if (!ids.includes(dep.id)) ids.push(dep.id);
+    }
+    if (selfId && ids.length > 0 && this.reaches(ids, selfId)) {
+      throw new HttpError(400, 'validation_failed', 'dependencies would form a cycle');
+    }
+    return ids;
+  }
+
+  /** Whether `target` is reachable from `start` along depends_on edges. */
+  private reaches(start: string[], target: string): boolean {
+    const seen = new Set<string>();
+    let frontier = start;
+    while (frontier.length > 0) {
+      if (frontier.includes(target)) return true;
+      frontier.forEach((id) => seen.add(id));
+      frontier = this.repos.tasks
+        .getMany(frontier)
+        .flatMap((t) => t.depends_on)
+        .filter((id) => !seen.has(id));
+    }
+    return false;
+  }
+
+  /** Parent must be a task of the same project, and not the task itself or one of its descendants. */
+  private resolveParent(
+    projectId: string,
+    ref: string | null,
+    selfId?: string,
+    aliases?: Map<string, string>,
+  ): string | null {
+    if (ref === null) return null;
+    const parent = this.resolveRef(ref, aliases);
+    if (!parent || parent.project_id !== projectId) {
+      throw new HttpError(400, 'validation_failed', `parent ${ref.slice(0, 64)} is not a task of this project`);
+    }
+    if (selfId) {
+      for (
+        let cur: Task | undefined = parent;
+        cur;
+        cur = cur.parent_id ? this.repos.tasks.get(cur.parent_id) : undefined
+      ) {
+        if (cur.id === selfId) throw new HttpError(400, 'validation_failed', 'parent would form a cycle');
+      }
+    }
+    return parent.id;
+  }
+
+  private checkMilestone(projectId: string, id: string | null): string | null {
+    if (id === null) return null;
+    const m = this.repos.milestones.get(id);
+    if (!m || m.project_id !== projectId) {
+      throw new HttpError(400, 'validation_failed', 'milestone is not part of this project');
+    }
+    return m.id;
+  }
+
+  private publish(
+    type: 'task.created' | 'task.updated',
+    task: Task,
+    who: TaskActor,
+    summary: string,
+    extra = {},
+  ): void {
+    this.opts.events?.publish({
+      type,
+      project_id: task.project_id,
+      actor: who.actor,
+      summary,
+      data: { task, ...extra },
+    });
+  }
+}
+
+function defaultSource(who: TaskActor): string {
+  if (who.kind === 'owner') return 'owner';
+  if (who.kind === 'controller') return 'controller';
+  return who.mode === 'test' ? 'test' : 'agent';
+}
+
+/** Trimmed, non-empty, unique labels. */
+function normLabels(labels: string[]): string[] {
+  return [...new Set(labels.map((l) => l.trim()).filter(Boolean))];
+}

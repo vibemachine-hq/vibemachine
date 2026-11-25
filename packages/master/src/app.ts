@@ -19,6 +19,7 @@ import { randomBytes } from 'node:crypto';
 import { registerActivityRoutes } from './api/activity.js';
 import { registerProjectRoutes } from './api/projects.js';
 import { registerSecretRoutes } from './api/secrets.js';
+import { registerTaskRoutes } from './api/tasks.js';
 import { registerTokenRoutes } from './api/tokens.js';
 import { AuthService, BrowserGuard, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase } from './db/index.js';
@@ -28,6 +29,7 @@ import { installErrorHandlers } from './errors.js';
 import { createGitProvider, type GitProvider } from './git/index.js';
 import { ProjectService } from './projects/index.js';
 import { Redactor, redactUrl } from './redact.js';
+import { TaskService } from './tasks/index.js';
 import { SecretVault } from './secrets/index.js';
 
 export interface AppDeps {
@@ -107,6 +109,7 @@ export async function buildApp({
       if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService, bus);
       if (db) registerActivityRoutes(api, { repos: db.repos });
       if (db && projectService) registerProjectRoutes(api, { repos: db.repos }, projectService);
+      if (db) registerTaskRoutes(api, { repos: db.repos }, new TaskService({ db, ...(bus ? { events: bus } : {}) }));
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
       api.get('/health', async (): Promise<Health> => ({

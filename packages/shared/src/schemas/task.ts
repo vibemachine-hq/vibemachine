@@ -182,19 +182,41 @@ export type TaskListQuery = z.input<typeof TaskListQuery>;
 export const TaskNextQuery = z.object({ mode: z.enum(['dev', 'test']).optional() });
 export type TaskNextQuery = z.input<typeof TaskNextQuery>;
 
+/** Task ref inside a bulk request: a ULID, a key, or a `ref` alias of an earlier/later create op. */
+const BulkRef = NonEmptyString.max(64);
+const BulkTaskCreate = TaskCreate.extend({
+  parent_id: BulkRef.nullable().optional(),
+  depends_on: z.array(BulkRef).optional(),
+});
+const BulkTaskPatch = TaskPatch.extend({
+  parent_id: BulkRef.nullable().optional(),
+  depends_on: z.array(BulkRef).optional(),
+});
+
 /** `POST /tasks/bulk` operations. Creates carry the target project (the path has none). */
 export const TaskBulkOp = named(
   'TaskBulkOp',
   z.discriminatedUnion('op', [
-    z.object({ op: z.literal('create'), project_id: Ulid, task: TaskCreate }),
-    z.object({ op: z.literal('update'), id: TaskRef, patch: TaskPatch }),
-    z.object({ op: z.literal('delete'), id: TaskRef }),
-    z.object({ op: z.literal('action'), id: TaskRef, action: TaskAction, note: z.string().optional() }),
+    z.object({
+      op: z.literal('create'),
+      project_id: Ulid,
+      /** Client alias (e.g. an external id like `VM-15`) later ops of the same request may use as a task ref. */
+      ref: z.string().trim().min(1).max(64).optional(),
+      task: BulkTaskCreate,
+    }),
+    z.object({ op: z.literal('update'), id: BulkRef, patch: BulkTaskPatch }),
+    z.object({ op: z.literal('delete'), id: BulkRef }),
+    z.object({ op: z.literal('action'), id: BulkRef, action: TaskAction, note: BodyText.optional() }),
   ]),
 );
 export type TaskBulkOp = z.input<typeof TaskBulkOp>;
 
-export const TaskBulkRequest = named('TaskBulkRequest', z.object({ ops: z.array(TaskBulkOp).min(1) }));
+/** At most this many operations per bulk request. */
+export const TASK_BULK_MAX = 1000;
+export const TaskBulkRequest = named(
+  'TaskBulkRequest',
+  z.object({ ops: z.array(TaskBulkOp).min(1).max(TASK_BULK_MAX) }),
+);
 export type TaskBulkRequest = z.input<typeof TaskBulkRequest>;
 
 export const TaskBulkResult = named(
