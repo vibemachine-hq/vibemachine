@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { DockerRuntime } from '../src/docker/runtime.js';
-import { containerToolInstaller } from '../src/tools.js';
+import { NodeDataDir } from '../src/data-dir.js';
+import { containerToolInstaller, npmRegistry, ToolManager } from '../src/tools.js';
 
 const enabled = process.env.VIBEM_IT_DOCKER === '1';
 let tmp: string | undefined;
@@ -32,4 +33,35 @@ describe.skipIf(!enabled)('containerToolInstaller against Docker (task 211)', ()
     expect((await installer.smoke(dir, 'prettier')).trim()).toBe('3.3.3');
     await expect(installer.install('prettier', '0.0.0-does-not-exist', dir)).rejects.toThrow(/exit 1/);
   });
+});
+
+describe.skipIf(!enabled)('provider CLI on first use (task 259)', () => {
+  it(
+    'a fresh node data dir gets codex from the npm registry, smoke-tested and current; the second run reuses it',
+    {
+      timeout: 600_000,
+    },
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), 'vibem-tools-first-'));
+      try {
+        const data = new NodeDataDir(join(root, 'node'), { homes: [join(root, 'home')] });
+        await data.init();
+        const tools = new ToolManager({
+          dataDir: data,
+          registry: npmRegistry(),
+          installer: containerToolInstaller({
+            runtime: new DockerRuntime(),
+            image: 'vibemachine-run:dev',
+            user: `${process.getuid!()}:${process.getgid!()}`,
+          }),
+        });
+        const latest = await npmRegistry().latest('@openai/codex');
+        expect(await tools.ensureCurrent('codex')).toBe(latest);
+        expect(await data.currentTool('codex')).toBe(latest);
+        expect(await tools.ensureCurrent('codex')).toBeNull();
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });
