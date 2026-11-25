@@ -51,7 +51,7 @@ export const LIST_OPTIONS: Record<string, OptionSpec> = {
   limit: { type: 'string', short: 'n', value: '<n>', description: 'items per page (1-500)' },
   cursor: { type: 'string', value: '<cursor>', description: 'continue after a previous page' },
   all: { type: 'boolean', description: 'follow next_cursor and print every page' },
-  fields: { type: 'string', value: '<a,b>', description: 'only these fields (with --json)' },
+  fields: { type: 'string', value: '<a,b>', description: 'only these fields, in this order (a,b)' },
   filter: {
     type: 'string',
     multiple: true,
@@ -105,8 +105,12 @@ export function parseCommand(cmd: Command, rest: readonly string[]): Parsed {
       strict: true,
     });
   } catch (err) {
+    // `--help` wins over every other mistake on the line (an agent asks for help to learn the options).
+    if (wantsHelp(rest)) return { command: cmd, values: { help: true }, args: {} };
     throw new UsageError((err as Error).message.replace(/\. To specify a positional.*$/s, ''), cmd);
   }
+  // Help needs no arguments: `vibem project new --help` shows the help instead of "missing <name>".
+  if (parsed.values.help === true) return { command: cmd, values: parsed.values as Parsed['values'], args: {} };
   const positionals = [...parsed.positionals];
   const args: Record<string, string | string[] | undefined> = {};
   for (const spec of cmd.args ?? []) {
@@ -123,6 +127,12 @@ export function parseCommand(cmd: Command, rest: readonly string[]): Parsed {
   }
   if (positionals.length > 0) throw new UsageError(`unexpected argument ${positionals[0]}`, cmd);
   return { command: cmd, values: parsed.values as Parsed['values'], args };
+}
+
+/** `-h`/`--help` among the options (before a `--` terminator). */
+function wantsHelp(rest: readonly string[]): boolean {
+  const end = rest.indexOf('--');
+  return (end < 0 ? rest : rest.slice(0, end)).some((a) => a === '--help' || a === '-h');
 }
 
 export function usageOf(cmd: Command): string {

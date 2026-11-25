@@ -11,7 +11,7 @@ import {
 } from '@vibem/shared';
 import { UsageError, type Command } from './command.js';
 import type { CliIO } from './io.js';
-import { json } from './output.js';
+import { json, oneLine } from './output.js';
 import type { Settings } from './settings.js';
 
 type Values = Record<string, string | boolean | string[] | undefined>;
@@ -166,11 +166,29 @@ export class Context {
     if (this.json) {
       this.io.out(json({ items, next_cursor: next }));
     } else {
-      for (const item of items) this.io.out(format(item));
+      // With --fields the items are partial: print exactly the chosen fields instead of the compact format.
+      const fields = this.str('fields')
+        ?.split(',')
+        .map((f) => f.trim())
+        .filter((f) => f !== '');
+      const print = fields && fields.length > 0 ? (item: T) => fieldsLine(item, fields) : format;
+      for (const item of items) this.io.out(print(item));
       if (next) this.io.err(`more: --cursor ${next}`);
     }
     return items;
   }
+}
+
+/** The chosen fields of an item, in the given order, two spaces apart (`-` for a missing or null value). */
+export function fieldsLine(item: unknown, fields: readonly string[]): string {
+  const rec = (item ?? {}) as Record<string, unknown>;
+  return fields
+    .map((f) => {
+      const v = rec[f];
+      if (v === undefined || v === null || v === '') return '-';
+      return oneLine(typeof v === 'object' ? JSON.stringify(v) : v);
+    })
+    .join('  ');
 }
 
 /** Human error lines for an API error (validation paths, current version on conflicts, auth hints). */

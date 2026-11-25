@@ -134,16 +134,28 @@ describe('vibem token / secret', () => {
 
 // Bugs found by testing session 2026-11-25 #10.
 describe('list --fields and --help (tasks 200, 202)', () => {
-  it.fails('--fields prints only the chosen fields, without "undefined" (task 200)', async () => {
+  it('--fields prints only the chosen fields, without "undefined" (task 200)', async () => {
     await vibem(['project', 'new', 'Fields Proj']);
     const ls = await vibem(['project', 'ls', '--fields', 'slug,status']);
     expect(ls.code).toBe(0);
     expect(ls.out.join('\n')).not.toMatch(/undefined/);
     expect(ls.out).toContain('fields-proj  active');
+    const one = await vibem(['project', 'ls', '--all', '--fields', 'slug']);
+    expect(one.out).toContain('fields-proj');
+    const repos = await vibem(['repo', 'ls', '-p', 'fields-proj', '--fields', 'name,path']);
+    expect(repos.out).toEqual(['workspace  .']);
   });
-  it.fails('--help shows the usage even when a required argument is missing (task 202)', async () => {
+  it('--help shows the usage even when a required argument is missing (task 202)', async () => {
     const help = await vibem(['project', 'new', '--help']);
     expect(help.code).toBe(0);
     expect(help.out.join('\n')).toMatch(/usage: vibem project new <name>/);
+    expect(help.out.join('\n')).toMatch(/options:/);
+    for (const argv of [['token', 'new', '-h'], ['repo', 'add', '--bogus', '--help']]) {
+      const r = await vibem(argv);
+      expect(r.code).toBe(0);
+      expect(r.out[0]).toMatch(/^usage: vibem /);
+    }
+    // After `--` it is an argument, not a flag.
+    expect((await vibem(['project', 'new', '--', '--help'])).out.join('\n')).not.toMatch(/^usage:/);
   });
 });
