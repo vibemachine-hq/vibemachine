@@ -117,10 +117,26 @@ describe('vibem token / secret', () => {
     const set = await vibem(['secret', 'set', 'API_KEY', '--projects', 'secret-proj'], { stdin: 's3cr3t-value\n' });
     expect(set.out).toEqual(['stored API_KEY v1']);
     const sls = await vibem(['secret', 'ls']);
-    expect(sls.out[0]).toMatch(/^API_KEY {2}v1 {2}projects /);
+    expect(sls.out[0]).toMatch(/^API_KEY {2}v1 {2}projects secret-proj {2}/);
     expect(sls.out.join('\n')).not.toContain('s3cr3t-value');
     expect((await vibem(['secret', 'set', 'EMPTY'], { stdin: '' })).code).toBe(2);
     expect((await vibem(['secret', 'rm', 'API_KEY'])).out).toEqual(['deleted API_KEY']);
+  });
+
+  it('project-scoped controller tokens show the project slug, --json keeps the id (task 251)', async () => {
+    await vibem(['project', 'new', 'Shop Front']);
+    const created = await vibem(['token', 'new', 'controller:shop-front', '--name', 'shop']);
+    expect(created.code).toBe(0);
+    const [meta] = created.out;
+    expect(meta).toMatch(/^\S+ {2}controller:shop-front {2}shop$/);
+    const id = meta!.split('  ')[0]!;
+    const ls = await vibem(['token', 'ls']);
+    expect(ls.out.some((l) => l.startsWith(`${id}  controller:shop-front  shop`))).toBe(true);
+    const js = JSON.parse((await vibem(['token', 'ls', '--json'])).out.join('\n')) as {
+      items: { id: string; scope: string }[];
+    };
+    expect(js.items.find((t) => t.id === id)?.scope).toMatch(/^controller:[0-9A-HJKMNP-TV-Z]{26}$/);
+    await vibem(['token', 'rm', id]);
   });
 
   it('a run token cannot manage tokens (403 is reported, exit 1)', async () => {

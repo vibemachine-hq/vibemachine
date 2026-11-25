@@ -5,6 +5,7 @@ import type { InventoryContainer, InventoryImage, InventoryVolume, NodeInventory
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { json, line, oneLine } from '../output.js';
+import { loadProjectSlugs, type Slugs } from './slugs.js';
 
 type At = { node_name: string };
 
@@ -16,8 +17,6 @@ export function bytes(n: number): string {
 }
 
 type Owned = { managed: boolean; kind: string | null; project_id: string | null };
-/** Project id → slug for readable output (task 245); ids stay when the project is unknown or not visible. */
-type Slugs = Map<string, string>;
 
 const owner = (o: Owned, slugs: Slugs) =>
   o.managed
@@ -25,17 +24,11 @@ const owner = (o: Owned, slugs: Slugs) =>
     : 'unmanaged';
 
 /** Slugs of the projects referenced by `rows` (one list call, only when needed; failures keep the ids). */
-async function projectSlugs(ctx: Context, rows: Owned[]): Promise<Slugs> {
-  const slugs: Slugs = new Map();
-  if (!rows.some((r) => r.project_id)) return slugs;
-  try {
-    const page = await ctx.call('listProjects', { query: { limit: 500 } as never });
-    for (const p of page.items as { id: string; slug: string }[]) slugs.set(p.id, p.slug);
-  } catch {
-    // A scoped token may not list projects: ULIDs are still correct, just less readable.
-  }
-  return slugs;
-}
+const projectSlugs = (ctx: Context, rows: Owned[]): Promise<Slugs> =>
+  loadProjectSlugs(
+    ctx,
+    rows.some((r) => r.project_id),
+  );
 
 function containerLine(c: InventoryContainer & At, slugs: Slugs): string {
   const ports = c.ports

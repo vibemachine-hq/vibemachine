@@ -4,6 +4,7 @@ import { overrideAtPath } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
+import { loadProjectSlugs, scopeLabel, scopeProject } from './slugs.js';
 
 const projectLine = (p: Project) => line(p.slug, p.key_prefix, p.status, `P${p.priority}`, oneLine(p.name, 60));
 const projectDetail = (p: Project) =>
@@ -380,12 +381,21 @@ export const adminCommands: Command[] = [
     summary: 'list API tokens (never their secrets)',
     list: true,
     async run(ctx) {
+      const slugs = new Map<string, string>();
       await ctx.list(
-        (query) => ctx.call('listTokens', { query: query as never }),
+        async (query) => {
+          const page = await ctx.call('listTokens', { query: query as never });
+          await loadProjectSlugs(
+            ctx,
+            page.items.some((t) => scopeProject(t.scope) !== undefined),
+            slugs,
+          );
+          return page;
+        },
         (t) =>
           line(
             t.id,
-            t.scope,
+            scopeLabel(t.scope, slugs),
             oneLine(t.name ?? '', 40),
             t.expires_at ? `expires ${t.expires_at}` : '',
             t.last_used_at ? `used ${t.last_used_at}` : 'never used',
@@ -409,7 +419,12 @@ export const adminCommands: Command[] = [
           ...(ctx.str('expires') ? { expires_at: ctx.str('expires') } : {}),
         },
       });
-      ctx.print(created, () => [line(created.token.id, created.token.scope, created.token.name ?? ''), created.secret]);
+      const scope = created.token.scope;
+      const slugs = await loadProjectSlugs(ctx, scopeProject(scope) !== undefined);
+      ctx.print(created, () => [
+        line(created.token.id, scopeLabel(scope, slugs), created.token.name ?? ''),
+        created.secret,
+      ]);
     },
   },
   {
@@ -428,13 +443,22 @@ export const adminCommands: Command[] = [
     summary: 'list secrets (names and projects, never values)',
     list: true,
     async run(ctx) {
+      const slugs = new Map<string, string>();
       await ctx.list(
-        (query) => ctx.call('listSecrets', { query: query as never }),
+        async (query) => {
+          const page = await ctx.call('listSecrets', { query: query as never });
+          await loadProjectSlugs(
+            ctx,
+            page.items.some((s) => s.project_ids.length > 0),
+            slugs,
+          );
+          return page;
+        },
         (s) =>
           line(
             s.name,
             `v${s.version}`,
-            s.project_ids.length ? `projects ${s.project_ids.join(',')}` : 'global',
+            s.project_ids.length ? `projects ${s.project_ids.map((id) => slugs.get(id) ?? id).join(',')}` : 'global',
             `updated ${s.updated_at}`,
           ),
       );
