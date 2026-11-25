@@ -8,6 +8,7 @@ import type {
   NodeCommandResultMessage,
   NodeDiskGcMessage,
   NodeDiskGcRequest,
+  NodeMcpCheckMessage,
   NodeDockerActionMessage,
   NodeDockerResultMessage,
 } from '@vibem/shared';
@@ -109,8 +110,19 @@ export const DOCKER_ACTIONS_PROTOCOL = 4;
 export const SECRETS_PROTOCOL = 5;
 /** How long the master waits for a `docker.result` (stop/restart wait up to 10 s for the container). */
 export const DOCKER_ACTION_TIMEOUT_MS = 60_000;
+/** An MCP check may install nothing but still starts a container. */
+export const MCP_CHECK_TIMEOUT_MS = 90_000;
 /** `du` and image removal on a big node take a while. */
 export const DISK_GC_TIMEOUT_MS = 10 * 60_000;
+
+/** What a node reported for an `mcp.check`. */
+export interface NodeMcpCheckResult {
+  ok: boolean;
+  tools: string[];
+  schema_tokens: number;
+  ms: number;
+  error: string | null;
+}
 
 export class NodeService {
   private readonly now: () => number;
@@ -272,6 +284,43 @@ export class NodeService {
     const parsed = NodeDiskGcResult.safeParse({ ...res.result, node_id: node.id, node_name: node.name });
     if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid disk GC result');
     return parsed.data;
+  }
+
+  /** `mcp.check` on a node (protocol 6, task 137): the node starts the server and lists its tools. */
+  async mcpCheck(nodeId: string, server: NodeMcpCheckMessage['server']): Promise<NodeMcpCheckResult> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      DISK_GC_PROTOCOL,
+      'MCP checks',
+      MCP_CHECK_TIMEOUT_MS,
+      (request_id) => ({ type: 'mcp.check', request_id, server }),
+    );
+    if (!res.ok && res.error?.code === 'unsupported') {
+      throw HttpError.conflict(res.error.message, { reason: 'node_unsupported' });
+    }
+    if (!res.ok) {
+      throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not check the server', {
+        reason: res.error?.code ?? 'failed',
+      });
+    }
+    const r = res.result ?? {};
+    return {
+      ok: r.ok === true,
+      tools: Array.isArray(r.tools) ? r.tools.filter((t): t is string => typeof t === 'string').slice(0, 1000) : [],
+      schema_tokens: typeof r.schema_tokens === 'number' ? Math.max(0, Math.round(r.schema_tokens)) : 0,
+      ms: typeof r.ms === 'number' ? Math.max(0, Math.round(r.ms)) : 0,
+      error: typeof r.error === 'string' ? r.error.slice(0, 2000) : null,
+    };
+  }
+
+  /** Did the node's channel arrive over TLS or loopback (task 214)? */
+  channelSecure(nodeId: string): boolean {
+    return this.connections.get(nodeId)?.channel.secure === true;
+  }
+
+  /** Nodes connected right now. */
+  connectedNodes(): Node[] {
+    return this.repos.nodes.list().filter((n) => this.connected(n.id));
   }
 
   /** For the disk monitor: an automatic GC of a connected node. */

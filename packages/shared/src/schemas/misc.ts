@@ -226,7 +226,15 @@ export const McpImportResult = named(
 export type McpImportResult = z.infer<typeof McpImportResult>;
 
 /** `GET /projects/:id/mcp?mode=&provider=` — the MCP servers a run of the project gets (task 40). */
-export const ProjectMcpQuery = named('ProjectMcpQuery', z.object({ mode: WorkMode, provider: Provider.optional() }));
+export const ProjectMcpQuery = named(
+  'ProjectMcpQuery',
+  z.object({
+    mode: WorkMode,
+    provider: Provider.optional(),
+    /** Node name or id: leave out servers whose latest check failed on this node (task 137). */
+    node: z.string().min(1).max(200).optional(),
+  }),
+);
 export type ProjectMcpQuery = z.input<typeof ProjectMcpQuery>;
 
 export const ProjectMcp = named(
@@ -243,6 +251,48 @@ export const ProjectMcp = named(
     not_for_provider: z.array(z.string()),
     /** Enabled names whose catalog entry is disabled, or project-only for another project. */
     disabled: z.array(z.string()),
+    /**
+     * Enabled entries left out because their latest check failed (task 137): on the `node` of the query, or — without
+     * one — on every node that checked them.
+     */
+    failing: z.array(z.string()),
+    /** Estimated tokens the tool schemas of `servers` add to every session (largest successful check per server). */
+    schema_tokens: z.int(),
+    /** Servers in `servers` without a successful check (not in `schema_tokens`). */
+    unchecked: z.array(z.string()),
   }),
 );
 export type ProjectMcp = z.infer<typeof ProjectMcp>;
+
+/** The latest check of an MCP server on a node (task 137, SPEC §13 "Check"). */
+export const McpCheck = named(
+  'McpCheck',
+  z.object({
+    name: z.string(),
+    node_id: Ulid,
+    node_name: z.string(),
+    ok: z.boolean(),
+    tools: z.array(z.string()),
+    /** Estimated tokens the tool schemas add to every session. */
+    schema_tokens: z.int(),
+    ms: z.int(),
+    error: z.string().nullable(),
+    /** Env entries left out of the check: `${VAR}` run-env references, secrets not sent over an insecure channel. */
+    skipped_env: z.array(z.string()),
+    checked_at: Timestamp,
+  }),
+);
+export type McpCheck = z.infer<typeof McpCheck>;
+
+/** `POST /mcp/:name/check` */
+export const McpCheckRequest = named(
+  'McpCheckRequest',
+  z.object({
+    /** Node name or id; default every connected node. */
+    node: z.string().min(1).max(200).optional(),
+  }),
+);
+export type McpCheckRequest = z.infer<typeof McpCheckRequest>;
+
+export const McpCheckList = named('McpCheckList', z.object({ name: z.string(), checks: z.array(McpCheck) }));
+export type McpCheckList = z.infer<typeof McpCheckList>;

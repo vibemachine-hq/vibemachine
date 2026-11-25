@@ -1,9 +1,9 @@
 // MCP commands (SPEC §13, API.md "MCP"; tasks 40, 136): catalog, what a project's runs get, owner-defined servers and
-// import. Check on nodes: task 137.
-import type { McpImportResult, McpServer, McpServerPatch, ProjectMcp } from '@vibem/shared';
+// import, checks on nodes (task 137).
+import type { McpCheck, McpImportResult, McpServer, McpServerPatch, ProjectMcp } from '@vibem/shared';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
-import { detail, line } from '../output.js';
+import { detail, line, oneLine } from '../output.js';
 
 const MODES = ['dev', 'test', 'merge'];
 
@@ -142,9 +142,15 @@ export const mcpCommands: Command[] = [
       project: { type: 'string', value: '<slug>', description: 'project (default $VIBEM_PROJECT) for --mode' },
       mode: { type: 'string', value: '<mode>', description: 'dev|test|merge: servers enabled for this mode' },
       provider: { type: 'string', value: '<provider>', description: 'claude|codex: only servers rendered for it' },
+      node: {
+        type: 'string',
+        value: '<node>',
+        description: 'with --mode: leave out servers failing their check there',
+      },
     },
     async run(ctx) {
       const mode = ctx.str('mode');
+      const node = ctx.str('node');
       if (mode === undefined) {
         if (ctx.str('provider')) throw new UsageError('--provider needs --mode', ctx.command);
         await ctx.list((query) => ctx.call('listMcp', { query: query as never }), mcpLine);
@@ -157,11 +163,22 @@ export const mcpCommands: Command[] = [
       }
       const res: ProjectMcp = await ctx.call('getProjectMcp', {
         params: { id: ctx.project() },
-        query: { mode: mode as 'dev', ...(provider ? { provider: provider as 'claude' } : {}) },
+        query: {
+          mode: mode as 'dev',
+          ...(provider ? { provider: provider as 'claude' } : {}),
+          ...(node ? { node } : {}),
+        },
       });
       ctx.print(res, () => [
         ...res.servers.map(mcpLine),
         ...(res.servers.length === 0 ? [`(no MCP servers for ${mode})`] : []),
+        ...res.failing.map((n) => `${n}  (left out: its latest check failed)`),
+        ...(res.servers.length
+          ? [
+              `context: ~${res.schema_tokens} tokens of tool schemas per session` +
+                (res.unchecked.length ? ` (not checked yet: ${res.unchecked.join(', ')})` : ''),
+            ]
+          : []),
         ...res.missing.map((n) => `${n}  (enabled in config but not in the catalog)`),
         ...res.not_for_provider.map((n) => `${n}  (not for ${provider})`),
         ...res.disabled.map((n) => `${n}  (disabled, or project-only for another project)`),
@@ -174,8 +191,11 @@ export const mcpCommands: Command[] = [
     args: [{ name: 'name', required: true }],
     async run(ctx) {
       const m = await ctx.call('getMcp', { params: { name: ctx.arg('name') as string } });
-      ctx.print(m, () =>
-        detail([
+      const checks = ctx.json
+        ? undefined
+        : await ctx.call('getMcpChecks', { params: { name: m.name } }).catch(() => undefined);
+      ctx.print(m, () => [
+        ...detail([
           ['mcp', m.name],
           ['description', m.description],
           ['transport', m.transport],
@@ -197,7 +217,26 @@ export const mcpCommands: Command[] = [
           ['version', m.version],
           ['notes', m.notes || undefined],
         ]),
-      );
+        ...(checks?.checks ?? []).map((c) => `check ${checkLine(c)}`),
+      ]);
+    },
+  },
+  {
+    path: ['mcp', 'check'],
+    summary: 'check an MCP server on nodes: start it, list its tools and their context cost (stored per node)',
+    args: [{ name: 'name', required: true }],
+    options: {
+      node: { type: 'string', value: '<node>', description: 'only this node (default: every connected node)' },
+    },
+    async run(ctx) {
+      const node = ctx.str('node');
+      const res = await ctx.call('checkMcp', {
+        params: { name: ctx.arg('name') as string },
+        body: node ? { node } : {},
+      });
+      ctx.print(res, () => res.checks.map(checkLine));
+      // Exit 1 when a check of this call failed (scripts and agents can rely on it).
+      if (res.checks.some((c) => !c.ok && (!node || c.node_name === node || c.node_id === node))) return 1;
     },
   },
   {
@@ -286,3 +325,14 @@ export const mcpCommands: Command[] = [
     },
   },
 ];
+
+/** `pi  ok  12 tools  ~3400 tokens  2026-…` / `pi  FAILED  error  2026-…`. */
+function checkLine(c: McpCheck): string {
+  return line(
+    c.node_name,
+    c.ok ? 'ok' : 'FAILED',
+    c.ok ? `${c.tools.length} tools  ~${c.schema_tokens} tokens` : oneLine(c.error ?? 'failed', 160),
+    c.skipped_env.length ? `skipped ${c.skipped_env.join(', ')}` : '',
+    c.checked_at,
+  );
+}

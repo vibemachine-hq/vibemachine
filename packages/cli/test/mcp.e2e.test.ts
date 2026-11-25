@@ -31,7 +31,15 @@ describe('vibem mcp', () => {
     expect(show.out).toContain('env: GITEA_HOST=${VIBEM_GITEA_URL}, GITEA_ACCESS_TOKEN=${VIBEM_GIT_TOKEN}');
     m.db.repos.projects.create({ slug: 'demo', name: 'Demo' });
     const dev = await vibem(['mcp', 'ls', '--mode', 'dev'], { VIBEM_PROJECT: 'demo' });
-    expect(dev.out.map((l) => l.split('  ')[0])).toEqual(['context7', 'gitea']);
+    expect(dev.out.map((l) => l.split('  ')[0])).toEqual([
+      'context7',
+      'gitea',
+      'context: ~0 tokens of tool schemas per session (not checked yet: context7, gitea)',
+    ]);
+    // Task 137: checks need a connected node.
+    const check = await vibem(['mcp', 'check', 'gitea']);
+    expect(check.code).toBe(1);
+    expect(check.err.join('\n')).toMatch(/no node is connected/);
     expect((await vibem(['mcp', 'ls', '--mode', 'merge', '--project', 'demo'])).out).toEqual([
       '(no MCP servers for merge)',
     ]);

@@ -23,6 +23,7 @@ import { nodeChannelUrl } from './join.js';
 import type { TranscriptSpool } from './spool.js';
 import { TunnelHandler, type TunnelResolver } from './tunnel.js';
 import type { GcInput, GcResult } from './disk.js';
+import type { McpCheckResult, McpCheckTarget } from './mcp-check.js';
 
 /** The part of the WHATWG WebSocket the agent uses (Node's global WebSocket, or a fake in tests). */
 export interface WebSocketLike {
@@ -71,6 +72,8 @@ export interface NodeAgentOptions {
   dockerActions?: DockerActionHandler;
   /** `accounts.wipe` (protocol 5, task 214): removes node-local account logins; without it answered `unsupported`. */
   wipeAccounts?: () => Promise<{ removed: string[]; busy: string[] }>;
+  /** `mcp.check` (protocol 6, task 137): starts an MCP server and lists its tools; without it `unsupported`. */
+  mcpCheck?: (server: McpCheckTarget) => Promise<McpCheckResult>;
   /** `disk.gc` (protocol 6, task 132): frees disk in the SPEC §4.7.1 order; without it answered `unsupported`. */
   diskGc?: (input: GcInput) => Promise<GcResult>;
   /**
@@ -252,6 +255,12 @@ export class NodeAgent {
     }
     if (msg.type === 'accounts.wipe') {
       void this.command(ws, msg.request_id, this.opts.wipeAccounts, 'this node has no account store');
+      return;
+    }
+    if (msg.type === 'mcp.check') {
+      const check = this.opts.mcpCheck;
+      const server = msg.server;
+      void this.command(ws, msg.request_id, check && (() => check(server)), 'this node cannot check MCP servers');
       return;
     }
     if (msg.type === 'disk.gc') {

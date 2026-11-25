@@ -284,6 +284,8 @@ export async function buildApp({
   const mcpService = db
     ? new McpService({
         repos: db.repos,
+        allowInsecureSecrets: env.nodeSecretsInsecure === true,
+        now,
         ...(secretVault ? { vault: secretVault } : {}),
         ...(bus ? { events: bus } : {}),
       })
@@ -333,6 +335,7 @@ export async function buildApp({
         })
       : undefined;
   if (nodeService) nodeService.orphans = orphans;
+  if (nodeService && mcpService) mcpService.nodes = nodeService;
   if (nodeService && db) {
     // Disk quotas and automatic node GC (task 132).
     nodeService.disk = new NodeDiskMonitor({

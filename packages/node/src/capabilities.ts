@@ -22,10 +22,16 @@ import {
   type DiskReport,
 } from './disk.js';
 import type { TunnelResolver } from './tunnel.js';
+import { checkMcpServer, type McpCheckResult, type McpCheckTarget } from './mcp-check.js';
+import { DockerRuntime } from './docker/runtime.js';
+import { RUN_BASE_IMAGE } from './images.js';
 
 /** The agent options every node sets; the rest (master, token, hello, heartbeat, spool, logging) is per caller. */
 export type NodeCapabilityOptions = Required<
-  Pick<NodeAgentOptions, 'inventory' | 'dockerActions' | 'tunnel' | 'wipeAccounts' | 'diskGc' | 'allowInsecureSecrets'>
+  Pick<
+    NodeAgentOptions,
+    'inventory' | 'dockerActions' | 'tunnel' | 'wipeAccounts' | 'diskGc' | 'mcpCheck' | 'allowInsecureSecrets'
+  >
 >;
 
 /** Names of the capabilities in {@link NodeCapabilityOptions} (for tests that compare nodes). */
@@ -35,6 +41,7 @@ export const NODE_CAPABILITIES = [
   'tunnel',
   'wipeAccounts',
   'diskGc',
+  'mcpCheck',
   'allowInsecureSecrets',
 ] as const;
 
@@ -49,6 +56,8 @@ export interface NodeCapabilitiesInput {
   /** Disk access for the GC (tests); default: the host filesystem and the local Docker engine. */
   diskFs?: DiskFs;
   diskDocker?: DiskDocker;
+  /** MCP checks (tests); default: stdio servers in the run image through the Docker runtime. */
+  mcpCheck?: (server: McpCheckTarget) => Promise<McpCheckResult>;
 }
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
@@ -66,6 +75,14 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         input.diskDocker ?? engineDiskDocker(engine(120_000)),
         gc,
       ),
+    mcpCheck:
+      input.mcpCheck ??
+      ((server) =>
+        checkMcpServer(server, {
+          runtime: new DockerRuntime({ engine: engine(60_000) }),
+          image: RUN_BASE_IMAGE,
+          timeoutMs: 60_000,
+        })),
     allowInsecureSecrets: /^(?:1|true|yes)$/i.test(input.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
   };
 }

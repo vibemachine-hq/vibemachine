@@ -14,6 +14,8 @@ export interface McpCheckTarget {
   url?: string | null;
   /** Resolved env of the server process (see `renderMcpConfig`). */
   env?: Readonly<Record<string, string>>;
+  /** HTTP headers of http servers (resolved). */
+  headers?: Readonly<Record<string, string>>;
 }
 
 export interface McpCheckResult {
@@ -127,6 +129,7 @@ async function checkHttp(target: McpCheckTarget, opts: McpCheckOptions): Promise
       headers: {
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
+        ...target.headers,
         'mcp-protocol-version': PROTOCOL,
         ...(session ? { 'mcp-session-id': session } : {}),
       },

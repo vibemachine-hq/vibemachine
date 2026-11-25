@@ -14,7 +14,7 @@
  * credit-based flow control (`tunnel.ack`: the receiver consumed that many bytes; a sender keeps at most
  * `TUNNEL_WINDOW` unacknowledged bytes in flight per stream). Protocol 6 adds the disk GC (task 132, SPEC §4.7.1):
  * master → node `disk.gc {request_id, target_mb, dry_run, projects, active_runs}` answered by `command.result` with
- * the GC result.
+ * the GC result, and `mcp.check {request_id, server}` (task 137) answered by `command.result` with the check result.
  */
 import { z } from 'zod';
 import { LINE_CONTROL_CHARS, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
@@ -242,6 +242,23 @@ export const NodeDiskGcMessage = z.object({
 });
 export type NodeDiskGcMessage = z.infer<typeof NodeDiskGcMessage>;
 
+/** Master → node (protocol 6, task 137): start an MCP server the way runs do and list its tools. */
+export const NodeMcpCheckMessage = z.object({
+  type: z.literal('mcp.check'),
+  request_id: z.string().min(1).max(64),
+  server: z.object({
+    name: z.string().min(1).max(200),
+    transport: z.enum(['stdio', 'http', 'sse']),
+    command: z.string().max(4096).nullable(),
+    args: z.array(z.string().max(4096)).max(256),
+    url: z.string().max(4096).nullable(),
+    /** Resolved env (secrets only over a secure channel); `${VAR}` run-env references are left out. */
+    env: z.record(EnvName, z.string().max(65_536)),
+    headers: z.record(z.string().max(128), z.string().max(65_536)),
+  }),
+});
+export type NodeMcpCheckMessage = z.infer<typeof NodeMcpCheckMessage>;
+
 /** Node → master: the outcome of a node command (`accounts.wipe`: `{removed: [ids], busy: [ids]}`). */
 export const NodeCommandResultMessage = z.object({
   type: z.literal('command.result'),
@@ -364,6 +381,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeSecretsResultMessage,
   NodeAccountsWipeMessage,
   NodeDiskGcMessage,
+  NodeMcpCheckMessage,
   TunnelOpenMessage,
   TunnelDataMessage,
   TunnelEndMessage,

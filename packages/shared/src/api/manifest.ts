@@ -103,6 +103,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   createMcp: { operationId: 'createMcp', method: 'POST', path: '/mcp', body: true },
   patchMcp: { operationId: 'patchMcp', method: 'PATCH', path: '/mcp/:name', body: true },
   deleteMcp: { operationId: 'deleteMcp', method: 'DELETE', path: '/mcp/:name', body: false },
+  checkMcp: { operationId: 'checkMcp', method: 'POST', path: '/mcp/:name/check', body: true },
+  getMcpChecks: { operationId: 'getMcpChecks', method: 'GET', path: '/mcp/:name/checks', body: false },
   importMcp: { operationId: 'importMcp', method: 'POST', path: '/mcp/import', body: true },
   getProjectMcp: { operationId: 'getProjectMcp', method: 'GET', path: '/projects/:id/mcp', body: false },
   getConfig: { operationId: 'getConfig', method: 'GET', path: '/config', body: false },

@@ -141,6 +141,13 @@
       "when": 1795620813095,
       "tag": "0019_run_as_root",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1795621115879,
+      "tag": "0020_mcp_checks",
+      "breakpoints": true
     }
   ]
 }

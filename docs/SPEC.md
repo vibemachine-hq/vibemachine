@@ -608,6 +608,12 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   timestamp shown in UI. A server failing the check is not rendered into runs (inbox item if it is enabled).
 - **Context cost**: the UI shows the estimated tokens each MCP adds per session, summed per project/mode, so the
   owner sees what an MCP costs before enabling it.
+- Implemented (task 137, node protocol 6 `mcp.check`): `POST /mcp/:name/check` checks on every connected node (or one),
+  stores the latest result per node (`mcp_checks`), raises one `node` inbox item when an enabled server starts failing
+  on a node, and `GET /projects/:id/mcp?mode=[&node=]` leaves out servers whose latest check failed (on that node, or on
+  every node that checked them; `failing`) and sums `schema_tokens` (largest successful check per server; `unchecked`
+  lists the rest). Checks are on demand (`vibem mcp check`); installing stdio servers into the node's
+  `tools/<name>/<version>/` (§17.30) instead of the run image is task 257 (with the tool updater, task 211).
 - Implemented (task 136): catalog entries carry `scope/project_id, install, headers, enabled, tool_allowlist,
   resources, notes`; CRUD + import as in API.md. `{{secret:NAME}}` references are resolved on the master into the
   **session env** of runs whose effective `mcp.<mode>` includes the server (delivered with the other session secrets

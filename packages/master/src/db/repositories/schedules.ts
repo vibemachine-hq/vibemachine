@@ -1,7 +1,7 @@
 /** SPEC §4.11 `schedules` and `mcp_catalog`. */
 import type { JsonObject, McpInstall, McpServer, McpTransport, Provider, Schedule, WorkMode } from '@vibem/shared';
-import { asc, eq, isNull } from 'drizzle-orm';
-import { mcpCatalog, schedules } from '../schema.js';
+import { and, asc, eq, isNull } from 'drizzle-orm';
+import { mcpCatalog, mcpChecks, schedules } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 export interface ScheduleInput {
@@ -152,5 +152,42 @@ export function mcpCatalogRepository({ db }: RepoContext) {
   };
 }
 
+export type McpCheckRow = typeof mcpChecks.$inferSelect;
+
+/** Latest MCP check per server and node (task 137). */
+export function mcpCheckRepository({ db }: RepoContext) {
+  return {
+    record(row: McpCheckRow): McpCheckRow {
+      const { name: _n, node_id: _id, ...set } = row;
+      return db
+        .insert(mcpChecks)
+        .values(row)
+        .onConflictDoUpdate({ target: [mcpChecks.name, mcpChecks.node_id], set })
+        .returning()
+        .get();
+    },
+    list(name?: string): McpCheckRow[] {
+      return db
+        .select()
+        .from(mcpChecks)
+        .where(name ? eq(mcpChecks.name, name) : undefined)
+        .orderBy(asc(mcpChecks.name), asc(mcpChecks.node_id))
+        .all();
+    },
+    get(name: string, nodeId: string): McpCheckRow | undefined {
+      return db
+        .select()
+        .from(mcpChecks)
+        .where(and(eq(mcpChecks.name, name), eq(mcpChecks.node_id, nodeId)))
+        .get();
+    },
+    /** Forgets the checks of a server (its definition changed). */
+    clear(name: string): void {
+      db.delete(mcpChecks).where(eq(mcpChecks.name, name)).run();
+    },
+  };
+}
+
+export type McpCheckRepository = ReturnType<typeof mcpCheckRepository>;
 export type ScheduleRepository = ReturnType<typeof scheduleRepository>;
 export type McpCatalogRepository = ReturnType<typeof mcpCatalogRepository>;

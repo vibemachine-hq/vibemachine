@@ -674,3 +674,25 @@ export const artifacts = sqliteTable(
     index('artifacts_expires_idx').on(t.expires_at),
   ],
 );
+
+/** Latest MCP check per server and node (task 137, SPEC §13 "Check"). */
+export const mcpChecks = sqliteTable(
+  'mcp_checks',
+  {
+    name: text('name')
+      .notNull()
+      .references(() => mcpCatalog.name, { onDelete: 'cascade' }),
+    node_id: text('node_id')
+      .notNull()
+      .references(() => nodes.id, { onDelete: 'cascade' }),
+    ok: bool('ok').notNull(),
+    tools: json<string[]>('tools').notNull(),
+    schema_tokens: integer('schema_tokens').notNull(),
+    ms: integer('ms').notNull(),
+    error: text('error'),
+    /** Env entries left out of the check (`${VAR}` run-env references, secrets not sent over an insecure channel). */
+    skipped_env: json<string[]>('skipped_env').notNull(),
+    checked_at: text('checked_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.name, t.node_id] })],
+);

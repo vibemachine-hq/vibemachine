@@ -15,7 +15,7 @@ import { promptRepository } from './repositories/prompts.js';
 import { ownerRepository, sessionRepository } from './repositories/auth.js';
 import { repoRepository } from './repositories/repos.js';
 import { runRepository } from './repositories/runs.js';
-import { mcpCatalogRepository, scheduleRepository } from './repositories/schedules.js';
+import { mcpCatalogRepository, mcpCheckRepository, scheduleRepository } from './repositories/schedules.js';
 import { usageRepository } from './repositories/usage.js';
 import { artifactRepository } from './repositories/artifacts.js';
 import {
@@ -75,6 +75,7 @@ export function createRepositories(base: RepoContext) {
     apiTokens: apiTokenRepository(ctx),
     schedules: scheduleRepository(ctx),
     mcpCatalog: mcpCatalogRepository(ctx),
+    mcpChecks: mcpCheckRepository(ctx),
     owner: ownerRepository(ctx),
     sessions: sessionRepository(ctx),
     idempotency: idempotencyRepository(ctx),

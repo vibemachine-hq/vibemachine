@@ -3,7 +3,7 @@
  * servers a run gets is the effective config `mcp.<mode>` of its project (global defaults + project overrides), looked
  * up in the catalog; names that are not in the catalog are reported, not guessed; disabled entries and project-only
  * entries of another project are reported as `disabled`. The node renders the entries for the provider at run start
- * (`renderMcpConfig` in `@vibem/agent-adapters`). Checks on nodes are task 137.
+ * (`renderMcpConfig` in `@vibem/agent-adapters`). Checks on nodes (task 137): {@link McpService.check}.
  *
  * Secrets: env/header values are literals, `${VAR}` run-env references or `{{secret:NAME}}` vault references. Literal
  * secret-looking values are refused (they would be stored and shown in plain text); `{{secret:NAME}}` must name an
@@ -14,7 +14,12 @@ import {
   Redactor,
   resolveConfig,
   type ConfigOverrides,
+  type JsonObject,
+  type McpCheckList,
+  type McpCheckRequest,
   type McpImportRequest,
+  type Node,
+  type NodeMcpCheckMessage,
   type McpImportResult,
   type McpServer,
   type McpServerCreate,
@@ -30,6 +35,7 @@ import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { SecretVault } from '../secrets/index.js';
 import { parseMcpImport } from './import.js';
+import type { NodeMcpCheckResult } from '../nodes/service.js';
 
 export interface ProjectMcp {
   project_id: string;
@@ -43,10 +49,30 @@ export interface ProjectMcp {
   not_for_provider: string[];
   /** Enabled names whose entry is disabled or project-only for another project. */
   disabled: string[];
+  /** Enabled entries whose latest check failed (on the given node, else on every node that checked them). */
+  failing: string[];
+  /** Estimated tool-schema tokens of `servers` (largest successful check each). */
+  schema_tokens: number;
+  /** Servers without a successful check. */
+  unchecked: string[];
 }
 
+/** The node side of MCP checks (NodeService; task 137). */
+export interface McpCheckNodes {
+  connectedNodes(): Node[];
+  channelSecure(nodeId: string): boolean;
+  mcpCheck(nodeId: string, server: NodeMcpCheckMessage['server']): Promise<NodeMcpCheckResult>;
+}
+
+/** Entry fields that decide how the server starts; changing one forgets its checks. */
+const CHECK_FIELDS = ['transport', 'command', 'args', 'url', 'env', 'headers', 'install'] as const;
+
 export interface McpServiceDeps {
-  repos: Pick<Repositories, 'mcpCatalog' | 'config' | 'projects'>;
+  repos: Pick<Repositories, 'mcpCatalog' | 'mcpChecks' | 'config' | 'projects' | 'nodes'> &
+    Partial<Pick<Repositories, 'inbox'>>;
+  /** Send secrets for checks over plain ws:// too (`VIBEM_NODE_SECRETS_INSECURE`, task 214). */
+  allowInsecureSecrets?: boolean;
+  now?: () => number;
   /** Needed for writes: `{{secret:…}}` must exist; import stores detected secrets. */
   vault?: SecretVault;
   events?: EventBus;
@@ -82,6 +108,8 @@ const BUILTIN_FIXED = ['transport', 'command', 'args', 'url', 'install'] as cons
 
 export class McpService {
   private readonly repos: McpServiceDeps['repos'];
+  /** Set by the app once the node service exists (task 137). */
+  nodes: McpCheckNodes | undefined;
 
   constructor(private readonly deps: McpServiceDeps) {
     this.repos = deps.repos;
@@ -127,6 +155,8 @@ export class McpService {
     const next = { ...current, ...stripUndefined(patch) } as McpServer;
     this.validate(next);
     const updated = this.repos.mcpCatalog.update(name, stripUndefined(patch) as Partial<McpServer>) ?? next;
+    // How the server starts may have changed: its old checks say nothing about it any more (task 137).
+    if (CHECK_FIELDS.some((k) => patch[k] !== undefined)) this.repos.mcpChecks.clear(name);
     this.audit('mcp.updated', updated);
     return updated;
   }
@@ -204,7 +234,13 @@ export class McpService {
   }
 
   /** The servers a run of `project` in `mode` gets (optionally only those rendered for `provider`). */
-  forProject(project: Pick<Project, 'id' | 'config_overrides'>, mode: WorkMode, provider?: Provider): ProjectMcp {
+  forProject(
+    project: Pick<Project, 'id' | 'config_overrides'>,
+    mode: WorkMode,
+    provider?: Provider,
+    nodeRef?: string,
+  ): ProjectMcp {
+    const nodeId = nodeRef ? this.nodeId(nodeRef) : undefined;
     const config = resolveConfig({
       global: (this.repos.config.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,
@@ -214,12 +250,24 @@ export class McpService {
     const missing: string[] = [];
     const notForProvider: string[] = [];
     const disabled: string[] = [];
+    const failing: string[] = [];
     for (const name of names) {
       const entry = this.repos.mcpCatalog.get(name);
       if (!entry) missing.push(name);
       else if (!entry.enabled || (entry.scope === 'project' && entry.project_id !== project.id)) disabled.push(name);
       else if (provider && !entry.providers.includes(provider)) notForProvider.push(name);
+      else if (this.failing(name, nodeId)) failing.push(name);
       else servers.push(entry);
+    }
+    let tokens = 0;
+    const unchecked: string[] = [];
+    for (const s of servers) {
+      const best = this.repos.mcpChecks
+        .list(s.name)
+        .filter((c) => c.ok)
+        .reduce<number | null>((m, c) => Math.max(m ?? 0, c.schema_tokens), null);
+      if (best === null) unchecked.push(s.name);
+      else tokens += best;
     }
     return {
       project_id: project.id,
@@ -229,7 +277,141 @@ export class McpService {
       missing,
       not_for_provider: notForProvider,
       disabled,
+      failing,
+      schema_tokens: tokens,
+      unchecked,
     };
+  }
+
+  /** Latest check failed on `nodeId`, or (no node) on every node that checked it. */
+  private failing(name: string, nodeId: string | undefined): boolean {
+    if (nodeId) return this.repos.mcpChecks.get(name, nodeId)?.ok === false;
+    const checks = this.repos.mcpChecks.list(name);
+    return checks.length > 0 && checks.every((c) => !c.ok);
+  }
+
+  private nodeId(ref: string): string {
+    const node = this.repos.nodes.get(ref) ?? this.repos.nodes.getByName(ref);
+    if (!node) throw HttpError.badRequest(`node ${ref} not found`);
+    return node.id;
+  }
+
+  /** `GET /mcp/:name/checks` */
+  checks(name: string): McpCheckList {
+    this.get(name);
+    const names = new Map(this.repos.nodes.list().map((n) => [n.id, n.name]));
+    return {
+      name,
+      checks: this.repos.mcpChecks.list(name).map((c) => ({ ...c, node_name: names.get(c.node_id) ?? c.node_id })),
+    };
+  }
+
+  /**
+   * `POST /mcp/:name/check` (task 137): checks the server on one node or every connected node and stores each
+   * result. `${VAR}` run-env references cannot be resolved outside a run and `{{secret:…}}` values only travel over a
+   * secure channel (task 214): such entries are left out and listed in `skipped_env`. A failing check of an enabled
+   * server raises a `node` inbox item when the node's previous check was not failing already.
+   */
+  async check(name: string, req: McpCheckRequest = {}): Promise<McpCheckList> {
+    const entry = this.get(name);
+    const nodes = this.nodes;
+    if (!nodes) throw new HttpError(503, 'unavailable', 'MCP checks need nodes');
+    const targets = req.node ? [this.repos.nodes.get(this.nodeId(req.node))!] : nodes.connectedNodes();
+    if (targets.length === 0) throw HttpError.conflict('no node is connected', { reason: 'node_unavailable' });
+    const now = this.deps.now ?? Date.now;
+    for (const node of targets) {
+      const secure = this.deps.allowInsecureSecrets === true || nodes.channelSecure(node.id);
+      const { server, skipped } = this.checkTarget(entry, secure);
+      const res = await nodes.mcpCheck(node.id, server);
+      const previous = this.repos.mcpChecks.get(name, node.id);
+      this.repos.mcpChecks.record({
+        name,
+        node_id: node.id,
+        ok: res.ok,
+        tools: res.tools,
+        schema_tokens: res.schema_tokens,
+        ms: res.ms,
+        error: res.error,
+        skipped_env: skipped,
+        checked_at: new Date(now()).toISOString(),
+      });
+      this.deps.events?.publish({
+        type: 'mcp.checked',
+        actor: 'owner',
+        node_id: node.id,
+        summary: `MCP ${name} on ${node.name}: ${res.ok ? `${res.tools.length} tools, ~${res.schema_tokens} tokens` : 'failed'}`,
+        data: { name, node_id: node.id, ok: res.ok, tools: res.tools.length, schema_tokens: res.schema_tokens },
+      });
+      if (!res.ok && entry.enabled && previous?.ok !== false && this.repos.inbox) {
+        const item = this.repos.inbox.create({
+          project_id: entry.scope === 'project' ? entry.project_id : null,
+          type: 'node',
+          title: `MCP server ${name} fails its check on ${node.name}`,
+          context:
+            `${res.error ?? 'the check failed'}\n\nRuns on ${node.name} do not get this server until a check ` +
+            `passes (\`vibem mcp check ${name} --node ${node.name}\`).` +
+            (skipped.length ? `\n\nLeft out of the check: ${skipped.join(', ')}.` : ''),
+          urgency: 'normal',
+          created_by: 'system',
+        });
+        this.deps.events?.publish({
+          type: 'inbox.created',
+          actor: 'system',
+          summary: item.title,
+          data: item as unknown as JsonObject,
+        });
+      }
+    }
+    return this.checks(name);
+  }
+
+  /** The server as the node starts it for a check, and what had to be left out. */
+  private checkTarget(entry: McpServer, secure: boolean): { server: NodeMcpCheckMessage['server']; skipped: string[] } {
+    const skipped: string[] = [];
+    const resolve = (field: 'env' | 'headers') => {
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(entry[field])) {
+        if (v.includes('${')) {
+          skipped.push(`${field}.${k}`);
+          continue;
+        }
+        let value = v;
+        let ok = true;
+        for (const m of v.matchAll(MCP_SECRET_REF)) {
+          const secret = secure && this.deps.vault ? this.reveal(m[1]!) : undefined;
+          if (secret === undefined) {
+            ok = false;
+            break;
+          }
+          value = value.replace(m[0], secret);
+        }
+        if (ok) out[k] = value;
+        else skipped.push(`${field}.${k}`);
+      }
+      return out;
+    };
+    const env = resolve('env');
+    const headers = resolve('headers');
+    return {
+      server: {
+        name: entry.name,
+        transport: entry.transport,
+        command: entry.command,
+        args: entry.args,
+        url: entry.url,
+        env,
+        headers,
+      },
+      skipped,
+    };
+  }
+
+  private reveal(name: string): string | undefined {
+    try {
+      return this.deps.vault?.reveal(name);
+    } catch {
+      return undefined;
+    }
   }
 
   /**

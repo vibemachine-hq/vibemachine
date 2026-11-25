@@ -50,6 +50,8 @@ import {
   UsageReport,
 } from '../schemas/run.js';
 import {
+  McpCheckList,
+  McpCheckRequest,
   McpImportRequest,
   McpImportResult,
   McpServer,
@@ -1024,6 +1026,27 @@ export const routes = defineRoutes({
     scopes: [O],
     params: z.object({ name: NonEmptyString }),
     response: OkResponse,
+  },
+  checkMcp: {
+    method: 'POST',
+    path: '/mcp/:name/check',
+    summary:
+      'Check an MCP server on nodes: start it, list its tools and estimate their context cost; stores the result ' +
+      '(task 137)',
+    tags: ['mcp'],
+    scopes: [O],
+    params: z.object({ name: NonEmptyString }),
+    body: McpCheckRequest,
+    response: McpCheckList,
+  },
+  getMcpChecks: {
+    method: 'GET',
+    path: '/mcp/:name/checks',
+    summary: 'The latest check of an MCP server per node (task 137)',
+    tags: ['mcp'],
+    scopes: [O, C],
+    params: z.object({ name: NonEmptyString }),
+    response: McpCheckList,
   },
   importMcp: {
     method: 'POST',
