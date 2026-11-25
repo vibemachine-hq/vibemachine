@@ -451,6 +451,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (task 259) can install `bubblewrap` with the image's system libs. The dev master's in-process node keeps its data dir
   in the `vibem-dev-data` volume (task 254), not in `~/.local/share/vibemachine/node`, so the `codex-pi` login is in the
   host node dir used by spikes and a host-run `vibem-node`; moving it is an owner/agent step for task 215.
+- 2026-11-25 (task 38, real Codex smoke): codex-cli 0.172 refuses `model_reasoning_effort="minimal"`; its models
+  accept `none`, `low`, `medium`, `high`, `xhigh`, `max` (larger ones also `ultra`). Config `effort` now accepts the
+  union `none|minimal|low|medium|high|xhigh|max|ultra`; each adapter validates its own subset (Claude `low`…`max`,
+  Codex `none`…`ultra`, `minimal` kept as an alias of `none`). Codex usage now reports `cache_write_input_tokens`,
+  normalised into `cache_write` (subtracted from input like cache reads).
 - 2026-11-25 (task 227): the `vibem` CLI ships as an esbuild bundle (`packages/cli/dist/bundle/main.mjs`, ~140 KB, all
   workspace code inlined from sources) behind a tiny `vibem.mjs` that enables Node's compile cache
   (`$XDG_CACHE_HOME/vibem/compile-cache`) before importing it. The CLI imports runtime code only from the new zod-free
