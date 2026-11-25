@@ -338,6 +338,9 @@ session). Ordered by priority.
   token is per run (or short-lived) rather than per project. Must be verified when runs are wired (task 42); test
   idea: from a run, `git push https://$VIBEM_GIT_USER:$VIBEM_GIT_TOKEN@…/<readonly-repo>` must be refused by the
   provider.
+  *Verified 2026-11-25 (security session 20): open and exploitable.* A mock-CLI run pushed `HEAD:main` and a new
+  branch `evil` to its own workspace repo with `$VIBEM_GIT_TOKEN`, bypassing the credential helper (no branch
+  protection on provisioned repos). Task 238 (high).
 - **G6 First-run setup is unauthenticated — fixed (task 239).** `POST /auth/setup` now needs a one-time setup code
   (80 bits, printed in the master log at startup while no password exists, or `VIBEM_SETUP_CODE`); a LAN device or run
   container that reaches a fresh master first gets 403, and code guesses share the login rate limit. Tests:
