@@ -177,6 +177,8 @@ async function stack(opts: {
   dataDir: NodeDataDir;
   mode: Record<string, unknown>;
   resources?: Record<string, unknown>;
+  /** More project config (e.g. `network`, task 272). */
+  config?: Record<string, unknown>;
 }) {
   const bare = join(tmp, `demo-${Math.random().toString(36).slice(2, 8)}.git`);
   git(tmp, 'init', '--quiet', '--bare', '-b', 'main', bare);
@@ -239,6 +241,7 @@ async function stack(opts: {
     config_overrides: {
       modes: { dev: opts.mode },
       resources: opts.resources ?? { mem_limit_mb: 1024, cpus: 1, pids: 256 },
+      ...opts.config,
     },
   } as never);
   db.repos.repos.create({ project_id: project.id, name: 'workspace', role: 'workspace', remote: bare } as never);
@@ -348,5 +351,62 @@ describe.skipIf(!enabled || real.size === 0)('real provider runs in real Docker 
     expect(run.status).toBe('succeeded');
     expect(git(tmp, '--git-dir', t.bare, 'show', `vibem/run-${run.id}:src/hello.txt`)).toBe('hello VibeMachine');
     expect(run.usage.output).toBeGreaterThan(0);
+  });
+});
+
+describe.skipIf(!enabled)('run network policy in real Docker (task 272)', () => {
+  /** A mock Codex run whose shell step records which hosts it reached, committed so the pushed branch shows it. */
+  async function policyRun(name: string, network: Record<string, unknown>) {
+    const dataDir = new NodeDataDir(join(tmp, `${name}-node`), { homes: [join(tmp, 'home')] });
+    await dataDir.init();
+    const probe = (host: string) =>
+      `$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 https://${host}/ || echo blocked)`;
+    const scenario = JSON.stringify({
+      steps: [
+        {
+          shell:
+            `printf 'example.com=%s\\nexample.org=%s\\n' "${probe('example.com')}" "${probe('example.org')}" > net.txt && ` +
+            `git add net.txt && git commit -qm 'test: network probe'`,
+        },
+        { text: 'probed' },
+      ],
+    });
+    const kit = join(import.meta.dirname, '..', '..', 'agent-adapters', 'testkit', 'install.mjs');
+    const toolDir = join(dataDir.path('tools'), 'codex', 'mock');
+    await mkdir(toolDir, { recursive: true });
+    execFileSync('node', [kit, toolDir, 'codex', '--scenario', scenario]);
+    await symlink('mock', join(dataDir.path('tools'), 'codex', 'current'));
+    const t = await stack({
+      dataDir,
+      mode: { provider: 'codex', model: 'mock', effort: 'low', max_run_minutes: 3 },
+      config: { network: { dev: network }, mcp: { dev: [] } },
+    });
+    const acc = t.db.repos.accounts.create({ provider: 'codex', name: 'codex-mock', kind: 'subscription' });
+    t.db.repos.accounts.update(acc.id, { nodes: [t.node.id] });
+    const run = await t.start();
+    expect(run.status, run.reason ?? '').toBe('succeeded');
+    const probed = git(tmp, '--git-dir', t.bare, 'show', `vibem/run-${run.id}:net.txt`);
+    // The egress sidecar and the run's internal network are gone after the run.
+    expect(
+      execFileSync('docker', ['ps', '-aq', '--filter', `label=vibem.run=${run.id}`], { encoding: 'utf8' }).trim(),
+    ).toBe('');
+    expect(
+      execFileSync('docker', ['network', 'ls', '-q', '--filter', `name=vibem-run-${run.id.toLowerCase()}`], {
+        encoding: 'utf8',
+      }).trim(),
+    ).toBe('');
+    return Object.fromEntries(probed.split('\n').map((l) => l.split('=') as [string, string]));
+  }
+
+  it('policy none: no internet host is reachable, the run still succeeds', { timeout: 300_000 }, async () => {
+    const r = await policyRun('none', { policy: 'none', allow: [] });
+    expect(r['example.com']).not.toMatch(/^[23]\d\d$/);
+    expect(r['example.org']).not.toMatch(/^[23]\d\d$/);
+  });
+
+  it('policy allowlist: listed hosts only', { timeout: 300_000 }, async () => {
+    const r = await policyRun('allow', { policy: 'allowlist', allow: ['example.com'] });
+    expect(r['example.com']).toMatch(/^[23]\d\d$/);
+    expect(r['example.org']).not.toMatch(/^[23]\d\d$/);
   });
 });
