@@ -104,10 +104,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     tools and **system libraries** that tools need at runtime (e.g. Chromium's shared libs/fonts — they cannot be
     installed later without root/apt). Supersedes "fallback copies" in SPEC §17.30. Task 259.
     Workbench features stay unchanged (built-in browser, terminal, file viewer — SPEC §14.1): terminal and files need
-    no extra tools. **At install / node join the owner is offered a checklist of tools to preinstall** (pre-selected:
-    Claude Code, Codex, Playwright + Chromium; optional: MCP servers and every tool added to the catalog later), so the
-    browser pane and runs work immediately; anything not chosen is installed on first use. The selection can be
-    changed any time in the node's Tools settings.
+    no extra tools. **The preinstall list is a master setting**: while installing/setting up the master the owner
+    chooses which tools every node installs right away (global config `tools.preinstall`; pre-selected: Claude Code,
+    Codex, Playwright + Chromium; optional: MCP servers and any tool added to the catalog later). A node asks nothing:
+    on join (and whenever the list changes) it receives the list from the master and installs it as jobs. Anything not
+    on the list is installed on first use. The list is edited later in global Settings → Tools (optional per-node
+    exclusions, e.g. a node without a browser).
 46. Owner answers 2026-11-25: timezone **Europe/Lisbon**; Codex/OpenAI cost stays `n/a`; MCP `default_modes` is only
     a UI hint; the run image size (~3.8 GB without the CLIs) is fine.
 
