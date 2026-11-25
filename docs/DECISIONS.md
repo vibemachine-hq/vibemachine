@@ -70,7 +70,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 34. **Node data directory** (owner 2026-11-25): one read-write data dir per node for tools (claude, codex, MCP
     servers, versioned + autonomous updates without rebuilding images), per-account credentials (mounted read-write
     into one session at a time) and shared configs. Answers the agent's credentials question (task 41/209). SPEC §17.30.
-35. **Master image size budget raised to 500 MB** (owner 2026-11-25).
+35. **No hard image size budget** (owner 2026-11-25; the 400 MB limit came from the planning task 7 and is dropped):
+    image sizes are only reported by the gate/compose smoke, with a warning when an image grows >20 % between builds
+    (catches accidental bloat such as dev dependencies), never a failure.
 36. **Licence: MIT** (owner 2026-11-25) — the placeholder stays.
 
 ## Agent decisions
