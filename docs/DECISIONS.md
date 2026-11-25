@@ -112,6 +112,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     exclusions, e.g. a node without a browser).
 46. Owner answers 2026-11-25: timezone **Europe/Lisbon**; Codex/OpenAI cost stays `n/a`; MCP `default_modes` is only
     a UI hint; the run image size (~3.8 GB without the CLIs) is fine.
+47. **Preview hostnames** (owner 2026-11-25): per-run preview origins `<run>-<port>.<suffix>`; default suffix is a
+    public wildcard IP DNS service (`<master-ip-dashed>.sslip.io`, nip.io as alternative) so it works with zero setup in
+    LAN and VPN; the owner can set an own wildcard domain in Settings (`VIBEM_PREVIEW_HOST` / config `preview.host`),
+    with step-by-step DNS instructions in the docs and UI (router/dnsmasq, Pi-hole, AdGuard Home, Umbrel, VPN DNS) and
+    a built-in "check DNS" button. Task 253.
 
 ## Agent decisions
 
