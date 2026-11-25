@@ -476,6 +476,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   change the agent's outcome. Recovery: `hello.active_runs` (proto 7) — the master ends the node's other active runs as
   `lost`; nodes remove leftover `vibem-run-*` containers at start (`VIBEM_NODE_REAP_ORPHANS=0` disables it; the test
   config sets it so tests never touch real instances on the host). Still open: MCP config in runs, resume.
+- 2026-11-25 (task 270, M2 acceptance on the Pi): `packages/master/test/run-docker.it.test.ts` runs a dev run of a
+  sample project through `POST /projects/demo/runs` on a real master with its in-process node, real Docker
+  (`vibemachine-run:dev`, 1 GiB cap) and a local bare remote: with the mock Codex CLI (`VIBEM_IT_DOCKER=1`) and, opt-in,
+  with the real CLIs (`VIBEM_IT_REAL=codex,claude`): Codex `gpt-6-luna`/low through the owner's node login
+  `accounts/codex-pi/` (mounted by name), Claude `claude-haiku-5-5`/low with only the vault setup-token as
+  `CLAUDE_CODE_OAUTH_TOKEN` — both created `src/hello.txt`, committed, the node pushed `vibem/run-<id>`, transcript and
+  usage were stored (2026-11-25, two tiny real calls). The same flow on the compose deployment needs the docker socket
+  and host-path data dir of task 232; run-level network policies are task 272.
 - 2026-11-25 (task 227): the `vibem` CLI ships as an esbuild bundle (`packages/cli/dist/bundle/main.mjs`, ~140 KB, all
   workspace code inlined from sources) behind a tiny `vibem.mjs` that enables Node's compile cache
   (`$XDG_CACHE_HOME/vibem/compile-cache`) before importing it. The CLI imports runtime code only from the new zod-free
