@@ -30,3 +30,20 @@ function isFree(port: number): Promise<boolean> {
     srv.listen({ port, host: '127.0.0.1', exclusive: true }, () => srv.close(() => resolve(true)));
   });
 }
+
+/**
+ * Binds a server on a free test port, retrying with the next free one when another worker (or another agent on the
+ * shared host) grabbed the port between the check and the bind (gate flake EADDRINUSE 3101, test session 20).
+ */
+export async function listenOnTestPort(listen: (port: number) => Promise<unknown>, from?: number): Promise<number> {
+  let port = await freeTestPort(from);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await listen(port);
+      return port;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || attempt >= 10) throw err;
+      port = await freeTestPort(port >= LAST ? FIRST : port + 1);
+    }
+  }
+}

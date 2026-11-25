@@ -16,7 +16,7 @@ import { loadEnv } from '../src/env.js';
 import { createLogger } from '../src/logger.js';
 import { Redactor } from '../src/redact.js';
 import { memoryDb } from './db.js';
-import { freeTestPort } from './ports.js';
+import { listenOnTestPort } from './ports.js';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -57,8 +57,7 @@ async function setup(
     db,
     tokens,
   });
-  const port = await freeTestPort(3101);
-  await app.listen({ port, host: '127.0.0.1' });
+  const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
   cleanups.push(async () => {
     await app.close();
     db.close();

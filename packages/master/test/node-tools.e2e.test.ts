@@ -13,7 +13,7 @@ import { startLocalNode } from '../src/nodes/local.js';
 import { ToolUpdateScheduler } from '../src/tools/updates.js';
 import { Redactor } from '../src/redact.js';
 import { memoryDb } from './db.js';
-import { freeTestPort } from './ports.js';
+import { listenOnTestPort } from './ports.js';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -51,8 +51,7 @@ async function setup() {
     // The master's registry (scheduled checks, task 279) and the node's (updates) answer the same.
     toolRegistry: { latest: () => Promise.resolve(latest) },
   });
-  const port = await freeTestPort(3101);
-  await app.listen({ port, host: '127.0.0.1' });
+  const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
   const url = `http://127.0.0.1:${port}`;
   const local = startLocalNode({
     nodes: app.nodes!,

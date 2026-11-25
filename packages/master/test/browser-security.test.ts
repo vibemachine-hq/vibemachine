@@ -10,7 +10,7 @@ import { AuthService, SESSION_TOUCH_INTERVAL_MS, SESSION_TTL_MS } from '../src/a
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { memoryDb } from './db.js';
-import { freeTestPort } from './ports.js';
+import { listenOnTestPort } from './ports.js';
 
 const fakeHasher: PasswordHasher = {
   hash: async (p) => `fake:${p}`,
@@ -52,8 +52,7 @@ describe('cross-site access to a trusted-network master', () => {
   // network makes it the owner, and WebSockets are not covered by CORS (cross-site WebSocket hijacking).
   it('rejects a WebSocket upgrade from a foreign Origin (task 121)', async () => {
     await make('127.0.0.1/32');
-    const port = await freeTestPort();
-    await app!.listen({ port, host: '127.0.0.1' });
+    const port = await listenOnTestPort((p) => app!.listen({ port: p, host: '127.0.0.1' }));
     const status = await new Promise<number>((resolve) => {
       const ws = new WebSocket(`ws://127.0.0.1:${port}/api/v1/events`, {
         headers: { origin: 'http://evil.example' },
@@ -70,8 +69,7 @@ describe('cross-site access to a trusted-network master', () => {
 
   it('still accepts a same-origin WebSocket upgrade (control)', async () => {
     await make('127.0.0.1/32');
-    const port = await freeTestPort();
-    await app!.listen({ port, host: '127.0.0.1' });
+    const port = await listenOnTestPort((p) => app!.listen({ port: p, host: '127.0.0.1' }));
     const opened = await new Promise<boolean>((resolve) => {
       const ws = new WebSocket(`ws://127.0.0.1:${port}/api/v1/events`, {
         headers: { origin: `http://127.0.0.1:${port}` },
@@ -153,8 +151,7 @@ describe('Host and Origin checks for cookie/trusted callers', () => {
 
   it('accepts VIBEM_ALLOWED_ORIGINS (dev server) on a WebSocket upgrade', async () => {
     await make('127.0.0.1/32', { VIBEM_ALLOWED_ORIGINS: 'http://localhost:5173' });
-    const port = await freeTestPort();
-    await app!.listen({ port, host: '127.0.0.1' });
+    const port = await listenOnTestPort((p) => app!.listen({ port: p, host: '127.0.0.1' }));
     const opened = await new Promise<boolean>((resolve) => {
       const ws = new WebSocket(`ws://127.0.0.1:${port}/api/v1/events`, {
         headers: { origin: 'http://localhost:5173' },
