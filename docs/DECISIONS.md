@@ -277,3 +277,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   create` stays in the CLI. The join token travels in the body (`POST /nodes/join` is otherwise public) and is used
   up by the join. The daemon uses Node's built-in WebSocket client (no new dependency). Heartbeats do not bump the
   node `version`, so an owner's `If-Match` on node settings does not go stale every 10 s.
+- 2026-11-25 (task 30, reopened): Node 22's built-in WebSocket fires `error` but never `close` when the handshake
+  fails, so the node agent treats an error before `open` (and a 15 s handshake timeout) as a failed connect; the
+  `vibem-node run` loop holds the event loop itself instead of relying on the socket.
+- 2026-11-25 (task 33): `vibemachine-run` is `node:22-bookworm-slim` + apt build tools/Python 3 + `uv` (copied from
+  the pinned `ghcr.io/astral-sh/uv` image) + global npm packages pinned by build args (Claude Code, Codex,
+  Playwright, `@playwright/mcp`, `chrome-devtools-mcp`, `@upstash/context7-mcp`), `mcp-server-fetch` as a uv tool and
+  the checksum-verified `gitea-mcp` release binary. One Playwright Chromium (`/usr/local/bin/chromium`) serves
+  Playwright tests and both browser MCPs: Playwright MCP shares the browser revision, and chrome-devtools-mcp is
+  started with `--executablePath /usr/local/bin/chromium` because Google Chrome has no Linux arm64 build (task 40
+  renders that). The run user is `vibem` (uid 1000, the base image's `node` user renamed), workdir `/workspace`;
+  the pins are listed in the `io.vibemachine.versions` label for version stamping (task 156). The image has no size
+  budget (Chromium alone is several hundred MB); `scripts/run-image-smoke.sh` is the acceptance check.
