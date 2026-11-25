@@ -301,8 +301,8 @@ export class NodeService {
       return;
     }
     if (conn.helloTimer) clearTimeout(conn.helloTimer);
-    if (hello.proto !== PROTOCOL_VERSION) {
-      // SPEC §3.3: an incompatible node is cordoned; the UI offers "update node".
+    if (!isCompatibleProtocol(hello.proto)) {
+      // SPEC §3.3: an incompatible node is cordoned; the UI offers "update node". N-1 stays connected (§17.27).
       const updated = this.repos.nodes.update(nodeId, { status: 'cordoned', vibem_version: hello.vibem_version });
       if (updated && node.status !== 'cordoned') {
         this.publish(
@@ -314,7 +314,7 @@ export class NodeService {
       this.send(conn.socket, {
         type: 'error',
         code: 'protocol_mismatch',
-        message: `node protocol ${hello.proto}, master protocol ${PROTOCOL_VERSION}: update the node`,
+        message: `node protocol ${hello.proto}, master protocol ${PROTOCOL_VERSION} (accepts ${PROTOCOL_VERSION - 1}–${PROTOCOL_VERSION}): update the node`,
       });
       conn.socket.close(NODE_WS_CLOSE.protocolMismatch, 'protocol mismatch');
       return;
@@ -330,7 +330,8 @@ export class NodeService {
       type: 'welcome',
       node_id: nodeId,
       name: node.name,
-      proto: PROTOCOL_VERSION,
+      // The node's own protocol when it is N-1: it speaks that version, the master only sends what N-1 understands.
+      proto: Math.min(hello.proto, PROTOCOL_VERSION),
       heartbeat_interval_ms: this.heartbeatMs,
       at: new Date(this.now()).toISOString(),
     });
@@ -410,4 +411,13 @@ export class NodeService {
       data: { node_id: node.id, name: node.name, status: node.status } as never,
     });
   }
+}
+
+/**
+ * Node protocols the master accepts (SPEC §17.27): the current one and the previous one, so nodes can be updated after
+ * the master without dropping their runs. Every master→node message of protocol N-1 is still understood by N-1 nodes
+ * (N added only the node→master `inventory` report).
+ */
+export function isCompatibleProtocol(proto: number): boolean {
+  return proto === PROTOCOL_VERSION || proto === PROTOCOL_VERSION - 1;
 }

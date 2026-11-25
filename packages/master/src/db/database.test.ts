@@ -1,10 +1,11 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { is } from 'drizzle-orm';
 import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import Sqlite from 'better-sqlite3';
 import { createMasterDatabase, MIGRATIONS_DIR, openDatabase } from './index.js';
 import * as schema from './schema.js';
 
@@ -111,6 +112,73 @@ describe('openDatabase', () => {
     } finally {
       second.close();
     }
+  });
+
+  it('backs the database up before pending migrations (on a copy of real data), keeps the newest 5 (task 179)', () => {
+    const migrations = join(dir, 'migrations');
+    cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+    const journalPath = join(migrations, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string; when: number }[] };
+    const full = journal.entries.length;
+    // "Old release": every migration but the last.
+    writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, -1) }));
+    const path = join(dir, 'data', 'vibemachine.db');
+    const backupDir = join(dir, 'data', 'backups');
+    const seen: { file: string; applied: number; pending: number }[] = [];
+    const open = (now: number) =>
+      createMasterDatabase({
+        path,
+        migrationsDir: migrations,
+        backupDir,
+        now: () => now,
+        onBackup: (file, info) => seen.push({ file, ...info }),
+      });
+    const old = open(Date.parse('2026-11-25T10:00:00Z'));
+    const project = old.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    old.close();
+    // A brand-new database got no backup (nothing to lose).
+    expect(seen).toEqual([]);
+
+    // "New release": the full journal → one pending migration → backup first, then migrate.
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const upgraded = open(Date.parse('2026-11-25T11:00:00Z'));
+    expect(appliedMigrations(upgraded.sqlite)).toBe(full);
+    expect(upgraded.repos.projects.get(project.id)).toEqual(project);
+    upgraded.close();
+    expect(seen).toEqual([
+      { file: join(backupDir, `vibemachine-20261125T110000Z-m${full - 1}.db`), applied: full - 1, pending: 1 },
+    ]);
+    expect(statSync(seen[0]!.file).mode & 0o777).toBe(0o600);
+    const copy = new Sqlite(seen[0]!.file, { readonly: true });
+    try {
+      expect(appliedMigrations(copy)).toBe(full - 1);
+      expect(copy.prepare('SELECT slug FROM projects').all()).toEqual([{ slug: 'alpha' }]);
+    } finally {
+      copy.close();
+    }
+
+    // Up to date: no further backup.
+    open(Date.parse('2026-11-25T12:00:00Z')).close();
+    expect(seen).toHaveLength(1);
+
+    // Retention: only the newest 5 copies stay.
+    for (let i = 0; i < 6; i++) {
+      writeFileSync(join(backupDir, `vibemachine-2026010${i}T000000Z-m1.db`), '');
+    }
+    const extra = journal.entries.at(-1)!;
+    writeFileSync(
+      journalPath,
+      JSON.stringify({
+        ...journal,
+        entries: [...journal.entries, { ...extra, idx: full, when: extra.when + 1000, tag: '9998_test_more' }],
+      }),
+    );
+    writeFileSync(join(migrations, '9998_test_more.sql'), 'CREATE TABLE `test_more` (`id` text PRIMARY KEY NOT NULL);');
+    open(Date.parse('2026-11-26T00:00:00Z')).close();
+    const kept = readdirSync(backupDir).sort();
+    expect(kept).toHaveLength(5);
+    expect(kept.at(-1)).toBe(`vibemachine-20261126T000000Z-m${full}.db`);
+    expect(kept).toContain(`vibemachine-20261125T110000Z-m${full - 1}.db`);
   });
 
   it('uses an in-memory database for :memory:', () => {

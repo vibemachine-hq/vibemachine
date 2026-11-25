@@ -1,4 +1,5 @@
-import { join } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { FileTranscriptStore } from './transcripts/index.js';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app.js';
@@ -6,6 +7,7 @@ import { createMasterDatabase, type MasterDatabase } from './db/index.js';
 import { localNodeName, loopbackUrl, startLocalNode, type LocalNode } from './nodes/index.js';
 import type { MasterEnv } from './env.js';
 import { ensurePrivateDir } from './fs-private.js';
+import { MasterLock } from './lock.js';
 import { createLogger } from './logger.js';
 import { Redactor } from './redact.js';
 import { loadMasterKey, SecretVault } from './secrets/index.js';
@@ -38,7 +40,23 @@ export async function startMaster(
     ...(env.masterKeyFile ? { keyFile: env.masterKeyFile } : {}),
     ...(env.dbPath === ':memory:' ? {} : { dataDirKeyFile: join(env.dataDir, 'master.key') }),
   });
-  const db = createMasterDatabase({ path: env.dbPath });
+  const lockWait = Number(processEnv.VIBEM_MASTER_LOCK_WAIT_MS);
+  const locks = await acquireMasterLocks(
+    env,
+    (msg, data) => logger.warn(data ?? {}, msg),
+    Number.isFinite(lockWait) && lockWait >= 0 && processEnv.VIBEM_MASTER_LOCK_WAIT_MS ? lockWait : undefined,
+  );
+  let db: MasterDatabase;
+  try {
+    db = createMasterDatabase({
+      path: env.dbPath,
+      backupDir: join(env.dataDir, 'backups'),
+      onBackup: (file, info) => logger.info({ file, ...info }, 'database backed up before migrations'),
+    });
+  } catch (err) {
+    for (const lock of locks) lock.release();
+    throw err;
+  }
   logger.info({ dbPath: env.dbPath }, 'database ready');
   let app: FastifyInstance;
   let url: string;
@@ -56,6 +74,7 @@ export async function startMaster(
     url = await app.listen({ port: env.port, host: env.host });
   } catch (err) {
     db.close();
+    for (const lock of locks) lock.release();
     throw err;
   }
   logger.info({ role: env.role, dataDir: env.dataDir, url }, 'master started');
@@ -88,8 +107,41 @@ export async function startMaster(
     (closing ??= Promise.resolve()
       .then(() => localNode?.stop())
       .then(() => app.close())
-      .finally(() => db.close()));
+      .finally(() => {
+        db.close();
+        for (const lock of locks) lock.release();
+      }));
   return { app, url, db, ...(localNode ? { localNode } : {}), close };
+}
+
+/**
+ * Single-master locks (SPEC §17.27): `<data>/master.lock`, plus `<db>.lock` when the database lives outside the data
+ * dir. In-memory databases need none.
+ */
+async function acquireMasterLocks(
+  env: MasterEnv,
+  log: (msg: string, data?: Record<string, unknown>) => void,
+  waitMs?: number,
+): Promise<MasterLock[]> {
+  if (env.dbPath === ':memory:') return [];
+  const files = [join(env.dataDir, 'master.lock')];
+  const rel = relative(env.dataDir, dirname(env.dbPath));
+  if (rel.startsWith('..') || rel.startsWith('/')) {
+    mkdirSync(dirname(env.dbPath), { recursive: true, mode: 0o700 });
+    files.push(`${env.dbPath}.lock`);
+  }
+  const locks: MasterLock[] = [];
+  try {
+    for (const file of files) {
+      const lock = new MasterLock({ file, log, ...(waitMs !== undefined ? { waitMs } : {}) });
+      await lock.acquire();
+      locks.push(lock);
+    }
+  } catch (err) {
+    for (const lock of locks) lock.release();
+    throw err;
+  }
+  return locks;
 }
 
 /** Closes on SIGTERM/SIGINT; exits non-zero if graceful shutdown takes longer than the timeout. */

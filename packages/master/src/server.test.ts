@@ -42,6 +42,50 @@ describe('startMaster', () => {
   });
 });
 
+describe('single-master lock (task 179)', () => {
+  it('a second master on the same data dir refuses to start; the lock goes with the first one', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'vibem-master-lock-'));
+    const vars = {
+      VIBEM_ROLE: 'master',
+      VIBEM_HOST: '127.0.0.1',
+      VIBEM_DATA_DIR: join(dir, 'data'),
+      VIBEM_LOG_LEVEL: 'silent',
+    };
+    master = await startMaster(loadEnv({ ...vars, VIBEM_PORT: String(await freeTestPort()) }));
+    expect((await stat(join(dir, 'data', 'master.lock'))).isFile()).toBe(true);
+    const second = startMaster(loadEnv({ ...vars, VIBEM_PORT: String(await freeTestPort()) }), undefined, {
+      VIBEM_MASTER_LOCK_WAIT_MS: '100',
+    });
+    await expect(second).rejects.toThrow(/another master is using this data/);
+    await master.close();
+    master = undefined;
+    await expect(stat(join(dir, 'data', 'master.lock'))).rejects.toThrow();
+    master = await startMaster(loadEnv({ ...vars, VIBEM_PORT: String(await freeTestPort()) }));
+  });
+
+  it('locks a database outside the data dir too', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'vibem-master-lock-'));
+    const vars = {
+      VIBEM_ROLE: 'master',
+      VIBEM_HOST: '127.0.0.1',
+      VIBEM_LOG_LEVEL: 'silent',
+      VIBEM_DB_PATH: join(dir, 'db', 'vm.db'),
+    };
+    master = await startMaster(
+      loadEnv({ ...vars, VIBEM_DATA_DIR: join(dir, 'a'), VIBEM_PORT: String(await freeTestPort()) }),
+    );
+    expect((await stat(join(dir, 'db', 'vm.db.lock'))).isFile()).toBe(true);
+    const other = startMaster(
+      loadEnv({ ...vars, VIBEM_DATA_DIR: join(dir, 'b'), VIBEM_PORT: String(await freeTestPort()) }),
+      undefined,
+      { VIBEM_MASTER_LOCK_WAIT_MS: '100' },
+    );
+    await expect(other).rejects.toThrow(/vm\.db\.lock/);
+    // The refused master released the data-dir lock it had already taken.
+    await expect(stat(join(dir, 'b', 'master.lock'))).rejects.toThrow();
+  });
+});
+
 describe('data dir permissions (task 231)', () => {
   const mode = async (p: string): Promise<string> => ((await stat(p)).mode & 0o777).toString(8);
 

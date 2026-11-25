@@ -1,6 +1,6 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { ensurePrivateFile, restrictFile } from '../fs-private.js';
-import { dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
@@ -24,6 +24,16 @@ export interface OpenDatabaseOptions {
   migrationsDir?: string;
   /** Apply pending migrations (default true). */
   migrate?: boolean;
+  /**
+   * Before pending migrations run on an existing database, a consistent copy (`VACUUM INTO`) is written here as
+   * `<db name>-<timestamp>-m<applied>.db` (0600); the newest `keepBackups` are kept (SPEC §17.27, task 179).
+   */
+  backupDir?: string;
+  keepBackups?: number;
+  /** Clock for backup names (tests). */
+  now?: () => number;
+  /** Told about a backup written before migrations. */
+  onBackup?: (file: string, info: { applied: number; pending: number }) => void;
 }
 
 export interface DatabaseHandle {
@@ -55,7 +65,10 @@ export function openDatabase(opts: OpenDatabaseOptions): DatabaseHandle {
     sqlite.pragma('busy_timeout = 5000');
     sqlite.pragma('synchronous = NORMAL');
     const db = drizzle({ client: sqlite, schema });
-    if (opts.migrate !== false) runMigrations(db, opts.migrationsDir);
+    if (opts.migrate !== false) {
+      if (file && opts.backupDir) backupBeforeMigrations(sqlite, opts);
+      runMigrations(db, opts.migrationsDir);
+    }
     return { db, sqlite, close: () => sqlite.close() };
   } catch (err) {
     sqlite.close();
@@ -66,4 +79,47 @@ export function openDatabase(opts: OpenDatabaseOptions): DatabaseHandle {
 /** Applies pending migrations from `migrationsDir` (default `MIGRATIONS_DIR`). */
 export function runMigrations(db: Db, migrationsDir = MIGRATIONS_DIR): void {
   migrate(db, { migrationsFolder: migrationsDir });
+}
+
+/** Number of migrations in the folder (drizzle-kit journal) and already applied to `sqlite`. */
+export function migrationState(
+  sqlite: Database.Database,
+  migrationsDir = MIGRATIONS_DIR,
+): { applied: number; known: number } {
+  const journal = JSON.parse(readFileSync(join(migrationsDir, 'meta', '_journal.json'), 'utf8')) as {
+    entries: unknown[];
+  };
+  const table = sqlite
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'")
+    .get();
+  const applied = table
+    ? (sqlite.prepare('SELECT count(*) AS n FROM __drizzle_migrations').get() as { n: number }).n
+    : 0;
+  return { applied, known: journal.entries.length };
+}
+
+/** `VACUUM INTO` copy of a database that has data and pending migrations; prunes old copies. */
+function backupBeforeMigrations(sqlite: Database.Database, opts: OpenDatabaseOptions): void {
+  const { applied, known } = migrationState(sqlite, opts.migrationsDir);
+  // A brand-new database has nothing to lose; an up-to-date one needs no copy.
+  if (applied === 0 || known <= applied) return;
+  const dir = opts.backupDir as string;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stamp = new Date((opts.now ?? Date.now)())
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d+Z$/, 'Z');
+  const prefix = `${basename(opts.path).replace(/\.db$/, '')}-`;
+  const target = join(dir, `${prefix}${stamp}-m${applied}.db`);
+  if (existsSync(target)) rmSync(target);
+  sqlite.prepare('VACUUM INTO ?').run(target);
+  restrictFile(target);
+  opts.onBackup?.(target, { applied, pending: known - applied });
+  const keep = opts.keepBackups ?? 5;
+  const old = readdirSync(dir)
+    .filter((f) => f.startsWith(prefix) && f.endsWith('.db'))
+    .sort()
+    .reverse()
+    .slice(keep);
+  for (const f of old) rmSync(join(dir, f), { force: true });
 }

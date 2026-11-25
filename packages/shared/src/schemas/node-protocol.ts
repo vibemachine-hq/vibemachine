@@ -30,7 +30,7 @@ export const NODE_WS_CLOSE = {
   helloTimeout: 4408,
   /** The same node connected again; the older socket is closed. */
   replaced: 4409,
-  /** `hello.proto` differs from the master's: the node is cordoned until it is updated. Do not reconnect. */
+  /** `hello.proto` is neither the master's protocol nor the previous one: the node is cordoned until it is updated. Do not reconnect. */
   protocolMismatch: 4426,
 } as const;
 

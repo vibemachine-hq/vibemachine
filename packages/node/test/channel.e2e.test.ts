@@ -2,6 +2,7 @@
 // visible in GET /nodes; master restart → the node reconnects; protocol mismatch → cordoned; join token single use.
 import {
   managedLabels,
+  PROTOCOL_VERSION,
   type Node,
   type NodeInventory,
   type NodeInventoryView,
@@ -286,6 +287,27 @@ describe('node join and channel (task 30)', () => {
     agent.start();
     await until(() => agent.state === 'incompatible');
     expect((await t.call<Node>('GET', '/nodes/old')).body.status).toBe('cordoned');
+  });
+
+  it('keeps a node of the previous protocol (N-1) connected and ready (task 179)', async () => {
+    const t = await setup();
+    const jt = (await t.call<{ secret: string }>('POST', '/nodes/tokens', {})).body.secret;
+    const joined = await joinMaster({ master: t.url, joinToken: jt, name: 'prev', hello: nodeHello() });
+    let beats = 0;
+    const agent = new NodeAgent({
+      master: t.url,
+      token: joined.token,
+      hello: () => nodeHello({ proto: PROTOCOL_VERSION - 1 }),
+      heartbeat: () => {
+        beats++;
+        return {};
+      },
+      initialBackoffMs: 20,
+    });
+    cleanups.push(() => agent.stop());
+    agent.start();
+    await until(() => agent.state === 'connected' && beats > 0);
+    expect((await t.call<Node>('GET', '/nodes/prev')).body.status).toBe('ready');
   });
 
   it('rejects non-node tokens on the channel and bad join requests', async () => {

@@ -267,10 +267,11 @@ describe('/secrets API', () => {
     const mem = await call('POST', `/projects/${project.id}/memory`, { kind: 'fact', title: 'creds', body: VALUE });
     expect(mem.statusCode).toBe(201);
     expect(mem.json().body).toBe(REDACTED);
-    const dump = mdb.sqlite
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-      .all()
-      .map(({ name }) => JSON.stringify(mdb.sqlite.prepare(`SELECT * FROM "${name as string}"`).all()))
+    const tables = mdb.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as {
+      name: string;
+    }[];
+    const dump = tables
+      .map(({ name }) => JSON.stringify(mdb.sqlite.prepare(`SELECT * FROM "${name}"`).all()))
       .join('\n');
     expect(dump).toContain('on main');
     expect(dump).not.toContain(VALUE);

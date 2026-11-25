@@ -456,3 +456,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   logs/events) would mangle legitimate content (git SHAs, example keys in docs tasks), and a very short vault value
   would wipe ordinary words. Pattern-looking tokens in stored text stay verbatim (they are not known secrets of this
   master); the event/activity copies keep full pattern redaction.
+- 2026-11-25 (task 179): the single-master lock is a **lock file with a heartbeat**, not an OS lock (`flock` is
+  advisory, per-host and unreliable on network/bind-mounted volumes; two containers on one volume see different pid
+  namespaces). The DB part of "data dir (and DB)" is a `<db>.lock` file next to a database outside the data dir rather
+  than a row in the database, so a refused master never writes to the database it does not own. The pre-migration
+  backup uses `VACUUM INTO` (consistent while WAL is on) and is only taken for a database with applied migrations and
+  at least one pending one. Node protocol N-1 is accepted as long as every master→node message of N-1 is unchanged
+  (true for 2→3: protocol 3 only added the node→master `inventory`); a future protocol bump that changes a
+  master→node message must keep the N-1 form for such nodes. The "reconnecting" UI state belongs to the web app shell
+  (task 60).

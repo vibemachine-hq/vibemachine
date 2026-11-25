@@ -136,7 +136,8 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   (gzip on finalise), sets the run's `session_ref`/`transcript_ref` and answers `run.ack {run_id, seq}`; the node
   replays everything unacknowledged after each `welcome` and drops a closed run once it is fully acknowledged. A node that misses heartbeats for 60 s → `unreachable`; its runs →
   `lost` after a grace period (default 10 min) and their tasks return to `ready` with the last handoff.
-- Incompatible protocol version → node is cordoned, UI offers "update node".
+- The master accepts node protocol N and N-1 (`welcome.proto` = the node's version); anything else → node is
+  cordoned, UI offers "update node".
 - **Join and channel details** (task 30): join tokens are single use (1 h default); joining with the name of an
   existing node re-registers that node (new node token, old ones revoked, settings kept). The node sends `hello`
   first (10 s), the master answers `welcome` with the heartbeat interval; heartbeats update `last_heartbeat` (stamped
@@ -848,6 +849,13 @@ Master upgrades: automatic DB backup before migrations, migrations are forward-o
 data, protocol compatibility matrix (master supports node protocol N and N-1), nodes keep running sessions while the
 master restarts (§3.3 buffering), UI shows "reconnecting". A **single-master lock** in the data dir (and DB) prevents
 two masters on the same database.
+Implementation (task 179): `<data>/master.lock` (plus `<db>.lock` when `VIBEM_DB_PATH` is outside the data dir) holds
+`{pid, host, started_at}` (0600, created exclusively) and its mtime is refreshed every 10 s. A starting master takes
+over a lock only when it is provably dead — same host and the pid is gone (or is its own pid from an earlier start of
+the same container), or no heartbeat for 30 s (another host/container) — and otherwise waits up to 35 s
+(`VIBEM_MASTER_LOCK_WAIT_MS`), then exits with code 2 naming the holder. Before pending migrations run on a database
+with data, a consistent `VACUUM INTO` copy is written to `<data>/backups/<db>-<UTC timestamp>-m<applied>.db` (0600,
+newest 5 kept). Restore = stop the master, replace the database file with a backup (and the matching older image).
 
 ### 17.28 Containers and images visibility/control (owner 2026-11-25)
 Goal: at any moment it is clear **what VibeMachine has running and stored, per project and per node**.
