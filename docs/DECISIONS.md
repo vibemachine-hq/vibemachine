@@ -473,3 +473,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   are synchronous request/response over the channel (60 s timeout), not jobs — prune (many objects, preview) will be a
   job (task 247). `Context.call` in the CLI got an untyped implementation signature: resolving the typed input over
   every operation hit TypeScript's union limit (TS2590) once the route registry grew past ~130 operations.
+- 2026-11-25 (task 236): run containers drop **all** capabilities; no `ReadonlyRootfs`: agents legitimately install
+  packages and toolchains inside their own per-run container (it is removed after the run, and the workspace/cache
+  are separate mounts), so a read-only root would break normal work for little gain. An explicit root user keeps a
+  minimal set for package managers. Secrets leave `Env` with task 214 (tmpfs files over the node channel).

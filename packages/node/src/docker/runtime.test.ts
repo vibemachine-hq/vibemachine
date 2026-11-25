@@ -54,8 +54,10 @@ describe('DockerRuntime.createBody (task 36)', () => {
       NetworkMode: 'bridge',
       Init: true,
       SecurityOpt: ['no-new-privileges'],
+      CapDrop: ['ALL'],
       RestartPolicy: { Name: 'no' },
     });
+    expect(body.HostConfig).not.toHaveProperty('CapAdd');
     expect(body.HostConfig.Mounts).toEqual([
       { Type: 'bind', Source: '/work', Target: '/work', ReadOnly: false },
       { Type: 'volume', Source: 'vibem-cache-p-npm', Target: '/home/vibem/.npm', ReadOnly: false },
@@ -70,6 +72,22 @@ describe('DockerRuntime.createBody (task 36)', () => {
       PidsLimit: 1024,
     });
     expect(runContainerName('01ABC')).toBe('vibem-run-01abc');
+  });
+
+  it('drops every capability, keeps a minimal set only for explicit root runs, allow-lists networks (task 236)', () => {
+    const caps = (user?: string) =>
+      (rt.createBody({ ...spec, ...(user ? { user } : {}) }) as unknown as { HostConfig: { CapAdd?: string[] } })
+        .HostConfig.CapAdd;
+    expect(caps()).toBeUndefined();
+    expect(caps('1000:1000')).toBeUndefined();
+    expect(caps('0:0')).toEqual(['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'SETUID', 'SETGID', 'KILL']);
+    expect(caps('root')).toHaveLength(7);
+    for (const network of ['container:abc', 'other-net', 'VIBEM-x', 'host']) {
+      expect(() => rt.createBody({ ...spec, network }), network).toThrow(/not allowed|host network/);
+    }
+    for (const network of ['bridge', 'none', 'vibem-test-stack_default']) {
+      expect(() => rt.createBody({ ...spec, network }), network).not.toThrow();
+    }
   });
 });
 

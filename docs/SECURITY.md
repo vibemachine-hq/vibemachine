@@ -317,13 +317,12 @@ session). Ordered by priority.
   node tokens, join tokens and (planned) session secrets travel in clear on the LAN; the session cookie is `Secure`
   only behind HTTPS. SPEC §3.3 says WSS. Fix idea: require `wss://` for non-loopback masters (or a pinned
   self-signed cert), refuse secret delivery over `ws://`; TLS profile (task 110) earlier than M9.
-- **G3 Container hardening incomplete (medium).** `DockerRuntime.createBody` keeps Docker's default capabilities
-  (no `CapDrop: ['ALL']`), a writable root filesystem, accepts any `NetworkMode` except `host` (e.g.
-  `container:<id>` would join another container's network namespace), and runs as the owner of `ws/` — root when
-  the node runs as root (SPEC §3.4, task 139). Secrets in `Env` are visible via `docker inspect` to anyone in the
-  `docker` group. Fix idea: `CapDrop ALL` (+ minimal adds), allow-list network modes (`bridge`, `none`,
-  `vibem-*`), refuse uid 0 unless the owner opted in, `ReadonlyRootfs` + tmpfs where the image allows, secrets via
-  a tmpfs file instead of env (task 214).
+- **G3 Container hardening — partly fixed (task 236).** `DockerRuntime.createBody` now drops every capability
+  (`CapDrop: ['ALL']`; an explicit root run keeps `CHOWN DAC_OVERRIDE FOWNER FSETID SETUID SETGID KILL`), the egress
+  sidecar too, and allows only `bridge`, `none` and `vibem-*` networks (no `host`, no `container:<id>`). Tests:
+  `runtime.test.ts` 'drops every capability…', runtime IT with `VIBEM_IT_DOCKER=1`. Still open: the root filesystem
+  stays writable (agents install toolchains into the per-run container; DECISIONS 2026-11-25), runs as root need the
+  owner's opt-in (task 139), and secrets still travel in `Env` until task 214 delivers them as tmpfs files.
 - **G4 Shared read-write cache across projects (medium).** `NodeDataDir.sessionData` mounts `<data>/cache` rw into
   every session of every project. Scenario: a malicious dependency in project A poisons the npm/uv/pip/Playwright
   cache, project B installs from it. Fix idea: per-project cache dirs (SPEC §17.30 "where allowed"), or read-only

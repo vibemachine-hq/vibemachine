@@ -25,6 +25,11 @@ export const RUN_LABELS = VIBEM_LABELS;
 
 /** Container name of a run (`vibem-` prefix, CLAUDE.md rule 2). */
 export const runContainerName = (runId: string) => `vibem-run-${runId.toLowerCase()}`;
+/** Network modes a run may use (task 236): no `host`, no `container:<id>`. */
+const RUN_NETWORKS = /^(?:bridge|none|vibem-[a-z0-9][a-z0-9_.-]*)$/;
+/** Capabilities kept for runs that explicitly run as root (apt, chown of caches); everything else is dropped. */
+export const ROOT_RUN_CAPS = ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'SETUID', 'SETGID', 'KILL'] as const;
+
 /** Internal network of a run with restricted egress (SPEC §17.26). */
 export const runNetworkName = (runId: string) => `vibem-net-${runId.toLowerCase()}`;
 /** Where the egress proxy script is placed in the sidecar. */
@@ -66,6 +71,10 @@ export class DockerRuntime implements Runtime {
     if (!spec.image) throw new Error('docker runtime needs spec.image');
     const network = spec.egress ? runNetworkName(spec.runId) : (spec.network ?? 'bridge');
     if (network === 'host') throw new Error('runs never use the host network');
+    // `container:<id>` would join another container's namespaces; only plain and VibeMachine networks (task 236).
+    if (!RUN_NETWORKS.test(network))
+      throw new Error(`network ${network} is not allowed for runs (bridge, none, vibem-*)`);
+    const root = spec.user !== undefined && /^(?:0|root)(?::|$)/.test(spec.user);
     const d = this.opts.defaultLimits ?? { memoryMb: 2048, cpus: 2, pids: 1024 };
     const memory = Math.round((spec.limits?.memoryMb ?? d.memoryMb) * MB);
     return {
@@ -95,6 +104,9 @@ export class DockerRuntime implements Runtime {
         NetworkMode: network,
         Init: true,
         SecurityOpt: ['no-new-privileges'],
+        // No capabilities for the image's non-root user; an explicit root run keeps only what package managers need.
+        CapDrop: ['ALL'],
+        ...(root ? { CapAdd: [...ROOT_RUN_CAPS] } : {}),
         ShmSize: 256 * MB,
         Mounts: (spec.mounts ?? []).map((m) => ({
           Type: m.type ?? 'bind',
@@ -175,6 +187,7 @@ export class DockerRuntime implements Runtime {
             NetworkMode: net,
             Init: true,
             SecurityOpt: ['no-new-privileges'],
+            CapDrop: ['ALL'],
             RestartPolicy: { Name: 'no' },
           },
         },
