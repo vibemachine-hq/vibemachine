@@ -12,8 +12,11 @@ afterAll(async () => {
   await m.close();
 });
 
-async function vibem(argv: string[], env: Record<string, string> = {}) {
-  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner, ...env } });
+async function vibem(argv: string[], env: Record<string, string> = {}, stdin?: string) {
+  const io = fakeIO({
+    env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner, ...env },
+    ...(stdin !== undefined ? { stdin } : {}),
+  });
   const code = await main(argv, io);
   return { code, out: io.stdout, err: io.stderr };
 }
@@ -35,5 +38,54 @@ describe('vibem mcp', () => {
     expect((await vibem(['mcp', 'ls', '--mode', 'nightly', '--project', 'demo'])).code).toBe(2);
     expect((await vibem(['mcp', 'ls', '--provider', 'codex'])).code).toBe(2);
     expect((await vibem(['mcp', 'show', 'nope'])).code).toBe(1);
+  });
+
+  it('add, set, rm and import (task 136)', async () => {
+    const add = await vibem([
+      'mcp',
+      'add',
+      'docs',
+      '--url',
+      'https://docs.example.com/mcp',
+      '--header',
+      'X-Team=core',
+      '--allow-tool',
+      'search',
+      '--modes',
+      'dev',
+    ]);
+    expect(add.code, add.err.join('\n')).toBe(0);
+    expect(add.out).toEqual(['added docs (http)']);
+    const show = await vibem(['mcp', 'show', 'docs']);
+    expect(show.out).toContain('headers: X-Team: core');
+    expect(show.out).toContain('tools: search');
+    // A literal secret is refused with the reason.
+    const leak = await vibem(['mcp', 'set', 'docs', '--header', 'Authorization=Bearer abcdefghijklmnop']);
+    expect(leak.code).toBe(1);
+    expect(leak.err.join('\n')).toMatch(/looks like a secret: store it in the vault/);
+    expect((await vibem(['mcp', 'set', 'docs', '--disable', '--if-version', '1'])).out).toEqual([
+      'docs: version 2 (disabled)',
+    ]);
+    expect((await vibem(['mcp', 'ls'])).out).toContain('docs  http  https://docs.example.com/mcp  disabled');
+    expect((await vibem(['mcp', 'set', 'docs'])).code).toBe(2);
+    expect((await vibem(['mcp', 'add', 'x', '--install', 'npx-bad'])).code).toBe(2);
+    expect((await vibem(['mcp', 'rm', 'docs'])).out).toEqual(['removed docs']);
+    expect((await vibem(['mcp', 'rm', 'gitea'])).code).toBe(1);
+
+    const json = JSON.stringify({
+      mcpServers: { tracker: { command: 'tracker-mcp', env: { TRACKER_TOKEN: 'trk_live_0123456789' } } },
+    });
+    const preview = await vibem(['mcp', 'import', '-'], {}, json);
+    expect(preview.out).toEqual([
+      'would add  tracker  stdio',
+      'secret  tracker  env.TRACKER_TOKEN -> MCP_TRACKER_TRACKER_TOKEN (not stored yet)',
+      'dry run: nothing stored; repeat with --apply to import',
+    ]);
+    expect(preview.out.join('\n')).not.toContain('trk_live_0123456789');
+    const applied = await vibem(['mcp', 'import', '-', '--apply'], {}, json);
+    expect(applied.out[0]).toBe('added  tracker  stdio');
+    expect((await vibem(['mcp', 'show', 'tracker'])).out).toContain(
+      'env: TRACKER_TOKEN={{secret:MCP_TRACKER_TRACKER_TOKEN}}',
+    );
   });
 });

@@ -583,6 +583,13 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   timestamp shown in UI. A server failing the check is not rendered into runs (inbox item if it is enabled).
 - **Context cost**: the UI shows the estimated tokens each MCP adds per session, summed per project/mode, so the
   owner sees what an MCP costs before enabling it.
+- Implemented (task 136): catalog entries carry `scope/project_id, install, headers, enabled, tool_allowlist,
+  resources, notes`; CRUD + import as in API.md. `{{secret:NAME}}` references are resolved on the master into the
+  **session env** of runs whose effective `mcp.<mode>` includes the server (delivered with the other session secrets
+  over the node channel, §17.30.1) and rendered as `${NAME}`; the catalog never holds a secret value (literal
+  secret-looking values are refused). Rendering: Claude gets `headers` in `.mcp.json` and an allowlist as
+  `--allowedTools mcp__<server>__<tool>`; Codex gets `bearer_token_env_var` / `env_http_headers` / `http_headers` and
+  `enabled_tools`. Install itself and the per-node check are task 137.
 - Remote MCP servers that need OAuth are out of scope for v1 (M9).
 #### 13.1 Built-in MCP server `vibem-mcp` (owner 2026-11-25)
 - Ships with VibeMachine; generated from the same zod schemas as API/CLI; authenticates with the session's token

@@ -1,6 +1,8 @@
-// MCP commands (SPEC §13, API.md "MCP"; task 40): catalog and what a project's runs get. Add/import/check: 136/137.
-import type { McpServer, ProjectMcp } from '@vibem/shared';
-import { UsageError, type Command } from '../command.js';
+// MCP commands (SPEC §13, API.md "MCP"; tasks 40, 136): catalog, what a project's runs get, owner-defined servers and
+// import. Check on nodes: task 137.
+import type { McpImportResult, McpServer, McpServerPatch, ProjectMcp } from '@vibem/shared';
+import { UsageError, type Command, type OptionSpec } from '../command.js';
+import type { Context } from '../context.js';
 import { detail, line } from '../output.js';
 
 const MODES = ['dev', 'test', 'merge'];
@@ -12,8 +14,114 @@ function mcpLine(m: McpServer): string {
     m.transport === 'stdio' ? [m.command, ...m.args].join(' ') : (m.url ?? ''),
     m.providers.length === 2 ? '' : `${m.providers.join('+')} only`,
     m.builtin ? 'built-in' : '',
+    m.scope === 'project' ? 'project-only' : '',
+    m.enabled ? '' : 'disabled',
   );
 }
+
+/** Options shared by `mcp add` and `mcp set`. */
+const SERVER_OPTIONS: Record<string, OptionSpec> = {
+  transport: { type: 'string', value: '<t>', description: 'stdio|http|sse (default: http with --url, else stdio)' },
+  command: { type: 'string', value: '<cmd>', description: 'stdio: the server command' },
+  arg: { type: 'string', multiple: true, value: '<arg>', description: 'stdio: an argument (repeatable, in order)' },
+  url: { type: 'string', value: '<url>', description: 'http/sse: the server URL' },
+  env: {
+    type: 'string',
+    multiple: true,
+    value: '<K=V>',
+    description: 'env of the server; secrets as {{secret:NAME}} (vault), run env as ${VAR} (repeatable)',
+  },
+  header: {
+    type: 'string',
+    multiple: true,
+    value: '<K=V>',
+    description: 'http/sse header, same value rules (repeatable)',
+  },
+  install: {
+    type: 'string',
+    value: '<kind:pkg@ver>',
+    description: 'npx|uvx|pip|docker|binary:<package>@<version>, or preinstalled',
+  },
+  provider: { type: 'string', multiple: true, value: '<p>', description: 'claude|codex only (default both)' },
+  modes: { type: 'string', value: '<m,m>', description: 'default modes (dev,test,merge)' },
+  'allow-tool': {
+    type: 'string',
+    multiple: true,
+    value: '<tool>',
+    description: 'expose only these tools (repeatable)',
+  },
+  description: { type: 'string', value: '<text>', description: 'what it is for' },
+  notes: { type: 'string', value: '<text>', description: 'owner notes' },
+  'memory-mb': { type: 'string', value: '<n>', description: 'memory cap of the server process' },
+};
+
+function pairs(ctx: Context, flag: string): Record<string, string> | undefined {
+  const raw = ctx.strs(flag);
+  if (raw.length === 0) return undefined;
+  const out: Record<string, string> = {};
+  for (const r of raw) {
+    const eq = r.indexOf('=');
+    if (eq <= 0) throw new UsageError(`--${flag}: expected K=V, got ${r}`, ctx.command);
+    out[r.slice(0, eq)] = r.slice(eq + 1);
+  }
+  return out;
+}
+
+/** The server fields set on the command line (only those given). */
+function serverFields(ctx: Context): McpServerPatch {
+  const body: Record<string, unknown> = {};
+  const transport = ctx.str('transport');
+  if (transport !== undefined) {
+    if (!['stdio', 'http', 'sse'].includes(transport))
+      throw new UsageError('--transport: stdio, http or sse', ctx.command);
+    body.transport = transport;
+  }
+  for (const [flag, field] of [
+    ['command', 'command'],
+    ['url', 'url'],
+    ['description', 'description'],
+    ['notes', 'notes'],
+  ] as const) {
+    const v = ctx.str(flag);
+    if (v !== undefined) body[field] = v;
+  }
+  if (ctx.strs('arg').length) body.args = ctx.strs('arg');
+  const env = pairs(ctx, 'env');
+  if (env) body.env = env;
+  const headers = pairs(ctx, 'header');
+  if (headers) body.headers = headers;
+  if (ctx.strs('allow-tool').length) body.tool_allowlist = ctx.strs('allow-tool');
+  if (ctx.strs('provider').length) body.providers = ctx.strs('provider');
+  const modes = ctx.str('modes');
+  if (modes !== undefined)
+    body.default_modes = modes
+      .split(',')
+      .map((m) => m.trim())
+      .filter(Boolean);
+  const install = ctx.str('install');
+  if (install !== undefined) {
+    if (install === 'preinstalled') body.install = { kind: 'preinstalled' };
+    else {
+      const m = /^(npx|uvx|pip|docker|binary):(.+?)(?:@([^@/]+))?$/.exec(install);
+      if (!m)
+        throw new UsageError('--install: <kind>:<package>@<version>, e.g. npx:@sentry/mcp-server@0.20.0', ctx.command);
+      body.install = { kind: m[1], package: m[2], ...(m[3] ? { version: m[3] } : {}) };
+    }
+  }
+  if (ctx.str('memory-mb') !== undefined) body.resources = { memory_mb: ctx.int('memory-mb', { min: 16 }) };
+  return body as McpServerPatch;
+}
+
+const importLines = (r: McpImportResult): string[] => [
+  ...r.servers.map(
+    (s) => `${r.dry_run ? 'would add' : r.created.includes(s.name) ? 'added' : 'kept'}  ${s.name}  ${s.transport}`,
+  ),
+  ...r.secrets.map(
+    (x) => `secret  ${x.server}  ${x.field} -> ${x.secret}${r.dry_run ? ' (not stored yet)' : ' (stored)'}`,
+  ),
+  ...r.skipped.map((x) => `skipped  ${x.name}  ${x.reason}`),
+  ...(r.dry_run && r.servers.length ? ['dry run: nothing stored; repeat with --apply to import'] : []),
+];
 
 export const mcpCommands: Command[] = [
   {
@@ -46,6 +154,7 @@ export const mcpCommands: Command[] = [
         ...(res.servers.length === 0 ? [`(no MCP servers for ${mode})`] : []),
         ...res.missing.map((n) => `${n}  (enabled in config but not in the catalog)`),
         ...res.not_for_provider.map((n) => `${n}  (not for ${provider})`),
+        ...res.disabled.map((n) => `${n}  (disabled, or project-only for another project)`),
       ]);
     },
   },
@@ -65,9 +174,107 @@ export const mcpCommands: Command[] = [
           ['env', Object.entries(m.env).map(([k, v]) => `${k}=${v}`)],
           ['providers', m.providers.join(', ')],
           ['default modes', m.default_modes.join(', ') || '-'],
+          ['headers', Object.entries(m.headers).map(([k, v]) => `${k}: ${v}`)],
+          [
+            'install',
+            m.install ? [m.install.kind, m.install.package, m.install.version].filter(Boolean).join(' ') : undefined,
+          ],
+          ['providers', m.providers.join(', ')],
+          ['default modes', m.default_modes.join(', ') || '-'],
+          ['tools', m.tool_allowlist.length ? m.tool_allowlist.join(', ') : 'all'],
+          ['memory', m.resources.memory_mb !== undefined ? `${m.resources.memory_mb} MB` : undefined],
+          ['scope', m.scope === 'project' ? `project ${m.project_id}` : 'global'],
+          ['enabled', m.enabled ? 'yes' : 'no'],
           ['built-in', m.builtin ? 'yes' : 'no'],
+          ['version', m.version],
+          ['notes', m.notes || undefined],
         ]),
       );
+    },
+  },
+  {
+    path: ['mcp', 'add'],
+    summary: 'add an MCP server (global, or project-only with --project)',
+    args: [{ name: 'name', required: true }],
+    options: {
+      ...SERVER_OPTIONS,
+      project: { type: 'string', value: '<slug>', description: 'only this project may enable it' },
+      disabled: { type: 'boolean', description: 'add it disabled' },
+    },
+    async run(ctx) {
+      const fields = serverFields(ctx);
+      const transport = fields.transport ?? (fields.url ? 'http' : 'stdio');
+      const created = await ctx.call('createMcp', {
+        body: {
+          ...fields,
+          name: ctx.arg('name') as string,
+          transport,
+          ...(ctx.str('project') ? { project: ctx.str('project') } : {}),
+          ...(ctx.flag('disabled') ? { enabled: false } : {}),
+        },
+      });
+      ctx.print(created, () => [
+        `added ${created.name} (${created.transport}${created.scope === 'project' ? ', project-only' : ''})`,
+      ]);
+    },
+  },
+  {
+    path: ['mcp', 'set'],
+    summary: 'change an MCP server (built-ins: only enable/disable, modes, tools, env, notes)',
+    args: [{ name: 'name', required: true }],
+    write: true,
+    options: {
+      ...SERVER_OPTIONS,
+      enable: { type: 'boolean', description: 'enable it' },
+      disable: { type: 'boolean', description: 'disable it (never rendered into runs)' },
+    },
+    async run(ctx) {
+      const body: McpServerPatch = serverFields(ctx);
+      if (ctx.flag('enable') && ctx.flag('disable'))
+        throw new UsageError('--enable or --disable, not both', ctx.command);
+      if (ctx.flag('enable')) body.enabled = true;
+      if (ctx.flag('disable')) body.enabled = false;
+      if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
+      const m = await ctx.call('patchMcp', { params: { name: ctx.arg('name') as string }, body });
+      ctx.print(m, () => [`${m.name}: version ${m.version}${m.enabled ? '' : ' (disabled)'}`]);
+    },
+  },
+  {
+    path: ['mcp', 'rm'],
+    summary: 'remove an owner-defined MCP server (built-ins: use mcp set --disable)',
+    args: [{ name: 'name', required: true }],
+    async run(ctx) {
+      const res = await ctx.call('deleteMcp', { params: { name: ctx.arg('name') as string } });
+      ctx.print(res, () => [`removed ${ctx.arg('name') as string}`]);
+    },
+  },
+  {
+    path: ['mcp', 'import'],
+    summary: 'import servers from a Claude .mcp.json or Codex config.toml (- for stdin); a preview unless --apply',
+    args: [{ name: 'file', required: true }],
+    options: {
+      format: { type: 'string', value: '<f>', description: 'claude|codex (default: detected)' },
+      project: { type: 'string', value: '<slug>', description: 'import as project-only servers' },
+      apply: { type: 'boolean', description: 'store the servers and move detected secrets to the vault' },
+      replace: { type: 'boolean', description: 'overwrite existing servers of the same name' },
+    },
+    async run(ctx) {
+      const file = ctx.arg('file') as string;
+      const text = file === '-' ? await ctx.io.readStdin() : await ctx.io.readFile(file);
+      const format = ctx.str('format');
+      if (format !== undefined && format !== 'claude' && format !== 'codex') {
+        throw new UsageError('--format: claude or codex', ctx.command);
+      }
+      const res = await ctx.call('importMcp', {
+        body: {
+          text,
+          dry_run: !ctx.flag('apply'),
+          ...(format ? { format: format as 'claude' } : {}),
+          ...(ctx.str('project') ? { project: ctx.str('project') } : {}),
+          ...(ctx.flag('replace') ? { replace: true } : {}),
+        },
+      });
+      ctx.print(res, () => importLines(res));
     },
   },
 ];

@@ -81,6 +81,25 @@ export const MCP_TRANSPORTS = ['stdio', 'http', 'sse'] as const;
 export const McpTransport = named('McpTransport', z.enum(MCP_TRANSPORTS));
 export type McpTransport = z.infer<typeof McpTransport>;
 
+/** How a stdio server gets onto a node (task 136; installing is task 137). `preinstalled`: in the run image. */
+export const MCP_INSTALL_KINDS = ['npx', 'uvx', 'pip', 'docker', 'binary', 'preinstalled'] as const;
+export const McpInstall = named(
+  'McpInstall',
+  z.object({
+    kind: z.enum(MCP_INSTALL_KINDS),
+    /** npm/PyPI package, docker image or download URL (not for `preinstalled`). */
+    package: z.string().min(1).max(500).optional(),
+    /** Pinned version (tag, semver); required for every kind but `preinstalled` and `binary` URLs that pin it. */
+    version: z.string().min(1).max(100).optional(),
+  }),
+);
+export type McpInstall = z.infer<typeof McpInstall>;
+
+/** MCP server names: rendered as config keys and `mcp__<name>__<tool>` tool prefixes. */
+export const MCP_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+/** `{{secret:NAME}}` in env/header values: a vault secret, resolved only into the session env (task 136). */
+export const MCP_SECRET_REF = /\{\{secret:([A-Za-z_][A-Za-z0-9_]{0,127})\}\}/g;
+
 export const McpServer = named(
   'McpServer',
   z.object({
@@ -96,14 +115,109 @@ export const McpServer = named(
     description: z.string(),
     /** Providers it is rendered for. */
     providers: z.array(Provider),
-    /** Env of the server process: literals or `${VAR}` references to the run env (never secret values). */
+    /**
+     * Env of the server process: literals, `${VAR}` references to the run env or `{{secret:NAME}}` vault references
+     * (delivered to the session over the node channel; never a secret value).
+     */
     env: z.record(z.string(), z.string()),
     /** Preinstalled in `vibemachine-run`, seeded by the master. */
     builtin: z.boolean(),
+    /** `global` (every project may enable it) or `project` (only `project_id`; task 136). */
+    scope: z.enum(['global', 'project']),
+    project_id: Ulid.nullable(),
+    install: McpInstall.nullable(),
+    /** HTTP headers of http/sse servers; values like `env` (`Bearer {{secret:API_TOKEN}}`). */
+    headers: z.record(z.string(), z.string()),
+    /** Disabled servers are never rendered, even when a mode enables them. */
+    enabled: z.boolean(),
+    /** Only these tools are exposed (empty: all); limits context cost. */
+    tool_allowlist: z.array(z.string()),
+    /** Resource caps of the server process. */
+    resources: z.object({ memory_mb: z.int().min(16).max(65_536).optional() }),
+    notes: z.string(),
   }),
   'MCP catalog entry (SPEC §13)',
 );
 export type McpServer = z.infer<typeof McpServer>;
+
+const McpEnvMap = z
+  .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, 'env names are env var names'), z.string().max(4096))
+  .refine((m) => Object.keys(m).length <= 64, { message: 'at most 64 entries' });
+const McpHeaderMap = z
+  .record(z.string().regex(/^[A-Za-z0-9-]{1,128}$/, 'header names are tokens'), z.string().max(4096))
+  .refine((m) => Object.keys(m).length <= 64, { message: 'at most 64 entries' });
+
+/** Writable fields of an owner-defined server (`POST /mcp`, `PATCH /mcp/:name`). */
+const McpServerFields = z.object({
+  transport: McpTransport,
+  description: z.string().max(2000),
+  providers: z.array(Provider).min(1).max(2),
+  install: McpInstall.nullable(),
+  command: z.string().min(1).max(500).nullable(),
+  args: z.array(z.string().max(2000)).max(64),
+  env: McpEnvMap,
+  url: z.url({ protocol: /^https?$/ }).max(2000).nullable(),
+  headers: McpHeaderMap,
+  default_modes: z.array(WorkMode).max(8),
+  enabled: z.boolean(),
+  tool_allowlist: z.array(z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/)).max(256),
+  resources: z.object({ memory_mb: z.int().min(16).max(65_536).optional() }),
+  notes: z.string().max(4000),
+});
+
+/** `POST /mcp` — an owner-defined server; `project` (slug or id) makes it project-only. */
+export const McpServerCreate = named(
+  'McpServerCreate',
+  McpServerFields.partial()
+    .extend({
+      name: z.string().regex(MCP_NAME_PATTERN, 'lowercase letters, digits, "_" and "-" (max 64)'),
+      transport: McpTransport,
+      project: z.string().min(1).max(100).optional(),
+    })
+    .strict(),
+);
+export type McpServerCreate = z.input<typeof McpServerCreate>;
+
+/** `PATCH /mcp/:name` (If-Match) — any writable field; built-in entries keep their command/url/transport. */
+export const McpServerPatch = named('McpServerPatch', McpServerFields.partial().strict());
+export type McpServerPatch = z.input<typeof McpServerPatch>;
+
+/**
+ * `POST /mcp/import` — Claude Code `.mcp.json` (`{"mcpServers": {…}}` or the bare map) or Codex `config.toml`
+ * (`[mcp_servers.<name>]` blocks). Literal secrets found in env/headers are moved to the vault as
+ * `MCP_<NAME>_<KEY>` and replaced by `{{secret:…}}`; `dry_run` (the default) only previews — the confirmation step.
+ */
+export const McpImportRequest = named(
+  'McpImportRequest',
+  z
+    .object({
+      text: z.string().min(1).max(256 * 1024),
+      format: z.enum(['claude', 'codex']).optional(),
+      project: z.string().min(1).max(100).optional(),
+      dry_run: z.boolean().default(true),
+      /** Replace entries that already exist (built-ins never). */
+      replace: z.boolean().default(false),
+    })
+    .strict(),
+);
+export type McpImportRequest = z.input<typeof McpImportRequest>;
+
+export const McpImportResult = named(
+  'McpImportResult',
+  z.object({
+    format: z.enum(['claude', 'codex']),
+    dry_run: z.boolean(),
+    /** Parsed entries (secret values already replaced by `{{secret:…}}`). */
+    servers: z.array(McpServerCreate),
+    /** Secrets detected in the input: stored in the vault unless `dry_run` (values never returned). */
+    secrets: z.array(z.object({ server: z.string(), field: z.string(), secret: z.string() })),
+    /** Names created/replaced (empty on dry runs). */
+    created: z.array(z.string()),
+    /** Entries not imported, with why (exists, built-in, unsupported transport, …). */
+    skipped: z.array(z.object({ name: z.string(), reason: z.string() })),
+  }),
+);
+export type McpImportResult = z.infer<typeof McpImportResult>;
 
 /** `GET /projects/:id/mcp?mode=&provider=` — the MCP servers a run of the project gets (task 40). */
 export const ProjectMcpQuery = named('ProjectMcpQuery', z.object({ mode: WorkMode, provider: Provider.optional() }));
@@ -121,6 +235,8 @@ export const ProjectMcp = named(
     missing: z.array(z.string()),
     /** Enabled entries not rendered for the provider. */
     not_for_provider: z.array(z.string()),
+    /** Enabled names whose catalog entry is disabled, or project-only for another project. */
+    disabled: z.array(z.string()),
   }),
 );
 export type ProjectMcp = z.infer<typeof ProjectMcp>;

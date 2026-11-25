@@ -487,3 +487,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   a session holds (reported as `busy`) rather than killing that session. How the env reaches the container (tmpfs
   file instead of Docker `Env`, which Docker keeps in the container config on disk until removal) is part of the run
   start (task 42) — tracked as a follow-up task. The redactor moved to `@vibem/shared` so the node uses the same code.
+- 2026-11-25 (task 136): MCP server names stay one global namespace (the catalog key), also for project-only entries
+  (`scope: project` + `project_id`): a name means the same server everywhere and config `mcp.<mode>` lists stay
+  unambiguous. A vault secret referenced by `{{secret:NAME}}` in an MCP entry is delivered to every run that gets that
+  server, **regardless of the secret's project scoping** — enabling the server for a project is the owner's grant;
+  import stores detected secrets scoped to the import's project (global without one). Writes are owner-only for now
+  (controllers would need per-project confinement of names). Literal secret-looking values are refused instead of
+  silently moved to the vault (only import moves them, with the dry-run preview as the confirmation step). The TOML
+  import uses a small built-in reader for the `[mcp_servers.*]` subset instead of a new dependency.

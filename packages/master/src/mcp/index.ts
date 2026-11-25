@@ -1,2 +1,3 @@
 export { BUILTIN_MCP, seedMcpCatalog } from './catalog.js';
-export { McpService, type ProjectMcp } from './service.js';
+export { looksSecret, mcpSecretRefs, McpService, type McpServiceDeps, type ProjectMcp } from './service.js';
+export { parseMcpImport, type ParsedImport } from './import.js';

@@ -7,6 +7,12 @@
  * them: Claude expands `"K": "${K}"` itself, Codex forwards `env_vars = ["K"]`. A server whose references cannot be
  * resolved (e.g. gitea without a git token), that is not meant for the provider, or whose transport the provider
  * cannot use is skipped with a reason.
+ *
+ * Task 136: `{{secret:NAME}}` (a vault secret the node received with the session env, task 214) is the same as
+ * `${NAME}`. Headers of http/sse servers may carry references too: Claude expands them in `headers`; Codex gets
+ * `bearer_token_env_var` (`Authorization: Bearer ${X}`), `env_http_headers` (a whole-value `${X}`) or literal
+ * `http_headers`. A tool allowlist becomes Codex's `enabled_tools`; Claude Code has no per-server allowlist in
+ * `.mcp.json`, so the result lists `allowed_tools` (`mcp__<server>__<tool>`) for the adapter's `--allowedTools`.
  */
 export interface McpServerSpec {
   name: string;
@@ -16,6 +22,8 @@ export interface McpServerSpec {
   url?: string | null;
   env: Readonly<Record<string, string>>;
   providers: readonly string[];
+  headers?: Readonly<Record<string, string>>;
+  tool_allowlist?: readonly string[];
 }
 
 export interface RenderedMcpConfig {
@@ -25,9 +33,16 @@ export interface RenderedMcpConfig {
   env: Record<string, string>;
   servers: string[];
   skipped: { name: string; reason: string }[];
+  /** Claude only: `mcp__<server>__<tool>` of servers with an allowlist (Codex has them in the file). */
+  allowed_tools: string[];
 }
 
 const REF = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+const SECRET_REF = /\{\{secret:([A-Za-z_][A-Za-z0-9_]*)\}\}/g;
+/** `{{secret:NAME}}` → `${NAME}` (the secret is in the session env under its name). */
+const refs = (v: string) => v.replace(SECRET_REF, (_m, name: string) => `\${${name}}`);
+/** Header names: HTTP tokens (no CR/LF, no colon). */
+const HEADER_NAME = /^[A-Za-z0-9-]+$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export function renderMcpConfig(
@@ -38,7 +53,12 @@ export function renderMcpConfig(
   const env: Record<string, string> = {};
   const used: McpServerSpec[] = [];
   const skipped: RenderedMcpConfig['skipped'] = [];
-  for (const s of servers) {
+  for (const original of servers) {
+    const s: McpServerSpec = {
+      ...original,
+      env: Object.fromEntries(Object.entries(original.env).map(([k, v]) => [k, refs(v)])),
+      headers: Object.fromEntries(Object.entries(original.headers ?? {}).map(([k, v]) => [k, refs(v)])),
+    };
     const why = unusable(provider, s);
     if (why) {
       skipped.push({ name: s.name, reason: why });
@@ -52,6 +72,14 @@ export function renderMcpConfig(
         if (value === undefined || value === '') missing ??= name;
         return value ?? '';
       });
+    }
+    // Header references stay references in the file; the variables they name go into the CLI env.
+    for (const v of Object.values(s.headers ?? {})) {
+      for (const m of v.matchAll(REF)) {
+        const value = runEnv[m[1]!];
+        if (value === undefined || value === '') missing ??= m[1];
+        else resolved[m[1]!] = value;
+      }
     }
     if (missing) {
       skipped.push({ name: s.name, reason: `needs ${missing} in the run env` });
@@ -72,6 +100,8 @@ export function renderMcpConfig(
     env,
     servers: used.map((s) => s.name),
     skipped,
+    allowed_tools:
+      provider === 'claude' ? used.flatMap((s) => (s.tool_allowlist ?? []).map((t) => `mcp__${s.name}__${t}`)) : [],
   };
 }
 
@@ -86,8 +116,15 @@ function unusable(provider: string, s: McpServerSpec): string | undefined {
     return undefined;
   }
   if (!s.url || !/^https?:\/\//.test(s.url)) return `${s.transport} server without an http(s) url`;
-  if (s.url.includes('${')) return 'references are only allowed in env';
+  if (s.url.includes('${')) return 'references are only allowed in env and headers';
   if (provider === 'codex' && s.transport === 'sse') return 'codex supports stdio and streamable http only';
+  const headers = Object.entries(s.headers ?? {});
+  const badHeader = headers.find(([k, v]) => !HEADER_NAME.test(k) || /[\r\n]/.test(v));
+  if (badHeader) return `invalid header ${badHeader[0]}`;
+  if (provider === 'codex') {
+    const mixed = headers.find(([k, v]) => v.includes('${') && !codexHeader(k, v));
+    if (mixed) return `codex cannot use header ${mixed[0]} (a reference must be the whole value or "Bearer \${X}")`;
+  }
   return undefined;
 }
 
@@ -102,7 +139,11 @@ function claudeJson(servers: readonly McpServerSpec[]): string {
             args: [...s.args],
             env: Object.fromEntries(Object.keys(s.env).map((k) => [k, `\${${k}}`])),
           }
-        : { type: s.transport, url: s.url };
+        : {
+            type: s.transport,
+            url: s.url,
+            ...(Object.keys(s.headers ?? {}).length ? { headers: { ...s.headers } } : {}),
+          };
   }
   return `${JSON.stringify({ mcpServers }, null, 2)}\n`;
 }
@@ -120,7 +161,26 @@ function codexToml(servers: readonly McpServerSpec[]): string {
       if (names.length > 0) out.push(`env_vars = [${names.map(tomlStr).join(', ')}]`);
     } else {
       out.push(`url = ${tomlStr(s.url!)}`);
+      const literal: string[] = [];
+      const fromEnv: string[] = [];
+      for (const [k, v] of Object.entries(s.headers ?? {})) {
+        const ref = codexHeader(k, v);
+        if (ref?.bearer) out.push(`bearer_token_env_var = ${tomlStr(ref.bearer)}`);
+        else if (ref?.env) fromEnv.push(`${tomlStr(k)} = ${tomlStr(ref.env)}`);
+        else literal.push(`${tomlStr(k)} = ${tomlStr(v)}`);
+      }
+      if (literal.length) out.push(`http_headers = { ${literal.join(', ')} }`);
+      if (fromEnv.length) out.push(`env_http_headers = { ${fromEnv.join(', ')} }`);
     }
+    if (s.tool_allowlist?.length) out.push(`enabled_tools = [${s.tool_allowlist.map(tomlStr).join(', ')}]`);
   }
   return `${out.join('\n')}\n`;
+}
+
+/** How Codex can take a header value with a reference: as the bearer token variable or a whole-value variable. */
+function codexHeader(name: string, value: string): { bearer?: string; env?: string } | undefined {
+  const bearer = /^Bearer \$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(value);
+  if (bearer && name.toLowerCase() === 'authorization') return { bearer: bearer[1]! };
+  const whole = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(value);
+  return whole ? { env: whole[1]! } : undefined;
 }

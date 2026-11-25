@@ -100,3 +100,65 @@ describe('renderMcpConfig', () => {
     expect(renderMcpConfig('codex', [], {}).servers).toEqual([]);
   });
 });
+
+describe('renderMcpConfig: user servers (task 136)', () => {
+  const user: McpServerSpec[] = [
+    {
+      name: 'sentry',
+      transport: 'stdio',
+      command: 'sentry-mcp',
+      args: [],
+      env: { SENTRY_TOKEN: '{{secret:SENTRY_TOKEN}}' },
+      providers: both,
+      tool_allowlist: ['list_issues', 'get_issue'],
+    },
+    {
+      name: 'linear',
+      transport: 'http',
+      url: 'https://mcp.linear.app/mcp',
+      args: [],
+      env: {},
+      headers: { Authorization: 'Bearer {{secret:LINEAR_KEY}}', 'X-Team': 'core', 'X-Org': '{{secret:LINEAR_ORG}}' },
+      providers: both,
+    },
+  ];
+  const env = { SENTRY_TOKEN: 'sntrys-value-1', LINEAR_KEY: 'lin-api-value-2', LINEAR_ORG: 'org-3' };
+
+  it('claude: secret refs become ${NAME} in the file, values only in env; headers kept; allowlist as allowed_tools', () => {
+    const r = renderMcpConfig('claude', user, env);
+    expect(r.servers).toEqual(['sentry', 'linear']);
+    expect(JSON.parse(r.content).mcpServers).toEqual({
+      sentry: { type: 'stdio', command: 'sentry-mcp', args: [], env: { SENTRY_TOKEN: '${SENTRY_TOKEN}' } },
+      linear: {
+        type: 'http',
+        url: 'https://mcp.linear.app/mcp',
+        headers: { Authorization: 'Bearer ${LINEAR_KEY}', 'X-Team': 'core', 'X-Org': '${LINEAR_ORG}' },
+      },
+    });
+    for (const v of Object.values(env)) expect(r.content).not.toContain(v);
+    expect(r.env).toEqual(env);
+    expect(r.allowed_tools).toEqual(['mcp__sentry__list_issues', 'mcp__sentry__get_issue']);
+  });
+
+  it('codex: bearer_token_env_var, env_http_headers, http_headers and enabled_tools', () => {
+    const r = renderMcpConfig('codex', user, env);
+    expect(r.content).toContain('[mcp_servers.sentry]\ncommand = "sentry-mcp"\nargs = []\nenv_vars = ["SENTRY_TOKEN"]');
+    expect(r.content).toContain('enabled_tools = ["list_issues", "get_issue"]');
+    expect(r.content).toContain('bearer_token_env_var = "LINEAR_KEY"');
+    expect(r.content).toContain('http_headers = { "X-Team" = "core" }');
+    expect(r.content).toContain('env_http_headers = { "X-Org" = "LINEAR_ORG" }');
+    for (const v of Object.values(env)) expect(r.content).not.toContain(v);
+    expect(r.allowed_tools).toEqual([]);
+  });
+
+  it('skips a server whose secret is missing, mixed references Codex cannot express and bad headers', () => {
+    expect(renderMcpConfig('claude', user, { SENTRY_TOKEN: 'x' }).skipped).toEqual([
+      { name: 'linear', reason: 'needs LINEAR_KEY in the run env' },
+    ]);
+    const mixed: McpServerSpec = { ...user[1]!, headers: { 'X-Key': 'key=${LINEAR_KEY}' } };
+    expect(renderMcpConfig('codex', [mixed], env).skipped[0]?.reason).toMatch(/codex cannot use header X-Key/);
+    expect(renderMcpConfig('claude', [mixed], env).servers).toEqual(['linear']);
+    const bad: McpServerSpec = { ...user[1]!, headers: { 'X-A': 'a\r\nInjected: 1' } };
+    expect(renderMcpConfig('claude', [bad], env).skipped[0]?.reason).toBe('invalid header X-A');
+  });
+});

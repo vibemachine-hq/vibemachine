@@ -269,6 +269,13 @@ export async function buildApp({
   app.decorate('transcripts', transcriptService);
   // Built-in MCP servers of the run image (SPEC §13): inserted when missing, owner edits kept.
   if (db) seedMcpCatalog(db.repos);
+  const mcpService = db
+    ? new McpService({
+        repos: db.repos,
+        ...(secretVault ? { vault: secretVault } : {}),
+        ...(bus ? { events: bus } : {}),
+      })
+    : undefined;
   const nodeService =
     db && tokenService
       ? new NodeService({
@@ -285,6 +292,15 @@ export async function buildApp({
                     vault: secretVault,
                     ...(bus ? { events: bus } : {}),
                     allowInsecure: env.nodeSecretsInsecure === true,
+                    // Vault secrets referenced by the run's MCP servers (`{{secret:NAME}}`, task 136).
+                    sources: mcpService
+                      ? [
+                          (run) => {
+                            const r = db.repos.runs.get(run.id);
+                            return r ? mcpService.sessionSecrets(r) : {};
+                          },
+                        ]
+                      : [],
                   });
                   return (nodeId: string, runId: string, channel: NodeChannelInfo) =>
                     sessions.forRun(nodeId, runId, channel);
@@ -371,7 +387,7 @@ export async function buildApp({
       if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService, bus);
       if (db && transcriptService) registerRunRoutes(api, { repos: db.repos }, transcriptService);
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);
-      if (db) registerMcpRoutes(api, { repos: db.repos }, new McpService(db.repos));
+      if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService);
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
       api.get('/health', async (): Promise<Health> => ({

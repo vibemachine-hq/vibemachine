@@ -48,7 +48,18 @@ import {
   UsageQuery,
   UsageReport,
 } from '../schemas/run.js';
-import { McpServer, ProjectMcp, ProjectMcpQuery, Secret, SecretName, SecretPut } from '../schemas/misc.js';
+import {
+  McpImportRequest,
+  McpImportResult,
+  McpServer,
+  McpServerCreate,
+  McpServerPatch,
+  ProjectMcp,
+  ProjectMcpQuery,
+  Secret,
+  SecretName,
+  SecretPut,
+} from '../schemas/misc.js';
 import { Health, VersionInfo } from '../schemas/system.js';
 import {
   CrossProjectRequest,
@@ -914,7 +925,15 @@ export const routes = defineRoutes({
     summary: 'MCP catalog (built-in servers of the run image and owner-defined ones)',
     tags: ['mcp'],
     scopes: [O, CG],
-    query: listQuery({ name: 'string', transport: 'enum', builtin: 'boolean', providers: 'array' }),
+    query: listQuery({
+      name: 'string',
+      transport: 'enum',
+      builtin: 'boolean',
+      providers: 'array',
+      scope: 'enum',
+      project_id: 'string',
+      enabled: 'boolean',
+    }),
     response: listOf(McpServer),
   },
   getMcp: {
@@ -925,6 +944,43 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     params: z.object({ name: NonEmptyString }),
     response: McpServer,
+  },
+  createMcp: {
+    method: 'POST',
+    path: '/mcp',
+    summary: 'Add an owner-defined MCP server (global, or project-only with `project`)',
+    tags: ['mcp'],
+    scopes: [O],
+    body: McpServerCreate,
+    response: McpServer,
+  },
+  patchMcp: {
+    method: 'PATCH',
+    path: '/mcp/:name',
+    summary: 'Change an MCP server (If-Match); built-in entries keep transport, command, args and url',
+    tags: ['mcp'],
+    scopes: [O],
+    params: z.object({ name: NonEmptyString }),
+    body: McpServerPatch,
+    response: McpServer,
+  },
+  deleteMcp: {
+    method: 'DELETE',
+    path: '/mcp/:name',
+    summary: 'Remove an owner-defined MCP server (built-ins can only be disabled)',
+    tags: ['mcp'],
+    scopes: [O],
+    params: z.object({ name: NonEmptyString }),
+    response: OkResponse,
+  },
+  importMcp: {
+    method: 'POST',
+    path: '/mcp/import',
+    summary: 'Import servers from a Claude .mcp.json or Codex config.toml snippet (dry run by default)',
+    tags: ['mcp'],
+    scopes: [O],
+    body: McpImportRequest,
+    response: McpImportResult,
   },
   getProjectMcp: {
     method: 'GET',

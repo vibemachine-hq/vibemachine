@@ -99,7 +99,7 @@ async function setup(opts: { host?: string } = {}) {
       effort: 'low',
       status,
     });
-  return { app, db, url, port, joined, tmp, dataDir, spoolDir, agent, run, project };
+  return { app, db, url, port, joined, tmp, dataDir, spoolDir, agent, run, project, vault };
 }
 
 const refusal = (p: Promise<unknown>) =>
@@ -144,6 +144,23 @@ describe('session secrets over the node channel (task 214)', () => {
       status: 'running',
     });
     expect(await refusal(a.requestSecrets(foreign.id))).toBe('not_found');
+  });
+
+  it("adds the vault secrets the run's MCP servers reference (task 136), not other global ones", async () => {
+    const t = await setup();
+    t.vault.put({ name: 'SENTRY_TOKEN', value: 'sntrys-value-0123456', project_ids: [] });
+    t.vault.put({ name: 'GITEA_ADMIN_TOKEN', value: 'admin-token-0123456', project_ids: [] });
+    t.db.repos.mcpCatalog.upsert({
+      name: 'sentry',
+      transport: 'stdio',
+      command: 'sentry-mcp',
+      env: { SENTRY_ACCESS_TOKEN: '{{secret:SENTRY_TOKEN}}' },
+    });
+    t.db.repos.projects.update(t.project.id, { config_overrides: { mcp: { dev: ['sentry'] } } });
+    const a = t.agent(t.url);
+    a.start();
+    await until(() => a.state === 'connected');
+    expect(await a.requestSecrets(t.run().id)).toEqual({ API_KEY: SECRET, SENTRY_TOKEN: 'sntrys-value-0123456' });
   });
 
   it('a re-joined (revoked) node token loses the channel and gets no secrets', async () => {

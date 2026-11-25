@@ -23,6 +23,7 @@ import {
 } from 'drizzle-orm/sqlite-core';
 import type {
   AccountKind,
+  McpInstall,
   AccountState,
   DeviceKind,
   DeviceMatch,
@@ -466,6 +467,21 @@ export const mcpCatalog = sqliteTable('mcp_catalog', {
     .default(sql`'{}'`),
   /** Preinstalled in `vibemachine-run` and seeded by the master. */
   builtin: integer('builtin', { mode: 'boolean' }).notNull().default(false),
+  /** Task 136: `global` or `project` (then `project_id`). */
+  scope: text('scope').$type<'global' | 'project'>().notNull().default('global'),
+  project_id: text('project_id'),
+  install: json<McpInstall | null>('install'),
+  headers: json<Record<string, string>>('headers')
+    .notNull()
+    .default(sql`'{}'`),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  tool_allowlist: json<string[]>('tool_allowlist')
+    .notNull()
+    .default(sql`'[]'`),
+  resources: json<{ memory_mb?: number }>('resources')
+    .notNull()
+    .default(sql`'{}'`),
+  notes: text('notes').notNull().default(''),
 });
 
 /** SPEC §12 owner credentials: one row (id = 1) holding the argon2id hash of the owner password. */
