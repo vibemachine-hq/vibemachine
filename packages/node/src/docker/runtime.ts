@@ -80,7 +80,9 @@ export class DockerRuntime implements Runtime {
     return {
       Image: spec.image,
       Cmd: [...spec.argv],
-      Env: Object.entries(spec.env).map(([k, v]) => `${k}=${v}`),
+      // Docker's init (Init: true) is PID 1 and the run image's own tini entrypoint runs below it: as a subreaper it
+      // still reaps zombies and stops warning on stderr (task 248). Images without tini ignore the variable.
+      Env: Object.entries({ TINI_SUBREAPER: '1', ...spec.env }).map(([k, v]) => `${k}=${v}`),
       WorkingDir: spec.cwd,
       ...(spec.user ? { User: spec.user } : {}),
       Labels: {

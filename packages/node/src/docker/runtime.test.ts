@@ -36,7 +36,8 @@ describe('DockerRuntime.createBody (task 36)', () => {
   it('sets limits, labels, mounts and keeps the run off the host network', () => {
     const body = rt.createBody(spec) as unknown as CreateBody;
     expect(body.Cmd).toEqual(['claude', '-p', 'hi']);
-    expect(body.Env).toEqual(['VIBEM_API=http://m:3100', 'VIBEM_TOKEN=vbm_x']);
+    // The image's tini runs under Docker's init: as a subreaper it neither warns nor leaks zombies (task 248).
+    expect(body.Env).toEqual(['TINI_SUBREAPER=1', 'VIBEM_API=http://m:3100', 'VIBEM_TOKEN=vbm_x']);
     expect(body.User).toBeUndefined(); // the image's non-root user
     expect(body.Labels).toEqual({
       'vibem.project': '01P',

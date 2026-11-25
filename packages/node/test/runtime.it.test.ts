@@ -132,6 +132,20 @@ describe.skipIf(!enabled)('DockerRuntime against Docker (task 36)', () => {
     }
   }, 60_000);
 
+  it('the run image (own tini entrypoint under Docker init) prints no tini warning (task 248)', async (ctx) => {
+    const has = execFileSync('docker', ['image', 'ls', '-q', 'vibemachine-run:dev'], { encoding: 'utf8' }).trim();
+    if (!has) ctx.skip();
+    const h = await rt.start({
+      ...base('T', ['sh', '-c', 'echo ok'], { network: 'none' }),
+      image: 'vibemachine-run:dev',
+      user: undefined,
+    });
+    const [out, exit] = await Promise.all([collect(h), h.wait()]);
+    expect(exit.exitCode).toBe(0);
+    expect(out.join('\n')).not.toMatch(/tini/i);
+    expect(out).toContain('ok');
+  }, 60_000);
+
   it('restricted egress: only allowed hosts through the sidecar, no direct route, all removed after the run (task 178)', async () => {
     const gateway = JSON.parse(execFileSync('docker', ['network', 'inspect', 'bridge'], { encoding: 'utf8' }))[0].IPAM
       .Config[0].Gateway as string;
