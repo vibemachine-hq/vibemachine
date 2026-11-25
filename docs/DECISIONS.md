@@ -406,3 +406,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   account through `CLAUDE_CONFIG_DIR` / `CODEX_HOME` (both supported by the CLIs; the Codex adapter already sets
   `CODEX_HOME` from the per-run `config.toml` path) rather than bind mounts onto `~/.claude`/`~/.codex`, because the
   session uid/HOME is assigned at run time (task 207). Non-root nodes default to `~/.local/share/vibemachine/node`.
+- 2026-11-25 (task 213, spike part 1 — no provider limits used): run image `vibemachine-run:dev` ships Claude Code
+  2.1.332 and codex-cli 0.172.0. `claude setup-token` exists (no options; interactive browser OAuth, needs a
+  subscription) — the resulting token is meant for `CLAUDE_CODE_OAUTH_TOKEN`. `codex login --device-auth` works
+  **headless** in a throwaway container (`--user <node uid>`, `CODEX_HOME=/acct/codex` bind-mounted from the account
+  dir, bridge network): it prints `https://auth.openai.com/codex/device` and a one-time code (expires in 15 minutes)
+  with ANSI colours (strip them before relaying to the owner), then polls; before completion it already creates
+  `auth.json.lock`, `auth.lock`, `log/`, `tmp/` in `CODEX_HOME`. Part 2 (a real env-token Claude call in two parallel
+  sessions, a completed device login, two independent Codex dirs) needs the owner's interactive steps — owner task
+  229.
