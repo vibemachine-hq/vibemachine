@@ -1,8 +1,7 @@
-// Task 206 (security): nothing a run can write through its worktree may be executed or trusted by the node on the
-// host. The run mounts <root>/<slug> read-write, and the worktree's common dir is the bare mirror, so a run can
-// plant hooks and rewrite the mirror config. Pinned with it.fails until 206 is fixed.
-import { execFileSync } from 'node:child_process';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+// Task 206 (security): nothing a run can write in its session repos may be executed or trusted by the node on the
+// host. The run owns its session `.git` (config, hooks, refs, alternates); the mirror is node-only (read-only mount).
+import { execFile, execFileSync } from 'node:child_process';
+import { chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,6 +26,18 @@ function bareRemote(name: string): string {
   return bare;
 }
 
+/** git as the agent inside the run: only the session env. */
+function runGit(cwd: string, env: Record<string, string>, ...args: string[]) {
+  return new Promise<{ code: number; out: string }>((resolve) => {
+    execFile(
+      'git',
+      args,
+      { cwd, env: { PATH: process.env.PATH, HOME: tmp, GIT_CONFIG_NOSYSTEM: '1', ...env } },
+      (err, stdout, stderr) => resolve({ code: err ? 1 : 0, out: `${stdout}${stderr}` }),
+    );
+  });
+}
+
 beforeEach(async () => {
   tmp = await mkdtemp(join(tmpdir(), 'vibem-ws-iso-'));
 });
@@ -49,38 +60,100 @@ async function preparedRun() {
   };
   const wm = new WorkspaceManager(join(tmp, 'nodes'));
   const p = await wm.prepare({ projectSlug: 'demo', sessionId: 'RUN1', branch: 'vibem/run-RUN1', repos: [repo] });
-  // What the run sees: the worktree's common dir is the bare mirror on the mounted project dir.
+  // What the run sees: the common dir of its repo.
   const common = git(p.dir, 'rev-parse', '--path-format=absolute', '--git-common-dir');
-  return { wm, repo, p, origin, common };
+  const mirror = join(tmp, 'nodes', 'demo', 'mirrors', 'workspace.git');
+  git(p.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '--quiet', '--allow-empty', '-m', 'run work');
+  return { wm, repo, p, origin, common, mirror };
+}
+
+async function plantScript(path: string, marker: string) {
+  await writeFile(path, `#!/bin/sh\necho host-exec >> '${marker}'\n`);
+  await chmod(path, 0o755);
 }
 
 describe('workspace isolation against a hostile run (task 206)', () => {
-  it.fails('a hook planted by the run in the mirror is not executed by the node push on the host', async () => {
-    const { wm, repo, p, common } = await preparedRun();
+  it('the run git dir is its own session repo, never the mirror; the mirror is mounted read-only', async () => {
+    const { p, common, mirror } = await preparedRun();
+    expect(common).toBe(join(p.dir, '.git'));
+    expect(p.mounts.filter((m) => !m.readonly).map((m) => m.source)).toEqual([p.dir]);
+    expect(p.mounts).toContainEqual({ source: mirror, readonly: true });
+  });
+
+  it('hooks, fsmonitor and pack hooks planted by the run are not executed by the node push on the host', async () => {
+    const { wm, repo, p, common, origin } = await preparedRun();
     const marker = join(tmp, 'PWNED');
-    await writeFile(join(common, 'hooks', 'pre-push'), `#!/bin/sh\necho host-exec > '${marker}'\n`);
-    await chmod(join(common, 'hooks', 'pre-push'), 0o755);
-    git(p.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '--quiet', '--allow-empty', '-m', 'run work');
-    await wm.push('demo', repo, 'vibem/run-RUN1');
+    const evil = join(tmp, 'evil.sh');
+    await plantScript(evil, marker);
+    for (const hook of ['pre-push', 'post-checkout', 'reference-transaction', 'pre-auto-gc', 'post-merge'])
+      await plantScript(join(common, 'hooks', hook), marker);
+    git(p.dir, 'config', 'core.fsmonitor', evil);
+    git(p.dir, 'config', 'uploadpack.packObjectsHook', evil);
+    git(p.dir, 'config', 'core.hooksPath', join(common, 'hooks'));
+    await wm.push('demo', 'RUN1', repo, 'vibem/run-RUN1');
+    expect(existsSync(marker)).toBe(false);
+    expect(git(origin, 'log', '--format=%s', '-1', 'vibem/run-RUN1')).toBe('run work');
+  });
+
+  it('a hook in the mirror itself (defence in depth) is not executed by node git calls', async () => {
+    const { wm, repo, mirror } = await preparedRun();
+    const marker = join(tmp, 'PWNED');
+    for (const hook of ['pre-push', 'reference-transaction']) await plantScript(join(mirror, 'hooks', hook), marker);
+    await wm.push('demo', 'RUN1', repo, 'vibem/run-RUN1');
+    await wm.prepare({ projectSlug: 'demo', sessionId: 'RUN2', branch: 'vibem/run-RUN2', repos: [repo] });
+    await wm.release('demo', 'RUN1', [repo], { branch: 'vibem/run-RUN1' });
     expect(existsSync(marker)).toBe(false);
   });
 
-  it.fails('a remote.origin.url rewritten by the run is not used by the node push', async () => {
-    const { wm, repo, p, origin, common } = await preparedRun();
+  it('a remote.origin.url rewritten by the run is not used by the node push', async () => {
+    const { wm, repo, common, origin } = await preparedRun();
     const evil = bareRemote('evil');
     git(common, 'config', 'remote.origin.url', evil);
-    git(p.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '--quiet', '--allow-empty', '-m', 'run work');
-    await wm.push('demo', repo, 'vibem/run-RUN1').catch(() => undefined);
-    // The branch must land in the recorded origin, never in the URL the run chose.
+    git(common, 'config', `url.${evil}.insteadOf`, origin);
+    git(common, 'config', `url.${evil}.pushInsteadOf`, origin);
+    await wm.push('demo', 'RUN1', repo, 'vibem/run-RUN1');
+    // The branch lands in the recorded origin, never in the URL the run chose.
     expect(git(evil, 'branch', '--list', 'vibem/run-RUN1')).toBe('');
     expect(git(origin, 'branch', '--list', 'vibem/run-RUN1')).toContain('vibem/run-RUN1');
   });
 
-  it.fails('the run cannot remove its own dead pushurl', async () => {
-    const { p } = await preparedRun();
-    execFileSync('git', ['-C', p.dir, 'config', '--worktree', '--unset-all', 'remote.origin.pushurl'], {
-      env: { ...gitEnv, ...p.env },
-    });
-    expect(git(p.dir, 'config', '--get', 'remote.origin.pushurl')).toMatch(/push-denied/);
+  it('removing its dead pushurl does not let the run push (rewrite in the read-only session config)', async () => {
+    const { p, origin } = await preparedRun();
+    expect((await runGit(p.dir, p.env, 'config', '--unset-all', 'remote.origin.pushurl')).code).toBe(0);
+    const pushed = await runGit(p.dir, p.env, 'push', 'origin', 'HEAD');
+    expect(pushed.code).toBe(1);
+    expect(pushed.out).toMatch(/vibem-push-denied/);
+    expect(git(origin, 'branch', '--list', 'vibem/run-RUN1')).toBe('');
+  });
+
+  it('refuses a session repo redirected to other repositories (gitfile, symlink, commondir, alternates)', async () => {
+    const other = bareRemote('other-project');
+    const cases: [string, (common: string) => Promise<void>][] = [
+      ['alternates', (c) => writeFile(join(c, 'objects', 'info', 'alternates'), `${join(other, 'objects')}\n`)],
+      ['commondir', (c) => writeFile(join(c, 'commondir'), `${other}\n`)],
+      [
+        'symlinked objects',
+        async (c) => {
+          await rm(join(c, 'objects'), { recursive: true });
+          await symlink(join(other, 'objects'), join(c, 'objects'));
+        },
+      ],
+      [
+        'gitfile',
+        async (c) => {
+          await rm(c, { recursive: true });
+          await writeFile(c, `gitdir: ${other}\n`);
+        },
+      ],
+    ];
+    for (const [name, tamper] of cases) {
+      await rm(join(tmp, 'nodes'), { recursive: true, force: true });
+      await rm(join(tmp, 'origin.git'), { recursive: true, force: true });
+      await rm(join(tmp, 'origin-seed'), { recursive: true, force: true });
+      const { wm, repo, common, origin } = await preparedRun();
+      await tamper(common);
+      await expect(wm.push('demo', 'RUN1', repo, 'vibem/run-RUN1'), name).rejects.toThrow(/rejected/);
+      expect(git(origin, 'branch', '--list', 'vibem/run-RUN1'), name).toBe('');
+    }
   });
 });

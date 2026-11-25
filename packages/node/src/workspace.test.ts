@@ -113,11 +113,11 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     expect(git(code, 'log', '--format=%s', '-1', 'vibem/run-R2')).toBe('work');
     expect(git(p.dir, 'log', '--format=%an', '-1')).toBe('VibeMachine agent');
     // The node pushes the workspace branch itself after the run.
-    await wm.push('p', repos[0]!, 'vibem/run-R2');
+    await wm.push('p', 'R2', repos[0]!, 'vibem/run-R2');
     expect(git(ws, 'log', '--format=%s', '-1', 'vibem/run-R2')).toBe('work');
   });
 
-  it('two sessions of one project get separate worktrees sharing one mirror; release removes worktree and branch', async () => {
+  it('two sessions of one project get separate repos sharing one mirror; release removes session and branch', async () => {
     const ws = remote('ws', { 'a.md': 'a\n' });
     const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws })];
     const a = await wm.prepare({ projectSlug: 'p', sessionId: 'A', branch: 'vibem/run-A', repos });
@@ -126,18 +126,35 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     await writeFile(join(a.dir, 'a.md'), 'from A\n');
     expect(await readFile(join(b.dir, 'a.md'), 'utf8')).toBe('a\n');
     const mirror = join(tmp, 'nodes', 'p', 'mirrors', 'workspace.git');
-    expect(git(mirror, 'worktree', 'list').split('\n')).toHaveLength(3);
-    expect(
-      git(mirror, 'branch', '--list')
-        .split('\n')
-        .map((l) => l.replace(/^[*+ ]+/, '')),
-    ).toEqual(['vibem/chat-B', 'vibem/run-A']);
+    // Objects come from the mirror; each session has its own git dir.
+    for (const s of [a, b]) {
+      expect(await readFile(join(s.dir, '.git', 'objects', 'info', 'alternates'), 'utf8')).toBe(
+        `${join(mirror, 'objects')}\n`,
+      );
+      expect(s.mounts).toEqual([
+        { source: s.dir, readonly: false },
+        { source: s.metaDir, readonly: true },
+        { source: mirror, readonly: true },
+      ]);
+    }
+    expect(git(a.dir, 'rev-parse', 'origin/main')).toBe(git(ws, 'rev-parse', 'main'));
+    git(a.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '-qam', 'A work');
+    await wm.push('p', 'A', repos[0]!, 'vibem/run-A');
+    expect(git(mirror, 'branch', '--list', 'vibem/run-A')).toContain('vibem/run-A');
 
     await wm.release('p', 'A', repos, { branch: 'vibem/run-A' });
     await expect(stat(join(tmp, 'nodes', 'p', 'sessions', 'A'))).rejects.toThrow();
-    expect(git(mirror, 'worktree', 'list').split('\n')).toHaveLength(2);
     expect(git(mirror, 'branch', '--list', 'vibem/run-A')).toBe('');
     expect(git(b.dir, 'status', '--porcelain')).toBe('');
+    // A later session on an existing branch continues it.
+    git(b.dir, '-c', 'user.name=b', '-c', 'user.email=b@b', 'commit', '-q', '--allow-empty', '-m', 'B work');
+    await wm.push('p', 'B', repos[0]!, 'vibem/chat-B');
+    await wm.release('p', 'B', repos);
+    const c = await wm.prepare({ projectSlug: 'p', sessionId: 'C', branch: 'vibem/run-A', repos });
+    expect(git(c.dir, 'log', '--format=%s', '-1')).toBe('seed');
+    const d = await wm.prepare({ projectSlug: 'p', sessionId: 'D', branch: 'vibem/chat-B', repos });
+    expect(d.repos[0]!.base).toBe(git(ws, 'rev-parse', 'vibem/chat-B'));
+    expect(git(d.dir, 'log', '--format=%s', '-1')).toBe('B work');
   });
 
   it('the next session reuses the mirror and starts from the latest merge_to', async () => {
@@ -153,10 +170,15 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     const second = await wm.prepare({ projectSlug: 'p', sessionId: 'R2', branch: 'vibem/run-R2', repos });
     expect(await readFile(join(second.dir, 'a.md'), 'utf8')).toBe('v2\n');
     expect(second.repos[0]!.base).not.toBe(first.repos[0]!.base);
-    // Re-preparing a live session keeps its worktree (e.g. after a node restart).
+    // Re-preparing a live session keeps its repo (e.g. after a node restart) and its recorded base.
     await writeFile(join(second.dir, 'wip.txt'), 'wip\n');
     const again = await wm.prepare({ projectSlug: 'p', sessionId: 'R2', branch: 'vibem/run-R2', repos });
     expect(await readFile(join(again.dir, 'wip.txt'), 'utf8')).toBe('wip\n');
+    expect(again.repos[0]!.base).toBe(second.repos[0]!.base);
+    // A half-prepared session (no state file: the node died during prepare) is rebuilt.
+    await rm(join(tmp, 'nodes', 'p', 'sessions', 'R2', 'state.json'));
+    const rebuilt = await wm.prepare({ projectSlug: 'p', sessionId: 'R2', branch: 'vibem/run-R2', repos });
+    await expect(stat(join(rebuilt.dir, 'wip.txt'))).rejects.toThrow();
   });
 
   it('rejects unsafe names and paths', async () => {

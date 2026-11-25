@@ -306,3 +306,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   labels `vibem.managed=true`, `vibem.kind=run`, `vibem.run`, memory = memory+swap, `Init`, `no-new-privileges`,
   restart policy `no`, never the host network; `files` are written as a tar owned by uid/gid 1000 before start.
   Default limits without a spec: 2 GiB, 2 CPUs, 1024 PIDs (per-run requests arrive with task 131).
+- 2026-11-25 (task 206, security): linked worktrees of the shared bare mirror were replaced by **per-session repos
+  borrowing the mirror's objects through alternates**. A worktree's common dir is the mirror, so a run could plant
+  hooks and rewrite the mirror config that the node later used on the host (code execution, credential leak). Now
+  the mirror is node-only and mounted read-only; the run owns only its session `.git`; the node imports the run
+  branch from it after checking its layout and pushes to the URL from the master record, with hooks and fsmonitor
+  disabled on every host git call. `WorkspaceManager.push` takes the session id; `PreparedWorkspace.projectDir` became
+  `mounts`. Residual risk: single pack files inside the session `objects` dir are not checked for symlinks — the import
+  only takes objects reachable from the run branch, so a run would need the SHA of a foreign object to pull it in. Per-worktree config (`extensions.worktreeConfig`) is no longer used.

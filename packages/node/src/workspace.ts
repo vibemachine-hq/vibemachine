@@ -1,21 +1,29 @@
 /**
- * Workspace manager (SPEC §6.1 step 2, §17 item 6; tasks 35 and 154). Per project the node keeps one bare clone
- * ("mirror") per repo and gives every session (run, chat, takeover) its own directory of git worktrees:
+ * Workspace manager (SPEC §6.1 step 2, §17 item 6; tasks 35, 154, 206). Per project the node keeps one bare clone
+ * ("mirror") per repo and gives every session (run, chat, takeover) its own repositories:
  *
- *   <root>/<slug>/mirrors/<repo>.git          bare clone, fetched before each session, reused across runs
- *   <root>/<slug>/sessions/<id>/ws/           workspace repo worktree on the session branch ("." in the run)
- *   <root>/<slug>/sessions/<id>/ws/<path>/    code repos: worktrees on the session branch; reference repos: detached
+ *   <root>/<slug>/mirrors/<repo>.git          bare clone, fetched before each session; node-only (read-only in runs)
+ *   <root>/<slug>/sessions/<id>/ws/           workspace repo on the session branch ("." in the run)
+ *   <root>/<slug>/sessions/<id>/ws/<path>/    code repos on the session branch; reference repos detached
  *   <root>/<slug>/sessions/<id>/meta/         session git config + credential helper (mounted read-only)
+ *   <root>/<slug>/sessions/<id>/state.json    node bookkeeping (never mounted)
+ *
+ * Session repos are ordinary repositories with their own `.git` (config, hooks, refs, index) that borrow the
+ * mirror's objects through `objects/info/alternates`. Everything a run can write therefore lives in its own session
+ * directory; the mirror — the only repo the node runs git in with credentials — is mounted read-only (task 206).
+ * After the run the node imports the session branch from the (untrusted) session repo into the mirror with hooks
+ * and fsmonitor disabled, after checking the repo layout, and pushes it to the URL from the master record — never
+ * to a URL a run could have written.
  *
  * Inside the container git uses `GIT_CONFIG_GLOBAL=<meta>/gitconfig`, whose credential helper answers only for the
  * URLs of repos the run may push to (`origin` in `push_allow`, not in `push_deny`, not read-only/reference) with the
- * token from `$VIBEM_GIT_TOKEN` (never written to disk). The other worktrees get a dead `pushurl` in their
- * per-worktree config, so a push from the run fails with a clear error — and without credentials even if the agent
- * bypasses it. The node itself pushes the run branches after the session with its own credentials ({@link push}).
- * Worktree `.git` files hold absolute paths, so the runtime mounts `<root>/<slug>` at the same path (task 36).
+ * token from `$VIBEM_GIT_TOKEN` (never written to disk). The other repos get a dead `pushurl` plus a
+ * `pushInsteadOf` rewrite in the read-only session config, so a push from the run fails with a clear error even if
+ * the agent edits its repo config — and gets no credentials even if it bypasses both. Paths are absolute (the
+ * alternates file), so the runtime mounts {@link PreparedWorkspace.mounts} at the same paths (task 42).
  */
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /** Runs git; rejects with stderr on a non-zero exit. */
@@ -94,22 +102,40 @@ export interface PreparedRepo {
   pushAllowed: boolean;
 }
 
+export interface WorkspaceMount {
+  /** Host path; mounted at the same path in the container. */
+  source: string;
+  readonly: boolean;
+}
+
 export interface PreparedWorkspace {
   sessionId: string;
   /** Workspace root (the run's working directory). */
   dir: string;
   /** Session git config + credential helper (mount read-only). */
   metaDir: string;
-  /** Project directory to mount at the same path (mirrors + sessions). */
-  projectDir: string;
+  /** What the runtime mounts, each at its own path: the session repos (rw), meta and the mirrors (read-only). */
+  mounts: WorkspaceMount[];
   repos: PreparedRepo[];
   /** Env for git inside the run (plus `VIBEM_GIT_USER`/`VIBEM_GIT_TOKEN` from the master). */
   env: Record<string, string>;
 }
 
-const DEAD_PUSH_URL = 'vibem-push-denied://not-in-push_allow';
+/** Node bookkeeping of a prepared session (outside the mounts, so a run cannot change it). */
+interface SessionState {
+  branch: string;
+  repos: { name: string; base: string }[];
+}
+
+export const DEAD_PUSH_URL_PREFIX = 'vibem-push-denied://';
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/**
+ * Options for every git call of the node: repo-controlled hooks and fsmonitor never run on the host (task 206).
+ * Command-line config wins over every config file, including ones a run might have written.
+ */
+const HARDENED = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] as const;
 
 export class WorkspaceManager {
   constructor(
@@ -129,53 +155,44 @@ export class WorkspaceManager {
     return join(this.projectDir(slug), 'sessions', sessionId);
   }
 
-  /** Clones or fetches every repo, then creates the session's worktrees. Re-preparing a session reuses it. */
+  private run(args: readonly string[], opts?: Parameters<GitRunner['run']>[1]): Promise<string> {
+    return this.git.run([...HARDENED, ...args], opts);
+  }
+
+  /** Clones or fetches every repo, then creates the session's repos. Re-preparing a session reuses it. */
   async prepare(input: PrepareInput): Promise<PreparedWorkspace> {
     assertSafeName(input.projectSlug, 'project slug');
     assertSafeName(input.sessionId, 'session id');
     const workspace = input.repos.filter((r) => r.role === 'workspace');
     if (workspace.length !== 1) throw new GitError('a project needs exactly one workspace repo');
-    // Workspace first: the other repos are worktrees inside its worktree.
+    // Workspace first: the other repos live inside its directory.
     const repos = [...workspace, ...input.repos.filter((r) => r.role !== 'workspace')];
+    for (const repo of repos) {
+      assertSafeName(repo.name, 'repo name');
+      if (repo.role !== 'workspace') safeRelPath(repo.path);
+    }
     const session = this.sessionDir(input.projectSlug, input.sessionId);
     const ws = join(session, 'ws');
     const metaDir = join(session, 'meta');
+    const statePath = join(session, 'state.json');
+    // A session is reused only when its preparation finished (state written last); a half-prepared one is redone.
+    const state = await readState(statePath);
+    if (!state) await rm(ws, { recursive: true, force: true });
     await mkdir(metaDir, { recursive: true });
     const env = credentialEnv(input.credentials);
     const prepared: PreparedRepo[] = [];
-    const pushRemotes: string[] = [];
+    const mirrors: string[] = [];
     for (const repo of repos) {
-      assertSafeName(repo.name, 'repo name');
       const mirror = await this.syncMirror(input.projectSlug, repo, env);
+      mirrors.push(mirror);
       const dir = repo.role === 'workspace' ? ws : join(ws, safeRelPath(repo.path));
       const reference = repo.role === 'reference';
-      if (!(await pathExists(join(dir, '.git')))) {
-        if (reference) {
-          const head = `refs/remotes/origin/${repo.default_branch}`;
-          await this.git.run(['-C', mirror, 'worktree', 'add', '--detach', dir, head]);
-        } else {
-          const hasBranch = await this.git
-            .run(['-C', mirror, 'rev-parse', '--verify', '--quiet', `refs/heads/${input.branch}`])
-            .then(
-              () => true,
-              () => false,
-            );
-          await this.git.run(
-            hasBranch
-              ? ['-C', mirror, 'worktree', 'add', dir, input.branch]
-              : ['-C', mirror, 'worktree', 'add', '-b', input.branch, dir, `refs/remotes/origin/${repo.merge_to}`],
-          );
-        }
-      }
-      const base = (await this.git.run(['-C', dir, 'rev-parse', 'HEAD'])).trim();
       const pushAllowed =
         !reference && !repo.readonly && repo.push_allow.includes('origin') && !repo.push_deny.includes('origin');
-      // Per-worktree config: a dead push URL where the run may not push (shared remote config stays untouched).
-      if (pushAllowed) {
-        await this.git.run(['-C', dir, 'config', '--worktree', '--unset-all', 'remote.origin.pushurl']).catch(() => '');
-      } else {
-        await this.git.run(['-C', dir, 'config', '--worktree', 'remote.origin.pushurl', DEAD_PUSH_URL]);
-      }
+      // The session repo belongs to the run once it started: the node only trusts its own state file.
+      const base =
+        state?.repos.find((r) => r.name === repo.name)?.base ??
+        (await this.createSessionRepo(mirror, dir, repo, input.branch, pushAllowed));
       prepared.push({
         name: repo.name,
         role: repo.role,
@@ -185,58 +202,149 @@ export class WorkspaceManager {
         readonly: reference || repo.readonly,
         pushAllowed,
       });
-      if (pushAllowed) pushRemotes.push(repo.remote);
     }
-    // Nested worktrees must not show up as untracked embedded repos in the workspace repo.
-    const nested = prepared.filter((r) => r.role !== 'workspace').map((r) => `/${relPath(ws, r.dir)}/`);
-    const wsMirror = this.mirrorDir(input.projectSlug, workspace[0]!.name);
-    await mkdir(join(wsMirror, 'info'), { recursive: true });
-    await writeFile(join(wsMirror, 'info', 'exclude'), `# vibem: nested repo worktrees\n${nested.join('\n')}\n`);
+    if (!state) {
+      // Nested repos must not show up as untracked embedded repos in the workspace repo.
+      const nested = prepared.filter((r) => r.role !== 'workspace').map((r) => `/${relPath(ws, r.dir)}/`);
+      await writeFile(join(ws, '.git', 'info', 'exclude'), `# vibem: nested session repos\n${nested.join('\n')}\n`);
+    }
 
+    const allowedRemotes = repos.filter((_, i) => prepared[i]!.pushAllowed).map((r) => r.remote);
+    const deniedRemotes = repos
+      .filter((_, i) => !prepared[i]!.pushAllowed)
+      .map((r) => ({ name: r.name, remote: r.remote }));
     const helper = join(metaDir, 'git-credential-vibem');
-    await writeFile(helper, credentialHelperScript(pushRemotes));
+    await writeFile(helper, credentialHelperScript(allowedRemotes));
     await chmod(helper, 0o755);
     const gitconfig = join(metaDir, 'gitconfig');
-    await writeFile(gitconfig, sessionGitConfig(helper));
+    await writeFile(gitconfig, sessionGitConfig(helper, deniedRemotes, allowedRemotes));
+    if (!state) {
+      const next: SessionState = {
+        branch: input.branch,
+        repos: prepared.map((r) => ({ name: r.name, base: r.base })),
+      };
+      await writeFile(statePath, `${JSON.stringify(next, null, 2)}\n`);
+    }
     return {
       sessionId: input.sessionId,
       dir: ws,
       metaDir,
-      projectDir: this.projectDir(input.projectSlug),
+      mounts: [
+        { source: ws, readonly: false },
+        { source: metaDir, readonly: true },
+        ...mirrors.map((source) => ({ source, readonly: true })),
+      ],
       repos: prepared,
       env: { GIT_CONFIG_GLOBAL: gitconfig, GIT_TERMINAL_PROMPT: '0' },
     };
   }
 
-  /** Pushes the session branch of a repo to its origin with the node's credentials (after the run). */
-  async push(slug: string, repo: WorkspaceRepo, branch: string, credentials?: GitCredentials): Promise<void> {
+  /**
+   * Creates a session repo (node-owned at this point, before the run starts): an empty repo borrowing the mirror's
+   * objects, `origin/*` copied from the mirror, the working tree at the start commit. Returns that commit.
+   */
+  private async createSessionRepo(
+    mirror: string,
+    dir: string,
+    repo: WorkspaceRepo,
+    branch: string,
+    pushAllowed: boolean,
+  ): Promise<string> {
+    const reference = repo.role === 'reference';
+    // An existing session branch in the mirror (pushed by an earlier session) is continued.
+    const existing = reference ? '' : await this.revParse(mirror, `refs/heads/${branch}`);
+    const startRef = reference ? `refs/remotes/origin/${repo.default_branch}` : `refs/remotes/origin/${repo.merge_to}`;
+    const start = existing || (await this.revParse(mirror, startRef));
+    if (!start) throw new GitError(`${repo.name}: ${startRef.replace('refs/remotes/', '')} does not exist`);
+    await mkdir(dir, { recursive: true });
+    await this.run(['init', '--quiet', '-b', reference ? 'vibem-detached' : branch, dir]);
+    await writeFile(join(dir, '.git', 'objects', 'info', 'alternates'), `${join(mirror, 'objects')}\n`);
+    await this.run([
+      '-C',
+      dir,
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      '--no-write-fetch-head',
+      mirror,
+      '+refs/remotes/origin/*:refs/remotes/origin/*',
+    ]);
+    await this.run(['-C', dir, 'remote', 'add', 'origin', repo.remote]);
+    if (!pushAllowed) await this.run(['-C', dir, 'config', 'remote.origin.pushurl', deadPushUrl(repo.name)]);
+    if (reference) await this.run(['-C', dir, 'checkout', '--quiet', '--detach', start]);
+    else await this.run(['-C', dir, 'reset', '--quiet', '--hard', start]);
+    return start;
+  }
+
+  private async revParse(repoDir: string, ref: string): Promise<string> {
+    return this.run(['-C', repoDir, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).then(
+      (s) => s.trim(),
+      () => '',
+    );
+  }
+
+  /**
+   * After the run: imports the session branch of a repo from the session repo into the mirror and pushes it to the
+   * repo's recorded remote with the node's credentials. The session repo is untrusted (the run could write all of
+   * it): its layout is checked first, and git reads it with hooks and fsmonitor disabled.
+   */
+  async push(
+    slug: string,
+    sessionId: string,
+    repo: WorkspaceRepo,
+    branch: string,
+    credentials?: GitCredentials,
+  ): Promise<void> {
+    assertSafeName(slug, 'project slug');
+    assertSafeName(sessionId, 'session id');
+    if (repo.role === 'reference') throw new GitError(`${repo.name}: reference repos are not pushed`);
     const mirror = this.mirrorDir(slug, repo.name);
+    const ws = join(this.sessionDir(slug, sessionId), 'ws');
+    const gitDir = join(repo.role === 'workspace' ? ws : join(ws, safeRelPath(repo.path)), '.git');
+    await assertPlainGitDir(gitDir, join(mirror, 'objects'));
+    await this.run(
+      [
+        '-c',
+        `safe.directory=${gitDir}`,
+        '-C',
+        mirror,
+        'fetch',
+        '--quiet',
+        '--no-tags',
+        '--no-write-fetch-head',
+        gitDir,
+        `+refs/heads/${branch}:refs/heads/${branch}`,
+      ],
+      { env: { GIT_CONFIG_NOSYSTEM: '1' } },
+    );
     const env = credentialEnv(credentials);
-    await this.git.run(
-      ['-C', mirror, ...credentialArgs(credentials), 'push', 'origin', `refs/heads/${branch}:refs/heads/${branch}`],
+    await this.run(
+      [
+        '-C',
+        mirror,
+        ...credentialArgs(credentials),
+        'push',
+        '--quiet',
+        repo.remote,
+        `refs/heads/${branch}:refs/heads/${branch}`,
+      ],
       { env },
     );
   }
 
   /**
-   * Removes the session's worktrees and directory; with `deleteBranches` also the session branch in each mirror
-   * (after the merge). Mirrors stay for the next session.
+   * Removes the session's directory; with `branch` also that branch in each mirror (after the merge). Mirrors stay
+   * for the next session.
    */
   async release(slug: string, sessionId: string, repos: readonly WorkspaceRepo[], opts: { branch?: string } = {}) {
-    const session = this.sessionDir(slug, sessionId);
-    const ws = join(session, 'ws');
-    // Inner worktrees first, the workspace worktree last.
-    const ordered = [...repos.filter((r) => r.role !== 'workspace'), ...repos.filter((r) => r.role === 'workspace')];
-    for (const repo of ordered) {
-      const mirror = this.mirrorDir(slug, repo.name);
-      const dir = repo.role === 'workspace' ? ws : join(ws, safeRelPath(repo.path));
-      await this.git.run(['-C', mirror, 'worktree', 'remove', '--force', dir]).catch(() => undefined);
-      await this.git.run(['-C', mirror, 'worktree', 'prune']).catch(() => undefined);
-      if (opts.branch && repo.role !== 'reference') {
-        await this.git.run(['-C', mirror, 'branch', '-D', opts.branch]).catch(() => undefined);
-      }
+    assertSafeName(slug, 'project slug');
+    assertSafeName(sessionId, 'session id');
+    await rm(this.sessionDir(slug, sessionId), { recursive: true, force: true });
+    if (!opts.branch) return;
+    for (const repo of repos) {
+      if (repo.role === 'reference') continue;
+      await this.run(['-C', this.mirrorDir(slug, repo.name), 'branch', '-D', opts.branch]).catch(() => undefined);
     }
-    await rm(session, { recursive: true, force: true });
   }
 
   /** Clones the repo bare on first use, else fetches; `refs/remotes/origin/*` track the remote branches. */
@@ -245,24 +353,55 @@ export class WorkspaceManager {
     const creds = env.VIBEM_GIT_TOKEN ? credentialArgsFromEnv() : [];
     if (!(await isDir(mirror))) {
       await mkdir(join(mirror, '..'), { recursive: true });
-      await this.git.run([...creds, 'clone', '--bare', '--quiet', repo.remote, mirror], { env });
-      await this.git.run(['-C', mirror, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
-      // Per-worktree config (the dead push URLs). With it, a bare repo's `core.bare` must live in the main
-      // worktree's config, or every linked worktree would count as bare.
-      await this.git.run(['-C', mirror, 'config', 'extensions.worktreeConfig', 'true']);
-      await this.git.run(['-C', mirror, 'config', '--unset', 'core.bare']);
-      await this.git.run(['-C', mirror, 'config', '--worktree', 'core.bare', 'true']);
+      await this.run([...creds, 'clone', '--bare', '--quiet', repo.remote, mirror], { env });
+      await this.run(['-C', mirror, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
       // Branches of the bare clone mirror the remote at clone time; only session branches live in refs/heads.
-      const heads = (await this.git.run(['-C', mirror, 'for-each-ref', '--format=%(refname)', 'refs/heads/']))
+      const heads = (await this.run(['-C', mirror, 'for-each-ref', '--format=%(refname)', 'refs/heads/']))
         .split('\n')
         .filter(Boolean);
-      await this.git.run([...creds, '-C', mirror, 'fetch', '--quiet', '--prune', 'origin'], { env });
-      for (const ref of heads) await this.git.run(['-C', mirror, 'update-ref', '-d', ref]).catch(() => undefined);
+      await this.run([...creds, '-C', mirror, 'fetch', '--quiet', '--prune', 'origin'], { env });
+      for (const ref of heads) await this.run(['-C', mirror, 'update-ref', '-d', ref]).catch(() => undefined);
     } else {
-      await this.git.run(['-C', mirror, 'remote', 'set-url', 'origin', repo.remote]);
-      await this.git.run([...creds, '-C', mirror, 'fetch', '--quiet', '--prune', 'origin'], { env });
+      await this.run(['-C', mirror, 'remote', 'set-url', 'origin', repo.remote]);
+      await this.run([...creds, '-C', mirror, 'fetch', '--quiet', '--prune', 'origin'], { env });
     }
+    // Session repos borrow these objects: the mirror must never prune them on its own.
+    await this.run(['-C', mirror, 'config', 'gc.auto', '0']);
+    await this.run(['-C', mirror, 'config', 'gc.pruneExpire', 'never']);
     return mirror;
+  }
+}
+
+function deadPushUrl(repoName: string): string {
+  return `${DEAD_PUSH_URL_PREFIX}${repoName}/not-in-push_allow`;
+}
+
+/**
+ * Checks an untrusted session `.git` before the node reads it: a real directory (not a gitfile or symlink to another
+ * repo), no `commondir` redirect, real `objects`/`refs` directories and only the mirror as alternate — so a run
+ * cannot make the node import objects of other repositories on the host.
+ */
+async function assertPlainGitDir(gitDir: string, mirrorObjects: string): Promise<void> {
+  const fail = (why: string) => new GitError(`session repo ${gitDir} rejected: ${why}`);
+  for (const p of [gitDir, join(gitDir, 'objects'), join(gitDir, 'refs')]) {
+    const st = await lstat(p).catch(() => null);
+    if (!st?.isDirectory()) throw fail(`${p} is not a plain directory`);
+  }
+  if (await lstat(join(gitDir, 'commondir')).catch(() => null)) throw fail('commondir is set');
+  const altPath = join(gitDir, 'objects', 'info', 'alternates');
+  const alt = await lstat(altPath).catch(() => null);
+  if (alt) {
+    if (!alt.isFile()) throw fail('alternates is not a regular file');
+    const lines = (await readFile(altPath, 'utf8')).split('\n').filter((l) => l.trim());
+    if (lines.some((l) => l !== mirrorObjects)) throw fail('alternates point outside the mirror');
+  }
+}
+
+async function readState(path: string): Promise<SessionState | null> {
+  try {
+    return JSON.parse(await readFile(path, 'utf8')) as SessionState;
+  } catch {
+    return null;
   }
 }
 
@@ -322,7 +461,17 @@ echo "password=$VIBEM_GIT_TOKEN"
 `;
 }
 
-function sessionGitConfig(helper: string): string {
+function sessionGitConfig(
+  helper: string,
+  denied: readonly { name: string; remote: string }[],
+  allowed: readonly string[],
+): string {
+  const q = (v: string) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  // Pushes to a denied remote are rewritten to the dead URL here, where the run cannot remove the rule (the repo's
+  // own dead pushurl is only the first line of defence). Skipped where the prefix would also catch an allowed remote.
+  const rewrites = denied
+    .filter((d) => d.remote && !allowed.some((a) => a.startsWith(d.remote)))
+    .flatMap((d) => [`[url ${q(deadPushUrl(d.name))}]`, `\tpushInsteadOf = ${q(d.remote)}`]);
   return `${[
     '# VibeMachine session git config (generated; mounted read-only into the run).',
     '[credential]',
@@ -336,6 +485,7 @@ function sessionGitConfig(helper: string): string {
     '\temail = agent@vibemachine.invalid',
     '[safe]',
     '\tdirectory = *',
+    ...rewrites,
   ].join('\n')}\n`;
 }
 
@@ -352,13 +502,6 @@ function safeRelPath(p: string): string {
   const parts = p.split('/').filter((x) => x && x !== '.');
   if (parts.length === 0 || parts.some((x) => x === '..')) throw new GitError(`invalid repo path: ${p}`);
   return parts.join('/');
-}
-
-async function pathExists(p: string): Promise<boolean> {
-  return stat(p).then(
-    () => true,
-    () => false,
-  );
 }
 
 async function isDir(p: string): Promise<boolean> {
