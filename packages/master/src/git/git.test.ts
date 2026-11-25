@@ -1,0 +1,287 @@
+import { describe, expect, it } from 'vitest';
+import { createGitProvider } from './factory.js';
+import { FakeGitProvider } from './fake.js';
+import { GiteaProvider, type FetchLike } from './gitea.js';
+import { machineUsername, remoteRepoName } from './naming.js';
+import { GitProviderError, NoGitProvider } from './provider.js';
+
+const ADMIN_TOKEN = 'admin-secret-token-0123456789';
+
+interface Call {
+  method: string;
+  path: string;
+  auth: string;
+  body: unknown;
+}
+
+/** Scripted Gitea: handlers keyed by `METHOD /path` (path without `/api/v1` and query). */
+function scripted(handlers: Record<string, (c: Call) => [number, unknown?]>) {
+  const calls: Call[] = [];
+  const fetchFn: FetchLike = async (url, init) => {
+    const u = new URL(url);
+    const path = u.pathname.replace(/^\/api\/v1/, '');
+    const headers = init.headers as Record<string, string>;
+    const call: Call = {
+      method: init.method ?? 'GET',
+      path: path + u.search,
+      auth: headers.authorization ?? '',
+      body: init.body ? JSON.parse(init.body as string) : undefined,
+    };
+    calls.push(call);
+    const h = handlers[`${call.method} ${path}`];
+    const [status, body] = h ? h(call) : [404, { message: 'not found' }];
+    return new Response(body === undefined ? null : JSON.stringify(body), { status });
+  };
+  return { calls, fetchFn };
+}
+
+const repoJson = (owner: string, name: string) => ({
+  name,
+  full_name: `${owner}/${name}`,
+  owner: { login: owner },
+  clone_url: `http://gitea/${owner}/${name}.git`,
+  ssh_url: `git@gitea:${owner}/${name}.git`,
+  html_url: `http://gitea/${owner}/${name}`,
+  default_branch: 'main',
+  private: true,
+  empty: true,
+});
+
+const base = {
+  'GET /user': (): [number, unknown] => [200, { login: 'admin', is_admin: true }],
+  'GET /orgs/vibem': (): [number, unknown] => [200, { username: 'vibem' }],
+  'GET /version': (): [number, unknown] => [200, { version: '1.22.3' }],
+};
+
+function provider(fetchFn: FetchLike, owner: string | null = 'vibem', token: string | null = ADMIN_TOKEN) {
+  return new GiteaProvider({
+    url: 'http://gitea:3000/',
+    ...(owner === null ? {} : { owner }),
+    token: () => token ?? undefined,
+    fetch: fetchFn,
+  });
+}
+
+describe('naming (task 14)', () => {
+  it('derives remote repo names and machine users', () => {
+    expect(remoteRepoName('sync-music', 'code')).toBe('sync-music-code');
+    expect(remoteRepoName('sync-music', 'Work Space!')).toBe('sync-music-work-space');
+    expect(machineUsername('sync-music')).toBe('vibem-sync-music');
+    const long = 'a'.repeat(64);
+    expect(machineUsername(long)).toHaveLength(40);
+    expect(machineUsername(long)).not.toBe(machineUsername(`${'a'.repeat(63)}b`));
+    expect(remoteRepoName(long, 'b'.repeat(60)).length).toBeLessThanOrEqual(100);
+    expect(() => remoteRepoName('', '!!')).toThrow();
+  });
+});
+
+describe('GiteaProvider (task 14)', () => {
+  it('creates a repo under an organisation with the admin token', async () => {
+    const { calls, fetchFn } = scripted({
+      ...base,
+      'POST /orgs/vibem/repos': (c) => [201, repoJson('vibem', (c.body as { name: string }).name)],
+    });
+    const repo = await provider(fetchFn).createRepo({ name: 'p-code', description: 'Code' });
+    expect(repo).toMatchObject({ owner: 'vibem', fullName: 'vibem/p-code', defaultBranch: 'main', private: true });
+    const post = calls.find((c) => c.method === 'POST');
+    expect(post?.auth).toBe(`token ${ADMIN_TOKEN}`);
+    expect(post?.body).toEqual({
+      name: 'p-code',
+      description: 'Code',
+      private: true,
+      auto_init: false,
+      default_branch: 'main',
+    });
+  });
+
+  it('creates under the token user or another user via the admin API', async () => {
+    const own = scripted({
+      'GET /user': () => [200, { login: 'admin', is_admin: true }],
+      'GET /users/admin': () => [200, { login: 'admin' }],
+      'POST /user/repos': () => [201, repoJson('admin', 'x')],
+    });
+    expect((await provider(own.fetchFn, null).createRepo({ name: 'x' })).owner).toBe('admin');
+    const other = scripted({
+      'GET /user': () => [200, { login: 'admin', is_admin: true }],
+      'GET /users/bob': () => [200, { login: 'bob' }],
+      'POST /admin/users/bob/repos': () => [201, repoJson('bob', 'x')],
+    });
+    expect((await provider(other.fetchFn, 'bob').createRepo({ name: 'x' })).owner).toBe('bob');
+  });
+
+  it('maps conflicts, missing repos, deletes and unknown owners', async () => {
+    const { fetchFn } = scripted({
+      ...base,
+      'POST /orgs/vibem/repos': () => [409, { message: 'repository already exists' }],
+      'GET /repos/vibem/there': () => [200, repoJson('vibem', 'there')],
+      'DELETE /repos/vibem/there': () => [204],
+    });
+    const p = provider(fetchFn);
+    await expect(p.createRepo({ name: 'there' })).rejects.toMatchObject({ code: 'exists' });
+    expect(await p.getRepo('missing')).toBeNull();
+    expect((await p.getRepo('there'))?.name).toBe('there');
+    expect(await p.deleteRepo('there')).toBe(true);
+    expect(await p.deleteRepo('missing')).toBe(false);
+    await expect(provider(fetchFn, 'ghost').getRepo('x')).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('fails clearly without a token, with a non-admin token or when unreachable, never echoing the token', async () => {
+    const { fetchFn } = scripted(base);
+    await expect(provider(fetchFn, 'vibem', null).getRepo('x')).rejects.toMatchObject({
+      code: 'not_configured',
+    });
+    const nonAdmin = scripted({ 'GET /user': () => [200, { login: 'u', is_admin: false }] });
+    await expect(provider(nonAdmin.fetchFn, null).getRepo('x')).rejects.toMatchObject({ code: 'unauthorized' });
+    const refused = scripted({ 'GET /orgs/vibem': () => [401, { message: 'token is required' }] });
+    const err = await provider(refused.fetchFn)
+      .getRepo('x')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GitProviderError);
+    expect((err as GitProviderError).code).toBe('unauthorized');
+    const down: FetchLike = () => Promise.reject(new TypeError(`fetch failed ${ADMIN_TOKEN}`));
+    const e2 = (await provider(down)
+      .getRepo('x')
+      .catch((e: unknown) => e)) as GitProviderError;
+    expect(e2.code).toBe('unavailable');
+    expect(e2.message).not.toContain(ADMIN_TOKEN);
+  });
+
+  it('check() reports version and owner, or the error', async () => {
+    const { fetchFn } = scripted(base);
+    expect(await provider(fetchFn).check()).toEqual({
+      kind: 'gitea',
+      ok: true,
+      url: 'http://gitea:3000',
+      version: '1.22.3',
+      owner: 'vibem',
+    });
+    const down: FetchLike = () => Promise.reject(new TypeError('fetch failed'));
+    const status = await provider(down).check();
+    expect(status.ok).toBe(false);
+    expect(status.error).toMatch(/unreachable/);
+  });
+
+  it('issues a repo-scoped token through a machine account', async () => {
+    const { calls, fetchFn } = scripted({
+      ...base,
+      'POST /admin/users': () => [422, { message: 'user already exists' }],
+      'PATCH /admin/users/vibem-proj': () => [200, {}],
+      'PUT /repos/vibem/proj-workspace/collaborators/vibem-proj': () => [204],
+      'PUT /repos/vibem/proj-lib/collaborators/vibem-proj': () => [204],
+      'GET /user/repos': () => [
+        200,
+        [repoJson('vibem', 'proj-workspace'), repoJson('vibem', 'old-repo'), repoJson('someone', 'fork')],
+      ],
+      'DELETE /repos/vibem/old-repo/collaborators/vibem-proj': () => [204],
+      'GET /users/vibem-proj/tokens': () => [
+        200,
+        [
+          { id: 7, name: 'vibem-runs' },
+          { id: 8, name: 'other' },
+        ],
+      ],
+      'DELETE /users/vibem-proj/tokens/7': () => [204],
+      'POST /users/vibem-proj/tokens': () => [201, { id: 9, name: 'vibem-runs', sha1: 'new-token-sha' }],
+    });
+    const token = await provider(fetchFn).issueScopedToken({
+      principal: 'proj',
+      tokenName: 'vibem-runs',
+      repos: [
+        { name: 'proj-workspace', access: 'write' },
+        { name: 'proj-lib', access: 'read' },
+      ],
+    });
+    expect(token).toEqual({ username: 'vibem-proj', tokenName: 'vibem-runs', token: 'new-token-sha' });
+
+    const patch = calls.find((c) => c.method === 'PATCH');
+    const password = (patch?.body as { password: string }).password;
+    expect(password.length).toBeGreaterThanOrEqual(20);
+    const basic = `Basic ${Buffer.from(`vibem-proj:${password}`).toString('base64')}`;
+    // Token management uses the machine account's basic auth; admin calls use the admin token.
+    for (const c of calls.filter(
+      (c) => c.path.startsWith('/users/vibem-proj/tokens') || c.path.startsWith('/user/repos'),
+    )) {
+      expect(c.auth).toBe(basic);
+    }
+    expect(calls.find((c) => c.path.includes('/collaborators/') && c.method === 'PUT')?.auth).toBe(
+      `token ${ADMIN_TOKEN}`,
+    );
+    expect(calls.filter((c) => c.method === 'PUT').map((c) => [c.path, c.body])).toEqual([
+      ['/repos/vibem/proj-workspace/collaborators/vibem-proj', { permission: 'write' }],
+      ['/repos/vibem/proj-lib/collaborators/vibem-proj', { permission: 'read' }],
+    ]);
+    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+      '/repos/vibem/old-repo/collaborators/vibem-proj',
+      '/users/vibem-proj/tokens/7',
+    ]);
+    const created = calls.find((c) => c.method === 'POST' && c.path === '/users/vibem-proj/tokens');
+    expect(created?.body).toEqual({
+      name: 'vibem-runs',
+      scopes: ['write:repository', 'write:issue', 'read:user'],
+    });
+    // The generated password never leaves in an error or the token response.
+    expect(JSON.stringify(token)).not.toContain(password);
+  });
+
+  it('revokes a principal by deleting its machine account', async () => {
+    const { calls, fetchFn } = scripted({ ...base, 'DELETE /admin/users/vibem-proj': () => [204] });
+    expect(await provider(fetchFn).revokePrincipal('proj')).toBe(true);
+    expect(calls.at(-1)?.path).toBe('/admin/users/vibem-proj?purge=true');
+    expect(await provider(fetchFn).revokePrincipal('gone')).toBe(false);
+  });
+
+  it('rejects a non-http URL', () => {
+    expect(() => new GiteaProvider({ url: 'ftp://x', token: () => 't' })).toThrow(GitProviderError);
+    expect(() => new GiteaProvider({ url: 'not a url', token: () => 't' })).toThrow(GitProviderError);
+  });
+});
+
+describe('createGitProvider (task 14)', () => {
+  const env = {
+    gitProvider: 'gitea' as const,
+    giteaUrl: 'http://gitea:3000',
+    giteaOwner: 'vibem',
+    giteaTokenSecret: 'GITEA_ADMIN_TOKEN',
+  };
+
+  it('returns NoGitProvider without a URL, failing with not_configured', async () => {
+    const p = createGitProvider({ ...env, gitProvider: 'none' }, undefined);
+    expect(p).toBeInstanceOf(NoGitProvider);
+    expect((await p.check()).ok).toBe(false);
+    await expect(p.createRepo({ name: 'x' })).rejects.toMatchObject({ code: 'not_configured' });
+  });
+
+  it('reads the admin token from the vault on each call', async () => {
+    const { calls, fetchFn } = scripted({ ...base, 'GET /repos/vibem/x': () => [200, repoJson('vibem', 'x')] });
+    const box: { stored?: string } = {};
+    const vault = {
+      reveal: (name: string) => {
+        if (name !== 'GITEA_ADMIN_TOKEN' || !box.stored) throw new Error('secret not found');
+        return box.stored;
+      },
+    };
+    const p = createGitProvider(env, vault, { fetch: fetchFn });
+    await expect(p.getRepo('x')).rejects.toMatchObject({ code: 'not_configured' });
+    box.stored = 'later-token';
+    expect((await p.getRepo('x'))?.name).toBe('x');
+    expect(calls.at(-1)?.auth).toBe('token later-token');
+  });
+});
+
+describe('FakeGitProvider (task 14)', () => {
+  it('records repos, scoped tokens and failures', async () => {
+    const git = new FakeGitProvider();
+    await git.createRepo({ name: 'a' });
+    await expect(git.createRepo({ name: 'a' })).rejects.toMatchObject({ code: 'exists' });
+    await expect(
+      git.issueScopedToken({ principal: 'p', tokenName: 't', repos: [{ name: 'nope', access: 'read' }] }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    const t = await git.issueScopedToken({ principal: 'p', tokenName: 't', repos: [{ name: 'a', access: 'write' }] });
+    expect(t.username).toBe('vibem-p');
+    expect(git.principals.get('vibem-p')?.access.get('a')).toBe('write');
+    expect(await git.revokePrincipal('p')).toBe(true);
+    git.failWith = new GitProviderError('unavailable', 'down');
+    await expect(git.getRepo('a')).rejects.toMatchObject({ code: 'unavailable' });
+    expect((await git.check()).ok).toBe(false);
+  });
+});

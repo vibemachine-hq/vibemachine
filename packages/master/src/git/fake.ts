@@ -1,0 +1,85 @@
+import { machineUsername } from './naming.js';
+import {
+  GitProviderError,
+  type CreateRepoInput,
+  type GitProvider,
+  type GitProviderStatus,
+  type RemoteRepo,
+  type RepoAccess,
+  type ScopedToken,
+  type ScopedTokenInput,
+} from './provider.js';
+
+/** In-memory {@link GitProvider} for unit tests: records repos, machine accounts and tokens. */
+export class FakeGitProvider implements GitProvider {
+  readonly kind = 'fake' as const;
+  readonly repos = new Map<string, RemoteRepo>();
+  /** Machine accounts: username → repo access and live tokens (label → secret). */
+  readonly principals = new Map<string, { access: Map<string, RepoAccess>; tokens: Map<string, string> }>();
+  /** Calls in order, for assertions (`createRepo:<name>` …). */
+  readonly calls: string[] = [];
+  /** When set, the next calls fail with this error. */
+  failWith: GitProviderError | undefined;
+  private seq = 0;
+
+  constructor(readonly owner = 'vibem') {}
+
+  async check(): Promise<GitProviderStatus> {
+    if (this.failWith) return { kind: 'fake', ok: false, error: this.failWith.message };
+    return { kind: 'fake', ok: true, owner: this.owner, version: 'fake' };
+  }
+
+  async createRepo(input: CreateRepoInput): Promise<RemoteRepo> {
+    this.guard(`createRepo:${input.name}`);
+    if (this.repos.has(input.name)) throw new GitProviderError('exists', `repo ${input.name} already exists`, 409);
+    const repo: RemoteRepo = {
+      owner: this.owner,
+      name: input.name,
+      fullName: `${this.owner}/${input.name}`,
+      cloneUrl: `http://git.fake/${this.owner}/${input.name}.git`,
+      sshUrl: `ssh://git@git.fake:2222/${this.owner}/${input.name}.git`,
+      htmlUrl: `http://git.fake/${this.owner}/${input.name}`,
+      defaultBranch: input.defaultBranch ?? 'main',
+      private: input.private ?? true,
+      empty: !input.autoInit,
+    };
+    this.repos.set(input.name, repo);
+    return { ...repo };
+  }
+
+  async getRepo(name: string): Promise<RemoteRepo | null> {
+    this.guard(`getRepo:${name}`);
+    const repo = this.repos.get(name);
+    return repo ? { ...repo } : null;
+  }
+
+  async deleteRepo(name: string): Promise<boolean> {
+    this.guard(`deleteRepo:${name}`);
+    for (const p of this.principals.values()) p.access.delete(name);
+    return this.repos.delete(name);
+  }
+
+  async issueScopedToken(input: ScopedTokenInput): Promise<ScopedToken> {
+    this.guard(`issueScopedToken:${input.principal}`);
+    for (const r of input.repos) {
+      if (!this.repos.has(r.name)) throw new GitProviderError('not_found', `repo ${r.name} not found`, 404);
+    }
+    const username = machineUsername(input.principal);
+    const p = this.principals.get(username) ?? { access: new Map(), tokens: new Map() };
+    p.access = new Map(input.repos.map((r) => [r.name, r.access]));
+    const token = `fake-token-${++this.seq}`;
+    p.tokens.set(input.tokenName, token);
+    this.principals.set(username, p);
+    return { username, tokenName: input.tokenName, token };
+  }
+
+  async revokePrincipal(principal: string): Promise<boolean> {
+    this.guard(`revokePrincipal:${principal}`);
+    return this.principals.delete(machineUsername(principal));
+  }
+
+  private guard(call: string): void {
+    this.calls.push(call);
+    if (this.failWith) throw this.failWith;
+  }
+}

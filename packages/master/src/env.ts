@@ -26,6 +26,14 @@ export interface MasterEnv {
   masterKey: string | undefined;
   /** `VIBEM_MASTER_KEY_FILE`: file holding the master key (docker secret). Default: `<dataDir>/master.key`. */
   masterKeyFile: string | undefined;
+  /** `VIBEM_GIT_PROVIDER`: `gitea` or `none`; default `gitea` when `VIBEM_GITEA_URL` is set, else `none`. */
+  gitProvider: 'none' | 'gitea';
+  /** `VIBEM_GITEA_URL`: base URL of the Gitea server (bundled or external). */
+  giteaUrl: string | undefined;
+  /** `VIBEM_GITEA_OWNER`: organisation/user owning project repos; default: the admin token's user. */
+  giteaOwner: string | undefined;
+  /** `VIBEM_GITEA_TOKEN_SECRET`: vault secret with the Gitea admin token (default `GITEA_ADMIN_TOKEN`). */
+  giteaTokenSecret: string;
 }
 
 export class EnvError extends Error {
@@ -68,6 +76,17 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
   const allowedOrigins = parseList(env.VIBEM_ALLOWED_ORIGINS);
   problems.push(...browserGuardProblems(publicHosts, allowedOrigins));
 
+  const giteaUrl = env.VIBEM_GITEA_URL?.trim() || undefined;
+  if (giteaUrl && !/^https?:\/\/[^\s/]+/.test(giteaUrl)) problems.push('VIBEM_GITEA_URL must be an http(s) URL');
+  const gitProviderRaw = env.VIBEM_GIT_PROVIDER?.trim() || (giteaUrl ? 'gitea' : 'none');
+  if (gitProviderRaw !== 'gitea' && gitProviderRaw !== 'none') {
+    problems.push(`VIBEM_GIT_PROVIDER must be gitea or none (got "${gitProviderRaw}")`);
+  } else if (gitProviderRaw === 'gitea' && !giteaUrl) {
+    problems.push('VIBEM_GIT_PROVIDER=gitea needs VIBEM_GITEA_URL');
+  }
+  const giteaOwner = env.VIBEM_GITEA_OWNER?.trim() || undefined;
+  const giteaTokenSecret = env.VIBEM_GITEA_TOKEN_SECRET?.trim() || 'GITEA_ADMIN_TOKEN';
+
   if (problems.length > 0) throw new EnvError(problems);
   const dataDirAbs = resolve(dataDir);
   const dbPath = !dbPathRaw
@@ -89,6 +108,10 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     allowedOrigins,
     masterKey: env.VIBEM_MASTER_KEY?.trim() || undefined,
     masterKeyFile: env.VIBEM_MASTER_KEY_FILE?.trim() ? resolve(env.VIBEM_MASTER_KEY_FILE.trim()) : undefined,
+    gitProvider: gitProviderRaw as 'none' | 'gitea',
+    giteaUrl,
+    giteaOwner,
+    giteaTokenSecret,
   };
 }
 

@@ -1,0 +1,127 @@
+/**
+ * Git provider abstraction (SPEC §4.2, DECISIONS 4): the master creates project repos in a git server and hands
+ * runs repo-scoped credentials. Implementations: Gitea (bundled or the owner's existing one), `none` (no provider
+ * configured) and an in-memory fake for unit tests.
+ */
+
+export type GitProviderKind = 'gitea' | 'none' | 'fake';
+
+/** A repository as the git server reports it. */
+export interface RemoteRepo {
+  /** Owner (organisation or user) of the repo on the server. */
+  owner: string;
+  name: string;
+  /** `owner/name`. */
+  fullName: string;
+  /** HTTP(S) clone URL. */
+  cloneUrl: string;
+  /** SSH clone URL (empty when the server has SSH disabled). */
+  sshUrl: string;
+  /** Web page of the repo. */
+  htmlUrl: string;
+  defaultBranch: string;
+  private: boolean;
+  /** True while the repo has no commits. */
+  empty: boolean;
+}
+
+export interface CreateRepoInput {
+  name: string;
+  description?: string;
+  /** Default true: project repos are private. */
+  private?: boolean;
+  /** Default `main`. */
+  defaultBranch?: string;
+  /** Create an initial commit so the default branch exists (default false: the master seeds the repo itself). */
+  autoInit?: boolean;
+}
+
+export type RepoAccess = 'read' | 'write';
+
+export interface ScopedTokenInput {
+  /** Stable principal name the credentials belong to (e.g. the project slug); one machine account per principal. */
+  principal: string;
+  /** Repos (names under the provider owner) the principal may reach, with the access level. */
+  repos: { name: string; access: RepoAccess }[];
+  /** Token label; an existing token with the same label is replaced. */
+  tokenName: string;
+}
+
+export interface ScopedToken {
+  /** Login of the machine account on the git server. */
+  username: string;
+  tokenName: string;
+  /** Token secret: store it in the vault, never log it. */
+  token: string;
+}
+
+export interface GitProviderStatus {
+  kind: GitProviderKind;
+  ok: boolean;
+  url?: string;
+  owner?: string;
+  version?: string;
+  error?: string;
+}
+
+export type GitProviderErrorCode =
+  'not_configured' | 'unauthorized' | 'exists' | 'not_found' | 'invalid' | 'unavailable';
+
+/** Provider failure. Messages never contain tokens or passwords. */
+export class GitProviderError extends Error {
+  constructor(
+    public readonly code: GitProviderErrorCode,
+    message: string,
+    public readonly status?: number,
+  ) {
+    super(message);
+    this.name = 'GitProviderError';
+  }
+}
+
+export interface GitProvider {
+  readonly kind: GitProviderKind;
+  /** Reachability + credentials check (never throws). */
+  check(): Promise<GitProviderStatus>;
+  /** Creates a repo under the provider owner; `exists` error when the name is taken. */
+  createRepo(input: CreateRepoInput): Promise<RemoteRepo>;
+  /** Repo under the provider owner, or null. */
+  getRepo(name: string): Promise<RemoteRepo | null>;
+  /** Deletes a repo under the provider owner; false when it did not exist. */
+  deleteRepo(name: string): Promise<boolean>;
+  /**
+   * Issues a token that reaches exactly the listed repos: a dedicated machine account per principal is created (or
+   * reused), granted collaborator access to those repos and given a fresh token; access to repos no longer listed
+   * is removed.
+   */
+  issueScopedToken(input: ScopedTokenInput): Promise<ScopedToken>;
+  /** Deletes the principal's machine account and with it every token it holds; false when it did not exist. */
+  revokePrincipal(principal: string): Promise<boolean>;
+}
+
+/** Provider used when none is configured: every operation fails with `not_configured`. */
+export class NoGitProvider implements GitProvider {
+  readonly kind = 'none' as const;
+  check(): Promise<GitProviderStatus> {
+    return Promise.resolve({ kind: 'none', ok: false, error: 'no git provider configured' });
+  }
+  createRepo(): Promise<RemoteRepo> {
+    return Promise.reject(notConfigured());
+  }
+  getRepo(): Promise<RemoteRepo | null> {
+    return Promise.reject(notConfigured());
+  }
+  deleteRepo(): Promise<boolean> {
+    return Promise.reject(notConfigured());
+  }
+  issueScopedToken(): Promise<ScopedToken> {
+    return Promise.reject(notConfigured());
+  }
+  revokePrincipal(): Promise<boolean> {
+    return Promise.reject(notConfigured());
+  }
+}
+
+function notConfigured(): GitProviderError {
+  return new GitProviderError('not_configured', 'no git provider configured (set VIBEM_GITEA_URL)');
+}

@@ -44,6 +44,13 @@ export async function startMaster(env: MasterEnv, redactor = new Redactor()): Pr
     throw err;
   }
   logger.info({ role: env.role, dataDir: env.dataDir, url }, 'master started');
+  if (app.git.kind !== 'none') {
+    // Reported only: the provider may come up later (bundled Gitea) or its token may be set after startup.
+    void app.git.check().then((status) => {
+      if (status.ok) logger.info({ git: status }, 'git provider ready');
+      else logger.warn({ git: status }, 'git provider not ready');
+    });
+  }
   let closing: Promise<void> | undefined;
   const close = () => (closing ??= app.close().finally(() => db.close()));
   return { app, url, db, close };

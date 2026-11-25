@@ -23,6 +23,7 @@ import type { MasterDatabase } from './db/index.js';
 import { EventBus, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
 import { installErrorHandlers } from './errors.js';
+import { createGitProvider, type GitProvider } from './git/index.js';
 import { Redactor, redactUrl } from './redact.js';
 import { SecretVault } from './secrets/index.js';
 
@@ -43,6 +44,15 @@ export interface AppDeps {
   redactor?: Redactor;
   /** Secrets vault (SPEC §12); built from `db` with an ephemeral key when omitted (tests). */
   vault?: SecretVault;
+  /** Git provider (SPEC §4.2); built from `env` + the vault when omitted. */
+  git?: GitProvider;
+}
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    /** Git provider used to create project repos and scoped credentials (task 14). */
+    git: GitProvider;
+  }
 }
 
 /** API version segment of `API_PREFIX` (`v1`). */
@@ -58,6 +68,7 @@ export async function buildApp({
   tokens,
   events,
   vault,
+  git,
   redactor = vault?.redactor ?? new Redactor(),
 }: AppDeps): Promise<FastifyInstance> {
   const startedAt = now();
@@ -80,6 +91,7 @@ export async function buildApp({
   const tokenService = tokens ?? (db ? new TokenService({ repos: db.repos, now }) : undefined);
   const bus = events ?? (db ? new EventBus({ repos: db.repos, now, redactor }) : undefined);
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
+  app.decorate('git', git ?? createGitProvider(env, secretVault));
 
   await app.register(
     async (api) => {

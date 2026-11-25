@@ -18,7 +18,24 @@ describe('loadEnv', () => {
       allowedOrigins: [],
       masterKey: undefined,
       masterKeyFile: undefined,
+      gitProvider: 'none',
+      giteaUrl: undefined,
+      giteaOwner: undefined,
+      giteaTokenSecret: 'GITEA_ADMIN_TOKEN',
     });
+  });
+
+  it('reads the git provider settings (task 14)', () => {
+    expect(loadEnv({ VIBEM_GITEA_URL: 'http://gitea:3000', VIBEM_GITEA_OWNER: 'vibem' })).toMatchObject({
+      gitProvider: 'gitea',
+      giteaUrl: 'http://gitea:3000',
+      giteaOwner: 'vibem',
+    });
+    expect(loadEnv({ VIBEM_GITEA_URL: 'http://gitea:3000', VIBEM_GIT_PROVIDER: 'none' }).gitProvider).toBe('none');
+    expect(loadEnv({ VIBEM_GITEA_TOKEN_SECRET: 'MY_GITEA' }).giteaTokenSecret).toBe('MY_GITEA');
+    expect(() => loadEnv({ VIBEM_GIT_PROVIDER: 'gitea' })).toThrow(/needs VIBEM_GITEA_URL/);
+    expect(() => loadEnv({ VIBEM_GIT_PROVIDER: 'github' })).toThrow(/gitea or none/);
+    expect(() => loadEnv({ VIBEM_GITEA_URL: 'gitea:3000' })).toThrow(/http\(s\) URL/);
   });
 
   it('reads public hosts and allowed origins, rejecting malformed entries', () => {
