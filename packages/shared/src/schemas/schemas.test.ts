@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  effectiveNodeResources,
   Account,
   ApiErrorBody,
   ApiToken,
@@ -175,6 +176,8 @@ const node = {
   work_windows: [],
   last_heartbeat: { cpu: 12.5, temperature: 55, docker_ok: true, extra_field: 'kept' },
   vibem_version: '0.0.0',
+  resources: { allocatable: { cpus: 3 } },
+  effective_resources: effectiveNodeResources({ allocatable: { cpus: 3 } }, null),
   devices: [device],
 };
 
