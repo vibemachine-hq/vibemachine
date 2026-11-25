@@ -129,6 +129,14 @@ function build() {
     tools: obj({
       policy: z.record(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name'), z.enum(TOOL_POLICIES)),
       check_interval_hours: z.number().positive().max(720),
+      /**
+       * Exact tool versions a project's runs use instead of the node's `current` (task 280), e.g. `{claude:
+       * "2.1.325"}`; installed on the node when missing and kept by updates while pinned.
+       */
+      pins: z.record(
+        z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name'),
+        z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/, 'expected an exact version such as 2.1.325'),
+      ),
     }),
     /** MCP catalog names enabled per mode. */
     mcp: byMode(z.array(z.string().min(1))),
@@ -258,7 +266,7 @@ export const DEFAULT_CONFIG: Config = {
     test: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
     merge: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
   },
-  tools: { policy: { claude: 'auto', codex: 'auto' }, check_interval_hours: 24 },
+  tools: { policy: { claude: 'auto', codex: 'auto' }, check_interval_hours: 24, pins: {} },
   mcp: { dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] },
   preview: { ports: [3000, 4173, 5173, 8000, 8080] },
   gates: ['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write'],

@@ -2,7 +2,7 @@
 // node; the node's RunExecutor plays a recorded Codex run on a FakeRuntime → running → succeeded, transcript stored,
 // usage recorded, run token revoked; `POST /runs/:id/stop` stops a hanging session.
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NodeDataDir } from '@vibem/node';
@@ -39,7 +39,12 @@ const fixture = (name: string) =>
     .split('\n')
     .filter(Boolean);
 
-async function setup(opts: { imageInfo?: Parameters<typeof startLocalNode>[0]['imageInfo'] } = {}) {
+async function setup(
+  opts: {
+    imageInfo?: Parameters<typeof startLocalNode>[0]['imageInfo'];
+    toolInstaller?: Parameters<typeof startLocalNode>[0]['toolInstaller'];
+  } = {},
+) {
   const tmp = await mkdtemp(join(tmpdir(), 'vibem-run-e2e-'));
   const dataDir = new NodeDataDir(join(tmp, 'node'), { homes: [join(tmp, 'home')] });
   await dataDir.init();
@@ -102,6 +107,7 @@ async function setup(opts: { imageInfo?: Parameters<typeof startLocalNode>[0]['i
       }),
     dockerActions: () => Promise.resolve({ ok: false, error: { code: 'unsupported', message: 'test' } }) as never,
     imageInfo: opts.imageInfo ?? (() => Promise.reject(new Error('no docker in this test'))),
+    ...(opts.toolInstaller ? { toolInstaller: opts.toolInstaller } : {}),
     initialBackoffMs: 20,
   });
   cleanups.push(() => local.stop());
@@ -305,5 +311,38 @@ describe('run resources (task 212)', () => {
     await until(() => t.runtime.started.length > 0);
     expect(t.runtime.started[0]!.limits).toEqual({ memoryMb: 2048, cpus: 1, pids: 1024 });
     await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(ok.body.id)!.status));
+  });
+});
+
+describe('project tool pins (task 280)', () => {
+  it('a pinned version is installed at run start and on the session PATH; current stays; stamps show it', async () => {
+    const installs: string[] = [];
+    const t = await setup({
+      toolInstaller: {
+        async install(pkg, version, dir) {
+          installs.push(`${pkg}@${version}`);
+          await mkdir(join(dir, 'bin'), { recursive: true });
+          await writeFile(join(dir, 'bin', 'VERSION'), `codex-cli ${version}`);
+        },
+        smoke: (dir) => readFile(join(dir, 'bin', 'VERSION'), 'utf8'),
+      },
+    });
+    await mkdir(join(await t.dataDir.toolVersionDir('codex', '0.180.0'), 'bin'), { recursive: true });
+    await t.dataDir.activateTool('codex', '0.180.0');
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: {
+        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+        tools: { pins: { codex: '0.150.0' } },
+      },
+    } as never);
+    t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
+    const started = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
+    expect(started.status).toBe(201);
+    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(started.body.id)!.status));
+    expect(installs).toEqual(['@openai/codex@0.150.0']);
+    expect(t.runtime.started[0]!.env.PATH).toMatch(/^\/vibem\/tools\/codex\/0\.150\.0\/bin:/);
+    expect(await t.dataDir.currentTool('codex')).toBe('0.180.0');
+    const run = (await t.call('GET', `/runs/${started.body.id}`)).body;
+    expect(run.stamps).toMatchObject({ cli_version: '0.150.0', cli_source: 'tools' });
   });
 });

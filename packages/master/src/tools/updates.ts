@@ -20,7 +20,32 @@ export const TOOL_UPDATE_JOB = 'tool_update';
 /** How often the scheduler looks for nodes that are due. */
 export const TOOL_UPDATE_TICK_MS = 10 * 60_000;
 
-type Repos = Pick<Repositories, 'config' | 'inbox' | 'jobs'>;
+type Repos = Pick<Repositories, 'config' | 'inbox' | 'jobs' | 'projects'>;
+
+/** Versions of a tool pinned by the global config or any project that is not archived (task 280). */
+export function pinnedVersions(repos: Pick<Repositories, 'config' | 'projects'>, name: string): string[] {
+  const global = repos.config.get()?.data as ConfigOverrides | undefined;
+  const out = new Set<string>();
+  for (const project of repos.projects.list()) {
+    if (project.status === 'archived') continue;
+    try {
+      const pin = resolveConfig({
+        ...(global ? { global } : {}),
+        project: project.config_overrides as ConfigOverrides,
+      }).config.tools.pins[name];
+      if (pin) out.add(pin);
+    } catch {
+      // an invalid project config pins nothing
+    }
+  }
+  try {
+    const pin = resolveConfig(global ? { global } : {}).config.tools.pins[name];
+    if (pin) out.add(pin);
+  } catch {
+    // invalid global config
+  }
+  return [...out].sort();
+}
 
 function toolsConfig(repos: Pick<Repositories, 'config'>) {
   const global = repos.config.get()?.data as ConfigOverrides | undefined;
@@ -82,7 +107,14 @@ export function toolUpdateRunner(deps: ToolUpdateDeps): JobRunner {
         continue;
       }
       try {
-        await deps.nodes.changeTool(node.id, name, 'update', { version: latest }, 'system');
+        await deps.nodes.changeTool(
+          node.id,
+          name,
+          'update',
+          { version: latest },
+          'system',
+          pinnedVersions(deps.repos, name),
+        );
         results[name] = { outcome: 'updated', current: latest, latest };
         log(`${name}: updated ${current} → ${latest}`);
       } catch (err) {

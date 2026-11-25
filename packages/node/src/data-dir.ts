@@ -85,6 +85,8 @@ export interface SessionDataInput {
    * read-only at `/vibem/cache-seed` when it exists.
    */
   projectId?: string;
+  /** Tool versions to put on PATH instead of `current` (project pins, task 280); each must be installed. */
+  pins?: Readonly<Record<string, string>>;
 }
 
 /** Proof that this process holds an account's single-writer lock (from {@link AccountLocks.acquire}). */
@@ -280,8 +282,19 @@ export class NodeDataDir {
     // The version `current` names now, not `current` itself: a tool update during the session does not change the
     // binaries it runs (SPEC §17.30, task 211).
     const installed = await this.tools();
-    const bins = installed.map((t) => `${SESSION_PATHS.tools}/${t.name}/${t.version}/bin`);
-    const tools = Object.fromEntries(installed.map((t) => [t.name, t.version]));
+    const chosen = new Map(installed.map((t) => [t.name, t.version]));
+    for (const [name, version] of Object.entries(input.pins ?? {})) {
+      check(NAME, name, 'tool name');
+      check(VERSION, version, 'tool version');
+      const t = installed.find((x) => x.name === name);
+      const present =
+        t?.versions.includes(version) ??
+        (await lstat(join(this.path('tools'), name, version)).catch(() => null))?.isDirectory();
+      if (!present) throw new Error(`pinned ${name} ${version} is not installed on this node`);
+      chosen.set(name, version);
+    }
+    const bins = [...chosen].map(([name, version]) => `${SESSION_PATHS.tools}/${name}/${version}/bin`);
+    const tools = Object.fromEntries(chosen);
     const env: Record<string, string> = { PATH: [...bins, DEFAULT_SESSION_PATH].join(':') };
     if (input.account) {
       if (!input.provider) throw new Error('provider is required with an account');

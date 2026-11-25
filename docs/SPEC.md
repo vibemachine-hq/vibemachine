@@ -421,7 +421,7 @@ run_as: { dev: user, test: user, merge: user }      # container user per mode: u
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 network:                         # §17.26 run network policy: full | allowlist | none
   dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR
-tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24 }   # §17.30 tool updates on nodes (auto | notify | manual)
+tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {} }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval
@@ -1065,7 +1065,11 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   /nodes/:id/tools/check` / `vibem tool check` now). The job asks the registry (npm, `VIBEM_NPM_REGISTRY`) from the
   master: `auto` installs through `tools.update`, `notify` opens one `node` inbox item per tool/version/node with the
   install command, `manual` does nothing; a failed automatic update keeps the old version and opens one inbox item per
-  version. Tools not installed on a node are left to their first use (task 259). Still open: project pins (task 280).
+  version. Tools not installed on a node are left to their first use (task 259). Project pins (task 280): config
+  `tools.pins {<tool>: "<x.y.z>"}` (any layer); `run.start` carries them, the node installs a missing pinned version
+  (smoke-tested, `current` untouched; a run start waits for a running update of that tool) and puts
+  `tools/<name>/<pinned>/bin` on the session PATH; the run's `stamps.cli_version` is the pinned version. Updates keep
+  every version pinned by the global config or a non-archived project (`tools.update {keep}`).
 - **Accounts**: `vibem account login <name> [--node]` runs the provider's login (device-code flow where available) in
   a throwaway container writing into `accounts/<id>/`; or `vibem account import <name> --from <dir>` copies an
   existing login once. Account state (ok/limited/invalid) is detected from adapter errors (e.g. "refresh token already

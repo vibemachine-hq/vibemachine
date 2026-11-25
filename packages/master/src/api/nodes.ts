@@ -11,12 +11,13 @@ import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
-import { toolUpdateJob } from '../tools/updates.js';
+import { pinnedVersions, toolUpdateJob } from '../tools/updates.js';
+import type { Repositories } from '../db/index.js';
 
 /** `/nodes`, `/nodes/tokens`, `/nodes/join` and the node channel `/nodes/ws` (SPEC §3.3, API.md "Nodes"). */
 export function registerNodeRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps,
+  deps: RegisterDeps & { repos: Pick<Repositories, 'config'> },
   nodes: NodeService,
   events?: EventBus,
   jobs?: JobService,
@@ -114,7 +115,14 @@ export function registerNodeRoutes(
     return { job_id: job.id, job };
   });
   registerRoute(api, routes.updateNodeTool, deps, ({ params, body, principal }) =>
-    nodes.changeTool(params.id, params.name, 'update', body, actorOf(principal)),
+    nodes.changeTool(
+      params.id,
+      params.name,
+      'update',
+      body,
+      actorOf(principal),
+      pinnedVersions(deps.repos, params.name),
+    ),
   );
   registerRoute(api, routes.rollbackNodeTool, deps, ({ params, body, principal }) =>
     nodes.changeTool(params.id, params.name, 'rollback', body, actorOf(principal)),

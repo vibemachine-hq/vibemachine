@@ -76,7 +76,7 @@ export interface ToolManagerOptions {
 }
 
 export class ToolManager {
-  private readonly busy = new Set<string>();
+  private readonly busy = new Map<string, Promise<void>>();
 
   constructor(private readonly opts: ToolManagerOptions) {}
 
@@ -97,38 +97,60 @@ export class ToolManager {
     );
   }
 
-  /** Installs (or re-activates) `version` — default: the registry's latest — and makes it current. */
-  update(name: string, version?: string): Promise<ToolChange> {
+  /**
+   * Installs (or re-activates) `version` — default: the registry's latest — and makes it current. `keep` = versions
+   * projects pin (task 280): the cleanup leaves them.
+   */
+  update(name: string, version?: string, keep: readonly string[] = []): Promise<ToolChange> {
     return this.exclusive(name, async () => {
       const spec = catalog(name);
       const target = version ?? (await this.opts.registry.latest(spec.package));
-      if (!SEMVER.test(target)) throw new ToolError(`invalid version ${target} for ${name}`, 'bad_version');
       const previous = (await this.opts.dataDir.currentTool(name)) ?? null;
       if (previous === target)
         return { name, previous, current: target, action: 'unchanged', smoke: null, removed: [] };
-      const installed = (await this.versions(name)).includes(target);
-      const dir = await this.opts.dataDir.toolVersionDir(name, target);
-      let smoke: string;
-      if (!installed) {
-        try {
-          await this.opts.installer.install(spec.package, target, dir);
-        } catch (err) {
-          await rm(dir, { recursive: true, force: true });
-          throw new ToolError(`installing ${spec.package}@${target} failed: ${message(err)}`, 'install_failed');
-        }
-      }
-      try {
-        smoke = (await this.opts.installer.smoke(dir, spec.bin)).trim();
-        if (!smoke.includes(target)) throw new Error(`\`${spec.bin} --version\` printed "${smoke.slice(0, 200)}"`);
-      } catch (err) {
-        if (!installed) await rm(dir, { recursive: true, force: true });
-        throw new ToolError(`smoke test of ${name} ${target} failed: ${message(err)}`, 'smoke_failed');
-      }
+      const { installed, smoke } = await this.installVersion(name, target, true);
       await this.opts.dataDir.activateTool(name, target);
       this.opts.log?.(`tool ${name}: ${previous ?? 'none'} → ${target}`);
-      const removed = await this.prune(name, target);
-      return { name, previous, current: target, action: installed ? 'switched' : 'installed', smoke, removed };
+      const removed = await this.prune(name, target, keep);
+      return { name, previous, current: target, action: installed ? 'installed' : 'switched', smoke, removed };
     });
+  }
+
+  /**
+   * Makes sure `version` is installed (and smoke-tested) without touching `current` — for a project pin at run start
+   * (task 280). Returns whether it had to install.
+   */
+  ensure(name: string, version: string): Promise<boolean> {
+    return this.exclusive(name, async () => (await this.installVersion(name, version, false)).installed, true);
+  }
+
+  /** Installs `target` unless present; smoke-tests it when installed now or when `smokeExisting`. */
+  private async installVersion(
+    name: string,
+    target: string,
+    smokeExisting: boolean,
+  ): Promise<{ installed: boolean; smoke: string | null }> {
+    const spec = catalog(name);
+    if (!SEMVER.test(target)) throw new ToolError(`invalid version ${target} for ${name}`, 'bad_version');
+    const present = (await this.versions(name)).includes(target);
+    if (present && !smokeExisting) return { installed: false, smoke: null };
+    const dir = await this.opts.dataDir.toolVersionDir(name, target);
+    if (!present) {
+      try {
+        await this.opts.installer.install(spec.package, target, dir);
+      } catch (err) {
+        await rm(dir, { recursive: true, force: true });
+        throw new ToolError(`installing ${spec.package}@${target} failed: ${message(err)}`, 'install_failed');
+      }
+    }
+    try {
+      const smoke = (await this.opts.installer.smoke(dir, spec.bin)).trim();
+      if (!smoke.includes(target)) throw new Error(`\`${spec.bin} --version\` printed "${smoke.slice(0, 200)}"`);
+      return { installed: !present, smoke };
+    } catch (err) {
+      if (!present) await rm(dir, { recursive: true, force: true });
+      throw new ToolError(`smoke test of ${name} ${target} failed: ${message(err)}`, 'smoke_failed');
+    }
   }
 
   /** Makes `version` (default: the newest installed version older than `current`) current again. */
@@ -157,13 +179,16 @@ export class ToolManager {
     });
   }
 
-  /** Removes versions beyond `current` + the newest {@link KEEP_PREVIOUS} older ones, except versions in use. */
-  private async prune(name: string, current: string): Promise<string[]> {
+  /**
+   * Removes versions beyond `current` + the newest {@link KEEP_PREVIOUS} older ones, except versions in use by live
+   * sessions and `pinned` ones.
+   */
+  private async prune(name: string, current: string, pinned: readonly string[]): Promise<string[]> {
     const keep = this.opts.keepPrevious ?? KEEP_PREVIOUS;
-    const inUse = new Set(this.opts.inUse?.()[name] ?? []);
+    const inUse = new Set([...(this.opts.inUse?.()[name] ?? []), ...pinned]);
     const others = (await this.versions(name)).filter((v) => v !== current);
     const older = others.filter((v) => compareVersions(v, current) < 0);
-    const kept = new Set(older.slice(-keep));
+    const kept = new Set(keep > 0 ? older.slice(-keep) : []);
     const removed: string[] = [];
     for (const v of others) {
       if (kept.has(v) || inUse.has(v)) continue;
@@ -177,12 +202,21 @@ export class ToolManager {
     return sortVersions((await this.opts.dataDir.tools()).find((t) => t.name === name)?.versions ?? []);
   }
 
-  private async exclusive<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  /** One change per tool at a time; `wait` queues behind a running one (run starts) instead of failing `busy`. */
+  private async exclusive<T>(name: string, fn: () => Promise<T>, wait = false): Promise<T> {
     catalog(name);
-    if (this.busy.has(name)) throw new ToolError(`an update of ${name} is already running`, 'busy');
-    this.busy.add(name);
+    while (this.busy.has(name)) {
+      if (!wait) throw new ToolError(`an update of ${name} is already running`, 'busy');
+      await this.busy.get(name);
+    }
+    const p = fn();
+    const settled = p.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.busy.set(name, settled);
     try {
-      return await fn();
+      return await p;
     } finally {
       this.busy.delete(name);
     }

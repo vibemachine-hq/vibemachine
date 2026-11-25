@@ -85,7 +85,7 @@ export interface NodeAgentOptions {
   /** `tools.list|update|rollback` (protocol 8, task 211): the node's tool manager; without it `unsupported`. */
   tools?: {
     list(): Promise<object[]>;
-    update(name: string, version?: string): Promise<object>;
+    update(name: string, version?: string, keep?: readonly string[]): Promise<object>;
     rollback(name: string, version?: string): Promise<object>;
   };
   /**
@@ -326,7 +326,7 @@ export class NodeAgent {
         (msg.type === 'tools.list'
           ? async () => ({ tools: await tools.list() })
           : msg.type === 'tools.update'
-            ? () => tools.update(msg.name, version)
+            ? () => tools.update(msg.name, version, msg.keep ?? [])
             : () => tools.rollback(msg.name, version));
       void this.command(ws, msg.request_id, handler, 'this node cannot manage tools');
       return;

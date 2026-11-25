@@ -108,8 +108,21 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     masterUrl: input.env.VIBEM_RUN_MASTER_URL?.trim() || input.masterUrl || 'http://127.0.0.1:3100',
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
     imageInfo: input.imageInfo ?? engineImageInfo(engine(15_000)),
+    ensureTool: (name, version) => tools.ensure(name, version),
   });
   const runImage = input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE;
+  const tools: ToolManager = new ToolManager({
+    dataDir: input.dataDir,
+    registry: input.toolRegistry ?? npmRegistry(input.env.VIBEM_NPM_REGISTRY?.trim() || undefined),
+    installer:
+      input.toolInstaller ??
+      containerToolInstaller({
+        runtime: new DockerRuntime({ engine: engine(15 * 60_000) }),
+        image: runImage,
+        ...(process.getuid && process.getgid ? { user: `${process.getuid()}:${process.getgid()}` } : {}),
+      }),
+    inUse: () => runs.toolVersionsInUse(),
+  });
   return {
     inventory: input.inventory ?? (() => collectInventory(inventoryEngine!)),
     dockerActions: input.dockerActions ?? dockerActions(engine(60_000)),
@@ -132,18 +145,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         })),
     runMonitor: (runId) => monitor.snapshot(runId),
     runs,
-    tools: new ToolManager({
-      dataDir: input.dataDir,
-      registry: input.toolRegistry ?? npmRegistry(input.env.VIBEM_NPM_REGISTRY?.trim() || undefined),
-      installer:
-        input.toolInstaller ??
-        containerToolInstaller({
-          runtime: new DockerRuntime({ engine: engine(15 * 60_000) }),
-          image: runImage,
-          ...(process.getuid && process.getgid ? { user: `${process.getuid()}:${process.getgid()}` } : {}),
-        }),
-      inUse: () => runs.toolVersionsInUse(),
-    }),
+    tools,
     allowInsecureSecrets: /^(?:1|true|yes)$/i.test(input.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
   };
 }

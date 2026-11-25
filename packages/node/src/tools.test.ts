@@ -147,3 +147,49 @@ describe('ToolManager (task 211)', () => {
     expect(asked).toEqual(['https://registry.example/@anthropic-ai%2fclaude-code/latest']);
   });
 });
+
+describe('ToolManager pins (task 280)', () => {
+  it('ensure installs a pinned version without switching current; updates keep pinned versions', async () => {
+    let latest = '1.0.0';
+    const { installer, installs } = fakeInstaller();
+    const tools = new ToolManager({
+      dataDir: data,
+      registry: { latest: () => Promise.resolve(latest) },
+      installer,
+      keepPrevious: 0,
+    });
+    await tools.update('claude');
+    expect(await tools.ensure('claude', '0.9.0')).toBe(true);
+    expect(await tools.ensure('claude', '0.9.0')).toBe(false);
+    expect(await data.currentTool('claude')).toBe('1.0.0');
+    expect(installs).toEqual(['@anthropic-ai/claude-code@1.0.0', '@anthropic-ai/claude-code@0.9.0']);
+    latest = '1.1.0';
+    // keepPrevious 0: 1.0.0 goes, the pinned 0.9.0 stays.
+    expect((await tools.update('claude', undefined, ['0.9.0'])).removed).toEqual(['1.0.0']);
+    expect((await tools.list()).find((t) => t.name === 'claude')?.versions).toEqual(['0.9.0', '1.1.0']);
+  });
+
+  it('a run start waits for a running update of the same tool instead of failing busy', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { installer } = fakeInstaller();
+    const slow: ToolInstaller = {
+      install: async (pkg, v, dir) => {
+        if (v === '2.0.0') await gate;
+        await installer.install(pkg, v, dir);
+      },
+      smoke: installer.smoke,
+    };
+    const tools = new ToolManager({
+      dataDir: data,
+      registry: { latest: () => Promise.resolve('2.0.0') },
+      installer: slow,
+    });
+    const update = tools.update('codex');
+    await new Promise((r) => setTimeout(r, 10));
+    const pinned = tools.ensure('codex', '1.5.0');
+    release();
+    await update;
+    expect(await pinned).toBe(true);
+  });
+});

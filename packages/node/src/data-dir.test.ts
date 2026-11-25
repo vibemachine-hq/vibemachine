@@ -64,6 +64,21 @@ describe('versioned tools', () => {
   });
 });
 
+describe('session tool pins (task 280)', () => {
+  it('puts a pinned version on PATH instead of current; a missing pin is an error', async () => {
+    for (const v of ['0.50.0', '0.60.0'])
+      await mkdir(join(await data.toolVersionDir('codex', v), 'bin'), { recursive: true });
+    await data.activateTool('codex', '0.60.0');
+    const pinned = await data.sessionData({ pins: { codex: '0.50.0' } });
+    expect(pinned.env.PATH).toBe(`${SESSION_PATHS.tools}/codex/0.50.0/bin:${DEFAULT_SESSION_PATH}`);
+    expect(pinned.tools).toEqual({ codex: '0.50.0' });
+    await expect(data.sessionData({ pins: { codex: '0.70.0' } })).rejects.toThrow(
+      /pinned codex 0.70.0 is not installed/,
+    );
+    await expect(data.sessionData({ pins: { codex: '../x' } })).rejects.toThrow(/invalid tool version/);
+  });
+});
+
 describe('session mounts', () => {
   it('puts data-dir tools first on PATH and mounts the account read-write with the provider variable', async () => {
     await mkdir(join(await data.toolVersionDir('codex', '0.50.0'), 'bin'), { recursive: true });

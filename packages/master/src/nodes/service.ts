@@ -313,14 +313,21 @@ export class NodeService {
     kind: 'update' | 'rollback',
     req: NodeToolChangeRequest,
     actor: string,
+    /** Versions projects pin (task 280): the update's cleanup keeps them. */
+    keep: readonly string[] = [],
   ): Promise<NodeToolChange> {
     const node = this.load(ref);
-    const result = await this.toolCommand(node, `${kind} ${name}`, TOOLS_TIMEOUT_MS, (request_id) => ({
-      type: kind === 'update' ? 'tools.update' : 'tools.rollback',
-      request_id,
-      name,
-      version: req.version ?? null,
-    }));
+    const result = await this.toolCommand(node, `${kind} ${name}`, TOOLS_TIMEOUT_MS, (request_id) =>
+      kind === 'update'
+        ? {
+            type: 'tools.update',
+            request_id,
+            name,
+            version: req.version ?? null,
+            ...(keep.length ? { keep: [...keep] } : {}),
+          }
+        : { type: 'tools.rollback', request_id, name, version: req.version ?? null },
+    );
     const parsed = NodeToolChange.safeParse({ ...result, node_id: node.id, node_name: node.name });
     if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid tool result');
     const change = parsed.data;

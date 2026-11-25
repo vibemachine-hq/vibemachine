@@ -57,6 +57,8 @@ export interface RunExecutorOptions {
    * image's `io.vibemachine.versions` label when the data dir has no `tools/<provider>/current`.
    */
   imageInfo?: (image: string) => Promise<{ digest: string | null; labels: Record<string, string> }>;
+  /** Installs a pinned tool version when missing (project pins, task 280; the node's ToolManager). */
+  ensureTool?: (name: string, version: string) => Promise<boolean>;
   locks: Pick<AccountLocks, 'acquire'>;
   adapters: Readonly<Record<string, ProviderAdapter>>;
   /** Run image (`vibemachine-run`). */
@@ -124,13 +126,19 @@ export class RunExecutor {
    * Image digest and provider CLI version of a session (SPEC §17.7): data-dir tools win over the image's own CLI, as
    * on the session's PATH. Never throws (unknown = null).
    */
-  private async versionStamps(provider: string): Promise<{
+  private async versionStamps(
+    provider: string,
+    /** The data-dir version on the session's PATH (current or a project pin). */
+    sessionTool?: string,
+  ): Promise<{
     image_digest: string | null;
     cli_version: string | null;
     cli_source: 'tools' | 'image' | null;
   }> {
     const [tool, info] = await Promise.all([
-      this.opts.dataDir.currentTool?.(provider).catch(() => undefined),
+      sessionTool !== undefined
+        ? Promise.resolve(sessionTool)
+        : this.opts.dataDir.currentTool?.(provider).catch(() => undefined),
       this.opts.imageInfo?.(this.opts.image).catch(() => undefined),
     ]);
     const fromImage = info ? imageCliVersion(info.labels, provider) : null;
@@ -228,10 +236,17 @@ export class RunExecutor {
           signal: entry.abort.signal,
         });
       }
+      // Project pins (task 280): install missing versions first; the session PATH uses them instead of current.
+      const pins = run.tools ?? {};
+      for (const [name, version] of Object.entries(pins)) {
+        if (!this.opts.ensureTool) throw new Error(`this node cannot install pinned tools (${name} ${version})`);
+        if (await this.opts.ensureTool(name, version)) this.opts.log?.(`installed pinned ${name} ${version}`);
+      }
       const session = await this.opts.dataDir.sessionData({
         ...(lease ? { account: lease } : {}),
         provider: run.provider,
         projectId: run.project_id,
+        ...(Object.keys(pins).length ? { pins } : {}),
       });
       entry.tools = session.tools;
       const plan = planRunNetwork({
@@ -255,7 +270,7 @@ export class RunExecutor {
         exit = { ...exit, outcome: 'stopped', reason: entry.stopReason ?? 'stopped before start' };
         return;
       }
-      const stamps = this.versionStamps(run.provider);
+      const stamps = this.versionStamps(run.provider, session.tools[run.provider]);
       entry.handle = await this.opts.runtime.start({
         runId: run.id,
         image: this.opts.image,

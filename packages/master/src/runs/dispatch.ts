@@ -213,6 +213,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       ),
       network: { policy: network.policy, allow: [...network.allow] },
       account: account ? { id: account.id, name: account.name, node_login: account.secret === null } : null,
+      // Tool versions the project pins (task 280).
+      ...(Object.keys(config.tools.pins).length ? { tools: { ...config.tools.pins } } : {}),
       repos: projectRepos.map((r) => ({
         name: r.name,
         role: r.role,

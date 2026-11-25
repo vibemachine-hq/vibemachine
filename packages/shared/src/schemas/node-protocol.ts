@@ -262,6 +262,8 @@ export const NodeToolsUpdateMessage = z.object({
   request_id: z.string().min(1).max(64),
   name: ToolName,
   version: ToolVersion.nullable(),
+  /** Versions projects pin (task 280): never removed by this update's cleanup. */
+  keep: z.array(ToolVersion).max(500).optional(),
 });
 export type NodeToolsUpdateMessage = z.infer<typeof NodeToolsUpdateMessage>;
 
@@ -354,6 +356,8 @@ export const NodeRunStartMessage = z.object({
       })
       .nullable(),
     repos: z.array(RunStartRepo).max(50),
+    /** Tool versions pinned by the project (task 280): installed when missing, on the session PATH instead of current. */
+    tools: z.record(z.string().max(64), z.string().max(100)).optional(),
   }),
 });
 export type NodeRunStartMessage = z.infer<typeof NodeRunStartMessage>;
