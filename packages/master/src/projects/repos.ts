@@ -1,0 +1,155 @@
+/**
+ * Repos of a project (SPEC §4.2, API.md "Projects"): list/add/update/remove with the same rules as project
+ * creation — exactly one workspace repo at ".", unique names, non-overlapping paths, reference repos need a remote.
+ * A code repo added without a remote is created in the git provider; removing a repo never deletes the remote.
+ */
+import type { Project, Repo, RepoCreate, RepoPatch } from '@vibem/shared';
+import type { MasterDatabase, Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/bus.js';
+import { remoteRepoName, type GitProvider } from '../git/index.js';
+import { providerHttpError, REPO_NAME_PATTERN, repoPathProblem } from './service.js';
+
+export interface RepoServiceOptions {
+  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'projects' | 'repos'> };
+  git: GitProvider;
+  events?: EventBus;
+}
+
+type RepoCreateInput = Omit<RepoCreate, 'role'> & { role?: RepoCreate['role'] };
+
+export class RepoService {
+  constructor(private readonly opts: RepoServiceOptions) {}
+
+  private get repos() {
+    return this.opts.db.repos.repos;
+  }
+
+  private atomic<T>(fn: () => T): T {
+    return this.opts.events
+      ? this.opts.events.atomic(() => this.opts.db.transaction(fn))
+      : this.opts.db.transaction(fn);
+  }
+
+  list(project: Project): Repo[] {
+    return this.repos.list(project.id);
+  }
+
+  /** By name (case-insensitive) or ULID; 404 when the project has no such repo. */
+  load(project: Project, ref: string): Repo {
+    const repo =
+      this.repos.list(project.id).find((r) => r.id === ref || r.name.toLowerCase() === ref.toLowerCase()) ?? undefined;
+    if (!repo) throw HttpError.notFound('repo not found');
+    return repo;
+  }
+
+  async create(project: Project, input: RepoCreateInput, actor: string): Promise<Repo> {
+    const role = input.role ?? 'code';
+    const existing = this.repos.list(project.id);
+    if (role === 'workspace') {
+      throw new HttpError(400, 'validation_failed', 'a project has exactly one workspace repo');
+    }
+    this.checkName(input.name, existing);
+    const path = input.path ?? input.name;
+    this.checkPath(path, existing);
+    if (role === 'reference' && !input.remote) {
+      throw new HttpError(400, 'validation_failed', 'a reference repo needs a remote');
+    }
+    const git = this.opts.git;
+    const provision = !input.remote && git.capabilities.repos;
+    // Row first (name/path reserved), then the provider; a provider failure removes the row again.
+    const repo = this.repos.create({ ...stripUndefined({ ...input, role, path }), project_id: project.id });
+    let remote = input.remote ?? '';
+    if (provision) {
+      try {
+        const created = await git.createRepo({
+          name: remoteRepoName(project.slug, repo.name),
+          description: `${project.name} — ${role} repo (VibeMachine)`,
+          defaultBranch: repo.default_branch,
+        });
+        remote = created.cloneUrl;
+      } catch (err) {
+        this.repos.delete(repo.id);
+        throw providerHttpError(err);
+      }
+    }
+    return this.atomic(() => {
+      const saved = (remote !== repo.remote ? this.repos.update(repo.id, { remote }) : repo) ?? repo;
+      this.opts.events?.publish({
+        type: 'repo.created',
+        project_id: project.id,
+        actor,
+        summary: `repo ${saved.name} (${saved.role}) added to ${project.name}${provision ? ' and created in the git provider' : ''}`,
+        data: { repo: saved, provisioned: provision },
+      });
+      return saved;
+    });
+  }
+
+  update(project: Project, repo: Repo, patch: RepoPatch, actor: string): Repo {
+    const others = this.repos.list(project.id).filter((r) => r.id !== repo.id);
+    const values = stripUndefined(patch);
+    if (values.name !== undefined && values.name !== repo.name) this.checkName(values.name, others);
+    if (values.path !== undefined && values.path !== repo.path) {
+      if (repo.role === 'workspace') {
+        throw new HttpError(400, 'validation_failed', 'the workspace repo is mounted at "."');
+      }
+      this.checkPath(values.path, others);
+    }
+    if (repo.role === 'reference' && values.remote === '') {
+      throw new HttpError(400, 'validation_failed', 'a reference repo needs a remote');
+    }
+    const fields = Object.keys(values).filter(
+      (k) => JSON.stringify(values[k as keyof typeof values]) !== JSON.stringify(repo[k as keyof Repo]),
+    );
+    if (fields.length === 0) return repo;
+    return this.atomic(() => {
+      const updated = this.repos.update(repo.id, values) ?? repo;
+      this.opts.events?.publish({
+        type: 'repo.updated',
+        project_id: project.id,
+        actor,
+        summary: `repo ${updated.name} of ${project.name} updated (${fields.join(', ')})`,
+        data: { repo: updated, fields },
+      });
+      return updated;
+    });
+  }
+
+  delete(project: Project, repo: Repo, actor: string): void {
+    if (repo.role === 'workspace') {
+      throw new HttpError(409, 'conflict', 'the workspace repo cannot be removed (a project has exactly one)');
+    }
+    this.atomic(() => {
+      this.repos.delete(repo.id);
+      this.opts.events?.publish({
+        type: 'repo.deleted',
+        project_id: project.id,
+        actor,
+        summary: `repo ${repo.name} removed from ${project.name} (the remote is kept)`,
+        data: { id: repo.id, name: repo.name, remote: repo.remote },
+      });
+    });
+  }
+
+  private checkName(name: string, existing: readonly Repo[]): void {
+    if (!REPO_NAME_PATTERN.test(name)) {
+      throw new HttpError(400, 'validation_failed', 'repo name must be letters, digits, ".", "_" or "-"');
+    }
+    if (existing.some((r) => r.name.toLowerCase() === name.toLowerCase())) {
+      throw HttpError.conflict(`the project already has a repo named ${name}`);
+    }
+  }
+
+  private checkPath(path: string, existing: readonly Repo[]): void {
+    const problem = repoPathProblem(
+      path,
+      existing.filter((r) => r.role !== 'workspace').map((r) => r.path),
+    );
+    if (problem) throw new HttpError(400, 'validation_failed', problem);
+  }
+}
+
+function stripUndefined<T extends object>(o: T): T {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+}

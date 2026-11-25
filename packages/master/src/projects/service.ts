@@ -10,7 +10,7 @@ import { isProjectTemplate, PROJECT_TEMPLATES, templateFiles, type ProjectTempla
 export const WORKSPACE_REPO = 'workspace';
 
 /** Repo names and workspace paths: simple relative names, no `..`, no absolute paths. */
-const REPO_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
+export const REPO_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 const REPO_PATH_PATTERN = /^(?!.*(?:^|\/)\.\.?(?:\/|$))[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
 
 /** Status changes of `POST /projects/:id/<action>`: allowed source statuses → target. */
@@ -259,7 +259,7 @@ function stripUndefined<T extends object>(o: T): T {
 }
 
 /** Git provider failures as API errors: name clash → 409, everything else → 503 (provider not usable). */
-function providerHttpError(err: unknown): unknown {
+export function providerHttpError(err: unknown): unknown {
   if (!(err instanceof GitProviderError)) return err;
   if (err.code === 'exists') {
     return HttpError.conflict(`a repo with this name already exists in the git provider: ${err.message}`);

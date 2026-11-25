@@ -20,6 +20,7 @@ import { randomBytes } from 'node:crypto';
 import { registerActivityRoutes } from './api/activity.js';
 import { registerHistoryRoutes } from './api/history.js';
 import { registerJobRoutes } from './api/jobs.js';
+import { registerRepoRoutes } from './api/repos.js';
 import { gcRunner, JobService } from './jobs/index.js';
 import { registerProjectRoutes } from './api/projects.js';
 import { registerSecretRoutes } from './api/secrets.js';
@@ -35,7 +36,7 @@ import { registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import type { GitProvider } from './git/index.js';
 import { GuardService } from './guards/index.js';
 import { HistoryService } from './history/index.js';
-import { ProjectService } from './projects/index.js';
+import { ProjectService, RepoService } from './projects/index.js';
 import {
   correlationFromHeaders,
   createMasterMetrics,
@@ -208,6 +209,10 @@ export async function buildApp({
       if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService, bus);
       if (db) registerActivityRoutes(api, { repos: db.repos });
       if (db && projectService) registerProjectRoutes(api, { repos: db.repos }, projectService);
+      if (db) {
+        const repoService = new RepoService({ db, git: gitProvider, ...(bus ? { events: bus } : {}) });
+        registerRepoRoutes(api, { repos: db.repos }, repoService);
+      }
       if (db) {
         const taskService = new TaskService({ db, ...(bus ? { events: bus } : {}) });
         registerTaskRoutes(api, { repos: db.repos }, taskService);

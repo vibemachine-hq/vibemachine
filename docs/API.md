@@ -84,7 +84,7 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | PATCH | /projects/:id `{name, description, priority, definition_of_done}` | O C | `vibem project set` |
 | POST | /projects/:id/pause · /resume · /archive · /done | O C | `vibem project pause|resume|archive` |
 | GET / PATCH | /projects/:id/config (`?effective=1&explain=1`) | O C, R read | `vibem config get|set` |
-| GET / POST / PATCH / DELETE | /projects/:id/repos[/:repo] | O C | `vibem repo ls|add|set|rm` |
+| GET / POST / PATCH / DELETE | /projects/:id/repos[/:repo] (`:repo` = name, case-insensitive, or ULID) | O C | `vibem repo ls|add|set|rm` |
 | GET | /projects/:id/prompts · /prompts/:name (`?version=`) | O C R | `vibem prompt show` |
 | PUT | /projects/:id/prompts/:name `{body}` | O C, R if agent_editable | `vibem prompt edit` |
 | POST | /projects/:id/prompts/:name/revert `{version}` | O C | `vibem prompt revert` |
@@ -94,6 +94,15 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
   workspace repos, reference repo without remote); 409 when `key_prefix` is taken or a remote repo with the derived
   name already exists; 503 `unavailable` when the git provider fails (nothing is left behind). Slug/repo rules: SPEC
   §4.1. Project controllers list/see only their project; status actions → 409 `invalid_transition` when not allowed.
+- Repos (SPEC §4.2): list = workspace repo first, then by name. `POST` `{name, role? (code|reference; default code),
+  remote?, path? (default = name), default_branch?, readonly?, push_allow?, push_deny?, agent_branch_pattern?,
+  merge_to?}` → 201; the same rules as on project creation (400: second workspace repo, bad name, path not relative /
+  with `.git` / in `.vibemachine/` / equal to or nested in another repo path, reference repo without remote; 409: name
+  taken). A code repo without `remote` is created in the git provider as `<slug>-<name>` (409 name clash / 503
+  provider down — nothing is left behind); without a provider it stays without a remote. Branch names follow git
+  ref rules; `agent_branch_pattern` must contain `{run}`. `PATCH` (role is immutable; the workspace repo stays at
+  ".") and `DELETE` honour `If-Match`; `DELETE` keeps the remote repository and refuses the workspace repo (409).
+  Events `repo.created|updated|deleted`.
 
 ## Tasks and milestones
 | Method | Path | Scopes | CLI |

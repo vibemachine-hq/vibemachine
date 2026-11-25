@@ -12,6 +12,7 @@ import { Task } from './task.js';
 import { Run } from './run.js';
 import { Ulid } from './common.js';
 import { Job } from './job.js';
+import { Repo } from './repo.js';
 
 export interface EventPayloadVersion {
   version: number;
@@ -148,6 +149,9 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       }),
     ),
   )
+  .define(v1('repo.created', loose({ repo: Repo, provisioned: z.boolean() })))
+  .define(v1('repo.updated', loose({ repo: Repo, fields: z.array(z.string()) })))
+  .define(v1('repo.deleted', loose({ id: Ulid, name: z.string(), remote: z.string() })))
   .define(v1('job.created', loose({ job: Job })))
   .define(
     v1(

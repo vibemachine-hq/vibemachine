@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NonEmptyString, Ulid, Version } from './common.js';
+import { LINE_CONTROL_CHARS, NonEmptyString, Ulid, Version } from './common.js';
 import { named } from './registry.js';
 
 /** SPEC §4.2 */
@@ -8,6 +8,28 @@ export const RepoRole = named('RepoRole', z.enum(REPO_ROLES));
 export type RepoRole = z.infer<typeof RepoRole>;
 
 export const DEFAULT_AGENT_BRANCH_PATTERN = 'vibem/run-{run}';
+
+const noControl = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .refine((s) => !LINE_CONTROL_CHARS.test(s), { message: 'Must not contain control characters' });
+
+/** Git branch name (git check-ref-format rules, simplified): no spaces, `..`, `~^:?*[\`, leading `-`/`/`, `.lock`. */
+export const BranchName = z
+  .string()
+  .min(1)
+  .max(200)
+  // eslint-disable-next-line no-control-regex -- git forbids control characters in ref names
+  .regex(/^(?![-/.])(?!.*(?:\.\.|\/\/|@\{|\/\.|\.lock$|\/$|\.$))[^\x00-\x20\x7f~^:?*[\\]+$/, 'invalid branch name');
+const RepoName = NonEmptyString.max(64);
+const RepoRemote = noControl(500);
+const RepoPath = NonEmptyString.max(255);
+const RemoteNames = z.array(NonEmptyString.max(100)).max(20);
+/** Branch pattern for run branches; must contain `{run}` so every run gets its own branch. */
+const AgentBranchPattern = NonEmptyString.max(200).refine((s) => s.includes('{run}'), {
+  message: 'must contain {run}',
+});
 
 export const Repo = named(
   'Repo',
@@ -37,16 +59,16 @@ export type Repo = z.infer<typeof Repo>;
 export const RepoCreate = named(
   'RepoCreate',
   z.object({
-    name: NonEmptyString,
+    name: RepoName,
     role: RepoRole.default('code'),
-    remote: z.string().optional(),
-    path: z.string().optional(),
-    default_branch: z.string().optional(),
+    remote: RepoRemote.optional(),
+    path: RepoPath.optional(),
+    default_branch: BranchName.optional(),
     readonly: z.boolean().optional(),
-    push_allow: z.array(z.string()).optional(),
-    push_deny: z.array(z.string()).optional(),
-    agent_branch_pattern: z.string().optional(),
-    merge_to: z.string().optional(),
+    push_allow: RemoteNames.optional(),
+    push_deny: RemoteNames.optional(),
+    agent_branch_pattern: AgentBranchPattern.optional(),
+    merge_to: BranchName.optional(),
   }),
 );
 export type RepoCreate = z.input<typeof RepoCreate>;
@@ -55,15 +77,15 @@ export const RepoPatch = named(
   'RepoPatch',
   z
     .object({
-      name: NonEmptyString,
-      remote: z.string(),
-      path: z.string(),
-      default_branch: z.string(),
+      name: RepoName,
+      remote: RepoRemote,
+      path: RepoPath,
+      default_branch: BranchName,
       readonly: z.boolean(),
-      push_allow: z.array(z.string()),
-      push_deny: z.array(z.string()),
-      agent_branch_pattern: z.string(),
-      merge_to: z.string(),
+      push_allow: RemoteNames,
+      push_deny: RemoteNames,
+      agent_branch_pattern: AgentBranchPattern,
+      merge_to: BranchName,
     })
     .partial(),
 );
