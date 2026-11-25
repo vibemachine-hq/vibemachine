@@ -99,7 +99,10 @@ describe('vibem container|image|volume ls (task 180)', () => {
     const joined = await joinMaster({ master: m.url, joinToken: secret, name: 'pi-5', hello: nodeHello() });
     let ls = await vibem(['container', 'ls']);
     expect(ls.code).toBe(0);
-    expect(ls.err.join('\n')).toContain('node pi-5: no inventory report yet');
+    // Once for all silent nodes, nothing on stdout (task 245).
+    expect(ls.err).toEqual(['no inventory report yet: pi-5']);
+    expect(ls.out).toEqual([]);
+    expect((await vibem(['container', 'ls', '--node', 'pi-5'])).err).toEqual(['node pi-5: no inventory report yet']);
 
     agent = new NodeAgent({
       master: m.url,
@@ -117,7 +120,7 @@ describe('vibem container|image|volume ls (task 180)', () => {
     }
     expect(ls.out).toHaveLength(1);
     expect(ls.out[0]).toMatch(
-      /^pi-5 {2}vibem-run-01jrun {2}running {2}vibem-project-demo:abc {2}run project \w+ {2}run 01JRUN {2}3105->3000\/tcp/,
+      /^pi-5 {2}vibem-run-01jrun {2}running {2}vibem-project-demo:abc {2}run project demo {2}run 01JRUN {2}3105->3000\/tcp/,
     );
 
     const all = await vibem(['container', 'ls', '--unmanaged', '--node', 'pi-5']);
@@ -126,11 +129,11 @@ describe('vibem container|image|volume ls (task 180)', () => {
 
     const images = await vibem(['image', 'ls']);
     expect(images.out).toEqual([
-      expect.stringMatching(/^pi-5 {2}vibem-project-demo:abc {2}600 MB {2}1 containers {2}image_build project/),
+      expect.stringMatching(/^pi-5 {2}vibem-project-demo:abc {2}600 MB {2}1 containers {2}image_build project demo$/),
     ]);
     expect((await vibem(['image', 'ls', '--unmanaged'])).out).toHaveLength(2);
     expect((await vibem(['volume', 'ls'])).out).toEqual([
-      expect.stringMatching(/^pi-5 {2}vibem-cache-demo {2}local {2}managed project/),
+      expect.stringMatching(/^pi-5 {2}vibem-cache-demo {2}local {2}managed project demo$/),
     ]);
 
     const proj = await vibem(['container', 'ls', '--project', 'demo', '--json']);

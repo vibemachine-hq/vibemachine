@@ -14,10 +14,29 @@ export function bytes(n: number): string {
   return `${Math.round(n / 1024)} KB`;
 }
 
-const owner = (o: { managed: boolean; kind: string | null; project_id: string | null }) =>
-  o.managed ? `${o.kind ?? 'managed'}${o.project_id ? ` project ${o.project_id}` : ''}` : 'unmanaged';
+type Owned = { managed: boolean; kind: string | null; project_id: string | null };
+/** Project id → slug for readable output (task 245); ids stay when the project is unknown or not visible. */
+type Slugs = Map<string, string>;
 
-function containerLine(c: InventoryContainer & At): string {
+const owner = (o: Owned, slugs: Slugs) =>
+  o.managed
+    ? `${o.kind ?? 'managed'}${o.project_id ? ` project ${slugs.get(o.project_id) ?? o.project_id}` : ''}`
+    : 'unmanaged';
+
+/** Slugs of the projects referenced by `rows` (one list call, only when needed; failures keep the ids). */
+async function projectSlugs(ctx: Context, rows: Owned[]): Promise<Slugs> {
+  const slugs: Slugs = new Map();
+  if (!rows.some((r) => r.project_id)) return slugs;
+  try {
+    const page = await ctx.call('listProjects', { query: { limit: 500 } as never });
+    for (const p of page.items as { id: string; slug: string }[]) slugs.set(p.id, p.slug);
+  } catch {
+    // A scoped token may not list projects: ULIDs are still correct, just less readable.
+  }
+  return slugs;
+}
+
+function containerLine(c: InventoryContainer & At, slugs: Slugs): string {
   const ports = c.ports
     .filter((p) => p.public !== null)
     .map((p) => `${p.public}->${p.private}/${p.type}`)
@@ -27,37 +46,50 @@ function containerLine(c: InventoryContainer & At): string {
     oneLine(c.name, 60),
     c.state,
     oneLine(c.image, 60),
-    owner(c),
+    owner(c, slugs),
     c.run_id ? `run ${c.run_id}` : '',
     ports,
     oneLine(c.status, 40),
   );
 }
 
-const imageLine = (i: InventoryImage & At) =>
+const imageLine = (i: InventoryImage & At, slugs: Slugs) =>
   line(
     i.node_name,
     i.tags.length ? oneLine(i.tags.join(','), 80) : i.id.slice(0, 19),
     bytes(i.size_bytes),
     `${i.containers} containers`,
-    owner(i),
+    owner(i, slugs),
   );
 
-const volumeLine = (v: InventoryVolume & At) => line(v.node_name, oneLine(v.name, 80), v.driver, owner(v));
+const volumeLine = (v: InventoryVolume & At, slugs: Slugs) =>
+  line(v.node_name, oneLine(v.name, 80), v.driver, owner(v, slugs));
 
-/** Inventory views of `--node` or of every node; nodes without a report yet are noted on stderr. */
+/** Prints rows as JSON or as lines with project slugs. */
+async function printRows<T extends Owned>(ctx: Context, rows: T[], fmt: (r: T, slugs: Slugs) => string) {
+  const slugs = ctx.json ? new Map<string, string>() : await projectSlugs(ctx, rows);
+  ctx.print(rows, () => rows.map((r) => fmt(r, slugs)));
+}
+
+/**
+ * Inventory views of `--node` or of every node. A node without a report is named on stderr: per node with `--node`,
+ * otherwise once for all of them (offline/cordoned nodes must not add a line to every call; task 245).
+ */
 async function inventories(ctx: Context): Promise<NodeInventoryView[]> {
   const ref = ctx.str('node');
   const ids = ref
     ? [ref]
     : (await ctx.call('listNodes', { query: { limit: 200 } as never })).items.map((n: { id: string }) => n.id);
   const views: NodeInventoryView[] = [];
+  const silent: string[] = [];
   for (const id of ids) {
     const v = await ctx.call('getNodeInventory', { params: { id } });
-    if (!v.inventory) ctx.io.err(`node ${v.node_name}: no inventory report yet`);
+    if (!v.inventory) silent.push(v.node_name);
     else if (v.inventory.error) ctx.io.err(`node ${v.node_name}: ${oneLine(v.inventory.error)}`);
     views.push(v);
   }
+  if (ref && silent.length) ctx.io.err(`node ${silent[0]}: no inventory report yet`);
+  else if (silent.length) ctx.io.err(`no inventory report yet: ${silent.join(', ')}`);
   return views;
 }
 
@@ -96,11 +128,11 @@ export const containerCommands: Command[] = [
         const rows = ctx.str('node')
           ? p.containers.filter((c) => c.node_name === ctx.str('node') || c.node_id === ctx.str('node'))
           : p.containers;
-        ctx.print(rows, () => rows.map(containerLine));
+        await printRows(ctx, rows, containerLine);
         return;
       }
       const rows = collect(await inventories(ctx), (i) => i.containers, ctx.flag('unmanaged'));
-      ctx.print(rows, () => rows.map(containerLine));
+      await printRows(ctx, rows, containerLine);
     },
   },
   {
@@ -110,11 +142,11 @@ export const containerCommands: Command[] = [
     async run(ctx) {
       if (ctx.str('project')) {
         const rows = (await projectView(ctx)).images;
-        ctx.print(rows, () => rows.map(imageLine));
+        await printRows(ctx, rows, imageLine);
         return;
       }
       const rows = collect(await inventories(ctx), (i) => i.images, ctx.flag('unmanaged'));
-      ctx.print(rows, () => rows.map(imageLine));
+      await printRows(ctx, rows, imageLine);
     },
   },
   {
@@ -124,11 +156,11 @@ export const containerCommands: Command[] = [
     async run(ctx) {
       if (ctx.str('project')) {
         const rows = (await projectView(ctx)).volumes;
-        ctx.print(rows, () => rows.map(volumeLine));
+        await printRows(ctx, rows, volumeLine);
         return;
       }
       const rows = collect(await inventories(ctx), (i) => i.volumes, ctx.flag('unmanaged'));
-      ctx.print(rows, () => rows.map(volumeLine));
+      await printRows(ctx, rows, volumeLine);
     },
   },
 ];
