@@ -15,6 +15,7 @@ import {
   type Runtime,
   type RuntimeHandle,
 } from '@vibem/shared';
+import { stat } from 'node:fs/promises';
 import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
 import type { GitCredentials, PreparedWorkspace, PrepareInput, WorkspaceRepo } from './workspace.js';
 
@@ -49,7 +50,7 @@ export interface RunExecutorOptions {
     ): Promise<void>;
     release?(slug: string, sessionId: string, repos: readonly WorkspaceRepo[]): Promise<void>;
   };
-  dataDir: Pick<NodeDataDir, 'sessionData'>;
+  dataDir: Pick<NodeDataDir, 'sessionData'> & Partial<Pick<NodeDataDir, 'accountDir'>>;
   locks: Pick<AccountLocks, 'acquire'>;
   adapters: Readonly<Record<string, ProviderAdapter>>;
   /** Run image (`vibemachine-run`). */
@@ -104,6 +105,21 @@ export class RunExecutor {
     const reaped = await runtime.reapOrphans(new Set(this.active.keys()));
     for (const r of reaped) this.opts.log?.(`removed orphan run container of ${r.runId ?? '?'}`);
     return reaped.map((r) => r.runId ?? '?');
+  }
+
+  private async accountKey(account: { id: string; name?: string | undefined }): Promise<string> {
+    if (!account.name || !this.opts.dataDir.accountDir) return account.id;
+    const exists = (dir: string) =>
+      stat(dir).then(
+        (s) => s.isDirectory(),
+        () => false,
+      );
+    if (await exists(this.opts.dataDir.accountDir(account.id))) return account.id;
+    try {
+      return (await exists(this.opts.dataDir.accountDir(account.name))) ? account.name : account.id;
+    } catch {
+      return account.id; // a name that is not a valid directory name
+    }
   }
 
   /** Run ids with a live session on this node. */
@@ -162,7 +178,9 @@ export class RunExecutor {
         ...(credentials ? { credentials } : {}),
       });
       if (run.account?.node_login) {
-        lease = await this.opts.locks.acquire(run.account.id, run.id, {
+        // `accounts/<id>/`, or `accounts/<name>/` when only that exists (a login made by hand, task 229).
+        const key = await this.accountKey(run.account);
+        lease = await this.opts.locks.acquire(key, run.id, {
           timeoutMs: this.opts.accountWaitMs ?? 60_000,
           signal: entry.abort.signal,
         });

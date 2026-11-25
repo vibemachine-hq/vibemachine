@@ -330,3 +330,14 @@ describe('RunExecutor.reapOrphans (task 269)', () => {
     expect(await executor.reapOrphans()).toEqual([]);
   });
 });
+
+describe('RunExecutor account dir by name (task 270)', () => {
+  it('mounts accounts/<name>/ when the login dir is named by the account name, else accounts/<id>/', async () => {
+    await data.providerDir('codex-pi', 'codex');
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.start(run({ account: { id: '01M8A0000000000000000000AC', name: 'codex-pi', node_login: true } }));
+    await until(() => exitReport() !== undefined);
+    const mount = runtime.started[0]!.mounts!.find((m) => m.target === '/vibem/account');
+    expect(mount?.source).toBe(data.accountDir('codex-pi'));
+  });
+});

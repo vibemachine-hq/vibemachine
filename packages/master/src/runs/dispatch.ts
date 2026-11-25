@@ -199,7 +199,7 @@ export class NodeRunDispatcher implements RunDispatcher {
         pids: config.resources.pids,
       },
       network: { policy: network.policy, allow: [...network.allow] },
-      account: account ? { id: account.id, node_login: account.secret === null } : null,
+      account: account ? { id: account.id, name: account.name, node_login: account.secret === null } : null,
       repos: projectRepos.map((r) => ({
         name: r.name,
         role: r.role,

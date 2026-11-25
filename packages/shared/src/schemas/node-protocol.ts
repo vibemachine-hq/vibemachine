@@ -319,7 +319,14 @@ export const NodeRunStartMessage = z.object({
       allow: z.array(z.string().max(255)).max(500),
     }),
     /** Node-local login (`accounts/<id>/`, mounted under a single-writer lease) or null (vault credential / none). */
-    account: z.object({ id: z.string().min(1).max(64), node_login: z.boolean() }).nullable(),
+    account: z
+      .object({
+        id: z.string().min(1).max(64),
+        /** The login dir may be named by the account's name (`accounts/<name>/`) as well as its ULID. */
+        name: z.string().min(1).max(64).optional(),
+        node_login: z.boolean(),
+      })
+      .nullable(),
     repos: z.array(RunStartRepo).max(50),
   }),
 });
