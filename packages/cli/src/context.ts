@@ -1,14 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import {
-  ApiError,
-  createClient,
-  type OperationId,
-  type RequestOptions,
-  type RouteInput,
-  type RouteOutput,
-  type Routes,
-  type VibemClient,
-} from '@vibem/shared';
+import type { OperationId, RouteInput, RouteOutput, Routes } from '@vibem/shared';
+import { ApiError, createClient, type RequestOptions, type VibemClient } from '@vibem/shared/light';
 import { UsageError, type Command } from './command.js';
 import type { CliIO } from './io.js';
 import { json, oneLine } from './output.js';

@@ -52,7 +52,7 @@ COPY --from=build --chown=node:node /out/master /app/master
 COPY --from=build --chown=node:node /out/cli /app/cli
 COPY --from=build --chown=node:node /out/web /app/web
 COPY --chmod=755 images/vibemachine/entrypoint.sh /usr/local/bin/vibem-entrypoint
-RUN ln -s /app/cli/dist/bin.js /usr/local/bin/vibem && chmod 755 /app/cli/dist/bin.js
+RUN ln -s /app/cli/dist/bundle/vibem.mjs /usr/local/bin/vibem && chmod 755 /app/cli/dist/bundle/vibem.mjs
 USER node
 VOLUME ["/data"]
 EXPOSE 3100

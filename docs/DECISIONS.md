@@ -415,3 +415,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `auth.json.lock`, `auth.lock`, `log/`, `tmp/` in `CODEX_HOME`. Part 2 (a real env-token Claude call in two parallel
   sessions, a completed device login, two independent Codex dirs) needs the owner's interactive steps — owner task
   229.
+- 2026-11-25 (task 227): the `vibem` CLI ships as an esbuild bundle (`packages/cli/dist/bundle/main.mjs`, ~140 KB, all
+  workspace code inlined from sources) behind a tiny `vibem.mjs` that enables Node's compile cache
+  (`$XDG_CACHE_HOME/vibem/compile-cache`) before importing it. The CLI imports runtime code only from the new zod-free
+  entry `@vibem/shared/light` (client core driven by a generated route manifest `api/manifest.ts`, guarded by
+  `manifest.test.ts` and `light.test.ts`); the full client adds zod response validation. HTTP goes through
+  `node:http` (no undici start-up cost, no pooling). Measured on the Pi against a test master: `--version` 50 ms,
+  `project ls` 88 ms, `task ls` 92 ms warm; cold (empty compile cache) ≤ 116 ms (was ~200 ms warm). `packages/cli/bench.mjs`
+  checks the budgets (cold ≤ 150, warm ≤ 100 ms). The run image link changes with its next rebuild.

@@ -1,4 +1,5 @@
-import { ApiError, createClient, VERSION, type AuthMe } from '@vibem/shared';
+import type { AuthMe } from '@vibem/shared';
+import { ApiError, createClient, VERSION } from '@vibem/shared/light';
 import type { Command } from '../command.js';
 import { UsageError } from '../command.js';
 import { line } from '../output.js';

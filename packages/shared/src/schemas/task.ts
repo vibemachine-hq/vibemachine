@@ -18,6 +18,7 @@ import {
 import { listQuery, type FilterKind } from '../api/list.js';
 import { InboxItem } from './inbox.js';
 import { named } from './registry.js';
+import { TASK_ACTIONS } from './task-actions.js';
 
 /** SPEC §4.3 */
 export const TASK_TYPES = ['feature', 'bug', 'chore', 'research', 'test', 'merge', 'request'] as const;
@@ -173,7 +174,7 @@ export const TaskPatch = named(
 export type TaskPatch = z.input<typeof TaskPatch>;
 
 /** Status actions: `POST /tasks/:id/<action>` (API.md). */
-export const TASK_ACTIONS = ['start', 'review', 'verify', 'done', 'reject', 'block', 'reopen', 'cancel'] as const;
+export { TASK_ACTIONS };
 export const TaskAction = named('TaskAction', z.enum(TASK_ACTIONS));
 export type TaskAction = z.infer<typeof TaskAction>;
 

@@ -1,4 +1,4 @@
-import { ApiError } from '@vibem/shared';
+import { ApiError } from '@vibem/shared/light';
 import { findCommand, helpOf, overview, parseCommand, UsageError, usageOf, type Command } from './command.js';
 import { COMMANDS } from './commands/index.js';
 import { Context, describeError } from './context.js';

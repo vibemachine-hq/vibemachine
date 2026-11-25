@@ -224,6 +224,10 @@ importers:
       '@vibem/shared':
         specifier: workspace:*
         version: link:../shared
+    devDependencies:
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
 
   packages/master:
     dependencies:

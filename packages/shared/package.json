@@ -10,6 +10,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./light": {
+      "@vibem/source": "./src/light.ts",
+      "types": "./dist/light.d.ts",
+      "default": "./dist/light.js"
+    },
     "./testing": {
       "@vibem/source": "./src/testing/index.ts",
       "types": "./dist/testing/index.d.ts",

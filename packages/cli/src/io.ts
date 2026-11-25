@@ -1,4 +1,5 @@
-import type { FetchLike } from '@vibem/shared';
+import type { FetchLike } from '@vibem/shared/light';
+import { nodeFetch } from './http.js';
 
 /** Everything the CLI touches outside itself, injectable for tests (SPEC: external dependencies behind interfaces). */
 export interface CliIO {
@@ -39,6 +40,7 @@ export async function processIO(): Promise<CliIO> {
       await fs.writeFile(p, content, { mode: mode ?? 0o644 });
       if (mode !== undefined) await fs.chmod(p, mode);
     },
+    fetch: nodeFetch,
     hostname: () => os.hostname(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now(),

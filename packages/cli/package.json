@@ -15,12 +15,16 @@
     "dist"
   ],
   "bin": {
-    "vibem": "./dist/bin.js"
+    "vibem": "./dist/bundle/vibem.mjs"
   },
   "scripts": {
-    "build": "tsc -b"
+    "build": "tsc -b && node build.mjs",
+    "bench": "node bench.mjs"
   },
   "dependencies": {
     "@vibem/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

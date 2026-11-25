@@ -1,0 +1,13 @@
+/**
+ * `@vibem/shared/light` (task 227): the zod-free part of the shared package for fast-starting clients (the `vibem`
+ * CLI): the API client core (no response validation), constants and formatters. Types come from the full entry
+ * (`import type … from '@vibem/shared'`, erased at runtime). Nothing imported here may load zod — guarded by
+ * `light.test.ts`.
+ */
+export * from './client/core.js';
+export * from './constants.js';
+export { ROUTE_MANIFEST, type RouteMeta } from './api/manifest.js';
+export { TASK_ACTIONS } from './schemas/task-actions.js';
+export { formatTaskNext } from './format/next.js';
+export { overrideAtPath } from './config/path.js';
+export { createClientCore as createClient } from './client/core.js';

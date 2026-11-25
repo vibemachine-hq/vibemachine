@@ -102,7 +102,7 @@ COPY --chmod=755 images/vibemachine-run/entrypoint.sh /usr/local/bin/vibem-run-e
 COPY --chmod=755 images/vibemachine-run/git-remote-vibem-push-denied /usr/local/bin/git-remote-vibem-push-denied
 # vibem CLI (talks to the master with the run token).
 COPY --from=build /out/cli /opt/vibem/cli
-RUN ln -s /opt/vibem/cli/dist/bin.js /usr/local/bin/vibem && chmod 755 /opt/vibem/cli/dist/bin.js
+RUN ln -s /opt/vibem/cli/dist/bundle/vibem.mjs /usr/local/bin/vibem && chmod 755 /opt/vibem/cli/dist/bundle/vibem.mjs
 # Default run user `vibem` (uid 1000, the image's `node` user renamed); its home is writable for any run uid (sticky,
 # like /tmp). Root runs are a per-project option (task 139).
 RUN groupmod -n vibem node \

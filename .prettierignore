@@ -7,3 +7,4 @@ docs
 *.md
 .claude
 packages/master/drizzle/meta
+packages/shared/src/api/manifest.ts

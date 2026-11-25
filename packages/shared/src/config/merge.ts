@@ -163,14 +163,6 @@ export function getConfigPath(config: unknown, path: string): unknown {
   return cur;
 }
 
-/** Builds a one-path override document, e.g. `('modes.dev.effort', 'high')` → `{modes: {dev: {effort: 'high'}}}`. */
-export function overrideAtPath(path: string, value: unknown): Record<string, unknown> {
-  const keys = path.split('.');
-  let doc: unknown = value;
-  for (let i = keys.length - 1; i >= 0; i--) doc = { [keys[i] as string]: doc };
-  return doc as Record<string, unknown>;
-}
-
 /**
  * JSON Merge Patch (RFC 7396) for override documents: objects merge key by key, `null` removes a key, anything else
  * (arrays, scalars) replaces. Returns a new document; `target` is not modified.
@@ -213,3 +205,5 @@ export function pruneEmptyObjects(doc: unknown, path = ''): unknown {
   }
   return out;
 }
+
+export { overrideAtPath } from './path.js';

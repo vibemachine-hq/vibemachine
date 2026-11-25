@@ -1,5 +1,6 @@
 // Project, repo, config, token and secret commands (task 194, API.md "Projects", "Global").
-import { overrideAtPath, type ConfigDocument, type Project, type Repo } from '@vibem/shared';
+import type { ConfigDocument, Project, Repo } from '@vibem/shared';
+import { overrideAtPath } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';

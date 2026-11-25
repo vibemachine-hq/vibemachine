@@ -1,14 +1,7 @@
 // Task, next, handoff/assume, milestone, request and history commands (task 195, API.md "Tasks and milestones",
 // "Global" → history).
-import {
-  formatTaskNext,
-  TASK_ACTIONS,
-  type HistoryEntity,
-  type HistoryEntry,
-  type MilestoneView,
-  type Task,
-  type TaskAction,
-} from '@vibem/shared';
+import type { HistoryEntity, HistoryEntry, MilestoneView, Task, TaskAction } from '@vibem/shared';
+import { formatTaskNext, TASK_ACTIONS } from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { clean, detail, line, oneLine } from '../output.js';

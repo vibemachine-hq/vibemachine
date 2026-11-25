@@ -1,0 +1,75 @@
+// Task 227: the bundled CLI (dist/bundle) behaves like the sources — built into a temp dir, run as a child process
+// against a real test master. Start-up time is measured by `bench.mjs`, not asserted here (the Pi's load varies).
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+// @ts-expect-error -- plain ESM build script without types
+import { bundleCli } from '../build.mjs';
+import { startTestMaster, type TestMaster } from './master.js';
+
+let dir: string;
+let bin: string;
+let m: TestMaster;
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'vibem-bundle-'));
+  bin = (await bundleCli(join(dir, 'bundle'))) as string;
+  m = await startTestMaster();
+}, 60_000);
+afterAll(async () => {
+  await m?.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+const vibem = (args: string[], env: Record<string, string> = {}) =>
+  new Promise<{ code: number; out: string; err: string }>((resolve) => {
+    execFile(
+      process.execPath,
+      [bin, ...args],
+      {
+        env: {
+          PATH: process.env.PATH ?? '',
+          HOME: dir,
+          XDG_CACHE_HOME: join(dir, 'cache'),
+          VIBEM_CONFIG: join(dir, 'config.json'),
+          VIBEM_API: m.url,
+          VIBEM_TOKEN: m.owner,
+          ...env,
+        },
+      },
+      (err, stdout, stderr) =>
+        resolve({ code: err ? ((err as { code?: number }).code ?? 1) : 0, out: stdout, err: stderr }),
+    );
+  });
+
+describe('bundled vibem CLI (task 227)', () => {
+  it('is a small self-contained bundle without zod', async () => {
+    const main = await readFile(join(dir, 'bundle', 'main.mjs'), 'utf8');
+    expect(main).not.toMatch(/from ['"](zod|@vibem\/)/);
+    expect(main).not.toContain('ZodError');
+    expect(main.length).toBeLessThan(400_000);
+  });
+
+  it('runs commands against a master: version, project new/ls, task add/ls, errors and exit codes', async () => {
+    expect((await vibem(['--version'])).out.trim()).toBe('0.0.0');
+    const created = await vibem(['project', 'new', 'Bundle Demo', '--json']);
+    expect(created.code, created.err).toBe(0);
+    const slug = (JSON.parse(created.out) as { slug: string }).slug;
+    expect((await vibem(['project', 'ls'])).out).toContain(slug);
+    const add = await vibem(['task', 'add', 'From the bundle', '--project', slug]);
+    expect(add.code, add.err).toBe(0);
+    const ls = await vibem(['task', 'ls', '--project', slug]);
+    expect(ls.code, ls.err).toBe(0);
+    expect(ls.out).toContain('From the bundle');
+    // API errors keep their codes and messages; usage errors exit 2.
+    const missing = await vibem(['task', 'show', 'NOPE-1']);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toMatch(/not found/i);
+    expect((await vibem(['task', 'ls', '--bogus'])).code).toBe(2);
+    const unauth = await vibem(['project', 'ls'], { VIBEM_TOKEN: 'vbm_wrong' });
+    expect(unauth.code).toBe(1);
+    expect(unauth.err).toMatch(/unauthorized|401/i);
+  });
+});
