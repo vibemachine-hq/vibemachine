@@ -77,7 +77,11 @@ export function parseProcSnapshot(text: string): ProcSnapshot {
       procs.push({
         ...p,
         rss_kb: Number(rss) || 0,
-        sockets: (socks ?? '').split(/\s+/).filter(Boolean),
+        // `readlink` gives `socket:[12345]`; the script strips `socket:`, the brackets go here (task 261).
+        sockets: (socks ?? '')
+          .split(/\s+/)
+          .map((x) => x.replace(/^\[(\d+)\]$/, '$1'))
+          .filter(Boolean),
         cmd: rest.join('\t').trim().slice(0, 1000),
       });
     } else if (section === 'uptime') {
@@ -182,7 +186,10 @@ export class RunMonitor {
     if (!running) return base;
     let snap: ProcSnapshot;
     try {
-      snap = parseProcSnapshot(await this.engine.exec(main.Id, ['sh', '-c', PROC_SCRIPT], { user: '0' }));
+      // As the container's own user (task 261): run containers drop every capability (task 236), so root without
+      // CAP_SYS_PTRACE cannot read the fds of the run user's processes and sockets would map to no process.
+      const user = await this.containerUser(main.Id);
+      snap = parseProcSnapshot(await this.engine.exec(main.Id, ['sh', '-c', PROC_SCRIPT], { user }));
     } catch (err) {
       return { ...base, error: `cannot read processes: ${String((err as Error)?.message ?? err).slice(0, 300)}` };
     }
@@ -207,26 +214,28 @@ export class RunMonitor {
     const top = procs.filter((p) => p.ppid === 1).sort((a, b) => a.start - b.start)[0];
     const byInode = new Map<string, number>();
     for (const p of procs) for (const s of p.sockets) byInode.set(s, p.pid);
-    base.processes = procs.map((p) => {
-      const lifetime = Math.max(0, snap.uptime_s - p.start / this.hz);
-      const before = fresh?.ticks.get(p.pid);
-      const cpu =
-        before !== undefined && fresh
-          ? ((p.ticks - before) / this.hz / ((at - fresh.at) / 1000)) * 100
-          : lifetime > 0
-            ? (p.ticks / this.hz / lifetime) * 100
-            : 0;
-      return {
-        pid: p.pid,
-        ppid: p.ppid,
-        state: p.state,
-        cpu_pct: round1(Math.max(0, cpu)),
-        rss_mb: round1(p.rss_kb / 1024),
-        elapsed_s: Math.round(lifetime),
-        cmd: p.cmd || `[${p.pid}]`,
-        background: init !== undefined && p.ppid === 1 && p.pid !== top?.pid,
-      };
-    });
+    base.processes = [...procs]
+      .sort((a, b) => a.pid - b.pid)
+      .map((p) => {
+        const lifetime = Math.max(0, snap.uptime_s - p.start / this.hz);
+        const before = fresh?.ticks.get(p.pid);
+        const cpu =
+          before !== undefined && fresh
+            ? ((p.ticks - before) / this.hz / ((at - fresh.at) / 1000)) * 100
+            : lifetime > 0
+              ? (p.ticks / this.hz / lifetime) * 100
+              : 0;
+        return {
+          pid: p.pid,
+          ppid: p.ppid,
+          state: p.state,
+          cpu_pct: round1(Math.max(0, cpu)),
+          rss_mb: round1(p.rss_kb / 1024),
+          elapsed_s: Math.round(lifetime),
+          cmd: p.cmd || `[${p.pid}]`,
+          background: init !== undefined && p.ppid === 1 && p.pid !== top?.pid,
+        };
+      });
     const seen = new Set<string>();
     base.ports = snap.listening
       .filter((l) => {
@@ -238,6 +247,14 @@ export class RunMonitor {
       .map((l) => ({ port: l.port, address: l.address, pid: byInode.get(l.inode) ?? null }))
       .sort((a, b) => a.port - b.port);
     return base;
+  }
+
+  /** `Config.User` of the container (the uid:gid the run's processes have); root when unset. */
+  private async containerUser(id: string): Promise<string> {
+    const info = await this.engine
+      .json<{ Config?: { User?: string } }>('GET', `/containers/${id}/json`)
+      .catch(() => undefined);
+    return info?.Config?.User?.trim() || '0';
   }
 
   /** Forgets the CPU baseline of a run. */

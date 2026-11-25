@@ -12,7 +12,7 @@ function procText(claudeTicks: number) {
     ['1', stat(1, 'tini', 0, 0, 0, 100), '900', '', '/sbin/tini -- claude -p'].join('\t'),
     ['7', stat(7, 'claude', 1, claudeTicks, 0, 110), '204800', ' 9001', 'claude -p --verbose'].join('\t'),
     ['30', stat(30, 'node', 7, 50, 10, 5000), '51200', '', 'node /usr/bin/npm test'].join('\t'),
-    ['55', stat(55, 'node (vite)', 1, 300, 0, 3000), '81920', ' 7001 7002', 'node vite --port 5173'].join('\t'),
+    ['55', stat(55, 'node (vite)', 1, 300, 0, 3000), '81920', ' [7001] [7002]', 'node vite --port 5173'].join('\t'),
     ['90', stat(90, 'sh', 0, 0, 0, 9000), '800', '', 'sh -c echo --procs\nfor d in /proc'].join('\t'),
     ['91', stat(91, 'cat', 90, 0, 0, 9001), '700', '', 'cat /proc/91/stat'].join('\t'),
     '--uptime',
@@ -26,11 +26,14 @@ function procText(claudeTicks: number) {
   ].join('\n');
 }
 
-function fakeEngine(texts: string[]): MonitorEngine & { execs: string[][] } {
+function fakeEngine(texts: string[]): MonitorEngine & { execs: string[][]; users: (string | undefined)[] } {
   const execs: string[][] = [];
+  const users: (string | undefined)[] = [];
   return {
     execs,
+    users,
     json: <T>(_method: string, path: string): Promise<T> => {
+      if (/^\/containers\/a+\/json$/.test(path)) return Promise.resolve({ Config: { User: '1000:1000' } } as T);
       if (path.startsWith('/containers/json')) {
         return Promise.resolve([
           {
@@ -65,8 +68,9 @@ function fakeEngine(texts: string[]): MonitorEngine & { execs: string[][] } {
         pids_stats: { current: 42 },
       } as T);
     },
-    exec: (_id, cmd) => {
+    exec: (_id, cmd, opts) => {
       execs.push([...cmd]);
+      users.push(opts?.user);
       return Promise.resolve(texts.shift() ?? '');
     },
   };
@@ -97,6 +101,8 @@ describe('run monitor (task 183)', () => {
     const m = new RunMonitor(engine, { now: () => t });
     const first = await m.snapshot(RUN);
     expect(engine.execs[0]?.slice(0, 2)).toEqual(['sh', '-c']);
+    // As the container's user, not root: without CAP_SYS_PTRACE root cannot read the run's fds (task 261).
+    expect(engine.users[0]).toBe('1000:1000');
     expect(first.container).toEqual({
       id: 'aaaaaaaaaaaa',
       name: `vibem-run-${RUN.toLowerCase()}`,
