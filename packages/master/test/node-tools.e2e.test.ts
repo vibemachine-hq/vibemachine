@@ -28,23 +28,27 @@ async function until(cond: () => boolean, ms = 8000): Promise<void> {
   }
 }
 
-async function setup() {
+async function setup(
+  opts: { env?: Record<string, string>; before?: (db: ReturnType<typeof memoryDb>) => void; failing?: string } = {},
+) {
   const tmp = await mkdtemp(join(tmpdir(), 'vibem-tools-e2e-'));
   const dataDir = new NodeDataDir(join(tmp, 'node'), { homes: [join(tmp, 'home')] });
   await dataDir.init();
   let latest = '0.172.0';
   const installer: ToolInstaller = {
-    async install(_pkg, version, dir) {
+    async install(pkg, version, dir) {
+      if (pkg === opts.failing) throw new Error('npm ERR! 404');
       await mkdir(join(dir, 'bin'), { recursive: true });
       await writeFile(join(dir, 'bin', 'VERSION'), version === '0.180.0' ? 'segfault' : `codex-cli ${version}`);
     },
     smoke: (dir) => readFile(join(dir, 'bin', 'VERSION'), 'utf8'),
   };
   const db = memoryDb();
+  opts.before?.(db);
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner' }).secret;
   const app = await buildApp({
-    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    env: loadEnv({ VIBEM_ROLE: 'master', ...opts.env }),
     logger: createLogger({ level: 'silent', redactor: new Redactor() }),
     db,
     tokens,
@@ -90,10 +94,13 @@ async function setup() {
     await rm(tmp, { recursive: true, force: true });
   });
   await until(() => local.agent.state === 'connected');
-  const call = async (method: 'GET' | 'POST' | 'PATCH', path: string, body?: object) => {
+  const call = async (method: 'GET' | 'POST' | 'PATCH', path: string, body?: object, anonymous = false) => {
     const res = await fetch(`${url}/api/v1${path}`, {
       method,
-      headers: { authorization: `Bearer ${owner}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+      headers: {
+        ...(anonymous ? {} : { authorization: `Bearer ${owner}` }),
+        ...(body ? { 'content-type': 'application/json' } : {}),
+      },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
@@ -108,8 +115,10 @@ describe('tool updates over the node channel (task 211)', () => {
     const empty = await call('GET', '/nodes/pi/tools');
     expect(empty.status).toBe(200);
     expect(empty.body.tools).toEqual([
+      { name: 'chrome-devtools-mcp', package: 'chrome-devtools-mcp', current: null, versions: [] },
       { name: 'claude', package: '@anthropic-ai/claude-code', current: null, versions: [] },
       { name: 'codex', package: '@openai/codex', current: null, versions: [] },
+      { name: 'playwright', package: 'playwright', current: null, versions: [] },
     ]);
 
     const first = await call('POST', '/nodes/pi/tools/codex/update', {});
@@ -213,5 +222,93 @@ describe('tool updates over the node channel (task 211)', () => {
       ['tool_update', expect.any(String), 'system'],
     ]);
     expect(scheduler.tick()).toEqual([]);
+  });
+});
+
+describe('master-level tool preinstall list (task 266)', () => {
+  const SETUP = { VIBEM_SETUP_CODE: 'abcd-efgh-ijkl-mnop' };
+  const jobsOf = (db: ReturnType<typeof memoryDb>) => db.repos.jobs.list({ kind: 'tool_preinstall' });
+  const settled = (db: ReturnType<typeof memoryDb>) =>
+    jobsOf(db).length > 0 && jobsOf(db).every((j) => ['succeeded', 'failed'].includes(j.status));
+
+  it('setup --tools recommended installs claude, codex and playwright on the connected node; list changes and exclusions apply', async () => {
+    const { call, db, dataDir } = await setup({ env: SETUP });
+    expect(jobsOf(db)).toEqual([]); // nothing on the list before setup
+    const bad = await call(
+      'POST',
+      '/auth/setup',
+      { password: 'correct horse battery', setup_code: SETUP.VIBEM_SETUP_CODE, tools: ['vim'] },
+      true,
+    );
+    expect(bad.status).toBe(400);
+    expect(JSON.stringify(bad.body)).toContain('unknown tool(s) vim');
+    expect((await call('GET', '/auth/me', undefined, true)).body.setup_required).toBe(true);
+
+    const ok = await call(
+      'POST',
+      '/auth/setup',
+      { password: 'correct horse battery', setup_code: SETUP.VIBEM_SETUP_CODE, tools: 'recommended' },
+      true,
+    );
+    expect(ok.status).toBe(201);
+    await until(() => settled(db));
+    for (const t of ['claude', 'codex', 'playwright']) expect(await dataDir.currentTool(t)).toBe('0.172.0');
+    const result = jobsOf(db)[0]!.result as { tools: Record<string, { outcome: string; version: string | null }> };
+    expect(result.tools).toEqual({
+      claude: { outcome: 'installed', version: '0.172.0' },
+      codex: { outcome: 'installed', version: '0.172.0' },
+      playwright: { outcome: 'installed', version: '0.172.0' },
+    });
+    const catalog = await call('GET', '/tools/catalog');
+    expect(catalog.body.preinstall).toEqual(['claude', 'codex', 'playwright']);
+    expect(catalog.body.tools).toContainEqual(
+      expect.objectContaining({ name: 'chrome-devtools-mcp', recommended: false, preinstall: false }),
+    );
+
+    // Adding a tool excluded on this node: the pass skips it; lifting the exclusion installs it.
+    await call('PATCH', '/config', {
+      tools: {
+        preinstall: ['claude', 'codex', 'playwright', 'chrome-devtools-mcp'],
+        exclude: { pi: ['chrome-devtools-mcp'] },
+      },
+    });
+    await until(() => jobsOf(db).length === 2 && settled(db));
+    expect(await dataDir.currentTool('chrome-devtools-mcp')).toBeUndefined();
+    await call('PATCH', '/config', { tools: { exclude: { pi: null } } });
+    await until(() => jobsOf(db).length === 3 && settled(db));
+    expect(await dataDir.currentTool('chrome-devtools-mcp')).toBe('0.172.0');
+    const last = jobsOf(db).find(
+      (j) =>
+        (j.result as { tools?: Record<string, { outcome: string }> } | null)?.tools?.['chrome-devtools-mcp']
+          ?.outcome === 'installed',
+    );
+    expect((last!.result as { tools: Record<string, { outcome: string }> }).tools.claude!.outcome).toBe('present');
+    // Other config changes queue nothing.
+    await call('PATCH', '/config', { tools: { policy: { codex: 'notify' } } });
+    expect(jobsOf(db)).toHaveLength(3);
+  });
+
+  it('a node joining with a stored list installs it on connect; failures open one inbox item; none installs nothing', async () => {
+    const { db, dataDir } = await setup({
+      failing: 'playwright',
+      before: (d) => d.repos.config.put({ tools: { preinstall: ['codex', 'playwright'] } }),
+    });
+    await until(() => settled(db));
+    expect(await dataDir.currentTool('codex')).toBe('0.172.0');
+    expect(await dataDir.currentTool('playwright')).toBeUndefined();
+    expect(db.repos.inbox.list({ status: 'open' }).map((i) => i.title)).toContain(
+      'Tool preinstall failed: playwright on pi',
+    );
+
+    const none = await setup({ env: { VIBEM_SETUP_CODE: 'abcd-efgh-ijkl-mnop', VIBEM_SETUP_TOOLS: 'none' } });
+    const res = await none.call(
+      'POST',
+      '/auth/setup',
+      { password: 'correct horse battery', setup_code: 'abcd-efgh-ijkl-mnop' },
+      true,
+    );
+    expect(res.status).toBe(201);
+    expect((await none.call('GET', '/tools/catalog')).body.preinstall).toEqual([]);
+    expect(jobsOf(none.db)).toEqual([]);
   });
 });

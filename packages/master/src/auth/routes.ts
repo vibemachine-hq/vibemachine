@@ -45,6 +45,11 @@ export async function registerAuth(
   auth: AuthService,
   tokens?: TokenService,
   browser: BrowserGuard = new BrowserGuard(),
+  /**
+   * The tool preinstall choice of the setup (task 266): `resolve` validates it before the password is set (400 on an
+   * unknown tool), `apply` stores it after a successful setup.
+   */
+  setupTools?: { resolve(choice: string | readonly string[] | undefined): string[]; apply(list: string[]): void },
 ): Promise<void> {
   await api.register(cookie);
   api.decorateRequest('principal', null);
@@ -113,9 +118,18 @@ export async function registerAuth(
   api.get('/auth/me', async (request): Promise<AuthMe> => me(request.principal));
 
   api.post('/auth/setup', async (request, reply): Promise<AuthMe> => {
-    const { password, setup_code } = parseBody(request.body, AuthSetupBody);
+    const { password, setup_code, tools } = parseBody(request.body, AuthSetupBody);
+    let preinstall: string[] | undefined;
+    try {
+      preinstall = setupTools?.resolve(tools);
+    } catch (err) {
+      throw new HttpError(400, 'validation_failed', (err as Error).message, [
+        { path: 'body.tools', message: (err as Error).message },
+      ]);
+    }
     try {
       const result = startSession(request, reply, await auth.setup(password, setup_code, client(request)));
+      if (preinstall && setupTools) setupTools.apply(preinstall);
       reply.status(201);
       return result;
     } catch (err) {

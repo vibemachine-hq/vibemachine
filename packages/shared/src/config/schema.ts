@@ -142,6 +142,16 @@ function build() {
        * own browser tests; a node installs a missing one (latest) before the run starts. Browser MCP servers add theirs.
        */
       require: z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name')).max(50),
+      /**
+       * Master-level preinstall list (global, task 266): every node installs these tools (latest) on join and when
+       * the list changes, as `tool_preinstall` jobs; chosen at owner setup (`recommended` | `none` | a list).
+       */
+      preinstall: z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name')).max(50),
+      /** Per-node exclusions from `preinstall`, by node name: `{pi: [playwright]}`. */
+      exclude: z.record(
+        z.string().min(1).max(64),
+        z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name')).max(50),
+      ),
     }),
     /** MCP catalog names enabled per mode. */
     mcp: byMode(z.array(z.string().min(1))),
@@ -271,7 +281,14 @@ export const DEFAULT_CONFIG: Config = {
     test: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
     merge: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
   },
-  tools: { policy: { claude: 'auto', codex: 'auto' }, check_interval_hours: 24, pins: {}, require: [] },
+  tools: {
+    policy: { claude: 'auto', codex: 'auto' },
+    check_interval_hours: 24,
+    pins: {},
+    require: [],
+    preinstall: [],
+    exclude: {},
+  },
   mcp: { dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] },
   preview: { ports: [3000, 4173, 5173, 8000, 8080] },
   gates: ['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write'],

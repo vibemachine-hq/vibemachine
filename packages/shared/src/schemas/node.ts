@@ -347,6 +347,29 @@ export const NodeTools = named(
 );
 export type NodeTools = z.infer<typeof NodeTools>;
 
+/** `GET /tools/catalog` (task 266): installable tools and the master's preinstall list. */
+export const ToolCatalog = named(
+  'ToolCatalog',
+  z.object({
+    tools: z.array(
+      z.object({
+        name: z.string(),
+        package: z.string(),
+        description: z.string(),
+        category: z.enum(['provider', 'browser', 'mcp']),
+        recommended: z.boolean(),
+        /** On the master's preinstall list (`tools.preinstall`). */
+        preinstall: z.boolean(),
+      }),
+    ),
+    /** Global config `tools.preinstall` and `tools.exclude` (node name → tools). */
+    preinstall: z.array(z.string()),
+    exclude: z.record(z.string(), z.array(z.string())),
+  }),
+  'Tools nodes can install (SPEC §17.30) and which of them every node preinstalls',
+);
+export type ToolCatalog = z.infer<typeof ToolCatalog>;
+
 /** `POST /nodes/:id/tools/:name/update` and `/rollback` body. */
 export const NodeToolChangeRequest = named(
   'NodeToolChangeRequest',

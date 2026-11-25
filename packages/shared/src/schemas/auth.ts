@@ -26,8 +26,16 @@ export const AuthSetupBody = named(
     password: z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH),
     /** Case-insensitive; spaces and dashes are ignored. */
     setup_code: z.string().max(128),
+    /**
+     * Tools every node preinstalls (global config `tools.preinstall`, task 266): `recommended` (Claude Code, Codex,
+     * Playwright + Chromium), `none` (first use installs) or catalog names. Default: `VIBEM_SETUP_TOOLS`, else
+     * recommended.
+     */
+    tools: z
+      .union([z.enum(['recommended', 'none']), z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)).max(50)])
+      .optional(),
   }),
-  'Owner password and the one-time setup code from the master log',
+  'Owner password, the one-time setup code from the master log and the tools nodes preinstall',
 );
 export type AuthSetupBody = z.input<typeof AuthSetupBody>;
 

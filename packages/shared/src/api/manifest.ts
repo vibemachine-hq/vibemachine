@@ -132,6 +132,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   wipeNodeAccounts: { operationId: 'wipeNodeAccounts', method: 'POST', path: '/nodes/:id/wipe-accounts', body: false },
   nodeDiskGc: { operationId: 'nodeDiskGc', method: 'POST', path: '/nodes/:id/gc', body: true },
   getNodeTools: { operationId: 'getNodeTools', method: 'GET', path: '/nodes/:id/tools', body: false },
+  getToolCatalog: { operationId: 'getToolCatalog', method: 'GET', path: '/tools/catalog', body: false },
   checkNodeTools: { operationId: 'checkNodeTools', method: 'POST', path: '/nodes/:id/tools/check', body: false },
   updateNodeTool: { operationId: 'updateNodeTool', method: 'POST', path: '/nodes/:id/tools/:name/update', body: true },
   rollbackNodeTool: { operationId: 'rollbackNodeTool', method: 'POST', path: '/nodes/:id/tools/:name/rollback', body: true },

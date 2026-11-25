@@ -57,7 +57,14 @@ describe('defaults', () => {
       requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
     });
     expect(c.docker_in_run).toEqual({ enabled: false, mem_limit_mb: 2048 });
-    expect(c.tools).toEqual({ policy: { claude: 'auto', codex: 'auto' }, check_interval_hours: 24, pins: {}, require: [] });
+    expect(c.tools).toEqual({
+      policy: { claude: 'auto', codex: 'auto' },
+      check_interval_hours: 24,
+      pins: {},
+      require: [],
+      preinstall: [],
+      exclude: {},
+    });
     expect(c.mcp).toEqual({ dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] });
     expect(c.gates).toEqual(['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write']);
     expect(c.schedule).toEqual({ timezone: null, work_windows: [], quiet_hours: '23:00-08:00' });

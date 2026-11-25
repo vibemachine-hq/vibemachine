@@ -16,6 +16,11 @@ import type { NodeDataDir } from './data-dir.js';
 export interface ToolSpec {
   package: string;
   bin: string;
+  /** One line for catalog views (`vibem tool catalog`, the setup wizard). */
+  description: string;
+  category: 'provider' | 'browser' | 'mcp';
+  /** Pre-selected for the master's preinstall list (`--tools recommended`, decision 45 / task 266). */
+  recommended: boolean;
   /**
    * POSIX shell run in the install container right after `npm install` (`$TOOL_DIR` = the version directory). A
    * failure fails the install and removes the directory.
@@ -43,19 +48,42 @@ const PLAYWRIGHT_POST_INSTALL = [
 
 /** Tools the node can install and update (npm packages): provider CLIs and optional tools (decision 45). */
 export const TOOL_CATALOG = {
-  claude: { package: '@anthropic-ai/claude-code', bin: 'claude' },
-  codex: { package: '@openai/codex', bin: 'codex' },
+  claude: {
+    package: '@anthropic-ai/claude-code',
+    bin: 'claude',
+    description: 'Claude Code CLI (provider)',
+    category: 'provider',
+    recommended: true,
+  },
+  codex: {
+    package: '@openai/codex',
+    bin: 'codex',
+    description: 'Codex CLI (provider)',
+    category: 'provider',
+    recommended: true,
+  },
   playwright: {
     package: 'playwright',
     bin: 'playwright',
+    description: 'Playwright with its Chromium (browser tests, browser MCP servers)',
+    category: 'browser',
+    recommended: true,
     postInstall: PLAYWRIGHT_POST_INSTALL,
     env: { PLAYWRIGHT_BROWSERS_PATH: '{dir}/browsers' },
   },
   /** Needs Chromium: runs that use it get `playwright` too (the master adds it, task 288). */
-  'chrome-devtools-mcp': { package: 'chrome-devtools-mcp', bin: 'chrome-devtools-mcp' },
+  'chrome-devtools-mcp': {
+    package: 'chrome-devtools-mcp',
+    bin: 'chrome-devtools-mcp',
+    description: 'Chrome DevTools MCP server (console, network, performance)',
+    category: 'mcp',
+    recommended: false,
+  },
 } as const satisfies Record<string, ToolSpec>;
 export type ToolName = keyof typeof TOOL_CATALOG;
 export const TOOL_NAMES = Object.keys(TOOL_CATALOG) as ToolName[];
+/** The catalog's pre-selected tools (`--tools recommended`). */
+export const RECOMMENDED_TOOLS = TOOL_NAMES.filter((n) => (TOOL_CATALOG as Record<string, ToolSpec>)[n]!.recommended);
 
 /** Previous versions kept for rollback besides `current`. */
 export const KEEP_PREVIOUS = 2;

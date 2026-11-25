@@ -33,6 +33,12 @@ import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { AccountService } from './accounts/index.js';
 import { mcpStamp, NodeRunDispatcher, RunService } from './runs/index.js';
+import {
+  preinstallList,
+  TOOL_PREINSTALL_JOB,
+  ToolPreinstallTrigger,
+  toolPreinstallRunner,
+} from './tools/preinstall.js';
 import { TOOL_UPDATE_JOB, ToolUpdateScheduler, toolUpdateRunner } from './tools/updates.js';
 import { npmRegistry, type ToolRegistry } from '@vibem/node';
 import { MilestoneService } from './milestones/index.js';
@@ -437,6 +443,17 @@ export async function buildApp({
         ...(bus ? { events: bus } : {}),
       }),
     );
+    // Master-level preinstall list (task 266): node connect and changes of `tools.preinstall|exclude` queue jobs.
+    jobs.register(
+      TOOL_PREINSTALL_JOB,
+      toolPreinstallRunner({ nodes: nodeService, repos: db.repos, ...(bus ? { events: bus } : {}) }),
+    );
+    const preinstall = new ToolPreinstallTrigger({ jobs, nodes: nodeService, repos: db.repos });
+    nodeService.onConnected = (nodeId) => preinstall.onConnected(nodeId);
+    if (bus) {
+      const off = bus.subscribe((event) => preinstall.onEvent(event));
+      app.addHook('onClose', async () => void off());
+    }
     const toolUpdates = new ToolUpdateScheduler({ jobs, nodes: nodeService, repos: db.repos, now });
     app.decorate('toolUpdates', toolUpdates);
     app.addHook('onReady', async () => toolUpdates.start());
@@ -479,7 +496,19 @@ export async function buildApp({
       });
       if (authService) {
         const browser = new BrowserGuard({ publicHosts: env.publicHosts, allowedOrigins: env.allowedOrigins });
-        await registerAuth(api, authService, tokenService, browser);
+        // Owner setup also chooses the tools every node preinstalls (task 266).
+        const setupTools = db
+          ? {
+              resolve: (choice: string | readonly string[] | undefined) =>
+                preinstallList(choice ?? env.setupTools ?? 'recommended'),
+              apply: (list: string[]) =>
+                new ConfigService({ db, ...(bus ? { events: bus } : {}) }).patchGlobal(
+                  { tools: { preinstall: list } },
+                  'owner',
+                ),
+            }
+          : undefined;
+        await registerAuth(api, authService, tokenService, browser, setupTools);
       }
       if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService, bus);
       if (db) registerActivityRoutes(api, { repos: db.repos });

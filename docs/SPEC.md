@@ -425,7 +425,7 @@ run_as: { dev: user, test: user, merge: user }      # container user per mode: u
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 network:                         # §17.26 run network policy: full | allowlist | none
   dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR
-tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [] }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]
+tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], exclude: {} }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval
@@ -1095,7 +1095,17 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   playwright; `chrome-devtools-mcp` → chrome-devtools-mcp + playwright; `MCP_COMMAND_TOOLS`); the node installs a
   missing one (latest, made current) before the session starts, failing like a provider install. A project's own
   Playwright tests should pin `tools.pins.playwright` to their Playwright version, so the browser revision matches.
-  MCP servers follow with task 257. Backups (§15) include `accounts/` (encrypted) and `config/`.
+  MCP servers follow with task 257.
+- **Preinstall list** (decision 45, task 266): global config `tools.preinstall` is chosen at owner setup
+  (`POST /auth/setup {tools}`: `recommended` = the catalog's pre-selected Claude Code, Codex and Playwright + Chromium;
+  `none`; or catalog names; default `VIBEM_SETUP_TOOLS` for non-interactive compose/install starts, else
+  `recommended`) and edited later like any global config (Settings → Tools in the UI, M4). Nodes are never asked: when
+  a node connects (protocol ≥ 8) and whenever `tools.preinstall`/`tools.exclude` change, the master queues one
+  `tool_preinstall` job per connected node that installs every listed tool it lacks (latest, or the global pin) via
+  `tools.update`; versions are in the job result, a failure opens one `node` inbox item. `tools.exclude.<node name>`
+  excludes tools per node. `GET /tools/catalog` / `vibem tool catalog` show the catalog (package, category,
+  recommended) with the list. Tools not on the list are still installed on first use. A master set up before task 266
+  has an empty list (nothing changes until the owner sets one). Backups (§15) include `accounts/` (encrypted) and `config/`.
 
 #### 17.30.1 Distributing provider auth to nodes (owner 2026-11-25)
 OAuth subscription logins rotate refresh tokens, so one login must never be copied to several nodes. Per type:

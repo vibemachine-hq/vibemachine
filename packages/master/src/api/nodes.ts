@@ -12,6 +12,7 @@ import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
 import { pinnedVersions, toolUpdateJob } from '../tools/updates.js';
+import { toolCatalog } from '../tools/preinstall.js';
 import type { Repositories } from '../db/index.js';
 
 /** `/nodes`, `/nodes/tokens`, `/nodes/join` and the node channel `/nodes/ws` (SPEC §3.3, API.md "Nodes"). */
@@ -107,6 +108,7 @@ export function registerNodeRoutes(
   registerRoute(api, routes.wipeNodeAccounts, deps, ({ params }) => nodes.wipeAccounts(params.id));
   registerRoute(api, routes.nodeDiskGc, deps, ({ params, body }) => nodes.diskGc(params.id, body));
   registerRoute(api, routes.getNodeTools, deps, ({ params }) => nodes.tools(params.id));
+  registerRoute(api, routes.getToolCatalog, deps, () => toolCatalog(deps.repos));
   registerRoute(api, routes.checkNodeTools, deps, ({ params, principal }) => {
     if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
     const node = nodes.load(params.id);

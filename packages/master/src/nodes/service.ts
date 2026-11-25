@@ -294,6 +294,8 @@ export class NodeService {
 
   /** Completion of device logins on nodes (task 281); set by the app to the account registry. */
   loginReports?: (nodeId: string, msg: NodeAccountLoginDoneMessage) => void;
+  /** Called after a node's `welcome` (tool preinstall, task 266; set by the app). */
+  onConnected?: (nodeId: string) => void;
   /** Device logins started on each node whose `account.login_done` has not arrived (task 285). */
   private readonly pendingLogins = new Map<string, Set<string>>();
 
@@ -881,6 +883,11 @@ export class NodeService {
       heartbeat_interval_ms: this.heartbeatMs,
       at: new Date(this.now()).toISOString(),
     });
+    try {
+      this.onConnected?.(nodeId);
+    } catch {
+      // a failing hook must not break the connection
+    }
   }
 
   private onHeartbeat(nodeId: string, heartbeat: NodeHeartbeat): void {

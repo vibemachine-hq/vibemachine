@@ -20,6 +20,9 @@ services:
       # Name of the master's own node (master+node; the container host name is random).
       VIBEM_NODE_NAME: ${VIBEM_NODE_NAME:-master}
       VIBEM_LOG_LEVEL: ${VIBEM_LOG_LEVEL:-info}
+      # Tools every node preinstalls, chosen at the owner setup unless it names them: recommended (Claude Code, Codex,
+      # Playwright + Chromium), none (installed on first use) or a list such as "codex,playwright" (task 266).
+      VIBEM_SETUP_TOOLS: ${VIBEM_SETUP_TOOLS:-recommended}
       # Owner auto-login from these networks (e.g. "10.0.1.0/24,10.8.0.0/24"); empty = always ask for the password.
       VIBEM_TRUSTED_CIDRS: ${VIBEM_TRUSTED_CIDRS:-}
       # Reverse proxies whose X-Forwarded-For/-Proto are honoured (e.g. a TLS proxy's address); empty = none.

@@ -119,6 +119,7 @@ export {
   containerToolInstaller,
   KEEP_PREVIOUS,
   npmRegistry,
+  RECOMMENDED_TOOLS,
   sortVersions,
   TOOL_CATALOG,
   TOOL_NAMES,
@@ -128,6 +129,7 @@ export {
   type ToolInstaller,
   type ToolManagerOptions,
   type ToolRegistry,
+  type ToolSpec,
   type ToolState,
 } from './tools.js';
 export {

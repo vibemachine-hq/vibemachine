@@ -35,6 +35,7 @@ import {
   NodeToolChange,
   NodeToolChangeRequest,
   NodeTools,
+  ToolCatalog,
 } from '../schemas/node.js';
 import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate } from '../schemas/node-protocol.js';
 import {
@@ -1328,6 +1329,16 @@ export const routes = defineRoutes({
     scopes: [O],
     params: NodeParams,
     response: NodeTools,
+  },
+  getToolCatalog: {
+    method: 'GET',
+    path: '/tools/catalog',
+    summary:
+      'Tools nodes can install (provider CLIs, Playwright + Chromium, MCP servers) and the master-level preinstall ' +
+      'list every node installs on join (config tools.preinstall / tools.exclude; task 266)',
+    tags: ['nodes'],
+    scopes: [O],
+    response: ToolCatalog,
   },
   checkNodeTools: {
     method: 'POST',

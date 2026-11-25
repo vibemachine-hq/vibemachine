@@ -52,6 +52,11 @@ export interface MasterEnv {
    * the log while no owner password exists (SPEC §12, task 239). Never log a configured code.
    */
   setupCode: string | undefined;
+  /**
+   * Default tool preinstall choice of the owner setup (`VIBEM_SETUP_TOOLS`: recommended | none | a,b; task 266) when
+   * `POST /auth/setup` names none — the non-interactive compose/install path. Unset: recommended.
+   */
+  setupTools?: string;
 }
 
 export class EnvError extends Error {
@@ -110,6 +115,16 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     problems.push('VIBEM_SETUP_CODE must have at least 12 characters (spaces and dashes not counted)');
   }
 
+  const setupTools = env.VIBEM_SETUP_TOOLS?.trim() || undefined;
+  if (
+    setupTools &&
+    !/^(recommended|none|[a-z0-9][a-z0-9_-]{0,63}(\s*,\s*[a-z0-9][a-z0-9_-]{0,63})*)$/.test(setupTools)
+  ) {
+    problems.push(
+      `VIBEM_SETUP_TOOLS must be recommended, none or a comma-separated list of tool names (got "${setupTools}")`,
+    );
+  }
+
   if (problems.length > 0) throw new EnvError(problems);
   const dataDirAbs = resolve(dataDir);
   const dbPath = !dbPathRaw
@@ -143,6 +158,7 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     giteaOwner,
     giteaTokenSecret,
     setupCode,
+    ...(setupTools ? { setupTools } : {}),
     ...(/^(?:1|true|yes)$/i.test(env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? '') ? { nodeSecretsInsecure: true } : {}),
     ...(previewHost ? { previewHost } : {}),
   };

@@ -21,6 +21,24 @@ function nodeOf(node: string | undefined): string {
 
 export const toolCommands: Command[] = [
   {
+    path: ['tool', 'catalog'],
+    summary: 'tools nodes can install and the preinstall list every node installs on join (tools.preinstall)',
+    async run(ctx) {
+      const res = await ctx.call('getToolCatalog', {});
+      ctx.print(res, () => [
+        ...res.tools.map((t) =>
+          line(
+            t.name,
+            t.preinstall ? 'preinstall' : 'on first use',
+            t.recommended ? 'recommended' : '-',
+            t.description,
+          ),
+        ),
+        ...Object.entries(res.exclude).map(([node, tools]) => `excluded on ${node}: ${tools.join(', ')}`),
+      ]);
+    },
+  },
+  {
     path: ['tool', 'ls'],
     summary: 'tools in a node data dir (claude, codex): current version and installed ones',
     options: { node: { type: 'string', value: '<node>', description: 'node name or ULID' } },
