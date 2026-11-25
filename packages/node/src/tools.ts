@@ -131,17 +131,21 @@ export class ToolManager {
   async ensureCurrent(name: string): Promise<string | null> {
     catalog(name);
     if (await this.opts.dataDir.currentTool(name)) return null;
-    return this.exclusive(name, async () => {
-      if (await this.opts.dataDir.currentTool(name)) return null; // installed while we waited
-      const spec = catalog(name);
-      const target = await this.opts.registry.latest(spec.package).catch((err: unknown) => {
-        throw new ToolError(`looking up ${spec.package} failed: ${message(err)}`, 'install_failed');
-      });
-      await this.installVersion(name, target, false);
-      await this.opts.dataDir.activateTool(name, target);
-      this.opts.log?.(`tool ${name}: first use, installed ${target}`);
-      return target;
-    }, true);
+    return this.exclusive(
+      name,
+      async () => {
+        if (await this.opts.dataDir.currentTool(name)) return null; // installed while we waited
+        const spec = catalog(name);
+        const target = await this.opts.registry.latest(spec.package).catch((err: unknown) => {
+          throw new ToolError(`looking up ${spec.package} failed: ${message(err)}`, 'install_failed');
+        });
+        await this.installVersion(name, target, false);
+        await this.opts.dataDir.activateTool(name, target);
+        this.opts.log?.(`tool ${name}: first use, installed ${target}`);
+        return target;
+      },
+      true,
+    );
   }
 
   /** Installs `target` unless present; smoke-tests it when installed now or when `smokeExisting`. */
