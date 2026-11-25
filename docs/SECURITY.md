@@ -337,10 +337,10 @@ session). Ordered by priority.
   compose publishes `0.0.0.0:3100`. Scenario: a LAN device (or a run container on the bridge) reaches a fresh master
   before the owner and sets the password. Fix idea: one-time setup code printed in the master log / data dir, or
   setup only from loopback/trusted addresses.
-- **G7 Redaction pattern coverage (medium).** `SECRET_PATTERNS` (`master/src/redact.ts`) has no Gitea/Forgejo token
-  shape (40 hex), no JWTs (`eyJ…`, Codex `auth.json` access/refresh/id tokens), no PEM private keys, no AWS keys, no
-  `CLAUDE_CODE_OAUTH_TOKEN=` values unless they are vault secrets. Node-local files are not redacted at all (spool in
-  `node/src/spool.ts`, node logs). Fix idea: add patterns + tests; redact on the node before spooling.
+- **G7 Redaction pattern coverage — patterns fixed (task 240), node side open.** `SECRET_PATTERNS` now also covers
+  JWTs, PEM private keys, 40-hex tokens next to a token-ish key or the `token` auth scheme (plain git SHAs stay),
+  passwords in URLs and `*_TOKEN=`/`*_SECRET=`/`*_PASSWORD=`/`*_API_KEY=` assignments (`redact.test.ts`, task 240
+  test). Still open: redaction of delivered secret values on the node before spooling (with task 214).
 - **G8 No browser security headers — fixed (task 241).** `X-Frame-Options: DENY`, `frame-ancestors 'none'`,
   `nosniff`, `Referrer-Policy: same-origin` from the `onRequest` hook in `master/src/app.ts`; test `app.test.ts`
   "sends browser security headers on every response, errors included (task 241)". Full CSP with the M4 UI.

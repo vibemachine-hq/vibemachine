@@ -27,6 +27,41 @@ describe('Redactor', () => {
     expect(input.password).toBe('p@ss');
   });
 
+  it('redacts JWTs, PEM keys, 40-hex provider tokens, URL passwords and *_TOKEN= assignments (task 240)', () => {
+    const r = new Redactor();
+    // Fake values with the real shapes (never real credentials).
+    const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0LXVzZXIifQ.c2lnbmF0dXJlLWZha2UtMTIz';
+    const hex = 'a'.repeat(8) + '0123456789abcdef0123456789abcdef';
+    const pem = '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----';
+    const out = r.redactString(
+      [
+        `access ${jwt} end`,
+        `key: ${pem} after`,
+        `Authorization: token ${hex}`,
+        `{"token": "${hex}"}`,
+        `token=${hex}`,
+        'clone https://vibem:s3cr3t-pass@gitea.lan/o/r.git',
+        'GITEA_ADMIN_TOKEN=abcdefgh12345678 next',
+        `commit ${hex} stays`,
+      ].join('\n'),
+    );
+    expect(out).not.toContain(jwt);
+    expect(out).not.toContain('b3BlbnNzaC1rZXktdjEAAAAA');
+    expect(out).not.toContain('s3cr3t-pass');
+    expect(out).not.toContain('abcdefgh12345678');
+    expect(out.split('\n')).toEqual([
+      'access [REDACTED] end',
+      'key: [REDACTED] after',
+      'Authorization: token [REDACTED]',
+      '{"token": "[REDACTED]"}',
+      'token=[REDACTED]',
+      'clone https://vibem:[REDACTED]@gitea.lan/o/r.git',
+      'GITEA_ADMIN_TOKEN=[REDACTED] next',
+      // A plain 40-hex git SHA is not a secret.
+      `commit ${hex} stays`,
+    ]);
+  });
+
   it('handles cycles and errors', () => {
     const r = new Redactor();
     const a: Record<string, unknown> = { token: 'x1234' };

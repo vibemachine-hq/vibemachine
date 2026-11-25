@@ -43,6 +43,15 @@ const SECRET_PATTERNS: RegExp[] = [
   /\bvbm_[A-Za-z0-9_-]{16,}/g, // VibeMachine API tokens (`TOKEN_SECRET_PREFIX`)
   /\bvibem_[A-Za-z0-9_-]{16,}/g, // legacy VibeMachine token shape
   /(\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi,
+  // Task 240: JWTs (Codex/ChatGPT OAuth access and id tokens), PEM private keys, Gitea-style 40-hex tokens next to a
+  // token-ish key or the `token` auth scheme (plain git SHAs elsewhere stay readable), passwords in URLs and
+  // env-style `*_TOKEN=…` assignments.
+  /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+  /(\b(?:token|access_token|password|passwd|secret)["']?\s*[=:]\s*["']?)[0-9a-f]{40}\b/gi,
+  /(\btoken\s+)[0-9a-f]{40}\b/gi,
+  /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+(?=@)/gi,
+  /(\b[A-Z][A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY)\s*=\s*["']?)[^\s'"]{8,}/g,
 ];
 
 /**
