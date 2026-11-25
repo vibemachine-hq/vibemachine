@@ -127,6 +127,15 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `UndoPreview` | actor + range selects, checklist of changes (kind tag, text, time), conflict notice (yellow tint), "Undo n changes" |
 | `ResourceStack` | 12 px bar: total = track, allocatable = dashed edge, requested = orange 45 %, used = teal; editable numeric cells (reserve, allocatable, per-run max) |
 | `GpuRow` | id + model/driver, expose switch, share segmented (exclusive / shared · max N), VRAM stack, assigned run |
+| `ContainerTable` | grouped rows (group header on s2: kind label + count); columns name + ref, node, image, state pill, uptime, CPU/RAM mini meters (44 px, blue/teal), ports (preview links), created_by tag, row actions logs / term / stop·restart / ✕ (24 px buttons); orphaned rows: 3 px accent left edge + 8 % accent tint |
+| `MiniMeter` | 44×5 px inline bar before a mono value, used in dense tables |
+| `ImageLineage` | "base → image" in mono with an accent arrow, `current` pill, digest, node, size, last used, rebuild/delete |
+| `PrunePreview` | dialog: checklist of containers/images/volumes with reason pill or size, "frees ≈ X GB", Prune n items (runs as a Job) |
+| `RunControlBar` | toolbar on s1: Pause/Resume, Stop gracefully, Kill (danger), time used/limit with −30/+30, CPU and RAM range sliders (accent) with "value / max", "all actions audited" |
+| `SteerInput` | composer with accent border, label "Steer · send a note to the running agent", hint "delivered at the next turn — no takeover", Send note |
+| `SteerEvent` | transcript item: accent 1 px border + 3 px left edge, 8 % accent tint, mono header "owner · steer · time", note text |
+| `ProcessTree` | mono table: pid (tx3), indented command (14 px per level, ellipsis), CPU % (yellow when hot), RSS, runtime, kill (small danger button); root process has no kill |
+| `PortRow` | `:port process (purpose)` + Open preview button (tunnel link) or `internal` tag |
 
 Icons: inline stroke SVG (1.8 stroke, round caps), 16 px in nav, 14 px in buttons; lucide-react is fine as source.
 No emoji in UI.
@@ -261,14 +270,28 @@ project tabs gain **Workbench** and **Automations** (`ProjectTabs`). Dense scree
 ## Palette rule (owner 2026-11-24)
 Orange is the brand/accent family; **no purple or violet anywhere** (tokens, charts, illustrations). Orange = "needs you / primary"; status colours stay distinguishable by hue and lightness (blue, yellow, teal, green, red, gray).
 
-## Containers tab (SPEC §17.28, added 2026-11-25, not drawn yet)
+## Containers tab (SPEC §17.28, added 2026-11-25, drawn: `Containers`)
+Drawn as a project tab (`ProjectTabs` gains **Containers** after Workbench): summary line (counts, image/volume
+disk), node filter chips, **Prune…** (primary); `ContainerTable` grouped by kind with group header rows; the orphaned
+test-stack row has an accent left edge, 8 % accent tint and the pill "orphaned · auto-stop in 2h"; `ImageLineage`
+table (base → project image, current pill, digest, node, size, last used, rebuild/delete) and Volumes table (kind tag,
+size, last used). `PrunePreview` dialog via Tweak `prune`. The node page "Docker" variant was not drawn: reuse the same
+table filtered by node plus an "Unmanaged" read-only group (no row actions, gray pill "unmanaged").
 Project → Containers: grouped table by kind (run, test stack, environment, browser, terminal, MCP install) with
 node, image, state pill, uptime, CPU/RAM meters, ports, created_by; row actions logs / terminal / stop / restart /
 remove; orphaned rows flagged with the accent. Below: Images (lineage base → project image, digest, size, last used,
 rebuild / delete) and Volumes (kind, size, last used). Node page gets the same in a "Docker" section, with an
 "Unmanaged" read-only group. Prune buttons open a preview of what will be removed, then run as a Job.
 
-## Run monitor panel (SPEC §17.29, added 2026-11-25, not drawn yet)
+## Run monitor panel (SPEC §17.29, added 2026-11-25, drawn: `RunLive`, `RunLivePhone`)
+Drawn as the run tab **Live** (Transcript · Artifacts · Live · Usage & versions) rather than a narrow side panel:
+`RunControlBar` under the tabs; transcript left with the `SteerEvent` and the owner's audited kill shown as an owner
+tool row (accent diamond), `SteerInput` at the bottom (accent border); right column: `ResourceMeter`s with a request
+marker (2 px accent tick) and "used / request / limit" values, `ProcessTree`, then a 2×2 grid (background jobs,
+listening ports with **Open preview**, child containers with stop + link to Containers, browser session view/close),
+and "Now" (current tool call, subagent pills, open files, disk written). Phone: control card (Pause / Stop / Kill,
+time ±30, CPU/RAM bars), compact process list with kill, ports with Open preview, last steer event, steer input
+pinned above the keyboard.
 Run page right panel (tab "Live" next to Artifacts): process tree (mono, CPU/RSS columns, kill button per row),
 background jobs, listening ports with "Open preview" links, child containers (from the Containers tab), browser
 sessions, current tool call + active subagents, resource meters vs requests/limits. Control bar at the top: Pause /
