@@ -103,6 +103,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     io.err(`${new Date().toISOString()} data dir ${dataDir.root}`);
     const metrics = new MetricsCollector({
       ...(io.env.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: io.env.VIBEM_NODE_ACCOUNTS_DIR } : {}),
+      dataAccountsDir: `${dataDir.root}/accounts`,
       diskUsage: io.diskUsage ?? nodeDiskUsage(dataDir),
     });
     const agent = new NodeAgent({

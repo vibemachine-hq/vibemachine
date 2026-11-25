@@ -1,0 +1,172 @@
+// Account commands (task 41, API.md "Nodes, devices, accounts"): the provider account pool.
+import type { Account } from '@vibem/shared';
+import { UsageError, type Command } from '../command.js';
+import type { Context } from '../context.js';
+import { detail, line, oneLine } from '../output.js';
+import { loadProjectSlugs } from './slugs.js';
+
+const PROVIDERS = ['claude', 'codex'];
+const KINDS = ['subscription', 'api_key'];
+
+function credential(a: Account): string {
+  return a.secret ? `vault ${a.secret}` : 'node login';
+}
+
+function stateLabel(a: Account): string {
+  if (a.state === 'limited' && a.limited_until) return `limited until ${a.limited_until}`;
+  return a.state;
+}
+
+function projectList(ctx: Context): string[] | undefined {
+  const raw = ctx.strs('projects');
+  if (raw.length === 0) return undefined;
+  const list = raw
+    .flatMap((p) => p.split(','))
+    .map((p) => p.trim())
+    .filter(Boolean);
+  // `--projects all` (or an empty value) clears the restriction.
+  return list.length === 1 && list[0] === 'all' ? [] : list;
+}
+
+async function nodeNames(ctx: Context, needed: boolean): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  if (!needed || ctx.json) return names;
+  try {
+    const page = await ctx.call('listNodes', { query: { limit: 500 } as never });
+    for (const n of page.items as { id: string; name: string }[]) names.set(n.id, n.name);
+  } catch {
+    // keep the ids
+  }
+  return names;
+}
+
+export const accountCommands: Command[] = [
+  {
+    path: ['account', 'ls'],
+    summary: 'list accounts in pool order (priority, then name)',
+    list: true,
+    async run(ctx) {
+      await ctx.list(
+        (query) => ctx.call('listAccounts', { query: query as never }),
+        (a) =>
+          line(
+            a.name,
+            a.provider,
+            a.kind,
+            `prio ${a.priority}`,
+            stateLabel(a),
+            credential(a),
+            a.nodes.length ? `${a.nodes.length} node${a.nodes.length === 1 ? '' : 's'}` : '',
+            a.allowed_projects.length ? `${a.allowed_projects.length} projects` : '',
+          ),
+      );
+    },
+  },
+  {
+    path: ['account', 'show'],
+    summary: 'show an account (ULID or name)',
+    args: [{ name: 'account', required: true }],
+    async run(ctx) {
+      const a = await ctx.call('getAccount', { params: { id: ctx.arg('account') as string } });
+      const [slugs, nodes] = await Promise.all([
+        loadProjectSlugs(ctx, a.allowed_projects.length > 0),
+        nodeNames(ctx, a.nodes.length > 0),
+      ]);
+      ctx.print(a, () =>
+        detail([
+          ['account', `${oneLine(a.name)} (${a.id})`],
+          ['provider', `${a.provider} ${a.kind}`],
+          ['credential', credential(a)],
+          ['priority', a.priority],
+          ['state', stateLabel(a)],
+          ['reason', a.state_reason ? oneLine(a.state_reason, 200) : undefined],
+          ['logged in on', a.nodes.length ? a.nodes.map((id) => nodes.get(id) ?? id) : a.secret ? 'any node' : 'none'],
+          ['projects', a.allowed_projects.length ? a.allowed_projects.map((id) => slugs.get(id) ?? id) : 'all'],
+          ['usage 5 h', `${a.usage_windows.five_hour.runs} runs, $${a.usage_windows.five_hour.cost_usd.toFixed(2)}`],
+          ['usage week', `${a.usage_windows.weekly.runs} runs, $${a.usage_windows.weekly.cost_usd.toFixed(2)}`],
+          ['version', a.version],
+        ]),
+      );
+    },
+  },
+  {
+    path: ['account', 'add'],
+    summary:
+      'register an account: --secret NAME for a vault credential (Claude setup-token or API key), ' +
+      'none for a node-local login (Codex device login)',
+    args: [{ name: 'name', required: true }],
+    options: {
+      provider: { type: 'string', value: '<claude|codex>', description: 'provider (required)' },
+      kind: { type: 'string', value: '<subscription|api_key>', description: 'default subscription' },
+      secret: { type: 'string', value: '<NAME>', description: 'vault secret holding the token/key' },
+      priority: { type: 'string', value: '<n>', description: 'pool order, lower first (default 0)' },
+      projects: { type: 'string', multiple: true, value: '<slug,…>', description: 'restrict to projects' },
+    },
+    async run(ctx) {
+      const provider = ctx.str('provider');
+      if (!provider || !PROVIDERS.includes(provider)) {
+        throw new UsageError('--provider claude|codex is required', ctx.command);
+      }
+      const kind = ctx.str('kind') ?? 'subscription';
+      if (!KINDS.includes(kind)) throw new UsageError('--kind must be subscription or api_key', ctx.command);
+      const priority = ctx.int('priority');
+      const projects = projectList(ctx);
+      const a = await ctx.call('createAccount', {
+        body: {
+          name: ctx.arg('name') as string,
+          provider: provider as Account['provider'],
+          kind: kind as Account['kind'],
+          ...(ctx.str('secret') ? { secret: ctx.str('secret') } : {}),
+          ...(priority !== undefined ? { priority } : {}),
+          ...(projects ? { allowed_projects: projects } : {}),
+        },
+      });
+      ctx.print(a, () => [`created account ${a.name} (${a.provider} ${a.kind}, ${credential(a)})`]);
+    },
+  },
+  {
+    path: ['account', 'set'],
+    summary:
+      'change an account: --name, --priority, --projects (all = no restriction), --secret / --no-secret, --state ok',
+    args: [{ name: 'account', required: true }],
+    write: true,
+    options: {
+      name: { type: 'string', value: '<name>', description: 'rename' },
+      priority: { type: 'string', value: '<n>', description: 'pool order, lower first' },
+      projects: { type: 'string', multiple: true, value: '<slug,…|all>', description: 'allowed projects' },
+      secret: { type: 'string', value: '<NAME>', description: 'vault secret holding the token/key' },
+      'no-secret': { type: 'boolean', description: 'switch to a node-local login' },
+      state: { type: 'string', value: 'ok', description: 'back to ok after a re-login (clears limits)' },
+    },
+    async run(ctx) {
+      const state = ctx.str('state');
+      if (state !== undefined && state !== 'ok') throw new UsageError('--state only accepts ok', ctx.command);
+      if (ctx.str('secret') && ctx.flag('no-secret')) {
+        throw new UsageError('--secret and --no-secret exclude each other', ctx.command);
+      }
+      const priority = ctx.int('priority');
+      const projects = projectList(ctx);
+      const body = {
+        ...(ctx.str('name') ? { name: ctx.str('name') } : {}),
+        ...(priority !== undefined ? { priority } : {}),
+        ...(projects ? { allowed_projects: projects } : {}),
+        ...(ctx.str('secret') ? { secret: ctx.str('secret') } : {}),
+        ...(ctx.flag('no-secret') ? { secret: null } : {}),
+        ...(state ? { state: 'ok' as const } : {}),
+      };
+      if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
+      const a = await ctx.call('updateAccount', { params: { id: ctx.arg('account') as string }, body });
+      ctx.print(a, () => [`updated account ${a.name} (v${a.version}, ${stateLabel(a)})`]);
+    },
+  },
+  {
+    path: ['account', 'rm'],
+    summary: 'delete an account (its runs keep running history without it)',
+    args: [{ name: 'account', required: true }],
+    write: true,
+    async run(ctx) {
+      const res = await ctx.call('deleteAccount', { params: { id: ctx.arg('account') as string } });
+      ctx.print(res, () => [`deleted account ${ctx.arg('account') as string}`]);
+    },
+  },
+];

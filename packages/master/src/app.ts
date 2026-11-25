@@ -316,6 +316,7 @@ export async function buildApp({
           db,
           tokens: tokenService,
           now,
+          ...(accountService ? { accounts: accountService } : {}),
           ...(transcriptService ? { transcripts: transcriptService } : {}),
           ...(bus ? { events: bus } : {}),
           ...(secretVault

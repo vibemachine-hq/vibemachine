@@ -3,6 +3,7 @@
  * token), `hello`/`heartbeat` on `/nodes/ws`, protocol version check (incompatible → cordoned) and the
  * `unreachable` sweep (no heartbeat for 60 s). Connected sockets are kept so later tasks can send `run.start` etc.
  */
+import type { AccountService } from '../accounts/index.js';
 import type {
   MasterToNodeMessage,
   NodeCommandResultMessage,
@@ -64,6 +65,8 @@ export interface NodeServiceOptions {
   tokens: TokenService;
   events?: EventBus;
   now?: () => number;
+  /** Account registry: node-local logins from heartbeats (task 41). */
+  accounts?: Pick<AccountService, 'syncNodeLogins'>;
   /** Sweep interval of `start()` (default 10 s). */
   sweepMs?: number;
   unreachableAfterMs?: number;
@@ -679,6 +682,8 @@ export class NodeService {
     if (!node) return;
     const stamped: NodeHeartbeat = { ...heartbeat, at: new Date(this.now()).toISOString() };
     this.repos.nodes.recordHeartbeat(nodeId, stamped);
+    // Node-local account logins (task 41): `accounts/<id>/` on the node → `account.nodes`.
+    if (Array.isArray(heartbeat.accounts)) this.opts.accounts?.syncNodeLogins(nodeId, heartbeat.accounts);
     if (this.disk) {
       const fresh = this.repos.nodes.get(nodeId);
       if (fresh) this.disk.onHeartbeat(fresh, stamped, this.connections.get(nodeId)?.proto ?? 0);

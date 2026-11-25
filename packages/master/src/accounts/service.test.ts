@@ -167,3 +167,22 @@ describe('AccountService state from transcripts', () => {
     expect(mdb.repos.events.list({ type: 'account.state' })).toHaveLength(0);
   });
 });
+
+describe('AccountService.syncNodeLogins (heartbeat accounts)', () => {
+  it('adds and removes the node on node-login accounts matched by id or name; vault accounts untouched', () => {
+    vault.put({ name: 'TOK', value: 'sk-ant-oat01-abcdef' });
+    const pi = node('pi');
+    const byName = svc.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' }, 'owner');
+    const byId = svc.create({ provider: 'claude', name: 'claude-oauth', kind: 'subscription' }, 'owner');
+    const vaultAcc = svc.create({ provider: 'claude', name: 'claude-vault', kind: 'subscription', secret: 'TOK' }, 'o');
+    const changed = svc.syncNodeLogins(pi.id, ['codex/codex-pi', `claude/${byId.id}`, 'claude/claude-vault']);
+    expect(changed.map((a) => a.name).sort()).toEqual(['claude-oauth', 'codex-pi']);
+    expect(svc.load(byName.id).nodes).toEqual([pi.id]);
+    expect(svc.load(vaultAcc.id).nodes).toEqual([]);
+    // Unchanged report → no writes; a provider mismatch does not count.
+    expect(svc.syncNodeLogins(pi.id, ['codex/codex-pi', `claude/${byId.id}`])).toEqual([]);
+    expect(svc.syncNodeLogins(pi.id, ['claude/codex-pi'])).toHaveLength(2);
+    expect(svc.load(byName.id).nodes).toEqual([]);
+    expect(mdb.repos.events.list({ type: 'account.updated' }).length).toBe(4);
+  });
+});

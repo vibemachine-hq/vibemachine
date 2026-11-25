@@ -160,9 +160,11 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   else zone 0, else null), `throttling` (`vcgencmd get_throttled` value, `0x0` = fine; without access to vcgencmd —
   node user not in the `video` group — only the under-voltage bit from the `rpi_volt` hwmon; null off the Pi),
   `docker_ok` (Engine `/_ping` on the socket), `clis` (`claude`, `codex`, `git`, `docker` → first line of
-  `--version`), `accounts` (`<provider>/<name>` for every `~/.config/vibemachine/accounts/<provider>/<name>/` holding
-  the provider's credential file — `$VIBEM_NODE_ACCOUNTS_DIR` — plus `<provider>/default` for the node user's own
-  `~/.claude` / `~/.codex` login; only file existence is checked). CLIs and accounts are re-read every 5 min.
+  `--version`), `accounts` (`<provider>/<account>` for every `<node data>/accounts/<account>/<provider>/` holding the
+  provider's credential file — `<account>` = account ULID or name — plus the legacy
+  `~/.config/vibemachine/accounts/<provider>/<name>/` (`$VIBEM_NODE_ACCOUNTS_DIR`); the node user's own `~/.claude` /
+  `~/.codex` are not reported (never mounted, §17.30; task 41); only file existence is checked). The master keeps
+  `nodes[]` of node-login accounts in sync with this list. CLIs and accounts are re-read every 5 min.
 
 ## 4. Data model (SQLite)
 
@@ -348,8 +350,10 @@ by vendor:product:serial, never by `/dev/sdX`. Projects request devices by label
 ### 4.9 Account
 `id, provider (claude|codex), name, kind (subscription|api_key), nodes[] (where it is logged in), priority,
 state (ok|limited|exhausted|invalid), limited_until, usage windows (5 h / weekly counters from run usage),
-allowed_projects[] (empty = all)`.
-Credentials stay on nodes (mounted volume per account); API keys may be stored in the vault.
+allowed_projects[] (empty = all), secret (vault secret name or null), state_reason`.
+Credentials: either a **vault secret** (Claude `setup-token` or an API key; delivered per session as env over the node
+channel, usable on every node and in parallel) or a **node-local login** in `<node data>/accounts/<id>/` (Codex device
+login; the account is usable only on the nodes in `nodes[]`). Implemented in task 41 (`packages/master/src/accounts`).
 
 ### 4.10 Memory
 `id, project_id, kind (decision|fact|run_summary|state|note), title, body, tags[], task_ids[], source (agent|owner|
@@ -511,7 +515,11 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
 
 ## 9. Accounts and limits
 - Account pool per provider with order. Selection: first `ok` account allowed for the project and logged in on the
-  chosen node. Usage per account tracked from run usage; limits from provider responses.
+  chosen node (vault-backed accounts count as logged in everywhere; a `limited` account whose `limited_until` has
+  passed is usable again). Usage per account tracked from run usage; limits from provider responses: a `limit` event
+  → `limited` until the reported reset (default +1 h when unknown), spend/credits → `exhausted`, a login failure
+  (adapter error `reason: auth`, e.g. "refresh token was already used") → `invalid` + an urgent inbox item; the owner
+  sets the account back to `ok` (`vibem account set <a> --state ok`) after a re-login.
 - Switching: when a run hits a limit, the account becomes `limited_until`; the next run picks the next account
   (same provider first, then fallback provider if policy allows). UI shows each account's state and reset time.
 

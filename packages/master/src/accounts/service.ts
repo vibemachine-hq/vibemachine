@@ -151,6 +151,35 @@ export class AccountService {
     return account.secret !== null || account.nodes.includes(q.nodeId);
   }
 
+  /**
+   * Node-local logins reported by a node's heartbeat (`<provider>/<dir>` for every `<node data>/accounts/<dir>/`
+   * holding the provider's credential file; `<dir>` = account ULID or name): keeps `nodes[]` of node-login accounts in
+   * sync. Vault-backed accounts are not affected. Returns the accounts that changed.
+   */
+  syncNodeLogins(nodeId: string, reported: readonly string[]): Account[] {
+    const seen = new Set(reported);
+    const changed: Account[] = [];
+    for (const account of this.opts.repos.accounts.list()) {
+      if (account.secret) continue;
+      const present = seen.has(`${account.provider}/${account.id}`) || seen.has(`${account.provider}/${account.name}`);
+      const listed = account.nodes.includes(nodeId);
+      if (present === listed) continue;
+      const nodes = present ? [...account.nodes, nodeId] : account.nodes.filter((n) => n !== nodeId);
+      this.atomic(() => {
+        const updated = this.opts.repos.accounts.update(account.id, { nodes })!;
+        this.opts.events?.publish({
+          type: 'account.updated',
+          actor: `node:${nodeId}`,
+          node_id: nodeId,
+          summary: `account ${account.name} ${present ? 'logged in on' : 'no longer logged in on'} node ${nodeId}`,
+          data: { account: updated, fields: ['nodes'] } as unknown as JsonObject,
+        });
+        changed.push(updated);
+      });
+    }
+    return changed;
+  }
+
   /** The first usable account in pool order (priority, then name), or undefined (SPEC §9). */
   select(q: AccountQuery): Account | undefined {
     return this.list({ provider: q.provider }).find((a) => this.usable(a, q));

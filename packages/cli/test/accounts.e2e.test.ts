@@ -1,0 +1,53 @@
+// `vibem account …` (task 41) against a real test master over HTTP.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../src/index.js';
+import { fakeIO } from './io.js';
+import { startTestMaster, type TestMaster } from './master.js';
+
+let m: TestMaster;
+beforeAll(async () => {
+  m = await startTestMaster();
+});
+afterAll(async () => {
+  await m.close();
+});
+
+const run = async (argv: string[], stdin?: string) => {
+  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner }, ...(stdin !== undefined ? { stdin } : {}) });
+  const code = await main(argv, io);
+  return { code, out: io.stdout.join('\n'), err: io.stderr.join('\n') };
+};
+
+describe('vibem account', () => {
+  it('adds vault and node-login accounts, lists, shows, sets and removes them', async () => {
+    expect((await run(['secret', 'set', 'CLAUDE_SETUP_TOKEN'], 'sk-ant-oat01-testtoken\n')).code).toBe(0);
+    const add = await run(['account', 'add', 'claude-main', '--provider', 'claude', '--secret', 'CLAUDE_SETUP_TOKEN']);
+    expect(add).toMatchObject({ code: 0 });
+    expect(add.out).toBe('created account claude-main (claude subscription, vault CLAUDE_SETUP_TOKEN)');
+    expect((await run(['account', 'add', 'codex-pi', '--provider', 'codex', '--priority', '1'])).code).toBe(0);
+    expect((await run(['account', 'add', 'x', '--provider', 'gemini'])).code).toBe(2);
+    const bad = await run(['account', 'add', 'k', '--provider', 'codex', '--kind', 'api_key']);
+    expect(bad.code).toBe(1);
+    expect(bad.err).toMatch(/needs `secret`/);
+
+    const ls = await run(['account', 'ls']);
+    expect(ls.out.split('\n')).toEqual([
+      expect.stringMatching(/^claude-main {2}claude {2}subscription {2}prio 0 {2}ok {2}vault CLAUDE_SETUP_TOKEN$/),
+      expect.stringMatching(/^codex-pi {2}codex {2}subscription {2}prio 1 {2}ok {2}node login$/),
+    ]);
+    const show = await run(['account', 'show', 'codex-pi']);
+    expect(show.out).toMatch(/logged in on: none/);
+    expect(show.out).toMatch(/projects: all/);
+
+    const set = await run(['account', 'set', 'claude-main', '--priority', '3', '--if-version', '1']);
+    expect(set.out).toMatch(/^updated account claude-main \(v2, ok\)$/);
+    expect((await run(['account', 'set', 'claude-main', '--priority', '4', '--if-version', '1'])).code).toBe(1);
+    expect((await run(['account', 'set', 'claude-main', '--state', 'invalid'])).code).toBe(2);
+    expect((await run(['account', 'set', 'claude-main'])).code).toBe(2);
+    expect((await run(['account', 'set', 'claude-main', '--no-secret', '--state', 'ok'])).out).toMatch(/v3, ok/);
+    expect((await run(['account', 'show', 'claude-main'])).out).toMatch(/credential: node login/);
+
+    expect((await run(['account', 'rm', 'codex-pi'])).out).toBe('deleted account codex-pi');
+    expect((await run(['account', 'ls', '--json'])).out).toContain('"claude-main"');
+  });
+});

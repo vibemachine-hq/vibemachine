@@ -1,4 +1,5 @@
 import type { Command } from '../command.js';
+import { accountCommands } from './accounts.js';
 import { adminCommands } from './admin.js';
 import { artifactCommands } from './artifacts.js';
 import { containerActionCommands, containerCommands } from './containers.js';
@@ -27,4 +28,5 @@ export const COMMANDS: readonly Command[] = [
   ...mcpCommands,
   ...artifactCommands,
   ...usageCommands,
+  ...accountCommands,
 ];

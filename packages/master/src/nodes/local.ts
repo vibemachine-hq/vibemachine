@@ -68,6 +68,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
   const joined = opts.nodes.join({ token: join.secret, name, hello });
   const metrics = new MetricsCollector({
     ...(opts.accountsDir ? { accountsDir: opts.accountsDir } : {}),
+    dataAccountsDir: `${opts.dataDir.root}/accounts`,
     ...(opts.probe ? { probe: opts.probe } : {}),
     diskUsage: opts.diskUsage ?? nodeDiskUsage(opts.dataDir),
   });

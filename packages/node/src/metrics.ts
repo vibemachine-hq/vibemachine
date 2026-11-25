@@ -42,9 +42,14 @@ export interface MetricsOptions {
   probe?: MetricsProbe;
   /** Filesystem reported as `disk` (default `/`). */
   root?: string;
-  /** Directory of account credentials: `<dir>/<provider>/<name>/` (default `~/.config/vibemachine/accounts`). */
+  /** Legacy directory of account credentials: `<dir>/<provider>/<name>/` (default `~/.config/vibemachine/accounts`). */
   accountsDir?: string;
-  /** Home whose default provider logins count as accounts `<provider>/default` (default the user's home). */
+  /**
+   * The node data dir's `accounts/` (SPEC §17.30, task 41): `<dir>/<account>/<provider>/<credential file>` is reported
+   * as `<provider>/<account>`; the master maps it to the account's `nodes[]`.
+   */
+  dataAccountsDir?: string;
+  /** Home of the legacy default (`~/.config/vibemachine/accounts`). */
   home?: string;
   /** How long CLI versions and accounts are cached (default 5 min). */
   slowEveryMs?: number;
@@ -64,7 +69,6 @@ export const CREDENTIAL_FILES: Record<string, string[]> = {
   claude: ['.credentials.json', '.claude/.credentials.json'],
   codex: ['auth.json', '.codex/auth.json'],
 };
-const DEFAULT_LOGINS: Record<string, string> = { claude: '.claude/.credentials.json', codex: '.codex/auth.json' };
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
@@ -269,8 +273,9 @@ export class MetricsCollector {
   }
 
   /**
-   * Logged-in accounts as `<provider>/<name>`: every `<accountsDir>/<provider>/<name>/` holding the provider's
-   * credential file, plus `<provider>/default` for the login in the node user's home (`~/.claude`, `~/.codex`).
+   * Logged-in accounts as `<provider>/<name>`: every `<dataAccountsDir>/<account>/<provider>/` and legacy
+   * `<accountsDir>/<provider>/<name>/` holding the provider's credential file. The node user's own `~/.claude` /
+   * `~/.codex` are not accounts (they are never mounted into sessions, SPEC §17.30).
    */
   private async accounts(): Promise<string[]> {
     const home = this.opts.home ?? homedir();
@@ -280,18 +285,23 @@ export class MetricsCollector {
         (names) => names.includes(path.split('/').pop()!),
         () => false,
       );
+    const hasLogin = async (path: string, provider: string) => {
+      for (const f of CREDENTIAL_FILES[provider] ?? []) if (await exists(join(path, f))) return true;
+      return false;
+    };
     const found: string[] = [];
-    for (const [provider, files] of Object.entries(CREDENTIAL_FILES)) {
-      if (await exists(join(home, DEFAULT_LOGINS[provider]!))) found.push(`${provider}/default`);
-      const names = await this.probe.readdir(join(dir, provider)).catch(() => [] as string[]);
-      for (const name of names.sort()) {
-        for (const f of files) {
-          if (await exists(join(dir, provider, name, f))) {
-            found.push(`${provider}/${name}`);
-            break;
-          }
+    if (this.opts.dataAccountsDir) {
+      const ids = await this.probe.readdir(this.opts.dataAccountsDir).catch(() => [] as string[]);
+      for (const id of ids.sort()) {
+        for (const provider of Object.keys(CREDENTIAL_FILES)) {
+          if (await hasLogin(join(this.opts.dataAccountsDir, id, provider), provider)) found.push(`${provider}/${id}`);
         }
       }
+    }
+    for (const provider of Object.keys(CREDENTIAL_FILES)) {
+      const names = await this.probe.readdir(join(dir, provider)).catch(() => [] as string[]);
+      for (const name of names.sort())
+        if (await hasLogin(join(dir, provider, name), provider)) found.push(`${provider}/${name}`);
     }
     return [...new Set(found)];
   }

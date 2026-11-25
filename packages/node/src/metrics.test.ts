@@ -52,6 +52,10 @@ describe('MetricsCollector (task 31)', () => {
         '/home/n/.config/vibemachine/accounts/claude/work/.credentials.json': '{}',
         '/home/n/.config/vibemachine/accounts/claude/empty/README': '',
         '/home/n/.config/vibemachine/accounts/codex/main/auth.json': '{}',
+        // Node data dir logins (task 41): accounts/<account>/<provider>/<credential file>.
+        '/data/accounts/codex-pi/codex/auth.json': '{}',
+        '/data/accounts/01M86FZHSRF01VPGYT0000000A/claude/.credentials.json': '{}',
+        '/data/accounts/half/codex/config.toml': '',
       },
       commands: {
         'vcgencmd get_throttled': 'throttled=0x50000\n',
@@ -65,7 +69,12 @@ describe('MetricsCollector (task 31)', () => {
       ],
       docker: true,
     });
-    const c = new MetricsCollector({ probe, home: '/home/n', now: () => Date.parse('2026-11-25T10:00:00Z') });
+    const c = new MetricsCollector({
+      probe,
+      home: '/home/n',
+      dataAccountsDir: '/data/accounts',
+      now: () => Date.parse('2026-11-25T10:00:00Z'),
+    });
     const hb = await c.collect();
     expect(hb).toEqual({
       at: '2026-11-25T10:00:00.000Z',
@@ -79,7 +88,8 @@ describe('MetricsCollector (task 31)', () => {
       running_runs: [],
       docker_ok: true,
       clis: { claude: '2.1.325 (Claude Code)', codex: 'codex-cli 0.163.0', git: 'git version 2.39.5' },
-      accounts: ['claude/default', 'claude/work', 'codex/main'],
+      // The node user's own ~/.claude is not an account (never mounted, SPEC §17.30).
+      accounts: ['claude/01M86FZHSRF01VPGYT0000000A', 'codex/codex-pi', 'claude/work', 'codex/main'],
     });
   });
 
