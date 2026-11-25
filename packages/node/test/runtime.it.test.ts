@@ -108,6 +108,30 @@ describe.skipIf(!enabled)('DockerRuntime against Docker (task 36)', () => {
     await orphan.wait();
     await keep.stop(500);
   }, 60_000);
+  it('drops all capabilities (root keeps a minimal set) and refuses host/container network modes (task 236)', async () => {
+    const capEff = ['sh', '-c', 'grep CapEff /proc/self/status | tr -d "\\t"; sleep 1'];
+    const user = await rt.start(base('K', capEff, { network: 'none' }));
+    const userInspect = JSON.parse(execFileSync('docker', ['inspect', user.id], { encoding: 'utf8' }))[0];
+    expect(userInspect.HostConfig.CapDrop).toEqual(['ALL']);
+    expect(userInspect.HostConfig.CapAdd ?? null).toBeNull();
+    const [userOut] = await Promise.all([collect(user), user.wait()]);
+    expect(userOut).toEqual(['CapEff:0000000000000000']);
+
+    const root = await rt.start(base('L', capEff, { network: 'none', user: '0:0' }));
+    const rootInspect = JSON.parse(execFileSync('docker', ['inspect', root.id], { encoding: 'utf8' }))[0];
+    expect(rootInspect.HostConfig.CapDrop).toEqual(['ALL']);
+    expect([...rootInspect.HostConfig.CapAdd].sort()).toEqual(
+      ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'SETGID', 'SETUID'].sort(),
+    );
+    const [rootOut] = await Promise.all([collect(root), root.wait()]);
+    // CHOWN|DAC_OVERRIDE|FOWNER|FSETID|KILL|SETGID|SETUID = bits 0,1,3,4,5,6,7 = 0xfb; no NET_RAW, SYS_*, MKNOD.
+    expect(rootOut).toEqual(['CapEff:00000000000000fb']);
+
+    for (const network of ['host', `container:${user.id}`, 'some-other-net']) {
+      await expect(rt.start(base('M', ['true'], { network }))).rejects.toThrow(/network/);
+    }
+  }, 60_000);
+
   it('restricted egress: only allowed hosts through the sidecar, no direct route, all removed after the run (task 178)', async () => {
     const gateway = JSON.parse(execFileSync('docker', ['network', 'inspect', 'bridge'], { encoding: 'utf8' }))[0].IPAM
       .Config[0].Gateway as string;
