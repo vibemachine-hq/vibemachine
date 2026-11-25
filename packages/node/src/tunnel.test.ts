@@ -1,19 +1,18 @@
 // Node tunnel handler (task 158): stream limit, unknown targets, idle timeout, abort on disconnect.
-import { TUNNEL_MAX_STREAMS, type NodeToMasterMessage } from '@vibem/shared';
+import { TUNNEL_MAX_STREAMS, type NodeToMasterMessage, type TunnelOpenMessage } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { TunnelHandler } from './tunnel.js';
 
-const open = (id: string) =>
-  ({
-    type: 'tunnel.open',
-    stream_id: id,
-    run_id: '01JRUN00000000000000000000',
-    port: 3000,
-    kind: 'http',
-    method: 'GET',
-    path: '/',
-    headers: [],
-  }) as const;
+const open = (id: string): TunnelOpenMessage => ({
+  type: 'tunnel.open',
+  stream_id: id,
+  run_id: '01JRUN00000000000000000000',
+  port: 3000,
+  kind: 'http',
+  method: 'GET',
+  path: '/',
+  headers: [],
+});
 
 describe('TunnelHandler', () => {
   it(`refuses more than ${TUNNEL_MAX_STREAMS} streams and reports unknown targets`, async () => {

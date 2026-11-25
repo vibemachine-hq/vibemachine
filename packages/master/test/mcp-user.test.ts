@@ -141,7 +141,10 @@ describe('owner-defined MCP servers (task 136)', () => {
     expect(b.body.disabled).toEqual(['alpha-db']);
     await call('PATCH', '/mcp/context7', { enabled: false });
     expect((await call<ProjectMcp>('GET', '/projects/alpha/mcp?mode=dev')).body.disabled).toEqual(['context7']);
-    const filtered = await call<{ items: McpServer[] }>('GET', `/mcp?filter[scope]=project&filter[project_id]=${alpha.id}`);
+    const filtered = await call<{ items: McpServer[] }>(
+      'GET',
+      `/mcp?filter[scope]=project&filter[project_id]=${alpha.id}`,
+    );
     expect(filtered.body.items.map((m) => m.name)).toEqual(['alpha-db']);
   });
 

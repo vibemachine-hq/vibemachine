@@ -294,7 +294,10 @@ export type TunnelEndMessage = z.infer<typeof TunnelEndMessage>;
 export const TunnelAckMessage = z.object({
   type: z.literal('tunnel.ack'),
   stream_id: StreamId,
-  bytes: z.int().min(1).max(TUNNEL_WINDOW * 4),
+  bytes: z
+    .int()
+    .min(1)
+    .max(TUNNEL_WINDOW * 4),
 });
 export type TunnelAckMessage = z.infer<typeof TunnelAckMessage>;
 
