@@ -374,9 +374,13 @@ export class TaskService {
     const aliases = new Map<string, string>();
     const results: TaskBulkResult['results'] = [];
     // Dependencies on aliases created later in the request are applied after all ops (forward references).
-    const pending = new Set(ops.flatMap((op) => (op.op === 'create' && op.ref ? [op.ref] : [])));
+    const allRefs = new Set(ops.flatMap((op) => (op.op === 'create' && op.ref ? [op.ref] : [])));
+    const pending = new Set(allRefs);
     const deferred: { index: number; taskId: string; refs: string[] }[] = [];
     const seenRefs = new Set<string>();
+    // Aliases each successful create op asked for (depends_on/parent_id) — if one of them is rolled back later, the
+    // requested relation is gone, so that op fails too (task 186).
+    const created: { index: number; taskId: string; ref?: string; uses: string[] }[] = [];
     ops.forEach((op, index) => {
       try {
         const confine = (projectId: string) => {
@@ -409,6 +413,8 @@ export class TaskService {
               pending.delete(op.ref);
             }
             if (later.length > 0) deferred.push({ index, taskId: task.id, refs: later });
+            const uses = [...deps, ...(op.task.parent_id ? [op.task.parent_id] : [])].filter((d) => allRefs.has(d));
+            created.push({ index, taskId: task.id, ...(op.ref ? { ref: op.ref } : {}), uses });
             break;
           }
           case 'update':
@@ -427,6 +433,7 @@ export class TaskService {
         results.push({ index, ok: false, error: { code: err.code, message: err.message } });
       }
     });
+    const rolledBack = new Set<number>();
     for (const d of deferred) {
       const result = results[d.index];
       const task = this.repos.tasks.get(d.taskId);
@@ -439,7 +446,37 @@ export class TaskService {
         // A failed op leaves nothing behind (task 128): roll the create back so a client can retry failed ops.
         this.delete(task, who);
         results[d.index] = { index: d.index, ok: false, error: { code: err.code, message: err.message } };
+        rolledBack.add(d.index);
       }
+    }
+    // Cascade: a create op whose requested alias dependency/parent was rolled back fails as well (to a fixpoint).
+    const failedRefs = new Set<string>();
+    for (let changed = rolledBack.size > 0; changed;) {
+      changed = false;
+      for (const c of created) {
+        if (c.ref && results[c.index]?.ok === false) failedRefs.add(c.ref);
+      }
+      for (const c of created) {
+        const lost = c.uses.find((u) => failedRefs.has(u));
+        if (!results[c.index]?.ok || lost === undefined) continue;
+        const task = this.repos.tasks.get(c.taskId);
+        if (task) this.delete(task, who);
+        results[c.index] = {
+          index: c.index,
+          ok: false,
+          error: { code: 'dependency_failed', message: `the op creating ${lost.slice(0, 64)} failed` },
+        };
+        changed = true;
+      }
+    }
+    // Rollbacks changed other tasks (depends_on, parent): report every ok task as stored now.
+    if (rolledBack.size > 0) {
+      results.forEach((r, i) => {
+        if (r.ok && r.task) {
+          const now = this.repos.tasks.get(r.task.id);
+          if (now) results[i] = { ...r, task: now };
+        }
+      });
     }
     return { results };
   }

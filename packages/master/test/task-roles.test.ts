@@ -113,10 +113,11 @@ describe('bulk op atomicity (task 128)', () => {
     const r = await call<TaskBulkResult>('POST', '/tasks/bulk', { ops });
     expect(r.status).toBe(200);
     const failed = r.body.results.filter((x) => !x.ok);
-    expect(failed).toHaveLength(1);
+    // c1 fails on the cycle; c2 asked for c1, which was rolled back → dependency_failed (task 186).
+    expect(failed).toHaveLength(2);
     const list = (await call<{ items: Task[] }>('GET', '/projects/sync-music/tasks')).body.items;
-    // A failed op must leave nothing behind (or report ok: true with the dependency error as a warning).
-    expect(list).toHaveLength(1);
+    // A failed op must leave nothing behind.
+    expect(list).toHaveLength(0);
   });
 
   it('a duplicate ref alias in one request is rejected', async () => {
@@ -128,18 +129,35 @@ describe('bulk op atomicity (task 128)', () => {
     expect(r.status === 400 || r.body.results[1]?.ok === false).toBe(true);
   });
 
-  // task 186 (testing session 2026-11-25, 7): the ok op's result still lists the dependency on the task that was
-  // deleted again when its own deferred dependency failed; the stored task has `depends_on: []`.
-  it.fails('results of ok ops reflect the final state after failed ops were rolled back (task 186)', async () => {
+  // task 186 (testing session 2026-11-25, 7): the ok op's result still listed the dependency on the task that was
+  // deleted again when its own deferred dependency failed. Now an op that asked for a rolled-back alias fails too
+  // (`dependency_failed`) and every remaining ok result is re-read after the rollbacks.
+  it('results of ok ops reflect the final state after failed ops were rolled back (task 186)', async () => {
+    const existing = await add({ title: 'existing' });
     const ops = [
+      { op: 'create', project_id: project.id, task: { title: 'independent' } },
       { op: 'create', project_id: project.id, ref: 'C1', task: { title: 'c1', depends_on: ['C2'] } },
       { op: 'create', project_id: project.id, ref: 'C2', task: { title: 'c2', depends_on: ['C1'] } },
+      { op: 'create', project_id: project.id, ref: 'C3', task: { title: 'c3', depends_on: ['C2'] } },
+      { op: 'update', id: existing.key, patch: { depends_on: ['C1'] } },
     ];
     const r = await call<TaskBulkResult>('POST', '/tasks/bulk', { ops });
-    const ok = r.body.results.find((x) => x.ok)?.task;
-    expect(ok).toBeDefined();
-    const stored = (await call<Task>('GET', `/tasks/${ok!.key}`)).body;
-    expect(ok!.depends_on).toEqual(stored.depends_on);
+    expect(r.status).toBe(200);
+    const [ind, c1, c2, c3, upd] = r.body.results;
+    expect(ind?.ok).toBe(true);
+    expect(c1?.ok).toBe(false);
+    expect(c2).toMatchObject({ ok: false, error: { code: 'dependency_failed' } });
+    expect(c3).toMatchObject({ ok: false, error: { code: 'dependency_failed' } });
+    expect(upd?.ok).toBe(true);
+    for (const res of r.body.results) {
+      if (!res.ok || !res.task) continue;
+      const stored = (await call<Task>('GET', `/tasks/${res.task.key}`)).body;
+      expect(res.task.depends_on).toEqual(stored.depends_on);
+    }
+    const list = (await call<{ items: Task[] }>('GET', '/projects/sync-music/tasks')).body.items ?? [];
+    expect(list.map((t) => t.title)).not.toEqual(expect.arrayContaining(['c1']));
+    expect(list.map((t) => t.title)).not.toEqual(expect.arrayContaining(['c2']));
+    expect(list.map((t) => t.title)).not.toEqual(expect.arrayContaining(['c3']));
   });
 });
 

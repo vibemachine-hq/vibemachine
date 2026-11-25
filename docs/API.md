@@ -89,7 +89,9 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 - `POST /tasks/bulk` (≤ 1000 ops): ops run in order and independently (`results[i].ok`, `error.code`); a create op
   may carry `ref` (alias, e.g. an external id) that other ops in the request use as `id`, `depends_on` or
   `parent_id`; dependencies on aliases created later are applied after all ops — if they fail, the created task is
-  deleted again and the op reports `ok: false` (a failed op never leaves a task behind). A `ref` repeated in one
+  deleted again and the op reports `ok: false` (a failed op never leaves a task behind); a create op that asked for
+  a rolled-back alias (`depends_on`/`parent_id`) is rolled back too with `dependency_failed`, and every remaining
+  ok result shows the task as stored after the rollbacks. A `ref` repeated in one
   request → that op fails with `validation_failed`. Project controllers only reach their
   project (others → `not_found` per op).
 
