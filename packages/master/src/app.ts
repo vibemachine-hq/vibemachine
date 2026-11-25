@@ -29,6 +29,7 @@ import { registerRepoRoutes } from './api/repos.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { AccountService } from './accounts/index.js';
+import { RunService } from './runs/index.js';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { InboxService } from './inbox/index.js';
@@ -367,6 +368,17 @@ export async function buildApp({
         })
       : undefined;
   if (nodeService) nodeService.orphans = orphans;
+  // Manual runs (task 267); the node dispatcher arrives with task 268.
+  const runService = db
+    ? new RunService({
+        db,
+        repos: db.repos,
+        now,
+        ...(accountService ? { accounts: accountService } : {}),
+        ...(bus ? { events: bus } : {}),
+        ...(nodeService ? { connectedNodes: () => nodeService.connectedNodes() } : {}),
+      })
+    : undefined;
   if (nodeService && mcpService) mcpService.nodes = nodeService;
   if (nodeService && db && jobs) {
     // `docker.prune` (task 247): removals go through the same authorised, audited path as manual actions.
@@ -459,7 +471,8 @@ export async function buildApp({
           sessions: previewSessions,
         });
       }
-      if (db && transcriptService) registerRunRoutes(api, { repos: db.repos }, transcriptService, nodeService);
+      if (db && transcriptService)
+        registerRunRoutes(api, { repos: db.repos }, transcriptService, nodeService, runService);
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);
       if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService);
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);

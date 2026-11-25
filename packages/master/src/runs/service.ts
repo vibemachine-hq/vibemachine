@@ -1,0 +1,243 @@
+import {
+  resolveConfig,
+  type ConfigOverrides,
+  type JsonObject,
+  type Node,
+  type Project,
+  type Provider,
+  type Run,
+  type RunListQuery,
+  type RunStart,
+  type WorkMode,
+} from '@vibem/shared';
+import type { AccountService } from '../accounts/index.js';
+import type { MasterDatabase, Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+
+/** Statuses after which a run is over (no stop, no dispatch). */
+export const ENDED_RUN_STATUSES: ReadonlySet<Run['status']> = new Set([
+  'succeeded',
+  'failed',
+  'stopped',
+  'lost',
+  'yielded',
+  'limited',
+]);
+
+/**
+ * Hands runs to their node (task 268: `run.start`/`run.stop` over the node channel). Without one, started runs stay
+ * `queued` with their node and account assigned.
+ */
+export interface RunDispatcher {
+  /** Sends the run to its node; a rejection marks the run `failed` with the message as reason. */
+  start(run: Run): Promise<void>;
+  /** Asks the node to stop the run's session; the node reports the exit. False = the node is not reachable. */
+  stop(run: Run, reason: string): Promise<boolean>;
+}
+
+export interface RunServiceOptions {
+  db: Pick<MasterDatabase, 'transaction'>;
+  repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'>;
+  accounts?: Pick<AccountService, 'select'>;
+  events?: EventBus;
+  /** Nodes with a live channel (default: every `ready` node). */
+  connectedNodes?: () => Node[];
+  dispatcher?: RunDispatcher;
+  now?: () => number;
+  log?: (msg: string, data?: Record<string, unknown>) => void;
+}
+
+/**
+ * Manual runs (SPEC §4.6, API.md "Runs"; task 267, part 1 of 42): start = a `queued` run with mode, provider/model/effort
+ * from the project's effective config, the chosen node and account, handed to the dispatcher; stop; list/show.
+ * Placement here is the manual-start subset of SPEC §8: an explicit node, else the first ready, connected node that
+ * accepts runs (disk) and has a usable account for the provider.
+ */
+export class RunService {
+  private dispatcher: RunDispatcher | undefined;
+  private readonly now: () => number;
+
+  constructor(private readonly opts: RunServiceOptions) {
+    this.dispatcher = opts.dispatcher;
+    this.now = opts.now ?? Date.now;
+  }
+
+  /** Late binding: the node channel is built after the service (task 268). */
+  setDispatcher(dispatcher: RunDispatcher): void {
+    this.dispatcher = dispatcher;
+  }
+
+  private atomic<T>(fn: () => T): T {
+    return this.opts.events
+      ? this.opts.events.atomic(() => this.opts.db.transaction(fn))
+      : this.opts.db.transaction(fn);
+  }
+
+  /** Runs matching the query, newest first; `restrictTo` = the caller's project confinement. */
+  list(query: Pick<RunListQuery, 'project' | 'node' | 'status' | 'mode' | 'since'>, restrictTo: string | null): Run[] {
+    const { repos } = this.opts;
+    let projectId: string | undefined;
+    if (query.project) {
+      const p = repos.projects.resolve(query.project);
+      if (!p) throw HttpError.notFound('project not found');
+      projectId = p.id;
+    }
+    if (restrictTo !== null) {
+      if (projectId && projectId !== restrictTo) {
+        throw new HttpError(403, 'forbidden', 'this token is confined to another project');
+      }
+      projectId = restrictTo;
+    }
+    let nodeId: string | undefined;
+    if (query.node) {
+      const n = repos.nodes.get(query.node) ?? repos.nodes.getByName(query.node);
+      if (!n) throw HttpError.notFound('node not found');
+      nodeId = n.id;
+    }
+    return repos.runs.list({
+      ...(projectId ? { project_id: projectId } : {}),
+      ...(nodeId ? { node_id: nodeId } : {}),
+      ...(query.status ? { status: query.status } : {}),
+      ...(query.mode ? { mode: query.mode } : {}),
+      ...(query.since ? { since: query.since } : {}),
+    } as never) as Run[];
+  }
+
+  load(id: string): Run {
+    const run = this.opts.repos.runs.get(id);
+    if (!run) throw HttpError.notFound('run not found');
+    return run as Run;
+  }
+
+  /** `POST /projects/:id/runs`: creates the run (queued), then dispatches it. */
+  async start(project: Project, body: RunStart, actor: string): Promise<Run> {
+    if (project.status !== 'active') {
+      throw HttpError.conflict(`project ${project.slug} is ${project.status}; resume it before starting runs`);
+    }
+    const mode: WorkMode = body.mode ?? 'dev';
+    const config = resolveConfig({
+      global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
+      project: project.config_overrides as ConfigOverrides,
+    }).config;
+    const profile = config.modes[mode];
+    const taskIds: string[] = [];
+    if (body.task) {
+      const task = this.opts.repos.tasks.resolve(body.task);
+      if (!task || task.project_id !== project.id) throw HttpError.notFound(`task not found in ${project.slug}`);
+      taskIds.push(task.id);
+    }
+    const { node, account } = this.place(project, profile.provider, body.node);
+    const asRoot = config.run_as[mode] === 'root';
+    const run = this.atomic(() => {
+      const created = this.opts.repos.runs.create({
+        project_id: project.id,
+        mode,
+        node_id: node.id,
+        account_id: account?.id ?? null,
+        provider: profile.provider,
+        model: profile.model,
+        effort: profile.effort,
+        task_ids: taskIds,
+        as_root: asRoot,
+      }) as Run;
+      this.opts.events?.publish({
+        type: 'run.queued',
+        actor,
+        project_id: project.id,
+        run_id: created.id,
+        node_id: node.id,
+        summary:
+          `${mode} run queued on ${node.name} (${profile.provider} ${profile.model}` +
+          `${account ? `, account ${account.name}` : ''}${asRoot ? ', as root' : ''})`,
+        data: { run: created } as unknown as JsonObject,
+      });
+      return created;
+    });
+    if (this.dispatcher) {
+      try {
+        await this.dispatcher.start(run);
+      } catch (err) {
+        return this.end(
+          run,
+          'failed',
+          `dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+          'system',
+        );
+      }
+    }
+    return this.load(run.id);
+  }
+
+  /**
+   * `POST /runs/:id/stop`: a queued run (or one whose node cannot be reached) ends `stopped` at once; an active run is
+   * stopped by its node, which reports the exit (the run keeps its status until then; `reason` records the request).
+   */
+  async stop(run: Run, actor: string): Promise<Run> {
+    if (ENDED_RUN_STATUSES.has(run.status)) throw HttpError.conflict(`run ${run.id} already ended (${run.status})`);
+    const reason = `stopped by ${actor}`;
+    if (run.status === 'queued' || !this.dispatcher) return this.end(run, 'stopped', reason, actor);
+    const delivered = await this.dispatcher.stop(run, reason).catch(() => false);
+    if (!delivered) return this.end(run, 'stopped', `${reason} (node unreachable)`, actor);
+    return this.opts.repos.runs.update(run.id, { reason }) as Run;
+  }
+
+  /** Ends a run with `status` and publishes `run.ended`. */
+  end(run: Run, status: Run['status'], reason: string, actor: string): Run {
+    return this.atomic(() => {
+      const ended = this.opts.repos.runs.update(run.id, {
+        status,
+        reason,
+        ended_at: new Date(this.now()).toISOString(),
+      }) as Run;
+      this.opts.events?.publish({
+        type: 'run.ended',
+        actor,
+        project_id: run.project_id,
+        run_id: run.id,
+        ...(run.node_id ? { node_id: run.node_id } : {}),
+        summary: `run ${status}: ${reason}`,
+        data: { run: ended, reason } as unknown as JsonObject,
+      });
+      return ended;
+    });
+  }
+
+  /** Node and account for a manual run; 409 with the reasons when nothing fits. */
+  private place(
+    project: Project,
+    provider: Provider,
+    nodeRef: string | undefined,
+  ): { node: Node; account: ReturnType<AccountService['select']> } {
+    const { repos } = this.opts;
+    const connected = new Set(
+      (this.opts.connectedNodes?.() ?? repos.nodes.list().filter((n) => n.status === 'ready')).map((n) => n.id),
+    );
+    let candidates: Node[];
+    if (nodeRef) {
+      const node = repos.nodes.get(nodeRef) ?? repos.nodes.getByName(nodeRef);
+      if (!node) throw HttpError.notFound('node not found');
+      candidates = [node];
+    } else {
+      candidates = repos.nodes.list().sort((a, b) => a.name.localeCompare(b.name));
+    }
+    const refused: string[] = [];
+    for (const node of candidates) {
+      if (node.status !== 'ready') refused.push(`${node.name}: ${node.status}`);
+      else if (!connected.has(node.id)) refused.push(`${node.name}: not connected`);
+      else if (!node.effective_resources.disk.accepting_runs) refused.push(`${node.name}: not accepting runs (disk)`);
+      else if (!this.opts.accounts) return { node, account: undefined };
+      else {
+        const account = this.opts.accounts.select({ provider, projectId: project.id, nodeId: node.id });
+        if (account) return { node, account };
+        refused.push(`${node.name}: no usable ${provider} account`);
+      }
+    }
+    throw new HttpError(
+      409,
+      'conflict',
+      refused.length ? `no node can take the run: ${refused.join('; ')}` : 'no nodes have joined this master',
+      { reason: 'no_placement', nodes: refused },
+    );
+  }
+}

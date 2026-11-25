@@ -1,0 +1,163 @@
+// Manual runs (task 267): start → queued run with config profile, placement, account; stop; dispatcher.
+import { randomBytes } from 'node:crypto';
+import type { Node, Project, Run } from '@vibem/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import { AccountService } from '../accounts/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { SecretVault } from '../secrets/vault.js';
+import { RunService, type RunDispatcher } from './service.js';
+
+let mdb: MasterDatabase;
+let events: EventBus;
+let accounts: AccountService;
+let project: Project;
+let connected: Set<string>;
+let svc: RunService;
+
+const node = (name: string, status: Node['status'] = 'ready') => {
+  const n = mdb.repos.nodes.create({ name, url: `http://${name}`, arch: 'arm64' } as never);
+  return mdb.repos.nodes.update(n.id, { status })!;
+};
+
+beforeEach(() => {
+  mdb = memoryDb();
+  events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+  const vault = new SecretVault({ repos: mdb.repos, key: randomBytes(32) });
+  vault.put({ name: 'CLAUDE_SETUP_TOKEN', value: 'sk-ant-oat01-abcdef' });
+  accounts = new AccountService({ db: mdb, repos: mdb.repos, vault, events });
+  project = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+  connected = new Set();
+  svc = new RunService({
+    db: mdb,
+    repos: mdb.repos,
+    accounts,
+    events,
+    connectedNodes: () => mdb.repos.nodes.list().filter((n) => connected.has(n.id)),
+  });
+});
+afterEach(() => mdb.close());
+
+describe('RunService.start', () => {
+  it('refuses when no node fits and says why per node', async () => {
+    await expect(svc.start(project, {}, 'owner')).rejects.toThrow(/no nodes have joined/);
+    const pi = node('pi');
+    node('old', 'cordoned');
+    await expect(svc.start(project, {}, 'owner')).rejects.toThrow(/old: cordoned; pi: not connected/);
+    connected.add(pi.id);
+    await expect(svc.start(project, {}, 'owner')).rejects.toThrow(/pi: no usable claude account/);
+    expect(mdb.repos.runs.list()).toHaveLength(0);
+  });
+
+  it('creates a queued run with the mode profile, task, node and the first usable account', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    const acc = accounts.create(
+      { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    const task = mdb.repos.tasks.create({ project_id: project.id, title: 'Do it' } as never);
+    const run = await svc.start(project, { mode: 'test', task: task.key }, 'owner');
+    expect(run).toMatchObject({
+      status: 'queued',
+      mode: 'test',
+      provider: 'claude',
+      model: 'claude-sonnet-5-5',
+      effort: 'low',
+      node_id: pi.id,
+      account_id: acc.id,
+      task_ids: [task.id],
+      as_root: false,
+    });
+    const [ev] = mdb.repos.events.list({ type: 'run.queued' });
+    expect(ev?.summary).toBe('test run queued on pi (claude claude-sonnet-5-5, account claude-main)');
+    await expect(svc.start(project, { task: 'NOPE-1' }, 'owner')).rejects.toThrow(/task not found/);
+    await expect(svc.start(project, { node: 'x86' }, 'owner')).rejects.toThrow(/node not found/);
+  });
+
+  it('honours project config (provider/model, run_as root) and project status', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    accounts.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' }, 'owner');
+    mdb.repos.accounts.update(accounts.load('codex-pi').id, { nodes: [pi.id] });
+    mdb.repos.projects.update(project.id, {
+      config_overrides: {
+        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+        run_as: { dev: 'root' },
+      },
+    } as never);
+    const p = mdb.repos.projects.get(project.id)!;
+    const run = await svc.start(p, {}, 'owner');
+    expect(run).toMatchObject({ provider: 'codex', model: 'gpt-6-luna', as_root: true });
+    mdb.repos.projects.update(project.id, { status: 'paused' } as never);
+    await expect(svc.start(mdb.repos.projects.get(project.id)!, {}, 'owner')).rejects.toThrow(/is paused/);
+  });
+
+  it('hands the run to the dispatcher; a dispatch failure ends it failed', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    accounts.create({ provider: 'claude', name: 'c', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'o');
+    const started: Run[] = [];
+    let fail = false;
+    const dispatcher: RunDispatcher = {
+      start: (run) => {
+        started.push(run);
+        return fail ? Promise.reject(new Error('node went away')) : Promise.resolve();
+      },
+      stop: () => Promise.resolve(true),
+    };
+    svc.setDispatcher(dispatcher);
+    const ok = await svc.start(project, {}, 'owner');
+    expect(started.map((r) => r.id)).toEqual([ok.id]);
+    fail = true;
+    const bad = await svc.start(project, {}, 'owner');
+    expect(bad).toMatchObject({ status: 'failed', reason: 'dispatch failed: node went away' });
+    expect(bad.ended_at).not.toBeNull();
+  });
+});
+
+describe('RunService.stop and list', () => {
+  it('stops queued runs at once, asks the node for active ones, refuses ended runs', async () => {
+    const pi = node('pi');
+    const mk = (status: Run['status']) =>
+      mdb.repos.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        node_id: pi.id,
+        status,
+      }) as Run;
+    const queued = mk('queued');
+    expect(await svc.stop(queued, 'owner')).toMatchObject({ status: 'stopped', reason: 'stopped by owner' });
+    expect(mdb.repos.events.list({ type: 'run.ended' })).toHaveLength(1);
+    await expect(svc.stop(svc.load(queued.id), 'owner')).rejects.toThrow(/already ended/);
+
+    const stops: string[] = [];
+    let reachable = true;
+    svc.setDispatcher({
+      start: () => Promise.resolve(),
+      stop: (run, reason) => {
+        stops.push(`${run.id}:${reason}`);
+        return Promise.resolve(reachable);
+      },
+    });
+    const running = mk('running');
+    expect(await svc.stop(running, 'owner')).toMatchObject({ status: 'running', reason: 'stopped by owner' });
+    expect(stops).toEqual([`${running.id}:stopped by owner`]);
+    reachable = false;
+    const lost = mk('running');
+    expect(await svc.stop(lost, 'owner')).toMatchObject({
+      status: 'stopped',
+      reason: 'stopped by owner (node unreachable)',
+    });
+
+    expect(svc.list({ status: 'running' }, null).map((r) => r.id)).toEqual([running.id]);
+    expect(svc.list({ node: 'pi' }, null)).toHaveLength(3);
+    const beta = mdb.repos.projects.create({ slug: 'beta', name: 'Beta' });
+    expect(svc.list({}, beta.id)).toEqual([]);
+    expect(() => svc.list({ project: 'alpha' }, beta.id)).toThrow(/confined/);
+  });
+});

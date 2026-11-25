@@ -1,10 +1,14 @@
-import { API_PREFIX, resolveConfig, routes, type ConfigOverrides, type RunMonitor } from '@vibem/shared';
+import { API_PREFIX, filtersOf, resolveConfig, routes, type ConfigOverrides, type RunMonitor } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { NodeService } from '../nodes/index.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { UsageService } from '../usage/index.js';
+import { projectRestriction } from '../auth/authorize.js';
+import type { RunService } from '../runs/index.js';
+import { actorOf } from './actor.js';
+import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
 const ACTIVE = new Set(['starting', 'running']);
@@ -44,13 +48,38 @@ export async function runMonitor(
   };
 }
 
-/** Run routes implemented so far: transcript (task 39) and monitor (task 183). The rest of `/runs` arrives with 42. */
+/** Run routes: list/show/start/stop (task 267), transcript (task 39), monitor (task 183). */
 export function registerRunRoutes(
   api: FastifyInstance,
   deps: RegisterDeps & { repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'nodes'> },
   transcripts: TranscriptService,
   nodes?: NodeService,
+  runs?: RunService,
 ): void {
+  if (runs) {
+    registerRoute(api, routes.listRuns, deps, ({ query, principal }) =>
+      pageList(runs.list(query, principal ? projectRestriction(principal.grant) : null), query, principal, {
+        filters: filtersOf(routes.listRuns),
+        sort: (r) => [r.created_at, r.id],
+        order: 'desc',
+      }),
+    );
+    registerRoute(api, routes.getRun, deps, ({ params, principal }) => {
+      // A run token reads only its own run (project confinement alone would show its siblings).
+      if (principal?.grant.kind === 'run' && principal.grant.run !== params.id) {
+        throw new HttpError(403, 'forbidden', 'a run token can only read its own run');
+      }
+      return runs.load(params.id);
+    });
+    registerRoute(api, routes.startRun, deps, ({ params, body, principal }) => {
+      const project = deps.repos.projects.resolve(params.id);
+      if (!project) throw HttpError.notFound('project not found');
+      return runs.start(project, body, actorOf(principal));
+    });
+    registerRoute(api, routes.stopRun, deps, ({ params, principal }) =>
+      runs.stop(runs.load(params.id), actorOf(principal)),
+    );
+  }
   registerRoute(api, routes.getRunMonitor, deps, ({ params }) => {
     if (!nodes) throw new HttpError(503, 'unavailable', 'this master has no nodes');
     return runMonitor(deps.repos, nodes, transcripts, params.id);
