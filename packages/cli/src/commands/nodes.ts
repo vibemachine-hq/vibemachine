@@ -24,20 +24,26 @@ function amounts(a: { cpus: number | null; memory_mb: number | null; disk_gb: nu
   return parts.length ? parts.join(', ') : 'unknown (no heartbeat yet)';
 }
 
-const RESOURCE_KEYS = ['cpus', 'memory_mb', 'disk_gb', 'pids'];
+/** Keys per option: pids is allocatable-only (the master rejects it for reserve and per-run max). */
+const RESOURCE_KEYS: Record<string, readonly string[]> = {
+  allocatable: ['cpus', 'memory_mb', 'disk_gb', 'pids'],
+  reserve: ['cpus', 'memory_mb', 'disk_gb'],
+  'per-run-max': ['cpus', 'memory_mb', 'disk_gb'],
+};
 
 /** `cpus=3,memory_mb=5120` → `{cpus: 3, memory_mb: 5120}`; `key=default` → null (back to the default). */
 function resourceOpt(ctx: Context, name: string): Record<string, number | null> | undefined {
   const raw = ctx.str(name);
   if (raw === undefined) return undefined;
+  const keys = RESOURCE_KEYS[name] ?? [];
   const out: Record<string, number | null> = {};
   for (const part of raw
     .split(',')
     .map((p) => p.trim())
     .filter(Boolean)) {
     const [k, v] = part.split('=');
-    if (!k || v === undefined || !RESOURCE_KEYS.includes(k)) {
-      throw new UsageError(`--${name}: expected key=value with keys ${RESOURCE_KEYS.join(', ')}`, ctx.command);
+    if (!k || v === undefined || !keys.includes(k)) {
+      throw new UsageError(`--${name}: expected key=value with keys ${keys.join(', ')}`, ctx.command);
     }
     if (v === 'default') out[k] = null;
     else if (Number.isFinite(Number(v)) && Number(v) >= 0) out[k] = Number(v);

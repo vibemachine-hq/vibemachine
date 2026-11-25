@@ -72,6 +72,14 @@ describe('vibem node', () => {
         /memory 5952 MB/,
       );
       expect((await vibem(['node', 'set', 'pi-5', '--allocatable', 'gpus=1'])).code).toBe(2);
+      // pids is allocatable-only (task 230): a client-side usage error listing the valid keys.
+      for (const opt of ['--reserve', '--per-run-max']) {
+        const bad = await vibem(['node', 'set', 'pi-5', opt, 'pids=1']);
+        expect(bad.code).toBe(2);
+        expect(bad.err.join('\n')).toContain(`${opt}: expected key=value with keys cpus, memory_mb, disk_gb`);
+        expect(bad.err.join('\n')).not.toMatch(/disk_gb, pids/);
+      }
+      expect((await vibem(['node', 'set', 'pi-5', '--allocatable', 'pids=4096'])).code).toBe(0);
       expect((await vibem(['node', 'set', 'pi-5'])).code).toBe(2);
       const json = await vibem(['node', 'ls', '--json']);
       expect((JSON.parse(json.out.join('\n')) as { items: { name: string }[] }).items[0]?.name).toBe('pi-5');
