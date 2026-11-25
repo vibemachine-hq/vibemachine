@@ -5,6 +5,7 @@
 // file and commits; the node pushes `vibem/run-<id>` to the (local bare) remote; transcript and usage are stored.
 // Needs vibemachine-run:dev (scripts/run-image-smoke.sh builds it). Containers are memory-capped and removed.
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +21,8 @@ import { memoryDb } from './db.js';
 import { freeTestPort } from './ports.js';
 
 const enabled = process.env.VIBEM_IT_DOCKER === '1';
+/** Real provider runs (task 270 acceptance; costs a tiny bit of the owner's limits): `VIBEM_IT_REAL=codex,claude`. */
+const real = new Set((process.env.VIBEM_IT_REAL ?? '').split(',').filter(Boolean));
 const IMAGE = 'vibemachine-run:dev';
 let tmp: string;
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -163,5 +166,147 @@ describe.skipIf(!enabled)('a dev run in real Docker with the mock Codex CLI (tas
     expect(
       execFileSync('docker', ['ps', '-aq', '--filter', `label=vibem.run=${id}`], { encoding: 'utf8' }).trim(),
     ).toBe('');
+  });
+});
+
+/** A sample project with a bare remote, a master and its in-process node with real Docker (task 270). */
+async function stack(opts: { dataDir: NodeDataDir; mode: Record<string, unknown> }) {
+  const bare = join(tmp, `demo-${Math.random().toString(36).slice(2, 8)}.git`);
+  git(tmp, 'init', '--quiet', '--bare', '-b', 'main', bare);
+  const seed = `${bare}-seed`;
+  git(tmp, 'init', '--quiet', '-b', 'main', seed);
+  execFileSync('sh', ['-c', 'echo "# Demo" > "$1/README.md"', 'sh', seed]);
+  git(seed, 'add', '-A');
+  git(seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'seed');
+  git(seed, 'push', '--quiet', bare, 'main');
+  const db = memoryDb();
+  const tokens = new TokenService({ repos: db.repos });
+  const app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: createLogger({ level: 'silent', redactor: new Redactor() }),
+    db,
+    tokens,
+  });
+  const port = await freeTestPort(3101);
+  await app.listen({ port, host: '127.0.0.1' });
+  cleanups.push(async () => {
+    await app.close();
+    db.close();
+  });
+  const url = `http://127.0.0.1:${port}`;
+  const local = startLocalNode({
+    nodes: app.nodes!,
+    url,
+    name: 'pi',
+    dataDir: opts.dataDir,
+    env: { VIBEM_RUN_IMAGE: IMAGE },
+    spoolDir: join(tmp, `spool-${port}`),
+    runtime: new DockerRuntime({ defaultLimits: { memoryMb: 1024, cpus: 1, pids: 256 } }),
+    workspace: new WorkspaceManager(join(tmp, `workspaces-${port}`), undefined, { protocols: ['file'] }),
+    diskUsage: () =>
+      Promise.resolve({
+        measured_at: new Date().toISOString(),
+        images_mb: 0,
+        caches_mb: 0,
+        workspaces_mb: 0,
+        total_mb: 0,
+        runs: {},
+      }),
+    inventory: () =>
+      Promise.resolve({
+        collected_at: new Date().toISOString(),
+        containers: [],
+        images: [],
+        volumes: [],
+        networks: [],
+        truncated: false,
+        error: null,
+      }),
+    initialBackoffMs: 50,
+  });
+  cleanups.push(() => local.stop());
+  await until(() => local.agent.state === 'connected', 10_000);
+  await until(() => db.repos.nodes.get(local.node.id)?.last_heartbeat !== null, 10_000);
+  const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
+  db.repos.projects.update(project.id, {
+    config_overrides: { modes: { dev: opts.mode }, resources: { mem_limit_mb: 1024, cpus: 1, pids: 256 } },
+  } as never);
+  db.repos.repos.create({ project_id: project.id, name: 'workspace', role: 'workspace', remote: bare } as never);
+  const task = db.repos.tasks.create({
+    project_id: project.id,
+    title: 'Add a greeting file',
+    description:
+      "Create the file src/hello.txt containing exactly the line 'hello VibeMachine', then commit it with the " +
+      "message 'feat: add greeting'. Do nothing else and do not run any other commands.",
+  } as never);
+  const owner = tokens.create({ scope: 'owner' }).secret;
+  const start = async () => {
+    const res = await fetch(`${url}/api/v1/projects/demo/runs`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${owner}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'dev', task: task.key }),
+    });
+    const body = (await res.json()) as { id: string };
+    expect(res.status, JSON.stringify(body)).toBe(201);
+    cleanups.push(() => {
+      const ids = execFileSync('docker', ['ps', '-aq', '--filter', `label=vibem.run=${body.id}`], { encoding: 'utf8' })
+        .split('\n')
+        .filter(Boolean);
+      if (ids.length) execFileSync('docker', ['rm', '-f', ...ids]);
+    });
+    await until(() => !['queued', 'starting', 'running'].includes(db.repos.runs.get(body.id)!.status), 280_000);
+    return db.repos.runs.get(body.id)!;
+  };
+  const putSecret = async (name: string, value: string) => {
+    const res = await fetch(`${url}/api/v1/secrets`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${owner}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name, value }),
+    });
+    expect(res.status).toBe(201);
+  };
+  return { db, app, bare, node: local.node, start, putSecret };
+}
+
+describe.skipIf(!enabled || real.size === 0)('real provider runs in real Docker (task 270 acceptance)', () => {
+  it.skipIf(!real.has('codex'))('Codex with the node login codex-pi', { timeout: 300_000 }, async () => {
+    // The owner's device login lives in the host node data dir (task 229): `accounts/codex-pi/codex/auth.json`.
+    const hostData = new NodeDataDir(join(process.env.HOME ?? '', '.local', 'share', 'vibemachine', 'node'));
+    const t = await stack({
+      dataDir: hostData,
+      mode: { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 5 },
+    });
+    const acc = t.db.repos.accounts.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' });
+    t.db.repos.accounts.update(acc.id, { nodes: [t.node.id] });
+    const run = await t.start();
+    expect(run.reason).toBe('agent finished');
+    expect(run.status).toBe('succeeded');
+    expect(git(tmp, '--git-dir', t.bare, 'show', `vibem/run-${run.id}:src/hello.txt`)).toBe('hello VibeMachine');
+    expect(run.usage.input).toBeGreaterThan(0);
+  });
+
+  it.skipIf(!real.has('claude'))('Claude with the setup-token from the vault', { timeout: 300_000 }, async () => {
+    // The token file (0600, one line) is written by the operator from the dev vault and deleted afterwards.
+    const tokenFile = process.env.VIBEM_IT_CLAUDE_TOKEN_FILE;
+    expect(tokenFile, 'set VIBEM_IT_CLAUDE_TOKEN_FILE').toBeTruthy();
+    const dataDir = new NodeDataDir(join(tmp, 'claude-node'), { homes: [join(tmp, 'home')] });
+    await dataDir.init();
+    const t = await stack({
+      dataDir,
+      mode: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 5 },
+    });
+    const value = readFileSync(tokenFile!, 'utf8').trim();
+    await t.putSecret('CLAUDE_SETUP_TOKEN', value);
+    t.db.repos.accounts.create({
+      provider: 'claude',
+      name: 'claude-main',
+      kind: 'subscription',
+      secret: 'CLAUDE_SETUP_TOKEN',
+    });
+    const run = await t.start();
+    expect(run.reason).toBe('agent finished');
+    expect(run.status).toBe('succeeded');
+    expect(git(tmp, '--git-dir', t.bare, 'show', `vibem/run-${run.id}:src/hello.txt`)).toBe('hello VibeMachine');
+    expect(run.usage.output).toBeGreaterThan(0);
   });
 });
