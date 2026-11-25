@@ -87,10 +87,10 @@ Scenario: `npm install` / `uv` / an MCP server runs attacker code inside the ses
 | Run image tools pinned by build arg; gitea-mcp verified by checksum                   | `images/vibemachine-run/Dockerfile` (`ARG *_VERSION`, `sha256sum -c`)             | `scripts/run-image-smoke.sh` (manual)                                                                                                      |
 | VibeMachine's own dependencies: frozen lockfile + permissive licences only            | `scripts/gate.sh`, `scripts/license-check.mjs`, `scripts/license-policy.json`     | `scripts/license-check.test.mjs`                                                                                                           |
 | Tools/config/skills/MCP bundles mounted read-only into sessions                       | `NodeDataDir.sessionData` (`node/src/data-dir.ts`)                                | `node/src/data-dir.test.ts` › 'puts data-dir tools first on PATH and mounts the account read-write with the provider variable'             |
+| Package caches per project (`cache/<project>/` rw), shared seed only read-only          | `NodeDataDir.sessionData` / `projectCacheDir` (`node/src/data-dir.ts`)            | `node/src/data-dir.test.ts` › 'mounts a per-project cache read-write and the shared seed read-only, never one cache for all (task 237)' |
 
 Network allowlist: `DockerRuntime` egress sidecar (`node/src/egress/script.ts`, tests `egress/script.test.ts`, `VIBEM_IT_DOCKER=1 runtime.it.test.ts` "restricted egress"), active once task 42 wires it into run start; MCP install + health check on nodes (task 137), autonomous tool updates with a
-smoke test before switching `current` (task 211). Not covered: vulnerability audit of dependencies, shared rw cache
-(Gaps G4, G9).
+smoke test before switching `current` (task 211). Not covered: vulnerability audit of dependencies (Gap G9).
 
 ### T3. Session attacking the node or the master
 
@@ -327,10 +327,9 @@ session). Ordered by priority.
   `runtime.test.ts` 'drops every capability…', runtime IT with `VIBEM_IT_DOCKER=1`. Still open: the root filesystem
   stays writable (agents install toolchains into the per-run container; DECISIONS 2026-11-25), runs as root need the
   owner's opt-in (task 139), and secrets still travel in `Env` until task 214 delivers them as tmpfs files.
-- **G4 Shared read-write cache across projects (medium).** `NodeDataDir.sessionData` mounts `<data>/cache` rw into
-  every session of every project. Scenario: a malicious dependency in project A poisons the npm/uv/pip/Playwright
-  cache, project B installs from it. Fix idea: per-project cache dirs (SPEC §17.30 "where allowed"), or read-only
-  shared cache + per-project overlay.
+- **G4 Shared read-write cache across projects — fixed (task 237).** Each session gets only its project's cache
+  `cache/<project id>/` read-write at `/vibem/cache` (no project → no cache); `cache/shared/`, if the owner fills it,
+  is mounted read-only at `/vibem/cache-seed`. Disk accounting per project follows with task 132.
 - **G5 Git token readable by the agent (medium).** The run env carries `VIBEM_GIT_TOKEN`; the credential helper and
   dead pushurls do not stop an agent from using the token directly. Push restrictions therefore hold only if the
   project machine account (`issueScopedToken`) has `read` access on read-only/reference/`push_deny` repos and the

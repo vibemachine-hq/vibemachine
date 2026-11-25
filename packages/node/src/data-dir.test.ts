@@ -75,11 +75,35 @@ describe('session mounts', () => {
     });
     expect(s.mounts).toContainEqual({ source: data.accountDir('ACC1'), target: '/vibem/account', readonly: false });
     expect(s.mounts).toContainEqual({ source: data.path('tools'), target: '/vibem/tools', readonly: true });
-    expect(s.mounts.find((m) => m.target === '/vibem/cache')?.readonly).toBe(false);
+    // No project → no cache at all (task 237).
+    expect(s.mounts.some((m) => m.target === '/vibem/cache')).toBe(false);
     expect(await mode(join(data.accountDir('ACC1'), 'codex'))).toBe(0o700);
     const claude = await data.sessionData({ account: await lease('ACC2'), provider: 'claude' });
     expect(claude.env.CLAUDE_CONFIG_DIR).toBe('/vibem/account/claude');
     expect((await data.sessionData()).mounts.some((m) => m.target === SESSION_PATHS.account)).toBe(false);
+  });
+
+  it('mounts a per-project cache read-write and the shared seed read-only, never one cache for all (task 237)', async () => {
+    const a = await data.sessionData({ projectId: '01PROJA' });
+    const b = await data.sessionData({ projectId: '01PROJB' });
+    const cache = (s: typeof a) => s.mounts.filter((m) => m.target === SESSION_PATHS.cache);
+    expect(cache(a)).toEqual([
+      { source: join(data.path('cache'), '01PROJA'), target: '/vibem/cache', readonly: false },
+    ]);
+    expect(cache(b)).toEqual([
+      { source: join(data.path('cache'), '01PROJB'), target: '/vibem/cache', readonly: false },
+    ]);
+    expect(await mode(join(data.path('cache'), '01PROJA'))).toBe(0o700);
+    expect(a.mounts.some((m) => m.source === data.path('cache'))).toBe(false);
+    expect(a.mounts.some((m) => m.target === SESSION_PATHS.cacheSeed)).toBe(false);
+    await mkdir(join(data.path('cache'), 'shared'));
+    expect((await data.sessionData({ projectId: '01PROJA' })).mounts).toContainEqual({
+      source: join(data.path('cache'), 'shared'),
+      target: '/vibem/cache-seed',
+      readonly: true,
+    });
+    await expect(data.sessionData({ projectId: 'shared' })).rejects.toThrow(/invalid project id/);
+    await expect(data.sessionData({ projectId: '../x' })).rejects.toThrow(/invalid project id/);
   });
 
   it("never mounts the host user's own ~/.claude or ~/.codex", async () => {

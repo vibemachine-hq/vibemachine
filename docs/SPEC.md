@@ -922,7 +922,7 @@ volume `vibem-node-data` in compose) that holds everything that must change with
                                codex (~/.codex auth.json + config) — owned by VibeMachine, never the host's own dirs
   config/                      shared defaults: claude settings.json base, codex config.toml base, git config, npmrc
   skills/  mcp/                delivered skills and rendered MCP bundles (§13)
-  cache/                       package caches shared by projects where allowed (npm, uv, pip, playwright browsers)
+  cache/<project-id>/           package caches of one project (npm, uv, pip, playwright); cache/shared/ = read-only seed
   locks/                       account single-writer locks
 ```
 - **Mounting into sessions** (run/controller/chat/terminal): the data dir is mounted read-write by the node; each
@@ -934,7 +934,8 @@ volume `vibem-node-data` in compose) that holds everything that must change with
 - Implemented (task 210, `packages/node/src/data-dir.ts`): the default location is `/var/lib/vibemachine/node` for
   root and `~/.local/share/vibemachine/node` for a non-root node service (`VIBEM_NODE_DATA` overrides); the node
   creates the layout at start. Sessions see `/vibem/tools` (ro; `tools/<name>/current/bin` first on `PATH`, `current`
-  is a relative symlink switched atomically), `/vibem/config`, `/vibem/skills`, `/vibem/mcp` (ro), `/vibem/cache` (rw)
+  is a relative symlink switched atomically), `/vibem/config`, `/vibem/skills`, `/vibem/mcp` (ro), `/vibem/cache` (rw, the session's project's own
+  `cache/<project id>/`, none without a project; `cache/shared/` read-only at `/vibem/cache-seed`; task 237)
   and `/vibem/account` (rw, the account dir) with `CLAUDE_CONFIG_DIR=/vibem/account/claude` or
   `CODEX_HOME=/vibem/account/codex` — env variables instead of `~` paths, so the session's uid/HOME does not matter.
   Locks: `locks/<account>.lock` (O_EXCL, holder + node pid; a lock of a dead node process is stale and taken over),

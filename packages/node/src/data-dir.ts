@@ -32,6 +32,7 @@ export const SESSION_PATHS = {
   skills: '/vibem/skills',
   mcp: '/vibem/mcp',
   cache: '/vibem/cache',
+  cacheSeed: '/vibem/cache-seed',
 } as const;
 
 /** PATH of a session without data-dir tools (the run image's own fallback CLIs live here). */
@@ -42,6 +43,8 @@ export type ProviderName = 'claude' | 'codex';
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 const ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+/** Read-only cache seed shared by every project (`cache/shared/`, owner-filled). */
+const SHARED_CACHE = 'shared';
 
 function check(re: RegExp, value: string, what: string): string {
   if (!re.test(value) || value === 'current') throw new Error(`invalid ${what}: ${value}`);
@@ -65,6 +68,13 @@ export interface SessionDataInput {
    */
   account?: AccountLease;
   provider?: ProviderName;
+  /**
+   * Project of the session: its own cache `cache/<project id>/` is mounted read-write at `/vibem/cache`. Without a
+   * project the session gets no cache — caches are never shared across projects (a poisoned npm/pip/uv entry of one
+   * project must not reach another; task 237, SECURITY.md G4). `cache/shared/` (owner-filled seed) is mounted
+   * read-only at `/vibem/cache-seed` when it exists.
+   */
+  projectId?: string;
 }
 
 /** Proof that this process holds an account's single-writer lock (from {@link AccountLocks.acquire}). */
@@ -162,6 +172,17 @@ export class NodeDataDir {
     return out;
   }
 
+  // ── caches ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /** `cache/<project id>/` (created 0700): the project's own package caches (task 237). */
+  async projectCacheDir(projectId: string): Promise<string> {
+    const id = check(ACCOUNT, projectId, 'project id');
+    if (id === SHARED_CACHE) throw new Error(`invalid project id: ${projectId}`);
+    const dir = join(this.path('cache'), id);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    return dir;
+  }
+
   // ── accounts ───────────────────────────────────────────────────────────────────────────────────────────────────
 
   accountDir(accountId: string): string {
@@ -231,8 +252,18 @@ export class NodeDataDir {
       { source: this.path('config'), target: SESSION_PATHS.config, readonly: true },
       { source: this.path('skills'), target: SESSION_PATHS.skills, readonly: true },
       { source: this.path('mcp'), target: SESSION_PATHS.mcp, readonly: true },
-      { source: this.path('cache'), target: SESSION_PATHS.cache, readonly: false },
     ];
+    if (input.projectId !== undefined) {
+      mounts.push({
+        source: await this.projectCacheDir(input.projectId),
+        target: SESSION_PATHS.cache,
+        readonly: false,
+      });
+    }
+    const seed = join(this.path('cache'), SHARED_CACHE);
+    if ((await lstat(seed).catch(() => null))?.isDirectory()) {
+      mounts.push({ source: seed, target: SESSION_PATHS.cacheSeed, readonly: true });
+    }
     const bins = (await this.tools()).map((t) => `${SESSION_PATHS.tools}/${t.name}/current/bin`);
     const env: Record<string, string> = { PATH: [...bins, DEFAULT_SESSION_PATH].join(':') };
     if (input.account) {
