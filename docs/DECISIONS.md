@@ -103,6 +103,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     and keep them updated (§17.30). The base image keeps only the OS, language runtimes (Node, Python/uv), git, build
     tools and **system libraries** that tools need at runtime (e.g. Chromium's shared libs/fonts — they cannot be
     installed later without root/apt). Supersedes "fallback copies" in SPEC §17.30. Task 259.
+    Workbench features stay unchanged (built-in browser, terminal, file viewer — SPEC §14.1): terminal and files need
+    no extra tools; the browser's Chromium is a **core tool** that every node installs automatically right after join
+    (not lazily), so the browser pane is available immediately.
 46. Owner answers 2026-11-25: timezone **Europe/Lisbon**; Codex/OpenAI cost stays `n/a`; MCP `default_modes` is only
     a UI hint; the run image size (~3.8 GB without the CLIs) is fine.
 
