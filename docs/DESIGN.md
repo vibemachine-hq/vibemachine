@@ -267,3 +267,10 @@ node, image, state pill, uptime, CPU/RAM meters, ports, created_by; row actions 
 remove; orphaned rows flagged with the accent. Below: Images (lineage base → project image, digest, size, last used,
 rebuild / delete) and Volumes (kind, size, last used). Node page gets the same in a "Docker" section, with an
 "Unmanaged" read-only group. Prune buttons open a preview of what will be removed, then run as a Job.
+
+## Run monitor panel (SPEC §17.29, added 2026-11-25, not drawn yet)
+Run page right panel (tab "Live" next to Artifacts): process tree (mono, CPU/RSS columns, kill button per row),
+background jobs, listening ports with "Open preview" links, child containers (from the Containers tab), browser
+sessions, current tool call + active subagents, resource meters vs requests/limits. Control bar at the top: Pause /
+Resume, Stop gracefully, Kill, Time limit (+30 min / −), Limits (CPU/RAM sliders within node max), and a **Steer**
+input ("Send a note to the running agent") — the note appears in the transcript as an owner event (accent border).

@@ -63,6 +63,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 32. **Containers and images control** (owner 2026-11-25): mandatory `vibem.*` labels (injected for agent-started
     containers), per-node inventory, project Containers tab and node Docker section, actions (logs, stop, remove,
     rebuild, prune as jobs), orphan detection. Unmanaged containers read-only by default. SPEC §17.28.
+33. **Live run monitor and manual control** (owner 2026-11-25): process tree, background jobs, ports, child
+    containers, browser sessions, subagents of a running run; owner/controller can kill processes, pause/resume, stop
+    gracefully or kill, change time and resource limits live, and **steer** the running session with a message.
+    SPEC §17.29.
 
 ## Agent decisions
 

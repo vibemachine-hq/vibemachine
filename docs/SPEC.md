@@ -746,3 +746,21 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
 - **Hygiene.** Orphan detection: a managed container/unit whose run/session/environment has ended (or whose project is
   archived) → auto-stopped after a grace period and listed as orphaned; dangling `vibem` images and stale caches feed
   the node GC (§4.7.1). Test stacks left running by a run are reported in the run summary.
+
+### 17.29 Live run monitor and manual control (owner 2026-11-25)
+The owner can see **everything a run has started right now** and control it by hand without taking the run over.
+- **Monitor** (Run page panel, live via events; also `vibem run top <id>` and MCP): process tree inside the run
+  environment (container PID namespace or host unit cgroup) with command line, CPU %, RSS, runtime; **background
+  shells/jobs** the agent started; **listening ports** (with one-click preview links through the tunnel, §17.10);
+  child containers/test stacks (§17.28); browser sessions (§14.1); active subagents and the current tool call (from
+  the transcript); open files count, disk written; resource usage vs requests/limits (§4.7.1).
+- **Manual control** (owner and controllers; every action audited and shown in the transcript as an owner event):
+  - kill a process (SIGTERM → SIGKILL) or a process group; stop/remove a child container;
+  - **pause / resume** the whole run (cgroup freezer / `docker pause`) — with a warning that long pauses may time out
+    the provider session (the adapter resumes the session if needed);
+  - stop gracefully (interrupt + 2 min to commit/handoff) or kill immediately;
+  - extend or shorten the run's time limit; change CPU/memory limits live (`docker update` / `systemctl
+    set-property`) within the node's per-run max;
+  - **steer**: send a message into the running unattended session (stream-json input) — e.g. "skip the e2e suite",
+    "focus on task 42" — without takeover; the agent sees it as an owner note at its next turn;
+  - close a browser session, open a terminal attached to the run (read-only unless takeover).
