@@ -3,7 +3,8 @@ import { parseArgs } from 'node:util';
 import type { NodeInventory } from '@vibem/shared';
 import { NodeAgent, type WebSocketFactory } from './agent.js';
 import type { DockerActionHandler } from './docker/actions.js';
-import { nodeCapabilities } from './capabilities.js';
+import { nodeCapabilities, nodeDiskUsage } from './capabilities.js';
+import type { DiskReport } from './disk.js';
 import { loadNodeConfig, nodeConfigPath, nodeSpoolDir, saveNodeConfig } from './config.js';
 import { TranscriptSpool } from './spool.js';
 import { NodeDataDir, nodeDataDirPath } from './data-dir.js';
@@ -26,6 +27,8 @@ export interface NodeMainIO {
   dockerActions?: DockerActionHandler;
   /** Tunnel targets (tests); default: run containers in Docker (task 158). */
   tunnel?: TunnelResolver;
+  /** Disk measurement (tests); default: the data dir and the local Docker engine (task 132). */
+  diskUsage?: () => Promise<DiskReport>;
   /** Called with the running agent (tests). */
   onAgent?: (agent: NodeAgent) => void;
 }
@@ -98,9 +101,10 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     const dataDir = new NodeDataDir(nodeDataDirPath(io.env));
     await dataDir.init();
     io.err(`${new Date().toISOString()} data dir ${dataDir.root}`);
-    const metrics = new MetricsCollector(
-      io.env.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: io.env.VIBEM_NODE_ACCOUNTS_DIR } : {},
-    );
+    const metrics = new MetricsCollector({
+      ...(io.env.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: io.env.VIBEM_NODE_ACCOUNTS_DIR } : {}),
+      diskUsage: io.diskUsage ?? nodeDiskUsage(dataDir),
+    });
     const agent = new NodeAgent({
       master: cfg.master,
       token: cfg.token,

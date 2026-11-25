@@ -40,6 +40,18 @@ export const NodeHeartbeat = named(
     docker_ok: z.boolean().optional(),
     clis: z.record(z.string(), z.string()).optional(),
     accounts: z.array(z.string()).optional(),
+    /** What VibeMachine uses on the node's disk (task 132, SPEC §4.7.1), measured at most every minute. */
+    disk_usage: z
+      .object({
+        measured_at: Timestamp,
+        images_mb: z.number(),
+        caches_mb: z.number(),
+        workspaces_mb: z.number(),
+        total_mb: z.number(),
+      })
+      .optional(),
+    /** Per run: session directory + container writable layer, MB (task 132). */
+    run_disk_mb: z.record(z.string(), z.number()).optional(),
   }),
 );
 export type NodeHeartbeat = z.infer<typeof NodeHeartbeat>;

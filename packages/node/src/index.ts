@@ -12,6 +12,8 @@ export { nodeHello } from './hello.js';
 export {
   NODE_CAPABILITIES,
   nodeCapabilities,
+  nodeDiskLayout,
+  nodeDiskUsage,
   type NodeCapabilitiesInput,
   type NodeCapabilityOptions,
 } from './capabilities.js';
@@ -84,3 +86,22 @@ export {
 } from './docker/actions.js';
 export { TunnelHandler, type TunnelHandlerOptions, type TunnelResolver, type TunnelTarget } from './tunnel.js';
 export { dockerTunnelResolver } from './docker/tunnel-target.js';
+export {
+  GC_ORDER,
+  engineDiskDocker,
+  hostDiskFs,
+  isVibemImage,
+  measureDisk,
+  runDiskGc,
+  type DiskContainer,
+  type DiskDocker,
+  type DiskFs,
+  type DiskImage,
+  type DiskLayout,
+  type DiskReport,
+  type GcInput,
+  type GcItem,
+  type GcResult,
+  type GcStep,
+  type ProjectDiskState,
+} from './disk.js';

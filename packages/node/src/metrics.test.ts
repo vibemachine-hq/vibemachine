@@ -161,4 +161,41 @@ describe('MetricsCollector (task 31)', () => {
     expect(typeof hb.docker_ok).toBe('boolean');
     expect(hb.clis).toBeTypeOf('object');
   });
+
+  it('reports disk usage from a background measurement at most every diskEveryMs (task 132)', async () => {
+    let t = Date.parse('2026-11-25T10:00:00Z');
+    let calls = 0;
+    const c = new MetricsCollector({
+      probe: fakeProbe({ files: {} }),
+      now: () => t,
+      diskEveryMs: 60_000,
+      diskUsage: () => {
+        calls++;
+        return Promise.resolve({
+          measured_at: new Date(t).toISOString(),
+          images_mb: 1,
+          caches_mb: 2,
+          workspaces_mb: 3,
+          total_mb: 6,
+          runs: { R1: 3 },
+        });
+      },
+    });
+    // The first heartbeat starts the measurement without waiting for it.
+    expect((await c.collect()).disk_usage).toBeUndefined();
+    await c.diskSettled();
+    const hb = await c.collect();
+    expect(hb.disk_usage).toEqual({
+      measured_at: '2026-11-25T10:00:00.000Z',
+      images_mb: 1,
+      caches_mb: 2,
+      workspaces_mb: 3,
+      total_mb: 6,
+    });
+    expect(hb.run_disk_mb).toEqual({ R1: 3 });
+    expect(calls).toBe(1);
+    t += 61_000;
+    await c.collect();
+    expect(calls).toBe(2);
+  });
 });

@@ -128,6 +128,15 @@ async function setup(opts: { local?: { dataDir: NodeDataDir } } = {}) {
       dataDir: opts.local.dataDir,
       env: {},
       tunnel,
+      diskUsage: () =>
+        Promise.resolve({
+          measured_at: new Date().toISOString(),
+          images_mb: 0,
+          caches_mb: 0,
+          workspaces_mb: 0,
+          total_mb: 0,
+          runs: {},
+        }),
       inventory: () =>
         Promise.resolve({
           collected_at: new Date().toISOString(),

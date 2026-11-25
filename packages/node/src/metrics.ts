@@ -10,6 +10,7 @@ import { request } from 'node:http';
 import { cpus, freemem, homedir, loadavg, totalmem } from 'node:os';
 import { join } from 'node:path';
 import type { NodeHeartbeat } from '@vibem/shared';
+import type { DiskReport } from './disk.js';
 
 const MB = 1024 * 1024;
 
@@ -49,6 +50,9 @@ export interface MetricsOptions {
   slowEveryMs?: number;
   /** Run ids the runtime currently runs on this node (until the runtime exists: none). */
   runningRuns?: () => string[];
+  /** VibeMachine disk usage (task 132); measured in the background at most every `diskEveryMs` (default 60 s). */
+  diskUsage?: () => Promise<DiskReport>;
+  diskEveryMs?: number;
   now?: () => number;
 }
 
@@ -97,6 +101,9 @@ export class MetricsCollector {
   private readonly probe: MetricsProbe;
   private prevCpu: CpuTimes[] | undefined;
   private slow: { at: number; clis: Record<string, string>; accounts: string[] } | undefined;
+  private diskReport: DiskReport | undefined;
+  private diskStarted: number | undefined;
+  private diskInflight: Promise<void> | undefined;
 
   constructor(private readonly opts: MetricsOptions = {}) {
     this.probe = opts.probe ?? realProbe;
@@ -128,7 +135,37 @@ export class MetricsCollector {
       accounts: slow.accounts,
     };
     if (disk) hb.disk = { total_mb: Math.round(disk.total / MB), free_mb: Math.round(disk.free / MB) };
+    this.refreshDiskUsage(now);
+    if (this.diskReport) {
+      const { runs, ...usage } = this.diskReport;
+      hb.disk_usage = usage;
+      hb.run_disk_mb = runs;
+    }
     return hb;
+  }
+
+  /** Waits for a running disk measurement (tests). */
+  async diskSettled(): Promise<void> {
+    await this.diskInflight;
+  }
+
+  /**
+   * Starts a disk measurement when the last one is older than `diskEveryMs`; the heartbeat carries the latest finished
+   * one, so a slow `du` on a big workspace never delays heartbeats.
+   */
+  private refreshDiskUsage(now: number): void {
+    const measure = this.opts.diskUsage;
+    if (!measure || this.diskInflight) return;
+    if (this.diskStarted !== undefined && now - this.diskStarted < (this.opts.diskEveryMs ?? 60_000)) return;
+    this.diskStarted = now;
+    this.diskInflight = measure()
+      .then((r) => {
+        this.diskReport = r;
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.diskInflight = undefined;
+      });
   }
 
   /** Busy share of all cores since the previous heartbeat (0–100); the load average before the first delta. */

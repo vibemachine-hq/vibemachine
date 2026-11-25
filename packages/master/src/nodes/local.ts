@@ -9,9 +9,11 @@ import {
   MetricsCollector,
   NodeAgent,
   nodeCapabilities,
+  nodeDiskUsage,
   nodeHello,
   TranscriptSpool,
   type AgentState,
+  type DiskReport,
   type DockerActionHandler,
   type MetricsProbe,
   type NodeDataDir,
@@ -38,6 +40,8 @@ export interface LocalNodeOptions {
   inventory?: () => Promise<NodeInventory>;
   /** Docker action handler (task 233); default: the local Docker engine. */
   dockerActions?: DockerActionHandler;
+  /** Disk measurement (task 132); default: the data dir and the local Docker engine. */
+  diskUsage?: () => Promise<DiskReport>;
   /** Tunnel targets (task 158); default: run containers in the local Docker engine. */
   tunnel?: TunnelResolver;
   initialBackoffMs?: number;
@@ -65,6 +69,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
   const metrics = new MetricsCollector({
     ...(opts.accountsDir ? { accountsDir: opts.accountsDir } : {}),
     ...(opts.probe ? { probe: opts.probe } : {}),
+    diskUsage: opts.diskUsage ?? nodeDiskUsage(opts.dataDir),
   });
   const agent = new NodeAgent({
     master: opts.url,

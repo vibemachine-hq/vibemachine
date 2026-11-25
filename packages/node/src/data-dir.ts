@@ -22,7 +22,17 @@ import { homedir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import type { RuntimeMount } from '@vibem/shared';
 
-export const NODE_DATA_SUBDIRS = ['tools', 'accounts', 'config', 'skills', 'mcp', 'cache', 'locks'] as const;
+/** `workspaces` holds the project mirrors and session repos (node-only, never mounted as a whole; task 132). */
+export const NODE_DATA_SUBDIRS = [
+  'tools',
+  'accounts',
+  'config',
+  'skills',
+  'mcp',
+  'cache',
+  'locks',
+  'workspaces',
+] as const;
 
 /** Where a session sees the parts of the data directory. */
 export const SESSION_PATHS = {
@@ -123,8 +133,9 @@ export class NodeDataDir {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     for (const d of NODE_DATA_SUBDIRS) {
       const p = join(this.root, d);
-      await mkdir(p, { recursive: true, mode: d === 'accounts' || d === 'locks' ? 0o700 : 0o755 });
-      if (d === 'accounts' || d === 'locks') await chmod(p, 0o700);
+      const private_ = d === 'accounts' || d === 'locks' || d === 'workspaces';
+      await mkdir(p, { recursive: true, mode: private_ ? 0o700 : 0o755 });
+      if (private_) await chmod(p, 0o700);
     }
   }
 

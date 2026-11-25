@@ -1,0 +1,301 @@
+/**
+ * Node disk accounting and GC (SPEC §4.7.1 "Disk", task 132). The node measures what VibeMachine uses on its disk —
+ * project/run images, per-project caches (`<data>/cache/<project id>`) and workspaces (`<workspaces>/<slug>/`,
+ * sessions in `<slug>/sessions/<run id>`) — plus every run's own usage (its session directory and its container's
+ * writable layer, Docker `SizeRw`). When the node budget (`allocatable.disk_gb`) is over 90 %, the GC frees space in
+ * the SPEC order until usage is at or below the target:
+ *
+ *   1. dangling `vibem-` images (project images that lost their tag)
+ *   2. old run images (project images other than the newest of their project)
+ *   3. caches of inactive projects (no run in the master's activity window, archived or unknown projects)
+ *   4. workspaces of archived projects (and of projects the master no longer knows)
+ *
+ * Images used by a container and workspaces with an active session are never removed. Every OS/Docker access goes
+ * through {@link DiskFs} / {@link DiskDocker}, so the logic is unit-tested with fakes.
+ */
+import { execFile } from 'node:child_process';
+import { readdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { VIBEM_LABELS } from '@vibem/shared';
+import type { DockerEngine } from './docker/engine.js';
+
+const MB = 1024 * 1024;
+const toMb = (bytes: number) => Math.round((bytes / MB) * 10) / 10;
+
+/** The filesystem as the accountant sees it. */
+export interface DiskFs {
+  /** Bytes used by `path` (0 when it does not exist). */
+  du(path: string): Promise<number>;
+  /** Entry names of a directory ([] when it does not exist). */
+  list(path: string): Promise<string[]>;
+  remove(path: string): Promise<void>;
+}
+
+export interface DiskImage {
+  id: string;
+  tags: string[];
+  /** Bytes (Docker `Size`; layers shared between images are counted once per image, so this over-estimates). */
+  size: number;
+  /** Unix seconds. */
+  created: number;
+  labels: Record<string, string>;
+}
+
+export interface DiskContainer {
+  id: string;
+  image_id: string;
+  labels: Record<string, string>;
+  /** Bytes of the writable layer (`SizeRw`). */
+  size_rw: number;
+}
+
+export interface DiskDocker {
+  images(): Promise<DiskImage[]>;
+  /** All containers (running or not) with their writable-layer size. */
+  containers(): Promise<DiskContainer[]>;
+  removeImage(id: string): Promise<void>;
+}
+
+export interface DiskLayout {
+  /** `<data dir>/cache`: per-project caches `cache/<project id>/` (and `cache/shared/`). */
+  cache: string;
+  /** Workspace root of the {@link WorkspaceManager}: `<slug>/mirrors`, `<slug>/sessions/<run id>`. */
+  workspaces: string;
+}
+
+/** What the node reports in its heartbeat (`disk_usage`, `run_disk_mb`). */
+export interface DiskReport {
+  measured_at: string;
+  images_mb: number;
+  caches_mb: number;
+  workspaces_mb: number;
+  /** images + caches + workspaces + run writable layers. */
+  total_mb: number;
+  /** Per run: session directory + container writable layer. */
+  runs: Record<string, number>;
+}
+
+/** Project images and anything else VibeMachine built (`vibem.project` label or a `vibem-` / `vibemachine` tag). */
+export function isVibemImage(img: DiskImage): boolean {
+  if (img.labels[VIBEM_LABELS.project] || img.labels[VIBEM_LABELS.managed] === 'true') return true;
+  return img.tags.some((t) => /^vibem(?:-|achine)/.test(t));
+}
+
+const dangling = (img: DiskImage) => img.tags.length === 0 || img.tags.every((t) => t === '<none>:<none>');
+
+export async function measureDisk(
+  layout: DiskLayout,
+  fs: DiskFs,
+  docker: DiskDocker,
+  now: () => Date = () => new Date(),
+): Promise<DiskReport> {
+  const [images, containers, caches, workspaces] = await Promise.all([
+    docker.images().catch(() => [] as DiskImage[]),
+    docker.containers().catch(() => [] as DiskContainer[]),
+    fs.du(layout.cache),
+    fs.du(layout.workspaces),
+  ]);
+  const imageBytes = images.filter(isVibemImage).reduce((s, i) => s + i.size, 0);
+  const runs: Record<string, number> = {};
+  let layers = 0;
+  for (const c of containers) {
+    const run = c.labels[VIBEM_LABELS.run];
+    if (!run) continue;
+    layers += c.size_rw;
+    runs[run] = (runs[run] ?? 0) + c.size_rw;
+  }
+  for (const slug of await fs.list(layout.workspaces)) {
+    const sessions = join(layout.workspaces, slug, 'sessions');
+    for (const run of await fs.list(sessions)) runs[run] = (runs[run] ?? 0) + (await fs.du(join(sessions, run)));
+  }
+  return {
+    measured_at: now().toISOString(),
+    images_mb: toMb(imageBytes),
+    caches_mb: toMb(caches),
+    workspaces_mb: toMb(workspaces),
+    total_mb: toMb(imageBytes + caches + workspaces + layers),
+    runs: Object.fromEntries(Object.entries(runs).map(([k, v]) => [k, toMb(v)])),
+  };
+}
+
+export type ProjectDiskState = 'active' | 'inactive' | 'archived';
+
+export interface GcInput {
+  /** Free space until `total_mb` is at or below this. */
+  target_mb: number;
+  /** The master's view of projects; projects it does not list count as archived. */
+  projects: { id: string; slug: string; state: ProjectDiskState }[];
+  /** Runs that are active on this node (their sessions are kept). */
+  active_runs: string[];
+  /** Plan only. */
+  dry_run?: boolean;
+}
+
+export type GcStep = 'dangling_image' | 'old_run_image' | 'inactive_cache' | 'archived_workspace';
+export const GC_ORDER: readonly GcStep[] = ['dangling_image', 'old_run_image', 'inactive_cache', 'archived_workspace'];
+
+export interface GcItem {
+  step: GcStep;
+  /** Image id or directory path. */
+  target: string;
+  /** Tag, project slug or id, for people. */
+  label: string;
+  freed_mb: number;
+  error?: string;
+}
+
+export interface GcResult {
+  dry_run: boolean;
+  before_mb: number;
+  after_mb: number;
+  target_mb: number;
+  items: GcItem[];
+  /** Still above the target after every step. */
+  over_target: boolean;
+}
+
+interface Candidate {
+  step: GcStep;
+  target: string;
+  label: string;
+  bytes: number;
+  remove: () => Promise<void>;
+}
+
+/** Candidates in GC order (each step's own order: images oldest first, directories largest first). */
+async function candidates(layout: DiskLayout, fs: DiskFs, docker: DiskDocker, input: GcInput): Promise<Candidate[]> {
+  const [images, containers] = await Promise.all([docker.images(), docker.containers()]);
+  const used = new Set(containers.map((c) => c.image_id));
+  const free = images.filter((i) => isVibemImage(i) && !used.has(i.id)).sort((a, b) => a.created - b.created);
+  const out: Candidate[] = [];
+  const image = (step: GcStep, i: DiskImage): Candidate => ({
+    step,
+    target: i.id,
+    label: i.tags[0] ?? i.id.replace(/^sha256:/, '').slice(0, 12),
+    bytes: i.size,
+    remove: () => docker.removeImage(i.id),
+  });
+  for (const i of free) if (dangling(i)) out.push(image('dangling_image', i));
+  // Newest image per project stays (the next run reuses it); untagged ones were handled above.
+  const newest = new Map<string, DiskImage>();
+  for (const i of images) {
+    const p = i.labels[VIBEM_LABELS.project];
+    if (!p || dangling(i)) continue;
+    const cur = newest.get(p);
+    if (!cur || i.created > cur.created) newest.set(p, i);
+  }
+  for (const i of free) {
+    const p = i.labels[VIBEM_LABELS.project];
+    if (p && !dangling(i) && newest.get(p)?.id !== i.id) out.push(image('old_run_image', i));
+  }
+
+  const byId = new Map(input.projects.map((p) => [p.id, p]));
+  const bySlug = new Map(input.projects.map((p) => [p.slug, p]));
+  const dirs = async (step: GcStep, root: string, names: string[], label: (n: string) => string) => {
+    const sized = await Promise.all(names.map(async (n) => ({ n, bytes: await fs.du(join(root, n)) })));
+    for (const { n, bytes } of sized.sort((a, b) => b.bytes - a.bytes)) {
+      const path = join(root, n);
+      out.push({ step, target: path, label: label(n), bytes, remove: () => fs.remove(path) });
+    }
+  };
+  const caches = (await fs.list(layout.cache)).filter((id) => id !== 'shared' && byId.get(id)?.state !== 'active');
+  await dirs('inactive_cache', layout.cache, caches, (id) => byId.get(id)?.slug ?? id);
+  const active = new Set(input.active_runs);
+  const workspaces: string[] = [];
+  for (const slug of await fs.list(layout.workspaces)) {
+    const state = bySlug.get(slug)?.state ?? 'archived';
+    if (state !== 'archived') continue;
+    const sessions = await fs.list(join(layout.workspaces, slug, 'sessions'));
+    if (sessions.some((s) => active.has(s))) continue;
+    workspaces.push(slug);
+  }
+  await dirs('archived_workspace', layout.workspaces, workspaces, (slug) => slug);
+  return out;
+}
+
+/** Frees space in GC order until the measured total is at or below `target_mb` (or plans it with `dry_run`). */
+export async function runDiskGc(layout: DiskLayout, fs: DiskFs, docker: DiskDocker, input: GcInput): Promise<GcResult> {
+  const before = (await measureDisk(layout, fs, docker)).total_mb;
+  let total = before;
+  const items: GcItem[] = [];
+  if (total > input.target_mb) {
+    for (const c of await candidates(layout, fs, docker, input)) {
+      if (total <= input.target_mb) break;
+      const item: GcItem = { step: c.step, target: c.target, label: c.label, freed_mb: toMb(c.bytes) };
+      if (!input.dry_run) {
+        try {
+          await c.remove();
+        } catch (err) {
+          item.freed_mb = 0;
+          item.error = String((err as Error)?.message ?? err).slice(0, 500);
+        }
+      }
+      total -= item.freed_mb;
+      items.push(item);
+    }
+  }
+  const after =
+    input.dry_run || items.length === 0 ? Math.max(0, total) : (await measureDisk(layout, fs, docker)).total_mb;
+  return {
+    dry_run: input.dry_run === true,
+    before_mb: before,
+    after_mb: Math.round(after * 10) / 10,
+    target_mb: input.target_mb,
+    items,
+    over_target: after > input.target_mb,
+  };
+}
+
+/** The real filesystem: `du -skx` (fast on big trees), `readdir`, `rm -rf`. */
+export function hostDiskFs(timeoutMs = 120_000): DiskFs {
+  return {
+    du: (path) =>
+      new Promise((resolve) => {
+        execFile('du', ['-skx', path], { timeout: timeoutMs, maxBuffer: 64 * 1024 }, (err, stdout) => {
+          // du exits 1 when it cannot read some entries but still prints a total; a missing path is 0.
+          const kb = Number(/^(\d+)/.exec(stdout ?? '')?.[1]);
+          resolve(Number.isFinite(kb) && !(err && !stdout) ? kb * 1024 : 0);
+        });
+      }),
+    list: (path) => readdir(path).catch(() => [] as string[]),
+    remove: (path) => rm(path, { recursive: true, force: true }),
+  };
+}
+
+interface ApiImage {
+  Id: string;
+  RepoTags?: string[] | null;
+  Size?: number;
+  Created?: number;
+  Labels?: Record<string, string> | null;
+}
+interface ApiContainer {
+  Id: string;
+  ImageID?: string;
+  Labels?: Record<string, string> | null;
+  SizeRw?: number;
+}
+
+/** {@link DiskDocker} over the Engine API. */
+export function engineDiskDocker(engine: Pick<DockerEngine, 'json'>): DiskDocker {
+  return {
+    images: async () =>
+      ((await engine.json<ApiImage[]>('GET', '/images/json?all=false')) ?? []).map((i) => ({
+        id: i.Id,
+        tags: (i.RepoTags ?? []).filter((t) => t !== '<none>:<none>'),
+        size: i.Size ?? 0,
+        created: i.Created ?? 0,
+        labels: i.Labels ?? {},
+      })),
+    containers: async () =>
+      ((await engine.json<ApiContainer[]>('GET', '/containers/json?all=true&size=true')) ?? []).map((c) => ({
+        id: c.Id,
+        image_id: c.ImageID ?? '',
+        labels: c.Labels ?? {},
+        size_rw: c.SizeRw ?? 0,
+      })),
+    removeImage: async (id) => {
+      await engine.json('DELETE', `/images/${encodeURIComponent(id)}?force=false&noprune=false`);
+    },
+  };
+}

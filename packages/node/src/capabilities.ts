@@ -11,6 +11,7 @@ import { DockerEngine } from './docker/engine.js';
 import { collectInventory } from './docker/inventory.js';
 import { dockerTunnelResolver } from './docker/tunnel-target.js';
 import { AccountLocks, type NodeDataDir } from './data-dir.js';
+import { engineDiskDocker, hostDiskFs, measureDisk, type DiskLayout, type DiskReport } from './disk.js';
 import type { TunnelResolver } from './tunnel.js';
 
 /** The agent options every node sets; the rest (master, token, hello, heartbeat, spool, logging) is per caller. */
@@ -47,4 +48,16 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     wipeAccounts: () => input.dataDir.wipeAccounts(new AccountLocks(input.dataDir.path('locks'))),
     allowInsecureSecrets: /^(?:1|true|yes)$/i.test(input.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
   };
+}
+
+/** Where the node keeps what its disk budget covers (task 132). */
+export function nodeDiskLayout(dataDir: NodeDataDir): DiskLayout {
+  return { cache: dataDir.path('cache'), workspaces: dataDir.path('workspaces') };
+}
+
+/** The heartbeat's disk measurement of a node (`MetricsOptions.diskUsage`), over the local Docker engine. */
+export function nodeDiskUsage(dataDir: NodeDataDir): () => Promise<DiskReport> {
+  const docker = engineDiskDocker(new DockerEngine({ timeoutMs: 60_000 }));
+  const fs = hostDiskFs();
+  return () => measureDisk(nodeDiskLayout(dataDir), fs, docker);
 }
