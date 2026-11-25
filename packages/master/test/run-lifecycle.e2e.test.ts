@@ -138,7 +138,7 @@ async function setup(
     });
     return { status: res.status, body: (await res.json()) as T };
   };
-  return { db, app, call, runtime, node: local.node, account: acc, dataDir, project, installs };
+  return { db, app, call, runtime, node: local.node, agent: local.agent, account: acc, dataDir, project, installs };
 }
 
 describe('run lifecycle over the node channel (task 268)', () => {
@@ -324,6 +324,22 @@ describe('run resources (task 212)', () => {
     await until(() => t.runtime.started.length > 0);
     expect(t.runtime.started[0]!.limits).toEqual({ memoryMb: 2048, cpus: 1, pids: 1024 });
     await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(ok.body.id)!.status));
+  });
+});
+
+describe('pending device logins when the node reconnects (task 285)', () => {
+  it('are reported failed so the owner knows to start them again', async () => {
+    const t = await setup();
+    t.runtime.script({
+      output: ['   https://auth.openai.com/codex/device', '   QX7P-4F2K9'],
+      hang: true,
+    });
+    expect((await t.call('POST', '/accounts/codex-pi/login', { node: 'pi' })).status).toBe(200);
+    t.agent.stop();
+    t.agent.start();
+    await until(() => t.db.repos.events.list({ limit: 50 }).some((e) => e.type === 'account.login_failed'));
+    const failed = t.db.repos.events.list({ limit: 50 }).find((e) => e.type === 'account.login_failed')!;
+    expect(failed.summary).toMatch(/connection to the node was lost during the login/);
   });
 });
 

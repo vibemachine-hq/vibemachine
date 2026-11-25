@@ -245,3 +245,14 @@ describe('ToolManager pins (task 280)', () => {
     expect(await pinned).toBe(true);
   });
 });
+
+describe('containerToolInstaller labels (task 285)', () => {
+  it('labels install containers with the node id so a restarted node reaps its leftovers', async () => {
+    const { FakeRuntime } = await import('@vibem/shared/testing');
+    const runtime = new FakeRuntime();
+    runtime.script({ output: [], exitCode: 0 });
+    const { containerToolInstaller } = await import('./tools.js');
+    await containerToolInstaller({ runtime, image: 'img', nodeId: 'NODE1' }).install('pkg', '1.0.0', '/tmp/x');
+    expect(runtime.started[0]!.labels).toMatchObject({ 'vibem.kind': 'job', 'vibem.node': 'NODE1' });
+  });
+});

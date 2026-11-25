@@ -294,6 +294,8 @@ export class NodeService {
 
   /** Completion of device logins on nodes (task 281); set by the app to the account registry. */
   loginReports?: (nodeId: string, msg: NodeAccountLoginDoneMessage) => void;
+  /** Device logins started on each node whose `account.login_done` has not arrived (task 285). */
+  private readonly pendingLogins = new Map<string, Set<string>>();
 
   /**
    * Starts a device login of a node account on the node (task 281) and returns the URL + one-time code once the CLI
@@ -329,6 +331,9 @@ export class NodeService {
     if (typeof r.url !== 'string' || typeof r.code !== 'string' || typeof r.expires_at !== 'string') {
       throw new HttpError(502, 'unavailable', 'the node sent an invalid login prompt');
     }
+    const pending = this.pendingLogins.get(node.id) ?? new Set<string>();
+    pending.add(account.id);
+    this.pendingLogins.set(node.id, pending);
     return { url: r.url, code: r.code, expires_at: r.expires_at };
   }
 
@@ -782,6 +787,7 @@ export class NodeService {
       return;
     }
     if (msg.type === 'account.login_done') {
+      this.pendingLogins.get(nodeId)?.delete(msg.account_id);
       this.loginReports?.(nodeId, msg);
       return;
     }
@@ -855,6 +861,17 @@ export class NodeService {
     const updated = Object.keys(patch).length > 0 ? (this.repos.nodes.update(nodeId, patch) ?? node) : node;
     if (patch.status) this.publish('node.status', updated, `node ${node.name} is back`);
     if (hello.active_runs) this.runReports?.lost(nodeId, hello.active_runs);
+    // A (re)connecting node lost the connection its pending logins would report over; a restarted node also removed
+    // their containers (task 285). Report them failed; a login that still completes reports ok afterwards.
+    for (const accountId of this.pendingLogins.get(nodeId) ?? []) {
+      this.loginReports?.(nodeId, {
+        type: 'account.login_done',
+        account_id: accountId,
+        ok: false,
+        error: 'the connection to the node was lost during the login (node restart?); start the login again',
+      });
+    }
+    this.pendingLogins.delete(nodeId);
     this.send(conn.socket, {
       type: 'welcome',
       node_id: nodeId,

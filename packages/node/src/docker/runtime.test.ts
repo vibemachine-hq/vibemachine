@@ -159,6 +159,10 @@ describe('DockerRuntime.reapOrphans (tasks 269, 232)', () => {
             ctr('mine-live', { 'vibem.run': 'R2', 'vibem.node': 'N1' }),
             ctr('other-node', { 'vibem.run': 'R3', 'vibem.node': 'N2' }),
             ctr('unlabelled', { 'vibem.run': 'R4' }),
+            // Job containers (task 285): this node's leftover login goes; another node's and unlabelled ones stay.
+            ctr('job-mine', { 'vibem.kind': 'job', 'vibem.run': 'login-x', 'vibem.node': 'N1' }),
+            ctr('job-other', { 'vibem.kind': 'job', 'vibem.run': 'login-y', 'vibem.node': 'N2' }),
+            ctr('job-legacy', { 'vibem.kind': 'job', 'vibem.run': 'tool-install-z' }),
           ]);
         }
         if (path.startsWith('/networks?')) {
@@ -172,9 +176,10 @@ describe('DockerRuntime.reapOrphans (tasks 269, 232)', () => {
     };
     const rt = new DockerRuntime({ engine: engine as never });
     const reaped = await rt.reapOrphans(new Set(['R2']), 'N1');
-    expect(reaped.map((c) => c.id)).toEqual(['mine-old']);
+    expect(reaped.map((c) => c.id)).toEqual(['mine-old', 'job-mine']);
     expect(calls.filter((c) => c.startsWith('DELETE'))).toEqual([
       'DELETE /containers/mine-old',
+      'DELETE /containers/job-mine',
       'DELETE /networks/net-mine',
     ]);
     // Without a node id (legacy callers) every inactive managed run container is a candidate.

@@ -133,6 +133,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         runtime: new DockerRuntime({ engine: engine(15 * 60_000) }),
         image: runImage,
         ...(process.getuid && process.getgid ? { user: `${process.getuid()}:${process.getgid()}` } : {}),
+        ...(input.nodeId ? { nodeId: input.nodeId } : {}),
       }),
     inUse: () => runs.toolVersionsInUse(),
   });
@@ -143,6 +144,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     locks: new AccountLocks(input.dataDir.path('locks')),
     image: runImage,
     ...(nodeUser ? { user: nodeUser } : {}),
+    ...(input.nodeId ? { nodeId: input.nodeId } : {}),
   });
   return {
     inventory: input.inventory ?? (() => collectInventory(inventoryEngine!)),

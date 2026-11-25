@@ -9,7 +9,7 @@
  */
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { managedLabels, type Runtime } from '@vibem/shared';
+import { managedLabels, VIBEM_LABELS, type Runtime } from '@vibem/shared';
 import type { NodeDataDir } from './data-dir.js';
 
 /** Tools the node can install and update (npm packages). */
@@ -301,6 +301,8 @@ export function containerToolInstaller(opts: {
   runtime: Runtime;
   image: string;
   user?: string;
+  /** This node's ULID: install containers carry `vibem.node` so a restarted node reaps them (task 285). */
+  nodeId?: string;
   timeoutMs?: number;
 }): ToolInstaller {
   const run = async (name: string, argv: string[], dir: string, readonly: boolean): Promise<string> => {
@@ -312,7 +314,10 @@ export function containerToolInstaller(opts: {
       cwd: '/tmp',
       mounts: [{ source: dir, target: dir, readonly }],
       limits: { memoryMb: 1024, cpus: 1, pids: 512 },
-      labels: managedLabels({ kind: 'job', createdBy: 'system' }),
+      labels: {
+        ...managedLabels({ kind: 'job', createdBy: 'system' }),
+        ...(opts.nodeId ? { [VIBEM_LABELS.node]: opts.nodeId } : {}),
+      },
       ...(opts.user ? { user: opts.user } : {}),
     });
     const timer = setTimeout(() => void handle.stop(2000), opts.timeoutMs ?? 10 * 60_000);

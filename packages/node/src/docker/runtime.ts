@@ -324,8 +324,12 @@ export class DockerRuntime implements Runtime {
   async reapOrphans(activeRunIds: ReadonlySet<string>, nodeId?: string): Promise<RuntimeInstance[]> {
     const mine = (labels: Record<string, string> | null | undefined) =>
       nodeId === undefined || labels?.[RUN_LABELS.node] === nodeId;
+    // Job containers (device logins, tool installs; task 285) die with the node process that waited for them; only
+    // this node's (labelled) ones — another node on the same daemon may be running its own.
     const orphans = (await this.list()).filter(
-      (c) => c.labels[RUN_LABELS.kind] === 'run' && mine(c.labels) && (!c.runId || !activeRunIds.has(c.runId)),
+      (c) =>
+        (c.labels[RUN_LABELS.kind] === 'run' && mine(c.labels) && (!c.runId || !activeRunIds.has(c.runId))) ||
+        (c.labels[RUN_LABELS.kind] === 'job' && nodeId !== undefined && c.labels[RUN_LABELS.node] === nodeId),
     );
     for (const c of orphans) await this.engine.json('DELETE', `/containers/${c.id}?force=1`).catch(ignoreNotFound);
     // Internal networks of restricted-egress runs (their sidecars are removed above).

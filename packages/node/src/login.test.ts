@@ -43,7 +43,14 @@ describe('AccountLogin (task 281)', () => {
 
   it('runs codex login --device-auth with the account mounted, relays the prompt, reports the outcome, unlocks', async () => {
     const runtime = new FakeRuntime().script({ output: [...PROMPT, 'Successfully logged in'], exitCode: 0 });
-    const login = new AccountLogin({ runtime, dataDir: data, locks, image: 'vibemachine-run:dev', user: '1001:1002' });
+    const login = new AccountLogin({
+      runtime,
+      dataDir: data,
+      locks,
+      image: 'vibemachine-run:dev',
+      user: '1001:1002',
+      nodeId: 'NODE1',
+    });
     const outcomes: LoginOutcome[] = [];
     const prompt = await login.start('ACC1', 'codex', (o) => outcomes.push(o));
     expect(prompt).toMatchObject({ url: 'https://auth.openai.com/codex/device', code: 'QX7P-4F2K9' });
@@ -51,6 +58,8 @@ describe('AccountLogin (task 281)', () => {
     expect(spec.argv).toEqual(['codex', 'login', '--device-auth']);
     expect(spec.env.CODEX_HOME).toBe('/vibem/account/codex');
     expect(spec.user).toBe('1001:1002');
+    // A restarted node reaps its own leftover login containers (task 285).
+    expect(spec.labels).toMatchObject({ 'vibem.kind': 'job', 'vibem.node': 'NODE1' });
     expect(spec.mounts).toContainEqual({ source: data.accountDir('ACC1'), target: '/vibem/account', readonly: false });
     await until(() => outcomes.length > 0);
     expect(outcomes).toEqual([{ ok: true }]);

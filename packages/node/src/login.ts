@@ -8,7 +8,7 @@
  * Only Codex has a headless device flow (`codex login --device-auth`); a Claude subscription uses `claude setup-token`
  * into the master's vault instead (no node login needed).
  */
-import { managedLabels, type Runtime } from '@vibem/shared';
+import { managedLabels, VIBEM_LABELS, type Runtime } from '@vibem/shared';
 import type { AccountLocks, NodeDataDir } from './data-dir.js';
 
 /** The CLI's code expires after 15 minutes; the container is stopped a little later. */
@@ -44,6 +44,8 @@ export interface AccountLoginOptions {
   image: string;
   /** Container user (the node's uid:gid, owner of the account files). */
   user?: string;
+  /** This node's ULID: the login container carries `vibem.node` so a restarted node reaps it (task 285). */
+  nodeId?: string;
   now?: () => number;
   promptTimeoutMs?: number;
   loginTimeoutMs?: number;
@@ -108,7 +110,10 @@ export class AccountLogin {
         cwd: '/tmp',
         mounts: session.mounts,
         limits: { memoryMb: 512, cpus: 1, pids: 256 },
-        labels: managedLabels({ kind: 'job', createdBy: 'owner' }),
+        labels: {
+          ...managedLabels({ kind: 'job', createdBy: 'owner' }),
+          ...(this.opts.nodeId ? { [VIBEM_LABELS.node]: this.opts.nodeId } : {}),
+        },
         ...(this.opts.user ? { user: this.opts.user } : {}),
       });
       const lines: string[] = [];

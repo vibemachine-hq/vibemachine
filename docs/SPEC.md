@@ -1092,6 +1092,9 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
 - **Codex with ChatGPT login**: **one independent login per node** via device code — owner clicks "Log in account X
   on node Y" (UI/CLI/inbox); the node runs `codex login --device-auth` in a throwaway container writing to
   `accounts/<id>/`; the master relays the verification URL + code to the owner. Single writer per node (locks/).
+  The CLI removes the account's existing `auth.json` when the login starts (a re-login replaces the old login even if
+  it is abandoned). Login containers are node jobs labelled `vibem.node`: a restarted node removes its leftovers, and
+  the master reports logins still pending when their node reconnects as failed (task 285).
 - **API keys** (Anthropic/OpenAI): master vault → env per session.
 - **Delivery**: secrets travel only over the authenticated node WSS channel; env secrets live in memory/tmpfs of the
   session, never written to node disk; node-local logins are `0600` (optionally encrypted with a node key). Revoking a
