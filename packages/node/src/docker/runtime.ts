@@ -220,7 +220,9 @@ export class DockerRuntime implements Runtime {
   /** Whether the daemon saw an OOM kill in the container since `since` (unix seconds); false when it cannot tell. */
   private async oomEvent(id: string, since: number): Promise<boolean> {
     if (typeof this.engine.events !== 'function') return false;
-    const until = Math.ceil(Date.now() / 1000) + 1;
+    // `until` must not be in the future: the daemon then streams live events and only closes the stream when `until`
+    // is reached, delaying every exit (task 283). The OOM event precedes the exit we just saw, so "now" covers it.
+    const until = Number((Date.now() / 1000).toFixed(3));
     const events = await this.engine
       .events({ type: ['container'], event: ['oom'], container: [id] }, since, until)
       .catch(() => []);

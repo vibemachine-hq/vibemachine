@@ -206,4 +206,20 @@ describe('DockerRuntime exit OOM detection (task 212)', () => {
     expect((await exitOf(engineWith(false, [{ Action: 'oom' }]))).oom).toBe(true);
     expect((await exitOf(engineWith(false, []))).oom).toBeUndefined();
   });
+
+  it('queries past events only: until is not in the future, so the daemon answers at once (task 283)', async () => {
+    const windows: { since: number; until: number }[] = [];
+    const engine = {
+      ...engineWith(false, []),
+      events: (_f: unknown, since: number, until: number) => {
+        windows.push({ since, until });
+        return Promise.resolve([]);
+      },
+    };
+    await exitOf(engine);
+    const now = Date.now() / 1000;
+    expect(windows).toHaveLength(1);
+    expect(windows[0]!.until).toBeLessThanOrEqual(now);
+    expect(windows[0]!.since).toBeLessThan(windows[0]!.until);
+  });
 });

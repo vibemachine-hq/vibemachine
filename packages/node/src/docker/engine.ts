@@ -79,7 +79,7 @@ export class DockerEngine {
    * `tty` = the container has a TTY (its log is a raw stream, not multiplexed frames).
    */
   /**
-   * Past events between `since` and `until` (unix seconds) matching the filters, e.g. `{container: [id], event: ['oom']}`
+   * Past events between `since` and `until` (unix seconds, may be fractional; keep `until` <= now) matching the filters, e.g. `{container: [id], event: ['oom']}`
    * (the daemon answers from its event buffer and closes the stream because `until` is set).
    */
   async events(
