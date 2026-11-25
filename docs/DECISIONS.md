@@ -117,6 +117,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     LAN and VPN; the owner can set an own wildcard domain in Settings (`VIBEM_PREVIEW_HOST` / config `preview.host`),
     with step-by-step DNS instructions in the docs and UI (router/dnsmasq, Pi-hole, AdGuard Home, Umbrel, VPN DNS) and
     a built-in "check DNS" button. Task 253.
+48. **ntfy as a notification channel** (owner 2026-11-25): besides web push and Telegram — public ntfy.sh or a
+    self-hosted server (optional bundled compose profile `ntfy` for LAN/VPN-only push), with answer buttons for inbox
+    items. Task 289.
 
 ## Agent decisions
 
