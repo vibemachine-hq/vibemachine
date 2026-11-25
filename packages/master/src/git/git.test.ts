@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { createGitProvider } from './factory.js';
 import { FakeGitProvider } from './fake.js';
 import { GiteaProvider, type FetchLike } from './gitea.js';
-import { machineUsername, remoteRepoName } from './naming.js';
+import {
+  createProjectRemote,
+  machineUsername,
+  remoteRepoName,
+  remoteRepoNameCandidates,
+  RESERVED_REPO_SUFFIX,
+} from './naming.js';
 import { GitProviderError, NoGitProvider } from './provider.js';
 
 const ADMIN_TOKEN = 'admin-secret-token-0123456789';
@@ -72,6 +78,37 @@ describe('naming (task 14)', () => {
     expect(machineUsername(long)).not.toBe(machineUsername(`${'a'.repeat(63)}b`));
     expect(remoteRepoName(long, 'b'.repeat(60)).length).toBeLessThanOrEqual(100);
     expect(() => remoteRepoName('', '!!')).toThrow();
+  });
+
+  it('the hashed fallback name tells ambiguous (project, repo) pairs apart (task 191)', () => {
+    const [a0, a1] = remoteRepoNameCandidates('a-b', 'c');
+    const [b0, b1] = remoteRepoNameCandidates('a', 'b-c');
+    expect(a0).toBe('a-b-c');
+    expect(b0).toBe('a-b-c');
+    expect(a1).toMatch(/^a-b-c-[0-9a-f]{6}$/);
+    expect(b1).toMatch(/^a-b-c-[0-9a-f]{6}$/);
+    expect(a1).not.toBe(b1);
+    expect(remoteRepoNameCandidates('a-b', 'C')[1]).toBe(a1);
+    const long = remoteRepoNameCandidates('a'.repeat(64), 'b'.repeat(63));
+    expect(long[1]!.length).toBeLessThanOrEqual(100);
+    expect(long[1]).not.toBe(long[0]);
+    for (const n of ['a.git', 'X.GIT', 'docs.wiki', 'feed.rss', 'feed.atom'])
+      expect(RESERVED_REPO_SUFFIX.test(n)).toBe(true);
+    for (const n of ['git', 'a.gitx', 'wiki', 'a-git']) expect(RESERVED_REPO_SUFFIX.test(n)).toBe(false);
+  });
+
+  it('createProjectRemote falls back to the hashed name when <slug>-<repo> is taken (task 191)', async () => {
+    const git = new FakeGitProvider();
+    const opts = { description: 'd', defaultBranch: 'main' };
+    const first = await createProjectRemote(git, 'a-b', 'c', opts);
+    const second = await createProjectRemote(git, 'a', 'b-c', opts);
+    expect(first.name).toBe('a-b-c');
+    expect(second.name).toBe(remoteRepoNameCandidates('a', 'b-c')[1]);
+    await createProjectRemote(git, 'x', 'y', opts);
+    await createProjectRemote(git, 'x', 'y', opts);
+    await expect(createProjectRemote(git, 'x', 'y', opts)).rejects.toMatchObject({ code: 'exists' });
+    git.failWith = new GitProviderError('unavailable', 'down');
+    await expect(createProjectRemote(git, 'p', 'q', opts)).rejects.toMatchObject({ code: 'unavailable' });
   });
 });
 

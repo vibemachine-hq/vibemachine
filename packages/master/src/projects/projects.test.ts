@@ -7,7 +7,13 @@ import { buildApp } from '../app.js';
 import { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase } from '../db/index.js';
 import { loadEnv } from '../env.js';
-import { FakeGitProvider, GitProviderError, NoGitProvider, type GitProvider } from '../git/index.js';
+import {
+  FakeGitProvider,
+  GitProviderError,
+  NoGitProvider,
+  remoteRepoNameCandidates,
+  type GitProvider,
+} from '../git/index.js';
 import { slugify, uniqueSlug } from './slug.js';
 import { templateFiles } from './template.js';
 
@@ -204,13 +210,15 @@ describe('projects API (task 15)', () => {
     expect(git.repos.size).toBe(0);
     git.seedFiles = real;
 
-    await git.createRepo({ name: 'taken-workspace' });
+    // Both remote name candidates taken (task 191: `<slug>-<repo>`, then the hashed variant) → 409, rolled back.
+    const taken = remoteRepoNameCandidates('taken', 'workspace');
+    for (const name of taken) await git.createRepo({ name });
     const clash = await call('POST', '/projects', { name: 'Taken' });
     expect(clash.status).toBe(409);
     expect(mdb.repos.projects.list()).toEqual([]);
-    expect([...git.repos.keys()]).toEqual(['taken-workspace']);
+    expect([...git.repos.keys()]).toEqual(taken);
     // The slug is free again after a rollback.
-    git.repos.delete('taken-workspace');
+    for (const name of taken) git.repos.delete(name);
     expect(((await call('POST', '/projects', { name: 'Taken' })).body as unknown as Project).slug).toBe('taken');
   });
 

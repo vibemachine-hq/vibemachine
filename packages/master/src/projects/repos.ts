@@ -7,7 +7,7 @@ import type { Project, Repo, RepoCreate, RepoPatch } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
-import { remoteRepoName, type GitProvider } from '../git/index.js';
+import { createProjectRemote, RESERVED_REPO_SUFFIX, type GitProvider } from '../git/index.js';
 import { providerHttpError, REPO_NAME_PATTERN, repoPathProblem } from './service.js';
 
 export interface RepoServiceOptions {
@@ -62,8 +62,7 @@ export class RepoService {
     let remote = input.remote ?? '';
     if (provision) {
       try {
-        const created = await git.createRepo({
-          name: remoteRepoName(project.slug, repo.name),
+        const created = await createProjectRemote(git, project.slug, repo.name, {
           description: `${project.name} — ${role} repo (VibeMachine)`,
           defaultBranch: repo.default_branch,
         });
@@ -135,6 +134,9 @@ export class RepoService {
   private checkName(name: string, existing: readonly Repo[]): void {
     if (!REPO_NAME_PATTERN.test(name)) {
       throw new HttpError(400, 'validation_failed', 'repo name must be letters, digits, ".", "_" or "-"');
+    }
+    if (RESERVED_REPO_SUFFIX.test(name)) {
+      throw new HttpError(400, 'validation_failed', 'repo name must not end in .git, .wiki, .rss or .atom');
     }
     if (existing.some((r) => r.name.toLowerCase() === name.toLowerCase())) {
       throw HttpError.conflict(`the project already has a repo named ${name}`);

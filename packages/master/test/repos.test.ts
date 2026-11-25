@@ -125,6 +125,8 @@ describe('add', () => {
       [{ name: 'x', path: '../up' }, 400, /relative path/],
       [{ name: 'x', role: 'reference' }, 400, /needs a remote/],
       [{ name: 'bad name' }, 400, /letters, digits/],
+      [{ name: 'a.git' }, 400, /\.git, \.wiki/],
+      [{ name: 'Docs.Wiki' }, 400, /\.git, \.wiki/],
       [{ name: 'x', default_branch: 'a..b' }, 400, /invalid/],
       [{ name: 'x', agent_branch_pattern: 'agent/fixed' }, 400, /invalid/],
     ];
@@ -142,6 +144,22 @@ describe('add', () => {
     git.failWith = new GitProviderError('unavailable', 'down');
     expect((await call('POST', '/projects/sync-music/repos', { name: 'lib' })).status).toBe(503);
     expect(await repos()).toEqual(['internal', 'code']);
+  });
+
+  it('ambiguous remote names fall back to a hashed name; reserved names are rejected at project creation (task 191)', async () => {
+    const ab = await call<Project>('POST', '/projects', { name: 'A B', repos: [{ name: 'c' }] });
+    expect(ab.status).toBe(201);
+    const a = await call<Project>('POST', '/projects', { name: 'A', repos: [{ name: 'b-c' }] });
+    expect(a.status).toBe(201);
+    const remoteOf = async (project: string, repo: string) =>
+      (await call<Repo>('GET', `/projects/${project}/repos/${repo}`)).body.remote;
+    expect(await remoteOf('a-b', 'c')).toBe('http://git.fake/vibem/a-b-c.git');
+    expect(await remoteOf('a', 'b-c')).toMatch(/^http:\/\/git\.fake\/vibem\/a-b-c-[0-9a-f]{6}\.git$/);
+    // Adding a repo later takes the same route.
+    expect((await call<Repo>('POST', '/projects/a-b/repos', { name: 'd-e' })).status).toBe(201);
+    const bad = await call<ErrorBody>('POST', '/projects', { name: 'R', repos: [{ name: 'x.atom' }] });
+    expect(bad.status).toBe(400);
+    expect(JSON.stringify(bad.body)).toMatch(/\.git, \.wiki/);
   });
 });
 

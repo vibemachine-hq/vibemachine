@@ -167,7 +167,10 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   (secret `GITEA_ADMIN_TOKEN`, name configurable via `VIBEM_GITEA_TOKEN_SECRET`; read on every call, so it can be set
   after startup). Without a URL there is no provider and repo creation fails with a clear error.
   Remote names: `<slug>-<repo name>` under the owner (e.g. `sync-music-code`), lowercased, `[a-z0-9_.-]`, ≤ 100
-  chars (a hash suffix keeps cut names distinct). Repo-scoped credentials: one machine account per project
+  chars (a hash suffix keeps cut names distinct). `<slug>-<repo>` is ambiguous (project `a-b` + repo `c` and project
+  `a` + repo `b-c`), so when the name is already taken in the provider the remote becomes
+  `<slug>-<repo>-<hash6 of slug/repo>`; only when that is taken too does creation fail with 409. Repo names ending in
+  `.git`, `.wiki`, `.rss` or `.atom` are rejected (Gitea reserves them). Repo-scoped credentials: one machine account per project
   (`vibem-<slug>`, ≤ 40 chars) with collaborator access (write or read) to exactly that project's repos and a token
   (`write:repository, write:issue, read:user`); re-issuing replaces the token and drops repos no longer listed;
   revoking deletes the account.

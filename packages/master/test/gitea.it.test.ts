@@ -11,7 +11,7 @@ import { pino } from 'pino';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import { loadEnv } from '../src/env.js';
-import { GiteaProvider } from '../src/git/index.js';
+import { createProjectRemote, GiteaProvider } from '../src/git/index.js';
 import { memoryDb } from './db.js';
 
 const run = promisify(execFile);
@@ -63,6 +63,18 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     expect(await git.deleteRepo('it-proj-workspace')).toBe(true);
     expect(await git.getRepo('it-proj-workspace')).toBeNull();
     expect(await git.deleteRepo('it-proj-workspace')).toBe(false);
+  });
+
+  it('ambiguous <slug>-<repo> names get a hashed remote; Gitea rejects reserved suffixes (task 191)', async () => {
+    const opts = { description: 'IT collision', defaultBranch: 'main' };
+    const first = await createProjectRemote(git, 'it-a-b', 'c', opts);
+    const second = await createProjectRemote(git, 'it-a', 'b-c', opts);
+    expect(first.name).toBe('it-a-b-c');
+    expect(second.name).toMatch(/^it-a-b-c-[0-9a-f]{6}$/);
+    expect((await git.getRepo(second.name))?.name).toBe(second.name);
+    // The repo-name rule rejects these suffixes because Gitea cannot host them.
+    await expect(git.createRepo({ name: 'it-reserved.git' })).rejects.toThrow();
+    for (const name of [first.name, second.name]) expect(await git.deleteRepo(name)).toBe(true);
   });
 
   it('seeds files into an empty repo, then adds more to the branch', async () => {

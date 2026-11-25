@@ -252,3 +252,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   it); the acceptance check is a stored `checked {at, by, note}` set by `POST …/milestones/:mid/check` (test runs,
   owner, controllers). A milestone without tasks is done once checked. Responses carry computed `progress` counts
   (`MilestoneView`).
+- 2026-11-25 (task 191): remote repo names stay the readable `<slug>-<repo>` (SPEC §4.2); because that mapping is
+  not injective (`a-b`+`c` vs `a`+`b-c`), a name already taken in the provider falls back to
+  `<slug>-<repo>-<hash6(slug/repo)>` instead of failing — the actual clone URL is stored on the repo row, so the
+  name does not need to be derivable later. Repo names ending in `.git/.wiki/.rss/.atom` are rejected with 400.

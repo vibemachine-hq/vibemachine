@@ -109,8 +109,9 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 - Repos (SPEC §4.2): list = workspace repo first, then by name. `POST` `{name, role? (code|reference; default code),
   remote?, path? (default = name), default_branch?, readonly?, push_allow?, push_deny?, agent_branch_pattern?,
   merge_to?}` → 201; the same rules as on project creation (400: second workspace repo, bad name, path not relative /
-  with `.git` / in `.vibemachine/` / equal to or nested in another repo path, reference repo without remote; 409: name
-  taken). A code repo without `remote` is created in the git provider as `<slug>-<name>` (409 name clash / 503
+  with `.git` / in `.vibemachine/` / equal to or nested in another repo path, name ending in `.git`/`.wiki`/`.rss`/
+  `.atom`, reference repo without remote; 409: name taken). A code repo without `remote` is created in the git
+  provider as `<slug>-<name>`, or `<slug>-<name>-<hash6>` when that name is taken (409 when both are taken / 503
   provider down — nothing is left behind); without a provider it stays without a remote. Branch names follow git
   ref rules; `agent_branch_pattern` must contain `{run}`. `PATCH` (role is immutable; the workspace repo stays at
   ".") and `DELETE` honour `If-Match`; `DELETE` keeps the remote repository and refuses the workspace repo (409).

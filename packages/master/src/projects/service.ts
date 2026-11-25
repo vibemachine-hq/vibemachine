@@ -2,7 +2,13 @@ import type { Project, ProjectAction, ProjectCreate, ProjectPatch, ProjectStatus
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
-import { GitProviderError, remoteRepoName, type GitProvider, type RemoteRepo } from '../git/index.js';
+import {
+  createProjectRemote,
+  GitProviderError,
+  RESERVED_REPO_SUFFIX,
+  type GitProvider,
+  type RemoteRepo,
+} from '../git/index.js';
 import { slugify, uniqueSlug } from './slug.js';
 import { isProjectTemplate, PROJECT_TEMPLATES, templateFiles, type ProjectTemplate } from './template.js';
 
@@ -80,12 +86,11 @@ export class ProjectService {
         skipped = planned.some((r) => r.provision);
       } else {
         for (const r of planned.filter((r) => r.provision)) {
-          const remoteName = remoteRepoName(project.slug, r.name);
-          const remote: RemoteRepo = await git.createRepo({
-            name: remoteName,
+          const remote: RemoteRepo = await createProjectRemote(git, project.slug, r.name, {
             description: `${project.name} — ${r.role} repo (VibeMachine)`,
             defaultBranch: r.default_branch ?? 'main',
           });
+          const remoteName = remote.name;
           provisioned.push(remoteName);
           const row = repos.getByName(project.id, r.name);
           if (row) repos.update(row.id, { remote: remote.cloneUrl });
@@ -230,6 +235,9 @@ function planRepos(input: RepoCreate[]): PlannedRepo[] {
     const where = `repo "${r.name.slice(0, 64)}"`;
     if (!REPO_NAME_PATTERN.test(r.name)) {
       throw new HttpError(400, 'validation_failed', `${where}: name must be letters, digits, ".", "_" or "-"`);
+    }
+    if (RESERVED_REPO_SUFFIX.test(r.name)) {
+      throw new HttpError(400, 'validation_failed', `${where}: name must not end in .git, .wiki, .rss or .atom`);
     }
     if (names.has(r.name.toLowerCase())) throw new HttpError(400, 'validation_failed', `${where} is listed twice`);
     names.add(r.name.toLowerCase());

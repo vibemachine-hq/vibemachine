@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { GitProviderError, type GitProvider, type RemoteRepo } from '@vibem/shared';
 
 /** Gitea limits: repo names ≤ 100 chars of `[A-Za-z0-9_.-]`, user names ≤ 40 chars. */
 const REPO_NAME_MAX = 100;
@@ -31,6 +32,45 @@ export function remoteRepoName(projectSlug: string, repoName: string): string {
   const base = clean(`${projectSlug}-${repoName}`);
   if (!base) throw new Error('empty remote repo name');
   return fit(base, REPO_NAME_MAX);
+}
+
+/**
+ * Repo name suffixes Gitea reserves (`*.git`, `*.wiki`, `*.rss`, `*.atom`): a repo named so cannot be created, so the
+ * repo-name rule rejects them (task 191).
+ */
+export const RESERVED_REPO_SUFFIX = /\.(?:git|wiki|rss|atom)$/i;
+
+/**
+ * Remote names to try for a project repo, in order (task 191): the readable `<slug>-<repo>` first, then the same
+ * with a hash of the (slug, repo) pair — `<slug>-<repo>` is ambiguous (project `a-b` + repo `c` and project `a` +
+ * repo `b-c` both give `a-b-c`), the hashed name is not.
+ */
+export function remoteRepoNameCandidates(projectSlug: string, repoName: string): string[] {
+  const base = remoteRepoName(projectSlug, repoName);
+  const pair = `${projectSlug}/${repoName.toLowerCase()}`;
+  const hashed = clean(`${projectSlug}-${repoName}`);
+  return [base, fit(`${hashed.slice(0, REPO_NAME_MAX - 7).replace(/[-.]+$/, '')}-${shortHash(pair)}`, REPO_NAME_MAX)];
+}
+
+/**
+ * Creates the remote of a project repo: `<slug>-<repo>`, or — when that name is taken in the provider (another
+ * project's repo with an ambiguous name, a repo kept after a delete, a repo created by hand) — the hashed variant.
+ * Throws the provider error when every candidate is taken.
+ */
+export async function createProjectRemote(
+  git: GitProvider,
+  projectSlug: string,
+  repoName: string,
+  input: { description: string; defaultBranch: string },
+): Promise<RemoteRepo> {
+  const candidates = remoteRepoNameCandidates(projectSlug, repoName);
+  for (let i = 0; ; i++) {
+    try {
+      return await git.createRepo({ name: candidates[i]!, ...input });
+    } catch (err) {
+      if (!(err instanceof GitProviderError) || err.code !== 'exists' || i === candidates.length - 1) throw err;
+    }
+  }
 }
 
 /** Machine account of a principal (project slug): `vibem-<slug>`, at most 40 chars. */
