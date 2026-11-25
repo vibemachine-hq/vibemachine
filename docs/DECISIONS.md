@@ -176,3 +176,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   on every entity (migration 0002 copies the old values; prompts keep their own content `version`, which is bumped
   on every change and serves as ETag too). `DELETE` honours `If-Match` as well; API token `last_used_at` touches do
   not bump the version (metadata only).
+- 2026-11-25 (task 150): idempotency keys are handled centrally in `registerRoute` for every authenticated POST
+  (table `idempotency_keys`, migration 0003). Only 2xx responses are stored, so a request that failed can be retried
+  with the same key; the fingerprint is a hash of method, route, params, query and body (sorted keys) — the body
+  itself is never stored. `POST /tokens` is excluded (its response holds the token secret). A key whose request is
+  still running answers 409 (in-memory guard; one master process). Expired rows are purged on writes at most once a
+  minute until the jobs system (task 172) runs a scheduled cleanup.

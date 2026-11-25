@@ -12,6 +12,8 @@ export const ERROR_CODES = [
   /** Stale `If-Match`/`expected_version`; `details.current` is the current entity (SPEC §17.1). */
   'version_conflict',
   'invalid_transition',
+  /** `Idempotency-Key` reused with a different request (422, SPEC §17.2). */
+  'idempotency_mismatch',
   'rate_limited',
   'internal',
   'unavailable',

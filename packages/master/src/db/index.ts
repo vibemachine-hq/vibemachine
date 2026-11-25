@@ -2,6 +2,7 @@ import { openDatabase, type DatabaseHandle, type OpenDatabaseOptions } from './d
 import { createIdGenerator, type IdGenerator } from './ids.js';
 import { accountRepository } from './repositories/accounts.js';
 import type { RepoContext } from './repositories/context.js';
+import { idempotencyRepository } from './repositories/idempotency.js';
 import { inboxRepository } from './repositories/inbox.js';
 import { memoryRepository } from './repositories/memory.js';
 import { milestoneRepository } from './repositories/milestones.js';
@@ -27,6 +28,7 @@ export { deriveKeyPrefix, formatTaskKey, KEY_PREFIX_PATTERN, uniqueKeyPrefix } f
 export type { RepoContext } from './repositories/context.js';
 export type * from './repositories/accounts.js';
 export type * from './repositories/auth.js';
+export type * from './repositories/idempotency.js';
 export type * from './repositories/inbox.js';
 export type * from './repositories/memory.js';
 export type * from './repositories/milestones.js';
@@ -62,6 +64,7 @@ export function createRepositories(ctx: RepoContext) {
     mcpCatalog: mcpCatalogRepository(ctx),
     owner: ownerRepository(ctx),
     sessions: sessionRepository(ctx),
+    idempotency: idempotencyRepository(ctx),
   };
 }
 

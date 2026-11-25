@@ -460,3 +460,21 @@ export const sessions = sqliteTable(
   },
   (t) => [index('sessions_expires_idx').on(t.expires_at)],
 );
+
+/**
+ * SPEC §17.2 idempotency keys: one stored response per (principal, key) for 24 h. `fingerprint` = hash of method,
+ * route and request body; a reused key with another fingerprint is rejected. Only 2xx responses are stored.
+ */
+export const idempotencyKeys = sqliteTable(
+  'idempotency_keys',
+  {
+    principal: text('principal').notNull(),
+    key: text('key').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    status: integer('status').notNull(),
+    response: json<unknown>('response'),
+    created_at: text('created_at').notNull(),
+    expires_at: text('expires_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.principal, t.key] }), index('idempotency_expires_idx').on(t.expires_at)],
+);

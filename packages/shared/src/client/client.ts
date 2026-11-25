@@ -41,6 +41,11 @@ export interface ClientOptions {
   credentials?: FetchInit['credentials'];
   /** Parse successful responses with the route's zod schema (throws `ApiError` code `invalid_response`). */
   validateResponses?: boolean;
+  /**
+   * `auto`: every POST without an explicit `idempotencyKey` gets a fresh random `Idempotency-Key` (SPEC §17.2; the
+   * CLI and MCP use one key per invocation so their own retries never duplicate).
+   */
+  idempotencyKeys?: 'auto';
 }
 
 /** Error raised for non-2xx responses (from the API error format), network failures and invalid responses. */
@@ -63,6 +68,8 @@ export interface RequestOptions {
   headers?: Record<string, string>;
   /** Sends `If-Match: "<n>"` — the write fails with `409 version_conflict` if the entity changed (SPEC §17.1). */
   ifVersion?: number;
+  /** `Idempotency-Key` for POST: retries with the same key replay the first response instead of running again. */
+  idempotencyKey?: string;
 }
 
 type InputArgs<K extends OperationId> =
@@ -154,6 +161,9 @@ export function createClient(options: ClientOptions): VibemClient {
     const token = typeof options.token === 'function' ? options.token() : options.token;
     if (token) headers.authorization = `Bearer ${token}`;
     if (reqOptions.ifVersion !== undefined) headers['if-match'] = `"${reqOptions.ifVersion}"`;
+    const idemKey =
+      reqOptions.idempotencyKey ?? (options.idempotencyKeys === 'auto' ? globalThis.crypto.randomUUID() : undefined);
+    if (route.method === 'POST' && idemKey !== undefined) headers['idempotency-key'] = idemKey;
     const init: FetchInit = { method: route.method, headers };
     if (route.body !== undefined && input.body !== undefined) {
       headers['content-type'] = 'application/json';

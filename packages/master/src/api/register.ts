@@ -1,4 +1,5 @@
 import { API_PREFIX, type RouteDef } from '@vibem/shared';
+import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
 import { authorize, resolveTarget, type AccessTarget } from '../auth/authorize.js';
@@ -35,7 +36,33 @@ export type RouteHandler<R extends RouteDef> = (
 ) => Promise<z.input<R['response']>> | z.input<R['response']>;
 
 export interface RegisterDeps {
-  repos: Pick<Repositories, 'projects' | 'tasks' | 'runs' | 'memory' | 'inbox'>;
+  repos: Pick<Repositories, 'projects' | 'tasks' | 'runs' | 'memory' | 'inbox'> &
+    Partial<Pick<Repositories, 'idempotency'>>;
+}
+
+/**
+ * POST routes where `Idempotency-Key` is ignored: the response carries a one-time secret that must never be stored
+ * (a retried token create may mint a second token; revoke the extra one).
+ */
+const NOT_IDEMPOTENT = new Set<string>(['createToken']);
+const IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,255}$/;
+/** Keys being executed right now (per repository instance): a concurrent duplicate gets 409. */
+const inflight = new WeakMap<object, Set<string>>();
+
+/** JSON with sorted object keys, so equal bodies hash equally regardless of key order. */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+function principalKey(principal: Principal): string {
+  return principal.via === 'token' ? `token:${principal.token.id}` : 'owner';
 }
 
 function parse<S extends z.ZodType>(schema: S | undefined, value: unknown, where: string): unknown {
@@ -92,6 +119,12 @@ export function registerRoute<R extends RouteDef>(
       const lazyTarget = () => (target ??= resolveTarget(route, raw, deps.repos));
       authorize(request.principal?.grant ?? null, route, lazyTarget, { invalidToken: request.invalidToken });
       const ifMatch = parseIfMatch(request.headers['if-match']);
+      const idem = idempotencyContext(route, request, raw, deps);
+      if (idem?.replay) {
+        reply.status(idem.replay.status).header('idempotent-replayed', 'true');
+        if (isVersioned(idem.replay.response)) reply.header('etag', etagOf(idem.replay.response.version));
+        return idem.replay.response;
+      }
       const call = {
         params: parse(route.params, request.params, 'params'),
         query: parse(route.query, request.query, 'query'),
@@ -103,13 +136,69 @@ export function registerRoute<R extends RouteDef>(
         ifMatch,
         expectVersion: <T extends { version: number }>(current: T) => checkVersion(current, ifMatch),
       } as RouteCall<R>;
-      const result = await handler(call);
+      let result: Awaited<ReturnType<RouteHandler<R>>>;
+      try {
+        result = await handler(call);
+        // Only successes are stored: a failed request may be retried with the same key and run again.
+        idem?.store(route.status ?? 200, result);
+      } finally {
+        idem?.release();
+      }
       if (route.status) reply.status(route.status);
       // Single-entity responses carry their version as ETag (SPEC §17.1); lists/results have no top-level version.
       if (isVersioned(result)) reply.header('etag', etagOf(result.version));
       return result;
     },
   });
+}
+
+interface IdempotencyContext {
+  replay?: { status: number; response: unknown };
+  store(status: number, response: unknown): void;
+  release(): void;
+}
+
+/**
+ * `Idempotency-Key` on POST (SPEC §17.2): replays the stored response of the same principal + key, rejects the key
+ * with another request (422 `idempotency_mismatch`) or while the first request still runs (409). Undefined when the
+ * header is absent or not applicable (public routes, token creation).
+ */
+function idempotencyContext(
+  route: RouteDef,
+  request: FastifyRequest,
+  raw: { params: unknown; query: unknown; body: unknown },
+  deps: RegisterDeps,
+): IdempotencyContext | undefined {
+  const header = request.headers['idempotency-key'];
+  const repo = deps.repos.idempotency;
+  if (header === undefined || route.method !== 'POST' || !repo || !request.principal) return undefined;
+  if (NOT_IDEMPOTENT.has(route.operationId)) return undefined;
+  const key = Array.isArray(header) ? header.join(',') : header;
+  if (!IDEMPOTENCY_KEY.test(key)) {
+    throw new HttpError(400, 'bad_request', 'Idempotency-Key must be 1–255 visible ASCII characters');
+  }
+  const principal = principalKey(request.principal);
+  const fingerprint = createHash('sha256')
+    .update(stableJson([route.method, route.path, raw.params ?? {}, raw.query ?? {}, raw.body ?? {}]))
+    .digest('base64url');
+  const stored = repo.get(principal, key);
+  if (stored) {
+    if (stored.fingerprint !== fingerprint) {
+      throw new HttpError(422, 'idempotency_mismatch', 'Idempotency-Key was already used for a different request');
+    }
+    return { replay: { status: stored.status, response: stored.response }, store() {}, release() {} };
+  }
+  let running = inflight.get(repo);
+  if (!running) inflight.set(repo, (running = new Set()));
+  const slot = `${principal}\u0000${key}`;
+  if (running.has(slot)) {
+    throw new HttpError(409, 'conflict', 'a request with this Idempotency-Key is still in progress; retry later');
+  }
+  running.add(slot);
+  return {
+    store: (status, response) => repo.put(principal, key, { fingerprint, status, response }),
+    release: () => running.delete(slot),
+  };
 }
 
 /** Full URL path of a registry route (for logs and tests). */

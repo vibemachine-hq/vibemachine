@@ -40,6 +40,14 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
   Without `If-Match` the write applies (last writer wins). Bulk ops take `expected_version` per update/delete/action
   op (stale → that op fails with `version_conflict`). `If-Match` on `POST /secrets` requires the secret to exist
   (missing → 404). Typed client: `RequestOptions.ifVersion`; CLI `--if-version <n>`; MCP `expected_version`.
+- Idempotency (SPEC §17.2): every authenticated POST accepts `Idempotency-Key` (1–255 visible ASCII chars, else
+  400). The first **successful** response is stored per credential (API token, or the owner for session/trusted
+  access) + key for 24 h; a retry with the same method, path and body (key order irrelevant) gets the stored status
+  and body plus `Idempotent-Replayed: true`; the key with a different request → **422 `idempotency_mismatch`**; a
+  duplicate while the first is still running → 409 `conflict`. Failed requests are not stored. Exception:
+  `POST /tokens` ignores the header (its response holds a one-time secret that is never stored). Typed client:
+  `RequestOptions.idempotencyKey`, or `idempotencyKeys: 'auto'` (one random key per call); the CLI/MCP send one key
+  per invocation and reuse it on their retries.
 
 ## Projects
 | Method | Path | Scopes | CLI |
