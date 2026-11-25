@@ -236,6 +236,9 @@ importers:
       '@node-rs/argon2':
         specifier: ^2.2.2
         version: 2.2.2
+      '@vibem/agent-adapters':
+        specifier: workspace:*
+        version: link:../agent-adapters
       '@vibem/node':
         specifier: workspace:*
         version: link:../node

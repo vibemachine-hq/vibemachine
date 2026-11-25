@@ -23,7 +23,8 @@ describe.skipIf(!enabled)('built-in MCP servers in the run image (task 40)', () 
   it.each(stdio.map((m) => [m.name, m] as const))(
     '%s lists its tools',
     async (_name, m) => {
-      const env = m.name === 'gitea' ? { GITEA_HOST: 'http://127.0.0.1:9', GITEA_ACCESS_TOKEN: 'check' } : {};
+      const env: Record<string, string> =
+        m.name === 'gitea' ? { GITEA_HOST: 'http://127.0.0.1:9', GITEA_ACCESS_TOKEN: 'check' } : {};
       const r = await checkMcpServer(
         { name: m.name, transport: 'stdio', command: m.command ?? null, args: m.args ?? [], env },
         { runtime, image: 'vibemachine-run:dev', timeoutMs: 60_000 },

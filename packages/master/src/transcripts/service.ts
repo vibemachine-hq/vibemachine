@@ -9,12 +9,15 @@ import type { Run, RunTranscript, TranscriptEntry } from '@vibem/shared';
 import type { EventBus } from '../events/bus.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import type { UsageService } from '../usage/index.js';
 import type { TranscriptStore } from './store.js';
 
 export interface TranscriptServiceOptions {
   repos: Pick<Repositories, 'runs'>;
   store: TranscriptStore;
   events?: EventBus;
+  /** Records `usage` events (task 157). */
+  usage?: Pick<UsageService, 'record'>;
   /** Redacts secrets (vault values, token patterns) from stored text. */
   redact?: (text: string) => string;
   log?: (msg: string, data?: Record<string, unknown>) => void;
@@ -47,6 +50,14 @@ export class TranscriptService {
     if (fresh.length === 0) return last;
     store.append(runId, fresh);
     this.updateRun(run, fresh);
+    if (this.opts.usage) {
+      for (const e of fresh) {
+        for (const ev of e.events) {
+          if (ev.kind === 'usage')
+            this.opts.usage.record(run, e.at, ev as unknown as Parameters<UsageService['record']>[2]);
+        }
+      }
+    }
     this.opts.events?.publish({
       type: 'run.event',
       actor: `node:${nodeId}`,

@@ -1,0 +1,150 @@
+// Normalised usage (task 157): Claude and Codex fixture transcripts produce identical-shape usage, 1-minute buckets
+// aggregate per project/account/provider/model, run.usage accumulates, cost is estimated when not reported.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ClaudeCodeAdapter, CodexAdapter, type ProviderAdapter } from '@vibem/agent-adapters';
+import type { Run, UsageReport } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { memoryDb } from './db.js';
+
+const fixtures = join(import.meta.dirname, '..', '..', 'agent-adapters', 'test', 'fixtures');
+const lines = (provider: string, name: string) =>
+  readFileSync(join(fixtures, provider, `${name}.jsonl`), 'utf8')
+    .split('\n')
+    .filter(Boolean);
+
+let db: MasterDatabase;
+let app: FastifyInstance;
+let owner: string;
+let clock: number;
+beforeEach(async () => {
+  db = memoryDb();
+  clock = Date.parse('2026-11-25T12:00:00Z');
+  const tokens = new TokenService({ repos: db.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db,
+    tokens,
+    now: () => clock,
+  });
+});
+afterEach(async () => {
+  await app.close();
+  db.close();
+});
+
+function setup() {
+  const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64', vibem_version: '0.0.0' } as never);
+  const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
+  const mk = (provider: 'claude' | 'codex', model: string) =>
+    db.repos.runs.create({ project_id: project.id, mode: 'dev', node_id: node.id, provider, model, effort: 'low' });
+  return { node, project, mk };
+}
+
+/** Feeds a fixture through the adapter into the master like the node would, with one entry per line at `at`. */
+function feed(nodeId: string, run: Run, adapter: ProviderAdapter, raw: string[], at: string, from = 1) {
+  app.transcripts!.ingest(
+    nodeId,
+    run.id,
+    raw.map((line, i) => ({ seq: from + i, at, line, events: adapter.parse(line) as never })),
+  );
+}
+
+const get = async (url: string) => {
+  const res = await app.inject({ method: 'GET', url: `/api/v1${url}`, headers: { authorization: `Bearer ${owner}` } });
+  return { status: res.statusCode, body: res.json() as UsageReport };
+};
+
+describe('normalised usage (task 157)', () => {
+  it('claude and codex transcripts give the same usage shape on the run and in the buckets', async () => {
+    const { node, mk } = setup();
+    const claude = mk('claude', 'haiku');
+    const codex = mk('codex', 'gpt-5.5');
+    feed(node.id, claude, new ClaudeCodeAdapter(), lines('claude', 'tool-call'), '2026-11-25T11:30:10.000Z');
+    feed(node.id, codex, new CodexAdapter(), lines('codex', 'tool-call'), '2026-11-25T11:30:40.000Z');
+    const keys = (o: object) => Object.keys(o).sort();
+    const cu = db.repos.runs.get(claude.id)!.usage;
+    const xu = db.repos.runs.get(codex.id)!.usage;
+    expect(cu).toEqual({
+      input: 4,
+      output: 73,
+      cache_read: 30345,
+      cache_write: 6777,
+      reasoning: 0,
+      requests: 2,
+      cost_usd: 0.00169575,
+    });
+    // Codex reports no cost and gpt-5.5 is not in the price table: no estimate, cost 0.
+    expect(xu).toEqual({
+      input: 2306,
+      output: 187,
+      cache_read: 11904,
+      cache_write: 0,
+      reasoning: 64,
+      requests: 1,
+      cost_usd: 0,
+    });
+    expect(keys(cu)).toEqual(keys(xu));
+
+    const r = await get('/usage?by=minute&since=1h');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.series.map((p) => [p.bucket, p.provider, p.model, p.input, p.requests])).toEqual([
+      ['2026-11-25T11:30:00.000Z', 'claude', 'claude-haiku-5-5', 4, 2],
+      ['2026-11-25T11:30:00.000Z', 'codex', 'gpt-5.5', 2306, 1],
+    ]);
+    expect(keys(r.body.series[0]!)).toEqual(keys(r.body.series[1]!));
+    expect(r.body.totals).toMatchObject({ input: 2310, output: 260, requests: 3, reasoning: 64 });
+  });
+
+  it('aggregates buckets per minute, hour and day; filters by project/provider; estimates missing cost', async () => {
+    const { node, project, mk } = setup();
+    const run = mk('claude', 'haiku');
+    const usage = (n: number, at: string, seq: number) =>
+      app.transcripts!.ingest(node.id, run.id, [
+        {
+          seq,
+          at,
+          line: '{}',
+          events: [
+            {
+              kind: 'usage',
+              model: 'claude-haiku-5-5',
+              usage: { input: n, output: n, cache_read: 0, cache_write: 0, requests: 1 },
+            },
+          ] as never,
+        },
+      ]);
+    usage(1_000_000, '2026-11-25T10:05:01.000Z', 1);
+    usage(1_000_000, '2026-11-25T10:05:59.000Z', 2);
+    usage(2_000_000, '2026-11-25T10:40:00.000Z', 3);
+    usage(4_000_000, '2026-11-25T11:10:00.000Z', 4);
+    const minute = await get(`/usage?by=minute&since=2026-11-25T10:00:00Z&project=${project.slug}`);
+    expect(minute.body.series.map((p) => [p.bucket.slice(11, 16), p.input])).toEqual([
+      ['10:05', 2_000_000],
+      ['10:40', 2_000_000],
+      ['11:10', 4_000_000],
+    ]);
+    const hour = await get('/usage?by=hour&since=3h');
+    expect(hour.body.series.map((p) => [p.bucket, p.input, p.requests])).toEqual([
+      ['2026-11-25T10:00:00.000Z', 4_000_000, 3],
+      ['2026-11-25T11:00:00.000Z', 4_000_000, 1],
+    ]);
+    const day = await get('/usage?by=day&since=1d');
+    expect(day.body.series).toHaveLength(1);
+    // haiku 5.5: (8M in × 0.1 + 8M out × 0.5) / 1M = $4.80, estimated (the event carried no cost).
+    expect(day.body.totals.cost_usd).toBeCloseTo(4.8, 6);
+    expect(db.repos.runs.get(run.id)!.usage).toMatchObject({ cost_estimated: true, requests: 4 });
+    expect((await get('/usage?provider=codex&since=1d')).body.series).toEqual([]);
+    expect((await get('/usage?since=yesterday')).status).toBe(400);
+    expect((await get('/usage?project=nope')).status).toBe(404);
+    expect((await get('/usage?since=1h&until=2026-11-25T10:00:00Z')).status).toBe(400);
+  });
+});

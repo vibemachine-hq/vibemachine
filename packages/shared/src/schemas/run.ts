@@ -29,8 +29,16 @@ export const Usage = named(
     cache_read: z.int().min(0),
     cache_write: z.int().min(0),
     cost_usd: z.number().min(0),
+    /** Reasoning tokens (part of `output` for OpenAI models; SPEC §17.8). */
+    reasoning: z.int().min(0).optional(),
+    /** Model calls (turns). */
+    requests: z.int().min(0).optional(),
+    /** `cost_usd` was estimated from the price table (the provider reported none). */
+    cost_estimated: z.boolean().optional(),
+    /** Provider limit windows the usage counted against (e.g. `five_hour`). */
+    window_ids: z.array(z.string()).optional(),
   }),
-  'Token usage and cost',
+  'Normalised token usage and cost (SPEC §17.8)',
 );
 export type Usage = z.infer<typeof Usage>;
 
@@ -149,3 +157,43 @@ export const RunTranscript = named(
   }),
 );
 export type RunTranscript = z.infer<typeof RunTranscript>;
+
+/** `GET /usage` (task 157): usage time series from 1-minute buckets. */
+export const UsageQuery = named(
+  'UsageQuery',
+  z.object({
+    project: z.string().optional(),
+    account: z.string().optional(),
+    provider: Provider.optional(),
+    model: z.string().optional(),
+    /** ISO time or a duration back from now (`24h`, `7d`, `90m`); default 24h. */
+    since: z.string().optional(),
+    until: z.string().optional(),
+    /** Bucket size of the series (default hour). */
+    by: z.enum(['minute', 'hour', 'day']).optional(),
+  }),
+);
+export type UsageQuery = z.input<typeof UsageQuery>;
+
+const UsageCounters = z.object({
+  input: z.int(),
+  output: z.int(),
+  cache_read: z.int(),
+  cache_write: z.int(),
+  reasoning: z.int(),
+  requests: z.int(),
+  cost_usd: z.number(),
+});
+
+export const UsageReport = named(
+  'UsageReport',
+  z.object({
+    since: Timestamp,
+    until: Timestamp,
+    by: z.enum(['minute', 'hour', 'day']),
+    /** One point per bucket × provider × model (oldest first). */
+    series: z.array(UsageCounters.extend({ bucket: Timestamp, provider: Provider, model: z.string() })),
+    totals: UsageCounters,
+  }),
+);
+export type UsageReport = z.infer<typeof UsageReport>;

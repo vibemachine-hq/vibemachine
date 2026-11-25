@@ -1,0 +1,113 @@
+/** SPEC §17.8 usage time series (task 157): 1-minute buckets, summed on write, grouped on read. */
+import type { Provider } from '@vibem/shared';
+import { and, eq, gte, lt, sql, type SQL } from 'drizzle-orm';
+import { usageBuckets } from '../schema.js';
+import type { RepoContext } from './context.js';
+
+export interface UsageAdd {
+  /** Any time inside the minute. */
+  at: string;
+  project_id: string;
+  account_id?: string | null;
+  provider: Provider;
+  model: string;
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  reasoning: number;
+  requests: number;
+  cost_usd: number;
+}
+
+export interface UsageSeriesFilter {
+  since: string;
+  until: string;
+  by: 'minute' | 'hour' | 'day';
+  project_id?: string;
+  account_id?: string;
+  provider?: Provider;
+  model?: string;
+}
+
+const COUNTERS = ['input', 'output', 'cache_read', 'cache_write', 'reasoning', 'requests', 'cost_usd'] as const;
+
+/** `2026-11-25T10:07:31.123Z` → `2026-11-25T10:07:00.000Z`. */
+export function minuteOf(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) throw new Error(`invalid time: ${iso}`);
+  d.setUTCSeconds(0, 0);
+  return d.toISOString();
+}
+
+export function usageRepository({ db }: RepoContext) {
+  return {
+    /** Adds usage to its minute bucket. */
+    add(u: UsageAdd): void {
+      const row = {
+        minute: minuteOf(u.at),
+        project_id: u.project_id,
+        account_id: u.account_id ?? '',
+        provider: u.provider,
+        model: u.model,
+        input: u.input,
+        output: u.output,
+        cache_read: u.cache_read,
+        cache_write: u.cache_write,
+        reasoning: u.reasoning,
+        requests: u.requests,
+        cost_usd: u.cost_usd,
+      };
+      const set = Object.fromEntries(
+        COUNTERS.map((c) => [c, sql`${usageBuckets[c]} + excluded.${sql.raw(c)}`]),
+      ) as Record<(typeof COUNTERS)[number], SQL>;
+      db.insert(usageBuckets)
+        .values(row)
+        .onConflictDoUpdate({
+          target: [
+            usageBuckets.minute,
+            usageBuckets.project_id,
+            usageBuckets.account_id,
+            usageBuckets.provider,
+            usageBuckets.model,
+          ],
+          set,
+        })
+        .run();
+    },
+
+    /** Sums per bucket (minute/hour/day) × provider × model in `[since, until)`. */
+    series(f: UsageSeriesFilter) {
+      const bucket =
+        f.by === 'minute'
+          ? sql<string>`${usageBuckets.minute}`
+          : f.by === 'hour'
+            ? sql<string>`substr(${usageBuckets.minute}, 1, 13) || ':00:00.000Z'`
+            : sql<string>`substr(${usageBuckets.minute}, 1, 10) || 'T00:00:00.000Z'`;
+      const conds = [gte(usageBuckets.minute, minuteOf(f.since)), lt(usageBuckets.minute, f.until)];
+      if (f.project_id) conds.push(eq(usageBuckets.project_id, f.project_id));
+      if (f.account_id) conds.push(eq(usageBuckets.account_id, f.account_id));
+      if (f.provider) conds.push(eq(usageBuckets.provider, f.provider));
+      if (f.model) conds.push(eq(usageBuckets.model, f.model));
+      const sum = (c: (typeof COUNTERS)[number]) => sql<number>`sum(${usageBuckets[c]})`.mapWith(Number);
+      return db
+        .select({
+          bucket,
+          provider: usageBuckets.provider,
+          model: usageBuckets.model,
+          input: sum('input'),
+          output: sum('output'),
+          cache_read: sum('cache_read'),
+          cache_write: sum('cache_write'),
+          reasoning: sum('reasoning'),
+          requests: sum('requests'),
+          cost_usd: sum('cost_usd'),
+        })
+        .from(usageBuckets)
+        .where(and(...conds))
+        .groupBy(bucket, usageBuckets.provider, usageBuckets.model)
+        .orderBy(bucket, usageBuckets.provider, usageBuckets.model)
+        .all();
+    },
+  };
+}

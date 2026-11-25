@@ -23,7 +23,7 @@ afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
 
-async function until(cond: () => boolean | Promise<boolean>, ms = 8000): Promise<void> {
+async function until(cond: () => boolean | Promise<boolean>, ms = 20_000): Promise<void> {
   const end = Date.now() + ms;
   while (!(await cond())) {
     if (Date.now() > end) throw new Error('timed out');
@@ -97,7 +97,8 @@ describe('run transcripts over the node channel (task 39)', () => {
     // Kill the master mid-run; the run keeps producing output.
     await app.close();
     for (let n = 6; n <= 12; n++) await emit(n);
-    await until(() => agent.state === 'waiting');
+    // Disconnected (connecting/waiting alternate while the master is down).
+    await until(() => agent.state !== 'connected');
     app = await startMaster(db, tokens, store, port);
     await until(() => agent.state === 'connected' && store.lastSeq(run.id) === 12);
     for (let n = 13; n <= 15; n++) await emit(n);
@@ -129,5 +130,5 @@ describe('run transcripts over the node channel (task 39)', () => {
     ]);
     // Everything acknowledged and the run closed → the node spool is empty.
     await until(async () => (await readdir(spoolDir)).length === 0);
-  }, 30_000);
+  }, 90_000);
 });

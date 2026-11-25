@@ -362,3 +362,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   project/mode gets (`GET /projects/:id/mcp`). The check is a node library (`checkMcpServer`: stdio through the
   runtime in the run image, Streamable HTTP via fetch) verified by a Docker IT over all built-ins; dispatching
   `POST /mcp/:name/check` from the master to a node needs master→node commands and moves to task 137.
+- 2026-11-25 (task 157): usage is recorded on the master as transcripts are ingested (every adapter `usage` event):
+  `run.usage` accumulates and `usage_buckets` (migration 0014) sums per minute × project × account × provider × model.
+  `Usage` gained optional `reasoning`, `requests`, `cost_estimated`, `window_ids` (optional so older runs stay valid).
+  Missing provider costs are estimated from the versioned price table `PRICE_TABLE_VERSION` in
+  `@vibem/agent-adapters` (Anthropic first-party prices of 2026-11-03, cache writes as 1-hour cache); models not in
+  the table — currently every OpenAI model — get no estimate (cost 0) rather than a guess. The master now depends on
+  `@vibem/agent-adapters` directly (already in the image via the node). `window_ids` stays empty until accounts
+  (task 41) track provider limit windows.

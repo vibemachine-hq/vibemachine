@@ -30,7 +30,16 @@ import { Node } from '../schemas/node.js';
 import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate } from '../schemas/node-protocol.js';
 import { Project, ProjectCreate, ProjectPatch } from '../schemas/project.js';
 import { Repo, RepoCreate, RepoPatch } from '../schemas/repo.js';
-import { Run, RunListQuery, RunStart, RunSummary, RunTranscript, RunTranscriptQuery } from '../schemas/run.js';
+import {
+  Run,
+  RunListQuery,
+  RunStart,
+  RunSummary,
+  RunTranscript,
+  RunTranscriptQuery,
+  UsageQuery,
+  UsageReport,
+} from '../schemas/run.js';
 import { McpServer, ProjectMcp, ProjectMcpQuery, Secret, SecretName, SecretPut } from '../schemas/misc.js';
 import { Health, VersionInfo } from '../schemas/system.js';
 import {
@@ -75,7 +84,7 @@ const PUBLIC = 'public';
 
 /**
  * The REST endpoint registry. Keys are operation ids. The master registers its Fastify routes from it, the OpenAPI
- * document and the typed client are derived from it. Not yet listed (added with their tasks): chats/controllers, run takeover/input, node admin, devices, accounts write, usage,
+ * document and the typed client are derived from it. Not yet listed (added with their tasks): chats/controllers, run takeover/input, node admin, devices, accounts write,
  * global config, MCP writes/check, schedules, import, backup, push.
  */
 export const routes = defineRoutes({
@@ -860,6 +869,17 @@ export const routes = defineRoutes({
     params: IdParams,
     body: RunSummary,
     response: OkResponse,
+  },
+
+  // ── Usage (SPEC §17.8) ────────────────────────────────────────────────────
+  getUsage: {
+    method: 'GET',
+    path: '/usage',
+    summary: 'Normalised token usage and cost as a time series (minute/hour/day) with totals',
+    tags: ['usage'],
+    scopes: [O, C],
+    query: UsageQuery,
+    response: UsageReport,
   },
 
   // ── MCP (SPEC §13) ────────────────────────────────────────────────────────

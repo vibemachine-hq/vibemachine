@@ -8,5 +8,5 @@
   },
   "include": ["src/**/*.ts"],
   "exclude": ["src/**/*.test.ts"],
-  "references": [{ "path": "../shared" }, { "path": "../node" }]
+  "references": [{ "path": "../shared" }, { "path": "../agent-adapters" }, { "path": "../node" }]
 }

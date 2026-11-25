@@ -74,6 +74,22 @@ describe('vibem run log', () => {
     };
     expect(json.items).toHaveLength(4);
     expect(json.last_seq).toBe(5);
+    // Task 157: the usage event of the transcript is in the usage series.
+    const usage = await vibem([
+      'usage',
+      '--since',
+      '2026-11-25T00:00:00Z',
+      '--until',
+      '2026-11-26T00:00:00Z',
+      '--by',
+      'day',
+    ]);
+    expect(usage.code, usage.err.join('\n')).toBe(0);
+    expect(usage.out[0]).toMatch(
+      /^2026-11-25 {2}claude {2}haiku {2}in 4 {2}out 9 {2}cache 100\/7 {2}req 1 {2}\$0\.\d{4}$/,
+    );
+    expect(usage.out[1]).toMatch(/^total {2}in 4 {2}out 9/);
+    expect((await vibem(['usage', '--by', 'week'])).code).toBe(2);
     expect((await vibem(['run', 'log', '01JZZZZZZZZZZZZZZZZZZZZZZZ'])).code).toBe(1);
     expect((await vibem(['run', 'log', run.id, '--after', '-1'])).code).toBe(2);
   });

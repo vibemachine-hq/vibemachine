@@ -288,7 +288,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | WS | /nodes/ws (bearer node token) — node → master `hello {proto, vibem_version, arch, capabilities}` (within 10 s), `heartbeat {heartbeat}`; `run.event {run_id, entries[{seq, at, line, events}]}` (proto 2); master → node `welcome {node_id, name, proto, heartbeat_interval_ms, at}`, `error {code, message}`, `run.ack {run_id, seq}`. Close codes: 4400 bad message, 4408 no hello, 4409 replaced by a newer connection / re-joined, 4426 protocol mismatch (node cordoned, do not reconnect) | N | — |
 | GET / PATCH | /nodes/:id/devices[/:dev] `{label, expose, exclusive, protect}` | O | `vibem device ls|set` |
 | GET/POST/PATCH/DELETE | /accounts[/:id] | O | `vibem account …` |
-| GET | /usage `?account&project&period` | O C | `vibem usage` |
+| GET | /usage `?project&account&provider&model&since&until&by=minute|hour|day` (since/until: ISO or `90m`/`24h`/`7d`; default last 24 h by hour) → `{since, until, by, series[{bucket, provider, model, input, output, cache_read, cache_write, reasoning, requests, cost_usd}], totals}` | O C | `vibem usage [--project p] [--since 7d] [--by day]` |
 
 ## Global
 | Method | Path | Scopes | CLI |

@@ -15,6 +15,7 @@ import {
   index,
   integer,
   primaryKey,
+  real,
   sqliteTable,
   text,
   uniqueIndex,
@@ -591,4 +592,31 @@ export const jobLogs = sqliteTable(
     line: text('line').notNull(),
   },
   (t) => [index('job_logs_job_idx').on(t.job_id, t.seq)],
+);
+
+/**
+ * SPEC §17.8 usage time series (task 157): normalised usage summed per minute, project, account, provider and model.
+ * `account_id` is '' when the run had no registered account (no FK: buckets outlive deleted accounts).
+ */
+export const usageBuckets = sqliteTable(
+  'usage_buckets',
+  {
+    /** Start of the minute, `YYYY-MM-DDTHH:MM:00.000Z`. */
+    minute: text('minute').notNull(),
+    project_id: text('project_id').notNull(),
+    account_id: text('account_id').notNull().default(''),
+    provider: text('provider').$type<Provider>().notNull(),
+    model: text('model').notNull(),
+    input: integer('input').notNull().default(0),
+    output: integer('output').notNull().default(0),
+    cache_read: integer('cache_read').notNull().default(0),
+    cache_write: integer('cache_write').notNull().default(0),
+    reasoning: integer('reasoning').notNull().default(0),
+    requests: integer('requests').notNull().default(0),
+    cost_usd: real('cost_usd').notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ columns: [t.minute, t.project_id, t.account_id, t.provider, t.model] }),
+    index('usage_buckets_minute_ix').on(t.minute),
+  ],
 );

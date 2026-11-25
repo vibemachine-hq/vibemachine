@@ -60,7 +60,8 @@ import { TaskService } from './tasks/index.js';
 import { SecretVault } from './secrets/index.js';
 import { NodeService } from './nodes/index.js';
 import { registerNodeRoutes } from './api/nodes.js';
-import { registerRunRoutes } from './api/runs.js';
+import { registerRunRoutes, registerUsageRoutes } from './api/runs.js';
+import { UsageService } from './usage/index.js';
 import { registerMcpRoutes } from './api/mcp.js';
 import { McpService, seedMcpCatalog } from './mcp/index.js';
 import { MemoryTranscriptStore, TranscriptService, type TranscriptStore } from './transcripts/index.js';
@@ -229,9 +230,11 @@ export async function buildApp({
   app.addHook('onReady', async () => inboxService?.start());
   app.addHook('onClose', async () => inboxService?.stop());
   // Node registry: unreachable sweep on ready; node sockets closed on shutdown so nodes reconnect (SPEC §3.3).
+  const usageService = db ? new UsageService({ repos: db.repos, now }) : undefined;
   const transcriptService = db
     ? new TranscriptService({
         repos: db.repos,
+        ...(usageService ? { usage: usageService } : {}),
         store: transcripts ?? new MemoryTranscriptStore(),
         ...(bus ? { events: bus } : {}),
         redact: (text) => redactor.redactString(text),
@@ -305,6 +308,7 @@ export async function buildApp({
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
       if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService);
       if (db && transcriptService) registerRunRoutes(api, { repos: db.repos }, transcriptService);
+      if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);
       if (db) registerMcpRoutes(api, { repos: db.repos }, new McpService(db.repos));
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
