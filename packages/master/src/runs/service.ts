@@ -47,7 +47,7 @@ export interface RunDispatcher {
 
 export interface RunServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
-  repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'>;
+  repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'> & Partial<Pick<Repositories, 'repos'>>;
   accounts?: Pick<AccountService, 'select'>;
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
@@ -151,6 +151,18 @@ export class RunService {
       const task = this.opts.repos.tasks.resolve(body.task);
       if (!task || task.project_id !== project.id) throw HttpError.notFound(`task not found in ${project.slug}`);
       taskIds.push(task.id);
+    }
+    // A repo planned without a git provider has no remote: the node could not clone it (task 276).
+    const noRemote = (this.opts.repos.repos?.list(project.id) ?? []).filter((r) => !r.remote.trim());
+    if (noRemote.length > 0) {
+      const names = noRemote.map((r) => r.name).join(', ');
+      throw new HttpError(
+        409,
+        'conflict',
+        `repo ${names} of ${project.slug} has no remote (no git provider configured); set one with ` +
+          `\`vibem repo set ${noRemote[0]!.name} --project ${project.slug} --remote <url>\` or configure a git provider`,
+        { reason: 'repo_without_remote', repos: noRemote.map((r) => r.name) },
+      );
     }
     const resources = runResources(config);
     const { node, account } = this.place(project, profile.provider, body.node, resources);

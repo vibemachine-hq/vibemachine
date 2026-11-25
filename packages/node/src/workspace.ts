@@ -198,6 +198,7 @@ export class WorkspaceManager {
    * local paths in production), checked before git runs and enforced by git itself.
    */
   private remoteArgs(repo: WorkspaceRepo): string[] {
+    if (!repo.remote.trim()) throw new GitError(`${repo.name}: the repo has no remote (no git provider configured)`);
     const protocol = remoteProtocol(repo.remote);
     if (!protocol || !(this.protocols as readonly string[]).includes(protocol)) {
       throw new GitError(`${repo.name}: remote transport ${protocol ?? 'helper'} is not allowed on this node`);

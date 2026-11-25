@@ -92,4 +92,18 @@ describe('/runs', () => {
     expect(start.body.error.details.reason).toBe('no_placement');
     expect((await call('POST', '/projects/nope/runs', owner, {})).status).toBe(404);
   });
+
+  it('a repo without a remote (no git provider) refuses the start before placement (task 276)', async () => {
+    mdb.repos.repos.create({ project_id: alpha.id, name: 'workspace', role: 'workspace' });
+    const start = await call<{ error: { message: string; details: { reason: string; repos: string[] } } }>(
+      'POST',
+      '/projects/alpha/runs',
+      owner,
+      { mode: 'dev' },
+    );
+    expect(start.status).toBe(409);
+    expect(start.body.error.details).toMatchObject({ reason: 'repo_without_remote', repos: ['workspace'] });
+    expect(start.body.error.message).toContain('vibem repo set workspace --project alpha --remote <url>');
+    expect(mdb.repos.runs.list({ project_id: alpha.id })).toHaveLength(0);
+  });
 });

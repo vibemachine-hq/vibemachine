@@ -315,6 +315,15 @@ describe('remote transports and node credentials (task 235)', () => {
         }),
       ).rejects.toThrow(/is not allowed on this node/);
     }
+    // A repo planned without a git provider: a clear reason instead of "transport file" (task 276).
+    await expect(
+      strict.prepare({
+        projectSlug: 'p',
+        sessionId: 's1',
+        branch: 'vibem/run-1',
+        repos: [repo({ name: 'workspace', role: 'workspace', path: '.', remote: '' })],
+      }),
+    ).rejects.toThrow('workspace: the repo has no remote (no git provider configured)');
     expect(calls.some((c) => c.includes('clone') || c.includes('fetch'))).toBe(false);
   });
 
