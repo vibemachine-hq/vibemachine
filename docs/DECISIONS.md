@@ -432,6 +432,25 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `auth.json.lock`, `auth.lock`, `log/`, `tmp/` in `CODEX_HOME`. Part 2 (a real env-token Claude call in two parallel
   sessions, a completed device login, two independent Codex dirs) needs the owner's interactive steps — owner task
   229.
+- 2026-11-25 (task 213, spike part 2 — 3 tiny real calls, ~$0.003): **Claude** — the owner's `setup-token`
+  (vault `CLAUDE_SETUP_TOKEN`) works as the **only** credential: two parallel `vibemachine-run:dev` containers
+  (`--user 1000:1000 -e HOME=/tmp`, no `~/.claude`, no `CLAUDE_CONFIG_DIR`, token via `--env-file` as
+  `CLAUDE_CODE_OAUTH_TOKEN`) ran `claude -p "Reply with exactly: OK<n>" --model haiku --max-turns 1
+  --output-format json` at the same time; both succeeded (`OK1`/`OK2`, model `claude-haiku-5-5`, cost reported
+  ≈ $0.0014 each). So one token serves concurrent sessions and nothing has to be written back (no refresh) —
+  delivering it as session env (SPEC §17.30.1) is enough. **Codex** — the device login the owner completed into
+  `<node data>/accounts/codex-pi/codex` works headless: `docker run --user <node uid> -e HOME=/tmp
+  -e CODEX_HOME=/acct/codex -v <account dir>:/acct/codex vibemachine-run:dev codex exec --skip-git-repo-check
+  -c model_reasoning_effort=low "Reply with exactly: OK"` → `OK`; `codex login status` → "Logged in using ChatGPT".
+  The host's own independent login (`~/.codex`, task 209) stayed valid next to it (two independent logins coexist).
+  Caveats: (1) Codex writes much more than credentials into `CODEX_HOME` (`sessions/`, `*.sqlite` state, `cache/`,
+  `log/`, `shell_snapshots/`, `memories_1.sqlite`) — the account dir must stay read-write and single-session (SPEC
+  §17.30 rule) and per-run state may later be split from credentials (task 215 decides; e.g. copy `auth.json` into a
+  per-run `CODEX_HOME` and write the refreshed one back). (2) Codex warns that `bubblewrap` is not on PATH and uses
+  its bundled copy; runs use the adapter's own sandbox flags, so this is harmless but noisy — the tool installer
+  (task 259) can install `bubblewrap` with the image's system libs. The dev master's in-process node keeps its data dir
+  in the `vibem-dev-data` volume (task 254), not in `~/.local/share/vibemachine/node`, so the `codex-pi` login is in the
+  host node dir used by spikes and a host-run `vibem-node`; moving it is an owner/agent step for task 215.
 - 2026-11-25 (task 227): the `vibem` CLI ships as an esbuild bundle (`packages/cli/dist/bundle/main.mjs`, ~140 KB, all
   workspace code inlined from sources) behind a tiny `vibem.mjs` that enables Node's compile cache
   (`$XDG_CACHE_HOME/vibem/compile-cache`) before importing it. The CLI imports runtime code only from the new zod-free
