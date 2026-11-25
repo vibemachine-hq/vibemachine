@@ -58,7 +58,7 @@ describe('TranscriptSpool', () => {
   });
   // Task 219: load() marks the spool loaded before its awaits finish, so an append() racing the first load (the
   // reconnect replay vs. live run output) is overwritten by the disk state → lost/duplicate seqs (transcript.e2e flake).
-  it.fails('an append racing the first load keeps consecutive seqs and every entry (task 219)', async () => {
+  it('an append racing the first load keeps consecutive seqs and every entry (task 219)', async () => {
     const spool = new TranscriptSpool(dir);
     const loading = spool.load(); // replay after welcome
     const seqs: number[] = [];

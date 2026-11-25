@@ -23,7 +23,8 @@ interface RunSpool {
 
 export class TranscriptSpool {
   private readonly runs = new Map<string, RunSpool>();
-  private loaded = false;
+  /** Memoised first load: concurrent callers await the same read (task 219). */
+  private loading: Promise<void> | undefined;
 
   constructor(
     private readonly dir: string,
@@ -31,9 +32,15 @@ export class TranscriptSpool {
   ) {}
 
   /** Reads what a previous node process left (unacknowledged entries survive a node restart). */
-  async load(): Promise<void> {
-    if (this.loaded) return;
-    this.loaded = true;
+  load(): Promise<void> {
+    this.loading ??= this.readDisk().catch((err: unknown) => {
+      this.loading = undefined; // a failed read may be retried
+      throw err;
+    });
+    return this.loading;
+  }
+
+  private async readDisk(): Promise<void> {
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
     for (const name of await readdir(this.dir)) {
       const m = /^([0-9A-Z]{26})\.jsonl$/.exec(name);
@@ -45,6 +52,8 @@ export class TranscriptSpool {
         () => true,
         () => false,
       );
+      // Never replace a run created in memory meanwhile (callers await load() first; stay defensive).
+      if (this.runs.has(runId)) continue;
       this.runs.set(runId, {
         last: entries.at(-1)?.seq ?? 0,
         acked,
