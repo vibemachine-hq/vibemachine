@@ -1,0 +1,476 @@
+// Project, repo, config, token and secret commands (task 194, API.md "Projects", "Global").
+import { overrideAtPath, type ConfigDocument, type Project, type Repo } from '@vibem/shared';
+import { UsageError, type Command } from '../command.js';
+import type { Context } from '../context.js';
+import { detail, line, oneLine } from '../output.js';
+
+const projectLine = (p: Project) => line(p.slug, p.key_prefix, p.status, `P${p.priority}`, oneLine(p.name, 60));
+const projectDetail = (p: Project) =>
+  detail([
+    ['project', `${p.name} (${p.slug})`],
+    ['id', p.id],
+    ['status', p.status],
+    ['key prefix', p.key_prefix],
+    ['priority', p.priority],
+    ['version', p.version],
+    ['description', p.description],
+    ['definition of done', (p as { definition_of_done?: string }).definition_of_done],
+  ]);
+const repoLine = (r: Repo) =>
+  line(
+    r.name,
+    r.role,
+    r.path,
+    r.default_branch,
+    r.readonly && 'readonly',
+    r.remote ? oneLine(r.remote, 80) : '(no remote)',
+  );
+const repoDetail = (r: Repo) =>
+  detail([
+    ['repo', `${r.name} (${r.role})`],
+    ['id', r.id],
+    ['path', r.path],
+    ['remote', r.remote],
+    ['default branch', r.default_branch],
+    ['merge to', r.merge_to],
+    ['agent branches', r.agent_branch_pattern],
+    ['readonly', r.readonly ? 'yes' : ''],
+    ['push allow', r.push_allow],
+    ['push deny', r.push_deny],
+    ['version', r.version],
+  ]);
+
+/** `--name x` style options that map 1:1 onto body fields (only the given ones are sent). */
+function pick(ctx: Context, fields: Record<string, 'string' | 'int' | 'bool' | 'list'>): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  for (const [field, kind] of Object.entries(fields)) {
+    const flag = field.replace(/_/g, '-');
+    if (kind === 'bool') {
+      if (ctx.flag(flag)) body[field] = true;
+      if (ctx.flag(`no-${flag}`)) body[field] = false;
+    } else if (kind === 'list') {
+      const values = ctx.strs(flag);
+      if (values.length > 0)
+        body[field] = values
+          .flatMap((v) => v.split(','))
+          .map((v) => v.trim())
+          .filter(Boolean);
+    } else {
+      const v = ctx.str(flag);
+      if (v === undefined) continue;
+      body[field] = kind === 'int' ? ctx.int(flag) : v;
+    }
+  }
+  return body;
+}
+
+/** `-` reads stdin, `@file` reads a file, anything else is the text itself. */
+async function textArg(ctx: Context, value: string | undefined): Promise<string | undefined> {
+  if (value === undefined) return undefined;
+  if (value === '-') return (await ctx.io.readStdin()).replace(/\r?\n$/, '');
+  if (value.startsWith('@')) return ctx.io.readFile(value.slice(1));
+  return value;
+}
+
+const projectOpt = {
+  type: 'string',
+  short: 'p',
+  value: '<slug>',
+  description: 'project (default $VIBEM_PROJECT)',
+} as const;
+
+const projectActions = (['pause', 'resume', 'archive', 'done'] as const).map((action): Command => ({
+  path: ['project', action],
+  summary: `${action === 'done' ? 'mark the project done' : `${action} the project`}`,
+  args: [{ name: 'project' }],
+  options: { project: projectOpt },
+  write: true,
+  async run(ctx) {
+    const id = ctx.arg('project') ?? ctx.project();
+    const op = (
+      { pause: 'pauseProject', resume: 'resumeProject', archive: 'archiveProject', done: 'completeProject' } as const
+    )[action];
+    const p = await ctx.call(op, { params: { id } });
+    ctx.print(p, () => [projectLine(p)]);
+  },
+}));
+
+function configLines(doc: ConfigDocument, ctx: Context): string[] {
+  if (ctx.flag('explain') && doc.explain) {
+    return doc.explain.map((e) =>
+      line(
+        e.path,
+        JSON.stringify(e.value),
+        e.source,
+        e.overridden.length
+          ? `(overrides ${e.overridden.map((o) => `${o.source}=${JSON.stringify(o.value)}`).join(', ')})`
+          : '',
+      ),
+    );
+  }
+  const data = ctx.flag('effective') && doc.effective ? doc.effective : doc.data;
+  const out: string[] = [];
+  const walk = (value: unknown, path: string) => {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length > 0) {
+      for (const [k, v] of Object.entries(value)) walk(v, path ? `${path}.${k}` : k);
+    } else if (path !== '') {
+      out.push(`${path} = ${JSON.stringify(value)}`);
+    }
+  };
+  walk(data, '');
+  if (out.length === 0) out.push(`(no ${doc.layer} overrides)`);
+  return out;
+}
+
+const configScope = {
+  global: { type: 'boolean', description: 'the global layer instead of a project' },
+  project: projectOpt,
+} as const;
+
+async function patchConfig(ctx: Context, patch: Record<string, unknown>): Promise<void> {
+  const doc = ctx.flag('global')
+    ? await ctx.call('patchConfig', { body: patch })
+    : await ctx.call('patchProjectConfig', { params: { id: ctx.project() }, body: patch });
+  ctx.print(doc, () => [`${doc.layer} config v${doc.version}`, ...configLines(doc, ctx)]);
+}
+
+/** `true`, `5`, `null`, `["a"]` are JSON; anything else (or with --string) is a string. */
+function configValue(raw: string, asString: boolean): unknown {
+  if (asString) return raw;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return raw;
+  }
+}
+
+export const adminCommands: Command[] = [
+  // ── Projects ────────────────────────────────────────────────────────────
+  {
+    path: ['project', 'ls'],
+    summary: 'list projects',
+    list: true,
+    async run(ctx) {
+      await ctx.list((query) => ctx.call('listProjects', { query: query as never }), projectLine);
+    },
+  },
+  {
+    path: ['project', 'show'],
+    summary: 'show a project',
+    args: [{ name: 'project' }],
+    options: { project: projectOpt },
+    async run(ctx) {
+      const p = await ctx.call('getProject', { params: { id: ctx.arg('project') ?? ctx.project() } });
+      ctx.print(p, () => projectDetail(p));
+    },
+  },
+  {
+    path: ['project', 'new'],
+    summary: 'create a project (repos are provisioned in the git provider)',
+    args: [{ name: 'name', required: true }],
+    options: {
+      description: { type: 'string', short: 'd', value: '<text|-|@file>', description: 'description' },
+      template: { type: 'string', value: '<name>', description: 'project template' },
+      'key-prefix': { type: 'string', value: '<KEY>', description: 'task key prefix (derived from the name)' },
+    },
+    async run(ctx) {
+      const description = await textArg(ctx, ctx.str('description'));
+      const p = await ctx.call('createProject', {
+        body: {
+          name: ctx.arg('name') as string,
+          ...(description !== undefined ? { description } : {}),
+          ...pick(ctx, { template: 'string', key_prefix: 'string' }),
+        },
+      });
+      ctx.print(p, () => [`created ${projectLine(p)}`]);
+    },
+  },
+  {
+    path: ['project', 'set'],
+    summary: 'change name, description, priority or definition of done',
+    args: [{ name: 'project' }],
+    write: true,
+    options: {
+      project: projectOpt,
+      name: { type: 'string', value: '<name>', description: 'new name' },
+      description: { type: 'string', short: 'd', value: '<text|-|@file>', description: 'description' },
+      priority: { type: 'string', value: '<n>', description: 'priority' },
+      dod: { type: 'string', value: '<text|-|@file>', description: 'definition of done' },
+    },
+    async run(ctx) {
+      const body: Record<string, unknown> = pick(ctx, { name: 'string', priority: 'int' });
+      const description = await textArg(ctx, ctx.str('description'));
+      if (description !== undefined) body.description = description;
+      const dod = await textArg(ctx, ctx.str('dod'));
+      if (dod !== undefined) body.definition_of_done = dod;
+      if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
+      const p = await ctx.call('updateProject', { params: { id: ctx.arg('project') ?? ctx.project() }, body });
+      ctx.print(p, () => [projectLine(p)]);
+    },
+  },
+  ...projectActions,
+
+  // ── Repos ───────────────────────────────────────────────────────────────
+  {
+    path: ['repo', 'ls'],
+    summary: 'list the repos of a project',
+    list: true,
+    options: { project: projectOpt },
+    async run(ctx) {
+      const id = ctx.project();
+      await ctx.list((query) => ctx.call('listRepos', { params: { id }, query: query as never }), repoLine);
+    },
+  },
+  {
+    path: ['repo', 'show'],
+    summary: 'show a repo',
+    args: [{ name: 'repo', required: true }],
+    options: { project: projectOpt },
+    async run(ctx) {
+      const r = await ctx.call('getRepo', { params: { id: ctx.project(), repo: ctx.arg('repo') as string } });
+      ctx.print(r, () => repoDetail(r));
+    },
+  },
+  {
+    path: ['repo', 'add'],
+    summary: 'add a repo (created in the git provider unless --remote is given)',
+    args: [{ name: 'name', required: true }],
+    options: {
+      project: projectOpt,
+      role: { type: 'string', value: '<code|reference>', description: 'role (default code)' },
+      remote: { type: 'string', value: '<url>', description: 'existing remote (required for reference repos)' },
+      path: { type: 'string', value: '<dir>', description: 'path in the workspace (default the name)' },
+      'default-branch': { type: 'string', value: '<branch>', description: 'default branch' },
+      readonly: { type: 'boolean', description: 'agents may not push' },
+      'push-allow': { type: 'string', multiple: true, value: '<target>', description: 'allowed push targets' },
+      'push-deny': { type: 'string', multiple: true, value: '<target>', description: 'denied push targets' },
+      'agent-branch-pattern': { type: 'string', value: '<pattern>', description: 'agent branch name, with {run}' },
+      'merge-to': { type: 'string', value: '<branch>', description: 'branch run branches merge into' },
+    },
+    async run(ctx) {
+      const body = {
+        name: ctx.arg('name') as string,
+        ...pick(ctx, {
+          role: 'string',
+          remote: 'string',
+          path: 'string',
+          default_branch: 'string',
+          readonly: 'bool',
+          push_allow: 'list',
+          push_deny: 'list',
+          agent_branch_pattern: 'string',
+          merge_to: 'string',
+        }),
+      };
+      const r = await ctx.call('createRepo', { params: { id: ctx.project() }, body: body as never });
+      ctx.print(r, () => [`added ${repoLine(r)}`]);
+    },
+  },
+  {
+    path: ['repo', 'set'],
+    summary: 'change a repo',
+    args: [{ name: 'repo', required: true }],
+    write: true,
+    options: {
+      project: projectOpt,
+      name: { type: 'string', value: '<name>', description: 'new name' },
+      remote: { type: 'string', value: '<url>', description: 'remote' },
+      path: { type: 'string', value: '<dir>', description: 'path in the workspace' },
+      'default-branch': { type: 'string', value: '<branch>', description: 'default branch' },
+      readonly: { type: 'boolean', description: 'agents may not push' },
+      'no-readonly': { type: 'boolean', description: 'agents may push' },
+      'push-allow': {
+        type: 'string',
+        multiple: true,
+        value: '<target>',
+        description: 'allowed push targets (replaces)',
+      },
+      'push-deny': { type: 'string', multiple: true, value: '<target>', description: 'denied push targets (replaces)' },
+      'agent-branch-pattern': { type: 'string', value: '<pattern>', description: 'agent branch name, with {run}' },
+      'merge-to': { type: 'string', value: '<branch>', description: 'branch run branches merge into' },
+    },
+    async run(ctx) {
+      const body = pick(ctx, {
+        name: 'string',
+        remote: 'string',
+        path: 'string',
+        default_branch: 'string',
+        readonly: 'bool',
+        push_allow: 'list',
+        push_deny: 'list',
+        agent_branch_pattern: 'string',
+        merge_to: 'string',
+      });
+      if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
+      const r = await ctx.call('updateRepo', {
+        params: { id: ctx.project(), repo: ctx.arg('repo') as string },
+        body: body as never,
+      });
+      ctx.print(r, () => [repoLine(r)]);
+    },
+  },
+  {
+    path: ['repo', 'rm'],
+    summary: 'remove a repo from the project (the remote is kept)',
+    args: [{ name: 'repo', required: true }],
+    write: true,
+    options: { project: projectOpt },
+    async run(ctx) {
+      const res = await ctx.call('deleteRepo', { params: { id: ctx.project(), repo: ctx.arg('repo') as string } });
+      ctx.print(res, () => [`removed ${ctx.arg('repo') as string}`]);
+    },
+  },
+
+  // ── Config ──────────────────────────────────────────────────────────────
+  {
+    path: ['config', 'get'],
+    summary: 'config overrides of a project (or --global); --effective merged, --explain with sources',
+    args: [{ name: 'path' }],
+    options: {
+      ...configScope,
+      effective: { type: 'boolean', description: 'the merged effective config' },
+      explain: { type: 'boolean', description: 'every effective value with its source layer' },
+    },
+    async run(ctx) {
+      const query = {
+        ...(ctx.flag('effective') ? { effective: true } : {}),
+        ...(ctx.flag('explain') ? { explain: true } : {}),
+      };
+      const doc = ctx.flag('global')
+        ? await ctx.call('getConfig', { query })
+        : await ctx.call('getProjectConfig', { params: { id: ctx.project() }, query });
+      const prefix = ctx.arg('path');
+      ctx.print(doc, () => {
+        const lines = configLines(doc, ctx);
+        return prefix
+          ? lines.filter((l) => l === prefix || l.startsWith(`${prefix}.`) || l.startsWith(`${prefix} `))
+          : lines;
+      });
+    },
+  },
+  {
+    path: ['config', 'set'],
+    summary: 'set a config value at a dotted path (JSON values: true, 5, null, ["a"]; else a string)',
+    args: [
+      { name: 'path', required: true },
+      { name: 'value', required: true },
+    ],
+    write: true,
+    options: { ...configScope, string: { type: 'boolean', description: 'treat the value as a string' } },
+    async run(ctx) {
+      const path = ctx.arg('path') as string;
+      await patchConfig(ctx, overrideAtPath(path, configValue(ctx.arg('value') as string, ctx.flag('string'))));
+    },
+  },
+  {
+    path: ['config', 'unset'],
+    summary: 'remove an override (the lower layer applies again)',
+    args: [{ name: 'path', required: true }],
+    write: true,
+    options: configScope,
+    async run(ctx) {
+      await patchConfig(ctx, overrideAtPath(ctx.arg('path') as string, null));
+    },
+  },
+
+  // ── Tokens ──────────────────────────────────────────────────────────────
+  {
+    path: ['token', 'ls'],
+    summary: 'list API tokens (never their secrets)',
+    list: true,
+    async run(ctx) {
+      await ctx.list(
+        (query) => ctx.call('listTokens', { query: query as never }),
+        (t) =>
+          line(
+            t.id,
+            t.scope,
+            oneLine(t.name ?? '', 40),
+            t.expires_at ? `expires ${t.expires_at}` : '',
+            t.last_used_at ? `used ${t.last_used_at}` : 'never used',
+          ),
+      );
+    },
+  },
+  {
+    path: ['token', 'new'],
+    summary: 'create a token; the secret is printed once',
+    args: [{ name: 'scope', required: true }],
+    options: {
+      name: { type: 'string', value: '<name>', description: 'token name' },
+      expires: { type: 'string', value: '<iso-time>', description: 'expiry' },
+    },
+    async run(ctx) {
+      const created = await ctx.call('createToken', {
+        body: {
+          scope: ctx.arg('scope') as string,
+          ...(ctx.str('name') ? { name: ctx.str('name') } : {}),
+          ...(ctx.str('expires') ? { expires_at: ctx.str('expires') } : {}),
+        },
+      });
+      ctx.print(created, () => [line(created.token.id, created.token.scope, created.token.name ?? ''), created.secret]);
+    },
+  },
+  {
+    path: ['token', 'rm'],
+    summary: 'revoke a token',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const res = await ctx.call('deleteToken', { params: { id: ctx.arg('id') as string } });
+      ctx.print(res, () => [`revoked ${ctx.arg('id') as string}`]);
+    },
+  },
+
+  // ── Secrets ─────────────────────────────────────────────────────────────
+  {
+    path: ['secret', 'ls'],
+    summary: 'list secrets (names and projects, never values)',
+    list: true,
+    async run(ctx) {
+      await ctx.list(
+        (query) => ctx.call('listSecrets', { query: query as never }),
+        (s) =>
+          line(
+            s.name,
+            `v${s.version}`,
+            s.project_ids.length ? `projects ${s.project_ids.join(',')}` : 'global',
+            `updated ${s.updated_at}`,
+          ),
+      );
+    },
+  },
+  {
+    path: ['secret', 'set'],
+    summary: 'create or replace a secret; the value is read from stdin (or --file), never from the command line',
+    args: [{ name: 'name', required: true }],
+    options: {
+      file: { type: 'string', value: '<path>', description: 'read the value from a file' },
+      projects: { type: 'string', multiple: true, value: '<slug,…>', description: 'projects allowed to use it' },
+    },
+    async run(ctx) {
+      const file = ctx.str('file');
+      const raw = file ? await ctx.io.readFile(file) : await ctx.io.readStdin();
+      const value = raw.replace(/\r?\n$/, '');
+      if (!value) throw new UsageError('empty value: pipe it on stdin or use --file', ctx.command);
+      const projects = ctx
+        .strs('projects')
+        .flatMap((p) => p.split(','))
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const s = await ctx.call('putSecret', {
+        body: { name: ctx.arg('name') as string, value, ...(projects.length ? { project_ids: projects } : {}) },
+      });
+      ctx.print(s, () => [`stored ${s.name} v${s.version}`]);
+    },
+  },
+  {
+    path: ['secret', 'rm'],
+    summary: 'delete a secret',
+    args: [{ name: 'name', required: true }],
+    write: true,
+    async run(ctx) {
+      const res = await ctx.call('deleteSecret', { params: { name: ctx.arg('name') as string } });
+      ctx.print(res, () => [`deleted ${ctx.arg('name') as string}`]);
+    },
+  },
+];

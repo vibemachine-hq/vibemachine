@@ -1,0 +1,133 @@
+// CLI e2e (task 194): project, repo, config, token and secret commands against a real test master.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../src/index.js';
+import { fakeIO } from './io.js';
+import { startTestMaster, type TestMaster } from './master.js';
+
+let m: TestMaster;
+beforeAll(async () => {
+  m = await startTestMaster();
+});
+afterAll(async () => {
+  await m.close();
+});
+
+async function vibem(argv: string[], opts: { stdin?: string; env?: Record<string, string> } = {}) {
+  const io = fakeIO({
+    env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner, ...opts.env },
+    ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
+  });
+  const code = await main(argv, io);
+  return { code, out: io.stdout, err: io.stderr, io };
+}
+
+describe('vibem project', () => {
+  it('new, ls, show, set, pause/resume with compact lines and --json', async () => {
+    const created = await vibem(['project', 'new', 'Sync Music', '-d', 'Music sync app']);
+    expect(created.code).toBe(0);
+    expect(created.out[0]).toMatch(/^created sync-music {2}SM {2}active {2}P\d {2}Sync Music$/);
+    await vibem(['project', 'new', 'Other App']);
+    const ls = await vibem(['project', 'ls']);
+    expect(ls.out.map((l) => l.split('  ')[0]).sort()).toEqual(['other-app', 'sync-music']);
+    const filtered = await vibem(['project', 'ls', '--filter', 'slug=other-app', '--json']);
+    expect((JSON.parse(filtered.out.join('\n')) as { items: { slug: string }[] }).items.map((p) => p.slug)).toEqual([
+      'other-app',
+    ]);
+    const show = await vibem(['project', 'show', 'sync-music']);
+    expect(show.out).toContain('description: Music sync app');
+    // --project default from the environment (as inside a run).
+    const env = await vibem(['project', 'show'], { env: { VIBEM_PROJECT: 'other-app' } });
+    expect(env.out[0]).toBe('project: Other App (other-app)');
+    const set = await vibem(['project', 'set', 'sync-music', '--priority', '2', '--dod', '-'], {
+      stdin: 'All green.\n',
+    });
+    expect(set.code).toBe(0);
+    expect((await vibem(['project', 'show', 'sync-music'])).out).toContain('definition of done: All green.');
+    expect((await vibem(['project', 'pause', 'sync-music'])).out[0]).toMatch(/paused/);
+    expect((await vibem(['project', 'resume', '-p', 'sync-music'])).out[0]).toMatch(/active/);
+    const stale = await vibem(['project', 'set', 'sync-music', '--name', 'X', '--if-version', '1']);
+    expect(stale.code).toBe(1);
+    expect(stale.err.join('\n')).toMatch(/version_conflict[\s\S]*current version: \d+/);
+    expect((await vibem(['project', 'set', 'sync-music'])).code).toBe(2);
+    expect((await vibem(['project', 'show'])).code).toBe(2);
+  });
+});
+
+describe('vibem repo', () => {
+  it('add, ls, show, set, rm', async () => {
+    await vibem(['project', 'new', 'Repo Proj']);
+    const add = await vibem(['repo', 'add', 'lib', '-p', 'repo-proj', '--push-allow', 'gitea', '--readonly']);
+    expect(add.code).toBe(0);
+    expect(add.out[0]).toMatch(/^added lib {2}code {2}lib {2}main {2}readonly {2}http:\/\/git\.fake\//);
+    const ls = await vibem(['repo', 'ls', '-p', 'repo-proj']);
+    expect(ls.out.map((l) => l.split('  ')[0])).toEqual(['workspace', 'lib']);
+    expect((await vibem(['repo', 'set', 'lib', '-p', 'repo-proj', '--no-readonly', '--merge-to', 'dev'])).code).toBe(0);
+    const show = await vibem(['repo', 'show', 'lib', '-p', 'repo-proj']);
+    expect(show.out).toContain('merge to: dev');
+    expect(show.out.some((l) => l.startsWith('readonly'))).toBe(false);
+    expect(show.out).toContain('push allow: gitea');
+    const bad = await vibem(['repo', 'add', 'x.git', '-p', 'repo-proj']);
+    expect(bad.code).toBe(1);
+    expect(bad.err[0]).toMatch(/validation_failed/);
+    expect((await vibem(['repo', 'rm', 'lib', '-p', 'repo-proj'])).out).toEqual(['removed lib']);
+  });
+});
+
+describe('vibem config', () => {
+  it('set / get / --effective / --explain / unset on project and global layers', async () => {
+    await vibem(['project', 'new', 'Conf Proj']);
+    expect((await vibem(['config', 'set', 'modes.dev.effort', 'high', '-p', 'conf-proj'])).code).toBe(0);
+    expect((await vibem(['config', 'set', 'budget.daily_usd', '5', '--global'])).code).toBe(0);
+    expect((await vibem(['config', 'set', 'schedule.work_windows', '["09:00-18:00"]', '-p', 'conf-proj'])).code).toBe(
+      0,
+    );
+    const get = await vibem(['config', 'get', '-p', 'conf-proj']);
+    expect(get.out).toEqual(['modes.dev.effort = "high"', 'schedule.work_windows = ["09:00-18:00"]']);
+    const eff = await vibem(['config', 'get', 'budget', '-p', 'conf-proj', '--effective']);
+    expect(eff.out).toEqual(['budget.daily_usd = 5', 'budget.per_run_usd = null']);
+    const explain = await vibem(['config', 'get', 'modes.dev.effort', '-p', 'conf-proj', '--explain']);
+    expect(explain.out).toEqual(['modes.dev.effort  "high"  project  (overrides default="medium")']);
+    const bad = await vibem(['config', 'set', 'modes.dev.effort', 'loud', '-p', 'conf-proj']);
+    expect(bad.code).toBe(1);
+    expect(bad.err.join('\n')).toMatch(/modes\.dev\.effort/);
+    expect((await vibem(['config', 'unset', 'modes.dev.effort', '-p', 'conf-proj'])).code).toBe(0);
+    expect((await vibem(['config', 'get', '-p', 'conf-proj'])).out).toEqual([
+      'schedule.work_windows = ["09:00-18:00"]',
+    ]);
+    expect((await vibem(['config', 'get', '--global'])).out).toEqual(['budget.daily_usd = 5']);
+    await vibem(['config', 'unset', 'budget', '--global']);
+    expect((await vibem(['config', 'get', '--global'])).out).toEqual(['(no global overrides)']);
+    expect((await vibem(['config', 'set', 'notifications.digest', '08:30', '--string', '--global'])).code).toBe(0);
+  });
+});
+
+describe('vibem token / secret', () => {
+  it('creates and revokes tokens; secrets come from stdin and are never printed', async () => {
+    const created = await vibem(['token', 'new', 'controller:global', '--name', 'ci']);
+    expect(created.code).toBe(0);
+    const [meta, secret] = created.out;
+    expect(secret).toMatch(/^vbm_/);
+    const id = meta!.split('  ')[0]!;
+    const ls = await vibem(['token', 'ls']);
+    expect(ls.out.some((l) => l.startsWith(`${id}  controller:global  ci`))).toBe(true);
+    expect(ls.out.join('\n')).not.toContain(secret);
+    expect((await vibem(['token', 'rm', id])).out).toEqual([`revoked ${id}`]);
+
+    await vibem(['project', 'new', 'Secret Proj']);
+    const set = await vibem(['secret', 'set', 'API_KEY', '--projects', 'secret-proj'], { stdin: 's3cr3t-value\n' });
+    expect(set.out).toEqual(['stored API_KEY v1']);
+    const sls = await vibem(['secret', 'ls']);
+    expect(sls.out[0]).toMatch(/^API_KEY {2}v1 {2}projects /);
+    expect(sls.out.join('\n')).not.toContain('s3cr3t-value');
+    expect((await vibem(['secret', 'set', 'EMPTY'], { stdin: '' })).code).toBe(2);
+    expect((await vibem(['secret', 'rm', 'API_KEY'])).out).toEqual(['deleted API_KEY']);
+  });
+
+  it('a run token cannot manage tokens (403 is reported, exit 1)', async () => {
+    const res = await vibem(['token', 'ls'], {
+      env: { VIBEM_TOKEN: m.tokens.create({ scope: 'controller:global' }).secret },
+    });
+    expect(res.code).toBe(1);
+    expect(res.err[0]).toMatch(/forbidden/);
+  });
+});

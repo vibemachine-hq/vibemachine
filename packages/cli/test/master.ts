@@ -30,8 +30,17 @@ export async function startTestMaster(): Promise<TestMaster> {
     tokens,
     git: new FakeGitProvider(),
   });
-  const port = await freeTestPort();
-  await app.listen({ port, host: '127.0.0.1' });
+  // Test files run in parallel workers: two may pick the same free port, so try the next one on a clash.
+  let port = await freeTestPort();
+  for (;;) {
+    try {
+      await app.listen({ port, host: '127.0.0.1' });
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || port >= 3119) throw err;
+      port = await freeTestPort(port + 1);
+    }
+  }
   return {
     url: `http://127.0.0.1:${port}`,
     app,
