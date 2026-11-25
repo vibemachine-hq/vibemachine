@@ -58,7 +58,7 @@ import {
 import { Redactor, redactUrl } from './redact.js';
 import { TaskService } from './tasks/index.js';
 import { SecretVault } from './secrets/index.js';
-import { NodeService } from './nodes/index.js';
+import { NodeService, OrphanTracker } from './nodes/index.js';
 import { registerNodeRoutes } from './api/nodes.js';
 import { registerRunRoutes, registerUsageRoutes } from './api/runs.js';
 import { UsageService } from './usage/index.js';
@@ -107,6 +107,8 @@ declare module 'fastify' {
     inbox: InboxService | undefined;
     /** Node registry and node channel (SPEC §3.3); undefined without a database. */
     nodes: NodeService | undefined;
+    /** Orphaned-container tracker (task 234). */
+    orphans: OrphanTracker | undefined;
     /** Run transcripts (task 39); undefined without a database. */
     transcripts: TranscriptService | undefined;
   }
@@ -278,6 +280,20 @@ export async function buildApp({
           onError: (err) => app.log.error({ err }, 'node channel error'),
         })
       : undefined;
+  const orphans =
+    db && nodeService
+      ? new OrphanTracker({
+          repos: db.repos,
+          nodes: nodeService,
+          ...(bus ? { events: bus } : {}),
+          now,
+          log: (msg, data) => app.log.warn(data ?? {}, msg),
+        })
+      : undefined;
+  if (nodeService) nodeService.orphans = orphans;
+  app.addHook('onReady', async () => orphans?.start());
+  app.addHook('preClose', async () => orphans?.stop());
+  app.decorate('orphans', orphans);
   app.addHook('onReady', async () => nodeService?.start());
   app.addHook('preClose', async () => nodeService?.stop());
   app.decorate('nodes', nodeService);

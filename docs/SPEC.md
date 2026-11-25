@@ -887,6 +887,11 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
 - **Hygiene.** Orphan detection: a managed container/unit whose run/session/environment has ended (or whose project is
   archived) → auto-stopped after a grace period and listed as orphaned; dangling `vibem` images and stale caches feed
   the node GC (§4.7.1). Test stacks left running by a run are reported in the run summary.
+  Implemented (task 234): the master's `OrphanTracker` sweeps the inventories every 60 s; reasons `run_ended`,
+  `run_unknown` (label names a run this master does not know), `project_archived`, `project_unknown`. Views carry
+  `container.orphan {reason, since, stop_at, stopped_at, stop_error}`; a running orphan is stopped once, 10 min after it
+  was first seen (`docker.orphan_stopped` activity); a test stack left running by a run is reported once as
+  `run.leftover` activity, and `leftovers(run)` feeds the run summary (M3). Environments/sessions join when they exist.
 
 ### 17.29 Live run monitor and manual control (owner 2026-11-25)
 The owner can see **everything a run has started right now** and control it by hand without taking the run over.

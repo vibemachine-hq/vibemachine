@@ -26,6 +26,8 @@ import {
   type NodeJoinTokenCreate,
   type NodeStatus,
   type NodeInventory,
+  type ContainerOrphan,
+  type InventoryContainer,
   type NodeInventoryView,
   type ProjectContainers,
 } from '@vibem/shared';
@@ -86,6 +88,8 @@ export class NodeService {
   /** Last inventory report per node (task 180; in memory — nodes report again within a minute of a restart). */
   private readonly inventories = new Map<string, { received_at: string; inventory: NodeInventory }>();
   private timer: NodeJS.Timeout | undefined;
+  /** Orphan flags for the views (task 234; set by the app once the tracker exists). */
+  orphans: { orphanOf(nodeId: string, containerId: string): ContainerOrphan | null } | undefined;
 
   constructor(private readonly opts: NodeServiceOptions) {
     this.now = opts.now ?? Date.now;
@@ -119,8 +123,15 @@ export class NodeService {
       node_id: node.id,
       node_name: node.name,
       received_at: last?.received_at ?? null,
-      inventory: last?.inventory ?? null,
+      inventory: last
+        ? { ...last.inventory, containers: last.inventory.containers.map((c) => this.flag(node.id, c)) }
+        : null,
     };
+  }
+
+  /** The container with the master's orphan flag (a node-sent `orphan` is never trusted). */
+  private flag<C extends InventoryContainer>(nodeId: string, c: C): C {
+    return { ...c, orphan: this.orphans?.orphanOf(nodeId, c.id) ?? null };
   }
 
   /** Managed containers, images and volumes labelled with the project (`vibem.project`) on every node. */
@@ -130,7 +141,9 @@ export class NodeService {
       const inv = this.inventories.get(node.id)?.inventory;
       if (!inv) continue;
       const at = { node_id: node.id, node_name: node.name };
-      for (const c of inv.containers) if (c.managed && c.project_id === projectId) out.containers.push({ ...c, ...at });
+      for (const c of inv.containers) {
+        if (c.managed && c.project_id === projectId) out.containers.push({ ...this.flag(node.id, c), ...at });
+      }
       for (const i of inv.images) if (i.managed && i.project_id === projectId) out.images.push({ ...i, ...at });
       for (const v of inv.volumes) if (v.managed && v.project_id === projectId) out.volumes.push({ ...v, ...at });
     }

@@ -21,7 +21,7 @@ import { freeTestPort } from '../../master/test/ports.js';
 import { NodeAgent, joinMaster, nodeHello, type DockerActionOutcome } from '../src/index.js';
 
 /** Each test takes the next free port: fetch keeps idle connections to a closed master's port in its pool. */
-let lastPort = 3100;
+let lastPort = 3112; // other e2e files start lower; fewer clashes when files run in parallel
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
@@ -235,6 +235,21 @@ describe('docker actions over the node channel (task 233)', () => {
     const off = await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop');
     expect(off.status).toBe(409);
     expect(JSON.stringify(off.body)).toContain('node_unavailable');
+  });
+
+  it('inventory views flag orphans of ended runs (task 234)', async () => {
+    const t = await setup();
+    t.db.repos.runs.update(t.run1.id, { status: 'failed' });
+    await t.app.orphans!.sweep();
+    const inv = (await t.call('GET', '/nodes/pi/inventory')).body as unknown as {
+      inventory: { containers: { id: string; orphan: { reason: string } | null }[] };
+    };
+    const flags = Object.fromEntries(inv.inventory.containers.map((c) => [c.id, c.orphan?.reason ?? null]));
+    expect(flags).toEqual({ aaaa1111: 'run_ended', bbbb2222: null, cccc3333: null, dddd4444: null });
+    const proj = (await t.call('GET', `/projects/${t.alpha.id}/containers`)).body as unknown as {
+      containers: { id: string; orphan: { reason: string } | null }[];
+    };
+    expect(proj.containers.find((c) => c.id === 'aaaa1111')?.orphan?.reason).toBe('run_ended');
   });
 
   it('a node of protocol N-1 (no Docker actions) gets 409 node_outdated', async () => {

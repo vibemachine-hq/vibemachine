@@ -227,7 +227,11 @@ describe('node join and channel (task 30)', () => {
     );
     expect(reports).toBe(1);
     const view = (await t.call<NodeInventoryView>('GET', `/nodes/${joined.node.id}/inventory`)).body;
-    expect(view.inventory).toEqual(inventory);
+    // The master adds its own orphan flag (task 234) to every container.
+    expect(view.inventory).toEqual({
+      ...inventory,
+      containers: inventory.containers.map((c) => ({ ...c, orphan: null })),
+    });
     expect(view.received_at).toBeTruthy();
 
     const proj = await t.call<ProjectContainers>('GET', '/projects/demo/containers');

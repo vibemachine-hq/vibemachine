@@ -83,6 +83,23 @@ export const InventoryPort = z.object({
   type: z.string().max(8),
 });
 
+export const ORPHAN_REASONS = ['run_ended', 'run_unknown', 'project_archived', 'project_unknown'] as const;
+
+export const ContainerOrphan = named(
+  'ContainerOrphan',
+  z.object({
+    reason: z.enum(ORPHAN_REASONS),
+    /** When the master first saw the container orphaned. */
+    since: Timestamp,
+    /** When a running orphan is (or was) auto-stopped. */
+    stop_at: Timestamp,
+    /** Set once the auto-stop was sent; `stop_error` when the node refused or failed. */
+    stopped_at: Timestamp.nullable(),
+    stop_error: z.string().nullable(),
+  }),
+);
+export type ContainerOrphan = z.infer<typeof ContainerOrphan>;
+
 export const InventoryContainer = named(
   'InventoryContainer',
   z.object({
@@ -98,6 +115,11 @@ export const InventoryContainer = named(
     labels: Labels,
     ...Ownership,
     run_id: z.string().max(64).nullable(),
+    /**
+     * Set by the master in its views (never trusted from a node): the container's run has ended or its project is
+     * archived/deleted (SPEC §17.28 hygiene, task 234). Running orphans are stopped at `stop_at`.
+     */
+    orphan: ContainerOrphan.nullable().optional(),
   }),
 );
 export type InventoryContainer = z.infer<typeof InventoryContainer>;

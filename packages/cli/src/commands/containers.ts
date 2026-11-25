@@ -51,6 +51,7 @@ function containerLine(c: InventoryContainer & At, slugs: Slugs): string {
     c.run_id ? `run ${c.run_id}` : '',
     ports,
     oneLine(c.status, 40),
+    c.orphan ? `orphaned (${c.orphan.reason.replace('_', ' ')})` : '',
   );
 }
 
