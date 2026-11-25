@@ -1,8 +1,19 @@
-// Run commands (API.md "Runs"). Task 39: `vibem run log` prints a run's transcript; task 183: `vibem run top`; the
-// rest arrives with task 42.
-import type { RunMonitor, RunTranscript } from '@vibem/shared';
-import type { Command } from '../command.js';
-import { oneLine } from '../output.js';
+// Run commands (API.md "Runs"). Task 39: `vibem run log` prints a run's transcript; task 183: `vibem run top`;
+// task 267: `vibem run start|ls|show|stop`.
+import type { Run, RunMonitor, RunTranscript } from '@vibem/shared';
+import { UsageError, type Command } from '../command.js';
+import { detail, line, oneLine } from '../output.js';
+
+const MODES = ['dev', 'test', 'merge'];
+
+/** `queued`, `running 3m05s`, `failed: reason`. */
+function runState(r: Run, now = Date.now()): string {
+  const since = r.started_at ?? r.created_at;
+  if (r.status === 'running' || r.status === 'starting') {
+    return `${r.status} ${duration(Math.max(0, Math.round((now - Date.parse(since)) / 1000)))}`;
+  }
+  return r.reason && r.status !== 'succeeded' ? `${r.status}: ${oneLine(r.reason, 80)}` : r.status;
+}
 
 type Item = RunTranscript['items'][number];
 type Ev = { kind: string; [k: string]: unknown };
@@ -75,6 +86,95 @@ export function monitorLines(m: RunMonitor, now = Date.now()): string[] {
 }
 
 export const runCommands: Command[] = [
+  {
+    path: ['run', 'start'],
+    summary: 'start a run now in the current project (default mode dev)',
+    options: {
+      project: { type: 'string', value: '<slug>', description: 'project (default $VIBEM_PROJECT)' },
+      mode: { type: 'string', value: '<dev|test|merge>', description: 'work mode (default dev)' },
+      node: { type: 'string', value: '<node>', description: 'run on this node' },
+      task: { type: 'string', value: '<KEY>', description: 'the task to work on' },
+    },
+    async run(ctx) {
+      const mode = ctx.str('mode');
+      if (mode !== undefined && !MODES.includes(mode)) {
+        throw new UsageError('--mode must be dev, test or merge', ctx.command);
+      }
+      const r = await ctx.call('startRun', {
+        params: { id: ctx.project() },
+        body: {
+          ...(mode ? { mode: mode as 'dev' | 'test' | 'merge' } : {}),
+          ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
+          ...(ctx.str('task') ? { task: ctx.str('task') } : {}),
+        },
+      });
+      ctx.print(r, () => [line(r.id, r.mode, runState(r), `${r.provider} ${r.model}`)]);
+    },
+  },
+  {
+    path: ['run', 'ls'],
+    summary: 'list runs, newest first (--project, --node, --status, --mode, --since)',
+    list: true,
+    options: {
+      project: { type: 'string', value: '<slug>', description: 'only this project' },
+      node: { type: 'string', value: '<node>', description: 'only this node' },
+      status: { type: 'string', value: '<status>', description: 'queued, running, succeeded, failed, …' },
+      mode: { type: 'string', value: '<mode>', description: 'dev, test, merge, controller, chat' },
+      since: { type: 'string', value: '<iso-time>', description: 'created at or after' },
+    },
+    async run(ctx) {
+      const extra: Record<string, string> = {};
+      for (const k of ['project', 'node', 'status', 'mode', 'since']) {
+        const v = ctx.str(k);
+        if (v) extra[k] = v;
+      }
+      await ctx.list(
+        (query) => ctx.call('listRuns', { query: { ...(query as object), ...extra } as never }),
+        (r) => line(r.id, r.mode, runState(r), `${r.provider} ${r.model}`, r.created_at),
+      );
+    },
+  },
+  {
+    path: ['run', 'show'],
+    summary: 'show a run',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const r = await ctx.call('getRun', { params: { id: ctx.arg('id') as string } });
+      const usage =
+        r.usage.input || r.usage.output
+          ? `in ${r.usage.input}, out ${r.usage.output}, cache read ${r.usage.cache_read}` +
+            (r.usage.cost_usd ? `, $${r.usage.cost_usd.toFixed(4)}` : '')
+          : undefined;
+      ctx.print(r, () =>
+        detail([
+          ['run', `${r.id} (${r.mode})`],
+          ['status', runState(r)],
+          ['project', r.project_id],
+          ['node', r.node_id],
+          ['account', r.account_id],
+          ['provider', `${r.provider} ${r.model} (effort ${r.effort})`],
+          ['as root', r.as_root ? 'yes' : undefined],
+          ['tasks', r.task_ids],
+          ['created', r.created_at],
+          ['started', r.started_at],
+          ['ended', r.ended_at],
+          ['branches', Object.entries(r.branches).map(([repo, b]) => `${repo}: ${String(b)}`)],
+          ['commits', r.commits.length || undefined],
+          ['usage', usage],
+          ['session', r.session_ref],
+        ]),
+      );
+    },
+  },
+  {
+    path: ['run', 'stop'],
+    summary: 'stop a run (queued: at once; running: its node stops the session)',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const r = await ctx.call('stopRun', { params: { id: ctx.arg('id') as string } });
+      ctx.print(r, () => [`${r.id} ${runState(r)}`]);
+    },
+  },
   {
     path: ['run', 'top'],
     summary: 'what an active run is doing now: processes, background jobs, ports (preview links), child containers',

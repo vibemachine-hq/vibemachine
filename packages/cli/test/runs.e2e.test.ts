@@ -94,3 +94,33 @@ describe('vibem run log', () => {
     expect((await vibem(['run', 'log', run.id, '--after', '-1'])).code).toBe(2);
   });
 });
+
+describe('vibem run start / ls / show / stop (task 267)', () => {
+  it('lists, shows and stops runs; start reports why no node fits', async () => {
+    const project = m.db.repos.projects.create({ slug: 'runs-cli', name: 'Runs CLI' });
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'test',
+      provider: 'claude',
+      model: 'claude-sonnet-5-5',
+      effort: 'low',
+    });
+    const ls = await vibem(['run', 'ls', '--project', 'runs-cli']);
+    expect(ls.code).toBe(0);
+    expect(ls.out).toEqual([
+      expect.stringMatching(new RegExp(`^${run.id} {2}test {2}queued {2}claude claude-sonnet-5-5 `)),
+    ]);
+    const show = await vibem(['run', 'show', run.id]);
+    expect(show.out).toContain(`run: ${run.id} (test)`);
+    expect(show.out).toContain('provider: claude claude-sonnet-5-5 (effort low)');
+    const stop = await vibem(['run', 'stop', run.id]);
+    expect(stop.out).toEqual([`${run.id} stopped: stopped by owner`]);
+    expect((await vibem(['run', 'stop', run.id])).code).toBe(1);
+    expect((await vibem(['run', 'ls', '--project', 'runs-cli', '--status', 'queued'])).out).toEqual([]);
+
+    const start = await vibem(['run', 'start', '--project', 'runs-cli', '--mode', 'dev']);
+    expect(start.code).toBe(1);
+    expect(start.err.join('\n')).toMatch(/no node can take the run|no nodes have joined/);
+    expect((await vibem(['run', 'start', '--project', 'runs-cli', '--mode', 'chat'])).code).toBe(2);
+  });
+});
