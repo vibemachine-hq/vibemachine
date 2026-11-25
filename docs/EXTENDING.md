@@ -1,0 +1,45 @@
+# Extending VibeMachine
+
+VibeMachine's pluggable parts are TypeScript interfaces in `packages/shared/src/extensions/` (SPEC §17.4). Core code
+(services, routes, the loop) depends only on these interfaces and asks the **extension registry** for an
+implementation by name or capability; concrete implementations are registered at startup.
+
+| Kind (`registry` key) | Interface | Built-ins | Fake for tests |
+|---|---|---|---|
+| `provider` | `ProviderAdapter` — run spec → CLI command; output line → normalised `AgentEvent`s | `claude`, `codex` (M2, node) | `FakeProviderAdapter` |
+| `runtime` | `Runtime` — start/stop/list a run's process | `docker`, `host` (M2, node) | `FakeRuntime` |
+| `git` | `GitProvider` — repos, seeding, repo-scoped credentials | `none`, `gitea` (master) | `FakeGitProvider` (master `git/fake.ts`) |
+| `notification` | `NotificationChannel` — deliver a message | `webpush` (M6) | `FakeNotificationChannel` |
+| `trigger` | `TriggerSource` — fires automations | `cron`, `webhook` (later) | `FakeTriggerSource` |
+| `artifacts` | `ArtifactStore` — put/get/delete run outputs | `local` (later) | `MemoryArtifactStore` |
+| `context` | `ContextProvider` — prompt snippets within a token budget | memory search, repo map, code search (later) | `FakeContextProvider` |
+| `integration` | `IntegrationStrategy` — branch → `merge_to` (merge or PR) | `direct`, `pull_request` (later) | `FakeIntegrationStrategy` |
+
+Fakes (except the git one) are exported from `@vibem/shared/testing`; they never touch Docker, the network or
+provider limits.
+
+## Rules
+- Every implementation has a registry `name` (`^[a-z][a-z0-9-]{0,31}$`, unique per kind) and `capabilities` — flags,
+  numeric limits or lists. Core code that needs a feature checks the capability (`git.capabilities.repos`,
+  `registry.find('artifacts', { maxBytes: 1e8 })`), never the implementation's name or class.
+- Only the registration modules name concrete classes: `packages/master/src/extensions.ts` (and the implementation's
+  own folder/factory). `packages/master/test/extensions.test.ts` fails when other master modules import or name a
+  concrete implementation; add new implementations to its `CONCRETE` map.
+- Built-ins are added with `registerBuiltin`, which skips names already taken, so a test or plugin that registered an
+  implementation under a built-in's name replaces it.
+- Selection by configuration: e.g. `VIBEM_GIT_PROVIDER=<name>` picks the git provider; an unregistered name fails at
+  startup with the list of registered names.
+
+## Adding an implementation
+1. Implement the interface (with its capability flags) next to the other implementations of its kind.
+2. Register it in the startup module (`registerMasterBuiltins` on the master; the node daemon for runtimes and
+   provider adapters).
+3. Test it against the interface's behaviour; core tests keep using the fake.
+
+## Using the registry in tests
+```ts
+import { ExtensionRegistry } from '@vibem/shared';
+const registry = new ExtensionRegistry().register('git', new MyGit());
+const app = await buildApp({ env: loadEnv({ VIBEM_GIT_PROVIDER: 'my-git' }), extensions: registry, ... });
+```
+`app.extensions` exposes the registry (`describe()` lists kinds, names, built-in flags and capabilities).

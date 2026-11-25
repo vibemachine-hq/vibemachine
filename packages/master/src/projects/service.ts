@@ -76,7 +76,7 @@ export class ProjectService {
     const provisioned: string[] = [];
     let skipped = false;
     try {
-      if (git.kind === 'none') {
+      if (!git.capabilities.repos) {
         skipped = planned.some((r) => r.provision);
       } else {
         for (const r of planned.filter((r) => r.provision)) {

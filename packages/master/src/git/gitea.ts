@@ -54,7 +54,8 @@ interface RequestOpts {
 
 /** Gitea implementation of {@link GitProvider} over its REST API (`/api/v1`). */
 export class GiteaProvider implements GitProvider {
-  readonly kind = 'gitea' as const;
+  readonly name = 'gitea';
+  readonly capabilities = { repos: true, scopedTokens: true, pullRequests: false };
   private readonly base: string;
   private readonly fetchFn: FetchLike;
   private readonly timeoutMs: number;

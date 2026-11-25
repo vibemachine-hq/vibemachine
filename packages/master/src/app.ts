@@ -26,7 +26,9 @@ import type { MasterDatabase } from './db/index.js';
 import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
 import { installErrorHandlers } from './errors.js';
-import { createGitProvider, type GitProvider } from './git/index.js';
+import type { ExtensionRegistry } from '@vibem/shared';
+import { registerMasterBuiltins, selectGitProvider } from './extensions.js';
+import type { GitProvider } from './git/index.js';
 import { ProjectService } from './projects/index.js';
 import { Redactor, redactUrl } from './redact.js';
 import { TaskService } from './tasks/index.js';
@@ -49,14 +51,18 @@ export interface AppDeps {
   redactor?: Redactor;
   /** Secrets vault (SPEC §12); built from `db` with an ephemeral key when omitted (tests). */
   vault?: SecretVault;
-  /** Git provider (SPEC §4.2); built from `env` + the vault when omitted. */
+  /** Git provider (SPEC §4.2); selected from the extension registry by `VIBEM_GIT_PROVIDER` when omitted. */
   git?: GitProvider;
+  /** Extension registry (SPEC §17.4) pre-filled by tests/plugins; built-ins are added to it. */
+  extensions?: ExtensionRegistry;
 }
 
 declare module 'fastify' {
   interface FastifyInstance {
     /** Git provider used to create project repos and scoped credentials (task 14). */
     git: GitProvider;
+    /** Extension implementations by kind and name (SPEC §17.4). */
+    extensions: ExtensionRegistry;
     /** Durable outbox consumers (SPEC §17.3); undefined without a database. Started on ready, stopped on close. */
     outbox: OutboxDispatcher | undefined;
   }
@@ -76,6 +82,7 @@ export async function buildApp({
   events,
   vault,
   git,
+  extensions,
   redactor = vault?.redactor ?? new Redactor(),
 }: AppDeps): Promise<FastifyInstance> {
   const startedAt = now();
@@ -99,7 +106,10 @@ export async function buildApp({
   const bus =
     events ?? (db ? new EventBus({ repos: db.repos, now, redactor, transaction: db.transaction }) : undefined);
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
-  const gitProvider = git ?? createGitProvider(env, secretVault);
+  const registry = registerMasterBuiltins({ env, vault: secretVault, ...(extensions ? { registry: extensions } : {}) });
+  if (git) registry.register('git', git, { replace: true });
+  const gitProvider = git ?? selectGitProvider(registry, env);
+  app.decorate('extensions', registry);
   app.decorate('git', gitProvider);
   const outbox =
     db && bus

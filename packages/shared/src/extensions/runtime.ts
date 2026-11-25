@@ -1,0 +1,72 @@
+/**
+ * Runtime (SPEC §3.4, §4.7, §17.4): executes a command for a run on a node — `docker` (container per run) or `host`
+ * (systemd unit per run). Nodes own runtimes; the master only sees their capabilities.
+ */
+import type { Extension } from './registry.js';
+
+export interface RuntimeCapabilities {
+  /** `container` (own filesystem/network namespace) or `process` (host unit). */
+  isolation: 'container' | 'process';
+  /** CPU/memory/PID limits are enforced. */
+  resourceLimits: boolean;
+  /** Per-run network policy can be enforced (SPEC §17.26). */
+  networkPolicy: boolean;
+  /** GPUs can be passed through. */
+  gpu: boolean;
+  /** Can list and inspect its instances (containers/images view, SPEC §17.28). */
+  inspect: boolean;
+}
+
+export interface RuntimeLimits {
+  memoryMb?: number;
+  cpus?: number;
+  pids?: number;
+}
+
+export interface RuntimeSpec {
+  runId: string;
+  /** Image (docker) or toolchain fingerprint (host). */
+  image?: string;
+  argv: readonly string[];
+  env: Readonly<Record<string, string>>;
+  cwd: string;
+  stdin?: string;
+  files?: Readonly<Record<string, string>>;
+  /** Host path → runtime path, read-only by default. */
+  mounts?: readonly { source: string; target: string; readonly?: boolean }[];
+  limits?: RuntimeLimits;
+  /** Labels for ownership (`vibem.run=<id>`); listing only shows labelled instances. */
+  labels?: Readonly<Record<string, string>>;
+}
+
+export interface RuntimeExit {
+  exitCode: number | null;
+  signal?: string;
+  /** Killed after the grace period of `stop`. */
+  killed: boolean;
+}
+
+export interface RuntimeHandle {
+  /** Container id / unit name. */
+  readonly id: string;
+  /** Combined stdout/stderr lines. */
+  output(): AsyncIterable<string>;
+  wait(): Promise<RuntimeExit>;
+  /** Graceful interrupt (SIGINT), then kill after `graceMs` (SPEC §6.1 step 7). */
+  stop(graceMs: number): Promise<RuntimeExit>;
+}
+
+export interface RuntimeInstance {
+  id: string;
+  runId: string | null;
+  state: 'running' | 'exited';
+  labels: Readonly<Record<string, string>>;
+}
+
+export interface Runtime extends Extension<RuntimeCapabilities> {
+  /** `docker`, `host`, `fake`. */
+  readonly name: string;
+  start(spec: RuntimeSpec): Promise<RuntimeHandle>;
+  /** Labelled instances this runtime manages. */
+  list(): Promise<RuntimeInstance[]>;
+}

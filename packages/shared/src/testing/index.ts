@@ -1,0 +1,257 @@
+/**
+ * In-memory fakes of the extension interfaces (SPEC §17.4) for unit tests: `@vibem/shared/testing`. They record what
+ * core code asked for and let tests script the answers; none touches Docker, the network or provider limits. The
+ * master's `FakeGitProvider` lives in `packages/master/src/git/fake.ts` (it shares the Gitea naming rules).
+ */
+import type {
+  AgentCommand,
+  AgentEvent,
+  AgentRunSpec,
+  ArtifactPut,
+  ArtifactStore,
+  ContextProvider,
+  ContextRequest,
+  ContextSnippet,
+  IntegrationInput,
+  IntegrationResult,
+  IntegrationStrategy,
+  NotificationChannel,
+  NotificationMessage,
+  NotificationResult,
+  ProviderAdapter,
+  Runtime,
+  RuntimeExit,
+  RuntimeHandle,
+  RuntimeInstance,
+  RuntimeSpec,
+  StoredArtifact,
+  TriggerFired,
+  TriggerSource,
+} from '../extensions/index.js';
+
+/**
+ * Fake provider CLI: `command()` runs `vibem-fake-agent` with the prompt on stdin; `parse()` understands JSON lines
+ * `{"kind": …}` (the AgentEvent shape), so a FakeRuntime script can emit any event sequence.
+ */
+export class FakeProviderAdapter implements ProviderAdapter {
+  readonly capabilities = {
+    resume: true,
+    structuredOutput: true,
+    usage: true,
+    mcp: true,
+    skills: false,
+    effortLevels: ['low', 'medium', 'high'] as const,
+  };
+  readonly commands: AgentRunSpec[] = [];
+  constructor(readonly name = 'fake') {}
+
+  command(spec: AgentRunSpec): AgentCommand {
+    this.commands.push(spec);
+    const argv = ['vibem-fake-agent', '--model', spec.model, '--effort', spec.effort];
+    if (spec.resumeSessionId) argv.push('--resume', spec.resumeSessionId);
+    return { argv, env: { ...spec.env }, stdin: spec.prompt };
+  }
+
+  parse(line: string): AgentEvent[] {
+    if (!line.startsWith('{')) return [];
+    try {
+      const value = JSON.parse(line) as { kind?: unknown };
+      return typeof value.kind === 'string' ? [value as AgentEvent] : [];
+    } catch {
+      return [];
+    }
+  }
+}
+
+export interface FakeRunScript {
+  /** Lines the "process" prints. */
+  output?: readonly string[];
+  exitCode?: number;
+  /** Keep running until `stop()` (long runs, takeover). */
+  hang?: boolean;
+}
+
+/** Fake runtime: every `start` plays the next script (or a default one) without starting anything. */
+export class FakeRuntime implements Runtime {
+  readonly capabilities = {
+    isolation: 'container' as const,
+    resourceLimits: true,
+    networkPolicy: true,
+    gpu: false,
+    inspect: true,
+  };
+  readonly started: RuntimeSpec[] = [];
+  private readonly scripts: FakeRunScript[] = [];
+  private readonly instances = new Map<string, RuntimeInstance>();
+  private counter = 0;
+  constructor(readonly name = 'fake') {}
+
+  /** Queues the behaviour of the next `start`. */
+  script(next: FakeRunScript): this {
+    this.scripts.push(next);
+    return this;
+  }
+
+  start(spec: RuntimeSpec): Promise<RuntimeHandle> {
+    this.started.push(spec);
+    const script = this.scripts.shift() ?? { output: [], exitCode: 0 };
+    const id = `fake-${++this.counter}`;
+    const instance: RuntimeInstance = { id, runId: spec.runId, state: 'running', labels: { ...spec.labels } };
+    this.instances.set(id, instance);
+    let settle!: (exit: RuntimeExit) => void;
+    const done = new Promise<RuntimeExit>((resolve) => (settle = resolve));
+    const finish = (exit: RuntimeExit) => {
+      instance.state = 'exited';
+      settle(exit);
+      return done;
+    };
+    if (!script.hang) void Promise.resolve().then(() => finish({ exitCode: script.exitCode ?? 0, killed: false }));
+    const lines = script.output ?? [];
+    return Promise.resolve({
+      id,
+      async *output() {
+        for (const line of lines) yield line;
+      },
+      wait: () => done,
+      stop: () => (instance.state === 'exited' ? done : finish({ exitCode: null, signal: 'SIGINT', killed: false })),
+    });
+  }
+
+  list(): Promise<RuntimeInstance[]> {
+    return Promise.resolve([...this.instances.values()].map((i) => ({ ...i })));
+  }
+}
+
+/** Records messages; `failNext` makes the next send report a failure. */
+export class FakeNotificationChannel implements NotificationChannel {
+  readonly capabilities = { actions: true, urgentBypass: true, maxBodyChars: 1000 };
+  readonly sent: NotificationMessage[] = [];
+  failNext = false;
+  constructor(readonly name = 'fake') {}
+
+  send(message: NotificationMessage): Promise<NotificationResult> {
+    if (this.failNext) {
+      this.failNext = false;
+      return Promise.resolve({ delivered: 0, failed: 1 });
+    }
+    this.sent.push(message);
+    return Promise.resolve({ delivered: 1, failed: 0 });
+  }
+}
+
+/** Trigger source fired by the test (`fire`). */
+export class FakeTriggerSource implements TriggerSource {
+  readonly capabilities = { inbound: false, scheduled: false };
+  private emit: ((fired: TriggerFired) => void) | undefined;
+  constructor(readonly name = 'fake') {}
+
+  start(emit: (fired: TriggerFired) => void): Promise<() => Promise<void>> {
+    this.emit = emit;
+    return Promise.resolve(() => {
+      this.emit = undefined;
+      return Promise.resolve();
+    });
+  }
+
+  get running(): boolean {
+    return this.emit !== undefined;
+  }
+
+  /** Fires a trigger; false when the source is not started. */
+  fire(triggerId: string, payload: Record<string, unknown> = {}, key = `${triggerId}:${Date.now()}`): boolean {
+    if (!this.emit) return false;
+    this.emit({ source: this.name, triggerId, at: new Date().toISOString(), payload, key });
+    return true;
+  }
+}
+
+async function collect(data: AsyncIterable<Uint8Array> | Uint8Array, max: number): Promise<Uint8Array> {
+  if (data instanceof Uint8Array) {
+    if (data.byteLength > max) throw new Error(`artifact larger than ${max} bytes`);
+    return data;
+  }
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of data) {
+    size += chunk.byteLength;
+    if (size > max) throw new Error(`artifact larger than ${max} bytes`);
+    parts.push(chunk);
+  }
+  const out = new Uint8Array(size);
+  let offset = 0;
+  for (const p of parts) {
+    out.set(p, offset);
+    offset += p.byteLength;
+  }
+  return out;
+}
+
+/** Artifact store in memory (size-capped like the real ones). */
+export class MemoryArtifactStore implements ArtifactStore {
+  readonly capabilities: { maxBytes: number; signedUrls: boolean };
+  readonly objects = new Map<string, { mime: string; data: Uint8Array }>();
+  constructor(
+    readonly name = 'memory',
+    maxBytes = 10 * 1024 * 1024,
+  ) {
+    this.capabilities = { maxBytes, signedUrls: false };
+  }
+
+  async put(input: ArtifactPut): Promise<StoredArtifact> {
+    const data = await collect(input.data, this.capabilities.maxBytes);
+    const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', data as Uint8Array<ArrayBuffer>));
+    const sha256 = [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const storeRef = `mem:${input.key}`;
+    this.objects.set(storeRef, { mime: input.mime, data });
+    return { storeRef, size: data.byteLength, sha256 };
+  }
+
+  get(storeRef: string): Promise<AsyncIterable<Uint8Array> | null> {
+    const object = this.objects.get(storeRef);
+    if (!object) return Promise.resolve(null);
+    return Promise.resolve(
+      (async function* () {
+        yield object.data;
+      })(),
+    );
+  }
+
+  delete(storeRef: string): Promise<boolean> {
+    return Promise.resolve(this.objects.delete(storeRef));
+  }
+}
+
+/** Returns the given snippets (trimmed to the budget) and records requests. */
+export class FakeContextProvider implements ContextProvider {
+  readonly capabilities = { needsWorktree: false, costly: false };
+  readonly requests: ContextRequest[] = [];
+  constructor(
+    readonly name = 'fake',
+    public snippets: ContextSnippet[] = [],
+  ) {}
+
+  gather(request: ContextRequest): Promise<ContextSnippet[]> {
+    this.requests.push(request);
+    const out: ContextSnippet[] = [];
+    let used = 0;
+    for (const s of [...this.snippets].sort((a, b) => b.score - a.score)) {
+      if (used + s.tokens > request.budgetTokens) continue;
+      used += s.tokens;
+      out.push(s);
+    }
+    return Promise.resolve(out);
+  }
+}
+
+/** Integration strategy answering with scripted results (default: merged). */
+export class FakeIntegrationStrategy implements IntegrationStrategy {
+  readonly capabilities = { needsReview: false, needsPullRequests: false };
+  readonly calls: IntegrationInput[] = [];
+  readonly results: IntegrationResult[] = [];
+  constructor(readonly name = 'fake') {}
+
+  integrate(input: IntegrationInput): Promise<IntegrationResult> {
+    this.calls.push(input);
+    return Promise.resolve(this.results.shift() ?? { status: 'merged', commit: '0'.repeat(40) });
+  }
+}

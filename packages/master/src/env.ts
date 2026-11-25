@@ -26,8 +26,11 @@ export interface MasterEnv {
   masterKey: string | undefined;
   /** `VIBEM_MASTER_KEY_FILE`: file holding the master key (docker secret). Default: `<dataDir>/master.key`. */
   masterKeyFile: string | undefined;
-  /** `VIBEM_GIT_PROVIDER`: `gitea` or `none`; default `gitea` when `VIBEM_GITEA_URL` is set, else `none`. */
-  gitProvider: 'none' | 'gitea';
+  /**
+   * `VIBEM_GIT_PROVIDER`: name of a registered git provider (built-ins `gitea`, `none`; SPEC §17.4); default `gitea`
+   * when `VIBEM_GITEA_URL` is set, else `none`. An unregistered name fails at startup.
+   */
+  gitProvider: string;
   /** `VIBEM_GITEA_URL`: base URL of the Gitea server (bundled or external). */
   giteaUrl: string | undefined;
   /** `VIBEM_GITEA_OWNER`: organisation/user owning project repos; default: the admin token's user. */
@@ -79,8 +82,8 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
   const giteaUrl = env.VIBEM_GITEA_URL?.trim() || undefined;
   if (giteaUrl && !/^https?:\/\/[^\s/]+/.test(giteaUrl)) problems.push('VIBEM_GITEA_URL must be an http(s) URL');
   const gitProviderRaw = env.VIBEM_GIT_PROVIDER?.trim() || (giteaUrl ? 'gitea' : 'none');
-  if (gitProviderRaw !== 'gitea' && gitProviderRaw !== 'none') {
-    problems.push(`VIBEM_GIT_PROVIDER must be gitea or none (got "${gitProviderRaw}")`);
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(gitProviderRaw)) {
+    problems.push(`VIBEM_GIT_PROVIDER must be a provider name such as gitea or none (got "${gitProviderRaw}")`);
   } else if (gitProviderRaw === 'gitea' && !giteaUrl) {
     problems.push('VIBEM_GIT_PROVIDER=gitea needs VIBEM_GITEA_URL');
   }
@@ -108,7 +111,7 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     allowedOrigins,
     masterKey: env.VIBEM_MASTER_KEY?.trim() || undefined,
     masterKeyFile: env.VIBEM_MASTER_KEY_FILE?.trim() ? resolve(env.VIBEM_MASTER_KEY_FILE.trim()) : undefined,
-    gitProvider: gitProviderRaw as 'none' | 'gitea',
+    gitProvider: gitProviderRaw,
     giteaUrl,
     giteaOwner,
     giteaTokenSecret,

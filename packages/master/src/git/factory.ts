@@ -4,7 +4,7 @@ import { NoGitProvider, type GitProvider } from './provider.js';
 
 /** Git provider part of the master environment (see `loadEnv`). */
 export interface GitProviderEnv {
-  gitProvider: 'none' | 'gitea';
+  gitProvider: string;
   giteaUrl: string | undefined;
   giteaOwner: string | undefined;
   /** Vault secret holding the Gitea admin token. */

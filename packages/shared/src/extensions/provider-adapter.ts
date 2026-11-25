@@ -1,0 +1,76 @@
+/**
+ * Provider adapter (SPEC §2 `packages/agent-adapters`, §6.1 step 5, §17.4): turns a run spec into the command line of
+ * a provider CLI (Claude Code, Codex, the fake) and its output stream into normalised events. Adapters are pure:
+ * the runtime executes the command; nothing here spends provider limits.
+ */
+import type { Extension } from './registry.js';
+
+export interface ProviderAdapterCapabilities {
+  /** Can resume a previous session (takeover, chats). */
+  resume: boolean;
+  /** Emits structured (JSON lines) output. */
+  structuredOutput: boolean;
+  /** Reports token usage per run/model call. */
+  usage: boolean;
+  /** Accepts an MCP server config. */
+  mcp: boolean;
+  /** Supports skills/plugins directories. */
+  skills: boolean;
+  /** Effort levels accepted by `effort`. */
+  effortLevels: readonly string[];
+}
+
+export interface AgentRunSpec {
+  runId: string;
+  /** Assembled prompt (SPEC §6.3). */
+  prompt: string;
+  model: string;
+  effort: string;
+  /** Working directory inside the runtime (the run's worktree). */
+  cwd: string;
+  /** Session to resume (takeover/chat), if the adapter can. */
+  resumeSessionId?: string;
+  /** Path of the generated MCP config inside the runtime. */
+  mcpConfigPath?: string;
+  /** Extra environment for the CLI (never secrets in logs). */
+  env?: Readonly<Record<string, string>>;
+}
+
+export interface AgentCommand {
+  argv: readonly string[];
+  env: Readonly<Record<string, string>>;
+  /** Written to stdin, then closed (prompts too long for argv). */
+  stdin?: string;
+  /** Files the runtime writes before starting (path inside the runtime → content). */
+  files?: Readonly<Record<string, string>>;
+}
+
+/** Normalised usage (SPEC §17.8). */
+export interface AgentUsage {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  reasoning?: number;
+  requests: number;
+  cost_usd?: number;
+}
+
+/** One normalised event from the CLI output. */
+export type AgentEvent =
+  | { kind: 'session'; sessionId: string }
+  | { kind: 'text'; text: string }
+  | { kind: 'tool'; name: string; input?: unknown }
+  | { kind: 'usage'; model: string; usage: AgentUsage }
+  /** Usage limit hit (SPEC §6.4): structured where available; `resetAt` ISO time when known. */
+  | { kind: 'limit'; resetAt?: string; message: string }
+  | { kind: 'result'; ok: boolean; summary?: string }
+  | { kind: 'error'; message: string };
+
+export interface ProviderAdapter extends Extension<ProviderAdapterCapabilities> {
+  /** Provider id (`claude`, `codex`, `fake`). */
+  readonly name: string;
+  command(spec: AgentRunSpec): AgentCommand;
+  /** Parses one output line; unknown lines → `[]` (never guesses from the agent's own prose). */
+  parse(line: string): AgentEvent[];
+}

@@ -191,3 +191,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   without skipping, `lag()` for the metrics endpoint (task 153). Exception: the async project create keeps its
   provider saga — the project row is written before provisioning (rolled back on failure) and `project.created`
   commits after it, so a crash in between leaves a project without its event.
+- 2026-11-25 (task 152): extension interfaces live in `packages/shared/src/extensions/` with an `ExtensionRegistry`
+  (kind → name → implementation, capability lookup); fakes in `@vibem/shared/testing` (the git fake stays in the
+  master because it shares Gitea naming code that uses `node:crypto`). `GitProvider.kind` became `name` +
+  `capabilities` (`repos`, `scopedTokens`, `pullRequests`); the project service checks `capabilities.repos` instead
+  of the `none` name. `VIBEM_GIT_PROVIDER` accepts any registered name (unknown → startup error instead of an env
+  validation error). The interfaces for runtimes, adapters, notifications, triggers, artifacts, context and
+  integration are first drafts; the tasks that implement them may refine signatures (update docs/EXTENDING.md).

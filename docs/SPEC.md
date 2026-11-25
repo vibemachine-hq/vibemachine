@@ -604,7 +604,7 @@ existing endpoints are brought in line by the foundation tasks (149–158).
 4. **Extension interfaces.** `ProviderAdapter`, `Runtime`, `GitProvider`, `NotificationChannel`, `TriggerSource`,
    `ArtifactStore`, `ContextProvider`, `IntegrationStrategy` are TypeScript interfaces in `packages/shared` with a
    registry (built-ins registered at startup; capability flags per implementation). Core code depends only on the
-   interfaces; each built-in has a fake for tests.
+   interfaces; each built-in has a fake for tests. Guide: `docs/EXTENDING.md`.
 5. **Artifacts.** Runs (and tasks) produce artifacts: screenshots, test reports (JUnit), coverage, logs, build
    outputs, diffs. Entity `artifact {id, run_id, task_ids[], kind, name, mime, size, sha256, store_ref, created_at,
    retention}`; uploaded by nodes (streamed, size-capped per run), stored via `ArtifactStore` (local FS on the master

@@ -34,7 +34,9 @@ describe('loadEnv', () => {
     expect(loadEnv({ VIBEM_GITEA_URL: 'http://gitea:3000', VIBEM_GIT_PROVIDER: 'none' }).gitProvider).toBe('none');
     expect(loadEnv({ VIBEM_GITEA_TOKEN_SECRET: 'MY_GITEA' }).giteaTokenSecret).toBe('MY_GITEA');
     expect(() => loadEnv({ VIBEM_GIT_PROVIDER: 'gitea' })).toThrow(/needs VIBEM_GITEA_URL/);
-    expect(() => loadEnv({ VIBEM_GIT_PROVIDER: 'github' })).toThrow(/gitea or none/);
+    // Any registered name is valid (SPEC §17.4); unknown names fail when the app selects the provider.
+    expect(loadEnv({ VIBEM_GIT_PROVIDER: 'github' }).gitProvider).toBe('github');
+    expect(() => loadEnv({ VIBEM_GIT_PROVIDER: 'Git Hub!' })).toThrow(/provider name/);
     expect(() => loadEnv({ VIBEM_GITEA_URL: 'gitea:3000' })).toThrow(/http\(s\) URL/);
   });
 
