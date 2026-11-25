@@ -146,10 +146,10 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | POST | /tasks/:id/start · /review · /verify · /done · /reject · /block · /reopen · /cancel | per rules¹ | `vibem task <action> <key> [-m note]` |
 | POST | /tasks/:id/handoff `{text}` | R C | `vibem handoff <key> "<text>"` |
 | POST | /tasks/:id/assumptions `{text}` | R | `vibem assume <key> "<text>"` |
-| POST | /tasks/bulk `{ops:[…]}` | O C | `vibem task bulk < file.yaml` |
-| GET/POST/PATCH/DELETE | /projects/:id/milestones[/:mid] (`:mid` = key `M1` or ULID; responses add `progress {total, done, cancelled, open}`; list by `order`, then key) | O C, R read | `vibem milestone …` |
-| POST | /projects/:id/milestones/:mid/check `{passed, note?}` — acceptance check: passed sets `checked {at, by, note}`, failed clears it | O C, R (test runs) | `vibem milestone check` |
-| POST | /projects/:id/requests `{to_project, title, …, ref_task}` | R C O | `vibem request <project> "<title>" …` |
+| POST | /tasks/bulk `{ops:[…]}` | O C | `vibem task bulk [-f file.json] < file.json` (JSON `{ops}` or an array; create ops default to `--project`; exit 1 when an op failed) |
+| GET/POST/PATCH/DELETE | /projects/:id/milestones[/:mid] (`:mid` = key `M1` or ULID; responses add `progress {total, done, cancelled, open}`; list by `order`, then key) | O C, R read | `vibem milestone ls\|show\|add\|set\|rm` |
+| POST | /projects/:id/milestones/:mid/check `{passed, note?}` — acceptance check: passed sets `checked {at, by, note}`, failed clears it | O C, R (test runs) | `vibem milestone check <mid> --passed\|--failed [-m note]` |
+| POST | /projects/:id/requests `{to_project, title, …, ref_task}` | R C O | `vibem request <project> "<title>" [-d] [--acc …] [-p prio] [--task KEY]` (or `--to <project> "<title>"`) |
 
 ¹ Dev runs: start, review, block, handoff. Test runs: verify, done, reject. Owner/controller: all.
 
@@ -302,9 +302,9 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | GET | /health · /version (`{version, protocol, api}`) | any | `vibem status` |
 | GET | /openapi.json (OpenAPI 3.1 of this API) | any | — |
 | GET | /history?entity=task\|project\|milestone\|config&id= (versions newest first: `{seq, entity, entity_id, project_id, version, op, data, actor, event_seq, at}`) | O C | `vibem history <entity> <id>` |
-| GET | /history/diff?entity&id&from&to → `{from, to, changes:[{field, from, to}]}` | O C | `vibem history diff` |
-| POST | /history/revert `{entity, id, version}` → the new version (old content applied as a new version; a task's status moves only via its state actions — ready/blocked/cancelled/done, else it stays; `If-Match` on the current version; deleted entities → 409) | O C | `vibem history revert` |
-| POST | /history/undo `{actor, since, until?, dry_run? (default true)}` → `{dry_run, items:[{entity, entity_id, action: revert\|delete\|skip, to_version?, reason?, applied}]}` | O C(global) | `vibem history undo` |
+| GET | /history/diff?entity&id&from&to → `{from, to, changes:[{field, from, to}]}` | O C | `vibem history diff <entity> <id> <from> <to>` |
+| POST | /history/revert `{entity, id, version}` → the new version (old content applied as a new version; a task's status moves only via its state actions — ready/blocked/cancelled/done, else it stays; `If-Match` on the current version; deleted entities → 409) | O C | `vibem history revert <entity> <id> <version>` |
+| POST | /history/undo `{actor, since, until?, dry_run? (default true)}` → `{dry_run, items:[{entity, entity_id, action: revert\|delete\|skip, to_version?, reason?, applied}]}` | O C(global) | `vibem history undo --actor A --since <iso\|10m\|2h\|1d> [--until …] [--apply]` (preview unless `--apply`) |
 | GET | /metrics (Prometheus text 0.0.4: HTTP requests/latency by route template, tasks and runs by status, usage tokens/cost by provider+model, outbox last seq + lag per consumer, process uptime/RSS) | O C(global) | — |
 | GET | /auth/me → `{setup_required, authenticated, via, scope, expires_at}` | any | `vibem status` |
 | POST | /auth/setup `{password}` (first run only, 409 afterwards) · /auth/login `{password}` (rate limited, 429) · /auth/logout — set/clear the `vibem_session` cookie | any | `vibem login` |
