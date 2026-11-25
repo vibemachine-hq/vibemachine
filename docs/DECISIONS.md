@@ -198,3 +198,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   of the `none` name. `VIBEM_GIT_PROVIDER` accepts any registered name (unknown → startup error instead of an env
   validation error). The interfaces for runtimes, adapters, notifications, triggers, artifacts, context and
   integration are first drafts; the tasks that implement them may refine signatures (update docs/EXTENDING.md).
+- 2026-11-25 (task 153): correlation uses AsyncLocalStorage per request (`observability/context.ts`); request logs
+  get `request_id`/`trace_id` from the child logger, the pino mixin adds `project_id`/`task_id`/`run_id`/`node_id`
+  annotated by the route guard and the task service; events store the same five fields (migration 0005). Metrics
+  are served at `/api/v1/metrics` (owner/trusted or global controller token — Prometheus supports bearer tokens)
+  by a small built-in Prometheus text writer instead of `prom-client`, keeping the image under its size budget; no
+  OpenTelemetry SDK yet — only W3C `traceparent` ids, compatible with a later OTel exporter.

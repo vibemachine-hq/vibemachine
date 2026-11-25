@@ -165,6 +165,15 @@ export function taskRepository({ db, newId, now }: RepoContext) {
       return row && toTask(row);
     },
 
+    /** Task counts per status over all projects (metrics). */
+    countByStatus(): { status: TaskStatus; n: number }[] {
+      return db
+        .select({ status: tasks.status, n: sql<number>`count(*)` })
+        .from(tasks)
+        .groupBy(tasks.status)
+        .all();
+    },
+
     /** Tasks (any project) whose `depends_on` contains `id`. */
     dependents(id: string): Task[] {
       return db

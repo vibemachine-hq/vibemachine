@@ -388,6 +388,12 @@ export const events = sqliteTable(
     actor: text('actor').notNull(),
     summary: text('summary').notNull().default(''),
     data: json<JsonObject>('data').notNull(),
+    // Correlation (SPEC §17.9): the request/trace that caused the event and the entities it concerns.
+    request_id: text('request_id'),
+    trace_id: text('trace_id'),
+    task_id: text('task_id'),
+    run_id: text('run_id'),
+    node_id: text('node_id'),
   },
   (t) => [index('events_project_idx').on(t.project_id, t.seq), index('events_type_idx').on(t.type)],
 );

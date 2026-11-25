@@ -48,6 +48,12 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
   `POST /tokens` ignores the header (its response holds a one-time secret that is never stored). Typed client:
   `RequestOptions.idempotencyKey`, or `idempotencyKeys: 'auto'` (one random key per call); the CLI/MCP send one key
   per invocation and reuse it on their retries.
+- Correlation (SPEC §17.9): every response carries `X-Request-Id` (a well-formed incoming one — `[A-Za-z0-9._:-]`,
+  ≤ 128 chars — is kept, otherwise `req-<hex>`) and a W3C `traceparent` (the caller's trace id is continued when
+  its `traceparent` is valid, with the master's own span id). Log lines carry `request_id`, `trace_id` and, where
+  known, `project_id`, `task_id`, `run_id`, `node_id`; stored events (`GET /activity`) have the same fields and
+  WebSocket envelopes `request_id`/`trace_id`. The CLI/MCP and nodes send `traceparent` + `X-Request-Id` so one
+  trace spans CLI → master → node.
 
 ## Projects
 | Method | Path | Scopes | CLI |
@@ -182,6 +188,7 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | GET | /search `?q&types` | O C | `vibem search "<q>"` |
 | GET | /health · /version (`{version, protocol, api}`) | any | `vibem status` |
 | GET | /openapi.json (OpenAPI 3.1 of this API) | any | — |
+| GET | /metrics (Prometheus text 0.0.4: HTTP requests/latency by route template, tasks and runs by status, usage tokens/cost by provider+model, outbox last seq + lag per consumer, process uptime/RSS) | O C(global) | — |
 | GET | /auth/me → `{setup_required, authenticated, via, scope, expires_at}` | any | `vibem status` |
 | POST | /auth/setup `{password}` (first run only, 409 afterwards) · /auth/login `{password}` (rate limited, 429) · /auth/logout — set/clear the `vibem_session` cookie | any | `vibem login` |
 | POST | /push/subscribe | O | — |

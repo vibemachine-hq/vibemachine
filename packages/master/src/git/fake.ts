@@ -13,7 +13,7 @@ import {
 
 /** In-memory {@link GitProvider} for unit tests: records repos, machine accounts and tokens. */
 export class FakeGitProvider implements GitProvider {
-  readonly name = 'fake';
+  readonly name: string = 'fake';
   readonly capabilities = { repos: true, scopedTokens: true, pullRequests: false };
   readonly repos = new Map<string, RemoteRepo>();
   /** Machine accounts: username → repo access and live tokens (label → secret). */

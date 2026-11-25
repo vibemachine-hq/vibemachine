@@ -218,7 +218,8 @@ describe('WebSocket /events', () => {
     open.push(ws);
     const code = await new Promise<number>((resolve) => ws.on('close', (c) => resolve(c)));
     expect(code).toBe(WS_CLOSE.resyncRequired);
-  });
+    // 10 001 inserts + a 10 000-event replay take ~4 s on the Pi; more under a parallel full suite.
+  }, 15_000);
 
   it('unsubscribes when the socket closes', async () => {
     // The outbox dispatcher (task 151) holds one subscription of its own.

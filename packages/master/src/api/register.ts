@@ -6,6 +6,7 @@ import { authorize, resolveTarget, type AccessTarget } from '../auth/authorize.j
 import type { Principal } from '../auth/routes.js';
 import type { Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
+import { annotate } from '../observability/context.js';
 
 export { checkVersion };
 
@@ -118,6 +119,7 @@ export function registerRoute<R extends RouteDef>(
       let target: AccessTarget | undefined;
       const lazyTarget = () => (target ??= resolveTarget(route, raw, deps.repos));
       authorize(request.principal?.grant ?? null, route, lazyTarget, { invalidToken: request.invalidToken });
+      annotateRequest(request.principal, lazyTarget());
       const ifMatch = parseIfMatch(request.headers['if-match']);
       const idem = idempotencyContext(route, request, raw, deps);
       if (idem?.replay) {
@@ -150,6 +152,14 @@ export function registerRoute<R extends RouteDef>(
       return result;
     },
   });
+}
+
+/** Adds the caller's and target's entity ids to the correlation context (logs, events; SPEC §17.9). */
+function annotateRequest(principal: Principal | null, target: AccessTarget): void {
+  const grant = principal?.grant;
+  if (grant?.kind === 'run') annotate({ run_id: grant.run, project_id: grant.project });
+  if (grant?.kind === 'node') annotate({ node_id: grant.node });
+  if (target.kind === 'project') annotate({ project_id: target.id });
 }
 
 interface IdempotencyContext {

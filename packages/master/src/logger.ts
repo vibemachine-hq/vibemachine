@@ -1,4 +1,5 @@
 import { pino, type DestinationStream, type Logger } from 'pino';
+import { logFields } from './observability/context.js';
 import type { Redactor } from './redact.js';
 
 export interface LoggerOptions {
@@ -14,6 +15,8 @@ export function createLogger({ level, redactor, destination }: LoggerOptions): L
     level,
     base: { svc: 'vibem-master' },
     timestamp: pino.stdTimeFunctions.isoTime,
+    // project/task/run/node ids of the current correlation context (SPEC §17.9).
+    mixin: logFields,
     hooks: {
       logMethod(this: Logger, args: Parameters<Logger['info']>, method: (...a: unknown[]) => void) {
         method.apply(

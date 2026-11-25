@@ -15,6 +15,7 @@ import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
+import { annotate } from '../observability/context.js';
 import type { EventBus } from '../events/bus.js';
 
 type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | 'inbox'>;
@@ -126,6 +127,7 @@ export class TaskService {
   load(ref: string): Task {
     const task = this.repos.tasks.resolve(ref);
     if (!task) throw HttpError.notFound('task not found');
+    annotate({ task_id: task.id, project_id: task.project_id });
     return task;
   }
 
@@ -234,6 +236,7 @@ export class TaskService {
       project_id: task.project_id,
       actor: who.actor,
       summary: `${task.key} deleted: ${task.title}`,
+      task_id: task.id,
       data: { id: task.id, key: task.key },
     });
   }
@@ -609,6 +612,7 @@ export class TaskService {
       project_id: task.project_id,
       actor: who.actor,
       summary,
+      task_id: task.id,
       data: { task, ...extra },
     });
   }

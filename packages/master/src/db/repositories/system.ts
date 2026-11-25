@@ -112,6 +112,11 @@ export interface EventInput {
   actor: string;
   summary?: string;
   data?: JsonObject;
+  request_id?: string | null;
+  trace_id?: string | null;
+  task_id?: string | null;
+  run_id?: string | null;
+  node_id?: string | null;
 }
 
 export interface EventListFilter {
@@ -144,6 +149,11 @@ export function eventRepository({ db, newId, now }: RepoContext) {
           actor: input.actor,
           summary: input.summary ?? '',
           data: input.data ?? {},
+          request_id: input.request_id ?? null,
+          trace_id: input.trace_id ?? null,
+          task_id: input.task_id ?? null,
+          run_id: input.run_id ?? null,
+          node_id: input.node_id ?? null,
         })
         .returning()
         .get();

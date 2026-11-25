@@ -25,11 +25,18 @@ import { AuthService, BrowserGuard, registerAuth, TokenService } from './auth/in
 import type { MasterDatabase } from './db/index.js';
 import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
-import { installErrorHandlers } from './errors.js';
+import { HttpError, installErrorHandlers } from './errors.js';
 import type { ExtensionRegistry } from '@vibem/shared';
 import { registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import type { GitProvider } from './git/index.js';
 import { ProjectService } from './projects/index.js';
+import {
+  correlationFromHeaders,
+  createMasterMetrics,
+  formatTraceparent,
+  withCorrelation,
+  type Correlation,
+} from './observability/index.js';
 import { Redactor, redactUrl } from './redact.js';
 import { TaskService } from './tasks/index.js';
 import { SecretVault } from './secrets/index.js';
@@ -68,6 +75,9 @@ declare module 'fastify' {
   }
 }
 
+/** Correlation computed when the request id is generated, read by the child logger and the onRequest hook. */
+const correlationOf = new WeakMap<object, Correlation>();
+
 /** API version segment of `API_PREFIX` (`v1`). */
 const API_VERSION = API_PREFIX.split('/').pop() ?? 'v1';
 
@@ -94,6 +104,35 @@ export async function buildApp({
     bodyLimit: 5 * 1024 * 1024,
     // Fastify's built-in request log writes `req.url` verbatim; ours redacts query secrets (task 116).
     logController: new RedactingLogController(),
+    // Correlation (SPEC §17.9): `X-Request-Id` is kept when well-formed, `traceparent` continues the caller's trace.
+    genReqId: (req) => {
+      const ctx = correlationFromHeaders(req.headers);
+      correlationOf.set(req, ctx);
+      return ctx.request_id ?? '';
+    },
+    childLoggerFactory: (parent, bindings, opts, rawReq) => {
+      const { reqId, ...rest } = bindings as { reqId?: string };
+      return parent.child({ ...rest, request_id: reqId, trace_id: correlationOf.get(rawReq)?.trace_id }, opts);
+    },
+  });
+  const metrics = createMasterMetrics({
+    ...(db ? { repos: db.repos } : {}),
+    outbox: () => app.outbox,
+    startedAt,
+    now,
+  });
+  app.addHook('onRequest', (request, reply, done) => {
+    const ctx = correlationOf.get(request.raw) ?? correlationFromHeaders(request.headers);
+    reply.header('x-request-id', ctx.request_id);
+    reply.header('traceparent', formatTraceparent(ctx));
+    withCorrelation(ctx, done);
+  });
+  app.addHook('onResponse', (request, reply, done) => {
+    // Route templates only (`/api/v1/tasks/:id`), never raw URLs: no ids or secrets in labels.
+    const route = request.routeOptions.url ?? 'unmatched';
+    metrics.httpRequests.inc({ method: request.method, route, status: String(reply.statusCode) });
+    metrics.httpDuration.observe({ method: request.method, route }, reply.elapsedTime / 1000);
+    done();
   });
   installErrorHandlers(app);
   // Root-level so `injectWS` and every WebSocket route (events, node channel) share one server.
@@ -149,6 +188,16 @@ export async function buildApp({
         protocol: PROTOCOL_VERSION,
         api: API_VERSION,
       }));
+      // Prometheus scrape target (SPEC §17.9): owner (incl. trusted network) or a global controller token.
+      api.get('/metrics', async (request, reply) => {
+        const grant = request.principal?.grant;
+        if (!grant) throw new HttpError(401, 'unauthorized', 'authentication required');
+        if (!(grant.kind === 'owner' || (grant.kind === 'controller' && grant.project === null))) {
+          throw new HttpError(403, 'forbidden', 'metrics need the owner or a global controller token');
+        }
+        reply.type('text/plain; version=0.0.4; charset=utf-8');
+        return metrics.registry.render();
+      });
       // Public: the document only describes the API (API.md header), it holds no data.
       api.get('/openapi.json', async () => (openApi ??= buildOpenApi()));
     },

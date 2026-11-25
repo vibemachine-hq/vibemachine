@@ -35,6 +35,9 @@ export const EventEnvelope = named(
     type: EventType,
     project_id: Ulid.optional(),
     data: z.unknown(),
+    /** Request/trace that caused the event (SPEC §17.9), when it came from one. */
+    request_id: z.string().optional(),
+    trace_id: z.string().optional(),
   }),
 );
 export type EventEnvelope = z.infer<typeof EventEnvelope>;
@@ -53,6 +56,12 @@ export const ActivityEvent = named(
     actor: z.string(),
     summary: z.string(),
     data: JsonObject,
+    /** Correlation (SPEC §17.9); null when the event did not come from a request / concern such an entity. */
+    request_id: z.string().nullable().optional(),
+    trace_id: z.string().nullable().optional(),
+    task_id: Ulid.nullable().optional(),
+    run_id: Ulid.nullable().optional(),
+    node_id: Ulid.nullable().optional(),
   }),
   'Activity / audit log entry',
 );

@@ -1,5 +1,6 @@
 import { EVENT_TYPES, type ActivityEvent, type EventEnvelope, type EventType, type JsonObject } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import { currentCorrelation } from '../observability/context.js';
 import { Redactor } from '../redact.js';
 
 /** Live-only event types: high volume, not written to the audit log and not replayed on resume. */
@@ -19,6 +20,10 @@ export interface PublishInput {
   actor: string;
   summary?: string;
   data?: JsonObject;
+  /** Entity ids; default from the correlation context (and `run:<id>` actors). */
+  task_id?: string;
+  run_id?: string;
+  node_id?: string;
 }
 
 export type EventListener = (event: EventEnvelope) => void;
@@ -40,6 +45,8 @@ export function envelopeOf(row: ActivityEvent): EventEnvelope {
     type: (typed ? row.type : 'activity') as EventType,
     ...(row.project_id ? { project_id: row.project_id } : {}),
     data: typed ? row.data : row,
+    ...(row.request_id ? { request_id: row.request_id } : {}),
+    ...(row.trace_id ? { trace_id: row.trace_id } : {}),
   };
 }
 
@@ -112,7 +119,16 @@ export class EventBus {
         data: input.data ?? {},
       };
     } else {
-      const row = this.repos.events.append(input);
+      const ctx = currentCorrelation();
+      const actorRun = /^run:([0-9A-Z]{26})$/.exec(input.actor)?.[1];
+      const row = this.repos.events.append({
+        ...input,
+        request_id: ctx?.request_id ?? null,
+        trace_id: ctx?.trace_id ?? null,
+        task_id: input.task_id ?? ctx?.task_id ?? null,
+        run_id: input.run_id ?? actorRun ?? ctx?.run_id ?? null,
+        node_id: input.node_id ?? ctx?.node_id ?? null,
+      });
       this.seq = row.seq;
       event = envelopeOf(row);
     }

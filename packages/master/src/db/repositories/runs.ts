@@ -1,5 +1,5 @@
 import type { Provider, Run, RunMode, RunStatus, Usage } from '@vibem/shared';
-import { and, desc, eq, gte } from 'drizzle-orm';
+import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { runs } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
@@ -87,6 +87,33 @@ export function runRepository({ db, newId, now }: RepoContext) {
         )
         .orderBy(desc(runs.created_at), desc(runs.id));
       return filter.limit !== undefined ? query.limit(filter.limit).all() : query.all();
+    },
+
+    /** Run counts per status (metrics). */
+    countByStatus(): { status: RunStatus; n: number }[] {
+      return db
+        .select({ status: runs.status, n: sql<number>`count(*)` })
+        .from(runs)
+        .groupBy(runs.status)
+        .all();
+    },
+
+    /** Summed usage per provider and model over all runs (metrics, SPEC §17.8). */
+    usageTotals(): ({ provider: Provider; model: string } & Usage)[] {
+      const sum = (key: keyof Usage) => sql<number>`coalesce(sum(json_extract(${runs.usage}, ${`$.${key}`})), 0)`;
+      return db
+        .select({
+          provider: runs.provider,
+          model: runs.model,
+          input: sum('input'),
+          output: sum('output'),
+          cache_read: sum('cache_read'),
+          cache_write: sum('cache_write'),
+          cost_usd: sum('cost_usd'),
+        })
+        .from(runs)
+        .groupBy(runs.provider, runs.model)
+        .all();
     },
 
     update(id: string, patch: RunUpdate): RunRecord | undefined {
