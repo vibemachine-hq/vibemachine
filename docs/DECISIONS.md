@@ -42,6 +42,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 24. **MCP servers can be added from the UI** (owner 2026-11-25): global or per project, stdio (npx/uvx/pip/docker/
     binary) or remote http/sse, secrets from the vault, JSON/TOML import, per-node install into a tool cache, health
     check with tool list and context-cost estimate. SPEC §13.
+25. **Native install without Docker** (owner 2026-11-25): install script/bundle with systemd units; nodes offer a
+    `host` runtime (systemd transient units with cgroup limits) besides `docker`. Supersedes "Docker only" in #6 for
+    environments without Docker; Docker stays the default where available. SPEC §3.4.
+26. **Everything must work as root** (services and runs; host-run user configurable, root flagged + audited). SPEC §3.4.
+27. **Prompt builder** for dev/test/merge: structured options (full tests or not, allowed actions, …) + free-text
+    blocks per layer, preview with tokens, versions. SPEC §6.3.1.
+28. **Controllers can change all settings**; they use a **built-in MCP server** (`vibem-mcp`) and **built-in skills**.
+    Refines principle 2 (CLI stays the default for unattended runs). SPEC §1.1, §10, §13.1, §13.2.
 
 ## Agent decisions
 

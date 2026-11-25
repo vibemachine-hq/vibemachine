@@ -16,8 +16,9 @@ sessions) execute tasks in Docker containers on **nodes**. Everything an agent n
 
 ### 1.1 Principles
 1. **State lives in the master database, not in chats or markdown files.** Chats can be restarted at any moment.
-2. **One tool surface for everyone**: REST API ⇄ CLI `vibem` (1:1). Controllers, run agents, scripts and the UI use it.
-   No MCP server for our own tools (MCP schemas cost context in every session).
+2. **One tool surface for everyone**: REST API ⇄ CLI `vibem` (1:1) ⇄ built-in MCP server `vibem-mcp` (same
+   operations, §13.1). Unattended runs use the CLI by default (cheapest in context); controllers use the built-in MCP
+   and built-in skills (owner 2026-11-25). Each surface is generated from the same zod schemas.
 3. **Hard guarantees in the runtime, not in prompts**: push targets, secrets, devices, resource limits, token scopes.
 4. **Token economy**: compact CLI output, task-scoped context assembly, stable prompt prefixes (prompt caching),
    cheaper models for test mode where configured, stall detection, no idle sessions.
@@ -69,9 +70,31 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   `.vibemachine/Dockerfile` (in the workspace repo).
 - `docker compose` with profiles: `master` (master+node by default), `node`, `gitea` (bundled Gitea),
   `proxy` (later: Caddy/TLS).
+- **Native install without Docker** (owner 2026-11-25), §3.4: the same build ships as an installable bundle
+  (Node app + systemd units); master and node run as services; runs use the `host` runtime when Docker is absent.
 - During development VibeMachine runs **next to** LegacyAgent and AgentWebUI: own directory, own systemd unit / compose
   project, own port (default **3100**), own data dir. It must never touch LegacyAgent/AgentWebUI units or project
   folders it was not given.
+
+### 3.4 Native install, runtimes and root (owner 2026-11-25)
+- **Install**: `install.sh` (or a `.tar.gz` release bundle per arch) installs Node 22 if missing, the VibeMachine app
+  to `/opt/vibemachine`, data to `/var/lib/vibemachine`, config to `/etc/vibemachine/vibemachine.env`, the `vibem`
+  CLI to `/usr/local/bin`, and systemd units `vibemachine-master.service` / `vibemachine-node.service` (roles as in
+  §3.1). `install.sh --role node --master URL --token T` joins a node. Uninstall and upgrade (`vibem self-update`)
+  keep data. Docker is optional: if present, the node offers the `docker` runtime too.
+- **Runtimes** (per node, per project/mode selectable with `runtime: docker|host`):
+  - `docker` (default when available): §6.1.
+  - `host`: runs execute directly on the node inside a **systemd transient unit** (`systemd-run --scope` /
+    `--unit vibem-run-<id>`) with cgroup limits from §4.7.1 (MemoryMax, CPUQuota, TasksMax, IO weight), a per-project
+    workspace dir, per-project cache dirs, env with allowed secrets only, the git credential helper, and devices/GPUs
+    used directly (only exposed ones are visible to the scheduler; isolation is weaker than Docker and documented as
+    such). Toolchains are whatever is installed on the host (+ optional per-project `setup.sh` run once).
+- **Root**: everything must work when running as root. Master/node services may run as root (default for native
+  install) or as a service user. Runs: in Docker the agent may run as container root; on `host` the run user is
+  configurable per node (`run_user: root | <user>`; default a dedicated `vibem` user, root when the owner chooses).
+  Provider CLIs restrict permission-skipping flags under root (Claude Code requires a sandbox marker such as
+  `IS_SANDBOX=1`); adapters set what each CLI needs and the M2/M7 tasks verify the exact behaviour per CLI version.
+  Root runs on `host` are flagged in the UI (`root` badge) and audited.
 
 ### 3.2 Tech stack
 - TypeScript everywhere, Node 22, pnpm workspaces monorepo:
@@ -340,6 +363,23 @@ Order (stable → dynamic, so prompt caching hits):
    capped), last run summary of this mode. Total dynamic budget configurable (default ~6k tokens).
 The agent fetches more with `vibem` on demand (`vibem task show`, `vibem memory search`, `vibem inbox mine`).
 
+#### 6.3.1 Prompt builder (owner 2026-11-25)
+Harness prompts are not hand-written blobs: they are **assembled from blocks** configured in a prompt builder
+(UI + API + controller), per mode, layered global → project → mode (→ task for one-off extra instructions).
+- **Structured options** (each renders a fixed, tested text block), e.g. for **dev**: run targeted tests before
+  commits (on/off), run the full gate at session end (always | only if code changed | never), allowed actions
+  (install system packages, use sudo, add dependencies, change CI/build config, edit docs/spec, touch DB migrations,
+  network access, Docker, real hardware, real provider calls), commit/push policy, max tasks per session, when to exit,
+  subagent use (max parallel), UI checks in dev (off | changed pages). For **test**: full suite (every session |
+  every N sessions | only when tasks in review), e2e/browser checks (always | daily | never), exploratory testing
+  focus areas, may write tests (yes/no), bug filing rules (priority mapping), hardware tests, load-test caution.
+  For **merge**: strategy preferences, when to ask the owner.
+- **Free-text blocks**: "Additional instructions" per layer (global/project/mode/task), inserted at fixed positions.
+- **Preview**: the assembled prompt with block provenance and token count; versions + diff + revert (prompts table).
+- Agent-editable blocks (e.g. merge rules) keep working as in §6.5.
+- Structured options also feed runtime guarantees where possible (e.g. "no network" → container network policy,
+  "no push" → credential helper without remotes), so the prompt and the runtime agree.
+
 ### 6.4 Progress, stall and limits
 - Progress = new commits, task status change, or memory/handoff written. `stall.limit` runs without progress →
   cooldown + inbox `blocked` (diagnosis from last transcripts).
@@ -386,6 +426,10 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   the owner asks). Built-in role = LegacyAgent skill phases: proposal → setup; roadmap, milestones, tasks, config,
   prompts, priority, pause/resume, answering inbox items with the owner. Token scope `controller:<project>`.
 - **Global controller**: same tools, scope all projects + nodes + accounts + global config; creates projects.
+- **Controllers can change every setting** the UI can (config at every layer, prompt builder options and free-text
+  blocks, MCP entries, skills, repos, nodes/accounts for the global controller), always through the API with audit
+  events; destructive changes (delete project/repo, remove node, secrets) ask the owner for confirmation in chat.
+  They work through the **built-in MCP** (§13.1) and **built-in skills** (§13.2).
 - **Refresh**: state is in the DB, so a controller can be restarted with a generated summary (button, or automatic
   past `refresh_after_tokens`).
 - **Runs group**: read-only transcripts under each project (live stream for running ones).
@@ -452,8 +496,26 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
 - **Context cost**: the UI shows the estimated tokens each MCP adds per session, summed per project/mode, so the
   owner sees what an MCP costs before enabling it.
 - Remote MCP servers that need OAuth are out of scope for v1 (M9).
-- **Skills**: global + project skill library mounted into runs/controllers; the LegacyAgent skill becomes the
-  controller role.
+#### 13.1 Built-in MCP server `vibem-mcp` (owner 2026-11-25)
+- Ships with VibeMachine; generated from the same zod schemas as API/CLI; authenticates with the session's token
+  (scope rules unchanged). Tool groups: projects, repos, tasks/milestones, inbox, memory, config (get/set/explain),
+  prompt builder, MCP catalog, skills, runs, nodes/devices, accounts/usage, search.
+- Enabled by default for **controllers**; for **runs** off by default (CLI is cheaper), switchable per mode with a
+  tool allowlist (e.g. only tasks + inbox + memory).
+- Exposed over stdio (inside runs/controllers) and Streamable HTTP at `/api/v1/mcp` (owner token), so the owner can
+  also drive VibeMachine from Claude Desktop / Claude Code / Codex elsewhere.
+- Tool descriptions are kept terse; the check action (§13) reports its context cost like any other MCP.
+
+#### 13.2 Skills (built-in + custom)
+- **Built-in skills** shipped and versioned with VibeMachine: controller skills — `project-setup` (LegacyAgent skill
+  phases: proposal → owner OK → setup), `roadmap-planning`, `project-config` (layers, explain, prompt builder),
+  `inbox-triage`, `node-and-accounts` (global), `troubleshoot-runs` (stalls, limits, failures from transcripts);
+  run skills — `vibem-protocol`, `ui-testing` (Playwright rules from §16), `merge-resolution`, `test-session`.
+- **Custom skills**: global or per project, created/edited in UI or by controllers (Claude Code `SKILL.md` format with
+  frontmatter + optional files), versioned; built-ins can be overridden per project (override shown as such).
+- Delivered into runs/controllers as `~/.claude/skills/*` for Claude; for Codex the equivalent mechanism of the
+  installed CLI version (or referenced from `AGENTS.md`) — verified by the adapter task.
+- Enabled per project/mode like MCP, with token cost shown (skill metadata is loaded per session).
 
 ## 14. Web UI (screens)
 1. **Login** (only outside trusted networks).
