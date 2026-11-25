@@ -18,6 +18,8 @@ export interface UsageAdd {
   reasoning: number;
   requests: number;
   cost_usd: number;
+  /** 1 when the cost of this record is unknown (task 223). */
+  unpriced: number;
 }
 
 export interface UsageSeriesFilter {
@@ -30,7 +32,16 @@ export interface UsageSeriesFilter {
   model?: string;
 }
 
-const COUNTERS = ['input', 'output', 'cache_read', 'cache_write', 'reasoning', 'requests', 'cost_usd'] as const;
+const COUNTERS = [
+  'input',
+  'output',
+  'cache_read',
+  'cache_write',
+  'reasoning',
+  'requests',
+  'cost_usd',
+  'unpriced',
+] as const;
 
 /** `2026-11-25T10:07:31.123Z` → `2026-11-25T10:07:00.000Z`. */
 export function minuteOf(iso: string): string {
@@ -57,6 +68,7 @@ export function usageRepository({ db }: RepoContext) {
         reasoning: u.reasoning,
         requests: u.requests,
         cost_usd: u.cost_usd,
+        unpriced: u.unpriced,
       };
       const set = Object.fromEntries(
         COUNTERS.map((c) => [c, sql`${usageBuckets[c]} + excluded.${sql.raw(c)}`]),
@@ -102,6 +114,7 @@ export function usageRepository({ db }: RepoContext) {
           reasoning: sum('reasoning'),
           requests: sum('requests'),
           cost_usd: sum('cost_usd'),
+          unpriced: sum('unpriced'),
         })
         .from(usageBuckets)
         .where(and(...conds))

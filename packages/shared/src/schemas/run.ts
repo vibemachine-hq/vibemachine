@@ -35,6 +35,11 @@ export const Usage = named(
     requests: z.int().min(0).optional(),
     /** `cost_usd` was estimated from the price table (the provider reported none). */
     cost_estimated: z.boolean().optional(),
+    /**
+     * Part of the usage has no known cost (the provider reported none and the model has no price): `cost_usd` covers
+     * only the priced part, clients show "n/a" instead of `$0` (task 223).
+     */
+    cost_unknown: z.boolean().optional(),
     /** Provider limit windows the usage counted against (e.g. `five_hour`). */
     window_ids: z.array(z.string()).optional(),
   }),
@@ -182,7 +187,10 @@ const UsageCounters = z.object({
   cache_write: z.int(),
   reasoning: z.int(),
   requests: z.int(),
+  /** Sum of the known costs; usage records without a known cost are counted in `unpriced` instead. */
   cost_usd: z.number(),
+  /** Usage records whose cost is unknown (no provider cost, no price in the table; task 223). */
+  unpriced: z.int(),
 });
 
 export const UsageReport = named(

@@ -81,8 +81,9 @@ describe('normalised usage (task 157)', () => {
       reasoning: 0,
       requests: 2,
       cost_usd: 0.00169575,
+      cost_unknown: false,
     });
-    // Codex reports no cost and gpt-5.5 is not in the price table: no estimate, cost 0.
+    // Codex reports no cost and gpt-5.5 is not in the price table: no estimate, the cost is unknown (task 223).
     expect(xu).toEqual({
       input: 2306,
       output: 187,
@@ -91,6 +92,7 @@ describe('normalised usage (task 157)', () => {
       reasoning: 64,
       requests: 1,
       cost_usd: 0,
+      cost_unknown: true,
     });
     expect(keys(cu)).toEqual(keys(xu));
 
@@ -102,6 +104,13 @@ describe('normalised usage (task 157)', () => {
     ]);
     expect(keys(r.body.series[0]!)).toEqual(keys(r.body.series[1]!));
     expect(r.body.totals).toMatchObject({ input: 2310, output: 260, requests: 3, reasoning: 64 });
+    // Unknown cost is explicit: the codex row has no priced cost, the totals say how many records are unpriced.
+    expect(r.body.series.map((p) => [p.provider, p.unpriced])).toEqual([
+      ['claude', 0],
+      ['codex', 1],
+    ]);
+    expect(r.body.totals.unpriced).toBe(1);
+    expect(r.body.totals.cost_usd).toBe(0.001696);
   });
 
   it('aggregates buckets per minute, hour and day; filters by project/provider; estimates missing cost', async () => {

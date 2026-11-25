@@ -2,7 +2,8 @@
  * Normalised usage (SPEC §17.8, task 157). Every `usage` event of a run transcript (adapter output, same shape for
  * Claude and Codex) is added to the run's cumulative `usage` and to the 1-minute time series per
  * project/account/provider/model. A provider that reports no cost gets an estimate from the versioned price table
- * (`cost_estimated`); unknown models stay at 0. Codex names no model in its stream (`model: ''`): the run's model is
+ * (`cost_estimated`); usage of unknown models has no cost: it counts as `unpriced` (task 223) and the run's usage
+ * gets `cost_unknown`. Codex names no model in its stream (`model: ''`): the run's model is
  * used. `GET /usage` reads the series grouped by minute, hour or day.
  */
 import { estimateCostUsd } from '@vibem/agent-adapters';
@@ -30,6 +31,7 @@ export class UsageService {
     const n = (v: number | undefined) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
     const reported = typeof u.cost_usd === 'number' && Number.isFinite(u.cost_usd);
     const estimate = reported ? undefined : estimateCostUsd(model, u);
+    const unpriced = !reported && estimate === undefined;
     const cost = reported ? n(u.cost_usd) : (estimate ?? 0);
     const counters = {
       input: n(u.input),
@@ -47,6 +49,7 @@ export class UsageService {
       model,
       ...counters,
       cost_usd: cost,
+      unpriced: unpriced ? 1 : 0,
     });
     const prev: Usage = this.opts.repos.runs.get(run.id)?.usage ?? run.usage;
     const next: Usage = {
@@ -58,6 +61,8 @@ export class UsageService {
       reasoning: (prev.reasoning ?? 0) + counters.reasoning,
       requests: (prev.requests ?? 0) + counters.requests,
       ...(prev.cost_estimated || estimate !== undefined ? { cost_estimated: true } : {}),
+      // Always present once usage was recorded, so Claude and Codex runs have the same shape.
+      cost_unknown: (prev.cost_unknown ?? false) || unpriced,
       ...(prev.window_ids ? { window_ids: prev.window_ids } : {}),
     };
     this.opts.repos.runs.update(run.id, { usage: next });
@@ -88,7 +93,16 @@ export class UsageService {
       ...(q.provider ? { provider: q.provider } : {}),
       ...(q.model ? { model: q.model } : {}),
     });
-    const totals = { input: 0, output: 0, cache_read: 0, cache_write: 0, reasoning: 0, requests: 0, cost_usd: 0 };
+    const totals = {
+      input: 0,
+      output: 0,
+      cache_read: 0,
+      cache_write: 0,
+      reasoning: 0,
+      requests: 0,
+      cost_usd: 0,
+      unpriced: 0,
+    };
     for (const p of series) for (const k of Object.keys(totals) as (keyof typeof totals)[]) totals[k] += p[k];
     totals.cost_usd = Math.round(totals.cost_usd * 1e6) / 1e6;
     return { since, until, by, series, totals };

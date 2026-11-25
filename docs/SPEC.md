@@ -711,6 +711,9 @@ existing endpoints are brought in line by the foundation tasks (149–158).
 8. **Normalised usage.** One schema for all providers: `{input, output, cache_read, cache_write, reasoning?,
    requests, cost_usd (estimated if the provider doesn't report it), window_ids}` per run and per model call where
    available; stored as time series (per account/project/model, 1-minute buckets) for budgets, limits, forecasting.
+   Unknown cost is explicit, never `$0` (task 223): a record without a provider cost and without a price-table entry
+   counts as `unpriced` in the buckets/report (`cost_usd` sums only known costs), the run's usage gets
+   `cost_unknown: true`, and clients show "n/a" / "excl. N unpriced".
 9. **Correlation and observability.** Every log line and event carries `run_id`, `task_id`, `project_id`,
    `node_id`, `request_id` where applicable; OpenTelemetry-compatible trace ids propagated master ⇄ node ⇄ CLI/MCP;
    Prometheus-format `/metrics` on master and nodes (runs, queue, usage, node resources, outbox lag).

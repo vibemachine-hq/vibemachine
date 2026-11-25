@@ -5,6 +5,13 @@ import { line } from '../output.js';
 
 const k = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : String(n));
 const usd = (n: number) => `$${n.toFixed(n < 1 ? 4 : 2)}`;
+/** Cost with unknown parts made explicit (task 223): `cost n/a` when nothing is priced, else `$x (excl. N unpriced)`. */
+export const formatCost = (c: { cost_usd: number; unpriced: number }) =>
+  c.unpriced === 0
+    ? usd(c.cost_usd)
+    : c.cost_usd === 0
+      ? 'cost n/a'
+      : `${usd(c.cost_usd)} (excl. ${c.unpriced} unpriced)`;
 
 export const usageCommands: Command[] = [
   {
@@ -44,7 +51,7 @@ export const usageCommands: Command[] = [
             `out ${k(p.output)}`,
             `cache ${k(p.cache_read)}/${k(p.cache_write)}`,
             `req ${p.requests}`,
-            usd(p.cost_usd),
+            formatCost(p),
           ),
         ),
         ...(r.series.length === 0 ? ['(no usage in this period)'] : []),
@@ -55,7 +62,7 @@ export const usageCommands: Command[] = [
           `cache ${k(r.totals.cache_read)}/${k(r.totals.cache_write)}`,
           `reasoning ${k(r.totals.reasoning)}`,
           `req ${r.totals.requests}`,
-          usd(r.totals.cost_usd),
+          formatCost(r.totals),
         ),
       ]);
     },

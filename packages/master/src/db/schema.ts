@@ -619,6 +619,8 @@ export const usageBuckets = sqliteTable(
     reasoning: integer('reasoning').notNull().default(0),
     requests: integer('requests').notNull().default(0),
     cost_usd: real('cost_usd').notNull().default(0),
+    /** Usage records without a known cost (no provider cost, no price): `cost_usd` excludes them (task 223). */
+    unpriced: integer('unpriced').notNull().default(0),
   },
   (t) => [
     primaryKey({ columns: [t.minute, t.project_id, t.account_id, t.provider, t.model] }),

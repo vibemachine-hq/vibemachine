@@ -1,0 +1,1 @@
+ALTER TABLE `usage_buckets` ADD `unpriced` integer DEFAULT 0 NOT NULL;
