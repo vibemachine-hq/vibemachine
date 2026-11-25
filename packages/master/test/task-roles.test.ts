@@ -127,6 +127,20 @@ describe('bulk op atomicity (task 128)', () => {
     const r = await call<TaskBulkResult>('POST', '/tasks/bulk', { ops });
     expect(r.status === 400 || r.body.results[1]?.ok === false).toBe(true);
   });
+
+  // task 186 (testing session 2026-11-25, 7): the ok op's result still lists the dependency on the task that was
+  // deleted again when its own deferred dependency failed; the stored task has `depends_on: []`.
+  it.fails('results of ok ops reflect the final state after failed ops were rolled back (task 186)', async () => {
+    const ops = [
+      { op: 'create', project_id: project.id, ref: 'C1', task: { title: 'c1', depends_on: ['C2'] } },
+      { op: 'create', project_id: project.id, ref: 'C2', task: { title: 'c2', depends_on: ['C1'] } },
+    ];
+    const r = await call<TaskBulkResult>('POST', '/tasks/bulk', { ops });
+    const ok = r.body.results.find((x) => x.ok)?.task;
+    expect(ok).toBeDefined();
+    const stored = (await call<Task>('GET', `/tasks/${ok!.key}`)).body;
+    expect(ok!.depends_on).toEqual(stored.depends_on);
+  });
 });
 
 describe('free-text hygiene beyond names/titles/bodies (task 129)', () => {
