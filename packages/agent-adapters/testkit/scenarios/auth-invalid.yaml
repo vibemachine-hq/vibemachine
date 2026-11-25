@@ -1,0 +1,5 @@
+# Login no longer valid ("refresh token already used" for Codex, /login prompt for Claude) → account invalid.
+name: auth-invalid
+turns:
+  - steps:
+      - auth: refresh_used

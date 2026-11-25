@@ -1,0 +1,10 @@
+# Steer: a long first turn; a later message matching "stop|steer" gets its own answer.
+name: steer
+turns:
+  - steps:
+      - text: Working on the task.
+      - delay: 200
+      - text: First part done.
+  - match: 'stop|steer'
+    steps:
+      - text: 'Understood, changing course: {{prompt}}'

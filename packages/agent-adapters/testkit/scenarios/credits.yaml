@@ -1,0 +1,5 @@
+# Credit balance / API quota exhausted (account `exhausted`, no reset time).
+name: credits
+turns:
+  - steps:
+      - credits: {}

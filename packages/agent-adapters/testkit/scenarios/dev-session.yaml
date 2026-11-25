@@ -1,0 +1,21 @@
+# Happy dev session: writes and edits a file, runs a check and commits in the working directory (a git repo).
+name: dev-session
+turns:
+  - steps:
+      - text: I will add a greeting module.
+      - write:
+          path: src/hello.txt
+          content: |
+            hello world
+      - edit:
+          path: src/hello.txt
+          old: world
+          new: VibeMachine
+      - shell: cat src/hello.txt
+      - commit: 'feat: add greeting'
+      - text: Added src/hello.txt and committed it.
+    usage: { input: 1200, output: 340, cache_read: 18000, cache_write: 600 }
+  # A resumed session (or a second message) answers the follow-up.
+  - steps:
+      - shell: git log --oneline -1
+      - text: The last commit is the greeting.

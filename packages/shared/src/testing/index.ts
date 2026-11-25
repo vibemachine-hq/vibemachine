@@ -32,6 +32,10 @@ import type {
 /**
  * Fake provider CLI: `command()` runs `vibem-fake-agent` with the prompt on stdin; `parse()` understands JSON lines
  * `{"kind": …}` (the AgentEvent shape), so a FakeRuntime script can emit any event sequence.
+ *
+ * Superseded for anything that runs a real process by the provider test kit (task 216, SPEC §17.31):
+ * `@vibem/agent-adapters/testkit` installs flag-compatible mock `claude`/`codex` CLIs driven by YAML scenarios, so
+ * the real adapters are exercised. This minimal fake stays for in-memory unit tests that only need `AgentEvent`s.
  */
 export class FakeProviderAdapter implements ProviderAdapter {
   readonly capabilities = {

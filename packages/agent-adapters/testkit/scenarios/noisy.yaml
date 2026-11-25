@@ -1,0 +1,14 @@
+# Robustness: a malformed line, a 2 MB tool result and a sub-agent, then a normal finish.
+name: noisy
+turns:
+  - steps:
+      - malformed: true
+      - huge: { bytes: 2000000 }
+      - subagent:
+          description: Explore the repo
+          prompt: List the files.
+          agent: Explore
+          steps:
+            - shell: ls
+            - text: Found the files.
+      - text: All done.

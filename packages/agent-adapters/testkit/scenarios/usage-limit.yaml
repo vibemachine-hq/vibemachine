@@ -1,0 +1,6 @@
+# Plan window exhausted: some work, then the usage limit with a reset time (default now + 150 min).
+name: usage-limit
+turns:
+  - steps:
+      - text: Starting.
+      - limit: { window: five_hour, resets_in_minutes: 90 }

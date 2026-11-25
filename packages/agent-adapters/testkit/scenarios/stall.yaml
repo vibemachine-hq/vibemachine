@@ -1,0 +1,6 @@
+# Stall: starts, then produces no output and never exits (until stopped by a signal).
+name: stall
+turns:
+  - steps:
+      - text: Thinking hard.
+      - hang: true

@@ -1,0 +1,7 @@
+# Default scenario: a short successful turn (no side effects).
+name: happy
+turns:
+  - steps:
+      - thinking: Looking at the task.
+      - shell: pwd
+      - text: Done. Nothing to change.

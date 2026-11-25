@@ -9,15 +9,21 @@
       "@vibem/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./testkit": {
+      "types": "./testkit/index.d.mts",
+      "default": "./testkit/index.mjs"
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "testkit"
   ],
   "scripts": {
     "build": "tsc -b"
   },
   "dependencies": {
-    "@vibem/shared": "workspace:*"
+    "@vibem/shared": "workspace:*",
+    "yaml": "^2.9.1"
   }
 }
