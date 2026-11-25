@@ -116,9 +116,6 @@ describe('memory export', () => {
     });
     const dev = tokens.create({ scope: `run:${run.id}` }).secret;
     expect((await call('POST', '/projects/sync-music/memory/export', undefined, dev)).status).toBe(403);
-    git.failWith = new GitProviderError('unavailable', 'down');
-    expect((await call('POST', '/projects/sync-music/memory/export')).status).toBe(409);
-    git.failWith = undefined;
     const original = git.commitFiles.bind(git);
     git.commitFiles = () => Promise.reject(new GitProviderError('unavailable', 'down'));
     expect((await call('POST', '/projects/sync-music/memory/export')).status).toBe(503);
@@ -134,7 +131,7 @@ describe('memory export', () => {
 
   // Bug 199 (testing session 2026-11-25 #10): a provider outage during the workspace lookup (getRepo) is swallowed
   // and answered 409 "is not a repo of the git provider"; API.md promises 503 when the provider fails.
-  it.fails('a provider outage while looking up the workspace repo is 503, not 409 (task 199)', async () => {
+  it('a provider outage while looking up the workspace repo is 503, not 409 (task 199)', async () => {
     await call('POST', '/projects', { name: 'Sync Music' });
     git.failWith = new GitProviderError('unavailable', 'down');
     const res = await call<{ error: { message: string } }>('POST', '/projects/sync-music/memory/export');

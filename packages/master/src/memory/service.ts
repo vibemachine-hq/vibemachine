@@ -189,7 +189,7 @@ export class MemoryService {
       throw HttpError.conflict('memory export needs a workspace repo with a remote in the git provider');
     }
     const remoteName = /\/([^/]+?)(?:\.git)?\/?$/.exec(workspace.remote)?.[1];
-    const remote = remoteName ? await git.getRepo(remoteName).catch(() => null) : null;
+    const remote = remoteName ? await git.getRepo(remoteName) : null; // provider errors → 503 (route)
     if (!remote || remote.cloneUrl !== workspace.remote) {
       throw HttpError.conflict(`the workspace remote ${workspace.remote} is not a repo of the git provider`);
     }
