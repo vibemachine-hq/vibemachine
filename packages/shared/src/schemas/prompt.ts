@@ -31,6 +31,7 @@ export const Prompt = named(
     name: NonEmptyString,
     /** Body of the current (or requested) version. */
     body: z.string(),
+    /** Current version (If-Match version); with `?version=N` the requested version N. */
     version: Version,
     agent_editable: z.boolean(),
     versions: z.array(PromptVersion).optional(),

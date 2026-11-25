@@ -102,7 +102,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 - Prompts (SPEC §4.11): names are `[a-z0-9][a-z0-9._-]{0,63}`; `PUT` creates the prompt or appends a version when
   the body changes (same body → unchanged; a flag-only change adds no version) with a unified diff against the
   previous version and the author; `version` is the If-Match version. `GET …/prompts/:name` falls back to the global
-  prompt of that name (`scope: global`); `?version=N` returns that version's body, `?history=1` adds `versions` (newest
+  prompt of that name (`scope: global`); `?version=N` returns that version's body with `version: N` and `updated_at` of that version, `?history=1` adds `versions` (newest
   first). Runs may only `PUT` an existing project prompt with `agent_editable: true` and never change the flag (403);
   global prompts are never agent-editable (400). `revert` appends a version with the old body (no-op when equal; 404
   unknown version). Every change is a `prompt.changed` event `{prompt, version, author, reverted_from?}` and counts

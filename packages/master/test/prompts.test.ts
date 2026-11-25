@@ -110,7 +110,11 @@ describe('project prompts', () => {
       [1, expect.stringContaining('controller')],
     ]);
     expect(full.versions?.[0]?.diff).toContain('-line b\n+line B');
-    expect((await call('GET', '/projects/sync-music/prompts/rules?version=1')).body.body).toBe('line a\nline b\n');
+    const old = await call<Prompt>('GET', '/projects/sync-music/prompts/rules?version=1');
+    expect(old.body.body).toBe('line a\nline b\n');
+    // Bug 203: a historic read reports the requested version and that version's time, not the current ones.
+    expect(old.body.version).toBe(1);
+    expect(old.body.updated_at).toBe(full.versions?.at(-1)?.created_at);
     expect((await call('GET', '/projects/sync-music/prompts/rules?version=9')).status).toBe(404);
     expect((await call('GET', '/projects/sync-music/prompts/nope')).status).toBe(404);
     const names = (await call<{ items: Prompt[] }>('GET', '/projects/sync-music/prompts')).body.items;

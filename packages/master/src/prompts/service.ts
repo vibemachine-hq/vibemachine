@@ -129,7 +129,8 @@ export class PromptService {
     if (query.version !== undefined && query.version !== prompt.version) {
       const v = this.repo.getVersion(prompt.id, Number(query.version));
       if (!v) throw HttpError.notFound(`prompt ${prompt.name} has no version ${String(query.version)}`);
-      out = { ...out, body: v.body };
+      // A historic read reports that version's number and time, so the reader knows which version it got.
+      out = { ...out, body: v.body, version: v.version, updated_at: v.created_at };
     }
     if (query.history) out = { ...out, versions: this.repo.versions(prompt.id) };
     return out;
