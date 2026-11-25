@@ -77,6 +77,29 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     for (const name of [first.name, second.name]) expect(await git.deleteRepo(name)).toBe(true);
   });
 
+  it('commitFiles creates, updates and skips unchanged files (task 192)', async () => {
+    await git.createRepo({ name: 'it-commit-workspace' });
+    const files = [
+      { path: 'docs/vibemachine/state.md', content: '# State\n\nv1 — Стан\n' },
+      { path: 'docs/vibemachine/decisions.md', content: '# Decisions\n' },
+    ];
+    const first = await git.commitFiles({ repo: 'it-commit-workspace', files, message: 'export 1' });
+    expect(first.commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(first.changed).toHaveLength(2);
+    expect(await git.commitFiles({ repo: 'it-commit-workspace', files, message: 'export 2' })).toEqual({
+      commit: null,
+      changed: [],
+    });
+    const updated = await git.commitFiles({
+      repo: 'it-commit-workspace',
+      files: [{ ...files[0]!, content: '# State\n\nv2\n' }, files[1]!],
+      message: 'export 3',
+    });
+    expect(updated.changed).toEqual(['docs/vibemachine/state.md']);
+    expect(updated.commit).not.toBe(first.commit);
+    expect(await git.deleteRepo('it-commit-workspace')).toBe(true);
+  });
+
   it('seeds files into an empty repo, then adds more to the branch', async () => {
     await git.createRepo({ name: 'it-seed-workspace' });
     await git.seedFiles({

@@ -263,3 +263,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   stay visible for review; per-type defaults exist for `question|decision|proposal|blocked` (`approval` never: owner
   reviews come from the verify flow and gated approvals need the owner). Defaults: questions and decisions 1 day
   (low) / 2 days (normal), urgent and other types never.
+- 2026-11-25 (tasks 24, 192): memory search uses an FTS5 table keyed by the memory id (not an external-content table
+  on the implicit rowid, which VACUUM may renumber). The project state is a chain of superseding `state` entries
+  (≤ 16 384 chars) instead of a separate table, so its history comes for free. The memory export commits through the
+  git provider API (new `GitProvider.commitFiles`) rather than a git checkout, because the master image has no git;
+  it is synchronous (three small files) and returns `commit: null` when nothing changed.

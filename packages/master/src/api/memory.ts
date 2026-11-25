@@ -1,6 +1,7 @@
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors.js';
+import { providerHttpError } from '../projects/service.js';
 import type { MemoryService } from '../memory/index.js';
 import type { TaskService } from '../tasks/index.js';
 import { actorOf } from './actor.js';
@@ -57,6 +58,13 @@ export function registerMemoryRoutes(
   registerRoute(api, routes.deleteMemory, deps, ({ params, principal, expectVersion }) => {
     memory.delete(expectVersion(memory.load(params.id)), who(principal));
     return { ok: true as const };
+  });
+  registerRoute(api, routes.exportMemory, deps, async ({ params, principal }) => {
+    try {
+      return await memory.export(project(params.id), who(principal));
+    } catch (err) {
+      throw providerHttpError(err);
+    }
   });
   registerRoute(api, routes.getProjectState, deps, ({ params }) => memory.state(project(params.id)));
   registerRoute(api, routes.putProjectState, deps, ({ params, body, principal }) =>

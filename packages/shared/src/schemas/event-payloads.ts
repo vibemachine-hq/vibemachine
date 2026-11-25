@@ -121,6 +121,12 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('memory.deleted', loose({ id: Ulid, kind: z.string() })))
   .define(
     v1(
+      'memory.exported',
+      loose({ files: z.array(z.string()), changed: z.array(z.string()), commit: z.string().nullable() }),
+    ),
+  )
+  .define(
+    v1(
       'prompt.changed',
       loose({ prompt: Prompt, version: z.number(), author: z.string(), reverted_from: z.number().optional() }),
     ),

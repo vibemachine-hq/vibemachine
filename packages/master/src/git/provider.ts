@@ -2,6 +2,8 @@
 export {
   GitProviderError,
   NoGitProvider,
+  type CommitFilesInput,
+  type CommitFilesResult,
   type CreateRepoInput,
   type GitProvider,
   type GitProviderCapabilities,

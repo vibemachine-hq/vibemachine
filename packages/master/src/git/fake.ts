@@ -1,6 +1,8 @@
 import { machineUsername } from './naming.js';
 import {
   GitProviderError,
+  type CommitFilesInput,
+  type CommitFilesResult,
   type CreateRepoInput,
   type GitProvider,
   type GitProviderStatus,
@@ -74,6 +76,26 @@ export class FakeGitProvider implements GitProvider {
     }
     this.files.set(input.repo, files);
     repo.empty = false;
+  }
+
+  /** Commits by repo name, oldest first (sha, message, changed paths). */
+  readonly commits = new Map<string, { sha: string; message: string; changed: string[] }[]>();
+
+  async commitFiles(input: CommitFilesInput): Promise<CommitFilesResult> {
+    this.guard(`commitFiles:${input.repo}`);
+    const repo = this.repos.get(input.repo);
+    if (!repo) throw new GitProviderError('not_found', `repo ${input.repo} not found`, 404);
+    const files = this.files.get(input.repo) ?? new Map<string, string>();
+    const changed = input.files.filter((f) => files.get(f.path) !== f.content).map((f) => f.path);
+    if (changed.length === 0) return { commit: null, changed };
+    for (const f of input.files) files.set(f.path, f.content);
+    this.files.set(input.repo, files);
+    repo.empty = false;
+    const sha = `fake${String(++this.seq).padStart(36, '0')}`;
+    const log = this.commits.get(input.repo) ?? [];
+    log.push({ sha, message: input.message, changed });
+    this.commits.set(input.repo, log);
+    return { commit: sha, changed };
   }
 
   async issueScopedToken(input: ScopedTokenInput): Promise<ScopedToken> {

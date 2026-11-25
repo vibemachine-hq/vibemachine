@@ -4,7 +4,9 @@
  * `memory.*` event.
  */
 import type {
+  GitProvider,
   Memory,
+  MemoryExportResult,
   MemoryCreate,
   MemoryListQuery,
   MemoryPatch,
@@ -17,10 +19,13 @@ import { ftsQuery } from '../db/repositories/memory.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { TaskActor } from '../tasks/index.js';
+import { renderMemoryExport } from './export.js';
 
 export interface MemoryServiceOptions {
-  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'memory' | 'tasks'> };
+  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'memory' | 'tasks' | 'repos'> };
   events?: EventBus;
+  /** Git provider for the export into the workspace repo. */
+  git?: GitProvider;
 }
 
 /** A listed entry with its search rank (lower = better; only with `q`). */
@@ -162,6 +167,48 @@ export class MemoryService {
   putState(project: Project, body: string, who: TaskActor): ProjectState {
     this.create(project, { kind: 'state', title: 'Project state', body }, who);
     return this.state(project);
+  }
+
+  /**
+   * Writes `docs/vibemachine/{state,decisions,changelog}.md` into the project's workspace repo in one commit (no
+   * commit when nothing changed). 409 when the workspace repo has no remote in the git provider.
+   */
+  async export(project: Project, who: TaskActor): Promise<MemoryExportResult> {
+    const workspace = this.repos.repos.list(project.id).find((r) => r.role === 'workspace');
+    const git = this.opts.git;
+    if (!workspace?.remote || !git?.capabilities.repos) {
+      throw HttpError.conflict('memory export needs a workspace repo with a remote in the git provider');
+    }
+    const remoteName = /\/([^/]+?)(?:\.git)?\/?$/.exec(workspace.remote)?.[1];
+    const remote = remoteName ? await git.getRepo(remoteName).catch(() => null) : null;
+    if (!remote || remote.cloneUrl !== workspace.remote) {
+      throw HttpError.conflict(`the workspace remote ${workspace.remote} is not a repo of the git provider`);
+    }
+    const entries = this.repos.memory.list(project.id);
+    const keys = new Map<string, string>();
+    for (const id of new Set(entries.flatMap((m) => m.task_ids))) {
+      const t = this.repos.tasks.get(id);
+      if (t) keys.set(id, t.key);
+    }
+    const files = renderMemoryExport(project, entries, keys);
+    const result = await git.commitFiles({
+      repo: remote.name,
+      branch: workspace.default_branch,
+      files,
+      message: `docs(vibemachine): export project memory (${entries.length} entries)`,
+    });
+    this.atomic(() =>
+      this.opts.events?.publish({
+        type: 'memory.exported',
+        project_id: project.id,
+        actor: who.actor,
+        summary: result.commit
+          ? `memory exported to ${remote.name} (${result.changed.length} files changed)`
+          : `memory export: ${remote.name} already up to date`,
+        data: { files: files.map((f) => f.path), changed: result.changed, commit: result.commit } as never,
+      }),
+    );
+    return { files: files.map((f) => f.path), commit: result.commit };
   }
 
   private taskIds(projectId: string, refs: readonly string[]): string[] {

@@ -253,7 +253,7 @@ export async function buildApp({
         registerMemoryRoutes(
           api,
           { repos: db.repos },
-          new MemoryService({ db, ...(bus ? { events: bus } : {}) }),
+          new MemoryService({ db, git: gitProvider, ...(bus ? { events: bus } : {}) }),
           taskService,
         );
         registerTaskRoutes(api, { repos: db.repos }, taskService);

@@ -256,6 +256,12 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
   unicode61 tokenizer: case- and diacritic-insensitive, Latin and Cyrillic) over title, tags and body: every word is
   prefix-matched and must occur; FTS operators in `q` are plain words; results are ranked best first (bm25, title
   weighs most, then tags, then body) and paged in that order.
+- Export (`POST …/memory/export`, O C): writes `docs/vibemachine/state.md` (current state), `decisions.md` (every
+  decision as `ADR-NNN`, oldest first, superseded ones marked) and `changelog.md` (run summaries, newest first) into
+  the workspace repo's default branch in one commit through the git provider (`commitFiles`: create or update,
+  unchanged files skipped). Response `{files, commit}` — `commit: null` when nothing changed. 409 when the workspace
+  repo has no remote in the git provider (no provider, external remote), 503 when the provider fails. Event
+  `memory.exported {files, changed, commit}`. The files say they are generated; the DB stays the source of truth.
 - Project state: one document (≤ 16 384 chars). `PUT` (and `POST …/memory` with `kind: state`) creates a new `state`
   entry that supersedes the current one, so earlier states stay listed with `include_superseded`; `GET` returns
   `{body, updated_at}` of the current one (`{"", null}` before the first).

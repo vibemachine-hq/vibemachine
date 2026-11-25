@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { machineUsername } from './naming.js';
 import {
   GitProviderError,
+  type CommitFilesInput,
+  type CommitFilesResult,
   type CreateRepoInput,
   type GitProvider,
   type GitProviderStatus,
@@ -42,6 +44,13 @@ interface GiteaRepo {
   default_branch: string;
   private: boolean;
   empty: boolean;
+}
+
+/** `GET /repos/{owner}/{repo}/contents/{path}` for a file (content base64, with line breaks). */
+interface GiteaContent {
+  type: string;
+  sha: string;
+  content?: string | null;
 }
 
 interface RequestOpts {
@@ -147,6 +156,46 @@ export class GiteaProvider implements GitProvider {
         })),
       },
     });
+  }
+
+  async commitFiles(input: CommitFilesInput): Promise<CommitFilesResult> {
+    const owner = await this.owner();
+    const branch = input.branch ?? 'main';
+    const repo = await this.getRepo(input.repo);
+    if (!repo) throw new GitProviderError('not_found', `repo ${owner.login}/${input.repo} not found`, 404);
+    const base = `/repos/${enc(owner.login)}/${enc(input.repo)}`;
+    const ops: { operation: 'create' | 'update'; path: string; content: string; sha?: string }[] = [];
+    for (const f of input.files) {
+      const content = Buffer.from(f.content, 'utf8').toString('base64');
+      let existing: GiteaContent | undefined;
+      if (!repo.empty) {
+        const res = await this.request<GiteaContent>(
+          'GET',
+          `${base}/contents/${f.path.split('/').map(enc).join('/')}?ref=${enc(branch)}`,
+          { allow: [404] },
+        );
+        existing = res.status === 200 ? res.body : undefined;
+      }
+      if (existing?.type === 'file' && existing.content?.replace(/\s/g, '') === content) continue;
+      ops.push(
+        existing?.sha
+          ? { operation: 'update', path: f.path, content, sha: existing.sha }
+          : { operation: 'create', path: f.path, content },
+      );
+    }
+    if (ops.length === 0) return { commit: null, changed: [] };
+    const identity = input.author ?? { name: 'VibeMachine', email: 'vibemachine@vibemachine.invalid' };
+    const res = await this.request<{ commit?: { sha?: string } }>('POST', `${base}/contents`, {
+      body: {
+        message: input.message,
+        branch: repo.empty ? undefined : branch,
+        new_branch: repo.empty ? branch : undefined,
+        author: identity,
+        committer: identity,
+        files: ops,
+      },
+    });
+    return { commit: res.body?.commit?.sha ?? null, changed: ops.map((o) => o.path) };
   }
 
   async issueScopedToken(input: ScopedTokenInput): Promise<ScopedToken> {

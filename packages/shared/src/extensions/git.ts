@@ -83,6 +83,24 @@ export interface SeedInput {
   author?: { name: string; email: string };
 }
 
+export interface CommitFilesInput {
+  /** Repo name under the provider owner. */
+  repo: string;
+  /** Files to create or overwrite (repo-relative paths with `/`). */
+  files: SeedFile[];
+  message: string;
+  /** Branch to commit to (created in an empty repo); default `main`. */
+  branch?: string;
+  author?: { name: string; email: string };
+}
+
+export interface CommitFilesResult {
+  /** Sha of the new commit; null when every file already had this content (nothing committed). */
+  commit: string | null;
+  /** Paths that changed. */
+  changed: string[];
+}
+
 export interface GitProviderStatus {
   kind: GitProviderKind;
   ok: boolean;
@@ -119,6 +137,8 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   deleteRepo(name: string): Promise<boolean>;
   /** Commits new files in one commit (also into an empty repo, creating the branch). */
   seedFiles(input: SeedInput): Promise<void>;
+  /** Creates or overwrites files in one commit; unchanged files are skipped (no commit when nothing changed). */
+  commitFiles(input: CommitFilesInput): Promise<CommitFilesResult>;
   /**
    * Issues a token that reaches exactly the listed repos: a dedicated machine account per principal is created (or
    * reused), granted collaborator access to those repos and given a fresh token; access to repos no longer listed
@@ -146,6 +166,9 @@ export class NoGitProvider implements GitProvider {
     return Promise.reject(notConfigured());
   }
   seedFiles(): Promise<void> {
+    return Promise.reject(notConfigured());
+  }
+  commitFiles(): Promise<CommitFilesResult> {
     return Promise.reject(notConfigured());
   }
   issueScopedToken(): Promise<ScopedToken> {
