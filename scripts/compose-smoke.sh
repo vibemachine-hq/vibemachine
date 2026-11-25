@@ -102,8 +102,9 @@ if [[ $run_check == 1 ]]; then
   git_pid=$!
   api POST /projects '{"name":"Smoke","key_prefix":"SMK"}' >/dev/null
   api PATCH /projects/smoke/repos/workspace "{\"remote\":\"http://${host_ip}:${git_port}/smoke.git\"}" >/dev/null
+  # No MCP servers: run-start MCP installs (task 257) download packages; packages/node/test/mcp-check.it.test.ts covers them.
   api PATCH /projects/smoke/config \
-    '{"modes":{"dev":{"provider":"claude","model":"mock","effort":"low","max_run_minutes":3}},"resources":{"mem_limit_mb":512,"cpus":1,"pids":256}}' \
+    '{"modes":{"dev":{"provider":"claude","model":"mock","effort":"low","max_run_minutes":3}},"mcp":{"dev":[]},"resources":{"mem_limit_mb":512,"cpus":1,"pids":256}}' \
     >/dev/null
   api POST /secrets '{"name":"SMOKE_CLAUDE_TOKEN","value":"smoke-not-a-real-token","project_ids":["smoke"]}' >/dev/null
   api POST /accounts '{"provider":"claude","name":"claude-smoke","kind":"subscription","secret":"SMOKE_CLAUDE_TOKEN"}' \

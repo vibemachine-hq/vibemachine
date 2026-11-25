@@ -70,8 +70,8 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   each start re-registers that node, so no node token is stored (task 32). Role `node` joins once with
   `VIBEM_MASTER_URL` + `VIBEM_JOIN_TOKEN` (node token in `/data/node.json`) and then runs `vibem-node run`.
 - **Run base image `vibemachine-run`** (multi-arch): git, Node 22, Python 3 + uv, Chromium's system libraries and
-  fonts, common build tools, the `vibem` CLI, preinstalled default MCP servers (until task 257). Claude Code, Codex,
-  Playwright + its Chromium and chrome-devtools-mcp are node tools installed on first use (§17.30, decision 45). Projects extend it with
+  fonts, common build tools, the `vibem` CLI, gitea-mcp (until task 291). Claude Code, Codex, Playwright + its Chromium
+  and the npm/PyPI MCP servers are node tools installed on first use (§17.30, §13, decision 45). Projects extend it with
   `.vibemachine/Dockerfile` (in the workspace repo). Every tool is pinned by a build arg and listed in the image label
   `io.vibemachine.versions`; the default user is `vibem` (uid 1000), workdir `/workspace`, but the node starts runs
   as **its own uid:gid** (owner of the session repos; the entrypoint gives an unknown uid a passwd entry via
@@ -638,9 +638,17 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   exposed tools to save context), `resources` (memory cap for the MCP process), `notes`.
 - **Import**: paste a JSON snippet in Claude Code `.mcp.json` / `mcpServers` format or a Codex `config.toml`
   `[mcp_servers.*]` block → parsed into entries (secrets detected and moved to the vault after confirmation).
-- **Install**: stdio servers are installed on demand per node into a shared, versioned **tool cache volume**
-  (`vibem-mcp-cache`, npm/uv caches + docker images) mounted read-only into runs, so runs never download them;
-  install runs in a throwaway `vibemachine-run` container with a memory cap. Remote (http/sse) servers need no install.
+- **Install** (task 257, replaces the earlier `vibem-mcp-cache` volume): stdio servers are installed on demand per node
+  into the node data dir `tools/mcp-<name>/<version>/` (§17.30; `current` symlink, so running sessions keep theirs),
+  mounted read-only into runs with the version's `bin/` on PATH, so runs never download them; the install runs in a
+  throwaway `vibemachine-run` container with a memory cap — `npx` → `npm install -g --prefix`, `uvx`/`pip` → `uv tool
+  install` on a uv-managed Python 3.12 inside the version dir (mounted at its session path, because uv writes absolute
+  paths). `docker`/`binary` installs are task 291 (until then gitea-mcp stays in the run image as `preinstalled`).
+  Installs happen through `POST /mcp/:name/install` (an `mcp_install` job: install, then check, per node; node
+  protocol 9 `mcp.install`) or at run start (`run.start.mcp_installs`: the run's enabled servers with a node install;
+  a failed install fails the run with `tool_failure` like a provider install). The built-in Playwright MCP,
+  chrome-devtools, context7 (npx) and fetch (uvx) are node installs; a master upgraded from an older catalog moves its
+  built-in entries from `preinstalled` to these installs on start. Remote (http/sse) servers need no install.
 - **Check**: per node, start the server, list its tools (count + names + estimated schema tokens), stop; result and
   timestamp shown in UI. A server failing the check is not rendered into runs (inbox item if it is enabled).
 - **Context cost**: the UI shows the estimated tokens each MCP adds per session, summed per project/mode, so the
@@ -649,8 +657,8 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   stores the latest result per node (`mcp_checks`), raises one `node` inbox item when an enabled server starts failing
   on a node, and `GET /projects/:id/mcp?mode=[&node=]` leaves out servers whose latest check failed (on that node, or on
   every node that checked them; `failing`) and sums `schema_tokens` (largest successful check per server; `unchecked`
-  lists the rest). Checks are on demand (`vibem mcp check`); installing stdio servers into the node's
-  `tools/<name>/<version>/` (§17.30) instead of the run image is task 257 (with the tool updater, task 211).
+  lists the rest). Checks are on demand (`vibem mcp check`); a server with a node install is checked against its
+  installed version (task 257).
 - Implemented (task 136): catalog entries carry `scope/project_id, install, headers, enabled, tool_allowlist,
   resources, notes`; CRUD + import as in API.md. `{{secret:NAME}}` references are resolved on the master into the
   **session env** of runs whose effective `mcp.<mode>` includes the server (delivered with the other session secrets
@@ -1088,14 +1096,14 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   `installing <tool> failed: …` and opens one `node` inbox item per tool and node. Updating claude/codex never needs
   an image rebuild. Optional tools (task 288): the catalog also has `playwright` (npm, then `playwright install
   chromium` into `tools/playwright/<v>/browsers` and a `bin/chromium` link; sessions get
-  `PLAYWRIGHT_BROWSERS_PATH=/vibem/tools/playwright/<v>/browsers`) and `chrome-devtools-mcp`. The image keeps only
+  `PLAYWRIGHT_BROWSERS_PATH=/vibem/tools/playwright/<v>/browsers`) and (task 257 moved chrome-devtools-mcp to the MCP installs). The image keeps only
   Chromium's system libraries/fonts and a `/usr/local/bin/chromium` wrapper that execs the `chromium` of the session
   PATH (the browser MCP configs keep pointing at it). `run.start.needs` lists the tools a run needs besides its
   provider: config `tools.require` plus the tools of the enabled stdio MCP servers of its mode (`playwright-mcp` →
-  playwright; `chrome-devtools-mcp` → chrome-devtools-mcp + playwright; `MCP_COMMAND_TOOLS`); the node installs a
+  playwright; `chrome-devtools-mcp` → playwright; `MCP_COMMAND_TOOLS`); the node installs a
   missing one (latest, made current) before the session starts, failing like a provider install. A project's own
   Playwright tests should pin `tools.pins.playwright` to their Playwright version, so the browser revision matches.
-  MCP servers follow with task 257.
+  MCP servers are node tools too (`tools/mcp-<name>/<version>/`, §13 Install, task 257).
 - **Preinstall list** (decision 45, task 266): global config `tools.preinstall` is chosen at owner setup
   (`POST /auth/setup {tools}`: `recommended` = the catalog's pre-selected Claude Code, Codex and Playwright + Chromium;
   `none`; or catalog names; default `VIBEM_SETUP_TOOLS` for non-interactive compose/install starts, else

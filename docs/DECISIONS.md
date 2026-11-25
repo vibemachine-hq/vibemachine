@@ -613,3 +613,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   protocol stays 8 (`needs` is optional; an older node ignores it and its runs simply lack the browser).
   Result: `vibemachine-run:dev` 1649 MiB (was 2830 MiB); a node's `tools/playwright/1.65.1` is ~730 MiB (Chrome for
   Testing + the headless shell).
+- 2026-11-25 (task 257): MCP servers are installed per node into `tools/mcp-<name>/<version>/` (the node data dir of
+  decision 34) instead of the `vibem-mcp-cache` volume SPEC §13 described. Only pinned `npx` (npm) and `uvx`/`pip` (uv
+  with its own managed Python 3.12 per server, ~60 MB each, installed with the dir mounted at its session path because
+  uv writes absolute paths) are supported now; `binary`/`docker` and taking gitea-mcp out of the image are task 291.
+  Node protocol is 9 (`mcp.install`); a protocol-8 node keeps working but cannot install MCP servers. The smoke test of
+  an MCP install is only "the bin exists" — the real proof is the MCP check that the install job runs right after.
+  `chrome-devtools-mcp` left the tool catalog of task 288 (it is an MCP install now).
