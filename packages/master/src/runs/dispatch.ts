@@ -17,7 +17,8 @@ import { ENDED_RUN_STATUSES, type RunDispatcher, type RunService } from './servi
 import { stampHash } from './stamps.js';
 
 export interface NodeRunDispatcherOptions {
-  repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'>;
+  repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
+    Partial<Pick<Repositories, 'inbox' | 'nodes'>>;
   nodes: Pick<NodeService, 'startRun' | 'stopRun'>;
   runs: Pick<RunService, 'end'>;
   tokens: Pick<TokenService, 'create' | 'revokeRunTokens'>;
@@ -114,6 +115,34 @@ export class NodeRunDispatcher implements RunDispatcher {
     this.opts.runs.end(run, msg.outcome, why || msg.outcome, `node:${nodeId}`);
     this.opts.tokens.revokeRunTokens(run.id);
     this.endGit(run.id);
+    if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
+  }
+
+  /** The node could not install the provider CLI on first use (task 259): one open inbox item per tool and node. */
+  private toolFailure(run: Run, nodeId: string, failure: { tool: string; error: string }): void {
+    const inbox = this.opts.repos.inbox;
+    if (!inbox) return;
+    const node = this.opts.repos.nodes?.get(nodeId)?.name ?? nodeId;
+    const title = `Installing ${failure.tool} failed on ${node}`;
+    if (inbox.list({ status: 'open' }).some((i) => i.title === title)) return;
+    const item = inbox.create({
+      project_id: null,
+      type: 'node',
+      title,
+      context:
+        `Run ${run.id} needed ${failure.tool}, which no image carries; the node installs it from the official ` +
+        `source on first use and that failed: ${failure.error.slice(0, 1500)}. Check the node's network ` +
+        `(npm registry), then retry the run or install it with \`vibem tool update ${failure.tool} --node ${node}\`.`,
+      urgency: 'normal',
+      created_by: 'system',
+    });
+    this.opts.events?.publish({
+      type: 'inbox.created',
+      actor: 'system',
+      node_id: nodeId,
+      summary: title,
+      data: item as unknown as JsonObject,
+    });
   }
 
   /**

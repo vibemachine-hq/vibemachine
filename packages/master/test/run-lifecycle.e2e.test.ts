@@ -43,6 +43,7 @@ async function setup(
   opts: {
     imageInfo?: Parameters<typeof startLocalNode>[0]['imageInfo'];
     toolInstaller?: Parameters<typeof startLocalNode>[0]['toolInstaller'];
+    toolRegistry?: Parameters<typeof startLocalNode>[0]['toolRegistry'];
   } = {},
 ) {
   const tmp = await mkdtemp(join(tmpdir(), 'vibem-run-e2e-'));
@@ -65,6 +66,7 @@ async function setup(
   });
   const url = `http://127.0.0.1:${port}`;
   const runtime = new FakeRuntime();
+  const installs: string[] = [];
   const local = startLocalNode({
     nodes: app.nodes!,
     url,
@@ -106,7 +108,16 @@ async function setup(
       }),
     dockerActions: () => Promise.resolve({ ok: false, error: { code: 'unsupported', message: 'test' } }) as never,
     imageInfo: opts.imageInfo ?? (() => Promise.reject(new Error('no docker in this test'))),
-    ...(opts.toolInstaller ? { toolInstaller: opts.toolInstaller } : {}),
+    // First use installs the provider CLI (task 259): offline fakes of the npm registry and the install container.
+    toolRegistry: opts.toolRegistry ?? { latest: () => Promise.resolve('0.172.0') },
+    toolInstaller: opts.toolInstaller ?? {
+      async install(_pkg, version, dir) {
+        installs.push(version);
+        await mkdir(join(dir, 'bin'), { recursive: true });
+        await writeFile(join(dir, 'bin', 'VERSION'), `codex-cli ${version}`);
+      },
+      smoke: (dir) => readFile(join(dir, 'bin', 'VERSION'), 'utf8'),
+    },
     initialBackoffMs: 20,
   });
   cleanups.push(() => local.stop());
@@ -127,7 +138,7 @@ async function setup(
     });
     return { status: res.status, body: (await res.json()) as T };
   };
-  return { db, app, call, runtime, node: local.node, account: acc, dataDir, project };
+  return { db, app, call, runtime, node: local.node, account: acc, dataDir, project, installs };
 }
 
 describe('run lifecycle over the node channel (task 268)', () => {
@@ -189,14 +200,16 @@ describe('version stamping (task 156)', () => {
       return (await t.call('GET', `/runs/${started.body.id}`)).body;
     };
 
-    // 1: the image's Codex CLI.
+    // 1: first use installs the registry's latest Codex into the data dir (task 259: no CLI in the image).
     const first = await runOnce({ mode: 'dev', task: task.id });
+    expect(t.installs).toEqual(['0.172.0']);
+    expect(await t.dataDir.currentTool('codex')).toBe('0.172.0');
     expect(first.image_digest).toBe(`sha256:${'a'.repeat(64)}`);
     expect(first.stamps).toMatchObject({
       vibem_version: expect.any(String),
       node_version: expect.any(String),
       cli_version: '0.172.0',
-      cli_source: 'image',
+      cli_source: 'tools',
       image: 'vibemachine-run:latest',
       prompt_hash: expect.stringMatching(/^[0-9a-f]{16}$/),
       config_hash: expect.stringMatching(/^[0-9a-f]{16}$/),
@@ -206,12 +219,13 @@ describe('version stamping (task 156)', () => {
     expect(first.stamps.mcp.map((m) => m.name)).toEqual(['context7', 'gitea']);
     expect(first.stamps.mcp[0]).toMatchObject({ revision: expect.any(Number), tools: expect.any(Array) });
 
-    // 2: same inputs → same hashes; a data-dir Codex wins over the image's.
+    // 2: same inputs → same hashes; a newer current Codex is used (no second first-use install).
     await t.dataDir.toolVersionDir('codex', '0.180.0');
     await t.dataDir.activateTool('codex', '0.180.0');
     const second = await runOnce({ mode: 'dev', task: task.id });
     expect(second.stamps).toMatchObject({ cli_version: '0.180.0', cli_source: 'tools' });
     expect(second.stamps.config_hash).toBe(first.stamps.config_hash);
+    expect(t.installs).toEqual(['0.172.0']);
 
     // 3: another task text changes the prompt hash; another model the config hash.
     t.db.repos.tasks.update(task.id, { description: 'Say hello in README.' } as never);
@@ -310,6 +324,28 @@ describe('run resources (task 212)', () => {
     await until(() => t.runtime.started.length > 0);
     expect(t.runtime.started[0]!.limits).toEqual({ memoryMb: 2048, cpus: 1, pids: 1024 });
     await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(ok.body.id)!.status));
+  });
+});
+
+describe('provider CLI on first use (task 259)', () => {
+  it('a failed install fails the run before the session starts and raises one inbox item per tool and node', async () => {
+    const t = await setup({ toolRegistry: { latest: () => Promise.reject(new Error('getaddrinfo ENOTFOUND')) } });
+    const runOnce = async () => {
+      const started = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
+      expect(started.status).toBe(201);
+      await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(started.body.id)!.status));
+      return t.db.repos.runs.get(started.body.id)!;
+    };
+    const run = await runOnce();
+    expect(run.status).toBe('failed');
+    expect(run.reason).toMatch(/^installing codex failed: looking up @openai\/codex failed: getaddrinfo ENOTFOUND/);
+    expect(t.runtime.started).toHaveLength(0);
+    const items = () =>
+      t.db.repos.inbox.list({ status: 'open' }).filter((i) => i.title === 'Installing codex failed on pi');
+    expect(items()).toHaveLength(1);
+    expect(items()[0]!.context).toContain('vibem tool update codex --node pi');
+    await runOnce();
+    expect(items()).toHaveLength(1);
   });
 });
 

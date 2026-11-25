@@ -29,7 +29,14 @@ import { checkMcpServer, type McpCheckResult, type McpCheckTarget } from './mcp-
 import { DockerRuntime } from './docker/runtime.js';
 import { RunMonitor, type MonitorEngine } from './run-monitor.js';
 import { RUN_BASE_IMAGE } from './images.js';
-import { containerToolInstaller, npmRegistry, ToolManager, type ToolInstaller, type ToolRegistry } from './tools.js';
+import {
+  containerToolInstaller,
+  npmRegistry,
+  TOOL_CATALOG,
+  ToolManager,
+  type ToolInstaller,
+  type ToolRegistry,
+} from './tools.js';
 import { stat } from 'node:fs/promises';
 import { AccountLogin, LOGIN_TIMEOUT_MS } from './login.js';
 
@@ -113,6 +120,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
     imageInfo: input.imageInfo ?? engineImageInfo(engine(15_000)),
     ensureTool: (name, version) => tools.ensure(name, version),
+    // Catalog tools only (claude, codex); other providers (tests' fakes) bring their own CLI.
+    ensureProvider: (provider) => (provider in TOOL_CATALOG ? tools.ensureCurrent(provider) : Promise.resolve(null)),
   });
   const runImage = input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE;
   const tools: ToolManager = new ToolManager({

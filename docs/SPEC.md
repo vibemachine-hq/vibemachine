@@ -1078,8 +1078,11 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   a throwaway container writing into `accounts/<id>/`; or `vibem account import <name> --from <dir>` copies an
   existing login once. Account state (ok/limited/invalid) is detected from adapter errors (e.g. "refresh token already
   used" → `invalid` + inbox item "re-login account X").
-- The run image (`vibemachine-run`) still contains fallback copies of the CLIs, but PATH prefers the data dir, so
-  updating claude/codex/MCP never needs an image rebuild. Backups (§15) include `accounts/` (encrypted) and `config/`.
+- **No provider CLI in any image** (decision 45, task 259): `vibemachine-run` carries no claude/codex. A run whose
+  provider has no `tools/<provider>/current` on its node first installs the registry's latest version (smoke-tested,
+  made current; the run stays `starting` meanwhile, before taking its account); a failed install fails the run with
+  `installing <tool> failed: …` and opens one `node` inbox item per tool and node. Updating claude/codex never needs
+  an image rebuild. (Playwright, browsers and MCP servers follow: tasks 288, 257.) Backups (§15) include `accounts/` (encrypted) and `config/`.
 
 #### 17.30.1 Distributing provider auth to nodes (owner 2026-11-25)
 OAuth subscription logins rotate refresh tokens, so one login must never be copied to several nodes. Per type:

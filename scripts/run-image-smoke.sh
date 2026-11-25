@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Task 33 acceptance: builds vibemachine-run (native arch) and checks it in a throwaway, memory-capped container
 # (vibem-test-run-image): non-root user, every pinned tool answers, MCP servers start, Playwright drives Chromium.
-# No provider credentials are mounted: `claude --version` / `codex --version` never call a provider.
+# No provider CLI is in the image (decision 45, task 259): the check fails when `claude` or `codex` is found.
 #   scripts/run-image-smoke.sh            build + check
 #   scripts/run-image-smoke.sh --no-build check an existing vibemachine-run:dev
 set -euo pipefail
@@ -35,8 +35,10 @@ check node node --version
 check git git --version
 check python3 python3 --version
 check uv uv --version
-check claude claude --version
-check codex codex --version
+for bin in claude codex; do
+  ! command -v "$bin" >/dev/null || fail "$bin must not be in the image (decision 45): $(command -v "$bin")"
+done
+printf "%-22s %s\n" "provider CLIs" "none (installed per node on first use)"
 check vibem vibem --version
 check playwright playwright --version
 check gitea-mcp gitea-mcp --version

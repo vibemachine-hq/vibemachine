@@ -45,7 +45,7 @@ export const SESSION_PATHS = {
   cacheSeed: '/vibem/cache-seed',
 } as const;
 
-/** PATH of a session without data-dir tools (the run image's own fallback CLIs live here). */
+/** PATH of a session without data-dir tools (the run image's system tools; no provider CLI, task 259). */
 export const DEFAULT_SESSION_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 
 export type ProviderName = 'claude' | 'codex';

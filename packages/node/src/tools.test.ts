@@ -41,6 +41,29 @@ const exists = (p: string) =>
   );
 
 describe('ToolManager (task 211)', () => {
+  it('ensureCurrent: first use installs the latest once (concurrent callers share it); failures leave nothing (task 259)', async () => {
+    const { installer, installs } = fakeInstaller({ failing: ['0.9.0'] });
+    let latest = '0.172.0';
+    const tools = new ToolManager({ dataDir: data, registry: { latest: () => Promise.resolve(latest) }, installer });
+    expect(await Promise.all([tools.ensureCurrent('codex'), tools.ensureCurrent('codex')])).toEqual(['0.172.0', null]);
+    expect(installs).toEqual(['@openai/codex@0.172.0']);
+    expect(await data.currentTool('codex')).toBe('0.172.0');
+    latest = '0.180.0';
+    expect(await tools.ensureCurrent('codex')).toBeNull(); // present: no update here (that is task 279's job)
+    latest = '0.9.0';
+    await expect(tools.ensureCurrent('claude')).rejects.toMatchObject({ code: 'install_failed' });
+    expect(await data.currentTool('claude')).toBeUndefined();
+    const offline = new ToolManager({
+      dataDir: data,
+      registry: { latest: () => Promise.reject(new Error('ENOTFOUND')) },
+      installer,
+    });
+    await expect(offline.ensureCurrent('claude')).rejects.toThrow(
+      /looking up @anthropic-ai\/claude-code failed: ENOTFOUND/,
+    );
+    await expect(offline.ensureCurrent('nope')).rejects.toMatchObject({ code: 'unknown_tool' });
+  });
+
   it('installs the latest version, smoke-tests it, switches current and keeps the previous two', async () => {
     let latest = '2.1.0';
     const { installer, installs } = fakeInstaller();

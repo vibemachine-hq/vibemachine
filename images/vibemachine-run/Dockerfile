@@ -28,8 +28,6 @@ FROM ${UV_IMAGE} AS uv
 # ── run image ────────────────────────────────────────────────────────────────────────────────────────────────────
 FROM ${NODE_IMAGE}
 ARG TARGETARCH
-ARG CLAUDE_CODE_VERSION=2.1.332
-ARG CODEX_VERSION=0.172.0
 ARG PLAYWRIGHT_VERSION=1.65.1
 ARG PLAYWRIGHT_MCP_VERSION=0.0.86
 ARG CHROME_DEVTOOLS_MCP_VERSION=1.14.0
@@ -39,9 +37,9 @@ ARG GITEA_MCP_VERSION=1.13.0
 # Python of the uv tools (Debian's 3.11.2 is too old for mcp-server-fetch); projects use the system python3.
 ARG TOOLS_PYTHON_VERSION=3.12
 LABEL org.opencontainers.image.title="vibemachine-run" \
-      org.opencontainers.image.description="VibeMachine run base image: Claude Code, Codex, Node 22, Python + uv, Playwright + Chromium, MCP servers, vibem" \
+      org.opencontainers.image.description="VibeMachine run base image: Node 22, Python + uv, Playwright + Chromium, MCP servers, vibem (provider CLIs are installed per node, decision 45)" \
       org.opencontainers.image.licenses="MIT" \
-      io.vibemachine.versions="claude-code=${CLAUDE_CODE_VERSION} codex=${CODEX_VERSION} playwright=${PLAYWRIGHT_VERSION} playwright-mcp=${PLAYWRIGHT_MCP_VERSION} chrome-devtools-mcp=${CHROME_DEVTOOLS_MCP_VERSION} context7-mcp=${CONTEXT7_MCP_VERSION} mcp-server-fetch=${MCP_FETCH_VERSION} gitea-mcp=${GITEA_MCP_VERSION}"
+      io.vibemachine.versions="playwright=${PLAYWRIGHT_VERSION} playwright-mcp=${PLAYWRIGHT_MCP_VERSION} chrome-devtools-mcp=${CHROME_DEVTOOLS_MCP_VERSION} context7-mcp=${CONTEXT7_MCP_VERSION} mcp-server-fetch=${MCP_FETCH_VERSION} gitea-mcp=${GITEA_MCP_VERSION}"
 # Shared, read-only tool locations (the run user only reads them): browsers, uv tools, global npm packages.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     UV_TOOL_DIR=/opt/uv/tools \
@@ -57,10 +55,10 @@ RUN apt-get update \
       build-essential pkg-config python3 python3-venv python3-dev tini \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=uv /uv /uvx /usr/local/bin/
-# Provider CLIs, Playwright and the npm MCP servers, globally and pinned (runs never download them).
+# Playwright and the npm MCP servers, globally and pinned. No provider CLI (claude, codex) is in any image (decision
+# 45, task 259): nodes install them into the node data dir `tools/` on first use and keep them updated (task 211).
+# Playwright, browsers and MCP servers leave the image with tasks 288/257.
 RUN npm install -g --no-fund --no-audit \
-      "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
-      "@openai/codex@${CODEX_VERSION}" \
       "playwright@${PLAYWRIGHT_VERSION}" \
       "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" \
       "chrome-devtools-mcp@${CHROME_DEVTOOLS_MCP_VERSION}" \

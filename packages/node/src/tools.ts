@@ -124,6 +124,26 @@ export class ToolManager {
     return this.exclusive(name, async () => (await this.installVersion(name, version, false)).installed, true);
   }
 
+  /**
+   * First use of a catalog tool (task 259: no provider CLI in any image): installs the registry's latest version and
+   * makes it current when the node has no `current` yet. Returns the version installed, or null when one was there.
+   */
+  async ensureCurrent(name: string): Promise<string | null> {
+    catalog(name);
+    if (await this.opts.dataDir.currentTool(name)) return null;
+    return this.exclusive(name, async () => {
+      if (await this.opts.dataDir.currentTool(name)) return null; // installed while we waited
+      const spec = catalog(name);
+      const target = await this.opts.registry.latest(spec.package).catch((err: unknown) => {
+        throw new ToolError(`looking up ${spec.package} failed: ${message(err)}`, 'install_failed');
+      });
+      await this.installVersion(name, target, false);
+      await this.opts.dataDir.activateTool(name, target);
+      this.opts.log?.(`tool ${name}: first use, installed ${target}`);
+      return target;
+    }, true);
+  }
+
   /** Installs `target` unless present; smoke-tests it when installed now or when `smokeExisting`. */
   private async installVersion(
     name: string,

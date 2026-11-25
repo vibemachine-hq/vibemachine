@@ -320,6 +320,63 @@ describe('RunExecutor post-run git (task 269)', () => {
   });
 });
 
+describe('RunExecutor provider CLI on first use (task 259)', () => {
+  const withEnsure = (ensureProvider: (p: string) => Promise<string | null>) => {
+    const ex = new RunExecutor({
+      runtime,
+      workspace: {
+        prepare: (input) =>
+          Promise.resolve({
+            sessionId: input.sessionId,
+            dir: '/w',
+            metaDir: '/m',
+            mounts: [],
+            user: '1000:1000',
+            repos: [],
+            env: {},
+          }),
+      },
+      dataDir: data,
+      locks,
+      adapters: { codex: new CodexAdapter() },
+      image: 'img',
+      masterUrl: 'http://m',
+      ensureProvider,
+    });
+    ex.attach(channel);
+    return ex;
+  };
+
+  it('installs the provider before the session; a failed install fails the run with tool_failure, no container', async () => {
+    const asked: string[] = [];
+    runtime.script({ output: [], exitCode: 0 });
+    await withEnsure((p) => (asked.push(p), Promise.resolve('0.172.0'))).start(run());
+    await until(() => exitReport() !== undefined);
+    expect(asked).toEqual(['codex']);
+    expect(runtime.started).toHaveLength(1);
+    expect(exitReport()?.tool_failure).toBeUndefined();
+
+    reports.length = 0;
+    await withEnsure(() => Promise.reject(new Error('installing @openai/codex@0.172.0 failed: npm ERR! 404'))).start(
+      run(),
+    );
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()).toMatchObject({
+      outcome: 'failed',
+      reason: 'installing codex failed: installing @openai/codex@0.172.0 failed: npm ERR! 404',
+      tool_failure: { tool: 'codex', error: 'installing @openai/codex@0.172.0 failed: npm ERR! 404' },
+    });
+    expect(runtime.started).toHaveLength(1);
+
+    // A project pin of the provider is installed by the pin step instead.
+    reports.length = 0;
+    asked.length = 0;
+    await withEnsure((p) => (asked.push(p), Promise.resolve(null))).start(run({ tools: { codex: '0.150.0' } }));
+    await until(() => exitReport() !== undefined);
+    expect(asked).toEqual([]);
+  });
+});
+
 describe('RunExecutor.reapOrphans (task 269)', () => {
   it('asks the runtime to remove run containers without a live session here', async () => {
     const seen: string[][] = [];

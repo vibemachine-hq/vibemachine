@@ -428,6 +428,8 @@ export const NodeRunExitMessage = z.object({
     .optional(),
   /** Post-run git problems (push refused, …); the outcome is still the agent's. */
   git_errors: z.array(z.string().max(2000)).max(50).optional(),
+  /** The provider CLI could not be installed on first use (task 259): the master raises an inbox item. */
+  tool_failure: z.object({ tool: z.string().max(64), error: z.string().max(2000) }).optional(),
 });
 export type NodeRunExitMessage = z.infer<typeof NodeRunExitMessage>;
 

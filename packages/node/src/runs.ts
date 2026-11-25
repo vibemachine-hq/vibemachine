@@ -59,6 +59,11 @@ export interface RunExecutorOptions {
   imageInfo?: (image: string) => Promise<{ digest: string | null; labels: Record<string, string> }>;
   /** Installs a pinned tool version when missing (project pins, task 280; the node's ToolManager). */
   ensureTool?: (name: string, version: string) => Promise<boolean>;
+  /**
+   * Installs the provider CLI (latest) into the data dir when the node has none yet (task 259: images carry no
+   * provider CLIs); resolves with the installed version or null when it was there. Rejects when the install failed.
+   */
+  ensureProvider?: (provider: string) => Promise<string | null>;
   locks: Pick<AccountLocks, 'acquire'>;
   adapters: Readonly<Record<string, ProviderAdapter>>;
   /** Run image (`vibemachine-run`). */
@@ -228,6 +233,24 @@ export class RunExecutor {
         asRoot: run.as_root,
         ...(credentials ? { credentials } : {}),
       });
+      // First use of the provider CLI on this node (task 259): no image carries it; install the latest into the data
+      // dir before taking the account (an install may take minutes). A project pin of the provider installs below.
+      if (this.opts.ensureProvider && !run.tools?.[run.provider]) {
+        try {
+          const installed = await this.opts.ensureProvider(run.provider);
+          if (installed) this.opts.log?.(`run ${run.id}: installed ${run.provider} ${installed} (first use)`);
+        } catch (err) {
+          const error = (err instanceof Error ? err.message : String(err)).slice(0, 1500);
+          exit = {
+            ...exit,
+            outcome: 'failed',
+            reason: `installing ${run.provider} failed: ${error}`,
+            tool_failure: { tool: run.provider, error },
+          };
+          this.opts.log?.(`run ${run.id}: ${exit.reason}`);
+          return;
+        }
+      }
       if (run.account?.node_login) {
         // `accounts/<id>/`, or `accounts/<name>/` when only that exists (a login made by hand, task 229).
         const key = await this.accountKey(run.account);
