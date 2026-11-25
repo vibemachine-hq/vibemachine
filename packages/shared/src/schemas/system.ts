@@ -22,3 +22,34 @@ export const VersionInfo = named(
   }),
 );
 export type VersionInfo = z.infer<typeof VersionInfo>;
+
+const PreviewHostFields = {
+  /** Current suffix of preview origins `<run>-<port>.<suffix>`; null = sandboxed path mode only. */
+  suffix: z.string().nullable(),
+  /** `config` (preview.host), `env` (VIBEM_PREVIEW_HOST), `default` (<ip>.sslip.io), `off`, `none` (no master IP). */
+  source: z.enum(['config', 'env', 'default', 'off', 'none']),
+  master_ip: z.string().nullable(),
+};
+
+/** `GET /settings/preview` (task 271). */
+export const PreviewSettings = named(
+  'PreviewSettings',
+  z.object(PreviewHostFields),
+  'Where per-run preview origins live (decision 47)',
+);
+export type PreviewSettings = z.infer<typeof PreviewSettings>;
+
+/** `POST /settings/preview/check-dns` (task 271). */
+export const PreviewDnsCheck = named(
+  'PreviewDnsCheck',
+  z.object({
+    ...PreviewHostFields,
+    host: z.string().nullable(),
+    addresses: z.array(z.string()),
+    expected: z.array(z.string()),
+    ok: z.boolean(),
+    message: z.string(),
+  }),
+  'Whether a random preview host name resolves to the master',
+);
+export type PreviewDnsCheck = z.infer<typeof PreviewDnsCheck>;

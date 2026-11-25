@@ -156,7 +156,22 @@ function build() {
     /** MCP catalog names enabled per mode. */
     mcp: byMode(z.array(z.string().min(1))),
     /** Ports inside a run the owner may open through the tunnel (`/preview/<run>/<port>/`, SPEC §17.10, task 158). */
-    preview: obj({ ports: z.array(z.number().int().min(1).max(65_535)).max(64) }),
+    preview: obj({
+      ports: z.array(z.number().int().min(1).max(65_535)).max(64),
+      /**
+       * Host suffix of per-run preview origins `<run>-<port>.<host>` (global; decision 47, task 271): an own wildcard
+       * domain (`*.<host>` → the master), `off` (sandboxed path mode only) or null = `VIBEM_PREVIEW_HOST`, else
+       * `<master ip>.sslip.io`.
+       */
+      host: z
+        .string()
+        .max(200)
+        .regex(
+          /^(off|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+)$/,
+          'expected a lower-case DNS name such as preview.vibem.lan, or off',
+        )
+        .nullable(),
+    }),
     /** Gated actions that need owner approval. */
     gates: z.array(z.string().min(1)),
     context: obj({ dynamic_budget_tokens: z.number().int().positive() }),
@@ -290,7 +305,7 @@ export const DEFAULT_CONFIG: Config = {
     exclude: {},
   },
   mcp: { dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] },
-  preview: { ports: [3000, 4173, 5173, 8000, 8080] },
+  preview: { ports: [3000, 4173, 5173, 8000, 8080], host: null },
   gates: ['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write'],
   context: { dynamic_budget_tokens: 6000 },
   schedule: { timezone: null, work_windows: [], quiet_hours: '23:00-08:00' },

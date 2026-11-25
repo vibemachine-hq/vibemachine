@@ -26,7 +26,13 @@ import { registerActivityRoutes } from './api/activity.js';
 import { registerHistoryRoutes } from './api/history.js';
 import { registerJobRoutes } from './api/jobs.js';
 import { registerArtifactRoutes } from './api/artifacts.js';
-import { PreviewSessions, registerPreviewHosts, registerPreviewRoutes } from './api/preview.js';
+import {
+  PreviewSessions,
+  registerPreviewHosts,
+  registerPreviewRoutes,
+  registerPreviewSettingsRoutes,
+} from './api/preview.js';
+import { detectMasterIp, PreviewHost, type DnsResolver } from './preview/host.js';
 import { ArtifactService, LocalArtifactStore } from './artifacts/index.js';
 import { registerRepoRoutes } from './api/repos.js';
 import { registerAccountRoutes } from './api/accounts.js';
@@ -117,6 +123,8 @@ export interface AppDeps {
   transcripts?: TranscriptStore;
   /** Registry of tool versions for scheduled tool updates (task 279); npm (`VIBEM_NPM_REGISTRY`) when omitted. */
   toolRegistry?: ToolRegistry;
+  /** DNS lookups of the preview Check DNS action (tests: a fake; task 271). */
+  previewResolver?: DnsResolver;
 }
 
 declare module 'fastify' {
@@ -164,6 +172,7 @@ export async function buildApp({
   extensions,
   transcripts,
   toolRegistry,
+  previewResolver,
   redactor = vault?.redactor ?? new Redactor(),
 }: AppDeps): Promise<FastifyInstance> {
   const startedAt = now();
@@ -478,10 +487,23 @@ export async function buildApp({
   app.addHook('onReady', async () => nodeService?.start());
   app.addHook('preClose', async () => nodeService?.stop());
   app.decorate('nodes', nodeService);
-  // Per-run preview origins (task 253): routes on the root instance for `<run>-<port>.<VIBEM_PREVIEW_HOST>`.
+  // Per-run preview origins (tasks 253, 271): routes on the root instance for `<run>-<port>.<suffix>`; the suffix is
+  // config preview.host, VIBEM_PREVIEW_HOST or `<master ip>.sslip.io`, read per request.
   const previewSessions = new PreviewSessions(now);
-  if (db && nodeService && env.previewHost) {
-    await registerPreviewHosts(app, { repos: db.repos }, nodeService, env.previewHost, previewSessions);
+  const masterIp = detectMasterIp({
+    publicHosts: env.publicHosts,
+    runMasterUrl: process.env.VIBEM_RUN_MASTER_URL?.trim() || undefined,
+  });
+  const previewHost = db
+    ? new PreviewHost({
+        repos: db.repos,
+        envHost: env.previewHost,
+        masterIp: () => masterIp,
+        ...(previewResolver ? { resolver: previewResolver } : {}),
+      })
+    : undefined;
+  if (db && nodeService && previewHost) {
+    await registerPreviewHosts(app, { repos: db.repos }, nodeService, () => previewHost.suffix(), previewSessions);
   }
   const projectService = db ? new ProjectService({ db, git: gitProvider, ...(bus ? { events: bus } : {}) }) : undefined;
 
@@ -556,10 +578,11 @@ export async function buildApp({
       if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs);
       if (db && nodeService) {
         await registerPreviewRoutes(api, { repos: db.repos }, nodeService, {
-          ...(env.previewHost ? { hostSuffix: env.previewHost } : {}),
+          ...(previewHost ? { hostSuffix: () => previewHost.suffix() } : {}),
           sessions: previewSessions,
         });
       }
+      if (db && previewHost) registerPreviewSettingsRoutes(api, { repos: db.repos }, previewHost);
       if (db && transcriptService)
         registerRunRoutes(api, { repos: db.repos }, transcriptService, nodeService, runService);
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);

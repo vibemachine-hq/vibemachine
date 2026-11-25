@@ -177,6 +177,26 @@ export function completionScript(shell: string, commands: readonly Command[]): s
 
 export const opsCommands: Command[] = [
   {
+    path: ['preview', 'host'],
+    summary:
+      'where per-run preview origins live (<run>-<port>.<suffix>); --check-dns resolves a random name (task 271)',
+    options: { 'check-dns': { type: 'boolean', description: 'check that the wildcard name points at the master' } },
+    async run(ctx) {
+      if (ctx.flag('check-dns')) {
+        const res = await ctx.call('checkPreviewDns', {});
+        ctx.print(res, () => [`${res.ok ? 'ok' : 'FAILED'}: ${res.message}`]);
+        return res.ok ? undefined : 1;
+      }
+      const res = await ctx.call('getPreviewSettings', {});
+      ctx.print(res, () => [
+        res.suffix
+          ? `preview origins: <run>-<port>.${res.suffix} (${res.source})`
+          : `preview origins: off — sandboxed /api/v1/preview/ paths only (${res.source})`,
+        'set your own wildcard domain: vibem config set --global preview.host <domain> (docs/PREVIEW-DNS.md)',
+      ]);
+    },
+  },
+  {
     path: ['job', 'ls'],
     summary: 'list jobs, newest first',
     list: true,

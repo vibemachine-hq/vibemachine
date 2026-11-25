@@ -12,6 +12,7 @@ import { NodeDataDir } from '@vibem/node';
 import { NodeAgent, joinMaster, nodeHello } from '../../node/src/index.js';
 import { startLocalNode } from '../src/nodes/local.js';
 import { buildApp } from '../src/app.js';
+import type { DnsResolver } from '../src/preview/host.js';
 import { TokenService } from '../src/auth/tokens.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/index.js';
@@ -99,13 +100,20 @@ async function targetServer() {
 }
 
 /** `local`: the node is the in-process node of a master+node master (`startLocalNode`, task 254). */
-async function setup(opts: { local?: { dataDir: NodeDataDir }; previewHost?: string } = {}) {
+async function setup(
+  opts: { local?: { dataDir: NodeDataDir }; previewHost?: string; publicHosts?: string; resolver?: DnsResolver } = {},
+) {
   const target = await targetServer();
   const db = memoryDb();
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner' }).secret;
   const app = await buildApp({
-    env: loadEnv({ VIBEM_ROLE: 'master', ...(opts.previewHost ? { VIBEM_PREVIEW_HOST: opts.previewHost } : {}) }),
+    env: loadEnv({
+      VIBEM_ROLE: 'master',
+      ...(opts.previewHost ? { VIBEM_PREVIEW_HOST: opts.previewHost } : {}),
+      ...(opts.publicHosts ? { VIBEM_PUBLIC_HOSTS: opts.publicHosts } : {}),
+    }),
+    ...(opts.resolver ? { previewResolver: opts.resolver } : {}),
     logger: createLogger({ level: 'silent', redactor: new Redactor() }),
     db,
     tokens,
@@ -336,14 +344,61 @@ function raw(
 }
 
 describe('per-run preview origins (task 253)', () => {
-  it('without VIBEM_PREVIEW_HOST, preview-open redirects to the sandboxed path', async () => {
-    const t = await setup();
-    const res = await fetch(`${t.url}/api/v1/preview-open/${t.run.id}/3000`, {
-      headers: { authorization: `Bearer ${t.owner}` },
-      redirect: 'manual',
+  it('default <master ip>.sslip.io; config preview.host overrides it or turns origins off (task 271)', async () => {
+    const lookups: string[] = [];
+    let answer: string[] = ['10.0.1.140'];
+    const t = await setup({
+      publicHosts: '10.0.1.140',
+      resolver: (host) => (
+        lookups.push(host),
+        answer.length ? Promise.resolve(answer) : Promise.reject(new Error('ENOTFOUND'))
+      ),
     });
-    expect(res.status).toBe(302);
-    expect(res.headers.get('location')).toBe(`/api/v1/preview/${t.run.id}/3000/`);
+    const open = async () =>
+      (
+        await fetch(`${t.url}/api/v1/preview-open/${t.run.id}/3000`, {
+          headers: { authorization: `Bearer ${t.owner}` },
+          redirect: 'manual',
+        })
+      ).headers.get('location')!;
+    const api = async (method: string, path: string, body?: object) => {
+      const res = await fetch(`${t.url}/api/v1${path}`, {
+        method,
+        headers: { authorization: `Bearer ${t.owner}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+    expect(new URL(await open()).host).toBe(`${t.run.id.toLowerCase()}-3000.10-0-1-140.sslip.io:${t.port}`);
+    expect((await api('GET', '/settings/preview')).body).toEqual({
+      suffix: '10-0-1-140.sslip.io',
+      source: 'default',
+      master_ip: '10.0.1.140',
+    });
+    const ok = (await api('POST', '/settings/preview/check-dns')).body as Record<string, unknown>;
+    expect(ok).toMatchObject({ ok: true, addresses: ['10.0.1.140'], expected: ['10.0.1.140'] });
+    expect(lookups[0]).toMatch(/^[0-9a-f]{26}-1\.10-0-1-140\.sslip\.io$/);
+
+    // An own wildcard domain: used for links; Check DNS reports a record pointing elsewhere and a missing one.
+    expect((await api('PATCH', '/config', { preview: { host: 'preview.vibem.lan' } })).status).toBe(200);
+    expect(new URL(await open()).host).toBe(`${t.run.id.toLowerCase()}-3000.preview.vibem.lan:${t.port}`);
+    answer = ['10.0.0.9'];
+    expect((await api('POST', '/settings/preview/check-dns')).body).toMatchObject({
+      source: 'config',
+      ok: false,
+      message: expect.stringContaining('not the master (10.0.1.140)'),
+    });
+    answer = [];
+    expect((await api('POST', '/settings/preview/check-dns')).body).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('does not resolve'),
+    });
+    expect((await api('PATCH', '/config', { preview: { host: 'Not A Host' } })).status).toBe(400);
+
+    // off: back to the sandboxed path mode.
+    await api('PATCH', '/config', { preview: { host: 'off' } });
+    expect(await open()).toBe(`/api/v1/preview/${t.run.id}/3000/`);
+    expect((await api('POST', '/settings/preview/check-dns')).body).toMatchObject({ source: 'off', ok: false });
   });
 
   it('token → host-only cookie → unsandboxed proxy; the preview host never reaches the API', async () => {

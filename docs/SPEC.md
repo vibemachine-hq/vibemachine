@@ -841,6 +841,14 @@ existing endpoints are brought in line by the foundation tasks (149–158).
     is `GET /api/v1/preview-open/<run>/<port>` (owner): a single-use one-minute token, traded on the preview host for
     a host-only `vibem_preview` cookie (12 h, bound to run and port). Preview hosts serve nothing but the proxy.
     Without the setting `preview-open` redirects to the sandboxed path.
+    Suffix (decision 47, task 271): global config `preview.host` (an own wildcard domain, or `off` = sandboxed path
+    mode only) › `VIBEM_PREVIEW_HOST` › the zero-setup default `<master IPv4 with dashes>.sslip.io` (public wildcard
+    DNS; nip.io is an alternative). The master IPv4 is the first IP in `VIBEM_PUBLIC_HOSTS`, else the host of
+    `VIBEM_RUN_MASTER_URL`, else a LAN interface address; without one the default is path mode. The suffix is read per
+    request (a config change needs no restart). `GET /settings/preview` shows it with its source; `POST
+    /settings/preview/check-dns` (`vibem preview host --check-dns`, a button in Settings in M4) resolves a random
+    `<name>-1.<suffix>` and reports whether it points at the master. `docs/PREVIEW-DNS.md`: wildcard records for a
+    router/dnsmasq, Pi-hole, AdGuard Home, Umbrel and VPN clients.
 
 ### 17.11 Automations (hooks)
 Rules `when <event filter> [if <condition>] then <action>` per project or global, evaluated from the outbox.

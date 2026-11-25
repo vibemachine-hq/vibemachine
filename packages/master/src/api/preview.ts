@@ -22,7 +22,7 @@
  * preview host), the master's own session cookie is host-only on the master's host and so never sent there, and
  * `vibem_*` cookies are stripped both ways. Without `VIBEM_PREVIEW_HOST`, preview-open redirects to the path mode.
  */
-import { API_PREFIX, resolveConfig, type ConfigOverrides } from '@vibem/shared';
+import { API_PREFIX, resolveConfig, routes, type ConfigOverrides } from '@vibem/shared';
 import { randomBytes } from 'node:crypto';
 import cookie from '@fastify/cookie';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -32,6 +32,8 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { NodeService } from '../nodes/index.js';
 import type { TunnelClient } from '../nodes/tunnel.js';
+import type { PreviewHost } from '../preview/host.js';
+import { registerRoute, type RegisterDeps } from './register.js';
 
 const ACTIVE = new Set(['starting', 'running']);
 const HOP = new Set([
@@ -145,8 +147,11 @@ export class PreviewSessions {
 }
 
 export interface PreviewOriginOptions {
-  /** Host suffix of preview origins (`VIBEM_PREVIEW_HOST`), e.g. `preview.vibem.lan`; undefined = path mode only. */
-  hostSuffix?: string;
+  /**
+   * Host suffix of preview origins, read per request (config `preview.host`, `VIBEM_PREVIEW_HOST` or the sslip.io
+   * default, task 271), e.g. `preview.vibem.lan`; null/undefined = path mode only.
+   */
+  hostSuffix?: () => string | null | undefined;
   sessions?: PreviewSessions;
 }
 
@@ -230,10 +235,11 @@ export async function registerPreviewRoutes(
     owner(request);
     const { run: runId, port: rawPort } = request.params as { run: string; port: string };
     const { run, port } = resolve(deps, runId, rawPort);
-    if (!origins.hostSuffix) return reply.redirect(`${API_PREFIX}/preview/${run.id}/${port}/`, 302);
+    const suffix = origins.hostSuffix?.();
+    if (!suffix) return reply.redirect(`${API_PREFIX}/preview/${run.id}/${port}/`, 302);
     const token = sessions.mint(run.id, port);
     const masterPort = /:(\d+)$/.exec(request.host)?.[1];
-    const host = `${run.id.toLowerCase()}-${port}.${origins.hostSuffix}${masterPort ? `:${masterPort}` : ''}`;
+    const host = `${run.id.toLowerCase()}-${port}.${suffix}${masterPort ? `:${masterPort}` : ''}`;
     return reply.redirect(`${request.protocol}://${host}/__vibem_preview?token=${encodeURIComponent(token)}`, 302);
   });
 
@@ -279,22 +285,26 @@ export async function registerPreviewHosts(
   root: FastifyInstance,
   deps: PreviewDeps,
   nodes: NodeService,
-  suffix: string,
+  suffixOf: () => string | null | undefined,
   sessions: PreviewSessions,
 ): Promise<void> {
   const { targets, http, ws } = previewProxy();
-  const hostRe = new RegExp(
-    `^[0-9a-zA-Z]{26}-\\d{1,5}\\.${suffix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?::\\d+)?$`,
-    'i',
-  );
+  // Any `<run>-<port>.<something>` host reaches the preview routes; the suffix is checked per request (it can change
+  // with config `preview.host`, task 271).
+  const hostRe = /^[0-9a-zA-Z]{26}-\d{1,5}\..+$/i;
+  const parse = (host: string | undefined) => {
+    const suffix = suffixOf();
+    return suffix ? parsePreviewHost(host, suffix) : undefined;
+  };
   // A preview host never reaches anything but its proxy (the API, the UI, the node channel answer 404 there).
   root.addHook('onRequest', async (request, reply) => {
-    if (!parsePreviewHost(request.headers.host, suffix)) return;
+    if (!parse(request.headers.host)) return;
     if ((request.routeOptions.config as { previewHost?: boolean } | undefined)?.previewHost === true) return;
     return reply.code(404).send({ error: { code: 'not_found', message: 'not found' } });
   });
   const hostCheck = async (request: FastifyRequest, reply: FastifyReply) => {
-    const parsed = parsePreviewHost(request.headers.host, suffix)!;
+    const parsed = parse(request.headers.host);
+    if (!parsed) return reply.code(404).send({ error: { code: 'not_found', message: 'not found' } });
     const { run, port } = resolve(deps, parsed.runId, parsed.port);
     const path = request.url;
     if (path.startsWith('/__vibem_preview')) {
@@ -384,4 +394,10 @@ export function confineCookie(value: string, prefix: string): string | undefined
     if (p.startsWith('/')) path = `${prefix}${p}`;
   }
   return [pair!.trim(), `Path=${path}`, ...kept].join('; ');
+}
+
+/** `GET /settings/preview` and `POST /settings/preview/check-dns` (task 271). */
+export function registerPreviewSettingsRoutes(api: FastifyInstance, deps: RegisterDeps, host: PreviewHost): void {
+  registerRoute(api, routes.getPreviewSettings, deps, () => host.state());
+  registerRoute(api, routes.checkPreviewDns, deps, () => host.checkDns());
 }

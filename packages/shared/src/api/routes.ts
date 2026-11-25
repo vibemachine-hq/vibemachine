@@ -75,7 +75,7 @@ import {
   SecretName,
   SecretPut,
 } from '../schemas/misc.js';
-import { Health, VersionInfo } from '../schemas/system.js';
+import { Health, PreviewDnsCheck, PreviewSettings, VersionInfo } from '../schemas/system.js';
 import {
   CrossProjectRequest,
   CrossProjectRequestResult,
@@ -1342,6 +1342,25 @@ export const routes = defineRoutes({
     scopes: [O],
     params: NodeParams,
     response: NodeTools,
+  },
+  getPreviewSettings: {
+    method: 'GET',
+    path: '/settings/preview',
+    summary:
+      'Host suffix of per-run preview origins and where it comes from: config preview.host, VIBEM_PREVIEW_HOST or ' +
+      'the <master ip>.sslip.io default (decision 47, task 271)',
+    tags: ['system'],
+    scopes: [O],
+    response: PreviewSettings,
+  },
+  checkPreviewDns: {
+    method: 'POST',
+    path: '/settings/preview/check-dns',
+    summary:
+      'Check DNS: resolve a random <name>-1.<suffix> and report whether it points at the master (docs/PREVIEW-DNS.md)',
+    tags: ['system'],
+    scopes: [O],
+    response: PreviewDnsCheck,
   },
   getToolCatalog: {
     method: 'GET',
