@@ -97,9 +97,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     regressions. A Go rewrite of the node daemon stays an option for later only. Tasks 227, 228.
 44. **Internal master⇄node TLS with a self-signed CA** (owner 2026-11-25): the master's own CA, pinned via the join
     token; with it nodes receive secrets without the insecure flag. Public HTTPS stays later (M9). Task 260.
-45. **No provider CLIs in images** (owner 2026-11-25): Claude Code and Codex are not baked into `vibemachine-run` (or
-    any image); nodes install them on first use from the official sources into the node data dir and keep them
-    updated (§17.30). Supersedes "fallback copies" in SPEC §17.30. Task 259.
+45. **No provider CLIs or optional tools in images** (owner 2026-11-25): Claude Code, Codex, Playwright + its
+    browsers, chrome-devtools, MCP servers and similar optional tools are not baked into `vibemachine-run` (or any
+    image); nodes install them on first use from the official sources into the node data dir (`tools/`, versioned)
+    and keep them updated (§17.30). The base image keeps only the OS, language runtimes (Node, Python/uv), git, build
+    tools and **system libraries** that tools need at runtime (e.g. Chromium's shared libs/fonts — they cannot be
+    installed later without root/apt). Supersedes "fallback copies" in SPEC §17.30. Task 259.
 46. Owner answers 2026-11-25: timezone **Europe/Lisbon**; Codex/OpenAI cost stays `n/a`; MCP `default_modes` is only
     a UI hint; the run image size (~3.8 GB without the CLIs) is fine.
 
