@@ -19,6 +19,7 @@ export async function processIO(): Promise<CliIO> {
   const fs = await import('node:fs/promises');
   const os = await import('node:os');
   const path = await import('node:path');
+  for (const stream of [process.stdout, process.stderr]) quietOnEpipe(stream, (code) => process.exit(code));
   return {
     out: (line) => process.stdout.write(`${line}\n`),
     err: (line) => process.stderr.write(`${line}\n`),
@@ -36,4 +37,18 @@ export async function processIO(): Promise<CliIO> {
     },
     hostname: () => os.hostname(),
   };
+}
+
+/**
+ * A reader that closes early (`vibem project ls | head -3`) is not an error: exit quietly (code 0) like other Unix
+ * tools instead of an unhandled `write EPIPE` stack trace. Other stream errors still surface.
+ */
+export function quietOnEpipe(
+  stream: { on(event: 'error', listener: (err: NodeJS.ErrnoException) => void): unknown },
+  exit: (code: number) => void,
+): void {
+  stream.on('error', (err) => {
+    if (err.code === 'EPIPE') exit(0);
+    else throw err;
+  });
 }
