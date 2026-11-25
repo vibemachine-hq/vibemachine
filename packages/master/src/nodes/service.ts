@@ -202,6 +202,9 @@ export class NodeService {
       DOCKER_ACTION_TIMEOUT_MS,
       (request_id) => ({ type: 'accounts.wipe', request_id }),
     );
+    if (!res.ok && res.error?.code === 'unsupported') {
+      throw HttpError.conflict(res.error.message, { reason: 'node_unsupported' });
+    }
     if (!res.ok) {
       throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not wipe its accounts', {
         reason: res.error?.code ?? 'failed',

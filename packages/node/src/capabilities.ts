@@ -1,0 +1,50 @@
+/**
+ * The capabilities a node agent offers the master beyond heartbeats: inventory, Docker actions, the tunnel to run
+ * ports and account wipes (tasks 158, 180, 214, 233). `vibem-node run` and the in-process node of a `master+node`
+ * master both build their agent from {@link nodeCapabilities}, so a new capability cannot be wired into one and missed
+ * in the other (task 254).
+ */
+import type { NodeInventory } from '@vibem/shared';
+import type { NodeAgentOptions } from './agent.js';
+import { dockerActions, type DockerActionHandler } from './docker/actions.js';
+import { DockerEngine } from './docker/engine.js';
+import { collectInventory } from './docker/inventory.js';
+import { dockerTunnelResolver } from './docker/tunnel-target.js';
+import { AccountLocks, type NodeDataDir } from './data-dir.js';
+import type { TunnelResolver } from './tunnel.js';
+
+/** The agent options every node sets; the rest (master, token, hello, heartbeat, spool, logging) is per caller. */
+export type NodeCapabilityOptions = Required<
+  Pick<NodeAgentOptions, 'inventory' | 'dockerActions' | 'tunnel' | 'wipeAccounts' | 'allowInsecureSecrets'>
+>;
+
+/** Names of the capabilities in {@link NodeCapabilityOptions} (for tests that compare nodes). */
+export const NODE_CAPABILITIES = [
+  'inventory',
+  'dockerActions',
+  'tunnel',
+  'wipeAccounts',
+  'allowInsecureSecrets',
+] as const;
+
+export interface NodeCapabilitiesInput {
+  /** The node data directory (SPEC §17.30); account wipes act on its `accounts/` under its `locks/`. */
+  dataDir: NodeDataDir;
+  env: Readonly<Record<string, string | undefined>>;
+  /** Overrides for tests; defaults use the local Docker engine. */
+  inventory?: () => Promise<NodeInventory>;
+  dockerActions?: DockerActionHandler;
+  tunnel?: TunnelResolver;
+}
+
+export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
+  const engine = (timeoutMs: number) => new DockerEngine({ timeoutMs });
+  const inventoryEngine = input.inventory ? undefined : engine(10_000);
+  return {
+    inventory: input.inventory ?? (() => collectInventory(inventoryEngine!)),
+    dockerActions: input.dockerActions ?? dockerActions(engine(60_000)),
+    tunnel: input.tunnel ?? dockerTunnelResolver(engine(10_000)),
+    wipeAccounts: () => input.dataDir.wipeAccounts(new AccountLocks(input.dataDir.path('locks'))),
+    allowInsecureSecrets: /^(?:1|true|yes)$/i.test(input.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
+  };
+}

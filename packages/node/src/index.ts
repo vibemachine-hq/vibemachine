@@ -9,6 +9,12 @@ export {
   type WebSocketLike,
 } from './agent.js';
 export { nodeHello } from './hello.js';
+export {
+  NODE_CAPABILITIES,
+  nodeCapabilities,
+  type NodeCapabilitiesInput,
+  type NodeCapabilityOptions,
+} from './capabilities.js';
 export { TranscriptSpool } from './spool.js';
 export {
   AccountBusyError,

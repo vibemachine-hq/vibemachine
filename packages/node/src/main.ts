@@ -2,13 +2,11 @@ import { hostname } from 'node:os';
 import { parseArgs } from 'node:util';
 import type { NodeInventory } from '@vibem/shared';
 import { NodeAgent, type WebSocketFactory } from './agent.js';
-import { DockerEngine } from './docker/engine.js';
-import { collectInventory } from './docker/inventory.js';
-import { dockerActions, type DockerActionHandler } from './docker/actions.js';
+import type { DockerActionHandler } from './docker/actions.js';
+import { nodeCapabilities } from './capabilities.js';
 import { loadNodeConfig, nodeConfigPath, nodeSpoolDir, saveNodeConfig } from './config.js';
 import { TranscriptSpool } from './spool.js';
-import { AccountLocks, NodeDataDir, nodeDataDirPath } from './data-dir.js';
-import { dockerTunnelResolver } from './docker/tunnel-target.js';
+import { NodeDataDir, nodeDataDirPath } from './data-dir.js';
 import type { TunnelResolver } from './tunnel.js';
 import { nodeHello } from './hello.js';
 import { JoinError, joinMaster } from './join.js';
@@ -109,18 +107,15 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       hello: () => nodeHello(),
       heartbeat: () => metrics.collect(),
       spool: new TranscriptSpool(nodeSpoolDir(io.env)),
-      inventory:
-        io.inventory ??
-        (
-          (engine) => () =>
-            collectInventory(engine)
-        )(new DockerEngine({ timeoutMs: 10_000 })),
-      dockerActions: io.dockerActions ?? dockerActions(new DockerEngine({ timeoutMs: 60_000 })),
-      // Tunnel to ports inside run containers (task 158).
-      tunnel: io.tunnel ?? dockerTunnelResolver(new DockerEngine({ timeoutMs: 10_000 })),
-      // Session secrets and account wipes (task 214).
-      wipeAccounts: () => dataDir.wipeAccounts(new AccountLocks(dataDir.path('locks'))),
-      allowInsecureSecrets: /^(?:1|true|yes)$/i.test(io.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
+      // Inventory, Docker actions, tunnel (task 158), account wipes and the secrets policy (task 214) — shared with
+      // the in-process node of a master+node master (task 254).
+      ...nodeCapabilities({
+        dataDir,
+        env: io.env,
+        ...(io.inventory ? { inventory: io.inventory } : {}),
+        ...(io.dockerActions ? { dockerActions: io.dockerActions } : {}),
+        ...(io.tunnel ? { tunnel: io.tunnel } : {}),
+      }),
       ...(io.connect ? { connect: io.connect } : {}),
       log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
       onState: (state) => io.err(`${new Date().toISOString()} state ${state}`),

@@ -951,7 +951,8 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   on use; a second session needing the same account waits or uses another account (§9). The host user's own
   `~/.claude` / `~/.codex` are never mounted.
 - Implemented (task 210, `packages/node/src/data-dir.ts`): the default location is `/var/lib/vibemachine/node` for
-  root and `~/.local/share/vibemachine/node` for a non-root node service (`VIBEM_NODE_DATA` overrides); the node
+  root and `~/.local/share/vibemachine/node` for a non-root node service, `<master data dir>/node` for the in-process
+  node of a `master+node` master (`VIBEM_NODE_DATA` overrides; task 254); the node
   creates the layout at start. Sessions see `/vibem/tools` (ro; `tools/<name>/current/bin` first on `PATH`, `current`
   is a relative symlink switched atomically), `/vibem/config`, `/vibem/skills`, `/vibem/mcp` (ro), `/vibem/cache` (rw, the session's project's own
   `cache/<project id>/`, none without a project; `cache/shared/` read-only at `/vibem/cache-seed`; task 237)

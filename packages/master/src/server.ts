@@ -2,6 +2,7 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { FileTranscriptStore } from './transcripts/index.js';
 import type { FastifyInstance } from 'fastify';
+import { NodeDataDir } from '@vibem/node';
 import { buildApp } from './app.js';
 import { createMasterDatabase, type MasterDatabase } from './db/index.js';
 import { localNodeName, loopbackUrl, startLocalNode, type LocalNode } from './nodes/index.js';
@@ -90,7 +91,13 @@ export async function startMaster(
     const address = app.server.address();
     if (address && typeof address === 'object') {
       const nodeUrl = loopbackUrl(address);
+      // Node data directory of the in-process node (SPEC §17.30, task 254): `$VIBEM_NODE_DATA`, else inside the
+      // master's data dir so it lives in the same volume.
+      const nodeData = new NodeDataDir(processEnv.VIBEM_NODE_DATA || join(env.dataDir, 'node'));
+      await nodeData.init();
       localNode = startLocalNode({
+        dataDir: nodeData,
+        env: processEnv,
         nodes: app.nodes,
         url: nodeUrl,
         name: localNodeName(processEnv),

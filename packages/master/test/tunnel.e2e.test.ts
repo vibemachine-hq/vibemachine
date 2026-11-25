@@ -5,7 +5,12 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { NodeDataDir } from '@vibem/node';
 import { NodeAgent, joinMaster, nodeHello } from '../../node/src/index.js';
+import { startLocalNode } from '../src/nodes/local.js';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import { loadEnv } from '../src/env.js';
@@ -93,7 +98,8 @@ async function targetServer() {
   return { port, seen };
 }
 
-async function setup() {
+/** `local`: the node is the in-process node of a master+node master (`startLocalNode`, task 254). */
+async function setup(opts: { local?: { dataDir: NodeDataDir } } = {}) {
   const target = await targetServer();
   const db = memoryDb();
   const tokens = new TokenService({ repos: db.repos });
@@ -112,26 +118,55 @@ async function setup() {
     db.close();
   });
   const url = `http://127.0.0.1:${port}`;
-  const jt = app.nodes!.createJoinToken({ name: 'pi' });
-  const joined = await joinMaster({ master: url, joinToken: jt.secret, name: 'pi', hello: nodeHello() });
-  const agent = new NodeAgent({
-    master: url,
-    token: joined.token,
-    hello: () => nodeHello(),
-    heartbeat: () => ({}),
-    tunnel: (_runId, p) => Promise.resolve({ host: '127.0.0.1', port: p === 9 ? 1 : target.port }),
-    initialBackoffMs: 20,
-  });
-  cleanups.push(() => agent.stop());
-  agent.start();
-  await until(() => agent.state === 'connected');
+  const tunnel = (_runId: string, p: number) => Promise.resolve({ host: '127.0.0.1', port: p === 9 ? 1 : target.port });
+  let nodeId: string;
+  if (opts.local) {
+    const local = startLocalNode({
+      nodes: app.nodes!,
+      url,
+      name: 'pi',
+      dataDir: opts.local.dataDir,
+      env: {},
+      tunnel,
+      inventory: () =>
+        Promise.resolve({
+          collected_at: new Date().toISOString(),
+          containers: [],
+          images: [],
+          volumes: [],
+          networks: [],
+          truncated: false,
+          error: null,
+        }),
+      dockerActions: () => Promise.resolve({ ok: false, error: { code: 'unsupported', message: 'test' } }) as never,
+      initialBackoffMs: 20,
+    });
+    cleanups.push(() => local.stop());
+    nodeId = local.node.id;
+    await until(() => local.agent.state === 'connected');
+  } else {
+    const jt = app.nodes!.createJoinToken({ name: 'pi' });
+    const joined = await joinMaster({ master: url, joinToken: jt.secret, name: 'pi', hello: nodeHello() });
+    const agent = new NodeAgent({
+      master: url,
+      token: joined.token,
+      hello: () => nodeHello(),
+      heartbeat: () => ({}),
+      tunnel,
+      initialBackoffMs: 20,
+    });
+    cleanups.push(() => agent.stop());
+    agent.start();
+    nodeId = joined.node.id;
+    await until(() => agent.state === 'connected');
+  }
   const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
   // Port 3000 maps to the target, 9 to a closed port; 4000 is not allowed.
   db.repos.projects.update(project.id, { config_overrides: { preview: { ports: [3000, 9] } } });
   const run = db.repos.runs.create({
     project_id: project.id,
     mode: 'dev',
-    node_id: joined.node.id,
+    node_id: nodeId,
     provider: 'claude',
     model: 'm',
     effort: 'low',
@@ -144,7 +179,7 @@ async function setup() {
       headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(init.headers as Record<string, string>) },
       redirect: 'manual',
     });
-  return { app, db, tokens, owner, url, run, project, target, call, preview };
+  return { app, db, tokens, owner, url, run, project, target, call, preview, nodeId };
 }
 
 describe('tunnel previews (task 158)', () => {
@@ -246,5 +281,24 @@ describe('tunnel previews (task 158)', () => {
     expect((await t.call('/9/')).status).toBe(502);
     t.db.repos.runs.update(t.run.id, { status: 'succeeded' });
     expect((await t.call('/3000/')).status).toBe(409);
+  });
+});
+
+describe('in-process node of a master+node master (task 254)', () => {
+  it('tunnels previews and wipes its accounts like vibem-node run', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'vibem-local-node-'));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const dataDir = new NodeDataDir(join(dir, 'node'));
+    await dataDir.init();
+    await mkdir(join(dataDir.path('accounts'), 'claude-main', 'claude'), { recursive: true });
+    const t = await setup({ local: { dataDir } });
+
+    const res = await t.call('/3000/page');
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { url: string }).url).toBe('/page');
+
+    const wiped = await t.app.nodes!.wipeAccounts(t.nodeId);
+    expect(wiped).toMatchObject({ removed: ['claude-main'], busy: [] });
+    expect(await readdir(dataDir.path('accounts'))).toEqual([]);
   });
 });

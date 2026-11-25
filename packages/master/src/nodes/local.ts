@@ -6,16 +6,16 @@
  */
 import { hostname } from 'node:os';
 import {
-  collectInventory,
-  dockerActions,
-  DockerEngine,
   MetricsCollector,
   NodeAgent,
+  nodeCapabilities,
   nodeHello,
   TranscriptSpool,
   type AgentState,
   type DockerActionHandler,
   type MetricsProbe,
+  type NodeDataDir,
+  type TunnelResolver,
 } from '@vibem/node';
 import { NodeName, type Node, type NodeInventory } from '@vibem/shared';
 import type { NodeService } from './service.js';
@@ -27,6 +27,10 @@ export interface LocalNodeOptions {
   /** Node name (default `$VIBEM_NODE_NAME`, else the host name). */
   name?: string;
   accountsDir?: string;
+  /** Node data directory (SPEC §17.30), initialised by the caller; account wipes act on it (task 254). */
+  dataDir: NodeDataDir;
+  /** Process env (`VIBEM_NODE_SECRETS_INSECURE`); default `process.env`. */
+  env?: Readonly<Record<string, string | undefined>>;
   /** Transcript spool directory of the local node (default: `<data dir>/spool` via server.ts). */
   spoolDir?: string;
   probe?: MetricsProbe;
@@ -34,6 +38,8 @@ export interface LocalNodeOptions {
   inventory?: () => Promise<NodeInventory>;
   /** Docker action handler (task 233); default: the local Docker engine. */
   dockerActions?: DockerActionHandler;
+  /** Tunnel targets (task 158); default: run containers in the local Docker engine. */
+  tunnel?: TunnelResolver;
   initialBackoffMs?: number;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
   onState?: (state: AgentState) => void;
@@ -65,8 +71,14 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     token: joined.token,
     hello: () => hello,
     heartbeat: () => metrics.collect(),
-    inventory: opts.inventory ?? defaultInventory(),
-    dockerActions: opts.dockerActions ?? dockerActions(new DockerEngine({ timeoutMs: 60_000 })),
+    // Same capabilities as `vibem-node run` (task 254).
+    ...nodeCapabilities({
+      dataDir: opts.dataDir,
+      env: opts.env ?? process.env,
+      ...(opts.inventory ? { inventory: opts.inventory } : {}),
+      ...(opts.dockerActions ? { dockerActions: opts.dockerActions } : {}),
+      ...(opts.tunnel ? { tunnel: opts.tunnel } : {}),
+    }),
     ...(opts.spoolDir ? { spool: new TranscriptSpool(opts.spoolDir) } : {}),
     ...(opts.initialBackoffMs !== undefined ? { initialBackoffMs: opts.initialBackoffMs } : {}),
     log: (msg) => opts.log?.(`local node: ${msg}`),
@@ -74,11 +86,6 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
   });
   agent.start();
   return { node: joined.node, agent, stop: () => agent.stop() };
-}
-
-function defaultInventory(): () => Promise<NodeInventory> {
-  const engine = new DockerEngine({ timeoutMs: 10_000 });
-  return () => collectInventory(engine);
 }
 
 /** The loopback URL of a server listening on `address` (0.0.0.0/:: → 127.0.0.1, IPv6 bracketed). */

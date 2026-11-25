@@ -272,6 +272,7 @@ function tunnelError(code: string, message: string): HttpError {
       reason: 'tunnel_refused',
     });
   if (code === 'limit') return new HttpError(503, 'unavailable', message, { reason: 'tunnel_busy' });
-  if (code === 'unsupported') return new HttpError(409, 'conflict', message, { reason: 'node_outdated' });
+  // A current node that was started without a tunnel (not an old protocol; task 254).
+  if (code === 'unsupported') return new HttpError(409, 'conflict', message, { reason: 'node_unsupported' });
   return new HttpError(502, 'unavailable', message, { reason: `tunnel_${code}` });
 }
