@@ -50,6 +50,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     blocks per layer, preview with tokens, versions. SPEC §6.3.1.
 28. **Controllers can change all settings**; they use a **built-in MCP server** (`vibem-mcp`) and **built-in skills**.
     Refines principle 2 (CLI stays the default for unattended runs). SPEC §1.1, §10, §13.1, §13.2.
+29. **Architecture foundations** (owner 2026-11-25): optimistic concurrency, idempotency keys, durable outbox,
+    extension interfaces, artifacts, worktree per run, full version stamping of runs, normalised usage, log/trace
+    correlation + metrics, master→node tunnel; plus automations (hooks), environments/deployments, integration
+    strategy (direct or PR), project templates, project export/import, context providers. SPEC §17.
 
 ## Agent decisions
 

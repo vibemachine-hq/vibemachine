@@ -559,3 +559,81 @@ Desktop + phone (390 px) layouts; dark/light; English only.
   and do real-browser UI checks at 1280 px and 390 px with screenshots they actually look at.
 - Usage-limit text detection must not match the agent's own summary text.
 - Keep only the newest N transcripts per mode; delete provider session files the platform created.
+
+## 17. Architecture foundations (owner 2026-11-25)
+Cross-cutting rules every package follows. They are cheap now and expensive to retrofit; new code must comply and
+existing endpoints are brought in line by the foundation tasks (149–158).
+
+1. **Optimistic concurrency.** Every mutable entity has an integer `version`; responses carry `ETag: "<version>"`;
+   PATCH/PUT/state actions accept `If-Match` (CLI `--if-version`, MCP field `expected_version`) and return
+   `409 version_conflict` with the current entity when stale. Without `If-Match` the write applies (last-writer-wins)
+   but agents/controllers are instructed to send it for read-modify-write.
+2. **Idempotency.** All POST creates and actions accept `Idempotency-Key` (CLI/MCP send one automatically per
+   invocation); the master stores key → response for 24 h per token; a replay returns the stored response, a key
+   reused with a different body → `422 idempotency_mismatch`.
+3. **Durable outbox.** Every state change writes its event row in the **same SQLite transaction** (`events` table =
+   outbox, monotonically increasing `seq`). WebSocket fan-out, notifications, webhooks, automations (§17.11) and audit
+   consume the outbox with persisted cursors, so nothing is lost on restart; replay from any `seq`.
+4. **Extension interfaces.** `ProviderAdapter`, `Runtime`, `GitProvider`, `NotificationChannel`, `TriggerSource`,
+   `ArtifactStore`, `ContextProvider`, `IntegrationStrategy` are TypeScript interfaces in `packages/shared` with a
+   registry (built-ins registered at startup; capability flags per implementation). Core code depends only on the
+   interfaces; each built-in has a fake for tests.
+5. **Artifacts.** Runs (and tasks) produce artifacts: screenshots, test reports (JUnit), coverage, logs, build
+   outputs, diffs. Entity `artifact {id, run_id, task_ids[], kind, name, mime, size, sha256, store_ref, created_at,
+   retention}`; uploaded by nodes (streamed, size-capped per run), stored via `ArtifactStore` (local FS on the master
+   first; S3/MinIO-compatible later), listed/viewed in run and task pages, `vibem artifact add|ls|get`; retention
+   rules per kind (keep artifacts of open tasks).
+6. **Worktree per run.** The node keeps one bare/mirror clone per repo per project and creates a **git worktree per
+   run** (and per chat/takeover) on `vibem/run-<id>`; removed after merge/retention. No two sessions share a working
+   directory, which makes parallel runs (M9), chats and takeover safe.
+7. **Full version stamping.** A run records the exact versions of everything that shaped it: provider + CLI version,
+   model, effort, image digest (or host toolchain fingerprint), prompt-builder block versions + options hash, skills
+   (name@version), MCP entries (name@version + tool allowlist), config snapshot hash, VibeMachine version. Queries
+   and metrics can group by any of them (A/B comparison of prompts/models, regression hunting).
+8. **Normalised usage.** One schema for all providers: `{input, output, cache_read, cache_write, reasoning?,
+   requests, cost_usd (estimated if the provider doesn't report it), window_ids}` per run and per model call where
+   available; stored as time series (per account/project/model, 1-minute buckets) for budgets, limits, forecasting.
+9. **Correlation and observability.** Every log line and event carries `run_id`, `task_id`, `project_id`,
+   `node_id`, `request_id` where applicable; OpenTelemetry-compatible trace ids propagated master ⇄ node ⇄ CLI/MCP;
+   Prometheus-format `/metrics` on master and nodes (runs, queue, usage, node resources, outbox lag).
+10. **Master → node → session tunnel.** The node WS protocol multiplexes HTTP and WebSocket streams: the master can
+    proxy to a port inside a run container/host unit (app previews `…/preview/<run>/<port>/`), terminals and
+    takeover, with the owner's session auth and per-run port allowlist. Nodes never need inbound ports.
+
+### 17.11 Automations (hooks)
+Rules `when <event filter> [if <condition>] then <action>` per project or global, evaluated from the outbox.
+Events: run ended (mode, status), task status changed, milestone done, test session passed/failed, inbox answered,
+schedule tick, git push to a branch, node up/down. Actions: run a script in a run environment (e.g.
+`scripts/deploy-dev.sh`), deploy to an environment (§17.12), create task/inbox item, start a run (mode), notify,
+call a webhook. Every execution is logged as an event (+ artifacts); failures create inbox items. The owner's
+"redeploy the dev instance after every session" becomes a built-in automation template.
+
+### 17.12 Environments and deployments
+Project entity `environment {name (dev|staging|prod|…), target node(s), deploy action (script/compose/systemd),
+health check, url, gate (none|approval), secrets scope}`; `deployment {env, commit per repo, run/automation, status,
+logs, started/ended}`. Deploys are actions (automation, controller, owner button) — never free-form prompt text;
+gated environments require an approval inbox item. Environment URLs appear on the project page.
+
+### 17.13 Integration strategy
+Per repo: `direct` (current: ff/merge into `merge_to`, conflicts → merge run) or `pull_request` (open a PR in the git
+provider with the task summary, artifacts links and test results; the owner reviews/merges in Gitea or in the
+VibeMachine UI; review comments come back as task notes/inbox items; merged PR closes the task). Optional issue sync
+with the git provider (issue ⇄ task, labels/status mapping).
+
+### 17.14 Project templates
+Template = bundle {workspace files (rules.md, .vibemachine/Dockerfile, setup.sh), repos layout, config overrides,
+prompt-builder options, MCP + skills selection, automations, environments, starter milestones}. Built-ins: generic,
+node-ts, python-uv, rust, android, docs-only; custom templates can be saved from an existing project. Project
+creation by name optionally takes a template (controller picks one from the description).
+
+### 17.16 Project export / import
+`vibem project export <slug>` → archive (JSON per entity type with versions, memory, prompts, config, MCP/skills
+refs, automations, environments, artifacts manifest optional, transcripts optional; secrets never included — only
+their names) and `vibem project import <archive>` on another installation (repos re-linked to the target git
+provider). Same serialisation as the outbox payloads.
+
+### 17.17 Context providers
+Context assembly (§6.3) asks registered `ContextProvider`s for task-relevant snippets within the token budget:
+built-ins memory search, last run summaries, **repo map** (file tree + symbol outline, cached per commit),
+**code search** (ripgrep over the worktree for task keywords); optional embeddings provider later. Each provider
+reports tokens used; the prompt preview shows them.
