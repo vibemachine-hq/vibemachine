@@ -121,7 +121,7 @@ describe('AccountService selection (SPEC §9)', () => {
 });
 
 describe('AccountService state from transcripts', () => {
-  it('limit → limited (reset or +1 h), credits → exhausted, auth → invalid + one inbox item; owner resets to ok', () => {
+  it('limit → limited (reset or +1 h), credits → exhausted, node-login auth → node invalid + one inbox item; owner resets', () => {
     const acc = svc.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' }, 'owner');
     const run = runOf(acc.id);
     const transcripts = new TranscriptService({ repos: mdb.repos, store: new MemoryTranscriptStore(), accounts: svc });
@@ -149,16 +149,18 @@ describe('AccountService state from transcripts', () => {
     const burnt = 'Your access token could not be refreshed because your refresh token was already used.';
     ingest({ kind: 'error', message: burnt, reason: 'auth' });
     ingest({ kind: 'error', message: burnt, reason: 'auth' });
-    expect(svc.load(acc.id)).toMatchObject({ state: 'invalid', state_reason: burnt });
-    const items = mdb.repos.inbox.list({}).filter((i) => i.title === 'Re-login account codex-pi');
+    // A node login is refused on its node only (task 215); the account keeps its own state.
+    expect(svc.load(acc.id)).toMatchObject({ state: 'exhausted' });
+    expect(svc.load(acc.id).node_states[n.id]).toMatchObject({ state: 'invalid', reason: burnt });
+    const items = mdb.repos.inbox.list({}).filter((i) => i.title === 'Re-login account codex-pi on node pi');
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ urgency: 'urgent', run_id: run.id });
     const states = mdb.repos.events.list({ type: 'account.state', order: 'asc' }).map((e) => e.summary);
     expect(states).toHaveLength(4);
-    expect(states[3]).toMatch(/exhausted → invalid/);
+    expect(states[3]).toMatch(/codex-pi on pi: ok → invalid/);
 
     const reset = svc.update(svc.load(acc.id), { state: 'ok' }, 'owner');
-    expect(reset).toMatchObject({ state: 'ok', limited_until: null, state_reason: null });
+    expect(reset).toMatchObject({ state: 'ok', limited_until: null, state_reason: null, node_states: {} });
   });
 
   it('ignores runs without an account', () => {
@@ -184,5 +186,74 @@ describe('AccountService.syncNodeLogins (heartbeat accounts)', () => {
     expect(svc.syncNodeLogins(pi.id, ['claude/codex-pi'])).toHaveLength(2);
     expect(svc.load(byName.id).nodes).toEqual([]);
     expect(mdb.repos.events.list({ type: 'account.updated' }).length).toBe(4);
+  });
+});
+
+describe('AccountService node-login state (task 215)', () => {
+  it('an auth failure refuses only that node; placement uses other nodes; re-login on the node resets it', () => {
+    const pi = node('pi');
+    const x86 = node('x86');
+    const codex = svc.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' }, 'owner');
+    mdb.repos.accounts.update(codex.id, { nodes: [pi.id, x86.id] });
+    const q = (nodeId: string) => ({ provider: 'codex' as const, projectId: project.id, nodeId });
+    const run = { ...runOf(codex.id), node_id: pi.id };
+
+    // A session that authenticated: last_ok_at for the pair.
+    svc.observe(run, { kind: 'result', ok: true } as never);
+    expect(svc.load(codex.id).node_states[pi.id]).toMatchObject({
+      state: 'ok',
+      last_ok_at: new Date(NOW).toISOString(),
+    });
+
+    clock += 60_000;
+    svc.observe(run, { kind: 'error', reason: 'auth', message: 'refresh token was already used' } as never);
+    const refused = svc.load(codex.id);
+    expect(refused.state).toBe('ok');
+    expect(refused.node_states[pi.id]).toEqual({
+      state: 'invalid',
+      reason: 'refresh token was already used',
+      invalid_at: new Date(NOW + 60_000).toISOString(),
+      last_ok_at: new Date(NOW).toISOString(),
+    });
+    expect(svc.select(q(pi.id))).toBeUndefined();
+    expect(svc.select(q(x86.id))?.id).toBe(codex.id);
+    // One inbox item per transition, naming the node and the commands.
+    svc.observe(run, { kind: 'error', reason: 'auth', message: 'again' } as never);
+    svc.observe(run, { kind: 'result', ok: false } as never);
+    const items = mdb.repos.inbox.list({ status: 'open' }).filter((i) => i.title.startsWith('Re-login'));
+    expect(items.map((i) => i.title)).toEqual(['Re-login account codex-pi on node pi']);
+    expect(items[0]!.context).toContain('vibem account set codex-pi --state ok --node pi');
+    expect(svc.load(codex.id).node_states[pi.id]?.state).toBe('invalid');
+
+    // `vibem account set codex-pi --state ok --node pi`
+    expect(() => svc.update(svc.load(codex.id), { node: 'pi' }, 'owner')).toThrow(/only goes with `state: ok`/);
+    expect(() => svc.update(svc.load(codex.id), { state: 'ok', node: 'nope' }, 'owner')).toThrow(/node not found/);
+    const reset = svc.update(svc.load(codex.id), { state: 'ok', node: 'pi' }, 'owner');
+    expect(reset.node_states[pi.id]).toBeUndefined();
+    expect(svc.select(q(pi.id))?.id).toBe(codex.id);
+    const types = mdb.repos.events.list({ limit: 50 }).map((e) => e.summary);
+    expect(types).toEqual(
+      expect.arrayContaining([
+        'account codex-pi on pi: ok → invalid (refresh token was already used)',
+        'account codex-pi on pi: invalid → ok',
+      ]),
+    );
+  });
+
+  it('a vault credential is one credential everywhere: an auth failure invalidates the whole account', () => {
+    vault.put({ name: 'CLAUDE_SETUP_TOKEN', value: 'sk-ant-oat01-abcdef' });
+    const pi = node('pi');
+    const claude = svc.create(
+      { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    svc.observe({ ...runOf(claude.id), node_id: pi.id }, {
+      kind: 'error',
+      reason: 'auth',
+      message: 'bad token',
+    } as never);
+    expect(svc.load(claude.id)).toMatchObject({ state: 'invalid', node_states: {} });
+    // `--state ok` without a node clears everything.
+    expect(svc.update(svc.load(claude.id), { state: 'ok' }, 'owner')).toMatchObject({ state: 'ok', node_states: {} });
   });
 });

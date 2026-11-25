@@ -22,6 +22,7 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 import type {
+  AccountNodeState,
   RunResources,
   RunStamps,
   AccountKind,
@@ -214,6 +215,10 @@ export const accounts = sqliteTable(
     allowed_projects: json<string[]>('allowed_projects').notNull(),
     secret: text('secret'),
     state_reason: text('state_reason'),
+    /** Node-login state per node (task 215). */
+    node_states: json<Record<string, AccountNodeState>>('node_states')
+      .notNull()
+      .default(sql`'{}'`),
   },
   (t) => [uniqueIndex('accounts_name_uq').on(t.name)],
 );

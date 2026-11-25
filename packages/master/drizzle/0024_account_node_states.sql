@@ -1,0 +1,1 @@
+ALTER TABLE `accounts` ADD `node_states` text DEFAULT '{}' NOT NULL;

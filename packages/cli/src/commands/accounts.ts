@@ -70,7 +70,7 @@ export const accountCommands: Command[] = [
       const a = await ctx.call('getAccount', { params: { id: ctx.arg('account') as string } });
       const [slugs, nodes] = await Promise.all([
         loadProjectSlugs(ctx, a.allowed_projects.length > 0),
-        nodeNames(ctx, a.nodes.length > 0),
+        nodeNames(ctx, a.nodes.length > 0 || Object.keys(a.node_states).length > 0),
       ]);
       ctx.print(a, () =>
         detail([
@@ -81,6 +81,16 @@ export const accountCommands: Command[] = [
           ['state', stateLabel(a)],
           ['reason', a.state_reason ? oneLine(a.state_reason, 200) : undefined],
           ['logged in on', a.nodes.length ? a.nodes.map((id) => nodes.get(id) ?? id) : a.secret ? 'any node' : 'none'],
+          // Per-node login state (task 215): refused logins wait for a re-login on that node.
+          [
+            'node logins',
+            Object.entries(a.node_states).map(
+              ([id, s]) =>
+                `${nodes.get(id) ?? id}: ${s.state}` +
+                (s.state === 'invalid' ? ` since ${s.invalid_at ?? '?'} (${oneLine(s.reason ?? '', 120)})` : '') +
+                (s.last_ok_at ? `, last ok ${s.last_ok_at}` : ''),
+            ),
+          ],
           ['projects', a.allowed_projects.length ? a.allowed_projects.map((id) => slugs.get(id) ?? id) : 'all'],
           ['usage 5 h', `${a.usage_windows.five_hour.runs} runs, $${a.usage_windows.five_hour.cost_usd.toFixed(2)}`],
           ['usage week', `${a.usage_windows.weekly.runs} runs, $${a.usage_windows.weekly.cost_usd.toFixed(2)}`],
@@ -137,10 +147,12 @@ export const accountCommands: Command[] = [
       secret: { type: 'string', value: '<NAME>', description: 'vault secret holding the token/key' },
       'no-secret': { type: 'boolean', description: 'switch to a node-local login' },
       state: { type: 'string', value: 'ok', description: 'back to ok after a re-login (clears limits)' },
+      node: { type: 'string', value: '<node>', description: 'with --state ok: only the login on this node' },
     },
     async run(ctx) {
       const state = ctx.str('state');
       if (state !== undefined && state !== 'ok') throw new UsageError('--state only accepts ok', ctx.command);
+      if (ctx.str('node') && state !== 'ok') throw new UsageError('--node goes with --state ok', ctx.command);
       if (ctx.str('secret') && ctx.flag('no-secret')) {
         throw new UsageError('--secret and --no-secret exclude each other', ctx.command);
       }
@@ -153,6 +165,7 @@ export const accountCommands: Command[] = [
         ...(ctx.str('secret') ? { secret: ctx.str('secret') } : {}),
         ...(ctx.flag('no-secret') ? { secret: null } : {}),
         ...(state ? { state: 'ok' as const } : {}),
+        ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
       };
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const a = await ctx.call('updateAccount', { params: { id: ctx.arg('account') as string }, body });

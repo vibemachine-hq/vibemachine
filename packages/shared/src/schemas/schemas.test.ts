@@ -215,6 +215,7 @@ const account = {
   allowed_projects: [],
   secret: null,
   state_reason: null,
+  node_states: {},
 };
 
 const memory = {

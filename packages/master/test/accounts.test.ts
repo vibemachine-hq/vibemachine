@@ -89,11 +89,33 @@ describe('/accounts', () => {
     expect(patched.body).toMatchObject({ priority: 5, allowed_projects: [], version: 2 });
     expect((await call('PATCH', '/accounts/codex-pi', { secret: 'CLAUDE_SETUP_TOKEN' })).status).toBe(400);
     expect((await call('PATCH', '/accounts/codex-pi', { state: 'invalid' })).status).toBe(400);
+    // Per-node login state (task 215): `{state: ok, node}` clears one node; `node` alone is refused.
+    const pi = mdb.repos.nodes.create({
+      name: 'pi',
+      url: 'http://pi',
+      arch: 'arm64',
+      labels: {},
+      capabilities: {},
+    } as never);
+    const codexPi = mdb.repos.accounts.getByName('codex-pi')!;
+    mdb.repos.accounts.update(codexPi.id, {
+      node_states: { [pi.id]: { state: 'invalid', reason: 'used', invalid_at: null, last_ok_at: null } },
+    });
+    expect((await call('PATCH', '/accounts/codex-pi', { node: 'pi' })).status).toBe(400);
+    const cleared = await call('PATCH', '/accounts/codex-pi', { state: 'ok', node: 'pi' });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.node_states).toEqual({});
 
     expect((await call('DELETE', '/accounts/codex-pi')).body).toEqual({ ok: true });
     expect((await call('GET', '/accounts/codex-pi')).status).toBe(404);
     const audit = mdb.repos.events.list({ types: ['account'] }).map((e) => e.type);
-    expect(audit.sort()).toEqual(['account.created', 'account.created', 'account.deleted', 'account.updated']);
+    expect(audit.sort()).toEqual([
+      'account.created',
+      'account.created',
+      'account.deleted',
+      'account.state',
+      'account.updated',
+    ]);
   });
 
   it('is owner only', async () => {

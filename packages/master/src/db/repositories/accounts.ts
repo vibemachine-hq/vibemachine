@@ -44,6 +44,7 @@ export function accountRepository({ db, newId }: RepoContext) {
           allowed_projects: input.allowed_projects ?? [],
           secret: input.secret ?? null,
           state_reason: null,
+          node_states: {},
         })
         .returning()
         .get();

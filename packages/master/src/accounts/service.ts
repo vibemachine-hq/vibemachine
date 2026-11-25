@@ -28,7 +28,7 @@ export const ACCOUNT_AUTH_ENV: Record<Provider, Record<Account['kind'], readonly
 
 export interface AccountServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
-  repos: Pick<Repositories, 'accounts' | 'projects' | 'runs' | 'inbox'>;
+  repos: Pick<Repositories, 'accounts' | 'projects' | 'runs' | 'inbox'> & Partial<Pick<Repositories, 'nodes'>>;
   vault?: Pick<SecretVault, 'get' | 'reveal'>;
   events?: EventBus;
   now?: () => number;
@@ -102,6 +102,7 @@ export class AccountService {
       const other = this.opts.repos.accounts.getByName(patch.name);
       if (other && other.id !== account.id) throw HttpError.conflict(`an account named ${patch.name} already exists`);
     }
+    if (patch.node !== undefined) return this.resetNodeState(account, patch, actor);
     const secret = patch.secret === undefined ? account.secret : patch.secret;
     if (patch.secret !== undefined) this.checkCredential(account.provider, account.kind, secret);
     const values: Parameters<Repositories['accounts']['update']>[1] = {
@@ -109,9 +110,13 @@ export class AccountService {
       ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
       ...(patch.allowed_projects !== undefined ? { allowed_projects: this.projectIds(patch.allowed_projects) } : {}),
       ...(patch.secret !== undefined ? { secret: patch.secret } : {}),
-      ...(patch.state === 'ok' ? { state: 'ok' as const, limited_until: null, state_reason: null } : {}),
+      ...(patch.state === 'ok'
+        ? { state: 'ok' as const, limited_until: null, state_reason: null, node_states: {} }
+        : {}),
     };
-    const fields = Object.keys(values).filter((k) => k !== 'limited_until' && k !== 'state_reason');
+    const fields = Object.keys(values).filter(
+      (k) => k !== 'limited_until' && k !== 'state_reason' && k !== 'node_states',
+    );
     if (fields.length === 0) return account;
     return this.atomic(() => {
       const updated = this.opts.repos.accounts.update(account.id, values)!;
@@ -120,6 +125,30 @@ export class AccountService {
         actor,
         summary: `account ${updated.name} updated (${fields.join(', ')})`,
         data: { account: updated, fields } as unknown as JsonObject,
+      });
+      return updated;
+    });
+  }
+
+  /** `PATCH {state: ok, node}`: clears one node's login state (after a re-login there; task 215). */
+  private resetNodeState(account: Account, patch: AccountPatch, actor: string): Account {
+    const others = Object.keys(patch).filter((k) => k !== 'node' && k !== 'state');
+    if (patch.state !== 'ok' || others.length > 0) {
+      throw HttpError.badRequest("`node` only goes with `state: ok` (it clears that node's login state)");
+    }
+    const node = this.opts.repos.nodes?.get(patch.node!) ?? this.opts.repos.nodes?.getByName(patch.node!);
+    if (!node) throw HttpError.notFound(`node not found: ${patch.node!.slice(0, 64)}`);
+    if (!account.node_states[node.id]) return account;
+    const node_states = { ...account.node_states };
+    delete node_states[node.id];
+    return this.atomic(() => {
+      const updated = this.opts.repos.accounts.update(account.id, { node_states })!;
+      this.opts.events?.publish({
+        type: 'account.state',
+        actor,
+        node_id: node.id,
+        summary: `account ${account.name} on ${node.name}: invalid → ok`,
+        data: { account: updated, node_id: node.id, previous: 'invalid' } as unknown as JsonObject,
       });
       return updated;
     });
@@ -148,7 +177,9 @@ export class AccountService {
     if (account.state === 'limited') {
       if (account.limited_until && Date.parse(account.limited_until) > this.now()) return false;
     } else if (account.state !== 'ok') return false;
-    return account.secret !== null || account.nodes.includes(q.nodeId);
+    if (account.secret !== null) return true;
+    // A node login: present on the node and not refused there (task 215).
+    return account.nodes.includes(q.nodeId) && account.node_states[q.nodeId]?.state !== 'invalid';
   }
 
   /**
@@ -216,8 +247,20 @@ export class AccountService {
    * (default +1 h) or `exhausted` for spend/credits; `error` with `reason: 'auth'` → `invalid` and, on the transition,
    * an inbox item asking for a re-login. Other events are ignored.
    */
-  observe(run: Pick<Run, 'id' | 'account_id' | 'project_id'>, ev: AgentEvent): void {
+  observe(run: Pick<Run, 'id' | 'account_id' | 'project_id' | 'node_id'>, ev: AgentEvent): void {
     if (!run.account_id) return;
+    if (ev.kind === 'result') {
+      this.nodeLoginOk(run);
+      return;
+    }
+    if (ev.kind === 'error' && ev.reason === 'auth' && run.node_id) {
+      // A node login is per node: only this node's copy is refused (task 215). Vault accounts fall through.
+      const account = this.opts.repos.accounts.get(run.account_id);
+      if (account && account.secret === null) {
+        this.setNodeState(account, run, run.node_id, ev.message);
+        return;
+      }
+    }
     if (ev.kind === 'limit') {
       if (ev.reason === 'credits') this.setState(run, 'exhausted', null, ev.message);
       else {
@@ -227,6 +270,70 @@ export class AccountService {
     } else if (ev.kind === 'error' && ev.reason === 'auth') {
       this.setState(run, 'invalid', null, ev.message);
     }
+  }
+
+  /** A session authenticated: remember it for the node login (`last_ok_at`). */
+  private nodeLoginOk(run: Pick<Run, 'account_id' | 'node_id'>): void {
+    if (!run.node_id) return;
+    const account = this.opts.repos.accounts.get(run.account_id!);
+    if (!account || account.secret !== null) return;
+    const current = account.node_states[run.node_id];
+    if (current?.state === 'invalid') return; // a stale result must not hide a refusal; re-login clears it
+    this.opts.repos.accounts.update(account.id, {
+      node_states: {
+        ...account.node_states,
+        [run.node_id]: { state: 'ok', reason: null, invalid_at: null, last_ok_at: new Date(this.now()).toISOString() },
+      },
+    });
+  }
+
+  /** Marks a node login invalid on one node; the transition opens an inbox item "re-login X on node Y". */
+  private setNodeState(account: Account, run: Pick<Run, 'id' | 'project_id'>, nodeId: string, message: string): void {
+    if (account.node_states[nodeId]?.state === 'invalid') return;
+    const reason = message.slice(0, 500);
+    const nodeName = this.opts.repos.nodes?.get(nodeId)?.name ?? nodeId;
+    this.atomic(() => {
+      const updated = this.opts.repos.accounts.update(account.id, {
+        node_states: {
+          ...account.node_states,
+          [nodeId]: {
+            state: 'invalid',
+            reason,
+            invalid_at: new Date(this.now()).toISOString(),
+            last_ok_at: account.node_states[nodeId]?.last_ok_at ?? null,
+          },
+        },
+      })!;
+      this.opts.events?.publish({
+        type: 'account.state',
+        actor: 'system',
+        project_id: run.project_id,
+        run_id: run.id,
+        node_id: nodeId,
+        summary: `account ${account.name} on ${nodeName}: ok → invalid (${reason.slice(0, 120)})`,
+        data: { account: updated, node_id: nodeId, previous: 'ok', reason, run_id: run.id } as unknown as JsonObject,
+      });
+      const item = this.opts.repos.inbox.create({
+        project_id: null,
+        type: 'blocked',
+        title: `Re-login account ${account.name} on node ${nodeName}`,
+        context:
+          `Run ${run.id} failed to authenticate with the ${account.provider} login of ${account.name} on node ` +
+          `${nodeName}: ${reason}\n\nLog in again on that node (device login: \`vibem account login ${account.name} ` +
+          `--node ${nodeName}\`, task 281), then \`vibem account set ${account.name} --state ok --node ${nodeName}\`. ` +
+          'Runs use the account on other nodes meanwhile; none uses it on this node until then.',
+        urgency: 'urgent',
+        run_id: run.id,
+        created_by: 'system',
+      });
+      this.opts.events?.publish({
+        type: 'inbox.created',
+        actor: 'system',
+        node_id: nodeId,
+        summary: item.title,
+        data: item as unknown as JsonObject,
+      });
+    });
   }
 
   private setState(

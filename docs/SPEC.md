@@ -1087,6 +1087,13 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
   node stops delivery; "wipe accounts" removes its local logins.
 - **Account × node state** tracked by the master (ok, expires_at, last_refresh, invalid reason); invalid → inbox item
   "re-login account X on node Y" with a one-click login flow. Usage limits stay per account (shared across nodes).
+  Implemented (task 215 part A): `Account.node_states {<node id>: {state: ok|invalid, reason, invalid_at,
+  last_ok_at}}`. An auth failure in a run of a **node login** marks only that node's login `invalid` (one urgent
+  `blocked` inbox item "Re-login account X on node Y"); placement skips the pair, other nodes keep using the account;
+  a run whose session authenticated sets `last_ok_at`. A vault credential is one credential everywhere: its auth
+  failure still invalidates the whole account. `PATCH /accounts/:id {state: ok, node}` / `vibem account set X --state ok
+  --node Y` clears one node; `{state: ok}` clears the account and every node. Still open: the device-code login flow
+  on nodes (task 281) and `expires_at`/`last_refresh` read from the login files.
 - The exact CLI behaviour (setup-token + env var, device auth inside containers) is verified by a spike task before
   building on it; results go to DECISIONS.md.
 - Implementation of the delivery (task 214, node protocol 5): right before it starts a session the node sends

@@ -27,6 +27,25 @@ export const UsageWindow = named(
 );
 export type UsageWindow = z.infer<typeof UsageWindow>;
 
+/**
+ * State of a node-local login on one node (SPEC §17.30.1, task 215): `invalid` after the provider refused it in a run
+ * there (e.g. a used refresh token) — placement skips the pair until a re-login or `vibem account set --state ok
+ * --node`. Vault-backed accounts have no per-node state (one credential everywhere: the account itself turns invalid).
+ */
+export const AccountNodeState = named(
+  'AccountNodeState',
+  z.object({
+    state: z.enum(['ok', 'invalid']),
+    /** Last provider error, while invalid. */
+    reason: z.string().nullable(),
+    /** When the pair turned invalid. */
+    invalid_at: Timestamp.nullable(),
+    /** Last run on the node whose session authenticated (a result came back). */
+    last_ok_at: Timestamp.nullable(),
+  }),
+);
+export type AccountNodeState = z.infer<typeof AccountNodeState>;
+
 export const Account = named(
   'Account',
   z.object({
@@ -51,6 +70,8 @@ export const Account = named(
     secret: SecretName.nullable(),
     /** Why the account is `invalid`/`exhausted` (last provider error), null otherwise. */
     state_reason: z.string().nullable(),
+    /** Node-login state per node ULID (task 215); nodes without an entry are fine. */
+    node_states: z.record(z.string(), AccountNodeState),
   }),
   'A Claude or Codex login (SPEC §4.9)',
 );
@@ -78,8 +99,13 @@ export const AccountPatch = named(
       priority: z.int(),
       allowed_projects: z.array(NonEmptyString),
       secret: SecretName.nullable(),
-      /** Only back to `ok` (after a re-login or a mistaken limit); clears `limited_until` and `state_reason`. */
+      /**
+       * Only back to `ok` (after a re-login or a mistaken limit): clears `limited_until`, `state_reason` and every
+       * node state — or, with `node`, only that node's login state (task 215).
+       */
       state: z.literal('ok'),
+      /** Node name or ULID: `state: ok` applies to this node's login only. */
+      node: NonEmptyString,
     })
     .partial(),
 );

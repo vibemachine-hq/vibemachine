@@ -108,7 +108,8 @@ export class TranscriptService {
     if (this.opts.accounts) {
       for (const e of fresh) {
         for (const ev of e.events) {
-          if (ev.kind === 'limit' || ev.kind === 'error') this.opts.accounts.observe(run, ev as unknown as AgentEvent);
+          if (ev.kind === 'limit' || ev.kind === 'error' || ev.kind === 'result')
+            this.opts.accounts.observe(run, ev as unknown as AgentEvent);
         }
       }
     }
