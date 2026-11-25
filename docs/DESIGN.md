@@ -34,6 +34,8 @@ Expose as CSS custom properties on `.vm-dark` / `.vm-light` (root class chosen f
 | `--red` | `#FF7B72` | `#C22F28` | urgent, failed, limited, destructive |
 | `--gray` | `#8B94A1` | `#5B6371` | backlog, idle, disconnected |
 | `--addBg` / `--delBg` | green/red at 12 % | 10 % | diff lines |
+| `--scrim` | `rgba(5,6,8,.62)` | `rgba(20,23,28,.38)` | dialog / palette backdrop |
+| terminal surface | `#0B0D10` / text `#D7DBE0` | same | terminals and log viewers stay dark in both themes |
 
 Tinted fills: `color-mix(in srgb, <colour> 15%, transparent)` behind text of that colour (pills).
 Colour pairs that must be told apart (done/failed, ok/limited) also differ in lightness or carry an icon/word.
@@ -85,7 +87,46 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `ExplainPanel` | provenance chain global → project → mode → task with the effective value in orange |
 | `KPI` | label, mono 24 px value, sub line |
 | `Segmented` | on_limit policy (wait/fallback/ask), view toggles |
-| `CommandPalette` | Ctrl K: search + actions (`vibem`-like verbs) |
+| `CommandPalette` | Ctrl K: modal over a scrim; groups "Actions" (verb + object, e.g. "Run now · SyncMusic · test") and "Jump to"; ↑↓/↵/Tab hints in the footer |
+| `ProjectTabs` | project header (name, status pill, Pause, Run now ▾) + tabs Controller · Board · Milestones · Runs · Chats · Workbench · Memory · Repos · Automations · Settings |
+| `SubTabs` | small pill tabs inside a page (Workbench Browser/Files/Terminal, prompt-builder modes dev/test/merge) |
+| `SettingsSubNav` | 150–200 px vertical list for settings sections (global and project); active item s3 |
+| `Dialog` | centered card on `--scrim` (dark `rgba(5,6,8,.62)`, light `rgba(20,23,28,.38)`), title + close, primary action bottom-right |
+| `Drawer` | 380 px right panel on s1 for edit forms and logs (MCP edit, job logs, task drawer) |
+| `TemplatePicker` | 3-column grid of template buttons (name + one-line stack); selected = orange border |
+| `MilestoneCard` | key, title, status pill, done/total, segmented progress bar (done green, review yellow, in progress blue, blocked orange), acceptance line, meta |
+| `SegmentedProgress` | 10 px bar split by status colours (milestones, test reports) |
+| `ChatList` / `ChatItem` | 300 px list of manual chats (title, provider · model · age); "New chat" popover with provider segmented, model, effort, node |
+| `MemoryItem` / `MarkdownViewer` | list rows (key, title, superseded pill) + rendered markdown (h1/h2, code, pre, lists) with tags/tasks and export line |
+| `RepoCard` | name, role pill (workspace orange, code blue, reference gray), read-only pill, key/value grid (remote, path, branches, agent branch, push allow green / deny red, integration segmented direct/PR, mirrors per node) |
+| `FileList` / `DiffFile` | changed files with status letter (A green, M teal, D red) and +n; diff card with inline review comment |
+| `ChecksSummary` | per-suite pass/fail/skip lines (mono), used on PR review and run artifacts |
+| `ArtifactThumb` / `Gallery` | checker-placeholder thumbnails with a mono label (name · viewport), large selected preview, "Compare with run #…" |
+| `TestReport` | junit summary: totals, segmented bar, per-suite table, failing test block (red outline, message, filed task link) |
+| `BrowserFrame` | agent-activity banner (orange tint: "Agent is driving · action", Take control / Hand back), browser tabs, back/forward/reload, URL bar, quick-links select, Screenshot, live viewport; footer with stream fps, profile, idle timeout |
+| `FileTree` | mono rows indented 14 px per level, status letter at the right, selected s3; search field on top (names + content) |
+| `CodeViewer` | header (path, modified pill, language · lines · size, Open in chat, Download), line numbers, changed lines tinted orange 10 %, syntax: keywords orange, strings green, functions blue, comments tx3 |
+| `ImageCompare` | toolbar (Fit, 100 %, zoom −/+, Compare side by side), two checkerboard panes with ref labels; the newer pane has an orange border |
+| `TerminalTabs` / `Terminal` | tabs with status dot and `root` pill for root shells; terminal surface is always dark (`#0B0D10`, text `#D7DBE0`) in both themes; reconnect banner (orange tint, spinner, Retry now); status bar (worktree, cols×rows, shortcuts) |
+| `ExtraKeyRow` | phone terminal: two rows of 44 px keys (Esc, Tab, Ctrl (toggle, orange when held), Alt, \|, ~, /, arrows, PgUp/PgDn, Paste) above the system keyboard |
+| `ActivityRow` | time, colour square, type tag, project, text, actor (mono), link (open/diff/undo) — grouped by day |
+| `SearchResult` | type pill + title + meta, snippet with `<mark>` (orange 28 % tint) |
+| `ProposalCard` | controller proposal: orange border, key/value grid (goal, template, milestones, placement, cost), questions with defaults, Approve & create / Adjust / Discard |
+| `TrustedNetworkRow` | CIDR (mono), label, state pill, remove; add row with CIDR + label |
+| `OrderedList` | drag handle ⋮⋮, position number, item, state pill (account order) |
+| `McpRow` | name + kind pill (built-in orange, preinstalled gray, custom blue), transport, per-node status (✓/✕), tools count (allowed), est. tokens coloured by cost (tx2 / yellow / red), modes, enable switch |
+| `SecretPicker` | select showing `{{secret:NAME}}` references; detected secrets in imports get an orange notice "moved to vault" |
+| `PromptOption` | row: label, provenance badge, control (switch / segmented / number); optional "enforced by runtime" gray pill |
+| `PromptBlock` | preview block: mono text with 3 px left border in provenance colour, header "## name · layer · tokens"; dynamic context blocks use a dashed teal border |
+| `VersionRow` | version (mono, bold), description, actor · time, Diff/Revert |
+| `SkillItem` / `SplitEditor` | skill rows with kind pill (built-in gray, custom blue, override orange); editor = raw SKILL.md (frontmatter keys orange) left, rendered preview right, file chips, "Enabled for" checkboxes |
+| `JobRow` | kind tag, title, scope, status pill (queued gray, running blue, succeeded green, failed red, cancelled gray), progress bar + message, attempts, start, Logs/Cancel/Retry |
+| `LogViewer` | dark mono log panel (same surface as Terminal), latest line marked with an orange cursor |
+| `RuleCard` | automation: name, last-result pill, enable switch, WHEN / IF / THEN clauses as bordered chips (keyword in orange micro caps) |
+| `EnvironmentCard` | name (mono), health pill, approval-gate pill, Deploy / Request deploy button, URL, target, last deploy, action |
+| `UndoPreview` | actor + range selects, checklist of changes (kind tag, text, time), conflict notice (yellow tint), "Undo n changes" |
+| `ResourceStack` | 12 px bar: total = track, allocatable = dashed edge, requested = orange 45 %, used = teal; editable numeric cells (reserve, allocatable, per-run max) |
+| `GpuRow` | id + model/driver, expose switch, share segmented (exclusive / shared · max N), VRAM stack, assigned run |
 
 Icons: inline stroke SVG (1.8 stroke, round caps), 16 px in nav, 14 px in buttons; lucide-react is fine as source.
 No emoji in UI.
@@ -121,15 +162,91 @@ No emoji in UI.
 - **Tokens** (`Tokens`): both themes side by side — surfaces, accents, status pills, provenance, mode pills,
   buttons, type scale.
 
-Not drawn yet (build from the same components): Activity page (the dashboard feed full-width with filters),
-Projects list (table: status, current task, last run, today's tokens), Milestones, Chats (Controller layout without
-right panel), Memory (list + markdown viewer), Repos, global Settings (same sub-nav pattern), Search results,
-Login (centered card, password only, shown only outside trusted networks), Global controller (Controller layout,
-scope "global").
-Workbench (SPEC §14.1): project tab + side pane with three sub-tabs — Browser (URL bar, tabs, live view, "take
-control / hand back" toggle, agent-activity indicator), Files (tree + search left, viewer right: code, markdown,
-image viewer with zoom/compare, PDF, diff), Terminal (xterm tabs, node/environment picker, reconnect state). Same
-tokens and components; phone: one sub-tab at a time, terminal with an extra key row (Esc, Tab, Ctrl, arrows).
+Navigation added with the second batch (applies to all screens; the first batch's mockups predate it): the global
+rail/sidebar is Dashboard · Inbox · Activity · Projects · Global controller · Nodes · Accounts · Jobs · Settings;
+project tabs gain **Workbench** and **Automations** (`ProjectTabs`). Dense screens use the 56 px rail.
+
+- **Projects** (`Projects`): counters line, Import archive + New project; status chips + sort; table (name + prio/repos,
+  status, current task, milestone bar, last run, next mode pill, tokens today, template tag). **New project dialog**
+  (Tweak `dialog`): name field with live slug ("folder and repos are created automatically · rename any time"),
+  optional `TemplatePicker` (generic, node-ts, python-uv, rust, android, docs-only), hint to describe it to the
+  global controller instead, Create project.
+- **Projects phone** (`ProjectsPhone`): status chips, one card per project (name, status, tokens, current task,
+  milestone bar), "+ New" in the header, bottom tab bar ("More" leads to Jobs/Settings).
+- **Milestones** (`Milestones`): legend + "+ Milestone"; `MilestoneCard` per milestone, current one with orange
+  border; acceptance and "checked by test run #…" meta; "tasks →" links to the Board filtered by milestone.
+- **Chats** (`Chats`): left `ChatList` with "New chat" popover (provider Claude/Codex, model, effort, node; note
+  that with an active run the chat gets its own worktree `vibem/chat-<n>`); right: chat header (title, provider ·
+  model pill, branch pill, node · tokens, Open in Workbench, Merge changes), transcript with collapsed tool calls,
+  composer with per-message model select.
+- **Memory** (`Memory`): left full-text search + kind chips (State, Decisions, Facts, Run summaries, Notes) and
+  `MemoryItem` list (superseded entries greyed with pill); right `MarkdownViewer` for the ADR with History /
+  Supersede / Edit, tags + linked tasks, export path and "Export now".
+- **Repos** (`Repos`): git-provider line (Gitea URL, machine account, token state, Re-issue token, + Add repo);
+  grid of `RepoCard`s — workspace, code (PR mode), reference (read-only, pinned) — with integration strategy
+  segmented `direct | pull request` per repo.
+- **PR review** (`PRReview`): breadcrumb project / task / PR #, status pills (awaiting review, checks passed);
+  title + branch line; three panes: `FileList`, diff with an inline draft comment, right column with
+  `ChecksSummary` (from the test run), artifact thumbnails, acceptance checklist, review comment, **Approve & merge**
+  (primary) / **Request changes**; note that requested changes go back to the task as notes.
+- **Run · Artifacts** (`RunArtifacts`): run header + run tabs (Transcript · Artifacts · Usage & versions);
+  `TestReport` card, artifacts table (name, kind, size, retention, open), screenshots `Gallery` with a large
+  selected preview and "Compare with run #…" (opens `ImageCompare`).
+- **Workbench · Browser** (`WbBrowser`): `SubTabs` Browser/Files/Terminal, session select (run-shared or project
+  browser), node + memory line, "Pop out beside run"; `BrowserFrame` with the agent-activity banner and **Take
+  control** (becomes **Hand back** while the owner drives); the agent's target element is outlined in orange with an
+  "agent" tag in the live view.
+- **Workbench · Files** (`WbFiles`): repo + ref selects (worktree of a live run with "n uncommitted" pill, branches,
+  commits), Diff vs main; `FileTree` with search; `CodeViewer`; below it the image state: `ImageCompare` of two
+  screenshots side by side (before/after). Markdown, PDF and binary files use the same header pattern.
+- **Workbench · Terminal** (`WbTerminal`): `TerminalTabs` (workspace · node · runtime, run read-only, node shell with
+  `root` pill), terminal in the **reconnecting** state (banner keeps the scrollback promise), right card "New
+  terminal" (kind workspace/run/node, node, environment docker/host, worktree) with the read-only/takeover and
+  audit notes.
+- **Terminal phone** (`TerminalPhone`): back + title + connection pill, session chips, terminal, `ExtraKeyRow`,
+  system keyboard area.
+- **Activity** (`Activity`): live pill; project / actor / time-range selects; type chips (Tasks, Runs, Tests, Inbox,
+  Limits, Nodes, Config & prompts, Deployments, Automations, Jobs); `ActivityRow`s grouped by day with contextual
+  links (config rows link to History with "undo"); Load older (cursor pagination).
+- **Search + palette** (`Search`): large query field with count + latency, type tabs with counts, `SearchResult`
+  list with highlighted snippets, filter card (projects, date). `CommandPalette` overlay (Tweak `palette`).
+- **Global controller** (`GlobalController`): Controller layout with scope `controller:global`; example
+  `ProposalCard` for a new project (goal, template, milestones, placement incl. a not-yet-exposed USB device, cost
+  vs weekly window, questions with defaults); right panel: projects with mode/status pills, counters (inbox, runs,
+  jobs, week), node memory bars, scope note.
+- **Login** (`Login`, `LoginPhone`): centered card (logo, "Sign in", reason "outside a trusted network", password,
+  inline error with remaining attempts, keep-signed-in checkbox, primary button); footer with the client IP and the
+  trusted networks that sign in automatically. Phone: 48 px field, 50 px button, keyboard-friendly.
+- **Settings · General** (`GlobalSettings`): `SettingsSubNav` (General, Models & policy, Limits & budgets, MCP,
+  Skills, Prompt builder, Notifications, Network & security, Git provider, Secrets, Templates, Backups, API tokens,
+  Updates); cards Time (owner timezone, quiet hours, digest, pause auto-resolve during quiet hours), Trusted networks
+  (`TrustedNetworkRow`s + add row, trusted proxies line), Account order (`OrderedList`); Save with change count and a
+  pointer to History.
+- **Settings · MCP** (`MCP`): Import JSON / Check all / + Add server; table of `McpRow`s (built-in `vibem-mcp`,
+  preinstalled servers, a custom http server); inline **Import JSON** panel (pasted snippet, secret-detected notice,
+  "Move secret & import"); **edit drawer**: name, scope, providers, transport segmented stdio/http/sse (stdio shows
+  install kind/package/version, command, args, env instead of URL/headers), URL, headers with `SecretPicker`, tool
+  allowlist chips, default modes, check result with tools exposed and tokens per session, Delete / Save.
+- **Prompt builder** (`PromptBuilder`, project Settings): mode `SubTabs` dev/test/merge, provenance legend,
+  Discard / Save as vN; left: option groups (Testing, Allowed actions, Session) of `PromptOption`s and "Additional
+  instructions" per layer (global, project, mode); right: live preview of `PromptBlock`s with total tokens and the
+  dynamic budget, context-provider block (memory, repo map, code search tokens), `VersionRow` list with Diff/Revert.
+- **Settings · Skills** (`Skills`): kind chips (All, Built-in, Custom, Overrides), `SkillItem` list, `SplitEditor`
+  for the selected skill (override of a built-in: Reset to built-in, Diff vs built-in, Save vN), enabled-for modes.
+- **Jobs** (`Jobs`, `JobsPhone`): status and kind chips; table of `JobRow`s; logs `Drawer` with progress, step
+  message, `LogViewer`, Cancel / Download log and the retry/backoff note. Phone: running job card expanded (Logs /
+  Cancel), failed job card (Logs / Retry), compact rows for the rest.
+- **Automations + Environments** (`Automations`, project tab): `RuleCard`s (redeploy dev after a session, nightly
+  full test, milestone notification), From template / + Rule, execution log table; `EnvironmentCard`s (dev, prod
+  with approval gate) and the "deploys are actions, never prompt text" note.
+- **History & undo** (`History`): entity-type + project selects; version list of the selected entity; diff between
+  two versions with actor/time/event id and **Revert to vN** (creates a new version); `UndoPreview` card for "undo by
+  actor / time range" — conflicting later owner edits stay unchecked with a yellow notice.
+- **Node detail · Resources** (`NodeResources`): node header (arch/cores/RAM/GPU tag, runtimes, `run_user: root`
+  pill, Cordon/Drain) + node tabs (Overview, Resources, Devices & GPUs, Runs, Terminals, Settings); legend; table of
+  `ResourceStack` rows for CPU, Memory, Disk, PIDs with Total, Reserve, Allocatable, Requested, Used, Per-run max
+  (editable cells; a changed cell gets an orange border, Save shows the count); GPU table (`GpuRow`) with the VRAM
+  enforcement note; sessions on the node with requests / limits / used per resource.
 
 ## 6. Behaviour rules
 - Phone width 390 px: no horizontal page scroll; tables and kanban scroll inside their own box.
