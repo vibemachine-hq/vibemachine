@@ -285,6 +285,15 @@ export async function buildApp({
 
   await app.register(
     async (api) => {
+      // Registered vault values never reach stored text (tasks, memory, inbox, summaries…): an agent that read a secret
+      // from its env and wrote it into a task must not publish it to every token of the project (task 246). Exact
+      // values only; the secrets and auth routes take values/passwords by design.
+      api.addHook('preValidation', async (request) => {
+        if (request.body === undefined || request.body === null || typeof request.body !== 'object') return;
+        const route = request.routeOptions.url ?? '';
+        if (route.startsWith('/api/v1/secrets') || route.startsWith('/api/v1/auth/')) return;
+        request.body = redactor.redactValues(request.body);
+      });
       if (authService) {
         const browser = new BrowserGuard({ publicHosts: env.publicHosts, allowedOrigins: env.allowedOrigins });
         await registerAuth(api, authService, tokenService, browser);

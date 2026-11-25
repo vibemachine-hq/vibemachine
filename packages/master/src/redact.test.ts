@@ -75,6 +75,30 @@ describe('Redactor', () => {
   });
 });
 
+describe('Redactor.redactValues (task 246)', () => {
+  it('replaces only registered values of at least 8 characters, no patterns, and keeps untouched input', () => {
+    const r = new Redactor();
+    r.addSecret('long-secret-value');
+    r.addSecret('main');
+    const body = {
+      title: 'x long-secret-value y',
+      tags: ['main', 'long-secret-value'],
+      n: 1,
+      nested: { a: 'sk-ant-api03-abc' },
+    };
+    expect(r.redactValues(body)).toEqual({
+      title: `x ${REDACTED} y`,
+      tags: ['main', REDACTED],
+      n: 1,
+      nested: { a: 'sk-ant-api03-abc' },
+    });
+    expect(body.title).toBe('x long-secret-value y');
+    const clean = { title: 'nothing here', list: ['a'] };
+    expect(r.redactValues(clean)).toBe(clean);
+    expect(new Redactor().redactValues(body)).toBe(body);
+  });
+});
+
 describe('createLogger', () => {
   it('writes redacted JSON lines', () => {
     const lines: string[] = [];

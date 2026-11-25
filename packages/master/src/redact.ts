@@ -80,6 +80,39 @@ export class Redactor {
     return out;
   }
 
+  /**
+   * Replaces only registered exact values of at least `minLength` characters (no patterns, no keys) in every string of
+   * a JSON value — for text that is stored as entered (task bodies, memory, inbox), where pattern matches would mangle
+   * legitimate content and a very short vault value would wipe ordinary words (task 246). Returns the input itself
+   * when nothing matched.
+   */
+  redactValues<T>(input: T, minLength = 8): T {
+    const values = [...this.values].filter((v) => v.length >= minLength);
+    if (values.length === 0) return input;
+    const walk = (v: unknown): unknown => {
+      if (typeof v === 'string') {
+        let out = v;
+        for (const value of values) if (out.includes(value)) out = out.split(value).join(REDACTED);
+        return out;
+      }
+      if (Array.isArray(v)) {
+        const arr = v.map(walk);
+        return arr.some((x, i) => x !== v[i]) ? arr : v;
+      }
+      if (v !== null && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) {
+        let changed = false;
+        const obj: Record<string, unknown> = {};
+        for (const [k, x] of Object.entries(v)) {
+          obj[k] = walk(x);
+          if (obj[k] !== x) changed = true;
+        }
+        return changed ? obj : v;
+      }
+      return v;
+    };
+    return walk(input) as T;
+  }
+
   /** Returns a redacted deep copy; never mutates the input. Handles cycles and Errors. */
   redact<T>(input: T): T {
     return this.walk(input, new WeakMap()) as T;

@@ -450,3 +450,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   password exists; `VIBEM_SETUP_CODE` fixes it for scripted installs/tests (≥ 12 characters, never logged). Matching
   ignores case, spaces and dashes; wrong codes count against the per-IP login limiter. The M4 setup screen needs a
   setup-code field.
+- 2026-11-25 (task 246): registered vault values are **redacted on write** from every API JSON body (tasks, memory,
+  inbox, summaries, configs…) except `/secrets` and `/auth/*`, by one `preValidation` hook — not per service, so new
+  text fields are covered automatically. Exact values only and only values of ≥ 8 characters: pattern redaction (as in
+  logs/events) would mangle legitimate content (git SHAs, example keys in docs tasks), and a very short vault value
+  would wipe ordinary words. Pattern-looking tokens in stored text stay verbatim (they are not known secrets of this
+  master); the event/activity copies keep full pattern redaction.

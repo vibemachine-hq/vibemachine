@@ -542,7 +542,10 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   guard enforces them and confines project/run tokens to their project (403 for other projects). A bearer token takes
   precedence over the session cookie and trusted networks.
 - Secrets vault: AES-256-GCM with a master key from env/docker secret; secrets scoped to projects; injected only
-  into runs that are allowed; redacted from transcripts, logs and events (exact-value + pattern redaction).
+  into runs that are allowed; redacted from transcripts, logs and events (exact-value + pattern redaction). Text
+  written through the API (tasks, memory, inbox, summaries — every JSON body except `/secrets` and `/auth/*`) has
+  registered vault values of ≥ 8 characters replaced by `[REDACTED]` before it is stored (exact values only, no
+  patterns; task 246).
   Master key: `VIBEM_MASTER_KEY` (32 bytes, hex or base64), else `VIBEM_MASTER_KEY_FILE` (docker secret), else
   `<data dir>/master.key` (generated with mode 0600 on first start — back it up with the database). Secret names are
   env var names (`[A-Za-z_][A-Za-z0-9_]{0,127}`); the name is bound into the ciphertext (AAD). With a wrong key the

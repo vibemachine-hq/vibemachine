@@ -190,6 +190,7 @@ describe('event bus redaction (task 18 note from testing session 4)', () => {
 
 describe('/secrets API', () => {
   let app: FastifyInstance;
+  let vault: SecretVault;
   let owner: string;
   let logs: string;
 
@@ -206,7 +207,7 @@ describe('/secrets API', () => {
         },
       }),
     });
-    const vault = new SecretVault({ repos: mdb.repos, key: randomBytes(32), redactor });
+    vault = new SecretVault({ repos: mdb.repos, key: randomBytes(32), redactor });
     const tokens = new TokenService({ repos: mdb.repos });
     owner = tokens.create({ scope: 'owner' }).secret;
     app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger, db: mdb, vault, tokens });
@@ -250,6 +251,31 @@ describe('/secrets API', () => {
     const cg = new TokenService({ repos: mdb.repos }).create({ scope: 'controller:global' }).secret;
     expect((await call('GET', '/secrets', undefined, cg)).statusCode).toBe(403);
     expect((await call('POST', '/secrets', { name: 'X', value: VALUE }, cg)).statusCode).toBe(403);
+  });
+
+  it('replaces registered values in stored text: tasks, their history and search index, memory (task 246)', async () => {
+    await call('POST', '/secrets', { name: 'PROBE_SECRET', value: VALUE });
+    await call('POST', '/secrets', { name: 'SHORT', value: 'main' });
+    const project = (await call('POST', '/projects', { name: 'Alpha' })).json() as { id: string };
+    const task = await call('POST', `/projects/${project.id}/tasks`, {
+      title: `leak ${VALUE} on main`,
+      description: `token=${VALUE}`,
+    });
+    expect(task.statusCode).toBe(201);
+    // Exact values only (≥ 8 characters): the short vault value "main" does not wipe ordinary words.
+    expect(task.json()).toMatchObject({ title: `leak ${REDACTED} on main`, description: `token=${REDACTED}` });
+    const mem = await call('POST', `/projects/${project.id}/memory`, { kind: 'fact', title: 'creds', body: VALUE });
+    expect(mem.statusCode).toBe(201);
+    expect(mem.json().body).toBe(REDACTED);
+    const dump = mdb.sqlite
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map(({ name }) => JSON.stringify(mdb.sqlite.prepare(`SELECT * FROM "${name as string}"`).all()))
+      .join('\n');
+    expect(dump).toContain('on main');
+    expect(dump).not.toContain(VALUE);
+    // The vault itself still takes the value (secrets routes are exempt).
+    expect(vault.reveal('PROBE_SECRET')).toBe(VALUE);
   });
 
   it('keeps the value out of logs and the activity log', async () => {
