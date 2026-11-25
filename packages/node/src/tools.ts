@@ -111,7 +111,7 @@ export class ToolManager {
       const { installed, smoke } = await this.installVersion(name, target, true);
       await this.opts.dataDir.activateTool(name, target);
       this.opts.log?.(`tool ${name}: ${previous ?? 'none'} → ${target}`);
-      const removed = await this.prune(name, target, keep);
+      const removed = await this.prune(name, target, [...keep, ...(previous ? [previous] : [])]);
       return { name, previous, current: target, action: installed ? 'installed' : 'switched', smoke, removed };
     });
   }
@@ -204,17 +204,20 @@ export class ToolManager {
   }
 
   /**
-   * Removes versions beyond `current` + the newest {@link KEEP_PREVIOUS} older ones, except versions in use by live
-   * sessions and `pinned` ones.
+   * Removes older semver versions beyond `current` + the newest {@link KEEP_PREVIOUS} older ones. Never removed
+   * (task 284): versions newer than `current` (a deliberate downgrade keeps the way back), non-semver directories
+   * (the test kit's `mock`, SPEC §17.31), versions in use by live sessions and `keep` (pins, the version that was
+   * current before this change — the rollback target).
    */
-  private async prune(name: string, current: string, pinned: readonly string[]): Promise<string[]> {
+  private async prune(name: string, current: string, keepVersions: readonly string[]): Promise<string[]> {
     const keep = this.opts.keepPrevious ?? KEEP_PREVIOUS;
-    const inUse = new Set([...(this.opts.inUse?.()[name] ?? []), ...pinned]);
-    const others = (await this.versions(name)).filter((v) => v !== current);
-    const older = others.filter((v) => compareVersions(v, current) < 0);
+    const inUse = new Set([...(this.opts.inUse?.()[name] ?? []), ...keepVersions]);
+    const older = (await this.versions(name)).filter(
+      (v) => v !== current && SEMVER.test(v) && SEMVER.test(current) && compareVersions(v, current) < 0,
+    );
     const kept = new Set(keep > 0 ? older.slice(-keep) : []);
     const removed: string[] = [];
-    for (const v of others) {
+    for (const v of older) {
       if (kept.has(v) || inUse.has(v)) continue;
       await rm(join(this.opts.dataDir.path('tools'), name, v), { recursive: true, force: true });
       removed.push(v);

@@ -187,9 +187,38 @@ describe('ToolManager pins (task 280)', () => {
     expect(await data.currentTool('claude')).toBe('1.0.0');
     expect(installs).toEqual(['@anthropic-ai/claude-code@1.0.0', '@anthropic-ai/claude-code@0.9.0']);
     latest = '1.1.0';
-    // keepPrevious 0: 1.0.0 goes, the pinned 0.9.0 stays.
+    // keepPrevious 0: the previous current (1.0.0) stays as the rollback target (task 284), the pinned 0.9.0 too.
+    expect((await tools.update('claude', undefined, ['0.9.0'])).removed).toEqual([]);
+    latest = '1.2.0';
     expect((await tools.update('claude', undefined, ['0.9.0'])).removed).toEqual(['1.0.0']);
-    expect((await tools.list()).find((t) => t.name === 'claude')?.versions).toEqual(['0.9.0', '1.1.0']);
+    expect((await tools.list()).find((t) => t.name === 'claude')?.versions).toEqual(['0.9.0', '1.1.0', '1.2.0']);
+  });
+
+  it('a downgrade keeps newer versions and the previous current; non-semver versions are never pruned (task 284)', async () => {
+    const { installer } = fakeInstaller();
+    const tools = new ToolManager({ dataDir: data, registry: { latest: () => Promise.resolve('0.172.0') }, installer });
+    // The test kit's `mock` as current (SPEC §17.31).
+    await mkdir(join(await data.toolVersionDir('codex', 'mock'), 'bin'), { recursive: true });
+    await data.activateTool('codex', 'mock');
+    expect((await tools.update('codex', '0.171.0')).removed).toEqual([]);
+    expect((await tools.update('codex')).removed).toEqual([]);
+    expect(await tools.update('codex', '0.170.0')).toMatchObject({ current: '0.170.0', removed: [] });
+    expect((await tools.list()).find((t) => t.name === 'codex')?.versions).toEqual([
+      '0.170.0',
+      '0.171.0',
+      '0.172.0',
+      'mock',
+    ]);
+    // The way back is still there.
+    expect(await tools.rollback('codex', '0.172.0')).toMatchObject({ current: '0.172.0', action: 'switched' });
+    for (const v of ['0.173.0', '0.174.0', '0.175.0']) await tools.update('codex', v);
+    // Older semver beyond current + 2 previous go (0.170.0, 0.171.0, 0.172.0); mock stays.
+    expect((await tools.list()).find((t) => t.name === 'codex')?.versions).toEqual([
+      '0.173.0',
+      '0.174.0',
+      '0.175.0',
+      'mock',
+    ]);
   });
 
   it('a run start waits for a running update of the same tool instead of failing busy', async () => {

@@ -1055,7 +1055,7 @@ volume `vibem-node-data` in compose) that holds everything that must change with
 - **Autonomous tool updates** (job `tool_update`): per tool a policy `auto | notify | manual` (default auto for
   claude/codex, notify for MCP servers) and a check interval (default daily). Update = install the new version into
   `tools/<name>/<new>/` → smoke test (`--version`, a no-cost self check; for MCP: start + list tools) → atomically switch
-  `current` → keep the previous N versions for rollback. Running sessions keep the version they started with.
+  `current` → keep the previous N older versions for rollback (plus the version that was current before the change; newer versions after a downgrade and non-semver test-kit versions are never pruned, task 284). Running sessions keep the version they started with.
   Projects may **pin** a tool version (config `tools: {claude: "2.1.325"}`); runs record the version used (§17.7).
   Implemented so far (task 211 part 1, node protocol 8): the node's `ToolManager` (`packages/node/src/tools.ts`) with
   `tools.list|update|rollback` over the node channel, `GET /nodes/:id/tools`, `POST …/tools/:name/update|rollback` and
