@@ -39,6 +39,7 @@ import type {
   MilestoneStatus,
   ModelOverride,
   NodeCapacity,
+  NodeResourceSettings,
   NodeHeartbeat,
   NodeStatus,
   ProjectStatus,
@@ -185,6 +186,10 @@ export const nodes = sqliteTable('nodes', {
   work_windows: json<string[]>('work_windows').notNull(),
   last_heartbeat: json<NodeHeartbeat>('last_heartbeat'),
   vibem_version: text('vibem_version').notNull().default(''),
+  /** Owner-set resource settings (SPEC §4.7.1, task 131). */
+  resources: json<NodeResourceSettings>('resources')
+    .notNull()
+    .default(sql`'{}'`),
   version: ver(),
 });
 

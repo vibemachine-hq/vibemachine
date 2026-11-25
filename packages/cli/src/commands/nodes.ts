@@ -1,6 +1,7 @@
 // Node commands (task 30, API.md "Nodes, devices, accounts"). Joining runs on the node: `vibem-node join`.
 import type { Node } from '@vibem/shared';
-import type { Command } from '../command.js';
+import { UsageError, type Command } from '../command.js';
+import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
 
 /** `5s ago` style age of a heartbeat. */
@@ -10,6 +11,39 @@ function age(at: string | undefined, now = Date.now()): string {
   if (s < 120) return `${s}s ago`;
   if (s < 7200) return `${Math.round(s / 60)}m ago`;
   return `${Math.round(s / 3600)}h ago`;
+}
+
+/** `cpus 3, memory 5120 MB, disk 437 GB, pids 8192` (unknown amounts left out). */
+function amounts(a: { cpus: number | null; memory_mb: number | null; disk_gb: number | null; pids?: number | null }) {
+  const parts = [
+    a.cpus !== null ? `cpus ${a.cpus}` : '',
+    a.memory_mb !== null ? `memory ${a.memory_mb} MB` : '',
+    a.disk_gb !== null ? `disk ${a.disk_gb} GB` : '',
+    a.pids !== undefined && a.pids !== null ? `pids ${a.pids}` : '',
+  ].filter(Boolean);
+  return parts.length ? parts.join(', ') : 'unknown (no heartbeat yet)';
+}
+
+const RESOURCE_KEYS = ['cpus', 'memory_mb', 'disk_gb', 'pids'];
+
+/** `cpus=3,memory_mb=5120` → `{cpus: 3, memory_mb: 5120}`; `key=default` → null (back to the default). */
+function resourceOpt(ctx: Context, name: string): Record<string, number | null> | undefined {
+  const raw = ctx.str(name);
+  if (raw === undefined) return undefined;
+  const out: Record<string, number | null> = {};
+  for (const part of raw
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)) {
+    const [k, v] = part.split('=');
+    if (!k || v === undefined || !RESOURCE_KEYS.includes(k)) {
+      throw new UsageError(`--${name}: expected key=value with keys ${RESOURCE_KEYS.join(', ')}`, ctx.command);
+    }
+    if (v === 'default') out[k] = null;
+    else if (Number.isFinite(Number(v)) && Number(v) >= 0) out[k] = Number(v);
+    else throw new UsageError(`--${name}: ${k} must be a number or "default"`, ctx.command);
+  }
+  return out;
 }
 
 function nodeLine(n: Node): string {
@@ -58,9 +92,70 @@ export const nodeCommands: Command[] = [
           ['disk', hb?.disk ? `${hb.disk.free_mb} of ${hb.disk.total_mb} MB free` : undefined],
           ['temperature', hb?.temperature ?? undefined],
           ['running runs', hb?.running_runs],
+          ['totals', amounts(n.effective_resources.totals)],
+          ['reserve', amounts(n.effective_resources.reserve)],
+          ['allocatable', amounts(n.effective_resources.allocatable)],
+          ['per-run max', amounts(n.effective_resources.limits_per_run_max)],
           ['devices', n.devices.map((d) => `${d.kind} ${d.label || d.id}`)],
         ]),
       );
+    },
+  },
+  {
+    path: ['node', 'set'],
+    summary: 'change node settings: resources (allocatable, reserve, per-run max), labels, taints',
+    args: [{ name: 'node', required: true }],
+    write: true,
+    options: {
+      allocatable: {
+        type: 'string',
+        value: '<k=v,…>',
+        description: 'cpus, memory_mb, disk_gb, pids (=default resets)',
+      },
+      reserve: { type: 'string', value: '<k=v,…>', description: 'kept for the host: cpus, memory_mb, disk_gb' },
+      'per-run-max': { type: 'string', value: '<k=v,…>', description: 'ceiling per run: cpus, memory_mb, disk_gb' },
+      label: {
+        type: 'string',
+        multiple: true,
+        value: '<k=v>',
+        description: 'replace labels (repeatable; "none" clears)',
+      },
+      taint: {
+        type: 'string',
+        multiple: true,
+        value: '<taint>',
+        description: 'replace taints (repeatable; "none" clears)',
+      },
+    },
+    async run(ctx) {
+      const body: Record<string, unknown> = {};
+      const resources: Record<string, unknown> = {};
+      const alloc = resourceOpt(ctx, 'allocatable');
+      const reserve = resourceOpt(ctx, 'reserve');
+      const perRun = resourceOpt(ctx, 'per-run-max');
+      if (alloc) resources.allocatable = alloc;
+      if (reserve) resources.reserve = reserve;
+      if (perRun) resources.limits_per_run_max = perRun;
+      if (Object.keys(resources).length) body.resources = resources;
+      const labels = ctx.strs('label');
+      if (labels.length) {
+        body.labels = Object.fromEntries(
+          labels
+            .filter((l) => l !== 'none')
+            .map((l) => {
+              const i = l.indexOf('=');
+              if (i < 1) throw new UsageError('--label must be key=value', ctx.command);
+              return [l.slice(0, i), l.slice(i + 1)];
+            }),
+        );
+      }
+      const taints = ctx.strs('taint');
+      if (taints.length) body.taints = taints.filter((t) => t !== 'none');
+      if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
+      const n = await ctx.call('patchNode', { params: { id: ctx.arg('node') as string }, body: body as never });
+      ctx.print(n, () => [
+        `${n.name}: allocatable ${amounts(n.effective_resources.allocatable)}; per-run max ${amounts(n.effective_resources.limits_per_run_max)}`,
+      ]);
     },
   },
   {

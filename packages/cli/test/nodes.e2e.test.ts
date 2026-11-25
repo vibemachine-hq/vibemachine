@@ -48,6 +48,31 @@ describe('vibem node', () => {
       const show = await vibem(['node', 'show', 'pi-5']);
       expect(show.out).toContain('status: ready');
       expect(show.out).toContain('ram: 6000 of 8000 MB free');
+      // Task 131: resources (heartbeat has no cpus/disk here: only memory is known) and node set.
+      expect(show.out).toContain('allocatable: memory 5952 MB, pids 8192');
+      const set = await vibem([
+        'node',
+        'set',
+        'pi-5',
+        '--allocatable',
+        'cpus=3,memory_mb=5120',
+        '--per-run-max',
+        'memory_mb=3072',
+        '--label',
+        'gpu=none',
+      ]);
+      expect(set.code, set.err.join('\n')).toBe(0);
+      expect(set.out[0]).toBe(
+        'pi-5: allocatable cpus 3, memory 5120 MB, pids 8192; per-run max cpus 3, memory 3072 MB',
+      );
+      const tooBig = await vibem(['node', 'set', 'pi-5', '--per-run-max', 'memory_mb=9000']);
+      expect(tooBig.code).toBe(1);
+      expect(tooBig.err.join('\n')).toMatch(/exceeds allocatable/);
+      expect((await vibem(['node', 'set', 'pi-5', '--allocatable', 'memory_mb=default'])).out[0]).toMatch(
+        /memory 5952 MB/,
+      );
+      expect((await vibem(['node', 'set', 'pi-5', '--allocatable', 'gpus=1'])).code).toBe(2);
+      expect((await vibem(['node', 'set', 'pi-5'])).code).toBe(2);
       const json = await vibem(['node', 'ls', '--json']);
       expect((JSON.parse(json.out.join('\n')) as { items: { name: string }[] }).items[0]?.name).toBe('pi-5');
       expect((await vibem(['node', 'show', 'nope'])).code).toBe(1);

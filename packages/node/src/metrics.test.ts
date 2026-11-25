@@ -70,6 +70,7 @@ describe('MetricsCollector (task 31)', () => {
     expect(hb).toEqual({
       at: '2026-11-25T10:00:00.000Z',
       cpu: 20,
+      cpus: 2,
       load: [1.5, 1.23, 0.5],
       ram: { total_mb: 8192, free_mb: 2048 },
       disk: { total_mb: 102400, free_mb: 61440 },

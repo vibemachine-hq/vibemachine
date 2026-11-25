@@ -370,3 +370,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the table — currently every OpenAI model — get no estimate (cost 0) rather than a guess. The master now depends on
   `@vibem/agent-adapters` directly (already in the image via the node). `window_ids` stays empty until accounts
   (task 41) track provider limit windows.
+- 2026-11-25 (task 131, split): the node half is done — resource settings on the node (migration 0015), computed
+  `effective_resources`, `PATCH /nodes/:id` (also labels/taints/capacity/work windows, owner or global controller)
+  and `vibem node set`, heartbeat `cpus`, OOM detection in the Docker runtime. Config `resources` as
+  requests/limits per global → project → mode → task, validation against `limits_per_run_max`, the run failure
+  reason `oom` and scheduler accounting moved to a new task (they need the run lifecycle of task 42). Disk totals
+  are the host filesystem of the node's root/workspace; disk quotas stay with task 132.

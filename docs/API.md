@@ -281,7 +281,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
 | GET | /nodes · /nodes/:id | O C(global), R(read own) | `vibem node ls|show` |
-| PATCH | /nodes/:id `{name, labels, taints, capacity, work_windows}` | O | `vibem node set` |
+| PATCH | /nodes/:id `{name, labels, taints, capacity, work_windows, resources: {allocatable, reserve, limits_per_run_max}}` (If-Match; resource keys merged, `null` → default; per-run max ≤ allocatable else 400). Nodes carry `resources` (owner-set) and `effective_resources {totals, reserve, allocatable, limits_per_run_max}` | O CG | `vibem node set <node> [--allocatable cpus=3,memory_mb=5120] [--reserve …] [--per-run-max …] [--label k=v] [--taint t]` |
 | POST | /nodes/:id/cordon · /uncordon · /drain · /update | O | `vibem node cordon …` |
 | POST | /nodes/tokens `{name?, expires_in_s? (60–604800, default 3600)}` → `{token, secret}` (single-use `join` token) | O | `vibem node token create [--name] [--ttl s]` |
 | POST | /nodes/join `{token, name, hello: {proto, vibem_version, arch, capabilities}}` → 201 `{node, token, heartbeat_interval_ms}` (node token returned once; join token used up; an existing name re-registers that node and revokes its old node tokens; bad/used token → 401) | join token (in the body) | on the node: `vibem-node join --master URL --token T [--name N]` (token also `$VIBEM_JOIN_TOKEN`), then `vibem-node run` |

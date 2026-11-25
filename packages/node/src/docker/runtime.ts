@@ -132,7 +132,16 @@ export class DockerRuntime implements Runtime {
     let signal: string | undefined;
     const done = (async (): Promise<RuntimeExit> => {
       const res = await this.engine.json<{ StatusCode: number }>('POST', `/containers/${id}/wait`, undefined, 0);
-      const exit: RuntimeExit = { exitCode: res.StatusCode, killed: killedByUs, ...(signal ? { signal } : {}) };
+      // OOM kill (memory limit = memory+swap): reported so the run fails with reason `oom` (SPEC §4.7.1, task 131).
+      const state = await this.engine
+        .json<{ State?: { OOMKilled?: boolean } }>('GET', `/containers/${id}/json`)
+        .catch(() => undefined);
+      const exit: RuntimeExit = {
+        exitCode: res.StatusCode,
+        killed: killedByUs,
+        ...(signal ? { signal } : {}),
+        ...(state?.State?.OOMKilled ? { oom: true } : {}),
+      };
       await this.engine.json('DELETE', `/containers/${id}?force=1`).catch(() => undefined);
       return exit;
     })();

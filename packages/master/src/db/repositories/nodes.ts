@@ -8,6 +8,7 @@ import type {
   NodeHeartbeat,
   NodeStatus,
 } from '@vibem/shared';
+import { effectiveNodeResources } from '@vibem/shared';
 import { asc, eq } from 'drizzle-orm';
 import { devices, nodes } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
@@ -32,8 +33,8 @@ export interface NodeInput {
   vibem_version?: string;
 }
 
-/** Devices are managed through `DeviceRepository`. */
-export type NodeUpdate = Partial<Omit<Node, 'id' | 'devices'>>;
+/** Devices are managed through `DeviceRepository`; `effective_resources` is computed. */
+export type NodeUpdate = Partial<Omit<Node, 'id' | 'devices' | 'effective_resources'>>;
 
 export interface DeviceInput {
   node_id: string;
@@ -51,10 +52,13 @@ export type DeviceUpdate = Partial<Omit<Device, 'id' | 'node_id'>>;
 type NodeRow = typeof nodes.$inferSelect;
 
 export function nodeRepository({ db, newId }: RepoContext) {
-  const withDevices = (row: NodeRow): Node => ({
+  const toNode = (row: NodeRow, nodeDevices: Device[]): Node => ({
     ...row,
-    devices: db.select().from(devices).where(eq(devices.node_id, row.id)).orderBy(asc(devices.id)).all(),
+    effective_resources: effectiveNodeResources(row.resources, row.last_heartbeat),
+    devices: nodeDevices,
   });
+  const withDevices = (row: NodeRow): Node =>
+    toNode(row, db.select().from(devices).where(eq(devices.node_id, row.id)).orderBy(asc(devices.id)).all());
 
   return {
     create(input: NodeInput): Node {
@@ -74,7 +78,7 @@ export function nodeRepository({ db, newId }: RepoContext) {
         })
         .returning()
         .get();
-      return { ...row, devices: [] };
+      return toNode(row, []);
     },
 
     /** Node with its devices. */
@@ -96,7 +100,7 @@ export function nodeRepository({ db, newId }: RepoContext) {
         list.push(d);
         byNode.set(d.node_id, list);
       }
-      return rows.map((row) => ({ ...row, devices: byNode.get(row.id) ?? [] }));
+      return rows.map((row) => toNode(row, byNode.get(row.id) ?? []));
     },
 
     update(id: string, patch: NodeUpdate): Node | undefined {

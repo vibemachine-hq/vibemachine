@@ -1,0 +1,1 @@
+ALTER TABLE `nodes` ADD `resources` text DEFAULT '{}' NOT NULL;

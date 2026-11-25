@@ -26,7 +26,7 @@ import {
 import { ConfigDocument, ConfigGetQuery, ConfigPatch } from '../schemas/config-doc.js';
 import { GcRequest, Job, JobAccepted, JobListQuery, JobLogLine, JobLogQuery } from '../schemas/job.js';
 import { MilestoneCheck, MilestoneCreate, MilestonePatch, MilestoneView } from '../schemas/milestone.js';
-import { Node } from '../schemas/node.js';
+import { Node, NodePatch } from '../schemas/node.js';
 import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate } from '../schemas/node-protocol.js';
 import { Project, ProjectCreate, ProjectPatch } from '../schemas/project.js';
 import { Repo, RepoCreate, RepoPatch } from '../schemas/repo.js';
@@ -1008,6 +1008,17 @@ export const routes = defineRoutes({
     tags: ['nodes'],
     scopes: [O, CG, R],
     params: NodeParams,
+    response: Node,
+  },
+  patchNode: {
+    method: 'PATCH',
+    path: '/nodes/:id',
+    summary:
+      'Change node settings: labels, taints, capacity, work windows, resources (allocatable/reserve/per-run max)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    body: NodePatch,
     response: Node,
   },
   createNodeJoinToken: {

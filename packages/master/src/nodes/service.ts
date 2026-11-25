@@ -10,8 +10,11 @@ import {
   NODE_JOIN_TOKEN_TTL_S,
   NODE_UNREACHABLE_AFTER_MS,
   NODE_WS_CLOSE,
+  NodeResourceSettings,
   NodeToMasterMessage,
   PROTOCOL_VERSION,
+  effectiveNodeResources,
+  type NodePatch,
   type ApiTokenCreated,
   type Node,
   type NodeHeartbeat,
@@ -23,7 +26,8 @@ import {
 } from '@vibem/shared';
 import type { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
-import { HttpError } from '../errors.js';
+import { checkVersion, HttpError } from '../errors.js';
+import type { NodeUpdate } from '../db/repositories/nodes.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { EventBus } from '../events/index.js';
 
@@ -88,6 +92,57 @@ export class NodeService {
   /** Is the node connected right now (a socket that sent `hello`)? */
   connected(nodeId: string): boolean {
     return this.connections.get(nodeId)?.greeted === true;
+  }
+
+  /**
+   * `PATCH /nodes/:id` (task 131): labels, taints, capacity, work windows, name and resource settings. Resource keys
+   * are merged; a key set to null returns to its default. The per-run ceiling must fit the allocatable budget.
+   */
+  patch(ref: string, input: NodePatch, ifMatch?: number[]): Node {
+    const node = checkVersion(this.load(ref), ifMatch);
+    const patch: NodeUpdate = {};
+    if (input.name !== undefined && input.name !== node.name) {
+      if (this.repos.nodes.getByName(input.name)) throw HttpError.conflict(`node name ${input.name} is taken`);
+      patch.name = input.name;
+    }
+    if (input.labels !== undefined) patch.labels = input.labels;
+    if (input.taints !== undefined) patch.taints = input.taints;
+    if (input.work_windows !== undefined) patch.work_windows = input.work_windows;
+    if (input.capacity !== undefined) patch.capacity = { ...node.capacity, ...input.capacity };
+    if (input.resources !== undefined) {
+      const merged: Record<string, Record<string, number>> = structuredClone(node.resources) as never;
+      for (const section of ['allocatable', 'reserve', 'limits_per_run_max'] as const) {
+        const changes = input.resources[section];
+        if (!changes) continue;
+        const cur = { ...(merged[section] ?? {}) };
+        const allowed =
+          section === 'allocatable' ? ['cpus', 'memory_mb', 'disk_gb', 'pids'] : ['cpus', 'memory_mb', 'disk_gb'];
+        const bad = Object.keys(changes).find((k) => !allowed.includes(k));
+        if (bad) throw HttpError.badRequest(`resources.${section}.${bad} is not a setting (${allowed.join(', ')})`);
+        for (const [k, v] of Object.entries(changes)) {
+          if (v === null) delete cur[k];
+          else cur[k] = v;
+        }
+        if (Object.keys(cur).length > 0) merged[section] = cur;
+        else delete merged[section];
+      }
+      const parsed = NodeResourceSettings.strict().safeParse(merged);
+      if (!parsed.success) {
+        throw HttpError.badRequest('invalid resource settings', {
+          issues: parsed.error.issues.map((i) => ({ path: ['resources', ...i.path].join('.'), message: i.message })),
+        });
+      }
+      const eff = effectiveNodeResources(parsed.data, node.last_heartbeat);
+      for (const k of ['cpus', 'memory_mb', 'disk_gb'] as const) {
+        const max = eff.limits_per_run_max[k];
+        const alloc = eff.allocatable[k];
+        if (max !== null && alloc !== null && max > alloc) {
+          throw HttpError.badRequest(`limits_per_run_max.${k} (${max}) exceeds allocatable.${k} (${alloc})`);
+        }
+      }
+      patch.resources = parsed.data;
+    }
+    return this.repos.nodes.update(node.id, patch) ?? node;
   }
 
   /** Creates a single-use join token (`join` scope, 1 h by default). */

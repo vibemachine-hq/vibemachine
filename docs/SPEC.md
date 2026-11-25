@@ -282,6 +282,9 @@ allocatable:                 # node settings; defaults = totals minus a host res
 limits_per_run_max: { cpus: 2, memory_mb: 3072, disk_gb: 30 }   # hard ceiling for any single run on the node
 reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 }               # used to compute default allocatable
 ```
+- Implemented (task 131): owner overrides live in the node's `resources`; `effective_resources` fills the rest
+  (totals from the heartbeat: `cpus`, `ram.total_mb`, `disk.total_mb`; reserve default 1 CPU / 2048 MB / 20 GB;
+  pids default 8192; per-run max default = allocatable). The Docker runtime reports OOM kills (`exit.oom`).
 - Every run/controller/chat has **requests** (what the scheduler reserves) and **limits** (what Docker enforces),
   from config `resources` (global → project → mode → task). Missing `requests` = `limits`.
 - **CPU**: `--cpus` (CFS quota) = limit; optional `cpuset` pinning per node. **Memory**: `--memory` = limit,

@@ -83,6 +83,13 @@ describe.skipIf(!enabled)('DockerRuntime against Docker (task 36)', () => {
     expect(Date.now() - t0).toBeGreaterThanOrEqual(900);
   }, 60_000);
 
+  it('a process above the memory limit is OOM-killed and reported as oom (task 131)', async () => {
+    const h = await rt.start(base('O', ['sh', '-c', 'x=$(head -c 200000000 /dev/zero | tr "\\0" a); echo ${#x}']));
+    const exit = await h.wait();
+    expect(exit.oom, JSON.stringify(exit)).toBe(true);
+    expect(exit.exitCode).not.toBe(0);
+  }, 60_000);
+
   it('reapOrphans removes managed run containers of inactive runs (node restart)', async () => {
     const keep = await rt.start(base('D', ['sleep', '30']));
     const orphan = await rt.start(base('E', ['sleep', '30']));

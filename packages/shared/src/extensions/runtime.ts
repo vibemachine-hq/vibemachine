@@ -58,6 +58,8 @@ export interface RuntimeExit {
   signal?: string;
   /** Killed after the grace period of `stop`. */
   killed: boolean;
+  /** Killed by the kernel for exceeding the memory limit (run failure reason `oom`). */
+  oom?: boolean;
 }
 
 export interface RuntimeHandle {

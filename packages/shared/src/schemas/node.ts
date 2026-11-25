@@ -30,6 +30,8 @@ export const NodeHeartbeat = named(
     at: Timestamp.optional(),
     cpu: z.number().optional(),
     load: z.array(z.number()).optional(),
+    /** CPU cores of the node (task 131). */
+    cpus: z.number().optional(),
     ram: z.object({ total_mb: z.number(), free_mb: z.number() }).optional(),
     disk: z.object({ total_mb: z.number(), free_mb: z.number() }).optional(),
     temperature: z.number().nullable().optional(),
@@ -41,6 +43,94 @@ export const NodeHeartbeat = named(
   }),
 );
 export type NodeHeartbeat = z.infer<typeof NodeHeartbeat>;
+
+// ── Resources (SPEC §4.7.1, task 131) ─────────────────────────────────────
+
+const cpusAmount = z.number().positive().max(1024);
+const mbAmount = z
+  .int()
+  .min(64)
+  .max(16 * 1024 * 1024);
+const gbAmount = z
+  .number()
+  .positive()
+  .max(1024 * 1024);
+/** Owner-set resource settings of a node; unset keys use the defaults (`effective_resources`). */
+export const NodeResourceSettings = named(
+  'NodeResourceSettings',
+  z.object({
+    /** What VibeMachine may use on the node (default: detected totals minus `reserve`). */
+    allocatable: z
+      .object({ cpus: cpusAmount, memory_mb: mbAmount, disk_gb: gbAmount, pids: z.int().min(64).max(4_194_304) })
+      .partial()
+      .optional(),
+    /** Kept for the host (default 1 CPU, 2048 MB, 20 GB). */
+    reserve: z
+      .object({ cpus: z.number().min(0).max(1024), memory_mb: z.int().min(0), disk_gb: z.number().min(0) })
+      .partial()
+      .optional(),
+    /** Hard ceiling for any single run (default: allocatable). */
+    limits_per_run_max: z.object({ cpus: cpusAmount, memory_mb: mbAmount, disk_gb: gbAmount }).partial().optional(),
+  }),
+);
+export type NodeResourceSettings = z.infer<typeof NodeResourceSettings>;
+
+const Amounts = z.object({
+  cpus: z.number().nullable(),
+  memory_mb: z.number().nullable(),
+  disk_gb: z.number().nullable(),
+  pids: z.number().nullable(),
+});
+/** Effective resources: detected totals (last heartbeat), reserve, allocatable and the per-run ceiling. */
+export const NodeEffectiveResources = named(
+  'NodeEffectiveResources',
+  z.object({
+    totals: Amounts,
+    reserve: Amounts.omit({ pids: true }),
+    allocatable: Amounts,
+    limits_per_run_max: Amounts.omit({ pids: true }),
+  }),
+);
+export type NodeEffectiveResources = z.infer<typeof NodeEffectiveResources>;
+
+export const NODE_RESERVE_DEFAULT = { cpus: 1, memory_mb: 2048, disk_gb: 20 } as const;
+export const NODE_PIDS_DEFAULT = 8192;
+
+/** Effective resources of a node from its settings and last heartbeat (`cpus`, `ram`, `disk` totals). */
+export function effectiveNodeResources(
+  settings: NodeResourceSettings,
+  heartbeat: { cpus?: number | undefined; ram?: { total_mb: number }; disk?: { total_mb: number } } | null,
+): NodeEffectiveResources {
+  const totals = {
+    cpus: heartbeat?.cpus ?? null,
+    memory_mb: heartbeat?.ram ? Math.round(heartbeat.ram.total_mb) : null,
+    disk_gb: heartbeat?.disk ? Math.round((heartbeat.disk.total_mb / 1024) * 10) / 10 : null,
+    pids: null,
+  };
+  const reserve = {
+    cpus: settings.reserve?.cpus ?? NODE_RESERVE_DEFAULT.cpus,
+    memory_mb: settings.reserve?.memory_mb ?? NODE_RESERVE_DEFAULT.memory_mb,
+    disk_gb: settings.reserve?.disk_gb ?? NODE_RESERVE_DEFAULT.disk_gb,
+  };
+  const minus = (total: number | null, r: number, min: number) =>
+    total === null ? null : Math.max(min, Math.round((total - r) * 10) / 10);
+  const allocatable = {
+    cpus: settings.allocatable?.cpus ?? minus(totals.cpus, reserve.cpus, 0.5),
+    memory_mb: settings.allocatable?.memory_mb ?? minus(totals.memory_mb, reserve.memory_mb, 256),
+    disk_gb: settings.allocatable?.disk_gb ?? minus(totals.disk_gb, reserve.disk_gb, 1),
+    pids: settings.allocatable?.pids ?? NODE_PIDS_DEFAULT,
+  };
+  return {
+    totals,
+    reserve,
+    allocatable,
+    limits_per_run_max: {
+      cpus: settings.limits_per_run_max?.cpus ?? allocatable.cpus,
+      memory_mb: settings.limits_per_run_max?.memory_mb ?? allocatable.memory_mb,
+      disk_gb: settings.limits_per_run_max?.disk_gb ?? allocatable.disk_gb,
+    },
+  };
+}
 
 export const Node = named(
   'Node',
@@ -59,6 +149,10 @@ export const Node = named(
     last_heartbeat: NodeHeartbeat.nullable(),
     /** VibeMachine software version of the node agent (the entity `version` is the concurrency counter). */
     vibem_version: z.string(),
+    /** Owner-set resource settings (SPEC §4.7.1). */
+    resources: NodeResourceSettings,
+    /** Effective resources (computed from `resources` and the last heartbeat). */
+    effective_resources: NodeEffectiveResources,
     devices: z.array(Device),
   }),
   'A machine that executes runs (SPEC §4.7)',
@@ -75,6 +169,12 @@ export const NodePatch = named(
       taints: z.array(z.string()),
       capacity: NodeCapacity.partial(),
       work_windows: z.array(z.string()),
+      /** Merged into the stored settings; a key set to null returns to its default. */
+      resources: z.object({
+        allocatable: z.record(z.string(), z.number().nullable()).optional(),
+        reserve: z.record(z.string(), z.number().nullable()).optional(),
+        limits_per_run_max: z.record(z.string(), z.number().nullable()).optional(),
+      }),
     })
     .partial(),
 );

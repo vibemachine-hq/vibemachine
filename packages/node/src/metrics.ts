@@ -117,6 +117,7 @@ export class MetricsCollector {
     const hb: NodeHeartbeat = {
       at: new Date(now).toISOString(),
       cpu: this.cpuPercent(load),
+      cpus: this.probe.cpuTimes().length,
       load,
       ram: { total_mb: Math.round(mem.total / MB), free_mb: Math.round(mem.free / MB) },
       temperature,
