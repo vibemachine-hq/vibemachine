@@ -33,7 +33,9 @@ function toRecord(row: typeof projects.$inferSelect): ProjectRecord {
   return rest;
 }
 
-export function projectRepository({ db, newId, now }: RepoContext) {
+export function projectRepository({ db, newId, now, history }: RepoContext) {
+  const record = (p: ProjectRecord, op: 'create' | 'update' | 'delete', version = p.version) =>
+    history?.({ entity: 'project', entity_id: p.id, project_id: p.id, version, op, data: p });
   return {
     create(input: ProjectInput): ProjectRecord {
       return db.transaction((tx) => {
@@ -67,7 +69,9 @@ export function projectRepository({ db, newId, now }: RepoContext) {
           })
           .returning()
           .get();
-        return toRecord(row);
+        const project = toRecord(row);
+        record(project, 'create');
+        return project;
       });
     },
 
@@ -111,11 +115,16 @@ export function projectRepository({ db, newId, now }: RepoContext) {
         .where(eq(projects.id, id))
         .returning()
         .get();
-      return row && toRecord(row);
+      if (!row) return undefined;
+      const project = toRecord(row);
+      record(project, 'update');
+      return project;
     },
 
     /** Deletes the project and (FK cascade) its repos, milestones, tasks, runs, inbox items, memory, prompts. */
     delete(id: string): boolean {
+      const project = this.get(id);
+      if (project) record(project, 'delete', project.version + 1);
       return db.delete(projects).where(eq(projects.id, id)).run().changes > 0;
     },
   };

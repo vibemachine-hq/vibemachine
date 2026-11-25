@@ -17,6 +17,7 @@ import Fastify, {
 } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import { registerActivityRoutes } from './api/activity.js';
+import { registerHistoryRoutes } from './api/history.js';
 import { registerProjectRoutes } from './api/projects.js';
 import { registerSecretRoutes } from './api/secrets.js';
 import { registerTaskRoutes } from './api/tasks.js';
@@ -29,6 +30,7 @@ import { HttpError, installErrorHandlers } from './errors.js';
 import type { ExtensionRegistry } from '@vibem/shared';
 import { registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import type { GitProvider } from './git/index.js';
+import { HistoryService } from './history/index.js';
 import { ProjectService } from './projects/index.js';
 import {
   correlationFromHeaders,
@@ -175,7 +177,12 @@ export async function buildApp({
       if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService, bus);
       if (db) registerActivityRoutes(api, { repos: db.repos });
       if (db && projectService) registerProjectRoutes(api, { repos: db.repos }, projectService);
-      if (db) registerTaskRoutes(api, { repos: db.repos }, new TaskService({ db, ...(bus ? { events: bus } : {}) }));
+      if (db) {
+        const taskService = new TaskService({ db, ...(bus ? { events: bus } : {}) });
+        registerTaskRoutes(api, { repos: db.repos }, taskService);
+        const history = new HistoryService({ db, tasks: taskService, ...(bus ? { events: bus } : {}) });
+        registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
+      }
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
       api.get('/health', async (): Promise<Health> => ({

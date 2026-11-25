@@ -204,3 +204,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   are served at `/api/v1/metrics` (owner/trusted or global controller token — Prometheus supports bearer tokens)
   by a small built-in Prometheus text writer instead of `prom-client`, keeping the image under its size budget; no
   OpenTelemetry SDK yet — only W3C `traceparent` ids, compatible with a later OTel exporter.
+- 2026-11-25 (task 170): entity history is written by the repositories (`entity_history`, migration 0006) on every
+  insert/update/delete of tasks, projects, milestones and the global config — so side-effect changes (a deleted
+  dependency, a cascaded status) get versions too — with the actor from the correlation context (`system` outside
+  requests). Prompts keep their own `prompt_versions`; skills/MCP/automations/environments join when they exist.
+  Revert restores the entity's editable fields (tasks: also status, attempts, handoff, …; references to deleted
+  tasks/milestones are dropped) as a new version; deleted entities cannot be reverted (409). Undo goes back to the
+  version before the actor's first change in the range, deletes tasks/milestones the actor created, and skips
+  entities changed by someone else afterwards or deleted; it previews by default. Retention: `history.purge()`
+  exists; the configurable schedule arrives with the config API (task 17) and jobs (task 172).

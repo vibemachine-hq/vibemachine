@@ -7,6 +7,7 @@ import type { Principal } from '../auth/routes.js';
 import type { Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import { annotate } from '../observability/context.js';
+import { actorOf } from './actor.js';
 
 export { checkVersion };
 
@@ -156,6 +157,7 @@ export function registerRoute<R extends RouteDef>(
 
 /** Adds the caller's and target's entity ids to the correlation context (logs, events; SPEC §17.9). */
 function annotateRequest(principal: Principal | null, target: AccessTarget): void {
+  if (principal) annotate({ actor: actorOf(principal) });
   const grant = principal?.grant;
   if (grant?.kind === 'run') annotate({ run_id: grant.run, project_id: grant.project });
   if (grant?.kind === 'node') annotate({ node_id: grant.node });

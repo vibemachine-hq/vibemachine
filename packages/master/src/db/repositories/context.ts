@@ -8,7 +8,20 @@ export interface RepoContext {
   newId: IdGenerator;
   /** Current time as a UTC ISO string. */
   now: () => string;
+  /** Who is making the change (entity history, SPEC §17.18); default `system`. */
+  actor?: () => string;
+  /** Records an entity version (set by `createRepositories`; absent in isolated repository tests). */
+  history?: HistoryRecorder;
 }
+
+export type HistoryRecorder = (input: {
+  entity: 'task' | 'project' | 'milestone' | 'config';
+  entity_id: string;
+  project_id?: string | null;
+  version: number;
+  op: 'create' | 'update' | 'delete';
+  data: object;
+}) => void;
 
 /** Drops keys whose value is `undefined`, so partial patches only touch the given columns. */
 export function defined<T extends object>(obj: T): Partial<T> {

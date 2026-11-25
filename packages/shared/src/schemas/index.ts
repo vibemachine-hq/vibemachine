@@ -17,3 +17,4 @@ export * from './prompt.js';
 export * from './event.js';
 export * from './token.js';
 export * from './misc.js';
+export * from './history.js';

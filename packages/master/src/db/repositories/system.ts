@@ -13,7 +13,7 @@ export interface StoredConfig {
 }
 
 /** The global config document (single row). Validation against the config schema is the caller's job. */
-export function configRepository({ db, now }: RepoContext) {
+export function configRepository({ db, now, history }: RepoContext) {
   return {
     get(): StoredConfig | undefined {
       return db
@@ -25,12 +25,20 @@ export function configRepository({ db, now }: RepoContext) {
 
     put(data: JsonObject): StoredConfig {
       const updated_at = now();
-      return db
+      const stored = db
         .insert(config)
         .values({ id: CONFIG_ROW_ID, data, updated_at })
         .onConflictDoUpdate({ target: config.id, set: { data, updated_at, ...bump() } })
         .returning({ data: config.data, updated_at: config.updated_at, version: config.version })
         .get();
+      history?.({
+        entity: 'config',
+        entity_id: 'global',
+        version: stored.version,
+        op: stored.version === 1 ? 'create' : 'update',
+        data: stored,
+      });
+      return stored;
     },
   };
 }

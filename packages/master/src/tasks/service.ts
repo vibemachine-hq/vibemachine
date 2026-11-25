@@ -18,7 +18,8 @@ import { checkVersion, HttpError } from '../errors.js';
 import { annotate } from '../observability/context.js';
 import type { EventBus } from '../events/bus.js';
 
-type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | 'inbox'>;
+type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | 'inbox'> &
+  Partial<Pick<Repositories, 'history'>>;
 
 export interface TaskServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Repos };
@@ -231,7 +232,7 @@ export class TaskService {
       for (const child of this.repos.tasks.children(task.id)) this.repos.tasks.update(child.id, { parent_id: null });
       this.repos.tasks.delete(task.id);
     });
-    this.opts.events?.publish({
+    const deleted = this.opts.events?.publish({
       type: 'task.deleted',
       project_id: task.project_id,
       actor: who.actor,
@@ -239,6 +240,7 @@ export class TaskService {
       task_id: task.id,
       data: { id: task.id, key: task.key },
     });
+    if (deleted) this.repos.history?.linkEvent('task', task.id, deleted.seq);
   }
 
   /** Status action (SPEC §4.3). Throws 403 for actions the caller's role may not take, 409 for illegal moves. */
@@ -607,7 +609,7 @@ export class TaskService {
     summary: string,
     extra = {},
   ): void {
-    this.opts.events?.publish({
+    const event = this.opts.events?.publish({
       type,
       project_id: task.project_id,
       actor: who.actor,
@@ -615,6 +617,7 @@ export class TaskService {
       task_id: task.id,
       data: { task, ...extra },
     });
+    if (event) this.repos.history?.linkEvent('task', task.id, event.seq);
   }
 }
 

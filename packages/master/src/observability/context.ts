@@ -20,6 +20,8 @@ export interface Correlation {
   task_id?: string;
   run_id?: string;
   node_id?: string;
+  /** Who acts (`owner`, `controller:<id>`, `run:<id>`, …): entity history and audit (SPEC §17.18). */
+  actor?: string;
 }
 
 const storage = new AsyncLocalStorage<Correlation>();
@@ -35,7 +37,7 @@ export function withCorrelation<T>(ctx: Correlation, fn: () => T): T {
 }
 
 /** Adds entity ids to the current context (first writer wins for each field; undefined values are ignored). */
-export function annotate(fields: Pick<Correlation, 'project_id' | 'task_id' | 'run_id' | 'node_id'>): void {
+export function annotate(fields: Pick<Correlation, 'project_id' | 'task_id' | 'run_id' | 'node_id' | 'actor'>): void {
   const store = storage.getStore();
   if (!store) return;
   for (const [k, v] of Object.entries(fields) as [keyof Correlation, string | undefined][]) {

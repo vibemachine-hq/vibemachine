@@ -4,6 +4,15 @@ import { AuthMe, AuthPasswordBody } from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, Ulid } from '../schemas/common.js';
 import { described } from '../schemas/registry.js';
 import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
+import {
+  HistoryDiff,
+  HistoryDiffQuery,
+  HistoryEntry,
+  HistoryQuery,
+  HistoryRevert,
+  HistoryUndo,
+  HistoryUndoResult,
+} from '../schemas/history.js';
 import { InboxAnswerRequest, InboxCreate, InboxItem, InboxListQuery } from '../schemas/inbox.js';
 import {
   Memory,
@@ -531,6 +540,44 @@ export const routes = defineRoutes({
     scopes: [O, C],
     query: ActivityListQuery,
     response: listOf(ActivityEvent),
+  },
+
+  // ── History (SPEC §17.18) ─────────────────────────────────────────────────
+  listHistory: {
+    method: 'GET',
+    path: '/history',
+    summary: 'Versions of an entity, newest first',
+    tags: ['history'],
+    scopes: [O, C],
+    query: HistoryQuery,
+    response: listOf(HistoryEntry),
+  },
+  diffHistory: {
+    method: 'GET',
+    path: '/history/diff',
+    summary: 'Field diff between two versions of an entity',
+    tags: ['history'],
+    scopes: [O, C],
+    query: HistoryDiffQuery,
+    response: HistoryDiff,
+  },
+  revertHistory: {
+    method: 'POST',
+    path: '/history/revert',
+    summary: 'Restore an entity to an earlier version (as a new version)',
+    tags: ['history'],
+    scopes: [O, C],
+    body: HistoryRevert,
+    response: HistoryEntry,
+  },
+  undoHistory: {
+    method: 'POST',
+    path: '/history/undo',
+    summary: "Undo an actor's changes in a time range (preview by default)",
+    tags: ['history'],
+    scopes: [O, CG],
+    body: HistoryUndo,
+    response: HistoryUndoResult,
   },
 
   // ── Memory ────────────────────────────────────────────────────────────────

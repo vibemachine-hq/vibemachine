@@ -491,3 +491,30 @@ export const outboxCursors = sqliteTable('outbox_cursors', {
   seq: integer('seq').notNull(),
   updated_at: text('updated_at').notNull(),
 });
+
+/**
+ * SPEC §17.18 entity history: every version of tasks, projects, milestones and the global config, written by the
+ * repositories in the same transaction as the change. `data` is the full entity after the change (before it, for
+ * `delete`); `actor` comes from the request's correlation context.
+ */
+export const entityHistory = sqliteTable(
+  'entity_history',
+  {
+    seq: integer('seq').primaryKey({ autoIncrement: true }),
+    entity: text('entity').notNull(),
+    entity_id: text('entity_id').notNull(),
+    // No FK: history outlives deleted entities.
+    project_id: text('project_id'),
+    version: integer('version').notNull(),
+    op: text('op').$type<'create' | 'update' | 'delete'>().notNull(),
+    data: json<JsonObject>('data').notNull(),
+    actor: text('actor').notNull(),
+    event_seq: integer('event_seq'),
+    at: text('at').notNull(),
+  },
+  (t) => [
+    index('history_entity_idx').on(t.entity, t.entity_id, t.seq),
+    index('history_actor_idx').on(t.actor, t.at),
+    index('history_at_idx').on(t.at),
+  ],
+);

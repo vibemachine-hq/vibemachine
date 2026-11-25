@@ -52,7 +52,9 @@ function toTask(row: typeof tasks.$inferSelect): Task {
   return rest;
 }
 
-export function taskRepository({ db, newId, now }: RepoContext) {
+export function taskRepository({ db, newId, now, history }: RepoContext) {
+  const record = (task: Task, op: 'create' | 'update' | 'delete', version = task.version) =>
+    history?.({ entity: 'task', entity_id: task.id, project_id: task.project_id, version, op, data: task });
   return {
     /**
      * Creates a task and allocates its key atomically: the project's `task_counter` is incremented in the same
@@ -104,7 +106,9 @@ export function taskRepository({ db, newId, now }: RepoContext) {
           })
           .returning()
           .get();
-        return toTask(row);
+        const task = toTask(row);
+        record(task, 'create');
+        return task;
       });
     },
 
@@ -162,7 +166,10 @@ export function taskRepository({ db, newId, now }: RepoContext) {
         .where(eq(tasks.id, id))
         .returning()
         .get();
-      return row && toTask(row);
+      if (!row) return undefined;
+      const task = toTask(row);
+      record(task, 'update');
+      return task;
     },
 
     /** Task counts per status over all projects (metrics). */
@@ -191,6 +198,9 @@ export function taskRepository({ db, newId, now }: RepoContext) {
 
     /** Subtasks keep existing with `parent_id = null`. The key number is not reused. */
     delete(id: string): boolean {
+      const task = this.get(id);
+      if (!task) return false;
+      record(task, 'delete', task.version + 1);
       return db.delete(tasks).where(eq(tasks.id, id)).run().changes > 0;
     },
   };

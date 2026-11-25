@@ -1,0 +1,94 @@
+/** SPEC §17.18 entity history, revert and undo. */
+import { z } from 'zod';
+import { JsonObject, NonEmptyString, Timestamp, Version } from './common.js';
+import { named } from './registry.js';
+
+export const HISTORY_ENTITIES = ['task', 'project', 'milestone', 'config'] as const;
+export const HistoryEntity = named('HistoryEntity', z.enum(HISTORY_ENTITIES));
+export type HistoryEntity = z.infer<typeof HistoryEntity>;
+
+export const HistoryEntry = named(
+  'HistoryEntry',
+  z.object({
+    seq: z.int().min(1),
+    entity: HistoryEntity,
+    entity_id: z.string(),
+    project_id: z.string().nullable(),
+    version: Version,
+    op: z.enum(['create', 'update', 'delete']),
+    /** The entity after the change (before it for `delete`). */
+    data: JsonObject,
+    actor: z.string(),
+    /** Activity event that announced the change, when there was one. */
+    event_seq: z.int().nullable(),
+    at: Timestamp,
+  }),
+  'One version of an entity (SPEC §17.18)',
+);
+export type HistoryEntry = z.infer<typeof HistoryEntry>;
+
+/** `GET /history?entity=task&id=SM-12` — `id` takes what the entity's own routes take (ULID, task key, slug). */
+export const HistoryQuery = z.object({
+  entity: HistoryEntity,
+  id: NonEmptyString,
+  limit: z.coerce.number().int().min(1).max(500).optional(),
+});
+
+export const HistoryDiffQuery = z.object({
+  entity: HistoryEntity,
+  id: NonEmptyString,
+  from: z.coerce.number().int().min(1),
+  to: z.coerce.number().int().min(1),
+});
+
+export const HistoryDiff = named(
+  'HistoryDiff',
+  z.object({
+    from: Version,
+    to: Version,
+    /** Changed top-level fields (bookkeeping fields `version`/`updated_at` omitted). */
+    changes: z.array(z.object({ field: z.string(), from: z.unknown(), to: z.unknown() })),
+  }),
+);
+export type HistoryDiff = z.infer<typeof HistoryDiff>;
+
+export const HistoryRevert = named(
+  'HistoryRevert',
+  z.object({ entity: HistoryEntity, id: NonEmptyString, version: Version }),
+  'Restore an entity to an earlier version (applied as a new version)',
+);
+export type HistoryRevert = z.infer<typeof HistoryRevert>;
+
+export const HistoryUndo = named(
+  'HistoryUndo',
+  z.object({
+    /** `controller:<id>`, `run:<id>`, `owner`, … as shown in history entries. */
+    actor: NonEmptyString,
+    since: Timestamp,
+    until: Timestamp.optional(),
+    /** Preview only (default true): the plan is returned, nothing changes. */
+    dry_run: z.boolean().optional(),
+  }),
+  "Undo an actor's changes in a time range (SPEC §17.18)",
+);
+export type HistoryUndo = z.infer<typeof HistoryUndo>;
+
+export const HistoryUndoResult = named(
+  'HistoryUndoResult',
+  z.object({
+    dry_run: z.boolean(),
+    items: z.array(
+      z.object({
+        entity: HistoryEntity,
+        entity_id: z.string(),
+        /** `revert` to `to_version`, `delete` (the actor created it) or `skip` (see `reason`). */
+        action: z.enum(['revert', 'delete', 'skip']),
+        to_version: Version.optional(),
+        reason: z.string().optional(),
+        /** Whether it was applied (always false for dry runs and skips). */
+        applied: z.boolean(),
+      }),
+    ),
+  }),
+);
+export type HistoryUndoResult = z.infer<typeof HistoryUndoResult>;

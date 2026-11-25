@@ -1,0 +1,125 @@
+import type { JsonObject } from '@vibem/shared';
+import { and, asc, desc, eq, gte, isNull, lt, lte } from 'drizzle-orm';
+import { entityHistory } from '../schema.js';
+import type { RepoContext } from './context.js';
+
+/** Entities with history (SPEC §17.18); more join as their APIs land (prompts, skills, MCP, automations, …). */
+export type HistoryEntity = 'task' | 'project' | 'milestone' | 'config';
+export type HistoryOp = 'create' | 'update' | 'delete';
+
+export interface HistoryRecord {
+  seq: number;
+  entity: HistoryEntity;
+  entity_id: string;
+  project_id: string | null;
+  version: number;
+  op: HistoryOp;
+  data: JsonObject;
+  actor: string;
+  event_seq: number | null;
+  at: string;
+}
+
+export interface HistoryInput {
+  entity: HistoryEntity;
+  entity_id: string;
+  project_id?: string | null;
+  version: number;
+  op: HistoryOp;
+  data: object;
+}
+
+/** Entity history (SPEC §17.18). `actor` defaults to the context's actor (the request's caller, else `system`). */
+export function historyRepository({ db, now, actor }: RepoContext & { actor?: () => string }) {
+  return {
+    record(input: HistoryInput): void {
+      db.insert(entityHistory)
+        .values({
+          entity: input.entity,
+          entity_id: input.entity_id,
+          project_id: input.project_id ?? null,
+          version: input.version,
+          op: input.op,
+          data: JSON.parse(JSON.stringify(input.data)) as JsonObject,
+          actor: actor?.() ?? 'system',
+          event_seq: null,
+          at: now(),
+        })
+        .run();
+    },
+
+    /** Versions of one entity, newest first. */
+    list(entity: HistoryEntity, entityId: string, limit = 100): HistoryRecord[] {
+      return db
+        .select()
+        .from(entityHistory)
+        .where(and(eq(entityHistory.entity, entity), eq(entityHistory.entity_id, entityId)))
+        .orderBy(desc(entityHistory.seq))
+        .limit(limit)
+        .all() as HistoryRecord[];
+    },
+
+    /** The newest record of a version (a version number repeats only after a delete + recreate, which ids prevent). */
+    get(entity: HistoryEntity, entityId: string, version: number): HistoryRecord | undefined {
+      return db
+        .select()
+        .from(entityHistory)
+        .where(
+          and(
+            eq(entityHistory.entity, entity),
+            eq(entityHistory.entity_id, entityId),
+            eq(entityHistory.version, version),
+          ),
+        )
+        .orderBy(desc(entityHistory.seq))
+        .get() as HistoryRecord | undefined;
+    },
+
+    /** Records written by `actor` in [since, until], oldest first. */
+    byActor(actorName: string, since: string, until?: string): HistoryRecord[] {
+      return db
+        .select()
+        .from(entityHistory)
+        .where(
+          and(
+            eq(entityHistory.actor, actorName),
+            gte(entityHistory.at, since),
+            until ? lte(entityHistory.at, until) : undefined,
+          ),
+        )
+        .orderBy(asc(entityHistory.seq))
+        .all() as HistoryRecord[];
+    },
+
+    /** Records of an entity after `seq` (to detect later changes by others), oldest first. */
+    after(entity: HistoryEntity, entityId: string, seq: number): HistoryRecord[] {
+      return db
+        .select()
+        .from(entityHistory)
+        .where(and(eq(entityHistory.entity, entity), eq(entityHistory.entity_id, entityId)))
+        .orderBy(asc(entityHistory.seq))
+        .all()
+        .filter((r) => r.seq > seq) as HistoryRecord[];
+    },
+
+    /** Links the entity's not yet linked records to the event that announced them. */
+    linkEvent(entity: HistoryEntity, entityId: string, eventSeq: number): void {
+      db.update(entityHistory)
+        .set({ event_seq: eventSeq })
+        .where(
+          and(eq(entityHistory.entity, entity), eq(entityHistory.entity_id, entityId), isNull(entityHistory.event_seq)),
+        )
+        .run();
+    },
+
+    /** Retention: removes an entity type's records older than `before`; returns how many. */
+    purge(entity: HistoryEntity, before: string): number {
+      return db
+        .delete(entityHistory)
+        .where(and(eq(entityHistory.entity, entity), lt(entityHistory.at, before)))
+        .run().changes;
+    },
+  };
+}
+
+export type HistoryRepository = ReturnType<typeof historyRepository>;

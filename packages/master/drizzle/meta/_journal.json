@@ -43,6 +43,13 @@
       "when": 1795583064342,
       "tag": "0005_event_correlation",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1795583319548,
+      "tag": "0006_entity_history",
+      "breakpoints": true
     }
   ]
 }

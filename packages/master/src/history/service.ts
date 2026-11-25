@@ -1,0 +1,279 @@
+/**
+ * Entity history, revert and undo (SPEC §17.18). Versions are recorded by the repositories; this service reads
+ * them and applies old snapshots as new versions (never destructive) through one transaction with their events.
+ */
+import type {
+  HistoryDiff,
+  HistoryEntity,
+  HistoryEntry,
+  HistoryUndo,
+  HistoryUndoResult,
+  JsonObject,
+} from '@vibem/shared';
+import { projectRestriction } from '../auth/authorize.js';
+import type { Grant } from '../auth/tokens.js';
+import type { MasterDatabase, Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+import type { TaskActor, TaskService } from '../tasks/index.js';
+
+type Repos = Pick<Repositories, 'history' | 'tasks' | 'projects' | 'milestones' | 'config'>;
+
+export interface HistoryServiceOptions {
+  db: Pick<MasterDatabase, 'transaction'> & { repos: Repos };
+  tasks: TaskService;
+  events?: EventBus;
+}
+
+/** Fields a revert restores per entity (identity, keys, creation data and bookkeeping are kept). */
+const RESTORED: Record<HistoryEntity, readonly string[]> = {
+  task: [
+    'title',
+    'description',
+    'acceptance',
+    'type',
+    'status',
+    'priority',
+    'milestone_id',
+    'parent_id',
+    'depends_on',
+    'labels',
+    'mode',
+    'requirements',
+    'model_override',
+    'owner_review',
+    'attempts',
+    'max_attempts',
+    'handoff',
+    'assumptions',
+    'waiting_on',
+    'started_at',
+    'done_at',
+  ],
+  project: ['name', 'description', 'status', 'priority', 'config_overrides', 'definition_of_done'],
+  milestone: ['title', 'acceptance', 'order', 'status'],
+  config: ['data'],
+};
+const BOOKKEEPING = new Set(['version', 'updated_at']);
+
+interface Resolved {
+  id: string;
+  project_id: string | null;
+}
+
+export class HistoryService {
+  constructor(private readonly opts: HistoryServiceOptions) {}
+
+  private get repos(): Repos {
+    return this.opts.db.repos;
+  }
+
+  private atomic<T>(fn: () => T): T {
+    return this.opts.events
+      ? this.opts.events.atomic(() => this.opts.db.transaction(fn))
+      : this.opts.db.transaction(fn);
+  }
+
+  /** Entity id + project for a route reference (live entities by key/slug, deleted ones by ULID). */
+  private resolve(entity: HistoryEntity, ref: string, grant: Grant | null): Resolved {
+    let found: Resolved | undefined;
+    switch (entity) {
+      case 'task': {
+        const t = this.repos.tasks.resolve(ref);
+        found = t ? { id: t.id, project_id: t.project_id } : undefined;
+        break;
+      }
+      case 'project': {
+        const p = this.repos.projects.resolve(ref);
+        found = p ? { id: p.id, project_id: p.id } : undefined;
+        break;
+      }
+      case 'milestone': {
+        const m = this.repos.milestones.get(ref);
+        found = m ? { id: m.id, project_id: m.project_id } : undefined;
+        break;
+      }
+      case 'config':
+        if (ref !== 'global') throw HttpError.notFound('config history id is "global"');
+        found = { id: 'global', project_id: null };
+        break;
+    }
+    if (!found) {
+      const last = this.repos.history.list(entity, ref, 1)[0];
+      if (last) found = { id: last.entity_id, project_id: last.project_id };
+    }
+    const own = grant ? projectRestriction(grant) : null;
+    if (!found || (own !== null && found.project_id !== own)) throw HttpError.notFound(`${entity} not found`);
+    return found;
+  }
+
+  list(entity: HistoryEntity, ref: string, grant: Grant | null, limit = 100): HistoryEntry[] {
+    const { id } = this.resolve(entity, ref, grant);
+    return this.repos.history.list(entity, id, limit) as HistoryEntry[];
+  }
+
+  diff(entity: HistoryEntity, ref: string, from: number, to: number, grant: Grant | null): HistoryDiff {
+    const { id } = this.resolve(entity, ref, grant);
+    const a = this.version(entity, id, from);
+    const b = this.version(entity, id, to);
+    const fields = [...new Set([...Object.keys(a.data), ...Object.keys(b.data)])].filter((f) => !BOOKKEEPING.has(f));
+    const changes = fields
+      .filter((f) => JSON.stringify(a.data[f]) !== JSON.stringify(b.data[f]))
+      .map((field) => ({ field, from: a.data[field] ?? null, to: b.data[field] ?? null }));
+    return { from, to, changes };
+  }
+
+  private version(entity: HistoryEntity, id: string, version: number) {
+    const rec = this.repos.history.get(entity, id, version);
+    if (!rec || rec.op === 'delete') throw HttpError.notFound(`version ${version} not found`);
+    return rec;
+  }
+
+  revert(entity: HistoryEntity, ref: string, version: number, grant: Grant | null, who: TaskActor): HistoryEntry {
+    const { id } = this.resolve(entity, ref, grant);
+    const target = this.version(entity, id, version);
+    return this.atomic(() => {
+      this.apply(entity, id, target.data, who, `reverted to version ${version}`);
+      return this.repos.history.list(entity, id, 1)[0] as HistoryEntry;
+    });
+  }
+
+  /** Writes a snapshot's restorable fields as a new version and announces it. */
+  private apply(entity: HistoryEntity, id: string, data: JsonObject, who: TaskActor, why: string): void {
+    const pick = (fields: readonly string[]) =>
+      Object.fromEntries(fields.filter((f) => f in data).map((f) => [f, data[f]]));
+    const values = pick(RESTORED[entity]);
+    const events = this.opts.events;
+    switch (entity) {
+      case 'task': {
+        const task = this.repos.tasks.get(id);
+        if (!task) throw new HttpError(409, 'conflict', 'the task was deleted; it cannot be reverted');
+        // References to tasks/milestones that no longer exist are dropped.
+        const deps = ((values.depends_on as string[] | undefined) ?? []).filter((d) => this.repos.tasks.get(d));
+        const parent = values.parent_id && this.repos.tasks.get(values.parent_id as string) ? values.parent_id : null;
+        const milestone =
+          values.milestone_id && this.repos.milestones.get(values.milestone_id as string) ? values.milestone_id : null;
+        const updated = this.repos.tasks.update(id, {
+          ...values,
+          depends_on: deps,
+          parent_id: parent as string | null,
+          milestone_id: milestone as string | null,
+        })!;
+        const ev = events?.publish({
+          type: 'task.updated',
+          project_id: task.project_id,
+          actor: who.actor,
+          summary: `${task.key} ${why}`,
+          task_id: task.id,
+          data: { task: updated, fields: Object.keys(values), reverted: true },
+        });
+        if (ev) this.repos.history.linkEvent('task', id, ev.seq);
+        return;
+      }
+      case 'project': {
+        const project = this.repos.projects.get(id);
+        if (!project) throw new HttpError(409, 'conflict', 'the project was deleted; it cannot be reverted');
+        this.repos.projects.update(id, values);
+        const ev = events?.publish({
+          type: 'project.updated',
+          project_id: id,
+          actor: who.actor,
+          summary: `project ${project.name} ${why}`,
+          data: { fields: Object.keys(values), reverted: true },
+        });
+        if (ev) this.repos.history.linkEvent('project', id, ev.seq);
+        return;
+      }
+      case 'milestone': {
+        const m = this.repos.milestones.get(id);
+        if (!m) throw new HttpError(409, 'conflict', 'the milestone was deleted; it cannot be reverted');
+        this.repos.milestones.update(id, values);
+        const ev = events?.publish({
+          type: 'milestone.updated',
+          project_id: m.project_id,
+          actor: who.actor,
+          summary: `milestone ${m.key} ${why}`,
+          data: { id, fields: Object.keys(values), reverted: true },
+        });
+        if (ev) this.repos.history.linkEvent('milestone', id, ev.seq);
+        return;
+      }
+      case 'config': {
+        this.repos.config.put((values.data as JsonObject | undefined) ?? {});
+        const ev = events?.publish({
+          type: 'config.changed',
+          actor: who.actor,
+          summary: `global config ${why}`,
+          data: { reverted: true },
+        });
+        if (ev) this.repos.history.linkEvent('config', 'global', ev.seq);
+        return;
+      }
+    }
+  }
+
+  /**
+   * Undo everything `actor` changed in [since, until] (SPEC §17.18): per entity, back to the version before the
+   * actor's first change in the range; entities the actor created are deleted (tasks, milestones). Entities changed
+   * by someone else afterwards, or deleted since, are skipped. `dry_run` (default) only returns the plan.
+   */
+  undo(input: HistoryUndo, grant: Grant | null, who: TaskActor): HistoryUndoResult {
+    const dryRun = input.dry_run ?? true;
+    const own = grant ? projectRestriction(grant) : null;
+    const first = new Map<string, ReturnType<Repos['history']['byActor']>[number]>();
+    for (const rec of this.repos.history.byActor(input.actor, input.since, input.until)) {
+      if (own !== null && rec.project_id !== own) continue;
+      const key = `${rec.entity}\u0000${rec.entity_id}`;
+      if (!first.has(key)) first.set(key, rec);
+    }
+    const run = () =>
+      [...first.values()].map((rec) => {
+        const base = { entity: rec.entity, entity_id: rec.entity_id, applied: false };
+        const later = this.repos.history.after(rec.entity, rec.entity_id, rec.seq);
+        const other = later.find((r) => r.actor !== input.actor);
+        if (other) return { ...base, action: 'skip' as const, reason: `changed by ${other.actor} afterwards` };
+        const last = later.at(-1) ?? rec;
+        if (last.op === 'delete') return { ...base, action: 'skip' as const, reason: 'deleted' };
+        if (rec.op === 'create') {
+          if (rec.entity !== 'task' && rec.entity !== 'milestone') {
+            return { ...base, action: 'skip' as const, reason: `created ${rec.entity}s are not deleted by undo` };
+          }
+          if (!dryRun) this.remove(rec.entity, rec.entity_id, who);
+          return { ...base, action: 'delete' as const, applied: !dryRun };
+        }
+        const previous = this.repos.history.get(rec.entity, rec.entity_id, rec.version - 1);
+        if (!previous || previous.op === 'delete') {
+          return { ...base, action: 'skip' as const, reason: 'no earlier version recorded' };
+        }
+        if (!dryRun) {
+          this.apply(
+            rec.entity,
+            rec.entity_id,
+            previous.data,
+            who,
+            `undo of ${input.actor} (version ${previous.version})`,
+          );
+        }
+        return { ...base, action: 'revert' as const, to_version: previous.version, applied: !dryRun };
+      });
+    return { dry_run: dryRun, items: dryRun ? run() : this.atomic(run) };
+  }
+
+  private remove(entity: 'task' | 'milestone', id: string, who: TaskActor): void {
+    if (entity === 'task') {
+      const task = this.repos.tasks.get(id);
+      if (task) this.opts.tasks.delete(task, who);
+      return;
+    }
+    const m = this.repos.milestones.get(id);
+    if (!m) return;
+    this.repos.milestones.delete(id);
+    this.opts.events?.publish({
+      type: 'milestone.deleted',
+      project_id: m.project_id,
+      actor: who.actor,
+      summary: `milestone ${m.key} deleted (undo)`,
+      data: { id },
+    });
+  }
+}

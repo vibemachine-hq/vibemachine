@@ -16,7 +16,9 @@ export interface MilestoneInput {
 
 export type MilestoneUpdate = Partial<Pick<Milestone, 'title' | 'acceptance' | 'order' | 'status'>>;
 
-export function milestoneRepository({ db, newId }: RepoContext) {
+export function milestoneRepository({ db, newId, history }: RepoContext) {
+  const record = (m: Milestone, op: 'create' | 'update' | 'delete', version = m.version) =>
+    history?.({ entity: 'milestone', entity_id: m.id, project_id: m.project_id, version, op, data: m });
   return {
     create(input: MilestoneInput): Milestone {
       return db.transaction((tx) => {
@@ -31,7 +33,7 @@ export function milestoneRepository({ db, newId }: RepoContext) {
             .filter(Number.isInteger);
           key = `M${used.length === 0 ? 0 : Math.max(...used) + 1}`;
         }
-        return tx
+        const row = tx
           .insert(milestones)
           .values({
             id: newId(),
@@ -44,6 +46,8 @@ export function milestoneRepository({ db, newId }: RepoContext) {
           })
           .returning()
           .get();
+        record(row, 'create');
+        return row;
       });
     },
 
@@ -71,16 +75,20 @@ export function milestoneRepository({ db, newId }: RepoContext) {
     update(id: string, patch: MilestoneUpdate): Milestone | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
-      return db
+      const row = db
         .update(milestones)
         .set({ ...values, ...bump() })
         .where(eq(milestones.id, id))
         .returning()
         .get();
+      if (row) record(row, 'update');
+      return row;
     },
 
     /** Tasks of the milestone keep existing with `milestone_id = null`. */
     delete(id: string): boolean {
+      const milestone = this.get(id);
+      if (milestone) record(milestone, 'delete', milestone.version + 1);
       return db.delete(milestones).where(eq(milestones.id, id)).run().changes > 0;
     },
   };

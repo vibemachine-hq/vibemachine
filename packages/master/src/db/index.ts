@@ -1,7 +1,9 @@
 import { openDatabase, type DatabaseHandle, type OpenDatabaseOptions } from './database.js';
 import { createIdGenerator, type IdGenerator } from './ids.js';
 import { accountRepository } from './repositories/accounts.js';
+import { currentCorrelation } from '../observability/context.js';
 import type { RepoContext } from './repositories/context.js';
+import { historyRepository } from './repositories/history.js';
 import { idempotencyRepository } from './repositories/idempotency.js';
 import { inboxRepository } from './repositories/inbox.js';
 import { memoryRepository } from './repositories/memory.js';
@@ -29,6 +31,7 @@ export { deriveKeyPrefix, formatTaskKey, KEY_PREFIX_PATTERN, uniqueKeyPrefix } f
 export type { RepoContext } from './repositories/context.js';
 export type * from './repositories/accounts.js';
 export type * from './repositories/auth.js';
+export type * from './repositories/history.js';
 export type * from './repositories/idempotency.js';
 export type * from './repositories/inbox.js';
 export type * from './repositories/memory.js';
@@ -43,8 +46,11 @@ export type * from './repositories/system.js';
 export type * from './repositories/tasks.js';
 
 /** Typed data access for the master; routes use these instead of SQL. */
-export function createRepositories(ctx: RepoContext) {
+export function createRepositories(base: RepoContext) {
+  const history = historyRepository(base);
+  const ctx: RepoContext = { ...base, history: (input) => history.record(input) };
   return {
+    history,
     projects: projectRepository(ctx),
     repos: repoRepository(ctx),
     milestones: milestoneRepository(ctx),
@@ -92,6 +98,7 @@ export function createMasterDatabase(opts: CreateMasterDatabaseOptions): MasterD
     db: handle.db,
     newId: opts.newId ?? createIdGenerator(clock),
     now: () => new Date(clock()).toISOString(),
+    actor: () => currentCorrelation()?.actor ?? 'system',
   };
   return {
     ...handle,

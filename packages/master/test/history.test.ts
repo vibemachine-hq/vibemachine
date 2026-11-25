@@ -1,0 +1,159 @@
+// Entity history and undo (task 170, SPEC §17.18).
+import type { HistoryDiff, HistoryEntry, HistoryUndoResult, Project, Task } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { memoryDb } from './db.js';
+
+let mdb: MasterDatabase;
+let app: FastifyInstance;
+let tokens: TokenService;
+let owner: string;
+let project: Project;
+let ctl: string;
+let ctlActor: string;
+
+beforeEach(async () => {
+  mdb = memoryDb();
+  tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  project = mdb.repos.projects.create({ slug: 'sync-music', name: 'Sync Music' });
+  const created = tokens.create({ scope: `controller:${project.id}` });
+  ctl = created.secret;
+  ctlActor = `controller:${project.id}`;
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db: mdb,
+    tokens,
+    git: new FakeGitProvider(),
+  });
+});
+afterEach(async () => {
+  await app.close();
+  mdb.close();
+});
+
+type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+async function call<T = Record<string, unknown>>(method: Method, url: string, payload?: object, bearer = owner) {
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers: { authorization: `Bearer ${bearer}` },
+    ...(payload ? { payload } : {}),
+  });
+  return { status: res.statusCode, body: res.json() as T };
+}
+const history = async (key: string) =>
+  (await call<{ items: HistoryEntry[] }>('GET', `/history?entity=task&id=${key}`)).body.items;
+
+describe('history of a task', () => {
+  it('three changes → versions 1..3 with actors; revert to 1 creates version 4 equal to version 1', async () => {
+    const t = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'v1', priority: 3 })).body;
+    await call('PATCH', `/tasks/${t.key}`, { title: 'v2' }, ctl);
+    await call('PATCH', `/tasks/${t.key}`, { priority: 0 });
+    const items = await history(t.key);
+    expect(items.map((h) => [h.version, h.op, h.actor])).toEqual([
+      [3, 'update', 'owner'],
+      [2, 'update', ctlActor],
+      [1, 'create', 'owner'],
+    ]);
+    expect(items[0]?.event_seq).toBeGreaterThan(0);
+
+    const diff = (await call<HistoryDiff>('GET', `/history/diff?entity=task&id=${t.key}&from=1&to=3`)).body;
+    expect(diff.changes).toEqual([
+      { field: 'title', from: 'v1', to: 'v2' },
+      { field: 'priority', from: 3, to: 0 },
+    ]);
+
+    const reverted = await call<HistoryEntry>('POST', '/history/revert', { entity: 'task', id: t.key, version: 1 });
+    expect(reverted.status).toBe(200);
+    expect(reverted.body).toMatchObject({ version: 4, op: 'update', actor: 'owner' });
+    const now = (await call<Task>('GET', `/tasks/${t.key}`)).body;
+    expect(now).toMatchObject({ title: 'v1', priority: 3, version: 4 });
+    const v1 = items[2]!.data as Record<string, unknown>;
+    const strip = ({ version: _v, updated_at: _u, ...rest }: Record<string, unknown>) => rest;
+    expect(strip(reverted.body.data)).toEqual(strip(v1));
+    expect(mdb.repos.events.list({ type: 'task.updated' })[0]?.summary).toContain('reverted to version 1');
+  });
+
+  it('side-effect changes are versioned too and deleted tasks keep their history', async () => {
+    const dep = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'dep' })).body;
+    const t = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 't', depends_on: [dep.key] })).body;
+    await call('DELETE', `/tasks/${dep.key}`);
+    expect((await history(t.key)).map((h) => h.version)).toEqual([2, 1]);
+    const gone = (await call<{ items: HistoryEntry[] }>('GET', `/history?entity=task&id=${dep.id}`)).body.items;
+    expect(gone.map((h) => h.op)).toEqual(['delete', 'create']);
+    const r = await call('POST', '/history/revert', { entity: 'task', id: dep.id, version: 1 });
+    expect(r.status).toBe(409);
+  });
+
+  it('a project controller cannot read or revert another project', async () => {
+    const other = mdb.repos.projects.create({ slug: 'other', name: 'Other' });
+    const t = mdb.repos.tasks.create({ project_id: other.id, title: 'x' });
+    expect((await call('GET', `/history?entity=task&id=${t.key}`, undefined, ctl)).status).toBe(404);
+    expect((await call('POST', '/history/revert', { entity: 'task', id: t.key, version: 1 }, ctl)).status).toBe(404);
+    expect((await call('GET', '/history?entity=config&id=global', undefined, ctl)).status).toBe(404);
+  });
+});
+
+describe('undo by actor and time range', () => {
+  it('previews, then reverts only that actor’s changes; tasks it created are deleted', async () => {
+    const mine = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'owner task' })).body;
+    const since = new Date(Date.parse(mine.updated_at) + 500).toISOString();
+    const shared = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'shared' })).body;
+    // The controller edits two tasks and creates one.
+    await call('PATCH', `/tasks/${mine.key}`, { title: 'hijacked' }, ctl);
+    await call('PATCH', `/tasks/${mine.key}`, { priority: 0 }, ctl);
+    await call('PATCH', `/tasks/${shared.key}`, { title: 'ctl edit' }, ctl);
+    const created = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'spam' }, ctl)).body;
+    // The owner changes `shared` afterwards: undo must not clobber that.
+    await call('PATCH', `/tasks/${shared.key}`, { description: 'owner later' });
+
+    const preview = await call<HistoryUndoResult>('POST', '/history/undo', { actor: ctlActor, since });
+    expect(preview.status).toBe(200);
+    expect(preview.body.dry_run).toBe(true);
+    const plan = Object.fromEntries(preview.body.items.map((i) => [i.entity_id, i]));
+    expect(plan[mine.id]).toMatchObject({ action: 'revert', to_version: 1, applied: false });
+    expect(plan[shared.id]).toMatchObject({ action: 'skip', reason: 'changed by owner afterwards' });
+    expect(plan[created.id]).toMatchObject({ action: 'delete', applied: false });
+    expect((await call<Task>('GET', `/tasks/${mine.key}`)).body.title).toBe('hijacked');
+
+    const done = await call<HistoryUndoResult>('POST', '/history/undo', { actor: ctlActor, since, dry_run: false });
+    expect(done.body.items.filter((i) => i.applied)).toHaveLength(2);
+    expect((await call<Task>('GET', `/tasks/${mine.key}`)).body).toMatchObject({ title: 'owner task', priority: 2 });
+    expect((await call<Task>('GET', `/tasks/${shared.key}`)).body).toMatchObject({ title: 'ctl edit' });
+    expect((await call('GET', `/tasks/${created.key}`)).status).toBe(404);
+    // The undo itself is history, attributed to whoever ran it.
+    expect((await history(mine.key))[0]).toMatchObject({ version: 4, actor: 'owner' });
+  });
+
+  it('undo needs the owner or a global controller', async () => {
+    const r = await call('POST', '/history/undo', { actor: 'owner', since: '2026-01-01T00:00:00.000Z' }, ctl);
+    expect(r.status).toBe(403);
+  });
+});
+
+describe('other entities', () => {
+  it('project settings and milestones are versioned; config versions are recorded', async () => {
+    await call('PATCH', '/projects/sync-music', { description: 'new' });
+    const p = (await call<{ items: HistoryEntry[] }>('GET', '/history?entity=project&id=sync-music')).body.items;
+    expect(p.map((h) => [h.version, h.op])).toEqual([
+      [2, 'update'],
+      [1, 'create'],
+    ]);
+    const m = mdb.repos.milestones.create({ project_id: project.id, title: 'M' });
+    mdb.repos.milestones.update(m.id, { status: 'done' });
+    const mh = (await call<{ items: HistoryEntry[] }>('GET', `/history?entity=milestone&id=${m.id}`)).body.items;
+    expect(mh.map((h) => h.version)).toEqual([2, 1]);
+    mdb.repos.config.put({ a: 1 });
+    mdb.repos.config.put({ a: 2 });
+    await call('POST', '/history/revert', { entity: 'config', id: 'global', version: 1 });
+    expect(mdb.repos.config.get()).toMatchObject({ data: { a: 1 }, version: 3 });
+  });
+});
