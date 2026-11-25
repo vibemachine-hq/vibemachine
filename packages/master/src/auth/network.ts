@@ -29,6 +29,22 @@ export function normalizeIp(ip: string): string {
   return m ? (m[1] as string) : ip;
 }
 
+/**
+ * Validates trusted (auto-login) entries: single hosts only (a plain address, /32 or /128). Subnets are refused —
+ * owner decision 40, SPEC §12: login is always required except for explicitly listed individual addresses.
+ */
+export function singleHostProblems(entries: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const entry of entries) {
+    const parsed = parseCidr(entry);
+    if (typeof parsed === 'string') out.push(parsed);
+    else if (parsed.prefix !== (parsed.family === 'ipv4' ? 32 : 128)) {
+      out.push(`"${entry}" is a subnet; only single addresses are allowed (/32 or /128) — see SPEC §12`);
+    }
+  }
+  return out;
+}
+
 /** Matches client addresses against a fixed set of CIDRs. */
 export class TrustedNetworks {
   private readonly list = new BlockList();

@@ -8,7 +8,7 @@ import { loadEnv } from '../env.js';
 import { argon2idHasher, type PasswordHasher } from './password.js';
 import { LoginRateLimiter } from './rate-limit.js';
 import { SESSION_COOKIE } from './routes.js';
-import { AuthService, SESSION_TTL_MS } from './service.js';
+import { AuthService, SESSION_MAX_AGE_MS, SESSION_TTL_MS } from './service.js';
 
 /** Fast fake: these tests exercise the flow; the argon2id test at the bottom covers the real hasher. */
 const fakeHasher: PasswordHasher = {
@@ -184,6 +184,43 @@ describe('login and logout', () => {
     expect(slid.authenticated).toBe(true);
     expect(Date.parse(slid.expires_at)).toBeGreaterThan(Date.parse(first));
     clock += SESSION_TTL_MS + 1;
+    expect((await me(c)).json().authenticated).toBe(false);
+  });
+
+  it('keeps a session used within 48 h and ends it after 48 h idle (decision 40, task 225)', async () => {
+    const H = 60 * 60_000;
+    expect(SESSION_TTL_MS).toBe(48 * H);
+    const c = sessionCookie(await post('/auth/login', { password: PASSWORD }))?.value;
+    clock += 47 * H;
+    const kept = await me(c);
+    expect(kept.json().authenticated).toBe(true);
+    expect(Date.parse(kept.json().expires_at)).toBe(clock + 48 * H);
+    expect(sessionCookie(kept)?.maxAge).toBe(48 * 3600);
+    clock += 49 * H;
+    expect((await me(c)).json().authenticated).toBe(false);
+  });
+
+  it('ends a session 30 days after login even with constant activity (task 225)', async () => {
+    const H = 60 * 60_000;
+    expect(SESSION_MAX_AGE_MS).toBe(30 * 24 * H);
+    const c = sessionCookie(await post('/auth/login', { password: PASSWORD }))?.value;
+    // The cap counts from the stored created_at (the repository's clock).
+    const { created_at } = mdb.sqlite
+      .prepare('select created_at from sessions order by created_at desc limit 1')
+      .get() as {
+      created_at: string;
+    };
+    const login = Date.parse(created_at);
+    let last;
+    while (clock + 24 * H < login + SESSION_MAX_AGE_MS) {
+      clock += 24 * H;
+      last = await me(c);
+      expect(last.json().authenticated).toBe(true);
+    }
+    // The last slide is capped at the absolute maximum, and so is the cookie's Max-Age.
+    expect(Date.parse(last!.json().expires_at)).toBe(login + SESSION_MAX_AGE_MS);
+    expect(sessionCookie(last!)?.maxAge).toBe((login + SESSION_MAX_AGE_MS - clock) / 1000);
+    clock = login + SESSION_MAX_AGE_MS + 1;
     expect((await me(c)).json().authenticated).toBe(false);
   });
 });

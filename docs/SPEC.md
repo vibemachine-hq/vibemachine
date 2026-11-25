@@ -506,20 +506,20 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   Per-type routing, quiet hours with morning digest, urgent bypass.
 
 ## 12. Security
-- Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax; 30-day sliding expiry; only its hash is
-  stored). The password is set on first run (`POST /auth/setup`, allowed only while none exists). **Trusted networks** (`trusted_cidrs`,
-  e.g. LAN + VPN subnet): automatic owner session without password. `X-Forwarded-For` is honoured only from
-  `trusted_proxies`; both are master env settings `VIBEM_TRUSTED_CIDRS` / `VIBEM_TRUSTED_PROXIES`, comma-separated
-  CIDRs or addresses, empty by default). A trusted client is the owner on every request without a cookie
-  (`/auth/me` → `via: trusted`); an explicit session cookie takes precedence. Login rate limiting (5 failures per
-  client IP per 15 min → 429; the IP is the one resolved through trusted proxies). The session cookie is re-issued
-  with a fresh Max-Age whenever the server slides the expiry.
-- **Owner decision 2026-11-25 (supersedes the trusted-network default above):** login is **always required**;
-  sessions use a **48 h sliding expiry** (every request within 48 h of the last activity extends it and re-issues the
-  cookie, so daily use never asks for the password; 48 h without activity → login) with an absolute maximum of 30 days.
-  Automatic owner sessions exist only for explicitly listed **individual addresses** (`VIBEM_TRUSTED_CIDRS` entries
-  must be single hosts, /32 or /128 — subnets are rejected at startup) and are off by default; intended for e.g. the
-  owner's own workstation over VPN. Login form offers "remember this device" = the same 48 h sliding session.
+- Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax; only its hash is stored). The password
+  is set on first run (`POST /auth/setup`, allowed only while none exists). **Login is always required** (owner
+  decision 40, task 225): sessions use a **48 h sliding expiry** — every request within 48 h of the last activity
+  extends it and the cookie is re-issued with a Max-Age matching the new server-side expiry, so daily use never asks
+  for the password; 48 h without activity → login — with an **absolute maximum of 30 days** after the login (the
+  sliding expiry never passes `created_at + 30 d`). The login form offers "remember this device" = this same 48 h
+  sliding session. The CLI (`vibem login`) exchanges the session for an owner API token and is not affected.
+- **Trusted addresses** (optional, off by default): an automatic owner session without password exists only for
+  explicitly listed **individual addresses** in `VIBEM_TRUSTED_CIDRS` (plain addresses, `/32` or `/128`; a subnet is
+  rejected at startup with a clear error), e.g. the owner's own workstation over VPN. A trusted client is the owner on
+  every request without a cookie (`/auth/me` → `via: trusted`); an explicit session cookie takes precedence.
+  `X-Forwarded-For` is honoured only from `VIBEM_TRUSTED_PROXIES` (comma-separated CIDRs or addresses, subnets
+  allowed, empty by default). Login rate limiting (5 failures per client IP per 15 min → 429; the IP is the one
+  resolved through trusted proxies).
 - Browser protections for cookie/trusted callers (requests without a bearer token): **DNS rebinding** — trusted-network
   access only when the `Host` is an IP literal, `localhost` or a name in `VIBEM_PUBLIC_HOSTS` (other hosts must log
   in); **CSRF / cross-site WebSocket hijacking** — a request with an `Origin` header that is neither the master's own

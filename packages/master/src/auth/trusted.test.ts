@@ -16,8 +16,8 @@ const fakeHasher: PasswordHasher = {
   verify: async (h, p) => h === `fake:${p}`,
 };
 
-const LAN = '10.0.1.0/24';
-const VPN = 'fd00:8::/32';
+const LAN = '10.0.1.42,10.0.1.7/32';
+const VPN = 'fd00:8:1::5/128';
 const PROXY = '172.20.0.2';
 
 let mdb: MasterDatabase;
@@ -59,15 +59,15 @@ function me(remoteAddress: string, headers: Record<string, string> = {}, cookie?
   });
 }
 
-describe('trusted networks auto-login', () => {
-  it('a LAN client is the owner without a password', async () => {
+describe('trusted addresses auto-login', () => {
+  it('a listed client is the owner without a password', async () => {
     await make();
     const res = await me('10.0.1.42');
     expect(res.json()).toMatchObject({ authenticated: true, via: 'trusted', scope: 'owner', expires_at: null });
     expect(res.cookies).toHaveLength(0);
   });
 
-  it('works for IPv6 networks and IPv4-mapped addresses of dual-stack sockets', async () => {
+  it('works for IPv6 addresses and IPv4-mapped addresses of dual-stack sockets', async () => {
     await make();
     expect((await me('fd00:8:1::5')).json().via).toBe('trusted');
     expect((await me('::ffff:10.0.1.7')).json().via).toBe('trusted');
@@ -75,7 +75,7 @@ describe('trusted networks auto-login', () => {
 
   it('a client outside the trusted networks must log in', async () => {
     await make();
-    for (const ip of ['192.168.2.10', '8.8.8.8', '2001:db8::1', '127.0.0.1']) {
+    for (const ip of ['10.0.1.43', '192.168.2.10', '8.8.8.8', '2001:db8::1', '127.0.0.1']) {
       expect((await me(ip)).json(), ip).toMatchObject({ authenticated: false, via: null });
     }
   });

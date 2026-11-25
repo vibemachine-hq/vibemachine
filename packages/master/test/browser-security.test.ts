@@ -82,7 +82,7 @@ describe('cross-site access to a trusted-network master', () => {
   // the master as same-origin with the attacker page, and the trusted network makes every request the owner
   // (e.g. POST /tokens {scope: owner} and read the secret). The Host header is not checked.
   it('does not grant owner access to a request for a foreign Host (task 122)', async () => {
-    await make('10.0.1.0/24');
+    await make('10.0.1.42');
     const res = await app!.inject({
       method: 'GET',
       url: '/api/v1/tokens',
@@ -97,7 +97,7 @@ describe('Host and Origin checks for cookie/trusted callers', () => {
   const lan = { remoteAddress: '10.0.1.42' } as const;
 
   it('grants trusted access for IP hosts, localhost and VIBEM_PUBLIC_HOSTS names', async () => {
-    await make('10.0.1.0/24', { VIBEM_PUBLIC_HOSTS: 'myagent.local' });
+    await make('10.0.1.42', { VIBEM_PUBLIC_HOSTS: 'myagent.local' });
     for (const host of ['10.0.1.5:3100', 'localhost:3100', 'myagent.local:3100']) {
       const res = await app!.inject({ method: 'GET', url: '/api/v1/auth/me', ...lan, headers: { host } });
       expect(res.json(), host).toMatchObject({ authenticated: true, via: 'trusted' });
@@ -112,7 +112,7 @@ describe('Host and Origin checks for cookie/trusted callers', () => {
   });
 
   it('rejects state-changing requests from a foreign Origin, allows same-origin and bearer callers', async () => {
-    await make('10.0.1.0/24');
+    await make('10.0.1.42');
     const headers = { host: '10.0.1.5:3100', 'content-type': 'application/json' };
     const create = (origin: string | undefined, extra: Record<string, string> = {}) =>
       app!.inject({
@@ -163,15 +163,15 @@ describe('Host and Origin checks for cookie/trusted callers', () => {
 });
 
 describe('session cookie lifetime', () => {
-  // Task 123: SPEC §12 promises a 30-day sliding expiry. The server slides `expires_at`, but the cookie's Max-Age is
-  // only set at login, so the browser drops the cookie 30 days after login however active the owner is.
+  // Task 123: the server slides `expires_at` (48 h, decision 40); the cookie's Max-Age must slide with it, or the
+  // browser drops the cookie at the login-time expiry however active the owner is.
   it('re-issues the session cookie with a fresh Max-Age when the session slides (task 123)', async () => {
     await make('');
     const setup = await app!.inject({ method: 'POST', url: '/api/v1/auth/setup', payload: { password: 'Passw0rd!' } });
     expect(setup.statusCode).toBe(201);
     const secret = setup.cookies.find((c) => c.name === SESSION_COOKIE)?.value as string;
 
-    clock += 20 * 24 * 60 * 60_000 + SESSION_TOUCH_INTERVAL_MS; // day 20: still valid, slides
+    clock += 40 * 60 * 60_000 + SESSION_TOUCH_INTERVAL_MS; // 40 h later: still valid, slides
     const res = await app!.inject({ method: 'GET', url: '/api/v1/auth/me', cookies: { [SESSION_COOKIE]: secret } });
     expect(res.json()).toMatchObject({ authenticated: true });
     const refreshed = res.cookies.find((c) => c.name === SESSION_COOKIE);

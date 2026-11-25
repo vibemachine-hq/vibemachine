@@ -80,13 +80,25 @@ describe('loadEnv', () => {
     expect(loadEnv({ VIBEM_DB_PATH: ':memory:' }).dbPath).toBe(':memory:');
   });
 
-  it('reads trusted networks and proxies', () => {
+  it('reads trusted addresses and proxies', () => {
     const env = loadEnv({
-      VIBEM_TRUSTED_CIDRS: '10.0.1.0/24, 10.8.0.0/16 fd00::/8',
-      VIBEM_TRUSTED_PROXIES: '172.17.0.1',
+      VIBEM_TRUSTED_CIDRS: '10.0.1.5, 10.8.0.2/32 fd00::5/128',
+      VIBEM_TRUSTED_PROXIES: '172.17.0.0/16',
     });
-    expect(env.trustedCidrs).toEqual(['10.0.1.0/24', '10.8.0.0/16', 'fd00::/8']);
-    expect(env.trustedProxies).toEqual(['172.17.0.1']);
+    expect(env.trustedCidrs).toEqual(['10.0.1.5', '10.8.0.2/32', 'fd00::5/128']);
+    expect(env.trustedProxies).toEqual(['172.17.0.0/16']);
+  });
+
+  it('refuses subnets in VIBEM_TRUSTED_CIDRS at startup (decision 40, task 225)', () => {
+    try {
+      loadEnv({ VIBEM_TRUSTED_CIDRS: '10.0.1.0/24,fd00::/8,10.0.0.1' });
+      expect.unreachable();
+    } catch (err) {
+      expect((err as EnvError).problems).toEqual([
+        'VIBEM_TRUSTED_CIDRS: "10.0.1.0/24" is a subnet; only single addresses are allowed (/32 or /128) — see SPEC §12',
+        'VIBEM_TRUSTED_CIDRS: "fd00::/8" is a subnet; only single addresses are allowed (/32 or /128) — see SPEC §12',
+      ]);
+    }
   });
 
   it('rejects invalid trusted networks', () => {

@@ -103,7 +103,7 @@ describe('TokenService', () => {
 
 describe('/tokens API and bearer auth', () => {
   let app: FastifyInstance;
-  const LAN = '10.0.1.0/24';
+  const LAN = '10.0.1.5';
 
   beforeEach(async () => {
     const env = loadEnv({ VIBEM_ROLE: 'master', VIBEM_TRUSTED_CIDRS: LAN });

@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path';
 import { DEFAULT_PORT, isRole, type Role } from '@vibem/shared';
 import { browserGuardProblems } from './auth/browser.js';
-import { cidrProblems } from './auth/network.js';
+import { cidrProblems, singleHostProblems } from './auth/network.js';
 
 export interface MasterEnv {
   role: Role;
@@ -13,7 +13,7 @@ export interface MasterEnv {
   logLevel: string;
   /** Max time for graceful shutdown before the process exits anyway. */
   shutdownTimeoutMs: number;
-  /** `VIBEM_TRUSTED_CIDRS`: client networks that get an owner session without a password (SPEC §12). */
+  /** `VIBEM_TRUSTED_CIDRS`: individual client addresses that get an owner session without a password (SPEC §12). */
   trustedCidrs: string[];
   /** `VIBEM_TRUSTED_PROXIES`: reverse proxies whose `X-Forwarded-For` / `-Proto` headers are honoured. */
   trustedProxies: string[];
@@ -73,7 +73,7 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
   const dbPathRaw = env.VIBEM_DB_PATH?.trim();
   const trustedCidrs = parseList(env.VIBEM_TRUSTED_CIDRS);
   const trustedProxies = parseList(env.VIBEM_TRUSTED_PROXIES);
-  for (const p of cidrProblems(trustedCidrs)) problems.push(`VIBEM_TRUSTED_CIDRS: ${p}`);
+  for (const p of singleHostProblems(trustedCidrs)) problems.push(`VIBEM_TRUSTED_CIDRS: ${p}`);
   for (const p of cidrProblems(trustedProxies)) problems.push(`VIBEM_TRUSTED_PROXIES: ${p}`);
   const publicHosts = parseList(env.VIBEM_PUBLIC_HOSTS);
   const allowedOrigins = parseList(env.VIBEM_ALLOWED_ORIGINS);

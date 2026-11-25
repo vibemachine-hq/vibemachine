@@ -49,13 +49,14 @@ export async function registerAuth(
   api.decorateRequest('principal', null);
   api.decorateRequest('invalidToken', false);
 
-  const setSessionCookie = (request: FastifyRequest, reply: FastifyReply, secret: string) =>
+  // Max-Age follows the session's server-side expiry (48 h sliding, capped at 30 days after login).
+  const setSessionCookie = (request: FastifyRequest, reply: FastifyReply, secret: string, expiresAt: string) =>
     reply.setCookie(SESSION_COOKIE, secret, {
       path: '/',
       httpOnly: true,
       sameSite: 'lax',
       secure: request.protocol === 'https',
-      maxAge: Math.floor(auth.sessionTtlMs / 1000),
+      maxAge: auth.secondsUntil(expiresAt),
     });
 
   // Trusted-network owner access only for requests addressed to the master itself (DNS rebinding, task 122).
@@ -84,7 +85,7 @@ export async function registerAuth(
     const checked = auth.checkSession(secret);
     if (checked) {
       request.principal = { via: 'session', scope: 'owner', grant: OWNER, session: checked.session };
-      if (checked.slid && secret) setSessionCookie(request, reply, secret);
+      if (checked.slid && secret) setSessionCookie(request, reply, secret, checked.session.expires_at);
     } else if (trustedOwner(request)) request.principal = { via: 'trusted', scope: 'owner', grant: OWNER };
     else request.principal = null;
   });
@@ -103,7 +104,7 @@ export async function registerAuth(
   });
 
   const startSession = (request: FastifyRequest, reply: FastifyReply, { secret, session }: NewSession): AuthMe => {
-    setSessionCookie(request, reply, secret);
+    setSessionCookie(request, reply, secret, session.expires_at);
     request.principal = { via: 'session', scope: 'owner', grant: OWNER, session };
     return me(request.principal);
   };

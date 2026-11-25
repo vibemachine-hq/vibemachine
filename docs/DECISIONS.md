@@ -393,3 +393,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   requests/limits per global → project → mode → task, validation against `limits_per_run_max`, the run failure
   reason `oom` and scheduler accounting moved to a new task (they need the run lifecycle of task 42). Disk totals
   are the host filesystem of the node's root/workspace; disk quotas stay with task 132.
+- 2026-11-25 (task 225): decision 40 implemented — `SESSION_TTL_MS` 48 h sliding, `SESSION_MAX_AGE_MS` 30 days from
+  the session's `created_at`; the cookie's Max-Age is the remaining server-side lifetime. `VIBEM_TRUSTED_CIDRS`
+  rejects subnets at startup (`VIBEM_TRUSTED_PROXIES` still accepts subnets — a proxy range is not an auto-login).
+  The "remember this device" text belongs to the login page of the web UI (M4, web app shell task 60); the CLI is unaffected
+  (it stores an owner API token).
