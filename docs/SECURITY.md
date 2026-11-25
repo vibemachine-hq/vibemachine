@@ -366,7 +366,12 @@ session). Ordered by priority.
 - **G14 Previews share the master's origin (medium, task 158).** The sandbox CSP isolates the previewed app, but
   that also stops its own `fetch`/XHR from carrying cookies (opaque origin), and a browser without CSP sandbox support
   would run the app same-origin with the master. Fix: a separate preview origin per run (sub-domain or port) with
-  short-lived preview tokens (task 253).
+  short-lived preview tokens (task 253). *Mitigated (task 253) when `VIBEM_PREVIEW_HOST` is set:* each run port gets
+  its own host `<run>-<port>.<suffix>` (a port would not do: cookies ignore ports); a single-use, one-minute token
+  from `GET /api/v1/preview-open/<run>/<port>` (owner) becomes a host-only `vibem_preview` cookie bound to that run
+  and port; a preview host serves only the proxy (every other route, the API included, is 404 there) and the
+  master's host-only session cookie never reaches it. Without the setting (no wildcard DNS), the sandboxed path mode
+  with its limits remains.
 
 ## 8. Maintenance
 

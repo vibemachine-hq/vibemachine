@@ -29,6 +29,9 @@ services:
       VIBEM_PUBLIC_HOSTS: ${VIBEM_PUBLIC_HOSTS:-}
       # Extra browser origins allowed to use cookie/trusted access (e.g. a UI dev server "http://localhost:5173").
       VIBEM_ALLOWED_ORIGINS: ${VIBEM_ALLOWED_ORIGINS:-}
+      # Per-run app preview origins <run>-<port>.<suffix> (needs a wildcard DNS name for the suffix pointing here, e.g.
+      # "preview.vibem.lan"); empty = previews only under the sandboxed /api/v1/preview/ path.
+      VIBEM_PREVIEW_HOST: ${VIBEM_PREVIEW_HOST:-}
       # Secrets vault master key file (e.g. a docker secret); empty = /data/master.key, generated on first start.
       VIBEM_MASTER_KEY_FILE: ${VIBEM_MASTER_KEY_FILE:-}
       # Git provider: Gitea base URL (bundled or external); empty = no provider. The admin token is the vault secret

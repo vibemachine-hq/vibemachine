@@ -36,6 +36,11 @@ export interface MasterEnv {
    * non-loopback addresses (trusted LAN/VPN; task 214, SECURITY.md G2). Default off.
    */
   nodeSecretsInsecure?: boolean;
+  /**
+   * `VIBEM_PREVIEW_HOST`: host suffix of per-run preview origins `<run>-<port>.<suffix>` (task 253; needs a wildcard
+   * DNS name pointing at the master). Unset: previews use the sandboxed path `/api/v1/preview/…` only.
+   */
+  previewHost?: string;
   /** `VIBEM_GITEA_URL`: base URL of the Gitea server (bundled or external). */
   giteaUrl: string | undefined;
   /** `VIBEM_GITEA_OWNER`: organisation/user owning project repos; default: the admin token's user. */
@@ -112,6 +117,13 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     : dbPathRaw === ':memory:'
       ? dbPathRaw
       : resolve(dbPathRaw);
+  const previewHost = env.VIBEM_PREVIEW_HOST?.trim().toLowerCase().replace(/\.$/, '') || undefined;
+  if (
+    previewHost &&
+    !/^(?=.{1,200}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(previewHost)
+  ) {
+    throw new EnvError([`VIBEM_PREVIEW_HOST must be a DNS name such as preview.vibem.lan (got ${previewHost})`]);
+  }
   return {
     role: role as Role,
     dataDir: dataDirAbs,
@@ -132,6 +144,7 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     giteaTokenSecret,
     setupCode,
     ...(/^(?:1|true|yes)$/i.test(env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? '') ? { nodeSecretsInsecure: true } : {}),
+    ...(previewHost ? { previewHost } : {}),
   };
 }
 

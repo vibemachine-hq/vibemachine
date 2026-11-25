@@ -11,9 +11,20 @@
  * - the app cannot plant cookies on the master: `Set-Cookie` is confined to the preview path, without `Domain`, and
  *   `vibem_*` names are dropped; absolute-path redirects stay inside the preview prefix.
  * Limitation: in the sandbox, the app's own `fetch`/XHR to its backend carry no cookies and an opaque Origin — static
- * and server-rendered pages work fully; SPAs that call their API need a per-run preview origin (follow-up task).
+ * and server-rendered pages work fully; SPAs that call their API need a per-run preview origin:
+ *
+ * **Preview origins** (task 253, `VIBEM_PREVIEW_HOST=<suffix>`, needs a wildcard DNS name for the suffix): every
+ * run port gets its own host `<run>-<port>.<suffix>` — its own origin and its own cookie jar (cookies ignore ports,
+ * so a separate port would not isolate them). `GET /api/v1/preview-open/<run>/<port>` (owner) mints a single-use
+ * token valid for a minute and redirects to `<run>-<port>.<suffix>/__vibem_preview?token=…`, which trades it for a
+ * host-only `vibem_preview` cookie (12 h) and redirects to `/`. Requests to a preview host are proxied without the
+ * sandbox and without path rewriting; they never reach the API (a root guard answers 404 for every other route on a
+ * preview host), the master's own session cookie is host-only on the master's host and so never sent there, and
+ * `vibem_*` cookies are stripped both ways. Without `VIBEM_PREVIEW_HOST`, preview-open redirects to the path mode.
  */
 import { API_PREFIX, resolveConfig, type ConfigOverrides } from '@vibem/shared';
+import { randomBytes } from 'node:crypto';
+import cookie from '@fastify/cookie';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
 import { SESSION_COOKIE } from '../auth/index.js';
@@ -46,60 +57,113 @@ interface PreviewTarget {
   prefix: string;
   path: string;
   tunnel: TunnelClient;
+  /** Path mode (CSP sandbox); preview origins are served as they are. */
+  sandbox: boolean;
 }
 
-export async function registerPreviewRoutes(
-  api: FastifyInstance,
-  deps: { repos: Pick<Repositories, 'runs' | 'projects' | 'config'> },
-  nodes: NodeService,
-): Promise<void> {
-  const targets = new WeakMap<FastifyRequest, PreviewTarget>();
+type PreviewDeps = { repos: Pick<Repositories, 'runs' | 'projects' | 'config'> };
 
-  /** Owner, active run on a connected node, allowed port — checked before any upgrade or body is read. */
-  const check = async (request: FastifyRequest) => {
-    const grant = request.principal?.grant;
-    if (!grant) {
-      throw new HttpError(
-        401,
-        'unauthorized',
-        request.invalidToken ? 'invalid or expired API token' : 'authentication required',
-      );
-    }
-    if (grant.kind !== 'owner') throw new HttpError(403, 'forbidden', 'previews are for the owner');
-    const { run: runId, port: rawPort } = request.params as { run: string; port: string };
-    const port = Number(rawPort);
-    if (!/^\d{1,5}$/.test(rawPort) || port < 1 || port > 65_535) throw HttpError.badRequest('invalid port');
-    const run = deps.repos.runs.get(runId);
-    if (!run) throw HttpError.notFound('run not found');
-    if (!ACTIVE.has(run.status) || !run.node_id) {
-      throw HttpError.conflict(`run ${run.id} is ${run.status}; previews need an active run`, {
-        reason: 'run_not_active',
-      });
-    }
-    const project = deps.repos.projects.resolve(run.project_id);
-    const ports = resolveConfig({
-      global: (deps.repos.config.get()?.data ?? {}) as ConfigOverrides,
-      project: (project?.config_overrides ?? {}) as ConfigOverrides,
-    }).config.preview.ports;
-    if (!ports.includes(port)) {
-      throw new HttpError(
-        403,
-        'forbidden',
-        `port ${port} is not in preview.ports of the project (${ports.join(', ') || 'none'})`,
-      );
-    }
-    const prefix = `${API_PREFIX}/preview/${run.id}/${port}`;
-    const url = request.url;
-    const rest = url.startsWith(prefix) ? url.slice(prefix.length) : '/';
-    targets.set(request, {
-      runId: run.id,
-      port,
-      prefix,
-      path: rest.startsWith('/') ? rest : `/${rest}`,
-      tunnel: nodes.tunnel(run.node_id),
+/** The owner grant of a request, else 401/403. */
+function owner(request: FastifyRequest) {
+  const grant = request.principal?.grant;
+  if (!grant) {
+    throw new HttpError(
+      401,
+      'unauthorized',
+      request.invalidToken ? 'invalid or expired API token' : 'authentication required',
+    );
+  }
+  if (grant.kind !== 'owner') throw new HttpError(403, 'forbidden', 'previews are for the owner');
+  return grant;
+}
+
+/** An active run on a node and a port in the project's `preview.ports`, else 400/404/409/403. */
+function resolve(deps: PreviewDeps, runId: string, rawPort: string) {
+  const port = Number(rawPort);
+  if (!/^\d{1,5}$/.test(rawPort) || port < 1 || port > 65_535) throw HttpError.badRequest('invalid port');
+  const run = deps.repos.runs.get(runId) ?? deps.repos.runs.get(runId.toUpperCase());
+  if (!run) throw HttpError.notFound('run not found');
+  if (!ACTIVE.has(run.status) || !run.node_id) {
+    throw HttpError.conflict(`run ${run.id} is ${run.status}; previews need an active run`, {
+      reason: 'run_not_active',
     });
-  };
+  }
+  const project = deps.repos.projects.resolve(run.project_id);
+  const ports = resolveConfig({
+    global: (deps.repos.config.get()?.data ?? {}) as ConfigOverrides,
+    project: (project?.config_overrides ?? {}) as ConfigOverrides,
+  }).config.preview.ports;
+  if (!ports.includes(port)) {
+    throw new HttpError(
+      403,
+      'forbidden',
+      `port ${port} is not in preview.ports of the project (${ports.join(', ') || 'none'})`,
+    );
+  }
+  return { run, port };
+}
 
+/** Name of the preview-origin session cookie (host-only on the preview host; stripped before the app sees it). */
+export const PREVIEW_COOKIE = 'vibem_preview';
+const TOKEN_TTL_MS = 60_000;
+const SESSION_TTL_MS = 12 * 3600_000;
+
+/** Single-use preview tokens and the preview-origin sessions they open (in memory; task 253). */
+export class PreviewSessions {
+  private readonly tokens = new Map<string, { runId: string; port: number; exp: number }>();
+  private readonly sessions = new Map<string, { runId: string; port: number; exp: number }>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  mint(runId: string, port: number): string {
+    this.sweep();
+    const token = randomBytes(32).toString('base64url');
+    this.tokens.set(token, { runId, port, exp: this.now() + TOKEN_TTL_MS });
+    return token;
+  }
+
+  /** Trades a token for a session id, if the token is valid for this run and port. */
+  redeem(token: string, runId: string, port: number): string | undefined {
+    const t = this.tokens.get(token);
+    this.tokens.delete(token);
+    if (!t || t.exp < this.now() || t.runId !== runId || t.port !== port) return undefined;
+    const sid = randomBytes(32).toString('base64url');
+    this.sessions.set(sid, { runId, port, exp: this.now() + SESSION_TTL_MS });
+    return sid;
+  }
+
+  valid(sid: string | undefined, runId: string, port: number): boolean {
+    const s = sid ? this.sessions.get(sid) : undefined;
+    return s !== undefined && s.exp >= this.now() && s.runId === runId && s.port === port;
+  }
+
+  private sweep(): void {
+    const now = this.now();
+    for (const [k, v] of this.tokens) if (v.exp < now) this.tokens.delete(k);
+    for (const [k, v] of this.sessions) if (v.exp < now) this.sessions.delete(k);
+  }
+}
+
+export interface PreviewOriginOptions {
+  /** Host suffix of preview origins (`VIBEM_PREVIEW_HOST`), e.g. `preview.vibem.lan`; undefined = path mode only. */
+  hostSuffix?: string;
+  sessions?: PreviewSessions;
+}
+
+/** `<run>-<port>.<suffix>` (any case, optional `:port`) → run id and port. */
+export function parsePreviewHost(
+  host: string | undefined,
+  suffix: string,
+): { runId: string; port: string } | undefined {
+  if (!host) return undefined;
+  const name = host.toLowerCase().replace(/:\d+$/, '');
+  const m = /^([0-9a-z]{26})-(\d{1,5})\.(.+)$/.exec(name);
+  return m && m[3] === suffix.toLowerCase() ? { runId: m[1]!.toUpperCase(), port: m[2]! } : undefined;
+}
+
+/** The proxy half shared by path previews and preview origins: target per request, HTTP and WebSocket relays. */
+function previewProxy() {
+  const targets = new WeakMap<FastifyRequest, PreviewTarget>();
   const http = async (request: FastifyRequest, reply: FastifyReply) => {
     const t = targets.get(request)!;
     const res = await t.tunnel.http(
@@ -114,7 +178,8 @@ export async function registerPreviewRoutes(
     );
     reply.status(res.status);
     for (const [name, value] of responseHeaders(res.headers, t.prefix)) reply.header(name, value);
-    reply.header('content-security-policy', PREVIEW_CSP);
+    if (t.sandbox) reply.header('content-security-policy', PREVIEW_CSP);
+    else reply.removeHeader('content-security-policy');
     return reply.send(res.body);
   };
 
@@ -148,6 +213,48 @@ export async function registerPreviewRoutes(
       );
   };
 
+  return { targets, http, ws };
+}
+
+export async function registerPreviewRoutes(
+  api: FastifyInstance,
+  deps: PreviewDeps,
+  nodes: NodeService,
+  origins: PreviewOriginOptions = {},
+): Promise<void> {
+  const { targets, http, ws } = previewProxy();
+  const sessions = origins.sessions ?? new PreviewSessions();
+
+  // Opens a preview: on its own origin when configured, else the sandboxed path (task 253).
+  api.get('/preview-open/:run/:port', async (request, reply) => {
+    owner(request);
+    const { run: runId, port: rawPort } = request.params as { run: string; port: string };
+    const { run, port } = resolve(deps, runId, rawPort);
+    if (!origins.hostSuffix) return reply.redirect(`${API_PREFIX}/preview/${run.id}/${port}/`, 302);
+    const token = sessions.mint(run.id, port);
+    const masterPort = /:(\d+)$/.exec(request.host)?.[1];
+    const host = `${run.id.toLowerCase()}-${port}.${origins.hostSuffix}${masterPort ? `:${masterPort}` : ''}`;
+    return reply.redirect(`${request.protocol}://${host}/__vibem_preview?token=${encodeURIComponent(token)}`, 302);
+  });
+
+  /** Owner, active run on a connected node, allowed port — checked before any upgrade or body is read. */
+  const check = async (request: FastifyRequest) => {
+    owner(request);
+    const { run: runId, port: rawPort } = request.params as { run: string; port: string };
+    const { run, port } = resolve(deps, runId, rawPort);
+    const prefix = `${API_PREFIX}/preview/${run.id}/${port}`;
+    const url = request.url;
+    const rest = url.startsWith(prefix) ? url.slice(prefix.length) : '/';
+    targets.set(request, {
+      runId: run.id,
+      port,
+      prefix,
+      path: rest.startsWith('/') ? rest : `/${rest}`,
+      tunnel: nodes.tunnel(run.node_id!),
+      sandbox: true,
+    });
+  };
+
   await api.register(async (scope) => {
     // Bodies are relayed as they arrive (any content type, no JSON parsing, no body limit beyond flow control).
     scope.removeAllContentTypeParsers();
@@ -160,6 +267,63 @@ export async function registerPreviewRoutes(
         preValidation: check,
         handler: http,
       });
+    }
+  });
+}
+
+/**
+ * Preview origins (task 253): routes for `<run>-<port>.<suffix>` hosts on the root instance, and a guard that keeps
+ * preview hosts away from every other route. Call at the root level (outside the `/api/v1` scope).
+ */
+export async function registerPreviewHosts(
+  root: FastifyInstance,
+  deps: PreviewDeps,
+  nodes: NodeService,
+  suffix: string,
+  sessions: PreviewSessions,
+): Promise<void> {
+  const { targets, http, ws } = previewProxy();
+  const hostRe = new RegExp(
+    `^[0-9a-zA-Z]{26}-\\d{1,5}\\.${suffix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?::\\d+)?$`,
+    'i',
+  );
+  // A preview host never reaches anything but its proxy (the API, the UI, the node channel answer 404 there).
+  root.addHook('onRequest', async (request, reply) => {
+    if (!parsePreviewHost(request.headers.host, suffix)) return;
+    if ((request.routeOptions.config as { previewHost?: boolean } | undefined)?.previewHost === true) return;
+    return reply.code(404).send({ error: { code: 'not_found', message: 'not found' } });
+  });
+  const hostCheck = async (request: FastifyRequest, reply: FastifyReply) => {
+    const parsed = parsePreviewHost(request.headers.host, suffix)!;
+    const { run, port } = resolve(deps, parsed.runId, parsed.port);
+    const path = request.url;
+    if (path.startsWith('/__vibem_preview')) {
+      const token = new URL(path, 'http://x').searchParams.get('token') ?? '';
+      const sid = sessions.redeem(token, run.id, port);
+      if (!sid) throw new HttpError(401, 'unauthorized', 'preview link expired: open the preview again');
+      reply.setCookie(PREVIEW_COOKIE, sid, {
+        path: '/',
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: request.protocol === 'https',
+        maxAge: SESSION_TTL_MS / 1000,
+      });
+      return reply.redirect('/', 302);
+    }
+    if (!sessions.valid(request.cookies?.[PREVIEW_COOKIE], run.id, port)) {
+      throw new HttpError(401, 'unauthorized', 'open this preview from VibeMachine (its link expired or is missing)');
+    }
+    targets.set(request, { runId: run.id, port, prefix: '', path, tunnel: nodes.tunnel(run.node_id!), sandbox: false });
+    return undefined;
+  };
+  await root.register(async (scope) => {
+    await scope.register(cookie);
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser('*', (_request, payload, done) => done(null, payload));
+    for (const url of ['/', '/*']) {
+      const common = { url, constraints: { host: hostRe }, config: { previewHost: true }, preValidation: hostCheck };
+      scope.route({ ...common, method: 'GET', handler: http, wsHandler: ws });
+      scope.route({ ...common, method: ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], handler: http });
     }
   });
 }

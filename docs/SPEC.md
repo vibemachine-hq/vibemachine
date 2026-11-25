@@ -781,6 +781,12 @@ existing endpoints are brought in line by the foundation tasks (149–158).
     `/api/v1/preview/<run>/<port>/` for the owner, for ports in config `preview.ports`, with a sandbox CSP (opaque
     origin), owner credentials stripped and app cookies confined to the preview path (SECURITY.md T5, G14).
     Terminals/takeover reuse the WebSocket stream kind with their tasks.
+    Preview origins (task 253): with `VIBEM_PREVIEW_HOST=<suffix>` (a wildcard DNS name pointing at the master, e.g.
+    `*.preview.vibem.lan`) every run port is served at the root of its own host `<run>-<port>.<suffix>` (same port
+    as the master), without the sandbox, so SPAs can call their own backend with their own cookies. The UI/CLI link
+    is `GET /api/v1/preview-open/<run>/<port>` (owner): a single-use one-minute token, traded on the preview host for
+    a host-only `vibem_preview` cookie (12 h, bound to run and port). Preview hosts serve nothing but the proxy.
+    Without the setting `preview-open` redirects to the sandboxed path.
 
 ### 17.11 Automations (hooks)
 Rules `when <event filter> [if <condition>] then <action>` per project or global, evaluated from the outbox.

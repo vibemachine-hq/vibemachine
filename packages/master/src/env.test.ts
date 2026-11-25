@@ -75,6 +75,14 @@ describe('loadEnv', () => {
     });
   });
 
+  it('reads the preview origin suffix (task 253)', () => {
+    expect(loadEnv({}).previewHost).toBeUndefined();
+    expect(loadEnv({ VIBEM_PREVIEW_HOST: 'Preview.Vibem.LAN.' }).previewHost).toBe('preview.vibem.lan');
+    for (const bad of ['localhost', 'http://preview.lan', '*.preview.lan', 'a..b']) {
+      expect(() => loadEnv({ VIBEM_PREVIEW_HOST: bad }), bad).toThrow(EnvError);
+    }
+  });
+
   it('accepts an explicit database path', () => {
     expect(loadEnv({ VIBEM_DB_PATH: '/var/lib/vibem/main.db' }).dbPath).toBe('/var/lib/vibem/main.db');
     expect(loadEnv({ VIBEM_DB_PATH: ':memory:' }).dbPath).toBe(':memory:');

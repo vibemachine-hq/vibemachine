@@ -1,7 +1,7 @@
 // Master → node → session tunnel (task 158): a real master, a real node agent whose tunnel resolver points at a local
 // target server (standing in for a run container), HTTP and WebSocket through `/api/v1/preview/<run>/<port>/`.
 import { createHash, randomBytes } from 'node:crypto';
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer, request as httpRequest, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -99,13 +99,13 @@ async function targetServer() {
 }
 
 /** `local`: the node is the in-process node of a master+node master (`startLocalNode`, task 254). */
-async function setup(opts: { local?: { dataDir: NodeDataDir } } = {}) {
+async function setup(opts: { local?: { dataDir: NodeDataDir }; previewHost?: string } = {}) {
   const target = await targetServer();
   const db = memoryDb();
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner' }).secret;
   const app = await buildApp({
-    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    env: loadEnv({ VIBEM_ROLE: 'master', ...(opts.previewHost ? { VIBEM_PREVIEW_HOST: opts.previewHost } : {}) }),
     logger: createLogger({ level: 'silent', redactor: new Redactor() }),
     db,
     tokens,
@@ -188,7 +188,7 @@ async function setup(opts: { local?: { dataDir: NodeDataDir } } = {}) {
       headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(init.headers as Record<string, string>) },
       redirect: 'manual',
     });
-  return { app, db, tokens, owner, url, run, project, target, call, preview, nodeId };
+  return { app, db, tokens, owner, url, port, run, project, target, call, preview, nodeId };
 }
 
 describe('tunnel previews (task 158)', () => {
@@ -309,5 +309,95 @@ describe('in-process node of a master+node master (task 254)', () => {
     const wiped = await t.app.nodes!.wipeAccounts(t.nodeId);
     expect(wiped).toMatchObject({ removed: ['claude-main'], busy: [] });
     expect(await readdir(dataDir.path('accounts'))).toEqual([]);
+  });
+});
+
+/** A raw HTTP request to the master with any Host header (fetch does not let us set Host). */
+function raw(
+  port: number,
+  host: string,
+  path: string,
+  init: { method?: string; headers?: Record<string, string>; body?: string } = {},
+): Promise<{ status: number; headers: IncomingMessage['headers']; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      { host: '127.0.0.1', port, path, method: init.method ?? 'GET', headers: { host, ...init.headers } },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () =>
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString() }),
+        );
+      },
+    );
+    req.on('error', reject);
+    req.end(init.body);
+  });
+}
+
+describe('per-run preview origins (task 253)', () => {
+  it('without VIBEM_PREVIEW_HOST, preview-open redirects to the sandboxed path', async () => {
+    const t = await setup();
+    const res = await fetch(`${t.url}/api/v1/preview-open/${t.run.id}/3000`, {
+      headers: { authorization: `Bearer ${t.owner}` },
+      redirect: 'manual',
+    });
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe(`/api/v1/preview/${t.run.id}/3000/`);
+  });
+
+  it('token → host-only cookie → unsandboxed proxy; the preview host never reaches the API', async () => {
+    const t = await setup({ previewHost: 'preview.test' });
+    const open = await fetch(`${t.url}/api/v1/preview-open/${t.run.id}/3000`, {
+      headers: { authorization: `Bearer ${t.owner}` },
+      redirect: 'manual',
+    });
+    expect(open.status).toBe(302);
+    const location = new URL(open.headers.get('location')!);
+    const host = `${t.run.id.toLowerCase()}-3000.preview.test:${t.port}`;
+    expect(location.host).toBe(host);
+    expect(location.pathname).toBe('/__vibem_preview');
+    // Anonymous callers cannot mint links.
+    expect((await fetch(`${t.url}/api/v1/preview-open/${t.run.id}/3000`, { redirect: 'manual' })).status).toBe(401);
+
+    const login = await raw(t.port, host, `${location.pathname}${location.search}`);
+    expect(login.status).toBe(302);
+    expect(login.headers.location).toBe('/');
+    const setCookie = login.headers['set-cookie']![0]!;
+    expect(setCookie).toMatch(/^vibem_preview=[\w-]+; Max-Age=43200; Path=\/; HttpOnly; SameSite=Lax$/);
+    expect(setCookie).not.toMatch(/domain/i);
+    const cookie = setCookie.split(';')[0]!;
+    // Single use.
+    expect((await raw(t.port, host, `${location.pathname}${location.search}`)).status).toBe(401);
+
+    // The app is served as it is: no sandbox, no prefix; its own fetch to its backend carries its cookies.
+    const page = await raw(t.port, host, '/app/page?x=1', { headers: { cookie: `${cookie}; app=1` } });
+    expect(page.status).toBe(200);
+    expect(page.headers['content-security-policy']).toBeUndefined();
+    const echo = JSON.parse(page.body) as { url: string; headers: Record<string, string> };
+    expect(echo.url).toBe('/app/page?x=1');
+    expect(echo.headers.cookie).toBe('app=1');
+    const api = await raw(t.port, host, '/api/items', {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: '{"a":1}',
+    });
+    expect(JSON.parse(api.body)).toMatchObject({ method: 'POST', url: '/api/items', size: 7 });
+    // Redirects and cookies of the app need no rewriting on its own origin.
+    const redirect = await raw(t.port, host, '/login', { headers: { cookie } });
+    expect(redirect.headers.location).toBe('/home');
+
+    // No cookie, or a cookie for another port: refused.
+    expect((await raw(t.port, host, '/app/page')).status).toBe(401);
+    expect(
+      (await raw(t.port, `${t.run.id.toLowerCase()}-9.preview.test:${t.port}`, '/', { headers: { cookie } })).status,
+    ).toBe(401);
+    // The preview host never reaches the API, even with the owner's token.
+    for (const path of ['/api/v1/health', '/api/v1/auth/me', `/api/v1/preview/${t.run.id}/3000/`]) {
+      const res = await raw(t.port, host, path, { headers: { authorization: `Bearer ${t.owner}`, cookie } });
+      expect(res.status, path).toBe(404);
+    }
+    // The master's own host is unaffected.
+    expect((await fetch(`${t.url}/api/v1/health`)).status).toBe(200);
   });
 });
