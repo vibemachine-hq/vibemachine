@@ -381,6 +381,11 @@ export const NodeRunStartMessage = z.object({
     repos: z.array(RunStartRepo).max(50),
     /** Tool versions pinned by the project (task 280): installed when missing, on the session PATH instead of current. */
     tools: z.record(z.string().max(64), z.string().max(100)).optional(),
+    /**
+     * Tools the run needs besides its provider CLI (task 288: config `tools.require` + those of its browser MCP
+     * servers, e.g. `playwright`): installed (latest, made current) before the session starts unless present or pinned.
+     */
+    needs: z.array(z.string().max(64)).max(50).optional(),
   }),
 });
 export type NodeRunStartMessage = z.infer<typeof NodeRunStartMessage>;

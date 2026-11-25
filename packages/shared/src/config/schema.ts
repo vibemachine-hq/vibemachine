@@ -137,6 +137,11 @@ function build() {
         z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name'),
         z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/, 'expected an exact version such as 2.1.325'),
       ),
+      /**
+       * Tools every run of the project needs besides its provider CLI (task 288), e.g. `[playwright]` for a project's
+       * own browser tests; a node installs a missing one (latest) before the run starts. Browser MCP servers add theirs.
+       */
+      require: z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name')).max(50),
     }),
     /** MCP catalog names enabled per mode. */
     mcp: byMode(z.array(z.string().min(1))),
@@ -266,7 +271,7 @@ export const DEFAULT_CONFIG: Config = {
     test: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
     merge: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
   },
-  tools: { policy: { claude: 'auto', codex: 'auto' }, check_interval_hours: 24, pins: {} },
+  tools: { policy: { claude: 'auto', codex: 'auto' }, check_interval_hours: 24, pins: {}, require: [] },
   mcp: { dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] },
   preview: { ports: [3000, 4173, 5173, 8000, 8080] },
   gates: ['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write'],

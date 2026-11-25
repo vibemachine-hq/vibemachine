@@ -66,6 +66,8 @@ export interface RunExecutorOptions {
    * provider CLIs); resolves with the installed version or null when it was there. Rejects when the install failed.
    */
   ensureProvider?: (provider: string) => Promise<string | null>;
+  /** Installs a catalog tool's latest version and makes it current when the node has none (run `needs`, task 288). */
+  ensureCurrent?: (name: string) => Promise<string | null>;
   locks: Pick<AccountLocks, 'acquire'>;
   adapters: Readonly<Record<string, ProviderAdapter>>;
   /** Run image (`vibemachine-run`). */
@@ -262,6 +264,25 @@ export class RunExecutor {
             outcome: 'failed',
             reason: `installing ${run.provider} failed: ${error}`,
             tool_failure: { tool: run.provider, error },
+          };
+          this.opts.log?.(`run ${run.id}: ${exit.reason}`);
+          return;
+        }
+      }
+      // Tools the run needs (task 288: Playwright + its Chromium, chrome-devtools-mcp, config `tools.require`).
+      for (const tool of run.needs ?? []) {
+        if (tool === run.provider || run.tools?.[tool]) continue; // ensured above / pinned below
+        try {
+          if (!this.opts.ensureCurrent) throw new Error('this node cannot install tools');
+          const installed = await this.opts.ensureCurrent(tool);
+          if (installed) this.opts.log?.(`run ${run.id}: installed ${tool} ${installed} (first use)`);
+        } catch (err) {
+          const error = (err instanceof Error ? err.message : String(err)).slice(0, 1500);
+          exit = {
+            ...exit,
+            outcome: 'failed',
+            reason: `installing ${tool} failed: ${error}`,
+            tool_failure: { tool, error },
           };
           this.opts.log?.(`run ${run.id}: ${exit.reason}`);
           return;

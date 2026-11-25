@@ -122,6 +122,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     ensureTool: (name, version) => tools.ensure(name, version),
     // Catalog tools only (claude, codex); other providers (tests' fakes) bring their own CLI.
     ensureProvider: (provider) => (provider in TOOL_CATALOG ? tools.ensureCurrent(provider) : Promise.resolve(null)),
+    ensureCurrent: (name) => tools.ensureCurrent(name),
   });
   const runImage = input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE;
   const tools: ToolManager = new ToolManager({

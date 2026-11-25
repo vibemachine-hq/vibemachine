@@ -321,7 +321,10 @@ describe('RunExecutor post-run git (task 269)', () => {
 });
 
 describe('RunExecutor provider CLI on first use (task 259)', () => {
-  const withEnsure = (ensureProvider: (p: string) => Promise<string | null>) => {
+  const withEnsure = (
+    ensureProvider: (p: string) => Promise<string | null>,
+    ensureCurrent?: (name: string) => Promise<string | null>,
+  ) => {
     const ex = new RunExecutor({
       runtime,
       workspace: {
@@ -342,10 +345,43 @@ describe('RunExecutor provider CLI on first use (task 259)', () => {
       image: 'img',
       masterUrl: 'http://m',
       ensureProvider,
+      ...(ensureCurrent ? { ensureCurrent } : {}),
     });
     ex.attach(channel);
     return ex;
   };
+
+  it('installs the tools the run needs (playwright, task 288); pinned ones and the provider are skipped', async () => {
+    const asked: string[] = [];
+    runtime.script({ output: [], exitCode: 0 });
+    const ex = withEnsure(
+      () => Promise.resolve(null),
+      (t) => (asked.push(t), Promise.resolve(t === 'playwright' ? '1.65.1' : null)),
+    );
+    await ex.start(run({ needs: ['codex', 'playwright', 'chrome-devtools-mcp'] }));
+    await until(() => exitReport() !== undefined);
+    expect(asked).toEqual(['playwright', 'chrome-devtools-mcp']);
+    expect(runtime.started).toHaveLength(1);
+
+    reports.length = 0;
+    await withEnsure(
+      () => Promise.resolve(null),
+      () => Promise.reject(new Error('installing playwright@1.65.1 failed: exit 1')),
+    ).start(run({ needs: ['playwright'] }));
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()).toMatchObject({
+      outcome: 'failed',
+      reason: 'installing playwright failed: installing playwright@1.65.1 failed: exit 1',
+      tool_failure: { tool: 'playwright' },
+    });
+    expect(runtime.started).toHaveLength(1);
+
+    // A node without the capability fails such a run readably.
+    reports.length = 0;
+    await withEnsure(() => Promise.resolve(null)).start(run({ needs: ['playwright'] }));
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()?.reason).toBe('installing playwright failed: this node cannot install tools');
+  });
 
   it('installs the provider before the session; a failed install fails the run with tool_failure, no container', async () => {
     const asked: string[] = [];

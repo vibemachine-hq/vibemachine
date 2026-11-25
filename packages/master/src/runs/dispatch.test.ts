@@ -7,6 +7,7 @@ import { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { FakeGitProvider } from '../git/index.js';
+import { seedMcpCatalog } from '../mcp/catalog.js';
 import { NodeRunDispatcher } from './dispatch.js';
 import { RunService } from './service.js';
 
@@ -94,6 +95,22 @@ describe('NodeRunDispatcher', () => {
     expect(msg.prompt).toContain(`Task ${task.key}: Add a README`);
     expect(JSON.stringify(msg)).not.toMatch(/vbm_|token/i);
     expect(mdb.repos.runs.get(run.id)?.status).toBe('starting');
+  });
+
+  it('needs: config tools.require plus the tools of enabled browser MCPs of the mode (task 288)', async () => {
+    seedMcpCatalog(mdb.repos);
+    await dispatcher.start(mkRun()); // dev: context7 + gitea need no node tool
+    expect(sent[0]!.run.needs).toBeUndefined();
+    await dispatcher.start(mkRun({ mode: 'test' } as never)); // test: playwright MCP → Chromium of playwright
+    expect(sent[1]!.run.needs).toEqual(['playwright']);
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { tools: { require: ['codex', 'claude'] }, mcp: { dev: ['chrome-devtools'] } },
+    } as never);
+    await dispatcher.start(mkRun());
+    expect(sent[2]!.run.needs).toEqual(['chrome-devtools-mcp', 'codex', 'playwright']); // the provider itself is not a need
+    mdb.repos.mcpCatalog.update('chrome-devtools', { enabled: false });
+    await dispatcher.start(mkRun());
+    expect(sent[3]!.run.needs).toEqual(['codex']);
   });
 
   it('applies run.status and run.exit from the run node only; exit revokes the run tokens', () => {

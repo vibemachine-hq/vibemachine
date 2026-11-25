@@ -79,6 +79,17 @@ describe('session tool pins (task 280)', () => {
   });
 });
 
+describe('session tool env (task 288)', () => {
+  it("points PLAYWRIGHT_BROWSERS_PATH at the session's playwright version; none without playwright", async () => {
+    expect((await data.sessionData()).env.PLAYWRIGHT_BROWSERS_PATH).toBeUndefined();
+    await mkdir(join(await data.toolVersionDir('playwright', '1.65.1'), 'bin'), { recursive: true });
+    await data.activateTool('playwright', '1.65.1');
+    const s = await data.sessionData();
+    expect(s.env.PLAYWRIGHT_BROWSERS_PATH).toBe(`${SESSION_PATHS.tools}/playwright/1.65.1/browsers`);
+    expect(s.env.PATH).toBe(`${SESSION_PATHS.tools}/playwright/1.65.1/bin:${DEFAULT_SESSION_PATH}`);
+  });
+});
+
 describe('session mounts', () => {
   it('puts data-dir tools first on PATH and mounts the account read-write with the provider variable', async () => {
     await mkdir(join(await data.toolVersionDir('codex', '0.50.0'), 'bin'), { recursive: true });

@@ -1,4 +1,5 @@
 import {
+  MCP_COMMAND_TOOLS,
   resolveConfig,
   type ConfigOverrides,
   type JsonObject,
@@ -18,7 +19,7 @@ import { stampHash } from './stamps.js';
 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
-    Partial<Pick<Repositories, 'inbox' | 'nodes'>>;
+    Partial<Pick<Repositories, 'inbox' | 'nodes' | 'mcpCatalog'>>;
   nodes: Pick<NodeService, 'startRun' | 'stopRun'>;
   runs: Pick<RunService, 'end'>;
   tokens: Pick<TokenService, 'create' | 'revokeRunTokens'>;
@@ -297,6 +298,9 @@ export class NodeRunDispatcher implements RunDispatcher {
       account: account ? { id: account.id, name: account.name, node_login: account.secret === null } : null,
       // Tool versions the project pins (task 280).
       ...(Object.keys(config.tools.pins).length ? { tools: { ...config.tools.pins } } : {}),
+      ...((needs) => (needs.length ? { needs } : {}))(
+        this.needs(run, project.id, config.tools.require, config.mcp[mode]),
+      ),
       repos: projectRepos.map((r) => ({
         name: r.name,
         role: r.role,
@@ -309,6 +313,22 @@ export class NodeRunDispatcher implements RunDispatcher {
         push_deny: r.push_deny,
       })),
     };
+  }
+
+  /**
+   * Tools the run needs on its node besides the provider CLI (task 288): config `tools.require` plus those of the
+   * enabled stdio MCP servers of its mode (the browser MCPs need Playwright's Chromium).
+   */
+  private needs(run: Run, projectId: string, require: readonly string[], mcp: readonly string[]): string[] {
+    const needs = new Set(require);
+    for (const name of mcp) {
+      const entry = this.opts.repos.mcpCatalog?.get(name);
+      if (!entry?.enabled || !entry.command || !entry.providers.includes(run.provider)) continue;
+      if (entry.scope === 'project' && entry.project_id !== projectId) continue;
+      for (const tool of MCP_COMMAND_TOOLS[entry.command] ?? []) needs.add(tool);
+    }
+    needs.delete(run.provider);
+    return [...needs].sort();
   }
 
   /**

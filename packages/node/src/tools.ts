@@ -12,11 +12,48 @@ import { join } from 'node:path';
 import { managedLabels, VIBEM_LABELS, type Runtime } from '@vibem/shared';
 import type { NodeDataDir } from './data-dir.js';
 
-/** Tools the node can install and update (npm packages). */
+/** One installable tool: an npm package with its bin, optionally a post-install step and session env. */
+export interface ToolSpec {
+  package: string;
+  bin: string;
+  /**
+   * POSIX shell run in the install container right after `npm install` (`$TOOL_DIR` = the version directory). A
+   * failure fails the install and removes the directory.
+   */
+  postInstall?: string;
+  /** Session env this tool needs; `{dir}` is the version directory as the session sees it. */
+  env?: Readonly<Record<string, string>>;
+}
+
+/**
+ * Playwright brings its own Chromium (task 288: no browser in any image): `playwright install chromium` downloads the
+ * browser revision of this Playwright version into `<version>/browsers` and `bin/chromium` links its executable, so
+ * the image's `/usr/local/bin/chromium` wrapper (browser MCPs, scripts) finds it on the session PATH. The run image keeps
+ * Chromium's system libraries and fonts.
+ */
+const PLAYWRIGHT_POST_INSTALL = [
+  'set -eu',
+  'export PLAYWRIGHT_BROWSERS_PATH="$TOOL_DIR/browsers"',
+  '"$TOOL_DIR/bin/playwright" install chromium',
+  `chrome=$(find "$TOOL_DIR/browsers" -path '*chrome-linux*/chrome' -type f | head -n1)`,
+  'test -x "$chrome" || { echo "no chrome executable under $TOOL_DIR/browsers" >&2; exit 1; }',
+  'ln -sfn "../${chrome#"$TOOL_DIR"/}" "$TOOL_DIR/bin/chromium"',
+  '"$TOOL_DIR/bin/chromium" --version',
+].join('\n');
+
+/** Tools the node can install and update (npm packages): provider CLIs and optional tools (decision 45). */
 export const TOOL_CATALOG = {
   claude: { package: '@anthropic-ai/claude-code', bin: 'claude' },
   codex: { package: '@openai/codex', bin: 'codex' },
-} as const;
+  playwright: {
+    package: 'playwright',
+    bin: 'playwright',
+    postInstall: PLAYWRIGHT_POST_INSTALL,
+    env: { PLAYWRIGHT_BROWSERS_PATH: '{dir}/browsers' },
+  },
+  /** Needs Chromium: runs that use it get `playwright` too (the master adds it, task 288). */
+  'chrome-devtools-mcp': { package: 'chrome-devtools-mcp', bin: 'chrome-devtools-mcp' },
+} as const satisfies Record<string, ToolSpec>;
 export type ToolName = keyof typeof TOOL_CATALOG;
 export const TOOL_NAMES = Object.keys(TOOL_CATALOG) as ToolName[];
 
@@ -32,8 +69,11 @@ export interface ToolRegistry {
 }
 
 export interface ToolInstaller {
-  /** Installs `pkg@version` with its bin into the npm prefix `dir` (empty, created). */
-  install(pkg: string, version: string, dir: string): Promise<void>;
+  /**
+   * Installs `pkg@version` with its bin into the npm prefix `dir` (empty, created), then runs `postInstall` (shell,
+   * `$TOOL_DIR` = `dir`) when given.
+   */
+  install(pkg: string, version: string, dir: string, postInstall?: string): Promise<void>;
   /** Output of `<dir>/bin/<bin> --version`; rejects when it fails. */
   smoke(dir: string, bin: string): Promise<string>;
 }
@@ -161,7 +201,9 @@ export class ToolManager {
     const dir = await this.opts.dataDir.toolVersionDir(name, target);
     if (!present) {
       try {
-        await this.opts.installer.install(spec.package, target, dir);
+        await (spec.postInstall === undefined
+          ? this.opts.installer.install(spec.package, target, dir)
+          : this.opts.installer.install(spec.package, target, dir, spec.postInstall));
       } catch (err) {
         await rm(dir, { recursive: true, force: true });
         throw new ToolError(`installing ${spec.package}@${target} failed: ${message(err)}`, 'install_failed');
@@ -250,7 +292,13 @@ export class ToolManager {
   }
 }
 
-function catalog(name: string): (typeof TOOL_CATALOG)[ToolName] {
+/** Session env of a tool version (`{dir}` → `sessionDir`), e.g. Playwright's browser path. */
+export function toolSessionEnv(name: string, sessionDir: string): Record<string, string> {
+  const spec = (TOOL_CATALOG as Record<string, ToolSpec>)[name];
+  return Object.fromEntries(Object.entries(spec?.env ?? {}).map(([k, v]) => [k, v.replaceAll('{dir}', sessionDir)]));
+}
+
+function catalog(name: string): ToolSpec {
   if (!(name in TOOL_CATALOG)) {
     throw new ToolError(`unknown tool ${name} (known: ${TOOL_NAMES.join(', ')})`, 'unknown_tool');
   }
@@ -305,12 +353,24 @@ export function containerToolInstaller(opts: {
   nodeId?: string;
   timeoutMs?: number;
 }): ToolInstaller {
-  const run = async (name: string, argv: string[], dir: string, readonly: boolean): Promise<string> => {
+  const run = async (
+    name: string,
+    argv: string[],
+    dir: string,
+    readonly: boolean,
+    extraEnv: Record<string, string> = {},
+  ): Promise<string> => {
     const handle = await opts.runtime.start({
       runId: `tool-${name}-${Date.now().toString(36)}`,
       image: opts.image,
       argv,
-      env: { npm_config_update_notifier: 'false', npm_config_fund: 'false', npm_config_audit: 'false', HOME: '/tmp' },
+      env: {
+        npm_config_update_notifier: 'false',
+        npm_config_fund: 'false',
+        npm_config_audit: 'false',
+        HOME: '/tmp',
+        ...extraEnv,
+      },
       cwd: '/tmp',
       mounts: [{ source: dir, target: dir, readonly }],
       limits: { memoryMb: 1024, cpus: 1, pids: 512 },
@@ -334,13 +394,15 @@ export function containerToolInstaller(opts: {
     }
   };
   return {
-    async install(pkg, version, dir) {
-      await run(
-        'install',
-        ['npm', 'install', '-g', '--prefix', dir, '--no-audit', '--no-fund', `${pkg}@${version}`],
-        dir,
-        false,
-      );
+    async install(pkg, version, dir, postInstall) {
+      const npm = ['npm', 'install', '-g', '--prefix', dir, '--no-audit', '--no-fund', `${pkg}@${version}`];
+      if (postInstall === undefined) {
+        await run('install', npm, dir, false);
+        return;
+      }
+      // npm, then the post-install step in the same container (e.g. Playwright's browser download).
+      const script = `npm install -g --prefix "$TOOL_DIR" --no-audit --no-fund "$TOOL_PKG"\n${postInstall}`;
+      await run('install', ['sh', '-euc', script], dir, false, { TOOL_DIR: dir, TOOL_PKG: `${pkg}@${version}` });
     },
     smoke(dir, bin) {
       return run('smoke', [join(dir, 'bin', bin), '--version'], dir, true);

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NodeDataDir } from './data-dir.js';
-import { compareVersions, npmRegistry, ToolManager, type ToolInstaller } from './tools.js';
+import { compareVersions, npmRegistry, ToolManager, toolSessionEnv, type ToolInstaller } from './tools.js';
 
 let tmp: string;
 let data: NodeDataDir;
@@ -19,9 +19,11 @@ afterEach(async () => {
 /** Fake npm: writes `bin/<exe>` with the version; `broken` versions install but print a wrong version. */
 function fakeInstaller(opts: { broken?: string[]; failing?: string[] } = {}) {
   const installs: string[] = [];
+  const posts: (string | undefined)[] = [];
   const installer: ToolInstaller = {
-    async install(pkg, version, dir) {
+    async install(pkg, version, dir, post) {
       installs.push(`${pkg}@${version}`);
+      posts.push(post);
       if (opts.failing?.includes(version)) throw new Error('npm ERR! 404');
       await mkdir(join(dir, 'bin'), { recursive: true });
       await writeFile(join(dir, 'bin', 'VERSION'), opts.broken?.includes(version) ? 'garbage' : version);
@@ -31,7 +33,7 @@ function fakeInstaller(opts: { broken?: string[]; failing?: string[] } = {}) {
       return `${await readFile(join(dir, 'bin', 'VERSION'), 'utf8')} (Claude Code)`;
     },
   };
-  return { installer, installs };
+  return { installer, installs, posts };
 }
 
 const exists = (p: string) =>
@@ -243,6 +245,44 @@ describe('ToolManager pins (task 280)', () => {
     release();
     await update;
     expect(await pinned).toBe(true);
+  });
+});
+
+describe('optional tools out of the image (task 288)', () => {
+  it('playwright installs with its browser post-install step; chrome-devtools-mcp is a plain npm tool', async () => {
+    const { installer, installs, posts } = fakeInstaller();
+    const tools = new ToolManager({ dataDir: data, registry: { latest: () => Promise.resolve('1.65.1') }, installer });
+    expect(await tools.ensureCurrent('playwright')).toBe('1.65.1');
+    expect(await tools.ensureCurrent('chrome-devtools-mcp')).toBe('1.65.1');
+    expect(installs).toEqual(['playwright@1.65.1', 'chrome-devtools-mcp@1.65.1']);
+    expect(posts[0]).toMatch(/playwright" install chromium/);
+    expect(posts[0]).toMatch(/PLAYWRIGHT_BROWSERS_PATH="\$TOOL_DIR\/browsers"/);
+    expect(posts[0]).toMatch(/bin\/chromium/);
+    expect(posts[1]).toBeUndefined();
+    expect((await tools.list()).map((t) => t.name)).toEqual(['chrome-devtools-mcp', 'claude', 'codex', 'playwright']);
+    expect(toolSessionEnv('playwright', '/vibem/tools/playwright/1.65.1')).toEqual({
+      PLAYWRIGHT_BROWSERS_PATH: '/vibem/tools/playwright/1.65.1/browsers',
+    });
+    expect(toolSessionEnv('codex', '/x')).toEqual({});
+  });
+
+  it('the container installer runs npm and the post-install step in one container with TOOL_DIR', async () => {
+    const { FakeRuntime } = await import('@vibem/shared/testing');
+    const runtime = new FakeRuntime();
+    runtime.script({ output: [], exitCode: 0 });
+    runtime.script({ output: [], exitCode: 0 });
+    const { containerToolInstaller } = await import('./tools.js');
+    const installer = containerToolInstaller({ runtime, image: 'img' });
+    await installer.install('playwright', '1.65.1', '/d/tools/playwright/1.65.1', 'echo post');
+    const started = runtime.started[0]!;
+    expect(started.argv.slice(0, 2)).toEqual(['sh', '-euc']);
+    expect(started.argv[2]).toMatch(/^npm install -g --prefix "\$TOOL_DIR" .* "\$TOOL_PKG"\necho post$/);
+    expect(started.env).toMatchObject({ TOOL_DIR: '/d/tools/playwright/1.65.1', TOOL_PKG: 'playwright@1.65.1' });
+    expect(started.mounts).toEqual([
+      { source: '/d/tools/playwright/1.65.1', target: '/d/tools/playwright/1.65.1', readonly: false },
+    ]);
+    await installer.install('pkg', '1.0.0', '/tmp/x');
+    expect(runtime.started[1]!.argv[0]).toBe('npm');
   });
 });
 

@@ -21,6 +21,7 @@ import { chmod, cp, lstat, mkdir, open, readdir, readFile, readlink, rename, rm,
 import { homedir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import type { RuntimeMount } from '@vibem/shared';
+import { toolSessionEnv } from './tools.js';
 
 /** `workspaces` holds the project mirrors and session repos (node-only, never mounted as a whole; task 132). */
 export const NODE_DATA_SUBDIRS = [
@@ -295,7 +296,11 @@ export class NodeDataDir {
     }
     const bins = [...chosen].map(([name, version]) => `${SESSION_PATHS.tools}/${name}/${version}/bin`);
     const tools = Object.fromEntries(chosen);
-    const env: Record<string, string> = { PATH: [...bins, DEFAULT_SESSION_PATH].join(':') };
+    const env: Record<string, string> = {};
+    // Tool env (e.g. Playwright's browsers in its version dir, task 288), then PATH.
+    for (const [name, version] of chosen)
+      Object.assign(env, toolSessionEnv(name, `${SESSION_PATHS.tools}/${name}/${version}`));
+    env.PATH = [...bins, DEFAULT_SESSION_PATH].join(':');
     if (input.account) {
       if (!input.provider) throw new Error('provider is required with an account');
       const { accountId } = input.account;

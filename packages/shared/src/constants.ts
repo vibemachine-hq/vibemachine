@@ -15,3 +15,12 @@ export type Role = (typeof ROLES)[number];
 export function isRole(value: unknown): value is Role {
   return typeof value === 'string' && (ROLES as readonly string[]).includes(value);
 }
+
+/**
+ * Node tools (SPEC §17.30) an MCP server's stdio command needs on the session PATH (task 288): the browser MCPs use
+ * the Chromium of the `playwright` tool (via the run image's `/usr/local/bin/chromium` wrapper).
+ */
+export const MCP_COMMAND_TOOLS: Readonly<Record<string, readonly string[]>> = {
+  'playwright-mcp': ['playwright'],
+  'chrome-devtools-mcp': ['chrome-devtools-mcp', 'playwright'],
+};
