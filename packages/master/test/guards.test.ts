@@ -126,3 +126,21 @@ describe('rate limits', () => {
     }
   });
 });
+
+describe('guards and idempotent replays (task 188)', () => {
+  // Bug 188: guards.check runs before the idempotency replay, so CLI retries of one create (same key, same body)
+  // count as new task creates and stop the run although only one task exists.
+  it.fails('replays of one create do not count against tasks_created', async () => {
+    const { run, secret } = devRun();
+    const send = () =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/projects/sync-music/tasks',
+        headers: { authorization: `Bearer ${secret}`, 'idempotency-key': 'retry-188' },
+        payload: { title: 'created once' },
+      });
+    for (let i = 0; i < 5; i++) expect((await send()).statusCode).toBe(201);
+    expect(mdb.repos.runs.get(run.id)?.status).toBe('running');
+    expect(app.guards?.counts(run.id)?.tasks_created).toBe(1);
+  });
+});

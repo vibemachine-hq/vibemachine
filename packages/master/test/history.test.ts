@@ -157,3 +157,44 @@ describe('other entities', () => {
     expect(mdb.repos.config.get()).toMatchObject({ data: { a: 1 }, version: 3 });
   });
 });
+
+describe('revert and the task status machine (task 189)', () => {
+  // Bug 189: revert restores the stored row including status, bypassing the state actions and their side effects
+  // (inbox items, timestamps), and ignores If-Match.
+  const revert = (id: string, version: number, headers: Record<string, string> = {}) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/v1/history/revert',
+      headers: { authorization: `Bearer ${owner}`, ...headers },
+      payload: { entity: 'task', id, version },
+    });
+
+  it.fails('reverting a done task to an older version does not put it back in_progress without a run', async () => {
+    const t = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'flow' })).body;
+    for (const a of ['start', 'review', 'verify']) {
+      expect((await call('POST', `/tasks/${t.key}/${a}`)).status).toBe(200);
+    }
+    expect((await call<Task>('GET', `/tasks/${t.key}`)).body.status).toBe('done'); // owner verify → done
+    await revert(t.id, 2); // version 2 = in_progress
+    const now = (await call<Task>('GET', `/tasks/${t.key}`)).body;
+    expect(now.status).not.toBe('in_progress');
+  });
+
+  it.fails('reverting a blocked task to a ready version resolves its blocked inbox item', async () => {
+    const t = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'blk' })).body;
+    expect((await call('POST', `/tasks/${t.key}/block`, { note: 'need input' })).status).toBe(200);
+    expect(mdb.repos.inbox.list({ status: 'open' })).toHaveLength(1);
+    await revert(t.id, 1);
+    expect((await call<Task>('GET', `/tasks/${t.key}`)).body.status).toBe('ready');
+    expect(mdb.repos.inbox.list({ status: 'open' })).toHaveLength(0);
+  });
+
+  it.fails('revert honours If-Match (stale → 409 version_conflict)', async () => {
+    const t = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'a' })).body;
+    await call('PATCH', `/tasks/${t.key}`, { title: 'b' });
+    await call('PATCH', `/tasks/${t.key}`, { title: 'c' });
+    const res = await revert(t.id, 1, { 'if-match': '"1"' });
+    expect(res.statusCode).toBe(409);
+    expect((await call<Task>('GET', `/tasks/${t.key}`)).body.title).toBe('c');
+  });
+});

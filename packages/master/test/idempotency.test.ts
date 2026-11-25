@@ -160,3 +160,20 @@ describe('Idempotency-Key', () => {
     expect(taskCount()).toBe(3);
   });
 });
+
+describe('Idempotency-Key after a request that fails validation (task 187)', () => {
+  // Bug 187: the in-flight slot is taken before body/params/query are parsed, and a parse error skips the release,
+  // so every retry with the key gets 409 "still in progress" until the master restarts.
+  it.fails(
+    'a key whose first request failed validation can be retried (400 again, then a fixed body runs)',
+    async () => {
+      const bad = await post<{ error: { code: string } }>('/projects/sync-music/tasks', { title: '' }, 'k-187');
+      expect(bad.status).toBe(400);
+      const again = await post<{ error: { code: string } }>('/projects/sync-music/tasks', { title: '' }, 'k-187');
+      expect(again.body.error.code).toBe('validation_failed');
+      const fixed = await post<Task>('/projects/sync-music/tasks', { title: 'fixed' }, 'k-187');
+      expect(fixed.status).toBe(201);
+      expect(taskCount()).toBe(1);
+    },
+  );
+});
