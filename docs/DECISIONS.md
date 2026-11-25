@@ -35,6 +35,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     chat in Ukrainian.
 22. **UI palette: orange shades, no purple/violet.** Orange is the accent (primary action, "needs you", blocked,
     approvals); review/test use yellow instead of purple. Tokens in `docs/DESIGN.md`.
+23. **Node resource limits** (owner 2026-11-25): nodes have an owner-set allocatable budget and per-run maximum for
+    CPU, memory, disk and PIDs; runs have requests (reserved by the scheduler) and limits (enforced by Docker /
+    measured for disk). **GPUs** (NVIDIA/AMD/Intel) are node resources usable by runs and limitable (count,
+    exclusive/shared, VRAM monitored). SPEC §4.7.1, §4.8.
 
 ## Agent decisions
 

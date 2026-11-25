@@ -201,11 +201,49 @@ transcript_ref, session_ref (provider session id, for resume), takeover (bool)
 
 ### 4.7 Node
 `id, name, arch, status (ready|cordoned|draining|unreachable), labels {}, taints [], capacity {max_runs,
-min_free_ram_mb, max_temp_c, cpu_limit, mem_limit_mb}, work_windows [], last_heartbeat (json), version, devices[]`.
+min_free_ram_mb, max_temp_c}, allocatable {…} (§4.7.1), work_windows [], last_heartbeat (json), version, devices[],
+gpus[]`.
+
+#### 4.7.1 Node resources: allocatable, requests, limits (owner 2026-11-25)
+Kubernetes-like model. Each node has **detected totals** (heartbeat) and an owner-set **allocatable** budget = what
+VibeMachine may use on that machine; the rest is reserved for the host (on the Pi: AgentWebUI, LegacyAgent, OS).
+```yaml
+allocatable:                 # node settings; defaults = totals minus a host reserve
+  cpus: 3                    # CPU cores for all VibeMachine containers on the node
+  memory_mb: 5120
+  disk_gb: 120               # workspaces + caches + run images + transcripts buffer on this node
+  pids: 8192
+  gpus: [ { id: gpu0, share: exclusive } ]   # only exposed GPUs, see 4.8
+limits_per_run_max: { cpus: 2, memory_mb: 3072, disk_gb: 30 }   # hard ceiling for any single run on the node
+reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 }               # used to compute default allocatable
+```
+- Every run/controller/chat has **requests** (what the scheduler reserves) and **limits** (what Docker enforces),
+  from config `resources` (global → project → mode → task). Missing `requests` = `limits`.
+- **CPU**: `--cpus` (CFS quota) = limit; optional `cpuset` pinning per node. **Memory**: `--memory` = limit,
+  `--memory-swap` = limit (no swap), OOM-kill reported as run failure reason `oom`. **PIDs**: `--pids-limit`.
+- **Disk**: per-run writable layer + workspace usage is measured (du on the workspace/caches volumes, docker
+  `SizeRw`) every heartbeat; exceeding the run's `disk_gb` → warning at 90 %, stop at 100 % (reason `disk_quota`).
+  Hard quotas (`--storage-opt size=`) are used where the storage driver supports it (overlay2 on xfs+pquota),
+  otherwise the measured soft quota applies. Node-level `disk_gb` covers images, caches and workspaces; over 90 %
+  the node GCs in order: dangling `vibem-` images → old run images → caches of inactive projects → workspaces of
+  archived projects; if still over, the node stops accepting runs and raises a `node` inbox item. Free disk on the
+  host below a floor (default 10 %) also blocks new runs.
+- **GPU**: see 4.8; runs request `gpu: {count, vendor?, min_vram_mb?}`; GPUs are assigned exclusively by default
+  (`share: exclusive`) or time-shared (`share: shared`, max N runs). VRAM can't be hard-limited on most consumer
+  GPUs: it is monitored (nvidia-smi / rocm-smi) and a run above its `vram_mb` limit gets a warning, then is stopped
+  if configured (`gpu.enforce_vram: stop|warn`).
+- The scheduler places a run only if `sum(requests of runs on node) + new request ≤ allocatable` for every resource
+  (§8). Usage vs requests vs limits per run and per node is shown in the UI and API.
 
 ### 4.8 Device (node resource)
 `id, node_id, kind (usb|block|serial|kvm|gpu|other), match {vendor, product, serial, path}, label, connected (bool),
 expose (bool — may be passed into containers), exclusive (bool), protect (none|readonly|no-format), lock_run_id`.
+**GPUs** are devices with extra fields: `vendor (nvidia|amd|intel|other), model, vram_mb, driver, index, share
+(exclusive|shared), max_shared_runs, utilization/vram_used (heartbeat)`. Discovery: NVIDIA via `nvidia-smi` +
+nvidia-container-toolkit (passed with Docker `DeviceRequests` / `NVIDIA_VISIBLE_DEVICES`), AMD via `/dev/kfd` +
+`/dev/dri/renderD*` (+ `rocm-smi`), Intel via `/dev/dri/renderD*`. The Pi's VideoCore is not offered as a compute GPU.
+A GPU is usable only if the owner set `expose: true`; nodes without the needed runtime report the GPU as
+`unavailable (reason)`.
 Devices are discovered via udev/sysfs; the owner names them and sets `expose`/`protect` in node settings. Matching is
 by vendor:product:serial, never by `/dev/sdX`. Projects request devices by label in `requirements`.
 
@@ -256,7 +294,10 @@ placement:
   dev:   { require: {}, prefer: {} }
   test:  { require: {}, prefer: {} }
   merge: { require: {}, prefer: {} }
-resources: { mem_limit_mb: 3072, cpus: 2, pids: 1024 }
+resources:                       # per run; see 4.7.1 (requests reserve, limits enforce)
+  limits:   { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 20, gpu: null }   # gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
+  requests: { cpus: 1, memory_mb: 2048 }
+gpu: { enforce_vram: warn }
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval
@@ -328,8 +369,9 @@ interactive chat (or a terminal in the container). `Release` → project loop re
 
 ## 8. Placement
 Filter nodes: `ready`, version ok, inside work windows, `require` labels match, taints tolerated, requested devices
-present + exposed + unlocked, provider CLI + an eligible account available, free RAM ≥ `min_free_ram_mb`, temperature
-< `max_temp_c`, not throttled. Score: `prefer` label matches, lower load, fewer runs, locality (workspace already
+present + exposed + unlocked, provider CLI + an eligible account available, free RAM ≥ `min_free_ram_mb`, **resource fit**
+(requests of running runs + this run's requests ≤ `allocatable` for cpus, memory, disk, pids and GPUs — §4.7.1),
+run limits ≤ the node's `limits_per_run_max`, host free disk above the floor, temperature < `max_temp_c`, not throttled. Score: `prefer` label matches, lower load, fewer runs, locality (workspace already
 cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of running containers.
 
 ## 9. Accounts and limits
@@ -406,7 +448,8 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
      *Chats* (manual) · *Memory* (decisions, facts, state) · *Repos* · *Settings* (config overrides with effective
      values, prompts with versions, MCP, placement, gates, danger zone).
 5. **Global controller**.
-6. **Nodes** → node detail: resources history, devices (name, expose, exclusive, protect), labels/taints/capacity,
+6. **Nodes** → node detail: resources history, devices and GPUs (name, expose, exclusive/share, protect), allocatable/reserve/per-run max (cpu, memory, disk, pids,
+   GPUs) with live usage vs requests, labels/taints/capacity,
    work windows, runs, cordon/drain/update.
 7. **Accounts**: pool, states, reset times, usage charts.
 8. **Settings**: global config, MCP catalog, prompts, notifications, trusted networks, Gitea/git provider,
