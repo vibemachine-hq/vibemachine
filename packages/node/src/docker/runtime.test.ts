@@ -1,0 +1,107 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { FrameDecoder, tarFiles } from './engine.js';
+import { DockerRuntime, runContainerName } from './runtime.js';
+
+/** The parts of the create body the tests read. */
+interface CreateBody {
+  Cmd: string[];
+  Env: string[];
+  User?: string;
+  Labels: Record<string, string>;
+  OpenStdin: boolean;
+  HostConfig: Record<string, unknown> & { Mounts: unknown[] };
+}
+
+describe('DockerRuntime.createBody (task 36)', () => {
+  const rt = new DockerRuntime();
+  const spec = {
+    runId: '01RUN',
+    image: 'vibem-project-p:abc',
+    argv: ['claude', '-p', 'hi'],
+    env: { VIBEM_API: 'http://m:3100', VIBEM_TOKEN: 'vbm_x' },
+    cwd: '/work/ws',
+    mounts: [
+      { source: '/work', target: '/work', readonly: false },
+      { source: 'vibem-cache-p-npm', target: '/home/vibem/.npm', type: 'volume' as const, readonly: false },
+      { source: '/creds/claude/main', target: '/home/vibem/.claude' },
+    ],
+    limits: { memoryMb: 1024, cpus: 1.5, pids: 256 },
+    labels: { 'vibem.project': '01P', 'vibem.task': 'SM-1' },
+  };
+
+  it('sets limits, labels, mounts and keeps the run off the host network', () => {
+    const body = rt.createBody(spec) as unknown as CreateBody;
+    expect(body.Cmd).toEqual(['claude', '-p', 'hi']);
+    expect(body.Env).toEqual(['VIBEM_API=http://m:3100', 'VIBEM_TOKEN=vbm_x']);
+    expect(body.User).toBeUndefined(); // the image's non-root user
+    expect(body.Labels).toEqual({
+      'vibem.project': '01P',
+      'vibem.task': 'SM-1',
+      'vibem.managed': 'true',
+      'vibem.kind': 'run',
+      'vibem.run': '01RUN',
+    });
+    expect(body.HostConfig).toMatchObject({
+      Memory: 1024 * 1024 * 1024,
+      MemorySwap: 1024 * 1024 * 1024,
+      NanoCpus: 1.5e9,
+      PidsLimit: 256,
+      NetworkMode: 'bridge',
+      Init: true,
+      SecurityOpt: ['no-new-privileges'],
+      RestartPolicy: { Name: 'no' },
+    });
+    expect(body.HostConfig.Mounts).toEqual([
+      { Type: 'bind', Source: '/work', Target: '/work', ReadOnly: false },
+      { Type: 'volume', Source: 'vibem-cache-p-npm', Target: '/home/vibem/.npm', ReadOnly: false },
+      { Type: 'bind', Source: '/creds/claude/main', Target: '/home/vibem/.claude', ReadOnly: true },
+    ]);
+    expect(body.OpenStdin).toBe(false);
+    expect(() => rt.createBody({ ...spec, network: 'host' })).toThrow(/host network/);
+    expect(() => rt.createBody({ ...spec, image: undefined })).toThrow(/image/);
+    expect((rt.createBody({ ...spec, limits: undefined }) as unknown as CreateBody).HostConfig).toMatchObject({
+      Memory: 2048 * 1024 * 1024,
+      NanoCpus: 2e9,
+      PidsLimit: 1024,
+    });
+    expect(runContainerName('01ABC')).toBe('vibem-run-01abc');
+  });
+});
+
+describe('Docker stream helpers', () => {
+  it('FrameDecoder splits multiplexed frames across chunk boundaries', () => {
+    const frame = (type: number, s: string) => {
+      const p = Buffer.from(s);
+      const h = Buffer.alloc(8);
+      h[0] = type;
+      h.writeUInt32BE(p.length, 4);
+      return Buffer.concat([h, p]);
+    };
+    const all = Buffer.concat([frame(1, 'out line\n'), frame(2, 'err line\n'), frame(1, 'x')]);
+    const got: string[] = [];
+    const d = new FrameDecoder((stream, payload) => got.push(`${stream}:${payload.toString()}`));
+    for (let i = 0; i < all.length; i += 5) d.push(all.subarray(i, i + 5));
+    expect(got).toEqual(['stdout:out line\n', 'stderr:err line\n', 'stdout:x']);
+  });
+
+  it('tarFiles writes a valid ustar archive owned by the run user', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'vibem-tar-'));
+    try {
+      const long = `${'d'.repeat(80)}/${'e'.repeat(60)}/file.txt`;
+      const tar = tarFiles({ '/home/vibem/.mcp.json': '{"a":1}\n', 'opt/run.sh': 'echo hi\n', [long]: 'deep' });
+      execFileSync('tar', ['-x', '-C', dir], { input: tar });
+      expect(execFileSync('cat', [join(dir, 'home/vibem/.mcp.json')], { encoding: 'utf8' })).toBe('{"a":1}\n');
+      expect(execFileSync('cat', [join(dir, long)], { encoding: 'utf8' })).toBe('deep');
+      const listing = execFileSync('tar', ['-tvf', '-', '--numeric-owner'], { input: tar, encoding: 'utf8' });
+      expect(listing).toMatch(/-rwxr-xr-x 1000\/1000 .* opt\/run\.sh/);
+      expect(listing).toMatch(/-rw-r--r-- 1000\/1000 .* home\/vibem\/\.mcp\.json/);
+      expect(() => tarFiles({ '../x': 'no' })).toThrow(/invalid file path/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

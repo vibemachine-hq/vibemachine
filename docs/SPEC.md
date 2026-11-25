@@ -389,7 +389,10 @@ Per-mode maps (`modes`, `limits.fallback`, `placement`, `mcp`) have exactly the 
 4. Node starts the container with: workspace mount, per-project cache volumes (uv/npm/pnpm/cargo/pip),
    account credentials (read-only), allowed secrets as env, generated MCP config, `VIBEM_API`, `VIBEM_TOKEN` (run-scoped),
    resource limits, exposed devices, network policy (push targets enforced by a git credential helper that only
-   knows allowed remotes).
+   knows allowed remotes). Docker runtime (task 36): container `vibem-run-<id>` with the label contract (§17.28),
+   memory = memory+swap, CPU and PID limits, the image's non-root user, `no-new-privileges`, init process, never the
+   host network; output streamed from an attach made before start; exited containers are removed; on node start
+   managed run containers of runs that are no longer active are removed (orphan reaper).
 5. Adapter starts the CLI with the assembled prompt (§6.3); events stream to the master.
 6. On exit: push agent branches, report commits, usage, progress; master merges (§6.5), updates tasks, decides next.
 7. `MAX_RUN_MINUTES` → graceful interrupt (SIGINT, then wait 2 min, then kill), counts as completed.

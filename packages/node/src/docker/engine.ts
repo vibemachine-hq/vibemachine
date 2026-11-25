@@ -1,0 +1,194 @@
+/**
+ * A minimal Docker Engine API client over the unix socket (task 36): the few endpoints the runtime needs, with no
+ * dependency (dockerode would add a dependency tree to the master image, which is at its size budget). Streams:
+ * `attach` is a hijacked (HTTP upgrade) connection carrying stdin one way and multiplexed stdout/stderr frames the
+ * other way (`Tty: false`).
+ */
+import { request, type IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
+
+export class DockerApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'DockerApiError';
+  }
+}
+
+export interface DockerEngineOptions {
+  /** Unix socket (default `$DOCKER_HOST` unix path, else `/var/run/docker.sock`). */
+  socketPath?: string;
+  /** Per-request timeout for non-streaming calls (default 60 s). */
+  timeoutMs?: number;
+}
+
+export interface ContainerSummary {
+  Id: string;
+  Names: string[];
+  State: string;
+  Labels: Record<string, string> | null;
+}
+
+export class DockerEngine {
+  readonly socketPath: string;
+  private readonly timeoutMs: number;
+
+  constructor(opts: DockerEngineOptions = {}) {
+    this.socketPath =
+      opts.socketPath ?? ((process.env.DOCKER_HOST ?? '').replace(/^unix:\/\//, '') || '/var/run/docker.sock');
+    this.timeoutMs = opts.timeoutMs ?? 60_000;
+  }
+
+  /** JSON request; resolves the parsed body (or undefined for empty bodies), rejects on status ≥ 400. */
+  async json<T>(method: string, path: string, body?: unknown, timeoutMs = this.timeoutMs): Promise<T> {
+    const res = await this.raw(
+      method,
+      path,
+      body === undefined ? undefined : JSON.stringify(body),
+      {
+        'content-type': 'application/json',
+      },
+      timeoutMs,
+    );
+    const text = await readAll(res);
+    if ((res.statusCode ?? 500) >= 400) {
+      let message = text;
+      try {
+        message = (JSON.parse(text) as { message?: string }).message ?? text;
+      } catch {
+        // plain text error
+      }
+      throw new DockerApiError(res.statusCode ?? 500, `${method} ${path.split('?')[0]}: ${message.trim()}`);
+    }
+    return (text ? JSON.parse(text) : undefined) as T;
+  }
+
+  /** Uploads a tar archive into a container (`PUT /containers/{id}/archive`). */
+  async putArchive(id: string, path: string, tar: Buffer): Promise<void> {
+    const res = await this.raw('PUT', `/containers/${id}/archive?path=${encodeURIComponent(path)}`, tar, {
+      'content-type': 'application/x-tar',
+    });
+    const text = await readAll(res);
+    if ((res.statusCode ?? 500) >= 400) throw new DockerApiError(res.statusCode ?? 500, `archive: ${text.trim()}`);
+  }
+
+  /** Hijacked attach stream (stdin + multiplexed output). Call before `start` so no output is missed. */
+  attach(id: string, stdin: boolean): Promise<Duplex> {
+    return new Promise((resolve, reject) => {
+      const req = request({
+        socketPath: this.socketPath,
+        method: 'POST',
+        path: `/containers/${id}/attach?stream=1&stdout=1&stderr=1${stdin ? '&stdin=1' : ''}`,
+        headers: { Connection: 'Upgrade', Upgrade: 'tcp', 'content-type': 'application/vnd.docker.raw-stream' },
+      });
+      req.on('upgrade', (_res, socket) => resolve(socket));
+      req.on('response', (res: IncomingMessage) => {
+        void readAll(res).then((t) => reject(new DockerApiError(res.statusCode ?? 500, `attach: ${t.trim()}`)));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+  }
+
+  private raw(
+    method: string,
+    path: string,
+    body: string | Buffer | undefined,
+    headers: Record<string, string>,
+    timeoutMs = this.timeoutMs,
+  ): Promise<IncomingMessage> {
+    return new Promise((resolve, reject) => {
+      const req = request({
+        socketPath: this.socketPath,
+        method,
+        path,
+        headers: body === undefined ? {} : { ...headers, 'content-length': Buffer.byteLength(body) },
+        timeout: timeoutMs,
+      });
+      req.on('response', resolve);
+      req.on('timeout', () => req.destroy(new Error(`docker ${method} ${path.split('?')[0]} timed out`)));
+      req.on('error', reject);
+      req.end(body);
+    });
+  }
+}
+
+function readAll(res: IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    res.on('data', (c: Buffer) => chunks.push(c));
+    res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    res.on('error', reject);
+  });
+}
+
+/**
+ * Splits Docker's multiplexed stream (8-byte header: stream type, 3 zero bytes, big-endian length) into payloads.
+ * Feed chunks with `push`; `flush` is not needed — frames are complete or still buffered.
+ */
+export class FrameDecoder {
+  private buf: Buffer = Buffer.alloc(0);
+  constructor(private readonly onFrame: (stream: 'stdout' | 'stderr', payload: Buffer) => void) {}
+
+  push(chunk: Buffer): void {
+    this.buf = this.buf.length ? Buffer.concat([this.buf, chunk]) : chunk;
+    while (this.buf.length >= 8) {
+      const len = this.buf.readUInt32BE(4);
+      if (this.buf.length < 8 + len) break;
+      const type = this.buf[0];
+      const payload = this.buf.subarray(8, 8 + len);
+      this.buf = this.buf.subarray(8 + len);
+      if (type === 1 || type === 2) this.onFrame(type === 2 ? 'stderr' : 'stdout', payload);
+    }
+  }
+}
+
+/**
+ * A ustar archive of regular files (path → content, mode 0644, `.sh` 0755), owned by `uid:gid` (default 1000, the
+ * run user of `vibemachine-run`). No directory entries: extracting one would re-own an existing directory such as
+ * `/home`; missing parents are created by Docker.
+ */
+export function tarFiles(files: Readonly<Record<string, string | Buffer>>, opts: { uid?: number; gid?: number } = {}) {
+  const blocks: Buffer[] = [];
+  const header = (name: string, size: number, mode: number, type: '0') => {
+    const h = Buffer.alloc(512);
+    let prefix = '';
+    let base = name;
+    if (Buffer.byteLength(name) > 100) {
+      const cut = name.lastIndexOf('/', 155);
+      if (cut <= 0 || Buffer.byteLength(name.slice(cut + 1)) > 100) throw new Error(`path too long for tar: ${name}`);
+      prefix = name.slice(0, cut);
+      base = name.slice(cut + 1);
+    }
+    h.write(base, 0, 100, 'utf8');
+    h.write(mode.toString(8).padStart(7, '0'), 100);
+    h.write((opts.uid ?? 1000).toString(8).padStart(7, '0'), 108);
+    h.write((opts.gid ?? 1000).toString(8).padStart(7, '0'), 116);
+    h.write(size.toString(8).padStart(11, '0'), 124);
+    h.write(
+      Math.floor(Date.now() / 1000)
+        .toString(8)
+        .padStart(11, '0'),
+      136,
+    );
+    h.write('        ', 148);
+    h.write(type, 156);
+    h.write('ustar\u000000', 257);
+    h.write(prefix, 345, 155, 'utf8');
+    let sum = 0;
+    for (const b of h) sum += b;
+    h.write(`${sum.toString(8).padStart(6, '0')}\u0000 `, 148);
+    return h;
+  };
+  for (const [rawPath, content] of Object.entries(files)) {
+    const path = rawPath.replace(/^\/+/, '');
+    if (!path || path.split('/').some((p) => p === '..' || p === '')) throw new Error(`invalid file path: ${rawPath}`);
+    const data = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8');
+    blocks.push(header(path, data.length, path.endsWith('.sh') ? 0o755 : 0o644, '0'));
+    blocks.push(data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return Buffer.concat(blocks);
+}

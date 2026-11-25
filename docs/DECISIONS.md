@@ -299,3 +299,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `GitRunner` (host git); the `vibemachine` image has no git, so the in-process node of `master+node` needs git
   in that image or a git helper container — follow-up task. Fetch credentials reach git through an inline
   `credential.helper` reading env vars, never through a URL or a file.
+- 2026-11-25 (task 36): the Docker runtime talks to the Engine API over the unix socket with `node:http` (a small
+  client in `packages/node/src/docker/engine.ts`) instead of dockerode, which the task suggested: the node package is
+  bundled into the master image (`master+node`), which is at its size budget, and the runtime needs only create,
+  archive upload, attach (HTTP upgrade), start, wait, kill, delete and list. Run containers: `vibem-run-<run id>`,
+  labels `vibem.managed=true`, `vibem.kind=run`, `vibem.run`, memory = memory+swap, `Init`, `no-new-privileges`,
+  restart policy `no`, never the host network; `files` are written as a tar owned by uid/gid 1000 before start.
+  Default limits without a spec: 2 GiB, 2 CPUs, 1024 PIDs (per-run requests arrive with task 131).

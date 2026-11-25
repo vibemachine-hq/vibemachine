@@ -32,11 +32,25 @@ export interface RuntimeSpec {
   cwd: string;
   stdin?: string;
   files?: Readonly<Record<string, string>>;
-  /** Host path → runtime path, read-only by default. */
-  mounts?: readonly { source: string; target: string; readonly?: boolean }[];
+  /**
+   * Host path (`bind`, default) or named volume (`volume`, e.g. a per-project cache) → runtime path, read-only by
+   * default.
+   */
+  mounts?: readonly RuntimeMount[];
   limits?: RuntimeLimits;
   /** Labels for ownership (`vibem.run=<id>`); listing only shows labelled instances. */
   labels?: Readonly<Record<string, string>>;
+  /** User inside the container (default: the image's user, non-root in `vibemachine-run`). */
+  user?: string;
+  /** Network: `bridge` (default), `none`, or a named network (per-run network policy, SPEC §17.26). Never `host`. */
+  network?: string;
+}
+
+export interface RuntimeMount {
+  source: string;
+  target: string;
+  readonly?: boolean;
+  type?: 'bind' | 'volume';
 }
 
 export interface RuntimeExit {

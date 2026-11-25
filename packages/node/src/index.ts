@@ -38,3 +38,5 @@ export {
   type PrepareInput,
   type WorkspaceRepo,
 } from './workspace.js';
+export { DockerApiError, DockerEngine, FrameDecoder, tarFiles, type DockerEngineOptions } from './docker/engine.js';
+export { DockerRuntime, RUN_LABELS, runContainerName, type DockerRuntimeOptions } from './docker/runtime.js';
