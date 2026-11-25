@@ -312,6 +312,15 @@ reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 }               # used to compu
   after the node's hardware shrank) and every floor that applies, and `vibem node show/set` prints them.
 - Every run/controller/chat has **requests** (what the scheduler reserves) and **limits** (what Docker enforces),
   from config `resources` (global → project → mode → task). Missing `requests` = `limits`.
+  Implemented (task 212): config `resources {limits {cpus, memory_mb, pids, disk_gb}, requests {… | null}}` (defaults
+  2 CPUs / 3072 MB / 1024 PIDs / 20 GB, requests 1 CPU / 2048 MB); a request above its limit is capped at the limit;
+  the pre-212 keys `resources.mem_limit_mb|cpus|pids` are still read as `resources.limits.*` in every layer. A run
+  records both at creation (`Run.resources`). Placement refuses a node whose `limits_per_run_max` is below the run's
+  limits or whose allocatable minus the requests of its queued/starting/running runs cannot hold the run's requests
+  (`409 no_placement` lists the numbers per node; unknown amounts — no heartbeat — are not checked). Docker gets the
+  limits; the disk monitor uses the run's `disk_gb`. OOM: `State.OOMKilled` (main process) or an `oom` event of the
+  container (any process, e.g. a build the agent started) → run `failed`, reason `oom: …`. Still open: the node's
+  summed requests and live usage per run in the API/heartbeat (task 277).
 - **CPU**: `--cpus` (CFS quota) = limit; optional `cpuset` pinning per node. **Memory**: `--memory` = limit,
   `--memory-swap` = limit (no swap), OOM-kill reported as run failure reason `oom`. **PIDs**: `--pids-limit`.
 - **Disk**: per-run writable layer + workspace usage is measured (du on the workspace/caches volumes, docker
@@ -330,8 +339,8 @@ reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 }               # used to compu
   `below_floor` (host < 10 % free) and `accepting_runs` (neither). The master starts a node GC (`disk.gc`) above 90 %,
   at most every 10 min, down to 80 % of the budget; projects are `active` (status active with a run in the last 7
   days), `inactive` (others) or `archived` (archived, or unknown to the master). If the GC cannot get below 90 % the
-  owner gets one `node` inbox item per episode. A run's quota is the node's `limits_per_run_max.disk_gb` until runs
-  have their own resource requests (task 212): a `run.disk_warning` event at 90 %, at 100 % the master stops the run
+  owner gets one `node` inbox item per episode. A run's quota is its `resources.limits.disk_gb` (task 212; the node's
+  `limits_per_run_max.disk_gb` for runs from before): a `run.disk_warning` event at 90 %, at 100 % the master stops the run
   (`reason: disk_quota`, `blocked` inbox item, `run.ended`). Still open (task 132 follow-ups): hard quotas with
   `--storage-opt size=` and the scheduler refusing placement on a node that is not `accepting_runs` (no placement
   exists before task 42).

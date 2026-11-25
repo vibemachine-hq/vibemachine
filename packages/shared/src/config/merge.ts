@@ -55,9 +55,32 @@ function toIssues(error: z.ZodError): ConfigIssue[] {
     .flat();
 }
 
+/** Pre-task-212 resource keys and where they live now. */
+const LEGACY_RESOURCE_KEYS = { mem_limit_mb: 'memory_mb', cpus: 'cpus', pids: 'pids' } as const;
+
+/**
+ * Reads the pre-task-212 keys `resources.mem_limit_mb|cpus|pids` of an override layer as
+ * `resources.limits.memory_mb|cpus|pids` (an explicit `resources.limits.*` in the same layer wins). Other input is
+ * returned as it is; the input is not modified.
+ */
+export function normalizeConfigLayer(doc: unknown): unknown {
+  if (!isPlainObject(doc) || !isPlainObject(doc.resources)) return doc;
+  const resources: Record<string, unknown> = { ...doc.resources };
+  const legacy = Object.keys(LEGACY_RESOURCE_KEYS).filter((k) => k in resources);
+  if (legacy.length === 0) return doc;
+  const limits: Record<string, unknown> = isPlainObject(resources.limits) ? { ...resources.limits } : {};
+  for (const k of legacy as (keyof typeof LEGACY_RESOURCE_KEYS)[]) {
+    const target = LEGACY_RESOURCE_KEYS[k];
+    if (!(target in limits)) limits[target] = resources[k];
+    delete resources[k];
+  }
+  resources.limits = limits;
+  return { ...doc, resources };
+}
+
 /** Validates one override layer (on write: global config, project overrides, mode or task overrides). */
 export function validateConfigOverrides(doc: unknown): ConfigValidation<ConfigOverrides> {
-  const r = ConfigOverridesSchema.safeParse(doc);
+  const r = ConfigOverridesSchema.safeParse(normalizeConfigLayer(doc));
   return r.success ? { ok: true, value: r.data } : { ok: false, errors: toIssues(r.error) };
 }
 

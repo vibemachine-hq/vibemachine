@@ -11,6 +11,7 @@ import {
   type Run,
   type RunListQuery,
   type RunMcpStamp,
+  type RunResources,
   type RunStart,
   type RunStats,
   type RunStatsParams,
@@ -20,6 +21,7 @@ import type { AccountService } from '../accounts/index.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { resourceRefusal, runResources } from './resources.js';
 import { groupRuns, stampHash } from './stamps.js';
 
 /** Statuses after which a run is over (no stop, no dispatch). */
@@ -150,7 +152,8 @@ export class RunService {
       if (!task || task.project_id !== project.id) throw HttpError.notFound(`task not found in ${project.slug}`);
       taskIds.push(task.id);
     }
-    const { node, account } = this.place(project, profile.provider, body.node);
+    const resources = runResources(config);
+    const { node, account } = this.place(project, profile.provider, body.node, resources);
     const asRoot = config.run_as[mode] === 'root';
     const run = this.atomic(() => {
       const created = this.opts.repos.runs.create({
@@ -163,6 +166,7 @@ export class RunService {
         effort: profile.effort,
         task_ids: taskIds,
         as_root: asRoot,
+        resources,
         // Version stamps known at creation (SPEC §17.7); the dispatcher adds the prompt, the node image and CLI.
         stamps: {
           vibem_version: VERSION,
@@ -239,6 +243,7 @@ export class RunService {
     project: Project,
     provider: Provider,
     nodeRef: string | undefined,
+    resources: RunResources,
   ): { node: Node; account: ReturnType<AccountService['select']> } {
     const { repos } = this.opts;
     const connected = new Set(
@@ -253,10 +258,16 @@ export class RunService {
       candidates = repos.nodes.list().sort((a, b) => a.name.localeCompare(b.name));
     }
     const refused: string[] = [];
+    // Requests of the runs that hold resources on a node (SPEC §4.7.1).
+    const active = (nodeId: string) =>
+      (['queued', 'starting', 'running'] as const).flatMap((status) => repos.runs.list({ node_id: nodeId, status }));
     for (const node of candidates) {
+      const misfit = (): string | null => resourceRefusal(node, resources, active(node.id));
+      let why: string | null;
       if (node.status !== 'ready') refused.push(`${node.name}: ${node.status}`);
       else if (!connected.has(node.id)) refused.push(`${node.name}: not connected`);
       else if (!node.effective_resources.disk.accepting_runs) refused.push(`${node.name}: not accepting runs (disk)`);
+      else if ((why = misfit()) !== null) refused.push(`${node.name}: ${why}`);
       else if (!this.opts.accounts) return { node, account: undefined };
       else {
         const account = this.opts.accounts.select({ provider, projectId: project.id, nodeId: node.id });

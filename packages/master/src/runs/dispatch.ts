@@ -207,11 +207,10 @@ export class NodeRunDispatcher implements RunDispatcher {
       resume_session: null,
       branch,
       max_run_minutes: config.modes[mode].max_run_minutes,
-      resources: {
-        mem_limit_mb: config.resources.mem_limit_mb,
-        cpus: config.resources.cpus,
-        pids: config.resources.pids,
-      },
+      // Docker limits of the run (task 212); runs from before carry none and use the current config.
+      resources: (({ memory_mb, cpus, pids }) => ({ mem_limit_mb: memory_mb, cpus, pids }))(
+        run.resources?.limits ?? config.resources.limits,
+      ),
       network: { policy: network.policy, allow: [...network.allow] },
       account: account ? { id: account.id, name: account.name, node_login: account.secret === null } : null,
       repos: projectRepos.map((r) => ({

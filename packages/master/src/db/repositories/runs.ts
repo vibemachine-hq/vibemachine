@@ -3,6 +3,7 @@ import {
   type Provider,
   type Run,
   type RunMode,
+  type RunResources,
   type RunStamps,
   type RunStatus,
   type Usage,
@@ -36,6 +37,7 @@ export interface RunInput {
   takeover?: boolean;
   as_root?: boolean;
   stamps?: Partial<RunStamps>;
+  resources?: RunResources | null;
 }
 
 export type RunUpdate = Partial<Omit<RunRecord, 'id' | 'project_id' | 'created_at' | 'stamps'>> & {
@@ -84,6 +86,7 @@ export function runRepository({ db, newId, now }: RepoContext) {
             takeover: input.takeover ?? false,
             as_root: input.as_root ?? false,
             stamps: { ...EMPTY_RUN_STAMPS, ...input.stamps },
+            resources: input.resources ?? null,
           })
           .returning()
           .get(),

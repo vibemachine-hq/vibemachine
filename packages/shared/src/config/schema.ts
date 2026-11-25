@@ -84,10 +84,24 @@ function build() {
     }),
     budget: obj({ daily_usd: z.number().positive().nullable(), per_run_usd: z.number().positive().nullable() }),
     placement: byMode(obj({ require: labels, prefer: labels })),
+    /**
+     * Per-run resources (SPEC §4.7.1, task 212): `limits` are enforced by Docker, `requests` are what placement
+     * reserves on a node (null = the limit; a request above the limit is capped at it). The pre-212 keys `resources.mem_limit_mb|cpus|pids` are still accepted
+     * in every layer and read as `resources.limits.memory_mb|cpus|pids` ({@link normalizeConfigLayer}).
+     */
     resources: obj({
-      mem_limit_mb: z.number().int().min(256),
-      cpus: z.number().positive(),
-      pids: z.number().int().positive(),
+      limits: obj({
+        cpus: z.number().positive().max(512),
+        memory_mb: z.number().int().min(256),
+        pids: z.number().int().positive(),
+        disk_gb: z.number().positive(),
+      }),
+      requests: obj({
+        cpus: z.number().positive().max(512).nullable(),
+        memory_mb: z.number().int().min(64).nullable(),
+        pids: z.number().int().positive().nullable(),
+        disk_gb: z.number().positive().nullable(),
+      }),
     }),
     /**
      * User of the run container per mode (task 139): `user` = the node user's uid (never root, even when the node
@@ -223,7 +237,10 @@ export const DEFAULT_CONFIG: Config = {
     test: { require: {}, prefer: {} },
     merge: { require: {}, prefer: {} },
   },
-  resources: { mem_limit_mb: 3072, cpus: 2, pids: 1024 },
+  resources: {
+    limits: { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 20 },
+    requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
+  },
   run_as: { dev: 'user', test: 'user', merge: 'user' },
   docker_in_run: { enabled: false, mem_limit_mb: 2048 },
   network: {

@@ -421,6 +421,14 @@ describe('scenario DSL', () => {
     expect(overridden.code).toBe(0);
   });
 
+  it('bakes an inline JSON scenario with braces and quotes intact (task 212)', async () => {
+    const scenario = JSON.stringify({ steps: [{ shell: 'echo \'{a}\' "$HOME"' }, { text: 'baked {inline}' }] });
+    const { bin } = installMockTools(join(root, 'tools', 'claude', 'inline'), { tools: ['claude'], scenario });
+    const r = await run(new ClaudeCodeAdapter({ bin: bin.claude! }), { cwd: workdir() }, '');
+    expect(r.code).toBe(0);
+    expect(ofKind(r.events, 'text').map((e) => e.text)).toContain('baked {inline}');
+  });
+
   it('templates and the invocation log', async () => {
     const cwd = workdir();
     const log = join(root, 'invocations.jsonl');

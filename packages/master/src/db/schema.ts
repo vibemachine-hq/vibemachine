@@ -22,6 +22,7 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 import type {
+  RunResources,
   RunStamps,
   AccountKind,
   ArtifactKind,
@@ -252,6 +253,8 @@ export const runs = sqliteTable(
     stamps: json<Partial<RunStamps>>('stamps')
       .notNull()
       .default(sql`'{}'`),
+    /** Requests and limits (SPEC §4.7.1, task 212); null on runs from before. */
+    resources: json<RunResources>('resources'),
   },
   (t) => [
     index('runs_project_idx').on(t.project_id, t.created_at),

@@ -2,8 +2,8 @@
  * Disk quotas and node GC on the master (task 132, SPEC §4.7.1). Each heartbeat carries the node's VibeMachine disk
  * usage (`disk_usage`) and every run's own usage (`run_disk_mb`). The monitor:
  *
- * - warns once per run at {@link RUN_DISK_WARN} of the run's `disk_gb` limit (the node's `limits_per_run_max.disk_gb`
- *   until per-run resource requests exist, task 212) and stops the run at 100 % with reason `disk_quota`, an inbox
+ * - warns once per run at {@link RUN_DISK_WARN} of the run's `disk_gb` limit (config `resources.limits.disk_gb`,
+ *   task 212; the node's `limits_per_run_max.disk_gb` for runs from before) and stops the run at 100 % with reason `disk_quota`, an inbox
  *   item and `run.ended` — the node's orphan handling then stops its container (task 234);
  * - starts a node GC (`disk.gc`, protocol 6) when usage is above {@link DISK_GC_THRESHOLD} of the node budget, at most
  *   every {@link DISK_GC_COOLDOWN_MS}, freeing down to {@link DISK_GC_TARGET}; when the GC cannot get below the
@@ -82,15 +82,18 @@ export class NodeDiskMonitor {
   }
 
   private checkRuns(node: Node, heartbeat: NodeHeartbeat): void {
-    const limitGb = node.effective_resources.limits_per_run_max.disk_gb;
-    if (!heartbeat.run_disk_mb || limitGb === null) return;
-    const limitMb = limitGb * 1024;
+    const nodeMaxGb = node.effective_resources.limits_per_run_max.disk_gb;
+    if (!heartbeat.run_disk_mb) return;
     for (const [runId, mb] of Object.entries(heartbeat.run_disk_mb)) {
       const run = this.opts.repos.runs.get(runId);
       if (!run || run.node_id !== node.id || !ACTIVE_RUN.has(run.status)) {
         this.warned.delete(runId);
         continue;
       }
+      // The run's own `disk_gb` limit (task 212); runs from before use the node's per-run max.
+      const limitGb = run.resources?.limits.disk_gb ?? nodeMaxGb;
+      if (limitGb === null) continue;
+      const limitMb = limitGb * 1024;
       if (mb >= limitMb) {
         this.warned.delete(runId);
         this.stopRun(run.id, run.project_id, mb, limitMb);
@@ -121,8 +124,9 @@ export class NodeDiskMonitor {
         type: 'blocked',
         title: `Run stopped: disk quota exceeded (${Math.round(usedMb)} of ${Math.round(limitMb)} MB)`,
         context:
-          "The run wrote more than its disk quota (workspace + container layer) and was stopped. Raise the node's " +
-          '`limits_per_run_max.disk_gb` (`vibem node set`) or make the task produce less data (build outputs, caches).',
+          'The run wrote more than its disk quota (workspace + container layer) and was stopped. Raise the ' +
+          "project's `resources.limits.disk_gb` (`vibem config set`; at most the node's `limits_per_run_max.disk_gb`) " +
+          'or make the task produce less data (build outputs, caches).',
         urgency: 'normal',
         run_id: runId,
         created_by: 'system',

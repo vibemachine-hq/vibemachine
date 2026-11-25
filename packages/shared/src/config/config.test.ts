@@ -6,9 +6,10 @@ import {
   overrideAtPath,
   resolveConfig,
   validateConfig,
+  normalizeConfigLayer,
   validateConfigOverrides,
 } from './merge.js';
-import { ConfigSchema, DEFAULT_CONFIG } from './schema.js';
+import { ConfigSchema, DEFAULT_CONFIG, type ConfigOverrides } from './schema.js';
 
 describe('defaults', () => {
   it('are a valid complete config', () => {
@@ -51,7 +52,10 @@ describe('defaults', () => {
     expect(c.limits.account_order).toEqual(['claude-main', 'codex-main']);
     expect(c.budget).toEqual({ daily_usd: null, per_run_usd: null });
     expect(c.placement.dev).toEqual({ require: {}, prefer: {} });
-    expect(c.resources).toEqual({ mem_limit_mb: 3072, cpus: 2, pids: 1024 });
+    expect(c.resources).toEqual({
+      limits: { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 20 },
+      requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
+    });
     expect(c.docker_in_run).toEqual({ enabled: false, mem_limit_mb: 2048 });
     expect(c.mcp).toEqual({ dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] });
     expect(c.gates).toEqual(['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write']);
@@ -103,9 +107,9 @@ describe('mergeConfig', () => {
 
 describe('resolveConfig layering and provenance', () => {
   const layers = {
-    global: { modes: { dev: { effort: 'high' as const } }, resources: { cpus: 3 } },
+    global: { modes: { dev: { effort: 'high' as const } }, resources: { limits: { cpus: 3 } } },
     project: { modes: { dev: { effort: 'low' as const, model: 'claude-sonnet-5-5' } }, gates: ['deploy'] },
-    mode: { resources: { mem_limit_mb: 4096 } },
+    mode: { resources: { limits: { memory_mb: 4096 } } },
     task: { modes: { dev: { effort: 'max' as const } } },
   };
 
@@ -117,7 +121,10 @@ describe('resolveConfig layering and provenance', () => {
       effort: 'max',
       max_run_minutes: 120,
     });
-    expect(config.resources).toEqual({ mem_limit_mb: 4096, cpus: 3, pids: 1024 });
+    expect(config.resources).toEqual({
+      limits: { memory_mb: 4096, cpus: 3, pids: 1024, disk_gb: 20 },
+      requests: DEFAULT_CONFIG.resources.requests,
+    });
     expect(config.gates).toEqual(['deploy']);
     expect(config.modes.test).toEqual(DEFAULT_CONFIG.modes.test);
   });
@@ -136,9 +143,9 @@ describe('resolveConfig layering and provenance', () => {
       ],
     });
     expect(byPath.get('modes.dev.model')?.source).toBe('project');
-    expect(byPath.get('resources.cpus')?.source).toBe('global');
-    expect(byPath.get('resources.mem_limit_mb')?.source).toBe('mode');
-    expect(byPath.get('resources.pids')).toMatchObject({ source: 'default', value: 1024, overridden: [] });
+    expect(byPath.get('resources.limits.cpus')?.source).toBe('global');
+    expect(byPath.get('resources.limits.memory_mb')?.source).toBe('mode');
+    expect(byPath.get('resources.limits.pids')).toMatchObject({ source: 'default', value: 1024, overridden: [] });
     expect(byPath.get('gates')).toMatchObject({ source: 'project', value: ['deploy'] });
     expect(byPath.get('placement.dev.require')).toMatchObject({ source: 'default', value: {} });
     // Every leaf of the effective config is explained exactly once.
@@ -151,6 +158,28 @@ describe('resolveConfig layering and provenance', () => {
 
   it('skips null / missing layers', () => {
     expect(resolveConfig({ global: null, project: undefined }).config).toEqual(DEFAULT_CONFIG);
+  });
+});
+
+describe('run resources (task 212)', () => {
+  it('reads the pre-212 keys as limits in every layer; explicit limits in the same layer win', () => {
+    const legacy = { resources: { mem_limit_mb: 1024, cpus: 1, pids: 256 } } as unknown as ConfigOverrides;
+    expect(resolveConfig({ project: legacy }).config.resources.limits).toEqual({
+      memory_mb: 1024,
+      cpus: 1,
+      pids: 256,
+      disk_gb: 20,
+    });
+    const both = { resources: { mem_limit_mb: 1024, limits: { memory_mb: 2048 } } } as unknown as ConfigOverrides;
+    expect(resolveConfig({ global: both }).config.resources.limits.memory_mb).toBe(2048);
+    expect(normalizeConfigLayer({ stall: { limit: 2 } })).toEqual({ stall: { limit: 2 } });
+    expect(validateConfigOverrides(legacy).ok).toBe(true);
+  });
+
+  it('rejects non-positive amounts', () => {
+    expect(validateConfigOverrides({ resources: { limits: { cpus: 0 } } }).ok).toBe(false);
+    expect(validateConfigOverrides({ resources: { requests: { disk_gb: -1 } } }).ok).toBe(false);
+    expect(validateConfigOverrides({ resources: { requests: { memory_mb: null } } }).ok).toBe(true);
   });
 });
 
@@ -206,8 +235,9 @@ describe('validation', () => {
       expect(e).toBeInstanceOf(ConfigValidationError);
       const err = e as ConfigValidationError;
       expect(err.layer).toBe('project');
-      expect(err.errors[0]?.path).toBe('resources.cpus');
-      expect(err.message).toContain('resources.cpus');
+      // The pre-212 key is read as resources.limits.cpus (task 212).
+      expect(err.errors[0]?.path).toBe('resources.limits.cpus');
+      expect(err.message).toContain('resources.limits.cpus');
     }
   });
 });

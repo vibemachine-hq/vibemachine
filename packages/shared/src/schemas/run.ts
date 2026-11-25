@@ -121,6 +121,19 @@ export const EMPTY_RUN_STAMPS: RunStamps = {
   config_hash: null,
 };
 
+const ResourceAmounts = z.object({
+  cpus: z.number(),
+  memory_mb: z.number(),
+  pids: z.number(),
+  disk_gb: z.number(),
+});
+/**
+ * A run's resources (SPEC §4.7.1, task 212): `limits` enforced by Docker (memory = memory+swap, CPU quota, PIDs; disk
+ * measured, stop at 100 %), `requests` reserved on the node by placement (a missing request = the limit).
+ */
+export const RunResources = named('RunResources', z.object({ limits: ResourceAmounts, requests: ResourceAmounts }));
+export type RunResources = z.infer<typeof RunResources>;
+
 export const Run = named(
   'Run',
   z.object({
@@ -153,6 +166,8 @@ export const Run = named(
     /** The run's container runs as root (config `run_as`; task 139). */
     as_root: z.boolean(),
     stamps: RunStamps,
+    /** Requests and limits at creation; null for runs from before task 212. */
+    resources: RunResources.nullable(),
   }),
   'One agent session in a container (SPEC §4.6)',
 );

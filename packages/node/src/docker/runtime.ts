@@ -217,6 +217,16 @@ export class DockerRuntime implements Runtime {
     }
   }
 
+  /** Whether the daemon saw an OOM kill in the container since `since` (unix seconds); false when it cannot tell. */
+  private async oomEvent(id: string, since: number): Promise<boolean> {
+    if (typeof this.engine.events !== 'function') return false;
+    const until = Math.ceil(Date.now() / 1000) + 1;
+    const events = await this.engine
+      .events({ type: ['container'], event: ['oom'], container: [id] }, since, until)
+      .catch(() => []);
+    return events.some((e) => e.Action === 'oom');
+  }
+
   /** Removes a run's egress sidecar and internal network (missing ones are fine). */
   async removeEgress(runId: string): Promise<void> {
     await this.engine.json('DELETE', `/containers/${egressHost(runId)}?force=1`).catch(() => undefined);
@@ -248,17 +258,21 @@ export class DockerRuntime implements Runtime {
   private handle(id: string, lines: PassThrough, egressRunId?: string): RuntimeHandle {
     let killedByUs = false;
     let signal: string | undefined;
+    const startedAt = Math.floor(Date.now() / 1000) - 1;
     const done = (async (): Promise<RuntimeExit> => {
       const res = await this.engine.json<{ StatusCode: number }>('POST', `/containers/${id}/wait`, undefined, 0);
-      // OOM kill (memory limit = memory+swap): reported so the run fails with reason `oom` (SPEC §4.7.1, task 131).
+      // OOM kill (memory limit = memory+swap): reported so the run fails with reason `oom` (SPEC §4.7.1, tasks 131,
+      // 212). `State.OOMKilled` only covers the container's main process; an agent's build or test child killed by
+      // the cgroup OOM killer shows up as an `oom` event of the container.
       const state = await this.engine
         .json<{ State?: { OOMKilled?: boolean } }>('GET', `/containers/${id}/json`)
         .catch(() => undefined);
+      const oom = state?.State?.OOMKilled === true || (await this.oomEvent(id, startedAt));
       const exit: RuntimeExit = {
         exitCode: res.StatusCode,
         killed: killedByUs,
         ...(signal ? { signal } : {}),
-        ...(state?.State?.OOMKilled ? { oom: true } : {}),
+        ...(oom ? { oom: true } : {}),
       };
       await this.engine.json('DELETE', `/containers/${id}?force=1`).catch(() => undefined);
       if (egressRunId) await this.removeEgress(egressRunId);

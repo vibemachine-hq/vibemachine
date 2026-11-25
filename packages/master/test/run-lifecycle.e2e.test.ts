@@ -250,3 +250,60 @@ describe('version stamping (task 156)', () => {
     expect((await t.call('GET', '/runs/stats')).status).toBe(400);
   });
 });
+
+describe('run resources (task 212)', () => {
+  it('runs record requests/limits; placement checks the per-run max and the allocatable left; Docker gets the limits', async () => {
+    const t = await setup();
+    t.db.repos.nodes.update(t.node.id, {
+      resources: { allocatable: { cpus: 3, memory_mb: 4096 }, limits_per_run_max: { memory_mb: 3072 } },
+    } as never);
+    const configure = (resources: object) =>
+      t.db.repos.projects.update(t.project.id, {
+        config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } }, resources },
+      } as never);
+    type Refusal = { error: { message: string; details: { reason: string } } };
+
+    // Limits above the node's per-run max.
+    configure({ limits: { memory_mb: 4096 }, requests: { memory_mb: 1024 } });
+    const tooBig = await t.call<Refusal>('POST', '/projects/demo/runs', { mode: 'dev' });
+    expect(tooBig.status).toBe(409);
+    expect(tooBig.body.error.details.reason).toBe('no_placement');
+    expect(tooBig.body.error.message).toContain(
+      "run limits above the node's per-run max (memory_mb 4096 MB > 3072 MB)",
+    );
+
+    // Requests above what the active runs left of the allocatable memory.
+    configure({ limits: { memory_mb: 2048, cpus: 1 }, requests: { memory_mb: 1536 } });
+    const holder = t.db.repos.runs.create({
+      project_id: t.project.id,
+      mode: 'dev',
+      provider: 'codex',
+      model: 'x',
+      effort: 'low',
+      node_id: t.node.id,
+      status: 'running',
+      resources: {
+        limits: { cpus: 1, memory_mb: 3072, pids: 1024, disk_gb: 20 },
+        requests: { cpus: 1, memory_mb: 3000, pids: 1024, disk_gb: 20 },
+      },
+    });
+    const full = await t.call<Refusal>('POST', '/projects/demo/runs', { mode: 'dev' });
+    expect(full.status).toBe(409);
+    expect(full.body.error.message).toContain(
+      'not enough allocatable resources (memory_mb: 3000 MB requested by 1 active runs + 1536 MB > 4096 MB)',
+    );
+
+    // Once the holder ended, the run fits: it records its resources and the container gets the limits.
+    t.db.repos.runs.update(holder.id, { status: 'succeeded' });
+    t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
+    const ok = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
+    expect(ok.status).toBe(201);
+    expect(ok.body.resources).toEqual({
+      limits: { cpus: 1, memory_mb: 2048, pids: 1024, disk_gb: 20 },
+      requests: { cpus: 1, memory_mb: 1536, pids: 1024, disk_gb: 20 },
+    });
+    await until(() => t.runtime.started.length > 0);
+    expect(t.runtime.started[0]!.limits).toEqual({ memoryMb: 2048, cpus: 1, pids: 1024 });
+    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(ok.body.id)!.status));
+  });
+});

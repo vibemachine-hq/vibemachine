@@ -173,7 +173,11 @@ describe.skipIf(!enabled)('a dev run in real Docker with the mock Codex CLI (tas
 });
 
 /** A sample project with a bare remote, a master and its in-process node with real Docker (task 270). */
-async function stack(opts: { dataDir: NodeDataDir; mode: Record<string, unknown> }) {
+async function stack(opts: {
+  dataDir: NodeDataDir;
+  mode: Record<string, unknown>;
+  resources?: Record<string, unknown>;
+}) {
   const bare = join(tmp, `demo-${Math.random().toString(36).slice(2, 8)}.git`);
   git(tmp, 'init', '--quiet', '--bare', '-b', 'main', bare);
   const seed = `${bare}-seed`;
@@ -232,7 +236,10 @@ async function stack(opts: { dataDir: NodeDataDir; mode: Record<string, unknown>
   await until(() => db.repos.nodes.get(local.node.id)?.last_heartbeat !== null, 10_000);
   const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
   db.repos.projects.update(project.id, {
-    config_overrides: { modes: { dev: opts.mode }, resources: { mem_limit_mb: 1024, cpus: 1, pids: 256 } },
+    config_overrides: {
+      modes: { dev: opts.mode },
+      resources: opts.resources ?? { mem_limit_mb: 1024, cpus: 1, pids: 256 },
+    },
   } as never);
   db.repos.repos.create({ project_id: project.id, name: 'workspace', role: 'workspace', remote: bare } as never);
   const task = db.repos.tasks.create({
@@ -270,6 +277,36 @@ async function stack(opts: { dataDir: NodeDataDir; mode: Record<string, unknown>
   };
   return { db, app, bare, node: local.node, start, putSecret };
 }
+
+describe.skipIf(!enabled)('run resources in real Docker (task 212)', () => {
+  it('a run above its memory limit ends failed with reason oom', { timeout: 240_000 }, async () => {
+    const dataDir = new NodeDataDir(join(tmp, 'oom-node'), { homes: [join(tmp, 'home')] });
+    await dataDir.init();
+    // The mock agent runs a shell step that keeps allocating memory until the cgroup OOM killer steps in.
+    const scenario = JSON.stringify({
+      steps: [{ shell: "node -e 'const a=[];for(;;)a.push(Buffer.alloc(1<<24,1))'" }, { text: 'survived' }],
+    });
+    const kit = join(import.meta.dirname, '..', '..', 'agent-adapters', 'testkit', 'install.mjs');
+    const toolDir = join(dataDir.path('tools'), 'codex', 'mock');
+    await mkdir(toolDir, { recursive: true });
+    execFileSync('node', [kit, toolDir, 'codex', '--scenario', scenario]);
+    await symlink('mock', join(dataDir.path('tools'), 'codex', 'current'));
+    const t = await stack({
+      dataDir,
+      mode: { provider: 'codex', model: 'mock', effort: 'low', max_run_minutes: 3 },
+      resources: { limits: { memory_mb: 256, cpus: 1, pids: 256, disk_gb: 5 }, requests: { memory_mb: 128 } },
+    });
+    const acc = t.db.repos.accounts.create({ provider: 'codex', name: 'codex-mock', kind: 'subscription' });
+    t.db.repos.accounts.update(acc.id, { nodes: [t.node.id] });
+    const run = await t.start();
+    expect(run.resources).toEqual({
+      limits: { memory_mb: 256, cpus: 1, pids: 256, disk_gb: 5 },
+      requests: { memory_mb: 128, cpus: 1, pids: 256, disk_gb: 5 },
+    });
+    expect(run.status).toBe('failed');
+    expect(run.reason).toMatch(/^oom: the run exceeded its memory limit/);
+  });
+});
 
 describe.skipIf(!enabled || real.size === 0)('real provider runs in real Docker (task 270 acceptance)', () => {
   it.skipIf(!real.has('codex'))('Codex with the node login codex-pi', { timeout: 300_000 }, async () => {

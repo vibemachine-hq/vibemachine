@@ -163,6 +163,10 @@ const run = {
     mcp: [{ name: 'fetch', revision: 1, version: '2026.11.18', tools: [] }],
     config_hash: 'fedcba9876543210',
   },
+  resources: {
+    limits: { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 20 },
+    requests: { cpus: 1, memory_mb: 2048, pids: 1024, disk_gb: 20 },
+  },
 };
 
 const device = {

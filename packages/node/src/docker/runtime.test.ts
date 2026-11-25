@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { PassThrough } from 'node:stream';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FrameDecoder, tarFiles } from './engine.js';
@@ -180,5 +181,29 @@ describe('DockerRuntime.reapOrphans (tasks 269, 232)', () => {
     calls.length = 0;
     const all = await rt.reapOrphans(new Set(['R2']));
     expect(all.map((c) => c.id)).toEqual(['mine-old', 'other-node', 'unlabelled']);
+  });
+});
+
+describe('DockerRuntime exit OOM detection (task 212)', () => {
+  const engineWith = (oomKilled: boolean, events: { Action: string }[]) => ({
+    json: (method: string, path: string) => {
+      if (path.endsWith('/wait')) return Promise.resolve({ StatusCode: 1 });
+      if (method === 'GET' && path.endsWith('/json')) return Promise.resolve({ State: { OOMKilled: oomKilled } });
+      return Promise.resolve({});
+    },
+    events: () => Promise.resolve(events),
+  });
+  const exitOf = (engine: object) => {
+    const rt = new DockerRuntime({ engine: engine as never });
+    const handle = (
+      rt as unknown as { handle(id: string, lines: unknown): { wait(): Promise<{ oom?: boolean }> } }
+    ).handle('c1', new PassThrough());
+    return handle.wait();
+  };
+
+  it('reports oom for a killed main process and for an oom event of a child process', async () => {
+    expect((await exitOf(engineWith(true, []))).oom).toBe(true);
+    expect((await exitOf(engineWith(false, [{ Action: 'oom' }]))).oom).toBe(true);
+    expect((await exitOf(engineWith(false, []))).oom).toBeUndefined();
   });
 });

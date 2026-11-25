@@ -78,6 +78,25 @@ export class DockerEngine {
    * stdout+stderr written so far by a container (`GET /containers/{id}/logs`), decoded; `tail` = last lines only,
    * `tty` = the container has a TTY (its log is a raw stream, not multiplexed frames).
    */
+  /**
+   * Past events between `since` and `until` (unix seconds) matching the filters, e.g. `{container: [id], event: ['oom']}`
+   * (the daemon answers from its event buffer and closes the stream because `until` is set).
+   */
+  async events(
+    filters: Record<string, string[]>,
+    since: number,
+    until: number,
+  ): Promise<{ Type?: string; Action?: string; Actor?: { ID?: string } }[]> {
+    const q = `since=${since}&until=${until}&filters=${encodeURIComponent(JSON.stringify(filters))}`;
+    const res = await this.raw('GET', `/events?${q}`, undefined, {});
+    const text = await readAll(res);
+    if ((res.statusCode ?? 500) >= 400) throw new DockerApiError(res.statusCode ?? 500, `events: ${text.trim()}`);
+    return text
+      .split('\n')
+      .filter((l) => l.trim())
+      .map((l) => JSON.parse(l) as { Type?: string; Action?: string; Actor?: { ID?: string } });
+  }
+
   async logs(id: string, opts: { tail?: number; tty?: boolean } = {}): Promise<string> {
     const tail = opts.tail ? `&tail=${opts.tail}` : '';
     const res = await this.raw('GET', `/containers/${id}/logs?stdout=1&stderr=1${tail}`, undefined, {});

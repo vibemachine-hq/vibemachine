@@ -129,9 +129,12 @@ describe('global config', () => {
     const typo = await call<ErrorBody>('PATCH', '/config', { modes: { dev: { efort: 'high' } } });
     expect(typo.status).toBe(400);
     expect(typo.body.error.details).toEqual([{ path: 'body.modes.dev.efort', message: 'unknown key' }]);
-    const bad = await call<ErrorBody>('PATCH', '/config', { resources: { mem_limit_mb: 10 } });
+    const bad = await call<ErrorBody>('PATCH', '/config', { resources: { limits: { memory_mb: 10 } } });
     expect(bad.status).toBe(400);
-    expect(bad.body.error.details[0]?.path).toBe('body.resources.mem_limit_mb');
+    expect(bad.body.error.details[0]?.path).toBe('body.resources.limits.memory_mb');
+    // The pre-task-212 key still works and is reported at its new place.
+    const legacy = await call<ErrorBody>('PATCH', '/config', { resources: { mem_limit_mb: 10 } });
+    expect(legacy.body.error.details[0]?.path).toBe('body.resources.limits.memory_mb');
     await call('PATCH', '/config', { gates: ['a'] });
     const stale = await call<ErrorBody>('PATCH', '/config', { gates: ['b'] }, owner, { 'if-match': '"0"' });
     expect(stale.status).toBe(409);

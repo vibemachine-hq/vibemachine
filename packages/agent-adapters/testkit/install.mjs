@@ -36,7 +36,7 @@ export function installMockTools(prefix, opts = {}) {
   for (const tool of opts.tools ?? ['claude', 'codex']) {
     const path = join(root, 'bin', tool);
     const scenario = opts.scenario
-      ? `VIBEM_MOCK_SCENARIO="\${VIBEM_MOCK_SCENARIO:-${opts.scenario.replace(/["$`\\]/g, '\\$&')}}"\nexport VIBEM_MOCK_SCENARIO\n`
+      ? `VIBEM_MOCK_SCENARIO="\${VIBEM_MOCK_SCENARIO:-${opts.scenario.replace(/["$`\\}]/g, '\\$&')}}"\nexport VIBEM_MOCK_SCENARIO\n`
       : '';
     writeFileSync(
       path,

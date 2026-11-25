@@ -585,3 +585,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (SPEC §17.7 wording): the grouped answer has another shape than the paged run list, and one route keeps one response
   schema. `prompt_hash` masks the run's own id in the prompt (`{run}`), otherwise every manual-run prompt would hash
   differently and the stamp could not group anything.
+- 2026-11-25 (task 212): a resource request above its limit is **capped** at the limit instead of being a config
+  error — otherwise the default request (2048 MB) would make every existing project with a lower `mem_limit_mb`
+  (pre-212 key, still read as `resources.limits.memory_mb`) invalid. OOM detection also reads the container's `oom`
+  event from Docker's event history at exit: `State.OOMKilled` is false when the cgroup OOM killer hits a child
+  process (verified on the Pi), which is the usual case for an agent's builds and tests.
