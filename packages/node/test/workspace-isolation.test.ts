@@ -1,7 +1,7 @@
 // Task 206 (security): nothing a run can write in its session repos may be executed or trusted by the node on the
 // host. The run owns its session `.git` (config, hooks, refs, alternates); the mirror is node-only (read-only mount).
 import { execFile, execFileSync } from 'node:child_process';
-import { chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -155,5 +155,47 @@ describe('workspace isolation against a hostile run (task 206)', () => {
       await expect(wm.push('demo', 'RUN1', repo, 'vibem/run-RUN1'), name).rejects.toThrow(/rejected/);
       expect(git(origin, 'branch', '--list', 'vibem/run-RUN1'), name).toBe('');
     }
+  });
+  // Task 220: symlinks *inside* the session .git (loose object dirs, objects/pack, refs/remotes) are not checked, so
+  // the node's fetch from the session repo reads another project's mirror on the host and pushes it to this
+  // project's remote (cross-project data leak).
+  it.fails('refuses symlinks into another project mirror inside objects/ and refs/ (task 220)', async () => {
+    const secret = bareRemote('secret');
+    const seed = join(tmp, 'secret-seed');
+    await writeFile(join(seed, 'SECRET.txt'), 'top secret of project B\n');
+    git(seed, 'add', '-A');
+    git(seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'secret');
+    git(seed, 'push', '--quiet', secret, 'main');
+    const secretRepo: WorkspaceRepo = {
+      name: 'workspace',
+      role: 'workspace',
+      remote: secret,
+      path: '.',
+      default_branch: 'main',
+      merge_to: 'main',
+      readonly: false,
+      push_allow: [],
+      push_deny: [],
+    };
+    const { wm, repo, common, origin } = await preparedRun();
+    await wm.prepare({ projectSlug: 'other', sessionId: 'RUNB', branch: 'vibem/run-RUNB', repos: [secretRepo] });
+    const otherMirror = join(tmp, 'nodes', 'other', 'mirrors', 'workspace.git');
+    // The run's writes, all inside its own session .git (the path of a sibling project is guessable from its mounts).
+    for (const d of await readdir(join(otherMirror, 'objects'))) {
+      if (!/^[0-9a-f]{2}$|^pack$/.test(d)) continue;
+      await rm(join(common, 'objects', d), { recursive: true, force: true });
+      await symlink(join(otherMirror, 'objects', d), join(common, 'objects', d));
+    }
+    await rm(join(common, 'refs', 'remotes'), { recursive: true, force: true });
+    await symlink(join(otherMirror, 'refs', 'remotes'), join(common, 'refs', 'remotes'));
+    await writeFile(join(common, 'refs', 'heads', 'vibem', 'run-RUN1'), 'ref: refs/remotes/origin/main\n');
+    await expect(wm.push('demo', 'RUN1', repo, 'vibem/run-RUN1')).rejects.toThrow(/rejected/);
+    let leaked = '';
+    try {
+      leaked = git(origin, 'show', 'vibem/run-RUN1:SECRET.txt');
+    } catch {
+      // not leaked
+    }
+    expect(leaked).toBe('');
   });
 });
