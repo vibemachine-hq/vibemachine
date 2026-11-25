@@ -131,3 +131,19 @@ describe('vibem token / secret', () => {
     expect(res.err[0]).toMatch(/forbidden/);
   });
 });
+
+// Bugs found by testing session 2026-11-25 #10.
+describe('list --fields and --help (tasks 200, 202)', () => {
+  it.fails('--fields prints only the chosen fields, without "undefined" (task 200)', async () => {
+    await vibem(['project', 'new', 'Fields Proj']);
+    const ls = await vibem(['project', 'ls', '--fields', 'slug,status']);
+    expect(ls.code).toBe(0);
+    expect(ls.out.join('\n')).not.toMatch(/undefined/);
+    expect(ls.out).toContain('fields-proj  active');
+  });
+  it.fails('--help shows the usage even when a required argument is missing (task 202)', async () => {
+    const help = await vibem(['project', 'new', '--help']);
+    expect(help.code).toBe(0);
+    expect(help.out.join('\n')).toMatch(/usage: vibem project new <name>/);
+  });
+});

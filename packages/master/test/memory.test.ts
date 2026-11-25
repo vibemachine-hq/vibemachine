@@ -235,4 +235,18 @@ describe('project state', () => {
     // Capped size.
     expect((await call('PUT', '/projects/sync-music/state', { body: 'x'.repeat(16_385) })).status).toBe(400);
   });
+
+  // Bug 198 (testing session 2026-11-25 #10): POST …/memory with kind `state` is a second way to set the state
+  // document that skips the 16 384-character cap and lets runs replace the state (PUT /state is O C only).
+  it.fails('POST memory kind=state honours the state cap and the run read-only rule (task 198)', async () => {
+    const big = await call('POST', '/projects/sync-music/memory', {
+      kind: 'state',
+      title: 's',
+      body: 'y'.repeat(20_000),
+    });
+    expect(big.status).toBe(400);
+    const dev = runToken();
+    const byRun = await call('POST', '/projects/sync-music/memory', { kind: 'state', title: 's', body: 'run' }, dev);
+    expect(byRun.status).toBe(403);
+  });
 });
