@@ -289,3 +289,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   renders that). The run user is `vibem` (uid 1000, the base image's `node` user renamed), workdir `/workspace`;
   the pins are listed in the `io.vibemachine.versions` label for version stamping (task 156). The image has no size
   budget (Chromium alone is several hundred MB); `scripts/run-image-smoke.sh` is the acceptance check.
+- 2026-11-25 (task 34): project images are built with the docker CLI (`docker build --progress plain`) under
+  `nice -n 10` with a 30 min timeout. BuildKit's default builder has no per-build memory/CPU limit; a dedicated
+  `docker-container` buildx builder with limits would add a long-lived container per node, so this is deferred until a
+  build actually starves the Pi. The cache key covers the base image **id** (a rebuilt `vibemachine-run:latest`
+  rebuilds every project image) but not images pulled by other `FROM` lines in the project Dockerfile.

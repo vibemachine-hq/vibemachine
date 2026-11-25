@@ -381,7 +381,11 @@ Per-mode maps (`modes`, `limits.fallback`, `placement`, `mcp`) have exactly the 
 1. Scheduler picks a project (§7) and a node (§8) and an account (§9); creates run `queued`.
 2. Node prepares the **workspace**: per-project volume on the node; clone/fetch every repo; checkout
    `vibem/run-<id>` from `merge_to` (rebased on latest); reference repos at the pinned ref.
-3. Node builds/pulls the project run image (cached by Dockerfile hash, built natively for the node arch).
+3. Node builds/pulls the project run image (cached by Dockerfile hash, built natively for the node arch). Task 34:
+   the context is the workspace's `.vibemachine/` directory; the cache key is 16 hex chars of sha256 over the base
+   image id and every context file except `rules.md`/`README.md`; the image is `vibem-project-<slug>:<key>` (+
+   `:latest`) with labels `vibem.project`, `vibem.cache-key`, `vibem.base-id`; without a Dockerfile the run uses
+   `vibemachine-run:latest`. Concurrent runs of a project share one build; build lines stream to the caller.
 4. Node starts the container with: workspace mount, per-project cache volumes (uv/npm/pnpm/cargo/pip),
    account credentials (read-only), allowed secrets as env, generated MCP config, `VIBEM_API`, `VIBEM_TOKEN` (run-scoped),
    resource limits, exposed devices, network policy (push targets enforced by a git credential helper that only

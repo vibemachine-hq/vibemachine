@@ -11,3 +11,18 @@ export { JoinError, joinMaster, nodeChannelUrl, type JoinOptions } from './join.
 export { basicHeartbeat, MetricsCollector, realProbe, type MetricsOptions, type MetricsProbe } from './metrics.js';
 export { loadNodeConfig, saveNodeConfig, nodeConfigPath, type NodeConfig } from './config.js';
 export { nodeMain, type NodeMainIO } from './main.js';
+export {
+  CONTEXT_IGNORED,
+  DockerCli,
+  IMAGE_LABELS,
+  ImageBuildError,
+  ProjectImages,
+  RUN_BASE_IMAGE,
+  cacheKeyOf,
+  projectImageName,
+  type DockerImages,
+  type EnsureImageInput,
+  type EnsuredImage,
+  type ImageBuildSpec,
+  type ImageInfo,
+} from './images.js';
