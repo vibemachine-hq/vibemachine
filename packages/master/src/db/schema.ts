@@ -478,3 +478,10 @@ export const idempotencyKeys = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.principal, t.key] }), index('idempotency_expires_idx').on(t.expires_at)],
 );
+
+/** SPEC §17.3 outbox consumers: the last event `seq` each durable consumer has handled (survives restarts). */
+export const outboxCursors = sqliteTable('outbox_cursors', {
+  consumer: text('consumer').primaryKey(),
+  seq: integer('seq').notNull(),
+  updated_at: text('updated_at').notNull(),
+});

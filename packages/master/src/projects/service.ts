@@ -113,23 +113,38 @@ export class ProjectService {
       throw providerHttpError(err);
     }
 
-    this.opts.events?.publish({
-      type: 'project.created',
-      project_id: project.id,
-      actor,
-      summary: `project ${project.name} created (${project.slug})${skipped ? '; no git provider, repos not provisioned' : ''}`,
-      data: {
-        slug: project.slug,
-        key_prefix: project.key_prefix,
-        repos: planned.map((r) => r.name),
-        provisioned,
-        template,
-      },
-    });
+    // The project row exists since before provisioning (rolled back on failure); its event commits once the
+    // provider work is done (a crash in between leaves the row without an event — DECISIONS task 151).
+    this.atomic(() =>
+      this.opts.events?.publish({
+        type: 'project.created',
+        project_id: project.id,
+        actor,
+        summary: `project ${project.name} created (${project.slug})${skipped ? '; no git provider, repos not provisioned' : ''}`,
+        data: {
+          slug: project.slug,
+          key_prefix: project.key_prefix,
+          repos: planned.map((r) => r.name),
+          provisioned,
+          template,
+        },
+      }),
+    );
     return projects.get(project.id) ?? project;
   }
 
+  /** A state change and its events in one transaction; events reach listeners after the commit (SPEC §17.3). */
+  private atomic<T>(fn: () => T): T {
+    return this.opts.events
+      ? this.opts.events.atomic(() => this.opts.db.transaction(fn))
+      : this.opts.db.transaction(fn);
+  }
+
   update(project: Project, patch: ProjectPatch, actor: string): Project {
+    return this.atomic(() => this.doUpdate(project, patch, actor));
+  }
+
+  private doUpdate(project: Project, patch: ProjectPatch, actor: string): Project {
     const changed = Object.keys(patch).filter(
       (k) =>
         patch[k as keyof ProjectPatch] !== undefined && patch[k as keyof ProjectPatch] !== project[k as keyof Project],
@@ -152,6 +167,10 @@ export class ProjectService {
 
   /** Applies a status action; the same status again is a no-op, other invalid moves are 409. */
   act(project: Project, action: ProjectAction, actor: string): Project {
+    return this.atomic(() => this.doAct(project, action, actor));
+  }
+
+  private doAct(project: Project, action: ProjectAction, actor: string): Project {
     const t = TRANSITIONS[action];
     if (project.status === t.to) return project;
     if (!t.from.includes(project.status)) {

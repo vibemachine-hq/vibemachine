@@ -23,7 +23,7 @@ import { registerTaskRoutes } from './api/tasks.js';
 import { registerTokenRoutes } from './api/tokens.js';
 import { AuthService, BrowserGuard, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase } from './db/index.js';
-import { EventBus, registerEventsWs } from './events/index.js';
+import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
 import { installErrorHandlers } from './errors.js';
 import { createGitProvider, type GitProvider } from './git/index.js';
@@ -57,6 +57,8 @@ declare module 'fastify' {
   interface FastifyInstance {
     /** Git provider used to create project repos and scoped credentials (task 14). */
     git: GitProvider;
+    /** Durable outbox consumers (SPEC §17.3); undefined without a database. Started on ready, stopped on close. */
+    outbox: OutboxDispatcher | undefined;
   }
 }
 
@@ -94,10 +96,25 @@ export async function buildApp({
   const authService =
     auth ?? (db ? new AuthService({ repos: db.repos, now, trustedCidrs: env.trustedCidrs }) : undefined);
   const tokenService = tokens ?? (db ? new TokenService({ repos: db.repos, now }) : undefined);
-  const bus = events ?? (db ? new EventBus({ repos: db.repos, now, redactor }) : undefined);
+  const bus =
+    events ?? (db ? new EventBus({ repos: db.repos, now, redactor, transaction: db.transaction }) : undefined);
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
   const gitProvider = git ?? createGitProvider(env, secretVault);
   app.decorate('git', gitProvider);
+  const outbox =
+    db && bus
+      ? new OutboxDispatcher({
+          repos: db.repos,
+          bus,
+          onError: (consumer, event, err) =>
+            app.log.warn({ err, consumer, seq: event.seq }, 'outbox consumer failed; will retry'),
+        })
+      : undefined;
+  app.decorate('outbox', outbox);
+  if (outbox) {
+    app.addHook('onReady', async () => outbox.start());
+    app.addHook('onClose', async () => outbox.stop());
+  }
   const projectService = db ? new ProjectService({ db, git: gitProvider, ...(bus ? { events: bus } : {}) }) : undefined;
 
   await app.register(

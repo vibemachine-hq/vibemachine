@@ -599,6 +599,8 @@ existing endpoints are brought in line by the foundation tasks (149–158).
 3. **Durable outbox.** Every state change writes its event row in the **same SQLite transaction** (`events` table =
    outbox, monotonically increasing `seq`). WebSocket fan-out, notifications, webhooks, automations (§17.11) and audit
    consume the outbox with persisted cursors, so nothing is lost on restart; replay from any `seq`.
+   Live WebSocket clients get events only after commit and resume with `since_seq`; durable consumers keep their
+   cursor in `outbox_cursors` and are delivered at least once (handlers must be idempotent).
 4. **Extension interfaces.** `ProviderAdapter`, `Runtime`, `GitProvider`, `NotificationChannel`, `TriggerSource`,
    `ArtifactStore`, `ContextProvider`, `IntegrationStrategy` are TypeScript interfaces in `packages/shared` with a
    registry (built-ins registered at startup; capability flags per implementation). Core code depends only on the

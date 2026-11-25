@@ -17,6 +17,7 @@ import {
   apiTokenRepository,
   configRepository,
   eventRepository,
+  outboxCursorRepository,
   pushSubscriptionRepository,
   secretRepository,
 } from './repositories/system.js';
@@ -65,6 +66,7 @@ export function createRepositories(ctx: RepoContext) {
     owner: ownerRepository(ctx),
     sessions: sessionRepository(ctx),
     idempotency: idempotencyRepository(ctx),
+    outboxCursors: outboxCursorRepository(ctx),
   };
 }
 

@@ -78,6 +78,13 @@ export class TaskService {
     return this.opts.db.repos;
   }
 
+  /** A state change and its events in one transaction; events reach listeners after the commit (SPEC §17.3). */
+  private atomic<T>(fn: () => T): T {
+    return this.opts.events
+      ? this.opts.events.atomic(() => this.opts.db.transaction(fn))
+      : this.opts.db.transaction(fn);
+  }
+
   /** Maps a request grant to a task actor (run tokens carry their run's mode). */
   actorFor(grant: Grant | null, actor: string): TaskActor {
     if (grant?.kind === 'run') {
@@ -123,6 +130,10 @@ export class TaskService {
   }
 
   create(projectId: string, input: ParsedCreate, who: TaskActor, aliases?: Map<string, string>): Task {
+    return this.atomic(() => this.doCreate(projectId, input, who, aliases));
+  }
+
+  private doCreate(projectId: string, input: ParsedCreate, who: TaskActor, aliases?: Map<string, string>): Task {
     // Run-created tasks always carry the run's source (API.md); the body cannot spoof it (task 126).
     const source = who.kind === 'run' ? defaultSource(who) : (input.source ?? defaultSource(who));
     if (who.kind !== 'owner' && (source === 'owner' || input.source === 'owner')) {
@@ -169,6 +180,10 @@ export class TaskService {
   }
 
   update(task: Task, patch: TaskPatch, who: TaskActor, aliases?: Map<string, string>): Task {
+    return this.atomic(() => this.doUpdate(task, patch, who, aliases));
+  }
+
+  private doUpdate(task: Task, patch: TaskPatch, who: TaskActor, aliases?: Map<string, string>): Task {
     if (who.kind === 'run') {
       const locked = RUN_LOCKED_FIELDS.filter((k) => patch[k] !== undefined);
       if (locked.length > 0) {
@@ -202,6 +217,10 @@ export class TaskService {
   }
 
   delete(task: Task, who: TaskActor): void {
+    this.atomic(() => this.doDelete(task, who));
+  }
+
+  private doDelete(task: Task, who: TaskActor): void {
     this.opts.db.transaction(() => {
       // Drop the task from other tasks' dependencies (they may live in other projects).
       for (const t of this.repos.tasks.dependents(task.id)) {
@@ -221,6 +240,10 @@ export class TaskService {
 
   /** Status action (SPEC §4.3). Throws 403 for actions the caller's role may not take, 409 for illegal moves. */
   act(task: Task, action: TaskAction, who: TaskActor, note?: string): Task {
+    return this.atomic(() => this.doAct(task, action, who, note));
+  }
+
+  private doAct(task: Task, action: TaskAction, who: TaskActor, note?: string): Task {
     if (who.kind === 'run') {
       const allowed = RUN_ACTIONS[who.mode === 'test' ? 'test' : 'dev'];
       if (!allowed.includes(action)) {
@@ -354,12 +377,20 @@ export class TaskService {
   }
 
   handoff(task: Task, text: string, who: TaskActor): Task {
+    return this.atomic(() => this.doHandoff(task, text, who));
+  }
+
+  private doHandoff(task: Task, text: string, who: TaskActor): Task {
     const updated = this.repos.tasks.update(task.id, { handoff: text }) ?? task;
     this.publish('task.updated', updated, who, `${task.key}: handoff written`, { fields: ['handoff'] });
     return updated;
   }
 
   addAssumption(task: Task, text: string, who: TaskActor): Task {
+    return this.atomic(() => this.doAddAssumption(task, text, who));
+  }
+
+  private doAddAssumption(task: Task, text: string, who: TaskActor): Task {
     const updated = this.repos.tasks.update(task.id, { assumptions: [...task.assumptions, text] }) ?? task;
     this.publish('task.updated', updated, who, `${task.key}: assumption recorded`, { fields: ['assumptions'] });
     return updated;
@@ -370,6 +401,10 @@ export class TaskService {
    * carry a `ref` alias; later ops can use it in `depends_on`, `parent_id` or `id` (imports of external backlogs).
    */
   bulk(ops: (TaskBulkOp & { ref?: string })[], grant: Grant | null, who: TaskActor): TaskBulkResult {
+    return this.atomic(() => this.doBulk(ops, grant, who));
+  }
+
+  private doBulk(ops: (TaskBulkOp & { ref?: string })[], grant: Grant | null, who: TaskActor): TaskBulkResult {
     const own = grant ? projectRestriction(grant) : null;
     const aliases = new Map<string, string>();
     const results: TaskBulkResult['results'] = [];

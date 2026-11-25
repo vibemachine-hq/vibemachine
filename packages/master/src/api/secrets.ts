@@ -14,6 +14,8 @@ export function registerSecretRoutes(
   events?: EventBus,
 ): void {
   registerRoute(api, routes.listSecrets, deps, () => ({ items: vault.list() }));
+  // Writes and their audit events commit together (SPEC §17.3).
+  const atomic = <T>(fn: () => T): T => (events ? events.atomic(fn) : fn());
   registerRoute(api, routes.putSecret, deps, ({ body, principal, ifMatch }) => {
     // If-Match on a replace: the secret must exist at that version (a missing secret fails the precondition too).
     if (ifMatch !== undefined) {
@@ -26,25 +28,30 @@ export function registerSecretRoutes(
       if (!project) throw HttpError.notFound(`project not found: ${ref.slice(0, 64)}`);
       return project.id;
     });
-    const secret = vault.put({ name: body.name, value: body.value, ...(project_ids ? { project_ids } : {}) });
-    events?.publish({
-      type: 'secret.put',
-      actor: actorOf(principal),
-      summary: `secret ${secret.name} set`,
-      data: { name: secret.name },
+    const secret = atomic(() => {
+      const stored = vault.put({ name: body.name, value: body.value, ...(project_ids ? { project_ids } : {}) });
+      events?.publish({
+        type: 'secret.put',
+        actor: actorOf(principal),
+        summary: `secret ${stored.name} set`,
+        data: { name: stored.name },
+      });
+      return stored;
     });
     return secret;
   });
   registerRoute(api, routes.deleteSecret, deps, ({ params, principal, expectVersion }) => {
     const existing = vault.get(params.name);
     if (existing) expectVersion(existing);
-    if (!vault.delete(params.name)) throw HttpError.notFound('secret not found');
-    events?.publish({
-      type: 'secret.deleted',
-      actor: actorOf(principal),
-      summary: `secret ${params.name} deleted`,
-      data: { name: params.name },
+    return atomic(() => {
+      if (!vault.delete(params.name)) throw HttpError.notFound('secret not found');
+      events?.publish({
+        type: 'secret.deleted',
+        actor: actorOf(principal),
+        summary: `secret ${params.name} deleted`,
+        data: { name: params.name },
+      });
+      return { ok: true as const };
     });
-    return { ok: true as const };
   });
 }

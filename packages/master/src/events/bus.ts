@@ -52,6 +52,11 @@ export function matches(event: EventEnvelope, filter: EventFilter): boolean {
 
 export interface EventBusOptions {
   repos: Pick<Repositories, 'events'>;
+  /**
+   * Runs a function in one SQLite transaction (`MasterDatabase.transaction`; nested calls become savepoints). Without
+   * it `atomic()` only defers delivery (unit tests with a bare repository).
+   */
+  transaction?: <T>(fn: () => T) => T;
   now?: () => number;
   /** Summaries and data are redacted before they are stored or sent (vault values + token patterns, task 18). */
   redactor?: Redactor;
@@ -59,8 +64,13 @@ export interface EventBusOptions {
 
 /**
  * In-process event bus (SPEC §4.11, API.md "WebSocket events"). Durable events are appended to the `events` table
- * first, so their `seq` is the resume cursor; ephemeral ones (`run.event`, `node.heartbeat`) carry the last durable
- * `seq` and are never replayed. Publishing is synchronous, like the database.
+ * (the outbox, SPEC §17.3), so their `seq` is the resume cursor; ephemeral ones (`run.event`, `node.heartbeat`) carry
+ * the last durable `seq` and are never replayed. Publishing is synchronous, like the database.
+ *
+ * State changes and their events commit together: services wrap a change in `atomic()`, which runs it in one SQLite
+ * transaction and hands events to live listeners only after the outermost commit (a rollback, also of a nested
+ * savepoint, discards its events). Consumers that must not miss anything across restarts read the outbox with a
+ * persisted cursor (`OutboxDispatcher`).
  */
 export class EventBus {
   private readonly repos: EventBusOptions['repos'];
@@ -69,9 +79,14 @@ export class EventBus {
   private seq: number | undefined;
 
   private readonly redactor: Redactor;
+  private readonly transaction: (<T>(fn: () => T) => T) | undefined;
+  /** Nesting depth of `atomic()` calls; events published inside wait in `pending` until depth 0 commits. */
+  private depth = 0;
+  private pending: EventEnvelope[] = [];
 
   constructor(opts: EventBusOptions) {
     this.repos = opts.repos;
+    this.transaction = opts.transaction;
     this.now = opts.now ?? Date.now;
     this.redactor = opts.redactor ?? new Redactor();
   }
@@ -101,6 +116,39 @@ export class EventBus {
       this.seq = row.seq;
       event = envelopeOf(row);
     }
+    if (this.depth > 0) this.pending.push(event);
+    else this.deliver(event);
+    return event;
+  }
+
+  /**
+   * Runs `fn` atomically with the events it publishes (SPEC §17.3): one transaction (a savepoint when nested);
+   * listeners see the events only after the outermost commit; on a throw the events of that level are dropped.
+   * `fn` must be synchronous (better-sqlite3).
+   */
+  atomic<T>(fn: () => T): T {
+    const mark = this.pending.length;
+    this.depth++;
+    let committed = false;
+    try {
+      const result = this.transaction ? this.transaction(fn) : fn();
+      committed = true;
+      return result;
+    } catch (err) {
+      this.pending.length = mark;
+      this.seq = undefined;
+      throw err;
+    } finally {
+      this.depth--;
+      if (this.depth === 0 && committed) {
+        const events = this.pending;
+        this.pending = [];
+        for (const event of events) this.deliver(event);
+      }
+    }
+  }
+
+  private deliver(event: EventEnvelope): void {
     for (const listener of this.listeners) {
       try {
         listener(event);
@@ -108,7 +156,6 @@ export class EventBus {
         // A failing subscriber must not break the publisher or other subscribers.
       }
     }
-    return event;
   }
 
   subscribe(listener: EventListener): () => void {

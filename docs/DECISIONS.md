@@ -182,3 +182,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   itself is never stored. `POST /tokens` is excluded (its response holds the token secret). A key whose request is
   still running answers 409 (in-memory guard; one master process). Expired rows are purged on writes at most once a
   minute until the jobs system (task 172) runs a scheduled cleanup.
+- 2026-11-25 (task 151): durable outbox — `EventBus.atomic(fn)` runs a change and its event rows in one SQLite
+  transaction (nested calls are savepoints) and hands events to live listeners (WebSocket fan-out) only after the
+  outermost commit; services (tasks, projects) and the token/secret routes write through it. WebSocket clients are
+  not persisted consumers: they resume with `since_seq` from the `events` table as before. Durable consumers
+  (notifications, webhooks, automations — later milestones) register with `app.outbox` (`OutboxDispatcher`): cursor
+  per consumer in `outbox_cursors` (migration 0004), at-least-once in `seq` order, retry after a failed handler
+  without skipping, `lag()` for the metrics endpoint (task 153). Exception: the async project create keeps its
+  provider saga — the project row is written before provisioning (rolled back on failure) and `project.created`
+  commits after it, so a crash in between leaves a project without its event.

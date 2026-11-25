@@ -1,7 +1,7 @@
 /** SPEC §4.11 system tables: global config, secrets, activity events, push subscriptions, API tokens. */
 import type { ActivityEvent, ApiToken, JsonObject, PushSubscription, Secret } from '@vibem/shared';
 import { and, asc, desc, eq, gt, gte, lt, or, sql } from 'drizzle-orm';
-import { apiTokens, config, events, pushSubscriptions, secrets } from '../schema.js';
+import { apiTokens, config, events, outboxCursors, pushSubscriptions, secrets } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 const CONFIG_ROW_ID = 1;
@@ -301,3 +301,24 @@ export type SecretRepository = ReturnType<typeof secretRepository>;
 export type EventRepository = ReturnType<typeof eventRepository>;
 export type PushSubscriptionRepository = ReturnType<typeof pushSubscriptionRepository>;
 export type ApiTokenRepository = ReturnType<typeof apiTokenRepository>;
+
+/** Persisted outbox consumer cursors (SPEC §17.3). */
+export function outboxCursorRepository({ db, now }: RepoContext) {
+  return {
+    get(consumer: string): number | undefined {
+      return db.select().from(outboxCursors).where(eq(outboxCursors.consumer, consumer)).get()?.seq;
+    },
+    set(consumer: string, seq: number): void {
+      const updated_at = now();
+      db.insert(outboxCursors)
+        .values({ consumer, seq, updated_at })
+        .onConflictDoUpdate({ target: outboxCursors.consumer, set: { seq, updated_at } })
+        .run();
+    },
+    list(): { consumer: string; seq: number; updated_at: string }[] {
+      return db.select().from(outboxCursors).orderBy(asc(outboxCursors.consumer)).all();
+    },
+  };
+}
+
+export type OutboxCursorRepository = ReturnType<typeof outboxCursorRepository>;

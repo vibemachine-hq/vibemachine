@@ -21,29 +21,35 @@ export function registerTokenRoutes(
   events?: EventBus,
 ): void {
   registerRoute(api, routes.listTokens, deps, () => ({ items: tokens.list() }));
-  registerRoute(api, routes.createToken, deps, ({ body, principal }) => {
-    const created = tokens.create(body);
-    const { id, name, scope } = created.token;
-    events?.publish({
-      type: 'token.created',
-      project_id: tokenProject(created.token),
-      actor: actorOf(principal),
-      summary: `API token ${name ? `"${name}" ` : ''}created (${scope})`,
-      data: { id, name, scope },
-    });
-    return created;
-  });
-  registerRoute(api, routes.deleteToken, deps, ({ params, principal, expectVersion }) => {
-    const token = deps.repos.apiTokens.get(params.id);
-    if (token) expectVersion(token);
-    if (!token || !tokens.delete(params.id)) throw HttpError.notFound('token not found');
-    events?.publish({
-      type: 'token.revoked',
-      project_id: tokenProject(token),
-      actor: actorOf(principal),
-      summary: `API token ${token.name ? `"${token.name}" ` : ''}revoked (${token.scope})`,
-      data: { id: token.id, name: token.name, scope: token.scope },
-    });
-    return { ok: true as const };
-  });
+  // Writes and their audit events commit together (SPEC §17.3).
+  const atomic = <T>(fn: () => T): T => (events ? events.atomic(fn) : fn());
+  registerRoute(api, routes.createToken, deps, ({ body, principal }) =>
+    atomic(() => {
+      const created = tokens.create(body);
+      const { id, name, scope } = created.token;
+      events?.publish({
+        type: 'token.created',
+        project_id: tokenProject(created.token),
+        actor: actorOf(principal),
+        summary: `API token ${name ? `"${name}" ` : ''}created (${scope})`,
+        data: { id, name, scope },
+      });
+      return created;
+    }),
+  );
+  registerRoute(api, routes.deleteToken, deps, ({ params, principal, expectVersion }) =>
+    atomic(() => {
+      const token = deps.repos.apiTokens.get(params.id);
+      if (token) expectVersion(token);
+      if (!token || !tokens.delete(params.id)) throw HttpError.notFound('token not found');
+      events?.publish({
+        type: 'token.revoked',
+        project_id: tokenProject(token),
+        actor: actorOf(principal),
+        summary: `API token ${token.name ? `"${token.name}" ` : ''}revoked (${token.scope})`,
+        data: { id: token.id, name: token.name, scope: token.scope },
+      });
+      return { ok: true as const };
+    }),
+  );
 }

@@ -221,11 +221,13 @@ describe('WebSocket /events', () => {
   });
 
   it('unsubscribes when the socket closes', async () => {
+    // The outbox dispatcher (task 151) holds one subscription of its own.
+    const base = bus.subscriberCount;
     const c = await connect('', owner());
-    expect(bus.subscriberCount).toBe(1);
+    expect(bus.subscriberCount).toBe(base + 1);
     c.ws.close();
     const deadline = Date.now() + 2000;
-    while (bus.subscriberCount > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
-    expect(bus.subscriberCount).toBe(0);
+    while (bus.subscriberCount > base && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(bus.subscriberCount).toBe(base);
   });
 });

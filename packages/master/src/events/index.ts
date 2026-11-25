@@ -10,3 +10,4 @@ export {
   type PublishInput,
 } from './bus.js';
 export { MAX_BUFFERED_BYTES, PING_INTERVAL_MS, registerEventsWs, WS_CLOSE, type EventsWsOptions } from './ws.js';
+export { OutboxDispatcher, type OutboxConsumer, type OutboxDispatcherOptions } from './outbox.js';

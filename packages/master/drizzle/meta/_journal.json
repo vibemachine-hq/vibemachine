@@ -29,6 +29,13 @@
       "when": 1795581967169,
       "tag": "0003_idempotency",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1795582271653,
+      "tag": "0004_outbox_cursors",
+      "breakpoints": true
     }
   ]
 }
