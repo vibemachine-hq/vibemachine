@@ -80,6 +80,8 @@ interface ActiveRun {
   handle?: RuntimeHandle;
   stopReason?: string;
   abort: AbortController;
+  /** Tool versions on the session's PATH (kept by tool updates, task 211). */
+  tools?: Record<string, string>;
 }
 
 /** One run's reading of its events: the last result, a limit, the last error. */
@@ -159,6 +161,15 @@ export class RunExecutor {
     return [...this.active.keys()];
   }
 
+  /** Tool versions live sessions run, per tool (a tool update never removes them; task 211). */
+  toolVersionsInUse(): Record<string, string[]> {
+    const out: Record<string, string[]> = {};
+    for (const run of this.active.values()) {
+      for (const [name, version] of Object.entries(run.tools ?? {})) (out[name] ??= []).push(version);
+    }
+    return out;
+  }
+
   /** Accepts a run (validation only); the session runs in the background. */
   start(run: RunStart): Promise<void> {
     if (!this.channel) return Promise.reject(new Error('the node channel is not ready'));
@@ -222,6 +233,7 @@ export class RunExecutor {
         provider: run.provider,
         projectId: run.project_id,
       });
+      entry.tools = session.tools;
       const plan = planRunNetwork({
         runId: run.id,
         policy: run.network.policy,

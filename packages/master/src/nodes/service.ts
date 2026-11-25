@@ -28,7 +28,11 @@ import {
   PROTOCOL_VERSION,
   DISK_GC_TARGET,
   NodeDiskGcResult,
+  NodeToolChange,
+  NodeTools,
   RunMonitorSnapshot,
+  type JsonObject,
+  type NodeToolChangeRequest,
   effectiveNodeResources,
   nodeResourceProblems,
   type NodePatch,
@@ -127,6 +131,10 @@ export const RUN_MONITOR_TIMEOUT_MS = 20_000;
 export const MCP_CHECK_TIMEOUT_MS = 90_000;
 /** `du` and image removal on a big node take a while. */
 export const DISK_GC_TIMEOUT_MS = 10 * 60_000;
+/** First protocol with `tools.*` (task 211). */
+export const TOOLS_PROTOCOL = 8;
+/** A tool install (npm in a container) may take minutes on a Pi. */
+export const TOOLS_TIMEOUT_MS = 15 * 60_000;
 
 /** What a node reported for an `mcp.check`. */
 export interface NodeMcpCheckResult {
@@ -281,6 +289,75 @@ export class NodeService {
     }
     if (!this.disk) throw new HttpError(503, 'unavailable', 'disk GC is not available on this master');
     return this.sendDiskGc(node.id, this.disk.gcInput(node.id, target, req.dry_run ?? true));
+  }
+
+  /** `GET /nodes/:id/tools` (task 211): the node's tools, installed versions and current. */
+  async tools(ref: string): Promise<NodeTools> {
+    const node = this.load(ref);
+    const result = await this.toolCommand(node, 'list tools', 30_000, (request_id) => ({
+      type: 'tools.list',
+      request_id,
+    }));
+    const parsed = NodeTools.safeParse({ ...result, node_id: node.id, node_name: node.name });
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid tool list');
+    return parsed.data;
+  }
+
+  /**
+   * `POST /nodes/:id/tools/:name/update|rollback` (task 211): install (default latest) + smoke test + switch, or switch
+   * back to an installed version. Audited as `node.tool_changed`.
+   */
+  async changeTool(
+    ref: string,
+    name: string,
+    kind: 'update' | 'rollback',
+    req: NodeToolChangeRequest,
+    actor: string,
+  ): Promise<NodeToolChange> {
+    const node = this.load(ref);
+    const result = await this.toolCommand(node, `${kind} ${name}`, TOOLS_TIMEOUT_MS, (request_id) => ({
+      type: kind === 'update' ? 'tools.update' : 'tools.rollback',
+      request_id,
+      name,
+      version: req.version ?? null,
+    }));
+    const parsed = NodeToolChange.safeParse({ ...result, node_id: node.id, node_name: node.name });
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid tool result');
+    const change = parsed.data;
+    if (change.action !== 'unchanged') {
+      this.opts.events?.publish({
+        type: 'node.tool_changed',
+        actor,
+        node_id: node.id,
+        summary: `${name} on ${node.name}: ${change.previous ?? 'none'} → ${change.current ?? 'none'} (${kind})`,
+        data: { ...change } as unknown as JsonObject,
+      });
+    }
+    return change;
+  }
+
+  private async toolCommand(
+    node: Node,
+    what: string,
+    timeoutMs: number,
+    message: (requestId: string) => MasterToNodeMessage,
+  ): Promise<Record<string, unknown>> {
+    const res = await this.request<NodeCommandResultMessage>(
+      node.id,
+      TOOLS_PROTOCOL,
+      'tool updates',
+      timeoutMs,
+      message,
+    );
+    if (res.ok) return res.result ?? {};
+    const code = res.error?.code ?? 'failed';
+    const msg = res.error?.message ?? `the node could not ${what}`;
+    if (code === 'unsupported') throw HttpError.conflict(msg, { reason: 'node_unsupported' });
+    if (code === 'unknown_tool' || code === 'not_installed' || code === 'bad_version') {
+      throw new HttpError(400, 'validation_failed', msg, [{ path: 'params.name', message: msg }]);
+    }
+    if (code === 'busy') throw HttpError.conflict(msg, { reason: 'busy' });
+    throw new HttpError(502, 'unavailable', msg, { reason: code });
   }
 
   private async sendDiskGc(

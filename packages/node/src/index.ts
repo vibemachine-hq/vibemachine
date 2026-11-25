@@ -114,3 +114,19 @@ export {
   type RunMonitorOptions,
 } from './run-monitor.js';
 export { outcomeOf, RunExecutor, type RunChannel, type RunExecutorOptions, type RunStart } from './runs.js';
+export {
+  compareVersions,
+  containerToolInstaller,
+  KEEP_PREVIOUS,
+  npmRegistry,
+  sortVersions,
+  TOOL_CATALOG,
+  TOOL_NAMES,
+  ToolError,
+  ToolManager,
+  type ToolChange,
+  type ToolInstaller,
+  type ToolManagerOptions,
+  type ToolRegistry,
+  type ToolState,
+} from './tools.js';

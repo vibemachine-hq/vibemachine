@@ -1039,7 +1039,7 @@ volume `vibem-node-data` in compose) that holds everything that must change with
 - Implemented (task 210, `packages/node/src/data-dir.ts`): the default location is `/var/lib/vibemachine/node` for
   root and `~/.local/share/vibemachine/node` for a non-root node service, `<master data dir>/node` for the in-process
   node of a `master+node` master (`VIBEM_NODE_DATA` overrides; task 254); the node
-  creates the layout at start. Sessions see `/vibem/tools` (ro; `tools/<name>/current/bin` first on `PATH`, `current`
+  creates the layout at start. Sessions see `/vibem/tools` (ro; `tools/<name>/<current version>/bin` first on `PATH`, `current`
   is a relative symlink switched atomically), `/vibem/config`, `/vibem/skills`, `/vibem/mcp` (ro), `/vibem/cache` (rw, the session's project's own
   `cache/<project id>/`, none without a project; `cache/shared/` read-only at `/vibem/cache-seed`; task 237)
   and `/vibem/account` (rw, the account dir) with `CLAUDE_CONFIG_DIR=/vibem/account/claude` or
@@ -1052,6 +1052,14 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   `tools/<name>/<new>/` → smoke test (`--version`, a no-cost self check; for MCP: start + list tools) → atomically switch
   `current` → keep the previous N versions for rollback. Running sessions keep the version they started with.
   Projects may **pin** a tool version (config `tools: {claude: "2.1.325"}`); runs record the version used (§17.7).
+  Implemented so far (task 211 part 1, node protocol 8): the node's `ToolManager` (`packages/node/src/tools.ts`) with
+  `tools.list|update|rollback` over the node channel, `GET /nodes/:id/tools`, `POST …/tools/:name/update|rollback` and
+  `vibem tool ls|update|rollback`; installs run npm in a throwaway run-image container (memory-capped, the node's uid;
+  the in-process node of a master container has no npm) into `tools/<name>/<version>/`, the smoke test is
+  `<bin> --version`; current + 2 previous versions are kept, never a version a live session runs. Session PATHs name
+  the version directory (`/vibem/tools/<name>/<version>/bin`), not `current`, so a switch never changes a running
+  session's binaries. Still open: the scheduled `tool_update` job with policies and interval (task 279) and project
+  pins (task 280).
 - **Accounts**: `vibem account login <name> [--node]` runs the provider's login (device-code flow where available) in
   a throwaway container writing into `accounts/<id>/`; or `vibem account import <name> --from <dir>` copies an
   existing login once. Account state (ok/limited/invalid) is detected from adapter errors (e.g. "refresh token already

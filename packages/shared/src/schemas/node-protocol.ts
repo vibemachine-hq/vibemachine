@@ -248,6 +248,32 @@ export const NodeDiskGcMessage = z.object({
 });
 export type NodeDiskGcMessage = z.infer<typeof NodeDiskGcMessage>;
 
+/** Tool names and versions on the wire (task 211). */
+const ToolName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
+const ToolVersion = z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/);
+
+/** Master → node (protocol 8, task 211): the node's tools with their installed versions and `current`. */
+export const NodeToolsListMessage = z.object({ type: z.literal('tools.list'), request_id: z.string().min(1).max(64) });
+export type NodeToolsListMessage = z.infer<typeof NodeToolsListMessage>;
+
+/** Master → node (protocol 8): install (or re-activate) `version` — null = the registry's latest — and make it current. */
+export const NodeToolsUpdateMessage = z.object({
+  type: z.literal('tools.update'),
+  request_id: z.string().min(1).max(64),
+  name: ToolName,
+  version: ToolVersion.nullable(),
+});
+export type NodeToolsUpdateMessage = z.infer<typeof NodeToolsUpdateMessage>;
+
+/** Master → node (protocol 8): make an installed version current again (null = the newest older one). */
+export const NodeToolsRollbackMessage = z.object({
+  type: z.literal('tools.rollback'),
+  request_id: z.string().min(1).max(64),
+  name: ToolName,
+  version: ToolVersion.nullable(),
+});
+export type NodeToolsRollbackMessage = z.infer<typeof NodeToolsRollbackMessage>;
+
 /** Master → node (protocol 6, task 137): start an MCP server the way runs do and list its tools. */
 export const NodeMcpCheckMessage = z.object({
   type: z.literal('mcp.check'),
@@ -506,6 +532,9 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeRunMonitorMessage,
   NodeRunStartMessage,
   NodeRunStopMessage,
+  NodeToolsListMessage,
+  NodeToolsUpdateMessage,
+  NodeToolsRollbackMessage,
   TunnelOpenMessage,
   TunnelDataMessage,
   TunnelEndMessage,

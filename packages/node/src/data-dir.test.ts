@@ -70,9 +70,11 @@ describe('session mounts', () => {
     await data.activateTool('codex', '0.50.0');
     const s = await data.sessionData({ account: await lease('ACC1'), provider: 'codex' });
     expect(s.env).toEqual({
-      PATH: `${SESSION_PATHS.tools}/codex/current/bin:${DEFAULT_SESSION_PATH}`,
+      PATH: `${SESSION_PATHS.tools}/codex/0.50.0/bin:${DEFAULT_SESSION_PATH}`,
       CODEX_HOME: '/vibem/account/codex',
     });
+    // The version, not `current`: a tool update during the session leaves its binaries alone (task 211).
+    expect(s.tools).toEqual({ codex: '0.50.0' });
     expect(s.mounts).toContainEqual({ source: data.accountDir('ACC1'), target: '/vibem/account', readonly: false });
     expect(s.mounts).toContainEqual({ source: data.path('tools'), target: '/vibem/tools', readonly: true });
     // No project → no cache at all (task 237).

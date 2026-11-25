@@ -27,7 +27,15 @@ import {
 import { ConfigDocument, ConfigGetQuery, ConfigPatch } from '../schemas/config-doc.js';
 import { GcRequest, Job, JobAccepted, JobListQuery, JobLogLine, JobLogQuery, PruneRequest } from '../schemas/job.js';
 import { MilestoneCheck, MilestoneCreate, MilestonePatch, MilestoneView } from '../schemas/milestone.js';
-import { Node, NodeDiskGcRequest, NodeDiskGcResult, NodePatch } from '../schemas/node.js';
+import {
+  Node,
+  NodeDiskGcRequest,
+  NodeDiskGcResult,
+  NodePatch,
+  NodeToolChange,
+  NodeToolChangeRequest,
+  NodeTools,
+} from '../schemas/node.js';
 import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate } from '../schemas/node-protocol.js';
 import {
   ContainerLogsQuery,
@@ -101,6 +109,7 @@ const PromptParams = z.object({ name: PromptName });
 const SecretParams = z.object({ name: SecretName });
 const AccountParams = z.object({ id: described(NonEmptyString, 'Account ULID or name') });
 const NodeParams = z.object({ id: described(NonEmptyString, 'Node ULID or name') });
+const NodeToolParams = NodeParams.extend({ name: described(NonEmptyString.max(64), 'Tool name (claude, codex)') });
 const ContainerParams = NodeParams.extend({
   container: described(NonEmptyString.max(256), 'Container id, unique id prefix or name'),
 });
@@ -1310,6 +1319,37 @@ export const routes = defineRoutes({
     params: NodeParams,
     body: NodeDiskGcRequest,
     response: NodeDiskGcResult,
+  },
+  getNodeTools: {
+    method: 'GET',
+    path: '/nodes/:id/tools',
+    summary: 'Tools in the node data dir (claude, codex, …): installed versions and current (task 211)',
+    tags: ['nodes'],
+    scopes: [O],
+    params: NodeParams,
+    response: NodeTools,
+  },
+  updateNodeTool: {
+    method: 'POST',
+    path: '/nodes/:id/tools/:name/update',
+    summary:
+      'Install a tool version (default: latest) on the node, smoke-test it and make it current; sessions keep their ' +
+      'version (task 211)',
+    tags: ['nodes'],
+    scopes: [O],
+    params: NodeToolParams,
+    body: NodeToolChangeRequest,
+    response: NodeToolChange,
+  },
+  rollbackNodeTool: {
+    method: 'POST',
+    path: '/nodes/:id/tools/:name/rollback',
+    summary: 'Make an installed older tool version current again (default: the newest older one; task 211)',
+    tags: ['nodes'],
+    scopes: [O],
+    params: NodeToolParams,
+    body: NodeToolChangeRequest,
+    response: NodeToolChange,
   },
   patchNode: {
     method: 'PATCH',

@@ -590,3 +590,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (pre-212 key, still read as `resources.limits.memory_mb`) invalid. OOM detection also reads the container's `oom`
   event from Docker's event history at exit: `State.OOMKilled` is false when the cgroup OOM killer hits a child
   process (verified on the Pi), which is the usual case for an agent's builds and tests.
+- 2026-11-25 (task 211): tool installs run `npm install -g --prefix tools/<name>/<version>` in a throwaway
+  `vibemachine-run` container as the node's uid (the master image has no npm and decision 45 keeps CLIs out of
+  images), with the version directory mounted at the identical path. Session PATHs name the concrete version
+  directory instead of `tools/<name>/current/bin`, which is what makes "running sessions keep their version" true
+  (a `current` switch would otherwise change the binary of the next `claude`/`codex` spawn inside a running session).

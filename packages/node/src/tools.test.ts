@@ -1,0 +1,149 @@
+import { mkdir, mkdtemp, readlink, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { NodeDataDir } from './data-dir.js';
+import { compareVersions, npmRegistry, ToolManager, type ToolInstaller } from './tools.js';
+
+let tmp: string;
+let data: NodeDataDir;
+beforeEach(async () => {
+  tmp = await mkdtemp(join(tmpdir(), 'vibem-tools-'));
+  data = new NodeDataDir(join(tmp, 'node'), { homes: [join(tmp, 'home')] });
+  await data.init();
+});
+afterEach(async () => {
+  await rm(tmp, { recursive: true, force: true });
+});
+
+/** Fake npm: writes `bin/<exe>` with the version; `broken` versions install but print a wrong version. */
+function fakeInstaller(opts: { broken?: string[]; failing?: string[] } = {}) {
+  const installs: string[] = [];
+  const installer: ToolInstaller = {
+    async install(pkg, version, dir) {
+      installs.push(`${pkg}@${version}`);
+      if (opts.failing?.includes(version)) throw new Error('npm ERR! 404');
+      await mkdir(join(dir, 'bin'), { recursive: true });
+      await writeFile(join(dir, 'bin', 'VERSION'), opts.broken?.includes(version) ? 'garbage' : version);
+    },
+    async smoke(dir) {
+      const { readFile } = await import('node:fs/promises');
+      return `${await readFile(join(dir, 'bin', 'VERSION'), 'utf8')} (Claude Code)`;
+    },
+  };
+  return { installer, installs };
+}
+
+const exists = (p: string) =>
+  stat(p).then(
+    () => true,
+    () => false,
+  );
+
+describe('ToolManager (task 211)', () => {
+  it('installs the latest version, smoke-tests it, switches current and keeps the previous two', async () => {
+    let latest = '2.1.0';
+    const { installer, installs } = fakeInstaller();
+    const tools = new ToolManager({ dataDir: data, registry: { latest: () => Promise.resolve(latest) }, installer });
+    expect(await tools.update('claude')).toEqual({
+      name: 'claude',
+      previous: null,
+      current: '2.1.0',
+      action: 'installed',
+      smoke: '2.1.0 (Claude Code)',
+      removed: [],
+    });
+    for (latest of ['2.1.1', '2.2.0', '2.10.0']) await tools.update('claude');
+    expect(await readlink(join(data.path('tools'), 'claude', 'current'))).toBe('2.10.0');
+    // current + 2 previous; the oldest went.
+    expect((await tools.list()).find((t) => t.name === 'claude')).toEqual({
+      name: 'claude',
+      package: '@anthropic-ai/claude-code',
+      current: '2.10.0',
+      versions: ['2.1.1', '2.2.0', '2.10.0'],
+    });
+    expect(installs).toEqual(['2.1.0', '2.1.1', '2.2.0', '2.10.0'].map((v) => `@anthropic-ai/claude-code@${v}`));
+    // Same version again: nothing to do.
+    expect((await tools.update('claude')).action).toBe('unchanged');
+    // An installed older version is switched to without reinstalling.
+    expect(await tools.update('claude', '2.2.0')).toMatchObject({
+      action: 'switched',
+      previous: '2.10.0',
+      current: '2.2.0',
+    });
+    expect(installs).toHaveLength(4);
+  });
+
+  it('a failing smoke test or install keeps the old version and removes the new directory', async () => {
+    const { installer } = fakeInstaller({ broken: ['2.2.0'], failing: ['2.3.0'] });
+    const tools = new ToolManager({ dataDir: data, registry: { latest: () => Promise.resolve('2.1.0') }, installer });
+    await tools.update('claude');
+    await expect(tools.update('claude', '2.2.0')).rejects.toMatchObject({ code: 'smoke_failed' });
+    await expect(tools.update('claude', '2.3.0')).rejects.toMatchObject({
+      code: 'install_failed',
+      message: expect.stringContaining('npm ERR! 404'),
+    });
+    expect(await data.currentTool('claude')).toBe('2.1.0');
+    expect(await exists(join(data.path('tools'), 'claude', '2.2.0'))).toBe(false);
+    expect(await exists(join(data.path('tools'), 'claude', '2.3.0'))).toBe(false);
+  });
+
+  it('rolls back to the newest older version or a given one; never removes versions live sessions use', async () => {
+    let latest = '1.0.0';
+    const { installer } = fakeInstaller();
+    const inUse: Record<string, string[]> = { codex: ['1.0.0'] };
+    const tools = new ToolManager({
+      dataDir: data,
+      registry: { latest: () => Promise.resolve(latest) },
+      installer,
+      inUse: () => inUse,
+      keepPrevious: 1,
+    });
+    for (latest of ['1.0.0', '1.1.0', '1.2.0', '1.3.0']) await tools.update('codex');
+    // keep 1 previous (1.2.0) + the one a session runs (1.0.0); 1.1.0 went.
+    expect((await tools.list()).find((t) => t.name === 'codex')?.versions).toEqual(['1.0.0', '1.2.0', '1.3.0']);
+    expect(await tools.rollback('codex')).toMatchObject({ previous: '1.3.0', current: '1.2.0', action: 'switched' });
+    expect(await tools.rollback('codex', '1.0.0')).toMatchObject({ current: '1.0.0' });
+    await expect(tools.rollback('codex')).rejects.toMatchObject({ code: 'not_installed' });
+    await expect(tools.rollback('codex', '9.9.9')).rejects.toMatchObject({ code: 'not_installed' });
+  });
+
+  it('refuses unknown tools, bad versions and a second update of the same tool at once', async () => {
+    let release!: () => void;
+    const slow: ToolInstaller = {
+      install: (_p, _v, dir) =>
+        new Promise((r) => {
+          release = () => void mkdir(join(dir, 'bin'), { recursive: true }).then(() => r());
+        }),
+      smoke: () => Promise.resolve('3.0.0'),
+    };
+    const tools = new ToolManager({
+      dataDir: data,
+      registry: { latest: () => Promise.resolve('3.0.0') },
+      installer: slow,
+    });
+    await expect(tools.update('vim')).rejects.toMatchObject({ code: 'unknown_tool' });
+    await expect(tools.update('claude', '../x')).rejects.toMatchObject({ code: 'bad_version' });
+    const first = tools.update('claude');
+    await new Promise((r) => setTimeout(r, 20));
+    await expect(tools.update('claude')).rejects.toMatchObject({ code: 'busy' });
+    release();
+    expect((await first).current).toBe('3.0.0');
+  });
+
+  it('orders versions numerically with pre-releases first; reads the npm registry', async () => {
+    expect(['2.10.0', '2.9.1', '2.10.0-beta.2', '2.10.0-beta.10'].sort(compareVersions)).toEqual([
+      '2.9.1',
+      '2.10.0-beta.2',
+      '2.10.0-beta.10',
+      '2.10.0',
+    ]);
+    const asked: string[] = [];
+    const registry = npmRegistry('https://registry.example/', (async (url: string) => {
+      asked.push(url);
+      return new Response(JSON.stringify({ version: '2.1.400' }), { status: 200 });
+    }) as typeof fetch);
+    expect(await registry.latest('@anthropic-ai/claude-code')).toBe('2.1.400');
+    expect(asked).toEqual(['https://registry.example/@anthropic-ai%2fclaude-code/latest']);
+  });
+});

@@ -29,6 +29,7 @@ import { checkMcpServer, type McpCheckResult, type McpCheckTarget } from './mcp-
 import { DockerRuntime } from './docker/runtime.js';
 import { RunMonitor, type MonitorEngine } from './run-monitor.js';
 import { RUN_BASE_IMAGE } from './images.js';
+import { containerToolInstaller, npmRegistry, ToolManager, type ToolInstaller, type ToolRegistry } from './tools.js';
 
 /** The agent options every node sets; the rest (master, token, hello, heartbeat, spool, logging) is per caller. */
 export type NodeCapabilityOptions = Required<
@@ -44,6 +45,8 @@ export type NodeCapabilityOptions = Required<
     | 'allowInsecureSecrets'
   >
 > & {
+  /** Tool updates (protocol 8, task 211). */
+  tools: ToolManager;
   /** Run sessions (task 268); call `runs.attach(agent)` once the agent exists. */
   runs: RunExecutor;
 };
@@ -57,6 +60,7 @@ export const NODE_CAPABILITIES = [
   'diskGc',
   'mcpCheck',
   'runMonitor',
+  'tools',
   'allowInsecureSecrets',
   'runs',
 ] as const;
@@ -85,12 +89,27 @@ export interface NodeCapabilitiesInput {
   workspace?: RunExecutorOptions['workspace'];
   /** Run image inspection for version stamps (tests); default: the local Docker engine. */
   imageInfo?: RunExecutorOptions['imageInfo'];
+  /** Tool updates (tests): registry and installer; defaults: npm (`VIBEM_NPM_REGISTRY`) and the run image. */
+  toolRegistry?: ToolRegistry;
+  toolInstaller?: ToolInstaller;
 }
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
   const engine = (timeoutMs: number) => new DockerEngine({ timeoutMs });
   const inventoryEngine = input.inventory ? undefined : engine(10_000);
   const monitor = new RunMonitor(input.monitorEngine ?? engine(15_000));
+  const runs = new RunExecutor({
+    runtime: input.runtime ?? new DockerRuntime({ engine: engine(120_000) }),
+    workspace: input.workspace ?? new WorkspaceManager(input.dataDir.path('workspaces')),
+    dataDir: input.dataDir,
+    locks: new AccountLocks(input.dataDir.path('locks')),
+    adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
+    image: input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE,
+    masterUrl: input.env.VIBEM_RUN_MASTER_URL?.trim() || input.masterUrl || 'http://127.0.0.1:3100',
+    ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+    imageInfo: input.imageInfo ?? engineImageInfo(engine(15_000)),
+  });
+  const runImage = input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE;
   return {
     inventory: input.inventory ?? (() => collectInventory(inventoryEngine!)),
     dockerActions: input.dockerActions ?? dockerActions(engine(60_000)),
@@ -112,16 +131,18 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
           timeoutMs: 60_000,
         })),
     runMonitor: (runId) => monitor.snapshot(runId),
-    runs: new RunExecutor({
-      runtime: input.runtime ?? new DockerRuntime({ engine: engine(120_000) }),
-      workspace: input.workspace ?? new WorkspaceManager(input.dataDir.path('workspaces')),
+    runs,
+    tools: new ToolManager({
       dataDir: input.dataDir,
-      locks: new AccountLocks(input.dataDir.path('locks')),
-      adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
-      image: input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE,
-      masterUrl: input.env.VIBEM_RUN_MASTER_URL?.trim() || input.masterUrl || 'http://127.0.0.1:3100',
-      ...(input.nodeId ? { nodeId: input.nodeId } : {}),
-      imageInfo: input.imageInfo ?? engineImageInfo(engine(15_000)),
+      registry: input.toolRegistry ?? npmRegistry(input.env.VIBEM_NPM_REGISTRY?.trim() || undefined),
+      installer:
+        input.toolInstaller ??
+        containerToolInstaller({
+          runtime: new DockerRuntime({ engine: engine(15 * 60_000) }),
+          image: runImage,
+          ...(process.getuid && process.getgid ? { user: `${process.getuid()}:${process.getgid()}` } : {}),
+        }),
+      inUse: () => runs.toolVersionsInUse(),
     }),
     allowInsecureSecrets: /^(?:1|true|yes)$/i.test(input.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
   };

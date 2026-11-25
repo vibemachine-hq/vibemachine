@@ -325,3 +325,56 @@ export const NodeDiskGcResult = named(
   }),
 );
 export type NodeDiskGcResult = z.infer<typeof NodeDiskGcResult>;
+
+/** A tool on a node (task 211): installed versions (oldest first) and the one sessions start with. */
+export const NodeTool = named(
+  'NodeTool',
+  z.object({
+    name: z.string(),
+    /** npm package for catalog tools (claude, codex), null for others found in the data dir. */
+    package: z.string().nullable(),
+    current: z.string().nullable(),
+    versions: z.array(z.string()),
+  }),
+);
+export type NodeTool = z.infer<typeof NodeTool>;
+
+/** `GET /nodes/:id/tools` */
+export const NodeTools = named(
+  'NodeTools',
+  z.object({ node_id: Ulid, node_name: z.string(), tools: z.array(NodeTool) }),
+  'Provider CLIs and other tools in the node data dir (SPEC §17.30)',
+);
+export type NodeTools = z.infer<typeof NodeTools>;
+
+/** `POST /nodes/:id/tools/:name/update` and `/rollback` body. */
+export const NodeToolChangeRequest = named(
+  'NodeToolChangeRequest',
+  z.object({
+    /** Exact version (`2.1.332`); default: the registry's latest (update) or the newest older version (rollback). */
+    version: z
+      .string()
+      .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/)
+      .optional(),
+  }),
+);
+export type NodeToolChangeRequest = z.infer<typeof NodeToolChangeRequest>;
+
+/** Result of a tool update or rollback on a node. */
+export const NodeToolChange = named(
+  'NodeToolChange',
+  z.object({
+    node_id: Ulid,
+    node_name: z.string(),
+    name: z.string(),
+    previous: z.string().nullable(),
+    current: z.string().nullable(),
+    /** `installed` (new version), `switched` (already installed, made current) or `unchanged`. */
+    action: z.enum(['installed', 'switched', 'unchanged']),
+    /** `--version` output of the smoke test. */
+    smoke: z.string().nullable(),
+    /** Old versions removed (current + the 2 previous ones are kept, and versions live sessions run). */
+    removed: z.array(z.string()),
+  }),
+);
+export type NodeToolChange = z.infer<typeof NodeToolChange>;

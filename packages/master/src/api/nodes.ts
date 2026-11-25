@@ -103,6 +103,13 @@ export function registerNodeRoutes(
   });
   registerRoute(api, routes.wipeNodeAccounts, deps, ({ params }) => nodes.wipeAccounts(params.id));
   registerRoute(api, routes.nodeDiskGc, deps, ({ params, body }) => nodes.diskGc(params.id, body));
+  registerRoute(api, routes.getNodeTools, deps, ({ params }) => nodes.tools(params.id));
+  registerRoute(api, routes.updateNodeTool, deps, ({ params, body, principal }) =>
+    nodes.changeTool(params.id, params.name, 'update', body, actorOf(principal)),
+  );
+  registerRoute(api, routes.rollbackNodeTool, deps, ({ params, body, principal }) =>
+    nodes.changeTool(params.id, params.name, 'rollback', body, actorOf(principal)),
+  );
   registerRoute(api, routes.patchNode, deps, ({ params, body, ifMatch }) => nodes.patch(params.id, body, ifMatch));
   registerRoute(api, routes.createNodeJoinToken, deps, ({ body }) => nodes.createJoinToken(body));
   registerRoute(api, routes.joinNode, deps, ({ body }) => nodes.join(body));

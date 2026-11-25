@@ -18,6 +18,8 @@ import {
   type MetricsProbe,
   type NodeDataDir,
   type RunExecutorOptions,
+  type ToolInstaller,
+  type ToolRegistry,
   type TunnelResolver,
 } from '@vibem/node';
 import { NodeName, type Node, type NodeInventory, type Runtime } from '@vibem/shared';
@@ -52,6 +54,9 @@ export interface LocalNodeOptions {
   workspace?: RunExecutorOptions['workspace'];
   /** Run image inspection for version stamps (tests); default: the local Docker engine. */
   imageInfo?: RunExecutorOptions['imageInfo'];
+  /** Tool updates (tests): registry and installer. */
+  toolRegistry?: ToolRegistry;
+  toolInstaller?: ToolInstaller;
   initialBackoffMs?: number;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
   onState?: (state: AgentState) => void;
@@ -92,6 +97,8 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     ...(opts.runtime ? { runtime: opts.runtime } : {}),
     ...(opts.workspace ? { workspace: opts.workspace } : {}),
     ...(opts.imageInfo ? { imageInfo: opts.imageInfo } : {}),
+    ...(opts.toolRegistry ? { toolRegistry: opts.toolRegistry } : {}),
+    ...(opts.toolInstaller ? { toolInstaller: opts.toolInstaller } : {}),
   });
   const agent = new NodeAgent({
     master: opts.url,

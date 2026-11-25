@@ -82,6 +82,12 @@ export interface NodeAgentOptions {
   mcpCheck?: (server: McpCheckTarget) => Promise<McpCheckResult>;
   /** `disk.gc` (protocol 6, task 132): frees disk in the SPEC §4.7.1 order; without it answered `unsupported`. */
   diskGc?: (input: GcInput) => Promise<GcResult>;
+  /** `tools.list|update|rollback` (protocol 8, task 211): the node's tool manager; without it `unsupported`. */
+  tools?: {
+    list(): Promise<object[]>;
+    update(name: string, version?: string): Promise<object>;
+    rollback(name: string, version?: string): Promise<object>;
+  };
   /**
    * Allow `requestSecrets` over plain ws:// to a non-loopback master (owner opt-in for a trusted LAN/VPN,
    * `VIBEM_NODE_SECRETS_INSECURE=1`; SECURITY.md G2). Default: only https:// or loopback masters.
@@ -312,6 +318,19 @@ export class NodeAgent {
       void this.command(ws, msg.request_id, check && (() => check(server)), 'this node cannot check MCP servers');
       return;
     }
+    if (msg.type === 'tools.list' || msg.type === 'tools.update' || msg.type === 'tools.rollback') {
+      const tools = this.opts.tools;
+      const version = 'version' in msg && msg.version ? msg.version : undefined;
+      const handler =
+        tools &&
+        (msg.type === 'tools.list'
+          ? async () => ({ tools: await tools.list() })
+          : msg.type === 'tools.update'
+            ? () => tools.update(msg.name, version)
+            : () => tools.rollback(msg.name, version));
+      void this.command(ws, msg.request_id, handler, 'this node cannot manage tools');
+      return;
+    }
     if (msg.type === 'disk.gc') {
       const gc = this.opts.diskGc;
       const { type: _t, request_id: _r, ...input } = msg;
@@ -398,9 +417,14 @@ export class NodeAgent {
       try {
         outcome = { ok: true, result: { ...(await handler()) } };
       } catch (err) {
+        // Typed errors (e.g. ToolError `smoke_failed`) keep their lower-case code; anything else is `failed`.
+        const code = (err as { code?: unknown } | null)?.code;
         outcome = {
           ok: false,
-          error: { code: 'failed', message: String((err as Error)?.message ?? err).slice(0, 2000) },
+          error: {
+            code: typeof code === 'string' && /^[a-z_]{1,32}$/.test(code) ? code : 'failed',
+            message: String((err as Error)?.message ?? err).slice(0, 2000),
+          },
         };
       }
     }

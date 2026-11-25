@@ -1,0 +1,283 @@
+/**
+ * Tool updates on a node (SPEC §17.30, task 211): provider CLIs live in `<data>/tools/<name>/<version>/` (npm prefix
+ * layout, `bin/<exe>`) with a `current` symlink. An update looks up the version (the registry's latest unless one is
+ * given), installs it into its own directory (in a throwaway container of the run image — the in-process node of a
+ * master container has no npm), smoke-tests it (`<exe> --version` must name the version), switches `current`
+ * atomically and keeps the previous {@link KEEP_PREVIOUS} versions for rollback. A failed install or smoke test removes
+ * the new directory and leaves `current` alone. Sessions run the version they started with: their PATH names the
+ * version directory, not `current`, and versions in use are never removed.
+ */
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { managedLabels, type Runtime } from '@vibem/shared';
+import type { NodeDataDir } from './data-dir.js';
+
+/** Tools the node can install and update (npm packages). */
+export const TOOL_CATALOG = {
+  claude: { package: '@anthropic-ai/claude-code', bin: 'claude' },
+  codex: { package: '@openai/codex', bin: 'codex' },
+} as const;
+export type ToolName = keyof typeof TOOL_CATALOG;
+export const TOOL_NAMES = Object.keys(TOOL_CATALOG) as ToolName[];
+
+/** Previous versions kept for rollback besides `current`. */
+export const KEEP_PREVIOUS = 2;
+
+/** npm versions we install (`1.2.3`, `0.172.0-alpha.1`); also a valid tool directory name. */
+const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/;
+
+export interface ToolRegistry {
+  /** Latest published version of an npm package. */
+  latest(pkg: string): Promise<string>;
+}
+
+export interface ToolInstaller {
+  /** Installs `pkg@version` with its bin into the npm prefix `dir` (empty, created). */
+  install(pkg: string, version: string, dir: string): Promise<void>;
+  /** Output of `<dir>/bin/<bin> --version`; rejects when it fails. */
+  smoke(dir: string, bin: string): Promise<string>;
+}
+
+export interface ToolState {
+  name: string;
+  package: string | null;
+  current: string | null;
+  versions: string[];
+}
+
+export interface ToolChange {
+  name: string;
+  previous: string | null;
+  current: string | null;
+  /** `installed` (new version), `switched` (already installed, made current), `unchanged`. */
+  action: 'installed' | 'switched' | 'unchanged';
+  smoke: string | null;
+  removed: string[];
+}
+
+export class ToolError extends Error {
+  constructor(
+    message: string,
+    readonly code: 'unknown_tool' | 'bad_version' | 'install_failed' | 'smoke_failed' | 'not_installed' | 'busy',
+  ) {
+    super(message);
+    this.name = 'ToolError';
+  }
+}
+
+export interface ToolManagerOptions {
+  dataDir: Pick<NodeDataDir, 'tools' | 'currentTool' | 'toolVersionDir' | 'activateTool' | 'path'>;
+  registry: ToolRegistry;
+  installer: ToolInstaller;
+  /** Versions used by live sessions, per tool (never removed). */
+  inUse?: () => Record<string, readonly string[]>;
+  keepPrevious?: number;
+  log?: (msg: string) => void;
+}
+
+export class ToolManager {
+  private readonly busy = new Set<string>();
+
+  constructor(private readonly opts: ToolManagerOptions) {}
+
+  /** Every catalog tool and every installed tool with its versions (oldest first) and `current`. */
+  async list(): Promise<ToolState[]> {
+    const installed = new Map((await this.opts.dataDir.tools()).map((t) => [t.name, t]));
+    const names = [...new Set([...TOOL_NAMES, ...installed.keys()])].sort();
+    return Promise.all(
+      names.map(async (name) => {
+        const t = installed.get(name);
+        return {
+          name,
+          package: name in TOOL_CATALOG ? TOOL_CATALOG[name as ToolName].package : null,
+          current: t?.version ?? (await this.opts.dataDir.currentTool(name)) ?? null,
+          versions: sortVersions(t?.versions ?? []),
+        };
+      }),
+    );
+  }
+
+  /** Installs (or re-activates) `version` — default: the registry's latest — and makes it current. */
+  update(name: string, version?: string): Promise<ToolChange> {
+    return this.exclusive(name, async () => {
+      const spec = catalog(name);
+      const target = version ?? (await this.opts.registry.latest(spec.package));
+      if (!SEMVER.test(target)) throw new ToolError(`invalid version ${target} for ${name}`, 'bad_version');
+      const previous = (await this.opts.dataDir.currentTool(name)) ?? null;
+      if (previous === target)
+        return { name, previous, current: target, action: 'unchanged', smoke: null, removed: [] };
+      const installed = (await this.versions(name)).includes(target);
+      const dir = await this.opts.dataDir.toolVersionDir(name, target);
+      let smoke: string;
+      if (!installed) {
+        try {
+          await this.opts.installer.install(spec.package, target, dir);
+        } catch (err) {
+          await rm(dir, { recursive: true, force: true });
+          throw new ToolError(`installing ${spec.package}@${target} failed: ${message(err)}`, 'install_failed');
+        }
+      }
+      try {
+        smoke = (await this.opts.installer.smoke(dir, spec.bin)).trim();
+        if (!smoke.includes(target)) throw new Error(`\`${spec.bin} --version\` printed "${smoke.slice(0, 200)}"`);
+      } catch (err) {
+        if (!installed) await rm(dir, { recursive: true, force: true });
+        throw new ToolError(`smoke test of ${name} ${target} failed: ${message(err)}`, 'smoke_failed');
+      }
+      await this.opts.dataDir.activateTool(name, target);
+      this.opts.log?.(`tool ${name}: ${previous ?? 'none'} → ${target}`);
+      const removed = await this.prune(name, target);
+      return { name, previous, current: target, action: installed ? 'switched' : 'installed', smoke, removed };
+    });
+  }
+
+  /** Makes `version` (default: the newest installed version older than `current`) current again. */
+  rollback(name: string, version?: string): Promise<ToolChange> {
+    return this.exclusive(name, async () => {
+      const previous = (await this.opts.dataDir.currentTool(name)) ?? null;
+      const versions = await this.versions(name);
+      const target =
+        version ?? [...versions].reverse().find((v) => previous !== null && compareVersions(v, previous) < 0);
+      if (!target || !versions.includes(target)) {
+        throw new ToolError(
+          version ? `${name} ${version} is not installed` : `${name} has no older version to roll back to`,
+          'not_installed',
+        );
+      }
+      if (target !== previous) await this.opts.dataDir.activateTool(name, target);
+      this.opts.log?.(`tool ${name}: rolled back ${previous ?? 'none'} → ${target}`);
+      return {
+        name,
+        previous,
+        current: target,
+        action: target === previous ? 'unchanged' : 'switched',
+        smoke: null,
+        removed: [],
+      };
+    });
+  }
+
+  /** Removes versions beyond `current` + the newest {@link KEEP_PREVIOUS} older ones, except versions in use. */
+  private async prune(name: string, current: string): Promise<string[]> {
+    const keep = this.opts.keepPrevious ?? KEEP_PREVIOUS;
+    const inUse = new Set(this.opts.inUse?.()[name] ?? []);
+    const others = (await this.versions(name)).filter((v) => v !== current);
+    const older = others.filter((v) => compareVersions(v, current) < 0);
+    const kept = new Set(older.slice(-keep));
+    const removed: string[] = [];
+    for (const v of others) {
+      if (kept.has(v) || inUse.has(v)) continue;
+      await rm(join(this.opts.dataDir.path('tools'), name, v), { recursive: true, force: true });
+      removed.push(v);
+    }
+    return removed;
+  }
+
+  private async versions(name: string): Promise<string[]> {
+    return sortVersions((await this.opts.dataDir.tools()).find((t) => t.name === name)?.versions ?? []);
+  }
+
+  private async exclusive<T>(name: string, fn: () => Promise<T>): Promise<T> {
+    catalog(name);
+    if (this.busy.has(name)) throw new ToolError(`an update of ${name} is already running`, 'busy');
+    this.busy.add(name);
+    try {
+      return await fn();
+    } finally {
+      this.busy.delete(name);
+    }
+  }
+}
+
+function catalog(name: string): (typeof TOOL_CATALOG)[ToolName] {
+  if (!(name in TOOL_CATALOG)) {
+    throw new ToolError(`unknown tool ${name} (known: ${TOOL_NAMES.join(', ')})`, 'unknown_tool');
+  }
+  return TOOL_CATALOG[name as ToolName];
+}
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** Semver-ish order: numeric parts first, a pre-release before its release; other names sort last by name. */
+export function compareVersions(a: string, b: string): number {
+  const parse = (v: string) => /^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/.exec(v);
+  const pa = parse(a);
+  const pb = parse(b);
+  if (!pa || !pb) return pa ? -1 : pb ? 1 : a.localeCompare(b);
+  for (let i = 1; i <= 3; i++) {
+    const d = Number(pa[i]) - Number(pb[i]);
+    if (d !== 0) return d;
+  }
+  if (pa[4] === pb[4]) return 0;
+  if (pa[4] === undefined) return 1;
+  if (pb[4] === undefined) return -1;
+  return pa[4].localeCompare(pb[4], 'en', { numeric: true });
+}
+
+export const sortVersions = (versions: readonly string[]) => [...versions].sort(compareVersions);
+
+/** The public npm registry (or a mirror): `GET <base>/<pkg>/latest`. */
+export function npmRegistry(base = 'https://registry.npmjs.org', f: typeof fetch = fetch): ToolRegistry {
+  return {
+    async latest(pkg) {
+      const res = await f(`${base.replace(/\/$/, '')}/${pkg.replace('/', '%2f')}/latest`, {
+        headers: { accept: 'application/json' },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!res.ok) throw new ToolError(`registry: HTTP ${res.status} for ${pkg}`, 'install_failed');
+      const body = (await res.json()) as { version?: unknown };
+      if (typeof body.version !== 'string') throw new ToolError(`registry: no version for ${pkg}`, 'install_failed');
+      return body.version;
+    },
+  };
+}
+
+/**
+ * Installs with npm in a throwaway container of the run image (memory-capped, the node's uid), the version directory
+ * bind-mounted at the identical path so the npm prefix matches where sessions see it relative to `tools/`.
+ */
+export function containerToolInstaller(opts: {
+  runtime: Runtime;
+  image: string;
+  user?: string;
+  timeoutMs?: number;
+}): ToolInstaller {
+  const run = async (name: string, argv: string[], dir: string, readonly: boolean): Promise<string> => {
+    const handle = await opts.runtime.start({
+      runId: `tool-${name}-${Date.now().toString(36)}`,
+      image: opts.image,
+      argv,
+      env: { npm_config_update_notifier: 'false', npm_config_fund: 'false', npm_config_audit: 'false', HOME: '/tmp' },
+      cwd: '/tmp',
+      mounts: [{ source: dir, target: dir, readonly }],
+      limits: { memoryMb: 1024, cpus: 1, pids: 512 },
+      labels: managedLabels({ kind: 'job', createdBy: 'system' }),
+      ...(opts.user ? { user: opts.user } : {}),
+    });
+    const timer = setTimeout(() => void handle.stop(2000), opts.timeoutMs ?? 10 * 60_000);
+    const lines: string[] = [];
+    try {
+      for await (const line of handle.output()) lines.push(line);
+      const exit = await handle.wait();
+      if (exit.exitCode !== 0) {
+        throw new Error(`exit ${exit.exitCode ?? exit.signal ?? '?'}: ${lines.slice(-5).join(' | ').slice(0, 500)}`);
+      }
+      return lines.join('\n');
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  return {
+    async install(pkg, version, dir) {
+      await run(
+        'install',
+        ['npm', 'install', '-g', '--prefix', dir, '--no-audit', '--no-fund', `${pkg}@${version}`],
+        dir,
+        false,
+      );
+    },
+    smoke(dir, bin) {
+      return run('smoke', [join(dir, 'bin', bin), '--version'], dir, true);
+    },
+  };
+}

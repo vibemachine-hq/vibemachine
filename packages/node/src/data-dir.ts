@@ -115,6 +115,8 @@ export interface SessionData {
   mounts: RuntimeMount[];
   /** `PATH` (data-dir tools first) and the provider's credential dir variable. */
   env: Record<string, string>;
+  /** Tool versions on the session's PATH (name → version): the session keeps them even when `current` moves. */
+  tools: Record<string, string>;
 }
 
 export class NodeDataDir {
@@ -253,7 +255,7 @@ export class NodeDataDir {
   // ── sessions ───────────────────────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * Mounts and env of a session: tools (read-only, `current/bin` of each on PATH first), config/skills/mcp
+   * Mounts and env of a session: tools (read-only, the current version's `bin` of each on PATH first), config/skills/mcp
    * (read-only), cache (read-write) and — with `accountId` — the account directory read-write at
    * `SESSION_PATHS.account` with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` pointing at the provider's part.
    */
@@ -275,7 +277,11 @@ export class NodeDataDir {
     if ((await lstat(seed).catch(() => null))?.isDirectory()) {
       mounts.push({ source: seed, target: SESSION_PATHS.cacheSeed, readonly: true });
     }
-    const bins = (await this.tools()).map((t) => `${SESSION_PATHS.tools}/${t.name}/current/bin`);
+    // The version `current` names now, not `current` itself: a tool update during the session does not change the
+    // binaries it runs (SPEC §17.30, task 211).
+    const installed = await this.tools();
+    const bins = installed.map((t) => `${SESSION_PATHS.tools}/${t.name}/${t.version}/bin`);
+    const tools = Object.fromEntries(installed.map((t) => [t.name, t.version]));
     const env: Record<string, string> = { PATH: [...bins, DEFAULT_SESSION_PATH].join(':') };
     if (input.account) {
       if (!input.provider) throw new Error('provider is required with an account');
@@ -291,7 +297,7 @@ export class NodeDataDir {
       else env.CODEX_HOME = dir;
     }
     for (const m of mounts) this.assertNotHostLogin(m.source);
-    return { mounts, env };
+    return { mounts, env, tools };
   }
 
   /**

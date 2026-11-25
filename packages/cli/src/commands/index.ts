@@ -11,6 +11,7 @@ import { nodeCommands } from './nodes.js';
 import { opsCommands } from './ops.js';
 import { runCommands } from './runs.js';
 import { taskCommands } from './tasks.js';
+import { toolCommands } from './tools.js';
 import { usageCommands } from './usage.js';
 
 /** Every CLI command (groups are added by tasks 194–197). */
@@ -25,6 +26,7 @@ export const COMMANDS: readonly Command[] = [
   ...containerCommands,
   ...containerActionCommands,
   ...runCommands,
+  ...toolCommands,
   ...mcpCommands,
   ...artifactCommands,
   ...usageCommands,
