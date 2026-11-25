@@ -52,6 +52,9 @@ export function registerTaskRoutes(api: FastifyInstance, deps: RegisterDeps, ser
   registerRoute(api, routes.createTask, deps, ({ params, body, principal }) =>
     service.create(project(params.id).id, body, who(principal)),
   );
+  registerRoute(api, routes.createRequest, deps, ({ params, body, principal }) =>
+    service.request(project(params.id).id, body, who(principal)),
+  );
   registerRoute(api, routes.getTask, deps, ({ params }) => service.load(params.id));
   // Writes honour `If-Match` (SPEC §17.1): `expectVersion` throws 409 version_conflict on a stale version.
   registerRoute(api, routes.updateTask, deps, ({ params, body, principal, expectVersion }) =>

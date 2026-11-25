@@ -136,6 +136,15 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 
 ¹ Dev runs: start, review, block, handoff. Test runs: verify, done, reject. Owner/controller: all.
 
+- Cross-project requests (`POST /projects/:id/requests`, `:id` = the calling project; runs and project controllers
+  only for their own project): creates a `request` task in `to_project` (slug or ULID; 404 unknown, 400 the same
+  project, 409 archived/done) with `source: project:<from id>` and a description that names the caller; counts as a
+  created task for the run guards. `ref_task` (a task of the calling project in `backlog|ready|in_progress`, else
+  400/409) becomes `waiting` with `waiting_on` = the request id; the response is `{request, waiting}`. When the
+  request becomes `done`, each waiting task goes back to `ready` with `Request <key> delivered: <note of the done/verify
+  action, else the request's handoff>` prepended to its handoff; a cancelled or deleted request frees it the same way
+  with a note.
+
 - Status actions (SPEC §4.3): `start` ready → in_progress · `review` in_progress → review · `verify` review → done
   (or → verified + `approval` inbox item when `owner_review`) · `done` review|verified → done (test runs only from
   review without `owner_review`; owner/controller from any open status) · `reject` review|verified → ready,

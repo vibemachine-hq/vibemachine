@@ -19,6 +19,7 @@ export type GuardKind = (typeof GUARD_KINDS)[number];
 /** Which operations count against which guard (besides `api_calls`, which counts every request). */
 const COUNTED: Record<string, (body: unknown) => Partial<Record<GuardKind, number>>> = {
   createTask: () => ({ tasks_created: 1 }),
+  createRequest: () => ({ tasks_created: 1 }),
   bulkTasks: (body) => ({
     tasks_created: ((body as { ops?: { op?: string }[] } | undefined)?.ops ?? []).filter((o) => o?.op === 'create')
       .length,

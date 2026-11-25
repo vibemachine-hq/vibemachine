@@ -191,6 +191,16 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
         .map(toTask);
     },
 
+    /** Tasks (any project) in status `waiting` on `id` (cross-project requests, SPEC §4.3). */
+    waitingOn(id: string): Task[] {
+      return db
+        .select()
+        .from(tasks)
+        .where(and(eq(tasks.status, 'waiting'), eq(tasks.waiting_on, id)))
+        .all()
+        .map(toTask);
+    },
+
     /** Direct subtasks of `id`. */
     children(id: string): Task[] {
       return db.select().from(tasks).where(eq(tasks.parent_id, id)).all().map(toTask);

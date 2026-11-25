@@ -1,5 +1,7 @@
 import {
   DEFAULT_MAX_ATTEMPTS,
+  type CrossProjectRequest,
+  type CrossProjectRequestResult,
   type InboxItem,
   type RunMode,
   type Task,
@@ -59,6 +61,11 @@ const FROM: Record<TaskAction, readonly TaskStatus[]> = {
   reopen: ['backlog', 'in_progress', 'review', 'verified', 'done', 'blocked', 'waiting', 'cancelled'],
   cancel: ['backlog', 'ready', 'in_progress', 'review', 'verified', 'blocked', 'waiting'],
 };
+
+const TEXT_MAX = 65_536;
+
+/** Statuses a calling task may leave to wait on a cross-project request. */
+const REQUEST_WAIT_FROM: readonly TaskStatus[] = ['backlog', 'ready', 'in_progress'];
 
 /** Owners and controllers may also close a task from any open status. */
 const OWNER_DONE_FROM: readonly TaskStatus[] = [
@@ -242,6 +249,96 @@ export class TaskService {
     return this.atomic(() => this.doUpdate(task, patch, who, aliases));
   }
 
+  /**
+   * Cross-project request (SPEC §4.3): a `request` task in the target project (`source: project:<from>`); the calling
+   * task (`ref_task`, a task of the calling project) waits on it until the request is done (delivery note attached,
+   * back to `ready`) or cancelled/deleted (back to `ready` with a note).
+   */
+  request(fromProjectId: string, input: CrossProjectRequest, who: TaskActor): CrossProjectRequestResult {
+    const from = this.repos.projects.get(fromProjectId);
+    if (!from) throw HttpError.notFound('project not found');
+    const target = this.repos.projects.resolve(input.to_project);
+    if (!target) throw HttpError.notFound('target project not found');
+    if (target.id === from.id) {
+      throw new HttpError(400, 'validation_failed', 'a request goes to another project; create a task instead', {
+        field: 'to_project',
+      });
+    }
+    if (target.status === 'archived' || target.status === 'done') {
+      throw new HttpError(409, 'invalid_transition', `project ${target.slug} is ${target.status}`, {
+        status: target.status,
+      });
+    }
+    let caller: Task | undefined;
+    if (input.ref_task !== undefined) {
+      caller = this.repos.tasks.resolve(input.ref_task);
+      if (!caller || caller.project_id !== from.id) {
+        throw new HttpError(400, 'validation_failed', 'ref_task must be a task of the calling project', {
+          field: 'ref_task',
+        });
+      }
+      if (!REQUEST_WAIT_FROM.includes(caller.status)) {
+        throw new HttpError(409, 'invalid_transition', `cannot wait: ${caller.key} is ${caller.status}`, {
+          from: caller.status,
+        });
+      }
+    }
+    const intro = `Requested by project ${from.name} (${from.slug})${caller ? `, task ${caller.key}: ${caller.title}` : ''}.`;
+    return this.atomic(() => {
+      // Created as a controller acting for the calling project: the target project's run rules do not apply, and
+      // the source records where the request came from.
+      const request = this.doCreate(
+        target.id,
+        {
+          title: input.title,
+          description: [intro, input.description ?? ''].filter(Boolean).join('\n\n').slice(0, TEXT_MAX),
+          ...(input.acceptance ? { acceptance: input.acceptance } : {}),
+          ...(input.priority !== undefined ? { priority: input.priority } : {}),
+          type: 'request',
+          source: `project:${from.id}`,
+        },
+        { kind: 'controller', actor: who.actor },
+      );
+      let waiting: Task | null = null;
+      if (caller) {
+        const current = this.repos.tasks.get(caller.id) ?? caller;
+        waiting = this.repos.tasks.update(current.id, { status: 'waiting', waiting_on: request.id }) ?? current;
+        this.publish('task.updated', waiting, who, `${current.key}: ${current.status} → waiting (on ${request.key})`, {
+          action: 'wait',
+          from: current.status,
+          to: 'waiting',
+          waiting_on: request.id,
+        });
+      }
+      return { request, waiting };
+    });
+  }
+
+  /**
+   * Tasks waiting on a request go back to `ready` when it is done (with the delivery note prepended to their
+   * handoff) or cancelled/deleted (with a note why).
+   */
+  private releaseWaiters(
+    request: Task,
+    outcome: 'done' | 'cancelled' | 'deleted',
+    note: string | undefined,
+    who: TaskActor,
+  ): void {
+    for (const t of this.repos.tasks.waitingOn(request.id)) {
+      const delivery =
+        outcome === 'done'
+          ? `Request ${request.key} delivered: ${note ?? request.handoff ?? '(no delivery note)'}`
+          : `Request ${request.key} was ${outcome}${note ? `: ${note}` : ''}; decide how to continue without it.`;
+      const handoff = [delivery, t.handoff ?? ''].filter(Boolean).join('\n\n').slice(0, TEXT_MAX);
+      const updated = this.repos.tasks.update(t.id, { status: 'ready', waiting_on: null, handoff }) ?? t;
+      this.publish('task.updated', updated, who, `${t.key}: waiting → ready (request ${request.key} ${outcome})`, {
+        action: 'request_' + outcome,
+        from: 'waiting',
+        to: 'ready',
+      });
+    }
+  }
+
   private doUpdate(task: Task, patch: TaskPatch, who: TaskActor, aliases?: Map<string, string>): Task {
     if (who.kind === 'run') {
       const locked = RUN_LOCKED_FIELDS.filter((k) => patch[k] !== undefined);
@@ -291,6 +388,7 @@ export class TaskService {
       for (const child of this.repos.tasks.children(task.id)) this.repos.tasks.update(child.id, { parent_id: null });
       this.repos.tasks.delete(task.id);
     });
+    if (task.type === 'request') this.releaseWaiters(task, 'deleted', undefined, who);
     const deleted = this.opts.events?.publish({
       type: 'task.deleted',
       project_id: task.project_id,
@@ -381,6 +479,13 @@ export class TaskService {
       to: updated.status,
       ...(note ? { note } : {}),
     });
+    if (
+      task.type === 'request' &&
+      from !== updated.status &&
+      (updated.status === 'done' || updated.status === 'cancelled')
+    ) {
+      this.releaseWaiters(updated, updated.status, note, who);
+    }
     for (const item of resolved) {
       this.opts.events?.publish({
         type: 'inbox.resolved',
