@@ -102,7 +102,9 @@ describe('vibem task', () => {
     const show = await vibem(['task', 'show', k2]);
     expect(show.out[0]).toBe(`task: ${k2} Second`);
     expect(show.out).toContain('labels: ui, api');
-    expect(show.out.some((l) => l.startsWith('depends on: '))).toBe(true);
+    // Bug 204: references print as keys, and keys are case-insensitive.
+    expect(show.out).toContain(`depends on: ${k1}`);
+    expect((await vibem(['task', 'show', k2.toLowerCase()])).out[0]).toBe(`task: ${k2} Second`);
     const shown = parse<Task>((await vibem(['task', 'show', k1, '--json'])).out);
     expect(shown.acceptance).toEqual(['works, really', 'tested']);
     expect((await vibem(['task', 'show', k1])).out).toContain('acceptance:');
@@ -260,6 +262,7 @@ describe('vibem milestone', () => {
     const k = keyOf((await vibem(['task', 'add', 'In M0', '--milestone', 'M0'], { env })).out);
     const k2 = keyOf((await vibem(['task', 'add', 'Moved'], { env })).out);
     expect((await vibem(['task', 'set', k2, '--milestone', 'M0'])).code).toBe(0);
+    expect((await vibem(['task', 'show', k2])).out).toContain('milestone: M0'); // bug 204: key, not ULID
     expect((await vibem(['task', 'ls', '--milestone', 'M0'], { env })).out).toHaveLength(2);
     expect((await vibem(['task', 'set', k2, '--milestone', 'none'])).code).toBe(0);
     expect((await vibem(['task', 'ls', '--milestone', 'M0'], { env })).out).toHaveLength(1);
@@ -314,6 +317,7 @@ describe('vibem request', () => {
       `${k} now waits on ${lib.key_prefix}-1`,
     ]);
     expect((await vibem(['task', 'ls', '--status', 'waiting'], { env })).out[0]).toMatch(/waiting on /);
+    expect((await vibem(['task', 'show', k])).out).toContain(`waiting on: ${lib.key_prefix}-1`); // bug 204
     const to = await vibem(['request', 'Second ask', '--to', 'req-lib', '--json'], { env });
     expect(to.code, to.err.join('\n')).toBe(0);
     const body = parse<{ request: Task; waiting: Task | null }>(to.out);

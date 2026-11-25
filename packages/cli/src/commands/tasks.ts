@@ -27,8 +27,36 @@ const taskLine = (t: Task) =>
     t.labels?.length ? `#${t.labels.join(',')}` : undefined,
     t.status === 'waiting' ? pre('waiting on ', t.waiting_on) : undefined,
   );
-const taskDetail = (t: Task) =>
-  detail([
+/** ULID → key of the tasks/milestone a task refers to (resolved for the text output; unknown ids stay as they are). */
+type RefKeys = Map<string, string>;
+const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+
+async function refKeys(ctx: Context, t: Task): Promise<RefKeys> {
+  const keys: RefKeys = new Map();
+  const taskIds = new Set(
+    [...(t.depends_on ?? []), t.parent_id, t.waiting_on].filter(
+      (x): x is string => typeof x === 'string' && ULID_RE.test(x),
+    ),
+  );
+  // Lookups the caller may not be allowed to make (another project's task) fall back to the ULID.
+  await Promise.all([
+    ...[...taskIds].map(async (id) => {
+      const ref = await ctx.call('getTask', { params: { id } }).catch(() => undefined);
+      if (ref) keys.set(id, ref.key);
+    }),
+    t.milestone_id
+      ? ctx
+          .call('getMilestone', { params: { id: t.project_id, mid: t.milestone_id } })
+          .then((m) => keys.set(t.milestone_id as string, m.key))
+          .catch(() => undefined)
+      : undefined,
+  ]);
+  return keys;
+}
+
+const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
+  const k = (id: string | null | undefined) => (id ? (keys.get(id) ?? id) : id);
+  return detail([
     ['task', `${t.key} ${t.title}`],
     ['id', t.id],
     ['status', t.status],
@@ -37,10 +65,10 @@ const taskDetail = (t: Task) =>
     ['mode', t.mode],
     ['source', t.source],
     ['labels', t.labels],
-    ['milestone', t.milestone_id],
-    ['parent', t.parent_id],
-    ['depends on', t.depends_on],
-    ['waiting on', t.waiting_on],
+    ['milestone', k(t.milestone_id)],
+    ['parent', k(t.parent_id)],
+    ['depends on', t.depends_on?.map(k)],
+    ['waiting on', k(t.waiting_on)],
     ['owner review', t.owner_review ? 'yes' : ''],
     ['attempts', `${t.attempts} of ${t.max_attempts}`],
     ['requirements', Object.keys(t.requirements ?? {}).length ? t.requirements : undefined],
@@ -54,6 +82,7 @@ const taskDetail = (t: Task) =>
     ['handoff', t.handoff],
     ['assumptions', t.assumptions?.length ? t.assumptions.map((a) => `- ${a}`).join('\n') : undefined],
   ]);
+};
 
 const milestoneLine = (m: MilestoneView) =>
   line(
@@ -359,7 +388,8 @@ export const taskCommands: Command[] = [
     args: [{ name: 'key', required: true }],
     async run(ctx) {
       const t = await ctx.call('getTask', { params: { id: ctx.arg('key') as string } });
-      ctx.print(t, () => taskDetail(t));
+      const keys = ctx.json ? new Map<string, string>() : await refKeys(ctx, t);
+      ctx.print(t, () => taskDetail(t, keys));
     },
   },
   {

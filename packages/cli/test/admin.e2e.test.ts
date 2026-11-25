@@ -158,6 +158,14 @@ describe('list --fields and --help (tasks 200, 202)', () => {
       expect(r.code).toBe(0);
       expect(r.out[0]).toMatch(/^usage: vibem /);
     }
+    // Bug 204: a long value placeholder never runs into its description.
+    const add = (await vibem(['task', 'add', '--help'])).out;
+    const type = add.findIndex((l) => l.includes('--type '));
+    expect(add[type]).not.toMatch(/>\S/);
+    expect(add.join('\n')).toMatch(/--type <[^\n]*>( {2,}|\n {10,})task type/);
+    const ttl = await vibem(['node', 'token', 'create', '--ttl', '604801']);
+    expect(ttl.code).toBe(2);
+    expect(ttl.err.join('\n')).toMatch(/--ttl must be an integer in 60–604800/);
     // After `--` it is an argument, not a flag.
     expect((await vibem(['project', 'new', '--', '--help'])).out.join('\n')).not.toMatch(/^usage:/);
   });

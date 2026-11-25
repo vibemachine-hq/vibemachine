@@ -76,10 +76,15 @@ export class Context {
     if (raw === undefined) return undefined;
     const n = Number(raw);
     if (!Number.isInteger(n) || (opts.min !== undefined && n < opts.min) || (opts.max !== undefined && n > opts.max)) {
-      throw new UsageError(
-        `--${name} must be an integer${opts.min !== undefined ? ` ≥ ${opts.min}` : ''}`,
-        this.command,
-      );
+      const range =
+        opts.min !== undefined && opts.max !== undefined
+          ? ` in ${opts.min}–${opts.max}`
+          : opts.min !== undefined
+            ? ` ≥ ${opts.min}`
+            : opts.max !== undefined
+              ? ` ≤ ${opts.max}`
+              : '';
+      throw new UsageError(`--${name} must be an integer${range}`, this.command);
     }
     return n;
   }

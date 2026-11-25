@@ -142,22 +142,37 @@ export function usageOf(cmd: Command): string {
   return ['vibem', ...cmd.path, ...args, '[options]'].join(' ');
 }
 
+/**
+ * Two-column rows: the column fits the longest term up to `max`; a longer term gets its own line with the
+ * description below it, so a description never runs into its term.
+ */
+function columns(rows: [string, string][], min: number, max: number): string[] {
+  const width = Math.min(max, Math.max(min, ...rows.map(([t]) => t.length + 2)));
+  return rows.flatMap(([term, text]) =>
+    term.length + 2 > width ? [`  ${term}`, `  ${' '.repeat(width)}${text}`] : [`  ${term.padEnd(width)}${text}`],
+  );
+}
+
 export function helpOf(cmd: Command): string[] {
-  const lines = [`usage: ${usageOf(cmd)}`, '', cmd.summary, '', 'options:'];
-  for (const [name, o] of Object.entries(optionsOf(cmd))) {
-    const flag = `${o.short ? `-${o.short}, ` : '    '}--${name}${o.value ? ` ${o.value}` : ''}`;
-    lines.push(`  ${flag.padEnd(34)}${o.description}`);
-  }
-  return lines;
+  const rows = Object.entries(optionsOf(cmd)).map(([name, o]): [string, string] => [
+    `${o.short ? `-${o.short}, ` : '    '}--${name}${o.value ? ` ${o.value}` : ''}`,
+    o.description,
+  ]);
+  return [`usage: ${usageOf(cmd)}`, '', cmd.summary, '', 'options:', ...columns(rows, 24, 40)];
 }
 
 /** Top-level help: every command, grouped by its first word. */
 export function overview(commands: readonly Command[]): string[] {
   const lines = ['usage: vibem <command> [options]   (vibem <command> --help for details)', ''];
-  for (const c of [...commands].sort((a, b) => a.path.join(' ').localeCompare(b.path.join(' ')))) {
-    lines.push(`  ${c.path.join(' ').padEnd(24)}${c.summary}`);
-  }
-  return lines;
+  const sorted = [...commands].sort((a, b) => a.path.join(' ').localeCompare(b.path.join(' ')));
+  return [
+    ...lines,
+    ...columns(
+      sorted.map((c): [string, string] => [c.path.join(' '), c.summary]),
+      24,
+      32,
+    ),
+  ];
 }
 
 export type { CliIO };

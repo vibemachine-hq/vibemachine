@@ -122,12 +122,13 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
       return row && toTask(row);
     },
 
-    /** Path parameter lookup: ULID or key (`SM-123`). */
+    /** Path parameter lookup: ULID or key (`SM-123`), case-insensitive (keys and ULIDs are stored upper-case). */
     resolve(ref: string): Task | undefined {
+      const up = ref.toUpperCase();
       const row = db
         .select()
         .from(tasks)
-        .where(or(eq(tasks.id, ref), eq(tasks.key, ref)))
+        .where(or(eq(tasks.id, up), eq(tasks.key, up)))
         .get();
       return row && toTask(row);
     },
