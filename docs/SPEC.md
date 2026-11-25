@@ -161,7 +161,9 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   exponential backoff (1 s doubling to 30 s, ±20 % jitter); a newer connection of the same node replaces the older.
   The node daemon is `vibem-node` (`join`, `run`) from `packages/node`; its config with the node token lives in
   `~/.config/vibemachine/node.json` (0600, `$VIBEM_NODE_CONFIG`). Runs → `lost` after the grace period arrives with
-  the runtime (task 36/39).
+  the runtime (task 36/39). No session outlives its node process: at start a node removes its orphan run/job
+  containers, the session dirs of runs without a running container (uncommitted work of a lost run is not kept) and
+  treats spooled transcripts of earlier runs as closed (replayed, then deleted once acknowledged; task 274).
 - **Heartbeat fields** (task 31): `cpu` = busy share of all cores since the previous heartbeat (%), `load` (1/5/15
   min), `ram`/`disk` (MB, disk of `/`), `temperature` (°C: hottest CPU-like thermal zone, else a CPU hwmon sensor,
   else zone 0, else null), `throttling` (`vcgencmd get_throttled` value, `0x0` = fine; without access to vcgencmd —

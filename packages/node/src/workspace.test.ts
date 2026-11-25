@@ -1,6 +1,6 @@
 // Workspace manager (tasks 35, 154) against real git with local bare repositories as remotes (no network).
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -245,6 +245,21 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     await expect(wm.prepare({ projectSlug: 'p', sessionId: 'S', branch: 'b', repos: [] })).rejects.toThrow(
       /exactly one workspace repo/,
     );
+  });
+});
+
+describe('WorkspaceManager.reapSessions (task 274)', () => {
+  it('removes session dirs of inactive sessions in every project, keeps active ones and mirrors', async () => {
+    const root = join(tmp, 'reap');
+    const reaper = new WorkspaceManager(root);
+    for (const d of ['a/sessions/LOST1/ws', 'a/sessions/LIVE1/ws', 'b/sessions/LOST2/meta', 'a/mirrors/ws.git']) {
+      await mkdir(join(root, d), { recursive: true });
+    }
+    expect((await reaper.reapSessions(new Set(['LIVE1']))).sort()).toEqual(['LOST1', 'LOST2']);
+    expect(await readdir(join(root, 'a', 'sessions'))).toEqual(['LIVE1']);
+    expect(await readdir(join(root, 'b', 'sessions'))).toEqual([]);
+    expect(await readdir(join(root, 'a', 'mirrors'))).toEqual(['ws.git']);
+    expect(await new WorkspaceManager(join(tmp, 'missing')).reapSessions(new Set())).toEqual([]);
   });
 });
 

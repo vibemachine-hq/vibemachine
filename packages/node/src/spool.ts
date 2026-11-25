@@ -61,14 +61,17 @@ export class TranscriptSpool {
       );
       // Never replace a run created in memory meanwhile (callers await load() first; stay defensive).
       if (this.runs.has(runId)) continue;
+      // No session outlives the node process that ran it (task 274): a run left by the previous process gets no more
+      // output — it is closed, replayed if the master misses entries, and its files go once everything is acked.
+      if (!closed) await writeFile(join(this.dir, `${runId}.closed`), '', { mode: 0o600 });
       this.runs.set(runId, {
         last: entries.at(-1)?.seq ?? 0,
         acked,
         pending: entries.filter((e) => e.seq > acked),
-        closed,
+        closed: true,
         chain: Promise.resolve(),
       });
-      if (closed && acked >= (entries.at(-1)?.seq ?? 0)) await this.drop(runId);
+      if (acked >= (entries.at(-1)?.seq ?? 0)) await this.drop(runId);
     }
   }
 

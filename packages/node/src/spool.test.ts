@@ -71,6 +71,22 @@ describe('TranscriptSpool', () => {
     await expect(b.append('../x', 'l', [])).rejects.toThrow(/invalid run id/);
   });
 
+  it('runs left by a crashed node process count as closed: acked ones go at load, others after the ack (task 274)', async () => {
+    const other = '01JABCDEFGHJKMNPQRSTVWXYZ1';
+    const a = new TranscriptSpool(dir);
+    await a.append(RUN, 'l1', []);
+    await a.ack(RUN, 1); // fully acked, never closed (the process died mid-run)
+    await a.append(other, 'l1', []);
+    await a.append(other, 'l2', []);
+    await a.ack(other, 1);
+    const b = new TranscriptSpool(dir);
+    await b.load();
+    expect((await readdir(dir)).sort()).toEqual([`${other}.ack`, `${other}.closed`, `${other}.jsonl`]);
+    expect(b.pendingRuns().map((r) => r.runId)).toEqual([other]);
+    await b.ack(other, 2);
+    expect(await readdir(dir)).toEqual([]);
+  });
+
   it('cuts overlong lines', async () => {
     const spool = new TranscriptSpool(dir);
     const e = await spool.append(RUN, 'x'.repeat(300 * 1024), []);

@@ -388,7 +388,13 @@ describe('RunExecutor.reapOrphans (task 269)', () => {
     });
     const ex = new RunExecutor({
       runtime: reaping,
-      workspace: { prepare: () => Promise.reject(new Error('unused')) },
+      workspace: {
+        prepare: () => Promise.reject(new Error('unused')),
+        reapSessions: (active) => {
+          seen.push(['sessions', ...active]);
+          return Promise.resolve(['LOST']);
+        },
+      },
       dataDir: data,
       locks,
       adapters: {},
@@ -397,8 +403,8 @@ describe('RunExecutor.reapOrphans (task 269)', () => {
       nodeId: 'NODE1',
     });
     expect(await ex.reapOrphans()).toEqual(['01M8A0000000000000000000ZZ']);
-    // Scoped to this node's containers (task 232).
-    expect(seen).toEqual([['node=NODE1']]);
+    // Leftover session dirs go too (task 274); containers scoped to this node (task 232).
+    expect(seen).toEqual([['node=NODE1'], ['sessions']]);
     // A runtime without the capability is left alone.
     expect(await executor.reapOrphans()).toEqual([]);
   });

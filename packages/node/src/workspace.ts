@@ -210,6 +210,24 @@ export class WorkspaceManager {
     return join(this.root, slug);
   }
 
+  /**
+   * Removes session directories (`<slug>/sessions/<id>`) whose session is not in `active` — after a node restart no
+   * session survives, so a lost run's workspace would otherwise stay forever (task 274). Returns the removed ids.
+   */
+  async reapSessions(active: ReadonlySet<string>): Promise<string[]> {
+    const removed: string[] = [];
+    const slugs = await readdir(this.root).catch(() => [] as string[]);
+    for (const slug of slugs) {
+      const dir = join(this.projectDir(slug), 'sessions');
+      for (const id of await readdir(dir).catch(() => [] as string[])) {
+        if (active.has(id)) continue;
+        await rm(join(dir, id), { recursive: true, force: true });
+        removed.push(id);
+      }
+    }
+    return removed;
+  }
+
   private mirrorDir(slug: string, repo: string): string {
     return join(this.projectDir(slug), 'mirrors', `${repo}.git`);
   }

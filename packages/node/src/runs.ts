@@ -50,6 +50,8 @@ export interface RunExecutorOptions {
       credentials?: GitCredentials,
     ): Promise<void>;
     release?(slug: string, sessionId: string, repos: readonly WorkspaceRepo[]): Promise<void>;
+    /** Removes session dirs of sessions not in `active` (node start, task 274). */
+    reapSessions?(active: ReadonlySet<string>): Promise<string[]>;
   };
   dataDir: Pick<NodeDataDir, 'sessionData'> & Partial<Pick<NodeDataDir, 'accountDir' | 'currentTool'>>;
   /**
@@ -115,15 +117,29 @@ export class RunExecutor {
 
   /**
    * Removes managed run containers without a live session here (after a node restart nothing is live, so every
-   * leftover `vibem-run-*` goes; task 269). Runtimes without the capability are left alone. Returns the run ids.
+   * leftover `vibem-run-*` goes; task 269), then leftover session dirs (task 274). Runtimes without the capability
+   * keep their containers. Returns the run ids of the removed containers.
    */
   async reapOrphans(): Promise<string[]> {
     const runtime = this.opts.runtime as Runtime & {
       reapOrphans?: (active: ReadonlySet<string>, nodeId?: string) => Promise<{ runId: string | null }[]>;
     };
-    if (!runtime.reapOrphans) return [];
-    const reaped = await runtime.reapOrphans(new Set(this.active.keys()), this.opts.nodeId);
+    const active = new Set(this.active.keys());
+    const reaped = runtime.reapOrphans ? await runtime.reapOrphans(active, this.opts.nodeId) : [];
     for (const r of reaped) this.opts.log?.(`removed orphan run container of ${r.runId ?? '?'}`);
+    // Then the workspaces of runs that died with the previous node process (task 274). A session whose run still has a
+    // running container (another node process sharing this data dir and daemon) is kept.
+    const running = await runtime.list().then(
+      (all) => all.filter((c) => c.state === 'running' && c.runId).map((c) => c.runId!),
+      () => null,
+    );
+    const sessions = running
+      ? await this.opts.workspace.reapSessions?.(new Set([...active, ...running])).catch((err: Error) => {
+          this.opts.log?.(`removing leftover session dirs failed: ${err.message}`);
+          return [];
+        })
+      : [];
+    if (sessions?.length) this.opts.log?.(`removed ${sessions.length} leftover session dir(s): ${sessions.join(', ')}`);
     return reaped.map((r) => r.runId ?? '?');
   }
 
