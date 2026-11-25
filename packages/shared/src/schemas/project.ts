@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { JsonObject, KeyPrefix, NonEmptyString, Slug, Timestamp, Ulid, BodyText, NameText } from './common.js';
+import { JsonObject, KeyPrefix, NonEmptyString, Slug, Timestamp, Ulid, BodyText, NameText, Version } from './common.js';
 import { named } from './registry.js';
 import { RepoCreate } from './repo.js';
 
@@ -12,6 +12,7 @@ export const Project = named(
   'Project',
   z.object({
     id: Ulid,
+    version: Version,
     slug: Slug,
     /** Immutable; tasks get keys `PREFIX-N`. */
     key_prefix: KeyPrefix,

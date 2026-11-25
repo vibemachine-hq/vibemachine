@@ -21,14 +21,18 @@ export function registerProjectRoutes(api: FastifyInstance, deps: RegisterDeps, 
   });
   registerRoute(api, routes.createProject, deps, ({ body, principal }) => service.create(body, actorOf(principal)));
   registerRoute(api, routes.getProject, deps, ({ params }) => load(params.id));
-  registerRoute(api, routes.updateProject, deps, ({ params, body, principal }) =>
-    service.update(load(params.id), body, actorOf(principal)),
+  registerRoute(api, routes.updateProject, deps, ({ params, body, principal, expectVersion }) =>
+    service.update(expectVersion(load(params.id)), body, actorOf(principal)),
   );
 
   const action =
     (name: ProjectAction) =>
-    ({ params, principal }: Pick<RouteCall<typeof routes.pauseProject>, 'params' | 'principal'>) =>
-      service.act(load(params.id), name, actorOf(principal));
+    ({
+      params,
+      principal,
+      expectVersion,
+    }: Pick<RouteCall<typeof routes.pauseProject>, 'params' | 'principal' | 'expectVersion'>) =>
+      service.act(expectVersion(load(params.id)), name, actorOf(principal));
   registerRoute(api, routes.pauseProject, deps, action('pause'));
   registerRoute(api, routes.resumeProject, deps, action('resume'));
   registerRoute(api, routes.archiveProject, deps, action('archive'));

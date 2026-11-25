@@ -76,6 +76,9 @@ export const BodyText = z
   .refine((s) => !BODY_CONTROL_CHARS.test(s), NO_CONTROL);
 
 /** Response of endpoints that only acknowledge (deletes, fire-and-forget actions). */
+/** Entity version for optimistic concurrency (SPEC §17.1): starts at 1, +1 on every change; sent as `ETag`. */
+export const Version = named('Version', z.int().positive(), 'Entity version (optimistic concurrency, SPEC §17.1)');
+
 export const OkResponse = named('OkResponse', z.object({ ok: z.literal(true) }));
 export type OkResponse = z.infer<typeof OkResponse>;
 

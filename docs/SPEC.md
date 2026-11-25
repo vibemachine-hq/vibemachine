@@ -224,7 +224,7 @@ transcript_ref, session_ref (provider session id, for resume), takeover (bool)
 
 ### 4.7 Node
 `id, name, arch, status (ready|cordoned|draining|unreachable), labels {}, taints [], capacity {max_runs,
-min_free_ram_mb, max_temp_c}, allocatable {…} (§4.7.1), work_windows [], last_heartbeat (json), version, devices[],
+min_free_ram_mb, max_temp_c}, allocatable {…} (§4.7.1), work_windows [], last_heartbeat (json), vibem_version, devices[],
 gpus[]`.
 
 #### 4.7.1 Node resources: allocatable, requests, limits (owner 2026-11-25)

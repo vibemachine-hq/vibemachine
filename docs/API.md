@@ -32,6 +32,14 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 - Token creation returns the secret once: `{token, secret}`. Scopes: `owner`, `controller:global`,
   `controller:<project id|slug>` (stored as the ULID), `run:<id>` (dies when the run ends), `node:<id>`, `join`. `GET tasks/next` returns `{task | null, answers}`.
 - Scope letters map to `owner` (O), `controller` / `global_controller` (C), `run` (R), `node` (N), `public` (any).
+- Optimistic concurrency (SPEC §17.1): every mutable entity has an integer `version` (1 on create, +1 on every
+  change, also when a change is a side effect, e.g. a deleted dependency). Single-entity responses carry
+  `ETag: "<version>"` (lists don't; their items have `version`). PATCH/PUT, state actions, handoff/assumptions,
+  DELETE and secret replace accept `If-Match` (`"3"`, `W/"3"`, `3`, a comma list, or `*` = no check; malformed → 400):
+  a stale version → **409 `version_conflict`** with `error.details.current` = the current entity and its `ETag`.
+  Without `If-Match` the write applies (last writer wins). Bulk ops take `expected_version` per update/delete/action
+  op (stale → that op fails with `version_conflict`). `If-Match` on `POST /secrets` requires the secret to exist
+  (missing → 404). Typed client: `RequestOptions.ifVersion`; CLI `--if-version <n>`; MCP `expected_version`.
 
 ## Projects
 | Method | Path | Scopes | CLI |

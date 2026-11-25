@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NonEmptyString, Ulid } from './common.js';
+import { NonEmptyString, Ulid, Version } from './common.js';
 import { named } from './registry.js';
 
 /** SPEC §4.2 */
@@ -13,6 +13,7 @@ export const Repo = named(
   'Repo',
   z.object({
     id: Ulid,
+    version: Version,
     project_id: Ulid,
     name: NonEmptyString,
     role: RepoRole,

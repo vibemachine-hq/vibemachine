@@ -1,7 +1,7 @@
 import type { Memory, MemoryKind, MemorySource } from '@vibem/shared';
 import { and, desc, eq } from 'drizzle-orm';
 import { memories } from '../schema.js';
-import { defined, hasKeys, type RepoContext } from './context.js';
+import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 export interface MemoryInput {
   project_id: string;
@@ -66,7 +66,12 @@ export function memoryRepository({ db, newId, now }: RepoContext) {
     update(id: string, patch: MemoryUpdate): Memory | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
-      return db.update(memories).set(values).where(eq(memories.id, id)).returning().get();
+      return db
+        .update(memories)
+        .set({ ...values, ...bump() })
+        .where(eq(memories.id, id))
+        .returning()
+        .get();
     },
 
     delete(id: string): boolean {

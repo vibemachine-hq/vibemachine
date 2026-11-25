@@ -26,6 +26,24 @@ export class HttpError extends Error {
   }
 }
 
+/** Optimistic concurrency (SPEC §17.1). */
+/** `409 version_conflict` unless `current.version` is one of `expected` (undefined = no precondition). */
+export function checkVersion<T extends { version: number }>(current: T, expected: number[] | undefined): T {
+  if (expected !== undefined && !expected.includes(current.version)) {
+    throw versionConflict(current, expected);
+  }
+  return current;
+}
+
+export function versionConflict(current: { version: number }, expected: number[]): HttpError {
+  return new HttpError(
+    409,
+    'version_conflict',
+    `stale version: expected ${expected.join(' or ')}, current is ${current.version}`,
+    { current },
+  );
+}
+
 /** Maps an HTTP status of a framework error to a shared error code (shared ERROR_CODES). */
 function codeForStatus(status: number): ErrorCode {
   switch (status) {
@@ -50,6 +68,10 @@ function codeForStatus(status: number): ErrorCode {
 export function installErrorHandlers(app: FastifyInstance): void {
   app.setErrorHandler((err: FastifyError | HttpError | Error, request, reply) => {
     if (err instanceof HttpError) {
+      const current = (err.details as { current?: { version?: unknown } } | undefined)?.current;
+      if (err.code === 'version_conflict' && Number.isInteger(current?.version)) {
+        reply.header('etag', `"${String(current?.version)}"`);
+      }
       return reply.status(err.statusCode).send(errorBody(err.code, err.message, err.details));
     }
     const fe = err as FastifyError;

@@ -2,7 +2,7 @@
 import type { JsonObject, McpServer, McpTransport, Schedule, WorkMode } from '@vibem/shared';
 import { asc, eq, isNull } from 'drizzle-orm';
 import { mcpCatalog, schedules } from '../schema.js';
-import { defined, hasKeys, type RepoContext } from './context.js';
+import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 export interface ScheduleInput {
   project_id?: string | null;
@@ -57,7 +57,12 @@ export function scheduleRepository({ db, newId }: RepoContext) {
     update(id: string, patch: ScheduleUpdate): Schedule | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
-      return db.update(schedules).set(values).where(eq(schedules.id, id)).returning().get();
+      return db
+        .update(schedules)
+        .set({ ...values, ...bump() })
+        .where(eq(schedules.id, id))
+        .returning()
+        .get();
     },
 
     delete(id: string): boolean {
@@ -109,7 +114,12 @@ export function mcpCatalogRepository({ db }: RepoContext) {
     update(name: string, patch: Partial<Omit<McpServer, 'name'>>): McpServer | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(name);
-      return db.update(mcpCatalog).set(values).where(eq(mcpCatalog.name, name)).returning().get();
+      return db
+        .update(mcpCatalog)
+        .set({ ...values, ...bump() })
+        .where(eq(mcpCatalog.name, name))
+        .returning()
+        .get();
     },
 
     delete(name: string): boolean {

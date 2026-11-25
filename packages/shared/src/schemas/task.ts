@@ -13,6 +13,7 @@ import {
   Timestamp,
   Ulid,
   WorkMode,
+  Version,
 } from './common.js';
 import { InboxItem } from './inbox.js';
 import { named } from './registry.js';
@@ -84,6 +85,7 @@ export const Task = named(
   'Task',
   z.object({
     id: Ulid,
+    version: Version,
     key: TaskKey,
     project_id: Ulid,
     title: NonEmptyString,
@@ -222,9 +224,16 @@ export const TaskBulkOp = named(
       ref: z.string().trim().min(1).max(64).optional(),
       task: BulkTaskCreate,
     }),
-    z.object({ op: z.literal('update'), id: BulkRef, patch: BulkTaskPatch }),
-    z.object({ op: z.literal('delete'), id: BulkRef }),
-    z.object({ op: z.literal('action'), id: BulkRef, action: TaskAction, note: BodyText.optional() }),
+    // `expected_version` = If-Match per op (SPEC §17.1): a stale version fails the op with `version_conflict`.
+    z.object({ op: z.literal('update'), id: BulkRef, patch: BulkTaskPatch, expected_version: Version.optional() }),
+    z.object({ op: z.literal('delete'), id: BulkRef, expected_version: Version.optional() }),
+    z.object({
+      op: z.literal('action'),
+      id: BulkRef,
+      action: TaskAction,
+      note: BodyText.optional(),
+      expected_version: Version.optional(),
+    }),
   ]),
 );
 export type TaskBulkOp = z.input<typeof TaskBulkOp>;

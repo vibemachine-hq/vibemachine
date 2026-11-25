@@ -14,7 +14,7 @@ import {
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
-import { HttpError } from '../errors.js';
+import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 
 type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | 'inbox'>;
@@ -388,10 +388,10 @@ export class TaskService {
             throw new HttpError(403, 'forbidden', 'this token is confined to another project');
           }
         };
-        const target = (ref: string) => {
+        const target = (ref: string, expected?: number) => {
           const task = this.repos.tasks.resolve(aliases.get(ref) ?? ref);
           if (!task || (own !== null && task.project_id !== own)) throw HttpError.notFound(`task not found: ${ref}`);
-          return task;
+          return checkVersion(task, expected === undefined ? undefined : [expected]);
         };
         let task: Task | undefined;
         switch (op.op) {
@@ -418,13 +418,13 @@ export class TaskService {
             break;
           }
           case 'update':
-            task = this.update(target(op.id), op.patch as TaskPatch, who, aliases);
+            task = this.update(target(op.id, op.expected_version), op.patch as TaskPatch, who, aliases);
             break;
           case 'delete':
-            this.delete(target(op.id), who);
+            this.delete(target(op.id, op.expected_version), who);
             break;
           case 'action':
-            task = this.act(target(op.id), op.action, who, op.note);
+            task = this.act(target(op.id, op.expected_version), op.action, who, op.note);
             break;
         }
         results.push({ index, ok: true, ...(task ? { task } : {}) });

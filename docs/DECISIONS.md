@@ -169,3 +169,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   test runs cannot `done` a task with `owner_review` (they `verify`, the owner approves). `require_test_verification:
   false` is not honoured yet (needs the config API, task 17). Bulk ops are not atomic (per-op results) so a large
   import reports exactly which items failed.
+- 2026-11-25 (task 149): optimistic concurrency — the version check happens in the request handler right before
+  the write; better-sqlite3 is synchronous and handlers do load → check → write without awaiting, so two requests
+  with the same `If-Match` cannot both pass (race test in `packages/master/test/concurrency.test.ts`). The node's
+  software version field, formerly `Node.version`, is now **`vibem_version`** so `version` is the concurrency counter
+  on every entity (migration 0002 copies the old values; prompts keep their own content `version`, which is bumped
+  on every change and serves as ETag too). `DELETE` honours `If-Match` as well; API token `last_used_at` touches do
+  not bump the version (metadata only).

@@ -65,6 +65,11 @@ export class SecretVault {
     return this.repos.secrets.list();
   }
 
+  /** Metadata of one secret (never the value). */
+  get(name: string): Secret | undefined {
+    return this.repos.secrets.get(name);
+  }
+
   put(input: SecretWrite): Secret {
     const meta = this.repos.secrets.put({
       name: input.name,

@@ -32,17 +32,18 @@ export function registerTaskRoutes(api: FastifyInstance, deps: RegisterDeps, ser
     service.create(project(params.id).id, body, who(principal)),
   );
   registerRoute(api, routes.getTask, deps, ({ params }) => service.load(params.id));
-  registerRoute(api, routes.updateTask, deps, ({ params, body, principal }) =>
-    service.update(service.load(params.id), body, who(principal)),
+  // Writes honour `If-Match` (SPEC §17.1): `expectVersion` throws 409 version_conflict on a stale version.
+  registerRoute(api, routes.updateTask, deps, ({ params, body, principal, expectVersion }) =>
+    service.update(expectVersion(service.load(params.id)), body, who(principal)),
   );
-  registerRoute(api, routes.deleteTask, deps, ({ params, principal }) => {
-    service.delete(service.load(params.id), who(principal));
+  registerRoute(api, routes.deleteTask, deps, ({ params, principal, expectVersion }) => {
+    service.delete(expectVersion(service.load(params.id)), who(principal));
     return { ok: true as const };
   });
 
   const action = (route: ActionRoute, name: TaskAction) =>
-    registerRoute<ActionRoute>(api, route, deps, ({ params, body, principal }) =>
-      service.act(service.load(params.id), name, who(principal), body.note),
+    registerRoute<ActionRoute>(api, route, deps, ({ params, body, principal, expectVersion }) =>
+      service.act(expectVersion(service.load(params.id)), name, who(principal), body.note),
     );
   action(routes.startTask, 'start');
   action(routes.reviewTask, 'review');
@@ -52,11 +53,11 @@ export function registerTaskRoutes(api: FastifyInstance, deps: RegisterDeps, ser
   action(routes.blockTask, 'block');
   action(routes.reopenTask, 'reopen');
   action(routes.cancelTask, 'cancel');
-  registerRoute(api, routes.writeHandoff, deps, ({ params, body, principal }) =>
-    service.handoff(service.load(params.id), body.text, who(principal)),
+  registerRoute(api, routes.writeHandoff, deps, ({ params, body, principal, expectVersion }) =>
+    service.handoff(expectVersion(service.load(params.id)), body.text, who(principal)),
   );
-  registerRoute(api, routes.addAssumption, deps, ({ params, body, principal }) =>
-    service.addAssumption(service.load(params.id), body.text, who(principal)),
+  registerRoute(api, routes.addAssumption, deps, ({ params, body, principal, expectVersion }) =>
+    service.addAssumption(expectVersion(service.load(params.id)), body.text, who(principal)),
   );
   registerRoute(api, routes.bulkTasks, deps, ({ body, principal }) =>
     service.bulk(body.ops, principal?.grant ?? null, who(principal)),

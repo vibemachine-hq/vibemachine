@@ -59,10 +59,13 @@ import type {
 
 const json = <T>(name: string) => text(name, { mode: 'json' }).$type<T>();
 const bool = (name: string) => integer(name, { mode: 'boolean' });
+/** Optimistic-concurrency counter (SPEC §17.1): 1 on insert, +1 on every update (repositories bump it). */
+const ver = () => integer('version').notNull().default(1);
 
 /** SPEC §4.1. `key_prefix` + `task_counter` allocate per-project task keys (`PREFIX-N`). */
 export const projects = sqliteTable('projects', {
   id: text('id').primaryKey(),
+  version: ver(),
   slug: text('slug').notNull().unique(),
   key_prefix: text('key_prefix').notNull().unique(),
   task_counter: integer('task_counter').notNull().default(0),
@@ -80,6 +83,7 @@ export const repos = sqliteTable(
   'repos',
   {
     id: text('id').primaryKey(),
+    version: ver(),
     project_id: text('project_id')
       .notNull()
       .references(() => projects.id, { onDelete: 'cascade' }),
@@ -108,6 +112,7 @@ export const milestones = sqliteTable(
   'milestones',
   {
     id: text('id').primaryKey(),
+    version: ver(),
     project_id: text('project_id')
       .notNull()
       .references(() => projects.id, { onDelete: 'cascade' }),
@@ -125,6 +130,7 @@ export const tasks = sqliteTable(
   'tasks',
   {
     id: text('id').primaryKey(),
+    version: ver(),
     key: text('key').notNull().unique(),
     seq: integer('seq').notNull(),
     project_id: text('project_id')
@@ -175,7 +181,8 @@ export const nodes = sqliteTable('nodes', {
   capacity: json<NodeCapacity>('capacity').notNull(),
   work_windows: json<string[]>('work_windows').notNull(),
   last_heartbeat: json<NodeHeartbeat>('last_heartbeat'),
-  version: text('version').notNull().default(''),
+  vibem_version: text('vibem_version').notNull().default(''),
+  version: ver(),
 });
 
 /** SPEC §4.9 */
@@ -183,6 +190,7 @@ export const accounts = sqliteTable(
   'accounts',
   {
     id: text('id').primaryKey(),
+    version: ver(),
     provider: text('provider').$type<Provider>().notNull(),
     name: text('name').notNull(),
     kind: text('kind').$type<AccountKind>().notNull(),
@@ -201,6 +209,7 @@ export const runs = sqliteTable(
   'runs',
   {
     id: text('id').primaryKey(),
+    version: ver(),
     project_id: text('project_id')
       .notNull()
       .references(() => projects.id, { onDelete: 'cascade' }),
@@ -237,6 +246,7 @@ export const devices = sqliteTable(
   'devices',
   {
     id: text('id').primaryKey(),
+    version: ver(),
     node_id: text('node_id')
       .notNull()
       .references(() => nodes.id, { onDelete: 'cascade' }),
@@ -257,6 +267,7 @@ export const inboxItems = sqliteTable(
   'inbox_items',
   {
     id: text('id').primaryKey(),
+    version: ver(),
     project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
     type: text('type').$type<InboxType>().notNull(),
     title: text('title').notNull(),
@@ -282,6 +293,7 @@ export const memories = sqliteTable(
   'memories',
   {
     id: text('id').primaryKey(),
+    version: ver(),
     project_id: text('project_id')
       .notNull()
       .references(() => projects.id, { onDelete: 'cascade' }),
@@ -343,6 +355,7 @@ export const config = sqliteTable(
   'config',
   {
     id: integer('id').primaryKey(),
+    version: ver(),
     data: json<JsonObject>('data').notNull(),
     updated_at: text('updated_at').notNull(),
   },
@@ -355,6 +368,7 @@ export const config = sqliteTable(
  */
 export const secrets = sqliteTable('secrets', {
   name: text('name').primaryKey(),
+  version: ver(),
   value_enc: text('value_enc').notNull(),
   project_ids: json<string[]>('project_ids').notNull(),
   created_at: text('created_at').notNull(),
@@ -388,6 +402,7 @@ export const pushSubscriptions = sqliteTable('push_subscriptions', {
 /** SPEC §4.11 `api_tokens`: only the hash of the secret is stored. */
 export const apiTokens = sqliteTable('api_tokens', {
   id: text('id').primaryKey(),
+  version: ver(),
   name: text('name').notNull().default(''),
   hash: text('hash').notNull().unique(),
   scope: text('scope').notNull(),
@@ -398,6 +413,7 @@ export const apiTokens = sqliteTable('api_tokens', {
 
 export const schedules = sqliteTable('schedules', {
   id: text('id').primaryKey(),
+  version: ver(),
   project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
   cron: text('cron').notNull(),
@@ -409,6 +425,7 @@ export const schedules = sqliteTable('schedules', {
 
 export const mcpCatalog = sqliteTable('mcp_catalog', {
   name: text('name').primaryKey(),
+  version: ver(),
   transport: text('transport').$type<McpTransport>().notNull(),
   command: text('command'),
   args: json<string[]>('args').notNull(),

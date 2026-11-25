@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Ulid } from './common.js';
+import { Ulid, Version } from './common.js';
 import { named } from './registry.js';
 
 /** SPEC §4.8 */
@@ -27,6 +27,7 @@ export const Device = named(
   'Device',
   z.object({
     id: Ulid,
+    version: Version,
     node_id: Ulid,
     kind: DeviceKind,
     match: DeviceMatch,

@@ -1,7 +1,7 @@
 import { DEFAULT_AGENT_BRANCH_PATTERN, type Repo, type RepoRole } from '@vibem/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import { repos } from '../schema.js';
-import { defined, hasKeys, type RepoContext } from './context.js';
+import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 export interface RepoInput {
   project_id: string;
@@ -78,7 +78,12 @@ export function repoRepository({ db, newId }: RepoContext) {
     update(id: string, patch: RepoUpdate): Repo | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
-      return db.update(repos).set(values).where(eq(repos.id, id)).returning().get();
+      return db
+        .update(repos)
+        .set({ ...values, ...bump() })
+        .where(eq(repos.id, id))
+        .returning()
+        .get();
     },
 
     delete(id: string): boolean {

@@ -1,7 +1,7 @@
 import type { InboxItem, InboxOption, InboxStatus, InboxType, Urgency } from '@vibem/shared';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { inboxItems } from '../schema.js';
-import { defined, hasKeys, type RepoContext } from './context.js';
+import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 export interface InboxInput {
   /** null / omitted = global item. */
@@ -88,7 +88,12 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
     update(id: string, patch: InboxUpdate): InboxItem | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
-      return db.update(inboxItems).set(values).where(eq(inboxItems.id, id)).returning().get();
+      return db
+        .update(inboxItems)
+        .set({ ...values, ...bump() })
+        .where(eq(inboxItems.id, id))
+        .returning()
+        .get();
     },
 
     delete(id: string): boolean {

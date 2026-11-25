@@ -1,7 +1,7 @@
 import type { Milestone, MilestoneStatus } from '@vibem/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import { milestones } from '../schema.js';
-import { defined, hasKeys, type RepoContext } from './context.js';
+import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 export interface MilestoneInput {
   project_id: string;
@@ -71,7 +71,12 @@ export function milestoneRepository({ db, newId }: RepoContext) {
     update(id: string, patch: MilestoneUpdate): Milestone | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
-      return db.update(milestones).set(values).where(eq(milestones.id, id)).returning().get();
+      return db
+        .update(milestones)
+        .set({ ...values, ...bump() })
+        .where(eq(milestones.id, id))
+        .returning()
+        .get();
     },
 
     /** Tasks of the milestone keep existing with `milestone_id = null`. */

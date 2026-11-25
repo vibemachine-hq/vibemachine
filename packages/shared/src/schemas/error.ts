@@ -9,6 +9,8 @@ export const ERROR_CODES = [
   'forbidden',
   'not_found',
   'conflict',
+  /** Stale `If-Match`/`expected_version`; `details.current` is the current entity (SPEC §17.1). */
+  'version_conflict',
   'invalid_transition',
   'rate_limited',
   'internal',

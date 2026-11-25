@@ -1,7 +1,7 @@
 import type { Account, AccountKind, AccountState, Provider, UsageWindow } from '@vibem/shared';
 import { asc, eq } from 'drizzle-orm';
 import { accounts } from '../schema.js';
-import { defined, hasKeys, type RepoContext } from './context.js';
+import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 export const EMPTY_USAGE_WINDOW: UsageWindow = {
   window_start: null,
@@ -67,7 +67,12 @@ export function accountRepository({ db, newId }: RepoContext) {
     update(id: string, patch: AccountUpdate): Account | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
-      return db.update(accounts).set(values).where(eq(accounts.id, id)).returning().get();
+      return db
+        .update(accounts)
+        .set({ ...values, ...bump() })
+        .where(eq(accounts.id, id))
+        .returning()
+        .get();
     },
 
     /** Runs of the account keep existing with `account_id = null`. */

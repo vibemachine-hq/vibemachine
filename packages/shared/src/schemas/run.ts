@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NonEmptyString, Provider, RUN_MODES, Timestamp, Ulid, WorkMode } from './common.js';
+import { NonEmptyString, Provider, RUN_MODES, Timestamp, Ulid, WorkMode, Version } from './common.js';
 import { named } from './registry.js';
 
 /** SPEC §4.6 */
@@ -47,6 +47,7 @@ export const Run = named(
   'Run',
   z.object({
     id: Ulid,
+    version: Version,
     project_id: Ulid,
     mode: RunMode,
     node_id: Ulid.nullable(),

@@ -2,13 +2,14 @@
 import type { ActivityEvent, ApiToken, JsonObject, PushSubscription, Secret } from '@vibem/shared';
 import { and, asc, desc, eq, gt, gte, lt, or, sql } from 'drizzle-orm';
 import { apiTokens, config, events, pushSubscriptions, secrets } from '../schema.js';
-import { defined, hasKeys, type RepoContext } from './context.js';
+import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 const CONFIG_ROW_ID = 1;
 
 export interface StoredConfig {
   data: JsonObject;
   updated_at: string;
+  version: number;
 }
 
 /** The global config document (single row). Validation against the config schema is the caller's job. */
@@ -16,7 +17,7 @@ export function configRepository({ db, now }: RepoContext) {
   return {
     get(): StoredConfig | undefined {
       return db
-        .select({ data: config.data, updated_at: config.updated_at })
+        .select({ data: config.data, updated_at: config.updated_at, version: config.version })
         .from(config)
         .where(eq(config.id, CONFIG_ROW_ID))
         .get();
@@ -24,11 +25,12 @@ export function configRepository({ db, now }: RepoContext) {
 
     put(data: JsonObject): StoredConfig {
       const updated_at = now();
-      db.insert(config)
+      return db
+        .insert(config)
         .values({ id: CONFIG_ROW_ID, data, updated_at })
-        .onConflictDoUpdate({ target: config.id, set: { data, updated_at } })
-        .run();
-      return { data, updated_at };
+        .onConflictDoUpdate({ target: config.id, set: { data, updated_at, ...bump() } })
+        .returning({ data: config.data, updated_at: config.updated_at, version: config.version })
+        .get();
     },
   };
 }
@@ -42,6 +44,7 @@ export interface SecretPutInput {
 
 const secretMeta = {
   name: secrets.name,
+  version: secrets.version,
   project_ids: secrets.project_ids,
   created_at: secrets.created_at,
   updated_at: secrets.updated_at,
@@ -53,7 +56,10 @@ export function secretRepository({ db, now }: RepoContext) {
     /** Creates or replaces a secret. `project_ids` is kept on replace unless given. */
     put(input: SecretPutInput): Secret {
       const ts = now();
-      const set = defined({ value_enc: input.value_enc, project_ids: input.project_ids, updated_at: ts });
+      const set = {
+        ...defined({ value_enc: input.value_enc, project_ids: input.project_ids, updated_at: ts }),
+        ...bump(),
+      };
       return db
         .insert(secrets)
         .values({
@@ -88,7 +94,7 @@ export function secretRepository({ db, now }: RepoContext) {
     setProjects(name: string, projectIds: string[]): Secret | undefined {
       return db
         .update(secrets)
-        .set({ project_ids: projectIds, updated_at: now() })
+        .set({ project_ids: projectIds, updated_at: now(), ...bump() })
         .where(eq(secrets.name, name))
         .returning(secretMeta)
         .get();
@@ -224,6 +230,7 @@ export interface ApiTokenInput {
 
 const tokenMeta = {
   id: apiTokens.id,
+  version: apiTokens.version,
   name: apiTokens.name,
   scope: apiTokens.scope,
   expires_at: apiTokens.expires_at,
@@ -270,7 +277,12 @@ export function apiTokenRepository({ db, newId, now }: RepoContext) {
     update(id: string, patch: Partial<Pick<ApiToken, 'name' | 'expires_at'>>): ApiToken | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
-      return db.update(apiTokens).set(values).where(eq(apiTokens.id, id)).returning(tokenMeta).get();
+      return db
+        .update(apiTokens)
+        .set({ ...values, ...bump() })
+        .where(eq(apiTokens.id, id))
+        .returning(tokenMeta)
+        .get();
     },
 
     /** Records use at `at` (default: the repository clock). */

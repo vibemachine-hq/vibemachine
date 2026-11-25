@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NonEmptyString, TaskRef, Timestamp, Ulid, BodyText, TitleText } from './common.js';
+import { NonEmptyString, TaskRef, Timestamp, Ulid, BodyText, TitleText, Version } from './common.js';
 import { named } from './registry.js';
 
 /** SPEC §4.10 */
@@ -15,6 +15,7 @@ export const Memory = named(
   'Memory',
   z.object({
     id: Ulid,
+    version: Version,
     project_id: Ulid,
     kind: MemoryKind,
     title: NonEmptyString,

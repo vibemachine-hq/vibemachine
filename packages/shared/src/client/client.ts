@@ -61,6 +61,8 @@ export class ApiError extends Error {
 export interface RequestOptions {
   signal?: AbortSignal;
   headers?: Record<string, string>;
+  /** Sends `If-Match: "<n>"` — the write fails with `409 version_conflict` if the entity changed (SPEC §17.1). */
+  ifVersion?: number;
 }
 
 type InputArgs<K extends OperationId> =
@@ -151,6 +153,7 @@ export function createClient(options: ClientOptions): VibemClient {
     const headers: Record<string, string> = { accept: 'application/json', ...options.headers, ...reqOptions.headers };
     const token = typeof options.token === 'function' ? options.token() : options.token;
     if (token) headers.authorization = `Bearer ${token}`;
+    if (reqOptions.ifVersion !== undefined) headers['if-match'] = `"${reqOptions.ifVersion}"`;
     const init: FetchInit = { method: route.method, headers };
     if (route.body !== undefined && input.body !== undefined) {
       headers['content-type'] = 'application/json';

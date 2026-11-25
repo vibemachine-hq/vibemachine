@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NonEmptyString, Ulid, BodyText, TitleText } from './common.js';
+import { NonEmptyString, Ulid, BodyText, TitleText, Version } from './common.js';
 import { named } from './registry.js';
 
 /** SPEC §4.4 */
@@ -14,6 +14,7 @@ export const Milestone = named(
   'Milestone',
   z.object({
     id: Ulid,
+    version: Version,
     project_id: Ulid,
     key: z.string().regex(MILESTONE_KEY_PATTERN),
     title: NonEmptyString,

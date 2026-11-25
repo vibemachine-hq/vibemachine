@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LINE_CONTROL_CHARS, Timestamp, Ulid, TEXT_LIMITS } from './common.js';
+import { LINE_CONTROL_CHARS, Timestamp, Ulid, TEXT_LIMITS, Version } from './common.js';
 import { named } from './registry.js';
 
 /**
@@ -40,6 +40,7 @@ export const ApiToken = named(
   'ApiToken',
   z.object({
     id: Ulid,
+    version: Version,
     name: z.string(),
     scope: TokenScope,
     expires_at: Timestamp.nullable(),

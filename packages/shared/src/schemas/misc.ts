@@ -1,6 +1,6 @@
 /** Remaining SPEC §4.11 entities: secrets, push subscriptions, schedules, MCP catalog, global config. */
 import { z } from 'zod';
-import { JsonObject, NonEmptyString, Timestamp, Ulid, WorkMode } from './common.js';
+import { JsonObject, NonEmptyString, Timestamp, Ulid, WorkMode, Version } from './common.js';
 import { named } from './registry.js';
 import { ConfigOverridesSchema, type ConfigOverrides } from '../config/schema.js';
 
@@ -25,6 +25,7 @@ export const Secret = named(
   'Secret',
   z.object({
     name: SecretName,
+    version: Version,
     /** Project ids allowed to use the secret; empty = none (global use only by privileged jobs). */
     project_ids: z.array(Ulid),
     created_at: Timestamp,
@@ -60,6 +61,7 @@ export const Schedule = named(
   'Schedule',
   z.object({
     id: Ulid,
+    version: Version,
     /** null = global schedule. */
     project_id: Ulid.nullable(),
     name: NonEmptyString,
@@ -83,6 +85,7 @@ export const McpServer = named(
   'McpServer',
   z.object({
     name: NonEmptyString,
+    version: Version,
     transport: McpTransport,
     command: z.string().nullable(),
     args: z.array(z.string()),

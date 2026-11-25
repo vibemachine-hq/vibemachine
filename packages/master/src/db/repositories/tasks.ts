@@ -10,7 +10,7 @@ import {
 import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
 import { formatTaskKey } from '../keys.js';
 import { projects, tasks } from '../schema.js';
-import { defined, hasKeys, type RepoContext } from './context.js';
+import { bump, defined, hasKeys, type RepoContext } from './context.js';
 
 export const DEFAULT_TASK_PRIORITY = 2;
 
@@ -158,7 +158,7 @@ export function taskRepository({ db, newId, now }: RepoContext) {
       if (!hasKeys(values)) return this.get(id);
       const row = db
         .update(tasks)
-        .set({ ...values, updated_at: now() })
+        .set({ ...values, ...bump(), updated_at: now() })
         .where(eq(tasks.id, id))
         .returning()
         .get();

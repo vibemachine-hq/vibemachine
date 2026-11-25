@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BodyText, NonEmptyString, TitleText, QueryFlag, TaskRef, Timestamp, Ulid } from './common.js';
+import { BodyText, NonEmptyString, TitleText, QueryFlag, TaskRef, Timestamp, Ulid, Version } from './common.js';
 import { named } from './registry.js';
 
 /** SPEC §4.5 */
@@ -60,6 +60,7 @@ export const InboxItem = named(
   'InboxItem',
   z.object({
     id: Ulid,
+    version: Version,
     /** null = global item. */
     project_id: Ulid.nullable(),
     type: InboxType,

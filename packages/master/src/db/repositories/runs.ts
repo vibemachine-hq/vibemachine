@@ -1,7 +1,7 @@
 import type { Provider, Run, RunMode, RunStatus, Usage } from '@vibem/shared';
 import { and, desc, eq, gte } from 'drizzle-orm';
 import { runs } from '../schema.js';
-import { defined, hasKeys, type RepoContext } from './context.js';
+import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 /** Run as stored (= the API shape; `created_at` gives queue order, `started_at` is null while queued). */
 export type RunRecord = Run;
@@ -92,7 +92,12 @@ export function runRepository({ db, newId, now }: RepoContext) {
     update(id: string, patch: RunUpdate): RunRecord | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
-      return db.update(runs).set(values).where(eq(runs.id, id)).returning().get();
+      return db
+        .update(runs)
+        .set({ ...values, ...bump() })
+        .where(eq(runs.id, id))
+        .returning()
+        .get();
     },
 
     delete(id: string): boolean {

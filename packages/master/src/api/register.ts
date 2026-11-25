@@ -4,7 +4,9 @@ import type { z } from 'zod';
 import { authorize, resolveTarget, type AccessTarget } from '../auth/authorize.js';
 import type { Principal } from '../auth/routes.js';
 import type { Repositories } from '../db/index.js';
-import { HttpError } from '../errors.js';
+import { checkVersion, HttpError } from '../errors.js';
+
+export { checkVersion };
 
 type Out<S> = S extends z.ZodType ? z.output<S> : undefined;
 
@@ -19,6 +21,13 @@ export interface RouteCall<R extends RouteDef> {
   target: AccessTarget;
   request: FastifyRequest;
   reply: FastifyReply;
+  /**
+   * Optimistic concurrency (SPEC §17.1): versions from `If-Match`, or undefined when the header is absent or `*`
+   * (last writer wins).
+   */
+  ifMatch: number[] | undefined;
+  /** Throws `409 version_conflict` (with the current entity) when `If-Match` names another version; returns it. */
+  expectVersion<T extends { version: number }>(current: T): T;
 }
 
 export type RouteHandler<R extends RouteDef> = (
@@ -42,6 +51,27 @@ function parse<S extends z.ZodType>(schema: S | undefined, value: unknown, where
   return res.data;
 }
 
+const ETAG_ITEM = /^(?:W\/)?"?(\d{1,15})"?$/;
+
+/** Parses `If-Match` (`"3"`, `W/"3"`, `3`, lists, `*`) into versions; malformed → 400. */
+export function parseIfMatch(header: string | string[] | undefined): number[] | undefined {
+  if (header === undefined) return undefined;
+  const raw = (Array.isArray(header) ? header.join(',') : header).trim();
+  if (raw === '*') return undefined;
+  const versions = raw.split(',').map((part) => ETAG_ITEM.exec(part.trim())?.[1]);
+  if (raw === '' || versions.some((v) => v === undefined)) {
+    throw new HttpError(400, 'bad_request', 'If-Match must be an entity version ETag, e.g. "3"');
+  }
+  return versions.map(Number);
+}
+
+/** Strong entity tag of a versioned entity (`"3"`). */
+export const etagOf = (version: number) => `"${version}"`;
+
+function isVersioned(value: unknown): value is { version: number } {
+  return typeof value === 'object' && value !== null && Number.isInteger((value as { version?: unknown }).version);
+}
+
 /**
  * Registers a route from the shared registry (`packages/shared/src/api/routes.ts`) on the `/api/v1` scope. Every
  * request passes the scope guard before validation: 401 without (valid) credentials, 403 when the caller's scope is
@@ -61,6 +91,7 @@ export function registerRoute<R extends RouteDef>(
       let target: AccessTarget | undefined;
       const lazyTarget = () => (target ??= resolveTarget(route, raw, deps.repos));
       authorize(request.principal?.grant ?? null, route, lazyTarget, { invalidToken: request.invalidToken });
+      const ifMatch = parseIfMatch(request.headers['if-match']);
       const call = {
         params: parse(route.params, request.params, 'params'),
         query: parse(route.query, request.query, 'query'),
@@ -69,9 +100,13 @@ export function registerRoute<R extends RouteDef>(
         target: lazyTarget(),
         request,
         reply,
+        ifMatch,
+        expectVersion: <T extends { version: number }>(current: T) => checkVersion(current, ifMatch),
       } as RouteCall<R>;
       const result = await handler(call);
       if (route.status) reply.status(route.status);
+      // Single-entity responses carry their version as ETag (SPEC §17.1); lists/results have no top-level version.
+      if (isVersioned(result)) reply.header('etag', etagOf(result.version));
       return result;
     },
   });

@@ -33,8 +33,9 @@ export function registerTokenRoutes(
     });
     return created;
   });
-  registerRoute(api, routes.deleteToken, deps, ({ params, principal }) => {
+  registerRoute(api, routes.deleteToken, deps, ({ params, principal, expectVersion }) => {
     const token = deps.repos.apiTokens.get(params.id);
+    if (token) expectVersion(token);
     if (!token || !tokens.delete(params.id)) throw HttpError.notFound('token not found');
     events?.publish({
       type: 'token.revoked',

@@ -4,7 +4,7 @@ import type { EventBus } from '../events/bus.js';
 import { HttpError } from '../errors.js';
 import type { SecretVault } from '../secrets/vault.js';
 import { actorOf } from './actor.js';
-import { registerRoute, type RegisterDeps } from './register.js';
+import { checkVersion, registerRoute, type RegisterDeps } from './register.js';
 
 /** `GET|POST /secrets`, `DELETE /secrets/:name` (owner only; values are write-only, API.md "Global"). */
 export function registerSecretRoutes(
@@ -14,7 +14,13 @@ export function registerSecretRoutes(
   events?: EventBus,
 ): void {
   registerRoute(api, routes.listSecrets, deps, () => ({ items: vault.list() }));
-  registerRoute(api, routes.putSecret, deps, ({ body, principal }) => {
+  registerRoute(api, routes.putSecret, deps, ({ body, principal, ifMatch }) => {
+    // If-Match on a replace: the secret must exist at that version (a missing secret fails the precondition too).
+    if (ifMatch !== undefined) {
+      const existing = vault.get(body.name);
+      if (!existing) throw HttpError.notFound('secret not found (If-Match needs an existing secret)');
+      checkVersion(existing, ifMatch);
+    }
     const project_ids = body.project_ids?.map((ref) => {
       const project = deps.repos.projects.resolve(ref);
       if (!project) throw HttpError.notFound(`project not found: ${ref.slice(0, 64)}`);
@@ -29,7 +35,9 @@ export function registerSecretRoutes(
     });
     return secret;
   });
-  registerRoute(api, routes.deleteSecret, deps, ({ params, principal }) => {
+  registerRoute(api, routes.deleteSecret, deps, ({ params, principal, expectVersion }) => {
+    const existing = vault.get(params.name);
+    if (existing) expectVersion(existing);
     if (!vault.delete(params.name)) throw HttpError.notFound('secret not found');
     events?.publish({
       type: 'secret.deleted',

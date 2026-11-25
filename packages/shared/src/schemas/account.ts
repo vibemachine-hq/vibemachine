@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NonEmptyString, Provider, Timestamp, Ulid } from './common.js';
+import { NonEmptyString, Provider, Timestamp, Ulid, Version } from './common.js';
 import { named } from './registry.js';
 
 /** SPEC §4.9 */
@@ -30,6 +30,7 @@ export const Account = named(
   'Account',
   z.object({
     id: Ulid,
+    version: Version,
     provider: Provider,
     name: NonEmptyString,
     kind: AccountKind,

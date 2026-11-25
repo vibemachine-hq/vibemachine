@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import type { Db } from '../database.js';
 import type { IdGenerator } from '../ids.js';
 
@@ -17,4 +18,9 @@ export function defined<T extends object>(obj: T): Partial<T> {
 /** True when the patch sets at least one column. */
 export function hasKeys(obj: object): boolean {
   return Object.keys(obj).length > 0;
+}
+
+/** `SET version = version + 1` — every update of a mutable entity bumps its concurrency counter (SPEC §17.1). */
+export function bump() {
+  return { version: sql`version + 1` };
 }

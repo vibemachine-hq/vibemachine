@@ -2,7 +2,7 @@ import type { JsonObject, Project, ProjectStatus } from '@vibem/shared';
 import { asc, eq, or } from 'drizzle-orm';
 import { deriveKeyPrefix, KEY_PREFIX_PATTERN, uniqueKeyPrefix } from '../keys.js';
 import { projects } from '../schema.js';
-import { defined, hasKeys, type RepoContext } from './context.js';
+import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 /** Project as stored (= the API shape, including the immutable task key prefix). */
 export type ProjectRecord = Project;
@@ -105,7 +105,12 @@ export function projectRepository({ db, newId, now }: RepoContext) {
     update(id: string, patch: ProjectUpdate): ProjectRecord | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
-      const row = db.update(projects).set(values).where(eq(projects.id, id)).returning().get();
+      const row = db
+        .update(projects)
+        .set({ ...values, ...bump() })
+        .where(eq(projects.id, id))
+        .returning()
+        .get();
       return row && toRecord(row);
     },
 

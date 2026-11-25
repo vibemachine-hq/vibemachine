@@ -36,6 +36,7 @@ const TS = '2026-11-24T10:00:00.000Z';
 
 const project = {
   id: ID,
+  version: 1,
   slug: 'sync-music',
   key_prefix: 'SM',
   name: 'SyncMusic',
@@ -49,6 +50,7 @@ const project = {
 
 const repo = {
   id: ID,
+  version: 1,
   project_id: ID2,
   name: 'internal',
   role: 'workspace',
@@ -64,6 +66,7 @@ const repo = {
 
 const task = {
   id: ID,
+  version: 1,
   key: 'SM-123',
   project_id: ID2,
   title: 'Add login',
@@ -95,6 +98,7 @@ const task = {
 
 const inbox = {
   id: ID,
+  version: 1,
   project_id: null,
   type: 'question',
   title: 'Which DB?',
@@ -119,6 +123,7 @@ const inbox = {
 const usage = { input: 1, output: 2, cache_read: 3, cache_write: 4, cost_usd: 0.5 };
 const run = {
   id: ID,
+  version: 1,
   project_id: ID2,
   mode: 'dev',
   node_id: ID2,
@@ -144,6 +149,7 @@ const run = {
 
 const device = {
   id: ID,
+  version: 1,
   node_id: ID2,
   kind: 'usb',
   match: { vendor: '10c4', product: 'ea60', serial: 'X1' },
@@ -157,6 +163,7 @@ const device = {
 
 const node = {
   id: ID2,
+  version: 1,
   name: 'pi5',
   arch: 'arm64',
   status: 'ready',
@@ -165,13 +172,14 @@ const node = {
   capacity: { max_runs: 1, min_free_ram_mb: 1024, max_temp_c: 80, cpu_limit: 3, mem_limit_mb: 4096 },
   work_windows: [],
   last_heartbeat: { cpu: 12.5, temperature: 55, docker_ok: true, extra_field: 'kept' },
-  version: '0.0.0',
+  vibem_version: '0.0.0',
   devices: [device],
 };
 
 const window = { window_start: null, input: 0, output: 0, cache_read: 0, cache_write: 0, cost_usd: 0, runs: 0 };
 const account = {
   id: ID,
+  version: 1,
   provider: 'codex',
   name: 'codex-main',
   kind: 'subscription',
@@ -185,6 +193,7 @@ const account = {
 
 const memory = {
   id: ID,
+  version: 1,
   project_id: ID2,
   kind: 'decision',
   title: 'Use SQLite',
@@ -210,12 +219,20 @@ describe('entity schemas accept valid samples', () => {
     [
       'Milestone',
       Milestone,
-      { id: ID, project_id: ID2, key: 'M0', title: 'Foundation', acceptance: [], order: 0, status: 'open' },
+      { id: ID, version: 1, project_id: ID2, key: 'M0', title: 'Foundation', acceptance: [], order: 0, status: 'open' },
     ],
     [
       'ApiToken',
       ApiToken,
-      { id: ID, name: 'ci', scope: 'controller:global', expires_at: null, created_at: TS, last_used_at: null },
+      {
+        id: ID,
+        version: 1,
+        name: 'ci',
+        scope: 'controller:global',
+        expires_at: null,
+        created_at: TS,
+        last_used_at: null,
+      },
     ],
     ['EventEnvelope', EventEnvelope, { seq: 1, ts: TS, type: 'task.updated', project_id: ID, data: { id: ID } }],
   ] as const)('%s', (_name, schema, sample) => {

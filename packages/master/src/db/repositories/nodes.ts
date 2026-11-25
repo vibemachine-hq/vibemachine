@@ -1,7 +1,7 @@
 import type { Device, DeviceKind, DeviceMatch, DeviceProtect, Node, NodeCapacity, NodeStatus } from '@vibem/shared';
 import { asc, eq } from 'drizzle-orm';
 import { devices, nodes } from '../schema.js';
-import { defined, hasKeys, type RepoContext } from './context.js';
+import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 /** Conservative defaults for a new node (Pi-sized); the owner tunes them in node settings. */
 export const DEFAULT_NODE_CAPACITY: NodeCapacity = {
@@ -20,7 +20,7 @@ export interface NodeInput {
   taints?: string[];
   capacity?: Partial<NodeCapacity>;
   work_windows?: string[];
-  version?: string;
+  vibem_version?: string;
 }
 
 /** Devices are managed through `DeviceRepository`. */
@@ -61,7 +61,7 @@ export function nodeRepository({ db, newId }: RepoContext) {
           capacity: { ...DEFAULT_NODE_CAPACITY, ...input.capacity },
           work_windows: input.work_windows ?? [],
           last_heartbeat: null,
-          version: input.version ?? '',
+          vibem_version: input.vibem_version ?? '',
         })
         .returning()
         .get();
@@ -93,7 +93,12 @@ export function nodeRepository({ db, newId }: RepoContext) {
     update(id: string, patch: NodeUpdate): Node | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
-      const row = db.update(nodes).set(values).where(eq(nodes.id, id)).returning().get();
+      const row = db
+        .update(nodes)
+        .set({ ...values, ...bump() })
+        .where(eq(nodes.id, id))
+        .returning()
+        .get();
       return row && withDevices(row);
     },
 
@@ -136,7 +141,12 @@ export function deviceRepository({ db, newId }: RepoContext) {
     update(id: string, patch: DeviceUpdate): Device | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
-      return db.update(devices).set(values).where(eq(devices.id, id)).returning().get();
+      return db
+        .update(devices)
+        .set({ ...values, ...bump() })
+        .where(eq(devices.id, id))
+        .returning()
+        .get();
     },
 
     delete(id: string): boolean {

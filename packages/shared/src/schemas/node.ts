@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NonEmptyString, StringMap, Timestamp, Ulid } from './common.js';
+import { NonEmptyString, StringMap, Timestamp, Ulid, Version } from './common.js';
 import { Device } from './device.js';
 import { named } from './registry.js';
 
@@ -46,6 +46,7 @@ export const Node = named(
   'Node',
   z.object({
     id: Ulid,
+    version: Version,
     name: NonEmptyString,
     arch: z.string(),
     status: NodeStatus,
@@ -56,7 +57,8 @@ export const Node = named(
     /** e.g. `Mon-Fri 09:00-18:00`. */
     work_windows: z.array(z.string()),
     last_heartbeat: NodeHeartbeat.nullable(),
-    version: z.string(),
+    /** VibeMachine software version of the node agent (the entity `version` is the concurrency counter). */
+    vibem_version: z.string(),
     devices: z.array(Device),
   }),
   'A machine that executes runs (SPEC §4.7)',
