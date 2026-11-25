@@ -1,6 +1,6 @@
 /** SPEC §4.11 system tables: global config, secrets, activity events, push subscriptions, API tokens. */
 import type { ActivityEvent, ApiToken, JsonObject, PushSubscription, Secret } from '@vibem/shared';
-import { and, asc, desc, eq, gt, gte, lt } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, lt, or, sql } from 'drizzle-orm';
 import { apiTokens, config, events, pushSubscriptions, secrets } from '../schema.js';
 import { defined, hasKeys, type RepoContext } from './context.js';
 
@@ -111,6 +111,10 @@ export interface EventInput {
 export interface EventListFilter {
   project_id?: string;
   type?: string;
+  /** Any of these types or type prefixes (`task` matches `task` and `task.*`). */
+  types?: readonly string[];
+  /** `seq < before_seq` (backwards paging). */
+  before_seq?: number;
   /** `ts >= since` */
   since?: string;
   /** `seq > after_seq` (WS resume cursor). */
@@ -151,6 +155,14 @@ export function eventRepository({ db, newId, now }: RepoContext) {
           and(
             filter.project_id ? eq(events.project_id, filter.project_id) : undefined,
             filter.type ? eq(events.type, filter.type) : undefined,
+            filter.types && filter.types.length > 0
+              ? or(
+                  ...filter.types.map(
+                    (t) => sql`(${events.type} = ${t} OR substr(${events.type}, 1, ${t.length + 1}) = ${`${t}.`})`,
+                  ),
+                )
+              : undefined,
+            filter.before_seq !== undefined ? lt(events.seq, filter.before_seq) : undefined,
             filter.since ? gte(events.ts, filter.since) : undefined,
             filter.after_seq !== undefined ? gt(events.seq, filter.after_seq) : undefined,
           ),

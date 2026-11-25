@@ -58,10 +58,30 @@ export const ActivityEvent = named(
 );
 export type ActivityEvent = z.infer<typeof ActivityEvent>;
 
-/** `GET /activity` */
+/** Activity type filter token: a dotted type or prefix (`task`, `task.done`, `secret.put`). */
+export const ACTIVITY_TYPE_PATTERN = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*$/;
+/** Default and maximum page size of `GET /activity`. */
+export const ACTIVITY_PAGE = { default: 100, max: 500 } as const;
+
+/**
+ * `GET /activity` (newest first). `type` is a comma list of types or prefixes (`task` = `task.*`), `since` keeps
+ * entries with `ts >= since`, `before_seq` pages backwards (pass the last `seq` of the previous page).
+ */
 export const ActivityListQuery = z.object({
-  project: z.string().optional(),
-  type: z.string().optional(),
+  project: z.string().max(64).optional(),
+  type: z
+    .string()
+    .max(500)
+    .transform((s) =>
+      s
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(z.string().regex(ACTIVITY_TYPE_PATTERN, 'invalid activity type')).max(20))
+    .optional(),
   since: z.iso.datetime().optional(),
+  before_seq: z.coerce.number().int().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(ACTIVITY_PAGE.max).optional(),
 });
 export type ActivityListQuery = z.input<typeof ActivityListQuery>;

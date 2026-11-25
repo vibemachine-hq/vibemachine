@@ -16,6 +16,7 @@ import Fastify, {
   type FastifyRequest,
 } from 'fastify';
 import { randomBytes } from 'node:crypto';
+import { registerActivityRoutes } from './api/activity.js';
 import { registerSecretRoutes } from './api/secrets.js';
 import { registerTokenRoutes } from './api/tokens.js';
 import { AuthService, BrowserGuard, registerAuth, TokenService } from './auth/index.js';
@@ -99,7 +100,8 @@ export async function buildApp({
         const browser = new BrowserGuard({ publicHosts: env.publicHosts, allowedOrigins: env.allowedOrigins });
         await registerAuth(api, authService, tokenService, browser);
       }
-      if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService);
+      if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService, bus);
+      if (db) registerActivityRoutes(api, { repos: db.repos });
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
       api.get('/health', async (): Promise<Health> => ({

@@ -93,7 +93,12 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | POST | /inbox (type=approval, gate) | R C | `vibem approve-request <gate> "<what>"` |
 | POST | /inbox/:id/answer `{option?, text?}` | O, C(if told) | `vibem inbox answer <id> …` |
 | POST | /inbox/:id/resolve · /discuss | O C | — |
-| GET | /activity `?project&type&since` | O C | `vibem activity` |
+| GET | /activity `?project&type&since&before_seq&limit` | O C | `vibem activity` |
+
+- `/activity`: newest first; `type` = comma list of types or prefixes (`task` = `task` + `task.*`); `since` = ISO
+  timestamp (`ts >= since`); `limit` 1–500 (default 100); `before_seq` pages backwards. Project controllers see only
+  their project (another `?project` → 403). Audit entries (`actor` = `owner`, `controller:<id|global>`, `run:<id>`,
+  `node:<id>`, `system`) include `token.created|revoked` and `secret.put|deleted` (names/scopes only, never values).
 
 ## Memory
 | Method | Path | Scopes | CLI |
