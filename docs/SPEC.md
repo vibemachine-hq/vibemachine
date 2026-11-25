@@ -405,7 +405,7 @@ mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval
 context: { dynamic_budget_tokens: 6000 }   # §6.3 dynamic prompt budget
-schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00" }   # timezone: IANA, null = master host
+schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00" }   # timezone: IANA (e.g. "Europe/Lisbon"), null = master host
 inbox: {                                      # §17.24 auto-resolve: minutes until the default applies; null = never
   auto_resolve_minutes: { question|decision: { low: 1440, normal: 2880, urgent: null },
                           proposal|blocked: { low: null, normal: null, urgent: null } },
@@ -880,7 +880,7 @@ Inbox items with a default may set `auto_resolve_after` (per type/urgency defaul
 of gated actions): when it expires the default is applied (`answered_by: auto`), linked tasks continue, and the
 item stays visible as auto-resolved for review. Owner timezone (global setting) drives work windows, quiet hours,
 digests and auto-resolve clocks (quiet hours pause the countdown if configured).
-The timezone is `schedule.timezone` (IANA name; null = the master host's zone). An auto-resolved item has status
+The timezone is `schedule.timezone` (IANA name, e.g. `Europe/Lisbon` — set on the dev instance; null = the master host's zone). An auto-resolved item has status
 `expired` and `answer.by = "auto"`; the owner reviews it later (confirm → resolved, another answer → "Revisit
 assumption" task, since the work already continued with the default).
 
