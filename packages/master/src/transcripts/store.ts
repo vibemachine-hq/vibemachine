@@ -4,7 +4,8 @@
  * are synchronous appends (called from the node channel handler, in order). Entries are stored once per seq; the
  * service keeps them contiguous.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { ensurePrivateDir } from '../fs-private.js';
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import type { TranscriptEntry } from '@vibem/shared';
@@ -51,7 +52,7 @@ export class FileTranscriptStore implements TranscriptStore {
   private readonly last = new Map<string, number>();
 
   constructor(private readonly dir: string) {
-    mkdirSync(dir, { recursive: true });
+    ensurePrivateDir(dir);
   }
 
   private plain(runId: string): string {
@@ -74,10 +75,10 @@ export class FileTranscriptStore implements TranscriptStore {
     if (entries.length === 0) return;
     // A finalised transcript that gets more entries (late replay) is reopened as plain JSONL.
     if (existsSync(this.gz(runId)) && !existsSync(this.plain(runId))) {
-      writeFileSync(this.plain(runId), gunzipSync(readFileSync(this.gz(runId))));
+      writeFileSync(this.plain(runId), gunzipSync(readFileSync(this.gz(runId))), { mode: 0o600 });
       rmSync(this.gz(runId));
     }
-    appendFileSync(this.plain(runId), entries.map((e) => `${JSON.stringify(e)}\n`).join(''));
+    appendFileSync(this.plain(runId), entries.map((e) => `${JSON.stringify(e)}\n`).join(''), { mode: 0o600 });
     this.last.set(runId, entries.at(-1)!.seq);
   }
 
@@ -95,7 +96,7 @@ export class FileTranscriptStore implements TranscriptStore {
     const plain = this.plain(runId);
     if (!existsSync(plain)) return;
     const tmp = `${this.gz(runId)}.tmp`;
-    writeFileSync(tmp, gzipSync(readFileSync(plain)));
+    writeFileSync(tmp, gzipSync(readFileSync(plain)), { mode: 0o600 });
     renameSync(tmp, this.gz(runId));
     rmSync(plain);
   }

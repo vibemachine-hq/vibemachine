@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -39,6 +39,54 @@ describe('startMaster', () => {
     process.emit('SIGTERM', 'SIGTERM');
     await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
     await expect(fetch(`http://127.0.0.1:${port}/api/v1/health`)).rejects.toThrow();
+  });
+});
+
+describe('data dir permissions (task 231)', () => {
+  const mode = async (p: string): Promise<string> => ((await stat(p)).mode & 0o777).toString(8);
+
+  it('creates the data dir 0700 and the database files 0600 under umask 022', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'vibem-master-'));
+    const old = process.umask(0o022);
+    try {
+      const env = loadEnv({
+        VIBEM_PORT: String(await freeTestPort()),
+        VIBEM_HOST: '127.0.0.1',
+        VIBEM_DATA_DIR: join(dir, 'data'),
+        VIBEM_LOG_LEVEL: 'silent',
+      });
+      master = await startMaster(env);
+      // Write something so the WAL exists.
+      master.db.repos.projects.list();
+      expect(await mode(join(dir, 'data'))).toBe('700');
+      expect(await mode(join(dir, 'data', 'vibemachine.db'))).toBe('600');
+      for (const ext of ['-wal', '-shm']) {
+        const st = await stat(join(dir, 'data', `vibemachine.db${ext}`)).catch(() => undefined);
+        if (st) expect((st.mode & 0o777).toString(8)).toBe('600');
+      }
+      expect(await mode(join(dir, 'data', 'transcripts'))).toBe('700');
+      expect(await mode(join(dir, 'data', 'master.key'))).toBe('600');
+    } finally {
+      process.umask(old);
+    }
+  });
+
+  it('tightens an existing 0755 data dir and 0644 database', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'vibem-master-'));
+    const data = join(dir, 'data');
+    await mkdir(data, { mode: 0o755 });
+    await chmod(data, 0o755);
+    await appendFile(join(data, 'vibemachine.db'), '', { mode: 0o644 });
+    await chmod(join(data, 'vibemachine.db'), 0o644);
+    const env = loadEnv({
+      VIBEM_PORT: String(await freeTestPort()),
+      VIBEM_HOST: '127.0.0.1',
+      VIBEM_DATA_DIR: data,
+      VIBEM_LOG_LEVEL: 'silent',
+    });
+    master = await startMaster(env);
+    expect(await mode(data)).toBe('700');
+    expect(await mode(join(data, 'vibemachine.db'))).toBe('600');
   });
 });
 

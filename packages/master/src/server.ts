@@ -1,4 +1,3 @@
-import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FileTranscriptStore } from './transcripts/index.js';
 import type { FastifyInstance } from 'fastify';
@@ -6,6 +5,7 @@ import { buildApp } from './app.js';
 import { createMasterDatabase, type MasterDatabase } from './db/index.js';
 import { localNodeName, loopbackUrl, startLocalNode, type LocalNode } from './nodes/index.js';
 import type { MasterEnv } from './env.js';
+import { ensurePrivateDir } from './fs-private.js';
 import { createLogger } from './logger.js';
 import { Redactor } from './redact.js';
 import { loadMasterKey, SecretVault } from './secrets/index.js';
@@ -30,7 +30,9 @@ export async function startMaster(
   processEnv: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<RunningMaster> {
   const logger = createLogger({ level: env.logLevel, redactor });
-  await mkdir(env.dataDir, { recursive: true });
+  const dataDir = ensurePrivateDir(env.dataDir);
+  if (dataDir.fixed) logger.warn({ dataDir: env.dataDir }, 'data directory was group/world-accessible; set it to 0700');
+  if (dataDir.warning) logger.warn({ dataDir: env.dataDir }, dataDir.warning);
   const { key, source } = await loadMasterKey({
     ...(env.masterKey ? { key: env.masterKey } : {}),
     ...(env.masterKeyFile ? { keyFile: env.masterKeyFile } : {}),

@@ -1,5 +1,5 @@
 // Transcript storage and ingestion (task 39): seq dedup/gaps, redaction, session_ref, file store gzip, route scopes.
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -115,6 +115,25 @@ describe('FileTranscriptStore', () => {
     again.append(id, [entry(3)]);
     expect(again.read(id, 0, 10).map((e) => e.seq)).toEqual([1, 2, 3]);
     expect(() => store.append('../etc/passwd', [entry(1)])).toThrow(/invalid run id/);
+  });
+
+  it('keeps the directory 0700 and transcript files 0600 regardless of the umask (task 231)', () => {
+    const old = process.umask(0o022);
+    try {
+      const dir = join(tmp, 'transcripts');
+      const id = '01JABCDEFGHJKMNPQRSTVWXYZ1';
+      const store = new FileTranscriptStore(dir);
+      const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
+      expect(mode(dir)).toBe('700');
+      store.append(id, [entry(1)]);
+      expect(mode(join(dir, `${id}.jsonl`))).toBe('600');
+      store.finalize(id);
+      expect(mode(join(dir, `${id}.jsonl.gz`))).toBe('600');
+      store.append(id, [entry(2)]);
+      expect(mode(join(dir, `${id}.jsonl`))).toBe('600');
+    } finally {
+      process.umask(old);
+    }
   });
 });
 

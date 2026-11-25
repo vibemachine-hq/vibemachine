@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import { ensurePrivateFile, restrictFile } from '../fs-private.js';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
@@ -37,10 +38,19 @@ export interface DatabaseHandle {
  * `__drizzle_migrations`).
  */
 export function openDatabase(opts: OpenDatabaseOptions): DatabaseHandle {
-  if (opts.path !== ':memory:') mkdirSync(dirname(opts.path), { recursive: true });
+  const file = opts.path !== ':memory:';
+  if (file) {
+    mkdirSync(dirname(opts.path), { recursive: true, mode: 0o700 });
+    // SQLite creates -wal/-shm with the database file's mode, so a 0600 database keeps them private too.
+    ensurePrivateFile(opts.path);
+  }
   const sqlite = new Database(opts.path);
   try {
-    if (opts.path !== ':memory:') sqlite.pragma('journal_mode = WAL');
+    if (file) {
+      sqlite.pragma('journal_mode = WAL');
+      restrictFile(`${opts.path}-wal`);
+      restrictFile(`${opts.path}-shm`);
+    }
     sqlite.pragma('foreign_keys = ON');
     sqlite.pragma('busy_timeout = 5000');
     sqlite.pragma('synchronous = NORMAL');
