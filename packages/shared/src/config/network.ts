@@ -1,0 +1,82 @@
+/**
+ * Run network policy → runtime spec (SPEC §17.26, task 178). `full`: the default bridge network. `allowlist`: an
+ * internal network whose only way out is the egress sidecar allowing the configured hosts plus the required
+ * endpoints (the provider's API/auth hosts, the git provider, the master). `none`: the required endpoints only.
+ */
+import type { Provider } from '../schemas/common.js';
+import type { RuntimeEgress } from '../extensions/runtime.js';
+import type { NetworkPolicy } from './schema.js';
+
+/** Hosts a provider CLI needs (API, auth refresh, telemetry it fails without). */
+export const PROVIDER_ENDPOINTS: Readonly<Record<Provider, readonly string[]>> = {
+  claude: ['api.anthropic.com', 'statsig.anthropic.com', 'console.anthropic.com', 'claude.ai'],
+  codex: ['api.openai.com', 'chatgpt.com', 'auth.openai.com', 'ab.chatgpt.com'],
+};
+
+/** Port of the egress sidecar's HTTP proxy. */
+export const EGRESS_PROXY_PORT = 3128;
+/** Sidecar port that forwards to the master API (plain-HTTP masters). */
+export const EGRESS_MASTER_PORT = 3100;
+
+/** Host name of a run's egress sidecar inside the run's network (its container name). */
+export const egressHost = (runId: string) => `vibem-egress-${runId.toLowerCase()}`;
+
+export interface RunNetworkInput {
+  runId: string;
+  policy: NetworkPolicy;
+  /** The mode's allow list (ignored for `full` and `none`). */
+  allow: readonly string[];
+  provider: Provider;
+  /** Master API base URL the run uses (`VIBEM_API`). */
+  masterUrl?: string;
+  /** Git provider base URLs (clone/fetch inside the run). */
+  gitUrls?: readonly string[];
+}
+
+export interface RunNetworkPlan {
+  /** For `full`: the network to use. */
+  network?: string;
+  egress?: RuntimeEgress;
+  /** Env for the run: proxy variables and, for a plain-HTTP master, `VIBEM_API` through the sidecar. */
+  env: Record<string, string>;
+}
+
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
+};
+
+export function planRunNetwork(input: RunNetworkInput): RunNetworkPlan {
+  if (input.policy === 'full') return { network: 'bridge', env: {} };
+  const host = egressHost(input.runId);
+  const proxy = `http://${host}:${EGRESS_PROXY_PORT}`;
+  const allow = new Set<string>(PROVIDER_ENDPOINTS[input.provider]);
+  if (input.policy === 'allowlist') for (const a of input.allow) allow.add(a.toLowerCase());
+  for (const u of input.gitUrls ?? []) {
+    const h = hostOf(u);
+    if (h) allow.add(h);
+  }
+  const env: Record<string, string> = {
+    HTTP_PROXY: proxy,
+    HTTPS_PROXY: proxy,
+    http_proxy: proxy,
+    https_proxy: proxy,
+    NO_PROXY: `localhost,127.0.0.1,${host}`,
+    no_proxy: `localhost,127.0.0.1,${host}`,
+  };
+  const forwards: { port: number; target: string }[] = [];
+  if (input.masterUrl) {
+    const u = new URL(input.masterUrl);
+    if (u.protocol === 'http:') {
+      // A TCP forward works for every client (the vibem CLI does not use a proxy); TLS would break on the host name.
+      forwards.push({ port: EGRESS_MASTER_PORT, target: `${u.hostname}:${u.port || '80'}` });
+      env.VIBEM_API = `http://${host}:${EGRESS_MASTER_PORT}${u.pathname.replace(/\/$/, '')}`;
+    } else {
+      allow.add(u.hostname.toLowerCase());
+    }
+  }
+  return { egress: { allow: [...allow].sort(), ...(forwards.length ? { forwards } : {}) }, env };
+}

@@ -373,6 +373,8 @@ resources:                       # per run; see 4.7.1 (requests reserve, limits 
   requests: { cpus: 1, memory_mb: 2048 }
 gpu: { enforce_vram: warn }
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
+network:                         # §17.26 run network policy: full | allowlist | none
+  dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval
 context: { dynamic_budget_tokens: 6000 }   # §6.3 dynamic prompt budget
@@ -822,6 +824,15 @@ Per project/mode: `network: full | allowlist | none`; allowlist of domains/CIDRs
 provider APIs always allowed as needed). Docker runtime: per-run network with an egress proxy enforcing the list;
 host runtime: nftables/cgroup-based rules for the run unit where available (documented best effort otherwise). The
 prompt builder's "network access" option maps onto this.
+Implementation (task 178): `full` = default bridge. `allowlist`/`none` = an internal Docker network
+`vibem-net-<run>` (no route out) plus an egress sidecar `vibem-egress-<run>` (128 MB, Node script from
+`packages/node/src/egress/script.ts`, image = the run image) on that network and the bridge: an HTTP proxy (port 3128;
+CONNECT + absolute-URI HTTP) that allows only the hosts of the list (`allowlist`) plus the **required endpoints**
+(provider API/auth hosts `PROVIDER_ENDPOINTS`, git provider hosts, an https master), 403 otherwise, logging every
+decision as JSON on stdout; and TCP forwards (a plain-HTTP master is forwarded on port 3100 and the run's `VIBEM_API`
+points at the sidecar, so clients without proxy support reach it). The run gets `HTTP(S)_PROXY`/`NO_PROXY`
+(`planRunNetwork` in `@vibem/shared`). Rules match names by name (`*.x` = sub-domains only) and IPv4 literals by
+IP/CIDR. Sidecar and network are removed with the run; `reapOrphans` removes those of inactive runs.
 
 ### 17.27 Upgrades without killing runs
 Master upgrades: automatic DB backup before migrations, migrations are forward-only and tested on a copy of real

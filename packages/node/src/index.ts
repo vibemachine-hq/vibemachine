@@ -53,5 +53,13 @@ export {
   type WorkspaceRepo,
 } from './workspace.js';
 export { DockerApiError, DockerEngine, FrameDecoder, tarFiles, type DockerEngineOptions } from './docker/engine.js';
-export { DockerRuntime, RUN_LABELS, runContainerName, type DockerRuntimeOptions } from './docker/runtime.js';
+export {
+  DockerRuntime,
+  EGRESS_ROLE_LABEL,
+  RUN_LABELS,
+  runContainerName,
+  runNetworkName,
+  type DockerRuntimeOptions,
+} from './docker/runtime.js';
+export { EGRESS_PROXY_SCRIPT } from './egress/script.js';
 export { collectInventory, toContainer, type InventoryEngine } from './docker/inventory.js';

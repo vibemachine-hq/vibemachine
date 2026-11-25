@@ -74,6 +74,21 @@ describe('DockerRuntime.createBody (task 36)', () => {
 });
 
 describe('Docker stream helpers', () => {
+  it('puts a restricted-egress run on its internal network (task 178)', () => {
+    const body = new DockerRuntime().createBody({
+      runId: '01RUN',
+      image: 'img',
+      argv: ['true'],
+      env: {},
+      cwd: '/tmp',
+      network: 'bridge',
+      egress: { allow: ['x.com'] },
+    }) as {
+      HostConfig: { NetworkMode: string };
+    };
+    expect(body.HostConfig.NetworkMode).toBe('vibem-net-01run');
+  });
+
   it('FrameDecoder splits multiplexed frames across chunk boundaries', () => {
     const frame = (type: number, s: string) => {
       const p = Buffer.from(s);

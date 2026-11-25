@@ -1,7 +1,9 @@
 // Real Docker check of the run runtime (task 36): VIBEM_IT_DOCKER=1 pnpm vitest run packages/node/test/runtime.it.test.ts
 // Uses alpine:latest (must exist locally); every container is memory-capped, labelled and removed.
 import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { afterAll, describe, expect, it } from 'vitest';
+import { freeTestPort } from '../../master/test/ports.js';
 import { DockerRuntime, runContainerName } from '../src/docker/runtime.js';
 
 const enabled = process.env.VIBEM_IT_DOCKER === '1';
@@ -105,5 +107,57 @@ describe.skipIf(!enabled)('DockerRuntime against Docker (task 36)', () => {
     expect(left).not.toContain(runId('E'));
     await orphan.wait();
     await keep.stop(500);
+  }, 60_000);
+  it('restricted egress: only allowed hosts through the sidecar, no direct route, all removed after the run (task 178)', async () => {
+    const gateway = JSON.parse(execFileSync('docker', ['network', 'inspect', 'bridge'], { encoding: 'utf8' }))[0].IPAM
+      .Config[0].Gateway as string;
+    const port = await freeTestPort();
+    const server = createServer((_req, res) => res.end('allowed-upstream'));
+    await new Promise<void>((r) => server.listen(port, '0.0.0.0', r));
+    try {
+      const egressRt = new DockerRuntime({
+        defaultLimits: { memoryMb: 64, cpus: 0.5, pids: 64 },
+        egressImage: 'vibemachine-run:dev',
+      });
+      const id = runId('E');
+      const proxy = `http://vibem-egress-${id.toLowerCase()}:3128`;
+      const h = await egressRt.start(
+        base(
+          'E',
+          [
+            'sh',
+            '-c',
+            [
+              `echo "A:$(wget -q -T 5 -O- http://${gateway}:${port}/ 2>&1)"`,
+              'echo "B:$(wget -q -T 5 -O- http://blocked.example.org/ 2>&1)"',
+              `echo "C:$(env -u http_proxy wget -q -T 3 -O- http://${gateway}:${port}/ 2>&1)"`,
+              `echo "D:$(env -u http_proxy wget -q -T 5 -O- http://vibem-egress-${id.toLowerCase()}:3100/ 2>&1)"`,
+            ].join('; '),
+          ],
+          {
+            env: { http_proxy: proxy },
+            egress: { allow: [gateway], forwards: [{ port: 3100, target: `${gateway}:${port}` }] },
+          },
+        ),
+      );
+      const inspect = JSON.parse(execFileSync('docker', ['inspect', h.id], { encoding: 'utf8' }))[0];
+      expect(inspect.HostConfig.NetworkMode).toBe(`vibem-net-${id.toLowerCase()}`);
+      const [out, exit] = await Promise.all([collect(h), h.wait()]);
+      expect(exit.exitCode).toBe(0);
+      expect(out.find((l) => l.startsWith('A:'))).toBe('A:allowed-upstream');
+      expect(out.find((l) => l.startsWith('B:'))).toMatch(/403|Forbidden/);
+      expect(out.find((l) => l.startsWith('C:'))).not.toContain('allowed-upstream');
+      expect(out.find((l) => l.startsWith('D:'))).toBe('D:allowed-upstream');
+      const left = execFileSync('docker', ['ps', '-aq', '--filter', `name=vibem-egress-${id.toLowerCase()}`], {
+        encoding: 'utf8',
+      }).trim();
+      expect(left).toBe('');
+      const nets = execFileSync('docker', ['network', 'ls', '-q', '--filter', `name=vibem-net-${id.toLowerCase()}`], {
+        encoding: 'utf8',
+      }).trim();
+      expect(nets).toBe('');
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
   }, 60_000);
 });

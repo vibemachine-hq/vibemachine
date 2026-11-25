@@ -74,6 +74,20 @@ export class DockerEngine {
     if ((res.statusCode ?? 500) >= 400) throw new DockerApiError(res.statusCode ?? 500, `archive: ${text.trim()}`);
   }
 
+  /** stdout+stderr written so far by a container without a TTY (`GET /containers/{id}/logs`), decoded. */
+  async logs(id: string): Promise<string> {
+    const res = await this.raw('GET', `/containers/${id}/logs?stdout=1&stderr=1`, undefined, {});
+    const chunks: Buffer[] = [];
+    for await (const c of res) chunks.push(c as Buffer);
+    const body = Buffer.concat(chunks);
+    if ((res.statusCode ?? 500) >= 400)
+      throw new DockerApiError(res.statusCode ?? 500, `logs: ${body.toString().trim()}`);
+    const out: Buffer[] = [];
+    const decoder = new FrameDecoder((_s, payload) => out.push(payload));
+    decoder.push(body);
+    return Buffer.concat(out).toString('utf8');
+  }
+
   /** Hijacked attach stream (stdin + multiplexed output). Call before `start` so no output is missed. */
   attach(id: string, stdin: boolean): Promise<Duplex> {
     return new Promise((resolve, reject) => {

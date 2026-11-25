@@ -430,3 +430,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `vibem.run` and `vibem.created_by` (default `system`); MCP health checks use kind `mcp_install` (was the ad-hoc
   `mcp-check`), project images carry `managed`/`image_build`. Nodes still on protocol 2 are cordoned until updated.
   Task 180 is split: actions → 233, orphan detection/auto-stop → 234.
+- 2026-11-25 (task 178): run egress control is a per-run internal Docker network plus a Node egress-proxy sidecar
+  (no iptables/nftables on the node: works rootless and identically on every node). Name-based allow rules are
+  checked at the proxy (CONNECT host), not by IP, so DNS tricks inside the run do not widen the list; clients that
+  ignore `HTTP(S)_PROXY` simply have no network. `none` still allows the required endpoints (provider, git provider,
+  master) — a run without them cannot work at all; containers that need truly no network use `network: none`
+  directly (e.g. MCP checks). Default policy stays `full` for every mode (no behaviour change until the owner opts in).
+  Wiring into run start (task 42) uses `planRunNetwork(config.network[mode], provider, masterUrl, gitUrls)`.

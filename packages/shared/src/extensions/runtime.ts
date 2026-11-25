@@ -44,6 +44,21 @@ export interface RuntimeSpec {
   user?: string;
   /** Network: `bridge` (default), `none`, or a named network (per-run network policy, SPEC §17.26). Never `host`. */
   network?: string;
+  /**
+   * Restricted egress (network policy `allowlist`/`none`, SPEC §17.26): the run gets an internal network whose only
+   * way out is an egress proxy that allows these hosts; `network` is ignored. See `RuntimeEgress`.
+   */
+  egress?: RuntimeEgress;
+}
+
+export interface RuntimeEgress {
+  /** Allowed hosts: `example.com`, `*.example.com`, IPv4 literals and CIDRs. */
+  allow: readonly string[];
+  /**
+   * TCP ports of the egress sidecar forwarded to `host:port` targets (e.g. the master API for clients without proxy
+   * support). Inside the run the sidecar is reachable as `egressHost(runId)`.
+   */
+  forwards?: readonly { port: number; target: string }[];
 }
 
 export interface RuntimeMount {

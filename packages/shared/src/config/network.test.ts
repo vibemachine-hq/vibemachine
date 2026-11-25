@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest';
+import { ConfigOverridesSchema, ConfigSchema, DEFAULT_CONFIG } from './schema.js';
+import { egressHost, planRunNetwork, PROVIDER_ENDPOINTS } from './network.js';
+
+const runId = '01JRUNAAAAAAAAAAAAAAAAAAAA';
+
+describe('run network policy (task 178)', () => {
+  it('defaults to full for every mode and validates allow rules', () => {
+    expect(ConfigSchema.parse(DEFAULT_CONFIG).network.dev).toMatchObject({ policy: 'full' });
+    expect(DEFAULT_CONFIG.network.test.allow).toContain('registry.npmjs.org');
+    const ok = ConfigOverridesSchema.safeParse({
+      network: { dev: { policy: 'allowlist', allow: ['*.example.com', '10.0.0.0/8', '1.2.3.4', 'pypi.org'] } },
+    });
+    expect(ok.success).toBe(true);
+    for (const bad of ['http://x.com', 'Example.com', '*example.com', '10.0.0.0/33', 'a b']) {
+      expect(ConfigOverridesSchema.safeParse({ network: { dev: { allow: [bad] } } }).success, bad).toBe(false);
+    }
+    expect(ConfigOverridesSchema.safeParse({ network: { dev: { policy: 'some' } } }).success).toBe(false);
+  });
+
+  it('full: the bridge network, no proxy', () => {
+    expect(planRunNetwork({ runId, policy: 'full', allow: ['x.com'], provider: 'claude' })).toEqual({
+      network: 'bridge',
+      env: {},
+    });
+  });
+
+  it('allowlist: the list plus provider, git provider and master; proxy env and the master through the sidecar', () => {
+    const plan = planRunNetwork({
+      runId,
+      policy: 'allowlist',
+      allow: ['Registry.npmjs.org'],
+      provider: 'codex',
+      masterUrl: 'http://10.0.1.10:3100/',
+      gitUrls: ['http://gitea.lan:8085', 'not a url'],
+    });
+    const host = egressHost(runId);
+    expect(host).toBe('vibem-egress-01jrunaaaaaaaaaaaaaaaaaaaa');
+    expect(plan.network).toBeUndefined();
+    expect(plan.egress?.allow).toEqual([...PROVIDER_ENDPOINTS.codex, 'registry.npmjs.org', 'gitea.lan'].sort());
+    expect(plan.egress?.forwards).toEqual([{ port: 3100, target: '10.0.1.10:3100' }]);
+    expect(plan.env).toMatchObject({
+      HTTPS_PROXY: `http://${host}:3128`,
+      http_proxy: `http://${host}:3128`,
+      NO_PROXY: `localhost,127.0.0.1,${host}`,
+      VIBEM_API: `http://${host}:3100`,
+    });
+  });
+
+  it('none: required endpoints only; an https master is allowed through the proxy instead of forwarded', () => {
+    const plan = planRunNetwork({
+      runId,
+      policy: 'none',
+      allow: ['registry.npmjs.org'],
+      provider: 'claude',
+      masterUrl: 'https://vibe.example.org',
+    });
+    expect(plan.egress).toEqual({ allow: [...PROVIDER_ENDPOINTS.claude, 'vibe.example.org'].sort() });
+    expect(plan.env.VIBEM_API).toBeUndefined();
+  });
+});

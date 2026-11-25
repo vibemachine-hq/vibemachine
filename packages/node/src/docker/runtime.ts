@@ -16,7 +16,8 @@ import type {
   RuntimeInstance,
   RuntimeSpec,
 } from '@vibem/shared';
-import { VIBEM_LABELS } from '@vibem/shared';
+import { egressHost, VIBEM_LABELS } from '@vibem/shared';
+import { EGRESS_PROXY_SCRIPT } from '../egress/script.js';
 import { DockerApiError, DockerEngine, FrameDecoder, tarFiles, type ContainerSummary } from './engine.js';
 
 /** The label keys the runtime enforces (the full contract is `VIBEM_LABELS`, SPEC §17.28). */
@@ -24,6 +25,12 @@ export const RUN_LABELS = VIBEM_LABELS;
 
 /** Container name of a run (`vibem-` prefix, CLAUDE.md rule 2). */
 export const runContainerName = (runId: string) => `vibem-run-${runId.toLowerCase()}`;
+/** Internal network of a run with restricted egress (SPEC §17.26). */
+export const runNetworkName = (runId: string) => `vibem-net-${runId.toLowerCase()}`;
+/** Where the egress proxy script is placed in the sidecar. */
+const EGRESS_SCRIPT_PATH = '/opt/vibem-egress/proxy.mjs';
+/** Label marking the egress sidecar of a run. */
+export const EGRESS_ROLE_LABEL = 'vibem.role';
 
 export interface DockerRuntimeOptions {
   engine?: DockerEngine;
@@ -31,6 +38,10 @@ export interface DockerRuntimeOptions {
   defaultLimits?: { memoryMb: number; cpus: number; pids: number };
   /** Owner of `files` written into the container (default 1000:1000). */
   filesOwner?: { uid: number; gid: number };
+  /** Image of the egress sidecar (needs `node` ≥ 22 on PATH; default: the run's image). */
+  egressImage?: string;
+  /** How long to wait for the egress sidecar to listen (default 15 s). */
+  egressReadyMs?: number;
 }
 
 const MB = 1024 * 1024;
@@ -53,7 +64,7 @@ export class DockerRuntime implements Runtime {
   /** The Engine API body of `POST /containers/create` for a spec (exported for tests). */
   createBody(spec: RuntimeSpec): Record<string, unknown> {
     if (!spec.image) throw new Error('docker runtime needs spec.image');
-    const network = spec.network ?? 'bridge';
+    const network = spec.egress ? runNetworkName(spec.runId) : (spec.network ?? 'bridge');
     if (network === 'host') throw new Error('runs never use the host network');
     const d = this.opts.defaultLimits ?? { memoryMb: 2048, cpus: 2, pids: 1024 };
     const memory = Math.round((spec.limits?.memoryMb ?? d.memoryMb) * MB);
@@ -100,12 +111,103 @@ export class DockerRuntime implements Runtime {
     const name = runContainerName(spec.runId);
     // A leftover container of the same run (crashed node) is replaced.
     await this.engine.json('DELETE', `/containers/${name}?force=1`).catch(ignoreNotFound);
-    const created = await this.engine.json<{ Id: string }>(
-      'POST',
-      `/containers/create?name=${encodeURIComponent(name)}`,
-      this.createBody(spec),
-    );
-    const id = created.Id;
+    if (spec.egress) await this.startEgress(spec);
+    let created: { Id: string };
+    try {
+      created = await this.engine.json<{ Id: string }>(
+        'POST',
+        `/containers/create?name=${encodeURIComponent(name)}`,
+        this.createBody(spec),
+      );
+    } catch (err) {
+      if (spec.egress) await this.removeEgress(spec.runId);
+      throw err;
+    }
+    return this.startCreated(spec, created.Id);
+  }
+
+  /**
+   * Restricted egress (SPEC §17.26): an internal network for the run (no route out) and the egress sidecar on it and
+   * on the default bridge. Resolves once the proxy listens.
+   */
+  private async startEgress(spec: RuntimeSpec): Promise<void> {
+    const egress = spec.egress!;
+    const net = runNetworkName(spec.runId);
+    const sidecar = egressHost(spec.runId);
+    await this.removeEgress(spec.runId);
+    const labels = {
+      [RUN_LABELS.managed]: 'true',
+      [RUN_LABELS.kind]: 'run',
+      [RUN_LABELS.run]: spec.runId,
+      [RUN_LABELS.createdBy]: 'system',
+      ...(spec.labels?.[RUN_LABELS.project] ? { [RUN_LABELS.project]: spec.labels[RUN_LABELS.project] } : {}),
+      [EGRESS_ROLE_LABEL]: 'egress',
+    };
+    try {
+      await this.engine.json('POST', '/networks/create', {
+        Name: net,
+        Driver: 'bridge',
+        Internal: true,
+        CheckDuplicate: true,
+        Labels: labels,
+      });
+      const image = this.opts.egressImage ?? spec.image;
+      if (!image) throw new Error('docker runtime needs an egress image');
+      const { Id: id } = await this.engine.json<{ Id: string }>(
+        'POST',
+        `/containers/create?name=${encodeURIComponent(sidecar)}`,
+        {
+          Image: image,
+          Entrypoint: ['node'],
+          Cmd: [EGRESS_SCRIPT_PATH],
+          Env: [
+            `VIBEM_EGRESS_ALLOW=${JSON.stringify(egress.allow)}`,
+            `VIBEM_EGRESS_FORWARDS=${JSON.stringify(egress.forwards ?? [])}`,
+          ],
+          User: '1000:1000',
+          WorkingDir: '/tmp',
+          Labels: labels,
+          HostConfig: {
+            Memory: 128 * MB,
+            MemorySwap: 128 * MB,
+            NanoCpus: 0.5e9,
+            PidsLimit: 64,
+            NetworkMode: net,
+            Init: true,
+            SecurityOpt: ['no-new-privileges'],
+            RestartPolicy: { Name: 'no' },
+          },
+        },
+      );
+      await this.engine.putArchive(
+        id,
+        '/',
+        tarFiles({ [EGRESS_SCRIPT_PATH]: EGRESS_PROXY_SCRIPT }, { uid: 0, gid: 0 }),
+      );
+      await this.engine.json('POST', '/networks/bridge/connect', { Container: id });
+      await this.engine.json('POST', `/containers/${id}/start`);
+      const deadline = Date.now() + (this.opts.egressReadyMs ?? 15_000);
+      for (;;) {
+        const logs = await this.engine.logs(id);
+        if (logs.includes('"kind":"ready"')) break;
+        const state = await this.engine.json<{ State?: { Running?: boolean } }>('GET', `/containers/${id}/json`);
+        if (!state.State?.Running) throw new Error(`egress proxy exited: ${logs.trim().slice(-500)}`);
+        if (Date.now() > deadline) throw new Error('egress proxy did not start in time');
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    } catch (err) {
+      await this.removeEgress(spec.runId);
+      throw err;
+    }
+  }
+
+  /** Removes a run's egress sidecar and internal network (missing ones are fine). */
+  async removeEgress(runId: string): Promise<void> {
+    await this.engine.json('DELETE', `/containers/${egressHost(runId)}?force=1`).catch(() => undefined);
+    await this.engine.json('DELETE', `/networks/${runNetworkName(runId)}`).catch(() => undefined);
+  }
+
+  private async startCreated(spec: RuntimeSpec, id: string): Promise<RuntimeHandle> {
     try {
       if (spec.files && Object.keys(spec.files).length > 0) {
         await this.engine.putArchive(id, '/', tarFiles(spec.files, this.opts.filesOwner ?? {}));
@@ -119,14 +221,15 @@ export class DockerRuntime implements Runtime {
       stream.on('error', () => lines.end());
       await this.engine.json('POST', `/containers/${id}/start`);
       if (spec.stdin !== undefined) stream.end(spec.stdin);
-      return this.handle(id, lines);
+      return this.handle(id, lines, spec.egress ? spec.runId : undefined);
     } catch (err) {
       await this.engine.json('DELETE', `/containers/${id}?force=1`).catch(() => undefined);
+      if (spec.egress) await this.removeEgress(spec.runId);
       throw err;
     }
   }
 
-  private handle(id: string, lines: PassThrough): RuntimeHandle {
+  private handle(id: string, lines: PassThrough, egressRunId?: string): RuntimeHandle {
     let killedByUs = false;
     let signal: string | undefined;
     const done = (async (): Promise<RuntimeExit> => {
@@ -142,6 +245,7 @@ export class DockerRuntime implements Runtime {
         ...(state?.State?.OOMKilled ? { oom: true } : {}),
       };
       await this.engine.json('DELETE', `/containers/${id}?force=1`).catch(() => undefined);
+      if (egressRunId) await this.removeEgress(egressRunId);
       return exit;
     })();
     const engine = this.engine;
@@ -189,6 +293,18 @@ export class DockerRuntime implements Runtime {
       (c) => c.labels[RUN_LABELS.kind] === 'run' && (!c.runId || !activeRunIds.has(c.runId)),
     );
     for (const c of orphans) await this.engine.json('DELETE', `/containers/${c.id}?force=1`).catch(ignoreNotFound);
+    // Internal networks of restricted-egress runs (their sidecars are removed above).
+    const filters = encodeURIComponent(
+      JSON.stringify({ label: [`${RUN_LABELS.managed}=true`, `${EGRESS_ROLE_LABEL}=egress`] }),
+    );
+    const nets = await this.engine.json<{ Id: string; Labels?: Record<string, string> | null }[]>(
+      'GET',
+      `/networks?filters=${filters}`,
+    );
+    for (const n of nets) {
+      const run = n.Labels?.[RUN_LABELS.run];
+      if (!run || !activeRunIds.has(run)) await this.engine.json('DELETE', `/networks/${n.Id}`).catch(() => undefined);
+    }
     return orphans;
   }
 }

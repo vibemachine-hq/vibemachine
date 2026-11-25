@@ -10,6 +10,12 @@ export type Effort = (typeof EFFORTS)[number];
 /** What happens when a run hits a usage limit (SPEC §6.4). */
 export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
 export const NOTIFICATION_CHANNELS = ['webpush', 'telegram'] as const;
+/** Run network policy (SPEC §17.26): `full` internet, `allowlist` (+ required endpoints), `none` (required only). */
+export const NETWORK_POLICIES = ['full', 'allowlist', 'none'] as const;
+export type NetworkPolicy = (typeof NETWORK_POLICIES)[number];
+/** An allow rule: `example.com`, `*.example.com`, an IPv4 address or an IPv4 CIDR. */
+export const EGRESS_RULE =
+  /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$|^(?:\d{1,3}\.){3}\d{1,3}(?:\/(?:[0-9]|[12][0-9]|3[0-2]))?$/;
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const TIME_RANGE = /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
@@ -79,6 +85,17 @@ function build() {
       pids: z.number().int().positive(),
     }),
     docker_in_run: obj({ enabled: z.boolean(), mem_limit_mb: z.number().int().min(256) }),
+    network: byMode(
+      obj({
+        policy: z.enum(NETWORK_POLICIES),
+        allow: z.array(
+          z
+            .string()
+            .max(253)
+            .regex(EGRESS_RULE, 'expected a host name, *.domain, IPv4 address or IPv4 CIDR (lower case)'),
+        ),
+      }),
+    ),
     /** MCP catalog names enabled per mode. */
     mcp: byMode(z.array(z.string().min(1))),
     /** Gated actions that need owner approval. */
@@ -159,6 +176,19 @@ export type DeepPartial<T> = T extends readonly unknown[]
     : T;
 
 /** Defaults from SPEC §5. Every layer is merged on top of these. */
+/** Package registries and code hosts a typical `allowlist` run needs (the owner edits the list per mode). */
+export const DEFAULT_EGRESS_ALLOW: string[] = [
+  'registry.npmjs.org',
+  'registry.yarnpkg.com',
+  'pypi.org',
+  'files.pythonhosted.org',
+  'github.com',
+  'codeload.github.com',
+  'objects.githubusercontent.com',
+  'raw.githubusercontent.com',
+  'deb.debian.org',
+];
+
 export const DEFAULT_CONFIG: Config = {
   modes: {
     dev: { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', max_run_minutes: 120 },
@@ -183,6 +213,11 @@ export const DEFAULT_CONFIG: Config = {
   },
   resources: { mem_limit_mb: 3072, cpus: 2, pids: 1024 },
   docker_in_run: { enabled: false, mem_limit_mb: 2048 },
+  network: {
+    dev: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
+    test: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
+    merge: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
+  },
   mcp: { dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] },
   gates: ['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write'],
   context: { dynamic_budget_tokens: 6000 },
