@@ -152,6 +152,22 @@ describe('CodexAdapter.parse', () => {
     expect(ofKind(events, 'result')[0]).toMatchObject({ ok: false });
   });
 
+  it('recorded 401 without a usable login (task 293): the final error is an auth failure, reconnects are not', () => {
+    const events = parseAll(fixture('recorded-401'));
+    expect(events.map((e) => e.kind)).toEqual(['session', 'error', 'error', 'result']);
+    expect(ofKind(events, 'error').map((e) => e.reason)).toEqual(['auth', 'auth']);
+    expect(ofKind(events, 'error')[0]!.message).toMatch(/^unexpected status 401 Unauthorized/);
+    expect(ofKind(events, 'result')[0]).toMatchObject({ ok: false });
+    // A 401 in the agent's own text is not a login failure.
+    const prose = adapter.parse(
+      JSON.stringify({
+        type: 'item.completed',
+        item: { type: 'agent_message', text: 'The API answered 401 Unauthorized, so I added the header.' },
+      }),
+    );
+    expect(prose).toEqual([{ kind: 'text', text: 'The API answered 401 Unauthorized, so I added the header.' }]);
+  });
+
   it('credit/quota errors are credits limits; junk is ignored', () => {
     expect(
       adapter.parse(

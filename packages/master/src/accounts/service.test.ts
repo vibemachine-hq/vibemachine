@@ -1,5 +1,8 @@
 // Account registry (task 41): credential rules, selection, session env, state from transcripts.
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CodexAdapter } from '@vibem/agent-adapters';
 import type { Project, Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
@@ -190,6 +193,26 @@ describe('AccountService.syncNodeLogins (heartbeat accounts)', () => {
 });
 
 describe('AccountService node-login state (task 215)', () => {
+  it("the recorded Codex '401 Unauthorized' stream refuses the node login with one inbox item (task 293)", () => {
+    const pi = node('pi');
+    const codex = svc.create({ provider: 'codex', name: 'codex-mock', kind: 'subscription' }, 'owner');
+    mdb.repos.accounts.update(codex.id, { nodes: [pi.id] });
+    const run = { ...runOf(codex.id), node_id: pi.id };
+    const adapter = new CodexAdapter();
+    const lines = readFileSync(
+      join(import.meta.dirname, '..', '..', '..', 'agent-adapters', 'test', 'fixtures', 'codex', 'recorded-401.jsonl'),
+      'utf8',
+    ).split('\n');
+    for (const ev of lines.flatMap((l) => adapter.parse(l))) svc.observe(run, ev);
+    expect(svc.load(codex.id).node_states[pi.id]).toMatchObject({
+      state: 'invalid',
+      reason: expect.stringMatching(/^unexpected status 401 Unauthorized/),
+    });
+    expect(mdb.repos.inbox.list({}).filter((i) => i.title === 'Re-login account codex-mock on node pi')).toHaveLength(
+      1,
+    );
+  });
+
   it('an auth failure refuses only that node; placement uses other nodes; re-login on the node resets it', () => {
     const pi = node('pi');
     const x86 = node('x86');

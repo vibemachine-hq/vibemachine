@@ -114,7 +114,7 @@ function zonedToUtc(y: number, mo: number, d: number, h: number, mi: number, zon
  * Like `limitFromText`, call it only on error messages. Transient "Reconnecting… (401)" lines do not count.
  */
 export function isAuthFailure(text: string): boolean {
-  return /refresh token (?:was |has been )?already (?:been )?used|could not be refreshed|invalid_grant|authentication_error|authentication_failed|invalid (?:x-)?api[ -]?key|incorrect api key|oauth token (?:has )?expired|token_expired|not logged in|please (?:run \/login|log ?in|sign in again)/i.test(
+  return /refresh token (?:was |has been )?already (?:been )?used|could not be refreshed|invalid_grant|authentication_error|authentication_failed|invalid (?:x-)?api[ -]?key|incorrect api key|oauth token (?:has )?expired|token_expired|not logged in|please (?:run \/login|log ?in|sign in again)|unexpected status 401\b|\b401 Unauthorized\b/i.test(
     text,
   );
 }

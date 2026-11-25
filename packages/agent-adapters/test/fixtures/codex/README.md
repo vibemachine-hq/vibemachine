@@ -11,3 +11,8 @@
   account dir `codex-pi` from the owner's device login, task 229): the agent runs `cat note.txt` and answers `mango`;
   `exec resume <thread>` answers `MANGO`. Real usage carries `cache_write_input_tokens`. The CLI refuses
   `model_reasoning_effort="minimal"` (`none`, `low`…`max`, larger models `ultra`).
+- `recorded-401.jsonl` — **recorded** 2026-11-25 (task 293) with codex-cli 0.172.0 on the host, `CODEX_HOME` with a
+  fake `auth.json` (tokens `mock`, no id_token — what the mock device login writes): WebSocket reconnects, a fallback
+  error item, HTTPS reconnects, then a final `error` + `turn.failed` `unexpected status 401 Unauthorized: Missing
+  bearer or basic authentication in header`. No credentials involved.
+
