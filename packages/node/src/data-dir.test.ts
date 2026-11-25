@@ -19,7 +19,7 @@ beforeEach(async () => {
   tmp = await mkdtemp(join(tmpdir(), 'vibem-data-'));
   hostHome = join(tmp, 'home');
   await mkdir(join(hostHome, '.claude'), { recursive: true });
-  data = new NodeDataDir(join(tmp, 'data'), { hostHome });
+  data = new NodeDataDir(join(tmp, 'data'), { homes: [hostHome] });
   await data.init();
 });
 afterEach(async () => {
@@ -27,6 +27,9 @@ afterEach(async () => {
 });
 
 const mode = async (p: string) => (await stat(p)).mode & 0o777;
+/** A lease of the account for `holder` (task 243: sessions mount accounts only with one). */
+const lease = (accountId: string, holder = `run-${accountId}`) =>
+  new AccountLocks(data.path('locks')).acquire(accountId, holder);
 
 describe('NodeDataDir layout (task 210)', () => {
   it('creates every part; accounts and locks are private', async () => {
@@ -65,7 +68,7 @@ describe('session mounts', () => {
   it('puts data-dir tools first on PATH and mounts the account read-write with the provider variable', async () => {
     await mkdir(join(await data.toolVersionDir('codex', '0.50.0'), 'bin'), { recursive: true });
     await data.activateTool('codex', '0.50.0');
-    const s = await data.sessionData({ accountId: 'ACC1', provider: 'codex' });
+    const s = await data.sessionData({ account: await lease('ACC1'), provider: 'codex' });
     expect(s.env).toEqual({
       PATH: `${SESSION_PATHS.tools}/codex/current/bin:${DEFAULT_SESSION_PATH}`,
       CODEX_HOME: '/vibem/account/codex',
@@ -74,7 +77,7 @@ describe('session mounts', () => {
     expect(s.mounts).toContainEqual({ source: data.path('tools'), target: '/vibem/tools', readonly: true });
     expect(s.mounts.find((m) => m.target === '/vibem/cache')?.readonly).toBe(false);
     expect(await mode(join(data.accountDir('ACC1'), 'codex'))).toBe(0o700);
-    const claude = await data.sessionData({ accountId: 'ACC2', provider: 'claude' });
+    const claude = await data.sessionData({ account: await lease('ACC2'), provider: 'claude' });
     expect(claude.env.CLAUDE_CONFIG_DIR).toBe('/vibem/account/claude');
     expect((await data.sessionData()).mounts.some((m) => m.target === SESSION_PATHS.account)).toBe(false);
   });
@@ -85,13 +88,48 @@ describe('session mounts', () => {
     expect(() => data.assertNotHostLogin(hostHome)).toThrow(/host's own/);
     expect(() => data.assertNotHostLogin(join(hostHome, 'projects'))).not.toThrow();
     // A data dir inside the host home is fine as long as it is not a login dir.
-    const inHome = new NodeDataDir(join(hostHome, '.local', 'share', 'vibemachine', 'node'), { hostHome });
+    const inHome = new NodeDataDir(join(hostHome, '.local', 'share', 'vibemachine', 'node'), { homes: [hostHome] });
     await inHome.init();
-    await expect(inHome.sessionData({ accountId: 'A', provider: 'claude' })).resolves.toBeDefined();
+    const a = await new AccountLocks(inHome.path('locks')).acquire('A', 'run-a');
+    await expect(inHome.sessionData({ account: a, provider: 'claude' })).resolves.toBeDefined();
     // A data dir that *is* the host's login dir is refused.
-    const bad = new NodeDataDir(join(hostHome, '.claude', 'vibem'), { hostHome });
+    const bad = new NodeDataDir(join(hostHome, '.claude', 'vibem'), { homes: [hostHome] });
     await bad.init();
     await expect(bad.sessionData()).rejects.toThrow(/refusing to mount/);
+  });
+});
+
+describe('host login protection (task 243)', () => {
+  it('resolves symlinks: a data dir that links into a login dir is refused', async () => {
+    await mkdir(join(hostHome, '.codex'), { recursive: true });
+    await symlink(join(hostHome, '.codex'), join(tmp, 'innocent'));
+    expect(() => data.assertNotHostLogin(join(tmp, 'innocent'))).toThrow(/\.codex/);
+    expect(() => data.assertNotHostLogin(join(tmp, 'innocent', 'auth.json'))).toThrow(/\.codex/);
+    // A symlinked home is resolved too.
+    await symlink(hostHome, join(tmp, 'home-link'));
+    const viaLink = new NodeDataDir(join(tmp, 'd2'), { homes: [join(tmp, 'home-link')] });
+    expect(() => viaLink.assertNotHostLogin(join(hostHome, '.claude'))).toThrow(/\.claude/);
+  });
+
+  it("checks every home it knows, not only the node user's (root, passwd)", async () => {
+    const other = join(tmp, 'other-user');
+    const d = new NodeDataDir(join(tmp, 'd3'), { homes: [hostHome, other] });
+    expect(() => d.assertNotHostLogin(join(other, '.claude'))).toThrow(/\.claude/);
+    // The default list includes /root and the passwd homes.
+    const dflt = new NodeDataDir(join(tmp, 'd4'), { hostHome });
+    expect(() => dflt.assertNotHostLogin('/root/.codex')).toThrow(/\.codex/);
+  });
+
+  it('mounts an account only with a live lease of this process', async () => {
+    const locks = new AccountLocks(data.path('locks'));
+    const l = await locks.acquire('ACC9', 'run-9');
+    await expect(data.sessionData({ account: l, provider: 'codex' })).resolves.toBeDefined();
+    await l.release();
+    await expect(data.sessionData({ account: l, provider: 'codex' })).rejects.toThrow(/not locked by this session/);
+    // Taken over by another holder: the old lease is dead.
+    const l2 = await locks.acquire('ACC9', 'run-10');
+    await expect(data.sessionData({ account: l, provider: 'codex' })).rejects.toThrow(/not locked/);
+    await expect(data.sessionData({ account: l2, provider: 'codex' })).resolves.toBeDefined();
   });
 });
 

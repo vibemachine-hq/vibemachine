@@ -5,7 +5,7 @@
  * master restart or network gap loses nothing, and the master's seq check makes the replay idempotent. A closed run
  * whose entries are all acknowledged is deleted from the spool.
  */
-import { appendFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { TRANSCRIPT_LINE_MAX, type TranscriptEntry } from '@vibem/shared';
 
@@ -42,6 +42,11 @@ export class TranscriptSpool {
 
   private async readDisk(): Promise<void> {
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    // Spool files hold unredacted provider output: a pre-existing dir is tightened, files are written 0600 (G13).
+    await chmod(this.dir, 0o700);
+    for (const name of await readdir(this.dir)) {
+      if (/\.(?:jsonl|ack|closed)$/.test(name)) await chmod(join(this.dir, name), 0o600).catch(() => undefined);
+    }
     for (const name of await readdir(this.dir)) {
       const m = /^([0-9A-Z]{26})\.jsonl$/.exec(name);
       if (!m) continue;
@@ -80,7 +85,9 @@ export class TranscriptSpool {
       events: events.slice(0, 64).map((e) => ({ ...e })),
     };
     run.pending.push(entry);
-    await this.enqueue(runId, () => appendFile(join(this.dir, `${runId}.jsonl`), `${JSON.stringify(entry)}\n`));
+    await this.enqueue(runId, () =>
+      appendFile(join(this.dir, `${runId}.jsonl`), `${JSON.stringify(entry)}\n`, { mode: 0o600 }),
+    );
     return entry;
   }
 
@@ -94,7 +101,7 @@ export class TranscriptSpool {
       await this.enqueue(runId, () => this.drop(runId));
       return;
     }
-    await this.enqueue(runId, () => writeFile(join(this.dir, `${runId}.ack`), `${run.acked}\n`));
+    await this.enqueue(runId, () => writeFile(join(this.dir, `${runId}.ack`), `${run.acked}\n`, { mode: 0o600 }));
   }
 
   /** No more output for the run; its files go once the master acknowledged everything. */
@@ -103,7 +110,7 @@ export class TranscriptSpool {
     const run = this.run(runId);
     run.closed = true;
     if (run.pending.length === 0) await this.enqueue(runId, () => this.drop(runId));
-    else await this.enqueue(runId, () => writeFile(join(this.dir, `${runId}.closed`), ''));
+    else await this.enqueue(runId, () => writeFile(join(this.dir, `${runId}.closed`), '', { mode: 0o600 }));
   }
 
   /** Unacknowledged entries per run, oldest first (for the replay after a reconnect). */

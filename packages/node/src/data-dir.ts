@@ -16,7 +16,7 @@
  * their credentials through `CLAUDE_CONFIG_DIR` / `CODEX_HOME`. The host user's own `~/.claude` / `~/.codex` are never
  * mounted ({@link assertNotHostLogin}).
  */
-import { constants } from 'node:fs';
+import { constants, readFileSync, realpathSync } from 'node:fs';
 import { chmod, cp, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, symlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
@@ -59,10 +59,37 @@ export function nodeDataDirPath(
 }
 
 export interface SessionDataInput {
-  /** Account whose credentials the session uses (mounted read-write; hold its lock first). */
-  accountId?: string;
+  /**
+   * Lease of the account whose credentials the session uses (mounted read-write). Only {@link AccountLocks.acquire}
+   * hands out leases, so a caller cannot mount an account without holding its single-writer lock (task 243, G12).
+   */
+  account?: AccountLease;
   provider?: ProviderName;
 }
+
+/** Proof that this process holds an account's single-writer lock (from {@link AccountLocks.acquire}). */
+export class AccountLease {
+  /** @internal */
+  constructor(
+    readonly accountId: string,
+    readonly holder: string,
+    private readonly locks: AccountLocks,
+    token: symbol,
+  ) {
+    if (token !== LEASE_TOKEN) throw new Error('account leases come from AccountLocks.acquire');
+  }
+
+  /** Whether the lock file still names this holder and process (not released, not taken over). */
+  held(): Promise<boolean> {
+    return this.locks.holds(this.accountId, this.holder);
+  }
+
+  release(): Promise<void> {
+    return this.locks.release(this.accountId, this.holder);
+  }
+}
+
+const LEASE_TOKEN = Symbol('account lease');
 
 export interface SessionData {
   mounts: RuntimeMount[];
@@ -72,11 +99,13 @@ export interface SessionData {
 
 export class NodeDataDir {
   readonly root: string;
-  private readonly hostHome: string;
+  /** Home directories whose login dirs are never mounted (the node user's, root's and every passwd home). */
+  private readonly hostHomes: string[];
 
-  constructor(root: string, opts: { hostHome?: string } = {}) {
+  constructor(root: string, opts: { hostHome?: string; homes?: readonly string[] } = {}) {
     this.root = resolve(root);
-    this.hostHome = resolve(opts.hostHome ?? homedir());
+    const homes = opts.homes ?? [opts.hostHome ?? homedir(), '/root', ...passwdHomes()];
+    this.hostHomes = [...new Set(homes.filter(Boolean).flatMap((h) => [resolve(h), real(resolve(h))]))];
   }
 
   /** Creates the layout (idempotent); credential and lock dirs are 0700. */
@@ -185,11 +214,15 @@ export class NodeDataDir {
     ];
     const bins = (await this.tools()).map((t) => `${SESSION_PATHS.tools}/${t.name}/current/bin`);
     const env: Record<string, string> = { PATH: [...bins, DEFAULT_SESSION_PATH].join(':') };
-    if (input.accountId) {
+    if (input.account) {
       if (!input.provider) throw new Error('provider is required with an account');
-      await this.providerDir(input.accountId, input.provider);
+      const { accountId } = input.account;
+      if (!(await input.account.held())) {
+        throw new Error(`account ${accountId} is not locked by this session; acquire it first (SPEC §17.30)`);
+      }
+      await this.providerDir(accountId, input.provider);
       // Explicitly writable: the runtime mounts read-only unless told otherwise.
-      mounts.push({ source: this.accountDir(input.accountId), target: SESSION_PATHS.account, readonly: false });
+      mounts.push({ source: this.accountDir(accountId), target: SESSION_PATHS.account, readonly: false });
       const dir = `${SESSION_PATHS.account}/${input.provider}`;
       if (input.provider === 'claude') env.CLAUDE_CONFIG_DIR = dir;
       else env.CODEX_HOME = dir;
@@ -198,15 +231,47 @@ export class NodeDataDir {
     return { mounts, env };
   }
 
-  /** Refuses a mount source that is (or contains, or lies inside) the host user's own `~/.claude` / `~/.codex`. */
+  /**
+   * Refuses a mount source that is (or contains, or lies inside) a host user's own `~/.claude` / `~/.codex` — any
+   * user's home (passwd, root, the node user), with symlinks resolved on both sides (task 243, G11).
+   */
   assertNotHostLogin(source: string): void {
-    const src = resolve(source);
-    for (const name of ['.claude', '.codex', '.claude.json']) {
-      const host = join(this.hostHome, name);
-      if (src === host || isInside(src, host) || isInside(host, src)) {
-        throw new Error(`refusing to mount ${source}: it contains the host's own ${name} (SPEC §17.30)`);
+    const srcs = [...new Set([resolve(source), real(resolve(source))])];
+    for (const home of this.hostHomes) {
+      for (const name of ['.claude', '.codex', '.claude.json']) {
+        const login = join(home, name);
+        const logins = [...new Set([login, real(login)])];
+        for (const src of srcs) {
+          for (const host of logins) {
+            if (src === host || isInside(src, host) || isInside(host, src)) {
+              throw new Error(`refusing to mount ${source}: it contains the host's own ${name} (SPEC §17.30)`);
+            }
+          }
+        }
       }
     }
+  }
+}
+
+/** `realpath` of an existing path (deepest existing ancestor + the rest for a missing one). */
+function real(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    const parent = resolve(p, '..');
+    return parent === p ? p : join(real(parent), relative(parent, p));
+  }
+}
+
+/** Home directories of the accounts in /etc/passwd (system accounts with `/`, `/nonexistent`… are skipped). */
+function passwdHomes(file = '/etc/passwd'): string[] {
+  try {
+    return readFileSync(file, 'utf8')
+      .split('\n')
+      .map((l) => l.split(':')[5] ?? '')
+      .filter((h) => h.startsWith('/') && h !== '/' && !/^\/(?:nonexistent|dev\/null|bin|sbin|usr\/sbin)$/.test(h));
+  } catch {
+    return [];
   }
 }
 
@@ -292,7 +357,11 @@ export class AccountLocks {
    * Waits until the account is free and takes it; rejects after `timeoutMs` (the caller then picks another account
    * or keeps the run queued). Waiters of this process are served in order.
    */
-  async acquire(accountId: string, holder: string, opts: { timeoutMs?: number; signal?: AbortSignal } = {}) {
+  async acquire(
+    accountId: string,
+    holder: string,
+    opts: { timeoutMs?: number; signal?: AbortSignal } = {},
+  ): Promise<AccountLease> {
     const deadline = Date.now() + (opts.timeoutMs ?? 0);
     const prev = this.waiters.get(accountId) ?? Promise.resolve();
     const mine = prev
@@ -314,6 +383,13 @@ export class AccountLocks {
     } finally {
       if (this.waiters.get(accountId) === mine) this.waiters.delete(accountId);
     }
+    return new AccountLease(accountId, holder, this, LEASE_TOKEN);
+  }
+
+  /** Whether `holder` of this process holds the account's lock right now. */
+  async holds(accountId: string, holder: string): Promise<boolean> {
+    const cur = await this.read(accountId);
+    return cur !== undefined && cur.holder === holder && cur.pid === this.pid;
   }
 
   /** Releases the lock if `holder` has it. */

@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AccountLocks, NodeDataDir } from '../src/data-dir.js';
+import { AccountLocks, NodeDataDir, type AccountLease } from '../src/data-dir.js';
 import { DockerRuntime } from '../src/docker/runtime.js';
 
 const enabled = process.env.VIBEM_IT_DOCKER === '1';
@@ -36,8 +36,18 @@ afterAll(async () => {
   await rm(tmp, { recursive: true, force: true });
 });
 
-async function session(n: string, script: string) {
-  const s = await data.sessionData({ accountId: 'ACCIT', provider: 'claude' });
+/** Runs one session with the account; takes the account lock for it unless the caller holds one (`lease`). */
+async function session(n: string, script: string, lease?: AccountLease) {
+  const own = lease ?? (await new AccountLocks(data.path('locks')).acquire('ACCIT', `session-${n}`));
+  try {
+    return await sessionWith(n, script, own);
+  } finally {
+    if (!lease) await own.release();
+  }
+}
+
+async function sessionWith(n: string, script: string, lease: AccountLease) {
+  const s = await data.sessionData({ account: lease, provider: 'claude' });
   const h = await rt.start({
     runId: runId(n),
     image: 'alpine:latest',
@@ -82,10 +92,10 @@ describe.skipIf(!enabled)('node data directory in a real container (task 210)', 
     const locks = new AccountLocks(data.path('locks'), { pollMs: 50 });
     const order: string[] = [];
     const run = async (n: string, holder: string) => {
-      await locks.acquire('ACCIT', holder, { timeoutMs: 60_000 });
+      const lease = await locks.acquire('ACCIT', holder, { timeoutMs: 60_000 });
       try {
         order.push(`start ${holder}`);
-        await session(n, 'sleep 1');
+        await session(n, 'sleep 1', lease);
         order.push(`end ${holder}`);
       } finally {
         await locks.release('ACCIT', holder);

@@ -1,5 +1,5 @@
 // Node transcript spool (task 39): seqs, ack trimming, persistence across node restarts, cleanup of closed runs.
-import { appendFile, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { appendFile, chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -15,6 +15,25 @@ afterEach(async () => {
 });
 
 describe('TranscriptSpool', () => {
+  it('keeps the spool private regardless of umask and pre-existing modes (task 243)', async () => {
+    await chmod(dir, 0o755);
+    await writeFile(join(dir, `${RUN}.jsonl`), '', { mode: 0o644 });
+    const old = process.umask(0o022);
+    try {
+      const spool = new TranscriptSpool(dir);
+      await spool.append(RUN, 'secret output', []);
+      await spool.ack(RUN, 1);
+      const other = '01JABCDEFGHJKMNPQRSTVWXYZ1';
+      await spool.append(other, 'x', []);
+      await spool.close(other);
+    } finally {
+      process.umask(old);
+    }
+    const mode = async (p: string) => (await stat(p)).mode & 0o777;
+    expect(await mode(dir)).toBe(0o700);
+    for (const f of await readdir(dir)) expect(await mode(join(dir, f)), f).toBe(0o600);
+  });
+
   it('assigns consecutive seqs, keeps unacknowledged entries and trims on ack', async () => {
     const spool = new TranscriptSpool(dir, () => new Date('2026-11-25T10:00:00Z'));
     for (let i = 1; i <= 3; i++) await spool.append(RUN, `l${i}`, [{ kind: 'text', text: `t${i}` }]);

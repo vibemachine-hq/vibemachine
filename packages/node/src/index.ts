@@ -10,6 +10,7 @@ export { nodeHello } from './hello.js';
 export { TranscriptSpool } from './spool.js';
 export {
   AccountBusyError,
+  AccountLease,
   AccountLocks,
   DEFAULT_SESSION_PATH,
   NODE_DATA_SUBDIRS,

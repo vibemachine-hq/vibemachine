@@ -351,16 +351,14 @@ session). Ordered by priority.
   (`packages/agent-adapters/test/fixtures/`) and future recordings (§17.31 record & replay) are not scanned for
   tokens; incident 209 came from a recording. Fix idea: a gate step that runs the `Redactor` patterns (and a
   JWT/hex-token heuristic) over fixtures and staged files.
-- **G11 `assertNotHostLogin` is path-based only (low).** It uses `path.resolve`, not `realpath`, and checks only the
-  node user's home (`os.homedir()`): a symlinked data/account dir pointing into `~/.codex`, or another user's home
-  (e.g. `/home/agent` when the node runs as root), passes. Fix idea: `realpath` both sides and check all homes from
-  `/etc/passwd` (or at least `/root` and `SUDO_USER`'s).
-- **G12 Account lock is not enforced by the mount API (low until task 41).** `NodeDataDir.sessionData` mounts an
-  account rw without requiring an `AccountLocks` handle; a caller that forgets `acquire` reintroduces 209. Fix idea:
-  `sessionData` takes the lock handle (type-level enforcement) and the runtime refuses an account mount without it.
-- **G13 Spool files rely on the directory mode (low).** `TranscriptSpool` creates its dir with `mode: 0o700` (ignored when the
-  dir already exists) and writes files with the umask; spool files hold unredacted provider output. Fix idea:
-  `chmod 0700` the dir and write files `0600`, like task 231 for the master.
+- **G11 `assertNotHostLogin` was path-based only — fixed (task 243).** Mount sources and login dirs are compared
+  after `realpath` (symlinks into `~/.codex` are refused), against the node user's home, `/root` and every home in
+  `/etc/passwd`. Tests: `data-dir.test.ts` "host login protection (task 243)".
+- **G12 Account lock not enforced by the mount API — fixed (task 243).** `NodeDataDir.sessionData` takes an
+  `AccountLease` (only `AccountLocks.acquire` creates one) and re-checks that the lock file still names this holder and
+  process; a released or taken-over lease is refused. Test: 'mounts an account only with a live lease of this process'.
+- **G13 Spool files relied on the directory mode — fixed (task 243).** `TranscriptSpool` chmods its dir 0700 and its
+  files 0600 on load and writes new files 0600. Test: `spool.test.ts` 'keeps the spool private regardless of umask…'.
 
 ## 8. Maintenance
 
