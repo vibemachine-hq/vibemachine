@@ -25,8 +25,16 @@ export const TASK_KEY_PATTERN = /^[A-Z][A-Z0-9]*-\d+$/;
 export const TaskKey = named('TaskKey', z.string().regex(TASK_KEY_PATTERN), 'Per-project task key, e.g. SM-123');
 export type TaskKey = z.infer<typeof TaskKey>;
 
-/** Task reference accepted in paths and links: ULID or task key. */
-export const TaskRef = z.union([Ulid, TaskKey]);
+/**
+ * Task reference accepted in paths and links: ULID or task key, case-insensitive on input and normalised to upper
+ * case (keys and ULIDs are stored upper-case; task 208).
+ */
+const TASK_REF_PATTERN = /^(?:[0-9A-HJKMNP-TV-Z]{26}|[A-Z][A-Z0-9]*-\d+)$/;
+export const TaskRef = named(
+  'TaskRef',
+  z.string().trim().toUpperCase().regex(TASK_REF_PATTERN, { error: 'expected a task key like ALP-1 or a task ULID' }),
+  'Task key (e.g. SM-123) or task ULID, case-insensitive',
+);
 export type TaskRef = z.infer<typeof TaskRef>;
 
 /** Arbitrary JSON object (config overrides, heartbeats, event payloads). */

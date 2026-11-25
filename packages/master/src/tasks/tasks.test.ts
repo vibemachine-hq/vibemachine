@@ -86,6 +86,22 @@ describe('tasks CRUD (task 19)', () => {
     expect(events()[0]?.data).toMatchObject({ task: { key: 'SM-1' } });
   });
 
+  it('accepts task refs in bodies case-insensitively; a bad ref names the format (task 208)', async () => {
+    const a = await add({ title: 'First' });
+    const b = await add({ title: 'Second', depends_on: ['sm-1'], parent_id: 'sm-1' });
+    expect(b).toMatchObject({ depends_on: [a.id], parent_id: a.id });
+    const c = await add({ title: 'Third' });
+    const patched = await call<Task>('PATCH', `/tasks/${c.key}`, { depends_on: [' sm-2 ', a.id.toLowerCase()] });
+    expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+    expect(patched.body.depends_on).toEqual([b.id, a.id]);
+    const bad = await call<{ error: { message: string; details?: unknown } }>('POST', '/projects/sync-music/tasks', {
+      title: 'x',
+      depends_on: ['not a key'],
+    });
+    expect(bad.status).toBe(400);
+    expect(JSON.stringify(bad.body)).toContain('expected a task key like ALP-1 or a task ULID');
+  });
+
   it('validates deps, parents, milestones, source and cycles', async () => {
     const other = mdb.repos.projects.create({ slug: 'other', name: 'Other' });
     const foreign = await add({ title: 'Foreign' }, owner, 'other');

@@ -36,7 +36,8 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
     agents. The typed client skips response validation for projected lists.
 - Creates return **201** with the object; deletes and fire-and-forget actions return
   **200** `{ok: true}`. Bodies whose fields are all optional may be omitted (the master treats a missing body as `{}`).
-- `:id` of a project accepts its ULID or slug; `:id` of a task accepts its ULID or key (`SM-123`).
+- `:id` of a project accepts its ULID or slug; `:id` of a task accepts its ULID or key (`SM-123`); task
+  references in paths and bodies (`depends_on`, `parent_id`, `ref_task`, `task_ids`) are case-insensitive (`sm-123`).
 - Auth: owner session cookie (web UI), trusted network, or `Authorization: Bearer <secret>` with an API token
   (secrets start with `vbm_`). A bearer header always takes precedence and is never widened; an unknown/expired token
   → 401. Scope not allowed → 403 `forbidden`; controller:<project> and run tokens reaching another project's object

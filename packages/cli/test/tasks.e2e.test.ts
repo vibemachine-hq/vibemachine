@@ -105,6 +105,14 @@ describe('vibem task', () => {
     // Bug 204: references print as keys, and keys are case-insensitive.
     expect(show.out).toContain(`depends on: ${k1}`);
     expect((await vibem(['task', 'show', k2.toLowerCase()])).out[0]).toBe(`task: ${k2} Second`);
+    // Bug 208: lower-case keys in --dep/--parent.
+    const k3 = keyOf(
+      (await vibem(['task', 'add', 'Third', '--dep', k1.toLowerCase(), '--parent', k2.toLowerCase()], { env })).out,
+    );
+    const third = (await vibem(['task', 'show', k3])).out;
+    expect(third).toContain(`depends on: ${k1}`);
+    expect(third).toContain(`parent: ${k2}`);
+    expect((await vibem(['task', 'rm', k3])).code).toBe(0);
     const shown = parse<Task>((await vibem(['task', 'show', k1, '--json'])).out);
     expect(shown.acceptance).toEqual(['works, really', 'tested']);
     expect((await vibem(['task', 'show', k1])).out).toContain('acceptance:');
