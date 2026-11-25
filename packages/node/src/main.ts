@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import { NodeAgent, type WebSocketFactory } from './agent.js';
 import { loadNodeConfig, nodeConfigPath, nodeSpoolDir, saveNodeConfig } from './config.js';
 import { TranscriptSpool } from './spool.js';
+import { NodeDataDir, nodeDataDirPath } from './data-dir.js';
 import { nodeHello } from './hello.js';
 import { JoinError, joinMaster } from './join.js';
 import { MetricsCollector } from './metrics.js';
@@ -83,6 +84,10 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       io.err(`vibem-node: no node config at ${configPath}; run \`vibem-node join\` first`);
       return 1;
     }
+    // Node data directory (SPEC §17.30, task 210): tools, accounts, configs; sessions mount it (task 42).
+    const dataDir = new NodeDataDir(nodeDataDirPath(io.env));
+    await dataDir.init();
+    io.err(`${new Date().toISOString()} data dir ${dataDir.root}`);
     const metrics = new MetricsCollector(
       io.env.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: io.env.VIBEM_NODE_ACCOUNTS_DIR } : {},
     );

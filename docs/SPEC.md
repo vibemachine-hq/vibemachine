@@ -888,6 +888,15 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   is mounted into **one session at a time** (single-writer lock in `locks/`), because OAuth CLIs rotate refresh tokens
   on use; a second session needing the same account waits or uses another account (§9). The host user's own
   `~/.claude` / `~/.codex` are never mounted.
+- Implemented (task 210, `packages/node/src/data-dir.ts`): the default location is `/var/lib/vibemachine/node` for
+  root and `~/.local/share/vibemachine/node` for a non-root node service (`VIBEM_NODE_DATA` overrides); the node
+  creates the layout at start. Sessions see `/vibem/tools` (ro; `tools/<name>/current/bin` first on `PATH`, `current`
+  is a relative symlink switched atomically), `/vibem/config`, `/vibem/skills`, `/vibem/mcp` (ro), `/vibem/cache` (rw)
+  and `/vibem/account` (rw, the account dir) with `CLAUDE_CONFIG_DIR=/vibem/account/claude` or
+  `CODEX_HOME=/vibem/account/codex` — env variables instead of `~` paths, so the session's uid/HOME does not matter.
+  Locks: `locks/<account>.lock` (O_EXCL, holder + node pid; a lock of a dead node process is stale and taken over),
+  `acquire` waits FIFO up to a timeout. A mount source that is, contains or lies inside the node user's `~/.claude`,
+  `~/.codex` or `~/.claude.json` is refused.
 - **Autonomous tool updates** (job `tool_update`): per tool a policy `auto | notify | manual` (default auto for
   claude/codex, notify for MCP servers) and a check interval (default daily). Update = install the new version into
   `tools/<name>/<new>/` → smoke test (`--version`, a no-cost self check; for MCP: start + list tools) → atomically switch

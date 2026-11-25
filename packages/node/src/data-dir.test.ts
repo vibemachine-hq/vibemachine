@@ -1,0 +1,145 @@
+import { mkdtemp, mkdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  AccountBusyError,
+  AccountLocks,
+  DEFAULT_SESSION_PATH,
+  NODE_DATA_SUBDIRS,
+  NodeDataDir,
+  nodeDataDirPath,
+  SESSION_PATHS,
+} from './data-dir.js';
+
+let tmp: string;
+let data: NodeDataDir;
+let hostHome: string;
+beforeEach(async () => {
+  tmp = await mkdtemp(join(tmpdir(), 'vibem-data-'));
+  hostHome = join(tmp, 'home');
+  await mkdir(join(hostHome, '.claude'), { recursive: true });
+  data = new NodeDataDir(join(tmp, 'data'), { hostHome });
+  await data.init();
+});
+afterEach(async () => {
+  await rm(tmp, { recursive: true, force: true });
+});
+
+const mode = async (p: string) => (await stat(p)).mode & 0o777;
+
+describe('NodeDataDir layout (task 210)', () => {
+  it('creates every part; accounts and locks are private', async () => {
+    for (const d of NODE_DATA_SUBDIRS) expect((await stat(data.path(d))).isDirectory(), d).toBe(true);
+    expect(await mode(data.path('accounts'))).toBe(0o700);
+    expect(await mode(data.path('locks'))).toBe(0o700);
+    await data.init(); // idempotent
+  });
+
+  it('resolves the default location from env and uid', () => {
+    expect(nodeDataDirPath({ VIBEM_NODE_DATA: '/srv/x' }, 1000)).toBe('/srv/x');
+    expect(nodeDataDirPath({}, 0)).toBe('/var/lib/vibemachine/node');
+    expect(nodeDataDirPath({ HOME: '/home/a' }, 1000)).toBe('/home/a/.local/share/vibemachine/node');
+  });
+});
+
+describe('versioned tools', () => {
+  it('installs versions side by side and switches `current` atomically with a relative link', async () => {
+    for (const v of ['2.1.0', '2.1.1']) {
+      const dir = await data.toolVersionDir('claude', v);
+      await mkdir(join(dir, 'bin'), { recursive: true });
+      await writeFile(join(dir, 'bin', 'claude'), `#!/bin/sh\necho ${v}\n`, { mode: 0o755 });
+    }
+    expect(await data.currentTool('claude')).toBeUndefined();
+    await data.activateTool('claude', '2.1.0');
+    await data.activateTool('claude', '2.1.1');
+    expect(await readlink(join(data.path('tools'), 'claude', 'current'))).toBe('2.1.1');
+    expect(await data.tools()).toEqual([{ name: 'claude', version: '2.1.1', versions: ['2.1.0', '2.1.1'] }]);
+    await expect(data.activateTool('claude', '9.9.9')).rejects.toThrow(/not installed/);
+    await expect(data.toolVersionDir('../x', '1')).rejects.toThrow(/invalid tool name/);
+    await expect(data.toolVersionDir('claude', 'current')).rejects.toThrow(/invalid tool version/);
+  });
+});
+
+describe('session mounts', () => {
+  it('puts data-dir tools first on PATH and mounts the account read-write with the provider variable', async () => {
+    await mkdir(join(await data.toolVersionDir('codex', '0.50.0'), 'bin'), { recursive: true });
+    await data.activateTool('codex', '0.50.0');
+    const s = await data.sessionData({ accountId: 'ACC1', provider: 'codex' });
+    expect(s.env).toEqual({
+      PATH: `${SESSION_PATHS.tools}/codex/current/bin:${DEFAULT_SESSION_PATH}`,
+      CODEX_HOME: '/vibem/account/codex',
+    });
+    expect(s.mounts).toContainEqual({ source: data.accountDir('ACC1'), target: '/vibem/account', readonly: false });
+    expect(s.mounts).toContainEqual({ source: data.path('tools'), target: '/vibem/tools', readonly: true });
+    expect(s.mounts.find((m) => m.target === '/vibem/cache')?.readonly).toBe(false);
+    expect(await mode(join(data.accountDir('ACC1'), 'codex'))).toBe(0o700);
+    const claude = await data.sessionData({ accountId: 'ACC2', provider: 'claude' });
+    expect(claude.env.CLAUDE_CONFIG_DIR).toBe('/vibem/account/claude');
+    expect((await data.sessionData()).mounts.some((m) => m.target === SESSION_PATHS.account)).toBe(false);
+  });
+
+  it("never mounts the host user's own ~/.claude or ~/.codex", async () => {
+    expect(() => data.assertNotHostLogin(join(hostHome, '.claude'))).toThrow(/host's own .claude/);
+    expect(() => data.assertNotHostLogin(join(hostHome, '.codex', 'auth.json'))).toThrow(/\.codex/);
+    expect(() => data.assertNotHostLogin(hostHome)).toThrow(/host's own/);
+    expect(() => data.assertNotHostLogin(join(hostHome, 'projects'))).not.toThrow();
+    // A data dir inside the host home is fine as long as it is not a login dir.
+    const inHome = new NodeDataDir(join(hostHome, '.local', 'share', 'vibemachine', 'node'), { hostHome });
+    await inHome.init();
+    await expect(inHome.sessionData({ accountId: 'A', provider: 'claude' })).resolves.toBeDefined();
+    // A data dir that *is* the host's login dir is refused.
+    const bad = new NodeDataDir(join(hostHome, '.claude', 'vibem'), { hostHome });
+    await bad.init();
+    await expect(bad.sessionData()).rejects.toThrow(/refusing to mount/);
+  });
+});
+
+describe('account import', () => {
+  it('copies a login once with private permissions and skips symlinks', async () => {
+    const src = join(tmp, 'login');
+    await mkdir(join(src, 'sub'), { recursive: true });
+    await writeFile(join(src, 'auth.json'), '{"tokens":"x"}', { mode: 0o644 });
+    await writeFile(join(src, 'sub', 'x'), 'y');
+    await symlink('/etc/passwd', join(src, 'leak'));
+    await data.importAccount('ACC1', 'codex', src);
+    const dest = join(data.accountDir('ACC1'), 'codex');
+    expect(await readFile(join(dest, 'auth.json'), 'utf8')).toBe('{"tokens":"x"}');
+    expect(await mode(join(dest, 'auth.json'))).toBe(0o600);
+    expect(await mode(join(dest, 'sub'))).toBe(0o700);
+    await expect(stat(join(dest, 'leak'))).rejects.toThrow();
+    await expect(data.importAccount('ACC1', 'codex', join(tmp, 'nope'))).rejects.toThrow(/not a directory/);
+    expect(() => data.accountDir('../x')).toThrow(/invalid account id/);
+  });
+});
+
+describe('AccountLocks: one session per account', () => {
+  it('a second session waits until the first releases, or times out', async () => {
+    const locks = new AccountLocks(data.path('locks'), { pollMs: 10 });
+    await locks.acquire('ACC1', 'run-A');
+    expect(await locks.holder('ACC1')).toMatchObject({ holder: 'run-A', pid: process.pid });
+    expect(await mode(join(data.path('locks'), 'ACC1.lock'))).toBe(0o600);
+    await expect(locks.acquire('ACC1', 'run-B', { timeoutMs: 50 })).rejects.toBeInstanceOf(AccountBusyError);
+    const waiting = locks.acquire('ACC1', 'run-B', { timeoutMs: 5_000 });
+    let got = false;
+    void waiting.then(() => (got = true));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(got).toBe(false);
+    await locks.release('ACC1', 'run-X'); // not the holder: no effect
+    expect((await locks.holder('ACC1'))?.holder).toBe('run-A');
+    await locks.release('ACC1', 'run-A');
+    await waiting;
+    expect((await locks.holder('ACC1'))?.holder).toBe('run-B');
+    // Other accounts are independent.
+    expect(await locks.tryAcquire('ACC2', 'run-C')).toBe(true);
+  });
+
+  it('takes over a lock whose node process is gone (node restart)', async () => {
+    const dead = new AccountLocks(data.path('locks'), { pid: 999_999, isAlive: () => true });
+    expect(await dead.tryAcquire('ACC1', 'run-old')).toBe(true);
+    const locks = new AccountLocks(data.path('locks'), { isAlive: (pid) => pid === process.pid });
+    expect(await locks.holder('ACC1')).toBeUndefined();
+    expect(await locks.tryAcquire('ACC1', 'run-new')).toBe(true);
+    expect((await locks.holder('ACC1'))?.holder).toBe('run-new');
+  });
+});

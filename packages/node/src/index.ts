@@ -8,6 +8,18 @@ export {
 } from './agent.js';
 export { nodeHello } from './hello.js';
 export { TranscriptSpool } from './spool.js';
+export {
+  AccountBusyError,
+  AccountLocks,
+  DEFAULT_SESSION_PATH,
+  NODE_DATA_SUBDIRS,
+  NodeDataDir,
+  SESSION_PATHS,
+  nodeDataDirPath,
+  type AccountLockInfo,
+  type SessionData,
+  type SessionDataInput,
+} from './data-dir.js';
 export { checkMcpServer, type McpCheckOptions, type McpCheckResult, type McpCheckTarget } from './mcp-check.js';
 export { JoinError, joinMaster, nodeChannelUrl, type JoinOptions } from './join.js';
 export { basicHeartbeat, MetricsCollector, realProbe, type MetricsOptions, type MetricsProbe } from './metrics.js';

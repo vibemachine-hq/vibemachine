@@ -402,3 +402,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   rejects subnets at startup (`VIBEM_TRUSTED_PROXIES` still accepts subnets — a proxy range is not an auto-login).
   The "remember this device" text belongs to the login page of the web UI (M4, web app shell task 60); the CLI is unaffected
   (it stores an owner API token).
+- 2026-11-25 (task 210): the node data dir is mounted at fixed `/vibem/*` paths and the provider CLIs find the
+  account through `CLAUDE_CONFIG_DIR` / `CODEX_HOME` (both supported by the CLIs; the Codex adapter already sets
+  `CODEX_HOME` from the per-run `config.toml` path) rather than bind mounts onto `~/.claude`/`~/.codex`, because the
+  session uid/HOME is assigned at run time (task 207). Non-root nodes default to `~/.local/share/vibemachine/node`.

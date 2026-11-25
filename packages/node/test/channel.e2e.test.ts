@@ -228,7 +228,12 @@ describe('node join and channel (task 30)', () => {
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const out: string[] = [];
     const err: string[] = [];
-    const env = { VIBEM_NODE_CONFIG: `${dir}/node.json`, VIBEM_JOIN_TOKEN: jt };
+    const env = {
+      VIBEM_NODE_CONFIG: `${dir}/node.json`,
+      VIBEM_JOIN_TOKEN: jt,
+      VIBEM_NODE_DATA: `${dir}/data`,
+      VIBEM_NODE_SPOOL_DIR: `${dir}/spool`,
+    };
     const io = { env, out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
     expect(await nodeMain(['join', '--master', t.url, '--name', 'cli-node'], io)).toBe(0);
     expect(out[0]).toMatch(/^joined cli-node {2}[0-9A-Z]{26}/);
@@ -243,6 +248,7 @@ describe('node join and channel (task 30)', () => {
     await until(() => agent?.state === 'connected');
     stop();
     expect(await running).toBe(0);
+    expect((await stat(`${dir}/data/accounts`)).mode & 0o777).toBe(0o700); // data dir created (task 210)
     expect(await nodeMain(['run'], { ...io, env: { VIBEM_NODE_CONFIG: `${dir}/missing.json` } })).toBe(1);
   });
 });
