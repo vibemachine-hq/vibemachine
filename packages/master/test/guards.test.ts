@@ -128,9 +128,9 @@ describe('rate limits', () => {
 });
 
 describe('guards and idempotent replays (task 188)', () => {
-  // Bug 188: guards.check runs before the idempotency replay, so CLI retries of one create (same key, same body)
+  // Bug 188 (fixed): guards.check used to run before the idempotency replay, so CLI retries of one create (same key, same body)
   // count as new task creates and stop the run although only one task exists.
-  it.fails('replays of one create do not count against tasks_created', async () => {
+  it('replays of one create do not count against tasks_created', async () => {
     const { run, secret } = devRun();
     const send = () =>
       app.inject({

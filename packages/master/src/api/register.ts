@@ -121,27 +121,39 @@ export function registerRoute<R extends RouteDef>(
       const lazyTarget = () => (target ??= resolveTarget(route, raw, deps.repos));
       authorize(request.principal?.grant ?? null, route, lazyTarget, { invalidToken: request.invalidToken });
       annotateRequest(request.principal, lazyTarget());
-      request.server.guards?.check(request.principal, route.operationId, route.method, route.path, request.body);
-      const ifMatch = parseIfMatch(request.headers['if-match']);
-      const idem = idempotencyContext(route, request, raw, deps);
-      if (idem?.replay) {
-        reply.status(idem.replay.status).header('idempotent-replayed', 'true');
-        if (isVersioned(idem.replay.response)) reply.header('etag', etagOf(idem.replay.response.version));
-        return idem.replay.response;
+      // Idempotency lookup first, so a replay (or a key reused for another request) is not counted against the run's
+      // content guards (tasks_created, …); it still counts as an API call and against the rate (bug 188).
+      let idem: IdempotencyContext | undefined;
+      let idemError: unknown;
+      try {
+        idem = idempotencyContext(route, request, raw, deps);
+      } catch (err) {
+        idemError = err;
       }
-      const call = {
-        params: parse(route.params, request.params, 'params'),
-        query: parse(route.query, request.query, 'query'),
-        body: parse(route.body, request.body, 'body'),
-        principal: request.principal,
-        target: lazyTarget(),
-        request,
-        reply,
-        ifMatch,
-        expectVersion: <T extends { version: number }>(current: T) => checkVersion(current, ifMatch),
-      } as RouteCall<R>;
       let result: Awaited<ReturnType<RouteHandler<R>>>;
       try {
+        request.server.guards?.check(request.principal, route.operationId, route.method, route.path, request.body, {
+          replay: idemError !== undefined || idem?.replay !== undefined,
+        });
+        if (idemError !== undefined) throw idemError;
+        if (idem?.replay) {
+          reply.status(idem.replay.status).header('idempotent-replayed', 'true');
+          if (isVersioned(idem.replay.response)) reply.header('etag', etagOf(idem.replay.response.version));
+          return idem.replay.response;
+        }
+        const ifMatch = parseIfMatch(request.headers['if-match']);
+        // Parsing runs inside the try: a validation error must release the idempotency slot (bug 187).
+        const call = {
+          params: parse(route.params, request.params, 'params'),
+          query: parse(route.query, request.query, 'query'),
+          body: parse(route.body, request.body, 'body'),
+          principal: request.principal,
+          target: lazyTarget(),
+          request,
+          reply,
+          ifMatch,
+          expectVersion: <T extends { version: number }>(current: T) => checkVersion(current, ifMatch),
+        } as RouteCall<R>;
         result = await handler(call);
         // Only successes are stored: a failed request may be retried with the same key and run again.
         idem?.store(route.status ?? 200, result);

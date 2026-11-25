@@ -73,8 +73,18 @@ export class GuardService {
     }
   }
 
-  /** Throws 429 when the caller is over its rate or (for runs) over a guard. */
-  check(principal: Principal | null, operationId: string, method: string, route: string, body: unknown): void {
+  /**
+   * Throws 429 when the caller is over its rate or (for runs) over a guard. A `replay` (idempotent replay, or a
+   * request rejected by its Idempotency-Key) creates nothing: it counts as an API call only.
+   */
+  check(
+    principal: Principal | null,
+    operationId: string,
+    method: string,
+    route: string,
+    body: unknown,
+    opts: { replay?: boolean } = {},
+  ): void {
     if (!principal) return;
     const grant = principal.grant;
     const guards = this.config(grant.kind === 'run' ? grant.project : undefined);
@@ -82,7 +92,17 @@ export class GuardService {
     if (grant.kind === 'run' || grant.kind === 'controller' || grant.kind === 'owner') {
       this.rate(principal.via === 'token' ? `token:${principal.token.id}` : 'owner', guards.rate[cls]);
     }
-    if (grant.kind === 'run') this.runGuard(grant.run, grant.project, guards, operationId, `${method} ${route}`, body);
+    if (grant.kind === 'run') {
+      this.runGuard(
+        grant.run,
+        grant.project,
+        guards,
+        operationId,
+        `${method} ${route}`,
+        opts.replay ? undefined : body,
+        opts.replay,
+      );
+    }
   }
 
   private rate(key: string, { per_minute, burst }: { per_minute: number; burst: number }): void {
@@ -107,6 +127,7 @@ export class GuardService {
     operationId: string,
     sample: string,
     body: unknown,
+    replay = false,
   ): void {
     const run = this.opts.repos.runs.get(runId);
     if (!run) return;
@@ -120,7 +141,10 @@ export class GuardService {
       };
       this.runs.set(runId, c);
     }
-    const add: Partial<Record<GuardKind, number>> = { api_calls: 1, ...(COUNTED[operationId]?.(body) ?? {}) };
+    const add: Partial<Record<GuardKind, number>> = {
+      api_calls: 1,
+      ...(replay ? {} : (COUNTED[operationId]?.(body) ?? {})),
+    };
     c.samples.push(`${new Date(this.now()).toISOString()} ${sample}`);
     if (c.samples.length > SAMPLES) c.samples.shift();
     const over = GUARD_KINDS.find((k) => c.counts[k] + (add[k] ?? 0) > limits[k]);

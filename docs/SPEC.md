@@ -681,7 +681,8 @@ for tasks).
 Per run (configurable per mode): max API calls, max tasks created, max inbox items, max prompt/skill edits, max
 memory entries; per token: requests/minute with burst. Exceeding a guard → `429 guard_exceeded`, the run is stopped
 with reason `guard`, an inbox item explains what happened (counts + sample). Controllers have higher limits; the
-owner token is only rate-limited against floods.
+owner token is only rate-limited against floods. An idempotent replay (`Idempotency-Key`, §17.2) creates nothing: it counts as an API
+call and against the rate, never against the content guards (tasks, inbox items, prompt edits, memory).
 
 ### 17.20 Jobs (long-running operations)
 Entity `job {id, kind (image_build|mcp_install|gc|export|import|deploy|backup|restore|node_update|…), scope
