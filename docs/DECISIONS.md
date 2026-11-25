@@ -294,3 +294,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `docker-container` buildx builder with limits would add a long-lived container per node, so this is deferred until a
   build actually starves the Pi. The cache key covers the base image **id** (a rebuilt `vibemachine-run:latest`
   rebuilds every project image) but not images pulled by other `FROM` lines in the project Dockerfile.
+- 2026-11-25 (tasks 35, 154): the workspace manager was built directly on the mirror + worktree model of task 154
+  (owner note: do 154 with/before the runtime work) instead of a shared working directory. Git runs through a
+  `GitRunner` (host git); the `vibemachine` image has no git, so the in-process node of `master+node` needs git
+  in that image or a git helper container — follow-up task. Fetch credentials reach git through an inline
+  `credential.helper` reading env vars, never through a URL or a file.

@@ -658,7 +658,14 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    rules per kind (keep artifacts of open tasks).
 6. **Worktree per run.** The node keeps one bare/mirror clone per repo per project and creates a **git worktree per
    run** (and per chat/takeover) on `vibem/run-<id>`; removed after merge/retention. No two sessions share a working
-   directory, which makes parallel runs (M9), chats and takeover safe.
+   directory, which makes parallel runs (M9), chats and takeover safe. Layout (tasks 35, 154): `<root>/<slug>/mirrors/<repo>.git`
+   (bare clone, `origin/*` remote-tracking refs, fetched before every session) and `<root>/<slug>/sessions/<id>/ws`
+   (workspace worktree; code repos as worktrees at their `path`, reference repos detached at `origin/<default_branch>`;
+   nested paths are in the workspace repo's exclude file) plus `…/<id>/meta` (session git config + credential
+   helper, mounted read-only). In the run `GIT_CONFIG_GLOBAL` points at that config: the helper gives
+   `$VIBEM_GIT_USER`/`$VIBEM_GIT_TOKEN` only for repos whose `origin` is in `push_allow` (not in `push_deny`, not
+   read-only/reference); the others get a dead per-worktree `pushurl`. The node pushes the run branches after the run
+   with its own credentials. Worktrees hold absolute paths, so runs mount `<root>/<slug>` at the same path.
 7. **Full version stamping.** A run records the exact versions of everything that shaped it: provider + CLI version,
    model, effort, image digest (or host toolchain fingerprint), prompt-builder block versions + options hash, skills
    (name@version), MCP entries (name@version + tool allowlist), config snapshot hash, VibeMachine version. Queries

@@ -26,3 +26,15 @@ export {
   type ImageBuildSpec,
   type ImageInfo,
 } from './images.js';
+export {
+  credentialHelperScript,
+  GitError,
+  hostGit,
+  WorkspaceManager,
+  type GitCredentials,
+  type GitRunner,
+  type PreparedRepo,
+  type PreparedWorkspace,
+  type PrepareInput,
+  type WorkspaceRepo,
+} from './workspace.js';

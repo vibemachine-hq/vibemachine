@@ -1,0 +1,210 @@
+// Workspace manager (tasks 35, 154) against real git with local bare repositories as remotes (no network).
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { credentialHelperScript, WorkspaceManager, type WorkspaceRepo } from './workspace.js';
+
+let tmp: string;
+let remotes: string;
+let wm: WorkspaceManager;
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+  }).trim();
+
+/** A bare "remote" with one commit on `main` holding the given files. */
+function remote(name: string, files: Record<string, string>): string {
+  const bare = join(remotes, `${name}.git`);
+  execFileSync('git', ['init', '--quiet', '--bare', '-b', 'main', bare]);
+  const work = join(remotes, `${name}-seed`);
+  execFileSync('git', ['init', '--quiet', '-b', 'main', work]);
+  for (const [f, c] of Object.entries(files))
+    execFileSync('sh', ['-c', `mkdir -p "$(dirname "$1")"; printf %s "$2" > "$1"`, 'sh', join(work, f), c]);
+  git(work, 'add', '-A');
+  git(work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'seed');
+  git(work, 'push', '--quiet', bare, 'main');
+  return bare;
+}
+
+const repo = (over: Partial<WorkspaceRepo> & Pick<WorkspaceRepo, 'name' | 'remote'>): WorkspaceRepo => ({
+  role: 'code',
+  path: over.name,
+  default_branch: 'main',
+  merge_to: 'main',
+  readonly: false,
+  push_allow: ['origin'],
+  push_deny: [],
+  ...over,
+});
+
+beforeEach(async () => {
+  tmp = await mkdtemp(join(tmpdir(), 'vibem-ws-'));
+  remotes = join(tmp, 'remotes');
+  execFileSync('mkdir', ['-p', remotes]);
+  wm = new WorkspaceManager(join(tmp, 'nodes'));
+});
+afterEach(async () => {
+  await rm(tmp, { recursive: true, force: true });
+});
+
+/** Runs git like the agent inside the run: only the session env (no host config). */
+function runGit(cwd: string, env: Record<string, string>, ...args: string[]) {
+  return new Promise<{ code: number; out: string }>((resolve) => {
+    execFile(
+      'git',
+      args,
+      { cwd, env: { PATH: process.env.PATH, HOME: tmp, GIT_CONFIG_NOSYSTEM: '1', ...env } },
+      (err, stdout, stderr) => resolve({ code: err ? 1 : 0, out: `${stdout}${stderr}` }),
+    );
+  });
+}
+
+describe('WorkspaceManager (tasks 35, 154)', () => {
+  it('prepares a session: workspace + code worktrees on the run branch, reference detached, nested repos excluded', async () => {
+    const ws = remote('ws', { 'CLAUDE.md': 'rules\n' });
+    const code = remote('code', { 'src/a.ts': 'export {}\n' });
+    const lib = remote('lib', { 'lib.txt': 'v1\n' });
+    const repos = [
+      repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws }),
+      repo({ name: 'code', remote: code, path: 'repo' }),
+      repo({ name: 'lib', role: 'reference', remote: lib, path: 'ref/lib', push_allow: [] }),
+    ];
+    const p = await wm.prepare({ projectSlug: 'sync-music', sessionId: 'RUN1', branch: 'vibem/run-RUN1', repos });
+    expect(p.dir).toBe(join(tmp, 'nodes', 'sync-music', 'sessions', 'RUN1', 'ws'));
+    expect(await readFile(join(p.dir, 'CLAUDE.md'), 'utf8')).toBe('rules\n');
+    expect(await readFile(join(p.dir, 'repo', 'src', 'a.ts'), 'utf8')).toBe('export {}\n');
+    expect(await readFile(join(p.dir, 'ref', 'lib', 'lib.txt'), 'utf8')).toBe('v1\n');
+    expect(git(p.dir, 'branch', '--show-current')).toBe('vibem/run-RUN1');
+    expect(git(join(p.dir, 'repo'), 'branch', '--show-current')).toBe('vibem/run-RUN1');
+    expect(git(join(p.dir, 'ref', 'lib'), 'branch', '--show-current')).toBe('');
+    expect(p.repos.map((r) => [r.name, r.branch, r.readonly, r.pushAllowed])).toEqual([
+      ['workspace', 'vibem/run-RUN1', false, true],
+      ['code', 'vibem/run-RUN1', false, true],
+      ['lib', null, true, false],
+    ]);
+    expect(p.repos[0]!.base).toMatch(/^[0-9a-f]{40}$/);
+    // The workspace repo does not see the nested worktrees as untracked embedded repos.
+    expect(git(p.dir, 'status', '--porcelain')).toBe('');
+  });
+
+  it('a run cannot push to a repo outside push_allow; allowed pushes work; the node pushes the run branch', async () => {
+    const ws = remote('ws', { 'a.md': 'a\n' });
+    const code = remote('code', { 'b.md': 'b\n' });
+    const repos = [
+      repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws, push_allow: [] }),
+      repo({ name: 'code', remote: code, path: 'repo' }),
+    ];
+    const p = await wm.prepare({ projectSlug: 'p', sessionId: 'R2', branch: 'vibem/run-R2', repos });
+    await writeFile(join(p.dir, 'a.md'), 'changed\n');
+    await writeFile(join(p.dir, 'repo', 'b.md'), 'changed\n');
+    for (const dir of [p.dir, join(p.dir, 'repo')]) {
+      expect((await runGit(dir, p.env, 'commit', '-qam', 'work')).code).toBe(0);
+    }
+    const denied = await runGit(p.dir, p.env, 'push');
+    expect(denied.code).toBe(1);
+    expect(denied.out).toMatch(/vibem-push-denied/);
+    const allowed = await runGit(join(p.dir, 'repo'), p.env, 'push');
+    expect(allowed.code, allowed.out).toBe(0);
+    expect(git(code, 'log', '--format=%s', '-1', 'vibem/run-R2')).toBe('work');
+    expect(git(p.dir, 'log', '--format=%an', '-1')).toBe('VibeMachine agent');
+    // The node pushes the workspace branch itself after the run.
+    await wm.push('p', repos[0]!, 'vibem/run-R2');
+    expect(git(ws, 'log', '--format=%s', '-1', 'vibem/run-R2')).toBe('work');
+  });
+
+  it('two sessions of one project get separate worktrees sharing one mirror; release removes worktree and branch', async () => {
+    const ws = remote('ws', { 'a.md': 'a\n' });
+    const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws })];
+    const a = await wm.prepare({ projectSlug: 'p', sessionId: 'A', branch: 'vibem/run-A', repos });
+    const b = await wm.prepare({ projectSlug: 'p', sessionId: 'B', branch: 'vibem/chat-B', repos });
+    expect(a.dir).not.toBe(b.dir);
+    await writeFile(join(a.dir, 'a.md'), 'from A\n');
+    expect(await readFile(join(b.dir, 'a.md'), 'utf8')).toBe('a\n');
+    const mirror = join(tmp, 'nodes', 'p', 'mirrors', 'workspace.git');
+    expect(git(mirror, 'worktree', 'list').split('\n')).toHaveLength(3);
+    expect(
+      git(mirror, 'branch', '--list')
+        .split('\n')
+        .map((l) => l.replace(/^[*+ ]+/, '')),
+    ).toEqual(['vibem/chat-B', 'vibem/run-A']);
+
+    await wm.release('p', 'A', repos, { branch: 'vibem/run-A' });
+    await expect(stat(join(tmp, 'nodes', 'p', 'sessions', 'A'))).rejects.toThrow();
+    expect(git(mirror, 'worktree', 'list').split('\n')).toHaveLength(2);
+    expect(git(mirror, 'branch', '--list', 'vibem/run-A')).toBe('');
+    expect(git(b.dir, 'status', '--porcelain')).toBe('');
+  });
+
+  it('the next session reuses the mirror and starts from the latest merge_to', async () => {
+    const ws = remote('ws', { 'a.md': 'v1\n' });
+    const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws })];
+    const first = await wm.prepare({ projectSlug: 'p', sessionId: 'R1', branch: 'vibem/run-R1', repos });
+    await wm.release('p', 'R1', repos, { branch: 'vibem/run-R1' });
+    // Someone merges into main meanwhile.
+    const seed = join(remotes, 'ws-seed');
+    await writeFile(join(seed, 'a.md'), 'v2\n');
+    git(seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'v2');
+    git(seed, 'push', '--quiet', ws, 'main');
+    const second = await wm.prepare({ projectSlug: 'p', sessionId: 'R2', branch: 'vibem/run-R2', repos });
+    expect(await readFile(join(second.dir, 'a.md'), 'utf8')).toBe('v2\n');
+    expect(second.repos[0]!.base).not.toBe(first.repos[0]!.base);
+    // Re-preparing a live session keeps its worktree (e.g. after a node restart).
+    await writeFile(join(second.dir, 'wip.txt'), 'wip\n');
+    const again = await wm.prepare({ projectSlug: 'p', sessionId: 'R2', branch: 'vibem/run-R2', repos });
+    expect(await readFile(join(again.dir, 'wip.txt'), 'utf8')).toBe('wip\n');
+  });
+
+  it('rejects unsafe names and paths', async () => {
+    const ws = remote('ws', { 'a.md': 'a\n' });
+    const base = repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws });
+    await expect(wm.prepare({ projectSlug: '../x', sessionId: 'S', branch: 'b', repos: [base] })).rejects.toThrow(
+      /invalid project slug/,
+    );
+    await expect(
+      wm.prepare({
+        projectSlug: 'p',
+        sessionId: 'S',
+        branch: 'b',
+        repos: [base, repo({ name: 'c', remote: ws, path: '../out' })],
+      }),
+    ).rejects.toThrow(/invalid repo path/);
+    await expect(wm.prepare({ projectSlug: 'p', sessionId: 'S', branch: 'b', repos: [] })).rejects.toThrow(
+      /exactly one workspace repo/,
+    );
+  });
+});
+
+describe('credential helper script', () => {
+  const ask = (script: string, input: string, token = 'tok') =>
+    new Promise<string>((resolve) => {
+      const child = execFile(
+        'sh',
+        ['-c', script, 'git-credential-vibem', 'get'],
+        {
+          env: { PATH: process.env.PATH, VIBEM_GIT_TOKEN: token, VIBEM_GIT_USER: 'vibem-proj' },
+        },
+        (_e, stdout) => resolve(stdout),
+      );
+      child.stdin!.end(input);
+    });
+
+  it('answers only for the allowed repo URLs, with the token from the env', async () => {
+    const script = credentialHelperScript(['http://gitea:3000/org/proj-code.git', 'file:///x', 'not a url']);
+    expect(script).not.toContain('tok');
+    expect(await ask(script, 'protocol=http\nhost=gitea:3000\npath=org/proj-code.git\n\n')).toBe(
+      'username=vibem-proj\npassword=tok\n',
+    );
+    expect(await ask(script, 'protocol=http\nhost=gitea:3000\npath=org/proj-code\n\n')).toContain('password=tok');
+    expect(await ask(script, 'protocol=http\nhost=gitea:3000\npath=org/other.git\n\n')).toBe('');
+    expect(await ask(script, 'protocol=https\nhost=gitea:3000\npath=org/proj-code.git\n\n')).toBe('');
+    expect(await ask(script, 'protocol=http\nhost=gitea:3000\npath=org/proj-code.git\n\n', '')).toBe('');
+    expect(await ask(credentialHelperScript([]), 'protocol=http\nhost=gitea:3000\npath=org/proj-code.git\n\n')).toBe(
+      '',
+    );
+  });
+});
