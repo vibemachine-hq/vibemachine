@@ -89,6 +89,8 @@ declare module 'fastify' {
     outbox: OutboxDispatcher | undefined;
     /** Jobs (SPEC §17.20); undefined without a database. Worker started on ready, stopped on close. */
     jobs: JobService | undefined;
+    /** Inbox service (auto-resolve sweep, SPEC §17.24); undefined without a database. */
+    inbox: InboxService | undefined;
   }
 }
 
@@ -204,6 +206,10 @@ export async function buildApp({
     app.addHook('onClose', async () => jobs.stop());
   }
   app.decorate('jobs', jobs);
+  // Inbox auto-resolve sweep (SPEC §17.24); the service is built with the routes below.
+  let inboxService: InboxService | undefined;
+  app.addHook('onReady', async () => inboxService?.start());
+  app.addHook('onClose', async () => inboxService?.stop());
   const projectService = db ? new ProjectService({ db, git: gitProvider, ...(bus ? { events: bus } : {}) }) : undefined;
 
   await app.register(
@@ -228,7 +234,14 @@ export async function buildApp({
           milestoneTouched: (id, actor) => milestones.refresh(id, actor),
         });
         registerMilestoneRoutes(api, { repos: db.repos }, milestones);
-        const inbox = new InboxService({ db, tasks: taskService, now, ...(bus ? { events: bus } : {}) });
+        const inbox = new InboxService({
+          db,
+          tasks: taskService,
+          now,
+          ...(bus ? { events: bus } : {}),
+          onError: (err) => app.log.error({ err }, 'inbox auto-resolve sweep failed'),
+        });
+        inboxService = inbox;
         registerInboxRoutes(api, { repos: db.repos }, inbox, taskService);
         registerTaskRoutes(api, { repos: db.repos }, taskService);
         const history = new HistoryService({ db, tasks: taskService, ...(bus ? { events: bus } : {}) });
@@ -262,6 +275,7 @@ export async function buildApp({
     },
     { prefix: API_PREFIX },
   );
+  app.decorate('inbox', inboxService);
 
   return app;
 }

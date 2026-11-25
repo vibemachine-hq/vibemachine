@@ -186,7 +186,7 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | GET | /inbox `?status&project (slug, ULID or global)&type&urgency&mine` + list conventions (newest first) | O C, R(own items) | `vibem inbox ls` / `vibem inbox mine` |
 | GET | /inbox/:id | O C, R(own items) | `vibem inbox show <id>` |
 | POST | /inbox/:id/messages `{text}` — append to the thread | O C, R(own items) | `vibem inbox say <id> "…"` |
-| POST | /inbox `{type, title, context, options, default, urgency, blocking, task_ids}` | O C R | `vibem ask "<q>" --opt a:"…" --opt b:"…" --default a [--blocking] [--urgent] [--task K]` |
+| POST | /inbox `{type, title, context, options, default, urgency, blocking, task_ids, auto_resolve_after}` | O C R | `vibem ask "<q>" --opt a:"…" --opt b:"…" --default a [--blocking] [--urgent] [--task K]` |
 | POST | /inbox (type=proposal) | C R | `vibem propose "<title>" -d …` |
 | POST | /inbox (type=approval, gate) | R C | `vibem approve-request <gate> "<what>"` |
 | POST | /inbox/:id/answer `{option?, text?}` | O, C(if told) | `vibem inbox answer <id> …` |
@@ -203,6 +203,14 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
   task "Revisit assumption: …" (chore, P1, label `assumption`).
 - Approvals without a gate (owner review of a `verified` task): option `approve` → task `done`, otherwise `reject`
   (back to `ready`, attempts + 1, the text as rejection note); the item is resolved.
+- Auto-resolve (SPEC §17.24): an item with a `default` gets `auto_resolve_after` (minutes; omitted = config
+  `inbox.auto_resolve_minutes.<type>.<urgency>`, `null` = never; 400 without a default or on a gated approval —
+  approvals never auto-resolve) and `auto_resolve_at`. Quiet hours (`schedule.quiet_hours` in the owner timezone
+  `schedule.timezone`, null = the master host's zone) pause the countdown when `inbox.pause_in_quiet_hours` is set.
+  The master sweeps every minute: the default is applied as answer `{option: default, by: "auto"}` (`inbox.answered`
+  event), blocking items release their tasks, and the item becomes `expired` (listed with `?status=expired` for
+  review). Answering an expired item with the default (no text) resolves it, any other answer is recorded and creates
+  a "Revisit assumption" task; `resolve` dismisses it.
 - Answer: option must be one of the item's options (400); only `open` items (else 409); `If-Match` on answer and
   resolve. Events `inbox.created|answered|resolved|message|discuss`.
 | GET | /activity `?project&type&since&limit&cursor` (`before_seq` = older spelling of the cursor) | O C | `vibem activity` |

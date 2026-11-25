@@ -4,7 +4,21 @@
  * default as an assumption on its tasks, and the answer later confirms it (auto-resolve) or creates a follow-up task.
  * Answering an owner-review approval completes or rejects its verified task.
  */
-import type { InboxAnswerRequest, InboxCreate, InboxItem, InboxListQuery, InboxType } from '@vibem/shared';
+import {
+  addActiveMinutes,
+  DEFAULT_CONFIG,
+  ownerTimeZone,
+  resolveConfig,
+  type Config,
+  type InboxAnswer,
+  type InboxAnswerRequest,
+  type InboxCreate,
+  type InboxItem,
+  type InboxListQuery,
+  type InboxType,
+  type JsonObject,
+  type Task,
+} from '@vibem/shared';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
@@ -13,11 +27,19 @@ import type { EventBus } from '../events/index.js';
 import type { TaskActor, TaskService } from '../tasks/index.js';
 
 export interface InboxServiceOptions {
-  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'inbox' | 'tasks' | 'projects'> };
+  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'inbox' | 'tasks' | 'projects' | 'config'> };
   tasks: TaskService;
   events?: EventBus;
   now?: () => number;
+  /** Interval of the auto-resolve sweep started by `start()` (default 60 s). */
+  sweepMs?: number;
+  onError?: (err: unknown) => void;
 }
+
+/** Actor of answers applied by auto-resolve (SPEC §17.24). */
+export const AUTO_ACTOR = 'auto';
+const AUTO_RESOLVE_TYPES = ['question', 'decision', 'proposal', 'blocked'] as const;
+type AutoResolveType = (typeof AUTO_RESOLVE_TYPES)[number];
 
 /** Item types each caller may create; `limit`/`node` items come from the runtime only. */
 const CREATABLE: Record<'owner' | 'controller' | 'run', readonly InboxType[]> = {
@@ -30,9 +52,66 @@ const TEXT_MAX = 65_536;
 
 export class InboxService {
   private readonly now: () => number;
+  private timer: NodeJS.Timeout | undefined;
 
   constructor(private readonly opts: InboxServiceOptions) {
     this.now = opts.now ?? Date.now;
+  }
+
+  /** Starts the periodic auto-resolve sweep (SPEC §17.24). */
+  start(): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => {
+      try {
+        this.expireDue();
+      } catch (err) {
+        this.opts.onError?.(err);
+      }
+    }, this.opts.sweepMs ?? 60_000);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
+  /** Effective config for a project (or the global layer); an invalid stored layer falls back to the defaults. */
+  private config(projectId: string | null): Config {
+    try {
+      const global = this.repos.config.get()?.data;
+      const project = projectId ? this.repos.projects.get(projectId)?.config_overrides : undefined;
+      return resolveConfig({
+        ...(global ? { global } : {}),
+        ...(project ? { project: project as JsonObject } : {}),
+      }).config;
+    } catch {
+      return DEFAULT_CONFIG;
+    }
+  }
+
+  /**
+   * Auto-resolve period and deadline of a new item: the explicit `auto_resolve_after`, else the config default for
+   * its type and urgency; only items with a default option, never approvals. Quiet hours (owner timezone) pause the
+   * countdown when `inbox.pause_in_quiet_hours` is set.
+   */
+  private autoResolve(
+    input: InboxCreate,
+    projectId: string | null,
+    urgency: 'low' | 'normal' | 'urgent',
+  ): { auto_resolve_after: number | null; auto_resolve_at: string | null } {
+    const none = { auto_resolve_after: null, auto_resolve_at: null };
+    if (!input.default || input.type === 'approval' || input.auto_resolve_after === null) return none;
+    const config = this.config(projectId);
+    const minutes =
+      input.auto_resolve_after ??
+      ((AUTO_RESOLVE_TYPES as readonly string[]).includes(input.type)
+        ? config.inbox.auto_resolve_minutes[input.type as AutoResolveType][urgency]
+        : null);
+    if (!minutes) return none;
+    const quiet = config.inbox.pause_in_quiet_hours ? config.schedule.quiet_hours : null;
+    const at = addActiveMinutes(this.now(), minutes, quiet, ownerTimeZone(config.schedule.timezone));
+    return { auto_resolve_after: minutes, auto_resolve_at: new Date(at).toISOString() };
   }
 
   private get repos() {
@@ -115,6 +194,8 @@ export class InboxService {
       throw new HttpError(400, 'validation_failed', 'option keys must be unique');
     }
     const blocking = input.blocking ?? input.type === 'blocked';
+    const urgency = input.urgency ?? 'normal';
+    const auto = this.autoResolve(input, projectId, urgency);
 
     return this.atomic(() => {
       const item = this.repos.inbox.create({
@@ -124,11 +205,12 @@ export class InboxService {
         context: input.context ?? '',
         options,
         default_option: input.default ?? null,
-        urgency: input.urgency ?? 'normal',
+        urgency,
         blocking,
         task_ids: [...new Set(tasks.map((t) => t.id))],
         run_id: who.kind === 'run' ? who.runId : null,
         gate: input.gate ?? null,
+        ...auto,
         created_by: who.actor,
       });
       this.publish('inbox.created', item, who.actor, item.title);
@@ -152,7 +234,7 @@ export class InboxService {
   }
 
   answer(item: InboxItem, input: InboxAnswerRequest, who: TaskActor): InboxItem {
-    if (item.status !== 'open') {
+    if (item.status !== 'open' && item.status !== 'expired') {
       throw new HttpError(409, 'invalid_transition', `cannot answer an item that is ${item.status}`, {
         from: item.status,
       });
@@ -163,59 +245,115 @@ export class InboxService {
       });
     }
     const text = input.text?.trim() ? input.text : null;
-    return this.atomic(() => {
-      const answer = { option: input.option ?? null, text, by: who.actor, at: this.iso() };
-      let updated = this.repos.inbox.update(item.id, { status: 'answered', answer }) ?? item;
-      const shown = [answer.option, answer.text].filter(Boolean).join(': ');
-      this.publish('inbox.answered', updated, who.actor, `${item.title} → ${shown.slice(0, 200)}`);
-      const system: TaskActor = { kind: 'controller', actor: who.actor };
-      const linked = item.task_ids.map((id) => this.repos.tasks.get(id)).filter((t) => t !== undefined);
-
-      if (item.type === 'approval' && item.gate === null) {
-        // Owner review of a verified task (task verify flow): approve → done, anything else → back to ready.
-        for (const t of linked.filter((x) => x.status === 'verified')) {
-          const approve = answer.option === 'approve' || (answer.option === null && item.default_option === 'approve');
-          this.opts.tasks.act(t, approve ? 'done' : 'reject', system, text ?? undefined);
-        }
-        updated = this.resolveSilently(updated, who.actor, 'approval decided');
-      } else if (item.blocking || item.type === 'blocked') {
-        for (const t of linked.filter((x) => x.status === 'blocked')) {
-          if (!this.otherBlockers(t.id, item.id)) this.opts.tasks.act(t, 'reopen', system, `answered: ${shown}`);
-        }
-      } else if (item.type === 'question' && item.default_option) {
-        if (answer.option === item.default_option && !text) {
-          // The answer confirms the assumption the agent made: nothing left to do.
-          updated = this.resolveSilently(updated, who.actor, 'answer confirms the default');
-        } else if (item.project_id) {
-          const label = item.options.find((o) => o.key === answer.option)?.label ?? answer.option ?? '';
-          this.opts.tasks.create(
-            item.project_id,
-            {
-              title: `Revisit assumption: ${item.title}`.slice(0, 200),
-              description: [
-                `The owner answered inbox item ${item.id} differently from the assumed default "${item.default_option}".`,
-                '',
-                `Answer: ${[label, text].filter(Boolean).join(' — ')}`,
-                linked.length ? `Affected tasks: ${linked.map((t) => t.key).join(', ')}` : '',
-              ]
-                .filter((l) => l !== '')
-                .join('\n')
-                .slice(0, TEXT_MAX),
-              type: 'chore',
-              priority: 1,
-              labels: ['assumption'],
-            },
-            system,
-          );
-        }
-      }
-      return this.repos.inbox.get(item.id) ?? updated;
-    });
+    const answer = { option: input.option ?? null, text, by: who.actor, at: this.iso() };
+    if (item.status === 'expired') return this.atomic(() => this.review(item, answer, who));
+    return this.atomic(() => this.apply(item, answer, who, false));
   }
 
+  /**
+   * Applies the default of every open item whose auto-resolve time has come (SPEC §17.24): the answer is the default
+   * option by `auto`, linked tasks continue, and the item stays visible as `expired` until the owner reviews it.
+   * Returns the number of items resolved.
+   */
+  expireDue(): number {
+    let count = 0;
+    for (const due of this.repos.inbox.listDue(this.iso())) {
+      this.atomic(() => {
+        const item = this.repos.inbox.get(due.id);
+        // Re-checked inside the transaction: answered in the meantime → nothing to do.
+        if (!item || item.status !== 'open' || !item.default_option || item.type === 'approval') return;
+        const answer = { option: item.default_option, text: null, by: AUTO_ACTOR, at: this.iso() };
+        this.apply(item, answer, { kind: 'controller', actor: AUTO_ACTOR }, true);
+        count++;
+      });
+    }
+    return count;
+  }
+
+  /** Records an answer and lets linked tasks continue; `auto` = applied by auto-resolve (status `expired`). */
+  private apply(item: InboxItem, answer: InboxAnswer, who: TaskActor, auto: boolean): InboxItem {
+    const text = answer.text;
+    let updated = this.repos.inbox.update(item.id, { status: auto ? 'expired' : 'answered', answer }) ?? item;
+    const shown = [answer.option, answer.text].filter(Boolean).join(': ');
+    this.publish(
+      'inbox.answered',
+      updated,
+      who.actor,
+      `${item.title} → ${shown.slice(0, 200)}${auto ? ' (auto-resolved default)' : ''}`,
+    );
+    const system: TaskActor = { kind: 'controller', actor: who.actor };
+    const linked = item.task_ids.map((id) => this.repos.tasks.get(id)).filter((t) => t !== undefined);
+
+    if (item.type === 'approval' && item.gate === null) {
+      // Owner review of a verified task (task verify flow): approve → done, anything else → back to ready.
+      for (const t of linked.filter((x) => x.status === 'verified')) {
+        const approve = answer.option === 'approve' || (answer.option === null && item.default_option === 'approve');
+        this.opts.tasks.act(t, approve ? 'done' : 'reject', system, text ?? undefined);
+      }
+      updated = this.resolveSilently(updated, who.actor, 'approval decided');
+    } else if (item.blocking || item.type === 'blocked') {
+      const why = auto ? `auto-resolved with the default: ${shown}` : `answered: ${shown}`;
+      for (const t of linked.filter((x) => x.status === 'blocked')) {
+        if (!this.otherBlockers(t.id, item.id)) this.opts.tasks.act(t, 'reopen', system, why);
+      }
+    } else if (item.type === 'question' && item.default_option && !auto) {
+      if (answer.option === item.default_option && !text) {
+        // The answer confirms the assumption the agent made: nothing left to do.
+        updated = this.resolveSilently(updated, who.actor, 'answer confirms the default');
+      } else {
+        this.revisit(item, answer, linked, system);
+      }
+    }
+    return this.repos.inbox.get(item.id) ?? updated;
+  }
+
+  /**
+   * The owner's answer to an auto-resolved (`expired`) item: confirming the default resolves it, anything else is
+   * recorded and creates a "Revisit assumption" task (the linked tasks already continued with the default).
+   */
+  private review(item: InboxItem, answer: InboxAnswer, who: TaskActor): InboxItem {
+    const system: TaskActor = { kind: 'controller', actor: who.actor };
+    const confirms = answer.option === item.default_option && !answer.text;
+    let updated = this.repos.inbox.update(item.id, { status: 'answered', answer }) ?? item;
+    const shown = [answer.option, answer.text].filter(Boolean).join(': ');
+    this.publish('inbox.answered', updated, who.actor, `${item.title} → ${shown.slice(0, 200)} (review)`);
+    if (confirms) {
+      updated = this.resolveSilently(updated, who.actor, 'review confirms the auto-resolved default');
+    } else {
+      const linked = item.task_ids.map((id) => this.repos.tasks.get(id)).filter((t) => t !== undefined);
+      this.revisit(item, answer, linked, system);
+    }
+    return this.repos.inbox.get(item.id) ?? updated;
+  }
+
+  /** Follow-up task when the owner's answer differs from the default the work continued with. */
+  private revisit(item: InboxItem, answer: InboxAnswer, linked: readonly Task[], system: TaskActor): void {
+    if (!item.project_id) return;
+    const label = item.options.find((o) => o.key === answer.option)?.label ?? answer.option ?? '';
+    this.opts.tasks.create(
+      item.project_id,
+      {
+        title: `Revisit assumption: ${item.title}`.slice(0, 200),
+        description: [
+          `The owner answered inbox item ${item.id} differently from the assumed default "${item.default_option}".`,
+          '',
+          `Answer: ${[label, answer.text].filter(Boolean).join(' — ')}`,
+          linked.length ? `Affected tasks: ${linked.map((t) => t.key).join(', ')}` : '',
+        ]
+          .filter((l) => l !== '')
+          .join('\n')
+          .slice(0, TEXT_MAX),
+        type: 'chore',
+        priority: 1,
+        labels: ['assumption'],
+      },
+      system,
+    );
+  }
   /** Resolves an item without (further) answer; tasks it alone blocked go back to `ready`. */
   resolve(item: InboxItem, who: TaskActor): InboxItem {
-    if (item.status === 'resolved' || item.status === 'expired') {
+    // An `expired` (auto-resolved) item can still be resolved: the owner reviewed it and dismisses it.
+    if (item.status === 'resolved') {
       throw new HttpError(409, 'invalid_transition', `cannot resolve an item that is ${item.status}`, {
         from: item.status,
       });

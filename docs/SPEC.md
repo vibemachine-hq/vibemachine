@@ -335,7 +335,11 @@ docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval
 context: { dynamic_budget_tokens: 6000 }   # §6.3 dynamic prompt budget
-schedule: { work_windows: [], quiet_hours: "23:00-08:00" }
+schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00" }   # timezone: IANA, null = master host
+inbox: {                                      # §17.24 auto-resolve: minutes until the default applies; null = never
+  auto_resolve_minutes: { question|decision: { low: 1440, normal: 2880, urgent: null },
+                          proposal|blocked: { low: null, normal: null, urgent: null } },
+  pause_in_quiet_hours: false }
 notifications: { channels: [webpush], urgent_bypass_quiet: true, digest: "08:30" }
 cluster: { max_parallel_runs: 2, slice_hours: 4 }
 guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
@@ -727,6 +731,9 @@ Inbox items with a default may set `auto_resolve_after` (per type/urgency defaul
 of gated actions): when it expires the default is applied (`answered_by: auto`), linked tasks continue, and the
 item stays visible as auto-resolved for review. Owner timezone (global setting) drives work windows, quiet hours,
 digests and auto-resolve clocks (quiet hours pause the countdown if configured).
+The timezone is `schedule.timezone` (IANA name; null = the master host's zone). An auto-resolved item has status
+`expired` and `answer.by = "auto"`; the owner reviews it later (confirm → resolved, another answer → "Revisit
+assumption" task, since the work already continued with the default).
 
 ### 17.25 Config as code (optional)
 Per project, optional two-way sync between the DB and `.vibemachine/project.yaml` in the workspace repo (config

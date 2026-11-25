@@ -55,7 +55,9 @@ describe('defaults', () => {
     expect(c.docker_in_run).toEqual({ enabled: false, mem_limit_mb: 2048 });
     expect(c.mcp).toEqual({ dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] });
     expect(c.gates).toEqual(['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write']);
-    expect(c.schedule).toEqual({ work_windows: [], quiet_hours: '23:00-08:00' });
+    expect(c.schedule).toEqual({ timezone: null, work_windows: [], quiet_hours: '23:00-08:00' });
+    expect(c.inbox.auto_resolve_minutes.question).toEqual({ low: 1440, normal: 2880, urgent: null });
+    expect(c.inbox.pause_in_quiet_hours).toBe(false);
     expect(c.notifications).toEqual({ channels: ['webpush'], urgent_bypass_quiet: true, digest: '08:30' });
     expect(c.cluster).toEqual({ max_parallel_runs: 2, slice_hours: 4 });
   });

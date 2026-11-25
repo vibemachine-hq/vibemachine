@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { WORK_MODES } from '../schemas/common.js';
 import { PROVIDERS } from '../schemas/common.js';
+import { isValidTimeZone } from './schedule.js';
 
 /** Reasoning effort levels accepted by the provider CLIs (adapters map them to provider flags). */
 export const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -12,6 +13,9 @@ export const NOTIFICATION_CHANNELS = ['webpush', 'telegram'] as const;
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const TIME_RANGE = /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
+
+/** Longest auto-resolve period: 90 days. */
+export const AUTO_RESOLVE_MAX_MINUTES = 90 * 24 * 60;
 
 const obj = <S extends z.ZodRawShape>(shape: S) => z.strictObject(shape);
 /** Object keyed by work mode (dev, test, merge), every mode required in the effective config. */
@@ -41,6 +45,8 @@ function build() {
     memory_entries: count,
   });
   const rate = obj({ per_minute: count, burst: count });
+  const minutesOrNever = z.number().int().positive().max(AUTO_RESOLVE_MAX_MINUTES).nullable();
+  const autoResolve = obj({ low: minutesOrNever, normal: minutesOrNever, urgent: minutesOrNever });
 
   return obj({
     modes: byMode(runProfile),
@@ -79,9 +85,25 @@ function build() {
     gates: z.array(z.string().min(1)),
     context: obj({ dynamic_budget_tokens: z.number().int().positive() }),
     schedule: obj({
+      /** Owner timezone (IANA, e.g. `Europe/Lisbon`); null = the master host's zone (SPEC §17.24). */
+      timezone: z.string().refine(isValidTimeZone, 'expected an IANA timezone such as Europe/Lisbon').nullable(),
       /** Allowed work windows (`HH:MM-HH:MM`); empty = always. */
       work_windows: z.array(z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM')),
       quiet_hours: z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM').nullable(),
+    }),
+    /**
+     * Inbox auto-resolve (SPEC §17.24): minutes until the default option applies, per type and urgency; null = never.
+     * Only items with a default; approvals never (gated actions need the owner).
+     */
+    inbox: obj({
+      auto_resolve_minutes: obj({
+        question: autoResolve,
+        decision: autoResolve,
+        proposal: autoResolve,
+        blocked: autoResolve,
+      }),
+      /** Quiet hours pause the countdown. */
+      pause_in_quiet_hours: z.boolean(),
     }),
     notifications: obj({
       channels: z.array(z.enum(NOTIFICATION_CHANNELS)),
@@ -164,7 +186,16 @@ export const DEFAULT_CONFIG: Config = {
   mcp: { dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] },
   gates: ['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write'],
   context: { dynamic_budget_tokens: 6000 },
-  schedule: { work_windows: [], quiet_hours: '23:00-08:00' },
+  schedule: { timezone: null, work_windows: [], quiet_hours: '23:00-08:00' },
+  inbox: {
+    auto_resolve_minutes: {
+      question: { low: 1440, normal: 2880, urgent: null },
+      decision: { low: 1440, normal: 2880, urgent: null },
+      proposal: { low: null, normal: null, urgent: null },
+      blocked: { low: null, normal: null, urgent: null },
+    },
+    pause_in_quiet_hours: false,
+  },
   notifications: { channels: ['webpush'], urgent_bypass_quiet: true, digest: '08:30' },
   cluster: { max_parallel_runs: 2, slice_hours: 4 },
   guards: {

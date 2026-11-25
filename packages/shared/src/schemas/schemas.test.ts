@@ -114,6 +114,8 @@ const inbox = {
   run_id: null,
   gate: null,
   status: 'answered',
+  auto_resolve_after: null,
+  auto_resolve_at: null,
   answer: { option: 'a', text: null, by: 'owner', at: TS },
   thread: [{ by: 'owner', text: 'ok', at: TS }],
   created_by: 'run:01JDQ8Z5X3V6M2N4P7R9S0T1W3',

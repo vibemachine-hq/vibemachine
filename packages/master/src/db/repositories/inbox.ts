@@ -1,5 +1,5 @@
 import type { InboxItem, InboxOption, InboxStatus, InboxType, Urgency } from '@vibem/shared';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, lte } from 'drizzle-orm';
 import { inboxItems } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
@@ -16,6 +16,8 @@ export interface InboxInput {
   task_ids?: string[];
   run_id?: string | null;
   gate?: string | null;
+  auto_resolve_after?: number | null;
+  auto_resolve_at?: string | null;
   /** Default `owner`. */
   created_by?: string;
 }
@@ -50,6 +52,8 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
           run_id: input.run_id ?? null,
           gate: input.gate ?? null,
           status: 'open',
+          auto_resolve_after: input.auto_resolve_after ?? null,
+          auto_resolve_at: input.auto_resolve_at ?? null,
           answer: null,
           thread: [],
           created_by: input.created_by ?? 'owner',
@@ -57,6 +61,17 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
         })
         .returning()
         .get();
+    },
+
+    /** Open items whose auto-resolve time has come (oldest deadline first). */
+    listDue(nowIso: string, limit = 100): InboxItem[] {
+      return db
+        .select()
+        .from(inboxItems)
+        .where(and(eq(inboxItems.status, 'open'), lte(inboxItems.auto_resolve_at, nowIso)))
+        .orderBy(asc(inboxItems.auto_resolve_at))
+        .limit(limit)
+        .all();
     },
 
     get(id: string): InboxItem | undefined {

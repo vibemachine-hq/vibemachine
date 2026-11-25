@@ -11,6 +11,7 @@ import {
   Version,
 } from './common.js';
 import { listQuery } from '../api/list.js';
+import { AUTO_RESOLVE_MAX_MINUTES } from '../config/schema.js';
 import { named } from './registry.js';
 
 /** SPEC §4.5 */
@@ -100,6 +101,13 @@ export const InboxItem = named(
     /** Gated action for `approval` items (e.g. `deploy`, `publish`), null otherwise. */
     gate: z.string().nullable(),
     status: InboxStatus,
+    /**
+     * Minutes after which the default option applies on its own (SPEC §17.24); null = never. Quiet hours pause the
+     * countdown when `inbox.pause_in_quiet_hours` is set.
+     */
+    auto_resolve_after: z.int().positive().nullable(),
+    /** When the default applies (`status` becomes `expired`, `answer.by` = `auto`); null = never. */
+    auto_resolve_at: Timestamp.nullable(),
     answer: InboxAnswer.nullable(),
     thread: z.array(InboxMessage),
     created_by: z.string(),
@@ -127,6 +135,11 @@ export const InboxCreate = named(
       task_ids: z.array(TaskRef).optional(),
       /** Required for `approval` items. */
       gate: LabelText.optional(),
+      /**
+       * Minutes until the default applies (SPEC §17.24); omitted = the config default for the type and urgency,
+       * null = never. Needs a `default`; never allowed for approvals of gated actions.
+       */
+      auto_resolve_after: z.int().positive().max(AUTO_RESOLVE_MAX_MINUTES).nullable().optional(),
     })
     .refine((v) => v.default === undefined || (v.options ?? []).some((o) => o.key === v.default), {
       message: 'default must be the key of one of the options',
@@ -135,6 +148,14 @@ export const InboxCreate = named(
     .refine((v) => v.type !== 'approval' || v.gate !== undefined, {
       message: 'approval items need a gate',
       path: ['gate'],
+    })
+    .refine((v) => v.auto_resolve_after == null || v.default !== undefined, {
+      message: 'auto_resolve_after needs a default option',
+      path: ['auto_resolve_after'],
+    })
+    .refine((v) => v.auto_resolve_after == null || v.gate === undefined, {
+      message: 'approvals of gated actions never auto-resolve',
+      path: ['auto_resolve_after'],
     }),
 );
 export type InboxCreate = z.input<typeof InboxCreate>;

@@ -256,3 +256,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   not injective (`a-b`+`c` vs `a`+`b-c`), a name already taken in the provider falls back to
   `<slug>-<repo>-<hash6(slug/repo)>` instead of failing — the actual clone URL is stored on the repo row, so the
   name does not need to be derivable later. Repo names ending in `.git/.wiki/.rss/.atom` are rejected with 400.
+- 2026-11-25 (task 176): `auto_resolve_after` is in minutes (like the other `*_minutes` settings) and the deadline
+  `auto_resolve_at` is computed at creation (quiet-hour pauses included, with the config at that moment), so a
+  config change does not move existing deadlines. The owner timezone is `schedule.timezone` in the config (global
+  layer; null = master host zone). Auto-resolved items get the existing `expired` status (not `resolved`), so they
+  stay visible for review; per-type defaults exist for `question|decision|proposal|blocked` (`approval` never: owner
+  reviews come from the verify flow and gated approvals need the owner). Defaults: questions and decisions 1 day
+  (low) / 2 days (normal), urgent and other types never.

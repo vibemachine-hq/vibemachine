@@ -282,12 +282,18 @@ export const inboxItems = sqliteTable(
     run_id: text('run_id').references(() => runs.id, { onDelete: 'set null' }),
     gate: text('gate'),
     status: text('status').$type<InboxStatus>().notNull().default('open'),
+    auto_resolve_after: integer('auto_resolve_after'),
+    auto_resolve_at: text('auto_resolve_at'),
     answer: json<InboxAnswer>('answer'),
     thread: json<InboxMessage[]>('thread').notNull(),
     created_by: text('created_by').notNull(),
     created_at: text('created_at').notNull(),
   },
-  (t) => [index('inbox_status_idx').on(t.status, t.created_at), index('inbox_project_idx').on(t.project_id)],
+  (t) => [
+    index('inbox_status_idx').on(t.status, t.created_at),
+    index('inbox_project_idx').on(t.project_id),
+    index('inbox_auto_resolve_idx').on(t.status, t.auto_resolve_at),
+  ],
 );
 
 /** SPEC §4.10 */
