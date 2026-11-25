@@ -290,7 +290,7 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | GET/POST/PATCH/DELETE | /schedules | O C | `vibem schedule …` |
 | POST | /import/legacyagent `{path}` | O | `vibem import legacyagent <dir>` |
 | POST | /backup | O | `vibem backup` |
-| GET | /search `?q&types` | O C | `vibem search "<q>"` |
+| GET | /search `?q&types=task,inbox,memory&project&limit` (≤ 100, default 20) → `{items: SearchHit[]}` | O C | `vibem search "<q>"` |
 | GET | /health · /version (`{version, protocol, api}`) | any | `vibem status` |
 | GET | /openapi.json (OpenAPI 3.1 of this API) | any | — |
 | GET | /history?entity=task\|project\|milestone\|config&id= (versions newest first: `{seq, entity, entity_id, project_id, version, op, data, actor, event_seq, at}`) | O C | `vibem history <entity> <id>` |
@@ -301,6 +301,13 @@ controllers get them automatically). Inside a run, `--project` defaults to the r
 | GET | /auth/me → `{setup_required, authenticated, via, scope, expires_at}` | any | `vibem status` |
 | POST | /auth/setup `{password}` (first run only, 409 afterwards) · /auth/login `{password}` (rate limited, 429) · /auth/logout — set/clear the `vibem_session` cookie | any | `vibem login` |
 | POST | /push/subscribe | O | — |
+
+- Search (task 28): FTS5 over tasks (key, title, description, acceptance, labels), inbox items (title, context,
+  options) and current memory entries (title, body, tags); words are prefix-matched and must all occur (same
+  tokenizer and sanitising as memory search). Hits `{type, id, project_id, key, title, status (task/inbox status or
+  memory kind), snippet (hits in `**…**`), rank}` are merged across types by bm25 rank (titles weigh most). A query
+  that is a task key (`sm-12`) returns that task first. Project controllers search only their project (another
+  `project` → 403); runs use `vibem task|inbox|memory` instead (403).
 
 ## Jobs (SPEC §17.20)
 Operations that outlast a request return **202** `{job_id, job}`; follow the job with `GET /jobs/:id`, its logs and

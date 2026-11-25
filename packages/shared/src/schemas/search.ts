@@ -1,0 +1,62 @@
+import { z } from 'zod';
+import { Ulid } from './common.js';
+import { named } from './registry.js';
+
+/** Searchable entity types (SPEC §4.11 / UI "Search"); run transcripts join in M8. */
+export const SEARCH_TYPES = ['task', 'inbox', 'memory'] as const;
+export const SearchType = named('SearchType', z.enum(SEARCH_TYPES));
+export type SearchType = z.infer<typeof SearchType>;
+
+/** `GET /search` */
+export const SearchQuery = z.object({
+  /** Words to find (prefix-matched, all must occur); a task key (`SM-12`) also finds that task first. */
+  q: z.string().trim().min(1).max(500),
+  /** Comma-separated subset of `task,inbox,memory` (default all). */
+  types: z
+    .string()
+    .transform((s, ctx) => {
+      const list = [
+        ...new Set(
+          s
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean),
+        ),
+      ];
+      for (const t of list) {
+        if (!(SEARCH_TYPES as readonly string[]).includes(t)) {
+          ctx.addIssue({ code: 'custom', message: `unknown type ${t.slice(0, 20)} (task, inbox, memory)` });
+          return z.NEVER;
+        }
+      }
+      return list as SearchType[];
+    })
+    .optional(),
+  /** Restrict to a project (slug or ULID); project controllers are always restricted to theirs. */
+  project: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+export type SearchQuery = z.input<typeof SearchQuery>;
+
+export const SearchHit = named(
+  'SearchHit',
+  z.object({
+    type: SearchType,
+    id: Ulid,
+    project_id: Ulid.nullable(),
+    /** Task key (`SM-12`) for tasks, null otherwise. */
+    key: z.string().nullable(),
+    title: z.string(),
+    /** Task/inbox status or memory kind. */
+    status: z.string(),
+    /** Matching excerpt with the hits in `**…**`. */
+    snippet: z.string(),
+    /** bm25 rank (lower = better), comparable across types. */
+    rank: z.number(),
+  }),
+  'One typed search result',
+);
+export type SearchHit = z.infer<typeof SearchHit>;
+
+export const SearchResult = named('SearchResult', z.object({ items: z.array(SearchHit) }));
+export type SearchResult = z.infer<typeof SearchResult>;

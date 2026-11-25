@@ -47,6 +47,7 @@ import {
   TextBody,
 } from '../schemas/task.js';
 import { ApiToken, ApiTokenCreate, ApiTokenCreated } from '../schemas/token.js';
+import { SearchQuery, SearchResult } from '../schemas/search.js';
 import { Prompt, PromptGetQuery, PromptListQuery, PromptName, PromptPut, PromptRevert } from '../schemas/prompt.js';
 import { listQuery } from './list.js';
 import { defineRoutes, type RouteDef } from './route.js';
@@ -74,7 +75,7 @@ const PUBLIC = 'public';
 /**
  * The REST endpoint registry. Keys are operation ids. The master registers its Fastify routes from it, the OpenAPI
  * document and the typed client are derived from it. Not yet listed (added with their tasks): chats/controllers, run transcript/takeover/input, node admin and join, devices, accounts write, usage,
- * global config, MCP, schedules, import, backup, search, push.
+ * global config, MCP, schedules, import, backup, push.
  */
 export const routes = defineRoutes({
   // ── System ────────────────────────────────────────────────────────────────
@@ -706,6 +707,17 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: ProjectParams,
     response: MemoryExportResult,
+  },
+
+  // ── Search ────────────────────────────────────────────────────────────────
+  search: {
+    method: 'GET',
+    path: '/search',
+    summary: 'Full-text search over tasks, inbox items and memory (typed results, best first)',
+    tags: ['search'],
+    scopes: [O, C],
+    query: SearchQuery,
+    response: SearchResult,
   },
 
   // ── Prompts ───────────────────────────────────────────────────────────────

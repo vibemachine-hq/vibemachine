@@ -1,0 +1,57 @@
+import { routes, SEARCH_TYPES, type SearchHit } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { projectRestriction } from '../auth/authorize.js';
+import { ftsQuery } from '../db/repositories/memory.js';
+import type { Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import { registerRoute, type RegisterDeps } from './register.js';
+
+const TASK_KEY = /^[A-Za-z][A-Za-z0-9]{0,9}-\d{1,9}$/;
+
+/** `GET /search` (task 28): typed full-text results over tasks, inbox items and memory, best first. */
+export function registerSearchRoutes(
+  api: FastifyInstance,
+  deps: RegisterDeps & { repos: Pick<Repositories, 'search'> },
+): void {
+  registerRoute(api, routes.search, deps, ({ query, principal }) => {
+    const grant = principal?.grant ?? null;
+    const own = grant ? projectRestriction(grant) : null;
+    let projectId: string | undefined;
+    if (query.project !== undefined) {
+      const p = deps.repos.projects.resolve(query.project);
+      if (!p) throw HttpError.notFound('project not found');
+      if (own !== null && p.id !== own)
+        throw new HttpError(403, 'forbidden', 'this token is confined to another project');
+      projectId = p.id;
+    } else if (own !== null) {
+      projectId = own;
+    }
+    const types = query.types && query.types.length > 0 ? query.types : [...SEARCH_TYPES];
+    const limit = query.limit ?? 20;
+    const match = ftsQuery(query.q);
+    let items: SearchHit[] = match
+      ? deps.repos.search.search(match, { types, limit, ...(projectId ? { project_id: projectId } : {}) })
+      : [];
+    // A task key finds that task first (keys are not words the tokenizer keeps together).
+    if (types.includes('task') && TASK_KEY.test(query.q.trim())) {
+      const t = deps.repos.tasks.resolve(query.q.trim().toUpperCase());
+      if (t && (projectId === undefined || t.project_id === projectId)) {
+        const best = Math.min(0, ...items.map((i) => i.rank)) - 1;
+        items = [
+          {
+            type: 'task' as const,
+            id: t.id,
+            project_id: t.project_id,
+            key: t.key,
+            title: t.title,
+            status: t.status,
+            snippet: t.title,
+            rank: best,
+          },
+          ...items.filter((i) => i.id !== t.id),
+        ].slice(0, limit);
+      }
+    }
+    return { items };
+  });
+}

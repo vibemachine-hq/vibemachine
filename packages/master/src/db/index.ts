@@ -25,6 +25,7 @@ import {
   secretRepository,
 } from './repositories/system.js';
 import { taskRepository } from './repositories/tasks.js';
+import { searchRepository } from './repositories/search.js';
 
 export { MIGRATIONS_DIR, openDatabase, runMigrations, type Db, type DatabaseHandle } from './database.js';
 export { createIdGenerator, newId, type IdGenerator } from './ids.js';
@@ -40,6 +41,7 @@ export type * from './repositories/milestones.js';
 export type * from './repositories/nodes.js';
 export type * from './repositories/projects.js';
 export type * from './repositories/prompts.js';
+export type * from './repositories/search.js';
 export type * from './repositories/repos.js';
 export type * from './repositories/runs.js';
 export type * from './repositories/schedules.js';
@@ -62,6 +64,7 @@ export function createRepositories(base: RepoContext) {
     devices: deviceRepository(ctx),
     accounts: accountRepository(ctx),
     memory: memoryRepository(ctx),
+    search: searchRepository(ctx),
     prompts: promptRepository(ctx),
     config: configRepository(ctx),
     secrets: secretRepository(ctx),

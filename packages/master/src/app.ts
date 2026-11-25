@@ -29,6 +29,7 @@ import { MemoryService } from './memory/index.js';
 import { PromptService } from './prompts/index.js';
 import { registerPromptRoutes } from './api/prompts.js';
 import { registerMemoryRoutes } from './api/memory.js';
+import { registerSearchRoutes } from './api/search.js';
 import { registerConfigRoutes } from './api/config.js';
 import { ConfigService } from './config/index.js';
 import { gcRunner, JobService } from './jobs/index.js';
@@ -250,6 +251,7 @@ export async function buildApp({
         const promptService = new PromptService({ db, ...(bus ? { events: bus } : {}) });
         promptService.seedHarness();
         registerPromptRoutes(api, { repos: db.repos }, promptService, taskService);
+        registerSearchRoutes(api, { repos: db.repos });
         registerMemoryRoutes(
           api,
           { repos: db.repos },
