@@ -272,7 +272,9 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   `memory.exported {files, changed, commit}`. The files say they are generated; the DB stays the source of truth.
 - Project state: one document (≤ 16 384 chars). `PUT` (and `POST …/memory` with `kind: state`) creates a new `state`
   entry that supersedes the current one, so earlier states stay listed with `include_superseded`; `GET` returns
-  `{body, updated_at}` of the current one (`{"", null}` before the first).
+  `{body, updated_at}` of the current one (`{"", null}` before the first). The cap and the "runs only read the state"
+  rule hold for every path: `POST …/memory` with `kind: state` from a run token is 403, a longer body (also via
+  `PATCH /memory/:id` of a state entry) is 400.
 
 ## Nodes, devices, accounts
 | Method | Path | Scopes | CLI |

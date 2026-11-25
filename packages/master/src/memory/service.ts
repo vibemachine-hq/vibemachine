@@ -14,6 +14,7 @@ import type {
   Project,
   ProjectState,
 } from '@vibem/shared';
+import { STATE_MAX_CHARS } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { ftsQuery } from '../db/repositories/memory.js';
 import { HttpError } from '../errors.js';
@@ -85,6 +86,11 @@ export class MemoryService {
   }
 
   create(project: Project, input: MemoryCreate, who: TaskActor): Memory {
+    if (input.kind === 'state') {
+      // Same rules as PUT /state: runs read the state, it never exceeds the cap (it goes into every prompt).
+      if (who.kind === 'run') throw new HttpError(403, 'forbidden', 'runs cannot replace the project state');
+      checkStateBody(input.body ?? '');
+    }
     const source = sourceFor(who, input.source);
     const task_ids = this.taskIds(project.id, input.task_ids ?? []);
     const old = input.supersedes !== undefined ? this.supersedable(project.id, input.supersedes) : undefined;
@@ -113,7 +119,10 @@ export class MemoryService {
   update(memory: Memory, patch: MemoryPatch, who: TaskActor): Memory {
     const values: Parameters<Repositories['memory']['update']>[1] = {};
     if (patch.title !== undefined) values.title = patch.title;
-    if (patch.body !== undefined) values.body = patch.body;
+    if (patch.body !== undefined) {
+      if (memory.kind === 'state') checkStateBody(patch.body);
+      values.body = patch.body;
+    }
     if (patch.tags !== undefined) values.tags = normTags(patch.tags);
     if (patch.task_ids !== undefined) values.task_ids = this.taskIds(memory.project_id, patch.task_ids);
     if (patch.superseded_by !== undefined) {
@@ -272,4 +281,13 @@ function normTag(tag: string): string {
 
 function normTags(tags: readonly string[]): string[] {
   return [...new Set(tags.map(normTag).filter((t) => t !== ''))];
+}
+
+/** The project state document is capped at STATE_MAX_CHARS (SPEC §6.3). */
+function checkStateBody(body: string): void {
+  if (body.length > STATE_MAX_CHARS) {
+    throw new HttpError(400, 'validation_failed', `the project state is at most ${STATE_MAX_CHARS} characters`, {
+      field: 'body',
+    });
+  }
 }
