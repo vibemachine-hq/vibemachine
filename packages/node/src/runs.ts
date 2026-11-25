@@ -362,15 +362,12 @@ export class RunExecutor {
         runId: run.id,
         image: this.opts.image,
         argv: command.argv,
-        // Later layers win: workspace git env < node data dir < master env < network < the CLI's own.
-        env: {
-          ...ws.env,
-          ...session.env,
-          VIBEM_API: this.opts.masterUrl,
-          ...containerSecrets(secrets),
+        // Later layers win: workspace git env < node data dir < master env (secrets) < network < the CLI's own.
+        // Secrets travel apart from Env (task 252); a key a later layer sets is left to that layer.
+        ...splitSecretEnv({ ...ws.env, ...session.env, VIBEM_API: this.opts.masterUrl }, containerSecrets(secrets), {
           ...plan.env,
           ...command.env,
-        },
+        }),
         cwd: ws.dir,
         ...(command.stdin !== undefined ? { stdin: command.stdin } : {}),
         ...(command.files ? { files: command.files } : {}),
@@ -503,6 +500,20 @@ export function gitCredentials(env: Readonly<Record<string, string>>): GitCreden
 }
 
 /** Session env without what only the node may hold: the push token never enters the container (task 238). */
+/**
+ * `env` (stored by the runtime) and `secretEnv` (task 252: never stored) of a session with the layering of before:
+ * secrets override `below` and are overridden by `above`.
+ */
+export function splitSecretEnv(
+  below: Readonly<Record<string, string>>,
+  secrets: Readonly<Record<string, string>>,
+  above: Readonly<Record<string, string>>,
+): { env: Record<string, string>; secretEnv?: Record<string, string> } {
+  const secretEnv = Object.fromEntries(Object.entries(secrets).filter(([k]) => !(k in above)));
+  const env = Object.fromEntries(Object.entries({ ...below, ...above }).filter(([k]) => !(k in secretEnv)));
+  return Object.keys(secretEnv).length ? { env, secretEnv } : { env };
+}
+
 export function containerSecrets(env: Readonly<Record<string, string>>): Record<string, string> {
   const { VIBEM_GIT_PUSH_TOKEN: _push, ...rest } = env;
   return rest;

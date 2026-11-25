@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FrameDecoder, tarFiles } from './engine.js';
-import { DockerRuntime, runContainerName } from './runtime.js';
+import { DockerRuntime, runContainerName, secretsLine } from './runtime.js';
 
 /** The parts of the create body the tests read. */
 interface CreateBody {
@@ -16,6 +16,49 @@ interface CreateBody {
   OpenStdin: boolean;
   HostConfig: Record<string, unknown> & { Mounts: unknown[] };
 }
+
+describe('session secrets outside Env (task 252)', () => {
+  it('secretEnv sets only VIBEM_SECRETS_STDIN and opens stdin; the values go as one base64 line of exports', () => {
+    const rt = new DockerRuntime();
+    const body = rt.createBody({
+      runId: '01RUN',
+      image: 'img',
+      argv: ['codex'],
+      env: { VIBEM_API: 'http://m:3100' },
+      secretEnv: { VIBEM_TOKEN: 'vbm_secret', ODD: "it's $HOME `x`" },
+      cwd: '/w',
+    }) as unknown as CreateBody & { StdinOnce: boolean };
+    expect(body.Env).toContain('VIBEM_SECRETS_STDIN=1');
+    expect(body.Env.join('\n')).not.toContain('vbm_secret');
+    expect(body.OpenStdin).toBe(true);
+    expect(body.StdinOnce).toBe(true);
+    const line = secretsLine({ VIBEM_TOKEN: 'vbm_secret', ODD: "it's $HOME `x`" });
+    expect(line.endsWith('\n')).toBe(true);
+    expect(line.trimEnd()).not.toContain('\n');
+    const script = Buffer.from(line, 'base64').toString('utf8');
+    expect(script).toBe("export VIBEM_TOKEN='vbm_secret'\nexport ODD='it'\\''s $HOME `x`'");
+    // The shell reads back exactly the values.
+    const out = execFileSync(
+      'sh',
+      ['-c', `eval "$(printf '%s' "$1" | base64 -d)"; printf '%s|%s' "$VIBEM_TOKEN" "$ODD"`, 'sh', line.trim()],
+      {
+        encoding: 'utf8',
+      },
+    );
+    expect(out).toBe("vbm_secret|it's $HOME `x`");
+    expect(() => secretsLine({ 'BAD NAME': 'x' })).toThrow(/invalid secret env name/);
+    // Without secrets nothing changes.
+    const plain = rt.createBody({
+      runId: '01RUN',
+      image: 'img',
+      argv: ['x'],
+      env: {},
+      cwd: '/w',
+    }) as unknown as CreateBody;
+    expect(plain.OpenStdin).toBe(false);
+    expect(plain.Env).not.toContain('VIBEM_SECRETS_STDIN=1');
+  });
+});
 
 describe('DockerRuntime.createBody (task 36)', () => {
   const rt = new DockerRuntime();

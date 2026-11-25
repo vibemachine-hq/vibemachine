@@ -620,3 +620,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Node protocol is 9 (`mcp.install`); a protocol-8 node keeps working but cannot install MCP servers. The smoke test of
   an MCP install is only "the bin exists" — the real proof is the MCP check that the install job runs right after.
   `chrome-devtools-mcp` left the tool catalog of task 288 (it is an MCP install now).
+- 2026-11-25 (task 252): session secrets reach run containers over stdin, not as Docker `Env` and not as a tmpfs file:
+  the entrypoint reads one base64 line of `export` statements and evaluates it before `exec`, so the values exist only
+  in process memory (a tmpfs file filled after start would need an exec into the running container and would sit in
+  a file the agent can read anyway). Consequence: images that replace the `vibemachine-run` entrypoint would pass the
+  secrets line to the CLI's stdin — project Dockerfiles must keep it (they extend the image). A key the network plan
+  or the CLI adapter sets keeps winning over a secret of the same name, as before.

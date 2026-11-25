@@ -19,4 +19,16 @@ if ! getent passwd "$uid" >/dev/null 2>&1; then
   fi
   export HOME USER=vibem-run LOGNAME=vibem-run
 fi
+# Session secrets (task 252): the node sends them as the first stdin line (base64 of `export NAME='value'` lines) instead
+# of Docker Env, which Docker keeps in the container config on disk. They end up only in this process env; the rest of
+# stdin stays for the command (dash's `read` takes one line from a pipe and leaves the rest).
+if [ "${VIBEM_SECRETS_STDIN:-}" = 1 ]; then
+  unset VIBEM_SECRETS_STDIN
+  IFS= read -r vibem_secrets || true
+  if [ -n "$vibem_secrets" ]; then
+    vibem_script=$(printf '%s' "$vibem_secrets" | base64 -d) || { echo "vibem: unreadable session secrets" >&2; exit 125; }
+    eval "$vibem_script"
+  fi
+  unset vibem_secrets vibem_script
+fi
 exec "$@"

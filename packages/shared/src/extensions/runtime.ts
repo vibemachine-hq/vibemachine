@@ -29,6 +29,12 @@ export interface RuntimeSpec {
   image?: string;
   argv: readonly string[];
   env: Readonly<Record<string, string>>;
+  /**
+   * Session secrets (task 252): in the session's process env like `env`, but never in the runtime's stored config —
+   * the docker runtime hands them to the run image's entrypoint over stdin (`VIBEM_SECRETS_STDIN`), not as `Env`,
+   * which Docker keeps in the container config on the node disk until removal. Names must be env names.
+   */
+  secretEnv?: Readonly<Record<string, string>>;
   cwd: string;
   stdin?: string;
   files?: Readonly<Record<string, string>>;

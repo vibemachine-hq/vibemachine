@@ -67,6 +67,28 @@ describe.skipIf(!enabled)('DockerRuntime against Docker (task 36)', () => {
     await expect(rt.list()).resolves.not.toContainEqual(expect.objectContaining({ id: h.id }));
   }, 60_000);
 
+  it('session secrets reach the command through the run image entrypoint, never Config.Env (task 252)', async () => {
+    const secret = `vbm_${tag}_s3cr3t it's`;
+    const h = await rt.start({
+      ...base('S', [
+        'sh',
+        '-c',
+        'printf "%s|%s\\n" "$VIBEM_TOKEN" "$HELLO"; env | grep -c VIBEM_SECRETS_STDIN || true; cat',
+      ]),
+      image: 'vibemachine-run:dev',
+      secretEnv: { VIBEM_TOKEN: secret },
+      stdin: 'prompt on stdin\n',
+      network: 'none',
+      limits: { memoryMb: 128, cpus: 0.5, pids: 64 },
+    });
+    const inspect = JSON.parse(execFileSync('docker', ['inspect', h.id], { encoding: 'utf8' }))[0];
+    expect(JSON.stringify(inspect)).not.toContain('s3cr3t');
+    expect(inspect.Config.Env).toContain('VIBEM_SECRETS_STDIN=1');
+    const [out, exit] = await Promise.all([collect(h), h.wait()]);
+    expect(out).toEqual([`${secret}|world`, '0', 'prompt on stdin']);
+    expect(exit.exitCode).toBe(0);
+  }, 60_000);
+
   it('stop sends SIGINT and waits; a process ignoring it is killed after the grace period', async () => {
     const polite = await rt.start(
       base('B', ['sh', '-c', 'trap "echo bye; exit 0" INT; echo ready; while :; do sleep 0.1; done']),

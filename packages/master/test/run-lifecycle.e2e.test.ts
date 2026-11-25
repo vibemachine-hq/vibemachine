@@ -177,8 +177,10 @@ describe('run lifecycle over the node channel (task 268)', () => {
     expect(run.started_at).not.toBeNull();
     expect(run.usage.output).toBe(41);
     const spec = t.runtime.started[0]!;
-    expect(spec.env.VIBEM_RUN_ID).toBe(id);
-    expect(spec.env.VIBEM_TOKEN).toMatch(/^vbm_/);
+    // The run token is a session secret: not in the runtime's stored env (task 252).
+    expect({ ...spec.env, ...spec.secretEnv }.VIBEM_RUN_ID).toBe(id);
+    expect(spec.secretEnv?.VIBEM_TOKEN).toMatch(/^vbm_/);
+    expect(spec.env.VIBEM_TOKEN).toBeUndefined();
     expect(spec.env.CODEX_HOME).toBe('/vibem/account/codex');
     // The run token died with the run.
     expect(t.db.repos.apiTokens.list({ scope: `run:${id}` })).toHaveLength(0);

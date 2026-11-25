@@ -1155,7 +1155,11 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
   `VIBEM_NODE_SECRETS_INSECURE=1` (trusted LAN/VPN). The env is the project-scoped vault secrets (global secrets such
   as the Gitea admin token never leave the master) plus registered sources (account auth, task 215); each delivery is
   audited as `secrets.delivered` with the names. The node keeps the values in memory and redacts them from the run's
-  spool before anything is written. `POST /nodes/:id/wipe-accounts` (`vibem node wipe-accounts`) sends
+  spool before anything is written. Into the container they never go as Docker `Env` (kept in the container config on
+  the node disk until removal; task 252): the docker runtime sets only `VIBEM_SECRETS_STDIN=1` and writes them as the
+  first stdin line (base64 of `export NAME='value'` lines); the run image's entrypoint evaluates that line and execs
+  the command with the rest of stdin, so the values exist only in the session's process env (images extending
+  `vibemachine-run` must keep its entrypoint). `POST /nodes/:id/wipe-accounts` (`vibem node wipe-accounts`) sends
   `accounts.wipe`; the node removes every `accounts/<id>/` not held by a session.
 
 ### 17.31 Provider test kit (run without a subscription) (owner 2026-11-25)

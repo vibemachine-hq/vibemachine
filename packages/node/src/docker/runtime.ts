@@ -77,12 +77,17 @@ export class DockerRuntime implements Runtime {
     const root = spec.user !== undefined && /^(?:0|root)(?::|$)/.test(spec.user);
     const d = this.opts.defaultLimits ?? { memoryMb: 2048, cpus: 2, pids: 1024 };
     const memory = Math.round((spec.limits?.memoryMb ?? d.memoryMb) * MB);
+    const secrets = hasSecrets(spec);
+    const stdin = spec.stdin !== undefined || secrets;
     return {
       Image: spec.image,
       Cmd: [...spec.argv],
       // Docker's init (Init: true) is PID 1 and the run image's own tini entrypoint runs below it: as a subreaper it
       // still reaps zombies and stops warning on stderr (task 248). Images without tini ignore the variable.
-      Env: Object.entries({ TINI_SUBREAPER: '1', ...spec.env }).map(([k, v]) => `${k}=${v}`),
+      // Secrets never go into Env (task 252): the entrypoint reads them from the first stdin line.
+      Env: Object.entries({ TINI_SUBREAPER: '1', ...spec.env, ...(secrets ? { VIBEM_SECRETS_STDIN: '1' } : {}) }).map(
+        ([k, v]) => `${k}=${v}`,
+      ),
       WorkingDir: spec.cwd,
       ...(spec.user ? { User: spec.user } : {}),
       Labels: {
@@ -93,9 +98,9 @@ export class DockerRuntime implements Runtime {
         [RUN_LABELS.createdBy]: spec.labels?.[RUN_LABELS.createdBy] ?? 'system',
       },
       Tty: false,
-      OpenStdin: spec.stdin !== undefined,
-      StdinOnce: spec.stdin !== undefined,
-      AttachStdin: spec.stdin !== undefined,
+      OpenStdin: stdin,
+      StdinOnce: stdin,
+      AttachStdin: stdin,
       AttachStdout: true,
       AttachStderr: true,
       HostConfig: {
@@ -240,7 +245,8 @@ export class DockerRuntime implements Runtime {
       if (spec.files && Object.keys(spec.files).length > 0) {
         await this.engine.putArchive(id, '/', tarFiles(spec.files, this.opts.filesOwner ?? {}));
       }
-      const stream = await this.engine.attach(id, spec.stdin !== undefined);
+      const secrets = hasSecrets(spec);
+      const stream = await this.engine.attach(id, spec.stdin !== undefined || secrets);
       const lines = new PassThrough();
       const decoder = new FrameDecoder((_s, payload) => lines.write(payload));
       stream.on('data', (c: Buffer) => decoder.push(c));
@@ -248,7 +254,8 @@ export class DockerRuntime implements Runtime {
       stream.on('close', () => lines.end());
       stream.on('error', () => lines.end());
       await this.engine.json('POST', `/containers/${id}/start`);
-      if (spec.stdin !== undefined) stream.end(spec.stdin);
+      if (secrets) stream.write(secretsLine(spec.secretEnv!));
+      if (spec.stdin !== undefined || secrets) stream.end(spec.stdin ?? '');
       return this.handle(id, lines, spec.egress ? spec.runId : undefined);
     } catch (err) {
       await this.engine.json('DELETE', `/containers/${id}?force=1`).catch(() => undefined);
@@ -352,4 +359,22 @@ export class DockerRuntime implements Runtime {
 function ignoreNotFound(err: unknown): void {
   if (err instanceof DockerApiError && err.status === 404) return;
   throw err;
+}
+
+const hasSecrets = (spec: RuntimeSpec) => !!spec.secretEnv && Object.keys(spec.secretEnv).length > 0;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * The first stdin line of a run with secrets (task 252): base64 of `export NAME='value'` lines, which the run image's
+ * entrypoint decodes and evaluates before it execs the command — the values live only in the session's process env,
+ * never in the container config Docker stores. Exported for tests.
+ */
+export function secretsLine(env: Readonly<Record<string, string>>): string {
+  const script = Object.entries(env)
+    .map(([k, v]) => {
+      if (!ENV_NAME.test(k)) throw new Error(`invalid secret env name ${JSON.stringify(k)}`);
+      return `export ${k}='${v.replaceAll("'", "'\\''")}'`;
+    })
+    .join('\n');
+  return `${Buffer.from(script, 'utf8').toString('base64')}\n`;
 }

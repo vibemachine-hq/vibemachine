@@ -156,10 +156,13 @@ describe('RunExecutor', () => {
     expect(spec.argv).toEqual(expect.arrayContaining(['codex', 'exec', '--json', '-m', 'gpt-6-luna']));
     expect(spec.env).toMatchObject({
       VIBEM_API: 'http://master:3100',
-      VIBEM_TOKEN: 'vbm_run_token',
       GIT_CONFIG_GLOBAL: '/meta/gitconfig',
       CODEX_HOME: '/vibem/account/codex',
     });
+    // Session secrets travel apart from the stored Env (task 252).
+    expect(spec.secretEnv).toEqual({ VIBEM_TOKEN: 'vbm_run_token', CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x' });
+    expect(spec.env.VIBEM_TOKEN).toBeUndefined();
+    expect(JSON.stringify(spec.env)).not.toContain('sk-ant-oat01-x');
     // The account dir is mounted read-write under the lease; the workspace mount comes first.
     expect(spec.mounts?.[0]?.target).toBe(`/work/${RUN}`);
     expect(spec.mounts).toEqual(
@@ -301,10 +304,11 @@ describe('RunExecutor post-run git (task 269)', () => {
     await until(() => exitReport() !== undefined);
     // The node clones and pushes with the push token; the container only sees the read-only one (task 238).
     expect(prepareCreds).toEqual({ username: 'vibem-alpha', token: 'gt-1', origin: 'http://git.example' });
-    const env = runtime.started.at(-1)!.env;
-    expect(env.VIBEM_GIT_TOKEN).toBe('gt-read');
-    expect(env.VIBEM_GIT_PUSH_TOKEN).toBeUndefined();
-    expect(Object.values(env)).not.toContain('gt-1');
+    const { env, secretEnv = {} } = runtime.started.at(-1)!;
+    expect(secretEnv.VIBEM_GIT_TOKEN).toBe('gt-read');
+    expect(env.VIBEM_GIT_TOKEN).toBeUndefined();
+    expect(secretEnv.VIBEM_GIT_PUSH_TOKEN).toBeUndefined();
+    expect([...Object.values(env), ...Object.values(secretEnv)]).not.toContain('gt-1');
     expect(calls).toEqual([
       'commits workspace',
       `push workspace vibem/run-${RUN} vibem-alpha:gt-1`,
@@ -499,5 +503,16 @@ describe('imageCliVersion (task 156)', () => {
     expect(imageCliVersion(labels, 'codex')).toBe('0.172.0');
     expect(imageCliVersion(labels, 'other')).toBeNull();
     expect(imageCliVersion({}, 'claude')).toBeNull();
+  });
+});
+
+describe('splitSecretEnv (task 252)', () => {
+  it('keeps secrets out of env with the old layering: below < secrets < above', async () => {
+    const { splitSecretEnv } = await import('./runs.js');
+    expect(splitSecretEnv({ A: 'env', S: 'below' }, { S: 'secret', T: 'token' }, { T: 'cli', B: 'net' })).toEqual({
+      env: { A: 'env', T: 'cli', B: 'net' },
+      secretEnv: { S: 'secret' },
+    });
+    expect(splitSecretEnv({ A: '1' }, {}, {})).toEqual({ env: { A: '1' } });
   });
 });
