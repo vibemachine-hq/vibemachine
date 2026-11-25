@@ -648,11 +648,16 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   mounted read-only into runs with the version's `bin/` on PATH, so runs never download them; the install runs in a
   throwaway `vibemachine-run` container with a memory cap — `npx` → `npm install -g --prefix`, `uvx`/`pip` → `uv tool
   install` on a uv-managed Python 3.12 inside the version dir (mounted at its session path, because uv writes absolute
-  paths). `docker`/`binary` installs are task 291 (until then gitea-mcp stays in the run image as `preinstalled`).
+  paths), `binary` (task 291) → the release asset for the node's arch (`package` = https URL template with
+  `{version}`/`{arch}`, `arch` maps `arm64`/`amd64` to the asset's name), verified against a pinned `sha256` per arch
+  and/or a `checksums` file (sha256sum format) before `member` is extracted from the `.tar.gz`/`.zip` (or the plain
+  asset is taken) as `bin/<command>`; an unverifiable binary is refused. `docker` installs are not supported (they
+  would need Docker inside runs, task 97).
   Installs happen through `POST /mcp/:name/install` (an `mcp_install` job: install, then check, per node; node
   protocol 9 `mcp.install`) or at run start (`run.start.mcp_installs`: the run's enabled servers with a node install;
   a failed install fails the run with `tool_failure` like a provider install). The built-in Playwright MCP,
-  chrome-devtools, context7 (npx) and fetch (uvx) are node installs; a master upgraded from an older catalog moves its
+  chrome-devtools, context7 (npx), fetch (uvx) and gitea (binary, gitea-mcp with pinned per-arch sha256) are node
+  installs — no MCP server is in any image; a master upgraded from an older catalog moves its
   built-in entries from `preinstalled` to these installs on start. Remote (http/sse) servers need no install.
 - **Check**: per node, start the server, list its tools (count + names + estimated schema tokens), stop; result and
   timestamp shown in UI. A server failing the check is not rendered into runs (inbox item if it is enabled).

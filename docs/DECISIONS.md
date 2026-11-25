@@ -634,3 +634,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `CODEX_HOME/config.toml`: `CODEX_HOME` is the node-login account directory (its `auth.json` refreshes in place), so a
   per-run copy or symlink would risk the refresh token, and writing into it would clobber the account's own config.
   Overrides merge with the account's `config.toml` (VibeMachine never puts MCP servers there).
+- 2026-11-25 (task 291): `binary` MCP installs download the release asset inside the install container (curl,
+  sha256sum, tar/unzip of the run image) and require integrity (pinned per-arch `sha256` and/or a checksums file); the
+  built-in gitea entry pins sha256 for arm64/amd64 instead of trusting a checksums file from the same host. `docker`
+  installs stay unsupported on nodes: a containerised MCP server would need Docker inside runs (task 97).
+
