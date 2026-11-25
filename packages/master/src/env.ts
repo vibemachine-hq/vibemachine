@@ -31,6 +31,11 @@ export interface MasterEnv {
    * when `VIBEM_GITEA_URL` is set, else `none`. An unregistered name fails at startup.
    */
   gitProvider: string;
+  /**
+   * `VIBEM_NODE_SECRETS_INSECURE=1`: owner opt-in to deliver session secrets to nodes over plain ws:// from
+   * non-loopback addresses (trusted LAN/VPN; task 214, SECURITY.md G2). Default off.
+   */
+  nodeSecretsInsecure?: boolean;
   /** `VIBEM_GITEA_URL`: base URL of the Gitea server (bundled or external). */
   giteaUrl: string | undefined;
   /** `VIBEM_GITEA_OWNER`: organisation/user owning project repos; default: the admin token's user. */
@@ -126,6 +131,7 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     giteaOwner,
     giteaTokenSecret,
     setupCode,
+    ...(/^(?:1|true|yes)$/i.test(env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? '') ? { nodeSecretsInsecure: true } : {}),
   };
 }
 

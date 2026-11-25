@@ -57,8 +57,8 @@ import {
 } from './observability/index.js';
 import { Redactor, redactUrl } from './redact.js';
 import { TaskService } from './tasks/index.js';
-import { SecretVault } from './secrets/index.js';
-import { NodeService, OrphanTracker } from './nodes/index.js';
+import { SecretVault, SessionSecrets } from './secrets/index.js';
+import { NodeService, OrphanTracker, type NodeChannelInfo } from './nodes/index.js';
 import { registerNodeRoutes } from './api/nodes.js';
 import { registerRunRoutes, registerUsageRoutes } from './api/runs.js';
 import { UsageService } from './usage/index.js';
@@ -277,6 +277,20 @@ export async function buildApp({
           now,
           ...(transcriptService ? { transcripts: transcriptService } : {}),
           ...(bus ? { events: bus } : {}),
+          ...(secretVault
+            ? {
+                sessionSecrets: (() => {
+                  const sessions = new SessionSecrets({
+                    repos: db.repos,
+                    vault: secretVault,
+                    ...(bus ? { events: bus } : {}),
+                    allowInsecure: env.nodeSecretsInsecure === true,
+                  });
+                  return (nodeId: string, runId: string, channel: NodeChannelInfo) =>
+                    sessions.forRun(nodeId, runId, channel);
+                })(),
+              }
+            : {}),
           onError: (err) => app.log.error({ err }, 'node channel error'),
         })
       : undefined;

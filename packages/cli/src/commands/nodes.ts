@@ -109,6 +109,18 @@ export const nodeCommands: Command[] = [
     },
   },
   {
+    path: ['node', 'wipe-accounts'],
+    summary: "remove a node's local account logins (accounts in use by a session are kept and listed as busy)",
+    args: [{ name: 'node', required: true }],
+    async run(ctx) {
+      const res = await ctx.call('wipeNodeAccounts', { params: { id: ctx.arg('node') as string } });
+      ctx.print(res, () => [
+        `${res.node_name}: removed ${res.removed.length ? res.removed.join(', ') : 'nothing'}`,
+        ...(res.busy.length ? [`busy (in use, kept): ${res.busy.join(', ')}`] : []),
+      ]);
+    },
+  },
+  {
     path: ['node', 'set'],
     summary: 'change node settings: resources (allocatable, reserve, per-run max), labels, taints',
     args: [{ name: 'node', required: true }],

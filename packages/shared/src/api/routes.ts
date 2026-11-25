@@ -31,6 +31,7 @@ import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate } from '../schemas/nod
 import {
   ContainerLogsQuery,
   DockerActionResult,
+  NodeAccountsWiped,
   DockerRemoveQuery,
   NodeInventoryView,
   ProjectContainers,
@@ -1109,6 +1110,15 @@ export const routes = defineRoutes({
     params: VolumeParams,
     query: DockerRemoveQuery,
     response: DockerActionResult,
+  },
+  wipeNodeAccounts: {
+    method: 'POST',
+    path: '/nodes/:id/wipe-accounts',
+    summary: "Remove the node's local account logins (accounts not in use by a session; SPEC §17.30.1)",
+    tags: ['nodes'],
+    scopes: [O],
+    params: NodeParams,
+    response: NodeAccountsWiped,
   },
   patchNode: {
     method: 'PATCH',

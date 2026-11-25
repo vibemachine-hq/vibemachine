@@ -59,6 +59,7 @@ export function registerNodeRoutes(
     if (!project) throw HttpError.notFound('project not found');
     return nodes.projectInventory(project.id);
   });
+  registerRoute(api, routes.wipeNodeAccounts, deps, ({ params }) => nodes.wipeAccounts(params.id));
   registerRoute(api, routes.patchNode, deps, ({ params, body, ifMatch }) => nodes.patch(params.id, body, ifMatch));
   registerRoute(api, routes.createNodeJoinToken, deps, ({ body }) => nodes.createJoinToken(body));
   registerRoute(api, routes.joinNode, deps, ({ body }) => nodes.join(body));
@@ -83,7 +84,15 @@ export function registerNodeRoutes(
       },
     },
     (socket: WebSocket, request) => {
-      nodes.attach(nodeIds.get(request) as string, socket);
+      // TLS to us or to a trusted proxy (`request.protocol` honours X-Forwarded-Proto only from VIBEM_TRUSTED_PROXIES),
+      // or a loopback peer (the in-process node): only then may session secrets use this channel (task 214).
+      const secure = request.protocol === 'https' || isLoopback(request.ip);
+      nodes.attach(nodeIds.get(request) as string, socket, { secure });
     },
   );
+}
+
+/** 127.0.0.0/8, ::1 and their IPv4-mapped form. */
+function isLoopback(ip: string): boolean {
+  return ip === '::1' || /^(?:::ffff:)?127\./.test(ip);
 }

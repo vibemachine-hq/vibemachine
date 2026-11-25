@@ -84,6 +84,10 @@ describe('vibem node', () => {
       const json = await vibem(['node', 'ls', '--json']);
       expect((JSON.parse(json.out.join('\n')) as { items: { name: string }[] }).items[0]?.name).toBe('pi-5');
       expect((await vibem(['node', 'show', 'nope'])).code).toBe(1);
+      // Task 214: this agent has no account store → the node answers unsupported (502, exit 1).
+      const wipe = await vibem(['node', 'wipe-accounts', 'pi-5']);
+      expect(wipe.code).toBe(1);
+      expect(wipe.err.join('\n')).toMatch(/no account store/);
     } finally {
       agent.stop();
     }

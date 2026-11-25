@@ -180,6 +180,27 @@ export class NodeDataDir {
   }
 
   /**
+   * Removes every node-local account login (`accounts/<id>/`) whose single-writer lock no session holds (SPEC
+   * §17.30.1 "wipe accounts", task 214); held ones are reported as `busy` and kept. Entries that are not account ids
+   * are left alone.
+   */
+  async wipeAccounts(locks: Pick<AccountLocks, 'holder'>): Promise<{ removed: string[]; busy: string[] }> {
+    const removed: string[] = [];
+    const busy: string[] = [];
+    const names = await readdir(join(this.root, 'accounts')).catch(() => [] as string[]);
+    for (const id of names.sort()) {
+      if (!ACCOUNT.test(id)) continue;
+      if (await locks.holder(id)) {
+        busy.push(id);
+        continue;
+      }
+      await rm(join(this.root, 'accounts', id), { recursive: true, force: true });
+      removed.push(id);
+    }
+    return { removed, busy };
+  }
+
+  /**
    * Copies an existing login once into the account (`vibem account import --from`, task 41 wires the CLI): the
    * source stays untouched and is never mounted. Files become 0600, directories 0700; symlinks are not followed.
    */

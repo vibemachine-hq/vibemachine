@@ -126,10 +126,13 @@ Scenario: a node machine is taken over, or its node token leaks.
 | Protocol mismatch → node cordoned, socket closed `4426` (`protocolMismatch`), agent stops reconnecting | `NodeService.onHello`; `NodeAgent` close handler (`node/src/agent.ts`)                | `channel.e2e.test.ts` › 'cordons a node with another protocol version and the agent stops reconnecting'                                                                                                     |
 | A node can only write transcripts/usage of runs placed on it                                          | `TranscriptService.ingest`                                                           | `transcripts.test.ts` › "drops entries of unknown runs and of another node's run, acknowledging them"                                                                                                        |
 | Node token stored 0600                                                                                 | `saveNodeConfig` path in `node/src/config.ts`                                        | `channel.e2e.test.ts` › 'vibem-node join stores the node token 0600 and run connects until stopped'                                                                                                          |
+| Session secrets only for an active run placed on the asking node, only over TLS/loopback (or the owner's opt-in), project-scoped vault values only, audited by name | `SessionSecrets.forRun` (`master/src/secrets/session.ts`), `NodeAgent.requestSecrets` (`secureMasterUrl`) | `session.test.ts`; `session-secrets.e2e.test.ts` › 'delivers the env of an active run…', 'plain ws:// to a LAN address…', 'a re-joined (revoked) node token…' |
+| Delivered values are redacted from the run's spool before it is written; never stored in the node data dir | `TranscriptSpool.setSecrets` / `append` (`node/src/spool.ts`) | `spool.test.ts` › 'redacts registered values from lines and events before writing…'; `session-secrets.e2e.test.ts` |
+| Wipe node-local logins (`POST /nodes/:id/wipe-accounts`, owner only; accounts held by a session are kept) | `NodeService.wipeAccounts`, `NodeDataDir.wipeAccounts` | `session-secrets.e2e.test.ts` › 'wipe-accounts removes node-local logins…' |
 
 Residual risk (by design): a node sees the code, git credentials and session secrets of every run placed on it.
-Revoke = delete the node token / re-join; "wipe accounts" and secret delivery only over the node channel are planned
-(task 214). Node channel over plain `ws://` today: Gaps G2.
+Revoke = delete the node token / re-join (the channel closes, no more secrets); `vibem node wipe-accounts` removes its
+local logins (task 214). Secrets need TLS or loopback unless `VIBEM_NODE_SECRETS_INSECURE=1` (G2).
 
 ### T5. LAN devices and cross-site attacks (CSWSH, CSRF, DNS rebinding)
 
@@ -313,10 +316,11 @@ session). Ordered by priority.
   helper to the provider origin (`credential.<origin>.helper`, `GitCredentials.origin`); the session helper answers
   only for allowed remotes of that origin. Tests: `shared/src/schemas/repo-remote.test.ts`, `node/src/workspace.test.ts`
   "remote transports and node credentials (task 235)", `master/test/repos.test.ts` › scopes.
-- **G2 Node channel and API over plain HTTP/WS (high once task 214 lands).** `VIBEM_MASTER_URL` may be `http://`;
-  node tokens, join tokens and (planned) session secrets travel in clear on the LAN; the session cookie is `Secure`
-  only behind HTTPS. SPEC §3.3 says WSS. Fix idea: require `wss://` for non-loopback masters (or a pinned
-  self-signed cert), refuse secret delivery over `ws://`; TLS profile (task 110) earlier than M9.
+- **G2 Node channel and API over plain HTTP/WS — secrets part fixed (task 214).** Session secrets are refused over
+  plain `ws://` to/from non-loopback peers on both sides (node: `secureMasterUrl`, master: `request.protocol`/loopback
+  check in the WS route) unless the owner sets `VIBEM_NODE_SECRETS_INSECURE=1` on master and node for a trusted
+  LAN/VPN. Still open: node tokens and join tokens travel in clear over `http://`; the session cookie is `Secure` only
+  behind HTTPS. Fix: TLS profile (task 110) earlier than M9.
 - **G3 Container hardening — partly fixed (task 236).** `DockerRuntime.createBody` now drops every capability
   (`CapDrop: ['ALL']`; an explicit root run keeps `CHOWN DAC_OVERRIDE FOWNER FSETID SETUID SETGID KILL`), the egress
   sidecar too, and allows only `bridge`, `none` and `vibem-*` networks (no `host`, no `container:<id>`). Tests:

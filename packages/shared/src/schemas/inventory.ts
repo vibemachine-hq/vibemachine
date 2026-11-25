@@ -248,3 +248,18 @@ export const DockerActionResult = named(
   'Outcome of a Docker action on a node',
 );
 export type DockerActionResult = z.infer<typeof DockerActionResult>;
+
+/** Result of `POST /nodes/:id/wipe-accounts` (task 214, SPEC §17.30.1). */
+export const NodeAccountsWiped = named(
+  'NodeAccountsWiped',
+  z.object({
+    node_id: z.string(),
+    node_name: z.string(),
+    /** Account ids whose node-local logins were removed. */
+    removed: z.array(z.string()),
+    /** Account ids skipped because a session holds them (wipe again after the session). */
+    busy: z.array(z.string()),
+  }),
+  'Node-local account logins removed from a node',
+);
+export type NodeAccountsWiped = z.infer<typeof NodeAccountsWiped>;

@@ -3,6 +3,7 @@ import { appendFile, chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } fr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { TRANSCRIPT_LINE_MAX } from '@vibem/shared';
 import { TranscriptSpool } from './spool.js';
 
 let dir: string;
@@ -91,5 +92,28 @@ describe('TranscriptSpool', () => {
       .split('\n')
       .map((l) => (JSON.parse(l) as { seq: number }).seq);
     expect(onDisk).toEqual([1, 2, 3, 4, 5]);
+  });
+});
+
+describe('session secrets in the spool (task 214)', () => {
+  it('redacts registered values from lines and events before writing, also across the line limit', async () => {
+    const spool = new TranscriptSpool(dir);
+    const runId = '01JRUN00000000000000000000';
+    const secret = 'sk-session-value-123456';
+    spool.setSecrets(runId, [secret]);
+    await spool.append(runId, `token=${secret}`, [{ kind: 'text', text: `uses ${secret}`, nested: [secret] }]);
+    // The secret straddles TRANSCRIPT_LINE_MAX: no prefix of it may survive the cut.
+    await spool.append(runId, `${'x'.repeat(TRANSCRIPT_LINE_MAX - 5)}${secret}`, []);
+    const disk = await readFile(join(dir, `${runId}.jsonl`), 'utf8');
+    expect(disk).not.toContain(secret);
+    expect(disk).not.toContain(secret.slice(0, 5));
+    expect(disk).toContain('token=[REDACTED]');
+    expect(disk).toContain('"nested":["[REDACTED]"]');
+    // Another run is not affected; a closed run forgets its values.
+    await spool.append('01JRUN00000000000000000001', 'plain sk-session', []);
+    expect(await readFile(join(dir, '01JRUN00000000000000000001.jsonl'), 'utf8')).toContain('plain sk-session');
+    await spool.close(runId);
+    await spool.append(runId, secret, []);
+    expect(await readFile(join(dir, `${runId}.jsonl`), 'utf8')).toContain(secret);
   });
 });

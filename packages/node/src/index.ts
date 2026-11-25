@@ -1,6 +1,8 @@
 export {
   NodeAgent,
+  SecretsError,
   defaultWebSocketFactory,
+  secureMasterUrl,
   type AgentState,
   type NodeAgentOptions,
   type WebSocketFactory,

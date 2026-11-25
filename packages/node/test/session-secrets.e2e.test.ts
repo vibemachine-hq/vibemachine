@@ -1,0 +1,200 @@
+// Session secrets over the node channel (task 214, SPEC §17.30.1): a real master and node agent. The node fetches a
+// run's env, the values never reach the node's disk (spool, data dir) and are redacted from the transcript; ended
+// runs, other nodes, insecure channels and re-joined (revoked) nodes get nothing; wipe-accounts removes logins.
+import { randomBytes } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { networkInterfaces, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../../master/src/app.js';
+import { TokenService } from '../../master/src/auth/tokens.js';
+import { loadEnv } from '../../master/src/env.js';
+import { FakeGitProvider } from '../../master/src/git/index.js';
+import { createLogger } from '../../master/src/logger.js';
+import { Redactor } from '../../master/src/redact.js';
+import { SecretVault } from '../../master/src/secrets/index.js';
+import { memoryDb } from '../../master/test/db.js';
+import { freeTestPort } from '../../master/test/ports.js';
+import { AccountLocks, NodeDataDir } from '../src/data-dir.js';
+import { NodeAgent, SecretsError, TranscriptSpool, joinMaster, nodeHello } from '../src/index.js';
+
+const SECRET = 'demo-api-key-0123456789';
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+});
+
+async function until(cond: () => boolean | Promise<boolean>, ms = 8000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await cond())) {
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+/** Every file below `dir` (recursively) as text. */
+async function allText(dir: string): Promise<string> {
+  let out = '';
+  for (const e of await readdir(dir, { withFileTypes: true, recursive: true })) {
+    if (e.isFile()) out += await readFile(join(e.parentPath, e.name), 'utf8');
+  }
+  return out;
+}
+
+const lanIp = () =>
+  Object.values(networkInterfaces())
+    .flat()
+    .find((i) => i && i.family === 'IPv4' && !i.internal)?.address;
+
+async function setup(opts: { host?: string } = {}) {
+  const tmp = await mkdtemp(join(tmpdir(), 'vibem-secrets-'));
+  const db = memoryDb();
+  const tokens = new TokenService({ repos: db.repos });
+  const redactor = new Redactor();
+  const vault = new SecretVault({ repos: db.repos, key: randomBytes(32), redactor });
+  const app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: createLogger({ level: 'silent', redactor }),
+    db,
+    tokens,
+    vault,
+    git: new FakeGitProvider(),
+  });
+  const port = await freeTestPort(3109);
+  await app.listen({ port, host: opts.host ?? '127.0.0.1' });
+  cleanups.push(async () => {
+    await app.close();
+    db.close();
+    await rm(tmp, { recursive: true, force: true });
+  });
+  const url = `http://127.0.0.1:${port}`;
+  const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
+  vault.put({ name: 'API_KEY', value: SECRET, project_ids: [project.id] });
+  const jt = app.nodes!.createJoinToken({ name: 'pi' });
+  const joined = await joinMaster({ master: url, joinToken: jt.secret, name: 'pi', hello: nodeHello() });
+  const dataDir = new NodeDataDir(join(tmp, 'data'), { homes: [] });
+  await dataDir.init();
+  const spoolDir = join(tmp, 'spool');
+  const agent = (master: string, extra: Partial<ConstructorParameters<typeof NodeAgent>[0]> = {}) => {
+    const a = new NodeAgent({
+      master,
+      token: joined.token,
+      hello: () => nodeHello(),
+      heartbeat: () => ({}),
+      spool: new TranscriptSpool(spoolDir),
+      wipeAccounts: () => dataDir.wipeAccounts(new AccountLocks(dataDir.path('locks'))),
+      initialBackoffMs: 20,
+      ...extra,
+    });
+    cleanups.push(() => a.stop());
+    return a;
+  };
+  const run = (status: 'running' | 'succeeded' = 'running') =>
+    db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      node_id: joined.node.id,
+      provider: 'claude',
+      model: 'haiku',
+      effort: 'low',
+      status,
+    });
+  return { app, db, url, port, joined, tmp, dataDir, spoolDir, agent, run, project };
+}
+
+const refusal = (p: Promise<unknown>) =>
+  p.then(
+    () => 'ok',
+    (err: unknown) => (err instanceof SecretsError ? err.code : String(err)),
+  );
+
+describe('session secrets over the node channel (task 214)', () => {
+  it('delivers the env of an active run; values stay off the node disk and out of the transcript', async () => {
+    const t = await setup();
+    const a = t.agent(t.url);
+    a.start();
+    await until(() => a.state === 'connected');
+    const run = t.run();
+    expect(await a.requestSecrets(run.id)).toEqual({ API_KEY: SECRET });
+
+    // The agent prints the secret: the spool and the master's transcript get [REDACTED].
+    await a.runEvent(run.id, `export API_KEY=${SECRET}; echo ${SECRET}`, [{ kind: 'text', text: `key ${SECRET}` }]);
+    const spooled = await allText(t.spoolDir);
+    expect(spooled).toContain('[REDACTED]');
+    expect(spooled).not.toContain(SECRET);
+    await until(() => t.app.transcripts!.read(run.id, { format: 'raw' }).items.length === 1);
+    expect(JSON.stringify(t.app.transcripts!.read(run.id, { format: 'raw' }))).not.toContain(SECRET);
+    await a.closeRun(run.id);
+    expect(await allText(t.dataDir.root)).not.toContain(SECRET);
+
+    // The delivery is audited by name.
+    const audit = t.db.repos.events.list({ limit: 50 }).filter((e) => JSON.stringify(e).includes('secrets.delivered'));
+    expect(audit).toHaveLength(1);
+    expect(JSON.stringify(audit[0])).toContain('API_KEY');
+    expect(JSON.stringify(audit[0])).not.toContain(SECRET);
+
+    // Ended runs and runs of another node get nothing.
+    expect(await refusal(a.requestSecrets(t.run('succeeded').id))).toBe('forbidden');
+    const foreign = t.db.repos.runs.create({
+      project_id: t.project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'haiku',
+      effort: 'low',
+      status: 'running',
+    });
+    expect(await refusal(a.requestSecrets(foreign.id))).toBe('not_found');
+  });
+
+  it('a re-joined (revoked) node token loses the channel and gets no secrets', async () => {
+    const t = await setup();
+    const a = t.agent(t.url);
+    a.start();
+    await until(() => a.state === 'connected');
+    const jt = t.app.nodes!.createJoinToken({ name: 'pi' });
+    await joinMaster({ master: t.url, joinToken: jt.secret, name: 'pi', hello: nodeHello() });
+    await until(() => a.state !== 'connected');
+    expect(await refusal(a.requestSecrets(t.run().id))).toBe('disconnected');
+  });
+
+  it('plain ws:// to a LAN address: the node refuses without the opt-in, the master refuses the channel', async (ctx) => {
+    const ip = lanIp();
+    if (!ip) ctx.skip();
+    const t = await setup({ host: '0.0.0.0' });
+    const lan = `http://${ip}:${t.port}`;
+    expect(await refusal(t.agent(lan).requestSecrets(t.run().id))).toBe('insecure');
+    const opted = t.agent(lan, { allowInsecureSecrets: true });
+    opted.start();
+    await until(() => opted.state === 'connected');
+    expect(await refusal(opted.requestSecrets(t.run().id))).toBe('forbidden');
+  });
+
+  it('wipe-accounts removes node-local logins except those a session holds', async () => {
+    const t = await setup();
+    const a = t.agent(t.url);
+    a.start();
+    await until(() => a.state === 'connected');
+    for (const id of ['codex-pi', 'claude-max']) {
+      await mkdir(join(t.dataDir.root, 'accounts', id, 'codex'), { recursive: true });
+      await writeFile(join(t.dataDir.root, 'accounts', id, 'codex', 'auth.json'), '{"refresh_token":"x"}');
+    }
+    const locks = new AccountLocks(t.dataDir.path('locks'));
+    expect(await locks.tryAcquire('claude-max', 'session-1')).toBe(true);
+    const owner = new TokenService({ repos: t.db.repos }).create({ scope: 'owner' }).secret;
+    const res = await fetch(`${t.url}/api/v1/nodes/pi/wipe-accounts`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${owner}` },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ node_name: 'pi', removed: ['codex-pi'], busy: ['claude-max'] });
+    await expect(stat(join(t.dataDir.root, 'accounts', 'codex-pi'))).rejects.toThrow();
+    expect((await stat(join(t.dataDir.root, 'accounts', 'claude-max'))).isDirectory()).toBe(true);
+    // Controllers may not wipe.
+    const ctl = new TokenService({ repos: t.db.repos }).create({ scope: 'controller:global' }).secret;
+    const denied = await fetch(`${t.url}/api/v1/nodes/pi/wipe-accounts`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ctl}` },
+    });
+    expect(denied.status).toBe(403);
+  });
+});

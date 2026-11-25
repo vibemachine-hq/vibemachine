@@ -2,6 +2,8 @@
  * The node side of the node channel (SPEC §3.3, task 30): connects to `/api/v1/nodes/ws` with its node token, sends
  * `hello`, then a heartbeat at the interval from `welcome`; reconnects with exponential backoff and jitter whenever
  * the connection drops (master restart, network). A protocol mismatch stops it (the node needs an update).
+ * Protocol 5 (task 214): `requestSecrets(runId)` fetches a session's env over the channel (kept in memory, redacted
+ * from the run's spool) and `accounts.wipe` removes node-local logins.
  */
 import {
   MasterToNodeMessage,
@@ -13,6 +15,7 @@ import {
   type NodeHelloInfo,
   type NodeDockerActionMessage,
   type NodeInventory,
+  type NodeSecretsResultMessage,
   type NodeToMasterMessage,
 } from '@vibem/shared';
 import { isMutatingAction, type DockerActionHandler, type DockerActionOutcome } from './docker/actions.js';
@@ -64,6 +67,39 @@ export interface NodeAgentOptions {
   inventoryIntervalMs?: number;
   /** Docker actions requested by the master (protocol 4, task 233); without it they are answered `unsupported`. */
   dockerActions?: DockerActionHandler;
+  /** `accounts.wipe` (protocol 5, task 214): removes node-local account logins; without it answered `unsupported`. */
+  wipeAccounts?: () => Promise<{ removed: string[]; busy: string[] }>;
+  /**
+   * Allow `requestSecrets` over plain ws:// to a non-loopback master (owner opt-in for a trusted LAN/VPN,
+   * `VIBEM_NODE_SECRETS_INSECURE=1`; SECURITY.md G2). Default: only https:// or loopback masters.
+   */
+  allowInsecureSecrets?: boolean;
+  /** How long `requestSecrets` waits for the master (default 30 s). */
+  secretsTimeoutMs?: number;
+}
+
+/** Why a session env could not be fetched (`code`: `insecure`, `disconnected`, `timeout`, or the master's code). */
+export class SecretsError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'SecretsError';
+  }
+}
+
+/** Is `master` (an http(s) base URL) https, or a loopback host? */
+export function secureMasterUrl(master: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(master);
+  } catch {
+    return false;
+  }
+  if (url.protocol === 'https:') return true;
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  return host === 'localhost' || host === '::1' || /^127\./.test(host);
 }
 
 const OPEN = 1;
@@ -82,6 +118,12 @@ export class NodeAgent {
   connections = 0;
   /** Highest transcript seq sent per run on the current connection. */
   private readonly sent = new Map<string, number>();
+  /** `secrets.request`s waiting for their `secrets.result`. */
+  private readonly secretWaits = new Map<
+    string,
+    { resolve: (msg: NodeSecretsResultMessage) => void; reject: (err: Error) => void; timer: NodeJS.Timeout }
+  >();
+  private requestSeq = 0;
 
   constructor(private readonly opts: NodeAgentOptions) {}
 
@@ -191,6 +233,19 @@ export class NodeAgent {
       void this.dockerAction(ws, msg);
       return;
     }
+    if (msg.type === 'secrets.result') {
+      const wait = this.secretWaits.get(msg.request_id);
+      if (wait) {
+        this.secretWaits.delete(msg.request_id);
+        clearTimeout(wait.timer);
+        wait.resolve(msg);
+      }
+      return;
+    }
+    if (msg.type === 'accounts.wipe') {
+      void this.wipeAccounts(ws, msg.request_id);
+      return;
+    }
     this.nodeId = msg.node_id;
     this.attempt = 0;
     this.connections++;
@@ -226,6 +281,61 @@ export class NodeAgent {
       this.send({ type: 'docker.result', request_id: msg.request_id, ...outcome });
     }
     if (outcome.ok && isMutatingAction(msg.action)) void this.reportInventory(ws);
+  }
+
+  private async wipeAccounts(ws: WebSocketLike, requestId: string): Promise<void> {
+    const wipe = this.opts.wipeAccounts;
+    let outcome: { ok: boolean; result?: Record<string, unknown>; error?: { code: string; message: string } };
+    if (!wipe) outcome = { ok: false, error: { code: 'unsupported', message: 'this node has no account store' } };
+    else {
+      try {
+        outcome = { ok: true, result: await wipe() };
+      } catch (err) {
+        outcome = {
+          ok: false,
+          error: { code: 'failed', message: String((err as Error)?.message ?? err).slice(0, 2000) },
+        };
+      }
+    }
+    if (this.ws === ws && ws.readyState === OPEN)
+      this.send({ type: 'command.result', request_id: requestId, ...outcome });
+  }
+
+  /**
+   * The env of a run's session from the master (protocol 5, task 214; SPEC §17.30.1). Values stay in memory: they are
+   * registered with the spool, which redacts them from the run's transcript before anything is written to disk.
+   * Throws {@link SecretsError}: `insecure` (plain ws:// to a non-loopback master without the opt-in), `disconnected`,
+   * `timeout`, or the master's refusal (`not_found`, `forbidden`).
+   */
+  async requestSecrets(runId: string): Promise<Record<string, string>> {
+    if (!this.opts.allowInsecureSecrets && !secureMasterUrl(this.opts.master)) {
+      throw new SecretsError(
+        'insecure',
+        'session secrets need an https:// master URL (or a loopback master); set VIBEM_NODE_SECRETS_INSECURE=1 only on a trusted network',
+      );
+    }
+    const ws = this.ws;
+    if (this._state !== 'connected' || !ws || ws.readyState !== OPEN) {
+      throw new SecretsError('disconnected', 'the node is not connected to the master');
+    }
+    const requestId = `s${++this.requestSeq}-${runId}`.slice(0, 64);
+    const res = await new Promise<NodeSecretsResultMessage>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.secretWaits.delete(requestId);
+        reject(new SecretsError('timeout', 'the master did not answer the secrets request in time'));
+      }, this.opts.secretsTimeoutMs ?? 30_000);
+      timer.unref?.();
+      this.secretWaits.set(requestId, { resolve, reject, timer });
+      this.send({ type: 'secrets.request', request_id: requestId, run_id: runId });
+    });
+    if (!res.ok || !res.env) {
+      throw new SecretsError(
+        res.error?.code ?? 'failed',
+        res.error?.message ?? 'the master refused the secrets request',
+      );
+    }
+    this.opts.spool?.setSecrets(runId, Object.values(res.env));
+    return res.env;
   }
 
   /**
@@ -314,7 +424,17 @@ export class NodeAgent {
     }, delay);
   }
 
+  /** Fails every waiting `requestSecrets` (the connection is gone; the master cannot answer on a new one). */
+  private failSecretWaits(): void {
+    for (const wait of this.secretWaits.values()) {
+      clearTimeout(wait.timer);
+      wait.reject(new SecretsError('disconnected', 'the connection to the master closed before it answered'));
+    }
+    this.secretWaits.clear();
+  }
+
   private clearTimers(): void {
+    this.failSecretWaits();
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.inventoryTimer) clearInterval(this.inventoryTimer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);

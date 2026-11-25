@@ -968,6 +968,15 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
   "re-login account X on node Y" with a one-click login flow. Usage limits stay per account (shared across nodes).
 - The exact CLI behaviour (setup-token + env var, device auth inside containers) is verified by a spike task before
   building on it; results go to DECISIONS.md.
+- Implementation of the delivery (task 214, node protocol 5): right before it starts a session the node sends
+  `secrets.request {run_id}`; the master answers `secrets.result {env}` only for a `starting`/`running` run placed on
+  that node and only when the channel is TLS (directly or via a trusted proxy) or loopback — otherwise, and on the node
+  for an `http://` non-loopback master URL, the request is refused unless the owner sets
+  `VIBEM_NODE_SECRETS_INSECURE=1` (trusted LAN/VPN). The env is the project-scoped vault secrets (global secrets such
+  as the Gitea admin token never leave the master) plus registered sources (account auth, task 215); each delivery is
+  audited as `secrets.delivered` with the names. The node keeps the values in memory and redacts them from the run's
+  spool before anything is written. `POST /nodes/:id/wipe-accounts` (`vibem node wipe-accounts`) sends
+  `accounts.wipe`; the node removes every `accounts/<id>/` not held by a session.
 
 ### 17.31 Provider test kit (run without a subscription) (owner 2026-11-25)
 All tests of VibeMachine itself run **without provider subscriptions or API keys**:

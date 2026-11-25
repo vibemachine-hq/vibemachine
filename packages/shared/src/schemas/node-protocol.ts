@@ -7,6 +7,9 @@
  * Protocol 3 adds the node inventory (task 180): `inventory` with the node's containers, images, volumes and networks
  * (SPEC §17.28), sent after `welcome` and then periodically. Protocol 4 adds Docker actions (task 233): master → node
  * `docker.action {request_id, action, target}`, node → master `docker.result {request_id, ok, result | error}`.
+ * Protocol 5 adds session secrets (task 214, SPEC §17.30.1): node → master `secrets.request {request_id, run_id}`,
+ * master → node `secrets.result {request_id, ok, env | error}`; and master → node `accounts.wipe {request_id}`
+ * answered by `command.result {request_id, ok, result | error}`.
  */
 import { z } from 'zod';
 import { LINE_CONTROL_CHARS, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
@@ -187,6 +190,48 @@ export const NodeDockerResultMessage = z.object({
 });
 export type NodeDockerResultMessage = z.infer<typeof NodeDockerResultMessage>;
 
+/** Env var names of session secrets (same rule as vault secret names). */
+const EnvName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/);
+
+/**
+ * Node → master (protocol 5, task 214): the secrets a run's session needs, asked right before the node starts it.
+ * The master answers only for an active run assigned to this node, over a TLS or loopback channel (or with the owner's
+ * opt-in for a trusted LAN); the node keeps the values in memory and redacts them from the run's spool.
+ */
+export const NodeSecretsRequestMessage = z.object({
+  type: z.literal('secrets.request'),
+  request_id: z.string().min(1).max(64),
+  run_id: Ulid,
+});
+export type NodeSecretsRequestMessage = z.infer<typeof NodeSecretsRequestMessage>;
+
+/** Master → node: the session env (`{NAME: value}`) or why there is none (`not_found`, `forbidden`, `insecure`). */
+export const NodeSecretsResultMessage = z.object({
+  type: z.literal('secrets.result'),
+  request_id: z.string().min(1).max(64),
+  ok: z.boolean(),
+  env: z.record(EnvName, z.string()).optional(),
+  error: z.object({ code: z.string().max(32), message: z.string().max(2000) }).optional(),
+});
+export type NodeSecretsResultMessage = z.infer<typeof NodeSecretsResultMessage>;
+
+/** Master → node (protocol 5): remove every node-local account login (`accounts/<id>/`) not in use by a session. */
+export const NodeAccountsWipeMessage = z.object({
+  type: z.literal('accounts.wipe'),
+  request_id: z.string().min(1).max(64),
+});
+export type NodeAccountsWipeMessage = z.infer<typeof NodeAccountsWipeMessage>;
+
+/** Node → master: the outcome of a node command (`accounts.wipe`: `{removed: [ids], busy: [ids]}`). */
+export const NodeCommandResultMessage = z.object({
+  type: z.literal('command.result'),
+  request_id: z.string().min(1).max(64),
+  ok: z.boolean(),
+  result: z.record(z.string(), z.unknown()).optional(),
+  error: z.object({ code: z.string().max(32), message: z.string().max(2000) }).optional(),
+});
+export type NodeCommandResultMessage = z.infer<typeof NodeCommandResultMessage>;
+
 /** Node → master. Unknown types are rejected (close `badMessage`). */
 export const NodeToMasterMessage = z.discriminatedUnion('type', [
   NodeHelloMessage,
@@ -194,6 +239,8 @@ export const NodeToMasterMessage = z.discriminatedUnion('type', [
   NodeRunEventMessage,
   NodeInventoryMessage,
   NodeDockerResultMessage,
+  NodeSecretsRequestMessage,
+  NodeCommandResultMessage,
 ]);
 export type NodeToMasterMessage = z.infer<typeof NodeToMasterMessage>;
 
@@ -214,5 +261,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeErrorMessage,
   NodeRunAckMessage,
   NodeDockerActionMessage,
+  NodeSecretsResultMessage,
+  NodeAccountsWipeMessage,
 ]);
 export type MasterToNodeMessage = z.infer<typeof MasterToNodeMessage>;

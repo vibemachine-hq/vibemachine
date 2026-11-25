@@ -477,3 +477,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   packages and toolchains inside their own per-run container (it is removed after the run, and the workspace/cache
   are separate mounts), so a read-only root would break normal work for little gain. An explicit root user keeps a
   minimal set for package managers. Secrets leave `Env` with task 214 (tmpfs files over the node channel).
+- 2026-11-25 (task 214): session secrets are **pulled by the node** (`secrets.request {run_id}` right before the
+  session starts) instead of pushed with a `run.start` message: run start wiring (task 42) does not exist yet and a
+  pull keyed by run id works for start, restart and resume alike; the master checks run ↔ node and the run status on
+  every request. The transport rule from SECURITY.md G2 is enforced on **both** ends (node: master URL https or
+  loopback; master: TLS/trusted-proxy https or loopback peer) with one owner opt-in, `VIBEM_NODE_SECRETS_INSECURE=1`,
+  because the owner's own LAN setup is plain http today and TLS (task 110) is not built yet. Only project-scoped
+  vault secrets are delivered (a secret without projects is master-only). Wipe skips accounts whose single-writer lock
+  a session holds (reported as `busy`) rather than killing that session. How the env reaches the container (tmpfs
+  file instead of Docker `Env`, which Docker keeps in the container config on disk until removal) is part of the run
+  start (task 42) — tracked as a follow-up task. The redactor moved to `@vibem/shared` so the node uses the same code.

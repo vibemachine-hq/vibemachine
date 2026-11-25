@@ -1,0 +1,67 @@
+/**
+ * Session secrets for nodes (SPEC §17.30.1, task 214): a node asks over its authenticated channel (`secrets.request`)
+ * right before it starts a run's session and gets the env the session needs. Rules:
+ * - only for a run assigned to the asking node and still `starting`/`running` (a revoked node cannot connect at all;
+ *   a node that lost the run gets nothing);
+ * - only over a secure channel: TLS (or a trusted proxy that terminated it) or a loopback peer, unless the owner opts
+ *   in for a trusted LAN/VPN with `VIBEM_NODE_SECRETS_INSECURE=1` (SECURITY.md G2);
+ * - the env holds the project-scoped vault secrets (global ones such as the Gitea admin token never leave the master)
+ *   plus what registered sources add (provider auth of the run's account, task 215).
+ * Every delivery is audited with the secret names, never the values.
+ */
+import type { Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+import type { NodeChannelInfo } from '../nodes/service.js';
+import type { SecretVault } from './vault.js';
+
+/** Run statuses during which a node may fetch the session env. */
+const DELIVERABLE = new Set(['starting', 'running']);
+
+/** Extra env for a run (e.g. `CLAUDE_CODE_OAUTH_TOKEN` of the run's account); values must be registered for redaction. */
+export type SessionSecretSource = (run: { id: string; project_id: string; node_id: string }) => Record<string, string>;
+
+export interface SessionSecretsOptions {
+  repos: Pick<Repositories, 'runs'>;
+  vault: SecretVault;
+  events?: EventBus;
+  /** Owner opt-in: deliver over plain ws:// to non-loopback nodes (trusted LAN/VPN). */
+  allowInsecure?: boolean;
+  sources?: SessionSecretSource[];
+}
+
+export class SessionSecrets {
+  constructor(private readonly opts: SessionSecretsOptions) {}
+
+  /** The session env of `runId` for `nodeId`, or a thrown HttpError (`not_found`, `forbidden`). */
+  forRun(nodeId: string, runId: string, channel: NodeChannelInfo): Record<string, string> {
+    if (!channel.secure && !this.opts.allowInsecure) {
+      throw new HttpError(
+        403,
+        'forbidden',
+        'secrets are only delivered over TLS or loopback; connect the node with an https:// master URL or set ' +
+          'VIBEM_NODE_SECRETS_INSECURE=1 on the master for a trusted network',
+      );
+    }
+    const run = this.opts.repos.runs.get(runId);
+    if (!run || run.node_id !== nodeId) throw HttpError.notFound(`run ${runId} is not assigned to this node`);
+    if (!DELIVERABLE.has(run.status)) {
+      throw new HttpError(403, 'forbidden', `run ${runId} is ${run.status}; secrets are only delivered to active runs`);
+    }
+    const { values, unreadable } = this.opts.vault.valuesForProject(run.project_id);
+    const env: Record<string, string> = { ...values };
+    for (const source of this.opts.sources ?? []) {
+      Object.assign(env, source({ id: run.id, project_id: run.project_id, node_id: nodeId }));
+    }
+    this.opts.events?.publish({
+      type: 'secrets.delivered',
+      actor: 'system',
+      project_id: run.project_id,
+      run_id: run.id,
+      node_id: nodeId,
+      summary: `${Object.keys(env).length} secrets delivered to run ${run.id}`,
+      data: { run_id: run.id, names: Object.keys(env).sort(), unreadable },
+    });
+    return env;
+  }
+}

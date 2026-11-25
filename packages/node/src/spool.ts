@@ -7,7 +7,7 @@
  */
 import { appendFile, chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { TRANSCRIPT_LINE_MAX, type TranscriptEntry } from '@vibem/shared';
+import { Redactor, TRANSCRIPT_LINE_MAX, type TranscriptEntry } from '@vibem/shared';
 
 interface RunSpool {
   /** Last assigned seq. */
@@ -23,6 +23,8 @@ interface RunSpool {
 
 export class TranscriptSpool {
   private readonly runs = new Map<string, RunSpool>();
+  /** Session secret values per run (memory only): replaced by `[REDACTED]` before an entry is stored (task 214). */
+  private readonly secrets = new Map<string, Redactor>();
   /** Memoised first load: concurrent callers await the same read (task 219). */
   private loading: Promise<void> | undefined;
 
@@ -70,6 +72,13 @@ export class TranscriptSpool {
     }
   }
 
+  /** Registers the session secret values of a run; later lines and events of the run have them redacted. */
+  setSecrets(runId: string, values: readonly string[]): void {
+    const r = this.secrets.get(runId) ?? new Redactor();
+    for (const v of values) r.addSecret(v);
+    this.secrets.set(runId, r);
+  }
+
   /** Appends one output line with its normalised events; resolves with the stored entry. */
   async append(
     runId: string,
@@ -78,11 +87,16 @@ export class TranscriptSpool {
   ): Promise<TranscriptEntry> {
     await this.load();
     const run = this.run(runId);
+    // Exact secret values only (≥ 4 chars, like the vault redactor): patterns are the master's job on ingest.
+    const redactor = this.secrets.get(runId);
+    const clean = <T>(v: T): T => (redactor ? redactor.redactValues(v, 4) : v);
+    const redacted = clean(line); // before the cut: a secret across the limit must not leave a prefix behind
+    const cut = redacted.length > TRANSCRIPT_LINE_MAX ? redacted.slice(0, TRANSCRIPT_LINE_MAX) : redacted;
     const entry: TranscriptEntry = {
       seq: ++run.last,
       at: this.now().toISOString(),
-      line: line.length > TRANSCRIPT_LINE_MAX ? line.slice(0, TRANSCRIPT_LINE_MAX) : line,
-      events: events.slice(0, 64).map((e) => ({ ...e })),
+      line: cut,
+      events: events.slice(0, 64).map((e) => clean({ ...e })),
     };
     run.pending.push(entry);
     await this.enqueue(runId, () =>
@@ -109,6 +123,7 @@ export class TranscriptSpool {
     await this.load();
     const run = this.run(runId);
     run.closed = true;
+    this.secrets.delete(runId); // the session is over: no more output to redact
     if (run.pending.length === 0) await this.enqueue(runId, () => this.drop(runId));
     else await this.enqueue(runId, () => writeFile(join(this.dir, `${runId}.closed`), '', { mode: 0o600 }));
   }

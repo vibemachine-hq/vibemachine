@@ -3,7 +3,12 @@
  * token), `hello`/`heartbeat` on `/nodes/ws`, protocol version check (incompatible → cordoned) and the
  * `unreachable` sweep (no heartbeat for 60 s). Connected sockets are kept so later tasks can send `run.start` etc.
  */
-import type { MasterToNodeMessage, NodeDockerActionMessage, NodeDockerResultMessage } from '@vibem/shared';
+import type {
+  MasterToNodeMessage,
+  NodeCommandResultMessage,
+  NodeDockerActionMessage,
+  NodeDockerResultMessage,
+} from '@vibem/shared';
 import { randomUUID } from 'node:crypto';
 import {
   NODE_HEARTBEAT_INTERVAL_MS,
@@ -56,13 +61,25 @@ export interface NodeServiceOptions {
   unreachableAfterMs?: number;
   helloTimeoutMs?: number;
   heartbeatIntervalMs?: number;
+  /**
+   * Session secrets for `secrets.request` (protocol 5, task 214): the env of a run of this node, or a thrown
+   * `HttpError` whose code is sent back (`not_found`, `forbidden`, `insecure`). Without it requests are refused.
+   */
+  sessionSecrets?: (nodeId: string, runId: string, channel: NodeChannelInfo) => Record<string, string>;
   /** Stores `run.event` transcripts (task 39); without it run events are acknowledged and dropped. */
   transcripts?: Pick<TranscriptService, 'ingest'>;
   onError?: (err: unknown) => void;
 }
 
+/** How a node channel reached the master (decides whether secrets may travel over it; task 214). */
+export interface NodeChannelInfo {
+  /** TLS to the master (or to a trusted proxy that forwarded https), or a loopback peer. */
+  secure: boolean;
+}
+
 interface Pending {
-  resolve: (msg: NodeDockerResultMessage) => void;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each request knows its own result type
+  resolve: (msg: any) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
 }
@@ -73,12 +90,15 @@ interface Connection {
   greeted: boolean;
   /** Protocol the node speaks (from `hello`; N or N-1). */
   proto: number;
-  /** `docker.action` requests waiting for their `docker.result`. */
+  /** `docker.action` / `accounts.wipe` requests waiting for their result. */
   pending: Map<string, Pending>;
+  channel: NodeChannelInfo;
 }
 
 /** First protocol with `docker.action` (task 233). */
 export const DOCKER_ACTIONS_PROTOCOL = 4;
+/** First protocol with session secrets and `accounts.wipe` (task 214). */
+export const SECRETS_PROTOCOL = 5;
 /** How long the master waits for a `docker.result` (stop/restart wait up to 10 s for the container). */
 export const DOCKER_ACTION_TIMEOUT_MS = 60_000;
 
@@ -159,26 +179,70 @@ export class NodeService {
     action: Omit<NodeDockerActionMessage, 'type' | 'request_id'>,
     timeoutMs = DOCKER_ACTION_TIMEOUT_MS,
   ): Promise<NodeDockerResultMessage> {
+    return this.request(nodeId, DOCKER_ACTIONS_PROTOCOL, 'Docker actions', timeoutMs, (request_id) => ({
+      type: 'docker.action',
+      request_id,
+      ...action,
+    }));
+  }
+
+  /**
+   * `POST /nodes/:id/wipe-accounts` (task 214, SPEC §17.30.1): the node removes its local account logins except those
+   * a session holds. Same errors as {@link dockerAction}; a node-side failure is a 502.
+   */
+  async wipeAccounts(ref: string): Promise<{ node_id: string; node_name: string; removed: string[]; busy: string[] }> {
+    const node = this.load(ref);
+    const res = await this.request<NodeCommandResultMessage>(
+      node.id,
+      SECRETS_PROTOCOL,
+      'wiping accounts',
+      DOCKER_ACTION_TIMEOUT_MS,
+      (request_id) => ({ type: 'accounts.wipe', request_id }),
+    );
+    if (!res.ok) {
+      throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not wipe its accounts', {
+        reason: res.error?.code ?? 'failed',
+      });
+    }
+    const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+    this.opts.events?.publish({
+      type: 'node.accounts_wiped',
+      actor: 'owner',
+      node_id: node.id,
+      summary: `accounts wiped on ${node.name}`,
+      data: { node_id: node.id, removed: ids(res.result?.removed), busy: ids(res.result?.busy) },
+    });
+    return { node_id: node.id, node_name: node.name, removed: ids(res.result?.removed), busy: ids(res.result?.busy) };
+  }
+
+  /** Sends a request message to a connected node of at least protocol `minProto` and waits for its result. */
+  private request<R>(
+    nodeId: string,
+    minProto: number,
+    what: string,
+    timeoutMs: number,
+    message: (requestId: string) => MasterToNodeMessage,
+  ): Promise<R> {
     const conn = this.connections.get(nodeId);
     if (!conn?.greeted) {
       return Promise.reject(HttpError.conflict('the node is not connected', { reason: 'node_unavailable' }));
     }
-    if (conn.proto < DOCKER_ACTIONS_PROTOCOL) {
+    if (conn.proto < minProto) {
       return Promise.reject(
-        HttpError.conflict(`the node speaks protocol ${conn.proto}; update it for Docker actions`, {
+        HttpError.conflict(`the node speaks protocol ${conn.proto}; update it for ${what}`, {
           reason: 'node_outdated',
         }),
       );
     }
     const request_id = randomUUID();
-    return new Promise((resolve, reject) => {
+    return new Promise<R>((resolve, reject) => {
       const timer = setTimeout(() => {
         conn.pending.delete(request_id);
         reject(new HttpError(504, 'unavailable', 'the node did not answer in time', { reason: 'node_timeout' }));
       }, timeoutMs);
       timer.unref?.();
       conn.pending.set(request_id, { resolve, reject, timer });
-      this.send(conn.socket, { type: 'docker.action', request_id, ...action });
+      this.send(conn.socket, message(request_id));
     });
   }
 
@@ -291,13 +355,13 @@ export class NodeService {
   }
 
   /** Attaches the WS of an authenticated node (`node:<id>` token). */
-  attach(nodeId: string, socket: NodeSocket): void {
+  attach(nodeId: string, socket: NodeSocket, channel: NodeChannelInfo = { secure: false }): void {
     const previous = this.connections.get(nodeId);
     if (previous) {
       this.connections.delete(nodeId);
       previous.socket.close(NODE_WS_CLOSE.replaced, 'replaced by a newer connection');
     }
-    const conn: Connection = { socket, greeted: false, helloTimer: undefined, proto: 0, pending: new Map() };
+    const conn: Connection = { socket, greeted: false, helloTimer: undefined, proto: 0, pending: new Map(), channel };
     conn.helloTimer = setTimeout(() => {
       if (!conn.greeted) socket.close(NODE_WS_CLOSE.helloTimeout, 'no hello');
     }, this.opts.helloTimeoutMs ?? NODE_HELLO_TIMEOUT_MS);
@@ -355,7 +419,11 @@ export class NodeService {
       this.send(conn.socket, { type: 'run.ack', run_id: msg.run_id, seq });
       return;
     }
-    if (msg.type === 'docker.result') {
+    if (msg.type === 'secrets.request') {
+      this.onSecretsRequest(nodeId, conn, msg.request_id, msg.run_id);
+      return;
+    }
+    if (msg.type === 'docker.result' || msg.type === 'command.result') {
       const p = conn.pending.get(msg.request_id);
       if (p) {
         conn.pending.delete(msg.request_id);
@@ -369,6 +437,22 @@ export class NodeService {
       return;
     }
     this.onHeartbeat(nodeId, msg.heartbeat);
+  }
+
+  /** Answers `secrets.request`: the run's session env, or an error code — never a partial env. */
+  private onSecretsRequest(nodeId: string, conn: Connection, requestId: string, runId: string): void {
+    let env: Record<string, string>;
+    try {
+      if (!this.opts.sessionSecrets) throw new HttpError(403, 'forbidden', 'this master does not deliver secrets');
+      env = this.opts.sessionSecrets(nodeId, runId, conn.channel);
+    } catch (err) {
+      const code = err instanceof HttpError ? err.code : 'failed';
+      const message = err instanceof HttpError ? err.message : 'secrets could not be read';
+      if (!(err instanceof HttpError)) this.opts.onError?.(err);
+      this.send(conn.socket, { type: 'secrets.result', request_id: requestId, ok: false, error: { code, message } });
+      return;
+    }
+    this.send(conn.socket, { type: 'secrets.result', request_id: requestId, ok: true, env });
   }
 
   private onHello(nodeId: string, conn: Connection, hello: NodeHelloInfo): void {

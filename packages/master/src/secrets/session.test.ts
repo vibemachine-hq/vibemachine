@@ -1,0 +1,83 @@
+// Session secrets for nodes (task 214, SPEC §17.30.1): who gets which env, over which channel.
+import { randomBytes } from 'node:crypto';
+import { describe, expect, it, vi } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import type { EventBus } from '../events/index.js';
+import { HttpError } from '../errors.js';
+import { SessionSecrets } from './session.js';
+import { SecretVault } from './vault.js';
+
+function fixture(opts: { allowInsecure?: boolean } = {}) {
+  const db = memoryDb();
+  const vault = new SecretVault({ repos: db.repos, key: randomBytes(32) });
+  const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64', vibem_version: '0.0.0' } as never);
+  const other = db.repos.nodes.create({ name: 'pc', arch: 'amd64', vibem_version: '0.0.0' } as never);
+  const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
+  const elsewhere = db.repos.projects.create({ slug: 'other', name: 'Other' });
+  vault.put({ name: 'API_KEY', value: 'demo-api-key-value', project_ids: [project.id] });
+  vault.put({ name: 'OTHER_KEY', value: 'other-project-value', project_ids: [elsewhere.id] });
+  vault.put({ name: 'GITEA_ADMIN_TOKEN', value: 'global-admin-token', project_ids: [] });
+  const run = db.repos.runs.create({
+    project_id: project.id,
+    mode: 'dev',
+    node_id: node.id,
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: 'starting',
+  });
+  const publish = vi.fn();
+  const sessions = new SessionSecrets({
+    repos: db.repos,
+    vault,
+    events: { publish } as unknown as EventBus,
+    sources: [(r) => ({ CLAUDE_CODE_OAUTH_TOKEN: `oauth-for-${r.id}` })],
+    ...(opts.allowInsecure ? { allowInsecure: true } : {}),
+  });
+  return { db, node, other, project, run, publish, sessions };
+}
+
+const code = (fn: () => unknown): string => {
+  try {
+    fn();
+  } catch (err) {
+    return err instanceof HttpError ? `${err.statusCode} ${err.code}` : String(err);
+  }
+  return 'ok';
+};
+
+describe('SessionSecrets.forRun (task 214)', () => {
+  it('delivers the project-scoped secrets plus source env to the run on its node; global and other projects stay', () => {
+    const t = fixture();
+    const env = t.sessions.forRun(t.node.id, t.run.id, { secure: true });
+    expect(env).toEqual({ API_KEY: 'demo-api-key-value', CLAUDE_CODE_OAUTH_TOKEN: `oauth-for-${t.run.id}` });
+    // Audited with names only.
+    expect(t.publish).toHaveBeenCalledTimes(1);
+    const event = t.publish.mock.calls[0]![0] as { type: string; data: unknown; run_id: string };
+    expect(event.type).toBe('secrets.delivered');
+    expect(event.run_id).toBe(t.run.id);
+    expect(event.data).toEqual({ run_id: t.run.id, names: ['API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'], unreadable: [] });
+    expect(JSON.stringify(event)).not.toContain('demo-api-key-value');
+  });
+
+  it('refuses plain channels unless the owner opted in', () => {
+    expect(code(() => fixture().sessions.forRun('x', 'y', { secure: false }))).toBe('403 forbidden');
+    const t = fixture({ allowInsecure: true });
+    expect(Object.keys(t.sessions.forRun(t.node.id, t.run.id, { secure: false }))).toContain('API_KEY');
+  });
+
+  it('refuses other nodes, unknown runs and runs that are not active', () => {
+    const t = fixture();
+    expect(code(() => t.sessions.forRun(t.other.id, t.run.id, { secure: true }))).toBe('404 not_found');
+    expect(code(() => t.sessions.forRun(t.node.id, '01J00000000000000000000000', { secure: true }))).toBe(
+      '404 not_found',
+    );
+    t.db.repos.runs.update(t.run.id, { status: 'running' });
+    expect(code(() => t.sessions.forRun(t.node.id, t.run.id, { secure: true }))).toBe('ok');
+    for (const status of ['queued', 'succeeded', 'failed', 'stopped', 'lost'] as const) {
+      t.db.repos.runs.update(t.run.id, { status });
+      expect(code(() => t.sessions.forRun(t.node.id, t.run.id, { secure: true }))).toBe('403 forbidden');
+    }
+    expect(t.publish).toHaveBeenCalledTimes(1);
+  });
+});

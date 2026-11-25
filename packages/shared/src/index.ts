@@ -6,3 +6,4 @@ export * from './client/client.js';
 export * from './config/index.js';
 export * from './extensions/index.js';
 export * from './format/index.js';
+export * from './redact.js';

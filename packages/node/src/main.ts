@@ -7,7 +7,7 @@ import { collectInventory } from './docker/inventory.js';
 import { dockerActions, type DockerActionHandler } from './docker/actions.js';
 import { loadNodeConfig, nodeConfigPath, nodeSpoolDir, saveNodeConfig } from './config.js';
 import { TranscriptSpool } from './spool.js';
-import { NodeDataDir, nodeDataDirPath } from './data-dir.js';
+import { AccountLocks, NodeDataDir, nodeDataDirPath } from './data-dir.js';
 import { nodeHello } from './hello.js';
 import { JoinError, joinMaster } from './join.js';
 import { MetricsCollector } from './metrics.js';
@@ -112,6 +112,9 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
             collectInventory(engine)
         )(new DockerEngine({ timeoutMs: 10_000 })),
       dockerActions: io.dockerActions ?? dockerActions(new DockerEngine({ timeoutMs: 60_000 })),
+      // Session secrets and account wipes (task 214).
+      wipeAccounts: () => dataDir.wipeAccounts(new AccountLocks(dataDir.path('locks'))),
+      allowInsecureSecrets: /^(?:1|true|yes)$/i.test(io.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
       ...(io.connect ? { connect: io.connect } : {}),
       log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
       onState: (state) => io.err(`${new Date().toISOString()} state ${state}`),
