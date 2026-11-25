@@ -694,7 +694,8 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    repos whose `origin` is in `push_allow` (not in `push_deny`, not read-only/reference); the others get a dead
    `pushurl` plus a `pushInsteadOf` rewrite in the read-only session config. **Run isolation (task 206):** everything a
    run can write (its session `.git`: config, hooks, refs) is untrusted. After the run the node checks the session
-   git dir (plain directory, no `commondir`, alternates = the mirror only), imports the session branch into the
+   git dir (plain directory, no `commondir`, alternates = the mirror only, and — task 220 — no symlink or special
+   file anywhere below `.git`, checked only after the run's container has exited), imports the session branch into the
    mirror and pushes it to the remote URL from the master record — every node git call runs with
    `core.hooksPath=/dev/null` and `core.fsmonitor=false`. Runs mount the session `ws` (rw), `meta` and the mirrors
    (ro), each at its own path (absolute paths in the alternates file), as `PreparedWorkspace.user` (the node uid).

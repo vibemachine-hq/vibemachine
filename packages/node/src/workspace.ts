@@ -23,7 +23,7 @@
  * alternates file), so the runtime mounts {@link PreparedWorkspace.mounts} at the same paths (task 42).
  */
 import { execFile } from 'node:child_process';
-import { chmod, lstat, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RuntimeMount } from '@vibem/shared';
 
@@ -380,7 +380,10 @@ function deadPushUrl(repoName: string): string {
 /**
  * Checks an untrusted session `.git` before the node reads it: a real directory (not a gitfile or symlink to another
  * repo), no `commondir` redirect, real `objects`/`refs` directories and only the mirror as alternate — so a run
- * cannot make the node import objects of other repositories on the host.
+ * cannot make the node import objects of other repositories on the host. Every entry below `.git` must be a plain
+ * directory or regular file: a symlink anywhere (loose object dirs, `objects/pack`, `refs/*`, `packed-refs`, `HEAD`,
+ * `shallow`, …) would be followed by the host's git and could point into another project's mirror (task 220).
+ * Only sound once the run's container has exited (nothing can swap entries between this check and the fetch).
  */
 async function assertPlainGitDir(gitDir: string, mirrorObjects: string): Promise<void> {
   const fail = (why: string) => new GitError(`session repo ${gitDir} rejected: ${why}`);
@@ -389,12 +392,26 @@ async function assertPlainGitDir(gitDir: string, mirrorObjects: string): Promise
     if (!st?.isDirectory()) throw fail(`${p} is not a plain directory`);
   }
   if (await lstat(join(gitDir, 'commondir')).catch(() => null)) throw fail('commondir is set');
+  await assertNoLinks(gitDir, fail);
   const altPath = join(gitDir, 'objects', 'info', 'alternates');
   const alt = await lstat(altPath).catch(() => null);
   if (alt) {
     if (!alt.isFile()) throw fail('alternates is not a regular file');
     const lines = (await readFile(altPath, 'utf8')).split('\n').filter((l) => l.trim());
     if (lines.some((l) => l !== mirrorObjects)) throw fail('alternates point outside the mirror');
+  }
+}
+
+/** Walks a directory tree with lstat: only plain directories and regular files are allowed. */
+async function assertNoLinks(root: string, fail: (why: string) => Error): Promise<void> {
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop()!;
+    for (const ent of await readdir(dir, { withFileTypes: true })) {
+      const p = join(dir, ent.name);
+      if (ent.isDirectory()) stack.push(p);
+      else if (!ent.isFile()) throw fail(`${p.slice(root.length + 1)} is not a regular file or directory`);
+    }
   }
 }
 

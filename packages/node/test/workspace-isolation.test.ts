@@ -159,7 +159,7 @@ describe('workspace isolation against a hostile run (task 206)', () => {
   // Task 220: symlinks *inside* the session .git (loose object dirs, objects/pack, refs/remotes) are not checked, so
   // the node's fetch from the session repo reads another project's mirror on the host and pushes it to this
   // project's remote (cross-project data leak).
-  it.fails('refuses symlinks into another project mirror inside objects/ and refs/ (task 220)', async () => {
+  it('refuses symlinks into another project mirror inside objects/ and refs/ (task 220)', async () => {
     const secret = bareRemote('secret');
     const seed = join(tmp, 'secret-seed');
     await writeFile(join(seed, 'SECRET.txt'), 'top secret of project B\n');
@@ -197,5 +197,19 @@ describe('workspace isolation against a hostile run (task 206)', () => {
       // not leaked
     }
     expect(leaked).toBe('');
+  });
+
+  it('refuses a symlinked packed-refs, HEAD or refs file in the session .git (task 220)', async () => {
+    for (const target of ['packed-refs', 'HEAD', join('refs', 'heads', 'vibem', 'run-RUN1')]) {
+      const { wm, repo, common, origin } = await preparedRun();
+      const decoy = join(tmp, `decoy-${target.replace(/\W/g, '_')}`);
+      await writeFile(decoy, 'ref: refs/heads/main\n');
+      await rm(join(common, target), { force: true });
+      await symlink(decoy, join(common, target));
+      await expect(wm.push('demo', 'RUN1', repo, 'vibem/run-RUN1'), target).rejects.toThrow(/rejected/);
+      expect(() => git(origin, 'rev-parse', '--verify', 'vibem/run-RUN1')).toThrow();
+      await rm(tmp, { recursive: true, force: true });
+      tmp = await mkdtemp(join(tmpdir(), 'vibem-ws-iso-'));
+    }
   });
 });
