@@ -38,7 +38,8 @@ export interface MasterEnv {
   nodeSecretsInsecure?: boolean;
   /**
    * `VIBEM_PREVIEW_HOST`: host suffix of per-run preview origins `<run>-<port>.<suffix>` (task 253; needs a wildcard
-   * DNS name pointing at the master). Unset: previews use the sandboxed path `/api/v1/preview/…` only.
+   * DNS name pointing at the master). Config `preview.host` wins over it; unset and without config the suffix is
+   * `<master ip>.sslip.io` (task 271); config `preview.host: off` = the sandboxed path `/api/v1/preview/…` only.
    */
   previewHost?: string;
   /** `VIBEM_GITEA_URL`: base URL of the Gitea server (bundled or external). */

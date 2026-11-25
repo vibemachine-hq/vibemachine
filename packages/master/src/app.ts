@@ -604,7 +604,14 @@ export async function buildApp({
       }
       if (db && previewHost) registerPreviewSettingsRoutes(api, { repos: db.repos }, previewHost);
       if (db && transcriptService)
-        registerRunRoutes(api, { repos: db.repos }, transcriptService, nodeService, runService);
+        registerRunRoutes(
+          api,
+          { repos: db.repos },
+          transcriptService,
+          nodeService,
+          runService,
+          previewHost ? () => previewHost.suffix() : undefined,
+        );
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);
       if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService, jobs);
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);

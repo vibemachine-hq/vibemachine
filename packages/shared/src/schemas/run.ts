@@ -434,8 +434,11 @@ export const RunMonitor = named(
       subagent_calls: z.int(),
       last_event_at: Timestamp.nullable(),
     }),
-    /** Preview links of `ports` allowed by the project's `preview.ports` (§17.10). */
-    previews: z.array(z.object({ port: z.int(), path: z.string() })),
+    /**
+     * Preview links of `ports` allowed by the project's `preview.ports` (§17.10): `origin` = `path` is the
+     * `preview-open` link to the run's own origin (task 271/294); `path` = the sandboxed path mode (`preview.host: off`).
+     */
+    previews: z.array(z.object({ port: z.int(), path: z.string(), mode: z.enum(['origin', 'path']) })),
   }),
 );
 export type RunMonitor = z.infer<typeof RunMonitor>;

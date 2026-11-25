@@ -34,7 +34,7 @@ describe('vibem run top (task 183)', () => {
           },
         ],
         ports: [{ port: 3000, address: '0.0.0.0', pid: 55 }],
-        previews: [{ port: 3000, path: '/api/v1/preview/R1/3000/' }],
+        previews: [{ port: 3000, path: '/api/v1/preview-open/R1/3000', mode: 'origin' }],
         children: [{ id: 'b', name: 'vibem-test-db', image: 'postgres:16', state: 'running', kind: 'test_stack' }],
         agent: { last_tool: { name: 'Bash', at: '2026-11-25T12:00:50.000Z' }, subagent_calls: 2, last_event_at: null },
         error: null,
@@ -47,7 +47,7 @@ describe('vibem run top (task 183)', () => {
       'PID     PPID    CPU%   RSS MB  TIME     CMD',
       '7       1       12.5   200     1h02m    claude -p',
       '55      1       0.4    50      42s      [bg] node server.js',
-      'port 3000 on 0.0.0.0 (pid 55)  preview /api/v1/preview/R1/3000/',
+      'port 3000 on 0.0.0.0 (pid 55)  preview /api/v1/preview-open/R1/3000',
       'child vibem-test-db  postgres:16  running  test_stack',
     ]);
   });

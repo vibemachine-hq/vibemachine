@@ -15,13 +15,16 @@ const ACTIVE = new Set(['starting', 'running']);
 
 /**
  * `GET /runs/:id/monitor` (SPEC §17.29, task 183): the node's snapshot of an active run merged with the transcript's
- * view of the agent, plus preview links for listening ports in the project's `preview.ports`.
+ * view of the agent, plus preview links for listening ports in the project's `preview.ports`: with a preview origin
+ * suffix (task 271) the `preview-open` link (it mints the origin session and redirects), else the sandboxed path
+ * (task 294).
  */
 export async function runMonitor(
   repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'nodes'>,
   nodes: Pick<NodeService, 'runMonitor'>,
   transcripts: Pick<TranscriptService, 'activity'>,
   runId: string,
+  previewSuffix: () => string | null = () => null,
 ): Promise<RunMonitor> {
   const run = repos.runs.get(runId);
   if (!run) throw HttpError.notFound('run not found');
@@ -44,7 +47,12 @@ export async function runMonitor(
     node_name: node?.name ?? run.node_id,
     status: run.status,
     agent: transcripts.activity(run.id),
-    previews: ports.map((port) => ({ port, path: `${API_PREFIX}/preview/${run.id}/${port}/` })),
+    previews: ((origin) =>
+      ports.map((port) =>
+        origin
+          ? { port, path: `${API_PREFIX}/preview-open/${run.id}/${port}`, mode: 'origin' as const }
+          : { port, path: `${API_PREFIX}/preview/${run.id}/${port}/`, mode: 'path' as const },
+      ))(previewSuffix() !== null),
   };
 }
 
@@ -55,6 +63,8 @@ export function registerRunRoutes(
   transcripts: TranscriptService,
   nodes?: NodeService,
   runs?: RunService,
+  /** Preview origin suffix (task 271), read per request; null or absent = path mode. */
+  previewSuffix?: () => string | null,
 ): void {
   if (runs) {
     registerRoute(api, routes.listRuns, deps, ({ query, principal }) =>
@@ -85,7 +95,7 @@ export function registerRunRoutes(
   }
   registerRoute(api, routes.getRunMonitor, deps, ({ params }) => {
     if (!nodes) throw new HttpError(503, 'unavailable', 'this master has no nodes');
-    return runMonitor(deps.repos, nodes, transcripts, params.id);
+    return runMonitor(deps.repos, nodes, transcripts, params.id, previewSuffix);
   });
   registerRoute(api, routes.getRunTranscript, deps, ({ params, query }) =>
     transcripts.read(params.id, {
