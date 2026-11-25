@@ -1,0 +1,32 @@
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+/** What `vibem-node join` stores (0600): the master URL, the node identity and its node token. */
+export interface NodeConfig {
+  master: string;
+  name: string;
+  node_id: string;
+  token: string;
+}
+
+/** `$VIBEM_NODE_CONFIG`, else `~/.config/vibemachine/node.json`. */
+export function nodeConfigPath(env: Readonly<Record<string, string | undefined>> = process.env): string {
+  return env.VIBEM_NODE_CONFIG || join(env.HOME || homedir(), '.config', 'vibemachine', 'node.json');
+}
+
+export async function loadNodeConfig(path: string): Promise<NodeConfig | undefined> {
+  try {
+    const cfg = JSON.parse(await readFile(path, 'utf8')) as Partial<NodeConfig>;
+    if (!cfg.master || !cfg.token || !cfg.node_id || !cfg.name) return undefined;
+    return cfg as NodeConfig;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function saveNodeConfig(path: string, cfg: NodeConfig): Promise<void> {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  await writeFile(path, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
+  await chmod(path, 0o600);
+}

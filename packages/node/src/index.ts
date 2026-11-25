@@ -1,12 +1,13 @@
-import { PROVIDERS } from '@vibem/agent-adapters';
-import { PRODUCT_NAME, PROTOCOL_VERSION } from '@vibem/shared';
-
-export interface NodeHello {
-  proto: number;
-  product: string;
-  providers: readonly string[];
-}
-
-export function nodeHello(): NodeHello {
-  return { proto: PROTOCOL_VERSION, product: PRODUCT_NAME, providers: PROVIDERS };
-}
+export {
+  NodeAgent,
+  defaultWebSocketFactory,
+  type AgentState,
+  type NodeAgentOptions,
+  type WebSocketFactory,
+  type WebSocketLike,
+} from './agent.js';
+export { nodeHello } from './hello.js';
+export { JoinError, joinMaster, nodeChannelUrl, type JoinOptions } from './join.js';
+export { basicHeartbeat } from './metrics.js';
+export { loadNodeConfig, saveNodeConfig, nodeConfigPath, type NodeConfig } from './config.js';
+export { nodeMain, type NodeMainIO } from './main.js';

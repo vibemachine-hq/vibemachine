@@ -122,6 +122,16 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   (idempotent by `run_id` + sequence number). A node that misses heartbeats for 60 s → `unreachable`; its runs →
   `lost` after a grace period (default 10 min) and their tasks return to `ready` with the last handoff.
 - Incompatible protocol version → node is cordoned, UI offers "update node".
+- **Join and channel details** (task 30): join tokens are single use (1 h default); joining with the name of an
+  existing node re-registers that node (new node token, old ones revoked, settings kept). The node sends `hello`
+  first (10 s), the master answers `welcome` with the heartbeat interval; heartbeats update `last_heartbeat` (stamped
+  with the master's clock, `at`) without bumping the node's concurrency `version`, and are published as the
+  ephemeral `node.heartbeat` event. A sweep every 10 s marks `ready`/`draining` nodes `unreachable` (no heartbeat
+  for 60 s, or never connected); the next `hello`/heartbeat makes them `ready` again. The node reconnects with
+  exponential backoff (1 s doubling to 30 s, ±20 % jitter); a newer connection of the same node replaces the older.
+  The node daemon is `vibem-node` (`join`, `run`) from `packages/node`; its config with the node token lives in
+  `~/.config/vibemachine/node.json` (0600, `$VIBEM_NODE_CONFIG`). Runs → `lost` after the grace period arrives with
+  the runtime (task 36/39).
 
 ## 4. Data model (SQLite)
 

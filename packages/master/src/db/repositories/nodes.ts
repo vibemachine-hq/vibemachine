@@ -1,4 +1,13 @@
-import type { Device, DeviceKind, DeviceMatch, DeviceProtect, Node, NodeCapacity, NodeStatus } from '@vibem/shared';
+import type {
+  Device,
+  DeviceKind,
+  DeviceMatch,
+  DeviceProtect,
+  Node,
+  NodeCapacity,
+  NodeHeartbeat,
+  NodeStatus,
+} from '@vibem/shared';
 import { asc, eq } from 'drizzle-orm';
 import { devices, nodes } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
@@ -100,6 +109,14 @@ export function nodeRepository({ db, newId }: RepoContext) {
         .returning()
         .get();
       return row && withDevices(row);
+    },
+
+    /**
+     * Stores the last heartbeat (and optionally a status) without bumping `version`: heartbeats are telemetry, not
+     * edits, so they never make an owner's `If-Match` stale.
+     */
+    recordHeartbeat(id: string, heartbeat: NodeHeartbeat): void {
+      db.update(nodes).set({ last_heartbeat: heartbeat }).where(eq(nodes.id, id)).run();
     },
 
     /** Deletes the node and (FK cascade) its devices; its runs keep existing with `node_id = null`. */

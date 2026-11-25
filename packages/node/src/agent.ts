@@ -1,0 +1,189 @@
+/**
+ * The node side of the node channel (SPEC §3.3, task 30): connects to `/api/v1/nodes/ws` with its node token, sends
+ * `hello`, then a heartbeat at the interval from `welcome`; reconnects with exponential backoff and jitter whenever
+ * the connection drops (master restart, network). A protocol mismatch stops it (the node needs an update).
+ */
+import {
+  MasterToNodeMessage,
+  NODE_HEARTBEAT_INTERVAL_MS,
+  NODE_WS_CLOSE,
+  type NodeHeartbeat,
+  type NodeHelloInfo,
+  type NodeToMasterMessage,
+} from '@vibem/shared';
+import { nodeChannelUrl } from './join.js';
+
+/** The part of the WHATWG WebSocket the agent uses (Node's global WebSocket, or a fake in tests). */
+export interface WebSocketLike {
+  readonly readyState: number;
+  onopen: ((ev: unknown) => void) | null;
+  onmessage: ((ev: { data: unknown }) => void) | null;
+  onclose: ((ev: { code: number; reason: string }) => void) | null;
+  onerror: ((ev: unknown) => void) | null;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+}
+
+export type WebSocketFactory = (url: string, headers: Record<string, string>) => WebSocketLike;
+
+/** Node's global WebSocket (undici) accepts headers as a non-standard init option. */
+export const defaultWebSocketFactory: WebSocketFactory = (url, headers) =>
+  new (WebSocket as unknown as new (url: string, init: { headers: Record<string, string> }) => WebSocketLike)(url, {
+    headers,
+  });
+
+export type AgentState = 'idle' | 'connecting' | 'connected' | 'waiting' | 'incompatible' | 'stopped';
+
+export interface NodeAgentOptions {
+  /** Master base URL (`http://host:3100`). */
+  master: string;
+  /** Node token (`node:<id>` scope). */
+  token: string;
+  hello: () => NodeHelloInfo;
+  heartbeat: () => Promise<NodeHeartbeat> | NodeHeartbeat;
+  connect?: WebSocketFactory;
+  /** First reconnect delay (default 1 s), doubled per failed attempt up to `maxBackoffMs` (default 30 s). */
+  initialBackoffMs?: number;
+  maxBackoffMs?: number;
+  /** 0..1, for the ±20 % jitter (default Math.random). */
+  random?: () => number;
+  log?: (msg: string) => void;
+  onState?: (state: AgentState) => void;
+}
+
+const OPEN = 1;
+
+export class NodeAgent {
+  private ws: WebSocketLike | undefined;
+  private heartbeatTimer: NodeJS.Timeout | undefined;
+  private reconnectTimer: NodeJS.Timeout | undefined;
+  private attempt = 0;
+  private _state: AgentState = 'idle';
+  /** Node id from the last `welcome`. */
+  nodeId: string | undefined;
+  /** How often the agent connected successfully (welcome received). */
+  connections = 0;
+
+  constructor(private readonly opts: NodeAgentOptions) {}
+
+  get state(): AgentState {
+    return this._state;
+  }
+
+  private setState(state: AgentState): void {
+    if (this._state === state) return;
+    this._state = state;
+    this.opts.onState?.(state);
+  }
+
+  start(): void {
+    if (this._state !== 'idle' && this._state !== 'stopped') return;
+    this.connect();
+  }
+
+  stop(): void {
+    this.setState('stopped');
+    this.clearTimers();
+    const ws = this.ws;
+    this.ws = undefined;
+    ws?.close(1000, 'node stopping');
+  }
+
+  /** Delay before reconnect attempt `n` (0-based): 1 s, 2 s, 4 s, … ≤ 30 s, ±20 % jitter. */
+  backoffMs(n: number): number {
+    const base = Math.min(this.opts.maxBackoffMs ?? 30_000, (this.opts.initialBackoffMs ?? 1000) * 2 ** n);
+    const jitter = 0.8 + 0.4 * (this.opts.random ?? Math.random)();
+    return Math.round(base * jitter);
+  }
+
+  private connect(): void {
+    this.setState('connecting');
+    const connect = this.opts.connect ?? defaultWebSocketFactory;
+    let ws: WebSocketLike;
+    try {
+      ws = connect(nodeChannelUrl(this.opts.master), {
+        authorization: `Bearer ${this.opts.token}`,
+        'user-agent': 'vibem-node',
+      });
+    } catch (err) {
+      this.opts.log?.(`connect failed: ${(err as Error).message}`);
+      this.scheduleReconnect();
+      return;
+    }
+    this.ws = ws;
+    ws.onopen = () => this.send({ type: 'hello', ...this.opts.hello() });
+    ws.onmessage = (ev) => this.onMessage(ws, ev.data);
+    ws.onerror = () => {
+      // `close` follows and handles the reconnect.
+    };
+    ws.onclose = (ev) => {
+      if (this.ws !== ws) return;
+      this.ws = undefined;
+      this.clearTimers();
+      if (this._state === 'stopped') return;
+      if (ev.code === NODE_WS_CLOSE.protocolMismatch) {
+        this.opts.log?.(`master refused the node: ${ev.reason || 'protocol mismatch'} — update the node`);
+        this.setState('incompatible');
+        return;
+      }
+      this.opts.log?.(`disconnected (${ev.code}${ev.reason ? ` ${ev.reason}` : ''})`);
+      this.scheduleReconnect();
+    };
+  }
+
+  private onMessage(ws: WebSocketLike, data: unknown): void {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(typeof data === 'string' ? data : String(data));
+    } catch {
+      return;
+    }
+    const parsed = MasterToNodeMessage.safeParse(raw);
+    if (!parsed.success) return;
+    const msg = parsed.data;
+    if (msg.type === 'error') {
+      this.opts.log?.(`master: ${msg.code}: ${msg.message}`);
+      return;
+    }
+    this.nodeId = msg.node_id;
+    this.attempt = 0;
+    this.connections++;
+    this.setState('connected');
+    const every = msg.heartbeat_interval_ms > 0 ? msg.heartbeat_interval_ms : NODE_HEARTBEAT_INTERVAL_MS;
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    const beat = () => void this.beat(ws);
+    beat();
+    this.heartbeatTimer = setInterval(beat, every);
+    this.heartbeatTimer.unref?.();
+  }
+
+  private async beat(ws: WebSocketLike): Promise<void> {
+    try {
+      const heartbeat = await this.opts.heartbeat();
+      if (this.ws === ws && ws.readyState === OPEN) this.send({ type: 'heartbeat', heartbeat });
+    } catch (err) {
+      this.opts.log?.(`heartbeat failed: ${(err as Error).message}`);
+    }
+  }
+
+  private send(msg: NodeToMasterMessage): void {
+    if (this.ws?.readyState === OPEN) this.ws.send(JSON.stringify(msg));
+  }
+
+  private scheduleReconnect(): void {
+    if (this._state === 'stopped') return;
+    this.setState('waiting');
+    const delay = this.backoffMs(this.attempt++);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined;
+      if (this._state !== 'stopped') this.connect();
+    }, delay);
+  }
+
+  private clearTimers(): void {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.heartbeatTimer = undefined;
+    this.reconnectTimer = undefined;
+  }
+}

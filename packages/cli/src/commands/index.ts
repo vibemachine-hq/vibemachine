@@ -3,6 +3,7 @@ import { adminCommands } from './admin.js';
 import { coreCommands } from './core.js';
 import { inboxCommands } from './inbox.js';
 import { knowledgeCommands } from './knowledge.js';
+import { nodeCommands } from './nodes.js';
 import { opsCommands } from './ops.js';
 import { taskCommands } from './tasks.js';
 
@@ -14,4 +15,5 @@ export const COMMANDS: readonly Command[] = [
   ...inboxCommands,
   ...knowledgeCommands,
   ...opsCommands,
+  ...nodeCommands,
 ];

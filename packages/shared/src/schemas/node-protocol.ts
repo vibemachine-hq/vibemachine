@@ -1,0 +1,124 @@
+/**
+ * Master ⇄ node protocol (SPEC §3.3, task 30): the join flow (`POST /nodes/join`, join token → node token) and the
+ * JSON messages on the node channel `/api/v1/nodes/ws`. Every message carries `type`; `hello` carries the protocol
+ * version (`PROTOCOL_VERSION`), an incompatible node is cordoned and the socket closed with
+ * `NODE_WS_CLOSE.protocolMismatch`.
+ */
+import { z } from 'zod';
+import { LINE_CONTROL_CHARS, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
+import { Node, NodeHeartbeat } from './node.js';
+import { named } from './registry.js';
+
+/** Heartbeat interval the master asks for (SPEC §3.3: every 10 s). */
+export const NODE_HEARTBEAT_INTERVAL_MS = 10_000;
+/** A node without a heartbeat for this long is `unreachable` (SPEC §3.3). */
+export const NODE_UNREACHABLE_AFTER_MS = 60_000;
+/** The node must send `hello` this soon after connecting. */
+export const NODE_HELLO_TIMEOUT_MS = 10_000;
+/** Default lifetime of a join token. */
+export const NODE_JOIN_TOKEN_TTL_S = 3600;
+
+/** Application close codes of the node channel (4000–4999). */
+export const NODE_WS_CLOSE = {
+  /** Malformed or unexpected message. */
+  badMessage: 4400,
+  /** No `hello` in time. */
+  helloTimeout: 4408,
+  /** The same node connected again; the older socket is closed. */
+  replaced: 4409,
+  /** `hello.proto` differs from the master's: the node is cordoned until it is updated. Do not reconnect. */
+  protocolMismatch: 4426,
+} as const;
+
+/** Node names: one line, letters/digits/`._-`, used in `vibem node show <name>`. */
+export const NodeName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(TEXT_LIMITS.name)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, 'letters, digits, ".", "_" and "-", starting with a letter or digit');
+
+/** What a node tells about itself (join body and the first WS message). */
+export const NodeHelloInfo = named(
+  'NodeHelloInfo',
+  z.object({
+    proto: z.int().min(1),
+    /** Node software version. */
+    vibem_version: z.string().max(64),
+    arch: z.string().min(1).max(32),
+    /** Free-form capabilities (providers, docker, …); typed fields arrive with their tasks. */
+    capabilities: z
+      .looseObject({
+        providers: z.array(z.string().max(64)).max(32).optional(),
+        docker: z.boolean().optional(),
+      })
+      .optional(),
+  }),
+);
+export type NodeHelloInfo = z.infer<typeof NodeHelloInfo>;
+
+/** `POST /nodes/tokens` — a single-use join token. */
+export const NodeJoinTokenCreate = named(
+  'NodeJoinTokenCreate',
+  z.object({
+    name: z
+      .string()
+      .trim()
+      .max(TEXT_LIMITS.name)
+      .refine((s) => !LINE_CONTROL_CHARS.test(s), { message: 'Must not contain control characters' })
+      .optional(),
+    /** Lifetime in seconds (default 1 h, at most 7 days). */
+    expires_in_s: z
+      .int()
+      .min(60)
+      .max(7 * 24 * 3600)
+      .optional(),
+  }),
+);
+export type NodeJoinTokenCreate = z.input<typeof NodeJoinTokenCreate>;
+
+/** `POST /nodes/join` */
+export const NodeJoinRequest = named(
+  'NodeJoinRequest',
+  z.object({
+    /** The join token secret (single use). */
+    token: z.string().min(1).max(200),
+    /** Node name (unique); joining with the name of an existing node re-registers that node. */
+    name: NodeName,
+    hello: NodeHelloInfo,
+  }),
+);
+export type NodeJoinRequest = z.input<typeof NodeJoinRequest>;
+
+/** Response of `POST /nodes/join`: the node and its node token (returned once). */
+export const NodeJoined = named(
+  'NodeJoined',
+  z.object({
+    node: Node,
+    /** Node token secret (`node:<id>` scope); store it 0600 on the node. */
+    token: z.string(),
+    heartbeat_interval_ms: z.int(),
+  }),
+);
+export type NodeJoined = z.infer<typeof NodeJoined>;
+
+// ── WS messages ────────────────────────────────────────────────────────────
+
+export const NodeHelloMessage = NodeHelloInfo.extend({ type: z.literal('hello') });
+export const NodeHeartbeatMessage = z.object({ type: z.literal('heartbeat'), heartbeat: NodeHeartbeat });
+/** Node → master. Unknown types are rejected (close `badMessage`). */
+export const NodeToMasterMessage = z.discriminatedUnion('type', [NodeHelloMessage, NodeHeartbeatMessage]);
+export type NodeToMasterMessage = z.infer<typeof NodeToMasterMessage>;
+
+export const NodeWelcomeMessage = z.object({
+  type: z.literal('welcome'),
+  node_id: Ulid,
+  name: z.string(),
+  proto: z.int(),
+  heartbeat_interval_ms: z.int(),
+  at: Timestamp,
+});
+export const NodeErrorMessage = z.object({ type: z.literal('error'), code: z.string(), message: z.string() });
+/** Master → node. */
+export const MasterToNodeMessage = z.discriminatedUnion('type', [NodeWelcomeMessage, NodeErrorMessage]);
+export type MasterToNodeMessage = z.infer<typeof MasterToNodeMessage>;

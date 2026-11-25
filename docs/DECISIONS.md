@@ -272,3 +272,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   registry instead of commander: the CLI ships in the master image, which is at its size budget, and startup must
   stay under 300 ms on the Pi (measured ≈ 0.2 s for `vibem --version`). Task 26 is split into 193–197 by command
   group.
+- 2026-11-25 (task 30): joining a node is a `vibem-node join` command of the node daemon (`packages/node`), not
+  `vibem node join` — it writes the node's own config and token and belongs with the daemon; `vibem node token
+  create` stays in the CLI. The join token travels in the body (`POST /nodes/join` is otherwise public) and is used
+  up by the join. The daemon uses Node's built-in WebSocket client (no new dependency). Heartbeats do not bump the
+  node `version`, so an owner's `If-Match` on node settings does not go stale every 10 s.

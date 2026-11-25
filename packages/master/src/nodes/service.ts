@@ -1,0 +1,302 @@
+/**
+ * Node registry and the node channel (SPEC §3.3, task 30): join tokens, the join flow (join token → node + node
+ * token), `hello`/`heartbeat` on `/nodes/ws`, protocol version check (incompatible → cordoned) and the
+ * `unreachable` sweep (no heartbeat for 60 s). Connected sockets are kept so later tasks can send `run.start` etc.
+ */
+import type { MasterToNodeMessage } from '@vibem/shared';
+import {
+  NODE_HEARTBEAT_INTERVAL_MS,
+  NODE_HELLO_TIMEOUT_MS,
+  NODE_JOIN_TOKEN_TTL_S,
+  NODE_UNREACHABLE_AFTER_MS,
+  NODE_WS_CLOSE,
+  NodeToMasterMessage,
+  PROTOCOL_VERSION,
+  type ApiTokenCreated,
+  type Node,
+  type NodeHeartbeat,
+  type NodeHelloInfo,
+  type NodeJoined,
+  type NodeJoinRequest,
+  type NodeJoinTokenCreate,
+  type NodeStatus,
+} from '@vibem/shared';
+import type { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase, Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+
+/** The part of a WebSocket the hub uses (the `ws` socket in production, a fake in unit tests). */
+export interface NodeSocket {
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  on(event: 'message', listener: (data: unknown) => void): unknown;
+  on(event: 'close', listener: () => void): unknown;
+}
+
+export interface NodeServiceOptions {
+  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'nodes' | 'apiTokens'> };
+  tokens: TokenService;
+  events?: EventBus;
+  now?: () => number;
+  /** Sweep interval of `start()` (default 10 s). */
+  sweepMs?: number;
+  unreachableAfterMs?: number;
+  helloTimeoutMs?: number;
+  heartbeatIntervalMs?: number;
+  onError?: (err: unknown) => void;
+}
+
+interface Connection {
+  socket: NodeSocket;
+  helloTimer: NodeJS.Timeout | undefined;
+  greeted: boolean;
+}
+
+export class NodeService {
+  private readonly now: () => number;
+  private readonly connections = new Map<string, Connection>();
+  private timer: NodeJS.Timeout | undefined;
+
+  constructor(private readonly opts: NodeServiceOptions) {
+    this.now = opts.now ?? Date.now;
+  }
+
+  private get repos() {
+    return this.opts.db.repos;
+  }
+
+  private get heartbeatMs(): number {
+    return this.opts.heartbeatIntervalMs ?? NODE_HEARTBEAT_INTERVAL_MS;
+  }
+
+  /** Every node, by name. */
+  list(): Node[] {
+    return this.repos.nodes.list();
+  }
+
+  /** A node by ULID or name (404 otherwise). */
+  load(ref: string): Node {
+    const node = this.repos.nodes.get(ref) ?? this.repos.nodes.getByName(ref);
+    if (!node) throw HttpError.notFound('node not found');
+    return node;
+  }
+
+  /** Is the node connected right now (a socket that sent `hello`)? */
+  connected(nodeId: string): boolean {
+    return this.connections.get(nodeId)?.greeted === true;
+  }
+
+  /** Creates a single-use join token (`join` scope, 1 h by default). */
+  createJoinToken(input: NodeJoinTokenCreate): ApiTokenCreated {
+    const ttl = input.expires_in_s ?? NODE_JOIN_TOKEN_TTL_S;
+    return this.opts.tokens.create({
+      name: input.name ?? 'node join',
+      scope: 'join',
+      expires_at: new Date(this.now() + ttl * 1000).toISOString(),
+    });
+  }
+
+  /**
+   * Joins a node: the join token must be a live `join` token (401 otherwise) and is used up. A new name creates a
+   * node; the name of an existing node re-registers it (its old node tokens are revoked, settings kept). Returns the
+   * node token once.
+   */
+  join(input: NodeJoinRequest): NodeJoined {
+    const granted = this.opts.tokens.resolve(input.token);
+    if (!granted || granted.grant.kind !== 'join') {
+      throw new HttpError(401, 'unauthorized', 'invalid or expired join token');
+    }
+    const { hello } = input;
+    const name = input.name.trim();
+    const result = this.opts.db.transaction(() => {
+      // Single use: a replayed join token fails.
+      this.repos.apiTokens.delete(granted.token.id);
+      const existing = this.repos.nodes.getByName(name);
+      let node: Node;
+      if (existing) {
+        for (const t of this.repos.apiTokens.list({ scope: `node:${existing.id}` })) this.repos.apiTokens.delete(t.id);
+        node =
+          this.repos.nodes.update(existing.id, { arch: hello.arch, vibem_version: hello.vibem_version }) ?? existing;
+      } else {
+        node = this.repos.nodes.create({ name, arch: hello.arch, vibem_version: hello.vibem_version });
+      }
+      const token = this.opts.tokens.create({ name: `node ${name}`, scope: `node:${node.id}` });
+      return { node, token: token.secret, rejoined: existing !== undefined };
+    });
+    // A re-registered node may still be connected with its old token: drop that socket.
+    this.connections.get(result.node.id)?.socket.close(NODE_WS_CLOSE.replaced, 'node re-registered');
+    this.publish('node.status', result.node, `node ${result.node.name} ${result.rejoined ? 're-joined' : 'joined'}`);
+    return { node: result.node, token: result.token, heartbeat_interval_ms: this.heartbeatMs };
+  }
+
+  /** Attaches the WS of an authenticated node (`node:<id>` token). */
+  attach(nodeId: string, socket: NodeSocket): void {
+    const previous = this.connections.get(nodeId);
+    if (previous) {
+      this.connections.delete(nodeId);
+      previous.socket.close(NODE_WS_CLOSE.replaced, 'replaced by a newer connection');
+    }
+    const conn: Connection = { socket, greeted: false, helloTimer: undefined };
+    conn.helloTimer = setTimeout(() => {
+      if (!conn.greeted) socket.close(NODE_WS_CLOSE.helloTimeout, 'no hello');
+    }, this.opts.helloTimeoutMs ?? NODE_HELLO_TIMEOUT_MS);
+    conn.helloTimer.unref?.();
+    this.connections.set(nodeId, conn);
+    socket.on('message', (data) => {
+      try {
+        this.onMessage(nodeId, conn, data);
+      } catch (err) {
+        this.opts.onError?.(err);
+        socket.close(NODE_WS_CLOSE.badMessage, 'internal error');
+      }
+    });
+    socket.on('close', () => {
+      if (conn.helloTimer) clearTimeout(conn.helloTimer);
+      if (this.connections.get(nodeId) === conn) this.connections.delete(nodeId);
+    });
+  }
+
+  private onMessage(nodeId: string, conn: Connection, data: unknown): void {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(String(data));
+    } catch {
+      raw = undefined;
+    }
+    const parsed = NodeToMasterMessage.safeParse(raw);
+    if (!parsed.success) {
+      this.send(conn.socket, { type: 'error', code: 'bad_message', message: 'malformed or unknown message' });
+      conn.socket.close(NODE_WS_CLOSE.badMessage, 'bad message');
+      return;
+    }
+    const msg = parsed.data;
+    if (msg.type === 'hello') {
+      this.onHello(nodeId, conn, msg);
+      return;
+    }
+    if (!conn.greeted) {
+      this.send(conn.socket, { type: 'error', code: 'bad_message', message: 'hello first' });
+      conn.socket.close(NODE_WS_CLOSE.badMessage, 'hello first');
+      return;
+    }
+    this.onHeartbeat(nodeId, msg.heartbeat);
+  }
+
+  private onHello(nodeId: string, conn: Connection, hello: NodeHelloInfo): void {
+    const node = this.repos.nodes.get(nodeId);
+    if (!node) {
+      conn.socket.close(NODE_WS_CLOSE.badMessage, 'unknown node');
+      return;
+    }
+    if (conn.helloTimer) clearTimeout(conn.helloTimer);
+    if (hello.proto !== PROTOCOL_VERSION) {
+      // SPEC §3.3: an incompatible node is cordoned; the UI offers "update node".
+      const updated = this.repos.nodes.update(nodeId, { status: 'cordoned', vibem_version: hello.vibem_version });
+      if (updated && node.status !== 'cordoned') {
+        this.publish(
+          'node.status',
+          updated,
+          `node ${node.name} cordoned: protocol ${hello.proto} ≠ ${PROTOCOL_VERSION}`,
+        );
+      }
+      this.send(conn.socket, {
+        type: 'error',
+        code: 'protocol_mismatch',
+        message: `node protocol ${hello.proto}, master protocol ${PROTOCOL_VERSION}: update the node`,
+      });
+      conn.socket.close(NODE_WS_CLOSE.protocolMismatch, 'protocol mismatch');
+      return;
+    }
+    conn.greeted = true;
+    const patch: { vibem_version?: string; arch?: string; status?: NodeStatus } = {};
+    if (hello.vibem_version !== node.vibem_version) patch.vibem_version = hello.vibem_version;
+    if (hello.arch !== node.arch) patch.arch = hello.arch;
+    if (node.status === 'unreachable') patch.status = 'ready';
+    const updated = Object.keys(patch).length > 0 ? (this.repos.nodes.update(nodeId, patch) ?? node) : node;
+    if (patch.status) this.publish('node.status', updated, `node ${node.name} is back`);
+    this.send(conn.socket, {
+      type: 'welcome',
+      node_id: nodeId,
+      name: node.name,
+      proto: PROTOCOL_VERSION,
+      heartbeat_interval_ms: this.heartbeatMs,
+      at: new Date(this.now()).toISOString(),
+    });
+  }
+
+  private onHeartbeat(nodeId: string, heartbeat: NodeHeartbeat): void {
+    const node = this.repos.nodes.get(nodeId);
+    if (!node) return;
+    const stamped: NodeHeartbeat = { ...heartbeat, at: new Date(this.now()).toISOString() };
+    this.repos.nodes.recordHeartbeat(nodeId, stamped);
+    if (node.status === 'unreachable') {
+      const updated = this.repos.nodes.update(nodeId, { status: 'ready' });
+      if (updated) this.publish('node.status', updated, `node ${node.name} is back`);
+    }
+    this.opts.events?.publish({
+      type: 'node.heartbeat',
+      actor: `node:${nodeId}`,
+      node_id: nodeId,
+      data: { node_id: nodeId, heartbeat: stamped } as never,
+    });
+  }
+
+  /**
+   * Marks `ready`/`draining` nodes `unreachable` when their last heartbeat is older than 60 s (or they never sent
+   * one and are not connected). Returns the nodes that changed.
+   */
+  sweep(): Node[] {
+    const limit = this.opts.unreachableAfterMs ?? NODE_UNREACHABLE_AFTER_MS;
+    const changed: Node[] = [];
+    for (const node of this.repos.nodes.list()) {
+      if (node.status !== 'ready' && node.status !== 'draining') continue;
+      const at = node.last_heartbeat?.at ? Date.parse(node.last_heartbeat.at) : undefined;
+      const stale = at === undefined ? !this.connected(node.id) : this.now() - at > limit;
+      if (!stale) continue;
+      const updated = this.repos.nodes.update(node.id, { status: 'unreachable' });
+      if (updated) {
+        changed.push(updated);
+        this.publish('node.status', updated, `node ${node.name} is unreachable (no heartbeat)`);
+      }
+    }
+    return changed;
+  }
+
+  start(): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => {
+      try {
+        this.sweep();
+      } catch (err) {
+        this.opts.onError?.(err);
+      }
+    }, this.opts.sweepMs ?? 10_000);
+    this.timer.unref();
+  }
+
+  /** Stops the sweep and closes every node socket (master shutdown: nodes reconnect to the next master). */
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+    for (const [id, conn] of this.connections) {
+      if (conn.helloTimer) clearTimeout(conn.helloTimer);
+      conn.socket.close(1001, 'master shutting down');
+      this.connections.delete(id);
+    }
+  }
+
+  private send(socket: NodeSocket, msg: MasterToNodeMessage): void {
+    socket.send(JSON.stringify(msg));
+  }
+
+  private publish(type: 'node.status', node: Node, summary: string): void {
+    this.opts.events?.publish({
+      type,
+      actor: 'system',
+      node_id: node.id,
+      summary,
+      data: { node_id: node.id, name: node.name, status: node.status } as never,
+    });
+  }
+}

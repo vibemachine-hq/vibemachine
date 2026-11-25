@@ -20,5 +20,8 @@
   "dependencies": {
     "@vibem/shared": "workspace:*",
     "@vibem/agent-adapters": "workspace:*"
+  },
+  "bin": {
+    "vibem-node": "./dist/bin.js"
   }
 }

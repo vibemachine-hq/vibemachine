@@ -27,6 +27,7 @@ import { ConfigDocument, ConfigGetQuery, ConfigPatch } from '../schemas/config-d
 import { GcRequest, Job, JobAccepted, JobListQuery, JobLogLine, JobLogQuery } from '../schemas/job.js';
 import { MilestoneCheck, MilestoneCreate, MilestonePatch, MilestoneView } from '../schemas/milestone.js';
 import { Node } from '../schemas/node.js';
+import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate } from '../schemas/node-protocol.js';
 import { Project, ProjectCreate, ProjectPatch } from '../schemas/project.js';
 import { Repo, RepoCreate, RepoPatch } from '../schemas/repo.js';
 import { Run, RunListQuery, RunStart, RunSummary } from '../schemas/run.js';
@@ -74,7 +75,7 @@ const PUBLIC = 'public';
 
 /**
  * The REST endpoint registry. Keys are operation ids. The master registers its Fastify routes from it, the OpenAPI
- * document and the typed client are derived from it. Not yet listed (added with their tasks): chats/controllers, run transcript/takeover/input, node admin and join, devices, accounts write, usage,
+ * document and the typed client are derived from it. Not yet listed (added with their tasks): chats/controllers, run transcript/takeover/input, node admin, devices, accounts write, usage,
  * global config, MCP, schedules, import, backup, push.
  */
 export const routes = defineRoutes({
@@ -948,6 +949,27 @@ export const routes = defineRoutes({
     scopes: [O, CG, R],
     params: NodeParams,
     response: Node,
+  },
+  createNodeJoinToken: {
+    method: 'POST',
+    path: '/nodes/tokens',
+    summary: 'Create a single-use node join token',
+    tags: ['nodes'],
+    scopes: [O],
+    body: NodeJoinTokenCreate,
+    response: ApiTokenCreated,
+    status: 201,
+  },
+  joinNode: {
+    method: 'POST',
+    path: '/nodes/join',
+    summary: 'Join a node with a join token (returns the node token once)',
+    tags: ['nodes'],
+    // The join token travels in the body (API.md); the master checks it.
+    scopes: [PUBLIC],
+    body: NodeJoinRequest,
+    response: NodeJoined,
+    status: 201,
   },
   listAccounts: {
     method: 'GET',

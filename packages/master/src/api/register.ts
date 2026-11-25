@@ -47,7 +47,7 @@ export interface RegisterDeps {
  * POST routes where `Idempotency-Key` is ignored: the response carries a one-time secret that must never be stored
  * (a retried token create may mint a second token; revoke the extra one).
  */
-const NOT_IDEMPOTENT = new Set<string>(['createToken']);
+const NOT_IDEMPOTENT = new Set<string>(['createToken', 'createNodeJoinToken', 'joinNode']);
 const IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,255}$/;
 /** Keys being executed right now (per repository instance): a concurrent duplicate gets 409. */
 const inflight = new WeakMap<object, Set<string>>();

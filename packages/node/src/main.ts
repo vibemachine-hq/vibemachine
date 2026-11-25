@@ -1,0 +1,113 @@
+import { hostname } from 'node:os';
+import { parseArgs } from 'node:util';
+import { NodeAgent, type WebSocketFactory } from './agent.js';
+import { loadNodeConfig, nodeConfigPath, saveNodeConfig } from './config.js';
+import { nodeHello } from './hello.js';
+import { JoinError, joinMaster } from './join.js';
+import { basicHeartbeat } from './metrics.js';
+
+export interface NodeMainIO {
+  env: Readonly<Record<string, string | undefined>>;
+  out(line: string): void;
+  err(line: string): void;
+  fetch?: typeof fetch;
+  connect?: WebSocketFactory;
+  /** Resolves when the daemon should stop (SIGTERM/SIGINT in production). */
+  stopSignal?: Promise<void>;
+  /** Called with the running agent (tests). */
+  onAgent?: (agent: NodeAgent) => void;
+}
+
+const USAGE = [
+  'usage: vibem-node <command> [options]',
+  '',
+  '  join --master <url> [--token <join token>] [--name <name>]',
+  '        join the master (token also from $VIBEM_JOIN_TOKEN); stores the node token in $VIBEM_NODE_CONFIG',
+  '        or ~/.config/vibemachine/node.json (0600)',
+  '  run   connect to the master and send heartbeats until stopped (systemd/compose service)',
+];
+
+/** `vibem-node join|run`; returns the exit code (0 ok, 1 error, 2 usage). */
+export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise<number> {
+  const [cmd, ...rest] = argv;
+  if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') {
+    for (const l of USAGE) io.out(l);
+    return cmd ? 0 : 2;
+  }
+  const configPath = nodeConfigPath(io.env);
+  if (cmd === 'join') {
+    let values;
+    try {
+      ({ values } = parseArgs({
+        args: [...rest],
+        options: { master: { type: 'string' }, token: { type: 'string' }, name: { type: 'string' } },
+        strict: true,
+      }));
+    } catch (err) {
+      io.err(`vibem-node: ${(err as Error).message}`);
+      return 2;
+    }
+    const token = values.token ?? io.env.VIBEM_JOIN_TOKEN;
+    if (!values.master || !token) {
+      io.err('vibem-node: join needs --master <url> and --token <join token> (or $VIBEM_JOIN_TOKEN)');
+      return 2;
+    }
+    const name = values.name ?? hostname().split('.')[0] ?? 'node';
+    try {
+      const joined = await joinMaster({
+        master: values.master,
+        joinToken: token,
+        name,
+        hello: nodeHello(),
+        ...(io.fetch ? { fetch: io.fetch } : {}),
+      });
+      await saveNodeConfig(configPath, {
+        master: values.master.replace(/\/+$/, ''),
+        name: joined.node.name,
+        node_id: joined.node.id,
+        token: joined.token,
+      });
+      io.out(`joined ${joined.node.name}  ${joined.node.id}  (config ${configPath})`);
+      return 0;
+    } catch (err) {
+      io.err(
+        `vibem-node: join failed: ${err instanceof JoinError ? `${err.code}: ${err.message}` : (err as Error).message}`,
+      );
+      return 1;
+    }
+  }
+  if (cmd === 'run') {
+    const cfg = await loadNodeConfig(configPath);
+    if (!cfg) {
+      io.err(`vibem-node: no node config at ${configPath}; run \`vibem-node join\` first`);
+      return 1;
+    }
+    const agent = new NodeAgent({
+      master: cfg.master,
+      token: cfg.token,
+      hello: () => nodeHello(),
+      heartbeat: () => basicHeartbeat(),
+      ...(io.connect ? { connect: io.connect } : {}),
+      log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
+      onState: (state) => io.err(`${new Date().toISOString()} state ${state}`),
+    });
+    agent.start();
+    io.onAgent?.(agent);
+    const incompatible = new Promise<void>((resolve) => {
+      const check = setInterval(() => {
+        if (agent.state === 'incompatible') {
+          clearInterval(check);
+          resolve();
+        }
+      }, 500);
+      check.unref();
+    });
+    await Promise.race([io.stopSignal ?? new Promise<void>(() => undefined), incompatible]);
+    const code = agent.state === 'incompatible' ? 1 : 0;
+    agent.stop();
+    return code;
+  }
+  io.err(`vibem-node: unknown command ${cmd}`);
+  for (const l of USAGE) io.err(l);
+  return 2;
+}

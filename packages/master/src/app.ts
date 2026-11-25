@@ -58,6 +58,8 @@ import {
 import { Redactor, redactUrl } from './redact.js';
 import { TaskService } from './tasks/index.js';
 import { SecretVault } from './secrets/index.js';
+import { NodeService } from './nodes/index.js';
+import { registerNodeRoutes } from './api/nodes.js';
 
 export interface AppDeps {
   env: MasterEnv;
@@ -96,6 +98,8 @@ declare module 'fastify' {
     jobs: JobService | undefined;
     /** Inbox service (auto-resolve sweep, SPEC §17.24); undefined without a database. */
     inbox: InboxService | undefined;
+    /** Node registry and node channel (SPEC §3.3); undefined without a database. */
+    nodes: NodeService | undefined;
   }
 }
 
@@ -215,6 +219,20 @@ export async function buildApp({
   let inboxService: InboxService | undefined;
   app.addHook('onReady', async () => inboxService?.start());
   app.addHook('onClose', async () => inboxService?.stop());
+  // Node registry: unreachable sweep on ready; node sockets closed on shutdown so nodes reconnect (SPEC §3.3).
+  const nodeService =
+    db && tokenService
+      ? new NodeService({
+          db,
+          tokens: tokenService,
+          now,
+          ...(bus ? { events: bus } : {}),
+          onError: (err) => app.log.error({ err }, 'node channel error'),
+        })
+      : undefined;
+  app.addHook('onReady', async () => nodeService?.start());
+  app.addHook('preClose', async () => nodeService?.stop());
+  app.decorate('nodes', nodeService);
   const projectService = db ? new ProjectService({ db, git: gitProvider, ...(bus ? { events: bus } : {}) }) : undefined;
 
   await app.register(
@@ -263,6 +281,7 @@ export async function buildApp({
         registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
       }
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
+      if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService);
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
       api.get('/health', async (): Promise<Health> => ({
