@@ -1,0 +1,295 @@
+// Job, gc, activity and shell completion commands (task 197, API.md "Jobs", "Inbox, activity", "Global").
+// Type-only imports from @vibem/shared: this module adds nothing to the CLI's startup time.
+import type { ActivityEvent, Job, JobLogLine } from '@vibem/shared';
+import { optionsOf, UsageError, type Command } from '../command.js';
+import type { Context } from '../context.js';
+import { clean, detail, line, oneLine } from '../output.js';
+
+/** Poll interval of `--wait` (the master publishes progress at most once a second). */
+export const WAIT_POLL_MS = 500;
+const DEFAULT_WAIT_TIMEOUT_S = 600;
+const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
+
+const percent = (j: Job) => `${Math.round(j.progress.percent)}%`;
+const jobLine = (j: Job) =>
+  line(
+    j.id,
+    j.kind,
+    j.status,
+    percent(j),
+    `attempt ${j.attempts}/${j.max_attempts}`,
+    j.cancel_requested && !TERMINAL.has(j.status) && 'cancel requested',
+    oneLine(j.status === 'failed' && j.error ? j.error : j.progress.message, 80),
+  );
+const nonEmpty = (o: Record<string, unknown> | null) => (o && Object.keys(o).length > 0 ? o : undefined);
+const jobDetail = (j: Job) =>
+  detail([
+    ['job', `${j.kind} ${j.id}`],
+    ['status', j.cancel_requested && !TERMINAL.has(j.status) ? `${j.status} (cancel requested)` : j.status],
+    ['progress', line(percent(j), clean(j.progress.message))],
+    ['scope', line(j.scope, j.project_id && `project ${j.project_id}`, j.node_id && `node ${j.node_id}`)],
+    ['runs on', j.runs_on],
+    ['attempts', `${j.attempts}/${j.max_attempts}`],
+    ['next attempt', j.next_attempt_at],
+    ['key', j.key],
+    ['error', j.error],
+    ['params', nonEmpty(j.params)],
+    ['result', nonEmpty(j.result)],
+    ['created', `${j.created_at} by ${j.created_by}`],
+    ['started', j.started_at],
+    ['ended', j.ended_at],
+    ['version', j.version],
+  ]);
+const logLine = (l: JobLogLine) => line(l.at, `[${l.attempt}]`, oneLine(l.line, 500));
+const activityLine = (e: ActivityEvent) => line(`#${e.seq}`, e.ts, e.type, e.actor, oneLine(e.summary, 120));
+
+const projectFilter = {
+  type: 'string',
+  short: 'p',
+  value: '<slug>',
+  description: 'only this project (default $VIBEM_PROJECT)',
+} as const;
+const waitOptions = {
+  wait: {
+    type: 'boolean',
+    short: 'w',
+    description: 'follow the job, printing progress until it ends (exit 1 unless it succeeds)',
+  },
+  timeout: {
+    type: 'string',
+    value: '<s>',
+    description: `give up waiting after s seconds (default ${DEFAULT_WAIT_TIMEOUT_S})`,
+  },
+} as const;
+
+/**
+ * Follows a job until it ends: polls `GET /jobs/:id` every WAIT_POLL_MS (bounded by `--timeout`), prints a progress
+ * line whenever it changes (stderr with --json) and finally the job. Exit 0 when it succeeded, else 1.
+ */
+async function follow(ctx: Context, start: Job): Promise<number> {
+  const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = ctx.io.now ?? Date.now;
+  const timeoutS = ctx.int('timeout', { min: 1 }) ?? DEFAULT_WAIT_TIMEOUT_S;
+  const deadline = now() + timeoutS * 1000;
+  const maxPolls = Math.ceil((timeoutS * 1000) / WAIT_POLL_MS);
+  const progress = (line: string) => (ctx.json ? ctx.io.err(line) : ctx.out(line));
+  let job = start;
+  let last = '';
+  for (let poll = 0; ; poll++) {
+    const current = jobLine(job);
+    if (current !== last) progress(current);
+    last = current;
+    if (TERMINAL.has(job.status)) break;
+    if (poll >= maxPolls || now() >= deadline) {
+      ctx.io.err(`vibem: job ${job.id} is still ${job.status} after ${timeoutS}s (vibem job show ${job.id})`);
+      if (ctx.json) ctx.print(job, () => []);
+      return 1;
+    }
+    await sleep(WAIT_POLL_MS);
+    job = await ctx.call('getJob', { params: { id: job.id } });
+  }
+  if (ctx.json) ctx.print(job, () => []);
+  if (job.status === 'failed') ctx.io.err(`vibem: job ${job.kind} ${job.id} failed: ${oneLine(job.error ?? '', 500)}`);
+  if (job.status === 'cancelled') ctx.io.err(`vibem: job ${job.kind} ${job.id} was cancelled`);
+  return job.status === 'succeeded' ? 0 : 1;
+}
+
+function jobId(ctx: Context): string {
+  return ctx.arg('id') as string;
+}
+
+/** The generated completion script for `shell` from the command registry. */
+export function completionScript(shell: string, commands: readonly Command[]): string {
+  const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+  const entries = commands.map((c) => {
+    const opts = Object.entries(optionsOf(c)).flatMap(([name, o]) => [
+      `--${name}`,
+      ...(o.short ? [`-${o.short}`] : []),
+    ]);
+    return quote(`${c.path.join(' ')}|${opts.join(' ')}`);
+  });
+  // Shared logic: the typed words (after `vibem`) either complete a command path (→ its options when the word starts
+  // with `-`, else the next path word of longer commands, else files) or are a prefix of paths (→ their next word).
+  if (shell === 'bash') {
+    return [
+      '# bash completion for vibem (generated by `vibem completion bash`); add to ~/.bashrc:',
+      '#   source <(vibem completion bash)',
+      '_vibem() {',
+      '  local cur="${COMP_WORDS[COMP_CWORD]}" typed="${COMP_WORDS[*]:1:COMP_CWORD-1}"',
+      '  local entry cpath opts rest best="" bestopts="" next=""',
+      '  local cmds=(',
+      ...entries.map((e) => `    ${e}`),
+      '  )',
+      '  for entry in "${cmds[@]}"; do',
+      '    cpath="${entry%%|*}" opts="${entry#*|}"',
+      '    if [[ -n "$typed" && "$typed " == "$cpath "* ]]; then',
+      '      if (( ${#cpath} > ${#best} )); then best="$cpath" bestopts="$opts"; fi',
+      '    elif [[ -z "$typed" ]]; then next+=" ${cpath%% *}"',
+      '    elif [[ "$cpath" == "$typed "* ]]; then rest="${cpath#"$typed "}"; next+=" ${rest%% *}"',
+      '    fi',
+      '  done',
+      '  if [[ -n "$best" && "$cur" == -* ]]; then',
+      '    mapfile -t COMPREPLY < <(compgen -W "$bestopts" -- "$cur")',
+      '  elif [[ -n "$next" ]]; then',
+      '    mapfile -t COMPREPLY < <(compgen -W "$(tr " " "\\n" <<<"$next" | sort -u)" -- "$cur")',
+      '  else',
+      '    COMPREPLY=()',
+      '  fi',
+      '}',
+      'complete -o default -F _vibem vibem',
+      '',
+    ].join('\n');
+  }
+  if (shell === 'zsh') {
+    return [
+      '#compdef vibem',
+      '# zsh completion for vibem (generated by `vibem completion zsh`); add to ~/.zshrc after compinit:',
+      '#   source <(vibem completion zsh)',
+      '_vibem() {',
+      '  local cur="${words[CURRENT]}" typed="${(j: :)words[2,CURRENT-1]}"',
+      '  local entry cpath opts rest best="" bestopts=""',
+      '  local -a next',
+      '  local -a cmds=(',
+      ...entries.map((e) => `    ${e}`),
+      '  )',
+      '  for entry in "${cmds[@]}"; do',
+      '    cpath="${entry%%|*}" opts="${entry#*|}"',
+      '    if [[ -n "$typed" && "$typed " == "$cpath "* ]]; then',
+      '      if (( ${#cpath} > ${#best} )); then best="$cpath" bestopts="$opts"; fi',
+      '    elif [[ -z "$typed" ]]; then next+=("${cpath%% *}")',
+      '    elif [[ "$cpath" == "$typed "* ]]; then rest="${cpath#"$typed "}"; next+=("${rest%% *}")',
+      '    fi',
+      '  done',
+      '  if [[ -n "$best" && "$cur" == -* ]]; then',
+      '    compadd -- ${=bestopts}',
+      '  elif (( ${#next} )); then',
+      '    compadd -- ${(u)next}',
+      '  else',
+      '    _files',
+      '  fi',
+      '}',
+      'compdef _vibem vibem',
+      '',
+    ].join('\n');
+  }
+  throw new Error(`unsupported shell ${shell}`);
+}
+
+export const opsCommands: Command[] = [
+  {
+    path: ['job', 'ls'],
+    summary: 'list jobs, newest first',
+    list: true,
+    options: {
+      status: { type: 'string', value: '<status>', description: 'queued|running|succeeded|failed|cancelled' },
+      kind: { type: 'string', value: '<kind>', description: 'job kind, e.g. gc, image_build' },
+      project: projectFilter,
+    },
+    async run(ctx) {
+      const project = ctx.str('project') ?? ctx.settings.project;
+      await ctx.list((query) => ctx.call('listJobs', { query: query as never }), jobLine, {
+        ...(ctx.str('status') ? { status: ctx.str('status') } : {}),
+        ...(ctx.str('kind') ? { kind: ctx.str('kind') } : {}),
+        ...(project ? { project } : {}),
+      });
+    },
+  },
+  {
+    path: ['job', 'show'],
+    summary: 'show a job with its progress, result or error',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const job = await ctx.call('getJob', { params: { id: jobId(ctx) } });
+      ctx.print(job, () => jobDetail(job));
+    },
+  },
+  {
+    path: ['job', 'logs'],
+    summary: 'log lines of a job, oldest first',
+    args: [{ name: 'id', required: true }],
+    list: true,
+    async run(ctx) {
+      const id = jobId(ctx);
+      await ctx.list((query) => ctx.call('listJobLogs', { params: { id }, query: query as never }), logLine);
+    },
+  },
+  {
+    path: ['job', 'cancel'],
+    summary: 'cancel a queued job, or ask a running one to stop',
+    args: [{ name: 'id', required: true }],
+    write: true,
+    async run(ctx) {
+      const job = await ctx.call('cancelJob', { params: { id: jobId(ctx) } });
+      ctx.print(job, () => [jobLine(job)]);
+    },
+  },
+  {
+    path: ['job', 'retry'],
+    summary: 'queue a failed or cancelled job again',
+    args: [{ name: 'id', required: true }],
+    write: true,
+    options: waitOptions,
+    async run(ctx) {
+      const timeout = ctx.int('timeout', { min: 1 });
+      if (timeout !== undefined && !ctx.flag('wait')) throw new UsageError('--timeout needs --wait', ctx.command);
+      const accepted = await ctx.call('retryJob', { params: { id: jobId(ctx) } });
+      if (ctx.flag('wait')) return follow(ctx, accepted.job);
+      ctx.print(accepted, () => [jobLine(accepted.job)]);
+    },
+  },
+  {
+    path: ['gc'],
+    summary: 'garbage collection as a job (expired idempotency keys, old history)',
+    options: {
+      ...waitOptions,
+      key: { type: 'string', value: '<key>', description: 'dedupe key: the same key returns the same job' },
+    },
+    async run(ctx) {
+      const timeout = ctx.int('timeout', { min: 1 });
+      if (timeout !== undefined && !ctx.flag('wait')) throw new UsageError('--timeout needs --wait', ctx.command);
+      const key = ctx.str('key');
+      const accepted = await ctx.call('runGc', { body: key ? { key } : {} });
+      if (ctx.flag('wait')) return follow(ctx, accepted.job);
+      ctx.print(accepted, () => [jobLine(accepted.job)]);
+    },
+  },
+  {
+    path: ['activity'],
+    summary: 'activity and audit log, newest first',
+    list: true,
+    options: {
+      project: projectFilter,
+      type: {
+        type: 'string',
+        short: 't',
+        value: '<a,b>',
+        description: 'types or prefixes, comma separated (task = task.*)',
+      },
+      since: { type: 'string', value: '<iso>', description: 'only entries at or after this time' },
+    },
+    async run(ctx) {
+      if (ctx.strs('filter').length > 0) {
+        throw new UsageError('activity takes --project, --type and --since instead of --filter', ctx.command);
+      }
+      const project = ctx.str('project') ?? ctx.settings.project;
+      await ctx.list((query) => ctx.call('listActivity', { query: query as never }), activityLine, {
+        ...(project ? { project } : {}),
+        ...(ctx.str('type') ? { type: ctx.str('type') } : {}),
+        ...(ctx.str('since') ? { since: ctx.str('since') } : {}),
+      });
+    },
+  },
+  {
+    path: ['completion'],
+    summary: 'print a shell completion script (bash or zsh) generated from the command list',
+    args: [{ name: 'shell', required: true }],
+    async run(ctx) {
+      const shell = ctx.arg('shell') as string;
+      if (shell !== 'bash' && shell !== 'zsh')
+        throw new UsageError(`unsupported shell ${shell} (bash or zsh)`, ctx.command);
+      // Read lazily: the registry imports this module, so a static import would be a cycle.
+      const { COMMANDS } = await import('./index.js');
+      ctx.out(completionScript(shell, COMMANDS));
+    },
+  },
+];
