@@ -63,7 +63,10 @@ describe('POST /system/gc', () => {
 
   it('dedupes: a second gc while one is queued returns the same job; a key returns the keyed job', async () => {
     // Occupy the single worker slot so the gc job stays queued.
-    app.jobs?.register('hold', ({ signal }) => new Promise((resolve) => signal.addEventListener('abort', () => resolve())));
+    app.jobs?.register(
+      'hold',
+      ({ signal }) => new Promise((resolve) => signal.addEventListener('abort', () => resolve())),
+    );
     const hold = app.jobs!.enqueue({ kind: 'hold', scope: 'global', created_by: 'owner' }).job;
     app.jobs?.tick();
     const a = await call<JobAccepted>('POST', '/system/gc', {});
