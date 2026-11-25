@@ -7,6 +7,7 @@
  */
 import {
   planRunNetwork,
+  VIBEM_LABELS,
   type AgentEvent,
   type NodeRunExitMessage,
   type NodeRunStartMessage,
@@ -57,6 +58,11 @@ export interface RunExecutorOptions {
   image: string;
   /** Master URL as the run reaches it (`VIBEM_API`). */
   masterUrl: string;
+  /**
+   * This node's ULID: run containers are labelled `vibem.node=<id>` and orphan reaping only touches those (several
+   * nodes or masters may share one Docker daemon; task 232). Without it reaping touches every managed run container.
+   */
+  nodeId?: string;
   /** How long a run waits for its node-login account (default 60 s). */
   accountWaitMs?: number;
   /** Grace between SIGINT and kill on stop/timeout (default 10 s). */
@@ -99,10 +105,10 @@ export class RunExecutor {
    */
   async reapOrphans(): Promise<string[]> {
     const runtime = this.opts.runtime as Runtime & {
-      reapOrphans?: (active: ReadonlySet<string>) => Promise<{ runId: string | null }[]>;
+      reapOrphans?: (active: ReadonlySet<string>, nodeId?: string) => Promise<{ runId: string | null }[]>;
     };
     if (!runtime.reapOrphans) return [];
-    const reaped = await runtime.reapOrphans(new Set(this.active.keys()));
+    const reaped = await runtime.reapOrphans(new Set(this.active.keys()), this.opts.nodeId);
     for (const r of reaped) this.opts.log?.(`removed orphan run container of ${r.runId ?? '?'}`);
     return reaped.map((r) => r.runId ?? '?');
   }
@@ -229,7 +235,12 @@ export class RunExecutor {
         ...(command.files ? { files: command.files } : {}),
         mounts: [...ws.mounts, ...session.mounts],
         limits: { memoryMb: run.resources.mem_limit_mb, cpus: run.resources.cpus, pids: run.resources.pids },
-        labels: { 'vibem.run': run.id, 'vibem.project': run.project_id, 'vibem.mode': run.mode },
+        labels: {
+          'vibem.run': run.id,
+          'vibem.project': run.project_id,
+          'vibem.mode': run.mode,
+          ...(this.opts.nodeId ? { [VIBEM_LABELS.node]: this.opts.nodeId } : {}),
+        },
         user: ws.user,
         ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
       });

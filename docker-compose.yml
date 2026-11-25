@@ -40,10 +40,28 @@ services:
       # Organisation/user that owns project repos; empty = the admin token's user.
       VIBEM_GITEA_OWNER: ${VIBEM_GITEA_OWNER:-}
       VIBEM_GITEA_TOKEN_SECRET: ${VIBEM_GITEA_TOKEN_SECRET:-GITEA_ADMIN_TOKEN}
+      # In-process node (master+node, task 232): its data dir (accounts, tools, workspaces, caches) is a host directory
+      # bind-mounted at the identical path, because the Docker daemon resolves run-container bind mounts on the host.
+      # Create it before the first start, owned by VIBEM_UID:VIBEM_GID (scripts/deploy-dev.sh does).
+      VIBEM_NODE_DATA: ${VIBEM_NODE_DATA_DIR:-/var/lib/vibemachine/node}
+      # URL run containers use to reach this master (VIBEM_API); the in-process node's own URL is loopback inside this
+      # container, so set it to an address reachable from containers, e.g. "http://10.0.1.140:3100".
+      VIBEM_RUN_MASTER_URL: ${VIBEM_RUN_MASTER_URL:-}
+      # Run image of the node's sessions; empty = the published vibemachine-run image of this version.
+      VIBEM_RUN_IMAGE: ${VIBEM_RUN_IMAGE:-}
+    # The process runs as the owner of the node data dir (files in the data dir and workspaces keep that uid; run
+    # containers are started with the same uid). Default 1000 = the image's `node` user.
+    user: '${VIBEM_UID:-1000}:${VIBEM_GID:-1000}'
+    # Docker socket access for the in-process node (SPEC §3.1: the master container is trusted with the socket):
+    # VIBEM_DOCKER_GID = the socket's group id on the host (`stat -c %g /var/run/docker.sock`).
+    group_add:
+      - '${VIBEM_DOCKER_GID:-0}'
     ports:
       - '${VIBEM_PORT:-3100}:3100'
     volumes:
       - vibem-data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${VIBEM_NODE_DATA_DIR:-/var/lib/vibemachine/node}:${VIBEM_NODE_DATA_DIR:-/var/lib/vibemachine/node}
     mem_limit: ${VIBEM_MEM_LIMIT:-512m}
     cpus: 2
 
@@ -55,8 +73,16 @@ services:
       VIBEM_MASTER_URL: ${VIBEM_MASTER_URL:-}
       VIBEM_JOIN_TOKEN: ${VIBEM_JOIN_TOKEN:-}
       VIBEM_NODE_NAME: ${VIBEM_NODE_NAME:-}
+      # Node data dir at the identical host path (see the master service; task 232).
+      VIBEM_NODE_DATA: ${VIBEM_NODE_DATA_DIR:-/var/lib/vibemachine/node}
+      VIBEM_RUN_MASTER_URL: ${VIBEM_RUN_MASTER_URL:-}
+    user: '${VIBEM_UID:-1000}:${VIBEM_GID:-1000}'
+    group_add:
+      - '${VIBEM_DOCKER_GID:-0}'
     volumes:
       - vibem-node-data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${VIBEM_NODE_DATA_DIR:-/var/lib/vibemachine/node}:${VIBEM_NODE_DATA_DIR:-/var/lib/vibemachine/node}
     mem_limit: ${VIBEM_NODE_MEM_LIMIT:-256m}
     cpus: 1
 

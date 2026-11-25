@@ -140,3 +140,45 @@ describe('Docker stream helpers', () => {
     }
   });
 });
+
+describe('DockerRuntime.reapOrphans (tasks 269, 232)', () => {
+  it("removes only this node's inactive run containers and egress networks when given a node id", async () => {
+    const calls: string[] = [];
+    const ctr = (id: string, labels: Record<string, string>) => ({
+      Id: id,
+      State: 'running',
+      Labels: { 'vibem.managed': 'true', 'vibem.kind': 'run', ...labels },
+    });
+    const engine = {
+      json: (method: string, path: string) => {
+        calls.push(`${method} ${path.split('?')[0]}`);
+        if (path.startsWith('/containers/json')) {
+          return Promise.resolve([
+            ctr('mine-old', { 'vibem.run': 'R1', 'vibem.node': 'N1' }),
+            ctr('mine-live', { 'vibem.run': 'R2', 'vibem.node': 'N1' }),
+            ctr('other-node', { 'vibem.run': 'R3', 'vibem.node': 'N2' }),
+            ctr('unlabelled', { 'vibem.run': 'R4' }),
+          ]);
+        }
+        if (path.startsWith('/networks?')) {
+          return Promise.resolve([
+            { Id: 'net-mine', Labels: { 'vibem.run': 'R1', 'vibem.node': 'N1' } },
+            { Id: 'net-other', Labels: { 'vibem.run': 'R3', 'vibem.node': 'N2' } },
+          ]);
+        }
+        return Promise.resolve({});
+      },
+    };
+    const rt = new DockerRuntime({ engine: engine as never });
+    const reaped = await rt.reapOrphans(new Set(['R2']), 'N1');
+    expect(reaped.map((c) => c.id)).toEqual(['mine-old']);
+    expect(calls.filter((c) => c.startsWith('DELETE'))).toEqual([
+      'DELETE /containers/mine-old',
+      'DELETE /networks/net-mine',
+    ]);
+    // Without a node id (legacy callers) every inactive managed run container is a candidate.
+    calls.length = 0;
+    const all = await rt.reapOrphans(new Set(['R2']));
+    expect(all.map((c) => c.id)).toEqual(['mine-old', 'other-node', 'unlabelled']);
+  });
+});

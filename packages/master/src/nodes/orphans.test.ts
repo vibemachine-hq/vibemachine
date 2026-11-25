@@ -44,7 +44,7 @@ function setup() {
   const ended = newRun();
   mdb.repos.runs.update(ended.id, { status: 'succeeded' });
   const lbl = (kind: 'run' | 'test_stack', project_id: string, run?: string) =>
-    managedLabels({ kind, createdBy: 'agent', project: project_id, run });
+    managedLabels({ kind, createdBy: 'agent', project: project_id, run, node: 'N1' });
   const containers = [
     container('live', lbl('run', project.id, live.id)),
     container('ended', lbl('run', project.id, ended.id)),
@@ -53,6 +53,9 @@ function setup() {
     container('arch', lbl('test_stack', archived.id)),
     container('exited', lbl('run', project.id, ended.id), 'exited'),
     container('foreign', {}),
+    // Another node or master on the same Docker daemon, and an unlabelled container of an older version (task 232).
+    container('other-node', { ...lbl('run', project.id, ended.id), 'vibem.node': 'N2' }),
+    container('no-node', managedLabels({ kind: 'run', createdBy: 'system', project: project.id, run: ended.id })),
   ];
   const inventory: NodeInventory = {
     collected_at: '2026-11-25T10:00:00.000Z',
@@ -100,6 +103,8 @@ describe('orphan detection (task 234)', () => {
       arch: 'project_archived',
       exited: 'run_ended',
       foreign: null,
+      'other-node': null,
+      'no-node': null,
     });
     expect(t.tracker.orphanOf('N1', 'ended')).toMatchObject({
       since: '2026-11-25T10:00:00.000Z',

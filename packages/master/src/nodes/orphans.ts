@@ -3,9 +3,11 @@
  * master) or whose project is archived (or unknown) is an orphan. Orphans are flagged in the inventory views; running
  * ones are stopped after a grace period through the node's `docker.action` (task 233). A test stack a run left behind
  * is reported once as `run.leftover` activity (and by `leftovers(runId)` for the run summary).
+ * Only containers labelled `vibem.node=<id of the reporting node>` count (task 232): nodes and other masters may share
+ * one Docker daemon, and their containers (or unlabelled ones of older versions) are never this node's orphans.
  */
 import { TERMINAL_RUN_STATUSES } from '../auth/tokens.js';
-import type { ContainerOrphan, InventoryContainer, ORPHAN_REASONS } from '@vibem/shared';
+import { VIBEM_LABELS, type ContainerOrphan, type InventoryContainer, type ORPHAN_REASONS } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import type { NodeService } from './service.js';
@@ -67,9 +69,12 @@ export class OrphanTracker {
     await this.sweeping;
   }
 
-  /** Why the container is an orphan right now, or null. Unmanaged containers are never orphans. */
-  reason(c: Pick<InventoryContainer, 'managed' | 'run_id' | 'project_id'>): Reason | null {
-    if (!c.managed) return null;
+  /**
+   * Why the container reported by node `nodeId` is an orphan right now, or null. Unmanaged containers and containers
+   * another node created (or without a node label) are never orphans.
+   */
+  reason(c: Pick<InventoryContainer, 'managed' | 'run_id' | 'project_id' | 'labels'>, nodeId: string): Reason | null {
+    if (!c.managed || c.labels[VIBEM_LABELS.node] !== nodeId) return null;
     if (c.run_id) {
       const run = this.opts.repos.runs.get(c.run_id);
       if (!run) return 'run_unknown';
@@ -122,7 +127,7 @@ export class OrphanTracker {
         continue;
       }
       for (const c of inv.containers) {
-        const reason = this.reason(c);
+        const reason = this.reason(c, node.id);
         if (!reason) continue;
         const key = `${node.id}/${c.id}`;
         seen.add(key);

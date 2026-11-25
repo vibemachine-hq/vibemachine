@@ -78,6 +78,8 @@ export interface NodeCapabilitiesInput {
   monitorEngine?: MonitorEngine;
   /** Master URL of the node; runs reach it as `VIBEM_API` unless `VIBEM_RUN_MASTER_URL` says otherwise. */
   masterUrl?: string;
+  /** The node's ULID (labels its run containers; scopes orphan reaping, task 232). */
+  nodeId?: string;
   /** Run sessions (tests): runtime and workspace; defaults: Docker and `<data>/workspaces`. */
   runtime?: Runtime;
   workspace?: RunExecutorOptions['workspace'];
@@ -116,6 +118,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
       image: input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE,
       masterUrl: input.env.VIBEM_RUN_MASTER_URL?.trim() || input.masterUrl || 'http://127.0.0.1:3100',
+      ...(input.nodeId ? { nodeId: input.nodeId } : {}),
     }),
     allowInsecureSecrets: /^(?:1|true|yes)$/i.test(input.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
   };

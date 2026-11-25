@@ -117,6 +117,8 @@ async function setup(opts: { proto?: number } = {}) {
   const outcome: { next?: DockerActionOutcome } = {};
   const jt = app.nodes!.createJoinToken({ name: 'pi' });
   const joined = await joinMaster({ master: url, joinToken: jt.secret, name: 'pi', hello: nodeHello() });
+  // Managed containers this node created carry its id (task 232: only those can be its orphans).
+  for (const c of inventory.containers) if (c.managed) c.labels['vibem.node'] = joined.node.id;
   let reports = 0;
   const agent = new NodeAgent({
     master: url,

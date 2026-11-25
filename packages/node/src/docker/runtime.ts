@@ -155,6 +155,7 @@ export class DockerRuntime implements Runtime {
       [RUN_LABELS.run]: spec.runId,
       [RUN_LABELS.createdBy]: 'system',
       ...(spec.labels?.[RUN_LABELS.project] ? { [RUN_LABELS.project]: spec.labels[RUN_LABELS.project] } : {}),
+      ...(spec.labels?.[RUN_LABELS.node] ? { [RUN_LABELS.node]: spec.labels[RUN_LABELS.node] } : {}),
       [EGRESS_ROLE_LABEL]: 'egress',
     };
     try {
@@ -301,11 +302,14 @@ export class DockerRuntime implements Runtime {
 
   /**
    * Removes managed run containers whose run is not active (after a node restart nothing is attached to them any
-   * more). Returns the removed containers.
+   * more). With `nodeId` only containers and networks labelled `vibem.node=<nodeId>` are candidates: other nodes or
+   * masters may share this Docker daemon (task 232). Returns the removed containers.
    */
-  async reapOrphans(activeRunIds: ReadonlySet<string>): Promise<RuntimeInstance[]> {
+  async reapOrphans(activeRunIds: ReadonlySet<string>, nodeId?: string): Promise<RuntimeInstance[]> {
+    const mine = (labels: Record<string, string> | null | undefined) =>
+      nodeId === undefined || labels?.[RUN_LABELS.node] === nodeId;
     const orphans = (await this.list()).filter(
-      (c) => c.labels[RUN_LABELS.kind] === 'run' && (!c.runId || !activeRunIds.has(c.runId)),
+      (c) => c.labels[RUN_LABELS.kind] === 'run' && mine(c.labels) && (!c.runId || !activeRunIds.has(c.runId)),
     );
     for (const c of orphans) await this.engine.json('DELETE', `/containers/${c.id}?force=1`).catch(ignoreNotFound);
     // Internal networks of restricted-egress runs (their sidecars are removed above).
@@ -318,6 +322,7 @@ export class DockerRuntime implements Runtime {
     );
     for (const n of nets) {
       const run = n.Labels?.[RUN_LABELS.run];
+      if (!mine(n.Labels)) continue;
       if (!run || !activeRunIds.has(run)) await this.engine.json('DELETE', `/networks/${n.Id}`).catch(() => undefined);
     }
     return orphans;

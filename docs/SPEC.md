@@ -78,7 +78,14 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   `git-remote-vibem-push-denied` helper with a readable message; one Chromium
   (`/usr/local/bin/chromium`) serves Playwright and both browser MCPs (no Google Chrome on arm64).
 - `docker compose` with profiles: `master` (master+node by default), `node`, `gitea` (bundled Gitea),
-  `proxy` (later: Caddy/TLS).
+  `proxy` (later: Caddy/TLS). Runs from a compose master/node (task 232): the service gets the Docker socket
+  (`group_add` = the socket's gid `VIBEM_DOCKER_GID`), runs as `VIBEM_UID:VIBEM_GID` (owner of the node data dir, so
+  workspaces and run containers share one uid; default 1000) and keeps the node data dir in a **host directory
+  bind-mounted at the identical path** (`VIBEM_NODE_DATA_DIR` → `VIBEM_NODE_DATA`), because the Docker daemon resolves
+  run-container bind mounts (workspaces, accounts, tools) on the host. `VIBEM_RUN_MASTER_URL` is the master URL run
+  containers can reach (the in-process node's own URL is loopback inside the master container); `VIBEM_RUN_IMAGE`
+  picks the run image. `scripts/deploy-dev.sh` sets all of it (node data dir `~/.local/share/vibemachine/node` of the
+  host user) and hands the data volume to that user; `scripts/compose-smoke.sh` proves a mock run end to end.
 - **Native install without Docker** (owner 2026-11-25), §3.4: the same build ships as an installable bundle
   (Node app + systemd units); master and node run as services; runs use the `host` runtime when Docker is absent.
 - During development VibeMachine runs **next to** LegacyAgent and AgentWebUI: own directory, own systemd unit / compose
@@ -442,7 +449,8 @@ Per-mode maps (`modes`, `limits.fallback`, `placement`, `mcp`) have exactly the 
    knows allowed remotes). Docker runtime (task 36): container `vibem-run-<id>` with the label contract (§17.28),
    memory = memory+swap, CPU and PID limits, the image's non-root user, `no-new-privileges`, init process, never the
    host network; output streamed from an attach made before start; exited containers are removed; on node start
-   managed run containers of runs that are no longer active are removed (orphan reaper).
+   managed run containers of runs that are no longer active are removed (orphan reaper) — only those labelled
+   `vibem.node=<this node>`, as several nodes/masters may share one Docker daemon (task 232).
 5. Adapter starts the CLI with the assembled prompt (§6.3); events stream to the master.
 6. On exit: push agent branches, report commits, usage, progress; master merges (§6.5), updates tasks, decides next.
 7. `MAX_RUN_MINUTES` → graceful interrupt (SIGINT, then wait 2 min, then kill), counts as completed.
@@ -931,7 +939,8 @@ newest 5 kept). Restore = stop the master, replace the database file with a back
 Goal: at any moment it is clear **what VibeMachine has running and stored, per project and per node**.
 - **Label contract.** Everything VibeMachine creates carries labels: `vibem.managed=true`, `vibem.project`,
   `vibem.kind (run|controller|chat|test_stack|environment|browser|terminal|mcp_install|image_build|job)`,
-  `vibem.run`, `vibem.task`, `vibem.env`, `vibem.job`, `vibem.created_by (agent|owner|automation|system)`. Containers
+  `vibem.run`, `vibem.task`, `vibem.env`, `vibem.job`, `vibem.created_by (agent|owner|automation|system)`,
+  `vibem.node` (ULID of the creating node; task 232). Containers
   that agents start through the socket proxy (docker-in-run) get these labels **injected by the proxy** (agents can't
   create unlabelled containers). Host-runtime units are tracked the same way (`vibem-run-<id>` systemd units).
 - **Inventory** (task 180, proto 3: node → master `inventory` after `welcome` and every 60 s; the master keeps the
@@ -960,7 +969,9 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   archived) → auto-stopped after a grace period and listed as orphaned; dangling `vibem` images and stale caches feed
   the node GC (§4.7.1). Test stacks left running by a run are reported in the run summary.
   Implemented (task 234): the master's `OrphanTracker` sweeps the inventories every 60 s; reasons `run_ended`,
-  `run_unknown` (label names a run this master does not know), `project_archived`, `project_unknown`. Views carry
+  `run_unknown` (label names a run this master does not know), `project_archived`, `project_unknown` — only for
+  containers labelled `vibem.node=<the reporting node>`: containers of other nodes/masters on a shared Docker daemon,
+  or unlabelled ones of older versions, are never orphans (task 232). Views carry
   `container.orphan {reason, since, stop_at, stopped_at, stop_error}`; a running orphan is stopped once, 10 min after it
   was first seen (`docker.orphan_stopped` activity); a test stack left running by a run is reported once as
   `run.leftover` activity, and `leftovers(run)` feeds the run summary (M3). Environments/sessions join when they exist.

@@ -83,6 +83,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     dataDir: opts.dataDir,
     env: opts.env ?? process.env,
     masterUrl: opts.url,
+    nodeId: joined.node.id,
     ...(opts.inventory ? { inventory: opts.inventory } : {}),
     ...(opts.dockerActions ? { dockerActions: opts.dockerActions } : {}),
     ...(opts.tunnel ? { tunnel: opts.tunnel } : {}),

@@ -110,6 +110,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       dataDir,
       env: io.env,
       masterUrl: cfg.master,
+      nodeId: cfg.node_id,
       ...(io.inventory ? { inventory: io.inventory } : {}),
       ...(io.dockerActions ? { dockerActions: io.dockerActions } : {}),
       ...(io.tunnel ? { tunnel: io.tunnel } : {}),

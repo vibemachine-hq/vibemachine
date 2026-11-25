@@ -573,3 +573,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   tunnel carries base64 in JSON frames like every other channel message — simple and fast enough for previews;
   binary frames can come later if terminals need it. The default `preview.ports` (3000, 4173, 5173, 8000, 8080) are
   common dev-server ports; only the owner can open them.
+- 2026-11-25 (task 232): the compose master/node runs as the **owner of the node data dir** (`VIBEM_UID:VIBEM_GID`,
+  default 1000) with the Docker socket and the node data dir bind-mounted at the identical host path. On the Pi the
+  dev instance uses the host user's node data dir (`~/.local/share/vibemachine/node`), so the owner's existing Codex
+  device login (`codex-pi`) stays in one place (single writer) instead of being copied into a volume; the deploy
+  script gives the `vibem-dev-data` volume to that uid once. Because the dev instance, test masters and a host node
+  now share one Docker daemon, everything a node creates is labelled `vibem.node=<node id>`, and both the node's
+  orphan reaper and the master's orphan auto-stop act only on their own node's containers (unlabelled ones are left
+  alone).

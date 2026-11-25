@@ -17,6 +17,9 @@ export const VIBEM_LABELS = {
   env: 'vibem.env',
   job: 'vibem.job',
   createdBy: 'vibem.created_by',
+  /** ULID of the node that created the object (task 232): several nodes/masters may share one Docker daemon, so
+   * reaping and orphan auto-stops only touch objects labelled with their own node. */
+  node: 'vibem.node',
 } as const;
 
 export const MANAGED_KINDS = [
@@ -47,6 +50,8 @@ export interface ManagedLabelInput {
   task?: string | undefined;
   env?: string | undefined;
   job?: string | undefined;
+  /** ULID of the creating node. */
+  node?: string | undefined;
 }
 
 /** The `vibem.*` labels of a managed object (unset ids are omitted). */
@@ -61,6 +66,7 @@ export function managedLabels(input: ManagedLabelInput): Record<string, string> 
   if (input.task) out[VIBEM_LABELS.task] = input.task;
   if (input.env) out[VIBEM_LABELS.env] = input.env;
   if (input.job) out[VIBEM_LABELS.job] = input.job;
+  if (input.node) out[VIBEM_LABELS.node] = input.node;
   return out;
 }
 

@@ -1,43 +1,130 @@
 #!/usr/bin/env bash
 # M0 acceptance smoke: builds the vibemachine image, starts the master profile as a throwaway compose project
 # (vibem-test-compose, port 3119 by default), waits for /api/v1/health, then tears everything down (incl. volumes).
+# Task 232: the in-process node gets the Docker socket and a host node data dir at the identical path; the smoke starts
+# a short run (mock `claude`, scenario happy, vibemachine-run:dev, memory-capped) through it and waits for its end.
+# VIBEM_SMOKE_RUN=0 skips the run (e.g. when vibemachine-run:dev is not built: scripts/run-image-smoke.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=lib/compose-host.sh
+. scripts/lib/compose-host.sh
 port="${VIBEM_TEST_PORT:-3119}"
 project=vibem-test-compose
-if ss -ltn | grep -q ":${port} "; then
-  echo "port ${port} is busy; set VIBEM_TEST_PORT to a free port in 3101-3119" >&2
+run_check="${VIBEM_SMOKE_RUN:-1}"
+if ss -ltn | grep -q ":${port} \|:${VIBEM_TEST_GIT_PORT:-3117} "; then
+  echo "port ${port} or ${VIBEM_TEST_GIT_PORT:-3117} is busy; set VIBEM_TEST_PORT / VIBEM_TEST_GIT_PORT (3101-3119)" >&2
   exit 2
 fi
-cleanup() { VIBEM_PORT="$port" docker compose -p "$project" --profile master down -v --remove-orphans >/dev/null 2>&1 || true; }
+if [[ $run_check == 1 ]] && ! docker image inspect vibemachine-run:dev >/dev/null 2>&1; then
+  echo "vibemachine-run:dev is missing (scripts/run-image-smoke.sh builds it); run check skipped" >&2
+  run_check=0
+fi
+node_dir=$(mktemp -d /var/tmp/vibem-test-compose-node.XXXXXX)
+compose_host_env "$node_dir"
+host_ip=$(hostname -I | awk '{print $1}')
+export VIBEM_PORT="$port" VIBEM_RUN_IMAGE=vibemachine-run:dev VIBEM_RUN_MASTER_URL="http://${host_ip}:${port}"
+compose=(docker compose -p "$project" --profile master)
+git_port="${VIBEM_TEST_GIT_PORT:-3117}"
+git_pid=
+run_id=
+cleanup() {
+  [[ -z $git_pid ]] || kill "$git_pid" 2>/dev/null || true
+  rm -rf "${node_dir}-git"
+  [[ -z ${run_id:-} ]] || docker ps -aq --filter "label=vibem.run=${run_id}" | xargs -r docker rm -f >/dev/null 2>&1 || true
+  "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+  rm -rf "$node_dir"
+}
 trap cleanup EXIT
-VIBEM_PORT="$port" docker compose -p "$project" --profile master up -d --build
+
+# Mock claude as tool version `mock` in the node data dir (SPEC §17.31); never a real provider here.
+if [[ $run_check == 1 ]]; then
+  node packages/agent-adapters/testkit/install.mjs "$node_dir/tools/claude/mock" claude --scenario happy >/dev/null
+  ln -s mock "$node_dir/tools/claude/current"
+fi
+
+"${compose[@]}" build master
+compose_host_chown_data "${compose[@]}"
+"${compose[@]}" up -d master
+
+healthy=no
 for _ in $(seq 60); do
   if body=$(curl -sf "http://127.0.0.1:${port}/api/v1/health"); then
     echo "health: ${body}"
-    # master+node (task 32): the master's own node connects over loopback. Logs are captured first: `grep -q` on a
-    # pipe would end it early and fail the pipeline under pipefail.
-    connected=no
-    for _ in $(seq 20); do
-      logs=$(VIBEM_PORT="$port" docker compose -p "$project" --profile master logs master 2>/dev/null || true)
-      if grep -q '"state":"connected".*local node state' <<<"$logs"; then
-        connected=yes
-        break
-      fi
-      sleep 1
-    done
-    [[ $connected == yes ]] || { echo "local node did not connect" >&2; exit 1; }
-    echo "local node: connected"
-    # The in-process node prepares workspaces with git inside the image (task 205).
-    git_version=$(VIBEM_PORT="$port" docker compose -p "$project" --profile master exec -T master git --version)
-    echo "git: ${git_version}"
-    arch=$(docker image inspect vibemachine:dev --format '{{.Architecture}}')
-    size=$(docker image inspect vibemachine:dev --format '{{.Size}}')
-    echo "image: vibemachine:dev arch=${arch} size=$((size / 1024 / 1024)) MB"
-    exit 0
+    healthy=yes
+    break
   fi
   sleep 1
 done
-echo "master did not become healthy" >&2
-VIBEM_PORT="$port" docker compose -p "$project" --profile master logs --tail 50 >&2
-exit 1
+if [[ $healthy != yes ]]; then
+  echo "master did not become healthy" >&2
+  "${compose[@]}" logs --tail 50 >&2
+  exit 1
+fi
+
+# master+node (task 32): the master's own node connects over loopback. Logs are captured first: `grep -q` on a pipe
+# would end it early and fail the pipeline under pipefail.
+connected=no
+for _ in $(seq 20); do
+  logs=$("${compose[@]}" logs master 2>/dev/null || true)
+  if grep -q '"state":"connected".*local node state' <<<"$logs"; then
+    connected=yes
+    break
+  fi
+  sleep 1
+done
+[[ $connected == yes ]] || { echo "local node did not connect" >&2; exit 1; }
+echo "local node: connected"
+# The in-process node prepares workspaces with git inside the image (task 205).
+git_version=$("${compose[@]}" exec -T master git --version)
+echo "git: ${git_version}"
+arch=$(docker image inspect vibemachine:dev --format '{{.Architecture}}')
+size=$(docker image inspect vibemachine:dev --format '{{.Size}}')
+echo "image: vibemachine:dev arch=${arch} size=$((size / 1024 / 1024)) MB"
+
+if [[ $run_check == 1 ]]; then
+  token=$("${compose[@]}" exec -T master vibem-master token create --name compose-smoke | tail -n1)
+  api() {
+    local method=$1 path=$2 body=${3:-}
+    curl -sf -X "$method" "http://127.0.0.1:${port}/api/v1${path}" -H "authorization: Bearer ${token}" \
+      ${body:+-H 'content-type: application/json' --data "$body"}
+  }
+  # Sample repo served read-only over git's dumb HTTP protocol (nodes accept only http(s) remotes; the happy
+  # scenario changes nothing, so nothing is pushed).
+  (
+    seed="${node_dir}-git"
+    mkdir -p "$seed" && cd "$seed"
+    git init -q -b main src && echo '# Smoke' >src/README.md
+    git -C src add -A && git -C src -c user.name=smoke -c user.email=smoke@local commit -qm seed
+    git clone -q --bare src smoke.git && git -C smoke.git update-server-info
+  )
+  git_root="${node_dir}-git"
+  python3 -m http.server "$git_port" --bind "$host_ip" --directory "$git_root" >/dev/null 2>&1 &
+  git_pid=$!
+  api POST /projects '{"name":"Smoke","key_prefix":"SMK"}' >/dev/null
+  api PATCH /projects/smoke/repos/workspace "{\"remote\":\"http://${host_ip}:${git_port}/smoke.git\"}" >/dev/null
+  api PATCH /projects/smoke/config \
+    '{"modes":{"dev":{"provider":"claude","model":"mock","effort":"low","max_run_minutes":3}},"resources":{"mem_limit_mb":512,"cpus":1,"pids":256}}' \
+    >/dev/null
+  api POST /secrets '{"name":"SMOKE_CLAUDE_TOKEN","value":"smoke-not-a-real-token","project_ids":["smoke"]}' >/dev/null
+  api POST /accounts '{"provider":"claude","name":"claude-smoke","kind":"subscription","secret":"SMOKE_CLAUDE_TOKEN"}' \
+    >/dev/null
+  run=$(api POST /projects/smoke/runs '{"mode":"dev"}')
+  run_id=$(sed -n 's/.*"id":"\([0-9A-Z]*\)".*/\1/p' <<<"$run" | head -n1)
+  echo "run: ${run_id} started"
+  status=
+  for _ in $(seq 120); do
+    show=$(api GET "/runs/${run_id}")
+    status=$(sed -n 's/.*"status":"\([a-z_]*\)".*/\1/p' <<<"$show" | head -n1)
+    case $status in queued | starting | running) sleep 1 ;; *) break ;; esac
+  done
+  echo "run: ${run_id} ${status}"
+  if [[ $status != succeeded ]] || ! grep -q '"reason":"agent finished"' <<<"$show"; then
+    echo "$show" >&2
+    "${compose[@]}" logs --tail 80 master >&2
+    exit 1
+  fi
+  left=$(docker ps -aq --filter "label=vibem.run=${run_id}")
+  [[ -z $left ]] || { echo "run container left behind: ${left}" >&2; exit 1; }
+  echo "run container: started through the in-process node and removed"
+fi
+exit 0

@@ -112,6 +112,7 @@ beforeEach(async () => {
     adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
     image: 'vibemachine-run:dev',
     masterUrl: 'http://master:3100',
+    nodeId: 'NODE1',
     accountWaitMs: 200,
     stopGraceMs: 10,
   });
@@ -142,7 +143,7 @@ describe('RunExecutor', () => {
       user: '1000:1000',
       network: 'bridge',
       limits: { memoryMb: 1024, cpus: 1, pids: 256 },
-      labels: { 'vibem.run': RUN, 'vibem.project': PROJECT, 'vibem.mode': 'dev' },
+      labels: { 'vibem.run': RUN, 'vibem.project': PROJECT, 'vibem.mode': 'dev', 'vibem.node': 'NODE1' },
       stdin: 'Run cat note.txt and reply with the secret word.',
     });
     expect(spec.argv).toEqual(expect.arrayContaining(['codex', 'exec', '--json', '-m', 'gpt-6-luna']));
@@ -310,8 +311,8 @@ describe('RunExecutor.reapOrphans (task 269)', () => {
   it('asks the runtime to remove run containers without a live session here', async () => {
     const seen: string[][] = [];
     const reaping = Object.assign(new FakeRuntime(), {
-      reapOrphans: (active: ReadonlySet<string>) => {
-        seen.push([...active]);
+      reapOrphans: (active: ReadonlySet<string>, nodeId?: string) => {
+        seen.push([...active, `node=${nodeId}`]);
         return Promise.resolve([{ runId: '01M8A0000000000000000000ZZ' }]);
       },
     });
@@ -323,9 +324,11 @@ describe('RunExecutor.reapOrphans (task 269)', () => {
       adapters: {},
       image: 'img',
       masterUrl: 'http://m',
+      nodeId: 'NODE1',
     });
     expect(await ex.reapOrphans()).toEqual(['01M8A0000000000000000000ZZ']);
-    expect(seen).toEqual([[]]);
+    // Scoped to this node's containers (task 232).
+    expect(seen).toEqual([['node=NODE1']]);
     // A runtime without the capability is left alone.
     expect(await executor.reapOrphans()).toEqual([]);
   });
