@@ -1,0 +1,228 @@
+// CLI e2e (task 196): inbox ls/mine/show/say/answer/resolve/discuss, ask, propose and approve-request against a real
+// test master.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../src/index.js';
+import { fakeIO } from './io.js';
+import { startTestMaster, type TestMaster } from './master.js';
+
+let m: TestMaster;
+beforeAll(async () => {
+  m = await startTestMaster();
+  await vibem(['project', 'new', 'Inbox Proj']);
+});
+afterAll(async () => {
+  await m.close();
+});
+
+async function vibem(argv: string[], opts: { stdin?: string; env?: Record<string, string> } = {}) {
+  const io = fakeIO({
+    env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner, ...opts.env },
+    ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
+  });
+  const code = await main(argv, io);
+  return { code, out: io.stdout, err: io.stderr, io };
+}
+
+async function newTask(project: string, title: string): Promise<string> {
+  const res = await fetch(`${m.url}/api/v1/projects/${project}/tasks`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${m.owner}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ title }),
+  });
+  return ((await res.json()) as { key: string }).key;
+}
+
+const idOf = (out: string[]) => /^\w+ ([0-9A-Z]{26}) /.exec(out[0] ?? '')?.[1] as string;
+const parse = <T>(out: string[]) => JSON.parse(out.join('\n')) as T;
+
+describe('vibem ask', () => {
+  it('asks with options, default, auto-resolve and a linked task; ls/show print auto_resolve_at', async () => {
+    const key = await newTask('inbox-proj', 'Pick a storage engine');
+    const asked = await vibem(
+      [
+        'ask',
+        'Which database?',
+        '-p',
+        'inbox-proj',
+        '--opt',
+        'pg=PostgreSQL',
+        '--opt',
+        'lite:SQLite (embedded)',
+        '--default',
+        'lite',
+        '--auto-resolve',
+        '2h',
+        '--task',
+        key,
+        '-c',
+        '-',
+      ],
+      { stdin: 'We need one.\n' },
+    );
+    expect(asked.code).toBe(0);
+    expect(asked.out[0]).toMatch(
+      /^created [0-9A-Z]{26} {2}question {2}open {2}Which database\? {2}auto lite at \d{4}-\d\d-\d\dT[\d:.]+Z$/,
+    );
+    const id = idOf(asked.out);
+    const show = await vibem(['inbox', 'show', id]);
+    expect(show.out).toContain('inbox: Which database?');
+    expect(show.out).toContain('options:');
+    expect(show.out).toContain('  pg: PostgreSQL');
+    expect(show.out).toContain('  lite: SQLite (embedded)  (default)');
+    expect(show.out).toContain('context: We need one.');
+    expect(show.out.some((l) => /^auto resolve at: \d{4}-/.test(l))).toBe(true);
+    expect(show.out.some((l) => l.startsWith('tasks: '))).toBe(true);
+    const json = parse<{ auto_resolve_after: number; task_ids: string[]; default_option: string }>(
+      (await vibem(['inbox', 'show', id, '--json'])).out,
+    );
+    expect(json.auto_resolve_after).toBe(120);
+    expect(json.default_option).toBe('lite');
+    expect(json.task_ids).toHaveLength(1);
+  });
+
+  it('blocking, urgent, global items and --auto-resolve never', async () => {
+    const asked = await vibem([
+      'ask',
+      'Ship on Friday?',
+      '--global',
+      '--opt',
+      'y=Yes',
+      '--opt',
+      'n=No',
+      '--default',
+      'n',
+      '--auto-resolve',
+      'never',
+      '--urgent',
+      '--blocking',
+      '--json',
+    ]);
+    expect(asked.code).toBe(0);
+    const item = parse<{ project_id: string | null; urgency: string; blocking: boolean; auto_resolve_at: unknown }>(
+      asked.out,
+    );
+    expect(item).toMatchObject({ project_id: null, urgency: 'urgent', blocking: true, auto_resolve_at: null });
+    const global = await vibem(['inbox', 'ls', '--project', 'global']);
+    expect(global.out).toHaveLength(1);
+    expect(global.out[0]).toMatch(/question {2}open {2}urgent {2}blocking {2}Ship on Friday\?$/);
+  });
+
+  it('usage errors exit 2, server validation exits 1', async () => {
+    expect((await vibem(['ask'])).code).toBe(2);
+    expect((await vibem(['ask', 'Q?', '--opt', 'novalue'])).code).toBe(2);
+    expect((await vibem(['ask', 'Q?', '--opt', 'a=A', '--default', 'a', '--auto-resolve', 'soon'])).code).toBe(2);
+    expect((await vibem(['ask', 'Q?', '--urgent', '--low'])).code).toBe(2);
+    const bad = await vibem(['ask', 'Q?', '--opt', 'a=A', '--default', 'b', '--global']);
+    expect(bad.code).toBe(1);
+    expect(bad.err.join('\n')).toMatch(/validation_failed[\s\S]*default/);
+    expect((await vibem(['ask', 'Q?', '-p', 'no-such-project'])).code).toBe(1);
+  });
+});
+
+describe('vibem propose / approve-request', () => {
+  it('creates proposal and approval items', async () => {
+    const prop = await vibem(['propose', 'Add dark mode', '-p', 'inbox-proj', '-d', '-'], {
+      stdin: 'Users asked for it.\n',
+    });
+    expect(prop.code).toBe(0);
+    expect(prop.out[0]).toMatch(/^created [0-9A-Z]{26} {2}proposal {2}open {2}Add dark mode$/);
+    expect((await vibem(['inbox', 'show', idOf(prop.out)])).out).toContain('context: Users asked for it.');
+
+    const appr = await vibem(['approve-request', 'deploy', 'Deploy v1.2 to prod', '-p', 'inbox-proj', '--low']);
+    expect(appr.code).toBe(0);
+    expect(appr.out[0]).toMatch(/approval {2}open {2}low {2}gate:deploy {2}Deploy v1\.2 to prod$/);
+    const show = await vibem(['inbox', 'show', idOf(appr.out)]);
+    expect(show.out).toContain('gate: deploy');
+    expect(show.out).toContain('  approve: Approve');
+    expect(show.out).toContain('  reject: Reject');
+    expect((await vibem(['approve-request', 'deploy'])).code).toBe(2);
+  });
+});
+
+describe('vibem inbox', () => {
+  it('ls with filters and list flags, mine, say, answer, resolve, discuss', async () => {
+    const a = idOf((await vibem(['ask', 'First?', '-p', 'inbox-proj', '--opt', 'x=X', '--opt', 'y=Y'])).out);
+    const b = idOf((await vibem(['ask', 'Second?', '-p', 'inbox-proj', '--type', 'decision'])).out);
+
+    const ls = await vibem(['inbox', 'ls', '-p', 'inbox-proj', '--status', 'open']);
+    expect(ls.code).toBe(0);
+    expect(ls.out[0]).toContain(b); // newest first
+    expect(ls.out.every((l) => !l.includes('undefined'))).toBe(true);
+    const decisions = await vibem(['inbox', 'ls', '--type', 'decision']);
+    expect(decisions.out.map((l) => l.split('  ')[0])).toEqual([b]);
+    const page = await vibem(['inbox', 'ls', '-n', '1']);
+    expect(page.out).toHaveLength(1);
+    expect(page.err[0]).toMatch(/^more: --cursor /);
+    const all = await vibem(['inbox', 'ls', '-n', '1', '--all', '--json']);
+    const allItems = parse<{ items: unknown[]; next_cursor: unknown }>(all.out);
+    expect(allItems.items.length).toBeGreaterThanOrEqual(5);
+    expect(allItems.next_cursor).toBeNull();
+    const fields = await vibem(['inbox', 'ls', '--fields', 'type,title', '--filter', 'title[contains]=first']);
+    expect(fields.out).toEqual(['question  First?']);
+    const mine = await vibem(['inbox', 'mine', '--json']);
+    expect(parse<{ items: unknown[] }>(mine.out).items.length).toBe(allItems.items.length);
+
+    const said = await vibem(['inbox', 'say', a, '-'], { stdin: 'Any news?\n' });
+    expect(said.code).toBe(0);
+    expect(said.out[0]).toMatch(/^said /);
+    expect((await vibem(['inbox', 'say', a])).code).toBe(2);
+    const discuss = await vibem(['inbox', 'discuss', a]);
+    expect(discuss.out).toEqual([`discussing ${a}`]);
+    const show = await vibem(['inbox', 'show', a]);
+    expect(show.out).toContain('thread:');
+    expect(show.out.some((l) => /^ {2}\S+ {2}owner {2}Any news\?$/.test(l))).toBe(true);
+
+    expect((await vibem(['inbox', 'answer', a])).code).toBe(2);
+    const stale = await vibem(['inbox', 'answer', a, 'x', '--if-version', '1']);
+    expect(stale.code).toBe(1);
+    expect(stale.err.join('\n')).toMatch(/version_conflict/);
+    const ans = await vibem(['inbox', 'answer', a, 'x', '-m', 'Because.']);
+    expect(ans.code).toBe(0);
+    expect(ans.out[0]).toMatch(new RegExp(`^answered ${a} {2}question {2}answered {2}First\\?$`));
+    expect((await vibem(['inbox', 'show', a])).out).toContainEqual(
+      expect.stringMatching(/^answer: x {2}Because\. {2}by owner /),
+    );
+    expect((await vibem(['inbox', 'answer', a, 'y'])).code).toBe(1); // only open items
+
+    const textOnly = await vibem(['inbox', 'answer', b, '-m', 'Go with the simple one.', '--json']);
+    expect(parse<{ answer: { option: unknown; text: string } }>(textOnly.out).answer).toMatchObject({
+      option: null,
+      text: 'Go with the simple one.',
+    });
+    const resolved = await vibem(['inbox', 'resolve', a]);
+    expect(resolved.out[0]).toMatch(/^resolved .* {2}resolved {2}First\?$/);
+    expect((await vibem(['inbox', 'show', '01ARZ3NDEKTSV4RRFFQ69G5FAV'])).code).toBe(1);
+    expect((await vibem(['inbox', 'show'])).code).toBe(2);
+  });
+
+  it('marks auto-resolved (expired) items with the applied default', async () => {
+    const id = idOf(
+      (
+        await vibem([
+          'ask',
+          'Tabs or spaces?',
+          '-p',
+          'inbox-proj',
+          '--opt',
+          't=Tabs',
+          '--opt',
+          's=Spaces',
+          '--default',
+          's',
+          '--auto-resolve',
+          '1m',
+        ])
+      ).out,
+    );
+    m.db.repos.inbox.update(id, { auto_resolve_at: '2000-01-01T00:00:00.000Z' });
+    expect(m.app.inbox?.expireDue()).toBe(1);
+    const ls = await vibem(['inbox', 'ls', '--status', 'expired']);
+    expect(ls.out).toHaveLength(1);
+    expect(ls.out[0]).toBe(`${id}  question  auto-resolved(s)  Tabs or spaces?`);
+    const show = await vibem(['inbox', 'show', id]);
+    expect(show.out).toContain('status: auto-resolved(s)');
+    expect(show.out).toContainEqual(expect.stringMatching(/^answer: s {2}by auto \(auto-resolved default\) /));
+    const json = parse<{ status: string; answer: { by: string } }>((await vibem(['inbox', 'show', id, '--json'])).out);
+    expect(json).toMatchObject({ status: 'expired', answer: { by: 'auto' } });
+  });
+});

@@ -1,0 +1,315 @@
+// Memory, project state, prompt and search commands (task 196, API.md "Memory", "Projects" (prompts), "Global").
+import type { Memory, Prompt, PromptVersion, SearchHit } from '@vibem/shared';
+import { UsageError, type Command } from '../command.js';
+import type { Context } from '../context.js';
+import { clean, line, oneLine } from '../output.js';
+import { projectOpt, textArg } from './inbox.js';
+
+const memoryLine = (m: Memory) =>
+  line(
+    m.id,
+    m.kind,
+    oneLine(m.title, 80),
+    m.tags.length > 0 && `#${m.tags.join(' #')}`,
+    m.source,
+    m.superseded_by && `superseded by ${m.superseded_by}`,
+    m.created_at,
+  );
+/** Repeatable, comma-separable list option (`--tag a --tag b,c`). */
+function listOf(ctx: Context, name: string): string[] {
+  return ctx
+    .strs(name)
+    .flatMap((v) => v.split(','))
+    .map((v) => v.trim())
+    .filter(Boolean);
+}
+
+const promptLine = (p: Prompt) =>
+  line(p.name, `v${p.version}`, p.scope, p.agent_editable && 'agent-editable', `updated ${p.updated_at}`);
+
+/** `+a -b` line counts of a unified diff (headers excluded). */
+function diffStat(diff: string): string {
+  let add = 0;
+  let del = 0;
+  for (const l of diff.split('\n')) {
+    if (l.startsWith('+') && !l.startsWith('+++')) add++;
+    else if (l.startsWith('-') && !l.startsWith('---')) del++;
+  }
+  return `+${add} -${del}`;
+}
+const versionLine = (v: PromptVersion) =>
+  line(`v${v.version}`, clean(v.author), v.created_at, v.version > 1 && diffStat(v.diff));
+
+const promptScope = {
+  global: { type: 'boolean', description: 'the global prompt instead of the project one' },
+  project: projectOpt,
+} as const;
+
+const searchLine = (h: SearchHit) =>
+  line(h.type, h.key ?? h.id, `${oneLine(h.title, 80)} (${clean(h.status)})`, oneLine(h.snippet, 160));
+
+export const knowledgeCommands: Command[] = [
+  // ── Memory ──────────────────────────────────────────────────────────────
+  {
+    path: ['memory', 'add'],
+    summary: 'add a memory entry (decision, fact, run_summary, state, note)',
+    args: [{ name: 'title', required: true }],
+    options: {
+      project: projectOpt,
+      kind: { type: 'string', short: 'k', value: '<kind>', description: 'decision|fact|run_summary|state|note' },
+      body: { type: 'string', short: 'b', value: '<text|-|@file>', description: 'body (markdown)' },
+      tag: { type: 'string', multiple: true, value: '<tag>', description: 'tag (repeatable)' },
+      task: { type: 'string', short: 't', multiple: true, value: '<KEY>', description: 'linked task (repeatable)' },
+      supersedes: { type: 'string', value: '<id>', description: 'the entry this one replaces' },
+      source: { type: 'string', value: '<source>', description: 'agent|owner|controller (default from the token)' },
+    },
+    async run(ctx) {
+      const kind = ctx.str('kind');
+      if (!kind) throw new UsageError('missing --kind', ctx.command);
+      const body = await textArg(ctx, ctx.str('body'));
+      const tags = listOf(ctx, 'tag');
+      const tasks = listOf(ctx, 'task');
+      const m = await ctx.call('createMemory', {
+        params: { id: ctx.project() },
+        body: {
+          kind: kind as Memory['kind'],
+          title: ctx.arg('title') as string,
+          ...(body !== undefined ? { body } : {}),
+          ...(tags.length > 0 ? { tags } : {}),
+          ...(tasks.length > 0 ? { task_ids: tasks } : {}),
+          ...(ctx.str('supersedes') ? { supersedes: ctx.str('supersedes') } : {}),
+          ...(ctx.str('source') ? { source: ctx.str('source') as Memory['source'] } : {}),
+        },
+      });
+      ctx.print(m, () => [`added ${memoryLine(m)}`]);
+    },
+  },
+  {
+    path: ['memory', 'search'],
+    summary: 'search project memory (words prefix-matched, best first; no query = newest first)',
+    args: [{ name: 'query' }],
+    list: true,
+    options: {
+      project: projectOpt,
+      kind: { type: 'string', short: 'k', value: '<kind>', description: 'only this kind' },
+      tag: { type: 'string', value: '<tag>', description: 'only entries with this tag' },
+      superseded: { type: 'boolean', description: 'include superseded entries' },
+      body: { type: 'boolean', short: 'b', description: 'print the bodies too' },
+    },
+    async run(ctx) {
+      const id = ctx.project();
+      const q = ctx.arg('query');
+      const extra = {
+        ...(q ? { q } : {}),
+        ...(ctx.str('kind') ? { kind: ctx.str('kind') } : {}),
+        ...(ctx.str('tag') ? { tag: ctx.str('tag') } : {}),
+        ...(ctx.flag('superseded') ? { include_superseded: true } : {}),
+      };
+      const format = ctx.flag('body')
+        ? (m: Memory) => [memoryLine(m), ...(m.body ? clean(m.body).split('\n') : []).map((l) => `  ${l}`)].join('\n')
+        : memoryLine;
+      await ctx.list((query) => ctx.call('listMemory', { params: { id }, query: query as never }), format, extra);
+    },
+  },
+  {
+    path: ['memory', 'set'],
+    summary: 'change a memory entry (title, body, tags, tasks, superseded-by)',
+    args: [{ name: 'id', required: true }],
+    write: true,
+    options: {
+      title: { type: 'string', value: '<title>', description: 'new title' },
+      body: { type: 'string', short: 'b', value: '<text|-|@file>', description: 'new body' },
+      tag: { type: 'string', multiple: true, value: '<tag>', description: 'tags (replace; repeatable)' },
+      task: { type: 'string', short: 't', multiple: true, value: '<KEY>', description: 'linked tasks (replace)' },
+      'superseded-by': { type: 'string', value: '<id|none>', description: 'newer entry (none = current again)' },
+      'no-tags': { type: 'boolean', description: 'remove every tag' },
+    },
+    async run(ctx) {
+      const body: Record<string, unknown> = {};
+      if (ctx.str('title') !== undefined) body.title = ctx.str('title');
+      const text = await textArg(ctx, ctx.str('body'));
+      if (text !== undefined) body.body = text;
+      const tags = listOf(ctx, 'tag');
+      if (tags.length > 0) body.tags = tags;
+      if (ctx.flag('no-tags')) body.tags = [];
+      const tasks = listOf(ctx, 'task');
+      if (tasks.length > 0) body.task_ids = tasks;
+      const sup = ctx.str('superseded-by');
+      if (sup !== undefined) body.superseded_by = sup === 'none' || sup === 'null' ? null : sup;
+      if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
+      const m = await ctx.call('updateMemory', { params: { id: ctx.arg('id') as string }, body });
+      ctx.print(m, () => [memoryLine(m)]);
+    },
+  },
+  {
+    path: ['memory', 'rm'],
+    summary: 'delete a memory entry',
+    args: [{ name: 'id', required: true }],
+    write: true,
+    async run(ctx) {
+      const res = await ctx.call('deleteMemory', { params: { id: ctx.arg('id') as string } });
+      ctx.print(res, () => [`deleted ${ctx.arg('id') as string}`]);
+    },
+  },
+  {
+    path: ['memory', 'export'],
+    summary: 'write state, decisions and changelog into the workspace repo (docs/vibemachine/)',
+    options: { project: projectOpt },
+    async run(ctx) {
+      const res = await ctx.call('exportMemory', { params: { id: ctx.project() } });
+      ctx.print(res, () => [
+        res.commit ? `exported ${res.files.length} files in ${res.commit}` : 'unchanged (no commit)',
+        ...res.files.map((f) => `  ${clean(f)}`),
+      ]);
+    },
+  },
+
+  // ── Project state ───────────────────────────────────────────────────────
+  {
+    path: ['state'],
+    summary: 'print the project state document; --set - (stdin) or --set <file> replaces it',
+    options: {
+      project: projectOpt,
+      set: { type: 'string', value: '<-|file>', description: 'new state from stdin (-) or a file' },
+    },
+    async run(ctx) {
+      const id = ctx.project();
+      const src = ctx.str('set');
+      if (src !== undefined) {
+        const text = (src === '-' ? await ctx.io.readStdin() : await ctx.io.readFile(src)).replace(/\r?\n$/, '');
+        if (!text.trim()) throw new UsageError('empty state', ctx.command);
+        const s = await ctx.call('putProjectState', { params: { id }, body: { body: text } });
+        ctx.print(s, () => [`state updated ${s.updated_at ?? ''}`.trim()]);
+        return;
+      }
+      const s = await ctx.call('getProjectState', { params: { id } });
+      ctx.print(s, () => (s.updated_at ? clean(s.body).split('\n') : ['(no state yet)']));
+    },
+  },
+
+  // ── Prompts ─────────────────────────────────────────────────────────────
+  {
+    path: ['prompt', 'ls'],
+    summary: 'list the prompts of a project (or --global)',
+    list: true,
+    options: promptScope,
+    async run(ctx) {
+      if (ctx.flag('global')) {
+        await ctx.list((query) => ctx.call('listGlobalPrompts', { query: query as never }), promptLine);
+      } else {
+        const id = ctx.project();
+        await ctx.list(
+          (query) => ctx.call('listProjectPrompts', { params: { id }, query: query as never }),
+          promptLine,
+        );
+      }
+    },
+  },
+  {
+    path: ['prompt', 'show'],
+    summary: 'print a prompt (project prompts fall back to the global one); --history lists versions',
+    args: [{ name: 'name', required: true }],
+    options: {
+      ...promptScope,
+      version: { type: 'string', value: '<n>', description: 'that version instead of the current one' },
+      history: { type: 'boolean', description: 'the versions (newest first) instead of the body' },
+    },
+    async run(ctx) {
+      const name = ctx.arg('name') as string;
+      const version = ctx.int('version', { min: 1 });
+      const query = {
+        ...(version !== undefined ? { version } : {}),
+        ...(ctx.flag('history') ? { history: true } : {}),
+      };
+      const p = ctx.flag('global')
+        ? await ctx.call('getGlobalPrompt', { params: { name }, query })
+        : await ctx.call('getProjectPrompt', { params: { id: ctx.project(), name }, query });
+      ctx.print(p, () => [
+        promptLine(p),
+        ...(ctx.flag('history') ? (p.versions ?? []).map(versionLine) : clean(p.body).split('\n')),
+      ]);
+    },
+  },
+  {
+    path: ['prompt', 'edit'],
+    summary: 'set a prompt body from a file or stdin (-f -) and/or --agent-editable true|false',
+    args: [{ name: 'name', required: true }],
+    write: true,
+    options: {
+      ...promptScope,
+      file: { type: 'string', short: 'f', value: '<file|->', description: 'new body from a file or stdin (-)' },
+      'agent-editable': { type: 'string', value: '<true|false>', description: 'whether runs may edit it' },
+    },
+    async run(ctx) {
+      const name = ctx.arg('name') as string;
+      const global = ctx.flag('global');
+      const file = ctx.str('file');
+      const rawEditable = ctx.str('agent-editable');
+      if (rawEditable !== undefined && rawEditable !== 'true' && rawEditable !== 'false') {
+        throw new UsageError('--agent-editable must be true or false', ctx.command);
+      }
+      if (file === undefined && rawEditable === undefined) throw new UsageError('nothing to change', ctx.command);
+      let body: string;
+      if (file !== undefined) {
+        body = file === '-' ? await ctx.io.readStdin() : await ctx.io.readFile(file);
+        if (!body.trim()) throw new UsageError('empty prompt body', ctx.command);
+      } else {
+        // A flag-only change keeps the body (no new version).
+        const current = global
+          ? await ctx.call('getGlobalPrompt', { params: { name } })
+          : await ctx.call('getProjectPrompt', { params: { id: ctx.project(), name } });
+        body = current.body;
+      }
+      const put = { body, ...(rawEditable !== undefined ? { agent_editable: rawEditable === 'true' } : {}) };
+      const p = global
+        ? await ctx.call('putGlobalPrompt', { params: { name }, body: put })
+        : await ctx.call('putPrompt', { params: { id: ctx.project(), name }, body: put });
+      ctx.print(p, () => [promptLine(p)]);
+    },
+  },
+  {
+    path: ['prompt', 'revert'],
+    summary: 'append a version with the body of an earlier version',
+    args: [
+      { name: 'name', required: true },
+      { name: 'version', required: true },
+    ],
+    write: true,
+    options: promptScope,
+    async run(ctx) {
+      const name = ctx.arg('name') as string;
+      const version = Number(ctx.arg('version'));
+      if (!Number.isInteger(version) || version < 1) {
+        throw new UsageError('<version> must be an integer ≥ 1', ctx.command);
+      }
+      const p = ctx.flag('global')
+        ? await ctx.call('revertGlobalPrompt', { params: { name }, body: { version } })
+        : await ctx.call('revertPrompt', { params: { id: ctx.project(), name }, body: { version } });
+      ctx.print(p, () => [`reverted ${promptLine(p)}`]);
+    },
+  },
+
+  // ── Search ──────────────────────────────────────────────────────────────
+  {
+    path: ['search'],
+    summary: 'full-text search over tasks, inbox items and memory (best first)',
+    args: [{ name: 'query', required: true }],
+    options: {
+      type: { type: 'string', value: '<task,inbox,memory>', description: 'only these types' },
+      project: { ...projectOpt, description: 'only this project (default all)' },
+      limit: { type: 'string', short: 'n', value: '<n>', description: 'hits (1-100, default 20)' },
+    },
+    async run(ctx) {
+      const limit = ctx.int('limit', { min: 1, max: 100 });
+      const res = await ctx.call('search', {
+        query: {
+          q: ctx.arg('query') as string,
+          ...(ctx.str('type') ? { types: ctx.str('type') } : {}),
+          ...(ctx.str('project') ? { project: ctx.str('project') } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+        },
+      });
+      ctx.print(res, () => (res.items.length > 0 ? res.items.map(searchLine) : ['(no hits)']));
+    },
+  },
+];

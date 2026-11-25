@@ -212,11 +212,11 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | GET | /inbox `?status&project (slug, ULID or global)&type&urgency&mine` + list conventions (newest first) | O C, R(own items) | `vibem inbox ls` / `vibem inbox mine` |
 | GET | /inbox/:id | O C, R(own items) | `vibem inbox show <id>` |
 | POST | /inbox/:id/messages `{text}` — append to the thread | O C, R(own items) | `vibem inbox say <id> "…"` |
-| POST | /inbox `{type, title, context, options, default, urgency, blocking, task_ids, auto_resolve_after}` | O C R | `vibem ask "<q>" --opt a:"…" --opt b:"…" --default a [--blocking] [--urgent] [--task K]` |
+| POST | /inbox `{type, title, context, options, default, urgency, blocking, task_ids, auto_resolve_after}` | O C R | `vibem ask "<q>" --opt a="…" --opt b="…" --default a [--blocking] [--urgent\|--low] [--task K]… [--auto-resolve 30m\|2h\|1d\|never] [-c ctx]` |
 | POST | /inbox (type=proposal) | C R | `vibem propose "<title>" -d …` |
-| POST | /inbox (type=approval, gate) | R C | `vibem approve-request <gate> "<what>"` |
-| POST | /inbox/:id/answer `{option?, text?}` | O, C(if told) | `vibem inbox answer <id> …` |
-| POST | /inbox/:id/resolve · /discuss | O C | — |
+| POST | /inbox (type=approval, gate) | R C | `vibem approve-request <gate> "<what>"` (options approve/reject) |
+| POST | /inbox/:id/answer `{option?, text?}` | O, C(if told) | `vibem inbox answer <id> [option] [-m text]` |
+| POST | /inbox/:id/resolve · /discuss | O C | `vibem inbox resolve\|discuss <id>` |
 
 - Create: runs may create `question|decision|approval|proposal|blocked`, owner/controllers also `owner_task`;
   `limit`/`node` items come from the runtime (403). Run/controller items belong to their project; `task_ids` (ULIDs
@@ -249,10 +249,10 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 ## Memory
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
-| GET | /projects/:id/memory `?kind&tag&q&include_superseded` + list conventions | O C R | `vibem memory search "<q>"` |
-| POST | /projects/:id/memory | O C R | `vibem memory add --kind decision "<title>" -b …` |
+| GET | /projects/:id/memory `?kind&tag&q&include_superseded` + list conventions | O C R | `vibem memory search ["<q>"] [--kind K] [--tag T] [--superseded] [--body]` |
+| POST | /projects/:id/memory | O C R | `vibem memory add --kind decision "<title>" -b … [--tag t]… [--task K]… [--supersedes ID]` |
 | PATCH/DELETE | /memory/:id | O C | `vibem memory set|rm` |
-| GET/PUT | /projects/:id/state | O C, R read | `vibem state` |
+| GET/PUT | /projects/:id/state | O C, R read | `vibem state [--set -\|file]` |
 | POST | /projects/:id/memory/export | O C | `vibem memory export` |
 
 - Entries: `{kind, title, body?, tags?, task_ids?, source?, supersedes?}`. Tags are labels (≤ 50 chars, ≤ 50),
@@ -300,7 +300,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | GET/POST/PATCH/DELETE | /schedules | O C | `vibem schedule …` |
 | POST | /import/legacyagent `{path}` | O | `vibem import legacyagent <dir>` |
 | POST | /backup | O | `vibem backup` |
-| GET | /search `?q&types=task,inbox,memory&project&limit` (≤ 100, default 20) → `{items: SearchHit[]}` | O C | `vibem search "<q>"` |
+| GET | /search `?q&types=task,inbox,memory&project&limit` (≤ 100, default 20) → `{items: SearchHit[]}` | O C | `vibem search "<q>" [--type task,inbox] [--project P] [-n N]` |
 | GET | /health · /version (`{version, protocol, api}`) | any | `vibem status` |
 | GET | /openapi.json (OpenAPI 3.1 of this API) | any | — |
 | GET | /history?entity=task\|project\|milestone\|config&id= (versions newest first: `{seq, entity, entity_id, project_id, version, op, data, actor, event_seq, at}`) | O C | `vibem history <entity> <id>` |

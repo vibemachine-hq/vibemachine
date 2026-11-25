@@ -1,6 +1,8 @@
 import type { Command } from '../command.js';
 import { adminCommands } from './admin.js';
 import { coreCommands } from './core.js';
+import { inboxCommands } from './inbox.js';
+import { knowledgeCommands } from './knowledge.js';
 
 /** Every CLI command (groups are added by tasks 194–197). */
-export const COMMANDS: readonly Command[] = [...coreCommands, ...adminCommands];
+export const COMMANDS: readonly Command[] = [...coreCommands, ...adminCommands, ...inboxCommands, ...knowledgeCommands];
