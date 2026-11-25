@@ -60,6 +60,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     operations, cursor pagination/list conventions, event schema versions, model policy, inbox auto-resolve + owner
     timezone, optional config-as-code sync, run network policy, upgrades without killing runs + single-master lock.
     SPEC §17.18–17.27.
+32. **Containers and images control** (owner 2026-11-25): mandatory `vibem.*` labels (injected for agent-started
+    containers), per-node inventory, project Containers tab and node Docker section, actions (logs, stop, remove,
+    rebuild, prune as jobs), orphan detection. Unmanaged containers read-only by default. SPEC §17.28.
 
 ## Agent decisions
 

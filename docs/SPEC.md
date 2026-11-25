@@ -724,3 +724,25 @@ Master upgrades: automatic DB backup before migrations, migrations are forward-o
 data, protocol compatibility matrix (master supports node protocol N and N-1), nodes keep running sessions while the
 master restarts (§3.3 buffering), UI shows "reconnecting". A **single-master lock** in the data dir (and DB) prevents
 two masters on the same database.
+
+### 17.28 Containers and images visibility/control (owner 2026-11-25)
+Goal: at any moment it is clear **what VibeMachine has running and stored, per project and per node**.
+- **Label contract.** Everything VibeMachine creates carries labels: `vibem.managed=true`, `vibem.project`,
+  `vibem.kind (run|controller|chat|test_stack|environment|browser|terminal|mcp_install|image_build|job)`,
+  `vibem.run`, `vibem.task`, `vibem.env`, `vibem.job`, `vibem.created_by (agent|owner|automation|system)`. Containers
+  that agents start through the socket proxy (docker-in-run) get these labels **injected by the proxy** (agents can't
+  create unlabelled containers). Host-runtime units are tracked the same way (`vibem-run-<id>` systemd units).
+- **Inventory.** Nodes report containers (state, image, uptime, CPU/RAM, ports, restart count, labels), images
+  (size, digest, built from Dockerfile hash + base digest, last used by run, referenced by), volumes (size, owner
+  project), networks, and host units. Unmanaged containers on a node are shown **read-only** in a separate section
+  (owner can opt in to control them per node).
+- **Views.** Project → **Containers** tab: everything of the project across nodes, grouped by kind (runs, test
+  stacks, environments, browser/terminal sessions, MCP installs), plus project images (base → project image lineage,
+  versions, size, last used) and volumes (workspace, caches). Node page → **Docker** section: everything on that node.
+  Dashboard: counts of running containers and disk used by images/volumes.
+- **Actions** (API, CLI `vibem container|image|volume …`, MCP, UI): logs (tail/follow), inspect, stop, restart,
+  remove, exec into terminal (§14.1), rebuild project image, delete image/volume, prune per project/node (as jobs,
+  §17.20, with a preview of what will be removed). Agents may only act on containers of their own run (scope).
+- **Hygiene.** Orphan detection: a managed container/unit whose run/session/environment has ended (or whose project is
+  archived) → auto-stopped after a grace period and listed as orphaned; dangling `vibem` images and stale caches feed
+  the node GC (§4.7.1). Test stacks left running by a run are reported in the run summary.

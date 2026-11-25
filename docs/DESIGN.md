@@ -88,7 +88,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `KPI` | label, mono 24 px value, sub line |
 | `Segmented` | on_limit policy (wait/fallback/ask), view toggles |
 | `CommandPalette` | Ctrl K: modal over a scrim; groups "Actions" (verb + object, e.g. "Run now · SyncMusic · test") and "Jump to"; ↑↓/↵/Tab hints in the footer |
-| `ProjectTabs` | project header (name, status pill, Pause, Run now ▾) + tabs Controller · Board · Milestones · Runs · Chats · Workbench · Memory · Repos · Automations · Settings |
+| `ProjectTabs` | project header (name, status pill, Pause, Run now ▾) + tabs Controller · Board · Milestones · Runs · Chats · Workbench · Containers · Memory · Repos · Automations · Settings |
 | `SubTabs` | small pill tabs inside a page (Workbench Browser/Files/Terminal, prompt-builder modes dev/test/merge) |
 | `SettingsSubNav` | 150–200 px vertical list for settings sections (global and project); active item s3 |
 | `Dialog` | centered card on `--scrim` (dark `rgba(5,6,8,.62)`, light `rgba(20,23,28,.38)`), title + close, primary action bottom-right |
@@ -260,3 +260,10 @@ project tabs gain **Workbench** and **Automations** (`ProjectTabs`). Dense scree
 
 ## Palette rule (owner 2026-11-24)
 Orange is the brand/accent family; **no purple or violet anywhere** (tokens, charts, illustrations). Orange = "needs you / primary"; status colours stay distinguishable by hue and lightness (blue, yellow, teal, green, red, gray).
+
+## Containers tab (SPEC §17.28, added 2026-11-25, not drawn yet)
+Project → Containers: grouped table by kind (run, test stack, environment, browser, terminal, MCP install) with
+node, image, state pill, uptime, CPU/RAM meters, ports, created_by; row actions logs / terminal / stop / restart /
+remove; orphaned rows flagged with the accent. Below: Images (lineage base → project image, digest, size, last used,
+rebuild / delete) and Volumes (kind, size, last used). Node page gets the same in a "Docker" section, with an
+"Unmanaged" read-only group. Prune buttons open a preview of what will be removed, then run as a Job.
