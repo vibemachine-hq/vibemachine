@@ -3,8 +3,11 @@ import type { WORK_MODES } from '../schemas/common.js';
 import { PROVIDERS } from '../schemas/common.js';
 import { isValidTimeZone } from './schedule.js';
 
-/** Reasoning effort levels accepted by the provider CLIs (adapters map them to provider flags). */
-export const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+/**
+ * Reasoning effort levels accepted by any provider CLI (each adapter validates its own subset and maps aliases:
+ * Claude low…max; Codex none…ultra with `minimal` = `none`).
+ */
+export const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
 export type Effort = (typeof EFFORTS)[number];
 
 /** What happens when a run hits a usage limit (SPEC §6.4). */

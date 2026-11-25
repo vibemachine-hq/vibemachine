@@ -161,7 +161,7 @@ describe('validation', () => {
   });
 
   it('reports wrong types with dotted paths', () => {
-    const r = validateConfigOverrides({ modes: { dev: { effort: 'ultra', max_run_minutes: -1 } } });
+    const r = validateConfigOverrides({ modes: { dev: { effort: 'turbo', max_run_minutes: -1 } } });
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.errors.map((e) => e.path).sort()).toEqual(['modes.dev.effort', 'modes.dev.max_run_minutes']);

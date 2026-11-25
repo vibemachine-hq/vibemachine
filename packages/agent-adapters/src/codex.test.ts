@@ -56,7 +56,7 @@ describe('CodexAdapter.command', () => {
     expect(cmd.argv.slice(0, 4)).toEqual(['codex', 'exec', 'resume', '--json']);
     expect(cmd.argv.slice(-2)).toEqual(['T-1', '-']);
     expect(cmd.env).toEqual({ CODEX_HOME: '/run/codex-home' });
-    expect(() => adapter.command({ runId: 'R', prompt: 'p', model: 'm', effort: 'max', cwd: '/' })).toThrow(
+    expect(() => adapter.command({ runId: 'R', prompt: 'p', model: 'm', effort: 'turbo', cwd: '/' })).toThrow(
       /unknown effort/,
     );
     expect(() =>
@@ -65,7 +65,47 @@ describe('CodexAdapter.command', () => {
   });
 });
 
+describe('CodexAdapter effort levels (codex-cli 0.172)', () => {
+  it('passes none…ultra through and maps the refused `minimal` to `none`', () => {
+    const effortArg = (effort: string) =>
+      new CodexAdapter()
+        .command({ runId: 'R', prompt: 'p', model: 'm', effort, cwd: '/' })
+        .argv.find((a) => a.startsWith('model_reasoning_effort='));
+    for (const e of ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']) {
+      expect(effortArg(e)).toBe(`model_reasoning_effort="${e}"`);
+    }
+    expect(effortArg('minimal')).toBe('model_reasoning_effort="none"');
+  });
+});
+
 describe('CodexAdapter.parse', () => {
+  it('recorded real run (codex-cli 0.172, gpt-6-luna): shell tool call, answer, usage with cache-write field', () => {
+    expect(parseAll(fixture('recorded-tool-call'))).toEqual([
+      { kind: 'session', sessionId: '01a213c3-68c5-7af1-88d5-b9fc019e06c2' },
+      { kind: 'tool', name: 'shell', input: { command: "/usr/bin/bash -lc 'cat note.txt'" } },
+      { kind: 'text', text: 'mango' },
+      { kind: 'usage', model: '', usage: { input: 3470, output: 41, cache_read: 26368, cache_write: 0, requests: 1 } },
+      { kind: 'result', ok: true },
+    ]);
+  });
+
+  it('recorded real resume keeps the thread id and answers from the earlier turn', () => {
+    const events = parseAll(fixture('recorded-resume'));
+    expect(ofKind(events, 'session')).toEqual([{ kind: 'session', sessionId: '01a213c3-68c5-7af1-88d5-b9fc019e06c2' }]);
+    expect(ofKind(events, 'text')).toEqual([{ kind: 'text', text: 'MANGO' }]);
+    expect(ofKind(events, 'result')).toEqual([{ kind: 'result', ok: true }]);
+  });
+
+  it('splits cache writes out of the input count', () => {
+    const line = JSON.stringify({
+      type: 'turn.completed',
+      usage: { input_tokens: 1000, cached_input_tokens: 600, cache_write_input_tokens: 300, output_tokens: 5 },
+    });
+    expect(ofKind(parseAll([line]), 'usage')).toEqual([
+      { kind: 'usage', model: '', usage: { input: 100, output: 5, cache_read: 600, cache_write: 300, requests: 1 } },
+    ]);
+  });
+
   it('normal run: session, tool calls (shell, MCP, file change), text, usage (cached apart), result', () => {
     const events = parseAll(fixture('tool-call'));
     expect(events).toEqual([

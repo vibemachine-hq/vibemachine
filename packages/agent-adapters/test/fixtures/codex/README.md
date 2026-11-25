@@ -6,3 +6,8 @@
 - `tool-call.jsonl`, `resume.jsonl`, `usage-limit.jsonl`, `limit-in-prose.jsonl` — **synthetic**, in the documented
   `codex exec --json` event shapes (thread/turn/item events, `turn.completed.usage`). Replace them with recordings
   once a Codex account is available again (task 38 smoke run).
+- `recorded-tool-call.jsonl`, `recorded-resume.jsonl` — **recorded** 2026-11-25 (task 38 smoke) with codex-cli 0.172.0,
+  model `gpt-6-luna`, effort `low`, in `vibemachine-run:dev` (`--cap-drop ALL`, node uid, `CODEX_HOME` = the node
+  account dir `codex-pi` from the owner's device login, task 229): the agent runs `cat note.txt` and answers `mango`;
+  `exec resume <thread>` answers `MANGO`. Real usage carries `cache_write_input_tokens`. The CLI refuses
+  `model_reasoning_effort="minimal"` (`none`, `low`…`max`, larger models `ultra`).

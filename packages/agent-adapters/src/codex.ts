@@ -15,7 +15,12 @@
 import type { AgentCommand, AgentEvent, AgentRunSpec, ProviderAdapter } from '@vibem/shared';
 import { limitFromText } from './limits.js';
 
-export const CODEX_EFFORT_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh'] as const;
+/**
+ * `model_reasoning_effort` values of codex-cli 0.172 (task 38 smoke): models list `none`…`max`, the larger ones also
+ * `ultra`; `minimal` is refused by the API and is accepted here as an alias of `none` for older configs.
+ */
+export const CODEX_EFFORT_LEVELS = ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
+const CODEX_EFFORT_ALIASES: Readonly<Record<string, (typeof CODEX_EFFORT_LEVELS)[number]>> = { minimal: 'none' };
 
 export interface CodexAdapterOptions {
   /** CLI binary (default `codex`). */
@@ -45,7 +50,8 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   command(spec: AgentRunSpec): AgentCommand {
-    if (!(CODEX_EFFORT_LEVELS as readonly string[]).includes(spec.effort)) {
+    const effort = CODEX_EFFORT_ALIASES[spec.effort] ?? spec.effort;
+    if (!(CODEX_EFFORT_LEVELS as readonly string[]).includes(effort)) {
       throw new Error(`codex: unknown effort "${spec.effort}" (${CODEX_EFFORT_LEVELS.join(', ')})`);
     }
     const env: Record<string, string> = { ...spec.env };
@@ -63,7 +69,7 @@ export class CodexAdapter implements ProviderAdapter {
       '-m',
       spec.model,
       '-c',
-      `model_reasoning_effort="${spec.effort}"`,
+      `model_reasoning_effort="${effort}"`,
     ];
     const argv = spec.resumeSessionId
       ? [this.bin, 'exec', 'resume', ...common, spec.resumeSessionId, '-']
@@ -129,23 +135,25 @@ export class CodexAdapter implements ProviderAdapter {
 }
 
 /**
- * OpenAI usage counts cached input inside `input_tokens` and reasoning inside `output_tokens`; the normalised schema
- * (SPEC §17.8) keeps uncached input and cache reads apart, like Claude's.
+ * OpenAI usage counts cached input (and cache writes, `cache_write_input_tokens` since codex-cli 0.172) inside
+ * `input_tokens` and reasoning inside `output_tokens`; the normalised schema (SPEC §17.8) keeps uncached input, cache
+ * reads and cache writes apart, like Claude's.
  */
 function usageOf(u: Json | null): AgentEvent[] {
   if (!u) return [];
   const input = num(u.input_tokens);
   const cached = Math.min(num(u.cached_input_tokens), input);
+  const written = Math.min(num(u.cache_write_input_tokens), input - cached);
   const reasoning = num(u.reasoning_output_tokens);
   return [
     {
       kind: 'usage',
       model: '',
       usage: {
-        input: input - cached,
+        input: input - cached - written,
         output: num(u.output_tokens),
         cache_read: cached,
-        cache_write: 0,
+        cache_write: written,
         requests: 1,
         ...(reasoning > 0 ? { reasoning } : {}),
       },

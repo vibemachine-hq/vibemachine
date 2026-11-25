@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"01a213c3-68c5-7af1-88d5-b9fc019e06c2"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"/usr/bin/bash -lc 'cat note.txt'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"/usr/bin/bash -lc 'cat note.txt'","aggregated_output":"the secret word is mango\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"mango"}}
+{"type":"turn.completed","usage":{"input_tokens":29838,"cached_input_tokens":26368,"cache_write_input_tokens":0,"output_tokens":41,"reasoning_output_tokens":0}}
