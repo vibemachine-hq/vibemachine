@@ -213,9 +213,8 @@ describe('projects API (task 15)', () => {
   it.fails(
     'a project controller cannot bind a vault secret as repo credential or redirect a credentialed remote (task 337)',
     async () => {
-      expect((await call('POST', '/secrets', { name: 'CLAUDE_OWNER', value: 'sk-ant-oat01-owner-only' })).status).toBe(
-        201,
-      );
+      const ownerToken = 'sk-ant-oat01-owner-only'; // secret-scan: allow (fake)
+      expect((await call('POST', '/secrets', { name: 'CLAUDE_OWNER', value: ownerToken })).status).toBe(201);
       expect((await call('POST', '/secrets', { name: 'GH_BOT', value: 'bot:ghp_x' })).status).toBe(201);
       const project = (
         await call('POST', '/projects', {

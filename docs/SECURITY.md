@@ -404,6 +404,18 @@ session). Ordered by priority.
   and any `approve-request` gate (deploy, publish, …) that SPEC §5 reserves for the owner. Found in security session
   25 (2026-11-26); pinned as `it.fails` in `packages.e2e.test.ts` › 'a project controller cannot approve a
   package_install request (task 306)'. Related: controllers may also set `packages.agent_policy` directly.
+  *Fixed (task 306, verified security session 30 via test session 29):* approvals and the security keys are owner-only
+  unless a danger switch is on (task 319).
+- **G16 Controllers can exfiltrate vault secrets through generic remotes (high, task 337).** `repo.credential` (task
+  332) accepts any existing vault secret and `repo.remote` stays writable for `controller:<project>` tokens, so a
+  controller binds e.g. the owner's Claude setup token and points the remote at its own server; the node sends the
+  value as HTTP Basic `git:<secret>` on the next fetch. Found in security session 30 (black-box: listener on a test
+  port received the value); pinned as `it.fails` in `master/src/projects/projects.test.ts` › 'a project controller
+  cannot bind a vault secret as repo credential or redirect a credentialed remote (task 337)'.
+- **G17 Session `.git/config` includes are read by the node (low, task 338).** The post-run import fetches from the
+  untrusted session repo; its upload-pack follows `include.path`, so a run makes host git parse any node-readable file
+  (path/line disclosure, the run can break its own push). Hooks, fsmonitor, `core.sshCommand`,
+  `remote.*.uploadpack/receivepack` were ignored in the same probe (security session 30).
 
 ## 8. Maintenance
 
