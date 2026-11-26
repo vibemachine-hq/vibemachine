@@ -162,6 +162,52 @@ describe('projects API (task 15)', () => {
     expect(git.files.get('sync-music-workspace')?.get('.vibemachine/rules.md')).toContain('`repo/` — code repo `code`');
   });
 
+  it('repo credentials of generic remotes: existing vault secret, http(s) remotes only, not provisioned (task 332)', async () => {
+    expect((await call('POST', '/secrets', { name: 'GH_BOT', value: 'bot:ghp_x' })).status).toBe(201);
+    const bad = await call('POST', '/projects', {
+      name: 'Gen',
+      repos: [{ name: 'code', remote: 'https://github.com/o/code.git', credential: 'MISSING' }],
+    });
+    expect(bad.status).toBe(404);
+    expect(
+      (
+        await call('POST', '/projects', {
+          name: 'Gen',
+          repos: [{ name: 'code', remote: 'git@github.com:o/code.git', credential: 'GH_BOT' }],
+        })
+      ).status,
+    ).toBe(400);
+    const res = await call('POST', '/projects', {
+      name: 'Gen',
+      repos: [{ name: 'code', remote: 'https://github.com/o/code.git', credential: 'GH_BOT' }],
+    });
+    expect(res.status).toBe(201);
+    const project = res.body as unknown as Project;
+    expect([...git.repos.keys()]).toEqual(['gen-workspace']);
+    const code = mdb.repos.repos.list(project.id).find((r) => r.name === 'code')!;
+    expect(code).toMatchObject({ remote: 'https://github.com/o/code.git', credential: 'GH_BOT' });
+
+    // Repos API: add / change / clear.
+    expect((await call('POST', `/projects/${project.id}/repos`, { name: 'lib', credential: 'GH_BOT' })).status).toBe(
+      400,
+    ); // a credential needs a remote
+    const lib = await call('POST', `/projects/${project.id}/repos`, {
+      name: 'lib',
+      remote: 'https://gitlab.com/o/lib.git',
+      credential: 'GH_BOT',
+    });
+    expect(lib.status).toBe(201);
+    expect(lib.body).toMatchObject({ credential: 'GH_BOT' });
+    expect([...git.repos.keys()]).toEqual(['gen-workspace']); // own remote: nothing provisioned
+    expect((await call('PATCH', `/projects/${project.id}/repos/lib`, { credential: 'NOPE' })).status).toBe(404);
+    expect((await call('PATCH', `/projects/${project.id}/repos/lib`, { remote: 'ssh://h/x.git' })).status).toBe(400);
+    const cleared = await call('PATCH', `/projects/${project.id}/repos/lib`, { credential: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body).toMatchObject({ credential: null });
+    // The workspace repo on the provider has none.
+    expect(mdb.repos.repos.list(project.id)[0]).toMatchObject({ name: 'workspace', credential: null });
+  });
+
   it('gives a second project with the same name its own slug and prefix', async () => {
     const a = (await call('POST', '/projects', { name: 'Test Proj' })).body as unknown as Project;
     const b = (await call('POST', '/projects', { name: 'test proj' })).body as unknown as Project;

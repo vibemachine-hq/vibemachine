@@ -1479,6 +1479,11 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     raise an inbox item). No repo creation (the owner gives URLs, or the project uses `builtin`), no scoped tokens (one
     credential per remote, delivered per session), no PR mode.
   - `gitea` (existing), later `github` / `gitlab` with APIs (repo creation, scoped tokens, PR mode, issue sync).
+  Implemented (task 332): `repo.credential` names the vault secret of a generic http(s) remote; the master sends it
+  to the run's node only (`VIBEM_GIT_REMOTE_CREDS` in the session env, stripped before the container starts — there is
+  no read-only variant to give the run), and the node fetches the mirror and pushes the run branch with it, scoped to
+  the remote's origin. Repos with a credential are never provisioned, protected or given provider tokens; post-run
+  merges of them wait for node-side merges (task 333).
 - **Merges without an API**: the node merges in its mirror (fast-forward, else merge commit) and pushes `merge_to`
   with the remote's credential; conflicts → merge task as before. PR mode (§17.13) requires a provider with
   `pullRequests`.

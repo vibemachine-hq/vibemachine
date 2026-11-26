@@ -394,6 +394,7 @@ export class RunExecutor {
     const tally: Tally = {};
     let ws: PreparedWorkspace | undefined;
     let credentials: GitCredentials | undefined;
+    let remoteCreds: Record<string, GitCredentials> | undefined;
     let git: Pick<NodeRunExitMessage, 'branches' | 'commits' | 'git_errors'> = {};
     let exit: Omit<NodeRunExitMessage, 'type' | 'run_id' | 'at'> = {
       outcome: 'failed',
@@ -408,6 +409,7 @@ export class RunExecutor {
       // The session env first: it carries the run's git credentials for cloning (task 269).
       const secrets = await channel.requestSecrets(run.id);
       credentials = gitCredentials(secrets);
+      remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`run ${run.id}: ${msg}`));
       ws = await this.opts.workspace.prepare({
         projectSlug: run.project_slug,
         sessionId: run.id,
@@ -415,6 +417,7 @@ export class RunExecutor {
         repos: run.repos,
         asRoot: run.as_root,
         ...(credentials ? { credentials } : {}),
+        ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
       });
       // Worktree context providers (task 164): repo map + code search, appended to the master's prompt.
       if (run.context && this.opts.worktreeContext) {
@@ -616,7 +619,7 @@ export class RunExecutor {
       const ended = await handle.wait();
       exit = outcomeOf(ended, tally, entry.stopReason);
       // Post-run git only after the container is gone (task 220: nothing of the run can still write the repos).
-      git = await this.postRun(run, ws, credentials);
+      git = await this.postRun(run, ws, credentials, remoteCreds ?? {});
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       exit = entry.stopReason
@@ -646,6 +649,7 @@ export class RunExecutor {
     run: RunStart,
     ws: PreparedWorkspace | undefined,
     credentials: GitCredentials | undefined,
+    remoteCreds: Readonly<Record<string, GitCredentials>> = {},
   ): Promise<Pick<NodeRunExitMessage, 'branches' | 'commits' | 'git_errors'>> {
     const { commits: list, push } = this.opts.workspace;
     if (!ws || !list) return {};
@@ -666,7 +670,14 @@ export class RunExecutor {
         );
         for (const c of found) commits.push({ repo: repo.name, sha: c.sha, message: c.message.slice(0, 1000) });
         if (found.length === 0 || !push) continue;
-        await push.call(this.opts.workspace, run.project_slug, run.id, repo, prepared.branch, credentials);
+        await push.call(
+          this.opts.workspace,
+          run.project_slug,
+          run.id,
+          repo,
+          prepared.branch,
+          remoteCreds[repo.name] ?? credentials,
+        );
         branches[repo.name] = prepared.branch;
       } catch (err) {
         errors.push(`${repo.name}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 2000));
@@ -726,8 +737,45 @@ export function splitSecretEnv(
 }
 
 export function containerSecrets(env: Readonly<Record<string, string>>): Record<string, string> {
-  const { VIBEM_GIT_PUSH_TOKEN: _push, ...rest } = env;
+  const { VIBEM_GIT_PUSH_TOKEN: _push, [REMOTE_CREDS_ENV]: _remotes, ...rest } = env;
   return rest;
+}
+
+/** Session env variable with the credentials of generic remotes (task 332): node-only, never in the container. */
+export const REMOTE_CREDS_ENV = 'VIBEM_GIT_REMOTE_CREDS';
+
+/**
+ * Per-repo credentials of generic remotes from the session env (task 332): JSON `[{repo, remote, username,
+ * password}]`, each scoped to its remote's origin. Entries for non-http(s) remotes or malformed ones are skipped.
+ */
+export function remoteCredentials(
+  env: Readonly<Record<string, string>>,
+  log?: (msg: string) => void,
+): Record<string, GitCredentials> {
+  const raw = env[REMOTE_CREDS_ENV];
+  if (!raw) return {};
+  let list: unknown;
+  try {
+    list = JSON.parse(raw);
+  } catch {
+    log?.(`${REMOTE_CREDS_ENV} is not JSON; ignored`);
+    return {};
+  }
+  const out: Record<string, GitCredentials> = {};
+  for (const c of Array.isArray(list) ? (list as Record<string, unknown>[]) : []) {
+    const { repo, remote, username, password } = c ?? {};
+    if (typeof repo !== 'string' || typeof remote !== 'string' || typeof password !== 'string') continue;
+    let origin: string;
+    try {
+      const url = new URL(remote);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') continue;
+      origin = url.origin;
+    } catch {
+      continue;
+    }
+    out[repo] = { username: typeof username === 'string' && username ? username : 'git', token: password, origin };
+  }
+  return out;
 }
 
 /** Package names of the provider CLIs in the run image's `io.vibemachine.versions` label (`name=version …`). */

@@ -84,6 +84,8 @@ export class MergeService {
       const commits = (fresh.commits ?? []).filter((c) => c.repo === repo.name);
       const remote = remoteName(repo);
       if (!branch || commits.length === 0 || !remote || repo.readonly || repo.role === 'reference') continue;
+      // Generic remotes (own credential, task 332) are not on the provider: node-side merges are task 333.
+      if (repo.credential) continue;
       const keys = fresh.task_ids.map((id) => repos.tasks.get(id)?.key).filter(Boolean);
       const title = `Merge ${branch} into ${repo.merge_to}${keys.length ? ` (${keys.join(', ')})` : ''}`;
       let result: RepoMerge['result'];

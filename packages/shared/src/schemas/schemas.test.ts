@@ -63,6 +63,7 @@ const repo = {
   push_deny: [],
   agent_branch_pattern: 'vibem/run-{run}',
   merge_to: 'main',
+  credential: null,
 };
 
 const task = {

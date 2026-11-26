@@ -25,10 +25,10 @@ export async function providerRepoName(git: Pick<GitProvider, 'getRepo'>, remote
 /** Protects the row's default branch and `merge_to`; false when the provider cannot or does not host the repo. */
 export async function protectRepoBranches(
   git: Git,
-  repo: Pick<Repo, 'remote' | 'default_branch' | 'merge_to' | 'readonly'>,
+  repo: Pick<Repo, 'remote' | 'default_branch' | 'merge_to' | 'readonly'> & { credential?: string | null },
   remoteName?: string,
 ): Promise<boolean> {
-  if (!git.capabilities.branchProtection || !git.protectBranches || !repo.remote) return false;
+  if (!git.capabilities.branchProtection || !git.protectBranches || !repo.remote || repo.credential) return false;
   const name = remoteName ?? (await providerRepoName(git, repo.remote));
   if (!name) return false;
   await git.protectBranches({

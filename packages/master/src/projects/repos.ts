@@ -8,7 +8,13 @@ import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import { createProjectRemote, protectRepoBranches, RESERVED_REPO_SUFFIX, type GitProvider } from '../git/index.js';
-import { providerHttpError, REPO_NAME_PATTERN, repoPathProblem } from './service.js';
+import {
+  checkRepoCredential,
+  providerHttpError,
+  REPO_NAME_PATTERN,
+  repoPathProblem,
+  type SecretLookup,
+} from './service.js';
 
 export interface RepoServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'projects' | 'repos'> };
@@ -16,6 +22,8 @@ export interface RepoServiceOptions {
   events?: EventBus;
   /** Background failures (branch protection after a branch change, task 287). */
   log?: (msg: string) => void;
+  /** Vault lookup for `credential` (task 332); without it the name is not checked. */
+  secrets?: SecretLookup;
 }
 
 type RepoCreateInput = Omit<RepoCreate, 'role'> & { role?: RepoCreate['role'] };
@@ -57,6 +65,7 @@ export class RepoService {
     if (role === 'reference' && !input.remote) {
       throw new HttpError(400, 'validation_failed', 'a reference repo needs a remote');
     }
+    checkRepoCredential(input.credential, input.remote, this.opts.secrets);
     const git = this.opts.git;
     const provision = !input.remote && git.capabilities.repos;
     // Row first (name/path reserved), then the provider; a provider failure removes the row again.
@@ -102,6 +111,13 @@ export class RepoService {
     }
     if (repo.role === 'reference' && values.remote === '') {
       throw new HttpError(400, 'validation_failed', 'a reference repo needs a remote');
+    }
+    if (values.credential !== undefined || values.remote !== undefined) {
+      checkRepoCredential(
+        values.credential === undefined ? repo.credential : values.credential,
+        values.remote ?? repo.remote,
+        values.credential === undefined ? undefined : this.opts.secrets,
+      );
     }
     const fields = Object.keys(values).filter(
       (k) => JSON.stringify(values[k as keyof typeof values]) !== JSON.stringify(repo[k as keyof Repo]),

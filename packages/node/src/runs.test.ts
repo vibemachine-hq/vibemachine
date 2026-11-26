@@ -497,12 +497,16 @@ describe('RunExecutor post-run git (task 269)', () => {
       push_deny: [],
     });
     const repos = [repo('workspace', 'workspace'), repo('lib', 'code'), repo('docs', 'reference', true)];
+    const gen = { ...repo('gen', 'code'), remote: 'https://github.com/o/gen.git' };
+    repos.push(gen);
     let prepareCreds: unknown;
+    let prepareRemote: unknown;
     const ex = new RunExecutor({
       runtime,
       workspace: {
         prepare: (input) => {
           prepareCreds = input.credentials;
+          prepareRemote = input.remoteCredentials;
           return Promise.resolve({
             sessionId: input.sessionId,
             dir: '/w',
@@ -523,7 +527,9 @@ describe('RunExecutor post-run git (task 269)', () => {
         },
         commits: (_slug, _id, r) => {
           calls.push(`commits ${r.name}`);
-          return Promise.resolve(r.name === 'workspace' ? [{ sha: 'b'.repeat(40), message: 'add README' }] : []);
+          return Promise.resolve(
+            r.name === 'workspace' || r.name === 'gen' ? [{ sha: 'b'.repeat(40), message: 'add README' }] : [],
+          );
         },
         push: (_slug, _id, r, branch, creds) => {
           calls.push(`push ${r.name} ${branch} ${creds?.username ?? 'anon'}${creds ? `:${creds.token}` : ''}`);
@@ -548,6 +554,10 @@ describe('RunExecutor post-run git (task 269)', () => {
           VIBEM_GIT_TOKEN: 'gt-read',
           VIBEM_GIT_PUSH_TOKEN: 'gt-1',
           VIBEM_GIT_ORIGIN: 'http://git.example',
+          VIBEM_GIT_REMOTE_CREDS: JSON.stringify([
+            { repo: 'gen', remote: 'https://github.com/o/gen.git', username: 'bot', password: 'gen-pw' },
+            { repo: 'bad', remote: 'git@host:x.git', username: 'u', password: 'p' },
+          ]),
         }),
     });
     runtime.script({ output: [], exitCode: 0 });
@@ -560,16 +570,24 @@ describe('RunExecutor post-run git (task 269)', () => {
     expect(env.VIBEM_GIT_TOKEN).toBeUndefined();
     expect(secretEnv.VIBEM_GIT_PUSH_TOKEN).toBeUndefined();
     expect([...Object.values(env), ...Object.values(secretEnv)]).not.toContain('gt-1');
+    // Generic remotes (task 332): their credential is the node's only, per repo, never in the container.
+    expect(prepareRemote).toEqual({ gen: { username: 'bot', token: 'gen-pw', origin: 'https://github.com' } });
+    expect(JSON.stringify({ env, secretEnv })).not.toContain('gen-pw');
     expect(calls).toEqual([
       'commits workspace',
       `push workspace vibem/run-${RUN} vibem-alpha:gt-1`,
       'commits lib',
+      'commits gen',
+      `push gen vibem/run-${RUN} bot:gen-pw`,
       `release ${RUN}`,
     ]);
     expect(exitReport()).toMatchObject({
       outcome: 'succeeded',
-      branches: { workspace: `vibem/run-${RUN}` },
-      commits: [{ repo: 'workspace', sha: 'b'.repeat(40), message: 'add README' }],
+      branches: { workspace: `vibem/run-${RUN}`, gen: `vibem/run-${RUN}` },
+      commits: [
+        { repo: 'workspace', sha: 'b'.repeat(40), message: 'add README' },
+        { repo: 'gen', sha: 'b'.repeat(40), message: 'add README' },
+      ],
     });
     expect(exitReport()?.git_errors).toBeUndefined();
   });

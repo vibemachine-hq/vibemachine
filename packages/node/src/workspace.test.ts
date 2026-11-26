@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generatedRules } from '@vibem/shared';
+import { listenOnTestPort } from '../../master/test/ports.js';
+import { startHttpGit, type HttpGitServer } from '../test/http-git.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   credentialHelperScript,
@@ -404,6 +406,52 @@ describe('remote transports and node credentials (task 235)', () => {
     expect(await fill('http://gitea.lan:3001/org/repo.git')).not.toContain('tok-235');
     expect(await fill('https://gitea.lan:3000/org/repo.git')).not.toContain('tok-235');
     expect(creds.args.join(' ')).not.toContain('tok-235');
+  });
+});
+
+describe('generic remotes with their own credential (task 332)', () => {
+  it('clones and pushes a smart-HTTP remote with its per-repo credential; the provider token never reaches it', async () => {
+    const ws = remote('ws', { 'README.md': 'ws\n' });
+    remote('code', { 'a.txt': 'v1\n' });
+    let server: HttpGitServer | undefined;
+    await listenOnTestPort(async (port) => {
+      server = await startHttpGit(remotes, port, { username: 'bot', password: 'gen-332' });
+    });
+    try {
+      const codeUrl = `${server!.url}/code.git`;
+      const http = new WorkspaceManager(join(tmp, 'http-node'), undefined, { protocols: ['file', 'http'] });
+      const repos = [
+        repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws }),
+        repo({ name: 'code', remote: codeUrl }),
+      ];
+      const provider = { username: 'machine', token: 'provider-tok', origin: 'http://gitea.lan:3000' };
+      const generic = { username: 'bot', token: 'gen-332', origin: server!.url };
+      // Without its credential the private remote cannot be cloned.
+      await expect(
+        http.prepare({ projectSlug: 'p', sessionId: 'G0', branch: 'vibem/run-G0', repos, credentials: provider }),
+      ).rejects.toThrow();
+      const p = await http.prepare({
+        projectSlug: 'p',
+        sessionId: 'G1',
+        branch: 'vibem/run-G1',
+        repos,
+        credentials: provider,
+        remoteCredentials: { code: generic },
+      });
+      const code = p.repos.find((r) => r.name === 'code')!;
+      expect(await readFile(join(code.dir, 'a.txt'), 'utf8')).toBe('v1\n');
+      // The session repo carries no credential (the helper only knows the provider origin).
+      expect(await readFile(join(p.metaDir, 'git-credential-vibem'), 'utf8')).not.toContain('gen-332');
+
+      await writeFile(join(code.dir, 'a.txt'), 'v2\n');
+      git(code.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '--quiet', '-am', 'change');
+      await http.push('p', 'G1', repos[1]!, 'vibem/run-G1', generic);
+      expect(git(join(remotes, 'code.git'), 'log', '-1', '--format=%s', 'vibem/run-G1')).toBe('change');
+      expect(server!.seen.every((c) => c === 'bot:gen-332')).toBe(true);
+      expect(server!.seen.length).toBeGreaterThan(0);
+    } finally {
+      await server?.close();
+    }
   });
 });
 

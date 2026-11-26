@@ -4,3 +4,10 @@ export { GiteaProvider, type GiteaProviderOptions, type FetchLike } from './gite
 export { FakeGitProvider } from './fake.js';
 export { createGitProvider, type GitProviderEnv } from './factory.js';
 export { protectRepoBranches, providerRepoName, reconcileBranchProtection } from './protect.js';
+export {
+  parseCredential,
+  remoteCredentialsEnv,
+  REMOTE_CREDS_ENV,
+  TOKEN_USERNAME,
+  type RemoteCredential,
+} from './remote-creds.js';

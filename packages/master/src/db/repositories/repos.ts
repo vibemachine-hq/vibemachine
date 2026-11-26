@@ -18,6 +18,8 @@ export interface RepoInput {
   agent_branch_pattern?: string;
   /** Default: `default_branch`. */
   merge_to?: string;
+  /** Vault secret of a generic remote's credential (task 332). */
+  credential?: string | null;
 }
 
 export type RepoUpdate = Partial<Omit<Repo, 'id' | 'project_id' | 'role'>>;
@@ -42,6 +44,7 @@ export function repoRepository({ db, newId }: RepoContext) {
           push_deny: input.push_deny ?? [],
           agent_branch_pattern: input.agent_branch_pattern ?? DEFAULT_AGENT_BRANCH_PATTERN,
           merge_to: input.merge_to ?? defaultBranch,
+          credential: input.credential ?? null,
         })
         .returning()
         .get();

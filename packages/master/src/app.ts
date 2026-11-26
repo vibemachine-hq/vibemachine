@@ -72,7 +72,7 @@ import type { MasterEnv } from './env.js';
 import { HttpError, installErrorHandlers } from './errors.js';
 import type { ExtensionRegistry } from '@vibem/shared';
 import { registerMasterBuiltins, selectGitProvider } from './extensions.js';
-import { reconcileBranchProtection, type GitProvider } from './git/index.js';
+import { reconcileBranchProtection, remoteCredentialsEnv, type GitProvider } from './git/index.js';
 import { GuardService } from './guards/index.js';
 import { HistoryService } from './history/index.js';
 import { ProjectService, RepoService } from './projects/index.js';
@@ -472,6 +472,11 @@ export async function buildApp({
                       // Run token and identity (task 268); `runDispatcher` exists by the time a node asks.
                       (run: { id: string; project_id: string; node_id: string }): Record<string, string> =>
                         runDispatcher ? runDispatcher.sessionEnv(run) : {},
+                      // Credentials of generic remotes (node-only, task 332).
+                      (run: { id: string; project_id: string }): Record<string, string> =>
+                        remoteCredentialsEnv(db.repos.repos.list(run.project_id), secretVault, (repo, message) =>
+                          app.log.warn({ run_id: run.id, repo }, `repo credential unavailable: ${message}`),
+                        ),
                       // Provider auth of the run's account (vault-backed accounts, task 41).
                       ...(accountService
                         ? [
@@ -743,7 +748,14 @@ export async function buildApp({
   if (db && nodeService && previewHost) {
     await registerPreviewHosts(app, { repos: db.repos }, nodeService, () => previewHost.suffix(), previewSessions);
   }
-  const projectService = db ? new ProjectService({ db, git: gitProvider, ...(bus ? { events: bus } : {}) }) : undefined;
+  const projectService = db
+    ? new ProjectService({
+        db,
+        git: gitProvider,
+        ...(bus ? { events: bus } : {}),
+        ...(secretVault ? { secrets: secretVault } : {}),
+      })
+    : undefined;
   // Branch protection of hosted project repos (task 287): reconciled once per start, in the background.
   if (db && gitProvider.capabilities.branchProtection) {
     app.addHook('onReady', async () => {
@@ -790,6 +802,7 @@ export async function buildApp({
           git: gitProvider,
           log: (msg) => app.log.warn(msg),
           ...(bus ? { events: bus } : {}),
+          ...(secretVault ? { secrets: secretVault } : {}),
         });
         registerRepoRoutes(api, { repos: db.repos }, repoService);
         if (configService) registerConfigRoutes(api, { repos: db.repos }, configService);

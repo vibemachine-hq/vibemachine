@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { LINE_CONTROL_CHARS, NonEmptyString, Ulid, Version } from './common.js';
 import { named } from './registry.js';
+import { SecretName } from './misc.js';
 
 /** SPEC §4.2 */
 export const REPO_ROLES = ['workspace', 'code', 'reference'] as const;
@@ -69,6 +70,8 @@ const RepoRemote = noControl(500).superRefine((s, ctx) => {
   if (problem) ctx.addIssue({ code: 'custom', message: problem });
 });
 const RepoPath = NonEmptyString.max(255);
+/** Name of a vault secret (the remote's credential). */
+const SecretRef = SecretName;
 const RemoteNames = z.array(NonEmptyString.max(100)).max(20);
 /** Branch pattern for run branches; must contain `{run}` so every run gets its own branch. */
 const AgentBranchPattern = NonEmptyString.max(200).refine((s) => s.includes('{run}'), {
@@ -95,6 +98,11 @@ export const Repo = named(
     agent_branch_pattern: z.string(),
     /** Branch run branches are merged into (defaults to `default_branch`). */
     merge_to: z.string(),
+    /**
+     * Vault secret holding the credential of a remote that is not on the git provider (SPEC §17.33, task 332):
+     * `user:password` or a bare token. Only the node uses it (fetch, push, merges); runs never see it. Null = none.
+     */
+    credential: z.string().nullable(),
   }),
   'A git repository of a project (SPEC §4.2)',
 );
@@ -113,6 +121,7 @@ export const RepoCreate = named(
     push_deny: RemoteNames.optional(),
     agent_branch_pattern: AgentBranchPattern.optional(),
     merge_to: BranchName.optional(),
+    credential: SecretRef.nullable().optional(),
   }),
 );
 export type RepoCreate = z.input<typeof RepoCreate>;
@@ -130,6 +139,7 @@ export const RepoPatch = named(
       push_deny: RemoteNames,
       agent_branch_pattern: AgentBranchPattern,
       merge_to: BranchName,
+      credential: SecretRef.nullable(),
     })
     .partial(),
 );

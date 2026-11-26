@@ -416,6 +416,35 @@ describe('NodeRunDispatcher git (task 269)', () => {
     expect(git.calls.at(-1)).toBe('revokeScopedTokens:alpha:vibem-runs,vibem-runs-push');
   });
 
+  it('repos with their own credential get no provider token (generic remotes, task 332)', async () => {
+    const git = new FakeGitProvider();
+    await git.createRepo({ name: 'alpha-workspace' } as never);
+    const ws = mdb.repos.repos.list(project.id)[0]!;
+    mdb.repos.repos.update(ws.id, { remote: git.repos.get('alpha-workspace')!.cloneUrl });
+    // A generic remote listed first would otherwise decide the provider origin.
+    mdb.repos.repos.create({
+      project_id: project.id,
+      name: 'aaa',
+      remote: 'https://github.com/o/aaa.git',
+      credential: 'GH',
+    });
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      runs,
+      tokens,
+      events,
+      redactor,
+      git,
+    });
+    const run = mkRun();
+    await d.start(run);
+    const env = d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId });
+    expect(env.VIBEM_GIT_ORIGIN).toBe(new URL(git.repos.get('alpha-workspace')!.cloneUrl).origin);
+    const principal = git.principals.get(env.VIBEM_GIT_USER!)!;
+    expect([...principal.access.keys()]).toEqual(['alpha-workspace']);
+  });
+
   it('read-only repos only: no push token at all (task 238)', async () => {
     const git = new FakeGitProvider();
     await git.createRepo({ name: 'alpha-workspace' } as never);

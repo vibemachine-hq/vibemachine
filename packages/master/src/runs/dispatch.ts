@@ -267,7 +267,15 @@ export class NodeRunDispatcher implements RunDispatcher {
   private async issueGitCredentials(run: Run, payload: NodeRunStartMessage['run']): Promise<void> {
     const git = this.opts.git;
     if (!git?.capabilities.scopedTokens) return;
+    // Repos with their own credential are generic remotes (task 332): the provider has nothing to issue for them.
+    const generic = new Set(
+      this.opts.repos.repos
+        .list(run.project_id)
+        .filter((r) => r.credential)
+        .map((r) => r.name),
+    );
     const onProvider = payload.repos
+      .filter((r) => !generic.has(r.name))
       .map((r) => ({ r, url: parseUrl(r.remote) }))
       .filter((x): x is { r: (typeof payload.repos)[number]; url: URL } => x.url !== null);
     const origin = onProvider[0]?.url.origin;

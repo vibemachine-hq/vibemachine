@@ -35,6 +35,7 @@ const repoDetail = (r: Repo) =>
     ['remote', r.remote],
     ['default branch', r.default_branch],
     ['merge to', r.merge_to],
+    ['credential', r.credential ? `vault ${r.credential}` : ''],
     ['agent branches', r.agent_branch_pattern],
     ['readonly', r.readonly ? 'yes' : ''],
     ['push allow', r.push_allow],
@@ -269,6 +270,11 @@ export const adminCommands: Command[] = [
       'push-deny': { type: 'string', multiple: true, value: '<target>', description: 'denied push targets' },
       'agent-branch-pattern': { type: 'string', value: '<pattern>', description: 'agent branch name, with {run}' },
       'merge-to': { type: 'string', value: '<branch>', description: 'branch run branches merge into' },
+      credential: {
+        type: 'string',
+        value: '<secret>',
+        description: 'vault secret with the remote credential (user:password or token)',
+      },
     },
     async run(ctx) {
       const body = {
@@ -283,6 +289,7 @@ export const adminCommands: Command[] = [
           push_deny: 'list',
           agent_branch_pattern: 'string',
           merge_to: 'string',
+          credential: 'string',
         }),
       };
       const r = await ctx.call('createRepo', { params: { id: ctx.project() }, body: body as never });
@@ -311,9 +318,15 @@ export const adminCommands: Command[] = [
       'push-deny': { type: 'string', multiple: true, value: '<target>', description: 'denied push targets (replaces)' },
       'agent-branch-pattern': { type: 'string', value: '<pattern>', description: 'agent branch name, with {run}' },
       'merge-to': { type: 'string', value: '<branch>', description: 'branch run branches merge into' },
+      credential: {
+        type: 'string',
+        value: '<secret>',
+        description: 'vault secret with the remote credential (user:password or token)',
+      },
+      'no-credential': { type: 'boolean', description: 'remove the remote credential' },
     },
     async run(ctx) {
-      const body = pick(ctx, {
+      const body: Record<string, unknown> = pick(ctx, {
         name: 'string',
         remote: 'string',
         path: 'string',
@@ -323,7 +336,9 @@ export const adminCommands: Command[] = [
         push_deny: 'list',
         agent_branch_pattern: 'string',
         merge_to: 'string',
+        credential: 'string',
       });
+      if (ctx.flag('no-credential')) body.credential = null;
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const r = await ctx.call('updateRepo', {
         params: { id: ctx.project(), repo: ctx.arg('repo') as string },

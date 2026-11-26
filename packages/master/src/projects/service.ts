@@ -32,6 +32,30 @@ export interface ProjectServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'projects' | 'repos'> };
   git: GitProvider;
   events?: EventBus;
+  /** Vault lookup for repo credentials (task 332). */
+  secrets?: SecretLookup;
+}
+
+/** Enough of the vault to check that a repo's credential secret exists. */
+export interface SecretLookup {
+  get(name: string): unknown;
+}
+
+/**
+ * A repo credential (task 332) belongs to an http(s) remote that is not provisioned by the provider, and must name an
+ * existing vault secret. SSH remotes use deploy keys instead (task 323).
+ */
+export function checkRepoCredential(
+  credential: string | null | undefined,
+  remote: string | undefined,
+  secrets: SecretLookup | undefined,
+): void {
+  if (!credential) return;
+  if (!remote) throw new HttpError(400, 'validation_failed', 'a repo credential needs a remote URL');
+  if (!/^https?:\/\//i.test(remote)) {
+    throw new HttpError(400, 'validation_failed', 'credentials apply to http(s) remotes; ssh remotes use deploy keys');
+  }
+  if (secrets && !secrets.get(credential)) throw HttpError.notFound(`secret ${credential} not found`);
 }
 
 type ProjectCreateInput = Omit<ProjectCreate, 'repos'> & { repos?: RepoCreate[] | undefined };
@@ -58,6 +82,7 @@ export class ProjectService {
       });
     }
     const planned = planRepos(input.repos ?? []);
+    for (const r of planned) checkRepoCredential(r.credential, r.remote, this.opts.secrets);
     const { projects, repos } = this.opts.db.repos;
     if (input.key_prefix && projects.list().some((p) => p.key_prefix === input.key_prefix)) {
       throw HttpError.conflict(`key prefix ${input.key_prefix} is already used by another project`);

@@ -118,6 +118,11 @@ export interface PrepareInput {
   branch: string;
   repos: readonly WorkspaceRepo[];
   credentials?: GitCredentials;
+  /**
+   * Credentials of generic remotes per repo name (task 332): used instead of `credentials` for that repo's mirror
+   * fetch (scoped to its remote's origin); never handed to the run.
+   */
+  remoteCredentials?: Readonly<Record<string, GitCredentials>>;
   /** The run's container runs as root (config `run_as: root`, task 139): the session stays node-owned. */
   asRoot?: boolean;
   /**
@@ -272,7 +277,8 @@ export class WorkspaceManager {
     const prepared: PreparedRepo[] = [];
     const mirrors: string[] = [];
     for (const repo of repos) {
-      const mirror = await this.syncMirror(input.projectSlug, repo, env);
+      const own = input.remoteCredentials?.[repo.name];
+      const mirror = await this.syncMirror(input.projectSlug, repo, own ? credentialEnv(own) : env);
       mirrors.push(mirror);
       const dir = repo.role === 'workspace' ? ws : join(ws, safeRelPath(repo.path));
       const reference = repo.role === 'reference';

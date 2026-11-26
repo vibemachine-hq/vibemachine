@@ -105,6 +105,8 @@ export const repos = sqliteTable(
     push_deny: json<string[]>('push_deny').notNull(),
     agent_branch_pattern: text('agent_branch_pattern').notNull(),
     merge_to: text('merge_to').notNull(),
+    /** Vault secret with the remote's credential (generic remotes, SPEC §17.33, task 332); null = none. */
+    credential: text('credential'),
   },
   (t) => [
     uniqueIndex('repos_project_name_uq').on(t.project_id, t.name),
