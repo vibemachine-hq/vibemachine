@@ -75,9 +75,12 @@ export function MemoryPage({ project }: { project: Project }) {
     const t = setTimeout(() => set('q', q.trim() || null), 300);
     return () => clearTimeout(t);
   }, [q]);
-  const items = list.data?.pages.flatMap((p) => p.items) ?? [];
+  // The current state entry is the pinned "Project state" row; the State chip lists its history.
+  const items = (list.data?.pages.flatMap((p) => p.items) ?? []).filter(
+    (m) => filter.kind !== null || m.kind !== 'state',
+  );
   const selected = entryId && entryId !== 'state' ? items.find((m) => m.id === entryId) : undefined;
-  const showState = filter.kind === null || filter.kind === 'state';
+  const showState = !filter.q.trim() && (filter.kind === null || filter.kind === 'state');
   const detailOpen = entryId !== null;
 
   return (
@@ -93,7 +96,7 @@ export function MemoryPage({ project }: { project: Project }) {
             className="h-9 w-full rounded-md border border-bd bg-s1 pr-2.5 pl-8 text-[13px] text-tx placeholder:text-tx3 max-md:h-11"
           />
         </label>
-        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+        <div className="flex flex-wrap gap-1.5 pb-0.5 max-md:flex-nowrap max-md:overflow-x-auto">
           {KIND_CHIPS.map((c) => (
             <Chip key={c.label} active={filter.kind === c.kind} onClick={() => set('kind', c.kind)}>
               {c.label}

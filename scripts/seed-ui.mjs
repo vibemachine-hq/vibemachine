@@ -198,5 +198,56 @@ ev('task.created', long, 'Імпорт показників лічильникі
   actor: 'controller:demo',
 });
 
+// Memory (task 69): state, decisions (one superseded), a fact, a Cyrillic note and a run summary for Shop.
+r.memory.create({
+  project_id: shop.id,
+  kind: 'state',
+  title: 'Project state',
+  body: '## Now\n\n- Checkout with VAT per country **in progress** (SH-12)\n- Next: cart badge bug\n',
+  source: 'agent',
+});
+const oldDecision = r.memory.create({
+  project_id: shop.id,
+  kind: 'decision',
+  title: 'Use Postgres for orders',
+  body: 'Orders need concurrent writes.',
+  tags: ['db'],
+  source: 'owner',
+});
+const newDecision = r.memory.create({
+  project_id: shop.id,
+  kind: 'decision',
+  title: 'Use SQLite with WAL for orders',
+  body: '## Context\n\nOne node, low write volume.\n\n## Decision\n\nSQLite in WAL mode; `orders.db` next to the app.\n\n```sql\nPRAGMA journal_mode = WAL;\n```\n',
+  tags: ['db', 'storage'],
+  task_ids: [t1.id],
+  source: 'agent',
+});
+r.memory.update(oldDecision.id, { superseded_by: newDecision.id });
+r.memory.create({
+  project_id: shop.id,
+  kind: 'fact',
+  title: 'Stripe test keys live in the vault as SHOP_STRIPE_KEY',
+  body: 'Scoped to Shop.',
+  tags: ['payments'],
+  source: 'owner',
+});
+r.memory.create({
+  project_id: shop.id,
+  kind: 'note',
+  title: 'Нотатка: клієнт просить українську локалізацію кошика',
+  body: 'Після релізу 1.4.',
+  tags: ['i18n'],
+  source: 'owner',
+});
+r.memory.create({
+  project_id: shop.id,
+  kind: 'run_summary',
+  title: 'dev run: VAT rules for EU countries',
+  body: 'Added VAT table, 12 tests. Handoff: wire it into checkout totals.',
+  tags: ['run:demo', 'dev'],
+  source: 'agent',
+});
+
 db.close();
 console.log(`seeded ${join(resolve(dir), 'vibemachine.db')}`);
