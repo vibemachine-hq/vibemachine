@@ -127,6 +127,13 @@ describe('vibem propose / approve-request', () => {
     expect(prop.code).toBe(0);
     expect(prop.out[0]).toMatch(/^created [0-9A-Z]{26} {2}proposal {2}open {2}Add dark mode$/);
     expect((await vibem(['inbox', 'show', idOf(prop.out)])).out).toContain('context: Users asked for it.');
+    // Machine markers are hidden (task 318).
+    const marked = await vibem(['propose', 'Marked', '-p', 'inbox-proj', '-d', '-'], {
+      stdin: 'Visible part.\n\n<!-- vibem-budget:run|X| -->\n',
+    });
+    const shown = (await vibem(['inbox', 'show', idOf(marked.out)])).out.join('\n');
+    expect(shown).toContain('context: Visible part.');
+    expect(shown).not.toContain('vibem-budget');
 
     const appr = await vibem([
       'approve-request',

@@ -18,7 +18,7 @@ export const usageCommands: Command[] = [
     path: ['usage'],
     summary: 'token usage and cost per hour (or --by minute|day) with totals',
     options: {
-      project: { type: 'string', value: '<slug>', description: 'only this project' },
+      project: { type: 'string', short: 'p', value: '<slug>', description: 'only this project' },
       account: { type: 'string', value: '<name>', description: 'only this account' },
       provider: { type: 'string', value: '<provider>', description: 'claude|codex' },
       model: { type: 'string', value: '<model>', description: 'only this model' },

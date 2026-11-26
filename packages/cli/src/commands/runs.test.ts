@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Run } from '@vibem/shared';
-import { monitorLines } from './runs.js';
+import { controlDetail, monitorLines, runState } from './runs.js';
 
 describe('vibem run top (task 183)', () => {
   it('prints header, agent, processes with background marks, ports with previews and children', () => {
@@ -119,5 +119,33 @@ describe('run control commands (task 184)', () => {
     expect((await vibem('run', 'kill', 'R1', '7', '--signal', 'HUP')).code).toBe(2);
     expect((await vibem('run', 'time', 'R1', '0')).code).toBe(2);
     expect(calls).toHaveLength(8);
+  });
+});
+
+describe('run show control state (task 318)', () => {
+  it('status says how long a running run is paused; a control line lists live limits', () => {
+    const now = Date.parse('2026-11-26T10:05:00.000Z');
+    const base = {
+      id: 'R1',
+      status: 'running',
+      created_at: '2026-11-26T10:00:00.000Z',
+      started_at: '2026-11-26T10:00:00.000Z',
+      reason: null,
+      control: null,
+    } as never as Run;
+    expect(runState(base, now)).toBe('running 5m00s');
+    expect(controlDetail(base)).toBeUndefined();
+    const paused = {
+      ...base,
+      control: { paused_at: '2026-11-26T10:04:30.000Z', max_run_minutes: 30, cpus: null, memory_mb: 1024 },
+    } as Run;
+    expect(runState(paused, now)).toBe('running 5m00s, paused 30s');
+    expect(controlDetail(paused)).toBe('paused since 2026-11-26T10:04:30.000Z, time limit 30 min, 1024 MB');
+    expect(
+      controlDetail({
+        ...base,
+        control: { paused_at: null, max_run_minutes: null, cpus: null, memory_mb: null },
+      } as Run),
+    ).toBeUndefined();
   });
 });

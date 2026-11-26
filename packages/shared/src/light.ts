@@ -9,5 +9,6 @@ export * from './constants.js';
 export { ROUTE_MANIFEST, type RouteMeta } from './api/manifest.js';
 export { TASK_ACTIONS } from './schemas/task-actions.js';
 export { formatTaskNext } from './format/next.js';
+export { hideMarkers } from './format/markers.js';
 export { overrideAtPath } from './config/path.js';
 export { createClientCore as createClient } from './client/core.js';

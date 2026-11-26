@@ -1,6 +1,7 @@
 // Inbox, ask, propose and approve-request commands (task 196, API.md "Inbox, activity").
 import { loadProjectSlugs, taskKeys } from './slugs.js';
 import type { InboxCreate, InboxItem } from '@vibem/shared';
+import { hideMarkers } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
@@ -81,7 +82,7 @@ function inboxDetail(i: InboxItem, names: { project?: string; tasks?: string[] }
         ]
       : []),
     ...detail([
-      ['context', i.context],
+      ['context', i.context ? hideMarkers(i.context) || undefined : i.context],
       ['answer', answer],
     ]),
     ...(i.thread.length > 0 ? ['thread:', ...i.thread.map((m) => `  ${line(m.at, m.by, oneLine(m.text, 400))}`)] : []),

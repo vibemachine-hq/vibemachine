@@ -156,10 +156,34 @@ export class BudgetMonitor {
   /** End of the project's budget hold (ms), or null when it may run (scheduler input). */
   holdUntil(project: Project): number | null {
     const b = this.breaches(project);
+    this.liftEnded(project, b);
     if (b.length === 0) return null;
     // The breach items exist even when the hold was found before any run of this scope reported usage again.
     for (const breach of b) this.report(project, breach);
     return Math.max(...b.map((x) => Date.parse(x.until)));
+  }
+
+  /**
+   * Resolves open hold items whose hold no longer applies (task 318): the budget was raised or removed, or the rolling
+   * spend fell below it — the item would otherwise keep saying runs are held while they start again.
+   */
+  private liftEnded(project: Project, breaches: readonly BudgetBreach[]): void {
+    for (const scope of ['project', 'global'] as const) {
+      if (breaches.some((x) => x.scope === scope)) continue;
+      const global = scope === 'global';
+      for (const { item } of this.items(scope, global ? '' : project.id, global ? null : project.id)) {
+        if (item.status !== 'open') continue;
+        const updated = this.opts.repos.inbox.update(item.id, { status: 'resolved' });
+        if (!updated) continue;
+        this.opts.events?.publish({
+          type: 'inbox.resolved',
+          actor: 'system',
+          ...(updated.project_id ? { project_id: updated.project_id } : {}),
+          summary: `${item.title} (the hold no longer applies)`,
+          data: updated as unknown as JsonObject,
+        });
+      }
+    }
   }
 
   /** Why the project may not start a run now (a daily budget hold), or null (RunService.start → 409). */

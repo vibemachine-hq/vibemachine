@@ -10,12 +10,27 @@ import { taskKeys } from './slugs.js';
 const MODES = ['dev', 'test', 'merge'];
 
 /** `queued`, `running 3m05s`, `failed: reason`. */
-function runState(r: Run, now = Date.now()): string {
+export function runState(r: Run, now = Date.now()): string {
   const since = r.started_at ?? r.created_at;
   if (r.status === 'running' || r.status === 'starting') {
-    return `${r.status} ${duration(Math.max(0, Math.round((now - Date.parse(since)) / 1000)))}`;
+    const age = (at: string) => duration(Math.max(0, Math.round((now - Date.parse(at)) / 1000)));
+    const paused = r.status === 'running' && r.control?.paused_at ? `, paused ${age(r.control.paused_at)}` : '';
+    return `${r.status} ${age(since)}${paused}`;
   }
   return r.reason && r.status !== 'succeeded' ? `${r.status}: ${oneLine(r.reason, 80)}` : r.status;
+}
+
+/** Manual control of a live run (task 318): paused since, live limits, time limit; undefined when untouched. */
+export function controlDetail(r: Run): string | undefined {
+  const c = r.control;
+  if (!c) return undefined;
+  const parts = [
+    c.paused_at ? `paused since ${c.paused_at}` : null,
+    c.max_run_minutes !== null ? `time limit ${c.max_run_minutes} min` : null,
+    c.cpus !== null ? `${c.cpus} CPUs` : null,
+    c.memory_mb !== null ? `${c.memory_mb} MB` : null,
+  ].filter((p): p is string => p !== null);
+  return parts.length ? parts.join(', ') : undefined;
 }
 
 type Item = RunTranscript['items'][number];
@@ -259,6 +274,7 @@ export const runCommands: Command[] = [
           ['account', account],
           ['provider', `${r.provider} ${r.model} (effort ${r.effort})`],
           ['as root', r.as_root ? 'yes' : undefined],
+          ['control', controlDetail(r)],
           ['tasks', tasks],
           ['created', r.created_at],
           ['started', r.started_at],

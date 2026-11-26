@@ -169,6 +169,8 @@ describe('BudgetMonitor (task 55)', () => {
     expect(monitor.holdUntil(project(shop))).not.toBeNull();
     setBudget({ daily_usd: 10 }, shop);
     expect(monitor.holdUntil(project(shop))).toBeNull();
+    // The hold item does not keep saying runs are held (task 318).
+    expect(budgetItems().map((i) => i.status)).toEqual(['resolved']);
   });
 
   it('the global layer daily_usd caps all projects together and stops every active run', () => {
@@ -189,5 +191,9 @@ describe('BudgetMonitor (task 55)', () => {
     const items = budgetItems();
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ project_id: null, title: 'All projects: daily budget reached ($4.50 of $4.00)' });
+    // Removing the global budget lifts the hold and resolves the cluster item (task 318).
+    setBudget({ daily_usd: null });
+    expect(monitor.holdUntil(project(blog))).toBeNull();
+    expect(budgetItems()[0]?.status).toBe('resolved');
   });
 });
