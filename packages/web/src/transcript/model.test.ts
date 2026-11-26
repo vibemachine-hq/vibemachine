@@ -1,0 +1,394 @@
+// Transcript model (task 65): recorded Claude Code and Codex fixtures run through the real adapters, as the node does,
+// then into display blocks with the raw lines' tool results joined by seq. Plus diffs, highlighting and the loader.
+import { describe, expect, it } from 'vitest';
+import { diffsOfTool, lineDiff, looksLikeDiff, parseApplyPatch, parseUnified } from './diff.js';
+import { highlightLine, langOf } from './highlight.js';
+import { TranscriptLoader, type FetchPage } from './loader.js';
+import { parseInline, parseMarkdown, safeHref } from './markdown.js';
+import {
+  appendItems,
+  buildBlocks,
+  emptyFacts,
+  foldRaw,
+  resultSummary,
+  statsOf,
+  toolArgs,
+  toolLabel,
+  type Block,
+  type TranscriptItem,
+} from './model.js';
+import { AT, claudeFixture, codexFixture, FIXTURES } from './testing.js';
+
+const types = (blocks: Block[]) => blocks.map((b) => b.type);
+
+describe('transcript blocks from recorded fixtures (task 65)', () => {
+  it('Claude: session, a Read tool call with its result from the raw user line, the answer, usage, result', () => {
+    const { items, facts } = claudeFixture();
+    const blocks = buildBlocks(items, facts);
+    expect(types(blocks)).toEqual(['session', 'tool', 'message', 'usage', 'result']);
+    const tool = blocks[1] as Extract<Block, { type: 'tool' }>;
+    expect(tool).toMatchObject({ name: 'Read', label: 'Read', args: '/workspace/note.txt', vibem: false });
+    expect(tool.id).toBe('toolu_016oxwgunpqJFrZ84KoEN1ap');
+    expect(tool.result).toMatchObject({ ok: true, images: [] });
+    expect(tool.result!.text).toContain('the secret word is pineapple');
+    expect(resultSummary(tool.result!)).toBe('ok · 2 lines');
+    expect(blocks[2]).toMatchObject({ type: 'message', text: 'pineapple' });
+    // The result repeats the last message: shown once.
+    expect(blocks[4]).toMatchObject({ type: 'result', ok: true, summary: null });
+    const stats = statsOf(blocks);
+    expect(stats).toMatchObject({ messages: 1, tools: 1, errors: 0 });
+    expect(stats.output).toBeGreaterThan(0);
+  });
+
+  it('Claude without raw lines: tool calls render without results', () => {
+    const { items } = claudeFixture();
+    const tool = buildBlocks(items).find((b) => b.type === 'tool') as Extract<Block, { type: 'tool' }>;
+    expect(tool.result).toBeUndefined();
+    expect(tool.id).toBeUndefined();
+  });
+
+  it('Claude usage limit: a limit block with the reset time', () => {
+    const { items, facts } = claudeFixture(FIXTURES.claudeLimit);
+    const limit = buildBlocks(items, facts).find((b) => b.type === 'limit');
+    expect(limit).toMatchObject({ type: 'limit', reason: 'usage' });
+    expect((limit as Extract<Block, { type: 'limit' }>).resetAt).toMatch(/^20\d\d-/);
+  });
+
+  it('Codex: shell with output and exit code, MCP call, file change, todo list, answer, usage, result', () => {
+    const { items, facts } = codexFixture();
+    const blocks = buildBlocks(items, facts);
+    expect(types(blocks)).toEqual(['session', 'tool', 'tool', 'tool', 'todos', 'message', 'usage', 'result']);
+    const [shell, mcp, patch] = blocks.slice(1, 4) as Extract<Block, { type: 'tool' }>[];
+    expect(shell).toMatchObject({ name: 'shell', args: "bash -lc 'cat note.txt'", id: 'item_1' });
+    expect(shell!.result).toMatchObject({ ok: true, exitCode: 0, text: 'the secret word is mango\n' });
+    expect(mcp).toMatchObject({ label: 'playwright · browser_navigate', args: 'http://localhost:3000' });
+    expect(patch).toMatchObject({ name: 'apply_patch', args: '/workspace/answer.txt' });
+    expect(patch!.diff).toEqual([{ path: '/workspace/answer.txt', status: 'A', lines: [], add: 0, del: 0 }]);
+    expect(blocks[4]).toMatchObject({ type: 'todos', todos: [{ text: 'read note', status: 'completed' }] });
+    expect(blocks[5]).toMatchObject({ type: 'message', text: 'mango' });
+  });
+
+  it('Codex recorded run and an auth failure', () => {
+    const rec = codexFixture(FIXTURES.codexRecorded);
+    const blocks = buildBlocks(rec.items, rec.facts);
+    const shell = blocks.find((b) => b.type === 'tool') as Extract<Block, { type: 'tool' }>;
+    expect(shell.result?.text).toBe('the secret word is mango\n');
+    const auth = codexFixture(FIXTURES.codexAuth);
+    const err = buildBlocks(auth.items, auth.facts).find((b) => b.type === 'error');
+    expect(err).toMatchObject({ type: 'error', auth: true });
+  });
+
+  it('TodoWrite becomes a todo list; Edit a diff; vibem calls are marked; owner and failed results', () => {
+    const items: TranscriptItem[] = [
+      {
+        seq: 1,
+        at: AT,
+        events: [
+          {
+            kind: 'tool',
+            name: 'TodoWrite',
+            input: {
+              todos: [
+                { content: 'Write tests', status: 'completed' },
+                { content: 'Ship', status: 'in_progress' },
+                { content: 'Docs', status: 'pending' },
+              ],
+            },
+          },
+          {
+            kind: 'tool',
+            name: 'Edit',
+            input: { file_path: 'src/a.ts', old_string: 'const a = 1;\nkeep();', new_string: 'const a = 2;\nkeep();' },
+          },
+          { kind: 'tool', name: 'Bash', input: { command: 'vibem task done SH-12' } },
+          { kind: 'tool', name: 'mcp__vibem__task_update', input: { key: 'SH-12' } },
+        ],
+      },
+      { seq: 2, at: AT, events: [{ kind: 'owner', action: 'steer', text: 'Use the EU VAT table', by: 'owner' }] },
+      { seq: 3, at: AT, events: [{ kind: 'result', ok: false, summary: 'Stopped: tests fail' }] },
+    ];
+    const blocks = buildBlocks(items);
+    expect(types(blocks)).toEqual(['todos', 'tool', 'tool', 'tool', 'owner', 'result']);
+    const edit = blocks[1] as Extract<Block, { type: 'tool' }>;
+    expect(edit.diff![0]).toMatchObject({ path: 'src/a.ts', status: 'M', add: 1, del: 1 });
+    expect(edit.diff![0]!.lines).toEqual([
+      { k: 'del', s: 'const a = 1;' },
+      { k: 'add', s: 'const a = 2;' },
+      { k: 'ctx', s: 'keep();' },
+    ]);
+    expect((blocks[2] as Extract<Block, { type: 'tool' }>).vibem).toBe(true);
+    expect((blocks[3] as Extract<Block, { type: 'tool' }>).vibem).toBe(true);
+    expect(blocks[5]).toMatchObject({ ok: false, summary: 'Stopped: tests fail' });
+  });
+
+  it('Claude tool results with images and errors', () => {
+    const facts = emptyFacts();
+    foldRaw(
+      facts,
+      1,
+      AT,
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          content: [{ type: 'tool_use', id: 't1', name: 'mcp__playwright__browser_take_screenshot', input: {} }],
+        },
+      }),
+    );
+    foldRaw(
+      facts,
+      2,
+      AT,
+      JSON.stringify({
+        type: 'user',
+        message: {
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 't1',
+              is_error: true,
+              content: [
+                { type: 'text', text: 'saved' },
+                { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    expect(facts.results.get('t1')).toEqual({
+      ok: false,
+      text: 'saved',
+      images: [{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }],
+    });
+    expect(resultSummary(facts.results.get('t1')!)).toBe('error · 1 line · 1 image');
+  });
+
+  it('labels and one-line args', () => {
+    expect(toolLabel('mcp__vibem__task_update')).toBe('vibem · task_update');
+    expect(toolArgs('Grep', { pattern: 'TODO', path: 'src' })).toBe('TODO in src');
+    expect(toolArgs('Bash', { command: 'pnpm   test\n  --run' })).toBe('pnpm test --run');
+    expect(toolArgs('Other', { n: 1 })).toBe('{"n":1}');
+    expect(toolArgs('Task', { description: 'x'.repeat(300) })).toHaveLength(160);
+  });
+
+  it('appendItems keeps only newer entries with events', () => {
+    const a: TranscriptItem[] = [{ seq: 2, at: AT, events: [{ kind: 'text', text: 'a' }] }];
+    const next = appendItems(a, [
+      { seq: 2, at: AT, events: [{ kind: 'text', text: 'dup' }] },
+      { seq: 4, at: AT, events: [{ kind: 'text', text: 'b' }] },
+      { seq: 3, at: AT, events: [] },
+    ]);
+    expect(next.map((e) => e.seq)).toEqual([2, 4]);
+  });
+});
+
+describe('diffs', () => {
+  it('line diff with context and hunk markers', () => {
+    const a = Array.from({ length: 20 }, (_, i) => `line ${i}`).join('\n');
+    const b = a.replace('line 10', 'line ten');
+    const d = lineDiff(a, b);
+    expect(d[0]).toEqual({ k: 'hunk', s: '⋯ 7 unchanged lines' });
+    expect(d.filter((l) => l.k === 'del')).toEqual([{ k: 'del', s: 'line 10' }]);
+    expect(d.filter((l) => l.k === 'add')).toEqual([{ k: 'add', s: 'line ten' }]);
+    expect(d.at(-1)).toEqual({ k: 'hunk', s: '⋯ 6 unchanged lines' });
+    expect(lineDiff('same', 'same')).toEqual([]);
+  });
+
+  it('huge edits fall back to remove-all / add-all', () => {
+    const a = Array.from({ length: 1000 }, (_, i) => `a${i}`).join('\n');
+    const b = Array.from({ length: 1000 }, (_, i) => `b${i}`).join('\n');
+    const d = lineDiff(a, b);
+    expect(d.filter((l) => l.k === 'del')).toHaveLength(1000);
+    expect(d.filter((l) => l.k === 'add')).toHaveLength(1000);
+  });
+
+  it('Write, MultiEdit and non-editing tools', () => {
+    expect(diffsOfTool('Write', { file_path: 'n.md', content: 'a\nb' })![0]).toMatchObject({ status: 'A', add: 2 });
+    const multi = diffsOfTool('MultiEdit', {
+      file_path: 'x.ts',
+      edits: [
+        { old_string: 'a', new_string: 'b' },
+        { old_string: 'c', new_string: 'd' },
+      ],
+    })![0]!;
+    expect(multi).toMatchObject({ add: 2, del: 2 });
+    expect(multi.lines).toContainEqual({ k: 'hunk', s: 'edit 2' });
+    expect(diffsOfTool('Read', { file_path: 'x' })).toBeNull();
+  });
+
+  it('unified diffs and apply_patch text', () => {
+    const git = [
+      'diff --git a/src/a.ts b/src/a.ts',
+      'index 1..2 100644',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -1,2 +1,2 @@',
+      ' keep',
+      '-old',
+      '+new',
+    ].join('\n');
+    expect(looksLikeDiff(git)).toBe(true);
+    expect(looksLikeDiff('plain output\n@@ not a diff')).toBe(false);
+    expect(parseUnified(git)).toEqual([
+      {
+        path: 'src/a.ts',
+        status: 'M',
+        add: 1,
+        del: 1,
+        lines: [
+          { k: 'hunk', s: '@@ -1,2 +1,2 @@' },
+          { k: 'ctx', s: 'keep' },
+          { k: 'del', s: 'old' },
+          { k: 'add', s: 'new' },
+        ],
+      },
+    ]);
+    const patch = parseApplyPatch(
+      '*** Begin Patch\n*** Add File: b.txt\n+hello\n*** Delete File: c.txt\n*** End Patch',
+    );
+    expect(patch.map((f) => [f.path, f.status, f.add])).toEqual([
+      ['b.txt', 'A', 1],
+      ['c.txt', 'D', 0],
+    ]);
+  });
+});
+
+describe('highlighting and markdown', () => {
+  it('colours keywords, strings, comments, numbers and calls', () => {
+    const toks = highlightLine('const x = load("a", 42); // note', 'ts');
+    expect(toks).toContainEqual({ k: 'kw', s: 'const' });
+    expect(toks).toContainEqual({ k: 'fn', s: 'load' });
+    expect(toks).toContainEqual({ k: 'str', s: '"a"' });
+    expect(toks).toContainEqual({ k: 'num', s: '42' });
+    expect(toks).toContainEqual({ k: 'com', s: '// note' });
+    expect(toks.map((t) => t.s).join('')).toBe('const x = load("a", 42); // note');
+    expect(highlightLine('echo hi # c', 'sh').at(-1)).toEqual({ k: 'com', s: '# c' });
+    expect(highlightLine('color: #fff;', 'css').some((t) => t.k === 'com')).toBe(false);
+    expect(langOf('src/App.TSX')).toBe('tsx');
+    expect(langOf('images/Dockerfile')).toBe('dockerfile');
+  });
+
+  it('parses blocks', () => {
+    const md = [
+      '# Title',
+      '',
+      'Some **bold** text',
+      'next line',
+      '',
+      '- one',
+      '- [x] two',
+      '',
+      '1. first',
+      '2. second',
+      '',
+      '```ts',
+      'const a = 1;',
+      '```',
+      '',
+      '> quoted',
+      '',
+      '| a | b |',
+      '|---|---|',
+      '| 1 | 2 |',
+      '',
+      '---',
+    ].join('\n');
+    expect(parseMarkdown(md)).toEqual([
+      { t: 'h', level: 1, text: 'Title' },
+      { t: 'p', text: 'Some **bold** text\nnext line' },
+      { t: 'list', ordered: false, start: 1, items: ['one', '[x] two'] },
+      { t: 'list', ordered: true, start: 1, items: ['first', 'second'] },
+      { t: 'code', lang: 'ts', text: 'const a = 1;' },
+      { t: 'quote', blocks: [{ t: 'p', text: 'quoted' }] },
+      { t: 'table', head: ['a', 'b'], rows: [['1', '2']] },
+      { t: 'hr' },
+    ]);
+  });
+
+  it('inline tokens; unsafe links stay text', () => {
+    expect(parseInline('a `x` **b** *c* [d](https://e.dev) see https://f.dev/x.')).toEqual([
+      { t: 'text', text: 'a ' },
+      { t: 'code', text: 'x' },
+      { t: 'text', text: ' ' },
+      { t: 'strong', children: [{ t: 'text', text: 'b' }] },
+      { t: 'text', text: ' ' },
+      { t: 'em', children: [{ t: 'text', text: 'c' }] },
+      { t: 'text', text: ' ' },
+      { t: 'link', href: 'https://e.dev', children: [{ t: 'text', text: 'd' }] },
+      { t: 'text', text: ' see ' },
+      { t: 'link', href: 'https://f.dev/x', children: [{ t: 'text', text: 'https://f.dev/x' }] },
+      { t: 'text', text: '.' },
+    ]);
+    expect(parseInline('[x](javascript:alert(1))')).toEqual([{ t: 'text', text: 'x)' }]);
+    expect(safeHref('data:text/html,hi')).toBeNull();
+    expect(safeHref('mailto:a@b.c')).toBe('mailto:a@b.c');
+    expect(parseInline('snake_case_name')).toEqual([{ t: 'text', text: 'snake_case_name' }]);
+  });
+});
+
+describe('transcript loader', () => {
+  const page = (items: { seq: number; events?: TranscriptItem['events']; line?: string }[], last: number) => ({
+    items: items.map((i) =>
+      i.line !== undefined ? { seq: i.seq, at: AT, line: i.line } : { seq: i.seq, at: AT, events: i.events! },
+    ),
+    last_seq: last,
+    next_after_seq: null,
+  });
+
+  it('loads pages, then appends live batches that continue the seqs and refetches after a gap', async () => {
+    const calls: string[] = [];
+    let stored = 3;
+    const fetchPage: FetchPage = async (q) => {
+      calls.push(`${q.format}:${q.after_seq}`);
+      if (q.format === 'raw') return page([], stored);
+      const all = [
+        { seq: 1, events: [{ kind: 'text', text: 'a' }] },
+        { seq: 3, events: [{ kind: 'text', text: 'b' }] },
+        { seq: 6, events: [{ kind: 'text', text: 'late' }] },
+      ];
+      return page(
+        all.filter((e) => e.seq > q.after_seq && e.seq <= stored),
+        stored,
+      );
+    };
+    let changes = 0;
+    const loader = new TranscriptLoader(fetchPage, () => changes++, { raw: false });
+    await loader.start();
+    expect(loader.snapshot().items.map((i) => i.seq)).toEqual([1, 3]);
+    expect(loader.snapshot().loading).toBe(false);
+    loader.live([
+      { seq: 3, at: AT, events: [{ kind: 'text', text: 'b' }] },
+      { seq: 4, at: AT, events: [] },
+      { seq: 5, at: AT, events: [{ kind: 'text', text: 'c' }] },
+    ]);
+    expect(loader.snapshot().items.map((i) => i.seq)).toEqual([1, 3, 5]);
+    stored = 7;
+    loader.live([{ seq: 7, at: AT, events: [{ kind: 'text', text: 'd' }] }]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toEqual(['normalized:0', 'normalized:5']);
+    expect(loader.snapshot().items.map((i) => i.seq)).toEqual([1, 3, 5, 6]);
+    expect(changes).toBeGreaterThan(2);
+    loader.stop();
+  });
+
+  it('folds raw pages into facts', async () => {
+    const lines = claudeFixture().lines;
+    const fetchPage: FetchPage = async (q) =>
+      q.format === 'raw'
+        ? page(
+            lines.filter((l) => l.seq > q.after_seq),
+            lines.length,
+          )
+        : page(
+            claudeFixture().items.map((i) => ({ seq: i.seq, events: i.events })),
+            lines.length,
+          );
+    const loader = new TranscriptLoader(fetchPage, () => {});
+    await loader.start();
+    const snap = loader.snapshot();
+    expect(snap.facts.results.size).toBe(1);
+    expect(snap.facts.lastSeq).toBe(lines.length);
+    expect(buildBlocks(snap.items, snap.facts).find((b) => b.type === 'tool')).toHaveProperty('result');
+    loader.stop();
+  });
+});

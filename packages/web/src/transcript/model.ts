@@ -1,0 +1,476 @@
+/**
+ * Transcript model (task 65): turns the normalised transcript of a run (`GET /runs/:id/transcript`, entries of
+ * `AgentEvent`s; live `run.event` batches) into display blocks. Normalised events carry no tool results, ids or
+ * images, so the optional raw provider lines (`format=raw`) are reduced to `RawFacts` — tool call ids per seq,
+ * tool results by id (text, error flag, images), Codex todo lists — and joined in by seq. Pure functions only.
+ */
+import type { AgentUsage } from '@vibem/shared';
+import { diffsOfTool, type DiffFile } from './diff.js';
+
+/** One stored transcript entry in the normalised format. */
+export interface TranscriptItem {
+  seq: number;
+  at: string;
+  events: readonly { kind: string; [k: string]: unknown }[];
+}
+
+export interface ToolImage {
+  mediaType: string;
+  /** base64 payload */
+  data: string;
+}
+
+export interface ToolResult {
+  ok: boolean;
+  text: string;
+  images: ToolImage[];
+  exitCode?: number;
+}
+
+export interface Todo {
+  text: string;
+  status: 'pending' | 'in_progress' | 'completed';
+}
+
+/** What the raw lines add to the normalised events. */
+export interface RawFacts {
+  /** seq → ids of the tool calls of that line, in event order. */
+  callIds: Map<number, string[]>;
+  /** tool call id → result. */
+  results: Map<string, ToolResult>;
+  /** Codex todo lists: id → first seq, time and the latest items. */
+  todoLists: Map<string, { seq: number; at: string; todos: Todo[] }>;
+  /** Highest raw seq folded in. */
+  lastSeq: number;
+}
+
+export function emptyFacts(): RawFacts {
+  return { callIds: new Map(), results: new Map(), todoLists: new Map(), lastSeq: 0 };
+}
+
+export type Block =
+  | { type: 'message'; key: string; seq: number; at: string; text: string }
+  | {
+      type: 'tool';
+      key: string;
+      seq: number;
+      at: string;
+      name: string;
+      /** Display name (`mcp__server__tool` → `server · tool`). */
+      label: string;
+      /** One-line argument summary. */
+      args: string;
+      input: unknown;
+      /** A VibeMachine tool (`vibem` CLI or the vibem MCP server): orange diamond. */
+      vibem: boolean;
+      id?: string;
+      result?: ToolResult;
+      diff?: DiffFile[];
+    }
+  | { type: 'todos'; key: string; seq: number; at: string; todos: Todo[] }
+  | { type: 'usage'; key: string; seq: number; at: string; model: string; usage: AgentUsage }
+  | { type: 'result'; key: string; seq: number; at: string; ok: boolean; summary: string | null }
+  | { type: 'limit'; key: string; seq: number; at: string; message: string; resetAt: string | null; reason: string }
+  | { type: 'error'; key: string; seq: number; at: string; message: string; auth: boolean }
+  | { type: 'owner'; key: string; seq: number; at: string; action: string; text: string; by: string | null }
+  | { type: 'session'; key: string; seq: number; at: string; sessionId: string };
+
+export type BlockType = Block['type'];
+
+type Json = Record<string, unknown>;
+const obj = (v: unknown): Json | null =>
+  v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : null;
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+/** Most characters of a tool result kept in memory (the raw line itself is capped by the node at 256 KiB). */
+export const RESULT_TEXT_MAX = 64 * 1024;
+
+function clip(text: string): string {
+  return text.length > RESULT_TEXT_MAX ? `${text.slice(0, RESULT_TEXT_MAX)}\n… (cut)` : text;
+}
+
+/**
+ * Folds one raw provider line (Claude Code stream-json or Codex `exec --json`) into `facts`. Lines it does not know
+ * are ignored, like the adapters do.
+ */
+export function foldRaw(facts: RawFacts, seq: number, at: string, line: string): void {
+  if (seq > facts.lastSeq) facts.lastSeq = seq;
+  const t = line.trimStart();
+  if (!t.startsWith('{')) return;
+  let ev: Json | null;
+  try {
+    ev = obj(JSON.parse(t));
+  } catch {
+    return;
+  }
+  if (!ev) return;
+  switch (ev.type) {
+    case 'assistant': {
+      const content = obj(ev.message)?.content;
+      if (!Array.isArray(content)) return;
+      const ids = content
+        .map(obj)
+        .filter((c) => c?.type === 'tool_use' && typeof c.name === 'string')
+        .map((c) => str(c!.id));
+      if (ids.length) facts.callIds.set(seq, ids);
+      return;
+    }
+    case 'user': {
+      const content = obj(ev.message)?.content;
+      if (!Array.isArray(content)) return;
+      for (const raw of content) {
+        const c = obj(raw);
+        if (c?.type !== 'tool_result' || typeof c.tool_use_id !== 'string') continue;
+        const texts: string[] = [];
+        const images: ToolImage[] = [];
+        const parts = typeof c.content === 'string' ? [{ type: 'text', text: c.content }] : c.content;
+        if (Array.isArray(parts)) {
+          for (const p of parts.map(obj)) {
+            if (p?.type === 'text') texts.push(str(p.text));
+            else if (p?.type === 'image') {
+              const src = obj(p.source);
+              if (src?.type === 'base64' && typeof src.data === 'string')
+                images.push({ mediaType: str(src.media_type) || 'image/png', data: src.data });
+            }
+          }
+        }
+        facts.results.set(c.tool_use_id, { ok: c.is_error !== true, text: clip(texts.join('\n')), images });
+      }
+      return;
+    }
+    case 'item.started':
+    case 'item.updated':
+    case 'item.completed': {
+      const item = obj(ev.item);
+      const id = str(item?.id);
+      if (!item || !id) return;
+      const started = ev.type === 'item.started';
+      switch (item.type) {
+        case 'command_execution':
+        case 'mcp_tool_call':
+          if (started) facts.callIds.set(seq, [id]);
+          else if (ev.type === 'item.completed') facts.results.set(id, codexResult(item));
+          return;
+        case 'file_change':
+        case 'web_search':
+          if (ev.type === 'item.completed') {
+            facts.callIds.set(seq, [id]);
+            if (item.type === 'file_change')
+              facts.results.set(id, { ok: str(item.status) !== 'failed', text: '', images: [] });
+          }
+          return;
+        case 'todo_list': {
+          const todos = Array.isArray(item.items)
+            ? item.items
+                .map(obj)
+                .flatMap((x): Todo[] =>
+                  x ? [{ text: str(x.text), status: x.completed === true ? 'completed' : 'pending' }] : [],
+                )
+            : [];
+          // The first open item is the one in progress.
+          const first = todos.find((x) => x.status === 'pending');
+          if (first && todos.some((x) => x.status === 'completed')) first.status = 'in_progress';
+          const prev = facts.todoLists.get(id);
+          facts.todoLists.set(id, { seq: prev?.seq ?? seq, at: prev?.at ?? at, todos });
+          return;
+        }
+        default:
+          return;
+      }
+    }
+    default:
+      return;
+  }
+}
+
+function codexResult(item: Json): ToolResult {
+  if (item.type === 'command_execution') {
+    const code = typeof item.exit_code === 'number' ? item.exit_code : undefined;
+    return {
+      ok: str(item.status) !== 'failed' && (code === undefined || code === 0),
+      text: clip(str(item.aggregated_output)),
+      images: [],
+      ...(code !== undefined ? { exitCode: code } : {}),
+    };
+  }
+  const error = obj(item.error);
+  const result = obj(item.result);
+  const texts: string[] = [];
+  const images: ToolImage[] = [];
+  const content = result?.content;
+  if (Array.isArray(content)) {
+    for (const p of content.map(obj)) {
+      if (p?.type === 'text') texts.push(str(p.text));
+      else if (p?.type === 'image' && typeof p.data === 'string')
+        images.push({ mediaType: str(p.mimeType) || str(p.mime_type) || 'image/png', data: p.data });
+    }
+  }
+  if (error) texts.push(str(error.message));
+  return { ok: !error && str(item.status) !== 'failed', text: clip(texts.join('\n')), images };
+}
+
+/** `mcp__playwright__browser_navigate` → `playwright · browser_navigate`. */
+export function toolLabel(name: string): string {
+  const m = /^mcp__(.+?)__(.+)$/.exec(name);
+  return m ? `${m[1]} · ${m[2]}` : name;
+}
+
+function oneLine(s: string, max = 160): string {
+  const t = s.replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
+
+/** The one-line argument summary of a tool call (DESIGN `ToolCallRow`). */
+export function toolArgs(name: string, input: unknown): string {
+  const i = obj(input);
+  if (!i) return input === undefined ? '' : oneLine(String(JSON.stringify(input)));
+  const pick = (...keys: string[]) => {
+    for (const k of keys) {
+      const v = i[k];
+      if (typeof v === 'string' && v.trim()) return v;
+      if (Array.isArray(v) && v.every((x) => typeof x === 'string')) return v.join(' ');
+    }
+    return '';
+  };
+  let s = '';
+  switch (name) {
+    case 'Bash':
+    case 'shell':
+      s = pick('command', 'cmd');
+      break;
+    case 'Read':
+    case 'Write':
+    case 'Edit':
+    case 'MultiEdit':
+    case 'NotebookEdit':
+      s = pick('file_path', 'notebook_path', 'path');
+      break;
+    case 'Grep':
+      s = [pick('pattern'), pick('path', 'glob')].filter(Boolean).join('  in ');
+      break;
+    case 'Glob':
+      s = pick('pattern');
+      break;
+    case 'WebFetch':
+    case 'WebSearch':
+    case 'web_search':
+      s = pick('url', 'query');
+      break;
+    case 'Task':
+    case 'Agent':
+      s = pick('description', 'prompt');
+      break;
+    case 'TodoWrite':
+      s = Array.isArray(i.todos) ? `${i.todos.length} todo${i.todos.length === 1 ? '' : 's'}` : '';
+      break;
+    case 'apply_patch': {
+      const files = diffsOfTool(name, input) ?? [];
+      s = files.map((f) => f.path).join(', ');
+      break;
+    }
+    default:
+      break;
+  }
+  if (!s) {
+    const first = Object.values(i).find((v) => typeof v === 'string' && v.trim());
+    s = typeof first === 'string' ? first : Object.keys(i).length ? JSON.stringify(i) : '';
+  }
+  return oneLine(s);
+}
+
+function isVibem(name: string, input: unknown): boolean {
+  if (/^mcp__vibem(-mcp)?__/.test(name)) return true;
+  if (name === 'Bash' || name === 'shell') return /^\s*(bash -lc ['"])?vibem\s/.test(str(obj(input)?.command));
+  return false;
+}
+
+function todosOf(input: unknown): Todo[] | null {
+  const list = obj(input)?.todos;
+  if (!Array.isArray(list)) return null;
+  return list.map(obj).flatMap((t): Todo[] => {
+    if (!t) return [];
+    const status = str(t.status);
+    return [
+      {
+        text: str(t.content) || str(t.text),
+        status: status === 'completed' || status === 'in_progress' ? status : 'pending',
+      },
+    ];
+  });
+}
+
+/** Display blocks of the transcript, in seq order; raw facts add tool results, ids and Codex todo lists. */
+export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = emptyFacts()): Block[] {
+  const out: Block[] = [];
+  const todoAt = [...facts.todoLists.entries()].sort((a, b) => a[1].seq - b[1].seq);
+  let ti = 0;
+  let lastText = '';
+  const flushTodos = (beforeSeq: number) => {
+    while (ti < todoAt.length && todoAt[ti]![1].seq < beforeSeq) {
+      const [id, t] = todoAt[ti++]!;
+      out.push({ type: 'todos', key: `todo-${id}`, seq: t.seq, at: t.at, todos: t.todos });
+    }
+  };
+  for (const item of items) {
+    flushTodos(item.seq);
+    const ids = facts.callIds.get(item.seq) ?? [];
+    let toolIndex = 0;
+    item.events.forEach((ev, n) => {
+      const key = `${item.seq}:${n}`;
+      const base = { key, seq: item.seq, at: item.at };
+      switch (ev.kind) {
+        case 'text': {
+          const text = str(ev.text);
+          if (text.trim()) out.push({ type: 'message', ...base, text });
+          lastText = text.trim();
+          return;
+        }
+        case 'tool': {
+          const name = str(ev.name) || '?';
+          const id = ids[toolIndex++];
+          const todos = name === 'TodoWrite' ? todosOf(ev.input) : null;
+          if (todos) {
+            out.push({ type: 'todos', ...base, todos });
+            return;
+          }
+          const result = id ? facts.results.get(id) : undefined;
+          const diff = diffsOfTool(name, ev.input);
+          out.push({
+            type: 'tool',
+            ...base,
+            name,
+            label: toolLabel(name),
+            args: toolArgs(name, ev.input),
+            input: ev.input,
+            vibem: isVibem(name, ev.input),
+            ...(id ? { id } : {}),
+            ...(result ? { result } : {}),
+            ...(diff && diff.length ? { diff } : {}),
+          });
+          return;
+        }
+        case 'usage': {
+          const u = obj(ev.usage) ?? {};
+          out.push({
+            type: 'usage',
+            ...base,
+            model: str(ev.model),
+            usage: {
+              input: num(u.input),
+              output: num(u.output),
+              cache_read: num(u.cache_read),
+              cache_write: num(u.cache_write),
+              requests: num(u.requests),
+              ...(typeof u.reasoning === 'number' ? { reasoning: u.reasoning } : {}),
+              ...(typeof u.cost_usd === 'number' ? { cost_usd: u.cost_usd } : {}),
+            },
+          });
+          return;
+        }
+        case 'result': {
+          const summary = typeof ev.summary === 'string' && ev.summary.trim() ? ev.summary : null;
+          // Claude repeats the last message as the result; show it once.
+          const dup = summary !== null && lastText === summary.trim();
+          out.push({ type: 'result', ...base, ok: ev.ok !== false, summary: dup ? null : summary });
+          return;
+        }
+        case 'limit':
+          out.push({
+            type: 'limit',
+            ...base,
+            message: str(ev.message),
+            resetAt: typeof ev.resetAt === 'string' ? ev.resetAt : null,
+            reason: str(ev.reason) || 'usage',
+          });
+          return;
+        case 'error':
+          out.push({ type: 'error', ...base, message: str(ev.message), auth: ev.reason === 'auth' });
+          return;
+        case 'owner':
+          out.push({
+            type: 'owner',
+            ...base,
+            action: str(ev.action) || 'note',
+            text: str(ev.text),
+            by: typeof ev.by === 'string' ? ev.by : null,
+          });
+          return;
+        case 'session':
+          out.push({ type: 'session', ...base, sessionId: str(ev.sessionId) });
+          return;
+        default:
+          return;
+      }
+    });
+  }
+  flushTodos(Number.POSITIVE_INFINITY);
+  return out;
+}
+
+export interface TranscriptStats {
+  messages: number;
+  tools: number;
+  errors: number;
+  input: number;
+  output: number;
+  cache: number;
+  cost: number | null;
+}
+
+/** Counters for the transcript header. */
+export function statsOf(blocks: readonly Block[]): TranscriptStats {
+  const s: TranscriptStats = { messages: 0, tools: 0, errors: 0, input: 0, output: 0, cache: 0, cost: null };
+  for (const b of blocks) {
+    if (b.type === 'message') s.messages++;
+    else if (b.type === 'tool') {
+      s.tools++;
+      if (b.result && !b.result.ok) s.errors++;
+    } else if (b.type === 'error') s.errors++;
+    else if (b.type === 'usage') {
+      s.input += b.usage.input;
+      s.output += b.usage.output;
+      s.cache += b.usage.cache_read + b.usage.cache_write;
+      if (b.usage.cost_usd !== undefined) s.cost = (s.cost ?? 0) + b.usage.cost_usd;
+    }
+  }
+  return s;
+}
+
+/** Short result line of a tool row: `ok · 12 lines`, `exit 1`, `error`. */
+export function resultSummary(r: ToolResult): string {
+  const lines = r.text ? r.text.replace(/\n$/, '').split('\n').length : 0;
+  const parts: string[] = [];
+  if (!r.ok) parts.push(r.exitCode !== undefined ? `exit ${r.exitCode}` : 'error');
+  else parts.push('ok');
+  if (lines) parts.push(`${lines} line${lines === 1 ? '' : 's'}`);
+  if (r.images.length) parts.push(`${r.images.length} image${r.images.length === 1 ? '' : 's'}`);
+  return parts.join(' · ');
+}
+
+/** Rough height of a block before it was measured (px), for the virtual list. */
+export function estimateHeight(b: Block, width = 720): number {
+  const perLine = Math.max(30, Math.floor(width / 7.4));
+  const lines = (text: string) => text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
+  switch (b.type) {
+    case 'message':
+      return 16 + Math.min(lines(b.text), 400) * 19;
+    case 'todos':
+      return 40 + b.todos.length * 22;
+    case 'result':
+      return b.summary ? 44 + Math.min(lines(b.summary), 200) * 19 : 36;
+    case 'owner':
+    case 'limit':
+    case 'error':
+      return 64;
+    default:
+      return 38;
+  }
+}
+
+/** Only the live entries after `lastSeq`, in order (live batches may repeat or overlap the loaded pages). */
+export function appendItems(items: readonly TranscriptItem[], fresh: readonly TranscriptItem[]): TranscriptItem[] {
+  const last = items.length ? items[items.length - 1]!.seq : 0;
+  const add = fresh.filter((e) => e.seq > last && e.events.length > 0).sort((a, b) => a.seq - b.seq);
+  return add.length ? [...items, ...add] : (items as TranscriptItem[]);
+}

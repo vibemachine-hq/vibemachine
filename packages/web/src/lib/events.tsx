@@ -5,7 +5,7 @@
  * loses nothing); when the master asks for a resync, every query is refetched.
  */
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 
 export type LiveState = 'connecting' | 'live' | 'reconnecting';
 
@@ -60,9 +60,40 @@ export function useLiveState(): LiveState {
   return useContext(LiveContext);
 }
 
+/** One message from `/api/v1/events` as a listener sees it (`EventEnvelope`, payload untyped). */
+export interface LiveEvent {
+  seq?: number;
+  type: string;
+  project_id?: string;
+  data?: unknown;
+}
+
+type Listener = (event: LiveEvent) => void;
+
+/** Listeners of raw events (task 65: `run.event` payloads feed the live transcript instead of a refetch). */
+const ListenersContext = createContext<Set<Listener> | null>(null);
+
+/** Calls `handler` with every event of the socket while mounted (no-op outside an `EventsProvider`). */
+export function useEventListener(handler: Listener): void {
+  const listeners = useContext(ListenersContext);
+  const ref = useRef(handler);
+  useEffect(() => {
+    ref.current = handler;
+  });
+  useEffect(() => {
+    if (!listeners) return;
+    const fn: Listener = (e) => ref.current(e);
+    listeners.add(fn);
+    return () => {
+      listeners.delete(fn);
+    };
+  }, [listeners]);
+}
+
 export function EventsProvider({ children, enabled }: { children: ReactNode; enabled: boolean }) {
   const client = useQueryClient();
   const [state, setState] = useState<LiveState>('connecting');
+  const [listeners] = useState(() => new Set<Listener>());
 
   useEffect(() => {
     if (!enabled || typeof WebSocket === 'undefined') return;
@@ -87,6 +118,7 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
           const event = JSON.parse(String(msg.data)) as { seq?: number; type?: string };
           if (typeof event.seq === 'number') lastSeq = event.seq;
           if (typeof event.type !== 'string') return;
+          for (const fn of listeners) fn(event as LiveEvent);
           for (const d of domainsOf(event.type)) pending.add(d);
           flush ??= setTimeout(() => {
             flush = undefined;
@@ -113,7 +145,11 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
       clearTimeout(flush);
       socket?.close();
     };
-  }, [client, enabled]);
+  }, [client, enabled, listeners]);
 
-  return <LiveContext.Provider value={state}>{children}</LiveContext.Provider>;
+  return (
+    <ListenersContext.Provider value={listeners}>
+      <LiveContext.Provider value={state}>{children}</LiveContext.Provider>
+    </ListenersContext.Provider>
+  );
 }

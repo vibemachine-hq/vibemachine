@@ -5,9 +5,13 @@
 // instance's database.
 //
 //   node scripts/seed-ui.mjs <data-dir>        (creates <data-dir>/vibemachine.db, then start the master on it)
-import { mkdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ClaudeCodeAdapter } from '../packages/agent-adapters/dist/claude.js';
+import { CodexAdapter } from '../packages/agent-adapters/dist/codex.js';
 import { createMasterDatabase } from '../packages/master/dist/db/index.js';
+import { FileTranscriptStore } from '../packages/master/dist/transcripts/store.js';
 
 const dir = process.argv[2];
 if (!dir) {
@@ -110,9 +114,34 @@ function run(project, mode, status, minAgo, task, usage) {
   });
   return created;
 }
-run(shop, 'dev', 'running', 34, t1, 48_000);
-run(long, 'test', 'running', 101, t3, 22_000);
-run(music, 'dev', 'succeeded', 240, null, 90_000);
+const shopRun = run(shop, 'dev', 'running', 34, t1, 48_000);
+const longRun = run(long, 'test', 'running', 101, t3, 22_000);
+const musicRun = run(music, 'dev', 'succeeded', 240, null, 90_000);
+
+// Transcripts (task 65): recorded adapter fixtures stored the way the master does (one entry per output line with the
+// adapter's events); the finished run repeats the Claude fixture into a ~5k-entry transcript (virtualisation check).
+const fixtures = join(dirname(fileURLToPath(import.meta.url)), '../packages/agent-adapters/test/fixtures');
+const lines = (file) =>
+  readFileSync(join(fixtures, file), 'utf8')
+    .split('\n')
+    .filter((l) => l.trim());
+const transcripts = new FileTranscriptStore(join(resolve(dir), 'transcripts'));
+function transcript(runId, adapter, rawLines, minAgo) {
+  const entries = rawLines.map((line, i) => ({
+    seq: i + 1,
+    at: iso(minAgo - i / rawLines.length),
+    line,
+    events: adapter.parse(line).slice(0, 64),
+  }));
+  for (let i = 0; i < entries.length; i += 500) transcripts.append(runId, entries.slice(i, i + 500));
+}
+transcript(shopRun.id, new ClaudeCodeAdapter(), lines('claude/tool-call.jsonl'), 34);
+transcript(longRun.id, new CodexAdapter(), lines('codex/tool-call.jsonl'), 101);
+const claudeLines = lines('claude/tool-call.jsonl');
+const many = [];
+while (many.length < 5000) many.push(...claudeLines);
+transcript(musicRun.id, new ClaudeCodeAdapter(), many.slice(0, 5000), 240);
+transcripts.finalize(musicRun.id);
 
 const opts = (...labels) => labels.map((label, i) => ({ key: String.fromCharCode(97 + i), label }));
 r.inbox.create({

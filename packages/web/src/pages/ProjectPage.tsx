@@ -13,6 +13,7 @@ import { EmptyState, Note, StatusPill } from '../ui/kit.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { BoardPage } from './board/BoardPage.js';
 import { MilestonesPage } from './milestones/MilestonesPage.js';
+import { RunPage } from './runs/RunPage.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -41,6 +42,7 @@ export const projectKey = (slug: string) => ['projects', 'one', slug] as const;
 export function ProjectPage() {
   const { slug = '', '*': rest = '' } = useParams();
   const tab = PROJECT_TABS.find((t) => rest.split('/')[0] === t.path) ?? PROJECT_TABS[0];
+  const runId = tab.path === 'runs' ? rest.split('/')[1] : undefined;
   const q = useQuery({
     queryKey: projectKey(slug),
     queryFn: () => api.ops.getProject({ params: { id: slug } }),
@@ -82,6 +84,8 @@ export function ProjectPage() {
         <BoardPage project={project} />
       ) : tab.path === 'milestones' ? (
         <MilestonesPage project={project} />
+      ) : runId ? (
+        <RunPage project={project} runId={runId} />
       ) : (
         <EmptyState title={tab.label}>
           {tab.what} <span className="text-tx3">{`(coming with task ${tab.task})`}</span>

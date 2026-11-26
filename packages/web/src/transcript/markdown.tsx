@@ -1,0 +1,343 @@
+/**
+ * A small, safe markdown renderer for agent messages (task 65; no markdown library in the bundle). Text is parsed
+ * into blocks and inline tokens and rendered as React elements only — never as HTML — so nothing in a message can
+ * inject markup. Supported: paragraphs, headings, lists (flat, `-`/`*`/`+`/`1.`, task boxes), block quotes, rules,
+ * fenced code (highlighted), GFM pipe tables, inline code, bold, italic, links with safe protocols, bare URLs.
+ */
+import type { ReactNode } from 'react';
+import { CodeLines } from './highlight.js';
+
+export type MdBlock =
+  | { t: 'p'; text: string }
+  | { t: 'h'; level: number; text: string }
+  | { t: 'code'; lang: string; text: string }
+  | { t: 'list'; ordered: boolean; start: number; items: string[] }
+  | { t: 'quote'; blocks: MdBlock[] }
+  | { t: 'hr' }
+  | { t: 'table'; head: string[]; rows: string[][] };
+
+export type MdInline =
+  | { t: 'text'; text: string }
+  | { t: 'code'; text: string }
+  | { t: 'strong'; children: MdInline[] }
+  | { t: 'em'; children: MdInline[] }
+  | { t: 'link'; href: string; children: MdInline[] };
+
+const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]*)/;
+const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const BULLET = /^\s{0,3}[-*+]\s+(.*)$/;
+const ORDERED = /^\s{0,3}(\d{1,9})[.)]\s+(.*)$/;
+const RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/;
+const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+
+/** Splits markdown into blocks. */
+export function parseMarkdown(src: string): MdBlock[] {
+  const lines = src.replace(/\r\n?/g, '\n').split('\n');
+  const out: MdBlock[] = [];
+  let i = 0;
+  let para: string[] = [];
+  const flush = () => {
+    if (para.length) out.push({ t: 'p', text: para.join('\n') });
+    para = [];
+  };
+  while (i < lines.length) {
+    const line = lines[i]!;
+    const fence = FENCE.exec(line);
+    if (fence) {
+      flush();
+      const mark = fence[1]!;
+      const body: string[] = [];
+      i++;
+      while (i < lines.length && !lines[i]!.trimStart().startsWith(mark)) body.push(lines[i++]!);
+      i++; // closing fence (or end of text)
+      out.push({ t: 'code', lang: fence[2] ?? '', text: body.join('\n') });
+      continue;
+    }
+    if (!line.trim()) {
+      flush();
+      i++;
+      continue;
+    }
+    const h = HEADING.exec(line);
+    if (h) {
+      flush();
+      out.push({ t: 'h', level: h[1]!.length, text: h[2]! });
+      i++;
+      continue;
+    }
+    if (RULE.test(line)) {
+      flush();
+      out.push({ t: 'hr' });
+      i++;
+      continue;
+    }
+    if (/^\s{0,3}>/.test(line)) {
+      flush();
+      const body: string[] = [];
+      while (i < lines.length && /^\s{0,3}>/.test(lines[i]!)) body.push(lines[i++]!.replace(/^\s{0,3}>\s?/, ''));
+      out.push({ t: 'quote', blocks: parseMarkdown(body.join('\n')) });
+      continue;
+    }
+    if (line.includes('|') && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1]!)) {
+      flush();
+      const head = cells(line);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i]!.includes('|') && lines[i]!.trim()) rows.push(cells(lines[i++]!));
+      out.push({ t: 'table', head, rows });
+      continue;
+    }
+    const bullet = BULLET.exec(line);
+    const ordered = bullet ? null : ORDERED.exec(line);
+    if (bullet || ordered) {
+      flush();
+      const isOrdered = !bullet;
+      const items: string[] = [];
+      const start = ordered ? Number(ordered[1]) : 1;
+      while (i < lines.length) {
+        const l = lines[i]!;
+        const m = isOrdered ? ORDERED.exec(l) : BULLET.exec(l);
+        if (m) {
+          items.push(isOrdered ? m[2]! : m[1]!);
+          i++;
+        } else if (l.trim() && /^\s{2,}/.test(l) && items.length) {
+          // continuation or nested item: kept as text of the current item
+          items[items.length - 1] += `\n${l.trim()}`;
+          i++;
+        } else break;
+      }
+      out.push({ t: 'list', ordered: isOrdered, start, items });
+      continue;
+    }
+    para.push(line);
+    i++;
+  }
+  flush();
+  return out;
+}
+
+function cells(line: string): string[] {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+  return s.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+}
+
+/** Links only to http(s) and mailto; anything else (javascript:, data:, relative paths) stays text. */
+export function safeHref(href: string): string | null {
+  const h = href.trim();
+  return /^(https?:\/\/|mailto:)/i.test(h) ? h : null;
+}
+
+/** Inline tokens of one block's text. */
+export function parseInline(src: string): MdInline[] {
+  const out: MdInline[] = [];
+  let text = '';
+  const push = (node: MdInline) => {
+    if (text) out.push({ t: 'text', text });
+    text = '';
+    out.push(node);
+  };
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i]!;
+    const rest = src.slice(i);
+    if (c === '\\' && i + 1 < src.length && /[\\`*_[\]()#|>-]/.test(src[i + 1]!)) {
+      text += src[i + 1];
+      i += 2;
+      continue;
+    }
+    if (c === '`') {
+      const ticks = /^`+/.exec(rest)![0];
+      const end = src.indexOf(ticks, i + ticks.length);
+      if (end > 0) {
+        push({ t: 'code', text: src.slice(i + ticks.length, end).trim() || src.slice(i + ticks.length, end) });
+        i = end + ticks.length;
+        continue;
+      }
+    }
+    if (c === '[') {
+      const m = /^\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/.exec(rest);
+      if (m) {
+        const href = safeHref(m[2]!);
+        if (href) push({ t: 'link', href, children: parseInline(m[1]!) });
+        else text += m[1];
+        i += m[0].length;
+        continue;
+      }
+    }
+    if ((c === '*' || c === '_') && src[i + 1] === c) {
+      const end = src.indexOf(c + c, i + 2);
+      if (end > i + 2) {
+        push({ t: 'strong', children: parseInline(src.slice(i + 2, end)) });
+        i = end + 2;
+        continue;
+      }
+    }
+    if (c === '*' || (c === '_' && (i === 0 || /\W/.test(src[i - 1]!)))) {
+      const m = c === '*' ? /^\*([^*\s](?:[^*]*[^*\s])?)\*/.exec(rest) : /^_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/.exec(rest);
+      if (m) {
+        push({ t: 'em', children: parseInline(m[1]!) });
+        i += m[0].length;
+        continue;
+      }
+    }
+    if (c === 'h' && (i === 0 || /[\s(]/.test(src[i - 1]!))) {
+      const m = /^https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]/.exec(rest);
+      if (m) {
+        push({ t: 'link', href: m[0], children: [{ t: 'text', text: m[0] }] });
+        i += m[0].length;
+        continue;
+      }
+    }
+    text += c;
+    i++;
+  }
+  if (text) out.push({ t: 'text', text });
+  return out;
+}
+
+function renderInline(nodes: MdInline[]): ReactNode[] {
+  return nodes.map((n, k) => {
+    switch (n.t) {
+      case 'text':
+        return n.text;
+      case 'code':
+        return (
+          <code key={k} className="rounded bg-s3 px-1 py-px font-mono text-[12px] break-words">
+            {n.text}
+          </code>
+        );
+      case 'strong':
+        return (
+          <strong key={k} className="font-semibold">
+            {renderInline(n.children)}
+          </strong>
+        );
+      case 'em':
+        return <em key={k}>{renderInline(n.children)}</em>;
+      case 'link':
+        return (
+          <a key={k} href={n.href} target="_blank" rel="noreferrer noopener" className="text-blue hover:underline">
+            {renderInline(n.children)}
+          </a>
+        );
+    }
+  });
+}
+
+/** Inline markdown of a single line (headings, list items, table cells). */
+export function Inline({ text }: { text: string }) {
+  return <>{renderInline(parseInline(text))}</>;
+}
+
+const HEAD_CLASS = ['', 'text-[16px] font-[650]', 'text-[15px] font-[650]', 'text-[14px] font-semibold'];
+
+function Block({ block }: { block: MdBlock }) {
+  switch (block.t) {
+    case 'p':
+      return (
+        <p className="whitespace-pre-wrap">
+          <Inline text={block.text} />
+        </p>
+      );
+    case 'h': {
+      const cls = HEAD_CLASS[block.level] ?? 'text-[13px] font-semibold';
+      return (
+        <p role="heading" aria-level={block.level} className={`${cls} mt-1`}>
+          <Inline text={block.text} />
+        </p>
+      );
+    }
+    case 'code':
+      return <CodeBlock lang={block.lang} text={block.text} />;
+    case 'list': {
+      const items = block.items.map((item, k) => {
+        const box = /^\[([ xX])\]\s+/.exec(item);
+        return (
+          <li key={k} className="whitespace-pre-wrap">
+            {box ? (
+              <span className="mr-1 font-mono text-tx3" aria-label={box[1] === ' ' ? 'open' : 'done'}>
+                {box[1] === ' ' ? '[ ]' : '[x]'}
+              </span>
+            ) : null}
+            <Inline text={box ? item.slice(box[0].length) : item} />
+          </li>
+        );
+      });
+      return block.ordered ? (
+        <ol start={block.start} className="list-decimal space-y-0.5 pl-5">
+          {items}
+        </ol>
+      ) : (
+        <ul className="list-disc space-y-0.5 pl-5">{items}</ul>
+      );
+    }
+    case 'quote':
+      return (
+        <blockquote className="border-l-2 border-bd pl-3 text-tx2">
+          <MarkdownBlocks blocks={block.blocks} />
+        </blockquote>
+      );
+    case 'hr':
+      return <hr className="border-bd" />;
+    case 'table':
+      return (
+        <div className="max-w-full overflow-x-auto">
+          <table className="border-collapse text-[12px]">
+            <thead>
+              <tr>
+                {block.head.map((c, k) => (
+                  <th key={k} className="border border-bd bg-s2 px-2 py-1 text-left font-semibold">
+                    <Inline text={c} />
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {block.rows.map((r, k) => (
+                <tr key={k}>
+                  {r.map((c, j) => (
+                    <td key={j} className="border border-bd px-2 py-1 align-top">
+                      <Inline text={c} />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+  }
+}
+
+function MarkdownBlocks({ blocks }: { blocks: MdBlock[] }) {
+  return (
+    <>
+      {blocks.map((b, k) => (
+        <Block key={k} block={b} />
+      ))}
+    </>
+  );
+}
+
+/** Fenced code: mono on s2, highlighted, scrolls sideways inside its own box. */
+export function CodeBlock({ lang, text }: { lang: string; text: string }) {
+  return (
+    <div className="min-w-0 overflow-hidden rounded-md border border-bd bg-s2">
+      {lang ? <div className="border-b border-bd px-2 py-0.5 font-mono text-[11px] text-tx3">{lang}</div> : null}
+      <pre className="max-h-[480px] overflow-auto px-2.5 py-2 font-mono text-[12px] leading-[18px]">
+        <CodeLines text={text} lang={lang} />
+      </pre>
+    </div>
+  );
+}
+
+/** Rendered markdown (DESIGN `TranscriptMessage`: 13 px, max 72ch on desktop). */
+export function Markdown({ text, className = '' }: { text: string; className?: string }) {
+  return (
+    <div className={`flex min-w-0 flex-col gap-2 break-words ${className}`}>
+      <MarkdownBlocks blocks={parseMarkdown(text)} />
+    </div>
+  );
+}

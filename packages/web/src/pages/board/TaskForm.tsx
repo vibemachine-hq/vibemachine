@@ -26,6 +26,9 @@ import {
 
 const input =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
+/** Textareas size by `rows` with a floor: the input's fixed (phone) height would collapse them to one line. */
+const textarea =
+  'min-h-24 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 py-2 text-[13px] text-tx placeholder:text-tx3';
 
 function Row({
   label,
@@ -157,7 +160,7 @@ export function TaskFormDialog({
               value={form.description}
               rows={4}
               onChange={(e) => set('description', e.target.value)}
-              className={`${input} h-auto py-2`}
+              className={textarea}
             />
           </Row>
           <Row label="Acceptance" htmlFor={f('acc')} hint="One criterion per line.">
@@ -166,7 +169,7 @@ export function TaskFormDialog({
               value={form.acceptance}
               rows={3}
               onChange={(e) => set('acceptance', e.target.value)}
-              className={`${input} h-auto py-2`}
+              className={textarea}
             />
           </Row>
           <div className="grid grid-cols-3 gap-3 max-md:grid-cols-2">

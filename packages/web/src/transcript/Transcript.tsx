@@ -1,0 +1,645 @@
+/**
+ * Transcript renderer (task 65, DESIGN §4 `TranscriptMessage`, `ToolCallRow`, `DiffBlock`, `SteerEvent`): the
+ * normalised transcript of a run as messages (markdown), collapsible tool calls with their results, diffs, todo
+ * lists, images, usage, limits and errors, owner events. Long transcripts are windowed (`VirtualList`); live runs
+ * stream new entries from the events socket. `RunTranscript` loads by run id; `TranscriptView` renders blocks.
+ */
+import {
+  AlertTriangle,
+  Check,
+  ChevronRight,
+  Circle,
+  CircleCheck,
+  CircleDot,
+  Diamond,
+  Loader2,
+  Lock,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { api, errorMessage } from '../lib/api.js';
+import { useEventListener } from '../lib/events.js';
+import { ago, clock, tokens, usd } from '../ui/format.js';
+import { Chip, Pill } from '../ui/kit.js';
+import { looksLikeDiff, parseUnified, type DiffFile } from './diff.js';
+import { CodeLine, langOf } from './highlight.js';
+import { TranscriptLoader, type FetchPage, type TranscriptSnapshot } from './loader.js';
+import { CodeBlock, Markdown } from './markdown.js';
+import {
+  buildBlocks,
+  estimateHeight,
+  resultSummary,
+  statsOf,
+  type Block,
+  type Todo,
+  type ToolImage,
+  type ToolResult,
+} from './model.js';
+import { VirtualList } from './VirtualList.js';
+
+// ── data ──────────────────────────────────────────────────────────────────
+
+function apiFetch(runId: string): FetchPage {
+  return async (query) =>
+    (await api.ops.getRunTranscript({ params: { id: runId }, query: query as never })) as Awaited<
+      ReturnType<FetchPage>
+    >;
+}
+
+/** The transcript of a run, loaded page by page and kept live from `run.event` while `live`. */
+export function useRunTranscript(runId: string, live: boolean, fetchPage?: FetchPage): TranscriptSnapshot {
+  const [store] = useState(() => {
+    const listeners = new Set<() => void>();
+    const loader = new TranscriptLoader(fetchPage ?? apiFetch(runId), () => listeners.forEach((l) => l()));
+    return { loader, listeners };
+  });
+  const subscribe = useCallback(
+    (fn: () => void) => {
+      store.listeners.add(fn);
+      return () => store.listeners.delete(fn);
+    },
+    [store],
+  );
+  const snap = useSyncExternalStore(
+    subscribe,
+    () => store.loader.snapshot(),
+    () => store.loader.snapshot(),
+  );
+  useEffect(() => {
+    void store.loader.start();
+    return () => store.loader.stop();
+  }, [store]);
+  // When a live run ends, read what arrived after the last batch (final result, usage).
+  useEffect(() => {
+    if (!live) {
+      void store.loader.load('normalized');
+      void store.loader.load('raw');
+    }
+  }, [live, store]);
+  useEventListener((e) => {
+    if (e.type !== 'run.event') return;
+    const data = e.data as { run_id?: string; entries?: unknown } | undefined;
+    if (data?.run_id !== runId || !Array.isArray(data.entries)) return;
+    store.loader.live(data.entries as Parameters<TranscriptLoader['live']>[0]);
+  });
+  return snap;
+}
+
+/** A run's transcript, loaded and live (task 66 embeds it in the run page). */
+export function RunTranscript({ runId, live }: { runId: string; live: boolean }) {
+  const snap = useRunTranscript(runId, live);
+  // `facts` is mutated in place; the snapshot object changes with every update (`factsVersion`).
+  const blocks = useMemo(() => buildBlocks(snap.items, snap.facts), [snap]);
+  return (
+    <TranscriptView
+      blocks={blocks}
+      live={live}
+      loading={snap.loading}
+      error={snap.error ? errorMessage(snap.error) : null}
+    />
+  );
+}
+
+// ── view ──────────────────────────────────────────────────────────────────
+
+export type TranscriptFilter = 'all' | 'messages' | 'tools' | 'problems';
+
+const FILTERS: { id: TranscriptFilter; label: string; match: (b: Block) => boolean }[] = [
+  { id: 'all', label: 'All', match: () => true },
+  {
+    id: 'messages',
+    label: 'Messages',
+    match: (b) => b.type === 'message' || b.type === 'owner' || b.type === 'result',
+  },
+  { id: 'tools', label: 'Tools', match: (b) => b.type === 'tool' || b.type === 'todos' },
+  {
+    id: 'problems',
+    label: 'Problems',
+    match: (b) =>
+      b.type === 'error' ||
+      b.type === 'limit' ||
+      (b.type === 'result' && !b.ok) ||
+      (b.type === 'tool' && b.result !== undefined && !b.result.ok),
+  },
+];
+
+export function TranscriptView({
+  blocks,
+  live = false,
+  loading = false,
+  error = null,
+  defaultExpanded = [],
+}: {
+  blocks: readonly Block[];
+  live?: boolean;
+  loading?: boolean;
+  error?: string | null;
+  /** Keys of tool rows expanded initially (tests, deep links). */
+  defaultExpanded?: readonly string[];
+}) {
+  const [filter, setFilter] = useState<TranscriptFilter>('all');
+  const [expanded, setExpanded] = useState(() => new Set(defaultExpanded));
+  const toggle = useCallback(
+    (key: string) =>
+      setExpanded((s) => {
+        const n = new Set(s);
+        if (n.has(key)) n.delete(key);
+        else n.add(key);
+        return n;
+      }),
+    [],
+  );
+  const counts = useMemo(() => {
+    const c: Record<TranscriptFilter, number> = { all: blocks.length, messages: 0, tools: 0, problems: 0 };
+    for (const b of blocks) for (const f of FILTERS) if (f.id !== 'all' && f.match(b)) c[f.id]++;
+    return c;
+  }, [blocks]);
+  const shown = useMemo(() => {
+    const f = FILTERS.find((x) => x.id === filter)!;
+    return filter === 'all' ? blocks : blocks.filter(f.match);
+  }, [blocks, filter]);
+  const stats = useMemo(() => statsOf(blocks), [blocks]);
+  // Running tool: the last tool call of a live run while it has no result.
+  const lastTool = useMemo(() => {
+    if (!live) return undefined;
+    for (let i = blocks.length - 1; i >= 0; i--) {
+      const b = blocks[i]!;
+      if (b.type === 'tool') return b.result ? undefined : b.key;
+    }
+    return undefined;
+  }, [blocks, live]);
+
+  const keyOf = useCallback((i: number) => shown[i]!.key, [shown]);
+  const estimate = useCallback(
+    (i: number) => {
+      const b = shown[i]!;
+      return expanded.has(b.key) ? estimateHeight(b) + 160 : estimateHeight(b);
+    },
+    [shown, expanded],
+  );
+  const render = useCallback(
+    (i: number) => (
+      <BlockRow
+        block={shown[i]!}
+        open={expanded.has(shown[i]!.key)}
+        onToggle={toggle}
+        running={shown[i]!.key === lastTool}
+      />
+    ),
+    [shown, expanded, toggle, lastTool],
+  );
+
+  return (
+    <section aria-label="Transcript" className="flex min-w-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex min-w-0 gap-1.5 overflow-x-auto max-md:-mx-3 max-md:px-3">
+          {FILTERS.map((f) => (
+            <Chip key={f.id} active={filter === f.id} onClick={() => setFilter(f.id)} count={counts[f.id]}>
+              {f.label}
+            </Chip>
+          ))}
+        </div>
+        <p className="flex flex-wrap items-center gap-x-2 font-mono text-[12px] text-tx3">
+          {live ? (
+            <span className="inline-flex items-center gap-1 text-green">
+              <span className="size-1.5 animate-pulse rounded-full bg-green" aria-hidden="true" /> live
+            </span>
+          ) : null}
+          <span>{`${stats.messages} msg · ${stats.tools} tools`}</span>
+          <span title="input / output tokens (cache read + write)">
+            {`${tokens(stats.input)} in · ${tokens(stats.output)} out · ${tokens(stats.cache)} cache`}
+          </span>
+          {stats.cost !== null ? <span>{usd(stats.cost)}</span> : null}
+        </p>
+      </div>
+      {error ? (
+        <p role="alert" className="rounded-md border border-red/40 px-3 py-2 text-[13px] text-red">
+          {`Transcript could not be loaded: ${error}`}
+        </p>
+      ) : null}
+      {shown.length === 0 ? (
+        <p className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-6 text-center text-[13px] text-tx2">
+          {loading
+            ? 'Loading the transcript…'
+            : filter !== 'all'
+              ? 'Nothing of this kind in the transcript.'
+              : live
+                ? 'The agent has not said anything yet. Its messages and tool calls appear here as they happen.'
+                : 'This run has no transcript.'}
+        </p>
+      ) : (
+        <VirtualList
+          count={shown.length}
+          keyOf={keyOf}
+          estimate={estimate}
+          render={render}
+          follow={live}
+          jumpLabel={live ? 'Jump to latest' : 'Jump to end'}
+        />
+      )}
+      {loading && shown.length > 0 ? <p className="text-[12px] text-tx3">Loading more…</p> : null}
+    </section>
+  );
+}
+
+function BlockRow({
+  block,
+  open,
+  onToggle,
+  running,
+}: {
+  block: Block;
+  open: boolean;
+  onToggle: (key: string) => void;
+  running: boolean;
+}) {
+  switch (block.type) {
+    case 'message':
+      return (
+        <article
+          title={new Date(block.at).toLocaleString()}
+          className="px-1 text-[13px] leading-[1.45] max-md:text-[14px]"
+        >
+          <Markdown text={block.text} className="max-w-[72ch]" />
+        </article>
+      );
+    case 'tool':
+      return <ToolRow block={block} open={open} onToggle={onToggle} running={running} />;
+    case 'todos':
+      return <TodoList todos={block.todos} at={block.at} />;
+    case 'usage':
+      return (
+        <p
+          className="flex flex-wrap gap-x-2 px-1 font-mono text-[11px] text-tx3"
+          title={`cache read ${block.usage.cache_read}, cache write ${block.usage.cache_write}`}
+        >
+          <span>usage</span>
+          <span className="break-all">{block.model}</span>
+          <span>{`${tokens(block.usage.input)} in · ${tokens(block.usage.output)} out`}</span>
+          <span>{`${tokens(block.usage.cache_read + block.usage.cache_write)} cache`}</span>
+          {block.usage.reasoning ? <span>{`${tokens(block.usage.reasoning)} reasoning`}</span> : null}
+          {block.usage.cost_usd !== undefined ? <span>{usd(block.usage.cost_usd)}</span> : null}
+        </p>
+      );
+    case 'result':
+      return (
+        <div className="flex flex-col gap-1.5 border-t border-bd pt-2">
+          <p className="flex items-center gap-2 text-[12px] text-tx2">
+            <Pill tone={block.ok ? 'green' : 'red'}>{block.ok ? 'turn finished' : 'turn failed'}</Pill>
+            <span className="font-mono text-tx3" title={new Date(block.at).toLocaleString()}>
+              {clock(block.at)}
+            </span>
+          </p>
+          {block.summary ? <Markdown text={block.summary} className="max-w-[72ch] px-1 text-[13px]" /> : null}
+        </div>
+      );
+    case 'limit':
+      return (
+        <Notice
+          tone="yellow"
+          icon={<AlertTriangle size={14} />}
+          title={block.reason === 'credits' ? 'Credits exhausted' : 'Usage limit reached'}
+        >
+          <span className="break-words">{block.message}</span>
+          {block.resetAt ? (
+            <span className="font-mono text-tx3" title={new Date(block.resetAt).toLocaleString()}>
+              {` · resets ${clock(block.resetAt)}`}
+            </span>
+          ) : null}
+        </Notice>
+      );
+    case 'error':
+      return (
+        <Notice
+          tone="red"
+          icon={block.auth ? <Lock size={14} /> : <X size={14} />}
+          title={block.auth ? 'Login failed — re-login the account' : 'Error'}
+        >
+          <span className="font-mono text-[12px] break-words whitespace-pre-wrap">{block.message}</span>
+        </Notice>
+      );
+    case 'owner':
+      return (
+        <div
+          className="rounded-md border border-l-[3px] border-ac px-3 py-2"
+          style={{ background: 'color-mix(in srgb, var(--ac) 8%, transparent)' }}
+        >
+          <p className="font-mono text-[11px] text-ac">
+            {`owner · ${block.action}${block.by && block.by !== 'owner' ? ` · ${block.by}` : ''} · `}
+            <span title={new Date(block.at).toLocaleString()}>{clock(block.at)}</span>
+          </p>
+          {block.text ? <p className="mt-0.5 text-[13px] break-words whitespace-pre-wrap">{block.text}</p> : null}
+        </div>
+      );
+    case 'session':
+      return (
+        <p
+          className="px-1 font-mono text-[11px] text-tx3"
+          title={`${block.sessionId} · ${new Date(block.at).toLocaleString()}`}
+        >
+          {`session ${block.sessionId.slice(0, 13)} · started ${ago(block.at)}`}
+        </p>
+      );
+  }
+}
+
+function Notice({
+  tone,
+  icon,
+  title,
+  children,
+}: {
+  tone: 'yellow' | 'red';
+  icon: ReactNode;
+  title: string;
+  children: ReactNode;
+}) {
+  const c = `var(--${tone})`;
+  return (
+    <div
+      className="rounded-md border px-3 py-2 text-[13px]"
+      style={{
+        borderColor: `color-mix(in srgb, ${c} 45%, transparent)`,
+        background: `color-mix(in srgb, ${c} 8%, transparent)`,
+      }}
+    >
+      <p className="flex items-center gap-1.5 font-semibold" style={{ color: c }}>
+        {icon}
+        {title}
+      </p>
+      <p className="mt-0.5 text-tx2">{children}</p>
+    </div>
+  );
+}
+
+function ToolRow({
+  block,
+  open,
+  onToggle,
+  running,
+}: {
+  block: Extract<Block, { type: 'tool' }>;
+  open: boolean;
+  onToggle: (key: string) => void;
+  running: boolean;
+}) {
+  const r = block.result;
+  const add = block.diff?.reduce((n, f) => n + f.add, 0) ?? 0;
+  const del = block.diff?.reduce((n, f) => n + f.del, 0) ?? 0;
+  const icon = block.vibem ? (
+    <Diamond size={13} className="text-ac" fill="currentColor" aria-label="VibeMachine tool" />
+  ) : r ? (
+    r.ok ? (
+      <Check size={14} className="text-green" aria-label="succeeded" />
+    ) : (
+      <X size={14} className="text-red" aria-label="failed" />
+    )
+  ) : running ? (
+    <Loader2 size={14} className="animate-spin text-blue" aria-label="running" />
+  ) : (
+    <Circle size={12} className="text-tx3" aria-hidden="true" />
+  );
+  const panel = `tool-${block.key}`;
+  return (
+    <div className="min-w-0 rounded-md border border-bd bg-s2">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? panel : undefined}
+        onClick={() => onToggle(block.key)}
+        title={new Date(block.at).toLocaleString()}
+        className="flex min-h-9 w-full min-w-0 items-center gap-2 px-2.5 py-1.5 text-left hover:bg-s3 max-md:min-h-11"
+      >
+        <span className="flex w-4 shrink-0 justify-center">{icon}</span>
+        <span className="shrink-0 font-mono text-[12px] font-semibold">{block.label}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-tx2">{block.args}</span>
+        {block.diff ? (
+          <span className="shrink-0 font-mono text-[11px]">
+            <span className="text-green">{`+${add}`}</span> <span className="text-red">{`−${del}`}</span>
+          </span>
+        ) : null}
+        {r ? (
+          <span className={`shrink-0 font-mono text-[11px] max-md:hidden ${r.ok ? 'text-green' : 'text-red'}`}>
+            {resultSummary(r)}
+          </span>
+        ) : null}
+        <ChevronRight
+          size={14}
+          aria-hidden="true"
+          className={`shrink-0 text-tx3 transition-transform ${open ? 'rotate-90' : ''}`}
+        />
+      </button>
+      {open ? (
+        <div id={panel} className="flex min-w-0 flex-col gap-2 border-t border-bd p-2.5">
+          {block.diff ? <DiffBlocks files={block.diff} /> : <ToolInput name={block.name} input={block.input} />}
+          {r ? <ResultView result={r} /> : running ? <p className="text-[12px] text-tx3">Running…</p> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ToolInput({ name, input }: { name: string; input: unknown }) {
+  const command =
+    (name === 'Bash' || name === 'shell') && input && typeof input === 'object'
+      ? (input as { command?: unknown }).command
+      : undefined;
+  if (typeof command === 'string') return <CodeBlock lang="sh" text={command} />;
+  if (Array.isArray(command)) return <CodeBlock lang="sh" text={command.map(String).join(' ')} />;
+  if (input === undefined) return null;
+  return <CodeBlock lang="json" text={JSON.stringify(input, null, 2) ?? ''} />;
+}
+
+/** Result text shown before "Show all". */
+const RESULT_PREVIEW = 4000;
+
+function ResultView({ result }: { result: ToolResult }) {
+  const [all, setAll] = useState(false);
+  const diff = useMemo(() => (looksLikeDiff(result.text) ? parseUnified(result.text) : null), [result.text]);
+  const long = result.text.length > RESULT_PREVIEW;
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <p
+        className={`font-mono text-[11px] ${result.ok ? 'text-tx3' : 'text-red'}`}
+      >{`result · ${resultSummary(result)}`}</p>
+      {diff && diff.length ? (
+        <DiffBlocks files={diff} />
+      ) : result.text ? (
+        <>
+          <pre
+            className={`max-h-[420px] overflow-auto rounded-md px-2.5 py-2 font-mono text-[12px] leading-[18px] whitespace-pre-wrap break-words ${
+              result.ok ? '' : 'border border-red/40'
+            }`}
+            style={{ background: '#0B0D10', color: '#D7DBE0' }}
+          >
+            {all || !long ? result.text : `${result.text.slice(0, RESULT_PREVIEW)}…`}
+          </pre>
+          {long ? (
+            <button
+              type="button"
+              onClick={() => setAll((a) => !a)}
+              className="self-start text-[12px] text-blue hover:underline"
+            >
+              {all ? 'Show less' : `Show all (${tokens(result.text.length)} chars)`}
+            </button>
+          ) : null}
+        </>
+      ) : null}
+      {result.images.length ? (
+        <div className="flex flex-wrap gap-2">
+          {result.images.map((img, k) => (
+            <ResultImage key={k} image={img} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Raster images only; the payload must be base64 (no markup can get in through a data URL). */
+export function imageSrc(img: ToolImage): string | null {
+  if (!/^image\/(png|jpeg|jpg|gif|webp)$/.test(img.mediaType)) return null;
+  if (!img.data || /[^A-Za-z0-9+/=\s]/.test(img.data)) return null;
+  return `data:${img.mediaType};base64,${img.data.replace(/\s/g, '')}`;
+}
+
+function ResultImage({ image }: { image: ToolImage }) {
+  const src = imageSrc(image);
+  if (!src) return <span className="font-mono text-[11px] text-tx3">{`[${image.mediaType} not shown]`}</span>;
+  return (
+    <a href={src} target="_blank" rel="noreferrer" className="block max-w-full">
+      <img
+        src={src}
+        alt="Tool result"
+        loading="lazy"
+        className="max-h-[320px] max-w-full rounded-md border border-bd bg-[repeating-conic-gradient(var(--s3)_0_25%,transparent_0_50%)] bg-[length:16px_16px] object-contain"
+      />
+    </a>
+  );
+}
+
+/** Lines of one file shown before "Show all". */
+const DIFF_PREVIEW = 300;
+
+export function DiffBlocks({ files }: { files: readonly DiffFile[] }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      {files.map((f, k) => (
+        <DiffFileView key={`${f.path}-${k}`} file={f} />
+      ))}
+    </div>
+  );
+}
+
+const STATUS_TONE = { A: 'green', M: 'teal', D: 'red' } as const;
+
+function DiffFileView({ file }: { file: DiffFile }) {
+  const [open, setOpen] = useState(true);
+  const [all, setAll] = useState(false);
+  const lang = langOf(file.path);
+  const lines = all ? file.lines : file.lines.slice(0, DIFF_PREVIEW);
+  return (
+    <div className="min-w-0 overflow-hidden rounded-md border border-bd bg-s1">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex min-h-8 w-full min-w-0 items-center gap-2 border-b border-bd px-2 py-1 text-left hover:bg-s2 max-md:min-h-10"
+      >
+        <ChevronRight
+          size={13}
+          aria-hidden="true"
+          className={`shrink-0 text-tx3 transition-transform ${open ? 'rotate-90' : ''}`}
+        />
+        <Pill tone={STATUS_TONE[file.status]} mono>
+          {file.status}
+        </Pill>
+        <span className="min-w-0 flex-1 truncate font-mono text-[12px]" title={file.path}>
+          {file.path || '(unnamed)'}
+        </span>
+        <span className="shrink-0 font-mono text-[11px]">
+          <span className="text-green">{`+${file.add}`}</span> <span className="text-red">{`−${file.del}`}</span>
+        </span>
+      </button>
+      {open ? (
+        file.lines.length === 0 ? (
+          <p className="px-2.5 py-1.5 text-[12px] text-tx3">No line changes recorded.</p>
+        ) : (
+          <div className="max-h-[520px] overflow-auto">
+            <pre className="min-w-max py-1 font-mono text-[12px] leading-[18px]">
+              {lines.map((l, k) => (
+                <div
+                  key={k}
+                  className={`px-2.5 ${l.k === 'hunk' ? 'text-tx3' : ''}`}
+                  style={
+                    l.k === 'add'
+                      ? { background: 'color-mix(in srgb, var(--green) 12%, transparent)' }
+                      : l.k === 'del'
+                        ? { background: 'color-mix(in srgb, var(--red) 12%, transparent)' }
+                        : undefined
+                  }
+                >
+                  <span
+                    aria-hidden={l.k === 'ctx' || l.k === 'hunk'}
+                    className={`inline-block w-4 select-none ${l.k === 'add' ? 'text-green' : l.k === 'del' ? 'text-red' : 'text-tx3'}`}
+                  >
+                    {l.k === 'add' ? '+' : l.k === 'del' ? '-' : ' '}
+                  </span>
+                  {l.k === 'hunk' ? l.s : <CodeLine line={l.s} lang={lang} />}
+                </div>
+              ))}
+            </pre>
+            {file.lines.length > DIFF_PREVIEW ? (
+              <button
+                type="button"
+                onClick={() => setAll((a) => !a)}
+                className="m-2 text-[12px] text-blue hover:underline"
+              >
+                {all ? 'Show less' : `Show all ${file.lines.length} lines`}
+              </button>
+            ) : null}
+          </div>
+        )
+      ) : null}
+    </div>
+  );
+}
+
+function TodoList({ todos, at }: { todos: readonly Todo[]; at: string }) {
+  const done = todos.filter((t) => t.status === 'completed').length;
+  return (
+    <div className="rounded-md border border-bd bg-s1 px-3 py-2">
+      <p className="mb-1 flex items-center gap-2 text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">
+        Todos <span className="font-mono tracking-normal normal-case">{`${done}/${todos.length} done`}</span>
+        <span
+          className="ml-auto font-mono font-normal tracking-normal normal-case"
+          title={new Date(at).toLocaleString()}
+        >
+          {clock(at)}
+        </span>
+      </p>
+      <ul className="flex flex-col gap-0.5">
+        {todos.map((t, k) => (
+          <li key={k} className="flex items-start gap-2 text-[13px]">
+            <span className="mt-0.5 shrink-0">
+              {t.status === 'completed' ? (
+                <CircleCheck size={14} className="text-green" aria-label="done" />
+              ) : t.status === 'in_progress' ? (
+                <CircleDot size={14} className="text-blue" aria-label="in progress" />
+              ) : (
+                <Circle size={14} className="text-tx3" aria-label="open" />
+              )}
+            </span>
+            <span
+              className={
+                t.status === 'completed' ? 'text-tx3 line-through' : t.status === 'in_progress' ? 'font-semibold' : ''
+              }
+            >
+              {t.text}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
