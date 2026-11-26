@@ -151,6 +151,23 @@ describe('gated actions (task 53)', () => {
     });
   });
 
+  it('an approval still open when the requesting run ends says nobody waits any more (task 314)', async () => {
+    const item = (await ask('deploy')).body;
+    const stopped = await call('POST', `/runs/${item.run_id}/stop`, { reason: 'done' });
+    expect(stopped.status, JSON.stringify(stopped.body)).toBeLessThan(300);
+    const end = Date.now() + 2000;
+    let after = (await call<InboxItem>('GET', `/inbox/${item.id}`)).body;
+    while (after.thread.length === 0 && Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 20));
+      after = (await call<InboxItem>('GET', `/inbox/${item.id}`)).body;
+    }
+    expect(after.status).toBe('open');
+    expect(after.thread.at(-1)).toMatchObject({
+      by: 'system',
+      text: `The requesting run ${item.run_id} ended; no agent waits for this answer any more. Approve or reject only to record the decision.`,
+    });
+  });
+
   it('rejection runs nothing; a failing hook fails the job and says so on the item', async () => {
     await call('PATCH', '/projects/shop/config', { gate_hooks: { deploy: { webhook: hookUrl } } });
     const rejected = (await ask('deploy')).body;

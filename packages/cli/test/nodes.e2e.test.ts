@@ -76,7 +76,7 @@ describe('vibem node', () => {
       ]);
       expect(set.code, set.err.join('\n')).toBe(0);
       expect(set.out[0]).toBe(
-        'pi-5: allocatable cpus 3, memory 5120 MB, pids 8192; per-run max cpus 3, memory 3072 MB',
+        'pi-5: max runs 1; allocatable cpus 3, memory 5120 MB, pids 8192; per-run max cpus 3, memory 3072 MB',
       );
       const tooBig = await vibem(['node', 'set', 'pi-5', '--per-run-max', 'memory_mb=9000']);
       expect(tooBig.code).toBe(1);
@@ -93,6 +93,12 @@ describe('vibem node', () => {
         expect(bad.err.join('\n')).not.toMatch(/disk_gb, pids/);
       }
       expect((await vibem(['node', 'set', 'pi-5', '--allocatable', 'pids=4096'])).code).toBe(0);
+      // Task 314: capacity.max_runs from the CLI, shown readably.
+      expect((await vibem(['node', 'set', 'pi-5', '--max-runs', '2'])).out[0]).toMatch(/^pi-5: max runs 2;/);
+      expect((await vibem(['node', 'show', 'pi-5'])).out).toContainEqual(
+        expect.stringMatching(/^capacity: max 2 runs, min free RAM \d+ MB, max \d+ °C$/),
+      );
+      expect((await vibem(['node', 'set', 'pi-5', '--max-runs', '-1'])).code).toBe(2);
       expect((await vibem(['node', 'set', 'pi-5'])).code).toBe(2);
       const json = await vibem(['node', 'ls', '--json']);
       expect((JSON.parse(json.out.join('\n')) as { items: { name: string }[] }).items[0]?.name).toBe('pi-5');

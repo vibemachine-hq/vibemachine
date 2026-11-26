@@ -45,6 +45,7 @@ describe('renderHarness (task 142)', () => {
       ['dev', { max_tasks: 2 }, /finish when it has nothing for you or after 2 tasks in this run\./],
       ['dev', { subagents: 0 }, /## Subagents\nDo not use subagents\./],
       ['dev', { subagents: 3 }, /You may run up to 3 subagents in parallel/],
+      ['dev', { subagents: 1 }, /You may run up to 1 subagent in parallel/],
       [
         'dev',
         { forbid: ['docker', 'real_provider_calls'] },
@@ -116,6 +117,13 @@ describe('effectiveHarness (task 142)', () => {
     const h = effectiveHarness(mdb.repos, p, 'dev');
     expect(h.text).toContain('## Additional instructions (global)\nGlobal rule.');
     expect(h.text).toContain('## Additional instructions (project)\nProject rule.');
+    // Each additional-instructions block names its own layer (task 314).
+    expect(h.blocks.find((b) => b.id === 'extra.global')?.sources).toEqual([
+      { path: 'prompt_builder.extra', source: 'global' },
+    ]);
+    expect(h.blocks.find((b) => b.id === 'extra.project')?.sources).toEqual([
+      { path: 'prompt_builder.extra', source: 'project' },
+    ]);
     expect(h.blocks.find((b) => b.id === 'dev.steps')?.sources).toEqual([
       { path: 'prompt_builder.dev.targeted_tests', source: 'default' },
       { path: 'prompt_builder.dev.full_gate', source: 'global' },

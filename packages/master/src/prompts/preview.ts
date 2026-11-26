@@ -58,6 +58,10 @@ export function effectiveHarness(repos: Repos, project: Project | null, mode: Bu
       id: b.id,
       tokens: estimateTokens(b.text),
       sources: b.options.map((path) => {
+        // Both additional-instruction blocks read `prompt_builder.extra`: each comes from its own layer (task 314).
+        if (b.id === 'extra.global' || b.id === 'extra.project') {
+          return { path, source: b.id === 'extra.global' ? ('global' as const) : ('project' as const) };
+        }
         const e = explainOf.get(path);
         return { path, source: e?.source ?? 'default' };
       }),

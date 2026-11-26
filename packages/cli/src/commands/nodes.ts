@@ -90,7 +90,10 @@ export const nodeCommands: Command[] = [
           ['version', n.version],
           ['labels', Object.entries(n.labels).map(([k, v]) => `${k}=${v}`)],
           ['taints', n.taints],
-          ['capacity', n.capacity],
+          [
+            'capacity',
+            `max ${n.capacity.max_runs} run${n.capacity.max_runs === 1 ? '' : 's'}, min free RAM ${n.capacity.min_free_ram_mb} MB, max ${n.capacity.max_temp_c} °C`,
+          ],
           ['last heartbeat', hb?.at ? `${hb.at} (${age(hb.at)})` : 'none'],
           ['cpu', hb?.cpu !== undefined ? `${hb.cpu}%` : undefined],
           ['load', hb?.load?.join(' ')],
@@ -165,6 +168,7 @@ export const nodeCommands: Command[] = [
       },
       reserve: { type: 'string', value: '<k=v,…>', description: 'kept for the host: cpus, memory_mb, disk_gb' },
       'per-run-max': { type: 'string', value: '<k=v,…>', description: 'ceiling per run: cpus, memory_mb, disk_gb' },
+      'max-runs': { type: 'string', value: '<n>', description: 'runs at once on this node (capacity.max_runs)' },
       label: {
         type: 'string',
         multiple: true,
@@ -188,6 +192,8 @@ export const nodeCommands: Command[] = [
       if (reserve) resources.reserve = reserve;
       if (perRun) resources.limits_per_run_max = perRun;
       if (Object.keys(resources).length) body.resources = resources;
+      const maxRuns = ctx.int('max-runs', { min: 0, max: 1000 });
+      if (maxRuns !== undefined) body.capacity = { max_runs: maxRuns };
       const labels = ctx.strs('label');
       if (labels.length) {
         body.labels = Object.fromEntries(
@@ -205,7 +211,7 @@ export const nodeCommands: Command[] = [
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const n = await ctx.call('patchNode', { params: { id: ctx.arg('node') as string }, body: body as never });
       ctx.print(n, () => [
-        `${n.name}: allocatable ${amounts(n.effective_resources.allocatable)}; per-run max ${amounts(n.effective_resources.limits_per_run_max)}`,
+        `${n.name}: max runs ${n.capacity.max_runs}; allocatable ${amounts(n.effective_resources.allocatable)}; per-run max ${amounts(n.effective_resources.limits_per_run_max)}`,
         ...n.effective_resources.warnings.map((w) => `warning: ${w}`),
       ]);
     },

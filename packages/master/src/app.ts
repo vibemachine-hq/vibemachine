@@ -343,7 +343,12 @@ export async function buildApp({
       }),
     );
     if (bus) {
-      const gateHooks = new GateHooks({ repos: db.repos, jobs });
+      const gateHooks = new GateHooks({
+        repos: db.repos,
+        jobs,
+        // After the publishing transaction: the note is an event of its own.
+        note: (item, text) => queueMicrotask(() => void inboxService?.message(item, text, 'system')),
+      });
       const off = bus.subscribe((event) => gateHooks.onEvent(event));
       app.addHook('onClose', async () => void off());
     }

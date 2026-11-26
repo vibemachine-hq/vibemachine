@@ -215,7 +215,7 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
       text:
         o.dev.subagents === 0
           ? '## Subagents\nDo not use subagents.'
-          : `## Subagents\nYou may run up to ${o.dev.subagents} subagents in parallel for independent work (research, reviews,\ndisjoint files); you review, merge and commit their results.`,
+          : `## Subagents\nYou may run up to ${o.dev.subagents === 1 ? '1 subagent' : `${o.dev.subagents} subagents`} in parallel for independent work (research, reviews,\ndisjoint files); you review, merge and commit their results.`,
       options: ['prompt_builder.dev.subagents'],
     });
   }

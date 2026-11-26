@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { NodeAgent, type WebSocketLike } from './agent.js';
+import { NodeAgent, SESSION_PUBLIC_ENV, type WebSocketLike } from './agent.js';
 
 /** A socket that never opens; the test drives its events. */
 class FakeSocket implements WebSocketLike {
@@ -97,5 +97,16 @@ describe('NodeAgent connect failures (task 30)', () => {
     vi.advanceTimersByTime(100);
     expect(sockets).toHaveLength(2);
     agent.stop();
+  });
+});
+
+describe('SESSION_PUBLIC_ENV (tasks 273, 314)', () => {
+  it('keeps identities and git provider addresses readable, never credentials', () => {
+    for (const k of ['VIBEM_RUN_ID', 'VIBEM_PROJECT', 'VIBEM_GIT_ORIGIN', 'VIBEM_GITEA_URL', 'GITEA_HOST']) {
+      expect(SESSION_PUBLIC_ENV.has(k)).toBe(true);
+    }
+    for (const k of ['VIBEM_TOKEN', 'VIBEM_GIT_TOKEN', 'GITEA_ACCESS_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']) {
+      expect(SESSION_PUBLIC_ENV.has(k)).toBe(false);
+    }
   });
 });

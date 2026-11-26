@@ -37,10 +37,34 @@ function hookOf(repos: Repos, projectId: string, gate: string) {
 /** Queues the gate's hook job when the owner approves a gated action that has one. */
 export class GateHooks {
   constructor(
-    private readonly opts: { repos: Repos; jobs: Pick<JobService, 'enqueue'>; log?: (msg: string) => void },
+    private readonly opts: {
+      repos: Repos;
+      jobs: Pick<JobService, 'enqueue'>;
+      log?: (msg: string) => void;
+      /** Thread note on an item (system); used when the requesting run ended before the answer (task 314). */
+      note?: (item: InboxItem, text: string) => void;
+    },
   ) {}
 
   onEvent(event: Pick<EventEnvelope, 'type' | 'data'>): void {
+    const runId = event.type === 'run.ended' ? (event.data as { run?: { id?: unknown } }).run?.id : undefined;
+    if (typeof runId === 'string' && this.opts.note) {
+      // `approve-request` waits only while its run lives: say so on approvals still open when the run ended.
+      const open = this.opts.repos.inbox
+        .list({ status: 'open', type: 'approval' })
+        .filter((i) => i.run_id === runId && i.gate !== null);
+      for (const item of open) {
+        const hook = item.project_id && item.gate ? hookOf(this.opts.repos, item.project_id, item.gate) : null;
+        this.opts.note(
+          item,
+          `The requesting run ${runId} ended; no agent waits for this answer any more.` +
+            (hook
+              ? ` Approving still calls the ${item.gate} hook.`
+              : ' Approve or reject only to record the decision.'),
+        );
+      }
+      return;
+    }
     if (event.type !== 'inbox.answered') return;
     const item = event.data as Partial<InboxItem>;
     if (item.type !== 'approval' || typeof item.gate !== 'string' || typeof item.project_id !== 'string') return;

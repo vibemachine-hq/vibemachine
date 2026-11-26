@@ -61,6 +61,9 @@ export const SESSION_PUBLIC_ENV: ReadonlySet<string> = new Set([
   'VIBEM_PROJECT',
   'VIBEM_GIT_USER',
   'VIBEM_GIT_ORIGIN',
+  // Git provider base URLs for MCP servers (task 314): addresses, not credentials.
+  'VIBEM_GITEA_URL',
+  'GITEA_HOST',
 ]);
 
 export type AgentState = 'idle' | 'connecting' | 'connected' | 'waiting' | 'incompatible' | 'stopped';
