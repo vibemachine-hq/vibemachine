@@ -274,15 +274,14 @@ describe('docker actions over the node channel (task 233)', () => {
     expect(proj.containers.find((c) => c.id === 'aaaa1111')?.orphan?.reason).toBe('run_ended');
   });
 
-  it('a node of protocol N-1 keeps Docker actions (4) and MCP installs (9) but gets no log follow or inventory refresh (10)', async () => {
+  it('a node of protocol N-1 keeps Docker actions (4) and log follow (10) but gets no Nix packages (11)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    expect(PROTOCOL_VERSION - 1).toBe(9);
+    expect(PROTOCOL_VERSION - 1).toBe(10);
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);
-    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(9);
-    const follow = await t.call('GET', '/nodes/pi/containers/vibem-run-1/logs?follow=true');
-    expect(follow.status).toBe(409);
-    expect(follow.body).toMatchObject({ error: { details: { reason: 'node_outdated' } } });
-    // The prune job plans from the last report instead.
-    expect(await t.app.nodes!.refreshInventory(t.nodeId, 1000)).toBe(false);
+    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(10);
+    await expect(t.app.nodes!.packages('pi', { type: 'packages.list' })).rejects.toMatchObject({
+      statusCode: 409,
+      details: { reason: 'node_outdated' },
+    });
   });
 });

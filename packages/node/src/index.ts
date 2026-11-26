@@ -164,3 +164,15 @@ export {
   type LoginOutcome,
   type LoginPrompt,
 } from './login.js';
+export {
+  containerNixRunner,
+  NIX_VERSION,
+  NixError,
+  NixManager,
+  nixSessionPaths,
+  type NixConvergeResult,
+  type NixPackage,
+  type NixProfileSpec,
+  type NixProfileState,
+  type NixRunner,
+} from './nix.js';

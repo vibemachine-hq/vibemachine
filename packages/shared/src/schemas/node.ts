@@ -47,6 +47,8 @@ export const NodeHeartbeat = named(
         images_mb: z.number(),
         caches_mb: z.number(),
         workspaces_mb: z.number(),
+        /** The node's Nix store (packages, task 297); absent from older nodes. */
+        nix_mb: z.number().optional(),
         total_mb: z.number(),
       })
       .optional(),
@@ -323,7 +325,14 @@ export type NodePatch = z.input<typeof NodePatch>;
 
 // ── Disk GC (task 132) ────────────────────────────────────────────────────
 
-export const DISK_GC_STEPS = ['dangling_image', 'old_run_image', 'inactive_cache', 'archived_workspace'] as const;
+/** `nix_store` (task 297): unreferenced Nix store paths and old profile generations, collected first. */
+export const DISK_GC_STEPS = [
+  'nix_store',
+  'dangling_image',
+  'old_run_image',
+  'inactive_cache',
+  'archived_workspace',
+] as const;
 
 /** `POST /nodes/:id/gc` */
 export const NodeDiskGcRequest = named(

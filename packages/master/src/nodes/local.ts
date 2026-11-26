@@ -20,6 +20,7 @@ import {
   type MetricsProbe,
   type NodeAgentOptions,
   type NodeDataDir,
+  type NixRunner,
   type RunExecutorOptions,
   type ToolInstaller,
   type ToolRegistry,
@@ -66,6 +67,8 @@ export interface LocalNodeOptions {
   toolInstaller?: ToolInstaller;
   /** Format-drift calls after tool updates (tests: a fake, task 217). */
   conformanceRunner?: ConformanceRunner;
+  /** Nix writes (tests: a fake, task 297). */
+  nixRunner?: NixRunner;
   initialBackoffMs?: number;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
   onState?: (state: AgentState) => void;
@@ -111,6 +114,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     ...(opts.toolRegistry ? { toolRegistry: opts.toolRegistry } : {}),
     ...(opts.toolInstaller ? { toolInstaller: opts.toolInstaller } : {}),
     ...(opts.conformanceRunner ? { conformanceRunner: opts.conformanceRunner } : {}),
+    ...(opts.nixRunner ? { nixRunner: opts.nixRunner } : {}),
   });
   const agent = new NodeAgent({
     master: opts.url,

@@ -136,6 +136,35 @@ describe('disk accounting (task 132)', () => {
     expect(idle).toMatchObject({ items: [], over_target: false, before_mb: 1211, after_mb: 1211 });
   });
 
+  it('the Nix store counts toward the total; its unreferenced paths are collected first (task 297)', async () => {
+    const tree = { '/d/nix/store/a': 500, '/d/cache/P9/x': 100 };
+    const fs = fakeFs(tree);
+    const docker = fakeDocker([img('sha256:d', 'P1', [], 100, 1)]);
+    const nixLayout = {
+      ...layout,
+      nix: '/d/nix',
+      nixGc: async () => {
+        tree['/d/nix/store/a'] = 200;
+        return { freed_mb: 300 };
+      },
+    };
+    expect(await measureDisk(nixLayout, fs, docker)).toMatchObject({ nix_mb: 500, total_mb: 700 });
+    // A dry run cannot know what Nix would free: not listed.
+    const plan = await runDiskGc(nixLayout, fs, docker, {
+      target_mb: 450,
+      projects: [],
+      active_runs: [],
+      dry_run: true,
+    });
+    expect(plan.items.map((i) => i.step)).not.toContain('nix_store');
+    const r = await runDiskGc(nixLayout, fs, docker, { target_mb: 450, projects: [], active_runs: [] });
+    expect(r.items).toEqual([
+      { step: 'nix_store', target: '/d/nix', label: 'unreferenced Nix store paths', freed_mb: 300 },
+    ]);
+    expect(r).toMatchObject({ before_mb: 700, after_mb: 400, over_target: false });
+    expect(docker.removed).toEqual([]);
+  });
+
   it('records a failed removal without counting it as freed', async () => {
     const fs = fakeFs({});
     const docker = fakeDocker([img('sha256:d', 'P1', [], 100, 1)]);

@@ -61,6 +61,10 @@ export interface DiskLayout {
   cache: string;
   /** Workspace root of the {@link WorkspaceManager}: `<slug>/mirrors`, `<slug>/sessions/<run id>`. */
   workspaces: string;
+  /** `<data dir>/nix`: the Nix store of packages (task 297); counted in the total. */
+  nix?: string;
+  /** Collects unreferenced Nix store paths (NixManager.gc); the GC's first step when given. */
+  nixGc?: () => Promise<{ freed_mb: number }>;
 }
 
 /** What the node reports in its heartbeat (`disk_usage`, `run_disk_mb`). */
@@ -69,7 +73,9 @@ export interface DiskReport {
   images_mb: number;
   caches_mb: number;
   workspaces_mb: number;
-  /** images + caches + workspaces + run writable layers. */
+  /** The Nix store (absent when the layout has none). */
+  nix_mb?: number;
+  /** images + caches + workspaces + Nix store + run writable layers. */
   total_mb: number;
   /** Per run: session directory + container writable layer. */
   runs: Record<string, number>;
@@ -89,11 +95,12 @@ export async function measureDisk(
   docker: DiskDocker,
   now: () => Date = () => new Date(),
 ): Promise<DiskReport> {
-  const [images, containers, caches, workspaces] = await Promise.all([
+  const [images, containers, caches, workspaces, nix] = await Promise.all([
     docker.images().catch(() => [] as DiskImage[]),
     docker.containers().catch(() => [] as DiskContainer[]),
     fs.du(layout.cache),
     fs.du(layout.workspaces),
+    layout.nix ? fs.du(layout.nix) : Promise.resolve(0),
   ]);
   const imageBytes = images.filter(isVibemImage).reduce((s, i) => s + i.size, 0);
   const runs: Record<string, number> = {};
@@ -113,7 +120,8 @@ export async function measureDisk(
     images_mb: toMb(imageBytes),
     caches_mb: toMb(caches),
     workspaces_mb: toMb(workspaces),
-    total_mb: toMb(imageBytes + caches + workspaces + layers),
+    ...(layout.nix ? { nix_mb: toMb(nix) } : {}),
+    total_mb: toMb(imageBytes + caches + workspaces + nix + layers),
     runs: Object.fromEntries(Object.entries(runs).map(([k, v]) => [k, toMb(v)])),
   };
 }
@@ -131,8 +139,14 @@ export interface GcInput {
   dry_run?: boolean;
 }
 
-export type GcStep = 'dangling_image' | 'old_run_image' | 'inactive_cache' | 'archived_workspace';
-export const GC_ORDER: readonly GcStep[] = ['dangling_image', 'old_run_image', 'inactive_cache', 'archived_workspace'];
+export type GcStep = 'nix_store' | 'dangling_image' | 'old_run_image' | 'inactive_cache' | 'archived_workspace';
+export const GC_ORDER: readonly GcStep[] = [
+  'nix_store',
+  'dangling_image',
+  'old_run_image',
+  'inactive_cache',
+  'archived_workspace',
+];
 
 export interface GcItem {
   step: GcStep;
@@ -218,6 +232,18 @@ export async function runDiskGc(layout: DiskLayout, fs: DiskFs, docker: DiskDock
   const before = (await measureDisk(layout, fs, docker)).total_mb;
   let total = before;
   const items: GcItem[] = [];
+  // Unreferenced Nix store paths go first: nothing uses them (profiles are GC roots). Unknown until collected, so a
+  // dry run does not list them.
+  if (total > input.target_mb && layout.nixGc && layout.nix && !input.dry_run) {
+    const item: GcItem = { step: 'nix_store', target: layout.nix, label: 'unreferenced Nix store paths', freed_mb: 0 };
+    try {
+      item.freed_mb = (await layout.nixGc()).freed_mb;
+    } catch (err) {
+      item.error = String((err as Error)?.message ?? err).slice(0, 500);
+    }
+    total -= item.freed_mb;
+    items.push(item);
+  }
   if (total > input.target_mb) {
     for (const c of await candidates(layout, fs, docker, input)) {
       if (total <= input.target_mb) break;

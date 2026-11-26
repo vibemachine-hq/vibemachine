@@ -13,6 +13,7 @@ import { containerLogFollower, dockerActions, type DockerActionHandler } from '.
 import { DockerEngine } from './docker/engine.js';
 import { collectInventory } from './docker/inventory.js';
 import { dockerTunnelResolver } from './docker/tunnel-target.js';
+import { containerNixRunner, NixManager, type NixRunner } from './nix.js';
 import { AccountLocks, type NodeDataDir } from './data-dir.js';
 import {
   engineDiskDocker,
@@ -69,6 +70,8 @@ export type NodeCapabilityOptions = Required<
   tools: ToolManager;
   /** Run sessions (task 268); call `runs.attach(agent)` once the agent exists. */
   runs: RunExecutor;
+  /** Nix packages (protocol 11, task 297). */
+  packages: NonNullable<NodeAgentOptions['packages']>;
 };
 
 /** Names of the capabilities in {@link NodeCapabilityOptions} (for tests that compare nodes). */
@@ -86,6 +89,7 @@ export const NODE_CAPABILITIES = [
   'tools',
   'allowInsecureSecrets',
   'runs',
+  'packages',
 ] as const;
 
 export interface NodeCapabilitiesInput {
@@ -118,6 +122,8 @@ export interface NodeCapabilitiesInput {
   toolInstaller?: ToolInstaller;
   /** Format-drift calls after tool updates (tests: a fake); default: the CLI in the run image (task 217). */
   conformanceRunner?: ConformanceRunner;
+  /** Nix writes (tests: a fake); default: helper containers of the run image (task 297). */
+  nixRunner?: NixRunner;
 }
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
@@ -184,6 +190,18 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     ...(nodeUser ? { user: nodeUser } : {}),
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
   });
+  const nix = new NixManager({
+    storeDir: input.dataDir.path('nix'),
+    runner:
+      input.nixRunner ??
+      containerNixRunner({
+        runtime: new DockerRuntime({ engine: engine(60 * 60_000) }),
+        image: runImage,
+        storeDir: input.dataDir.path('nix'),
+        ...(nodeUser ? { user: nodeUser } : {}),
+        ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+      }),
+  });
   return {
     inventory: input.inventory ?? (() => collectInventory(inventoryEngine!)),
     dockerActions: input.dockerActions ?? dockerActions(engine(60_000)),
@@ -192,7 +210,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     wipeAccounts: () => input.dataDir.wipeAccounts(new AccountLocks(input.dataDir.path('locks'))),
     diskGc: (gc) =>
       runDiskGc(
-        nodeDiskLayout(input.dataDir),
+        nodeDiskLayout(input.dataDir, nix),
         input.diskFs ?? hostDiskFs(),
         input.diskDocker ?? engineDiskDocker(engine(120_000)),
         gc,
@@ -213,6 +231,11 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     runMonitor: (runId) => monitor.snapshot(runId),
     runs,
     tools,
+    packages: {
+      converge: (i) => nix.converge(i),
+      list: async () => ({ bootstrapped: await nix.bootstrapped(), profiles: await nix.list() }),
+      gc: () => nix.gc(),
+    },
     // The login directory is the account ULID, or its name when a directory of that name exists (task 270).
     accountLogin: async (account, provider, onDone) => {
       const named = await stat(input.dataDir.accountDir(account.name)).then(
@@ -227,8 +250,13 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
 }
 
 /** Where the node keeps what its disk budget covers (task 132). */
-export function nodeDiskLayout(dataDir: NodeDataDir): DiskLayout {
-  return { cache: dataDir.path('cache'), workspaces: dataDir.path('workspaces') };
+export function nodeDiskLayout(dataDir: NodeDataDir, nix?: Pick<NixManager, 'gc'>): DiskLayout {
+  return {
+    cache: dataDir.path('cache'),
+    workspaces: dataDir.path('workspaces'),
+    nix: dataDir.path('nix'),
+    ...(nix ? { nixGc: () => nix.gc() } : {}),
+  };
 }
 
 /** The heartbeat's disk measurement of a node (`MetricsOptions.diskUsage`), over the local Docker engine. */

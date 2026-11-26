@@ -700,3 +700,20 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `limits.on_limit: fallback` switches to `limits.fallback.<mode>` with the `model_policy.providers` profile; `wait`
   and `ask` keep the provider (the scheduler, task 50, handles waiting). Budget share = the project's spend in the
   last 24 h against `budget.daily_usd`. The reason is stamped as `Run.stamps.model_reason` (JSON stamps, no migration).
+
+- 2026-11-26 (task 297): Nix runs **only in throwaway helper containers** of the run image (store bind-mounted
+  read-write at `/nix`, the node's uid, one writer at a time), never in the node process — the in-process node of
+  the master image has no Nix and needs no `/nix` volume; the node reads profile manifests from the data dir. Nix is
+  bootstrapped from the official release tarball (pinned 2.31.2, sha256 checked) without the installer (no root,
+  no daemon, `sandbox = false`, only `cache.nixos.org` with signatures). Project profiles are keyed by **project
+  id** (`project-<id>`), not slug, so renames keep them; profiles get explicit GC roots. Sessions get the profiles'
+  `bin` on PATH and `MANPATH`, **no `LD_LIBRARY_PATH`** (Nix binaries carry their rpath; Nix's glibc must not leak
+  into the image's programs). Packages are installed with `nix profile add github:NixOS/nixpkgs/<rev>#<attr>`.
+
+- 2026-11-26 (task 302): runs get the node's own `vibem` CLI bundle (node data dir `cli/<hash>`, read-only at
+  `/vibem/cli`, first on PATH) instead of the run image's build, so master/CLI updates reach runs without rebuilding
+  `vibemachine-run`; `Run.stamps.vibem_cli` records which one ran.
+
+- 2026-11-26 (task 300): runs may read every session repo (the session credential helper answers for all of them —
+  the run token is read-only since task 238); conflicting run branches are deleted by the master once a later merge
+  put them into `merge_to` (`GitProvider.deleteMergedBranch`).

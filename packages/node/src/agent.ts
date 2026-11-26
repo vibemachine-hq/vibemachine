@@ -17,6 +17,7 @@ import {
   type NodeDockerActionMessage,
   type NodeInventory,
   type NodeMcpInstallSpec,
+  type NodePackageProfileSpec,
   type NodeRunExitMessage,
   type NodeRunStartMessage,
   type NodeRunStatusMessage,
@@ -116,6 +117,12 @@ export interface NodeAgentOptions {
     /** `conformance`: run the format-drift check of the new version (task 217; `tools.update.conformance`). */
     update(name: string, version?: string, keep?: readonly string[], opts?: { conformance?: boolean }): Promise<object>;
     rollback(name: string, version?: string): Promise<object>;
+  };
+  /** `packages.converge|list|gc` (protocol 11, task 297): the node's Nix store; without it `unsupported`. */
+  packages?: {
+    converge(input: { revision: string; profiles: NodePackageProfileSpec[] }): Promise<object>;
+    list(): Promise<object>;
+    gc(): Promise<object>;
   };
   /**
    * Allow `requestSecrets` over plain ws:// to a non-loopback master (owner opt-in for a trusted LAN/VPN,
@@ -390,6 +397,18 @@ export class NodeAgent {
             ? () => tools.update(msg.name, version, msg.keep ?? [], { conformance: msg.conformance === true })
             : () => tools.rollback(msg.name, version));
       void this.command(ws, msg.request_id, handler, 'this node cannot manage tools');
+      return;
+    }
+    if (msg.type === 'packages.converge' || msg.type === 'packages.list' || msg.type === 'packages.gc') {
+      const pkgs = this.opts.packages;
+      const handler =
+        pkgs &&
+        (msg.type === 'packages.converge'
+          ? () => pkgs.converge({ revision: msg.revision, profiles: msg.profiles })
+          : msg.type === 'packages.list'
+            ? () => pkgs.list()
+            : () => pkgs.gc());
+      void this.command(ws, msg.request_id, handler, 'this node cannot manage packages');
       return;
     }
     if (msg.type === 'inventory.request') {

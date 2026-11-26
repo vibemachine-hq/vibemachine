@@ -2,8 +2,8 @@ export const PRODUCT_NAME = 'VibeMachine';
 export const CLI_NAME = 'vibem';
 /** Version of the VibeMachine packages (kept in sync across the monorepo). */
 export const VERSION = '0.0.0';
-/** Master ⇄ node protocol version (SPEC §3.3). 2: `run.event` / `run.ack` (task 39). 3: `inventory` (task 180). 4: `docker.action` / `docker.result` (task 233). 5: `secrets.request` / `secrets.result`, `accounts.wipe` / `command.result` (task 214), `tunnel.*` (task 158). 6: `disk.gc` (task 132), `mcp.check` (task 137), `run.monitor` (task 183). 7: `run.start` / `run.stop` / `run.status` / `run.exit` (task 268). 8: `tools.list` / `tools.update` / `tools.rollback` (task 211), `account.login` / `account.login_done` (task 281). 9: `mcp.install`, `mcp.check.server.install`, `run.start.mcp_installs` (task 257). 10: `inventory.request` (task 262), `logs.open` (task 258). */
-export const PROTOCOL_VERSION = 10;
+/** Master ⇄ node protocol version (SPEC §3.3). 2: `run.event` / `run.ack` (task 39). 3: `inventory` (task 180). 4: `docker.action` / `docker.result` (task 233). 5: `secrets.request` / `secrets.result`, `accounts.wipe` / `command.result` (task 214), `tunnel.*` (task 158). 6: `disk.gc` (task 132), `mcp.check` (task 137), `run.monitor` (task 183). 7: `run.start` / `run.stop` / `run.status` / `run.exit` (task 268). 8: `tools.list` / `tools.update` / `tools.rollback` (task 211), `account.login` / `account.login_done` (task 281). 9: `mcp.install`, `mcp.check.server.install`, `run.start.mcp_installs` (task 257). 10: `inventory.request` (task 262), `logs.open` (task 258). 11: `packages.converge` / `packages.list` / `packages.gc` (task 297). */
+export const PROTOCOL_VERSION = 11;
 /** Default HTTP port of the master during development (CLAUDE.md rule 2). */
 export const DEFAULT_PORT = 3100;
 /** Prefix of every REST endpoint (API.md). */

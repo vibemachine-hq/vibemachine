@@ -258,6 +258,46 @@ export const NodeInventoryRequestMessage = z.object({
 });
 export type NodeInventoryRequestMessage = z.infer<typeof NodeInventoryRequestMessage>;
 
+/** A package profile on the wire (protocol 11, SPEC §17.32, task 297): `shared` or one project's. */
+export const NodePackageProfileSpec = z.object({
+  scope: z.enum(['shared', 'project']),
+  project_id: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/)
+    .optional(),
+  /** nixpkgs attribute paths; the profile is made to hold exactly these. */
+  attrs: z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$/)).max(500),
+});
+export type NodePackageProfileSpec = z.infer<typeof NodePackageProfileSpec>;
+
+/**
+ * Master → node (protocol 11, task 297): make the named Nix profiles hold exactly their packages from nixpkgs
+ * `revision` (bootstraps Nix on first use); answered by `command.result {revision, profiles[{scope, project_id?,
+ * packages[{attr, version, revision, store_paths}], installed[], removed[], failed[{attr, error}]}]}`. Profiles not
+ * named are left alone.
+ */
+export const NodePackagesConvergeMessage = z.object({
+  type: z.literal('packages.converge'),
+  request_id: z.string().min(1).max(64),
+  revision: z.string().regex(/^[0-9a-f]{40}$/),
+  profiles: z.array(NodePackageProfileSpec).max(1000),
+});
+export type NodePackagesConvergeMessage = z.infer<typeof NodePackagesConvergeMessage>;
+
+/** Master → node (protocol 11): installed packages per profile → `command.result {bootstrapped, profiles[]}`. */
+export const NodePackagesListMessage = z.object({
+  type: z.literal('packages.list'),
+  request_id: z.string().min(1).max(64),
+});
+export type NodePackagesListMessage = z.infer<typeof NodePackagesListMessage>;
+
+/** Master → node (protocol 11): drop old profile generations + collect the store → `{freed_mb, deleted_paths}`. */
+export const NodePackagesGcMessage = z.object({
+  type: z.literal('packages.gc'),
+  request_id: z.string().min(1).max(64),
+});
+export type NodePackagesGcMessage = z.infer<typeof NodePackagesGcMessage>;
+
 /** Tool names and versions on the wire (task 211). */
 const ToolName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
 const ToolVersion = z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/);
@@ -673,6 +713,9 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeToolsUpdateMessage,
   NodeToolsRollbackMessage,
   NodeAccountLoginMessage,
+  NodePackagesConvergeMessage,
+  NodePackagesListMessage,
+  NodePackagesGcMessage,
   LogsOpenMessage,
   TunnelOpenMessage,
   TunnelDataMessage,

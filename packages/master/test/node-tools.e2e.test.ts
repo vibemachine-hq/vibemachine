@@ -1,10 +1,16 @@
 // Tool updates over the node channel (task 211): `GET /nodes/:id/tools`, `POST /nodes/:id/tools/:name/update|rollback`
 // on a real master with its in-process node; the node's ToolManager uses a fake registry and installer.
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { NodeDataDir, type ConformanceCall, type ConformanceRunner, type ToolInstaller } from '@vibem/node';
+import {
+  NodeDataDir,
+  type ConformanceCall,
+  type ConformanceRunner,
+  type NixRunner,
+  type ToolInstaller,
+} from '@vibem/node';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
@@ -35,6 +41,7 @@ async function setup(
     before?: (db: ReturnType<typeof memoryDb>) => void;
     failing?: string;
     conformanceRunner?: ConformanceRunner;
+    nixRunner?: NixRunner;
   } = {},
 ) {
   const tmp = await mkdtemp(join(tmpdir(), 'vibem-tools-e2e-'));
@@ -73,6 +80,7 @@ async function setup(
     toolRegistry: { latest: () => Promise.resolve(latest) },
     toolInstaller: installer,
     ...(opts.conformanceRunner ? { conformanceRunner: opts.conformanceRunner } : {}),
+    ...(opts.nixRunner ? { nixRunner: opts.nixRunner } : {}),
     diskUsage: () =>
       Promise.resolve({
         measured_at: new Date().toISOString(),
@@ -386,5 +394,75 @@ describe('format-drift conformance after tool updates (task 217)', () => {
     expect(off.body).toMatchObject({ current: '0.176.0', action: 'installed' });
     expect(off.body).not.toHaveProperty('conformance');
     expect(calls).toHaveLength(3);
+  });
+});
+
+describe('Nix packages over the node channel (task 297)', () => {
+  it('converge bootstraps and installs, list reports the profiles, gc collects; bad input is a 400', async () => {
+    const scripts: string[] = [];
+    let storeDir = '';
+    const runner: NixRunner = {
+      async run(script) {
+        scripts.push(script);
+        if (script.includes('--load-db')) {
+          await mkdir(join(storeDir, 'var', 'nix', 'profiles'), { recursive: true });
+          await symlink('/nix/store/x-env', join(storeDir, 'var', 'nix', 'profiles', 'default'));
+          return 'nix (Nix) 2.31.2';
+        }
+        if (script.includes('nix profile add')) {
+          const hash = 'h'.repeat(32);
+          await mkdir(join(storeDir, 'store', `${hash}-profile`), { recursive: true });
+          await writeFile(
+            join(storeDir, 'store', `${hash}-profile`, 'manifest.json'),
+            JSON.stringify({
+              version: 3,
+              elements: {
+                ripgrep: {
+                  attrPath: 'legacyPackages.aarch64-linux.ripgrep',
+                  originalUrl: `github:NixOS/nixpkgs/${'c'.repeat(40)}`,
+                  storePaths: [`/nix/store/${'r'.repeat(32)}-ripgrep-15.1.0`],
+                },
+              },
+            }),
+          );
+          const profiles = join(storeDir, 'var', 'vibem', 'profiles');
+          await mkdir(profiles, { recursive: true });
+          await symlink(`/nix/store/${hash}-profile`, join(profiles, 'shared-1-link'));
+          await symlink('shared-1-link', join(profiles, 'shared'));
+          return 'VIBEM_ADD shared ripgrep';
+        }
+        return '12 store paths deleted, 3.50 MiB freed';
+      },
+    };
+    const { app, dataDir } = await setup({ nixRunner: runner });
+    storeDir = dataDir.path('nix');
+    const rev = 'c'.repeat(40);
+    expect(await app.nodes!.packages('pi', { type: 'packages.list' })).toEqual({ bootstrapped: false, profiles: [] });
+    const res = await app.nodes!.packages('pi', {
+      type: 'packages.converge',
+      revision: rev,
+      profiles: [{ scope: 'shared', attrs: ['ripgrep'] }],
+    });
+    expect(res).toMatchObject({
+      revision: rev,
+      profiles: [{ scope: 'shared', installed: ['ripgrep'], packages: [{ attr: 'ripgrep', version: '15.1.0' }] }],
+    });
+    expect(scripts).toHaveLength(2);
+    expect(await app.nodes!.packages('pi', { type: 'packages.list' })).toMatchObject({
+      bootstrapped: true,
+      profiles: [{ scope: 'shared', packages: [{ attr: 'ripgrep', revision: rev }] }],
+    });
+    expect(await app.nodes!.packages('pi', { type: 'packages.gc' })).toEqual({ freed_mb: 3.5, deleted_paths: 12 });
+    // The schema refuses a bad revision before it reaches the node; a node-side refusal is a 400 too.
+    await expect(
+      app.nodes!.packages('pi', { type: 'packages.converge', revision: 'main', profiles: [] }),
+    ).rejects.toThrow();
+    await expect(
+      app.nodes!.packages('pi', {
+        type: 'packages.converge',
+        revision: rev,
+        profiles: [{ scope: 'project', attrs: [] }],
+      }),
+    ).rejects.toMatchObject({ statusCode: 400 });
   });
 });

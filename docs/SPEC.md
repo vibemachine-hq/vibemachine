@@ -1298,3 +1298,16 @@ System-level packages (what one would `apt install`) are installed **without roo
   real apt/root stay in the project `.vibemachine/Dockerfile`.
 - **GC**: unused store paths are collected by the node GC (§4.7.1) after profiles change; disk usage counts toward the
   node's disk budget.
+- Implemented on the node (task 297, `packages/node/src/nix.ts`; decision log 2026-11-26): every Nix write runs in a
+  throwaway run-image container with `<node-data>/nix` mounted read-write at `/nix` as the node's uid, one at a time;
+  the node process itself never runs Nix (so the compose master needs no `/nix` volume). First use bootstraps the
+  pinned official release (Nix 2.31.2 tarball, sha256 checked, no installer/root/daemon). Layout:
+  `/nix/var/vibem/profiles/{shared,project-<project id>}` (+ GC roots in `/nix/var/nix/gcroots/vibem/`),
+  config `/nix/var/vibem/etc/nix.conf` (cache.nixos.org only, `require-sigs`, `sandbox = false`, `max-jobs = 1`,
+  `cores = 2`), fetcher cache `/nix/var/vibem/cache`. Install = `nix profile add github:NixOS/nixpkgs/<rev>#<attr>`.
+  Node protocol 11: `packages.converge {revision, profiles[{scope, project_id?, attrs[]}]}` makes the named profiles
+  hold exactly those packages (missing added, extra removed, other revisions re-installed; per-package failures
+  reported), `packages.list`, `packages.gc`. Sessions mount `/nix` read-only once Nix is bootstrapped and get the
+  project's then the shared profile's `bin` on PATH (after data-dir tools) and `MANPATH`; no `LD_LIBRARY_PATH`. The
+  store counts as `disk_usage.nix_mb` and the disk GC's first step `nix_store` collects unreferenced paths. Master
+  lists, API, CLI, approvals and convergence on connect: task 298.

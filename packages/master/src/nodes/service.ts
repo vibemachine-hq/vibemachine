@@ -3,11 +3,13 @@
  * token), `hello`/`heartbeat` on `/nodes/ws`, protocol version check (incompatible → cordoned) and the
  * `unreachable` sweep (no heartbeat for 60 s). Connected sockets are kept so later tasks can send `run.start` etc.
  */
+import { MasterToNodeMessage as MasterToNodeMessageSchema } from '@vibem/shared';
 import type { AccountService } from '../accounts/index.js';
 import type {
   MasterToNodeMessage,
   NodeAccountLoginDoneMessage,
   NodeCommandResultMessage,
+  NodePackageProfileSpec,
   NodeDiskGcMessage,
   NodeDiskGcRequest,
   NodeMcpCheckMessage,
@@ -153,6 +155,10 @@ export interface NodeMcpCheckResult {
 
 /** First protocol with `inventory.request` (task 262). */
 export const INVENTORY_REQUEST_PROTOCOL = 10;
+/** First protocol with `packages.*` (Nix packages, task 297). */
+export const PACKAGES_PROTOCOL = 11;
+/** A converge may bootstrap Nix and download large closures on a Pi. */
+export const PACKAGES_TIMEOUT_MS = 60 * 60_000;
 
 export class NodeService {
   private readonly now: () => number;
@@ -420,6 +426,40 @@ export class NodeService {
       });
     }
     return change;
+  }
+
+  /**
+   * Nix packages of a node (SPEC §17.32, task 297): `list` (installed per profile), `converge` (make the named profiles
+   * hold exactly their packages from a nixpkgs revision) and `gc`. The master's package lists and API are task 298.
+   */
+  async packages(
+    ref: string,
+    command:
+      | { type: 'packages.list' }
+      | { type: 'packages.gc' }
+      | { type: 'packages.converge'; revision: string; profiles: NodePackageProfileSpec[] },
+  ): Promise<Record<string, unknown>> {
+    const node = this.load(ref);
+    // A message the node's schema refuses would never be answered: check it here.
+    const checked = MasterToNodeMessageSchema.safeParse({ ...command, request_id: 'check' });
+    if (!checked.success) {
+      const issue = checked.error.issues[0];
+      const msg = issue ? `${issue.path.join('.')}: ${issue.message}` : 'invalid packages command';
+      throw new HttpError(400, 'validation_failed', msg, [{ path: 'body', message: msg }]);
+    }
+    const res = await this.request<NodeCommandResultMessage>(
+      node.id,
+      PACKAGES_PROTOCOL,
+      'packages',
+      command.type === 'packages.list' ? 30_000 : PACKAGES_TIMEOUT_MS,
+      (request_id) => ({ ...command, request_id }) as MasterToNodeMessage,
+    );
+    if (res.ok) return res.result ?? {};
+    const code = res.error?.code ?? 'failed';
+    const msg = res.error?.message ?? `the node could not run ${command.type}`;
+    if (code === 'unsupported') throw HttpError.conflict(msg, { reason: 'node_unsupported' });
+    if (code === 'invalid') throw new HttpError(400, 'validation_failed', msg, [{ path: 'body', message: msg }]);
+    throw new HttpError(502, 'unavailable', msg, { reason: code });
   }
 
   private async toolCommand(
