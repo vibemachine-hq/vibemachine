@@ -432,6 +432,20 @@ export async function buildApp({
             }
           : {}),
         log: (msg: string, data?: Record<string, unknown>) => app.log.warn(data ?? {}, msg),
+        // Model policy input (task 175): the project's spend over the last 24 h against budget.daily_usd.
+        ...(usageService
+          ? {
+              budgetPct: (project: Project, config: { budget: { daily_usd: number | null } }) =>
+                config.budget.daily_usd
+                  ? Math.min(
+                      100,
+                      (usageService.report({ project: project.id, since: '24h' }).totals.cost_usd /
+                        config.budget.daily_usd) *
+                        100,
+                    )
+                  : null,
+            }
+          : {}),
         selectMode: (project, config) =>
           selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
       })

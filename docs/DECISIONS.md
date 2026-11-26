@@ -692,3 +692,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   handoff (from anyone) since the run started. Harness prompt fingerprints are now sha256 hashes
   (`HARNESS_PREVIOUS`), and a test requires the current defaults to be listed, so each harness change keeps upgrading
   unedited prompts.
+
+- 2026-11-26 (task 175): the model policy is a first-match rule list in config (`model_policy.rules`, replaced as a
+  whole per layer) applied to the mode profile, so owners tune it like any other setting; there is no task size
+  field yet, so size is a label (`small`). Default rules only touch Claude profiles (a Codex project keeps its
+  model). "Near limits" = the provider cannot be placed now (no usable account on a placeable node): then
+  `limits.on_limit: fallback` switches to `limits.fallback.<mode>` with the `model_policy.providers` profile; `wait`
+  and `ask` keep the provider (the scheduler, task 50, handles waiting). Budget share = the project's spend in the
+  last 24 h against `budget.daily_usd`. The reason is stamped as `Run.stamps.model_reason` (JSON stamps, no migration).

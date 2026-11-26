@@ -24,6 +24,7 @@ import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
+import { chooseModel } from './model-policy.js';
 import { resourceRefusal, runResources } from './resources.js';
 import { groupRuns, stampHash } from './stamps.js';
 
@@ -60,6 +61,8 @@ export interface RunServiceOptions {
   mcpStamps?: (project: Project, mode: WorkMode, provider: Provider) => RunMcpStamp[];
   /** Mode choice of SPEC §6.2 (task 47) for starts without a mode; without it they run `dev`. */
   selectMode?: (project: Project, config: Config) => ModeChoice;
+  /** Share of the project's daily budget spent today, 0–100 (model policy input; null = no budget). */
+  budgetPct?: (project: Project, config: Config) => number | null;
   /** Called after a run ended (outside the transaction; task 54: summaries and handoffs). Errors are logged. */
   afterEnd?: (run: Run) => void;
   now?: () => number;
@@ -175,7 +178,6 @@ export class RunService {
         : (this.opts.selectMode?.(project, config) ?? { mode: 'dev', reason: 'default' });
     // No work in any mode: a manual start still runs dev (the agent picks with `vibem next` or files work).
     const mode: WorkMode = choice.mode ?? 'dev';
-    const profile = config.modes[mode];
     // A repo planned without a git provider has no remote: the node could not clone it (task 276).
     const noRemote = (this.opts.repos.repos?.list(project.id) ?? []).filter((r) => !r.remote.trim());
     if (noRemote.length > 0) {
@@ -189,6 +191,21 @@ export class RunService {
       );
     }
     const resources = runResources(config);
+    // Provider/model/effort by the model policy (SPEC §17.23, task 175); a provider counts as usable when it places.
+    const profile = chooseModel({
+      mode,
+      config,
+      task: task ?? null,
+      budgetPct: this.opts.budgetPct?.(project, config) ?? null,
+      usable: (provider) => {
+        try {
+          this.place(project, provider, body.node, resources);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+    });
     const { node, account } = this.place(project, profile.provider, body.node, resources);
     const asRoot = config.run_as[mode] === 'root';
     const run = this.atomic(() => {
@@ -208,6 +225,7 @@ export class RunService {
           vibem_version: VERSION,
           node_version: node.vibem_version || null,
           config_hash: stampHash(config),
+          model_reason: profile.reason,
           mcp: this.opts.mcpStamps?.(project, mode, profile.provider) ?? [],
           skills: [],
         },

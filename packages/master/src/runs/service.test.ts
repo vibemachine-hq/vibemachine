@@ -70,6 +70,8 @@ describe('RunService.start', () => {
       task_ids: [task.id],
       as_root: false,
     });
+    // The model policy's reason is stamped on the run (task 175).
+    expect(run.stamps.model_reason).toBe('mode profile');
     const [ev] = mdb.repos.events.list({ type: 'run.queued' });
     expect(ev?.summary).toBe('test run queued on pi (claude claude-sonnet-5-5, account claude-main; forced test)');
     await expect(svc.start(project, { task: 'NOPE-1' }, 'owner')).rejects.toThrow(/task not found/);

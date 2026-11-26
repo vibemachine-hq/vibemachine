@@ -101,6 +101,8 @@ export const RunStamps = named(
     mcp: z.array(RunMcpStamp),
     /** sha256 (16 hex) of the effective config at creation. */
     config_hash: z.string().nullable(),
+    /** Why the run got its provider/model/effort (model policy, SPEC §17.23, task 175); null on older runs. */
+    model_reason: z.string().nullable().optional(),
   }),
   'What shaped a run (SPEC §17.7)',
 );
@@ -119,6 +121,7 @@ export const EMPTY_RUN_STAMPS: RunStamps = {
   skills: [],
   mcp: [],
   config_hash: null,
+  model_reason: null,
 };
 
 const ResourceAmounts = z.object({

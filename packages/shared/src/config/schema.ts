@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { WORK_MODES } from '../schemas/common.js';
+import { WORK_MODES } from '../schemas/common.js';
 import { PROVIDERS } from '../schemas/common.js';
 import { isValidTimeZone } from './schedule.js';
 
@@ -85,6 +85,37 @@ function build() {
       account_order: z.array(z.string().min(1)),
     }),
     budget: obj({ daily_usd: z.number().positive().nullable(), per_run_usd: z.number().positive().nullable() }),
+    /**
+     * Model policy (SPEC §17.23, task 175): the first matching rule adjusts the mode profile's provider/model/effort
+     * for one run; a task's `model_override` wins; a provider without a usable account switches to
+     * `limits.fallback.<mode>` (with `providers.<p>` as its profile) when `limits.on_limit` is `fallback`.
+     */
+    model_policy: obj({
+      rules: z
+        .array(
+          obj({
+            /** All given conditions must hold (lists: any of). */
+            when: obj({
+              modes: z.array(z.enum(WORK_MODES)).optional(),
+              providers: z.array(provider).optional(),
+              types: z.array(z.string().min(1)).optional(),
+              labels: z.array(z.string().min(1)).optional(),
+              min_attempts: z.number().int().nonnegative().optional(),
+              /** Share of `budget.daily_usd` spent today, 0–100. */
+              min_budget_pct: z.number().min(0).max(100).optional(),
+            }),
+            set: obj({
+              provider: provider.optional(),
+              model: z.string().min(1).optional(),
+              effort: z.enum(EFFORTS).optional(),
+            }),
+            reason: z.string().min(1).max(200),
+          }),
+        )
+        .max(50),
+      /** Profile of a provider the policy switches to (fallback or a rule's `provider` without `model`). */
+      providers: z.record(provider, obj({ model: z.string().min(1), effort: z.enum(EFFORTS) })),
+    }),
     placement: byMode(obj({ require: labels, prefer: labels })),
     /**
      * Per-run resources (SPEC §4.7.1, task 212): `limits` are enforced by Docker, `requests` are what placement
@@ -286,6 +317,44 @@ export const DEFAULT_CONFIG: Config = {
     account_order: ['claude-main', 'codex-main'],
   },
   budget: { daily_usd: null, per_run_usd: null },
+  model_policy: {
+    rules: [
+      {
+        when: { modes: ['dev'], min_attempts: 2 },
+        set: { effort: 'high' },
+        reason: 'attempt 3 or later: more effort',
+      },
+      {
+        when: { modes: ['dev'], types: ['research'], providers: ['claude'] },
+        set: { model: 'claude-opus-5-5', effort: 'high' },
+        reason: 'research task: stronger model',
+      },
+      {
+        when: { modes: ['dev'], labels: ['architecture'] },
+        set: { effort: 'high' },
+        reason: 'architecture task: more effort',
+      },
+      {
+        when: { modes: ['dev'], types: ['chore'], providers: ['claude'] },
+        set: { model: 'claude-sonnet-5-5', effort: 'low' },
+        reason: 'chore: cheaper model',
+      },
+      {
+        when: { modes: ['dev'], labels: ['small'], providers: ['claude'] },
+        set: { model: 'claude-sonnet-5-5' },
+        reason: 'small task: cheaper model',
+      },
+      {
+        when: { min_budget_pct: 80, providers: ['claude'] },
+        set: { model: 'claude-sonnet-5-5', effort: 'low' },
+        reason: '80 % of the daily budget spent: cheaper model',
+      },
+    ],
+    providers: {
+      claude: { model: 'claude-sonnet-5-5', effort: 'medium' },
+      codex: { model: 'gpt-6-luna', effort: 'medium' },
+    },
+  },
   placement: {
     dev: { require: {}, prefer: {} },
     test: { require: {}, prefer: {} },

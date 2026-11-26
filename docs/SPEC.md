@@ -423,6 +423,11 @@ limits:
   wait: { max_hours: 6, then: ask }
   account_order: [claude-main, codex-main]
 budget: { daily_usd: null, per_run_usd: null }
+model_policy:                   # §17.23 (task 175): first matching rule adjusts the mode profile for one run
+  rules:                        # default: dev attempts ≥ 2 → effort high; research → opus/high; label architecture →
+    - { when: { modes: [dev], types: [chore], providers: [claude] },   # effort high; chore / label small → sonnet;
+        set: { model: claude-sonnet-5-5, effort: low }, reason: "chore: cheaper model" }  # ≥ 80 % daily budget → sonnet/low
+  providers: { claude: { model: claude-sonnet-5-5, effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
 placement:
   dev:   { require: {}, prefer: {} }
   test:  { require: {}, prefer: {} }
@@ -969,6 +974,12 @@ labels, estimated size, attempts, project budget/limit state, account availabili
 effort (+ reason recorded on the run, §17.7). Default rules (configurable, layered like config): small bugs/chores →
 cheaper model; architecture/research or `attempts ≥ 2` → stronger model/effort; near limits → fallback per
 `limits.on_limit`. Task-level `model_override` still wins.
+Implemented (task 175): `packages/master/src/runs/model-policy.ts`, config `model_policy {rules[{when {modes?,
+providers?, types?, labels?, min_attempts?, min_budget_pct?}, set {provider?, model?, effort?}, reason}], providers}`
+(rules replace per layer; first match wins), then `model_override.<mode>`, then the fallback: a provider that cannot
+be placed (no usable account) switches to `limits.fallback.<mode>` with its `model_policy.providers` profile when
+`limits.on_limit` is `fallback`. Budget = the project's spend in the last 24 h against `budget.daily_usd`. The reason is
+`Run.stamps.model_reason`.
 
 ### 17.24 Inbox auto-resolve and owner timezone
 Inbox items with a default may set `auto_resolve_after` (per type/urgency defaults in config; never for approvals
