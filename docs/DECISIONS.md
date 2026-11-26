@@ -120,6 +120,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 48. **ntfy as a notification channel** (owner 2026-11-25): besides web push and Telegram — public ntfy.sh or a
     self-hosted server (optional bundled compose profile `ntfy` for LAN/VPN-only push), with answer buttons for inbox
     items. Task 289.
+49. **Seed tool catalog with descriptions** (owner 2026-11-26): curated useful tools (agents, browser testing, code
+    search/refactor, data, quality/security, performance, git/CI, media, toolchains, keyless MCP servers) with
+    descriptions, official sources and sizes in `docs/TOOLS-CATALOG.md`; `recommended` preset ≈ 1.3 GB per node. Task 296.
 
 ## Agent decisions
 
