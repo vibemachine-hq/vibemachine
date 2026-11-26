@@ -752,6 +752,11 @@ async function readRegularFile(root: string, rel: string, max: number): Promise<
   return readFile(path, 'utf8');
 }
 
+/** Largest session git config the node accepts (a real one is a few hundred bytes). */
+const CONFIG_MAX = 256 * 1024;
+/** `[include]` / `[includeIf "…"]` section headers (section names are case-insensitive). */
+const INCLUDE_SECTION = /^\s*\[\s*include(?:if)?\b/im;
+
 async function assertPlainGitDir(gitDir: string, mirrorObjects: string): Promise<void> {
   const fail = (why: string) => new GitError(`session repo ${gitDir} rejected: ${why}`);
   for (const p of [gitDir, join(gitDir, 'objects'), join(gitDir, 'refs')]) {
@@ -760,6 +765,15 @@ async function assertPlainGitDir(gitDir: string, mirrorObjects: string): Promise
   }
   if (await lstat(join(gitDir, 'commondir')).catch(() => null)) throw fail('commondir is set');
   await assertNoLinks(gitDir, fail);
+  // Config includes would make host git read node files named by the run (task 338); git has no switch to ignore
+  // them for one repo, so a session config with an include section is refused.
+  for (const name of ['config', 'config.worktree']) {
+    const path = join(gitDir, name);
+    if (!(await lstat(path).catch(() => null))) continue;
+    const text = await readRegularFile(gitDir, name, CONFIG_MAX);
+    if (text === null) throw fail(`${name} is not a regular file of at most ${CONFIG_MAX} bytes`);
+    if (INCLUDE_SECTION.test(text)) throw fail(`${name} has an include/includeIf section`);
+  }
   const altPath = join(gitDir, 'objects', 'info', 'alternates');
   const alt = await lstat(altPath).catch(() => null);
   if (alt) {

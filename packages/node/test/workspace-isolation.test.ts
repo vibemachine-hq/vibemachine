@@ -1,7 +1,7 @@
 // Task 206 (security): nothing a run can write in its session repos may be executed or trusted by the node on the
 // host. The run owns its session `.git` (config, hooks, refs, alternates); the mirror is node-only (read-only mount).
 import { execFile, execFileSync } from 'node:child_process';
-import { chmod, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -154,6 +154,18 @@ describe('workspace isolation against a hostile run (task 206)', () => {
       await tamper(common);
       await expect(wm.push('demo', 'RUN1', repo, 'vibem/run-RUN1'), name).rejects.toThrow(/rejected/);
       expect(git(origin, 'branch', '--list', 'vibem/run-RUN1'), name).toBe('');
+    }
+  });
+  it('refuses a session config that includes host files (task 338)', async () => {
+    for (const header of ['[include]', '[IncludeIf "gitdir:/"]']) {
+      await rm(join(tmp, 'nodes'), { recursive: true, force: true });
+      await rm(join(tmp, 'origin.git'), { recursive: true, force: true });
+      await rm(join(tmp, 'origin-seed'), { recursive: true, force: true });
+      const { wm, repo, common, origin } = await preparedRun();
+      await chmod(join(common, 'config'), 0o644);
+      await appendFile(join(common, 'config'), `${header}\n\tpath = /etc/passwd\n`);
+      await expect(wm.push('demo', 'RUN1', repo, 'vibem/run-RUN1'), header).rejects.toThrow(/include/);
+      expect(git(origin, 'branch', '--list', 'vibem/run-RUN1'), header).toBe('');
     }
   });
   // Task 220: symlinks *inside* the session .git (loose object dirs, objects/pack, refs/remotes) are not checked, so
