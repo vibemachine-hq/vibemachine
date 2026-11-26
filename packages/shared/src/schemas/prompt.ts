@@ -81,6 +81,19 @@ export const HarnessQuery = named('HarnessQuery', z.object({ mode: z.enum(['dev'
 export type HarnessQuery = z.infer<typeof HarnessQuery>;
 
 /**
+ * `POST …/harness/preview` (task 143): the harness as it would be with a draft `prompt_builder` for the layer being
+ * edited (the project's, or the global one) — the draft replaces that layer's `prompt_builder` overrides.
+ */
+export const HarnessDraft = named(
+  'HarnessDraft',
+  z.object({
+    mode: z.enum(['dev', 'test', 'merge']),
+    prompt_builder: z.record(z.string(), z.unknown()).nullable(),
+  }),
+);
+export type HarnessDraft = z.infer<typeof HarnessDraft>;
+
+/**
  * `GET /projects/:id/harness`, `GET /harness` (SPEC §6.3.1, task 142): the harness a run of the mode gets, from the
  * prompt builder options and additional instructions, with each block's token estimate and the config options (and
  * their layer) that shaped it. `base` is set when an owner-edited mode prompt replaces the built-in blocks.
@@ -97,6 +110,8 @@ export const PromptPreview = named(
       z.object({
         id: z.string(),
         tokens: z.int().min(0),
+        /** The block's text (the harness is the blocks joined; task 143 highlights them). */
+        text: z.string(),
         sources: z.array(
           z.object({ path: z.string(), source: z.enum(['default', 'global', 'project', 'mode', 'task']) }),
         ),

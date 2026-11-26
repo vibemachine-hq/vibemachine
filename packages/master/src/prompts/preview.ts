@@ -10,10 +10,24 @@ import { estimateTokens, HARNESS_PREVIOUS, harnessHash } from './harness.js';
 
 type Repos = Pick<Repositories, 'config'> & Partial<Pick<Repositories, 'prompts'>>;
 
-export function effectiveHarness(repos: Repos, project: Project | null, mode: BuilderMode): PromptPreview {
+export function effectiveHarness(
+  repos: Repos,
+  project: Project | null,
+  mode: BuilderMode,
+  /** Draft `prompt_builder` of the edited layer (project, else global) replacing its saved one (task 143). */
+  draft?: { prompt_builder: Record<string, unknown> | null },
+): PromptPreview {
+  const withDraft = (layer: ConfigOverrides): ConfigOverrides => {
+    if (!draft) return layer;
+    const next = { ...(layer as Record<string, unknown>) };
+    if (draft.prompt_builder === null) delete next['prompt_builder'];
+    else next['prompt_builder'] = draft.prompt_builder;
+    return next as ConfigOverrides;
+  };
+  const global = (repos.config.get()?.data ?? {}) as ConfigOverrides;
   const resolved = resolveConfig({
-    global: (repos.config.get()?.data ?? {}) as ConfigOverrides,
-    ...(project ? { project: project.config_overrides as ConfigOverrides } : {}),
+    global: project ? global : withDraft(global),
+    ...(project ? { project: withDraft(project.config_overrides as ConfigOverrides) } : {}),
   });
   const explainOf = new Map(resolved.explain.map((e) => [e.path, e]));
   // Additional instructions per layer: the project's value overrides the global one in the merged config, so both
@@ -57,6 +71,7 @@ export function effectiveHarness(repos: Repos, project: Project | null, mode: Bu
     blocks: blocks.map((b) => ({
       id: b.id,
       tokens: estimateTokens(b.text),
+      text: b.text,
       sources: b.options.map((path) => {
         // Both additional-instruction blocks read `prompt_builder.extra`: each comes from its own layer (task 314).
         if (b.id === 'extra.global' || b.id === 'extra.project') {

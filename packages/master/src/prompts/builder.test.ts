@@ -166,4 +166,29 @@ describe('effectiveHarness (task 142)', () => {
     expect(edited.base).toEqual({ scope: 'project', version: 1 });
     expect(edited.text).toMatch(/^# Our test run\n\n## Additional instructions \(global\)/);
   });
+
+  it('a draft replaces the edited layer only; block texts make up the harness (task 143)', () => {
+    const project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    mdb.repos.config.put({ prompt_builder: { extra: 'Global rule.' } } as never);
+    const saved = effectiveHarness(mdb.repos, project, 'dev');
+    expect(`${saved.blocks.map((b) => b.text).join('\n\n')}\n`).toBe(saved.text);
+    const draft = effectiveHarness(mdb.repos, project, 'dev', {
+      prompt_builder: { extra: 'Draft rule.', dev: { full_gate: 'never' } },
+    });
+    expect(draft.text).toContain('Global rule.');
+    expect(draft.text).toContain('Draft rule.');
+    expect(draft.text).not.toBe(saved.text);
+    expect(draft.blocks.find((b) => b.id === 'dev.steps')?.sources).toContainEqual({
+      path: 'prompt_builder.dev.full_gate',
+      source: 'project',
+    });
+    // Nothing was saved.
+    expect(effectiveHarness(mdb.repos, project, 'dev').text).toBe(saved.text);
+    // A global draft drops the saved global layer's builder.
+    expect(effectiveHarness(mdb.repos, null, 'dev', { prompt_builder: null }).text).not.toContain('Global rule.');
+    // Invalid drafts throw the config validation error (the route answers 400).
+    expect(() =>
+      effectiveHarness(mdb.repos, project, 'dev', { prompt_builder: { dev: { full_gate: 'sometimes' } } }),
+    ).toThrow(/full_gate/);
+  });
 });

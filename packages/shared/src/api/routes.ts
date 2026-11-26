@@ -135,6 +135,7 @@ import {
 import { ApiToken, ApiTokenCreate, ApiTokenCreated } from '../schemas/token.js';
 import { SearchQuery, SearchResult } from '../schemas/search.js';
 import {
+  HarnessDraft,
   HarnessQuery,
   Prompt,
   PromptGetQuery,
@@ -954,6 +955,16 @@ export const routes = defineRoutes({
     query: HarnessQuery,
     response: PromptPreview,
   },
+  previewProjectHarness: {
+    method: 'POST',
+    path: '/projects/:id/harness/preview',
+    summary: "The project's harness with a draft prompt_builder for the project layer (nothing is saved; task 143)",
+    tags: ['prompts'],
+    scopes: [O, C],
+    params: ProjectParams,
+    body: HarnessDraft,
+    response: PromptPreview,
+  },
   // ── File browser (SPEC §14.1, task 167): read-only, through the node holding the mirror or the run's worktree ──
   getFilesTree: {
     method: 'GET',
@@ -1007,6 +1018,15 @@ export const routes = defineRoutes({
     tags: ['prompts'],
     scopes: [O, C],
     query: HarnessQuery,
+    response: PromptPreview,
+  },
+  previewHarness: {
+    method: 'POST',
+    path: '/harness/preview',
+    summary: 'The global harness with a draft prompt_builder for the global layer (nothing is saved; task 143)',
+    tags: ['prompts'],
+    scopes: [O, C],
+    body: HarnessDraft,
     response: PromptPreview,
   },
   listGlobalPrompts: {

@@ -1,4 +1,4 @@
-import { filtersOf, routes } from '@vibem/shared';
+import { ConfigValidationError, filtersOf, routes, type Project } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors.js';
 import type { PromptService } from '../prompts/index.js';
@@ -36,6 +36,27 @@ export function registerPromptRoutes(
     effectiveHarness(harnessRepos, project(params.id), query.mode),
   );
   registerRoute(api, routes.getHarness, deps, ({ query }) => effectiveHarness(harnessRepos, null, query.mode));
+  // Live preview of unsaved builder options (task 143): an invalid draft is a 400 naming the field.
+  const draftPreview = (
+    p: Project | null,
+    body: { mode: 'dev' | 'test' | 'merge'; prompt_builder: Record<string, unknown> | null },
+  ) => {
+    try {
+      return effectiveHarness(harnessRepos, p, body.mode, { prompt_builder: body.prompt_builder });
+    } catch (err) {
+      if (err instanceof ConfigValidationError) {
+        throw new HttpError(
+          400,
+          'validation_failed',
+          'invalid prompt builder draft',
+          err.errors.map((e) => ({ path: `body.${e.path}`, message: e.message })),
+        );
+      }
+      throw err;
+    }
+  };
+  registerRoute(api, routes.previewProjectHarness, deps, ({ params, body }) => draftPreview(project(params.id), body));
+  registerRoute(api, routes.previewHarness, deps, ({ body }) => draftPreview(null, body));
   registerRoute(api, routes.listProjectPrompts, deps, ({ params, query, principal }) =>
     pageList(prompts.effective(project(params.id).id), query, principal, byName),
   );
