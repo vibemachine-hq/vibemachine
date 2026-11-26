@@ -304,7 +304,8 @@ with repro, pinned as `it.fails` where possible.
     running container.
 
 11. **Vault and key.** Automated: `secrets.test.ts` › 'master key' and 'SecretVault' suites. Manual: start the
-    master with a different `VIBEM_MASTER_KEY` → it starts, logs unreadable secret names, `reveal` gives 500;
+    master with a different `VIBEM_MASTER_KEY` → it starts, logs unreadable secret names, a reveal fails (there is
+    no HTTP reveal route: a node's `secrets.request` gets `secrets.result {ok:false, error.code: internal}`);
     `sqlite3 vibemachine.db 'select * from secrets'` shows no plaintext.
 12. **Coexistence.** `systemctl is-active agentwebui` → `active` before and after; `docker ps -a` shows no new
     containers without the `vibem-` prefix and `docker ps -q --filter name=vibem-test-` is empty at the end; `ss -ltnp`
@@ -398,6 +399,11 @@ session). Ordered by priority.
   and port; a preview host serves only the proxy (every other route, the API included, is 404 there) and the
   master's host-only session cookie never reaches it. Without the setting (no wildcard DNS), the sandboxed path mode
   with its limits remains.
+- **G15 Project controllers can answer gated approvals (high, task 306).** `POST /inbox/:id/answer` allows `O, C`
+  without a gate check, so a `controller:<project>` token approves `package_install` requests (the packages install)
+  and any `approve-request` gate (deploy, publish, …) that SPEC §5 reserves for the owner. Found in security session
+  25 (2026-11-26); pinned as `it.fails` in `packages.e2e.test.ts` › 'a project controller cannot approve a
+  package_install request (task 306)'. Related: controllers may also set `packages.agent_policy` directly.
 
 ## 8. Maintenance
 

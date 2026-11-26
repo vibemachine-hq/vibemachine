@@ -437,6 +437,33 @@ describe('Nix packages over the master API (task 298)', () => {
     });
   });
 
+  // Task 306 (security session 25): gated approvals are owner-only (SPEC §5 gates, §17.32), but a project-controller
+  // token may answer them today and the approval installs the packages. Remove `.fails` when 306 is fixed.
+  it.fails('a project controller cannot approve a package_install request (task 306)', async () => {
+    const t = await setup();
+    const project = t.db.repos.projects.create({ slug: 'demo', name: 'Demo' });
+    const run = t.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    } as never);
+    t.db.repos.runs.update(run.id, { status: 'running', node_id: t.nodeId } as never);
+    const runToken = t.tokens.create({ scope: `run:${run.id}` }).secret;
+    const controller = t.tokens.create({ scope: `controller:${project.id}` }).secret;
+    const asked = await t.call('POST', '/packages/requests', { attrs: ['hello'] }, runToken);
+    const approvalId = (asked.body as { approval_id: string }).approval_id;
+    expect(approvalId).toBeTruthy();
+    // The run itself cannot answer (already enforced).
+    expect((await t.call('POST', `/inbox/${approvalId}/answer`, { option: 'approve' }, runToken)).status).toBe(403);
+    // The project controller must not be able to approve either.
+    const byController = await t.call('POST', `/inbox/${approvalId}/answer`, { option: 'approve' }, controller);
+    expect(byController.status).toBe(403);
+    await t.settled();
+    expect(((await t.call('GET', '/packages?project=demo')).body as unknown as Overview).wanted).toEqual([]);
+  });
+
   it('the tool catalog: nix entries of tools.preinstall join the shared profile (minus node exclusions); custom entries (task 296)', async () => {
     const t = await setup();
     const catalog = (await t.call('GET', '/tools/catalog')).body as {
