@@ -364,6 +364,63 @@ export const adminCommands: Command[] = [
     },
   },
   {
+    path: ['git', 'key', 'show'],
+    summary: "the project's SSH deploy key: add the public key on every SSH remote (generated on first use)",
+    options: { project: projectOpt },
+    async run(ctx) {
+      const k = await ctx.call('getDeployKey', { params: { id: ctx.project() } });
+      ctx.print(k, () => [k.public_key, `fingerprint ${k.fingerprint} (created ${k.created_at})`]);
+    },
+  },
+  {
+    path: ['git', 'key', 'rotate'],
+    summary: "replace the project's SSH deploy key (add the new public key on the remotes, remove the old one)",
+    write: true,
+    options: { project: projectOpt },
+    async run(ctx) {
+      const k = await ctx.call('rotateDeployKey', { params: { id: ctx.project() } });
+      ctx.print(k, () => [k.public_key, `fingerprint ${k.fingerprint}`]);
+    },
+  },
+  {
+    path: ['git', 'known-hosts', 'ls'],
+    summary: 'pinned SSH host keys of git remotes, with pending changes',
+    async run(ctx) {
+      const res = await ctx.call('listKnownHosts', {});
+      ctx.print(res, () =>
+        res.items.length === 0
+          ? ['(no SSH hosts pinned)']
+          : res.items.map(
+              (h) =>
+                `${h.host}  ${h.fingerprints.join(' ')}` +
+                (h.pending_fingerprints
+                  ? `  CHANGED → ${h.pending_fingerprints.join(' ')} (vibem git known-hosts accept ${h.host})`
+                  : ''),
+            ),
+      );
+    },
+  },
+  {
+    path: ['git', 'known-hosts', 'accept'],
+    summary: 'pin the changed host key of an SSH host (check the fingerprint with the server owner first)',
+    args: [{ name: 'host', required: true }],
+    write: true,
+    async run(ctx) {
+      const h = await ctx.call('acceptKnownHost', { params: { host: ctx.arg('host') as string } });
+      ctx.print(h, () => [`${h.host} pinned: ${h.fingerprints.join(' ')}`]);
+    },
+  },
+  {
+    path: ['git', 'known-hosts', 'rm'],
+    summary: 'forget a pinned SSH host (the next connect pins whatever it offers)',
+    args: [{ name: 'host', required: true }],
+    write: true,
+    async run(ctx) {
+      const res = await ctx.call('deleteKnownHost', { params: { host: ctx.arg('host') as string } });
+      ctx.print(res, () => [`forgot ${ctx.arg('host') as string}`]);
+    },
+  },
+  {
     path: ['repo', 'push-mirror'],
     summary: "push a branch (default merge_to) to one of the repo's mirrors, as a job (owner)",
     args: [

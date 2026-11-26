@@ -258,6 +258,10 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('repo.deleted', loose({ id: Ulid, name: z.string(), remote: z.string() })))
   // Polling of generic remotes (task 334): a branch moved, appeared (`before` null) or vanished (`after` null) outside
   // VibeMachine.
+  .define(v1('known_host.pinned', loose({ host: z.string(), fingerprints: z.array(z.string()) })))
+  .define(
+    v1('known_host.changed', loose({ host: z.string(), pinned: z.array(z.string()), offered: z.array(z.string()) })),
+  )
   .define(
     v1(
       'repo.mirrored',

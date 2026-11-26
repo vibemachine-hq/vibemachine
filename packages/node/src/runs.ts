@@ -24,7 +24,7 @@ import { stat } from 'node:fs/promises';
 import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
 import type { RunControl } from './docker/run-control.js';
 import type { WorktreeContext, WorktreeContextSection } from './context.js';
-import type { GitCredentials, PreparedWorkspace, PrepareInput, WorkspaceRepo } from './workspace.js';
+import type { GitCredentials, PreparedWorkspace, PrepareInput, SshCredentials, WorkspaceRepo } from './workspace.js';
 
 export type RunStart = NodeRunStartMessage['run'];
 
@@ -74,6 +74,7 @@ export interface RunExecutorOptions {
       repo: WorkspaceRepo,
       branch: string,
       credentials?: GitCredentials,
+      ssh?: SshCredentials,
     ): Promise<void>;
     release?(slug: string, sessionId: string, repos: readonly WorkspaceRepo[]): Promise<void>;
     /** Removes session dirs of sessions not in `active` (node start, task 274). */
@@ -395,6 +396,7 @@ export class RunExecutor {
     let ws: PreparedWorkspace | undefined;
     let credentials: GitCredentials | undefined;
     let remoteCreds: Record<string, GitCredentials> | undefined;
+    let ssh: SshCredentials | undefined;
     let git: Pick<NodeRunExitMessage, 'branches' | 'commits' | 'git_errors'> = {};
     let exit: Omit<NodeRunExitMessage, 'type' | 'run_id' | 'at'> = {
       outcome: 'failed',
@@ -410,6 +412,7 @@ export class RunExecutor {
       const secrets = await channel.requestSecrets(run.id);
       credentials = gitCredentials(secrets);
       remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`run ${run.id}: ${msg}`));
+      ssh = sshCredentials(secrets);
       ws = await this.opts.workspace.prepare({
         projectSlug: run.project_slug,
         sessionId: run.id,
@@ -418,6 +421,7 @@ export class RunExecutor {
         asRoot: run.as_root,
         ...(credentials ? { credentials } : {}),
         ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
+        ...(ssh ? { ssh } : {}),
       });
       // Worktree context providers (task 164): repo map + code search, appended to the master's prompt.
       if (run.context && this.opts.worktreeContext) {
@@ -619,7 +623,7 @@ export class RunExecutor {
       const ended = await handle.wait();
       exit = outcomeOf(ended, tally, entry.stopReason);
       // Post-run git only after the container is gone (task 220: nothing of the run can still write the repos).
-      git = await this.postRun(run, ws, credentials, remoteCreds ?? {});
+      git = await this.postRun(run, ws, credentials, remoteCreds ?? {}, ssh);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       exit = entry.stopReason
@@ -650,6 +654,7 @@ export class RunExecutor {
     ws: PreparedWorkspace | undefined,
     credentials: GitCredentials | undefined,
     remoteCreds: Readonly<Record<string, GitCredentials>> = {},
+    ssh?: SshCredentials,
   ): Promise<Pick<NodeRunExitMessage, 'branches' | 'commits' | 'git_errors'>> {
     const { commits: list, push } = this.opts.workspace;
     if (!ws || !list) return {};
@@ -677,6 +682,7 @@ export class RunExecutor {
           repo,
           prepared.branch,
           remoteCreds[repo.name] ?? credentials,
+          ssh,
         );
         branches[repo.name] = prepared.branch;
       } catch (err) {
@@ -737,8 +743,24 @@ export function splitSecretEnv(
 }
 
 export function containerSecrets(env: Readonly<Record<string, string>>): Record<string, string> {
-  const { VIBEM_GIT_PUSH_TOKEN: _push, [REMOTE_CREDS_ENV]: _remotes, ...rest } = env;
+  const {
+    VIBEM_GIT_PUSH_TOKEN: _push,
+    [REMOTE_CREDS_ENV]: _remotes,
+    [SSH_KEY_ENV]: _key,
+    [KNOWN_HOSTS_ENV]: _known,
+    ...rest
+  } = env;
   return rest;
+}
+
+/** Session env variables with the SSH deploy key and pinned host keys (task 323): node-only. */
+export const SSH_KEY_ENV = 'VIBEM_GIT_SSH_KEY';
+export const KNOWN_HOSTS_ENV = 'VIBEM_GIT_KNOWN_HOSTS';
+
+/** The project's SSH deploy key and pinned host keys from the session env (task 323). */
+export function sshCredentials(env: Readonly<Record<string, string>>): SshCredentials | undefined {
+  const key = env[SSH_KEY_ENV];
+  return key ? { key, knownHosts: env[KNOWN_HOSTS_ENV] ?? '' } : undefined;
 }
 
 /** Session env variable with the credentials of generic remotes (task 332): node-only, never in the container. */

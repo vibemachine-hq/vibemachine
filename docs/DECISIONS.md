@@ -797,3 +797,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `index.html`, hashed assets are cached immutable, missing assets are real 404s. The UI uses the zod-free client core
   (`@vibem/shared/light`) so no schemas ship to the browser; live updates come from one `/api/v1/events` socket that
   invalidates TanStack Query keys by event domain and reconnects with `since_seq`.
+- 2026-11-26 (tasks 332–335, 323 — any git, SPEC §17.33): credentials of remotes that have no read-only variant (a
+  generic remote's `repo.credential`, the project's SSH deploy key) go to the **run's node only** — the session env
+  carries them, the node strips them before the container starts, so agents inside a run cannot fetch such remotes
+  themselves (the mirror's branches are copied into the session repo instead). Node-side merges, mirror pushes and the
+  poller never force-push. The SSH deploy key is an ed25519 PKCS#8 PEM in an unscoped vault secret
+  `VIBEM_DEPLOY_KEY_<project id>` (OpenSSH reads it as is); host keys are pinned by `ssh-keyscan` from the master on
+  the first run of a project with that host, nodes connect with `StrictHostKeyChecking=yes`, `IdentitiesOnly`, no
+  agent and no ssh config, and a node refuses SSH remotes entirely without a deploy key (never the node user's own
+  keys). Mirror pushes and host-key-change approvals are identified by their inbox item title (inbox items carry no
+  structured payload). Polling (334) keeps remote heads in memory: pushes while the master is down are not reported.
+  Polling and mirrors are http(s)-only for now.

@@ -94,6 +94,12 @@ export interface GitCredentials {
   origin: string;
 }
 
+/** The project's SSH deploy key (PEM) and pinned host keys (known_hosts lines) for one session (task 323). */
+export interface SshCredentials {
+  key: string;
+  knownHosts: string;
+}
+
 /** Remote transports the node may use (git `protocol.<name>.allow`); `file` only for tests. */
 export type GitProtocol = 'http' | 'https' | 'ssh' | 'file';
 
@@ -124,6 +130,8 @@ export interface PrepareInput {
    * fetch (scoped to its remote's origin); never handed to the run.
    */
   remoteCredentials?: Readonly<Record<string, GitCredentials>>;
+  /** Deploy key + pinned host keys for SSH remotes (task 323); without them SSH remotes are refused. */
+  ssh?: SshCredentials;
   /** The run's container runs as root (config `run_as: root`, task 139): the session stays node-owned. */
   asRoot?: boolean;
   /**
@@ -221,13 +229,55 @@ export class WorkspaceManager {
    * Config for git calls that talk to a repo's remote: only the allowed transports (never `ext::`/`fd::` helpers or
    * local paths in production), checked before git runs and enforced by git itself.
    */
-  private remoteArgs(repo: WorkspaceRepo): string[] {
+  private remoteArgs(repo: WorkspaceRepo, env: Readonly<Record<string, string>> = {}): string[] {
     if (!repo.remote.trim()) throw new GitError(`${repo.name}: the repo has no remote (no git provider configured)`);
     const protocol = remoteProtocol(repo.remote);
-    if (!protocol || !(this.protocols as readonly string[]).includes(protocol)) {
-      throw new GitError(`${repo.name}: remote transport ${protocol ?? 'helper'} is not allowed on this node`);
+    // SSH only with the project's deploy key and pinned host keys (task 323): never the node user's own keys.
+    const allowed: readonly GitProtocol[] =
+      env.GIT_SSH_COMMAND && !this.protocols.includes('ssh') ? [...this.protocols, 'ssh'] : this.protocols;
+    if (!protocol || !(allowed as readonly string[]).includes(protocol)) {
+      throw new GitError(
+        `${repo.name}: remote transport ${protocol ?? 'helper'} is not allowed on this node` +
+          (protocol === 'ssh' ? ' (no deploy key for this session)' : ''),
+      );
     }
-    return ['-c', 'protocol.allow=never', ...this.protocols.flatMap((p) => ['-c', `protocol.${p}.allow=always`])];
+    return ['-c', 'protocol.allow=never', ...allowed.flatMap((p) => ['-c', `protocol.${p}.allow=always`])];
+  }
+
+  /**
+   * Writes the project's deploy key and pinned host keys for one session (`<root>/.ssh/<slug>/<id>/`, 0700/0600,
+   * outside every mount) and returns the env that makes git use only them (task 323): no ssh config, no agent, no
+   * other identities, strict host key checking against the pinned keys only.
+   */
+  private async sshEnv(slug: string, id: string, ssh: SshCredentials | undefined): Promise<Record<string, string>> {
+    if (!ssh?.key) return {};
+    const dir = this.sshDir(slug, id);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await chmod(dir, 0o700);
+    const key = join(dir, 'id_deploy');
+    const known = join(dir, 'known_hosts');
+    await writeFile(key, ssh.key.endsWith('\n') ? ssh.key : `${ssh.key}\n`, { mode: 0o600 });
+    await chmod(key, 0o600);
+    await writeFile(known, ssh.knownHosts, { mode: 0o600 });
+    return {
+      GIT_SSH_COMMAND: [
+        'ssh',
+        '-F /dev/null',
+        `-i ${shq(key)}`,
+        '-o IdentitiesOnly=yes',
+        '-o IdentityAgent=none',
+        '-o BatchMode=yes',
+        '-o StrictHostKeyChecking=yes',
+        `-o UserKnownHostsFile=${shq(known)}`,
+        '-o GlobalKnownHostsFile=/dev/null',
+        '-o ConnectTimeout=20',
+      ].join(' '),
+      SSH_AUTH_SOCK: '',
+    };
+  }
+
+  private sshDir(slug: string, id: string): string {
+    return join(this.root, '.ssh', slug, id);
   }
 
   projectDir(slug: string): string {
@@ -284,12 +334,13 @@ export class WorkspaceManager {
     const state = await readState(statePath);
     if (!state) await rm(ws, { recursive: true, force: true });
     await mkdir(metaDir, { recursive: true });
-    const env = credentialEnv(input.credentials);
+    const ssh = await this.sshEnv(input.projectSlug, input.sessionId, input.ssh);
+    const env = { ...credentialEnv(input.credentials), ...ssh };
     const prepared: PreparedRepo[] = [];
     const mirrors: string[] = [];
     for (const repo of repos) {
       const own = input.remoteCredentials?.[repo.name];
-      const mirror = await this.syncMirror(input.projectSlug, repo, own ? credentialEnv(own) : env);
+      const mirror = await this.syncMirror(input.projectSlug, repo, own ? { ...credentialEnv(own), ...ssh } : env);
       mirrors.push(mirror);
       const dir = repo.role === 'workspace' ? ws : join(ws, safeRelPath(repo.path));
       const reference = repo.role === 'reference';
@@ -444,15 +495,16 @@ export class WorkspaceManager {
     repo: WorkspaceRepo,
     branch: string,
     credentials?: GitCredentials,
+    ssh?: SshCredentials,
   ): Promise<void> {
     if (repo.role === 'reference') throw new GitError(`${repo.name}: reference repos are not pushed`);
     const mirror = await this.importBranch(slug, sessionId, repo, branch);
-    const env = credentialEnv(credentials);
+    const env = { ...credentialEnv(credentials), ...(await this.sshEnv(slug, sessionId, ssh)) };
     await this.run(
       [
         '-C',
         mirror,
-        ...this.remoteArgs(repo),
+        ...this.remoteArgs(repo, env),
         ...credentialArgs(credentials),
         'push',
         '--quiet',
@@ -535,6 +587,7 @@ export class WorkspaceManager {
     assertSafeName(slug, 'project slug');
     assertSafeName(sessionId, 'session id');
     await rm(this.sessionDir(slug, sessionId), { recursive: true, force: true });
+    await rm(this.sshDir(slug, sessionId), { recursive: true, force: true });
     if (!opts.branch) return;
     for (const repo of repos) {
       if (repo.role === 'reference') continue;
@@ -552,14 +605,35 @@ export class WorkspaceManager {
   async mergeBranch(
     slug: string,
     repo: WorkspaceRepo,
+    input: {
+      head: string;
+      base: string;
+      title: string;
+      deleteHead?: boolean;
+      credentials?: GitCredentials;
+      ssh?: SshCredentials;
+    },
+  ): Promise<MergeBranchResult> {
+    const id = `merge-${process.pid}-${Date.now()}`;
+    try {
+      return await this.mergeIn(slug, repo, input, await this.sshEnv(slug, id, input.ssh));
+    } finally {
+      await rm(this.sshDir(slug, id), { recursive: true, force: true });
+    }
+  }
+
+  private async mergeIn(
+    slug: string,
+    repo: WorkspaceRepo,
     input: { head: string; base: string; title: string; deleteHead?: boolean; credentials?: GitCredentials },
+    ssh: Record<string, string>,
   ): Promise<MergeBranchResult> {
     assertSafeName(slug, 'project slug');
     assertSafeName(repo.name, 'repo name');
     for (const b of [input.head, input.base]) {
       if (!SAFE_BRANCH.test(b) || b.includes('..')) throw new GitError(`invalid branch name: ${b}`);
     }
-    const env = credentialEnv(input.credentials);
+    const env = { ...credentialEnv(input.credentials), ...ssh };
     const mirror = await this.syncMirror(slug, repo, env);
     const resolve = (b: string) =>
       this.run(['-C', mirror, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${b}^{commit}`]).then(
@@ -576,7 +650,7 @@ export class WorkspaceManager {
         () => true,
         () => false,
       );
-    const remote = [...this.remoteArgs(repo), ...credentialArgs(input.credentials)];
+    const remote = [...this.remoteArgs(repo, env), ...credentialArgs(input.credentials)];
     const deleteHead = async () => {
       if (!input.deleteHead) return;
       await this.run(['-C', mirror, ...remote, 'push', '--quiet', repo.remote, `:refs/heads/${input.head}`], {
@@ -625,7 +699,7 @@ export class WorkspaceManager {
   private async syncMirror(slug: string, repo: WorkspaceRepo, env: Record<string, string>): Promise<string> {
     const mirror = this.mirrorDir(slug, repo.name);
     const creds = [
-      ...this.remoteArgs(repo),
+      ...this.remoteArgs(repo, env),
       ...(env.VIBEM_GIT_TOKEN && env.VIBEM_GIT_ORIGIN ? credentialArgsFromEnv(env.VIBEM_GIT_ORIGIN) : []),
     ];
     if (!(await isDir(mirror))) {

@@ -92,7 +92,8 @@ export class MergeService {
       const commits = (fresh.commits ?? []).filter((c) => c.repo === repo.name);
       if (!branch || commits.length === 0 || repo.readonly || repo.role === 'reference') continue;
       // Generic remotes (own credential, task 332) merge on the run's node (task 333), the others on the provider.
-      const generic = Boolean(repo.credential);
+      // SSH remotes (deploy key, task 323) are never on the provider's http API either.
+      const generic = Boolean(repo.credential) || isSshRemote(repo.remote);
       const remote = generic ? null : remoteName(repo);
       if (generic ? !nodeMerge : !remote || !mergeBranch) continue;
       const keys = fresh.task_ids.map((id) => repos.tasks.get(id)?.key).filter(Boolean);
@@ -246,4 +247,9 @@ function remoteName(repo: Repo): string | null {
   } catch {
     return null;
   }
+}
+
+/** `ssh://…`, `git+ssh://…` or scp-like `user@host:path`. */
+function isSshRemote(remote: string): boolean {
+  return /^(?:ssh|git\+ssh|ssh\+git):\/\//i.test(remote) || /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^:\s]+$/.test(remote);
 }

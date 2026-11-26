@@ -555,6 +555,19 @@ export const idempotencyKeys = sqliteTable(
   (t) => [primaryKey({ columns: [t.principal, t.key] }), index('idempotency_expires_idx').on(t.expires_at)],
 );
 
+/**
+ * Pinned SSH host keys of git remotes (SPEC §17.33, task 323), one row per known_hosts host pattern (`host` or
+ * `[host]:port`). `keys` = `type base64` lines pinned at the first connect; a different key the remote offers later is
+ * kept in `pending_keys` until the owner accepts it (pushes fail meanwhile).
+ */
+export const knownHosts = sqliteTable('known_hosts', {
+  host: text('host').primaryKey(),
+  keys: json<string[]>('keys').notNull(),
+  pending_keys: json<string[]>('pending_keys'),
+  pinned_at: text('pinned_at').notNull(),
+  changed_at: text('changed_at'),
+});
+
 /** SPEC §17.3 outbox consumers: the last event `seq` each durable consumer has handled (survives restarts). */
 export const outboxCursors = sqliteTable('outbox_cursors', {
   consumer: text('consumer').primaryKey(),

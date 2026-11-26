@@ -173,3 +173,35 @@ export const RepoPatch = named(
     .partial(),
 );
 export type RepoPatch = z.input<typeof RepoPatch>;
+
+/** A project's SSH deploy key (SPEC §17.33, task 323): add `public_key` on the remote; the private key stays in the vault. */
+export const DeployKey = named(
+  'DeployKey',
+  z.object({
+    project_id: Ulid,
+    /** OpenSSH public key line (`ssh-ed25519 AAAA… vibemachine-<slug>`). */
+    public_key: z.string(),
+    /** `SHA256:…` as `ssh-keygen -l` shows it. */
+    fingerprint: z.string(),
+    created_at: z.string(),
+  }),
+);
+export type DeployKey = z.infer<typeof DeployKey>;
+
+/** A pinned SSH host of git remotes (task 323). */
+export const KnownHost = named(
+  'KnownHost',
+  z.object({
+    /** known_hosts pattern: `host` or `[host]:port`. */
+    host: z.string(),
+    /** Pinned `type base64` keys. */
+    keys: z.array(z.string()),
+    fingerprints: z.array(z.string()),
+    /** Keys the server offers now that differ from the pinned ones (blocked until accepted). */
+    pending_keys: z.array(z.string()).nullable(),
+    pending_fingerprints: z.array(z.string()).nullable(),
+    pinned_at: z.string(),
+    changed_at: z.string().nullable(),
+  }),
+);
+export type KnownHost = z.infer<typeof KnownHost>;

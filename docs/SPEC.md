@@ -1496,6 +1496,12 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   Implemented (task 334): the master runs `git ls-remote --heads` with the repo credential every `git.poll_minutes`
   and publishes `repo.pushed` per branch moved/created/deleted outside VibeMachine (run branches and commits of recent
   `run.merged` events are skipped). The first poll after a master start only records the heads.
+- **SSH deploy keys** (implemented, task 323): `GET /projects/:id/deploy-key` (generated on first use, ed25519, private
+  part in the vault), `rotate`; host keys pinned on the first run of a project with that host (`ssh-keyscan` from the
+  master); nodes get key + pinned lines in the session env (never the container) and connect strictly. A run that
+  fails with "Host key verification failed" makes the master rescan: a different key is stored as pending
+  (`GET /known-hosts`), `known_host.changed` is published and an urgent inbox decision asks the owner; accepting
+  (item or `POST /known-hosts/:host/accept`) pins it. Node-side merges (333) work over SSH too.
 - **Mixed projects**: each repo of a project may use a different provider/remote (e.g. workspace on `builtin`, code on
   GitHub via `generic`), and a repo can have extra **mirror remotes** (push-only, gated like `push_public`).
   Implemented (task 335): `repo.mirrors[{name, url, credential, auto}]` (owner-only field, http(s)); pushes are

@@ -41,10 +41,10 @@ ENV NODE_ENV=production \
     VIBEM_HOST=0.0.0.0 \
     VIBEM_CLI_BUNDLE=/app/cli/dist/bundle
 # git: the in-process node of master+node prepares workspaces with host git (task 205; no image size budget,
-# decision 35). Remotes are HTTPS with a token credential helper, so no ssh client is needed.
+# decision 35). openssh-client: SSH remotes with the project's deploy key and ssh-keyscan host key pinning (task 323).
 # npm, yarn and corepack are not needed at runtime.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends tini ca-certificates git \
+ && apt-get install -y --no-install-recommends tini ca-certificates git openssh-client \
  && rm -rf /var/lib/apt/lists/* \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \

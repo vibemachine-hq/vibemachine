@@ -585,6 +585,11 @@ export const NodeGitMergeMessage = z.object({
   title: z.string().max(500),
   delete_head: z.boolean(),
   credentials: z.object({ username: z.string().max(255), password: z.string().max(65536) }).nullable(),
+  /** SSH remotes (task 323): the project's deploy key (PEM) and the pinned host keys (known_hosts lines). */
+  ssh: z
+    .object({ key: z.string().max(16384), known_hosts: z.string().max(65536) })
+    .nullable()
+    .optional(),
 });
 export type NodeGitMergeMessage = z.infer<typeof NodeGitMergeMessage>;
 

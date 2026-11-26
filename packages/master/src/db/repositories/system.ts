@@ -1,7 +1,7 @@
 /** SPEC §4.11 system tables: global config, secrets, activity events, push subscriptions, API tokens. */
 import type { ActivityEvent, ApiToken, JsonObject, PushSubscription, Secret } from '@vibem/shared';
 import { and, asc, desc, eq, gt, gte, lt, or, sql } from 'drizzle-orm';
-import { apiTokens, config, events, outboxCursors, pushSubscriptions, secrets } from '../schema.js';
+import { apiTokens, config, events, knownHosts, outboxCursors, pushSubscriptions, secrets } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 const CONFIG_ROW_ID = 1;
@@ -342,3 +342,50 @@ export function outboxCursorRepository({ db, now }: RepoContext) {
 }
 
 export type OutboxCursorRepository = ReturnType<typeof outboxCursorRepository>;
+
+/** A pinned SSH host (task 323). */
+export interface KnownHostRow {
+  host: string;
+  keys: string[];
+  pending_keys: string[] | null;
+  pinned_at: string;
+  changed_at: string | null;
+}
+
+/** Pinned SSH host keys of git remotes (task 323). */
+export function knownHostRepository({ db, now }: RepoContext) {
+  return {
+    get(host: string): KnownHostRow | undefined {
+      return db.select().from(knownHosts).where(eq(knownHosts.host, host)).get();
+    },
+    list(): KnownHostRow[] {
+      return db.select().from(knownHosts).orderBy(asc(knownHosts.host)).all();
+    },
+    /** Pins `keys` (first connect or an accepted change); clears a pending change. */
+    pin(host: string, keys: string[]): KnownHostRow {
+      const at = now();
+      const existed = this.get(host) !== undefined;
+      return db
+        .insert(knownHosts)
+        .values({ host, keys, pending_keys: null, pinned_at: at, changed_at: null })
+        .onConflictDoUpdate({
+          target: knownHosts.host,
+          set: { keys, pending_keys: null, pinned_at: at, ...(existed ? { changed_at: null } : {}) },
+        })
+        .returning()
+        .get();
+    },
+    /** Records keys the remote offers that differ from the pinned ones. */
+    setPending(host: string, keys: string[]): KnownHostRow | undefined {
+      return db
+        .update(knownHosts)
+        .set({ pending_keys: keys, changed_at: now() })
+        .where(eq(knownHosts.host, host))
+        .returning()
+        .get();
+    },
+    delete(host: string): boolean {
+      return db.delete(knownHosts).where(eq(knownHosts.host, host)).run().changes > 0;
+    },
+  };
+}

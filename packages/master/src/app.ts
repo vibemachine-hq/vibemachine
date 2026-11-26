@@ -82,6 +82,12 @@ import { HttpError, installErrorHandlers } from './errors.js';
 import type { ExtensionRegistry } from '@vibem/shared';
 import { registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import {
+  DeployKeys,
+  HOST_KEY_FAILURE,
+  KNOWN_HOSTS_ENV,
+  KnownHosts,
+  SSH_KEY_ENV,
+  sshRemote,
   MIRROR_GATE,
   MIRROR_PUSH_JOB,
   mirrorPushRunner,
@@ -355,6 +361,52 @@ export async function buildApp({
   app.decorate('jobs', jobs);
   // Inbox auto-resolve sweep (SPEC §17.24); the service is built with the routes below.
   let inboxService: InboxService | undefined;
+  // SSH remotes (task 323): project deploy keys in the vault, host keys pinned on first connect.
+  const deployKeys = secretVault ? new DeployKeys(secretVault) : undefined;
+  const knownHosts = db
+    ? new KnownHosts({
+        repos: db.repos,
+        ...(bus ? { events: bus } : {}),
+        ask: ({ project_id, title, context }) =>
+          queueMicrotask(() => {
+            try {
+              inboxService?.create(
+                {
+                  ...(project_id ? { project_id } : {}),
+                  type: 'decision',
+                  title,
+                  context,
+                  urgency: 'urgent',
+                  options: [
+                    { key: 'accept', label: 'Accept the new host key' },
+                    { key: 'keep', label: 'Keep blocking' },
+                  ],
+                },
+                null,
+                { kind: 'controller', actor: 'system' },
+              );
+            } catch (err) {
+              app.log.warn({ err }, 'host key item could not be created');
+            }
+          }),
+        log: (msg) => app.log.warn(msg),
+      })
+    : undefined;
+  if (bus && knownHosts && db) {
+    const off = bus.subscribe((event) => {
+      knownHosts.onEvent(event);
+      // A node refused a changed host key: scan again, keep the new key pending and ask the owner (task 323).
+      if (event.type !== 'run.ended') return;
+      const run = (event.data as { run?: Run }).run;
+      if (!run?.reason || !HOST_KEY_FAILURE.test(run.reason)) return;
+      const remotes = db.repos.repos
+        .list(run.project_id)
+        .map((r) => r.remote)
+        .filter((r) => sshRemote(r));
+      for (const remote of remotes) void knownHosts.recheck(remote, run.project_id);
+    });
+    app.addHook('onClose', async () => void off());
+  }
   // Gated actions (task 53): an owner approval with a configured gate_hooks.<gate> runs the hook as a master job.
   if (jobs && db) {
     jobs.register(
@@ -534,6 +586,20 @@ export async function buildApp({
                       // Run token and identity (task 268); `runDispatcher` exists by the time a node asks.
                       (run: { id: string; project_id: string; node_id: string }): Record<string, string> =>
                         runDispatcher ? runDispatcher.sessionEnv(run) : {},
+                      // Deploy key + pinned host keys of SSH remotes (node-only, task 323).
+                      (run: { id: string; project_id: string }): Record<string, string> => {
+                        const remotes = db.repos.repos
+                          .list(run.project_id)
+                          .map((r) => r.remote)
+                          .filter((r) => sshRemote(r));
+                        const project = db.repos.projects.get(run.project_id);
+                        if (remotes.length === 0 || !project || !deployKeys || !knownHosts) return {};
+                        deployKeys.ensure(project);
+                        return {
+                          [SSH_KEY_ENV]: deployKeys.privateKey(project.id) ?? '',
+                          [KNOWN_HOSTS_ENV]: knownHosts.lines(remotes),
+                        };
+                      },
                       // Credentials of generic remotes (node-only, task 332).
                       (run: { id: string; project_id: string }): Record<string, string> =>
                         remoteCredentialsEnv(db.repos.repos.list(run.project_id), secretVault, (repo, message) =>
@@ -656,6 +722,17 @@ export async function buildApp({
     }
     return parseCredential(secretVault.reveal(repo.credential));
   };
+  // The deploy key + pinned host keys for a node-side merge of an SSH remote (task 323).
+  const mergeSsh = (repo: Repo, nodeId: string): { key: string; known_hosts: string } | null => {
+    if (!sshRemote(repo.remote) || !deployKeys || !knownHosts || !db) return null;
+    if (nodeService && !nodeService.channelSecure(nodeId) && env.nodeSecretsInsecure !== true) {
+      throw new HttpError(403, 'forbidden', 'deploy keys are only sent to nodes over TLS or loopback');
+    }
+    const project = db.repos.projects.get(repo.project_id);
+    if (!project) return null;
+    deployKeys.ensure(project);
+    return { key: deployKeys.privateKey(project.id) ?? '', known_hosts: knownHosts.lines([repo.remote]) };
+  };
   // Runs on nodes (task 268): run.start/run.stop, run.status/run.exit reports, run token in the session env.
   const runDispatcher: NodeRunDispatcher | undefined =
     db && nodeService && runService && tokenService
@@ -671,6 +748,7 @@ export async function buildApp({
           git: gitProvider,
           log: (msg, data) => app.log.warn(data ?? {}, msg),
           ...(bus ? { events: bus } : {}),
+          ...(knownHosts ? { knownHosts } : {}),
           // Post-run merge into merge_to on the git provider (task 52) or, for generic remotes, on the run's node
           // (task 333).
           merges: new MergeService({
@@ -689,6 +767,7 @@ export async function buildApp({
                 title: input.title,
                 delete_head: input.deleteHead === true,
                 credentials: mergeCredentials(repo, run.node_id ?? ''),
+                ssh: mergeSsh(repo, run.node_id ?? ''),
               }),
           }),
         })
@@ -897,7 +976,11 @@ export async function buildApp({
           ...(bus ? { events: bus } : {}),
           ...(secretVault ? { secrets: secretVault } : {}),
         });
-        registerRepoRoutes(api, { repos: db.repos }, repoService, jobs);
+        registerRepoRoutes(api, { repos: db.repos }, repoService, jobs, {
+          repos: db.repos,
+          ...(deployKeys ? { deployKeys } : {}),
+          ...(knownHosts ? { knownHosts } : {}),
+        });
         if (configService) registerConfigRoutes(api, { repos: db.repos }, configService);
       }
       if (db) {

@@ -245,6 +245,44 @@ describe('projects API (task 15)', () => {
     });
   });
 
+  it('deploy key and known hosts API (task 323)', async () => {
+    const project = (await call('POST', '/projects', { name: 'Keys' })).body as unknown as Project;
+    const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+    const key = await call('GET', `/projects/${project.id}/deploy-key`, undefined, ctl);
+    expect(key.status).toBe(200);
+    expect(key.body).toMatchObject({
+      project_id: project.id,
+      public_key: expect.stringMatching(/^ssh-ed25519 \S+ vibemachine-keys$/) as string,
+      fingerprint: expect.stringMatching(/^SHA256:/) as string,
+    });
+    expect((await call('GET', `/projects/${project.id}/deploy-key`)).body.public_key).toBe(key.body.public_key);
+    expect((await call('POST', `/projects/${project.id}/deploy-key/rotate`, {}, ctl)).status).toBe(403);
+    const rotated = await call('POST', `/projects/${project.id}/deploy-key/rotate`, {});
+    expect(rotated.body.public_key).not.toBe(key.body.public_key);
+    // The private key is a vault secret no project is scoped to (never in a run's env) and never listed by value.
+    const secrets = (await call('GET', '/secrets')).body as unknown as {
+      items: { name: string; project_ids: string[] }[];
+    };
+    expect(secrets.items.find((x) => x.name === `VIBEM_DEPLOY_KEY_${project.id}`)?.project_ids).toEqual([]);
+
+    mdb.repos.knownHosts.pin('[git.lan]:2222', [
+      'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKOaxc5Dcu9p6UKU539ak0eZWYRxsO2cJbL5Aqxko8R6',
+    ]);
+    const list = await call('GET', '/known-hosts');
+    expect(list.body).toMatchObject({
+      items: [{ host: '[git.lan]:2222', fingerprints: [expect.stringMatching(/^SHA256:/)], pending_keys: null }],
+    });
+    const enc = encodeURIComponent('[git.lan]:2222');
+    expect((await call('POST', `/known-hosts/${enc}/accept`, {})).status).toBe(409); // nothing pending
+    mdb.repos.knownHosts.setPending('[git.lan]:2222', [
+      'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGmQ0bHxRhVuMQqsU+CjwXYoNo1n5dRzTUMnCSy1uGhu',
+    ]);
+    const accepted = await call('POST', `/known-hosts/${enc}/accept`, {});
+    expect(accepted.status).toBe(200);
+    expect(accepted.body).toMatchObject({ pending_keys: null, keys: [expect.stringContaining('AAAAIGmQ')] });
+    expect((await call('POST', `/known-hosts/nope/accept`, {})).status).toBe(404);
+  });
+
   it('gives a second project with the same name its own slug and prefix', async () => {
     const a = (await call('POST', '/projects', { name: 'Test Proj' })).body as unknown as Project;
     const b = (await call('POST', '/projects', { name: 'test proj' })).body as unknown as Project;

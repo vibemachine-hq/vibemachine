@@ -76,7 +76,7 @@ import {
   ProjectContainers,
 } from '../schemas/inventory.js';
 import { Project, ProjectCreate, ProjectPatch } from '../schemas/project.js';
-import { Repo, RepoCreate, RepoPatch } from '../schemas/repo.js';
+import { DeployKey, KnownHost, Repo, RepoCreate, RepoPatch } from '../schemas/repo.js';
 import {
   Run,
   RunListQuery,
@@ -389,6 +389,52 @@ export const routes = defineRoutes({
     body: z.object({ branch: z.string().min(1).max(255).optional() }),
     response: JobAccepted,
     status: 202,
+  },
+
+  getDeployKey: {
+    method: 'GET',
+    path: '/projects/:id/deploy-key',
+    summary: "The project's SSH deploy key (public part; generated on first use, task 323)",
+    tags: ['repos'],
+    scopes: [O, C],
+    params: ProjectParams,
+    response: DeployKey,
+  },
+  rotateDeployKey: {
+    method: 'POST',
+    path: '/projects/:id/deploy-key/rotate',
+    summary: "Replace the project's SSH deploy key (add the new public key on every SSH remote)",
+    tags: ['repos'],
+    scopes: [O],
+    params: ProjectParams,
+    response: DeployKey,
+  },
+  listKnownHosts: {
+    method: 'GET',
+    path: '/known-hosts',
+    summary: 'Pinned SSH host keys of git remotes, with pending changes (task 323)',
+    tags: ['repos'],
+    scopes: [O],
+    query: listQuery({ host: 'string' }),
+    response: listOf(KnownHost),
+  },
+  acceptKnownHost: {
+    method: 'POST',
+    path: '/known-hosts/:host/accept',
+    summary: 'Pin the pending (changed) host key of an SSH host; 409 when nothing is pending',
+    tags: ['repos'],
+    scopes: [O],
+    params: z.object({ host: described(NonEmptyString, 'known_hosts pattern: host or [host]:port (URL-encoded)') }),
+    response: KnownHost,
+  },
+  deleteKnownHost: {
+    method: 'DELETE',
+    path: '/known-hosts/:host',
+    summary: 'Forget a pinned SSH host (the next connect pins it again)',
+    tags: ['repos'],
+    scopes: [O],
+    params: z.object({ host: described(NonEmptyString, 'known_hosts pattern: host or [host]:port (URL-encoded)') }),
+    response: OkResponse,
   },
 
   // ── Tasks ─────────────────────────────────────────────────────────────────

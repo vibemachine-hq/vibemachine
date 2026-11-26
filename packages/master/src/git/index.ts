@@ -21,3 +21,20 @@ export {
   type GitExec,
   type MirrorPushOptions,
 } from './mirrors.js';
+export {
+  deployKeySecret,
+  DeployKeys,
+  generateDeployKey,
+  HOST_KEY_FAILURE,
+  hostPattern,
+  KNOWN_HOSTS_ENV,
+  KnownHosts,
+  knownHostView,
+  publicKeyOf,
+  SSH_KEY_ENV,
+  sshKeyScan,
+  sshRemote,
+  type DeployKey,
+  type KeyScan,
+  type KnownHostView,
+} from './ssh.js';

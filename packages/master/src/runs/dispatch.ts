@@ -50,6 +50,8 @@ export interface NodeRunDispatcherOptions {
   redactor?: Redactor;
   /** Git provider for run-scoped repo credentials (task 269); without scoped tokens runs clone anonymously. */
   git?: Pick<GitProvider, 'capabilities' | 'issueScopedToken' | 'revokeScopedTokens'> & { readonly name?: string };
+  /** Pins the SSH host keys of the run's SSH remotes before the node connects (task 323). */
+  knownHosts?: { ensure(remotes: readonly string[]): Promise<void> };
   log?: (msg: string, data?: Record<string, unknown>) => void;
   now?: () => number;
 }
@@ -98,6 +100,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       } as unknown as JsonObject,
     });
     await this.issueGitCredentials(run, payload);
+    await this.opts.knownHosts?.ensure(payload.repos.map((r) => r.remote)).catch(() => undefined);
     await this.opts.nodes.startRun(run.node_id, payload);
   }
 

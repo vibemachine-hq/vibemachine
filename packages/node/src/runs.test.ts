@@ -501,12 +501,14 @@ describe('RunExecutor post-run git (task 269)', () => {
     repos.push(gen);
     let prepareCreds: unknown;
     let prepareRemote: unknown;
+    let prepareSsh: unknown;
     const ex = new RunExecutor({
       runtime,
       workspace: {
         prepare: (input) => {
           prepareCreds = input.credentials;
           prepareRemote = input.remoteCredentials;
+          prepareSsh = input.ssh;
           return Promise.resolve({
             sessionId: input.sessionId,
             dir: '/w',
@@ -558,6 +560,8 @@ describe('RunExecutor post-run git (task 269)', () => {
             { repo: 'gen', remote: 'https://github.com/o/gen.git', username: 'bot', password: 'gen-pw' },
             { repo: 'bad', remote: 'git@host:x.git', username: 'u', password: 'p' },
           ]),
+          VIBEM_GIT_SSH_KEY: '-----BEGIN PRIVATE KEY-----\nssh-secret\n-----END PRIVATE KEY-----\n',
+          VIBEM_GIT_KNOWN_HOSTS: 'git.example ssh-ed25519 AAAA\n',
         }),
     });
     runtime.script({ output: [], exitCode: 0 });
@@ -573,6 +577,13 @@ describe('RunExecutor post-run git (task 269)', () => {
     // Generic remotes (task 332): their credential is the node's only, per repo, never in the container.
     expect(prepareRemote).toEqual({ gen: { username: 'bot', token: 'gen-pw', origin: 'https://github.com' } });
     expect(JSON.stringify({ env, secretEnv })).not.toContain('gen-pw');
+    // SSH deploy key + pinned host keys (task 323): node-only too.
+    expect(prepareSsh).toEqual({
+      key: '-----BEGIN PRIVATE KEY-----\nssh-secret\n-----END PRIVATE KEY-----\n',
+      knownHosts: 'git.example ssh-ed25519 AAAA\n',
+    });
+    expect(JSON.stringify({ env, secretEnv })).not.toContain('ssh-secret');
+    expect(secretEnv.VIBEM_GIT_KNOWN_HOSTS).toBeUndefined();
     expect(calls).toEqual([
       'commits workspace',
       `push workspace vibem/run-${RUN} vibem-alpha:gt-1`,

@@ -1,7 +1,8 @@
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors.js';
-import { enqueueMirrorPush } from '../git/index.js';
+import type { Repositories } from '../db/index.js';
+import { enqueueMirrorPush, knownHostView, type DeployKeys, type KnownHosts } from '../git/index.js';
 import type { JobService } from '../jobs/index.js';
 import type { RepoService } from '../projects/index.js';
 import { actorOf } from './actor.js';
@@ -14,6 +15,7 @@ export function registerRepoRoutes(
   deps: RegisterDeps,
   service: RepoService,
   jobs?: Pick<JobService, 'enqueue'>,
+  ssh?: { deployKeys?: DeployKeys; knownHosts?: KnownHosts; repos: Pick<Repositories, 'knownHosts'> },
 ): void {
   // Mirrors are push targets outside the provider: only the owner sets them (task 335).
   const ownerOnlyMirrors = (body: { mirrors?: unknown }, principal: { grant?: { kind: string } } | null) => {
@@ -55,6 +57,31 @@ export function registerRepoRoutes(
   registerRoute(api, routes.deleteRepo, deps, ({ params, principal, expectVersion }) => {
     const p = project(params.id);
     service.delete(p, expectVersion(service.load(p, params.repo)), actorOf(principal));
+    return { ok: true as const };
+  });
+
+  // SSH deploy keys and pinned host keys (task 323).
+  const keys = () => {
+    if (!ssh?.deployKeys) throw new HttpError(503, 'unavailable', 'the secrets vault is not available');
+    return ssh.deployKeys;
+  };
+  registerRoute(api, routes.getDeployKey, deps, ({ params }) => keys().ensure(project(params.id)));
+  registerRoute(api, routes.rotateDeployKey, deps, ({ params }) => keys().rotate(project(params.id)));
+  registerRoute(api, routes.listKnownHosts, deps, ({ query, principal }) =>
+    pageList((ssh?.repos.knownHosts.list() ?? []).map(knownHostView), query, principal, {
+      filters: filtersOf(routes.listKnownHosts),
+      sort: (h) => [h.host],
+    }),
+  );
+  registerRoute(api, routes.acceptKnownHost, deps, ({ params }) => {
+    const row = ssh?.repos.knownHosts.get(params.host);
+    if (!row) throw HttpError.notFound(`host ${params.host} is not pinned`);
+    const accepted = ssh?.knownHosts?.accept(params.host);
+    if (!accepted) throw HttpError.conflict(`host ${params.host} has no pending key change`);
+    return knownHostView(accepted);
+  });
+  registerRoute(api, routes.deleteKnownHost, deps, ({ params }) => {
+    if (!ssh?.repos.knownHosts.delete(params.host)) throw HttpError.notFound(`host ${params.host} is not pinned`);
     return { ok: true as const };
   });
 }

@@ -1,0 +1,143 @@
+// SSH remotes (task 323): deploy keys OpenSSH accepts, host key pinning, change detection and acceptance.
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import {
+  deployKeySecret,
+  DeployKeys,
+  generateDeployKey,
+  hostPattern,
+  KnownHosts,
+  publicKeyOf,
+  sshRemote,
+} from './ssh.js';
+
+let mdb: MasterDatabase;
+let events: EventBus;
+beforeEach(() => {
+  mdb = memoryDb();
+  events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+});
+afterEach(() => mdb.close());
+
+describe('SSH remotes and deploy keys (task 323)', () => {
+  it('parses ssh remotes and host patterns', () => {
+    expect(sshRemote('ssh://git@host.lan:2222/o/r.git')).toEqual({ user: 'git', host: 'host.lan', port: 2222 });
+    expect(sshRemote('git+ssh://host/o/r.git')).toEqual({ user: null, host: 'host', port: 22 });
+    expect(sshRemote('git@github.com:o/r.git')).toEqual({ user: 'git', host: 'github.com', port: 22 });
+    expect(sshRemote('https://github.com/o/r.git')).toBeNull();
+    expect(hostPattern({ host: 'GitHub.com', port: 22 })).toBe('github.com');
+    expect(hostPattern({ host: 'h', port: 2222 })).toBe('[h]:2222');
+  });
+
+  it('generates ed25519 keys whose public line and fingerprint match ssh-keygen', () => {
+    const pem = generateDeployKey();
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-key-'));
+    try {
+      const file = join(dir, 'k');
+      writeFileSync(file, pem, { mode: 0o600 });
+      const { public_key, fingerprint } = publicKeyOf(pem, 'vibemachine-p');
+      expect(public_key.split(' ').slice(0, 2).join(' ')).toBe(
+        execFileSync('ssh-keygen', ['-y', '-f', file], { encoding: 'utf8' }).trim(),
+      );
+      expect(public_key.endsWith(' vibemachine-p')).toBe(true);
+      expect(execFileSync('ssh-keygen', ['-lf', file], { encoding: 'utf8' })).toContain(fingerprint);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('DeployKeys: one unscoped vault secret per project, created on first use, rotate replaces it', () => {
+    const store = new Map<string, { value: string; updated_at: string; project_ids?: string[] }>();
+    let n = 0;
+    const vault = {
+      get: (name: string) => store.get(name),
+      put: (i: { name: string; value: string; project_ids?: string[] }) =>
+        store.set(i.name, {
+          value: i.value,
+          updated_at: `t${++n}`,
+          ...(i.project_ids ? { project_ids: i.project_ids } : {}),
+        }),
+      reveal: (name: string) => store.get(name)!.value,
+    };
+    const keys = new DeployKeys(vault);
+    const project = { id: '01PROJ', slug: 'shop' };
+    expect(keys.privateKey(project.id)).toBeNull();
+    const first = keys.ensure(project);
+    expect(first).toMatchObject({
+      project_id: '01PROJ',
+      created_at: 't1',
+      fingerprint: expect.stringMatching(/^SHA256:/) as string,
+    });
+    expect(store.get(deployKeySecret('01PROJ'))?.project_ids).toEqual([]); // never in a run's env
+    expect(keys.ensure(project).public_key).toBe(first.public_key);
+    const rotated = keys.rotate(project);
+    expect(rotated.public_key).not.toBe(first.public_key);
+    expect(keys.privateKey(project.id)).toContain('BEGIN PRIVATE KEY');
+  });
+});
+
+describe('KnownHosts (task 323)', () => {
+  const k1 = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKOaxc5Dcu9p6UKU539ak0eZWYRxsO2cJbL5Aqxko8R6';
+  const k2 = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGmQ0bHxRhVuMQqsU+CjwXYoNo1n5dRzTUMnCSy1uGhu';
+
+  it('pins on first connect, serves known_hosts lines, detects a changed key, asks once, accept re-pins', async () => {
+    let offered = [k1];
+    const scans: string[] = [];
+    const asked: string[] = [];
+    const project = mdb.repos.projects.create({ slug: 'p', name: 'P' });
+    const kh = new KnownHosts({
+      repos: mdb.repos,
+      events,
+      keyscan: (host, port) => {
+        scans.push(`${host}:${port}`);
+        return Promise.resolve(offered);
+      },
+      ask: (i) => {
+        asked.push(i.title);
+        mdb.repos.inbox.create({ ...i, type: 'decision', created_by: 'system' } as never);
+      },
+    });
+    const remote = 'ssh://git@git.lan:2222/o/r.git';
+    await kh.ensure([remote, 'git@git.lan:o/x.git', 'https://h/o/r.git']);
+    expect(scans).toEqual(['git.lan:2222', 'git.lan:22']);
+    await kh.ensure([remote]);
+    expect(scans).toHaveLength(2); // pinned: no rescan
+    expect(kh.lines([remote])).toBe(`[git.lan]:2222 ${k1}\n`);
+    expect(await kh.recheck(remote, project.id)).toBe('same');
+
+    offered = [k2];
+    expect(await kh.recheck(remote, project.id)).toBe('changed');
+    expect(await kh.recheck(remote, project.id)).toBe('changed');
+    expect(asked).toEqual(['SSH host key of [git.lan]:2222 changed']);
+    expect(kh.lines([remote])).toBe(`[git.lan]:2222 ${k1}\n`); // pending keys are not trusted
+    expect(mdb.repos.knownHosts.get('[git.lan]:2222')?.pending_keys).toEqual([k2]);
+    expect(mdb.repos.events.list({ type: 'known_host.changed' })[0]).toMatchObject({ project_id: project.id });
+
+    // The owner accepts through the inbox item.
+    const item = mdb.repos.inbox.list({ status: 'open' })[0]!;
+    kh.onEvent({ type: 'inbox.answered', data: { ...item, answer: { option: 'keep', by: 'owner' } } as never });
+    expect(kh.lines([remote])).toBe(`[git.lan]:2222 ${k1}\n`);
+    kh.onEvent({ type: 'inbox.answered', data: { ...item, answer: { option: 'accept', by: 'owner' } } as never });
+    expect(kh.lines([remote])).toBe(`[git.lan]:2222 ${k2}\n`);
+    expect(mdb.repos.knownHosts.get('[git.lan]:2222')).toMatchObject({ pending_keys: null, changed_at: null });
+    expect(kh.accept('[git.lan]:2222')).toBeNull(); // nothing pending any more
+  });
+
+  it('a failed scan pins nothing and is logged', async () => {
+    const logs: string[] = [];
+    const kh = new KnownHosts({
+      repos: mdb.repos,
+      keyscan: () => Promise.reject(new Error('timeout')),
+      log: (m) => logs.push(m),
+    });
+    await kh.ensure(['git@down.lan:o/r.git']);
+    expect(mdb.repos.knownHosts.list()).toEqual([]);
+    expect(logs[0]).toContain('down.lan could not be pinned: timeout');
+  });
+});
