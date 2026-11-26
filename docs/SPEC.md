@@ -456,6 +456,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
                           proposal|blocked: { low: null, normal: null, urgent: null } },
   pause_in_quiet_hours: false }
 notifications: { channels: [webpush], urgent_bypass_quiet: true, digest: "08:30" }
+git: { poll_minutes: 5 }   # generic remotes polled for external pushes (task 334); 0 = off
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
 guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
   run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100 } },
@@ -1492,6 +1493,9 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   300) stays provider-only — on generic remotes the old conflicting branch is kept. PR mode (§17.13) requires a provider with
   `pullRequests`.
 - **Events without webhooks**: `generic` remotes are polled (configurable interval) for external pushes.
+  Implemented (task 334): the master runs `git ls-remote --heads` with the repo credential every `git.poll_minutes`
+  and publishes `repo.pushed` per branch moved/created/deleted outside VibeMachine (run branches and commits of recent
+  `run.merged` events are skipped). The first poll after a master start only records the heads.
 - **Mixed projects**: each repo of a project may use a different provider/remote (e.g. workspace on `builtin`, code on
   GitHub via `generic`), and a repo can have extra **mirror remotes** (push-only, gated like `push_public`).
 - **Settings → Git**: list of providers/credentials (builtin, generic remotes, Gitea, …), capability badges per provider,

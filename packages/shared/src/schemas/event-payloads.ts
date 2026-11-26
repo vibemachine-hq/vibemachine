@@ -256,6 +256,20 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('repo.created', loose({ repo: Repo, provisioned: z.boolean() })))
   .define(v1('repo.updated', loose({ repo: Repo, fields: z.array(z.string()) })))
   .define(v1('repo.deleted', loose({ id: Ulid, name: z.string(), remote: z.string() })))
+  // Polling of generic remotes (task 334): a branch moved, appeared (`before` null) or vanished (`after` null) outside
+  // VibeMachine.
+  .define(
+    v1(
+      'repo.pushed',
+      loose({
+        repo_id: Ulid,
+        repo: z.string(),
+        branch: z.string(),
+        before: z.string().nullable(),
+        after: z.string().nullable(),
+      }),
+    ),
+  )
   .define(v1('job.created', loose({ job: Job })))
   .define(
     v1(

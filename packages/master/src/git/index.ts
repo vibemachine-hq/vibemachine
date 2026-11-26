@@ -11,3 +11,4 @@ export {
   TOKEN_USERNAME,
   type RemoteCredential,
 } from './remote-creds.js';
+export { gitLsRemote, RemotePoller, type LsRemote, type RemoteHeads, type RemotePollerOptions } from './poll.js';

@@ -138,7 +138,9 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   provider down — nothing is left behind); without a provider it stays without a remote. Branch names follow git
   ref rules; `agent_branch_pattern` must contain `{run}`. `PATCH` (role is immutable; the workspace repo stays at
   ".") and `DELETE` honour `If-Match`; `DELETE` keeps the remote repository and refuses the workspace repo (409).
-  Events `repo.created|updated|deleted`.
+  Events `repo.created|updated|deleted`; `repo.pushed {repo_id, repo, branch, before, after}` when polling a generic
+  remote (task 334, every `git.poll_minutes`, default 5, 0 = off) finds a branch moved, created or deleted outside
+  VibeMachine (run branches and VibeMachine's own merges are not reported).
 
 ## Tasks and milestones
 | Method | Path | Scopes | CLI |

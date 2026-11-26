@@ -380,6 +380,11 @@ function build() {
       allow_security_changes: z.boolean(),
       allow_security_changes_until: z.iso.datetime({ offset: true }).nullable(),
     }),
+    /** Git remotes (SPEC §17.33). */
+    git: obj({
+      /** Minutes between polls of generic remotes for external pushes (task 334); 0 = off. */
+      poll_minutes: z.number().int().min(0).max(1440),
+    }),
     cluster: obj({
       max_parallel_runs: z.number().int().positive(),
       slice_hours: z.number().positive(),
@@ -601,6 +606,7 @@ export const DEFAULT_CONFIG: Config = {
     allow_security_changes: false,
     allow_security_changes_until: null,
   },
+  git: { poll_minutes: 5 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' },
   guards: {
     run: {

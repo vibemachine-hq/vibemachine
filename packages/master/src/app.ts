@@ -81,7 +81,13 @@ import type { MasterEnv } from './env.js';
 import { HttpError, installErrorHandlers } from './errors.js';
 import type { ExtensionRegistry } from '@vibem/shared';
 import { registerMasterBuiltins, selectGitProvider } from './extensions.js';
-import { parseCredential, reconcileBranchProtection, remoteCredentialsEnv, type GitProvider } from './git/index.js';
+import {
+  parseCredential,
+  reconcileBranchProtection,
+  RemotePoller,
+  remoteCredentialsEnv,
+  type GitProvider,
+} from './git/index.js';
 import { GuardService } from './guards/index.js';
 import { HistoryService } from './history/index.js';
 import { ProjectService, RepoService } from './projects/index.js';
@@ -739,6 +745,18 @@ export async function buildApp({
     app.decorate('toolUpdates', toolUpdates);
     app.addHook('onReady', async () => toolUpdates.start());
     app.addHook('onClose', async () => toolUpdates.stop());
+  }
+  if (db && secretVault) {
+    // Generic remotes have no webhooks: poll them for external pushes (task 334, `git.poll_minutes`).
+    const poller = new RemotePoller({
+      repos: db.repos,
+      vault: secretVault,
+      ...(bus ? { events: bus } : {}),
+      now,
+      log: (msg, data) => app.log.warn(data ?? {}, msg),
+    });
+    app.addHook('onReady', async () => poller.start());
+    app.addHook('onClose', async () => poller.stop());
   }
   if (nodeService && db) {
     // Disk quotas and automatic node GC (task 132).
