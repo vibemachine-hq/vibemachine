@@ -1,0 +1,225 @@
+// Nix packages on a node (SPEC §17.32, task 297) with a fake runner standing in for the helper container: it plays
+// the bootstrap and writes profile manifests the way `nix profile` does. The real Nix run is
+// packages/node/test/nix.it.test.ts (VIBEM_IT_NIX=1).
+import { mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { NodeDataDir } from './data-dir.js';
+import { bootstrapScript, NIX_CONF, NIX_SHA256, NixError, NixManager, nixArch, type NixRunner } from './nix.js';
+
+const REV = 'a'.repeat(40);
+const REV2 = 'b'.repeat(40);
+let tmp: string;
+let store: string;
+let gen = 0;
+
+beforeEach(async () => {
+  tmp = await mkdtemp(join(tmpdir(), 'vibem-nix-'));
+  store = join(tmp, 'nix');
+  await mkdir(store, { recursive: true });
+});
+afterEach(async () => {
+  await rm(tmp, { recursive: true, force: true });
+});
+
+/** Writes a new generation of `profile` holding `pkgs` (attr → version) from `rev`, like `nix profile` does. */
+async function writeProfile(profile: string, pkgs: Record<string, string>, rev = REV) {
+  gen++;
+  const hash = String(gen).padStart(32, '0');
+  const dir = join(store, 'store', `${hash}-profile`);
+  await mkdir(join(dir, 'bin'), { recursive: true });
+  const elements = Object.fromEntries(
+    Object.entries(pkgs).map(([attr, v]) => [
+      attr.split('.').pop()!,
+      {
+        active: true,
+        attrPath: `legacyPackages.aarch64-linux.${attr}`,
+        originalUrl: `github:NixOS/nixpkgs/${rev}`,
+        storePaths: [`/nix/store/${'p'.repeat(31)}${gen}-${attr.split('.').pop()}-${v}`],
+      },
+    ]),
+  );
+  await writeFile(join(dir, 'manifest.json'), JSON.stringify({ version: 3, elements }));
+  const profiles = join(store, 'var', 'vibem', 'profiles');
+  await mkdir(profiles, { recursive: true });
+  const link = `${profile}-${gen}-link`;
+  await symlink(`/nix/store/${hash}-profile`, join(profiles, link));
+  await unlink(join(profiles, profile)).catch(() => undefined);
+  await symlink(link, join(profiles, profile));
+}
+
+class FakeNix implements NixRunner {
+  scripts: string[] = [];
+  /** Per run: what the "container" does (default: bootstrap only). */
+  next: ((script: string) => Promise<string>)[] = [];
+  async run(script: string): Promise<string> {
+    this.scripts.push(script);
+    if (script.includes('nix-store" --load-db')) {
+      await mkdir(join(store, 'var', 'nix', 'profiles'), { recursive: true });
+      await symlink('/nix/store/x-user-environment', join(store, 'var', 'nix', 'profiles', 'default'));
+      return `nix (Nix) 2.31.2`;
+    }
+    const step = this.next.shift();
+    return step ? step(script) : '';
+  }
+}
+
+describe('NixManager (task 297)', () => {
+  it('bootstraps once, then installs the missing packages of a profile from the pinned revision', async () => {
+    const fake = new FakeNix();
+    const nix = new NixManager({ storeDir: store, runner: fake, arch: 'aarch64' });
+    expect(await nix.bootstrapped()).toBe(false);
+    fake.next.push(async (script) => {
+      await writeProfile('shared', { ripgrep: '15.1.0', jq: '1.8.1' });
+      return 'VIBEM_ADD shared ripgrep\nVIBEM_ADD shared jq';
+    });
+    const res = await nix.converge({ revision: REV, profiles: [{ scope: 'shared', attrs: ['ripgrep', 'jq'] }] });
+    expect(fake.scripts).toHaveLength(2);
+    expect(fake.scripts[0]).toContain(`sha256sum -c`);
+    expect(fake.scripts[0]).toContain(NIX_SHA256.aarch64);
+    expect(await readFile(join(store, 'var', 'vibem', 'etc', 'nix.conf'), 'utf8')).toBe(NIX_CONF);
+    const script = fake.scripts[1]!;
+    expect(script).toContain("ln -sfn '/nix/var/vibem/profiles/shared' '/nix/var/nix/gcroots/vibem/shared'");
+    expect(script).toContain(
+      `nix profile add --profile '/nix/var/vibem/profiles/shared' 'github:NixOS/nixpkgs/${REV}#ripgrep'`,
+    );
+    expect(script).not.toContain('nix profile remove');
+    expect(res.profiles).toEqual([
+      {
+        scope: 'shared',
+        installed: ['ripgrep', 'jq'],
+        removed: [],
+        failed: [],
+        packages: [
+          { attr: 'jq', version: '1.8.1', revision: REV, store_paths: [expect.stringMatching(/-jq-1\.8\.1$/)] },
+          { attr: 'ripgrep', version: '15.1.0', revision: REV, store_paths: [expect.any(String)] },
+        ],
+      },
+    ]);
+    expect(await nix.bootstrapped()).toBe(true);
+    // Converged already: no container at all.
+    await nix.converge({ revision: REV, profiles: [{ scope: 'shared', attrs: ['jq', 'ripgrep'] }] });
+    expect(fake.scripts).toHaveLength(2);
+  });
+
+  it('removes extra packages, reinstalls ones from another revision, reports failures and leaves other profiles alone', async () => {
+    const fake = new FakeNix();
+    const nix = new NixManager({ storeDir: store, runner: fake, arch: 'aarch64' });
+    await nix.ensureBootstrapped();
+    await writeProfile('shared', { ripgrep: '15.1.0', jq: '1.8.1' });
+    await writeProfile('project-01PROJ', { ffmpeg: '8.0' }, REV2);
+    fake.next.push(async () => {
+      await writeProfile('project-01PROJ', { ffmpeg: '8.0.1' });
+      return 'VIBEM_RM project-01PROJ ffmpeg\nVIBEM_ADD project-01PROJ ffmpeg\nVIBEM_FAIL project-01PROJ nope error: flake has no attribute nope';
+    });
+    const res = await nix.converge({
+      revision: REV,
+      profiles: [{ scope: 'project', project_id: '01PROJ', attrs: ['ffmpeg', 'nope'] }],
+    });
+    const script = fake.scripts.at(-1)!;
+    expect(script).toContain(`nix profile remove --profile '/nix/var/vibem/profiles/project-01PROJ' 'ffmpeg'`);
+    expect(script).toContain(`'github:NixOS/nixpkgs/${REV}#nope'`);
+    expect(script).not.toContain('profiles/shared');
+    expect(res.profiles[0]).toMatchObject({
+      scope: 'project',
+      project_id: '01PROJ',
+      installed: ['ffmpeg'],
+      removed: ['ffmpeg'],
+      failed: [{ attr: 'nope', error: 'error: flake has no attribute nope' }],
+      packages: [{ attr: 'ffmpeg', version: '8.0.1', revision: REV }],
+    });
+    // An empty list empties the profile.
+    fake.next.push(async () => 'VIBEM_RM shared jq\nVIBEM_RM shared ripgrep');
+    await nix.converge({ revision: REV, profiles: [{ scope: 'shared', attrs: [] }] });
+    expect(fake.scripts.at(-1)).toMatch(/nix profile remove .*'jq'/);
+    expect(fake.scripts.at(-1)).toMatch(/nix profile remove .*'ripgrep'/);
+    expect((await nix.list()).map((p) => [p.scope, p.packages.map((x) => x.attr)])).toEqual([
+      ['project', ['ffmpeg']],
+      ['shared', ['jq', 'ripgrep']], // the fake did not write a new generation
+    ]);
+  });
+
+  it('refuses bad revisions, attributes and project ids before running anything', async () => {
+    const fake = new FakeNix();
+    const nix = new NixManager({ storeDir: store, runner: fake, arch: 'aarch64' });
+    await expect(nix.converge({ revision: 'main', profiles: [] })).rejects.toThrow(NixError);
+    await expect(
+      nix.converge({ revision: REV, profiles: [{ scope: 'shared', attrs: ["rg'; rm -rf /"] }] }),
+    ).rejects.toThrow(/invalid package attribute/);
+    await expect(
+      nix.converge({ revision: REV, profiles: [{ scope: 'project', project_id: '../x', attrs: [] }] }),
+    ).rejects.toThrow(/invalid project id/);
+    await expect(nix.converge({ revision: REV, profiles: [{ scope: 'project', attrs: [] }] })).rejects.toThrow(
+      /project_id/,
+    );
+    expect(fake.scripts).toEqual([]);
+    expect(() => bootstrapScript('mips')).toThrow(/checksum/);
+    expect(nixArch('arm64')).toBe('aarch64');
+    expect(nixArch('x64')).toBe('x86_64');
+  });
+
+  it('a failed bootstrap is a bootstrap_failed error; gc reports what it freed', async () => {
+    const failing: NixRunner = { run: () => Promise.reject(new Error('exit 22: curl: (22) 404')) };
+    const broken = new NixManager({ storeDir: store, runner: failing, arch: 'aarch64' });
+    await expect(broken.converge({ revision: REV, profiles: [] })).rejects.toMatchObject({ code: 'bootstrap_failed' });
+    expect(await broken.gc()).toEqual({ freed_mb: 0, deleted_paths: 0 }); // nothing to collect without Nix
+
+    const fake = new FakeNix();
+    const nix = new NixManager({ storeDir: store, runner: fake, arch: 'aarch64' });
+    await nix.ensureBootstrapped();
+    fake.next.push(async () => '893 store paths deleted, 250.19 MiB freed');
+    expect(await nix.gc()).toEqual({ freed_mb: 250.2, deleted_paths: 893 });
+    expect(fake.scripts.at(-1)).toContain('--delete-generations old');
+    expect(fake.scripts.at(-1)).toContain('nix-store --gc');
+  });
+
+  it('one writer at a time: concurrent converges run one after another', async () => {
+    const fake = new FakeNix();
+    const nix = new NixManager({ storeDir: store, runner: fake, arch: 'aarch64' });
+    await nix.ensureBootstrapped();
+    let running = 0;
+    let max = 0;
+    const step = async () => {
+      running++;
+      max = Math.max(max, running);
+      await new Promise((r) => setTimeout(r, 20));
+      running--;
+      return '';
+    };
+    fake.next.push(step, step);
+    await Promise.all([
+      nix.converge({ revision: REV, profiles: [{ scope: 'shared', attrs: ['jq'] }] }),
+      nix.converge({ revision: REV, profiles: [{ scope: 'project', project_id: 'P1', attrs: ['jq'] }] }),
+    ]);
+    expect(max).toBe(1);
+  });
+});
+
+describe('Nix in sessions (task 297)', () => {
+  it('sessions get /nix read-only and their project + shared profiles on PATH once Nix is bootstrapped', async () => {
+    const data = new NodeDataDir(join(tmp, 'data'), { homes: [join(tmp, 'home')] });
+    await data.init();
+    const before = await data.sessionData({ projectId: '01PROJ' });
+    expect(before.mounts.some((m) => m.target === '/nix')).toBe(false);
+    store = data.path('nix');
+    const nix = new NixManager({ storeDir: store, runner: new FakeNix(), arch: 'aarch64' });
+    await nix.ensureBootstrapped();
+    await writeProfile('shared', { ripgrep: '15.1.0' });
+    await writeProfile('project-01PROJ', { ffmpeg: '8.0' });
+    const s = await data.sessionData({ projectId: '01PROJ' });
+    expect(s.mounts).toContainEqual({ source: store, target: '/nix', readonly: true });
+    expect(s.env.PATH!.split(':').slice(0, 2)).toEqual([
+      '/nix/var/vibem/profiles/project-01PROJ/bin',
+      '/nix/var/vibem/profiles/shared/bin',
+    ]);
+    expect(s.env.MANPATH).toBe(
+      '/nix/var/vibem/profiles/project-01PROJ/share/man:/nix/var/vibem/profiles/shared/share/man:',
+    );
+    expect(s.env.LD_LIBRARY_PATH).toBeUndefined();
+    // Another project sees only the shared profile.
+    expect((await data.sessionData({ projectId: '01OTHER' })).env.PATH!.split(':')[0]).toBe(
+      '/nix/var/vibem/profiles/shared/bin',
+    );
+  });
+});

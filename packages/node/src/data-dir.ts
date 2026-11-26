@@ -9,6 +9,7 @@
  * <data>/config/ skills/ mcp/       shared defaults, delivered skills, rendered MCP bundles (read-only in sessions)
  * <data>/cache/                     package caches (read-write)
  * <data>/cli/<hash>/                the node's own vibem CLI bundle (read-only at /vibem/cli, first on PATH; task 302)
+ * <data>/nix/                       Nix store + package profiles (read-only at /nix in sessions; SPEC §17.32, nix.ts)
  * <data>/locks/<account>.lock       single-writer lock of an account
  * ```
  *
@@ -39,6 +40,7 @@ import { homedir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RuntimeMount } from '@vibem/shared';
+import { NIX_MOUNT, nixSessionPaths } from './nix.js';
 import { toolSessionEnv } from './tools.js';
 
 /** `workspaces` holds the project mirrors and session repos (node-only, never mounted as a whole; task 132). */
@@ -52,6 +54,7 @@ export const NODE_DATA_SUBDIRS = [
   'locks',
   'workspaces',
   'cli',
+  'nix',
 ] as const;
 
 /** Where a session sees the parts of the data directory. */
@@ -388,7 +391,15 @@ export class NodeDataDir {
       mounts.push({ source: join(this.path('cli'), cli), target: SESSION_PATHS.cli, readonly: true });
       env.VIBEM_CLI_BUNDLE = cli;
     }
-    env.PATH = [...(cli ? [SESSION_PATHS.cli] : []), ...bins, DEFAULT_SESSION_PATH].join(':');
+    // Nix packages (SPEC §17.32, task 297): the store read-only at /nix, the project's then the shared profile on PATH
+    // after the data-dir tools. No LD_LIBRARY_PATH: Nix binaries carry their rpath, and Nix's glibc must not leak into
+    // the image's own programs.
+    const nix = await nixSessionPaths(this.path('nix'), input.projectId);
+    if (nix.bootstrapped) {
+      mounts.push({ source: this.path('nix'), target: NIX_MOUNT, readonly: true });
+      if (nix.man.length) env.MANPATH = `${nix.man.join(':')}:`;
+    }
+    env.PATH = [...(cli ? [SESSION_PATHS.cli] : []), ...bins, ...nix.bins, DEFAULT_SESSION_PATH].join(':');
     if (input.account) {
       if (!input.provider) throw new Error('provider is required with an account');
       const { accountId } = input.account;
