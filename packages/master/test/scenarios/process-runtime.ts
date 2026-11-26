@@ -66,7 +66,13 @@ export class ProcessRuntime implements Runtime {
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: true,
     });
-    const instance = { id, runId: spec.runId, state: 'running' as const, labels: { ...spec.labels }, child };
+    const instance: RuntimeInstance & { child: ChildProcess } = {
+      id,
+      runId: spec.runId,
+      state: 'running',
+      labels: { ...spec.labels },
+      child,
+    };
     this.instances.set(id, instance);
 
     const queue: string[] = [];
@@ -95,7 +101,7 @@ export class ProcessRuntime implements Runtime {
         resolve({ exitCode: 127, killed: false });
       });
       child.on('exit', (code, signal) => {
-        (instance as RuntimeInstance).state = 'exited';
+        instance.state = 'exited';
         resolve({ exitCode: code, ...(signal ? { signal } : {}), killed });
       });
     });
