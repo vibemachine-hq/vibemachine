@@ -1000,12 +1000,16 @@ export async function buildApp({
           ...(deployKeys ? { deployKeys } : {}),
           ...(knownHosts ? { knownHosts } : {}),
         });
-        registerGitRoutes(api, { repos: db.repos }, {
-          git: gitProvider,
-          repos: db.repos,
-          ...(secretVault ? { vault: secretVault } : {}),
-          ...(lsRemote ? { lsRemote } : {}),
-        });
+        registerGitRoutes(
+          api,
+          { repos: db.repos },
+          {
+            git: gitProvider,
+            repos: db.repos,
+            ...(secretVault ? { vault: secretVault } : {}),
+            ...(lsRemote ? { lsRemote } : {}),
+          },
+        );
         if (configService) registerConfigRoutes(api, { repos: db.repos }, configService);
       }
       if (db) {
