@@ -1,6 +1,7 @@
 import type { Project, ProjectAction, ProjectCreate, ProjectPatch, ProjectStatus, RepoCreate } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import { DEPLOY_KEY_SECRET_PREFIX } from '../git/ssh.js';
 import type { EventBus } from '../events/bus.js';
 import {
   createProjectRemote,
@@ -51,11 +52,19 @@ export function checkRepoCredential(
   secrets: SecretLookup | undefined,
 ): void {
   if (!credential) return;
+  refuseDeployKey(credential);
   if (!remote) throw new HttpError(400, 'validation_failed', 'a repo credential needs a remote URL');
   if (!/^https?:\/\//i.test(remote)) {
     throw new HttpError(400, 'validation_failed', 'credentials apply to http(s) remotes; ssh remotes use deploy keys');
   }
   if (secrets && !secrets.get(credential)) throw HttpError.notFound(`secret ${credential} not found`);
+}
+
+/** A deploy key is an SSH private key: sending it as an http credential would leak it to the remote (task 344). */
+function refuseDeployKey(name: string): void {
+  if (name.startsWith(DEPLOY_KEY_SECRET_PREFIX)) {
+    throw new HttpError(400, 'validation_failed', `${name} is a deploy key, not an http credential`);
+  }
 }
 
 /** Mirror credentials (task 335) must name existing vault secrets. */
@@ -64,6 +73,7 @@ export function checkMirrorCredentials(
   secrets: SecretLookup | undefined,
 ): void {
   for (const m of mirrors ?? []) {
+    if (m.credential) refuseDeployKey(m.credential);
     if (m.credential && secrets && !secrets.get(m.credential)) {
       throw HttpError.notFound(`secret ${m.credential} (mirror ${m.name}) not found`);
     }

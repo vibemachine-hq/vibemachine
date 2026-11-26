@@ -20,7 +20,9 @@ export const SSH_KEY_ENV = 'VIBEM_GIT_SSH_KEY';
 export const KNOWN_HOSTS_ENV = 'VIBEM_GIT_KNOWN_HOSTS';
 
 /** Vault secret holding a project's deploy key (PKCS#8 PEM; OpenSSH reads it as is). */
-export const deployKeySecret = (projectId: string) => `VIBEM_DEPLOY_KEY_${projectId}`;
+/** Vault name prefix of the projects' SSH deploy keys (system secrets, never a repo/mirror credential; task 344). */
+export const DEPLOY_KEY_SECRET_PREFIX = 'VIBEM_DEPLOY_KEY_';
+export const deployKeySecret = (projectId: string) => `${DEPLOY_KEY_SECRET_PREFIX}${projectId}`;
 
 export interface SshRemote {
   user: string | null;
