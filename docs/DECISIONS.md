@@ -144,6 +144,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 55. **No LegacyAgent importer** (owner 2026-11-26): VibeMachine is meant for general use where LegacyAgent does not
     exist; existing projects (incl. VibeMachine itself at M5.5) are moved by hand. Task 100 cancelled; generic imports
     (plain folders, project export/import) stay.
+56. **Workshops can attach existing repos** (owner 2026-11-26): cloned/fetched before every chat and runbook run
+    (e.g. an upstream tool for debloatTV). SPEC §17.34.
+57. **`parallel.max_lanes` defaults to 1 and only the owner can raise it** (owner 2026-11-26; refines decision 54):
+    owner-only key; controllers open lanes only within what the owner allowed. SPEC §17.35.
 
 ## Agent decisions
 

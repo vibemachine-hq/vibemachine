@@ -1507,14 +1507,19 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   for destructive steps (flash, wipe, uninstall system packages).
 - **Sleep**: after N idle days (default 14) a workshop goes dormant (no containers, caches GC'd, files/memory/runbooks
   kept) and wakes on the next message or runbook run; optional TTL → auto-archive.
+- **Attached repos**: a workshop may list existing git repos (any provider/URL, §17.33 — e.g. an upstream debloat
+  tool) with a target path and ref; they are cloned or fetched (fast-forward) **before every chat session and runbook
+  run starts**, so the agent always works with current code; local changes in them are kept on a workshop branch.
 - **Promote** a workshop to a product (adds repos, backlog, loop) with one action; **import** a plain folder (e.g.
   `debloatTV`, `LenovoTabTweaks`) as a workshop — files copied/linked, memory summary generated from README/notes.
 
 ### 17.35 Parallel lanes within a project (owner 2026-11-26)
 Default: **one stream** per project (one dev run at a time). The **project controller may split work into lanes**
 when parts are independent, and then up to `parallel.max_lanes` dev runs of the project run at once.
-- `parallel.max_lanes` (config, global/project; default **2**, owner may set 1 to forbid or more). Lanes exist only
-  when the controller (or owner) creates them; without lanes everything stays in one stream.
+- `parallel.max_lanes` (config, global/project; **default 1** = no parallelism). **Only the owner** raises it (Settings
+  or CLI/UI by hand; it is an owner-only key like the security keys, controllers cannot change it). Once the owner
+  allows more than 1, the controller (or owner) may open lanes up to that number; without lanes everything stays in
+  one stream.
 - **Lane** = name + task set (explicit tasks, or milestone/label filter) + **owned paths** (globs) + optional model/
   node preferences. The controller justifies independence (no task deps across lanes, disjoint owned paths from the
   repo map, §17.17) and records it as a decision; overlapping paths are refused.
