@@ -162,6 +162,38 @@ describe('workbench files (task 168)', () => {
     expect(html).toContain('src/app.ts');
   });
 
+  it('a folder holding changed files shows a dot (task 347)', () => {
+    const html = render('/projects/shop/workbench');
+    expect(html.match(/aria-label="contains changes"/g)).toHaveLength(1);
+  });
+
+  it('a search hit jumps to its line and highlights it; the header path truncates (task 347)', () => {
+    const q = { path: 'src/app.ts' };
+    const html = render('/projects/shop/workbench/files?path=src/app.ts&line=2', (c) =>
+      c.setQueryData(filesKey(P, 'read', q), read('src/app.ts', { content: 'const a = 1;\nexport { a };\n' })),
+    );
+    expect(html).toMatch(/<div id="L2" data-line="2" aria-current="location" class="[^"]*bg-yellow\/20/);
+    expect(html).toContain('id="L1"');
+    expect(html.match(/aria-current="location"/g)).toHaveLength(1);
+    expect(html).toMatch(/<h2 class="[^"]*truncate[^"]*" title="src\/app.ts">/);
+  });
+
+  it('markdown: h1 > h2 > h3 sizes; a search hit opens the source (task 347)', () => {
+    const q = { path: 'README.md' };
+    const md = read('README.md', { mime: 'text/markdown', content: '# Shop\n\n## Setup\n\n### Notes' });
+    const preview = render('/projects/shop/workbench/files?path=README.md', (c) =>
+      c.setQueryData(filesKey(P, 'read', q), md),
+    );
+    expect(preview).toContain(':text-[22px]');
+    expect(preview).toContain(':text-[18px]');
+    expect(preview).not.toContain('aria-label="File content"');
+    const hit = render('/projects/shop/workbench/files?path=README.md&line=3', (c) =>
+      c.setQueryData(filesKey(P, 'read', q), md),
+    );
+    expect(hit).toContain('aria-label="File content"');
+    expect(hit).toContain('aria-current="location"');
+  });
+
   it('other workbench tabs say which task builds them', () => {
     expect(render('/projects/shop/workbench/terminal')).toContain('coming with task 169');
   });

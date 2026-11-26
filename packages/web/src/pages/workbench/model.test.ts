@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ancestors,
+  changedDirs,
   childrenOf,
   contentBytes,
   filesParams,
@@ -35,11 +36,22 @@ describe('workbench files model (task 168)', () => {
       diff: true,
       base: null,
       compare: 'b.png',
+      line: null,
     });
     expect(parseFilesState(filesParams(s))).toEqual(s);
     expect(sourceQuery(s)).toEqual({ repo: 'api', run: '01R' });
     expect(sourceQuery({ repo: null, run: null, ref: 'vibem/run-x' })).toEqual({ ref: 'vibem/run-x' });
     expect(filesParams(parseFilesState(new URLSearchParams(''))).toString()).toBe('');
+    const hit = parseFilesState(new URLSearchParams('path=src/a.ts&line=42'));
+    expect(hit.line).toBe(42);
+    expect(filesParams(hit).get('line')).toBe('42');
+    expect(parseFilesState(new URLSearchParams('line=abc')).line).toBeNull();
+    expect(parseFilesState(new URLSearchParams('line=0')).line).toBeNull();
+  });
+
+  it('marks directories that contain changed entries at any depth (task 347)', () => {
+    expect([...changedDirs(entries)].sort()).toEqual(['src', 'src/util']);
+    expect(changedDirs([{ path: 'a/b/c.ts', type: 'file', size: 1, status: 'A' }])).toEqual(new Set(['a', 'a/b']));
   });
 
   it('builds the tree: directories first, missing directories synthesised', () => {

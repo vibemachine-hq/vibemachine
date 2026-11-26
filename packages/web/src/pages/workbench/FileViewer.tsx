@@ -7,7 +7,7 @@
 import { useQuery } from '@tanstack/react-query';
 import type { FilesRead } from '@vibem/shared';
 import { Columns2, Copy, Download, Minus, Plus, X } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { CodeLine, langOf } from '../../transcript/highlight.js';
 import { Markdown } from '../../transcript/markdown.js';
@@ -30,6 +30,10 @@ import {
 /** Lines rendered before "Show all" (big generated files stay responsive). */
 const CODE_PREVIEW_LINES = 3000;
 
+/** The transcript Markdown sizes headings for chat; a file preview steps them h1 > h2 > h3 like a document. */
+const MD_HEADINGS =
+  "[&_[aria-level='1']]:text-[22px] [&_[aria-level='1']]:font-bold [&_[aria-level='2']]:text-[18px] [&_[aria-level='3']]:text-[15px]";
+
 function useFileRead(projectId: string, source: Record<string, string>, path: string | null) {
   const q = { ...source, path: path ?? '' };
   return useQuery({
@@ -44,6 +48,7 @@ export function FileViewer({
   projectId,
   source,
   path,
+  line = null,
   compare,
   images,
   onCompare,
@@ -51,6 +56,8 @@ export function FileViewer({
   projectId: string;
   source: Record<string, string>;
   path: string;
+  /** Line to jump to and highlight (a content-search hit). */
+  line?: number | null;
   compare: string | null;
   /** Tree entries: image files among them are offered for "Compare with". */
   images: readonly TreeEntry[];
@@ -79,6 +86,7 @@ export function FileViewer({
   return (
     <FileView
       file={file.data}
+      line={line}
       compare={
         kind === 'image' || kind === 'svg'
           ? {
@@ -103,9 +111,21 @@ interface CompareProps {
 }
 
 /** A read file with its header and the body for its kind. */
-export function FileView({ file, compare }: { file: FilesRead; compare?: CompareProps | undefined }) {
+export function FileView({
+  file,
+  line = null,
+  compare,
+}: {
+  file: FilesRead;
+  line?: number | null;
+  compare?: CompareProps | undefined;
+}) {
   const kind = viewerKind(file);
-  const [source, setSource] = useState(false);
+  // A search hit in Markdown opens the source, where the line exists.
+  const [source, setSource] = useState(line !== null);
+  useEffect(() => {
+    if (line !== null) setSource(true);
+  }, [line, file.path]);
   return (
     <Card>
       <ViewerHeader
@@ -125,10 +145,10 @@ export function FileView({ file, compare }: { file: FilesRead; compare?: Compare
         }
       />
       {kind === 'code' || (kind === 'markdown' && source) ? (
-        <CodeView text={file.content ?? ''} lang={langOf(file.path)} />
+        <CodeView text={file.content ?? ''} lang={langOf(file.path)} line={line} />
       ) : kind === 'markdown' ? (
         <div className="px-5 py-4">
-          <Markdown text={file.content ?? ''} className="max-w-[80ch] text-[14px]" />
+          <Markdown text={file.content ?? ''} className={`max-w-[80ch] text-[14px] ${MD_HEADINGS}`} />
         </div>
       ) : kind === 'image' || kind === 'svg' ? (
         <ImageView file={file} compare={compare} />
@@ -160,7 +180,7 @@ function ViewerHeader({
   const [copied, setCopied] = useState(false);
   return (
     <header className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-bd px-4 py-2">
-      <h2 className="min-w-0 flex-1 font-mono text-[12px] font-semibold [overflow-wrap:anywhere]" title={path}>
+      <h2 className="min-w-0 flex-[1_1_8rem] truncate font-mono text-[12px] font-semibold" title={path}>
         {path}
       </h2>
       {meta ? <span className="shrink-0 text-[11px] text-tx3">{meta}</span> : null}
@@ -197,16 +217,28 @@ function DownloadButton({ file }: { file: FilesRead }) {
   );
 }
 
-function CodeView({ text, lang }: { text: string; lang: string }) {
-  const [all, setAll] = useState(false);
+function CodeView({ text, lang, line }: { text: string; lang: string; line: number | null }) {
   const lines = useMemo(() => text.replace(/\n$/, '').split('\n'), [text]);
+  const [all, setAll] = useState(line !== null && line > CODE_PREVIEW_LINES);
+  const pre = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    if (line === null) return;
+    if (line > CODE_PREVIEW_LINES) setAll(true);
+    pre.current?.querySelector(`[data-line="${line}"]`)?.scrollIntoView({ block: 'center' });
+  }, [line, lines, all]);
   const shown = all ? lines : lines.slice(0, CODE_PREVIEW_LINES);
   const width = String(lines.length).length;
   return (
     <div className="max-h-[calc(100vh-240px)] overflow-auto max-lg:max-h-none">
-      <pre className="min-w-max py-2 font-mono text-[12px] leading-[19px]" aria-label="File content">
+      <pre ref={pre} className="min-w-max py-2 font-mono text-[12px] leading-[19px]" aria-label="File content">
         {shown.map((l, k) => (
-          <div key={k} className="flex pr-4 hover:bg-s2">
+          <div
+            key={k}
+            id={`L${k + 1}`}
+            data-line={k + 1}
+            aria-current={line === k + 1 ? 'location' : undefined}
+            className={`flex pr-4 ${line === k + 1 ? 'bg-yellow/20' : 'hover:bg-s2'}`}
+          >
             <span
               className="sticky left-0 shrink-0 bg-s1 pr-3 pl-3 text-right text-tx3 select-none"
               style={{ minWidth: `calc(${width}ch + 1.5rem)` }}

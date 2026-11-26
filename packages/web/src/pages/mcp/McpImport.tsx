@@ -24,7 +24,10 @@ export function McpImport({ onClose }: { onClose: () => void }) {
         body: { text, dry_run: dry, replace, ...(project ? { project } : {}) },
       }) as Promise<McpImportResult>,
     onSuccess: (r) => {
-      if (!r.dry_run) void qc.invalidateQueries({ queryKey: MCP_KEY });
+      if (r.dry_run) return;
+      // The pasted config may hold literal secrets that now live in the vault: do not leave them on screen.
+      setText('');
+      void qc.invalidateQueries({ queryKey: MCP_KEY });
     },
   });
   const r = run.data;
@@ -49,6 +52,9 @@ export function McpImport({ onClose }: { onClose: () => void }) {
             aria-label="MCP config to import"
             value={text}
             rows={8}
+            spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="off"
             onChange={(e) => {
               setText(e.target.value);
               reset();

@@ -227,7 +227,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
           </Labeled>
           {stdio ? (
             <>
-              <div className="grid grid-cols-[120px_minmax(0,1fr)_100px] gap-2 max-md:grid-cols-1">
+              <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
                 <Labeled label="Install">
                   <select
                     aria-label="Install kind"
@@ -244,16 +244,6 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                     ))}
                   </select>
                 </Labeled>
-                <Labeled label="Package">
-                  <input
-                    aria-label="Install package"
-                    value={form.installPackage}
-                    disabled={locked || !form.installKind || form.installKind === 'preinstalled'}
-                    onChange={(e) => set('installPackage', e.target.value)}
-                    placeholder="@scope/server"
-                    className={`${input} font-mono`}
-                  />
-                </Labeled>
                 <Labeled label="Version">
                   <input
                     aria-label="Install version"
@@ -264,6 +254,19 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                     className={`${input} font-mono`}
                   />
                 </Labeled>
+                <div className="col-span-full">
+                  <Labeled label="Package">
+                    <input
+                      aria-label="Install package"
+                      value={form.installPackage}
+                      disabled={locked || !form.installKind || form.installKind === 'preinstalled'}
+                      onChange={(e) => set('installPackage', e.target.value)}
+                      placeholder="@scope/server"
+                      title={form.installPackage || undefined}
+                      className={`${input} font-mono`}
+                    />
+                  </Labeled>
+                </div>
               </div>
               <Labeled label="Command">
                 <input
@@ -281,6 +284,9 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                   value={form.args}
                   disabled={locked}
                   rows={Math.min(6, Math.max(2, form.args.split('\n').length))}
+                  spellCheck={false}
+                  autoCorrect="off"
+                  autoCapitalize="off"
                   onChange={(e) => set('args', e.target.value)}
                   className={area}
                 />
@@ -476,6 +482,9 @@ function SecretField({
         aria-label={label}
         value={value}
         rows={Math.min(8, Math.max(2, value.split('\n').length + 1))}
+        spellCheck={false}
+        autoCorrect="off"
+        autoCapitalize="off"
         onChange={(e) => onChange(e.target.value)}
         className={area}
       />
