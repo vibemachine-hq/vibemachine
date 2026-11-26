@@ -1,0 +1,324 @@
+/**
+ * Activity screen (task 68, DESIGN §4 `ActivityRow`, §5 Activity): the activity / audit log (`GET /activity`), newest
+ * first, grouped by day, with type-group chips, a project select and cursor paging ("Load older"). `ActivityFeed` is
+ * reusable: the Dashboard embeds a compact feed (no filters, no paging). Live events invalidate `['activity']`.
+ */
+import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
+import type { ActivityEvent, Project } from '@vibem/shared';
+import { useState } from 'react';
+import { Link } from 'react-router';
+import { api, errorMessage } from '../lib/api.js';
+import { actorLabel, clock, dayLabel } from '../ui/format.js';
+import { Card, CardHeader, Chip, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
+import { useProjectMap, useProjects } from '../ui/projects.js';
+
+// ── Pure helpers (unit tested) ───────────────────────────────────────────────
+
+/** Domain of an activity type, from its dotted prefix; drives colour and the filter groups. */
+export type ActivityDomain = 'task' | 'run' | 'inbox' | 'config' | 'node' | 'limits' | 'job' | 'other';
+
+const DOMAIN_OF_PREFIX: Record<string, ActivityDomain> = {
+  task: 'task',
+  tasks: 'task',
+  milestone: 'task',
+  run: 'run',
+  inbox: 'inbox',
+  config: 'config',
+  prompt: 'config',
+  secret: 'config',
+  node: 'node',
+  tools: 'node',
+  packages: 'node',
+  docker: 'node',
+  account: 'limits',
+  job: 'job',
+};
+
+export function activityDomain(type: string): ActivityDomain {
+  return DOMAIN_OF_PREFIX[type.split('.')[0] ?? ''] ?? 'other';
+}
+
+/** Type-filter chips: label and the type prefixes sent as `?type=` (a comma list of types or prefixes). */
+export const ACTIVITY_GROUPS = [
+  { id: 'all', label: 'All', types: [] },
+  { id: 'task', label: 'Tasks', types: ['task', 'tasks', 'milestone'] },
+  { id: 'run', label: 'Runs', types: ['run'] },
+  { id: 'inbox', label: 'Inbox', types: ['inbox'] },
+  { id: 'limits', label: 'Limits', types: ['account'] },
+  { id: 'node', label: 'Nodes', types: ['node', 'tools', 'packages', 'docker'] },
+  { id: 'config', label: 'Config & prompts', types: ['config', 'prompt', 'secret'] },
+  { id: 'job', label: 'Jobs', types: ['job'] },
+] as const satisfies readonly { id: string; label: string; types: readonly string[] }[];
+export type ActivityGroupId = (typeof ACTIVITY_GROUPS)[number]['id'];
+
+/** Config changes that turned on a danger switch are written with a `DANGER` summary prefix. */
+export function isDanger(ev: Pick<ActivityEvent, 'type' | 'summary'>): boolean {
+  return activityDomain(ev.type) === 'config' && ev.summary.startsWith('DANGER');
+}
+
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
+
+function isFailedRun(ev: Pick<ActivityEvent, 'type' | 'data'>): boolean {
+  if (/^run\.(failed|merge_failed|merge_conflict)$/.test(ev.type)) return true;
+  if (ev.type !== 'run.ended') return false;
+  const run = ev.data['run'];
+  const status =
+    str(ev.data['status']) ??
+    (run && typeof run === 'object' ? str((run as Record<string, unknown>)['status']) : undefined);
+  return status === 'failed' || status === 'killed';
+}
+
+/** Colour of the row square: task blue, run teal (red when failed), inbox orange, config yellow (red for DANGER)… */
+export function activityTone(ev: Pick<ActivityEvent, 'type' | 'summary' | 'data'>): Tone {
+  switch (activityDomain(ev.type)) {
+    case 'task':
+      return 'blue';
+    case 'run':
+      return isFailedRun(ev) ? 'red' : 'teal';
+    case 'inbox':
+      return 'ac';
+    case 'config':
+      return isDanger(ev) ? 'red' : 'yellow';
+    case 'limits':
+      return 'tx2';
+    case 'job':
+      return 'green';
+    default:
+      return 'gray';
+  }
+}
+
+/**
+ * Contextual link of a row: inbox items → `/inbox?item=<id>`; runs → `/projects/<slug>/runs/<run_id>`; tasks →
+ * `/projects/<slug>/board?task=<task_id>`. Run and task links need the project slug.
+ */
+export function activityLink(
+  ev: Pick<ActivityEvent, 'type' | 'data' | 'run_id' | 'task_id'>,
+  slug?: string,
+): { href: string; label: string } | null {
+  const domain = activityDomain(ev.type);
+  if (domain === 'inbox') {
+    const id = str(ev.data['id']) ?? str(ev.data['item_id']);
+    return id ? { href: `/inbox?item=${encodeURIComponent(id)}`, label: 'open' } : null;
+  }
+  if (!slug) return null;
+  const base = `/projects/${encodeURIComponent(slug)}`;
+  if (ev.run_id) return { href: `${base}/runs/${encodeURIComponent(ev.run_id)}`, label: 'run' };
+  const taskId = ev.task_id ?? (domain === 'task' ? str(ev.data['task_id']) : undefined);
+  if (taskId) return { href: `${base}/board?task=${encodeURIComponent(taskId)}`, label: 'task' };
+  return null;
+}
+
+/** Consecutive events (newest first) grouped under their day label. */
+export function groupByDay<T extends Pick<ActivityEvent, 'ts'>>(
+  events: readonly T[],
+  now = Date.now(),
+): { day: string; items: T[] }[] {
+  const groups: { day: string; items: T[] }[] = [];
+  for (const ev of events) {
+    const day = dayLabel(ev.ts, now);
+    const last = groups[groups.length - 1];
+    if (last && last.day === day) last.items.push(ev);
+    else groups.push({ day, items: [ev] });
+  }
+  return groups;
+}
+
+// ── Query ───────────────────────────────────────────────────────────────────
+
+export interface ActivityFilter {
+  projectId?: string | undefined;
+  /** Type prefixes (`task`, `run`, …); empty = every type. */
+  types?: readonly string[] | undefined;
+  limit: number;
+}
+
+/** Query key of a feed; every key starts with `'activity'` so live events refresh it. */
+export function activityKey(f: ActivityFilter) {
+  return [
+    'activity',
+    'feed',
+    { project: f.projectId ?? null, type: f.types?.join(',') ?? '', limit: f.limit },
+  ] as const;
+}
+
+type ActivityPage = { items: ActivityEvent[]; next_cursor?: string | null };
+export type ActivityPages = InfiniteData<ActivityPage, string | undefined>;
+
+function useActivity(f: ActivityFilter, paged: boolean) {
+  return useInfiniteQuery({
+    queryKey: activityKey(f),
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) => {
+      const query: Record<string, string | number> = { limit: f.limit };
+      if (f.projectId) query['project'] = f.projectId;
+      if (f.types?.length) query['type'] = f.types.join(',');
+      if (pageParam) query['cursor'] = pageParam;
+      return (await api.ops.listActivity({ query: query as never })) as ActivityPage;
+    },
+    getNextPageParam: (last) => (paged ? (last.next_cursor ?? undefined) : undefined),
+  });
+}
+
+// ── Components ──────────────────────────────────────────────────────────────
+
+type ProjectRef = Pick<Project, 'id' | 'slug' | 'name'>;
+
+export function ActivityRow({
+  ev,
+  project,
+  showProject = true,
+}: {
+  ev: ActivityEvent;
+  project?: ProjectRef | undefined;
+  showProject?: boolean;
+}) {
+  const tone = activityTone(ev);
+  const danger = isDanger(ev);
+  const link = activityLink(ev, project?.slug);
+  return (
+    <li
+      className="flex min-w-0 flex-col gap-1 border-b border-bd px-4 py-2 text-[13px] last:border-b-0 md:flex-row md:items-center md:gap-3"
+      data-type={ev.type}
+      data-danger={danger ? 'true' : undefined}
+    >
+      <div className="flex min-w-0 items-center gap-2 md:shrink-0">
+        <time dateTime={ev.ts} title={ev.ts} className="w-11 shrink-0 font-mono text-[12px] text-tx3">
+          {clock(ev.ts)}
+        </time>
+        <span aria-hidden className="size-2.5 shrink-0 rounded-[3px]" style={{ background: toneVar(tone) }} />
+        <Pill tone={danger ? 'red' : 'gray'} mono>
+          {ev.type}
+        </Pill>
+        {showProject && project ? (
+          <Link
+            to={`/projects/${encodeURIComponent(project.slug)}`}
+            className="min-w-0 truncate text-[12px] text-tx2 hover:underline md:w-28"
+          >
+            {project.name}
+          </Link>
+        ) : null}
+      </div>
+      <p
+        className="min-w-0 flex-1 [overflow-wrap:anywhere] whitespace-pre-wrap"
+        style={danger ? { color: toneVar('red') } : undefined}
+      >
+        {ev.summary}
+      </p>
+      <div className="flex min-w-0 items-center gap-3 text-[12px] md:shrink-0">
+        <span className="truncate font-mono text-tx3" title={ev.actor}>
+          {actorLabel(ev.actor)}
+        </span>
+        {link ? (
+          <Link to={link.href} className="shrink-0 font-semibold text-ac hover:underline">
+            {link.label} →
+          </Link>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
+export interface ActivityFeedProps {
+  /** Restrict to one project (id); its name is then not repeated on every row. */
+  projectId?: string | undefined;
+  /** Page size; the compact feed defaults to 8, the page to 100. */
+  limit?: number | undefined;
+  /** Dashboard variant: no paging, a one-line empty note instead of the page empty state. */
+  compact?: boolean | undefined;
+  /** Type prefixes to keep (`task`, `run`, …). */
+  types?: readonly string[] | undefined;
+}
+
+/** Day-grouped activity rows for a filter; "Load older" follows the cursor unless `compact`. */
+export function ActivityFeed({ projectId, limit, compact = false, types }: ActivityFeedProps) {
+  const filter: ActivityFilter = { projectId, types, limit: limit ?? (compact ? 8 : 100) };
+  const q = useActivity(filter, !compact);
+  const projects = useProjectMap();
+
+  if (q.isPending) return <Note>Loading activity…</Note>;
+  if (q.isError) return <Note tone="red">Could not load activity: {errorMessage(q.error)}</Note>;
+  const events = q.data.pages.flatMap((p) => p.items);
+  if (events.length === 0) {
+    return compact ? (
+      <Note>No activity yet.</Note>
+    ) : (
+      <EmptyState title="No activity yet">
+        Task changes, runs, inbox items, config edits and node events appear here as they happen.
+      </EmptyState>
+    );
+  }
+  return (
+    <div className="min-w-0">
+      {groupByDay(events).map((g) => (
+        <section key={g.day} aria-label={g.day} className="min-w-0">
+          <h3 className="border-b border-bd bg-s2 px-4 py-1 text-[11px] font-semibold tracking-wide text-tx3 uppercase">
+            {g.day}
+          </h3>
+          <ul className="min-w-0">
+            {g.items.map((ev) => (
+              <ActivityRow
+                key={ev.id}
+                ev={ev}
+                project={ev.project_id ? projects.get(ev.project_id) : undefined}
+                showProject={!projectId}
+              />
+            ))}
+          </ul>
+        </section>
+      ))}
+      {!compact && q.hasNextPage ? (
+        <div className="border-t border-bd px-4 py-3 text-center">
+          <button
+            type="button"
+            onClick={() => void q.fetchNextPage()}
+            disabled={q.isFetchingNextPage}
+            className="h-9 rounded-md border border-bd px-4 text-[13px] text-tx2 hover:bg-s2 disabled:opacity-60"
+          >
+            {q.isFetchingNextPage ? 'Loading…' : 'Load older'}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function ActivityPage() {
+  const [group, setGroup] = useState<ActivityGroupId>('all');
+  const [projectId, setProjectId] = useState('');
+  const projects = useProjects();
+  const types = ACTIVITY_GROUPS.find((g) => g.id === group)?.types ?? [];
+
+  return (
+    <div className="mx-auto flex max-w-[1100px] min-w-0 flex-col gap-3">
+      <div className="flex min-w-0 flex-col gap-2 md:flex-row md:items-center">
+        <div className="-mx-1 flex min-w-0 flex-1 gap-1.5 overflow-x-auto px-1 py-0.5" role="group" aria-label="Type">
+          {ACTIVITY_GROUPS.map((g) => (
+            <Chip key={g.id} active={group === g.id} onClick={() => setGroup(g.id)}>
+              {g.label}
+            </Chip>
+          ))}
+        </div>
+        <label className="flex shrink-0 items-center gap-2 text-[12px] text-tx2">
+          Project
+          <select
+            value={projectId}
+            onChange={(e) => setProjectId(e.target.value)}
+            className="h-8 max-w-[220px] min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx"
+          >
+            <option value="">All projects</option>
+            {(projects.data ?? []).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <Card className="overflow-hidden">
+        <CardHeader title="Activity" right={<span>newest first</span>} />
+        <ActivityFeed projectId={projectId || undefined} types={types} />
+      </Card>
+    </div>
+  );
+}

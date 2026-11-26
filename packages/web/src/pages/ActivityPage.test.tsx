@@ -1,0 +1,169 @@
+// Activity screen (task 68): day-grouped feed, type tags, actors, contextual links, danger rows, empty state.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ActivityEvent } from '@vibem/shared';
+import type { ReactNode } from 'react';
+import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { PROJECTS_KEY } from '../ui/projects.js';
+import {
+  ACTIVITY_GROUPS,
+  ActivityFeed,
+  ActivityPage,
+  activityDomain,
+  activityKey,
+  activityLink,
+  activityTone,
+  groupByDay,
+  isDanger,
+  type ActivityPages,
+} from './ActivityPage.js';
+
+const P = '01JPROJECT00000000000000000';
+const DAY = 86_400_000;
+const now = Date.now();
+const iso = (ms: number) => new Date(ms).toISOString();
+
+function ev(over: Partial<ActivityEvent> & Pick<ActivityEvent, 'type' | 'summary'>): ActivityEvent {
+  return {
+    id: `01JEV${Math.random().toString(36).slice(2, 12).toUpperCase().padEnd(21, '0')}`,
+    seq: 1,
+    ts: iso(now),
+    project_id: P,
+    actor: 'owner',
+    data: {},
+    ...over,
+  };
+}
+
+const pages = (...lists: ActivityEvent[][]): ActivityPages => ({
+  pages: lists.map((items, i) => ({ items, next_cursor: i === lists.length - 1 ? 'c1' : null })),
+  pageParams: lists.map((_, i) => (i === 0 ? undefined : `c${i}`)),
+});
+
+function render(node: ReactNode, client: QueryClient) {
+  client.setQueryData(PROJECTS_KEY, [{ id: P, slug: 'shop', name: 'Shop' }]);
+  return renderToString(
+    <QueryClientProvider client={client}>
+      <StaticRouter location="/activity">{node}</StaticRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('activity screen (task 68)', () => {
+  it('groups rows by day with type tags, project, actor and links; Load older follows the cursor', () => {
+    const client = new QueryClient();
+    client.setQueryData(
+      activityKey({ limit: 100, types: [] }),
+      pages([
+        ev({ type: 'task.done', summary: 'Checkout flow done', task_id: '01JTASK0000000000000000000', ts: iso(now) }),
+        ev({
+          type: 'run.failed',
+          summary: 'tests failed',
+          run_id: '01JRUN00000000000000000000',
+          actor: 'run:01JRUN00000000000000000000',
+          ts: iso(now - 1000),
+        }),
+        ev({
+          type: 'inbox.created',
+          summary: 'Which payment provider?',
+          actor: 'controller:shop',
+          data: { id: '01JITEM0000000000000000000' },
+          ts: iso(now - DAY),
+        }),
+      ]),
+    );
+    const html = render(<ActivityPage />, client);
+    expect(html).toContain('Today');
+    expect(html).toContain('Yesterday');
+    expect(html.indexOf('Today')).toBeLessThan(html.indexOf('Yesterday'));
+    for (const t of ['task.done', 'run.failed', 'inbox.created']) expect(html).toContain(t);
+    expect(html).toContain('Checkout flow done');
+    expect(html).toContain('href="/projects/shop"');
+    expect(html).toContain('>Shop<');
+    expect(html).toContain('href="/projects/shop/board?task=01JTASK0000000000000000000"');
+    expect(html).toContain('href="/projects/shop/runs/01JRUN00000000000000000000"');
+    expect(html).toContain('href="/inbox?item=01JITEM0000000000000000000"');
+    expect(html).toContain('run 01JRUN0000');
+    expect(html).toContain('>controller<');
+    expect(html).toContain('Load older');
+    for (const g of ACTIVITY_GROUPS) expect(html).toContain(g.label.replace('&', '&amp;'));
+    expect(html).toContain('All projects');
+  });
+
+  it('DANGER config rows are red; others are not', () => {
+    const client = new QueryClient();
+    client.setQueryData(
+      activityKey({ limit: 100, types: [] }),
+      pages([
+        ev({ type: 'config.changed', summary: 'DANGER allow_approvals on (Shop)' }),
+        ev({ type: 'config.changed', summary: 'runtime.max_parallel 2 → 3' }),
+      ]),
+    );
+    const html = render(<ActivityPage />, client);
+    expect(html.match(/data-danger="true"/g)).toHaveLength(1);
+    expect(html).toMatch(/color:var\(--red\)[^>]*>DANGER allow_approvals/);
+  });
+
+  it('empty page says so; the compact feed shows a short note and no paging or project column', () => {
+    const empty = new QueryClient();
+    empty.setQueryData(activityKey({ limit: 100, types: [] }), pages([]));
+    expect(render(<ActivityPage />, empty)).toContain('No activity yet');
+
+    const compact = new QueryClient();
+    compact.setQueryData(
+      activityKey({ projectId: P, limit: 8 }),
+      pages([ev({ type: 'task.created', summary: 'New task' })]),
+    );
+    const html = render(<ActivityFeed projectId={P} compact />, compact);
+    expect(html).toContain('New task');
+    expect(html).not.toContain('Load older');
+    expect(html).not.toContain('href="/projects/shop"');
+  });
+
+  it('helpers: domain, tone, link, danger, day groups, keys', () => {
+    expect(activityDomain('task.done')).toBe('task');
+    expect(activityDomain('milestone.done')).toBe('task');
+    expect(activityDomain('prompt.changed')).toBe('config');
+    expect(activityDomain('node.status')).toBe('node');
+    expect(activityDomain('weird')).toBe('other');
+
+    const base = { summary: 'x', data: {} };
+    expect(activityTone({ ...base, type: 'task.done' })).toBe('blue');
+    expect(activityTone({ ...base, type: 'run.started' })).toBe('teal');
+    expect(activityTone({ ...base, type: 'run.failed' })).toBe('red');
+    expect(activityTone({ ...base, type: 'run.ended', data: { run: { status: 'failed' } } })).toBe('red');
+    expect(activityTone({ ...base, type: 'run.ended', data: { status: 'succeeded' } })).toBe('teal');
+    expect(activityTone({ ...base, type: 'inbox.created' })).toBe('ac');
+    expect(activityTone({ ...base, type: 'config.changed' })).toBe('yellow');
+    expect(activityTone({ type: 'config.changed', summary: 'DANGER x', data: {} })).toBe('red');
+    expect(activityTone({ ...base, type: 'node.status' })).toBe('gray');
+    expect(isDanger({ type: 'task.done', summary: 'DANGER' })).toBe(false);
+
+    expect(activityLink({ type: 'inbox.answered', data: { item_id: 'I1' } })).toEqual({
+      href: '/inbox?item=I1',
+      label: 'open',
+    });
+    expect(activityLink({ type: 'run.ended', data: {}, run_id: 'R1' })).toBeNull();
+    expect(activityLink({ type: 'run.ended', data: {}, run_id: 'R1', task_id: 'T1' }, 'shop')?.href).toBe(
+      '/projects/shop/runs/R1',
+    );
+    expect(activityLink({ type: 'task.updated', data: {}, task_id: 'T1' }, 'shop')?.href).toBe(
+      '/projects/shop/board?task=T1',
+    );
+    expect(activityLink({ type: 'config.changed', data: {} }, 'shop')).toBeNull();
+
+    const g = groupByDay([{ ts: iso(now) }, { ts: iso(now - 10) }, { ts: iso(now - 2 * DAY) }], now);
+    expect(g.map((x) => [x.day, x.items.length])).toEqual([
+      ['Today', 2],
+      [expect.any(String), 1],
+    ]);
+
+    expect(activityKey({ limit: 8 })[0]).toBe('activity');
+    expect(activityKey({ projectId: P, types: ['task', 'run'], limit: 8 })).toEqual([
+      'activity',
+      'feed',
+      { project: P, type: 'task,run', limit: 8 },
+    ]);
+  });
+});
