@@ -806,6 +806,11 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
 - Enabled per project/mode like MCP, with token cost shown (skill metadata is loaded per session).
 
 ## 14. Web UI (screens)
+The UI must work over **plain HTTP on a LAN address** (`http://10.0.1.x:3100`), which browsers treat as an
+insecure context: no secure-context-only APIs on the core path (`crypto.randomUUID` → `getRandomValues` fallback,
+`navigator.clipboard` → `execCommand` fallback or hidden). Features that need a secure context (PWA install,
+service worker, Web Push — M6) are offered only on HTTPS/localhost and say so otherwise.
+
 1. **Login** (only outside trusted networks).
 2. **Dashboard**: running runs (live), nodes (cpu/ram/temp), accounts & limits, inbox count, recent activity.
 3. **Inbox** (badge) and **Activity**.

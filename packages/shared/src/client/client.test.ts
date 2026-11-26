@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import type { Project, Task, TaskNext } from '../schemas/index.js';
 import { ApiError, createClient, type FetchInit, type FetchLike } from './client.js';
 
@@ -145,5 +145,18 @@ describe('createClient', () => {
       void client.ops.listInbox();
     };
     expect(typeof typeChecks).toBe('function');
+  });
+
+  it('auto idempotency keys work without crypto.randomUUID (plain-HTTP LAN origin, task 60)', async () => {
+    const real = globalThis.crypto;
+    vi.stubGlobal('crypto', { getRandomValues: (a: Uint8Array) => real.getRandomValues(a) });
+    try {
+      const { fetch, calls } = fakeFetch(201, {});
+      const client = createClient({ baseUrl: '', fetch, idempotencyKeys: 'auto' });
+      await client.request('createTask', { params: { id: 'p' }, body: { title: 't' } } as never);
+      expect(calls[0]?.init.headers['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

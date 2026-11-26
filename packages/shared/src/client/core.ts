@@ -9,6 +9,7 @@ import type { OperationId, Routes } from '../api/routes.js';
 import type { RouteInput, RouteOutput } from '../api/route.js';
 import { ROUTE_MANIFEST, type RouteMeta } from '../api/manifest.js';
 import { queryPairs } from '../api/query.js';
+import { randomUuid } from './uuid.js';
 
 /** Minimal response shape the client needs (satisfied by the WHATWG `Response`). */
 export interface FetchResponseLike {
@@ -181,7 +182,7 @@ export function createClientCore(options: ClientOptions, validate?: ResponseVali
     if (token) headers.authorization = `Bearer ${token}`;
     if (reqOptions.ifVersion !== undefined) headers['if-match'] = `"${reqOptions.ifVersion}"`;
     const idemKey =
-      reqOptions.idempotencyKey ?? (options.idempotencyKeys === 'auto' ? globalThis.crypto.randomUUID() : undefined);
+      reqOptions.idempotencyKey ?? (options.idempotencyKeys === 'auto' ? randomUuid() : undefined);
     if (route.method === 'POST' && idemKey !== undefined) headers['idempotency-key'] = idemKey;
     const init: FetchInit = { method: route.method, headers };
     if (route.body && input.body !== undefined) {
