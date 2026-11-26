@@ -145,14 +145,15 @@ async function setup(
 
 /**
  * MCP servers of the default dev config (context7, task 257) are installed on the node at run start through the same
- * installer: the fake writes `bin/<package basename>` for `tools/mcp-*` dirs and leaves the CLI install log alone.
+ * installer: the fake writes `bin/<package basename>` (`bin/<command>` for binary installs such as gitea, task 291) for
+ * `tools/mcp-*` dirs and leaves the CLI install log alone.
  */
 function mcpAware(inner: ToolInstaller): ToolInstaller {
   return {
     async install(pkg, version, dir, o) {
       if (!dir.includes(`${sep}tools${sep}mcp-`)) return inner.install(pkg, version, dir, o);
       await mkdir(join(dir, 'bin'), { recursive: true });
-      await writeFile(join(dir, 'bin', pkg.split('/').pop()!), '#!/bin/sh\n');
+      await writeFile(join(dir, 'bin', o?.bin ?? pkg.split('/').pop()!), '#!/bin/sh\n');
     },
     smoke: (dir, bin) => inner.smoke(dir, bin),
   };
@@ -345,7 +346,7 @@ describe('run resources (task 212)', () => {
       requests: { cpus: 1, memory_mb: 1536, pids: 1024, disk_gb: 20 },
     });
     await until(() => t.runtime.started.length > 0);
-    expect(t.runtime.started[0]!.limits).toEqual({ memoryMb: 2048, cpus: 1, pids: 1024 });
+    expect(t.runtime.started[0]!.limits).toEqual({ memoryMb: 2048, cpus: 1, pids: 1024, diskGb: 20 });
     await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(ok.body.id)!.status));
   });
 });

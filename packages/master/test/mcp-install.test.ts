@@ -59,13 +59,14 @@ describe('MCP installs on nodes (task 257)', () => {
       { node: a.id, install: { kind: 'npx', package: '@upstash/context7-mcp', version: '4.8.0' } },
     ]);
     expect(log.join('\n')).toMatch(/pi: installed mcp-context7 4.8.0/);
-    await expect(mcp.install('gitea', {})).rejects.toMatchObject({ statusCode: 400 });
+    // Remote servers have nothing to install (gitea is a binary node install since task 291).
     await expect(mcp.install('deepwiki', {})).rejects.toMatchObject({ statusCode: 400 });
   });
 
-  it('built-ins: npx/uvx installs except gitea; an older catalog entry (preinstalled) moves to the node install', () => {
+  it('built-ins: every stdio server is a node install; an older catalog entry (preinstalled) moves to it', () => {
     const installable = BUILTIN_MCP.filter((m) => nodeInstallable(m as McpServer)).map((m) => m.name);
-    expect(installable).toEqual(['playwright', 'chrome-devtools', 'context7', 'fetch']);
+    expect(installable).toEqual(['playwright', 'chrome-devtools', 'context7', 'fetch', 'gitea']);
+    db.repos.mcpCatalog.upsert({ ...BUILTIN_MCP.find((m) => m.name === 'gitea')!, install: { kind: 'preinstalled' } });
     db.repos.mcpCatalog.upsert({
       ...BUILTIN_MCP.find((m) => m.name === 'context7')!,
       install: { kind: 'preinstalled' },
@@ -81,6 +82,7 @@ describe('MCP installs on nodes (task 257)', () => {
       version: '4.8.0',
     });
     expect(db.repos.mcpCatalog.get('fetch')!.install?.version).toBe('2025.1.1');
-    expect(db.repos.mcpCatalog.get('gitea')!.install).toEqual({ kind: 'preinstalled' });
+    // gitea-mcp left the run image (task 291): a seeded `preinstalled` entry becomes the binary install.
+    expect(db.repos.mcpCatalog.get('gitea')!.install).toMatchObject({ kind: 'binary', version: '1.13.0' });
   });
 });
