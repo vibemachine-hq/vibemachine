@@ -1,6 +1,6 @@
 /**
  * Built-in MCP server `vibem-mcp` (SPEC §13.1, task 144): its tools are generated from the same route table as the
- * API and the CLI — one tool per operation a token holder (owner or controller) may call, named in snake_case
+ * API and the CLI — one tool per operation an owner, controller or run token may call, named in snake_case
  * (`createTask` → `create_task`), grouped by the route's tag (`tasks`, `inbox`, `memory`, …) for allowlists. Input:
  * the path params as top-level properties plus optional `query` and `body` objects; the call goes through the normal
  * API with the session's token, so scope rules are exactly the API's.
@@ -76,7 +76,9 @@ export function allMcpTools(): McpTool[] {
   for (const [id, def] of Object.entries(routes) as [OperationId, RouteDef][]) {
     const group = def.tags[0] ?? 'other';
     if (MCP_EXCLUDED_GROUPS.includes(group) || EXCLUDED_OPS.has(id)) continue;
-    if (!def.scopes.some((s) => s === 'owner' || s === 'controller' || s === 'global_controller')) continue;
+    // Owner, controller and run tokens use the tools; node/join/public-only plumbing is left out.
+    if (!def.scopes.some((s) => s === 'owner' || s === 'controller' || s === 'global_controller' || s === 'run'))
+      continue;
     out.push({
       name: snakeName(id),
       description: terse(def.summary),

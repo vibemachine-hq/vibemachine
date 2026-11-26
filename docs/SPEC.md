@@ -800,7 +800,7 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   `create_task`, grouped by the route tag for allowlists), input = path params + `query` + `body` objects; auth,
   token and secret management are never exposed. Every call goes through the API with the caller's token (stdio:
   `VIBEM_API`/`VIBEM_TOKEN`; HTTP: the request's own credentials and IP), so scopes, guards, audit and idempotency are
-  the API's. `VIBEM_MCP_TOOLS=tasks,inbox,memory` (groups and/or tool names) limits the list — all 159 tools cost
+  the API's. `VIBEM_MCP_TOOLS=tasks,inbox,memory` (groups and/or tool names) limits the list — all 161 tools cost
   ≈ 26k tokens of context, tasks+inbox+memory ≈ 7k. The bin `vibem-mcp` ships in the CLI bundle (both images).
 - Tool descriptions are kept terse; the check action (§13) reports its context cost like any other MCP.
 
