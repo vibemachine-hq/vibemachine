@@ -1,0 +1,206 @@
+/**
+ * Shared UI primitives (DESIGN §4): pills, cards, KPI, resource meter, chips, empty states. Colours come from the
+ * theme tokens only (styles.css); pills are text on a 14 % tint of their colour, so they read in both themes.
+ */
+import type { ReactNode } from 'react';
+
+export type Tone = 'gray' | 'tx2' | 'tx3' | 'blue' | 'yellow' | 'teal' | 'green' | 'red' | 'ac';
+
+const VAR: Record<Tone, string> = {
+  gray: 'var(--gray)',
+  tx2: 'var(--tx2)',
+  tx3: 'var(--tx3)',
+  blue: 'var(--blue)',
+  yellow: 'var(--yellow)',
+  teal: 'var(--teal)',
+  green: 'var(--green)',
+  red: 'var(--red)',
+  ac: 'var(--ac)',
+};
+
+export function toneVar(tone: Tone): string {
+  return VAR[tone];
+}
+
+/** Small rounded label: text in the tone colour on a 14 % tint. `mono` for modes and keys. */
+export function Pill({
+  tone = 'gray',
+  mono = false,
+  children,
+  title,
+}: {
+  tone?: Tone;
+  mono?: boolean;
+  children: ReactNode;
+  title?: string;
+}) {
+  return (
+    <span
+      title={title}
+      className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 text-[11px] leading-[18px] font-semibold whitespace-nowrap ${mono ? 'font-mono' : ''}`}
+      style={{ color: VAR[tone], background: `color-mix(in srgb, ${VAR[tone]} 14%, transparent)` }}
+    >
+      {children}
+    </span>
+  );
+}
+
+/** Run / task / job / node status colours (DESIGN §4 StatusPill). */
+export function statusTone(status: string): Tone {
+  switch (status) {
+    case 'running':
+    case 'in_progress':
+    case 'starting':
+      return 'blue';
+    case 'review':
+    case 'paused':
+    case 'limited':
+      return 'yellow';
+    case 'verified':
+      return 'teal';
+    case 'done':
+    case 'succeeded':
+    case 'online':
+    case 'answered':
+    case 'ok':
+      return 'green';
+    case 'failed':
+    case 'offline':
+    case 'killed':
+      return 'red';
+    case 'blocked':
+    case 'stopping':
+    case 'draining':
+    case 'cordoned':
+      return 'ac';
+    case 'queued':
+    case 'ready':
+    case 'waiting':
+    case 'open':
+      return 'tx2';
+    default:
+      return 'gray';
+  }
+}
+
+export function StatusPill({ status }: { status: string }) {
+  return <Pill tone={statusTone(status)}>{status.replace(/_/g, ' ')}</Pill>;
+}
+
+/** Run mode in mono: dev blue, test yellow, merge teal, controller/chat gray. */
+export function ModePill({ mode }: { mode: string }) {
+  const tone: Tone = mode === 'dev' ? 'blue' : mode === 'test' ? 'yellow' : mode === 'merge' ? 'teal' : 'gray';
+  return (
+    <Pill tone={tone} mono>
+      {mode}
+    </Pill>
+  );
+}
+
+export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return <section className={`min-w-0 rounded-lg border border-bd bg-s1 ${className}`}>{children}</section>;
+}
+
+/** Card header: title, optional right side (links, counters). */
+export function CardHeader({ title, right }: { title: ReactNode; right?: ReactNode }) {
+  return (
+    <header className="flex min-h-11 items-center justify-between gap-3 border-b border-bd px-4 py-2">
+      <h2 className="truncate text-[13px] font-[650]">{title}</h2>
+      {right ? <div className="flex shrink-0 items-center gap-2 text-[12px] text-tx2">{right}</div> : null}
+    </header>
+  );
+}
+
+/** KPI tile: label, mono 24 px value, sub line. */
+export function Kpi({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
+  return (
+    <Card className="px-4 py-3">
+      <div className="truncate text-[12px] text-tx2">{label}</div>
+      <div className="mt-0.5 font-mono text-[24px] leading-8 font-semibold">{value}</div>
+      {sub ? <div className="truncate text-[12px] text-tx3">{sub}</div> : null}
+    </Card>
+  );
+}
+
+/** Label + 6 px bar + value (CPU blue, RAM teal, temperature green → yellow → red). */
+export function ResourceMeter({
+  label,
+  pct,
+  value,
+  tone = 'blue',
+}: {
+  label: string;
+  pct: number | null;
+  value: ReactNode;
+  tone?: Tone;
+}) {
+  const p = pct === null || !Number.isFinite(pct) ? 0 : Math.max(0, Math.min(100, pct));
+  return (
+    <div className="grid grid-cols-[44px_1fr_auto] items-center gap-2 text-[12px]">
+      <span className="text-tx2">{label}</span>
+      <span
+        className="h-1.5 overflow-hidden rounded-full bg-s3"
+        role="meter"
+        aria-label={label}
+        aria-valuenow={Math.round(p)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        <span className="block h-full rounded-full" style={{ width: `${p}%`, background: VAR[tone] }} />
+      </span>
+      <span className="font-mono text-tx2">{value}</span>
+    </div>
+  );
+}
+
+/** Temperature colour by threshold (°C). */
+export function tempTone(c: number | null | undefined): Tone {
+  if (c === null || c === undefined) return 'gray';
+  return c >= 80 ? 'red' : c >= 70 ? 'yellow' : 'green';
+}
+
+/** Muted one-line state for loading / errors / empty sections inside a card. */
+export function Note({ children, tone = 'tx3' }: { children: ReactNode; tone?: Tone }) {
+  return (
+    <p className="px-4 py-3 text-[13px]" style={{ color: VAR[tone] }}>
+      {children}
+    </p>
+  );
+}
+
+/** Centered empty state of a whole page. */
+export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <section className="mx-auto mt-10 max-w-[520px] rounded-lg border border-dashed border-bd bg-s1 p-6 text-center max-md:mt-4">
+      <h2 className="mb-1.5 text-[16px] font-[650]">{title}</h2>
+      {children ? <div className="text-tx2">{children}</div> : null}
+    </section>
+  );
+}
+
+/** Filter chip (toggle button). */
+export function Chip({
+  active,
+  onClick,
+  children,
+  count,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+  count?: number | undefined;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12px] ${
+        active ? 'border-tx3 bg-s3 font-semibold text-tx' : 'border-bd text-tx2 hover:bg-s2'
+      }`}
+    >
+      {children}
+      {count !== undefined ? <span className="font-mono text-tx3">{count}</span> : null}
+    </button>
+  );
+}

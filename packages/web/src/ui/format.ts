@@ -1,0 +1,50 @@
+/** Formatting helpers shared by the screens (times, tokens, money, actors). English only. */
+
+/** "just now", "5 min ago", "3 h ago", "2 d ago" — relative to `now` (ms). */
+export function ago(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return '—';
+  const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
+  if (s < 45) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 36) return `${h} h ago`;
+  return `${Math.round(h / 24)} d ago`;
+}
+
+/** Clock time `14:05` in the browser's zone. */
+export function clock(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+/** Day heading for grouped lists: Today, Yesterday, else `Mon 24 Nov`. */
+export function dayLabel(iso: string, now = Date.now()): string {
+  const d = new Date(iso);
+  const key = (x: Date) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;
+  if (key(d) === key(new Date(now))) return 'Today';
+  if (key(d) === key(new Date(now - 86_400_000))) return 'Yesterday';
+  return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+/** 950, 9.8k, 12k, 1.2M. */
+export function tokens(n: number | null | undefined): string {
+  if (n === null || n === undefined) return '—';
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+/** `$1.23`; sub-cent amounts with two significant digits. */
+export function usd(n: number | null | undefined): string {
+  if (n === null || n === undefined) return 'n/a';
+  if (n > 0 && n < 0.01) return `$${Number(n.toPrecision(2))}`;
+  return `$${n.toFixed(2)}`;
+}
+
+/** Actor for display: `controller:<id>` → controller, `run:<id>` → run <short id>. */
+export function actorLabel(actor: string): string {
+  if (actor.startsWith('run:')) return `run ${actor.slice(4, 14)}`;
+  if (actor.startsWith('controller:')) return 'controller';
+  if (actor.startsWith('node:')) return 'node';
+  return actor;
+}
