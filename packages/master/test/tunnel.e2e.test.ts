@@ -444,6 +444,18 @@ describe('per-run preview origins (task 253)', () => {
 
     // No cookie, or a cookie for another port: refused.
     expect((await raw(t.port, host, '/app/page')).status).toBe(401);
+    // Without a preview session, an unknown run, a port outside preview.ports and an allowed port all get the same
+    // 401 — nothing about runs or the project's ports leaks (task 263).
+    const anonymous = await Promise.all(
+      [`${'0'.repeat(26)}-3000`, `${t.run.id.toLowerCase()}-9999`, `${t.run.id.toLowerCase()}-3000`].map((h) =>
+        raw(t.port, `${h}.preview.test:${t.port}`, '/'),
+      ),
+    );
+    expect(anonymous.map((r) => r.status)).toEqual([401, 401, 401]);
+    expect(new Set(anonymous.map((r) => r.body)).size).toBe(1);
+    const badToken = await raw(t.port, `${'0'.repeat(26)}-3000.preview.test:${t.port}`, '/__vibem_preview?token=x');
+    expect(badToken.status).toBe(401);
+    expect(badToken.body).toBe(anonymous[0]!.body);
     expect(
       (await raw(t.port, `${t.run.id.toLowerCase()}-9.preview.test:${t.port}`, '/', { headers: { cookie } })).status,
     ).toBe(401);

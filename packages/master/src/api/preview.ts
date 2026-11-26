@@ -105,6 +105,9 @@ function resolve(deps: PreviewDeps, runId: string, rawPort: string) {
   return { run, port };
 }
 
+/** The one answer of a preview host without a valid preview token/session (task 263). */
+const PREVIEW_UNAUTHORIZED = 'open this preview from VibeMachine (its link expired or is missing)';
+
 /** Name of the preview-origin session cookie (host-only on the preview host; stripped before the app sees it). */
 export const PREVIEW_COOKIE = 'vibem_preview';
 const TOKEN_TTL_MS = 60_000;
@@ -305,12 +308,15 @@ export async function registerPreviewHosts(
   const hostCheck = async (request: FastifyRequest, reply: FastifyReply) => {
     const parsed = parse(request.headers.host);
     if (!parsed) return reply.code(404).send({ error: { code: 'not_found', message: 'not found' } });
-    const { run, port } = resolve(deps, parsed.runId, parsed.port);
+    // Authenticate before looking at the run or the port (task 263): without a valid preview token or session every
+    // request gets the same 401, so a stranger learns neither whether a run exists nor the project's preview ports.
+    const hostPort = Number(parsed.port);
     const path = request.url;
     if (path.startsWith('/__vibem_preview')) {
       const token = new URL(path, 'http://x').searchParams.get('token') ?? '';
-      const sid = sessions.redeem(token, run.id, port);
-      if (!sid) throw new HttpError(401, 'unauthorized', 'preview link expired: open the preview again');
+      const sid = sessions.redeem(token, parsed.runId, hostPort);
+      if (!sid) throw new HttpError(401, 'unauthorized', PREVIEW_UNAUTHORIZED);
+      resolve(deps, parsed.runId, parsed.port);
       reply.setCookie(PREVIEW_COOKIE, sid, {
         path: '/',
         httpOnly: true,
@@ -320,9 +326,10 @@ export async function registerPreviewHosts(
       });
       return reply.redirect('/', 302);
     }
-    if (!sessions.valid(request.cookies?.[PREVIEW_COOKIE], run.id, port)) {
-      throw new HttpError(401, 'unauthorized', 'open this preview from VibeMachine (its link expired or is missing)');
+    if (!sessions.valid(request.cookies?.[PREVIEW_COOKIE], parsed.runId, hostPort)) {
+      throw new HttpError(401, 'unauthorized', PREVIEW_UNAUTHORIZED);
     }
+    const { run, port } = resolve(deps, parsed.runId, parsed.port);
     targets.set(request, { runId: run.id, port, prefix: '', path, tunnel: nodes.tunnel(run.node_id!), sandbox: false });
     return undefined;
   };
