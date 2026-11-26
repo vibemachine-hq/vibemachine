@@ -8,6 +8,7 @@ import { LoginPage, SetupPage } from './auth/AuthGate.js';
 import { backoffMs, domainsOf, eventsUrl } from './lib/events.js';
 import { resolveTheme, storedTheme } from './lib/theme.js';
 import { badgeText, isActive, isDense, titleOf } from './shell/nav.js';
+import { remaining } from './shell/Shell.js';
 
 const render = (path: string, client = new QueryClient()) =>
   renderToString(
@@ -63,6 +64,8 @@ describe('shell (task 60)', () => {
     expect(html).toContain('role="alert"');
     expect(html).toContain('Controllers can approve gated actions (Shop)');
     expect(html).toContain('until turned off');
+    expect(html).toContain('Turn off');
+    expect(remaining(new Date(Date.now() + 65 * 60_000).toISOString())).toBe('1 h 05 min');
   });
 
   it('dense screens use the 56 px rail; others the 232 px sidebar; unknown paths say so', () => {
