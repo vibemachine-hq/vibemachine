@@ -2,7 +2,16 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON-RPC answers are inspected loosely in assertions */
 import { describe, expect, it, vi } from 'vitest';
 import { McpHandler } from './server.js';
-import { allMcpTools, mcpTools, parseToolFilter, snakeName, terse, toCallInput, toolsContextCost } from './tools.js';
+import {
+  allMcpTools,
+  mcpCallerFromScope,
+  mcpTools,
+  parseToolFilter,
+  snakeName,
+  terse,
+  toCallInput,
+  toolsContextCost,
+} from './tools.js';
 
 describe('vibem-mcp tools (task 144)', () => {
   it('one snake_case tool per owner/controller operation, without auth, tokens and secrets', () => {
@@ -21,6 +30,10 @@ describe('vibem-mcp tools (task 144)', () => {
     }
     expect(snakeName('getRunMonitor')).toBe('get_run_monitor');
     expect(terse('Start a run now (optionally forcing a mode)')).toBe('Start a run now');
+    // Parentheses inside the first sentence stay (task 352: accept_known_host was cut to 'Pin the pending').
+    expect(allMcpTools().find((t) => t.name === 'accept_known_host')!.description).toBe(
+      'Pin the pending (changed) host key of an SSH host',
+    );
   });
 
   it('input schema: path params required at the top level, query and body objects', () => {
@@ -40,6 +53,66 @@ describe('vibem-mcp tools (task 144)', () => {
     const tools = mcpTools(f);
     expect(new Set(tools.map((t) => t.group))).toEqual(new Set(['tasks', 'inbox', 'projects']));
     expect(toolsContextCost(tools)).toBeLessThan(toolsContextCost(allMcpTools()));
+  });
+});
+
+describe('vibem-mcp scope filter (task 352)', () => {
+  const names = (caller: Parameters<typeof mcpTools>[0]) => new Set(mcpTools(caller).map((t) => t.name));
+
+  it('maps token scopes to caller kinds', () => {
+    expect(mcpCallerFromScope('owner')).toBe('owner');
+    expect(mcpCallerFromScope('controller:01PROJ')).toBe('controller');
+    expect(mcpCallerFromScope('controller:global')).toBe('global_controller');
+    expect(mcpCallerFromScope('run:01RUN')).toBe('run');
+    expect(mcpCallerFromScope('node:n1')).toBeUndefined();
+    expect(mcpCallerFromScope('join')).toBeUndefined();
+    expect(mcpCallerFromScope(null)).toBeUndefined();
+  });
+
+  it('lists only the tools the caller kind may call', () => {
+    const owner = names({ caller: 'owner' });
+    const ctl = names({ caller: 'controller' });
+    const global = names({ caller: 'global_controller' });
+    const run = names({ caller: 'run' });
+    expect(owner.has('accept_known_host')).toBe(true);
+    expect(ctl.has('accept_known_host')).toBe(false);
+    expect(global.has('accept_known_host')).toBe(false);
+    expect(ctl.has('create_task')).toBe(true);
+    // Global-controller-only operations: not for project controllers.
+    expect(global.has('create_project')).toBe(true);
+    expect(ctl.has('create_project')).toBe(false);
+    expect(run.has('get_next_task')).toBe(true);
+    expect(run.size).toBeLessThan(ctl.size);
+    expect(ctl.size).toBeLessThan(owner.size);
+    // Combined with a group filter.
+    const tasksCtl = mcpTools({ groups: ['tasks'], caller: 'run' });
+    expect(tasksCtl.length).toBeGreaterThan(0);
+    expect(tasksCtl.every((t) => t.group === 'tasks' && t.scopes.includes('run'))).toBe(true);
+  });
+
+  it('resolves the caller lazily once (stdio); a failed lookup lists everything', async () => {
+    const resolveCaller = vi.fn(async () => 'controller' as const);
+    const h = new McpHandler({ execute: vi.fn(), resolveCaller });
+    expect(resolveCaller).not.toHaveBeenCalled();
+    const list = (await h.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' })) as any;
+    const listed = list.result.tools.map((t: { name: string }) => t.name);
+    expect(listed).not.toContain('accept_known_host');
+    expect(listed).toContain('create_task');
+    const call = (await h.handle({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'accept_known_host', arguments: {} },
+    })) as any;
+    expect(call.error.code).toBe(-32602);
+    expect(resolveCaller).toHaveBeenCalledTimes(1);
+    const broken = new McpHandler({
+      execute: vi.fn(),
+      resolveCaller: async () => {
+        throw new Error('master unreachable');
+      },
+    });
+    expect((await broken.tools()).length).toBe(allMcpTools().length);
   });
 });
 

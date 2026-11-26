@@ -18,6 +18,7 @@ let app: FastifyInstance;
 let owner: string;
 let ctlShop: string;
 let ctlOther: string;
+let nodeToken: string;
 let shopId: string;
 
 beforeEach(async () => {
@@ -36,6 +37,8 @@ beforeEach(async () => {
   shopId = shop.id;
   ctlShop = tokens.create({ scope: `controller:${shop.id}` }).secret;
   ctlOther = tokens.create({ scope: `controller:${other.id}` }).secret;
+  const node = mdb.repos.nodes.create({ name: 'n1', url: 'http://n1', arch: 'arm64' } as never);
+  nodeToken = tokens.create({ scope: `node:${node.id}` }).secret;
 });
 afterEach(async () => {
   await app.close();
@@ -94,6 +97,22 @@ describe('vibem-mcp over HTTP (task 144)', () => {
   });
 });
 
+describe('vibem-mcp tools/list by scope (task 352)', () => {
+  it('owner sees owner-only tools, a controller does not; node tokens are refused', async () => {
+    const listOf = async (bearer: string) =>
+      new Set<string>((await rpc('tools/list', undefined, bearer)).body.result.tools.map((t: any) => t.name));
+    const own = await listOf(owner);
+    const ctl = await listOf(ctlShop);
+    expect(own.has('accept_known_host')).toBe(true);
+    expect(ctl.has('accept_known_host')).toBe(false);
+    expect(ctl.has('create_task')).toBe(true);
+    expect(ctl.size).toBeLessThan(own.size);
+    // Hidden tools are unknown to the session (the API would refuse them anyway).
+    expect((await call('accept_known_host', { host: 'x' }, ctlShop)).body.error.code).toBe(-32602);
+    expect((await rpc('tools/list', undefined, nodeToken)).status).toBe(403);
+  });
+});
+
 describe('vibem-mcp over stdio (task 144)', () => {
   it('speaks newline-delimited JSON-RPC with the token from the environment', async () => {
     const input = new PassThrough();
@@ -130,6 +149,10 @@ describe('vibem-mcp over stdio (task 144)', () => {
     const msgs = out.map((l) => JSON.parse(l));
     const list = msgs.find((m) => m.id === 1);
     expect(list.result.tools.every((t: { name: string }) => !t.name.startsWith('get_project'))).toBe(true);
+    // Scope filter via GET /auth/me (task 352): the run-only add_assumption is not listed to the controller.
+    const listed = list.result.tools.map((t: { name: string }) => t.name);
+    expect(listed).toContain('create_task');
+    expect(listed).not.toContain('add_assumption');
     expect(msgs.find((m) => m.id === 2).result.structuredContent).toMatchObject({ title: 'via stdio' });
     expect(msgs.find((m) => m.error?.code === -32700)).toBeTruthy();
   });

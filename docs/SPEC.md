@@ -802,6 +802,10 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   `VIBEM_API`/`VIBEM_TOKEN`; HTTP: the request's own credentials and IP), so scopes, guards, audit and idempotency are
   the API's. `VIBEM_MCP_TOOLS=tasks,inbox,memory` (groups and/or tool names) limits the list — all 161 tools cost
   ≈ 26k tokens of context, tasks+inbox+memory ≈ 7k. The bin `vibem-mcp` ships in the CLI bundle (both images).
+  `tools/list` shows only the tools the caller's token may call (task 352): owner, project controller, global
+  controller or run, by the route scopes (HTTP: the request's principal; stdio: `GET /auth/me` once, at the first
+  list — a failed lookup lists everything and the API still refuses); hidden tools answer "unknown tool". Node and
+  join tokens get 403 on the HTTP endpoint.
 - Tool descriptions are kept terse; the check action (§13) reports its context cost like any other MCP.
 
 #### 13.2 Skills (built-in + custom)

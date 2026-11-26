@@ -7,7 +7,8 @@
  */
 import { z } from 'zod';
 import { routes, type OperationId } from '../api/routes.js';
-import type { RouteDef } from '../api/route.js';
+import type { RouteDef, RouteScope } from '../api/route.js';
+import { parseTokenScope } from '../schemas/token.js';
 
 export interface McpTool {
   name: string;
@@ -15,6 +16,35 @@ export interface McpTool {
   inputSchema: Record<string, unknown>;
   operationId: OperationId;
   group: string;
+  /** The route's scopes (who may call it), for listing only the tools the caller can use. */
+  scopes: readonly RouteScope[];
+}
+
+/** The kind of token a session holds; `global_controller` = `controller:global`. */
+export type McpCaller = 'owner' | 'controller' | 'global_controller' | 'run';
+
+/**
+ * The caller kind of a token scope (`owner`, `controller:<project>`, `controller:global`, `run:<id>`); undefined for
+ * node/join tokens and unknown scopes (the HTTP endpoint refuses them; stdio then lists everything and the API decides).
+ */
+export function mcpCallerFromScope(scope: string | null | undefined): McpCaller | undefined {
+  const parsed = scope ? parseTokenScope(scope) : undefined;
+  switch (parsed?.kind) {
+    case 'owner':
+      return 'owner';
+    case 'controller':
+      return parsed.project === null ? 'global_controller' : 'controller';
+    case 'run':
+      return 'run';
+    default:
+      return undefined;
+  }
+}
+
+/** Whether a caller kind may call a tool — the same rule as the master's `scopeAllows` (the API stays the guard). */
+export function mcpCallerAllowed(caller: McpCaller, scopes: readonly RouteScope[]): boolean {
+  if (caller === 'global_controller') return scopes.includes('controller') || scopes.includes('global_controller');
+  return scopes.includes(caller);
 }
 
 /**
@@ -29,10 +59,13 @@ export function snakeName(operationId: string): string {
   return operationId.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 }
 
-/** First sentence of the summary, at most ~160 characters (tool descriptions cost context in every session). */
+/**
+ * First sentence of the summary without a trailing parenthetical, at most ~160 characters (tool descriptions cost
+ * context in every session). Parentheses inside the sentence stay (`Pin the pending (changed) host key …`).
+ */
 export function terse(summary: string): string {
-  const first = summary.split(/(?<=[.;])\s|\s\(/)[0] ?? summary;
-  const s = first.replace(/[.;]$/, '');
+  const first = summary.split(/(?<=[.;])\s/)[0] ?? summary;
+  const s = first.replace(/[.;]$/, '').replace(/\s+\([^()]*\)$/, '');
   return s.length > 160 ? `${s.slice(0, 157)}…` : s;
 }
 
@@ -65,6 +98,8 @@ export interface McpToolFilter {
   groups?: readonly string[];
   /** Only these tool names (snake_case) — combined with `groups` as a union. */
   tools?: readonly string[];
+  /** Only the tools this caller kind may call (SPEC §13.1 "same scopes as the API"); absent = no scope filter. */
+  caller?: McpCaller;
 }
 
 let cache: McpTool[] | undefined;
@@ -85,6 +120,7 @@ export function allMcpTools(): McpTool[] {
       inputSchema: inputSchema(def),
       operationId: id,
       group,
+      scopes: def.scopes,
     });
   }
   cache = out;
@@ -94,8 +130,10 @@ export function allMcpTools(): McpTool[] {
 export function mcpTools(filter: McpToolFilter = {}): McpTool[] {
   const groups = filter.groups?.filter(Boolean) ?? [];
   const names = filter.tools?.filter(Boolean) ?? [];
-  if (groups.length === 0 && names.length === 0) return allMcpTools();
-  return allMcpTools().filter((t) => groups.includes(t.group) || names.includes(t.name));
+  const caller = filter.caller;
+  const all = caller ? allMcpTools().filter((t) => mcpCallerAllowed(caller, t.scopes)) : allMcpTools();
+  if (groups.length === 0 && names.length === 0) return all;
+  return all.filter((t) => groups.includes(t.group) || names.includes(t.name));
 }
 
 /** Parses `VIBEM_MCP_TOOLS` (`tasks,inbox,create_memory`): known group names are groups, the rest tool names. */

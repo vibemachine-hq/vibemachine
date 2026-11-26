@@ -4,7 +4,7 @@
  * POST bodies. A tool call runs the operation through `execute` (the normal API client with the caller's token); API
  * errors become tool results with `isError` so the model sees the message (scope refusals included).
  */
-import { mcpTools, toCallInput, type McpTool, type McpToolFilter } from './tools.js';
+import { mcpTools, toCallInput, type McpCaller, type McpTool, type McpToolFilter } from './tools.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -28,20 +28,28 @@ export type JsonRpcResponse =
 export interface McpHandlerOptions {
   execute: McpExecute;
   filter?: McpToolFilter;
+  /**
+   * Resolves the caller kind when it is not known up front (stdio: asks the master `GET /auth/me` with the session's
+   * token). Called once, on the first `tools/list` / `tools/call`; undefined or a failure = no scope filter (the API
+   * still refuses what the token may not do). Ignored when `filter.caller` is set.
+   */
+  resolveCaller?: () => Promise<McpCaller | undefined>;
   version?: string;
 }
 
 export class McpHandler {
-  private readonly tools: McpTool[];
-  private readonly byName: Map<string, McpTool>;
+  private loaded: Promise<McpTool[]> | undefined;
 
   constructor(private readonly opts: McpHandlerOptions) {
-    this.tools = mcpTools(opts.filter);
-    this.byName = new Map(this.tools.map((t) => [t.name, t]));
+    if (opts.filter?.caller || !opts.resolveCaller) this.loaded = Promise.resolve(mcpTools(opts.filter));
   }
 
-  get toolCount(): number {
-    return this.tools.length;
+  /** The tools this session lists (filtered by group/name and by the caller's scope). */
+  tools(): Promise<McpTool[]> {
+    this.loaded ??= this.opts.resolveCaller!()
+      .catch(() => undefined)
+      .then((caller) => mcpTools({ ...this.opts.filter, ...(caller ? { caller } : {}) }));
+    return this.loaded;
   }
 
   /** Handles one message (or a batch); returns the response(s), or null for notifications. */
@@ -79,11 +87,11 @@ export class McpHandler {
         return ok({});
       case 'tools/list':
         return ok({
-          tools: this.tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+          tools: (await this.tools()).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
         });
       case 'tools/call': {
         const name = msg.params?.name;
-        const tool = typeof name === 'string' ? this.byName.get(name) : undefined;
+        const tool = typeof name === 'string' ? (await this.tools()).find((t) => t.name === name) : undefined;
         if (!tool) return fail(-32602, `unknown tool: ${String(name).slice(0, 100)}`);
         const args = (msg.params?.arguments ?? {}) as Record<string, unknown>;
         try {

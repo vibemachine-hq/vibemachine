@@ -6,7 +6,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
-import { McpHandler, parseToolFilter, VERSION, type McpExecute } from '@vibem/shared';
+import { mcpCallerFromScope, McpHandler, parseToolFilter, VERSION, type McpExecute } from '@vibem/shared';
 import { createClient, type VibemClient } from '@vibem/shared/light';
 import { loadSettings } from './settings.js';
 import type { CliIO } from './io.js';
@@ -20,7 +20,16 @@ export function mcpHandlerFor(client: VibemClient, env: CliIO['env']): McpHandle
     // One idempotency key per tool call: the client's own retries never duplicate a POST.
     return call(input, { idempotencyKey: randomUUID() });
   };
-  return new McpHandler({ execute, filter: parseToolFilter(env.VIBEM_MCP_TOOLS), version: VERSION });
+  return new McpHandler({
+    execute,
+    filter: parseToolFilter(env.VIBEM_MCP_TOOLS),
+    // List only the tools the session's token may call (asked once, at the first tools/list).
+    resolveCaller: async () => {
+      const me = (await client.ops.getAuthMe({})) as { scope: string | null };
+      return mcpCallerFromScope(me.scope);
+    },
+    version: VERSION,
+  });
 }
 
 /** Runs the stdio loop until stdin closes. */

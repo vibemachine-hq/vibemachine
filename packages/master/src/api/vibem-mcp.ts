@@ -6,7 +6,7 @@
  * credentials, IP and host, so authorization, guards, audit and idempotency are exactly the API's.
  */
 import { randomUUID } from 'node:crypto';
-import { createClient, McpHandler, parseToolFilter, routes, VERSION } from '@vibem/shared';
+import { createClient, mcpCallerFromScope, McpHandler, parseToolFilter, routes, VERSION } from '@vibem/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from '../errors.js';
 
@@ -48,10 +48,15 @@ export function registerVibemMcp(api: FastifyInstance, opts: { tools?: string } 
     if (!request.principal) {
       throw new HttpError(401, 'unauthorized', 'authentication required');
     }
+    // tools/list shows only what this token may call (owner / controller / global controller / run).
+    const caller = mcpCallerFromScope(request.principal.scope);
+    if (!caller) {
+      throw new HttpError(403, 'forbidden', `vibem-mcp is not available to ${request.principal.grant.kind} tokens`);
+    }
     const client = clientFor(api, request);
     const ops = client.ops as unknown as Record<string, (input: unknown, o?: unknown) => Promise<unknown>>;
     const handler = new McpHandler({
-      filter,
+      filter: { ...filter, caller },
       version: VERSION,
       execute: (operationId, input) => {
         if (!(operationId in routes)) return Promise.reject(new Error(`unknown operation ${operationId}`));
