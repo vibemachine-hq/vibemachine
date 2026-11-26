@@ -121,7 +121,7 @@ export function MilestonesPage({ project }: { project: Project }) {
         </ol>
       )}
       {unassigned ? (
-        <p className="text-[12px] text-tx3">
+        <p className={`mt-2 text-[12px] text-tx3 ${ms.length === 0 ? 'text-center' : ''}`}>
           {`${unassigned} task${unassigned === 1 ? ' has' : 's have'} no milestone · `}
           <Link className="text-blue hover:underline" to={boardHref(project, 'milestone=none')}>
             show on the board

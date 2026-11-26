@@ -8,7 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Task, TaskAction, TaskStatus } from '@vibem/shared';
 import { Clock, Plus, Search } from 'lucide-react';
-import { useState, type DragEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
@@ -240,7 +240,7 @@ function Toolbar({
         <button
           type="button"
           onClick={onNew}
-          className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2"
+          className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 max-md:h-10"
         >
           <Plus size={14} aria-hidden="true" /> Task
         </button>
@@ -335,81 +335,155 @@ function Kanban({
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const [dragging, setDragging] = useState<Task | null>(null);
   const [over, setOver] = useState<TaskStatus | null>(null);
+  const columns = boardColumns(showCancelled);
+  const strip = useRef<HTMLDivElement>(null);
+  const [moreRight, setMoreRight] = useState(false);
+  const updateCue = useCallback(() => {
+    const el = strip.current;
+    if (el) setMoreRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+  useEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    updateCue();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(updateCue);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [updateCue, columns.length]);
+  // Bring the first non-empty column into view once (phones show ~1 column, so an empty backlog would make the board
+  // look empty). Horizontal scroll of the strip only — the page itself never scrolls.
+  const firstFilled = columns.find((s) => (groups.get(s)?.length ?? 0) > 0);
+  const scrolled = useRef(false);
+  useEffect(() => {
+    if (scrolled.current || !firstFilled) return;
+    scrolled.current = true;
+    const el = strip.current;
+    const col = el?.querySelector<HTMLElement>(`[data-status="${firstFilled}"]`);
+    if (!el || !col) return;
+    const box = el.getBoundingClientRect();
+    const c = col.getBoundingClientRect();
+    if (c.left >= box.left && c.right <= box.right) return;
+    scrollToColumn(el, col);
+  }, [firstFilled]);
+  const jump = (status: TaskStatus) => {
+    const el = strip.current;
+    const col = el?.querySelector<HTMLElement>(`[data-status="${status}"]`);
+    if (el && col) scrollToColumn(el, col);
+  };
   return (
-    <div
-      className="-mx-6 flex snap-x snap-mandatory scroll-px-6 items-start gap-3 overflow-x-auto px-6 pb-3 max-md:-mx-3 max-md:scroll-px-3 max-md:px-3"
-      aria-label="Task board"
-    >
-      {boardColumns(showCancelled).map((status) => {
-        const list = groups.get(status) ?? [];
-        const move = dragging ? moveFor(dragging, status) : null;
-        const allowed = move?.ok === true;
-        const onDragOver = (e: DragEvent) => {
-          if (!allowed) return;
-          e.preventDefault();
-          e.dataTransfer.dropEffect = 'move';
-          if (over !== status) setOver(status);
-        };
-        const onDropHere = (e: DragEvent) => {
-          e.preventDefault();
-          const t = byId.get(e.dataTransfer.getData('text/plain')) ?? dragging;
-          setOver(null);
-          setDragging(null);
-          if (t) onDrop(t, status);
-        };
-        return (
-          <section
-            key={status}
-            aria-label={`${STATUS_LABEL[status]} (${list.length})`}
-            data-status={status}
-            onDragOver={onDragOver}
-            onDragLeave={() => over === status && setOver(null)}
-            onDrop={onDropHere}
-            className={`flex w-[264px] shrink-0 snap-start flex-col rounded-lg border bg-s2/60 max-md:w-[82vw] max-md:max-w-[320px] ${
-              over === status && allowed
-                ? 'border-ac'
-                : dragging && !allowed && dragging.status !== status
-                  ? 'border-bd opacity-50'
-                  : 'border-bd'
-            }`}
-            title={move && !move.ok && dragging?.status !== status ? move.reason : undefined}
-          >
-            <header className="flex h-10 items-center gap-2 px-3">
-              <StatusPill status={status} />
-              <span className="font-mono text-[12px] text-tx3">{list.length}</span>
-            </header>
-            <ul className="flex min-h-16 flex-col gap-2 px-2 pb-2">
-              {list.map((t) => (
-                <li key={t.id}>
-                  <TaskCard
-                    task={t}
-                    msKey={msKey}
-                    projectName={projectName}
-                    onOpen={() => onOpen(t)}
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData('text/plain', t.id);
-                      e.dataTransfer.effectAllowed = 'move';
-                      setDragging(t);
-                    }}
-                    onDragEnd={() => {
-                      setDragging(null);
-                      setOver(null);
-                    }}
-                    dragging={dragging?.id === t.id}
-                  />
-                </li>
-              ))}
-              {list.length === 0 ? (
-                <li className="rounded-md border border-dashed border-bd px-3 py-4 text-center text-[12px] text-tx3">
-                  {allowed ? 'Drop here' : 'Empty'}
-                </li>
-              ) : null}
-            </ul>
-          </section>
-        );
-      })}
+    <div className="flex flex-col gap-2">
+      <nav aria-label="Board columns" className="-mx-3 flex gap-1.5 overflow-x-auto px-3 md:hidden">
+        {columns.map((status) => {
+          const n = groups.get(status)?.length ?? 0;
+          return (
+            <button
+              key={status}
+              type="button"
+              onClick={() => jump(status)}
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[12px] ${
+                n ? 'border-bd bg-s1 text-tx' : 'border-transparent text-tx3'
+              }`}
+            >
+              {STATUS_LABEL[status]}
+              <span className="font-mono">{n}</span>
+            </button>
+          );
+        })}
+      </nav>
+      <div className="relative">
+        <div
+          ref={strip}
+          onScroll={updateCue}
+          className="relative -mx-6 flex snap-x snap-mandatory scroll-px-6 items-start gap-3 overflow-x-auto px-6 pb-3 max-md:-mx-3 max-md:scroll-px-3 max-md:px-3"
+          aria-label="Task board"
+        >
+          {columns.map((status) => {
+            const list = groups.get(status) ?? [];
+            const move = dragging ? moveFor(dragging, status) : null;
+            const allowed = move?.ok === true;
+            const onDragOver = (e: DragEvent) => {
+              if (!allowed) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+              if (over !== status) setOver(status);
+            };
+            const onDropHere = (e: DragEvent) => {
+              e.preventDefault();
+              const t = byId.get(e.dataTransfer.getData('text/plain')) ?? dragging;
+              setOver(null);
+              setDragging(null);
+              if (t) onDrop(t, status);
+            };
+            return (
+              <section
+                key={status}
+                aria-label={`${STATUS_LABEL[status]} (${list.length})`}
+                data-status={status}
+                onDragOver={onDragOver}
+                onDragLeave={() => over === status && setOver(null)}
+                onDrop={onDropHere}
+                className={`flex max-w-[320px] min-w-[216px] flex-[1_1_0] snap-start flex-col rounded-lg border bg-s2/60 max-md:w-[82vw] max-md:flex-none ${
+                  over === status && allowed
+                    ? 'border-ac'
+                    : dragging && !allowed && dragging.status !== status
+                      ? 'border-bd opacity-50'
+                      : 'border-bd'
+                }`}
+                title={move && !move.ok && dragging?.status !== status ? move.reason : undefined}
+              >
+                <header className="flex h-10 items-center gap-2 px-3">
+                  <StatusPill status={status} />
+                  <span className="font-mono text-[12px] text-tx3">{list.length}</span>
+                </header>
+                <ul className="flex min-h-16 flex-col gap-2 px-2 pb-2">
+                  {list.map((t) => (
+                    <li key={t.id}>
+                      <TaskCard
+                        task={t}
+                        msKey={msKey}
+                        projectName={projectName}
+                        onOpen={() => onOpen(t)}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData('text/plain', t.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                          setDragging(t);
+                        }}
+                        onDragEnd={() => {
+                          setDragging(null);
+                          setOver(null);
+                        }}
+                        dragging={dragging?.id === t.id}
+                      />
+                    </li>
+                  ))}
+                  {list.length === 0 ? (
+                    <li className="rounded-md border border-dashed border-bd px-3 py-4 text-center text-[12px] text-tx3">
+                      {allowed ? 'Drop here' : 'Empty'}
+                    </li>
+                  ) : null}
+                </ul>
+              </section>
+            );
+          })}
+        </div>
+        {moreRight ? (
+          <div
+            aria-hidden="true"
+            data-testid="board-scroll-cue"
+            className="pointer-events-none absolute inset-y-0 -right-6 w-12 bg-linear-to-l from-bg to-transparent max-md:-right-3"
+          />
+        ) : null}
+      </div>
     </div>
   );
+}
+
+/** Scroll the column strip horizontally so `col` is the first visible column (respects the strip's padding). */
+function scrollToColumn(strip: HTMLElement, col: HTMLElement) {
+  const pad = parseFloat(getComputedStyle(strip).paddingLeft) || 0;
+  const left = strip.scrollLeft + col.getBoundingClientRect().left - strip.getBoundingClientRect().left - pad;
+  strip.scrollLeft = Math.max(0, left);
 }
 
 /** DESIGN TaskCard: key, priority, source tag, title, flags, meta line. */
