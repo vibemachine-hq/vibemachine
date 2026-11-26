@@ -565,6 +565,13 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `seconds_until_reset`; never match the agent's own prose). → account `limited_until`, run `limited`, then
   `limits.on_limit` policy: wait (requeue at reset), fallback (next account / provider for that mode), ask (inbox).
 - Spend/credit exhaustion → account `exhausted`, inbox item.
+- Task 50 (`packages/master/src/accounts/limits.ts`): `wait` = the scheduler keeps retrying and placement finds no
+  usable account until the reset; when the earliest reset of the provider's accounts is more than `wait.max_hours`
+  away, `wait.then` applies (`fallback`: runs may use `limits.fallback.<mode>`; `ask`: as below). `ask` = one open
+  `limit` inbox item per project and provider (options `wait`, default, and `fallback` when a fallback provider is
+  configured); answering `fallback` lets runs use the fallback provider until that reset. Accounts are tried in
+  `limits.account_order` (names), then priority, then name. Account `usage_windows` (`five_hour`, `weekly`) add every
+  usage event and count ended runs; a window restarts at the first usage after it elapsed.
 
 ### 6.5 Git and merge
 - One active run per project (v1). Manual chats while a run is active work on `vibem/chat-<id>` branches.

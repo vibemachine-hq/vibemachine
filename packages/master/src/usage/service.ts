@@ -8,11 +8,14 @@
  */
 import { estimateCostUsd } from '@vibem/agent-adapters';
 import type { AgentUsage, Run, Usage, UsageQuery, UsageReport } from '@vibem/shared';
+import type { AccountService } from '../accounts/index.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 
 export interface UsageServiceOptions {
   repos: Pick<Repositories, 'usage' | 'runs' | 'projects' | 'accounts'>;
+  /** Rolling usage windows of the run's account (task 50). */
+  accounts?: Pick<AccountService, 'recordUsage'>;
   now?: () => number;
 }
 
@@ -51,6 +54,10 @@ export class UsageService {
       cost_usd: cost,
       unpriced: unpriced ? 1 : 0,
     });
+    if (run.account_id) {
+      const { input, output, cache_read, cache_write } = counters;
+      this.opts.accounts?.recordUsage(run.account_id, at, { input, output, cache_read, cache_write, cost_usd: cost });
+    }
     const prev: Usage = this.opts.repos.runs.get(run.id)?.usage ?? run.usage;
     const next: Usage = {
       input: prev.input + counters.input,

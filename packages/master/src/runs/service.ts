@@ -61,6 +61,8 @@ export interface RunServiceOptions {
   mcpStamps?: (project: Project, mode: WorkMode, provider: Provider) => RunMcpStamp[];
   /** Mode choice of SPEC §6.2 (task 47) for starts without a mode; without it they run `dev`. */
   selectMode?: (project: Project, config: Config) => ModeChoice;
+  /** Fallback beyond `on_limit: fallback` (task 50, LimitPolicy.fallbackAllowed). */
+  limitFallback?: (project: Project, provider: Provider) => boolean;
   /** Share of the project's daily budget spent today, 0–100 (model policy input; null = no budget). */
   budgetPct?: (project: Project, config: Config) => number | null;
   /** Called after a run ended (outside the transaction; task 54: summaries and handoffs). Errors are logged. */
@@ -209,6 +211,9 @@ export class RunService {
       config,
       task: task ?? null,
       budgetPct: this.opts.budgetPct?.(project, config) ?? null,
+      ...(this.opts.limitFallback
+        ? { fallbackAllowed: (provider: Provider) => this.opts.limitFallback!(project, provider) }
+        : {}),
       usable: (provider) => {
         try {
           this.place(project, provider, body.node, resources, nodeCaps);

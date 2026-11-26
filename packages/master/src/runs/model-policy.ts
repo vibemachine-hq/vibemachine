@@ -23,6 +23,11 @@ export interface ModelPolicyInput {
   budgetPct?: number | null;
   /** Whether a provider can take the run now (a usable account where the run can be placed). */
   usable?: (provider: Provider) => boolean;
+  /**
+   * Fallback allowed although `limits.on_limit` is not `fallback` (task 50): `wait` past `wait.max_hours` with
+   * `then: fallback`, or the owner chose the fallback on a limit inbox item.
+   */
+  fallbackAllowed?: (provider: Provider) => boolean;
 }
 
 type Rule = Config['model_policy']['rules'][number];
@@ -51,7 +56,8 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
   }
   const override = i.task?.model_override?.[i.mode];
   if (override) c = { ...c, model: override, reason: `task model_override (${override})` };
-  if (i.usable && !i.usable(c.provider) && i.config.limits.on_limit === 'fallback') {
+  const byPolicy = i.config.limits.on_limit === 'fallback';
+  if (i.usable && !i.usable(c.provider) && (byPolicy || i.fallbackAllowed?.(c.provider))) {
     const fallback = i.config.limits.fallback[i.mode];
     const p = fallback !== 'none' ? policy.providers[fallback] : undefined;
     if (fallback !== 'none' && fallback !== c.provider && p && i.usable(fallback)) {
@@ -59,7 +65,7 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
         provider: fallback,
         model: p.model,
         effort: p.effort,
-        reason: `no usable ${c.provider} account: fallback to ${fallback} (limits.on_limit fallback)`,
+        reason: `no usable ${c.provider} account: fallback to ${fallback} (${byPolicy ? 'limits.on_limit fallback' : 'limit policy: wait exceeded or owner answer'})`,
       };
     }
   }

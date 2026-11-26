@@ -116,6 +116,7 @@ import { MCP_INSTALL_JOB, McpService, mcpInstallRunner, seedMcpCatalog } from '.
 import { MemoryTranscriptStore, TranscriptService, type TranscriptStore } from './transcripts/index.js';
 import { Scheduler } from './scheduler/service.js';
 import { StallMonitor } from './runs/stall.js';
+import { LimitPolicy } from './accounts/limits.js';
 import { GATE_ACTION_JOB, GateHooks, gateActionRunner } from './gates/service.js';
 
 export interface AppDeps {
@@ -350,7 +351,6 @@ export async function buildApp({
   app.addHook('onReady', async () => inboxService?.start());
   app.addHook('onClose', async () => inboxService?.stop());
   // Node registry: unreachable sweep on ready; node sockets closed on shutdown so nodes reconnect (SPEC §3.3).
-  const usageService = db ? new UsageService({ repos: db.repos, now }) : undefined;
   // Account registry (task 41): selection, session env of vault credentials, state from transcripts.
   const accountService = db
     ? new AccountService({
@@ -360,6 +360,10 @@ export async function buildApp({
         ...(secretVault ? { vault: secretVault } : {}),
         ...(bus ? { events: bus } : {}),
       })
+    : undefined;
+  // Usage per run, project and account (task 157); the account's rolling windows too (task 50).
+  const usageService = db
+    ? new UsageService({ repos: db.repos, ...(accountService ? { accounts: accountService } : {}), now })
     : undefined;
   const transcriptService = db
     ? new TranscriptService({
@@ -453,6 +457,8 @@ export async function buildApp({
         ...(transcriptService ? { transcriptTail: (id: string, n: number) => transcriptService.tail(id, n) } : {}),
       })
     : undefined;
+  // Usage-limit policy (task 50): wait past max_hours / ask / owner-chosen fallback.
+  const limitPolicy = db ? new LimitPolicy({ repos: db.repos, ...(bus ? { events: bus } : {}), now }) : undefined;
   // Progress and stall detection after every run (task 49); the inbox item is created once the inbox exists.
   const stallMonitor = db
     ? new StallMonitor({
@@ -489,6 +495,8 @@ export async function buildApp({
                 stallMonitor?.recordProgress(run);
                 runSummaries.afterRun(run);
                 stallMonitor?.check(run);
+                accountService?.countRun(run);
+                limitPolicy?.afterRun(run);
               },
             }
           : {}),
@@ -509,6 +517,9 @@ export async function buildApp({
           : {}),
         selectMode: (project, config) =>
           selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
+        ...(limitPolicy
+          ? { limitFallback: (project: Project, provider: Provider) => limitPolicy.fallbackAllowed(project, provider) }
+          : {}),
       })
     : undefined;
   // Runs on nodes (task 268): run.start/run.stop, run.status/run.exit reports, run token in the session env.

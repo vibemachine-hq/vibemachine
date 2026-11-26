@@ -1,12 +1,15 @@
-import type {
-  Account,
-  AccountCreate,
-  AccountPatch,
-  AccountState,
-  AgentEvent,
-  JsonObject,
-  Provider,
-  Run,
+import {
+  resolveConfig,
+  type Account,
+  type AccountCreate,
+  type AccountPatch,
+  type AccountState,
+  type AgentEvent,
+  type ConfigOverrides,
+  type JsonObject,
+  type Provider,
+  type Run,
+  type UsageWindow,
 } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -26,10 +29,20 @@ export const ACCOUNT_AUTH_ENV: Record<Provider, Record<Account['kind'], readonly
   codex: { subscription: [], api_key: ['CODEX_API_KEY', 'OPENAI_API_KEY'] },
 };
 
+const EMPTY_WINDOW: UsageWindow = {
+  window_start: null,
+  input: 0,
+  output: 0,
+  cache_read: 0,
+  cache_write: 0,
+  cost_usd: 0,
+  runs: 0,
+};
+
 export interface AccountServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'accounts' | 'projects' | 'runs' | 'inbox'> &
-    Partial<Pick<Repositories, 'nodes' | 'events'>>;
+    Partial<Pick<Repositories, 'nodes' | 'events' | 'config'>>;
   vault?: Pick<SecretVault, 'get' | 'reveal'>;
   events?: EventBus;
   now?: () => number;
@@ -294,9 +307,84 @@ export class AccountService {
     return changed;
   }
 
-  /** The first usable account in pool order (priority, then name), or undefined (SPEC §9). */
+  /**
+   * The first usable account in pool order, or undefined (SPEC §9): accounts named in config `limits.account_order`
+   * first, in that order (task 50), then priority, then name.
+   */
   select(q: AccountQuery): Account | undefined {
-    return this.list({ provider: q.provider }).find((a) => this.usable(a, q));
+    const order = this.accountOrder(q.projectId);
+    const rank = (a: Account) => {
+      const i = order.indexOf(a.name);
+      return i < 0 ? order.length : i;
+    };
+    return this.list({ provider: q.provider })
+      .map((a, i) => ({ a, i }))
+      .sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i)
+      .map((x) => x.a)
+      .find((a) => this.usable(a, q));
+  }
+
+  private accountOrder(projectId: string): string[] {
+    const global = this.opts.repos.config?.get()?.data;
+    const project = this.opts.repos.projects.get(projectId);
+    try {
+      return resolveConfig({
+        global: (global ?? {}) as ConfigOverrides,
+        ...(project ? { project: project.config_overrides as ConfigOverrides } : {}),
+      }).config.limits.account_order;
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Adds a usage event to the account's rolling windows (task 50): the 5-hour and the weekly window restart at the
+   * first usage after they elapsed (the provider's subscription windows work the same way).
+   */
+  recordUsage(
+    accountId: string,
+    at: string,
+    usage: { input: number; output: number; cache_read: number; cache_write: number; cost_usd: number },
+  ): void {
+    this.bumpWindows(accountId, at, { ...usage, runs: 0 });
+  }
+
+  /** Counts an ended run that started in the account's windows (task 50). */
+  countRun(run: Pick<Run, 'account_id' | 'started_at'>): void {
+    if (!run.account_id || !run.started_at) return;
+    this.bumpWindows(run.account_id, new Date(this.now()).toISOString(), {
+      input: 0,
+      output: 0,
+      cache_read: 0,
+      cache_write: 0,
+      cost_usd: 0,
+      runs: 1,
+    });
+  }
+
+  private bumpWindows(accountId: string, at: string, delta: Omit<UsageWindow, 'window_start'>): void {
+    const account = this.opts.repos.accounts.get(accountId);
+    if (!account) return;
+    const t = Date.parse(at);
+    const add = (w: UsageWindow, spanMs: number): UsageWindow => {
+      const fresh = !w.window_start || t - Date.parse(w.window_start) >= spanMs;
+      const base = fresh ? { ...EMPTY_WINDOW, window_start: at } : w;
+      return {
+        window_start: base.window_start,
+        input: base.input + delta.input,
+        output: base.output + delta.output,
+        cache_read: base.cache_read + delta.cache_read,
+        cache_write: base.cache_write + delta.cache_write,
+        cost_usd: Math.round((base.cost_usd + delta.cost_usd) * 1e6) / 1e6,
+        runs: base.runs + delta.runs,
+      };
+    };
+    this.opts.repos.accounts.update(accountId, {
+      usage_windows: {
+        five_hour: add(account.usage_windows.five_hour, 5 * 3_600_000),
+        weekly: add(account.usage_windows.weekly, 7 * 24 * 3_600_000),
+      },
+    });
   }
 
   /**
