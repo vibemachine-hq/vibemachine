@@ -7,21 +7,15 @@ import { BrowserRouter, Route, Routes } from 'react-router';
 import { AuthGate } from './auth/AuthGate.js';
 import { EventsProvider } from './lib/events.js';
 import { ApiError } from './lib/api.js';
-import {
-  AccountsPage,
-  ControllerPage,
-  JobsPage,
-  MorePage,
-  NodesPage,
-  NotFoundPage,
-  SearchPage,
-  SettingsPage,
-} from './pages/Pages.js';
+import { ControllerPage, JobsPage, MorePage, NotFoundPage, SettingsPage } from './pages/Pages.js';
 import { ActivityPage } from './pages/ActivityPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
+import { AccountsPage } from './pages/AccountsPage.js';
 import { InboxPage } from './pages/InboxPage.js';
+import { NodesPage } from './pages/NodesPage.js';
 import { ProjectPage } from './pages/ProjectPage.js';
 import { ProjectsPage } from './pages/ProjectsPage.js';
+import { SearchPage } from './pages/SearchPage.js';
 import { Shell } from './shell/Shell.js';
 
 export function makeQueryClient(): QueryClient {

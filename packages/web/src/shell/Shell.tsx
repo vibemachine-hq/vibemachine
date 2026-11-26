@@ -22,6 +22,7 @@ import { ME_KEY } from '../auth/AuthGate.js';
 import { api, errorMessage } from '../lib/api.js';
 import { useLiveState, type LiveState } from '../lib/events.js';
 import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
+import { CommandPalette } from './CommandPalette.js';
 import { Logo } from './Logo.js';
 import { NAV, PHONE_TABS, badgeText, isActive, isDense, titleOf, type NavItem } from './nav.js';
 
@@ -230,6 +231,7 @@ export function SignOutButton({ rail = false }: { rail?: boolean }) {
 function TopBar({ title, live }: { title: string; live: LiveState }) {
   const navigate = useNavigate();
   const [q, setQ] = useState('');
+  const [palette, setPalette] = useState(false);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     navigate(q.trim() ? `/search?q=${encodeURIComponent(q.trim())}` : '/search');
@@ -238,7 +240,7 @@ function TopBar({ title, live }: { title: string; live: LiveState }) {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        document.getElementById('global-search')?.focus();
+        setPalette(true);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -273,6 +275,7 @@ function TopBar({ title, live }: { title: string; live: LiveState }) {
         <Search size={18} strokeWidth={1.8} />
       </Link>
       <LivePill state={live} />
+      <CommandPalette open={palette} onClose={() => setPalette(false)} initialQuery={q} />
     </header>
   );
 }

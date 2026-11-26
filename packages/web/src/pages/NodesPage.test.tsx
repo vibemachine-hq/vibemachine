@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import {
   NODES_KEYS,
+  NODE_ACTIONS_OFFERED,
   NodesPage,
   amount,
   isThrottled,
@@ -187,7 +188,8 @@ describe('NodesPage (task 71)', () => {
       c.setQueryData(NODES_KEYS.detail('01N1'), node());
     });
     expect(html).toContain('Cordon');
-    expect(html).toContain('Drain');
+    // Cordon/drain buttons appear once the master has the routes (task 96); until then a hint says so.
+    expect(html).toContain(NODE_ACTIONS_OFFERED ? 'Drain' : 'Cordon and drain arrive with task 96');
     expect(html).not.toContain('Uncordon');
     expect(html).toContain('reserve.cpus (4) is not below the node total (4)');
     expect(html).toContain('Allocatable');
@@ -204,7 +206,7 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('0403:6001:A1');
   });
 
-  it('a cordoned node offers Uncordon', () => {
+  it.runIf(NODE_ACTIONS_OFFERED)('a cordoned node offers Uncordon', () => {
     const html = render('/nodes/01N1', (c) => c.setQueryData(NODES_KEYS.detail('01N1'), node({ status: 'cordoned' })));
     expect(html).toContain('Uncordon');
   });

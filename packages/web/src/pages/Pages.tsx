@@ -3,7 +3,7 @@
  * Projects 62, Inbox 67, Activity 68, Nodes/Accounts/Settings 71, Search 72); until then a page says what will appear.
  */
 import type { ReactNode } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { NAV } from '../shell/nav.js';
 import { SignOutButton, ThemeButton } from '../shell/Shell.js';
 
@@ -20,14 +20,6 @@ export function ControllerPage() {
   return <Empty title="Global controller">Talk to the global controller here to plan and create projects.</Empty>;
 }
 
-export function NodesPage() {
-  return <Empty title="Nodes">Machines that run sessions, with their load, devices and capacity.</Empty>;
-}
-
-export function AccountsPage() {
-  return <Empty title="Accounts">Claude and Codex accounts, their usage windows and the order they are used in.</Empty>;
-}
-
 export function JobsPage() {
   return <Empty title="No jobs yet">Background jobs (tool updates, package syncs, backups) and their logs.</Empty>;
 }
@@ -36,15 +28,6 @@ export function SettingsPage() {
   return <Empty title="Settings">Global configuration with provenance, prompts, MCP servers and secrets.</Empty>;
 }
 
-export function SearchPage() {
-  const [params] = useSearchParams();
-  const q = params.get('q');
-  return (
-    <Empty title={q ? `Search: ${q}` : 'Search'}>Full-text search over tasks, runs, memory and inbox items.</Empty>
-  );
-}
-
-/** Phone "More": the sections that are not in the bottom tab bar, plus theme and sign out. */
 export function MorePage() {
   const rest = NAV.filter((n) => !['/', '/inbox', '/projects', '/nodes'].includes(n.to));
   return (

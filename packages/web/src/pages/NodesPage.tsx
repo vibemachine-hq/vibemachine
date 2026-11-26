@@ -13,6 +13,7 @@ import { AlertTriangle, ArrowLeft } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, Route, Routes, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
+import { ROUTE_MANIFEST } from '@vibem/shared/light';
 import { ago } from '../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, Pill, ResourceMeter, StatusPill, tempTone, toneVar } from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
@@ -157,6 +158,9 @@ export function mb(v: number | null | undefined): string {
 }
 
 /** POST /nodes/:id/{cordon,uncordon,drain} (API.md; not in the typed route manifest yet, so a plain fetch). */
+/** Cordon/drain exist in API.md but not on the master yet (task 96): offered only once the route manifest has them. */
+export const NODE_ACTIONS_OFFERED = Object.values(ROUTE_MANIFEST).some((r) => r.path === '/nodes/:id/cordon');
+
 export async function nodeAction(id: string, action: 'cordon' | 'uncordon' | 'drain'): Promise<unknown> {
   let res: Response;
   try {
@@ -464,20 +468,28 @@ function NodeHeader({ node: n }: { node: Node }) {
           {ram !== null && <Tag>{mb(ram)}</Tag>}
           {hb?.docker_ok === false && <Pill tone="red">docker down</Pill>}
         </div>
-        <div className="ml-auto flex gap-2 max-md:ml-0 max-md:w-full">
-          {n.status === 'cordoned' || n.status === 'draining' ? (
-            <Button disabled={action.isPending} onClick={() => action.mutate('uncordon')}>
-              Uncordon
+        {!NODE_ACTIONS_OFFERED ? (
+          <span className="ml-auto text-[12px] text-tx3 max-md:ml-0">Cordon and drain arrive with task 96</span>
+        ) : (
+          <div className="ml-auto flex gap-2 max-md:ml-0 max-md:w-full">
+            {n.status === 'cordoned' || n.status === 'draining' ? (
+              <Button disabled={action.isPending} onClick={() => action.mutate('uncordon')}>
+                Uncordon
+              </Button>
+            ) : (
+              <Button disabled={action.isPending} onClick={() => action.mutate('cordon')}>
+                Cordon
+              </Button>
+            )}
+            <Button
+              kind="danger"
+              disabled={action.isPending || n.status === 'draining'}
+              onClick={() => setConfirm(true)}
+            >
+              Drain
             </Button>
-          ) : (
-            <Button disabled={action.isPending} onClick={() => action.mutate('cordon')}>
-              Cordon
-            </Button>
-          )}
-          <Button kind="danger" disabled={action.isPending || n.status === 'draining'} onClick={() => setConfirm(true)}>
-            Drain
-          </Button>
-        </div>
+          </div>
+        )}
       </div>
       <div className="mt-1.5 flex flex-wrap gap-x-3 text-[12px] text-tx3">
         <span className="font-mono">vibem {n.vibem_version || '?'}</span>
