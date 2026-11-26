@@ -92,7 +92,8 @@ describe('NodeRunDispatcher', () => {
     expect(msg.repos).toEqual([
       expect.objectContaining({ name: 'workspace', role: 'workspace', remote: 'http://git/a.git' }),
     ]);
-    expect(msg.prompt).toContain(`Task ${task.key}: Add a README`);
+    expect(msg.prompt).toContain(`## Your task: ${task.key} — Add a README`);
+    expect(mdb.repos.events.list({ type: 'run.context' })[0]?.data).toMatchObject({ dropped: [] });
     expect(JSON.stringify(msg)).not.toMatch(/vbm_|token/i);
     expect(mdb.repos.runs.get(run.id)?.status).toBe('starting');
   });

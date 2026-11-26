@@ -8,7 +8,9 @@ import {
   type NodeRunStartMessage,
   type NodeRunStatusMessage,
   type Redactor,
+  type InboxItem,
   type Run,
+  type Task,
 } from '@vibem/shared';
 import type { GitProvider } from '@vibem/shared';
 import type { TokenService } from '../auth/tokens.js';
@@ -17,12 +19,23 @@ import type { EventBus } from '../events/index.js';
 import type { NodeService } from '../nodes/index.js';
 import { MERGE_RULES_PROMPT, type MergeService } from './merge.js';
 import { ENDED_RUN_STATUSES, type RunDispatcher, type RunService } from './service.js';
+import { assembleContext, type AssembledContext } from './context.js';
 import { stampHash } from './stamps.js';
+import { runTag } from './summary.js';
 import { nodeInstallable } from '../mcp/service.js';
 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
-    Partial<Pick<Repositories, 'inbox' | 'nodes' | 'mcpCatalog' | 'prompts'>>;
+    Partial<Pick<Repositories, 'inbox' | 'nodes' | 'mcpCatalog' | 'prompts' | 'memory'>>;
+  /**
+   * The task a run works on, like `vibem next` with the run's id (its own task first; TaskService.next), with the
+   * answered inbox items linked to it (task 46). Without it only the run's own first task goes into the prompt.
+   */
+  nextTask?: (
+    projectId: string,
+    mode: 'dev' | 'test' | 'merge',
+    runId: string,
+  ) => { task: Task | null; answers: InboxItem[] };
   /** Post-run merge into `merge_to` (task 52); without it run branches stay unmerged. */
   merges?: Pick<MergeService, 'afterRun'>;
   nodes: Pick<NodeService, 'startRun' | 'stopRun'>;
@@ -61,11 +74,25 @@ export class NodeRunDispatcher implements RunDispatcher {
 
   async start(run: Run): Promise<void> {
     if (!run.node_id) throw new Error('the run has no node');
-    const payload = this.payload(run);
+    const { payload, context } = this.payload(run);
     // The prompt as sent, with the run's own id masked so runs of one prompt share the hash (SPEC §17.7);
     // prompt-builder blocks and options join with task 142.
     const promptHash = stampHash(payload.prompt.replaceAll(run.id, '{run}'));
     this.opts.repos.runs.update(run.id, { status: 'starting', stamps: { prompt_hash: promptHash } });
+    // What went into the prompt (task 46): sections with token estimates and the ids of included/dropped items.
+    this.opts.events?.publish({
+      type: 'run.context',
+      actor: 'system',
+      project_id: run.project_id,
+      run_id: run.id,
+      summary: `prompt assembled: ~${context.tokens} tokens (${context.sections.map((s) => s.name).join(', ')})`,
+      data: {
+        tokens: context.tokens,
+        prompt_hash: promptHash,
+        sections: context.sections,
+        dropped: context.dropped,
+      } as unknown as JsonObject,
+    });
     await this.issueGitCredentials(run, payload);
     await this.opts.nodes.startRun(run.node_id, payload);
   }
@@ -280,7 +307,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     await Promise.all([...this.gitQueue.values()]);
   }
 
-  private payload(run: Run): NodeRunStartMessage['run'] {
+  private payload(run: Run): { payload: NodeRunStartMessage['run']; context: AssembledContext } {
     const { repos } = this.opts;
     const project = repos.projects.get(run.project_id);
     if (!project) throw new Error('the run has no project');
@@ -294,7 +321,8 @@ export class NodeRunDispatcher implements RunDispatcher {
     const branch = (workspace?.agent_branch_pattern ?? 'vibem/run-{run}').replace('{run}', run.id);
     const account = run.account_id ? repos.accounts.get(run.account_id) : undefined;
     const network = config.network[mode];
-    return {
+    const context = this.context(run, project, config.context.dynamic_budget_tokens);
+    const payload: NodeRunStartMessage['run'] = {
       id: run.id,
       project_id: project.id,
       project_slug: project.slug,
@@ -303,7 +331,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       model: run.model,
       effort: run.effort,
       as_root: run.as_root,
-      prompt: this.prompt(run, project.name),
+      prompt: context.prompt,
       resume_session: null,
       branch,
       max_run_minutes: config.modes[mode].max_run_minutes,
@@ -349,6 +377,7 @@ export class NodeRunDispatcher implements RunDispatcher {
         push_deny: r.push_deny,
       })),
     };
+    return { payload, context };
   }
 
   /**
@@ -372,31 +401,37 @@ export class NodeRunDispatcher implements RunDispatcher {
       .filter((e) => e.scope !== 'project' || e.project_id === projectId);
   }
 
-  /**
-   * The run's prompt until the harness prompts arrive (M3, task 44): the task when one was given, else a generic
-   * instruction to pick the next task through `vibem`.
-   */
-  private prompt(run: Run, projectName: string): string {
-    const task = run.task_ids[0] ? this.opts.repos.tasks.get(run.task_ids[0]) : undefined;
-    // Merge runs follow the project's agent-editable merge rules (task 52); full assembly is task 46.
-    const rules =
-      run.mode === 'merge'
-        ? this.opts.repos.prompts?.list(run.project_id).find((p) => p.name === MERGE_RULES_PROMPT)?.body
-        : undefined;
-    const tail = rules ? `\n\n${rules.trim()}\n` : '';
-    if (task) {
-      return (
-        `You are working on the project "${projectName}" (${run.mode} run ${run.id}).\n` +
-        `Task ${task.key}: ${task.title}\n\n${task.description ?? ''}\n\n` +
-        'Commit your work to the current branch with clear messages. Use `vibem` to report progress.' +
-        tail
-      );
-    }
-    return (
-      `You are working on the project "${projectName}" (${run.mode} run ${run.id}). ` +
-      'Pick the next task with `vibem next`, implement it, commit to the current branch and report with `vibem`.' +
-      tail
-    );
+  /** Inputs of the run's prompt from the stores, assembled by {@link assembleContext} (SPEC §6.3, task 46). */
+  private context(run: Run, project: { id: string; name: string; slug: string }, budget: number): AssembledContext {
+    const { repos } = this.opts;
+    const work = run.mode === 'test' || run.mode === 'merge' || run.mode === 'dev' ? run.mode : null;
+    // The harness: the project's own prompt of the mode, else the global one (task 44).
+    const prompt = (name: string) =>
+      repos.prompts?.list(project.id).find((p) => p.name === name) ??
+      repos.prompts?.list(null).find((p) => p.name === name);
+    const harness = prompt(run.mode)?.body ?? null;
+    // Merge runs follow the project's agent-editable merge rules (task 52).
+    const mergeRules =
+      run.mode === 'merge' ? repos.prompts?.list(project.id).find((p) => p.name === MERGE_RULES_PROMPT)?.body : null;
+    let task: Task | null = null;
+    let answers: InboxItem[] = [];
+    if (work && this.opts.nextTask) ({ task, answers } = this.opts.nextTask(project.id, work, run.id));
+    else if (run.task_ids[0]) task = repos.tasks.get(run.task_ids[0]) ?? null;
+    const memory = repos.memory?.list(project.id, { current_only: true }) ?? [];
+    return assembleContext({
+      run: { id: run.id, mode: run.mode },
+      project,
+      harness,
+      mergeRules: mergeRules ?? null,
+      state: memory.find((m) => m.kind === 'state') ?? null,
+      task,
+      answers,
+      memory,
+      lastSummary:
+        memory.find((m) => m.kind === 'run_summary' && m.tags.includes(run.mode) && !m.tags.includes(runTag(run.id))) ??
+        null,
+      budgetTokens: budget,
+    });
   }
 }
 

@@ -185,6 +185,25 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('secret.put', NamedSecret))
   .define(v1('secret.deleted', NamedSecret))
   .define(v1('run.queued', loose({ run: Run })))
+  // What went into a run's prompt (task 46): sections in order with token estimates and the included ids.
+  .define(
+    v1(
+      'run.context',
+      loose({
+        tokens: z.number().int(),
+        prompt_hash: z.string(),
+        sections: z.array(
+          loose({
+            name: z.string(),
+            tokens: z.number().int(),
+            ids: z.array(z.string()),
+            truncated: z.boolean().optional(),
+          }),
+        ),
+        dropped: z.array(z.string()),
+      }),
+    ),
+  )
   // Post-run merge per repo (task 52): result {status: fast_forward|merged|up_to_date|conflict|missing|error, …};
   // run.merged with status branch_deleted = a conflicting branch merge_to now contains was deleted (task 300).
   .define(v1('run.merged', RepoMerge))

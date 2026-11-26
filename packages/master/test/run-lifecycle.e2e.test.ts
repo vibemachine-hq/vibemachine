@@ -188,7 +188,12 @@ describe('run lifecycle over the node channel (task 268)', () => {
     const transcript = await t.call<{ items: { events: { kind: string }[] }[] }>('GET', `/runs/${id}/transcript`);
     expect(transcript.body.items.flatMap((i) => i.events.map((e) => e.kind))).toContain('tool');
     const types = t.db.repos.events.list({ order: 'asc' }).map((e) => e.type);
-    expect(types.filter((x) => x.startsWith('run.'))).toEqual(['run.queued', 'run.started', 'run.ended']);
+    expect(types.filter((x) => x.startsWith('run.'))).toEqual([
+      'run.queued',
+      'run.context',
+      'run.started',
+      'run.ended',
+    ]);
   });
 
   it('stop: the node interrupts the session and the run ends stopped by the owner', async () => {
@@ -268,9 +273,10 @@ describe('version stamping (task 156)', () => {
     const third = await runOnce({ mode: 'dev', task: task.id });
     expect(third.stamps.config_hash).not.toBe(first.stamps.config_hash);
 
-    // Same task text → same prompt hash (the run id is masked); the new description → a new one.
-    expect(second.stamps.prompt_hash).toBe(first.stamps.prompt_hash);
-    expect(third.stamps.prompt_hash).not.toBe(first.stamps.prompt_hash);
+    // The prompt carries dynamic context (task 46: the previous run's summary, handoff), so every run here differs;
+    // the new description changes it too. Determinism for equal inputs is covered by runs/context.test.ts.
+    expect(second.stamps.prompt_hash).not.toBe(first.stamps.prompt_hash);
+    expect(third.stamps.prompt_hash).not.toBe(second.stamps.prompt_hash);
 
     const stats = await t.call<{
       group_by: string[];

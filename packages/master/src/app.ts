@@ -475,6 +475,8 @@ export async function buildApp({
     db && nodeService && runService && tokenService
       ? new NodeRunDispatcher({
           repos: db.repos,
+          // The run's task in its prompt, as `vibem next` would answer the run (task 46).
+          nextTask: (projectId, mode, runId) => new TaskService({ db }).next(projectId, mode, { runId }),
           nodes: nodeService,
           runs: runService,
           tokens: tokenService,
