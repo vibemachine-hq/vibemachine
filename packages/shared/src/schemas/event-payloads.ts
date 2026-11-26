@@ -166,6 +166,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('project.resumed', ProjectStatusChange))
   .define(v1('project.archived', ProjectStatusChange))
   .define(v1('project.done', ProjectStatusChange))
+  // Stall detection (task 49): cooldown end, the blocked inbox item and the runs without progress.
+  .define(v1('project.stalled', loose({ until: z.string(), item_id: Ulid.nullable(), runs: z.array(Ulid) })))
   .define(v1('milestone.created', loose({ milestone: Milestone })))
   .define(v1('milestone.checked', loose({ id: Ulid, passed: z.boolean(), note: z.string().nullable() })))
   .define(v1('milestone.done', MilestoneFlip))

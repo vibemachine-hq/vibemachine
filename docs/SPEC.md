@@ -554,6 +554,13 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
 ### 6.4 Progress, stall and limits
 - Progress = new commits, task status change, or memory/handoff written. `stall.limit` runs without progress →
   cooldown + inbox `blocked` (diagnosis from last transcripts).
+- Task 49 (`packages/master/src/runs/stall.ts`): `run.progress` is set at the run's end — commits, or `task.*` /
+  `memory.*` events whose actor is the run (`run:<id>`); the master's generated summaries/handoffs do not count.
+  Stall = the last `stall.limit` started runs that ended `succeeded`/`failed` (stopped and limited runs are not
+  counted), since the previous stall, all without progress → event `project.stalled {until, item_id, runs}` + one
+  `blocked` inbox item (non-blocking; options `resume` / `wait`; diagnosis = each run's outcome and summary, no model
+  call). The scheduler skips the project until `until` (now + `stall.cooldown_minutes`) or until the owner answers
+  (anything but `wait`) or dismisses the item.
 - Usage-limit detection from adapter output (structured where available, text fallback like LegacyAgent's
   `seconds_until_reset`; never match the agent's own prose). → account `limited_until`, run `limited`, then
   `limits.on_limit` policy: wait (requeue at reset), fallback (next account / provider for that mode), ask (inbox).

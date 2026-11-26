@@ -170,6 +170,14 @@ describe('Scheduler (task 48)', () => {
     expect((await scheduler().tick()).started.map((x) => x.project)).toEqual(['busy']);
   });
 
+  it('skips projects cooling down after a stall (task 49)', async () => {
+    node('pi', 5);
+    const cold = project('cold');
+    project('warm');
+    const s = scheduler({ cooldownUntil: (p) => (p.id === cold.id ? now + HOUR : null) });
+    expect((await s.tick()).started.map((x) => x.project)).toEqual(['warm']);
+  });
+
   it('a project that cannot be placed is reported once per reason, not on every tick', async () => {
     project('a');
     const logs: string[] = [];

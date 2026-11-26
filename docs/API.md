@@ -389,7 +389,7 @@ Operations that outlast a request return **202** `{job_id, job}`; follow the job
 
 ## WebSocket events
 `/api/v1/events?topics=…` — envelope `{seq, ts, type, project_id?, data, schema_version, request_id?, trace_id?}`. Types: `task.created|updated|deleted`,
-`run.queued|context|started|event|ended` (`run.context`: what went into the prompt, task 46), `inbox.created|answered|resolved`, `node.heartbeat|status|device`,
+`run.queued|context|started|event|ended` (`run.context`: what went into the prompt, task 46), `project.stalled` (task 49: `{until, item_id, runs}`), `inbox.created|answered|resolved`, `node.heartbeat|status|device`,
 `account.state`, `memory.created`, `config.changed`, `prompt.changed`, `job.created|updated|finished`, `activity`. Clients resume with `since_seq`.
 - Query: `topics` (comma list of types or prefixes, e.g. `task,inbox.created`; unknown → 400; default all),
   `project` (ULID or slug), `since_seq` (replay durable events with a greater seq, then go live).

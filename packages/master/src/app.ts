@@ -115,6 +115,7 @@ import { registerMcpRoutes } from './api/mcp.js';
 import { MCP_INSTALL_JOB, McpService, mcpInstallRunner, seedMcpCatalog } from './mcp/index.js';
 import { MemoryTranscriptStore, TranscriptService, type TranscriptStore } from './transcripts/index.js';
 import { Scheduler } from './scheduler/service.js';
+import { StallMonitor } from './runs/stall.js';
 import { GATE_ACTION_JOB, GateHooks, gateActionRunner } from './gates/service.js';
 
 export interface AppDeps {
@@ -452,6 +453,18 @@ export async function buildApp({
         ...(transcriptService ? { transcriptTail: (id: string, n: number) => transcriptService.tail(id, n) } : {}),
       })
     : undefined;
+  // Progress and stall detection after every run (task 49); the inbox item is created once the inbox exists.
+  const stallMonitor = db
+    ? new StallMonitor({
+        repos: db.repos,
+        ...(bus ? { events: bus } : {}),
+        createItem: (input) => {
+          if (!inboxService) throw new Error('inbox not ready');
+          return inboxService.create(input, null, { kind: 'controller', actor: 'system' });
+        },
+        now,
+      })
+    : undefined;
   // Manual runs (task 267); the node dispatcher arrives with task 268.
   const runService = db
     ? new RunService({
@@ -471,7 +484,11 @@ export async function buildApp({
         ...(runSummaries
           ? {
               afterEnd: (run: Run) => {
+                // Progress first (only the run's own actions count), then the summaries, then the stall check
+                // (its diagnosis quotes the summaries).
+                stallMonitor?.recordProgress(run);
                 runSummaries.afterRun(run);
+                stallMonitor?.check(run);
               },
             }
           : {}),
@@ -542,6 +559,7 @@ export async function buildApp({
         selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
       now,
       log: (msg, data) => app.log.info(data ?? {}, msg),
+      ...(stallMonitor ? { cooldownUntil: (project: Project) => stallMonitor.cooldownUntil(project) } : {}),
     });
     scheduler = sched;
     if (bus) {

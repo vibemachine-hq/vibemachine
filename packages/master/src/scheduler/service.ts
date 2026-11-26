@@ -34,7 +34,8 @@ const STREAK_GAP_MS = 10 * 60_000;
 const WORK_MODES = new Set(['dev', 'test', 'merge']);
 const ACTIVE_STATUSES = ['queued', 'starting', 'running'] as const;
 /** Events after which a pass may find new work or a free slot. */
-const TRIGGER = /^(run\.ended|task\.|inbox\.answered|project\.(created|resumed|updated)|config\.changed|node\.)/;
+const TRIGGER =
+  /^(run\.ended|task\.|inbox\.(answered|resolved)|project\.(created|resumed|updated)|config\.changed|node\.)/;
 
 export interface SchedulerOptions {
   repos: Pick<Repositories, 'projects' | 'runs' | 'config'>;
