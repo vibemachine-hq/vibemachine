@@ -19,8 +19,10 @@ import { parseArgs } from 'node:util';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const BASELINE_FILE = join(root, 'perf', 'baseline.json');
-/** A metric this much worse than its baseline is reported as a regression. */
+/** A metric this much worse than its baseline is reported as a regression … */
 export const REGRESSION = 0.2;
+/** … when it is also worse by at least this much (sub-millisecond jitter on a 2 ms endpoint is not a regression). */
+export const MIN_DELTA = { ms: 2, MB: 10 };
 
 /** Metric metadata: unit and whether smaller is better (all of ours are). */
 export const METRICS = {
@@ -51,7 +53,7 @@ export function compare(measured, baseline) {
       value,
       baseline: base,
       change,
-      regressed: change !== null && change > REGRESSION,
+      regressed: change !== null && change > REGRESSION && value - base >= (MIN_DELTA[METRICS[name]] ?? 0),
     };
   });
 }

@@ -7,9 +7,9 @@ import {
   type TaskStatus,
   type TaskType,
 } from '@vibem/shared';
-import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, ne, or, sql } from 'drizzle-orm';
 import { formatTaskKey } from '../keys.js';
-import { projects, tasks } from '../schema.js';
+import { milestones, projects, tasks } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
 
 export const DEFAULT_TASK_PRIORITY = 2;
@@ -52,7 +52,21 @@ function toTask(row: typeof tasks.$inferSelect): Task {
   return rest;
 }
 
+/** Which tasks `tasks/next` considers for a mode (SPEC §4.3); the service applies dependencies and placement. */
+export type NextCandidateMode = 'dev' | 'test' | 'merge';
+
 export function taskRepository({ db, newId, now, history }: RepoContext) {
+  // Hot lookups as prepared statements (task 295): building the query costs ~0.3 ms per call on the Pi.
+  const byId = db
+    .select()
+    .from(tasks)
+    .where(eq(tasks.id, sql.placeholder('id')))
+    .prepare();
+  const byKey = db
+    .select()
+    .from(tasks)
+    .where(eq(tasks.key, sql.placeholder('key')))
+    .prepare();
   const record = (task: Task, op: 'create' | 'update' | 'delete', version = task.version) =>
     history?.({ entity: 'task', entity_id: task.id, project_id: task.project_id, version, op, data: task });
   return {
@@ -113,12 +127,12 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
     },
 
     get(id: string): Task | undefined {
-      const row = db.select().from(tasks).where(eq(tasks.id, id)).get();
+      const row = byId.get({ id });
       return row && toTask(row);
     },
 
     getByKey(key: string): Task | undefined {
-      const row = db.select().from(tasks).where(eq(tasks.key, key)).get();
+      const row = byKey.get({ key });
       return row && toTask(row);
     },
 
@@ -156,6 +170,63 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
         .orderBy(asc(tasks.seq))
         .all()
         .map(toTask);
+    },
+
+    /**
+     * One page of a project's tasks in key order (task 295): those with a key number above `afterSeq`, at most `limit`
+     * (the key number is the task's per-project `seq`). Same filters as {@link list}.
+     */
+    page(projectId: string, filter: TaskListFilter, afterSeq: number | undefined, limit: number): Task[] {
+      const statuses = filter.status === undefined ? undefined : [filter.status].flat();
+      return db
+        .select()
+        .from(tasks)
+        .where(
+          and(
+            eq(tasks.project_id, projectId),
+            afterSeq !== undefined ? gt(tasks.seq, afterSeq) : undefined,
+            statuses ? inArray(tasks.status, statuses) : undefined,
+            filter.mode ? eq(tasks.mode, filter.mode) : undefined,
+            filter.milestone_id ? eq(tasks.milestone_id, filter.milestone_id) : undefined,
+            filter.source ? eq(tasks.source, filter.source) : undefined,
+          ),
+        )
+        .orderBy(asc(tasks.seq))
+        .limit(limit)
+        .all()
+        .map(toTask);
+    },
+
+    /**
+     * Ids of the tasks `tasks/next` may pick for `mode`, best first (task 295; SPEC §4.3): priority, milestone order
+     * (none last), owner-created first, oldest, lowest key. Only ids, so a project with thousands of tasks costs a
+     * single index scan; the service loads candidates one by one until one has its dependencies done.
+     */
+    nextCandidateIds(projectId: string, mode: NextCandidateMode): string[] {
+      const candidate =
+        mode === 'merge'
+          ? and(eq(tasks.type, 'merge'), eq(tasks.status, 'ready'))
+          : mode === 'dev'
+            ? and(ne(tasks.type, 'merge'), eq(tasks.status, 'ready'), inArray(tasks.mode, ['dev', 'any']))
+            : and(
+                ne(tasks.type, 'merge'),
+                or(eq(tasks.status, 'review'), and(eq(tasks.status, 'ready'), inArray(tasks.mode, ['test', 'any']))),
+              );
+      return db
+        .select({ id: tasks.id })
+        .from(tasks)
+        .leftJoin(milestones, eq(milestones.id, tasks.milestone_id))
+        .where(and(eq(tasks.project_id, projectId), candidate))
+        .orderBy(
+          asc(tasks.priority),
+          sql`CASE WHEN ${milestones.order} IS NULL THEN 1 ELSE 0 END`,
+          asc(milestones.order),
+          desc(sql`${tasks.source} = 'owner'`),
+          asc(tasks.created_at),
+          asc(tasks.seq),
+        )
+        .all()
+        .map((r) => r.id);
     },
 
     update(id: string, patch: TaskUpdate): Task | undefined {

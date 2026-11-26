@@ -32,6 +32,12 @@ describe('perf budget comparison', () => {
       'WARN: cli_cold_ms regressed 30 % (> 20 %) vs the baseline',
     ]);
     expect(compare({ cli_cold_ms: 50 }, null).every((r) => !r.regressed)).toBe(true);
+    // Small absolute changes are jitter, not regressions (2 ms / 10 MB floors).
+    const jitter = compare(
+      { api_health_p95_ms: 2.5, node_rss_idle_mb: 30 },
+      { metrics: { api_health_p95_ms: 1.8, node_rss_idle_mb: 22 } },
+    );
+    expect(jitter.filter((r) => r.regressed)).toEqual([]);
   });
 
   it('a 300 ms sleep injected into CLI start-up triggers the warning', () => {

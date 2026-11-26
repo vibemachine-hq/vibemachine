@@ -3,7 +3,10 @@ import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors.js';
 import type { TaskService } from '../tasks/index.js';
 import { actorOf } from './actor.js';
-import { pageList } from './list.js';
+import { decodeCursor, defaultLimit, encodeCursor, pageList } from './list.js';
+
+/** `ALPHA-12` → 12 (the per-project key number = the task's `seq`). */
+const keyNumber = (key: string) => Number(key.slice(key.lastIndexOf('-') + 1));
 import { registerRoute, type RegisterDeps, type RouteCall } from './register.js';
 
 type ActionRoute = (typeof routes)[
@@ -27,12 +30,28 @@ export function registerTaskRoutes(api: FastifyInstance, deps: RegisterDeps, ser
     service.actorFor(principal?.grant ?? null, actorOf(principal));
 
   // Sorted by key number (creation order); keyset cursor on it, so new tasks never shift a page.
-  registerRoute(api, routes.listTasks, deps, ({ params, query, principal }) =>
-    pageList(service.list(project(params.id).id, query), query, principal, {
+  registerRoute(api, routes.listTasks, deps, ({ params, query, principal }) => {
+    const projectId = project(params.id).id;
+    // Without in-memory filters the page comes straight from SQL in key order (task 295): a project with thousands
+    // of tasks no longer loads them all per request. Cursors are the same `[key number, id]` as the generic path.
+    if (!query.label && !query.q && Object.keys(query.filter ?? {}).length === 0) {
+      const limit = query.limit ?? defaultLimit(principal);
+      const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor, 2)[0];
+      if (after !== undefined && typeof after !== 'number')
+        throw new HttpError(400, 'validation_failed', 'invalid cursor');
+      const rows = service.page(projectId, query, after, limit + 1);
+      const page = rows.slice(0, limit);
+      const last = page.at(-1);
+      return {
+        items: page,
+        next_cursor: rows.length > limit && last ? encodeCursor([keyNumber(last.key), last.id]) : null,
+      };
+    }
+    return pageList(service.list(projectId, query), query, principal, {
       filters: TASK_FILTERS,
-      sort: (t) => [Number(t.key.slice(t.key.lastIndexOf('-') + 1)), t.id],
-    }),
-  );
+      sort: (t) => [keyNumber(t.key), t.id],
+    });
+  });
   registerRoute(api, routes.getNextTask, deps, ({ params, query, principal }) => {
     const p = project(params.id);
     const grant = principal?.grant;

@@ -145,6 +145,37 @@ export class TaskService {
   }
 
   /**
+   * One page of {@link list} without the in-memory filters (`label`, `q`, generic `filter[…]`): key order, the
+   * tasks after key number `afterSeq` (task 295). `limit + 1` rows tell whether there is a next page.
+   */
+  page(
+    projectId: string,
+    query: Pick<TaskListQuery, 'status' | 'source' | 'mode' | 'milestone'>,
+    afterSeq: number | undefined,
+    limit: number,
+  ): Task[] {
+    let milestoneId: string | undefined;
+    if (query.milestone) {
+      const m = this.repos.milestones
+        .list(projectId)
+        .find((x) => x.id === query.milestone || x.key === query.milestone);
+      if (!m) return [];
+      milestoneId = m.id;
+    }
+    return this.repos.tasks.page(
+      projectId,
+      {
+        ...(query.status ? { status: query.status } : {}),
+        ...(query.mode ? { mode: query.mode } : {}),
+        ...(milestoneId ? { milestone_id: milestoneId } : {}),
+        ...(query.source ? { source: query.source } : {}),
+      },
+      afterSeq,
+      limit,
+    );
+  }
+
+  /**
    * Next-task selection (SPEC §4.3): candidates are actionable for the mode — dev: `ready` tasks with mode dev|any;
    * test: `review` tasks to verify (any mode) and `ready` tasks with mode test|any; merge: `ready` merge tasks — with
    * every dependency `done` (missing dependencies block) and requirements satisfiable. Merge tasks only go to merge
@@ -157,30 +188,18 @@ export class TaskService {
     context: { runId?: string } = {},
   ): { task: Task | null; answers: InboxItem[] } {
     const repos = this.repos;
-    const milestoneOrder = new Map(repos.milestones.list(projectId).map((m) => [m.id, m.order]));
-    const candidate = (t: Task): boolean => {
-      if (mode === 'merge') return t.type === 'merge' && t.status === 'ready';
-      if (t.type === 'merge') return false;
-      if (mode === 'dev') return t.status === 'ready' && (t.mode === 'dev' || t.mode === 'any');
-      return t.status === 'review' || (t.status === 'ready' && (t.mode === 'test' || t.mode === 'any'));
-    };
     const depsDone = (t: Task) => t.depends_on.every((id) => repos.tasks.get(id)?.status === 'done');
     const placeable = this.opts.requirementsSatisfiable ?? (() => true);
-    const MAX = Number.MAX_SAFE_INTEGER;
-    const keyNumber = (t: Task) => Number(t.key.slice(t.key.lastIndexOf('-') + 1));
-    const ranked = repos.tasks
-      .list(projectId, { status: mode === 'test' ? ['ready', 'review'] : 'ready' })
-      .filter((t) => candidate(t) && depsDone(t) && placeable(t, context))
-      .sort(
-        (a, b) =>
-          a.priority - b.priority ||
-          (a.milestone_id ? (milestoneOrder.get(a.milestone_id) ?? MAX) : MAX) -
-            (b.milestone_id ? (milestoneOrder.get(b.milestone_id) ?? MAX) : MAX) ||
-          Number(b.source === 'owner') - Number(a.source === 'owner') ||
-          (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0) ||
-          keyNumber(a) - keyNumber(b),
-      );
-    const task = ranked[0] ?? null;
+    // Candidates come ranked from the database (task 295); only those looked at are loaded.
+    let found: Task | null = null;
+    for (const id of repos.tasks.nextCandidateIds(projectId, mode)) {
+      const t = repos.tasks.get(id);
+      if (t && depsDone(t) && placeable(t, context)) {
+        found = t;
+        break;
+      }
+    }
+    const task = found;
     const answers = task
       ? repos.inbox.list({ project_id: projectId, status: 'answered' }).filter((i) => i.task_ids.includes(task.id))
       : [];
