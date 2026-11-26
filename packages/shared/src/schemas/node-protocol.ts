@@ -551,6 +551,23 @@ export const TunnelOpenMessage = z.object({
 });
 export type TunnelOpenMessage = z.infer<typeof TunnelOpenMessage>;
 
+/**
+ * Master → node (protocol 10, task 258): follow a container's log (`docker logs -f`) as a tunnel stream. The node
+ * answers `tunnel.response {status: 200}` (or `tunnel.error` with `not_found` / `forbidden` / `unsupported`), then
+ * relays the decoded stdout+stderr as `tunnel.data` under the tunnel's credit window and sends `tunnel.end` when the
+ * container stops. The master closes it with `tunnel.error {code: aborted}`.
+ */
+export const LogsOpenMessage = z.object({
+  type: z.literal('logs.open'),
+  stream_id: StreamId,
+  /** Container id (resolved by the master from the inventory) or name. */
+  container: z.string().min(1).max(256),
+  /** Last lines before following (Docker's `tail`). */
+  tail: z.int().min(0).max(5000),
+  allow_unmanaged: z.boolean().optional(),
+});
+export type LogsOpenMessage = z.infer<typeof LogsOpenMessage>;
+
 /** Node → master: the target answered (`status` 101 = WebSocket open). */
 export const TunnelResponseMessage = z.object({
   type: z.literal('tunnel.response'),
@@ -648,6 +665,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeToolsUpdateMessage,
   NodeToolsRollbackMessage,
   NodeAccountLoginMessage,
+  LogsOpenMessage,
   TunnelOpenMessage,
   TunnelDataMessage,
   TunnelEndMessage,

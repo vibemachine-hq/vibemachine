@@ -223,6 +223,11 @@ export const ContainerLogsQuery = named(
   z.object({
     /** Last lines only (default 200, max 5000). */
     tail: z.coerce.number().int().min(1).max(5000).optional(),
+    /**
+     * `true`: stream the log as `text/plain` (the last `tail` lines, then new output) until the container stops or
+     * the client disconnects, instead of the JSON result (node protocol ≥ 10, task 258).
+     */
+    follow: z.enum(['true', 'false']).optional(),
   }),
 );
 export type ContainerLogsQuery = z.input<typeof ContainerLogsQuery>;

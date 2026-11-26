@@ -1,6 +1,7 @@
 import { managedLabels, type NodeDockerActionMessage } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { dockerActions, isMutatingAction, type ActionEngine } from './actions.js';
+import { Readable } from 'node:stream';
+import { containerLogFollower, dockerActions, isMutatingAction, type ActionEngine } from './actions.js';
 import { DockerApiError } from './engine.js';
 
 type Call = [string, string];
@@ -103,5 +104,31 @@ describe('node docker actions (task 233)', () => {
     ]);
     expect(isMutatingAction('container.logs')).toBe(false);
     expect(isMutatingAction('image.rm')).toBe(true);
+  });
+});
+
+describe('containerLogFollower (task 258)', () => {
+  it('follows managed containers, unmanaged only when allowed, and names missing ones not_found', async () => {
+    const { engine, calls } = fakeEngine();
+    const follow = containerLogFollower({
+      json: engine.json,
+      followLogs: async (id, opts) => {
+        calls.push(['FOLLOW', `${id} tail=${opts.tail} tty=${opts.tty}`]);
+        return Readable.from([Buffer.from('a\n')]);
+      },
+    });
+    const open = (container: string, allow = false) =>
+      follow({ type: 'logs.open', stream_id: 's', container, tail: 5, ...(allow ? { allow_unmanaged: true } : {}) });
+    const chunks: Buffer[] = [];
+    for await (const c of await open('web')) chunks.push(c as Buffer);
+    expect(Buffer.concat(chunks).toString()).toBe('a\n');
+    await open('tty');
+    expect(calls.filter((c) => c[0] === 'FOLLOW')).toEqual([
+      ['FOLLOW', 'c1 tail=5 tty=false'],
+      ['FOLLOW', 'c3 tail=5 tty=true'],
+    ]);
+    await expect(open('pg')).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(open('pg', true)).resolves.toBeDefined();
+    await expect(open('nope')).rejects.toMatchObject({ code: 'not_found', message: 'container nope not found' });
   });
 });

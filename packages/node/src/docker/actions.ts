@@ -6,9 +6,11 @@
 import {
   DOCKER_LOGS_MAX_BYTES,
   VIBEM_LABELS,
+  type LogsOpenMessage,
   type NodeDockerActionMessage,
   type NodeDockerResultMessage,
 } from '@vibem/shared';
+import type { Readable } from 'node:stream';
 import { DockerApiError, type DockerEngine } from './engine.js';
 
 /** The engine calls the actions need (a fake in tests). */
@@ -99,6 +101,40 @@ export function dockerActions(engine: ActionEngine): DockerActionHandler {
       const message = (err as Error).message.replace(/^[A-Z]+ \/\S*: /, '');
       return { ok: false, error: { code, message: message.slice(0, 2000) } };
     }
+  };
+}
+
+/** An error with the tunnel's error code (`not_found`, `forbidden`, `failed`). */
+class CodedError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * `logs.open` (task 258): follows a container's log for the tunnel. The same rule as `container.logs`: managed
+ * containers, unmanaged ones only when the master allowed them.
+ */
+export function containerLogFollower(
+  engine: Pick<DockerEngine, 'json' | 'followLogs'>,
+): (msg: LogsOpenMessage) => Promise<Readable> {
+  return async (msg) => {
+    let info: { Id: string; Config?: { Labels?: Record<string, string> | null; Tty?: boolean } };
+    try {
+      info = await engine.json('GET', `/containers/${enc(msg.container)}/json`);
+    } catch (err) {
+      if (err instanceof DockerApiError && err.status === 404) {
+        throw new CodedError('not_found', `container ${msg.container} not found`);
+      }
+      throw new CodedError('failed', (err as Error).message.replace(/^[A-Z]+ \/\S*: /, ''));
+    }
+    if (info.Config?.Labels?.[VIBEM_LABELS.managed] !== 'true' && !msg.allow_unmanaged) {
+      throw new CodedError('forbidden', `container ${msg.container} is not managed by VibeMachine`);
+    }
+    return engine.followLogs(info.Id, { tail: msg.tail, tty: info.Config?.Tty === true });
   };
 }
 

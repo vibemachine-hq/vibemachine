@@ -15,6 +15,7 @@ import type {
   Node,
   NodeDockerActionMessage,
 } from '@vibem/shared';
+import type { Readable } from 'node:stream';
 import type { Grant } from '../auth/tokens.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
@@ -22,6 +23,11 @@ import type { NodeService } from './service.js';
 
 /** Node label with which the owner allows actions on unmanaged objects of that node. */
 export const ALLOW_UNMANAGED_LABEL = 'vibem.allow-unmanaged-control';
+
+/** First node protocol with `logs.open` (task 258). */
+export const LOGS_FOLLOW_PROTOCOL = 10;
+/** Lines a follow starts with when the caller gives no `tail` (as the one-shot logs). */
+const DEFAULT_LOG_TAIL = 200;
 
 type Owned = { managed: boolean; project_id: string | null };
 type Kind = 'container' | 'image' | 'volume';
@@ -85,25 +91,59 @@ export class DockerActionService {
     private readonly events?: EventBus,
   ) {}
 
-  async perform(grant: Grant, actor: string, req: DockerActionRequest): Promise<DockerActionResponse> {
+  /**
+   * `GET …/logs?follow=true` (task 258): authorised like `container.logs`, then streamed from the node over the
+   * tunnel (protocol ≥ 10). Resolves with the container's name and the log stream once the node opened it.
+   */
+  async followLogs(
+    grant: Grant,
+    req: { node: string; target: string; tail?: number },
+  ): Promise<{ node_name: string; name: string; body: Readable }> {
     const node = this.nodes.load(req.node);
-    const kind = req.action.split('.')[0] as Kind;
+    const { found, target, name } = this.resolve(node, 'container', req.target);
+    const allowUnmanaged = this.authorize(grant, node, 'container', { ...req, action: 'container.logs' }, found, true);
+    this.nodes.connectionCheck(node.id, LOGS_FOLLOW_PROTOCOL, 'log follow');
+    try {
+      const body = await this.nodes.tunnel(node.id).logs({
+        container: target,
+        tail: req.tail ?? DEFAULT_LOG_TAIL,
+        ...(allowUnmanaged ? { allowUnmanaged: true } : {}),
+      });
+      return { node_name: node.name, name, body };
+    } catch (err) {
+      if (err instanceof HttpError && err.statusCode === 404) {
+        throw HttpError.notFound(`container not found on node ${node.name}`);
+      }
+      if (err instanceof HttpError) throw new HttpError(err.statusCode, err.code, readable(err.message, target, name));
+      throw err;
+    }
+  }
+
+  /** The inventory object a request refers to (id, unique id prefix, name/tag), with its id and readable name. */
+  private resolve(node: Node, kind: Kind, ref: string) {
     const inv = this.nodes.inventory(node.id).inventory;
     let found: (Owned & { run_id?: string | null }) | undefined;
-    let target = req.target;
-    let name = req.target;
+    let target = ref;
+    let name = ref;
     if (inv) {
       if (kind === 'container') {
-        const c = findContainer(inv.containers, req.target);
+        const c = findContainer(inv.containers, ref);
         if (c) [found, target, name] = [c, c.id, c.name || shortId(c.id)];
       } else if (kind === 'image') {
-        const i = findImage(inv.images, req.target);
+        const i = findImage(inv.images, ref);
         if (i) [found, target, name] = [i, i.id, i.tags[0] ?? shortId(i.id)];
       } else {
-        const v: InventoryVolume | undefined = inv.volumes.find((x) => x.name === req.target);
+        const v: InventoryVolume | undefined = inv.volumes.find((x) => x.name === ref);
         if (v) [found, target, name] = [v, v.name, v.name];
       }
     }
+    return { found, target, name };
+  }
+
+  async perform(grant: Grant, actor: string, req: DockerActionRequest): Promise<DockerActionResponse> {
+    const node = this.nodes.load(req.node);
+    const kind = req.action.split('.')[0] as Kind;
+    const { found, target, name } = this.resolve(node, kind, req.target);
     const readOnly = READ_ONLY.has(req.action);
     const allowUnmanaged = this.authorize(grant, node, kind, req, found, readOnly);
     const message: Omit<NodeDockerActionMessage, 'type' | 'request_id'> = {

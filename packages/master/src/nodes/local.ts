@@ -17,6 +17,7 @@ import {
   type DiskReport,
   type DockerActionHandler,
   type MetricsProbe,
+  type NodeAgentOptions,
   type NodeDataDir,
   type RunExecutorOptions,
   type ToolInstaller,
@@ -50,6 +51,8 @@ export interface LocalNodeOptions {
   runStats?: () => Promise<Record<string, { cpu_pct: number | null; memory_mb: number }>>;
   /** Tunnel targets (task 158); default: run containers in the local Docker engine. */
   tunnel?: TunnelResolver;
+  /** Followed container logs (task 258); default: the local Docker engine. */
+  containerLogs?: NodeAgentOptions['containerLogs'];
   /** Remove leftover run containers at start (task 269; the master's own start sets it, tests leave it off). */
   reapOrphans?: boolean;
   /** Run sessions (tests): runtime and workspace of the executor (task 268). */
@@ -98,6 +101,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     ...(opts.inventory ? { inventory: opts.inventory } : {}),
     ...(opts.dockerActions ? { dockerActions: opts.dockerActions } : {}),
     ...(opts.tunnel ? { tunnel: opts.tunnel } : {}),
+    ...(opts.containerLogs ? { containerLogs: opts.containerLogs } : {}),
     ...(opts.runtime ? { runtime: opts.runtime } : {}),
     ...(opts.workspace ? { workspace: opts.workspace } : {}),
     ...(opts.imageInfo ? { imageInfo: opts.imageInfo } : {}),

@@ -78,19 +78,7 @@ export class TunnelClient {
   /** Sends a request (streaming `body` with flow control) and resolves with the response head and a body stream. */
   async http(req: TunnelRequest, body?: AsyncIterable<Uint8Array>): Promise<TunnelHttpResponse> {
     const id = this.reserve();
-    const stream: Stream = { kind: 'http', unacked: 0, inflight: 0 };
-    stream.body = new Readable({
-      read: () => this.ackBody(id, stream),
-      destroy: (err, cb) => {
-        // The HTTP client went away before the end: stop the node side.
-        if (this.streams.get(id) === stream) {
-          this.send({ type: 'tunnel.error', stream_id: id, code: 'aborted', message: 'client closed' });
-          this.streams.delete(id);
-        }
-        cb(err);
-      },
-    });
-    this.streams.set(id, stream);
+    const stream = this.bodyStream(id);
     const head = this.awaitResponse(id, stream);
     this.send({
       type: 'tunnel.open',
@@ -122,7 +110,44 @@ export class TunnelClient {
       this.abort(id, err as Error);
     }
     const msg = await head;
-    return { status: msg.status, headers: msg.headers, body: stream.body };
+    return { status: msg.status, headers: msg.headers, body: stream.body! };
+  }
+
+  /**
+   * Follows a container's log on the node (`logs.open`, task 258); resolves with the log bytes once the node opened
+   * it. The body ends when the container stops; destroying it stops the node side.
+   */
+  async logs(req: { container: string; tail: number; allowUnmanaged?: boolean }): Promise<Readable> {
+    const id = this.reserve();
+    const stream = this.bodyStream(id);
+    const head = this.awaitResponse(id, stream);
+    this.send({
+      type: 'logs.open',
+      stream_id: id,
+      container: req.container,
+      tail: req.tail,
+      ...(req.allowUnmanaged ? { allow_unmanaged: true } : {}),
+    });
+    await head;
+    return stream.body!;
+  }
+
+  /** A registered stream whose response body is acknowledged to the node as the consumer reads it. */
+  private bodyStream(id: string): Stream {
+    const stream: Stream = { kind: 'http', unacked: 0, inflight: 0 };
+    stream.body = new Readable({
+      read: () => this.ackBody(id, stream),
+      destroy: (err, cb) => {
+        // The consumer went away before the end: stop the node side.
+        if (this.streams.get(id) === stream) {
+          this.send({ type: 'tunnel.error', stream_id: id, code: 'aborted', message: 'client closed' });
+          this.streams.delete(id);
+        }
+        cb(err);
+      },
+    });
+    this.streams.set(id, stream);
+    return stream;
   }
 
   /** Opens a WebSocket to the target; resolves once the target accepted it. */
@@ -271,6 +296,7 @@ function tunnelError(code: string, message: string): HttpError {
     return new HttpError(502, 'unavailable', `the target refused the connection: ${message}`, {
       reason: 'tunnel_refused',
     });
+  if (code === 'forbidden') return new HttpError(403, 'forbidden', message);
   if (code === 'limit') return new HttpError(503, 'unavailable', message, { reason: 'tunnel_busy' });
   // A current node that was started without a tunnel (not an old protocol; task 254).
   if (code === 'unsupported') return new HttpError(409, 'conflict', message, { reason: 'node_unsupported' });

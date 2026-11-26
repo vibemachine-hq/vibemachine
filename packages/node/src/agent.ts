@@ -7,6 +7,7 @@
  */
 import {
   MasterToNodeMessage,
+  type LogsOpenMessage,
   NODE_HEARTBEAT_INTERVAL_MS,
   NODE_INVENTORY_INTERVAL_MS,
   NODE_WS_CLOSE,
@@ -25,6 +26,7 @@ import {
 import { isMutatingAction, type DockerActionHandler, type DockerActionOutcome } from './docker/actions.js';
 import { nodeChannelUrl } from './join.js';
 import type { TranscriptSpool } from './spool.js';
+import type { Readable } from 'node:stream';
 import { TunnelHandler, type TunnelResolver } from './tunnel.js';
 import type { GcInput, GcResult } from './disk.js';
 import type { RunMonitorSnapshot } from '@vibem/shared';
@@ -123,6 +125,8 @@ export interface NodeAgentOptions {
   secretsTimeoutMs?: number;
   /** Tunnel targets (task 158): where a run's port is reachable; without it `tunnel.open` is refused. */
   tunnel?: TunnelResolver;
+  /** Followed container logs over the tunnel (protocol 10, task 258); without it `logs.open` is refused. */
+  containerLogs?: (msg: LogsOpenMessage) => Promise<Readable>;
   /**
    * Run sessions (protocol 7, task 268): `start` resolves once the node accepted the run (the session continues in
    * the background and reports through {@link NodeAgent.reportRun}); `stop` resolves false for an unknown run.
@@ -400,25 +404,26 @@ export class NodeAgent {
     }
     if (
       msg.type === 'tunnel.open' ||
+      msg.type === 'logs.open' ||
       msg.type === 'tunnel.data' ||
       msg.type === 'tunnel.end' ||
       msg.type === 'tunnel.ack' ||
       msg.type === 'tunnel.error'
     ) {
       const t = msg;
-      if (!this.opts.tunnel) {
-        if (t.type === 'tunnel.open') {
-          this.send({
-            type: 'tunnel.error',
-            stream_id: t.stream_id,
-            code: 'unsupported',
-            message: 'no tunnel on this node',
-          });
-        }
+      if (!this.opts.tunnel && (t.type === 'tunnel.open' || (t.type === 'logs.open' && !this.opts.containerLogs))) {
+        this.send({
+          type: 'tunnel.error',
+          stream_id: t.stream_id,
+          code: 'unsupported',
+          message: t.type === 'logs.open' ? 'this node does not follow container logs' : 'no tunnel on this node',
+        });
         return;
       }
+      const resolve = this.opts.tunnel;
       this.tunnel ??= new TunnelHandler({
-        resolve: this.opts.tunnel,
+        resolve: resolve ?? (() => Promise.reject(new Error('no tunnel on this node'))),
+        ...(this.opts.containerLogs ? { logs: this.opts.containerLogs } : {}),
         send: (m) => {
           if (this.ws === ws) this.send(m);
         },

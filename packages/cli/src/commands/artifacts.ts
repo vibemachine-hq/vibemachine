@@ -1,9 +1,8 @@
 // Artifact commands (SPEC §17.5, API.md "Artifacts"; task 155): upload run outputs, list, show, download, remove.
 // Upload and download move raw bytes, so they use the IO's binary helpers and WHATWG fetch instead of the JSON client.
-import { API_PREFIX, ApiError } from '@vibem/shared/light';
 import type { Artifact } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
-import type { Context } from '../context.js';
+import { raw } from '../raw.js';
 import { detail, line, oneLine } from '../output.js';
 import { bytes } from './containers.js';
 import { taskKeys } from './slugs.js';
@@ -45,35 +44,6 @@ function guessKind(name: string): string {
 
 const artifactLine = (a: Artifact) =>
   line(a.id, a.kind, oneLine(a.name, 80), bytes(a.size), a.run_id ? `run ${a.run_id}` : '', a.created_at);
-
-/** A raw request with the CLI's credentials; API errors become `ApiError` like the JSON client's. */
-async function raw(ctx: Context, method: string, path: string, init: { body?: Uint8Array; type?: string } = {}) {
-  const f = ctx.io.rawFetch ?? fetch;
-  const res = await f(`${ctx.settings.api.replace(/\/+$/, '')}${API_PREFIX}${path}`, {
-    method,
-    headers: {
-      ...(ctx.settings.token ? { authorization: `Bearer ${ctx.settings.token}` } : {}),
-      ...(init.type ? { 'content-type': init.type } : {}),
-      'user-agent': 'vibem-cli',
-      'x-request-id': ctx.invocation,
-    },
-    ...(init.body ? { body: init.body } : {}),
-  }).catch((err: unknown) => {
-    throw new ApiError(0, 'network_error', `cannot reach ${ctx.settings.api}: ${(err as Error).message}`);
-  });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as {
-      error?: { code?: string; message?: string; details?: unknown };
-    };
-    throw new ApiError(
-      res.status,
-      body.error?.code ?? 'error',
-      body.error?.message ?? res.statusText,
-      body.error?.details,
-    );
-  }
-  return res;
-}
 
 export const artifactCommands: Command[] = [
   {

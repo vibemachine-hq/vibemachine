@@ -1,7 +1,7 @@
 import { hostname } from 'node:os';
 import { parseArgs } from 'node:util';
 import type { NodeInventory } from '@vibem/shared';
-import { NodeAgent, type WebSocketFactory } from './agent.js';
+import { NodeAgent, type NodeAgentOptions, type WebSocketFactory } from './agent.js';
 import type { DockerActionHandler } from './docker/actions.js';
 import { nodeCapabilities, nodeDiskUsage, nodeRunStats } from './capabilities.js';
 import type { DiskReport } from './disk.js';
@@ -27,6 +27,8 @@ export interface NodeMainIO {
   dockerActions?: DockerActionHandler;
   /** Tunnel targets (tests); default: run containers in Docker (task 158). */
   tunnel?: TunnelResolver;
+  /** Followed container logs (tests); default: the local Docker engine (task 258). */
+  containerLogs?: NodeAgentOptions['containerLogs'];
   /** Disk measurement (tests); default: the data dir and the local Docker engine (task 132). */
   diskUsage?: () => Promise<DiskReport>;
   /** Live run usage (tests); default: Docker stats of this node's run containers (task 277). */
@@ -117,6 +119,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       ...(io.inventory ? { inventory: io.inventory } : {}),
       ...(io.dockerActions ? { dockerActions: io.dockerActions } : {}),
       ...(io.tunnel ? { tunnel: io.tunnel } : {}),
+      ...(io.containerLogs ? { containerLogs: io.containerLogs } : {}),
     });
     const agent = new NodeAgent({
       master: cfg.master,

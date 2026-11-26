@@ -5,7 +5,7 @@
  * other way (`Tty: false`).
  */
 import { request, type IncomingMessage } from 'node:http';
-import type { Duplex } from 'node:stream';
+import { Transform, pipeline, type Duplex, type Readable } from 'node:stream';
 
 export class DockerApiError extends Error {
   constructor(
@@ -110,6 +110,30 @@ export class DockerEngine {
     const decoder = new FrameDecoder((_s, payload) => out.push(payload));
     decoder.push(body);
     return Buffer.concat(out).toString('utf8');
+  }
+
+  /**
+   * Follows a container's log (`follow=1`, task 258): the last `tail` lines, then everything it writes, decoded to
+   * plain stdout+stderr bytes (multiplexed frames unless `tty`). Ends when the container stops; destroy it to stop
+   * following. No socket timeout: a quiet container may log nothing for hours.
+   */
+  async followLogs(id: string, opts: { tail: number; tty?: boolean }): Promise<Readable> {
+    const q = `stdout=1&stderr=1&follow=1&tail=${opts.tail}`;
+    const res = await this.raw('GET', `/containers/${encodeURIComponent(id)}/logs?${q}`, undefined, {}, 0);
+    if ((res.statusCode ?? 500) >= 400) {
+      throw new DockerApiError(res.statusCode ?? 500, `logs: ${(await readAll(res)).trim()}`);
+    }
+    if (opts.tty) return res;
+    const out = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        decoder.push(chunk);
+        cb();
+      },
+    });
+    const decoder = new FrameDecoder((_stream, payload) => out.push(payload));
+    // Backpressure from `out` pauses the Docker response; destroying `out` closes it.
+    pipeline(res, out, () => undefined);
+    return out;
   }
 
   /**

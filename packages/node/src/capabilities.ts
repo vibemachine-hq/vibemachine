@@ -9,7 +9,7 @@ import type { NodeInventory, Runtime } from '@vibem/shared';
 import { RunExecutor, type RunExecutorOptions } from './runs.js';
 import { WorkspaceManager } from './workspace.js';
 import type { NodeAgentOptions } from './agent.js';
-import { dockerActions, type DockerActionHandler } from './docker/actions.js';
+import { containerLogFollower, dockerActions, type DockerActionHandler } from './docker/actions.js';
 import { DockerEngine } from './docker/engine.js';
 import { collectInventory } from './docker/inventory.js';
 import { dockerTunnelResolver } from './docker/tunnel-target.js';
@@ -48,6 +48,7 @@ export type NodeCapabilityOptions = Required<
     | 'inventory'
     | 'dockerActions'
     | 'tunnel'
+    | 'containerLogs'
     | 'wipeAccounts'
     | 'diskGc'
     | 'mcpCheck'
@@ -68,6 +69,7 @@ export const NODE_CAPABILITIES = [
   'inventory',
   'dockerActions',
   'tunnel',
+  'containerLogs',
   'wipeAccounts',
   'diskGc',
   'mcpCheck',
@@ -87,6 +89,7 @@ export interface NodeCapabilitiesInput {
   inventory?: () => Promise<NodeInventory>;
   dockerActions?: DockerActionHandler;
   tunnel?: TunnelResolver;
+  containerLogs?: NodeAgentOptions['containerLogs'];
   /** Disk access for the GC (tests); default: the host filesystem and the local Docker engine. */
   diskFs?: DiskFs;
   diskDocker?: DiskDocker;
@@ -155,6 +158,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     inventory: input.inventory ?? (() => collectInventory(inventoryEngine!)),
     dockerActions: input.dockerActions ?? dockerActions(engine(60_000)),
     tunnel: input.tunnel ?? dockerTunnelResolver(engine(10_000)),
+    containerLogs: input.containerLogs ?? containerLogFollower(engine(15_000)),
     wipeAccounts: () => input.dataDir.wipeAccounts(new AccountLocks(input.dataDir.path('locks'))),
     diskGc: (gc) =>
       runDiskGc(

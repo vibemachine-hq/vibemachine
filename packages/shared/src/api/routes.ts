@@ -1249,7 +1249,8 @@ export const routes = defineRoutes({
   getContainerLogs: {
     method: 'GET',
     path: '/nodes/:id/containers/:container/logs',
-    summary: "A container's last log lines (run tokens: only their run's containers)",
+    summary:
+      "A container's last log lines (run tokens: only their run's containers); `follow=true` streams them as text/plain until the container stops",
     tags: ['nodes'],
     scopes: [O, C, R],
     params: ContainerParams,

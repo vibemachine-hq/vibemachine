@@ -1025,7 +1025,11 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   containers) and re-checked on the node (`vibem.managed` label). Prune (task 247): a `docker.prune` job per node or
   project, a preview by default; it removes only managed objects — stopped containers not of active runs, images no
   container uses except the newest of each project, and volumes of throwaway kinds (test stacks, environments, MCP
-  installs, jobs, browsers) — each through the same authorised, audited path. Log follow and exec: task 258.
+  installs, jobs, browsers) — each through the same authorised, audited path. Log follow (task 258): `GET
+  …/logs?follow=true` / `vibem container logs -f` streams the last `tail` lines and then new output as `text/plain`
+  until the container stops or the client disconnects — a `logs.open` stream on the node channel (protocol 10) that
+  reuses the tunnel's stream messages and credit window (a slow reader pauses the Docker log stream), authorised like
+  the one-shot logs. Exec into a container terminal is part of the terminals work (§14.1, task 169).
 - **Hygiene.** Orphan detection: a managed container/unit whose run/session/environment has ended (or whose project is
   archived) → auto-stopped after a grace period and listed as orphaned; dangling `vibem` images and stale caches feed
   the node GC (§4.7.1). Test stacks left running by a run are reported in the run summary.

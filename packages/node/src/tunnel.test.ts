@@ -1,5 +1,14 @@
-// Node tunnel handler (task 158): stream limit, unknown targets, idle timeout, abort on disconnect.
-import { TUNNEL_MAX_STREAMS, type NodeToMasterMessage, type TunnelOpenMessage } from '@vibem/shared';
+// Node tunnel handler (task 158): stream limit, unknown targets, idle timeout, abort on disconnect; followed container
+// logs (task 258).
+import { PassThrough } from 'node:stream';
+import {
+  TUNNEL_CHUNK,
+  TUNNEL_MAX_STREAMS,
+  TUNNEL_WINDOW,
+  type LogsOpenMessage,
+  type NodeToMasterMessage,
+  type TunnelOpenMessage,
+} from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { TunnelHandler } from './tunnel.js';
 
@@ -43,5 +52,87 @@ describe('TunnelHandler', () => {
     await new Promise((r) => setTimeout(r, 60));
     expect(sent).toEqual([expect.objectContaining({ type: 'tunnel.error', stream_id: 'idle', code: 'timeout' })]);
     expect(h.size).toBe(0);
+  });
+});
+
+const logsOpen = (id: string, container = 'c1'): LogsOpenMessage => ({
+  type: 'logs.open',
+  stream_id: id,
+  container,
+  tail: 10,
+});
+const tick = () => new Promise((r) => setImmediate(r));
+
+describe('TunnelHandler log follow (task 258)', () => {
+  it('relays a followed log under the credit window and ends with the container', async () => {
+    const sent: NodeToMasterMessage[] = [];
+    const log = new PassThrough();
+    const opened: LogsOpenMessage[] = [];
+    const h = new TunnelHandler({
+      resolve: () => Promise.reject(new Error('unused')),
+      send: (m) => sent.push(m),
+      idleMs: 20,
+      logs: (msg) => {
+        opened.push(msg);
+        return Promise.resolve(log);
+      },
+    });
+    h.handle(logsOpen('L'));
+    await tick();
+    expect(opened).toEqual([logsOpen('L')]);
+    expect(sent).toEqual([{ type: 'tunnel.response', stream_id: 'L', status: 200, headers: [] }]);
+    log.write('hello\n');
+    await tick();
+    expect(sent.at(-1)).toEqual({
+      type: 'tunnel.data',
+      stream_id: 'L',
+      data: Buffer.from('hello\n').toString('base64'),
+    });
+    // A quiet container is no idle stream.
+    await new Promise((r) => setTimeout(r, 60));
+    expect(h.size).toBe(1);
+
+    // More than a window without credit pauses the Docker stream; an ack resumes it.
+    log.write(Buffer.alloc(TUNNEL_WINDOW + TUNNEL_CHUNK, 120));
+    await tick();
+    expect(log.isPaused()).toBe(true);
+    const relayed = () =>
+      sent
+        .filter((m) => m.type === 'tunnel.data')
+        .reduce((n, m) => n + Buffer.from((m as { data: string }).data, 'base64').length, 0);
+    const before = relayed();
+    h.handle({ type: 'tunnel.ack', stream_id: 'L', bytes: before });
+    expect(log.isPaused()).toBe(false);
+    log.end('bye\n');
+    await tick();
+    expect(sent.at(-1)).toEqual({ type: 'tunnel.end', stream_id: 'L' });
+    expect(relayed()).toBe(6 + TUNNEL_WINDOW + TUNNEL_CHUNK + 4);
+    expect(h.size).toBe(0);
+  });
+
+  it('stops following when the master aborts, passes error codes and refuses without a follower', async () => {
+    const sent: NodeToMasterMessage[] = [];
+    const log = new PassThrough();
+    const h = new TunnelHandler({
+      resolve: () => Promise.reject(new Error('unused')),
+      send: (m) => sent.push(m),
+      logs: (msg) =>
+        msg.container === 'c1'
+          ? Promise.resolve(log)
+          : Promise.reject(Object.assign(new Error(`container ${msg.container} not found`), { code: 'not_found' })),
+    });
+    h.handle(logsOpen('L'));
+    await tick();
+    h.handle({ type: 'tunnel.error', stream_id: 'L', code: 'aborted', message: 'client closed' });
+    expect(log.destroyed).toBe(true);
+    expect(h.size).toBe(0);
+
+    h.handle(logsOpen('M', 'nope'));
+    await tick();
+    expect(sent.at(-1)).toMatchObject({ type: 'tunnel.error', stream_id: 'M', code: 'not_found' });
+
+    const none = new TunnelHandler({ resolve: () => Promise.reject(new Error('unused')), send: (m) => sent.push(m) });
+    none.handle(logsOpen('N'));
+    expect(sent.at(-1)).toMatchObject({ type: 'tunnel.error', stream_id: 'N', code: 'unsupported' });
   });
 });

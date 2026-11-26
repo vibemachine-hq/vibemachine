@@ -5,6 +5,7 @@ import type { InventoryContainer, InventoryImage, InventoryVolume, NodeInventory
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { json, line, oneLine } from '../output.js';
+import { raw } from '../raw.js';
 import { loadProjectSlugs, type Slugs } from './slugs.js';
 
 type At = { node_name: string };
@@ -212,17 +213,29 @@ const done = (ctx: Context, r: ActionResult) =>
 export const containerActionCommands: Command[] = [
   {
     path: ['container', 'logs'],
-    summary: "print a container's last log lines",
+    summary: "print a container's last log lines (-f: keep following until it stops or Ctrl-C)",
     args: [{ name: 'container', required: true }],
     options: {
       ...nodeOption,
       tail: { type: 'string', value: '<n>', description: 'last n lines (default 200, max 5000)' },
+      follow: { type: 'boolean', short: 'f', description: 'stream new output until the container stops (Ctrl-C ends)' },
     },
     async run(ctx) {
       const ref = ctx.arg('container') as string;
       const tail = ctx.int('tail', { min: 1, max: 5000 });
+      const node = await nodeOf(ctx, 'container', ref);
+      if (ctx.flag('follow')) {
+        if (ctx.json) throw new UsageError('--follow streams plain text; drop --json', ctx.command);
+        if (!ctx.io.writeStdout) throw new UsageError('this CLI build cannot stream output', ctx.command);
+        // Streamed over the node channel (task 258): bytes as they arrive, until the container stops.
+        const q = new URLSearchParams({ follow: 'true', ...(tail !== undefined ? { tail: String(tail) } : {}) });
+        const path = `/nodes/${encodeURIComponent(node)}/containers/${encodeURIComponent(ref)}/logs?${q.toString()}`;
+        const res = await raw(ctx, 'GET', path);
+        if (res.body) for await (const chunk of res.body) await ctx.io.writeStdout(chunk);
+        return;
+      }
       const r = await ctx.call('getContainerLogs', {
-        params: { id: await nodeOf(ctx, 'container', ref), container: ref },
+        params: { id: node, container: ref },
         query: (tail !== undefined ? { tail } : {}) as never,
       });
       if (ctx.json) ctx.io.out(json(r));

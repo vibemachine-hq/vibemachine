@@ -67,14 +67,21 @@ export function registerNodeRoutes(
   const act = (principal: Principal | null, req: DockerActionRequest) =>
     docker.perform(principal!.grant, actorOf(principal), req);
   const force = (q: { force?: 'true' | 'false' | undefined }) => (q.force === 'true' ? { force: true } : {});
-  registerRoute(api, routes.getContainerLogs, deps, ({ params, query, principal }) =>
-    act(principal, {
-      node: params.id,
-      action: 'container.logs',
-      target: params.container,
-      ...(query.tail !== undefined ? { tail: query.tail } : {}),
-    }),
-  );
+  registerRoute(api, routes.getContainerLogs, deps, async ({ params, query, principal, reply }) => {
+    const tail = query.tail !== undefined ? { tail: query.tail } : {};
+    if (query.follow !== 'true') {
+      return act(principal, { node: params.id, action: 'container.logs', target: params.container, ...tail });
+    }
+    // Streamed from the node over the tunnel (task 258); a client that goes away stops the node side.
+    const f = await docker.followLogs(principal!.grant, { node: params.id, target: params.container, ...tail });
+    reply.raw.once('close', () => f.body.destroy());
+    reply
+      .type('text/plain; charset=utf-8')
+      .header('cache-control', 'no-store')
+      .header('x-content-type-options', 'nosniff')
+      .header('x-vibem-container', encodeURIComponent(f.name));
+    return reply.send(f.body) as never;
+  });
   registerRoute(api, routes.inspectContainer, deps, ({ params, principal }) =>
     act(principal, { node: params.id, action: 'container.inspect', target: params.container }),
   );

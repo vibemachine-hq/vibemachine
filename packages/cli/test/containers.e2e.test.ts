@@ -1,5 +1,7 @@
 // CLI inventory commands (task 180): `vibem container|image|volume ls` over the nodes' inventory reports.
-import { managedLabels, type NodeInventory } from '@vibem/shared';
+import { request } from 'node:http';
+import { PassThrough } from 'node:stream';
+import { managedLabels, type LogsOpenMessage, type NodeInventory } from '@vibem/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { NodeAgent, joinMaster, nodeHello } from '../../node/src/index.js';
 import { main } from '../src/index.js';
@@ -27,8 +29,11 @@ afterAll(async () => {
 async function vibem(argv: string[]) {
   const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
   const code = await main(argv, io);
-  return { code, out: io.stdout, err: io.stderr };
+  return { code, out: io.stdout, err: io.stderr, bytes: Buffer.concat(io.stdoutBytes).toString('utf8') };
 }
+
+/** Followed logs the fake node serves (task 258): every `logs.open` and its stream. */
+const follows: { msg: LogsOpenMessage; log: PassThrough }[] = [];
 
 function inventory(): NodeInventory {
   const own = (kind: 'run' | 'image_build') =>
@@ -118,6 +123,17 @@ describe('vibem container|image|volume ls (task 180)', () => {
       hello: () => nodeHello(),
       heartbeat: () => ({ cpu: 1 }),
       inventory: () => Promise.resolve(inventory()),
+      containerLogs: (msg) => {
+        if (!['c1', 'c2'].includes(msg.container)) {
+          return Promise.reject(
+            Object.assign(new Error(`container ${msg.container} not found`), { code: 'not_found' }),
+          );
+        }
+        const log = new PassThrough();
+        follows.push({ msg, log });
+        log.write(`${msg.container} line 1\n`);
+        return Promise.resolve(log);
+      },
       dockerActions: async (msg) => {
         actions.push(`${msg.action} ${msg.target}${msg.force ? ' force' : ''}`);
         if (msg.action === 'container.logs') return { ok: true, result: { logs: 'first\nsecond\n' } };
@@ -248,4 +264,47 @@ describe('vibem container|image|volume ls (task 180)', () => {
     expect(activity).toContain('container rm vibem-test-stack-db on pi-5');
     expect(activity).not.toMatch(/[0-9a-f]{64}/);
   });
+
+  it('container logs -f streams over the node channel until the container stops (task 258)', async () => {
+    const running = vibem(['container', 'logs', 'vibem-run-01jrun', '-f', '--tail', '5']);
+    const end = Date.now() + 5000;
+    while (follows.length === 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+    const f = follows.at(-1)!;
+    // Logs are read-only: the owner may read unmanaged containers too (as with the one-shot logs).
+    expect(f.msg).toMatchObject({ container: 'c1', tail: 5, allow_unmanaged: true });
+    f.log.write('new output\n');
+    f.log.end('stopped\n');
+    const res = await running;
+    expect(res.code, res.err.join('\n')).toBe(0);
+    expect(res.bytes).toBe('c1 line 1\nnew output\nstopped\n');
+
+    // An unmanaged container by name; --json does not stream.
+    const pg = vibem(['container', 'logs', 'someones-postgres', '--follow', '--node', 'pi-5']);
+    while (follows.length < 2 && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+    expect(follows[1]!.msg).toMatchObject({ container: 'c2', tail: 200, allow_unmanaged: true });
+    follows[1]!.log.end();
+    expect((await pg).bytes).toBe('c2 line 1\n');
+    expect((await vibem(['container', 'logs', 'c1', '-f', '--json'])).code).toBe(2);
+    const missing = await vibem(['container', 'logs', 'nope', '-f', '--node', 'pi-5']);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toEqual(['error: not_found: container not found on node pi-5']);
+
+    // A client that goes away (Ctrl-C) stops the node's Docker stream.
+    const req = request(`${m.url}/api/v1/nodes/pi-5/containers/c1/logs?follow=true`, {
+      headers: { authorization: `Bearer ${m.owner}` },
+    });
+    const first = await new Promise<{ type: string; chunk: string }>((resolve, reject) => {
+      req.on('response', (res) => {
+        res.once('data', (c: Buffer) => resolve({ type: String(res.headers['content-type']), chunk: c.toString() }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    expect(first).toEqual({ type: expect.stringMatching(/^text\/plain/) as string, chunk: 'c1 line 1\n' });
+    const last = follows.at(-1)!;
+    req.destroy();
+    const until = Date.now() + 5000;
+    while (!last.log.destroyed && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+    expect(last.log.destroyed).toBe(true);
+  }, 15000);
 });
