@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildPatch,
+  configFieldErrors,
+  editText,
   isReadOnly,
   parseValue,
   PROJECT_CONFIG_SECTIONS,
@@ -49,9 +51,25 @@ describe('config editing model (task 70)', () => {
     expect(parseValue('null', 'x')).toEqual({ ok: true, value: null });
     expect(parseValue('2.5', null)).toEqual({ ok: true, value: 2.5 });
     expect(parseValue('Europe/Lisbon', null)).toEqual({ ok: true, value: 'Europe/Lisbon' });
+    expect(parseValue('  ', null).ok).toBe(false); // an unset key needs a value (task 342)
     expect(parseValue('["deploy"]', ['a'])).toEqual({ ok: true, value: ['deploy'] });
     expect(parseValue('{"a":1}', ['a']).ok).toBe(false);
     expect(parseValue('[1', ['a']).ok).toBe(false);
+  });
+
+  it('an unset key starts empty in the editor, not with the literal null (task 342)', () => {
+    expect(editText(null)).toBe('');
+    expect(editText(5)).toBe('5');
+  });
+
+  it('maps validation details of a failed save to config paths (task 342)', () => {
+    const errors = configFieldErrors([
+      { path: 'body.modes.dev.max_run_minutes', message: 'Too small: expected number to be >0' },
+      { path: 'body.modes.dev.max_run_minutes', message: 'second' },
+      { nope: 1 },
+    ]);
+    expect([...errors]).toEqual([['modes.dev.max_run_minutes', 'Too small: expected number to be >0']]);
+    expect(configFieldErrors(undefined).size).toBe(0);
   });
 
   it('builds one merge patch: nested sets and resets as null', () => {

@@ -10,7 +10,7 @@ export const STATUS_GROUPS = [
   { key: 'active', label: 'Active', statuses: ['queued', 'starting', 'running'] },
   { key: 'succeeded', label: 'Succeeded', statuses: ['succeeded'] },
   { key: 'failed', label: 'Failed', statuses: ['failed', 'lost'] },
-  { key: 'other', label: 'Stopped', statuses: ['stopped', 'yielded', 'limited'] },
+  { key: 'stopped', label: 'Stopped', statuses: ['stopped', 'yielded', 'limited'] },
 ] as const;
 export type StatusGroup = (typeof STATUS_GROUPS)[number]['key'];
 
@@ -27,7 +27,9 @@ export interface RunFilter {
 export const LIVE_STATUSES: ReadonlySet<string> = new Set(['queued', 'starting', 'running']);
 
 export function parseRunFilter(params: URLSearchParams): RunFilter {
-  const g = params.get('status');
+  // `other` was the Stopped group's old URL value (kept for saved links, task 342).
+  const raw = params.get('status');
+  const g = raw === 'other' ? 'stopped' : raw;
   const m = params.get('mode');
   return {
     group: STATUS_GROUPS.some((s) => s.key === g) ? (g as StatusGroup) : 'all',

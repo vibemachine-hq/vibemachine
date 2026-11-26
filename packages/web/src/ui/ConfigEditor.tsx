@@ -14,6 +14,7 @@ import {
   editText,
   isReadOnly,
   parseValue,
+  configFieldErrors,
   showValue,
   type ConfigLayer,
   type ConfigRow,
@@ -83,6 +84,7 @@ export function ConfigTable({
   onSelect,
   onEdit,
   onUndo,
+  errors,
 }: {
   rows: readonly ConfigRow[];
   /** The layer this page edits. */
@@ -92,6 +94,7 @@ export function ConfigTable({
   onSelect: (path: string) => void;
   onEdit: (path: string, edit: PendingEdit) => void;
   onUndo: (path: string) => void;
+  errors?: ReadonlyMap<string, string>;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   if (rows.length === 0) return <p className="px-4 py-3 text-[13px] text-tx3">No keys in this section.</p>;
@@ -103,6 +106,7 @@ export function ConfigTable({
           row={r}
           layer={layer}
           edit={pending.get(r.path)}
+          error={pending.has(r.path) ? errors?.get(r.path) : undefined}
           selected={selected === r.path}
           editing={editing === r.path}
           onSelect={() => onSelect(r.path)}
@@ -125,6 +129,7 @@ function ConfigRowView({
   row,
   layer,
   edit,
+  error,
   selected,
   editing,
   onSelect,
@@ -135,6 +140,7 @@ function ConfigRowView({
   row: ConfigRow;
   layer: 'global' | 'project';
   edit: PendingEdit | undefined;
+  error?: string | undefined;
   selected: boolean;
   editing: boolean;
   onSelect: () => void;
@@ -191,6 +197,7 @@ function ConfigRowView({
           )}
         </span>
       </div>
+      {error ? <p className="text-[12px] text-red">{error}</p> : null}
       {editing ? <ValueEditor row={row} onDone={onDone} /> : null}
     </li>
   );
@@ -324,12 +331,20 @@ export interface ConfigEditing {
   submit: () => void;
   saving: boolean;
   error: string | null;
+  /** Server-side errors of the last save by config path (shown on the rows). */
+  fieldErrors: ReadonlyMap<string, string>;
 }
 
+const NO_FIELD_ERRORS: ReadonlyMap<string, string> = new Map();
+
 function saveError(err: unknown): string {
-  return err instanceof ApiError && err.code === 'version_conflict'
-    ? 'The config changed meanwhile — reloaded; check your edits and save again.'
-    : errorMessage(err);
+  if (err instanceof ApiError && err.code === 'version_conflict') {
+    return 'The config changed meanwhile — reloaded; check your edits and save again.';
+  }
+  const fields = err instanceof ApiError ? configFieldErrors(err.details) : NO_FIELD_ERRORS;
+  if (fields.size === 0) return errorMessage(err);
+  const [path, message] = [...fields][0]!;
+  return `${path}: ${message}${fields.size > 1 ? ` (+${fields.size - 1} more)` : ''}`;
 }
 
 /** Pending edits of one config layer and their save (one merge patch with If-Match on the document's version). */
@@ -366,6 +381,7 @@ export function useConfigEditing(
     submit: () => doc && save.mutate({ body: buildPatch(pending), version: doc.version }),
     saving: save.isPending,
     error: save.error ? saveError(save.error) : null,
+    fieldErrors: save.error instanceof ApiError ? configFieldErrors(save.error.details) : NO_FIELD_ERRORS,
   };
 }
 
@@ -400,6 +416,7 @@ export function ConfigSectionPanel({
           onSelect={editing.select}
           onEdit={editing.edit}
           onUndo={editing.undo}
+          errors={editing.fieldErrors}
         />
       </Card>
       <Card className="sticky top-0 max-lg:static">

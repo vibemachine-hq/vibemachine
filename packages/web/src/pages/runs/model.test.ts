@@ -5,6 +5,7 @@ describe('runs list model (task 66)', () => {
   it('parses filters from the URL, ignoring unknown values', () => {
     expect(parseRunFilter(new URLSearchParams('status=failed&mode=test'))).toEqual({ group: 'failed', mode: 'test' });
     expect(parseRunFilter(new URLSearchParams('status=x&mode=y'))).toEqual({ group: 'all', mode: null });
+    expect(parseRunFilter(new URLSearchParams('status=other')).group).toBe('stopped'); // old links (task 342)
   });
 
   it('builds the list query: project, status any-of, mode, cursor', () => {
@@ -15,7 +16,7 @@ describe('runs list model (task 66)', () => {
       filter: { status: 'queued,starting,running', mode: 'dev' },
       cursor: 'c1',
     });
-    expect(runListQuery('P', { group: 'other', mode: null }).filter).toEqual({ status: 'stopped,yielded,limited' });
+    expect(runListQuery('P', { group: 'stopped', mode: null }).filter).toEqual({ status: 'stopped,yielded,limited' });
   });
 
   it('short labels and durations', () => {

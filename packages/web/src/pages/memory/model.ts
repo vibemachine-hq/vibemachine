@@ -9,7 +9,7 @@ export const KIND_CHIPS = [
   { kind: 'state', label: 'State' },
   { kind: 'decision', label: 'Decisions' },
   { kind: 'fact', label: 'Facts' },
-  { kind: 'run_summary', label: 'Run summaries' },
+  { kind: 'run_summary', label: 'Summaries' },
   { kind: 'note', label: 'Notes' },
 ] as const;
 export type MemoryKindKey = 'state' | 'decision' | 'fact' | 'run_summary' | 'note';

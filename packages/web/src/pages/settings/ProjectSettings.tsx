@@ -145,7 +145,7 @@ function General({ project, doc }: { project: Project; doc: ConfigDocument | und
         <CardHeader title="Project overrides" right={<span className="font-mono">{overrides.length}</span>} />
         {overrides.length === 0 ? (
           <p className="px-4 py-3 text-[13px] text-tx3">
-            None — this project uses the global config. Override keys in the sections on the left.
+            None — this project uses the global config. Override keys in the other sections.
           </p>
         ) : (
           <ul className="flex flex-col gap-1 px-4 py-3">

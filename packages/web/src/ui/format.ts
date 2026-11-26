@@ -48,3 +48,26 @@ export function actorLabel(actor: string): string {
   if (actor.startsWith('node:')) return 'node';
   return actor;
 }
+
+const ISO_TIME = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})\b/g;
+const FIELD_LIST = /\(([a-z][a-z0-9]*(?:_[a-z0-9]+)*(?:, [a-z][a-z0-9]*(?:_[a-z0-9]+)*)*)\)$/;
+
+/**
+ * Activity summaries as people read them (task 342): ISO timestamps become `Thu 26 Nov 20:03` in the browser's zone,
+ * a trailing list of changed field names `(milestone_id, due_at)` becomes `(milestone, due at)`.
+ */
+export function readableSummary(summary: string): string {
+  return summary
+    .replace(ISO_TIME, (iso) => {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return iso;
+      const day = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+      return `${day} ${clock(iso)}`;
+    })
+    .replace(FIELD_LIST, (_, list: string) => {
+      const names = list
+        .split(', ')
+        .map((f) => f.replace(/_ids?$/, (m) => (m === '_ids' ? 's' : '')).replace(/_/g, ' '));
+      return `(${names.join(', ')})`;
+    });
+}

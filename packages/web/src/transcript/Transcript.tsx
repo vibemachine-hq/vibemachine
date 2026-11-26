@@ -20,7 +20,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type R
 import { api, errorMessage } from '../lib/api.js';
 import { useEventListener } from '../lib/events.js';
 import { ago, clock, tokens, usd } from '../ui/format.js';
-import { Chip, Pill } from '../ui/kit.js';
+import { Chip, Pill, SCROLL_FADE } from '../ui/kit.js';
 import { looksLikeDiff, parseUnified, type DiffFile } from './diff.js';
 import { CodeLine, langOf } from './highlight.js';
 import { TranscriptLoader, type FetchPage, type TranscriptSnapshot } from './loader.js';
@@ -192,7 +192,7 @@ export function TranscriptView({
   return (
     <section aria-label="Transcript" className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="flex min-w-0 gap-1.5 overflow-x-auto max-md:-mx-3 max-md:px-3">
+        <div className={`flex min-w-0 gap-1.5 overflow-x-auto max-md:-mx-3 max-md:px-3 ${SCROLL_FADE}`}>
           {FILTERS.map((f) => (
             <Chip key={f.id} active={filter === f.id} onClick={() => setFilter(f.id)} count={counts[f.id]}>
               {f.label}
@@ -205,7 +205,8 @@ export function TranscriptView({
               <span className="size-1.5 animate-pulse rounded-full bg-green" aria-hidden="true" /> live
             </span>
           ) : null}
-          <span>{`${stats.messages} msg · ${stats.tools} tools`}</span>
+          {/* Same counts as the filter chips, so "Messages 2" never sits beside "1 msg" (task 342). */}
+          <span>{`${counts.messages} msg · ${counts.tools} tools`}</span>
           <span title="input / output tokens (cache read + write)">
             {`${tokens(stats.input)} in · ${tokens(stats.output)} out · ${tokens(stats.cache)} cache`}
           </span>

@@ -8,7 +8,7 @@ import type { ActivityEvent, Project } from '@vibem/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
-import { actorLabel, clock, dayLabel } from '../ui/format.js';
+import { actorLabel, clock, dayLabel, readableSummary } from '../ui/format.js';
 import { Card, CardHeader, Chip, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
 import { useProjectMap, useProjects } from '../ui/projects.js';
 
@@ -210,7 +210,7 @@ export function ActivityRow({
         className="min-w-0 flex-1 [overflow-wrap:anywhere] whitespace-pre-wrap"
         style={danger ? { color: toneVar('red') } : undefined}
       >
-        {ev.summary}
+        {readableSummary(ev.summary)}
       </p>
       <div className="flex min-w-0 items-center gap-3 text-[12px] @3xl:w-[160px] @3xl:shrink-0 @3xl:justify-end">
         <span className="truncate font-mono text-tx3" title={ev.actor}>

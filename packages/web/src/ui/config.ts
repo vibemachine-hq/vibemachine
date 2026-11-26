@@ -93,6 +93,7 @@ export function showValue(v: unknown): string {
 /** Text in the override editor for a value (strings bare, arrays/objects pretty JSON). */
 export function editText(v: unknown): string {
   if (typeof v === 'string') return v;
+  if (v === null || v === undefined) return ''; // an unset key starts empty, not with the literal `null` (task 342)
   if (v !== null && typeof v === 'object') return JSON.stringify(v, null, 2);
   return JSON.stringify(v);
 }
@@ -117,6 +118,7 @@ export function parseValue(text: string, current: unknown): Parsed {
   }
   if (typeof current === 'string') return { ok: true, value: text };
   if (current === null) {
+    if (t === '') return { ok: false, error: 'a value (or null)' };
     try {
       return { ok: true, value: JSON.parse(t) };
     } catch {
@@ -151,4 +153,21 @@ export function buildPatch(pending: ReadonlyMap<string, PendingEdit>): Record<st
     node[parts[parts.length - 1]!] = edit.kind === 'reset' ? null : edit.value;
   }
   return patch;
+}
+
+/**
+ * Field errors of a failed config save, keyed by config path: the master's `validation_failed` details carry
+ * `{path: 'body.<config path>', message}` (task 342).
+ */
+export function configFieldErrors(details: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!Array.isArray(details)) return out;
+  for (const d of details as unknown[]) {
+    if (!d || typeof d !== 'object') continue;
+    const { path, message } = d as { path?: unknown; message?: unknown };
+    if (typeof path !== 'string' || typeof message !== 'string') continue;
+    const key = path.replace(/^body\.?/, '');
+    if (!out.has(key)) out.set(key, message);
+  }
+  return out;
 }

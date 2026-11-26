@@ -13,7 +13,7 @@ import { useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { ago } from '../../ui/format.js';
-import { Card, Chip, EmptyState, Note, Pill } from '../../ui/kit.js';
+import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { TaskChip } from '../runs/RunPage.js';
 import {
@@ -96,7 +96,7 @@ export function MemoryPage({ project }: { project: Project }) {
             className="h-9 w-full rounded-md border border-bd bg-s1 pr-2.5 pl-8 text-[13px] text-tx placeholder:text-tx3 max-md:h-11"
           />
         </label>
-        <div className="flex flex-wrap gap-1.5 pb-0.5 max-md:flex-nowrap max-md:overflow-x-auto">
+        <div className={`flex flex-wrap gap-1.5 pb-0.5 max-md:flex-nowrap max-md:overflow-x-auto ${SCROLL_FADE}`}>
           {KIND_CHIPS.map((c) => (
             <Chip key={c.label} active={filter.kind === c.kind} onClick={() => set('kind', c.kind)}>
               {c.label}

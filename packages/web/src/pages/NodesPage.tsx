@@ -571,6 +571,8 @@ function ResourceStack({ row }: { row: StackRow }) {
 
 function ResourcesCard({ node }: { node: Node }) {
   const rows = resourceRows(node);
+  // The live "used" share of an unreachable node is an old heartbeat: greyed like the meters (task 342).
+  const stale = nodeState(node) === 'unreachable';
   const cols: [string, (r: StackRow) => number | null][] = [
     ['Total', (r) => r.total],
     ['Reserve', (r) => r.reserve],
@@ -598,7 +600,9 @@ function ResourcesCard({ node }: { node: Node }) {
               <span className="font-[650]">{r.label}</span>
               {r.key === 'disk' && !node.effective_resources.disk.accepting_runs && <Pill tone="red">no new runs</Pill>}
             </div>
-            <ResourceStack row={r} />
+            <div className={stale ? 'opacity-45 grayscale' : undefined} title={stale ? 'last heartbeat' : undefined}>
+              <ResourceStack row={r} />
+            </div>
             <dl className="mt-1.5 grid grid-cols-6 gap-2 text-[12px] max-md:grid-cols-3">
               {cols.map(([label, get]) => (
                 <div key={label} className="min-w-0">

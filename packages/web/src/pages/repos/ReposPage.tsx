@@ -217,13 +217,28 @@ function RepoCard({
 const input =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
 
-function Labeled({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+/**
+ * A field with its label and hint. `group` renders a plain block for controls that carry their own accessible name
+ * (radio groups): wrapped in a `<label>`, every radio would be named "Role Role <hint> workspace" (task 342).
+ */
+function Labeled({
+  label,
+  hint,
+  group = false,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  group?: boolean;
+  children: ReactNode;
+}) {
+  const Tag = group ? 'div' : 'label';
   return (
-    <label className="flex min-w-0 flex-col gap-1">
+    <Tag className="flex min-w-0 flex-col gap-1">
       <span className="text-[12px] text-tx3">{label}</span>
       {children}
       {hint ? <span className="text-[11px] text-tx3">{hint}</span> : null}
-    </label>
+    </Tag>
   );
 }
 
@@ -284,7 +299,7 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
                 className={input}
               />
             </Labeled>
-            <Labeled label="Role" hint={REPO_ROLE_HINT[form.role]}>
+            <Labeled label="Role" hint={REPO_ROLE_HINT[form.role]} group>
               <Segmented
                 label="Role"
                 value={form.role}
@@ -331,7 +346,7 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
             aria-label="Path"
             value={form.path}
             onChange={(e) => set('path', e.target.value)}
-            placeholder={form.role === 'workspace' ? '.' : 'repos/<name>'}
+            placeholder={form.name || '<name>' /* the master defaults the path to the repo name */}
             className={`${input} font-mono`}
           />
         </Labeled>

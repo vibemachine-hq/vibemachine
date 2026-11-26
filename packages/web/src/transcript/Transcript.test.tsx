@@ -25,7 +25,8 @@ describe('transcript view (task 65)', () => {
     expect(html).toContain('pineapple');
     expect(html).toContain('turn finished');
     expect(html).toContain('claude-haiku-5-5');
-    expect(html).toMatch(/1 msg · 1 tools/);
+    // The summary counts match the filter chips (the finished turn counts as a message, task 342).
+    expect(html).toMatch(/2 msg · 1 tools/);
   });
 
   it('expanded Claude tool row shows the result output', () => {

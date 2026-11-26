@@ -143,9 +143,16 @@ function TurnOnDialog({
         </>
       }
     >
-      <div className="flex flex-col gap-3">
+      {/* A form so the password field has one (Chrome warns otherwise) and Enter confirms (task 342). */}
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (password && !pending) onConfirm(password, dur === 'off' ? null : Number(dur));
+        }}
+      >
         <p className="text-red">{warning}</p>
-        <label className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1">
           <span className="text-[12px] text-tx3">Turn off automatically after</span>
           <Segmented
             label="Duration"
@@ -154,7 +161,7 @@ function TurnOnDialog({
             labels={DURATION_LABELS}
             onChange={(v) => setDur(v)}
           />
-        </label>
+        </div>
         <label className="flex flex-col gap-1">
           <span className="text-[12px] text-tx3">Owner password</span>
           <input
@@ -166,7 +173,7 @@ function TurnOnDialog({
           />
         </label>
         {error ? <p className="text-red">{error}</p> : null}
-      </div>
+      </form>
     </Dialog>
   );
 }

@@ -437,7 +437,7 @@ function NodesCard({ nodes, loading, error }: { nodes: Node[] | undefined; loadi
               const hb = n.last_heartbeat;
               const ram = hb?.ram;
               const usedMb = ram ? ram.total_mb - ram.free_mb : 0;
-              const stale = !hb?.at || Date.now() - Date.parse(hb.at) > 120_000;
+              const stale = !nodeReports(n); // also a node the master marked unreachable (task 342)
               return (
                 <li key={n.id} className="px-4 py-3">
                   <div className="mb-2 flex min-w-0 items-center gap-2">

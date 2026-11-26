@@ -238,3 +238,8 @@ export function Chip({
     </button>
   );
 }
+
+/**
+ * Fades the right edge of a horizontally scrolling chip row on phones, a cue that more chips follow (task 342).
+ */
+export const SCROLL_FADE = 'max-md:[mask-image:linear-gradient(to_right,#000_85%,transparent)]';
