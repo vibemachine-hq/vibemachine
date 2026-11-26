@@ -21,10 +21,27 @@ beforeAll(async () => {
   upstreamPort = await freeTestPort();
   upstream = createServer((req, res) => res.end(`upstream ${req.method} ${req.url}`));
   await new Promise<void>((r) => upstream.listen(upstreamPort, '127.0.0.1', r));
-  proxyPort = await freeTestPort(upstreamPort + 1);
-  forwardPort = await freeTestPort(proxyPort + 1);
   dir = mkdtempSync(join(tmpdir(), 'vibem-egress-'));
   writeFileSync(join(dir, 'proxy.mjs'), EGRESS_PROXY_SCRIPT);
+  // freeTestPort only probes: a parallel test file can take the port before the child binds it (EADDRINUSE → exit
+  // 1), so a start that fails before "ready" is retried on fresh ports.
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    // Start points inside 3101–3117 (an explicit start does not wrap around), shifted per attempt.
+    proxyPort = await freeTestPort(3101 + ((upstreamPort - 3101 + 1 + attempt * 5) % 16));
+    forwardPort = await freeTestPort(proxyPort + 1);
+    try {
+      await startProxy();
+      return;
+    } catch (err) {
+      lastError = err;
+      logs.length = 0;
+    }
+  }
+  throw lastError;
+});
+
+function startProxy(): Promise<void> {
   child = spawn(process.execPath, [join(dir, 'proxy.mjs')], {
     env: {
       PATH: process.env.PATH,
@@ -34,14 +51,14 @@ beforeAll(async () => {
     },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
-  await new Promise<void>((resolve, reject) => {
+  return new Promise<void>((resolve, reject) => {
     child.stdout!.on('data', (c: Buffer) => {
       logs.push(...c.toString().split('\n').filter(Boolean));
       if (logs.some((l) => l.includes('"kind":"ready"'))) resolve();
     });
     child.on('exit', (code) => reject(new Error(`proxy exited ${code}`)));
   });
-});
+}
 
 afterAll(async () => {
   child?.kill('SIGTERM');
