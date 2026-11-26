@@ -5,6 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
+import { GIT_PROVIDER_KEY, KNOWN_HOSTS_KEY } from './GitSettings.js';
 import { GLOBAL_CONFIG_KEY, GlobalSettings, SECRETS_KEY, TOKENS_KEY } from './GlobalSettings.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -60,6 +61,34 @@ function render(path: string) {
   c.setQueryData(TOKENS_KEY, tokens);
   c.setQueryData(PROJECTS_KEY, [{ id: P, slug: 'shop', name: 'Shop' } as Project]);
   c.setQueryData(['config', 'danger'], { active: [], warning: 'Dangerous: careful.' });
+  c.setQueryData(GIT_PROVIDER_KEY, {
+    kind: 'builtin',
+    ok: true,
+    url: 'http://10.0.1.140:3100/git',
+    owner: null,
+    version: null,
+    error: null,
+    capabilities: {
+      repos: true,
+      scoped_tokens: true,
+      pull_requests: false,
+      branch_protection: true,
+      merge: true,
+      push_events: true,
+    },
+    poll_minutes: 5,
+  });
+  c.setQueryData(KNOWN_HOSTS_KEY, [
+    {
+      host: 'gitea.example.com:2222',
+      keys: ['ssh-ed25519 AAA'],
+      fingerprints: ['SHA256:old'],
+      pending_keys: ['ssh-ed25519 BBB'],
+      pending_fingerprints: ['SHA256:new'],
+      pinned_at: new Date().toISOString(),
+      changed_at: new Date().toISOString(),
+    },
+  ]);
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location={path}>
@@ -88,6 +117,21 @@ describe('global settings (task 326)', () => {
     expect(html).not.toContain('all projects');
     expect(html).toContain('>shop</span>');
     expect(html).toContain('type="password"');
+  });
+
+  it('git: provider with capability badges, remote test, pinned hosts with a pending key (task 324)', () => {
+    const html = render('/settings?section=git');
+    expect(html).toContain('Built-in git (hosted by the master)');
+    expect(html).toContain('aria-label="Capabilities"');
+    expect(html).toContain('Pull requests<span class="sr-only">(no)</span>');
+    expect(html).toContain('Scoped tokens<span class="sr-only">(yes)</span>');
+    expect(html).toContain('aria-label="Remote URL"');
+    expect(html).toContain('Test connection');
+    expect(html).toContain('gitea.example.com:2222');
+    expect(html).toContain('key changed');
+    expect(html).toContain('Accept new key');
+    expect(html).toContain('new: SHA256:new');
+    expect(html).toContain('Global overrides apply to every project'); // the config rows stay below
   });
 
   it('API tokens: owner and controller tokens, system tokens hidden', () => {

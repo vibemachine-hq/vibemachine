@@ -53,3 +53,41 @@ export function repoBody(f: RepoForm, r: Repo | null): Record<string, unknown> {
   if (f.readonly !== r.readonly) out['readonly'] = f.readonly;
   return out;
 }
+
+/** Where a repo lives and what that means (task 324): hosted by the master's provider, or a generic remote. */
+export interface RepoHosting {
+  label: string;
+  /** Features the repo gets, for the card's tooltip. */
+  features: string;
+  generic: boolean;
+}
+
+export function repoHosting(
+  r: Pick<Repo, 'remote' | 'credential'>,
+  provider: { kind: string; url: string | null; poll_minutes: number } | undefined,
+): RepoHosting {
+  if (!r.remote)
+    return { label: 'local only', features: 'No remote: runs cannot start until it has one.', generic: false };
+  const ssh = /^(ssh:\/\/|[\w.-]+@[\w.-]+:)/.test(r.remote);
+  const polled = provider && provider.poll_minutes > 0 ? `polled every ${provider.poll_minutes} min` : 'not polled';
+  const hosted =
+    !ssh &&
+    !r.credential &&
+    !!provider &&
+    provider.kind !== 'none' &&
+    (r.remote.startsWith('gitea:') ||
+      (provider.url !== null && r.remote.startsWith(provider.url.replace(/\/+$/, ''))) ||
+      (provider.kind === 'builtin' && /\/git\/[^/]+\.git$/.test(r.remote)));
+  if (hosted && provider) {
+    return {
+      label: provider.kind,
+      features: 'Hosted by the git provider: scoped run tokens, protected branches, merges on the provider.',
+      generic: false,
+    };
+  }
+  return {
+    label: ssh ? 'generic · ssh' : 'generic',
+    features: `Generic remote: ${ssh ? 'deploy key' : r.credential ? `credential ${r.credential}` : 'anonymous'}, ${polled}, merged by the node, no pull requests.`,
+    generic: true,
+  };
+}

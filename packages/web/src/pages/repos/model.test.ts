@@ -1,6 +1,6 @@
 import type { Repo } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { repoBody, repoForm } from './model.js';
+import { repoBody, repoForm, repoHosting } from './model.js';
 
 const repo = {
   id: 'R1',
@@ -38,5 +38,26 @@ describe('repo form (task 339)', () => {
       merge_to: 'develop',
       credential: null,
     });
+  });
+});
+
+describe('repoHosting (task 324)', () => {
+  const builtin = { kind: 'builtin', url: 'http://10.0.0.2:3100/git', poll_minutes: 5 };
+  it('tells provider-hosted repos from generic remotes', () => {
+    expect(
+      repoHosting({ remote: 'http://10.0.0.2:3100/git/shop-workspace.git', credential: null }, builtin),
+    ).toMatchObject({
+      label: 'builtin',
+      generic: false,
+    });
+    const gh = repoHosting({ remote: 'https://github.com/o/r.git', credential: 'GH_BOT' }, builtin);
+    expect(gh).toMatchObject({ label: 'generic', generic: true });
+    expect(gh.features).toContain('credential GH_BOT');
+    expect(gh.features).toContain('polled every 5 min');
+    expect(repoHosting({ remote: 'git@github.com:o/r.git', credential: null }, builtin).label).toBe('generic · ssh');
+    expect(repoHosting({ remote: 'gitea:me/app', credential: null }, { ...builtin, kind: 'gitea' }).label).toBe(
+      'gitea',
+    );
+    expect(repoHosting({ remote: '', credential: null }, builtin).label).toBe('local only');
   });
 });

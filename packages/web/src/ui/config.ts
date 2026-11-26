@@ -53,7 +53,7 @@ export const GLOBAL_CONFIG_SECTIONS: readonly ConfigSection[] = [
     label: 'Network & security',
     prefixes: ['network', 'run_as', 'docker_in_run', 'gates', 'gate_hooks', 'packages', 'tools', 'preview'],
   },
-  { key: 'git', label: 'Git provider', prefixes: ['git'] },
+  { key: 'git', label: 'Git', prefixes: ['git'] },
   { key: 'other', label: 'Other', prefixes: null },
 ];
 

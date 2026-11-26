@@ -1,6 +1,6 @@
 /**
  * Settings (task 326, DESIGN §5 `GlobalSettings`): `SettingsSubNav` with the global config sections (General, Models
- * & policy, Limits & budgets, Notifications, Network & security, Git provider, Other — table with provenance,
+ * & policy, Limits & budgets, Notifications, Network & security, Git (provider, remote test, SSH host keys), Other — table with provenance,
  * Override/Reset, explain, sticky Save), MCP and Prompt builder (their own tasks), Secrets (names only; values are
  * write-only, set from a password field), API tokens (create shows the secret once, revoke) and the Danger zone.
  */
@@ -18,6 +18,7 @@ import { ago } from '../../ui/format.js';
 import { useProjects } from '../../ui/projects.js';
 import { Card, CardHeader, EmptyState, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
+import { GitSettings } from './GitSettings.js';
 
 export const GLOBAL_CONFIG_KEY = ['config', 'global', 'explain'] as const;
 export const SECRETS_KEY = ['secrets', 'list'] as const;
@@ -45,7 +46,6 @@ const NAV: { key: SectionKey; label: string }[] = [
 
 const HINTS: Partial<Record<SectionKey, string>> = {
   security: 'Trusted networks and proxies are set on the master (VIBEM_TRUSTED_CIDRS / VIBEM_TRUSTED_PROXIES).',
-  git: 'The provider itself is chosen on the master (VIBEM_GIT_PROVIDER, VIBEM_GITEA_URL).',
 };
 
 export function useGlobalConfigExplain() {
@@ -99,6 +99,7 @@ export function GlobalSettings() {
           ) : (
             <>
               {HINTS[section] ? <Note>{HINTS[section]}</Note> : null}
+              {section === 'git' ? <GitSettings /> : null}
               <ConfigSectionPanel
                 title={cfgSection.label}
                 hint="Global overrides apply to every project"

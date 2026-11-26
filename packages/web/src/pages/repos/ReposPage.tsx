@@ -14,7 +14,8 @@ import { ago } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
-import { repoBody, repoForm, REPO_ROLE_HINT, type RepoForm } from './model.js';
+import { useGitProvider } from '../settings/GitSettings.js';
+import { repoBody, repoForm, repoHosting, REPO_ROLE_HINT, type RepoForm } from './model.js';
 
 export const reposKey = (projectId: string) => ['repos', 'list', projectId] as const;
 export const deployKeyKey = (projectId: string) => ['repos', 'deploy-key', projectId] as const;
@@ -123,6 +124,8 @@ function RepoCard({
   onEdit: () => void;
   onRemove: () => void;
 }) {
+  const provider = useGitProvider();
+  const hosting = repoHosting(r, provider.data);
   const push = useMutation({
     mutationFn: (mirror: string) =>
       api.ops.pushRepoMirror({ params: { id: project.id, repo: r.id, mirror }, body: {} }),
@@ -135,6 +138,9 @@ function RepoCard({
             <span className="truncate">{r.name}</span>
             <Pill tone={ROLE_TONE[r.role]}>{r.role}</Pill>
             {r.readonly ? <Pill tone="tx3">read-only</Pill> : null}
+            <Pill tone={hosting.generic ? 'tx2' : 'teal'} title={hosting.features}>
+              {hosting.label}
+            </Pill>
           </span>
         }
         right={
