@@ -29,10 +29,6 @@ export function InboxPage() {
   return <Empty title="Agents need nothing from you right now">Questions, approvals and limits show up here.</Empty>;
 }
 
-export function ActivityPage() {
-  return <Empty title="No activity yet">Every change by you, controllers and runs is listed here, newest first.</Empty>;
-}
-
 export function ProjectsPage() {
   return (
     <Empty title="No projects on this page yet">

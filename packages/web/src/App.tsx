@@ -9,7 +9,6 @@ import { EventsProvider } from './lib/events.js';
 import { ApiError } from './lib/api.js';
 import {
   AccountsPage,
-  ActivityPage,
   ControllerPage,
   InboxPage,
   JobsPage,
@@ -21,6 +20,7 @@ import {
   SearchPage,
   SettingsPage,
 } from './pages/Pages.js';
+import { ActivityPage } from './pages/ActivityPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
 import { Shell } from './shell/Shell.js';
 

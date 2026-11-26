@@ -12,6 +12,7 @@ import { ChevronRight, Cpu, GitCommitHorizontal, Wrench } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
+import { ActivityFeed } from './ActivityPage.js';
 import { ago, tokens, usd } from '../ui/format.js';
 import {
   Card,
@@ -104,7 +105,7 @@ function useDashboard() {
   return { runs, inbox, nodes, accounts, usage, doneToday, config };
 }
 
-export function DashboardPage({ activity }: { activity?: ReactNode }) {
+export function DashboardPage() {
   const d = useDashboard();
   const projects = useProjectMap();
   const active = (d.runs.data ?? []).filter((r) => ACTIVE_RUN.has(r.status));
@@ -161,7 +162,17 @@ export function DashboardPage({ activity }: { activity?: ReactNode }) {
             {nodes}
             {accounts}
           </div>
-          {activity ?? null}
+          <Card>
+            <CardHeader
+              title="Recent activity"
+              right={
+                <Link to="/activity" className="hover:underline">
+                  all
+                </Link>
+              }
+            />
+            <ActivityFeed compact />
+          </Card>
         </div>
         <div className="flex min-w-0 flex-col gap-4 max-lg:hidden">
           {needs}
