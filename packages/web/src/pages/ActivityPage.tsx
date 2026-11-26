@@ -178,25 +178,32 @@ export function ActivityRow({
   const link = activityLink(ev, project?.slug);
   return (
     <li
-      className="flex min-w-0 flex-col gap-1 border-b border-bd px-4 py-2 text-[13px] last:border-b-0 md:flex-row md:items-center md:gap-3"
+      className="flex min-w-0 flex-col gap-1 border-b border-bd px-4 py-2 text-[13px] last:border-b-0 @3xl:flex-row @3xl:items-center @3xl:gap-3"
       data-type={ev.type}
       data-danger={danger ? 'true' : undefined}
     >
-      <div className="flex min-w-0 items-center gap-2 md:shrink-0">
+      <div className="flex min-w-0 items-center gap-2 @3xl:shrink-0">
         <time dateTime={ev.ts} title={ev.ts} className="w-11 shrink-0 font-mono text-[12px] text-tx3">
           {clock(ev.ts)}
         </time>
         <span aria-hidden className="size-2.5 shrink-0 rounded-[3px]" style={{ background: toneVar(tone) }} />
-        <Pill tone={danger ? 'red' : 'gray'} mono>
-          {ev.type}
-        </Pill>
-        {showProject && project ? (
-          <Link
-            to={`/projects/${encodeURIComponent(project.slug)}`}
-            className="min-w-0 truncate text-[12px] text-tx2 hover:underline md:w-28"
-          >
-            {project.name}
-          </Link>
+        <span className="flex shrink-0 @3xl:w-[128px]">
+          <Pill tone={danger ? 'red' : 'gray'} mono title={ev.type}>
+            <span className="max-w-[124px] truncate">{ev.type}</span>
+          </Pill>
+        </span>
+        {showProject ? (
+          project ? (
+            <Link
+              to={`/projects/${encodeURIComponent(project.slug)}`}
+              title={project.name}
+              className="min-w-0 truncate text-[12px] text-tx2 hover:underline @3xl:w-28 @3xl:shrink-0"
+            >
+              {project.name}
+            </Link>
+          ) : (
+            <span className="text-[12px] text-tx3 @max-3xl:hidden @3xl:w-28 @3xl:shrink-0">global</span>
+          )
         ) : null}
       </div>
       <p
@@ -205,7 +212,7 @@ export function ActivityRow({
       >
         {ev.summary}
       </p>
-      <div className="flex min-w-0 items-center gap-3 text-[12px] md:shrink-0">
+      <div className="flex min-w-0 items-center gap-3 text-[12px] @3xl:w-[160px] @3xl:shrink-0 @3xl:justify-end">
         <span className="truncate font-mono text-tx3" title={ev.actor}>
           {actorLabel(ev.actor)}
         </span>
@@ -255,7 +262,7 @@ export function ActivityFeed({ projectId, limit, compact = false, types }: Activ
           <h3 className="border-b border-bd bg-s2 px-4 py-1 text-[11px] font-semibold tracking-wide text-tx3 uppercase">
             {g.day}
           </h3>
-          <ul className="min-w-0">
+          <ul className="@container min-w-0">
             {g.items.map((ev) => (
               <ActivityRow
                 key={ev.id}

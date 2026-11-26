@@ -1,0 +1,173 @@
+#!/usr/bin/env node
+// Seeds a throwaway master database with demo data for UI checks (browser screenshots, task 73 e2e): projects (one
+// with a long Cyrillic name), tasks, open inbox items of every kind, active and finished runs with usage, a node with
+// a fresh heartbeat, accounts and activity. Uses the built master (`pnpm build` first). Never point it at a real
+// instance's database.
+//
+//   node scripts/seed-ui.mjs <data-dir>        (creates <data-dir>/vibemachine.db, then start the master on it)
+import { mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { createMasterDatabase } from '../packages/master/dist/db/index.js';
+
+const dir = process.argv[2];
+if (!dir) {
+  console.error('usage: node scripts/seed-ui.mjs <data-dir>');
+  process.exit(2);
+}
+mkdirSync(resolve(dir), { recursive: true });
+const db = createMasterDatabase({ path: join(resolve(dir), 'vibemachine.db') });
+const r = db.repos;
+const now = Date.now();
+const iso = (minAgo) => new Date(now - minAgo * 60_000).toISOString();
+
+const shop = r.projects.create({ slug: 'shop', name: 'Shop' });
+const music = r.projects.create({ slug: 'sync-music', name: 'Sync Music' });
+const long = r.projects.create({
+  slug: 'kvartyrna-bukhhalteriia',
+  name: 'Квартирна бухгалтерія — облік комунальних платежів і лічильників',
+});
+
+const node = r.nodes.create({ name: 'pi5-master', arch: 'arm64', vibem_version: '0.4.0' });
+r.nodes.update(node.id, {
+  last_heartbeat: {
+    at: new Date(now - 5000).toISOString(),
+    cpu: 43,
+    cpus: 4,
+    ram: { total_mb: 8064, free_mb: 3500 },
+    disk: { total_mb: 480_000, free_mb: 300_000 },
+    temperature: 64.2,
+    throttling: '0x0',
+    running_runs: [],
+  },
+});
+const claude = r.accounts.create({ provider: 'claude', name: 'claude-max', kind: 'subscription', priority: 0 });
+const codex = r.accounts.create({
+  provider: 'codex',
+  name: 'codex-pi',
+  kind: 'subscription',
+  priority: 1,
+  state: 'limited',
+});
+const win = (start, input, runs) => ({
+  window_start: iso(start),
+  input,
+  output: Math.round(input / 5),
+  cache_read: input * 2,
+  cache_write: 0,
+  cost_usd: input / 40_000,
+  runs,
+});
+r.accounts.update(claude.id, { usage_windows: { five_hour: win(120, 160_000, 3), weekly: win(3000, 900_000, 21) } });
+r.accounts.update(codex.id, {
+  limited_until: new Date(now + 70 * 60_000).toISOString(),
+  usage_windows: { five_hour: win(200, 240_000, 5), weekly: win(3000, 400_000, 9) },
+});
+
+const t1 = r.tasks.create({ project_id: shop.id, title: 'Checkout: apply VAT per country', status: 'in_progress' });
+r.tasks.create({ project_id: shop.id, title: 'Cart badge shows stale count after login', status: 'ready' });
+const t3 = r.tasks.create({
+  project_id: long.id,
+  title: 'Імпорт показників лічильників з фото (OCR) та перевірка аномалій',
+  status: 'in_progress',
+});
+
+function run(project, mode, status, minAgo, task, usage) {
+  const created = r.runs.create({
+    project_id: project.id,
+    mode,
+    provider: 'claude',
+    model: mode === 'dev' ? 'claude-opus-5-5' : 'claude-sonnet-5-5',
+    effort: 'medium',
+    status,
+    node_id: node.id,
+    account_id: claude.id,
+    task_ids: task ? [task.id] : [],
+  });
+  r.runs.update(created.id, {
+    started_at: iso(minAgo),
+    ...(['running', 'starting', 'queued'].includes(status) ? {} : { ended_at: iso(minAgo - 20) }),
+    usage: {
+      input: usage,
+      output: Math.round(usage / 5),
+      cache_read: usage * 3,
+      cache_write: 0,
+      cost_usd: usage / 50_000,
+    },
+  });
+  r.usage.add({
+    at: iso(Math.max(1, minAgo - 5)),
+    project_id: project.id,
+    account_id: claude.id,
+    provider: 'claude',
+    model: 'claude-opus-5-5',
+    input: usage,
+    output: Math.round(usage / 5),
+    cache_read: usage * 3,
+    cache_write: 0,
+    reasoning: 0,
+    requests: 12,
+    cost_usd: usage / 50_000,
+  });
+  return created;
+}
+run(shop, 'dev', 'running', 34, t1, 48_000);
+run(long, 'test', 'running', 101, t3, 22_000);
+run(music, 'dev', 'succeeded', 240, null, 90_000);
+
+const opts = (...labels) => labels.map((label, i) => ({ key: String.fromCharCode(97 + i), label }));
+r.inbox.create({
+  project_id: shop.id,
+  type: 'approval',
+  gate: 'deploy',
+  title: 'Deploy v1.4 of Shop to production',
+  context: 'All tests green (412 passed). Migration 0031 adds a column with a default.',
+  options: [
+    { key: 'approve', label: 'Approve' },
+    { key: 'reject', label: 'Reject' },
+  ],
+  default_option: null,
+  urgency: 'normal',
+  blocking: true,
+  task_ids: [t1.id],
+  run_id: null,
+  created_by: 'run:demo',
+});
+r.inbox.create({
+  project_id: long.id,
+  type: 'question',
+  title: 'Як округлювати суми до сплати: до копійок чи до гривні? This decides the invoice layout for every month.',
+  context: 'The utility company rounds to kopecks; the bank app rounds up to hryvnia.',
+  options: opts('Round to kopecks (exact)', 'Round up to hryvnia'),
+  default_option: 'a',
+  urgency: 'urgent',
+  blocking: false,
+  task_ids: [t3.id],
+  run_id: null,
+  created_by: 'controller:demo',
+});
+r.inbox.create({
+  project_id: null,
+  type: 'limit',
+  title: 'codex-pi reached its 5 h limit',
+  context: 'Runs fall back to claude-max until 16:40.',
+  options: [{ key: 'ok', label: 'OK' }],
+  default_option: null,
+  urgency: 'normal',
+  blocking: false,
+  task_ids: [],
+  run_id: null,
+  created_by: 'system',
+});
+
+const ev = (type, project, summary, minAgo, extra = {}) =>
+  r.events.append({ type, project_id: project?.id ?? null, actor: extra.actor ?? 'system', summary, ...extra });
+ev('task.done', shop, 'SH-12 Product search with filters done', 50, { actor: 'run:01JDEMO', task_id: t1.id });
+ev('run.started', shop, 'dev run started on pi5-master', 34, { actor: 'system' });
+ev('inbox.created', shop, 'Deploy v1.4 of Shop to production', 20, { actor: 'run:01JDEMO' });
+ev('config.changed', null, 'global config changed: schedule.timezone', 10, { actor: 'owner' });
+ev('task.created', long, 'Імпорт показників лічильників з фото (OCR) та перевірка аномалій', 5, {
+  actor: 'controller:demo',
+});
+
+db.close();
+console.log(`seeded ${join(resolve(dir), 'vibemachine.db')}`);

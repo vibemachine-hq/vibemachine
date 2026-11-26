@@ -5,7 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
-import { DASH_KEYS, DashboardPage, inboxTone, runProgress, topItems } from './DashboardPage.js';
+import { DASH_KEYS, DashboardPage, inboxTone, liveWindow, runProgress, topItems } from './DashboardPage.js';
 
 const NOW = Date.now();
 const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
@@ -67,6 +67,18 @@ describe('dashboard helpers', () => {
     expect(inboxTone(item({ type: 'question', urgency: 'urgent' }))).toBe('red');
   });
 
+  it('a 5 h window that started more than 5 h ago counts as empty', () => {
+    const w = (start: string | null) =>
+      liveWindow({
+        usage_windows: {
+          five_hour: { window_start: start, input: 9, output: 1, cache_read: 0, cache_write: 0, cost_usd: 1, runs: 2 },
+        },
+      } as Account).runs;
+    expect(w(iso(60 * 60_000))).toBe(2);
+    expect(w(iso(6 * 60 * 60_000))).toBe(0);
+    expect(w(null)).toBe(0);
+  });
+
   it('run progress against the time limit', () => {
     expect(runProgress(run({}), 120, NOW)).toEqual({ minutes: 30, pct: 25 });
     expect(runProgress(run({}), null, NOW).pct).toBeNull();
@@ -102,7 +114,15 @@ describe('DashboardPage (task 61)', () => {
           state: 'ok',
           limited_until: null,
           usage_windows: {
-            five_hour: { input: 50_000, output: 10_000, cache_read: 0, cache_write: 0, cost_usd: 0.9, runs: 3 },
+            five_hour: {
+              window_start: iso(3_600_000),
+              input: 50_000,
+              output: 10_000,
+              cache_read: 0,
+              cache_write: 0,
+              cost_usd: 0.9,
+              runs: 3,
+            },
           },
         } as unknown as Account,
       ]);

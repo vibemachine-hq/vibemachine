@@ -267,8 +267,10 @@ function RunCard({
   return (
     <li className="px-4 py-3">
       <Link to={href} className="group block min-w-0">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="truncate font-[650] group-hover:underline">{project?.name ?? 'Project'}</span>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 truncate font-[650] group-hover:underline" title={project?.name}>
+            {project?.name ?? 'Project'}
+          </span>
           <ModePill mode={run.mode} />
           {run.status !== 'running' && <StatusPill status={run.status} />}
           <span className="ml-auto shrink-0 font-mono text-[12px] text-tx3">{prog.minutes} min</span>
@@ -471,6 +473,16 @@ function NodesCard({ nodes, loading, error }: { nodes: Node[] | undefined; loadi
   );
 }
 
+const FIVE_HOURS = 5 * 3_600_000;
+const EMPTY_WINDOW = { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_usd: 0, runs: 0 };
+
+/** The account's 5 h window; one that started more than 5 h ago is over (counters are only reset by new usage). */
+export function liveWindow(a: Pick<Account, 'usage_windows'>, now = Date.now()) {
+  const w = a.usage_windows.five_hour;
+  if (!w.window_start || now - Date.parse(w.window_start) >= FIVE_HOURS) return { ...EMPTY_WINDOW, window_start: null };
+  return w;
+}
+
 function AccountsCard({
   accounts,
   loading,
@@ -481,7 +493,7 @@ function AccountsCard({
   error: unknown;
 }) {
   const used = (a: Account) => {
-    const w = a.usage_windows.five_hour;
+    const w = liveWindow(a);
     return w.input + w.output + w.cache_read + w.cache_write;
   };
   const max = Math.max(1, ...(accounts ?? []).map(used));
@@ -511,13 +523,13 @@ function AccountsCard({
                     <span className="ml-auto shrink-0 font-mono text-[12px] text-tx2">{tokens(used(a))}</span>
                   </div>
                   <ResourceMeter
-                    label={`${a.usage_windows.five_hour.runs} runs`}
+                    label={`${liveWindow(a).runs} runs`}
                     tone={a.state === 'ok' ? 'blue' : 'ac'}
                     pct={(used(a) / max) * 100}
                     value={
                       a.limited_until
                         ? `until ${new Date(a.limited_until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                        : usd(a.usage_windows.five_hour.cost_usd)
+                        : usd(liveWindow(a).cost_usd)
                     }
                   />
                 </li>

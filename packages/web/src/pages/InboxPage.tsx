@@ -253,7 +253,7 @@ export function InboxPage() {
           <select
             value={project ?? ''}
             onChange={(e) => set('project', e.target.value || null)}
-            className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11 max-md:flex-1"
+            className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11 max-md:flex-1 md:w-52"
           >
             <option value="">All projects</option>
             <option value="global">Global</option>
@@ -338,11 +338,19 @@ function Pills({ item, project }: { item: InboxItem; project: string }) {
       {item.urgency === 'low' ? <Pill tone="gray">low</Pill> : null}
       {item.blocking ? <Pill tone="ac">blocking</Pill> : null}
       {item.status !== 'open' ? <Pill tone="tx2">{item.status}</Pill> : null}
-      <span className="min-w-0 truncate">{project}</span>
-      <span aria-hidden>·</span>
-      <time dateTime={item.created_at} title={new Date(item.created_at).toLocaleString()} className="font-mono">
-        {ago(item.created_at)}
-      </time>
+      <span className="flex min-w-0 flex-1 basis-32 items-center gap-1">
+        <span className="min-w-0 truncate" title={project}>
+          {project}
+        </span>
+        <span aria-hidden>·</span>
+        <time
+          dateTime={item.created_at}
+          title={new Date(item.created_at).toLocaleString()}
+          className="shrink-0 font-mono whitespace-nowrap"
+        >
+          {ago(item.created_at)}
+        </time>
+      </span>
     </div>
   );
 }
