@@ -11,7 +11,6 @@ import {
   AccountsPage,
   ActivityPage,
   ControllerPage,
-  DashboardPage,
   InboxPage,
   JobsPage,
   MorePage,
@@ -22,6 +21,7 @@ import {
   SearchPage,
   SettingsPage,
 } from './pages/Pages.js';
+import { DashboardPage } from './pages/DashboardPage.js';
 import { Shell } from './shell/Shell.js';
 
 export function makeQueryClient(): QueryClient {

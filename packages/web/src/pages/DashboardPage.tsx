@@ -1,0 +1,519 @@
+/**
+ * Dashboard (task 61, DESIGN §5 `Main` / `DashPhone`): KPI row (runs/slots, open questions, tasks done today, tokens
+ * today); left column live run cards and the activity feed; right column "Needs you" (top 3 inbox), node meters and
+ * accounts (5 h window). Phones: owner actions first, then runs, nodes, accounts, activity.
+ *
+ * Live: events invalidate their domain (`runs`, `inbox`, `nodes`, `accounts`, `tasks`, `activity`); node heartbeats
+ * and the usage total are also polled, as they change without domain events the UI listens for.
+ */
+import { useQuery } from '@tanstack/react-query';
+import type { Account, InboxItem, Node, Run, UsageReport } from '@vibem/shared';
+import { ChevronRight, Cpu, GitCommitHorizontal, Wrench } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router';
+import { api, errorMessage } from '../lib/api.js';
+import { ago, tokens, usd } from '../ui/format.js';
+import {
+  Card,
+  CardHeader,
+  Kpi,
+  ModePill,
+  Note,
+  Pill,
+  ResourceMeter,
+  StatusPill,
+  tempTone,
+  type Tone,
+} from '../ui/kit.js';
+import { useProjectMap } from '../ui/projects.js';
+
+const ACTIVE_RUN = new Set(['queued', 'starting', 'running']);
+
+export const DASH_KEYS = {
+  runs: ['runs', 'dashboard'],
+  inbox: ['inbox', 'dashboard-top'],
+  nodes: ['nodes', 'dashboard'],
+  accounts: ['accounts', 'dashboard'],
+  usage: ['usage', 'today'],
+  doneToday: ['tasks', 'done-today'],
+  config: ['config', 'global-effective'],
+} as const;
+
+/** Local midnight as ISO (the "today" of KPIs). */
+export function startOfToday(now = Date.now()): string {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  return d.toISOString();
+}
+
+/** Minutes since the run started and the share of its time limit (null when unknown). */
+export function runProgress(run: Pick<Run, 'started_at' | 'created_at'>, limitMin: number | null, now = Date.now()) {
+  const start = Date.parse(run.started_at ?? run.created_at);
+  const minutes = Math.max(0, Math.round((now - start) / 60_000));
+  return { minutes, pct: limitMin ? Math.min(100, (minutes / limitMin) * 100) : null };
+}
+
+type EffectiveConfig = {
+  cluster?: { max_parallel_runs?: number };
+  modes?: Record<string, { max_run_minutes?: number }>;
+};
+
+function useDashboard() {
+  const runs = useQuery({
+    queryKey: DASH_KEYS.runs,
+    queryFn: async () => (await api.ops.listRuns({ query: { limit: 50 } as never })).items as Run[],
+    refetchInterval: 30_000,
+  });
+  const inbox = useQuery({
+    queryKey: DASH_KEYS.inbox,
+    queryFn: async () => {
+      const res = (await api.ops.listInbox({ query: { status: 'open', limit: 200 } as never })) as {
+        items: InboxItem[];
+      };
+      return res.items;
+    },
+  });
+  const nodes = useQuery({
+    queryKey: DASH_KEYS.nodes,
+    queryFn: async () => (await api.ops.listNodes({ query: { limit: 50 } as never })).items as Node[],
+    refetchInterval: 30_000,
+  });
+  const accounts = useQuery({
+    queryKey: DASH_KEYS.accounts,
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 50 } as never })).items as Account[],
+    refetchInterval: 60_000,
+  });
+  const usage = useQuery({
+    queryKey: DASH_KEYS.usage,
+    queryFn: async () =>
+      (await api.ops.getUsage({ query: { since: startOfToday(), by: 'hour' } as never })) as UsageReport,
+    refetchInterval: 60_000,
+  });
+  const doneToday = useQuery({
+    queryKey: DASH_KEYS.doneToday,
+    queryFn: async () =>
+      (await api.ops.listActivity({ query: { type: 'task.done', since: startOfToday(), limit: 200 } as never })).items
+        .length,
+  });
+  const config = useQuery({
+    queryKey: DASH_KEYS.config,
+    queryFn: async () =>
+      (await api.ops.getConfig({ query: { effective: true } as never })).effective as EffectiveConfig,
+    staleTime: 60_000,
+  });
+  return { runs, inbox, nodes, accounts, usage, doneToday, config };
+}
+
+export function DashboardPage({ activity }: { activity?: ReactNode }) {
+  const d = useDashboard();
+  const projects = useProjectMap();
+  const active = (d.runs.data ?? []).filter((r) => ACTIVE_RUN.has(r.status));
+  const running = active.filter((r) => r.status === 'running').length;
+  const slots = d.config.data?.cluster?.max_parallel_runs;
+  const openItems = d.inbox.data ?? [];
+  const questions = openItems.filter((i) => i.type !== 'limit' && i.type !== 'node').length;
+  const urgent = openItems.filter((i) => i.urgency === 'urgent').length;
+  const t = d.usage.data?.totals;
+  const tokTotal = t ? t.input + t.output + t.cache_read + t.cache_write : undefined;
+
+  const needs = <NeedsYou items={openItems} loading={d.inbox.isPending} error={d.inbox.error} projects={projects} />;
+  const nodes = <NodesCard nodes={d.nodes.data} loading={d.nodes.isPending} error={d.nodes.error} />;
+  const accounts = <AccountsCard accounts={d.accounts.data} loading={d.accounts.isPending} error={d.accounts.error} />;
+
+  return (
+    <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+      <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
+        <Kpi
+          label="Runs"
+          value={
+            <>
+              {running}
+              <span className="text-[16px] text-tx3">/{slots ?? '–'}</span>
+            </>
+          }
+          sub={active.length > running ? `${active.length - running} starting or queued` : 'running / slots'}
+        />
+        <Kpi
+          label="Open questions"
+          value={questions}
+          sub={urgent ? <span className="text-red">{urgent} urgent</span> : `${openItems.length} open items`}
+        />
+        <Kpi label="Tasks done today" value={d.doneToday.data ?? '–'} sub="since midnight" />
+        <Kpi
+          label="Tokens today"
+          value={tokens(tokTotal)}
+          sub={t ? `${usd(t.cost_usd)}${t.unpriced ? ` · ${t.unpriced} unpriced` : ''}` : ' '}
+        />
+      </div>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <div className="lg:hidden">{needs}</div>
+          <LiveRuns
+            runs={active}
+            loading={d.runs.isPending}
+            error={d.runs.error}
+            projects={projects}
+            nodes={d.nodes.data ?? []}
+            accounts={d.accounts.data ?? []}
+            config={d.config.data}
+          />
+          <div className="flex flex-col gap-4 lg:hidden">
+            {nodes}
+            {accounts}
+          </div>
+          {activity ?? null}
+        </div>
+        <div className="flex min-w-0 flex-col gap-4 max-lg:hidden">
+          {needs}
+          {nodes}
+          {accounts}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type ProjectMap = ReturnType<typeof useProjectMap>;
+
+function Loading({ loading, error, children }: { loading: boolean; error: unknown; children: ReactNode }) {
+  if (error) return <Note tone="red">{errorMessage(error)}</Note>;
+  if (loading) return <Note>Loading…</Note>;
+  return <>{children}</>;
+}
+
+function LiveRuns({
+  runs,
+  loading,
+  error,
+  projects,
+  nodes,
+  accounts,
+  config,
+}: {
+  runs: Run[];
+  loading: boolean;
+  error: unknown;
+  projects: ProjectMap;
+  nodes: Node[];
+  accounts: Account[];
+  config: EffectiveConfig | undefined;
+}) {
+  return (
+    <Card>
+      <CardHeader title="Live runs" right={runs.length ? <span className="font-mono">{runs.length}</span> : null} />
+      <Loading loading={loading} error={error}>
+        {runs.length === 0 ? (
+          <Note>Nothing running. The scheduler starts runs when projects have ready tasks.</Note>
+        ) : (
+          <ul className="divide-y divide-bd">
+            {runs.map((r) => (
+              <RunCard
+                key={r.id}
+                run={r}
+                project={projects.get(r.project_id)}
+                node={nodes.find((n) => n.id === r.node_id)}
+                account={accounts.find((a) => a.id === r.account_id)}
+                limitMin={r.control?.max_run_minutes ?? config?.modes?.[r.mode]?.max_run_minutes ?? null}
+              />
+            ))}
+          </ul>
+        )}
+      </Loading>
+    </Card>
+  );
+}
+
+function RunCard({
+  run,
+  project,
+  node,
+  account,
+  limitMin,
+}: {
+  run: Run;
+  project: { slug: string; name: string } | undefined;
+  node: Node | undefined;
+  account: Account | undefined;
+  limitMin: number | null;
+}) {
+  const task = useQuery({
+    queryKey: ['tasks', 'by-id', run.task_ids[0]],
+    queryFn: () => api.ops.getTask({ params: { id: run.task_ids[0]! } }),
+    enabled: run.task_ids.length > 0,
+    staleTime: 60_000,
+  });
+  const monitor = useQuery({
+    queryKey: ['runs', 'monitor', run.id],
+    queryFn: () => api.ops.getRunMonitor({ params: { id: run.id } }),
+    enabled: run.status === 'running',
+    refetchInterval: 15_000,
+    retry: false,
+  });
+  const prog = runProgress(run, limitMin);
+  const tok = run.usage.input + run.usage.output;
+  const lastTool = monitor.data?.agent?.last_tool;
+  const href = project ? `/projects/${project.slug}/runs/${run.id}` : `/activity`;
+  return (
+    <li className="px-4 py-3">
+      <Link to={href} className="group block min-w-0">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="truncate font-[650] group-hover:underline">{project?.name ?? 'Project'}</span>
+          <ModePill mode={run.mode} />
+          {run.status !== 'running' && <StatusPill status={run.status} />}
+          <span className="ml-auto shrink-0 font-mono text-[12px] text-tx3">{prog.minutes} min</span>
+        </div>
+        <div className="mt-1 truncate text-[13px] text-tx2">
+          {task.data ? (
+            <>
+              <span className="font-mono text-tx3">{task.data.key}</span> {task.data.title}
+            </>
+          ) : run.task_ids.length ? (
+            '…'
+          ) : (
+            'no task picked yet'
+          )}
+        </div>
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3">
+          <span className="inline-flex items-center gap-1">
+            <Cpu size={12} aria-hidden="true" />
+            {node?.name ?? 'unplaced'}
+          </span>
+          <span className="truncate">
+            {account ? `${account.name} · ` : ''}
+            {run.model}
+          </span>
+          <span className="font-mono">{tokens(tok)} tok</span>
+          <span className="inline-flex items-center gap-1 font-mono">
+            <GitCommitHorizontal size={12} aria-hidden="true" />
+            {run.commits.length}
+          </span>
+        </div>
+        {prog.pct !== null && (
+          <div
+            className="mt-2 h-1 overflow-hidden rounded-full bg-s3"
+            role="progressbar"
+            aria-label={`time used: ${prog.minutes} of ${limitMin} min`}
+            aria-valuenow={Math.round(prog.pct)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
+            <span
+              className="block h-full rounded-full"
+              style={{ width: `${prog.pct}%`, background: prog.pct >= 90 ? 'var(--ac)' : 'var(--blue)' }}
+            />
+          </div>
+        )}
+        {lastTool && (
+          <div className="mt-1.5 flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-tx3">
+            <Wrench size={11} aria-hidden="true" className="shrink-0" />
+            <span className="truncate">
+              {lastTool.name} · {ago(lastTool.at)}
+            </span>
+          </div>
+        )}
+      </Link>
+    </li>
+  );
+}
+
+/** Inbox type colours (DESIGN §4 InboxCard). */
+export function inboxTone(item: Pick<InboxItem, 'type' | 'urgency'>): Tone {
+  if (item.urgency === 'urgent') return 'red';
+  switch (item.type) {
+    case 'approval':
+    case 'blocked':
+      return 'ac';
+    case 'question':
+      return 'blue';
+    case 'proposal':
+      return 'yellow';
+    case 'limit':
+      return 'red';
+    default:
+      return 'gray';
+  }
+}
+
+/** Most pressing first: urgent, then blocking, then approvals, then oldest. */
+export function topItems(items: InboxItem[], n = 3): InboxItem[] {
+  const rank = (i: InboxItem) =>
+    (i.urgency === 'urgent' ? 0 : 4) + (i.blocking ? 0 : 2) + (i.type === 'approval' ? 0 : 1);
+  return [...items].sort((a, b) => rank(a) - rank(b) || a.created_at.localeCompare(b.created_at)).slice(0, n);
+}
+
+function NeedsYou({
+  items,
+  loading,
+  error,
+  projects,
+}: {
+  items: InboxItem[];
+  loading: boolean;
+  error: unknown;
+  projects: ProjectMap;
+}) {
+  const top = topItems(items);
+  return (
+    <Card className={items.length ? 'border-[color-mix(in_srgb,var(--ac)_45%,var(--bd))]' : ''}>
+      <CardHeader
+        title="Needs you"
+        right={
+          items.length > 0 ? (
+            <Link to="/inbox" className="inline-flex items-center text-ac hover:underline">
+              {items.length} open <ChevronRight size={14} aria-hidden="true" />
+            </Link>
+          ) : null
+        }
+      />
+      <Loading loading={loading} error={error}>
+        {top.length === 0 ? (
+          <Note>Nothing waits for you.</Note>
+        ) : (
+          <ul className="divide-y divide-bd">
+            {top.map((i) => (
+              <li key={i.id}>
+                <Link to={`/inbox?item=${i.id}`} className="block px-4 py-2.5 hover:bg-s2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Pill tone={inboxTone(i)}>{i.urgency === 'urgent' ? `urgent ${i.type}` : i.type}</Pill>
+                    {i.blocking && <Pill tone="ac">blocking</Pill>}
+                    <span className="truncate text-[12px] text-tx3">
+                      {i.project_id ? (projects.get(i.project_id)?.name ?? '') : 'global'} · {ago(i.created_at)}
+                    </span>
+                  </div>
+                  <div className="mt-1 line-clamp-2 text-[13px] break-words">{i.title}</div>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Loading>
+    </Card>
+  );
+}
+
+function pct(part: number, total: number): number | null {
+  return total > 0 ? (part / total) * 100 : null;
+}
+
+function NodesCard({ nodes, loading, error }: { nodes: Node[] | undefined; loading: boolean; error: unknown }) {
+  return (
+    <Card>
+      <CardHeader
+        title="Nodes"
+        right={
+          <Link to="/nodes" className="hover:underline">
+            all
+          </Link>
+        }
+      />
+      <Loading loading={loading} error={error}>
+        {!nodes?.length ? (
+          <Note>No node has joined yet.</Note>
+        ) : (
+          <ul className="divide-y divide-bd">
+            {nodes.map((n) => {
+              const hb = n.last_heartbeat;
+              const ram = hb?.ram;
+              const usedMb = ram ? ram.total_mb - ram.free_mb : 0;
+              const stale = !hb?.at || Date.now() - Date.parse(hb.at) > 120_000;
+              return (
+                <li key={n.id} className="px-4 py-3">
+                  <div className="mb-2 flex min-w-0 items-center gap-2">
+                    <Link to={`/nodes/${n.id}`} className="truncate font-[650] hover:underline">
+                      {n.name}
+                    </Link>
+                    <StatusPill status={stale && n.status === 'ready' ? 'unreachable' : n.status} />
+                    <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">
+                      {n.runs_resources?.active_runs ?? hb?.running_runs?.length ?? 0} runs
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <ResourceMeter
+                      label="CPU"
+                      pct={hb?.cpu ?? null}
+                      value={hb?.cpu !== undefined ? `${Math.round(hb.cpu)}%` : '–'}
+                    />
+                    <ResourceMeter
+                      label="RAM"
+                      tone="teal"
+                      pct={ram ? pct(usedMb, ram.total_mb) : null}
+                      value={ram ? `${(usedMb / 1024).toFixed(1)}/${(ram.total_mb / 1024).toFixed(0)} GB` : '–'}
+                    />
+                    <ResourceMeter
+                      label="Temp"
+                      tone={tempTone(hb?.temperature)}
+                      pct={hb?.temperature ?? null}
+                      value={
+                        hb?.temperature !== undefined && hb.temperature !== null
+                          ? `${Math.round(hb.temperature)}°C${hb.throttling && hb.throttling !== '0x0' ? ' ⚠' : ''}`
+                          : '–'
+                      }
+                    />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Loading>
+    </Card>
+  );
+}
+
+function AccountsCard({
+  accounts,
+  loading,
+  error,
+}: {
+  accounts: Account[] | undefined;
+  loading: boolean;
+  error: unknown;
+}) {
+  const used = (a: Account) => {
+    const w = a.usage_windows.five_hour;
+    return w.input + w.output + w.cache_read + w.cache_write;
+  };
+  const max = Math.max(1, ...(accounts ?? []).map(used));
+  return (
+    <Card>
+      <CardHeader
+        title="Accounts · 5 h window"
+        right={
+          <Link to="/accounts" className="hover:underline">
+            all
+          </Link>
+        }
+      />
+      <Loading loading={loading} error={error}>
+        {!accounts?.length ? (
+          <Note>No provider account yet.</Note>
+        ) : (
+          <ul className="flex flex-col gap-2.5 px-4 py-3">
+            {[...accounts]
+              .sort((a, b) => a.priority - b.priority)
+              .map((a) => (
+                <li key={a.id} className="min-w-0">
+                  <div className="mb-1 flex min-w-0 items-center gap-2 text-[13px]">
+                    <span className="truncate">{a.name}</span>
+                    <span className="shrink-0 font-mono text-[11px] text-tx3">{a.provider}</span>
+                    {a.state !== 'ok' && <StatusPill status={a.state} />}
+                    <span className="ml-auto shrink-0 font-mono text-[12px] text-tx2">{tokens(used(a))}</span>
+                  </div>
+                  <ResourceMeter
+                    label={`${a.usage_windows.five_hour.runs} runs`}
+                    tone={a.state === 'ok' ? 'blue' : 'ac'}
+                    pct={(used(a) / max) * 100}
+                    value={
+                      a.limited_until
+                        ? `until ${new Date(a.limited_until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                        : usd(a.usage_windows.five_hour.cost_usd)
+                    }
+                  />
+                </li>
+              ))}
+          </ul>
+        )}
+      </Loading>
+    </Card>
+  );
+}

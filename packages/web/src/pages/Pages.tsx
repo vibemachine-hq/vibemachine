@@ -16,22 +16,6 @@ function Empty({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function DashboardPage() {
-  const open = useOpenInboxCount();
-  return (
-    <Empty title="Nothing running yet">
-      Live runs, questions that need you and node health appear here.
-      {open ? (
-        <p className="mt-3">
-          <Link to="/inbox" className="font-semibold text-ac hover:underline">
-            {open} open inbox item{open === 1 ? '' : 's'} →
-          </Link>
-        </p>
-      ) : null}
-    </Empty>
-  );
-}
-
 export function InboxPage() {
   const open = useOpenInboxCount();
   if (open) {

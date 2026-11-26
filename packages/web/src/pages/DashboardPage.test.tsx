@@ -1,0 +1,137 @@
+// Dashboard (task 61): KPIs, live runs, needs-you ordering, node meters, accounts — rendered from preloaded queries.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Account, InboxItem, Node, Run } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { PROJECTS_KEY } from '../ui/projects.js';
+import { DASH_KEYS, DashboardPage, inboxTone, runProgress, topItems } from './DashboardPage.js';
+
+const NOW = Date.now();
+const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
+
+const item = (over: Partial<InboxItem>): InboxItem =>
+  ({
+    id: 'I1',
+    project_id: 'P1',
+    type: 'question',
+    title: 'Which database?',
+    urgency: 'normal',
+    blocking: false,
+    status: 'open',
+    created_at: iso(60_000),
+    options: [],
+    ...over,
+  }) as InboxItem;
+
+const run = (over: Partial<Run>): Run =>
+  ({
+    id: 'R1',
+    project_id: 'P1',
+    mode: 'dev',
+    status: 'running',
+    node_id: 'N1',
+    account_id: 'A1',
+    model: 'claude-opus-5-5',
+    task_ids: [],
+    created_at: iso(30 * 60_000),
+    started_at: iso(30 * 60_000),
+    usage: { input: 12_000, output: 3_000, cache_read: 0, cache_write: 0, cost_usd: 0.4 },
+    commits: [{}, {}],
+    control: null,
+    ...over,
+  }) as Run;
+
+function render(fill: (c: QueryClient) => void) {
+  const client = new QueryClient();
+  fill(client);
+  return renderToString(
+    <QueryClientProvider client={client}>
+      <StaticRouter location="/">
+        <DashboardPage />
+      </StaticRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('dashboard helpers', () => {
+  it('needs-you puts urgent, blocking and approvals first, then the oldest', () => {
+    const items = [
+      item({ id: 'old', created_at: iso(9_000_000) }),
+      item({ id: 'appr', type: 'approval', created_at: iso(1000) }),
+      item({ id: 'urgent', urgency: 'urgent', created_at: iso(500) }),
+      item({ id: 'block', blocking: true, created_at: iso(100) }),
+    ];
+    expect(topItems(items).map((i) => i.id)).toEqual(['urgent', 'block', 'appr']);
+    expect(inboxTone(item({ type: 'approval' }))).toBe('ac');
+    expect(inboxTone(item({ type: 'question', urgency: 'urgent' }))).toBe('red');
+  });
+
+  it('run progress against the time limit', () => {
+    expect(runProgress(run({}), 120, NOW)).toEqual({ minutes: 30, pct: 25 });
+    expect(runProgress(run({}), null, NOW).pct).toBeNull();
+  });
+});
+
+describe('DashboardPage (task 61)', () => {
+  it('renders KPIs, a live run card, needs-you, node meters and accounts', () => {
+    const html = render((c) => {
+      c.setQueryData(PROJECTS_KEY, [{ id: 'P1', slug: 'shop', name: 'Shop' }]);
+      c.setQueryData(DASH_KEYS.runs, [run({}), run({ id: 'R0', status: 'succeeded' })]);
+      c.setQueryData(DASH_KEYS.inbox, [item({ type: 'approval', title: 'Deploy v1.2 to prod' })]);
+      c.setQueryData(DASH_KEYS.config, { cluster: { max_parallel_runs: 2 }, modes: { dev: { max_run_minutes: 120 } } });
+      c.setQueryData(DASH_KEYS.doneToday, 4);
+      c.setQueryData(DASH_KEYS.usage, {
+        totals: { input: 100_000, output: 20_000, cache_read: 0, cache_write: 0, cost_usd: 1.5, unpriced: 0 },
+      });
+      c.setQueryData(DASH_KEYS.nodes, [
+        {
+          id: 'N1',
+          name: 'pi5',
+          status: 'ready',
+          last_heartbeat: { at: iso(5000), cpu: 41, ram: { total_mb: 8192, free_mb: 4096 }, temperature: 62 },
+          runs_resources: { active_runs: 1 },
+        } as unknown as Node,
+      ]);
+      c.setQueryData(DASH_KEYS.accounts, [
+        {
+          id: 'A1',
+          name: 'claude-max',
+          provider: 'claude',
+          priority: 0,
+          state: 'ok',
+          limited_until: null,
+          usage_windows: {
+            five_hour: { input: 50_000, output: 10_000, cache_read: 0, cache_write: 0, cost_usd: 0.9, runs: 3 },
+          },
+        } as unknown as Account,
+      ]);
+    });
+    expect(html).toContain('Tasks done today');
+    expect(html).toMatch(/1(<!-- -->)?<span[^>]*>\/(<!-- -->)?2<\/span>/);
+    expect(html).toContain('120k');
+    expect(html).toContain('Shop');
+    expect(html).toContain('>dev<');
+    expect(html).toContain('claude-opus-5-5');
+    expect(html).toContain('Deploy v1.2 to prod');
+    expect(html).toContain('pi5');
+    expect(html).toContain('41%');
+    expect(html).toContain('4.0/8 GB');
+    expect(html).toContain('62°C');
+    expect(html).toContain('claude-max');
+    expect(html).toContain('aria-label="time used: 30 of 120 min"');
+  });
+
+  it('empty states say what will appear', () => {
+    const html = render((c) => {
+      c.setQueryData(DASH_KEYS.runs, []);
+      c.setQueryData(DASH_KEYS.inbox, []);
+      c.setQueryData(DASH_KEYS.nodes, []);
+      c.setQueryData(DASH_KEYS.accounts, []);
+    });
+    expect(html).toContain('Nothing running.');
+    expect(html).toContain('Nothing waits for you.');
+    expect(html).toContain('No node has joined yet.');
+    expect(html).toContain('No provider account yet.');
+  });
+});
