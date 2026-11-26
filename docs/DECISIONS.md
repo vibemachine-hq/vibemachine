@@ -135,6 +135,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     HTTP — the default without external setup), `generic` (any remote via vault credentials or SSH deploy keys, no
     API), `gitea`, later `github`/`gitlab`; capability flags with graceful degradation; mixed providers per repo and
     mirror remotes. Supersedes decision 4's "bundled or owner's Gitea" as the only options. SPEC §17.33. Tasks 321–324.
+53. **Workshop projects** (owner 2026-11-26): `kind: workshop` for ad-hoc/rare work (chat-first, files auto-committed,
+    chat summaries, runbooks on demand or on rare schedules — **ask first by default**, cron/auto per runbook — sleep
+    when idle, promote to product, import plain folders). SPEC §17.34. Tasks 328, 329, 330, 331.
+54. **Parallel lanes** (owner 2026-11-26): default one stream per project; the controller may open lanes for
+    independent work (disjoint tasks and owned paths), up to `parallel.max_lanes` (default 2) concurrent dev runs,
+    serialized merges, tests exclusive. SPEC §17.35. Task 114 (moved from M9 to M5).
 
 ## Agent decisions
 

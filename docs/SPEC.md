@@ -1488,3 +1488,41 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   GitHub via `generic`), and a repo can have extra **mirror remotes** (push-only, gated like `push_public`).
 - **Settings → Git**: list of providers/credentials (builtin, generic remotes, Gitea, …), capability badges per provider,
   "test connection", deploy-key display/copy, known_hosts fingerprints.
+
+### 17.34 Workshop projects (owner 2026-11-26)
+Project `kind: product | workshop`. **Workshop** = ad-hoc / one-off or rarely revisited work (e.g. debloating a TV over
+adb, tweaking a tablet), chat-first, no autonomous loop.
+- **Defaults**: scheduler off, no milestones/tasks required (optional backlog), one folder of files instead of declared
+  repos — silently auto-committed to a `builtin` git repo after each chat turn for history/undo; network + device
+  access as configured; same controller, chats, workbench, memory, packages, MCP, skills as products.
+- **Quick create**: the global controller creates a workshop from a sentence ("clean up the TCL TV") — name, folder,
+  first chat; no setup wizard. UI "New → Workshop".
+- **Memory**: every chat gets an automatic summary (what was done, device/system state, open ends, files touched) so a
+  visit months later starts with context.
+- **Runbooks (recipes)**: the agent (or owner) saves a repeatable procedure from a chat as a runbook (title, steps/
+  prompt, required devices/tools, inputs, expected result). Run it on demand (button/CLI/controller) or on a schedule
+  (cron, rare: monthly, or trigger "device came online"). **Default for scheduled runbooks: ask first** — an inbox item
+  "Run runbook X now?" with Run/Skip/Snooze; per runbook the owner can switch to `auto` (run and report). Result →
+  notification + memory entry + artifacts.
+- **Devices** are node resources (§4.8, tasks 92/93): adb over network/USB, serial, etc., with `protect` and approvals
+  for destructive steps (flash, wipe, uninstall system packages).
+- **Sleep**: after N idle days (default 14) a workshop goes dormant (no containers, caches GC'd, files/memory/runbooks
+  kept) and wakes on the next message or runbook run; optional TTL → auto-archive.
+- **Promote** a workshop to a product (adds repos, backlog, loop) with one action; **import** a plain folder (e.g.
+  `debloatTV`, `LenovoTabTweaks`) as a workshop — files copied/linked, memory summary generated from README/notes.
+
+### 17.35 Parallel lanes within a project (owner 2026-11-26)
+Default: **one stream** per project (one dev run at a time). The **project controller may split work into lanes**
+when parts are independent, and then up to `parallel.max_lanes` dev runs of the project run at once.
+- `parallel.max_lanes` (config, global/project; default **2**, owner may set 1 to forbid or more). Lanes exist only
+  when the controller (or owner) creates them; without lanes everything stays in one stream.
+- **Lane** = name + task set (explicit tasks, or milestone/label filter) + **owned paths** (globs) + optional model/
+  node preferences. The controller justifies independence (no task deps across lanes, disjoint owned paths from the
+  repo map, §17.17) and records it as a decision; overlapping paths are refused.
+- Each lane run works in its own worktree/branch (§17.6); merges into `merge_to` are **serialized** by the master;
+  a lane run touching paths outside its lane gets a warning in its summary, a conflict → merge task (priority 0) that
+  pauses the lanes involved until resolved.
+- Test sessions stay exclusive by default (no dev lane runs while a test session runs) so tests see merged `main`.
+- Scheduler: lanes count toward cluster/node caps and account limits (parallel lanes spend limits faster — the
+  dashboard shows lane usage); lanes are closed automatically when their task set is done.
+- UI: Board shows lane columns/badges; Runs group shows runs per lane; controller and owner can open/close lanes.
