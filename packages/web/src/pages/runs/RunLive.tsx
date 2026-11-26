@@ -113,13 +113,18 @@ function ControlBar({ run, project }: { run: Run; project: Project }) {
         {paused ? (
           <Button
             kind="primary"
+            label="Resume run"
             disabled={!running || control.isPending}
             onClick={() => control.mutate({ action: 'resume' })}
           >
             <Play size={14} aria-hidden="true" /> Resume
           </Button>
         ) : (
-          <Button disabled={!running || control.isPending} onClick={() => control.mutate({ action: 'pause' })}>
+          <Button
+            label="Pause run"
+            disabled={!running || control.isPending}
+            onClick={() => control.mutate({ action: 'pause' })}
+          >
             <Pause size={14} aria-hidden="true" /> Pause
           </Button>
         )}
@@ -151,7 +156,11 @@ function ControlBar({ run, project }: { run: Run; project: Project }) {
         </span>
         <span className="mx-1 h-6 w-px bg-bd max-md:hidden" aria-hidden="true" />
         <span className="flex items-center gap-2 text-[12px] text-tx2">
-          <span className="font-mono">{`${lim.cpus ?? '–'} CPU · ${lim.memory_mb ? `${lim.memory_mb} MB` : '–'}`}</span>
+          <span className="font-mono">
+            {lim.cpus || lim.memory_mb
+              ? `${lim.cpus ?? '–'} CPU · ${lim.memory_mb ? `${lim.memory_mb} MB` : '–'}`
+              : 'node default limits'}
+          </span>
           <Button disabled={!running} onClick={() => setLimitsOpen(true)}>
             Limits…
           </Button>
@@ -333,7 +342,7 @@ function ProcessCard({ run, list }: { run: Run; list: MonitorProcess[] }) {
           <li key={p.pid} className="flex min-w-0 items-center gap-2 px-3 py-1 text-[12px]">
             <span className="w-11 shrink-0 text-right font-mono text-tx3">{p.pid}</span>
             <span
-              className="min-w-0 flex-1 truncate font-mono"
+              className="line-clamp-2 min-w-0 flex-1 font-mono [overflow-wrap:anywhere]"
               style={{ paddingLeft: Math.min(depth, 6) * 12 }}
               title={p.cmd}
             >

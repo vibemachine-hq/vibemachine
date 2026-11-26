@@ -92,7 +92,7 @@ describe('RunLive (task 185)', () => {
       </QueryClientProvider>,
     );
     expect(html).toContain('aria-label="Run control"');
-    expect(html).toMatch(/Pause<\/button>/);
+    expect(html).toContain('aria-label="Pause run"');
     expect(html).toContain('120 min');
     expect(html).toContain('2 CPU · 4096 MB');
     expect(html).toContain('1024 / 4096 MB');
