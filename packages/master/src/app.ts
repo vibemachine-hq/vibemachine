@@ -38,7 +38,7 @@ import { registerRepoRoutes } from './api/repos.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { AccountService } from './accounts/index.js';
-import { mcpStamp, NodeRunDispatcher, RunService, selectMode } from './runs/index.js';
+import { MergeService, mcpStamp, NodeRunDispatcher, RunService, selectMode } from './runs/index.js';
 import {
   preinstallList,
   TOOL_PREINSTALL_JOB,
@@ -429,6 +429,19 @@ export async function buildApp({
           git: gitProvider,
           log: (msg, data) => app.log.warn(data ?? {}, msg),
           ...(bus ? { events: bus } : {}),
+          // Post-run merge into merge_to on the git provider (task 52).
+          ...(gitProvider?.capabilities.merge
+            ? {
+                merges: new MergeService({
+                  repos: db.repos,
+                  git: gitProvider,
+                  tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
+                  prompts: new PromptService({ db, ...(bus ? { events: bus } : {}) }),
+                  log: (msg, data) => app.log.warn(data ?? {}, msg),
+                  ...(bus ? { events: bus } : {}),
+                }),
+              }
+            : {}),
         })
       : undefined;
   if (runDispatcher && runService && nodeService) {

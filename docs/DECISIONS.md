@@ -666,3 +666,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   other than `merge` (SPEC order). A manual `vibem run start` without `--mode` follows the choice (with `--task`: the
   task's mode — merge task → merge, in review → test); with no work in any mode it still starts `dev`. The reason is in
   the `run.queued` summary and data (`mode_reason`); `GET /projects/:id/next-mode` / `vibem run mode` preview it.
+
+- 2026-11-26 (task 52): the post-run merge runs on the **git provider** (`GitProvider.mergeBranch`) instead of on a
+  node: the master's admin token can merge into the protected `merge_to` branches (task 287) without a new node
+  protocol message or a checkout, and providers without merge support simply leave run branches unmerged. Gitea has no
+  plain "merge branch" API, so the admin opens a pull request and merges it immediately (`fast-forward-only`, else
+  `merge`); Gitea 1.22 reports a conflict exactly like a mergeability check in progress ("Please try again later",
+  `mergeable: false`), so a pull request that is still not mergeable after 10 s counts as a conflict (worst case under
+  load: a merge task whose run finds nothing to resolve). Only runs that ended `succeeded`, `stopped` or `limited` are
+  merged; a failed run's commits stay on its branch. The agent-editable merge prompt is the project prompt
+  `merge-rules`, seeded on the project's first conflict and appended to merge-run prompts until task 46 assembles
+  prompts.

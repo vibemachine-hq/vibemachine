@@ -189,6 +189,64 @@ describe('NodeRunDispatcher', () => {
     expect(mdb.repos.events.list({ type: 'run.ended' })).toHaveLength(1);
   });
 
+  it('run.exit with pushed branches hands the ended run to the merge; merge runs get the merge rules (task 52)', async () => {
+    const merged: Run[] = [];
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      runs,
+      tokens,
+      events,
+      merges: {
+        afterRun: (run) => {
+          merged.push(run);
+          return Promise.resolve([]);
+        },
+      },
+    });
+    const at = '2026-11-26T10:00:00.000Z';
+    const exit = { type: 'run.exit' as const, exit_code: 0, oom: false, killed: false, at };
+    const quiet = mkRun({ status: 'running' } as never);
+    d.onExit(nodeId, { ...exit, run_id: quiet.id, outcome: 'succeeded', reason: 'nothing to commit' });
+    expect(merged).toEqual([]);
+    const run = mkRun({ status: 'running' } as never);
+    d.onExit(nodeId, {
+      ...exit,
+      run_id: run.id,
+      outcome: 'succeeded',
+      reason: 'done',
+      branches: { workspace: `vibem/run-${run.id}` },
+      commits: [{ repo: 'workspace', sha: 'abc', message: 'feat' }],
+    });
+    expect(merged.map((r) => [r.id, r.status])).toEqual([[run.id, 'succeeded']]);
+
+    // A merge run follows the project's merge rules (agent-editable prompt).
+    mdb.repos.prompts.put({
+      project_id: project.id,
+      name: 'merge-rules',
+      body: '# Merge rules\n- keep both\n',
+      author: 'x',
+    });
+    const mergeRun = mkRun({ mode: 'merge' } as never);
+    let prompt = '';
+    const d2 = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: {
+        startRun: (_n, r) => {
+          prompt = r.prompt;
+          return Promise.resolve();
+        },
+        stopRun: () => Promise.resolve(true),
+      },
+      runs,
+      tokens,
+      events,
+    });
+    await d2.start(mergeRun);
+    expect(prompt).toContain('# Merge rules\n- keep both');
+    expect(prompt).toContain('`vibem next`');
+  });
+
   it('keeps the stop reason of the owner when the node reports stopped', async () => {
     const run = mkRun({ status: 'running' } as never);
     runs.setDispatcher(dispatcher);

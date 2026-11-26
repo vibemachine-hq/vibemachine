@@ -103,6 +103,13 @@ const MilestoneFlip = loose({
   key: z.string(),
   progress: loose({ total: z.number(), done: z.number(), cancelled: z.number(), open: z.number() }),
 });
+const RepoMerge = loose({
+  repo: z.string(),
+  branch: z.string(),
+  base: z.string(),
+  result: loose({ status: z.string() }),
+  task: z.string().optional(),
+});
 const TokenMeta = loose({ id: Ulid, name: z.string(), scope: z.string() });
 
 /** Payload schemas of every event type the master emits. */
@@ -178,6 +185,10 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('secret.put', NamedSecret))
   .define(v1('secret.deleted', NamedSecret))
   .define(v1('run.queued', loose({ run: Run })))
+  // Post-run merge per repo (task 52): result {status: fast_forward|merged|up_to_date|conflict|missing|error, …}.
+  .define(v1('run.merged', RepoMerge))
+  .define(v1('run.merge_conflict', RepoMerge))
+  .define(v1('run.merge_failed', RepoMerge))
   .define(v1('account.created', loose({ account: Account })))
   .define(v1('account.updated', loose({ account: Account, fields: z.array(z.string()) })))
   .define(v1('account.deleted', loose({ id: Ulid, name: z.string() })))

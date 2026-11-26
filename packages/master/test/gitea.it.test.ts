@@ -251,6 +251,19 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     const before = await mainSha();
     expect(await git.mergeBranch!(title('vibem/run-c2'))).toEqual({ status: 'conflict', files: ['a.txt'] });
     expect(await mainSha()).toBe(before);
+    // What a merge run does: a branch from main merges the conflicting branch, resolves and commits; it then merges.
+    await g('fetch', '-q', 'origin');
+    await g('checkout', '-q', '-B', 'vibem/run-fix', 'origin/main');
+    await g('merge', '-q', 'origin/vibem/run-c2').catch(() => undefined);
+    await writeFile(join(dir, 'a.txt'), 'one and two\n');
+    await g('add', 'a.txt');
+    await g('commit', '-qm', 'merge: vibem/run-c2 (P-9)');
+    await g('push', '-q', 'origin', 'vibem/run-fix:vibem/run-fix');
+    expect((await git.mergeBranch!(title('vibem/run-fix'))).status).toBe('fast_forward');
+    const raw = await fetch(`${url}/api/v1/repos/${owner}/it-m-code/raw/a.txt?ref=main`, {
+      headers: { authorization: `token ${token}` },
+    });
+    expect(await raw.text()).toBe('one and two\n');
 
     // Nothing new: a branch at main.
     await g('fetch', '-q', 'origin');

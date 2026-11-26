@@ -527,6 +527,14 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
 - One active run per project (v1). Manual chats while a run is active work on `vibem/chat-<id>` branches.
 - After a run: for each repo, master (via a node) tries fast-forward, then a clean merge into `merge_to`.
   Conflict → `merge` task (priority 0) → next run is a merge run with the **agent-editable** prompt `merge.md`.
+  Implemented (task 52): the master merges on the **git provider** (`GitProvider.mergeBranch`; Gitea: a pull request
+  the admin account opens and merges at once — fast-forward-only first, else a merge commit; the run branch is
+  deleted after a merge, a conflict closes the pull request and leaves `merge_to` untouched) for every repo the node
+  pushed a run branch with commits for, after runs that ended `succeeded`, `stopped` or `limited` (a failed run's
+  work stays on its branch). A conflict creates one merge task per branch (`Merge <branch> into <merge_to> (<repo>)`,
+  type `merge`, priority 0, label `merge`, the branch's files and how to merge it) and seeds the project's
+  agent-editable prompt `merge-rules` (the `merge.md` above), which merge runs get in their prompt. Results are
+  `run.merged` / `run.merge_conflict` / `run.merge_failed` activity events. Chat branches join with M5 (task 80).
 - Agent edits of agent-editable prompts create a new prompt version + activity event; owner can diff and revert.
 - Runs cannot push at all: their git token is read-only; the node pushes the run branch after the session (task 238).
 - Push to remotes not in `push_allow` is impossible from runs; publishing is a gated action: the agent files an

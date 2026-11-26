@@ -3,3 +3,4 @@ export { ENDED_RUN_STATUSES, RunService, taskMode, type RunDispatcher, type RunS
 export { chooseMode, runCounters, selectMode, type ModeChoice, type ModeInput } from './mode.js';
 export { canonicalJson, groupRuns, mcpStamp, stampHash } from './stamps.js';
 export { requestedBy, resourceRefusal, runResources } from './resources.js';
+export { MERGE_RULES_DEFAULT, MERGE_RULES_PROMPT, MergeService, type RepoMerge } from './merge.js';

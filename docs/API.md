@@ -383,7 +383,9 @@ Operations that outlast a request return **202** `{job_id, job}`; follow the job
   controller and run tokens only receive events of their own project; N/join → 403.
 - Durable events are rows of the activity log (`seq` = cursor); activity types outside the list arrive as
   `activity` with the whole log entry as `data`. `run.event` and `node.heartbeat` are live only and repeat the last
-  durable `seq` (dedupe by seq only for durable types).
+  durable `seq` (dedupe by seq only for durable types). Post-run merges (task 52) are activity types
+  `run.merged` / `run.merge_conflict` / `run.merge_failed` with `{repo, branch, base, result {status:
+  fast_forward|merged|up_to_date|conflict|missing|error, sha?, files?, message?}, task?}` (one per repo).
 - Payload schemas (SPEC §17.22): every stored event has `schema_version`; the payload of each type is a component
   `<Type>EventV<n>` in `/openapi.json` (e.g. `TaskUpdatedEventV1`; registry `EVENT_PAYLOADS` in `@vibem/shared`).
   A breaking change bumps the version and ships a conversion to the previous one for a release; durable consumers

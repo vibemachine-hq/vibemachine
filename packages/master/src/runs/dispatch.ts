@@ -15,13 +15,16 @@ import type { TokenService } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import type { NodeService } from '../nodes/index.js';
+import { MERGE_RULES_PROMPT, type MergeService } from './merge.js';
 import { ENDED_RUN_STATUSES, type RunDispatcher, type RunService } from './service.js';
 import { stampHash } from './stamps.js';
 import { nodeInstallable } from '../mcp/service.js';
 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
-    Partial<Pick<Repositories, 'inbox' | 'nodes' | 'mcpCatalog'>>;
+    Partial<Pick<Repositories, 'inbox' | 'nodes' | 'mcpCatalog' | 'prompts'>>;
+  /** Post-run merge into `merge_to` (task 52); without it run branches stay unmerged. */
+  merges?: Pick<MergeService, 'afterRun'>;
   nodes: Pick<NodeService, 'startRun' | 'stopRun'>;
   runs: Pick<RunService, 'end'>;
   tokens: Pick<TokenService, 'create' | 'revokeRunTokens'>;
@@ -115,9 +118,18 @@ export class NodeRunDispatcher implements RunDispatcher {
       });
     }
     const why = msg.git_errors?.length ? `${reason || msg.outcome}; git: ${msg.git_errors.join('; ')}` : reason;
-    this.opts.runs.end(run, msg.outcome, why || msg.outcome, `node:${nodeId}`);
+    const ended = this.opts.runs.end(run, msg.outcome, why || msg.outcome, `node:${nodeId}`);
     this.opts.tokens.revokeRunTokens(run.id);
     this.endGit(run.id);
+    // Merge what the node pushed into merge_to (task 52); conflicts become merge tasks.
+    if (this.opts.merges && msg.branches && Object.keys(msg.branches).length > 0) {
+      void this.opts.merges.afterRun(ended).catch((err: unknown) =>
+        this.opts.log?.('run merge failed', {
+          run_id: run.id,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    }
     if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
   }
 
@@ -365,16 +377,24 @@ export class NodeRunDispatcher implements RunDispatcher {
    */
   private prompt(run: Run, projectName: string): string {
     const task = run.task_ids[0] ? this.opts.repos.tasks.get(run.task_ids[0]) : undefined;
+    // Merge runs follow the project's agent-editable merge rules (task 52); full assembly is task 46.
+    const rules =
+      run.mode === 'merge'
+        ? this.opts.repos.prompts?.list(run.project_id).find((p) => p.name === MERGE_RULES_PROMPT)?.body
+        : undefined;
+    const tail = rules ? `\n\n${rules.trim()}\n` : '';
     if (task) {
       return (
         `You are working on the project "${projectName}" (${run.mode} run ${run.id}).\n` +
         `Task ${task.key}: ${task.title}\n\n${task.description ?? ''}\n\n` +
-        'Commit your work to the current branch with clear messages. Use `vibem` to report progress.'
+        'Commit your work to the current branch with clear messages. Use `vibem` to report progress.' +
+        tail
       );
     }
     return (
       `You are working on the project "${projectName}" (${run.mode} run ${run.id}). ` +
-      'Pick the next task with `vibem task next`, implement it, commit to the current branch and report with `vibem`.'
+      'Pick the next task with `vibem next`, implement it, commit to the current branch and report with `vibem`.' +
+      tail
     );
   }
 }
