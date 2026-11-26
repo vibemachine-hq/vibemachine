@@ -71,9 +71,33 @@ describe('RunService.start', () => {
       as_root: false,
     });
     const [ev] = mdb.repos.events.list({ type: 'run.queued' });
-    expect(ev?.summary).toBe('test run queued on pi (claude claude-sonnet-5-5, account claude-main)');
+    expect(ev?.summary).toBe('test run queued on pi (claude claude-sonnet-5-5, account claude-main; forced test)');
     await expect(svc.start(project, { task: 'NOPE-1' }, 'owner')).rejects.toThrow(/task not found/);
     await expect(svc.start(project, { node: 'x86' }, 'owner')).rejects.toThrow(/node not found/);
+  });
+
+  it('without a mode chooses like SPEC §6.2: the selector, else the task’s mode, else dev (task 47)', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    accounts.create({ provider: 'claude', name: 'c', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'o');
+    let choice: { mode: 'test' | null; reason: string } = { mode: 'test', reason: '5 tasks in review (threshold 5)' };
+    const auto = new RunService({
+      db: mdb,
+      repos: mdb.repos,
+      accounts,
+      events,
+      connectedNodes: () => mdb.repos.nodes.list().filter((n) => connected.has(n.id)),
+      selectMode: () => choice,
+    });
+    expect((await auto.start(project, {}, 'owner')).mode).toBe('test');
+    expect(mdb.repos.events.list({ type: 'run.queued' }).at(-1)?.summary).toMatch(
+      /; 5 tasks in review \(threshold 5\)\)$/,
+    );
+    choice = { mode: null, reason: 'no work in any mode' };
+    expect((await auto.start(project, {}, 'owner')).mode).toBe('dev');
+    const review = mdb.repos.tasks.create({ project_id: project.id, title: 'R', status: 'review' } as never);
+    expect((await auto.start(project, { task: review.key }, 'owner')).mode).toBe('test');
+    expect(auto.nextMode(project)).toEqual({ mode: null, reason: 'no work in any mode' });
   });
 
   it('honours project config (provider/model, run_as root) and project status', async () => {

@@ -54,6 +54,7 @@ import {
   RunStats,
   RunStatsQuery,
   RunMonitor,
+  NextModeView,
   RunStart,
   RunSummary,
   RunTranscript,
@@ -915,6 +916,15 @@ export const routes = defineRoutes({
     body: RunStart,
     response: Run,
     status: 201,
+  },
+  getNextMode: {
+    method: 'GET',
+    path: '/projects/:id/next-mode',
+    summary: 'The mode a run started now without a mode would get, with the inputs of the choice (SPEC §6.2)',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: ProjectParams,
+    response: NextModeView,
   },
   getProjectContainers: {
     method: 'GET',

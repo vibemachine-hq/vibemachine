@@ -38,7 +38,7 @@ import { registerRepoRoutes } from './api/repos.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { AccountService } from './accounts/index.js';
-import { mcpStamp, NodeRunDispatcher, RunService } from './runs/index.js';
+import { mcpStamp, NodeRunDispatcher, RunService, selectMode } from './runs/index.js';
 import {
   preinstallList,
   TOOL_PREINSTALL_JOB,
@@ -411,6 +411,9 @@ export async function buildApp({
                 mcpService.forProject(project, mode, provider).servers.map(mcpStamp),
             }
           : {}),
+        // Mode choice of SPEC §6.2 (task 47) over the project's actionable tasks and run history.
+        selectMode: (project, config) =>
+          selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
       })
     : undefined;
   // Runs on nodes (task 268): run.start/run.stop, run.status/run.exit reports, run token in the session env.

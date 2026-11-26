@@ -480,7 +480,10 @@ Per-mode maps (`modes`, `limits.fallback`, `placement`, `mcp`) have exactly the 
 ### 6.2 Mode choice (per project, at run start)
 `merge` if a merge task exists → `test` if forced, or every `test_every_runs` dev runs, or `test_max_hours` since
 last test, or ≥ `test_review_threshold` tasks in `review`, or no dev task available but review tasks exist →
-otherwise `dev`. Owner can force a mode once (`vibem run start --mode test`).
+otherwise `dev`. Owner can force a mode once (`vibem run start --mode test`). Task 47: counters come from the run
+history (dev runs started since the last test run, its start time); count/time-based tests need a dev run since the
+last test; a start without a mode and without work runs `dev`; `vibem run mode` (`GET /projects/:id/next-mode`) shows
+the choice and its inputs; the reason is recorded in the `run.queued` event (decision of 2026-11-26).
 
 ### 6.3 Prompt and context assembly
 Order (stable → dynamic, so prompt caching hits):

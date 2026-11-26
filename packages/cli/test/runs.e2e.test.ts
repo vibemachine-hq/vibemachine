@@ -193,4 +193,27 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     const one = await vibem(['run', 'stats', '--by', 'model', '--project', 'names-cli']);
     expect(one.out.at(-1)).toBe('1 run');
   });
+
+  it('run mode shows the choice and its inputs; run start without --mode follows it (task 47)', async () => {
+    const project = m.db.repos.projects.create({ slug: 'modes', name: 'Modes' });
+    const none = await vibem(['run', 'mode', '--project', 'modes']);
+    expect(none.code, none.err.join('\n')).toBe(0);
+    expect(none.out).toEqual([
+      'none  no work in any mode',
+      'work: none  review: 0/5  dev runs since test: 0/2  last test: never (max 4 h)',
+    ]);
+    for (const title of ['A', 'B', 'C', 'D', 'E']) {
+      m.db.repos.tasks.create({ project_id: project.id, title, status: 'review' } as never);
+    }
+    expect((await vibem(['run', 'mode', '--project', 'modes'])).out[0]).toBe('test  5 tasks in review (threshold 5)');
+    // No usable node here: the start fails at placement, after the mode was chosen (RunService tests cover the run).
+    expect((await vibem(['run', 'start', '--project', 'modes'])).err.join('\n')).toMatch(
+      /no node can take the run|no nodes/,
+    );
+    const json = JSON.parse((await vibem(['run', 'mode', '--project', 'modes', '--json'])).out.join('\n')) as {
+      mode: string;
+      inputs: { review: number; test_work: boolean };
+    };
+    expect(json).toMatchObject({ mode: 'test', inputs: { review: 5, test_work: true } });
+  });
 });

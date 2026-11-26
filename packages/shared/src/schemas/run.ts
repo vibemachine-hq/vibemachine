@@ -296,6 +296,35 @@ export const RunStart = named(
 );
 export type RunStart = z.input<typeof RunStart>;
 
+/** `GET /projects/:id/next-mode` (task 47): the mode a run started now without `mode` would get (SPEC §6.2). */
+export const NextModeView = named(
+  'NextModeView',
+  z.object({
+    /** null: no work in any mode (a manual start still runs dev). */
+    mode: WorkMode.nullable(),
+    reason: z.string(),
+    inputs: z
+      .object({
+        /** Actionable work per mode (`vibem next` would find a task). */
+        merge_work: z.boolean(),
+        dev_work: z.boolean(),
+        test_work: z.boolean(),
+        /** Tasks in review. */
+        review: z.int().min(0),
+        /** Dev runs started since the last test run started. */
+        dev_runs_since_test: z.int().min(0),
+        last_test_at: Timestamp.nullable(),
+        alternation: z.object({
+          test_every_runs: z.int(),
+          test_max_hours: z.number(),
+          test_review_threshold: z.int(),
+        }),
+      })
+      .optional(),
+  }),
+);
+export type NextModeView = z.infer<typeof NextModeView>;
+
 /** `POST /runs/:id/summary` */
 export const RunSummary = named('RunSummary', z.object({ text: NonEmptyString }));
 export type RunSummary = z.input<typeof RunSummary>;

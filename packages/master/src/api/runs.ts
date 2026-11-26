@@ -89,6 +89,11 @@ export function registerRunRoutes(
       if (!project) throw HttpError.notFound('project not found');
       return runs.start(project, body, actorOf(principal));
     });
+    registerRoute(api, routes.getNextMode, deps, ({ params }) => {
+      const project = deps.repos.projects.resolve(params.id);
+      if (!project) throw HttpError.notFound('project not found');
+      return runs.nextMode(project);
+    });
     registerRoute(api, routes.stopRun, deps, ({ params, principal }) =>
       runs.stop(runs.load(params.id), actorOf(principal)),
     );

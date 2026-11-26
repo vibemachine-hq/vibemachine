@@ -5,6 +5,7 @@ import {
   resolveConfig,
   type ConfigOverrides,
   type JsonObject,
+  type Config,
   type Node,
   type Project,
   type Provider,
@@ -15,12 +16,14 @@ import {
   type RunStart,
   type RunStats,
   type RunStatsParams,
+  type Task,
   type WorkMode,
 } from '@vibem/shared';
 import type { AccountService } from '../accounts/index.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import type { ModeChoice } from './mode.js';
 import { resourceRefusal, runResources } from './resources.js';
 import { groupRuns, stampHash } from './stamps.js';
 
@@ -55,6 +58,8 @@ export interface RunServiceOptions {
   dispatcher?: RunDispatcher;
   /** MCP servers a run of the project/mode/provider gets (stamped on the run; task 156). */
   mcpStamps?: (project: Project, mode: WorkMode, provider: Provider) => RunMcpStamp[];
+  /** Mode choice of SPEC §6.2 (task 47) for starts without a mode; without it they run `dev`. */
+  selectMode?: (project: Project, config: Config) => ModeChoice;
   now?: () => number;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
@@ -135,23 +140,40 @@ export class RunService {
     return run as Run;
   }
 
+  /** `GET /projects/:id/next-mode` (task 47): what a start without a mode would choose now. */
+  nextMode(project: Project): ModeChoice {
+    const config = resolveConfig({
+      global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
+      project: project.config_overrides as ConfigOverrides,
+    }).config;
+    return this.opts.selectMode?.(project, config) ?? { mode: 'dev', reason: 'default' };
+  }
+
   /** `POST /projects/:id/runs`: creates the run (queued), then dispatches it. */
   async start(project: Project, body: RunStart, actor: string): Promise<Run> {
     if (project.status !== 'active') {
       throw HttpError.conflict(`project ${project.slug} is ${project.status}; resume it before starting runs`);
     }
-    const mode: WorkMode = body.mode ?? 'dev';
     const config = resolveConfig({
       global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,
     }).config;
-    const profile = config.modes[mode];
     const taskIds: string[] = [];
+    let task: Task | undefined;
     if (body.task) {
-      const task = this.opts.repos.tasks.resolve(body.task);
+      task = this.opts.repos.tasks.resolve(body.task);
       if (!task || task.project_id !== project.id) throw HttpError.notFound(`task not found in ${project.slug}`);
       taskIds.push(task.id);
     }
+    // An explicit mode is the owner's one-time force (SPEC §6.2); a given task implies its mode; else choose.
+    const choice: ModeChoice = body.mode
+      ? { mode: body.mode, reason: `forced ${body.mode}` }
+      : task
+        ? taskMode(task)
+        : (this.opts.selectMode?.(project, config) ?? { mode: 'dev', reason: 'default' });
+    // No work in any mode: a manual start still runs dev (the agent picks with `vibem next` or files work).
+    const mode: WorkMode = choice.mode ?? 'dev';
+    const profile = config.modes[mode];
     // A repo planned without a git provider has no remote: the node could not clone it (task 276).
     const noRemote = (this.opts.repos.repos?.list(project.id) ?? []).filter((r) => !r.remote.trim());
     if (noRemote.length > 0) {
@@ -196,8 +218,8 @@ export class RunService {
         node_id: node.id,
         summary:
           `${mode} run queued on ${node.name} (${profile.provider} ${profile.model}` +
-          `${account ? `, account ${account.name}` : ''}${asRoot ? ', as root' : ''})`,
-        data: { run: created } as unknown as JsonObject,
+          `${account ? `, account ${account.name}` : ''}${asRoot ? ', as root' : ''}; ${choice.reason})`,
+        data: { run: created, mode_reason: choice.reason } as unknown as JsonObject,
       });
       return created;
     });
@@ -294,4 +316,12 @@ export class RunService {
       { reason: 'no_placement', nodes: refused },
     );
   }
+}
+
+/** The mode a run for one given task gets: merge tasks merge, tasks in review are verified, else by the task's mode. */
+export function taskMode(task: Pick<Task, 'type' | 'status' | 'mode'>): ModeChoice {
+  if (task.type === 'merge') return { mode: 'merge', reason: 'merge task' };
+  if (task.status === 'review') return { mode: 'test', reason: 'task in review' };
+  if (task.mode === 'test') return { mode: 'test', reason: 'test task' };
+  return { mode: 'dev', reason: 'task' };
 }

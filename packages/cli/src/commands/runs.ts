@@ -89,10 +89,14 @@ export function monitorLines(m: RunMonitor, now = Date.now()): string[] {
 export const runCommands: Command[] = [
   {
     path: ['run', 'start'],
-    summary: 'start a run now in the current project (default mode dev)',
+    summary: 'start a run now in the current project (mode: chosen like the scheduler, see `vibem run mode`)',
     options: {
       project: { type: 'string', value: '<slug>', description: 'project (default $VIBEM_PROJECT)' },
-      mode: { type: 'string', value: '<dev|test|merge>', description: 'work mode (default dev)' },
+      mode: {
+        type: 'string',
+        value: '<dev|test|merge>',
+        description: 'force this mode once (default: merge → due test → dev, SPEC §6.2)',
+      },
       node: { type: 'string', value: '<node>', description: 'run on this node' },
       task: { type: 'string', value: '<KEY>', description: 'the task to work on' },
     },
@@ -110,6 +114,28 @@ export const runCommands: Command[] = [
         },
       });
       ctx.print(r, () => [line(r.id, r.mode, runState(r), `${r.provider} ${r.model}`)]);
+    },
+  },
+  {
+    path: ['run', 'mode'],
+    summary: 'the mode a run started now would get, and why (merge → due test → dev)',
+    options: { project: { type: 'string', value: '<slug>', description: 'project (default $VIBEM_PROJECT)' } },
+    async run(ctx) {
+      const r = await ctx.call('getNextMode', { params: { id: ctx.project() } });
+      ctx.print(r, () => {
+        const i = r.inputs;
+        return [
+          `${r.mode ?? 'none'}  ${r.reason}`,
+          ...(i
+            ? [
+                `work: ${(['merge', 'dev', 'test'] as const).filter((m) => i[`${m}_work`]).join(', ') || 'none'}` +
+                  `  review: ${i.review}/${i.alternation.test_review_threshold}` +
+                  `  dev runs since test: ${i.dev_runs_since_test}/${i.alternation.test_every_runs}` +
+                  `  last test: ${i.last_test_at ?? 'never'} (max ${i.alternation.test_max_hours} h)`,
+              ]
+            : []),
+        ];
+      });
     },
   },
   {

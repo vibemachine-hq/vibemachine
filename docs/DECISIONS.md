@@ -656,3 +656,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   a call that fails without drift (auth, limit, no result) is `failed` and opens nothing. The recorder ships as
   `node testkit/mock-cli.mjs record …` (no `vibem-mock` bin yet) and adds a `files:` key to the DSL for the workspace a
   replay needs (files the transcript showed); events the DSL cannot express are replayed as `raw` lines.
+
+- 2026-11-26 (task 47): mode choice (SPEC §6.2) is a pure rule table (`packages/master/src/runs/mode.ts`) over
+  actionable work per mode (the same `tasks.next` a run would use — a `ready` task of mode `any` is work for test runs
+  too), the review count and counters derived from run history (nothing stored): dev runs **started** since the last
+  test run started, and the start of that test run (else of the first dev run since). Count- and time-based tests
+  (`test_every_runs`, `test_max_hours`) need at least one dev run since the last test, so an idle project does not
+  test every few hours; the review threshold and "only test work" do not. A merge task precedes even a forced mode
+  other than `merge` (SPEC order). A manual `vibem run start` without `--mode` follows the choice (with `--task`: the
+  task's mode — merge task → merge, in review → test); with no work in any mode it still starts `dev`. The reason is in
+  the `run.queued` summary and data (`mode_reason`); `GET /projects/:id/next-mode` / `vibem run mode` preview it.
