@@ -8,7 +8,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { TaskActor } from '../tasks/index.js';
 import { unifiedDiff } from './diff.js';
-import { HARNESS_DEFAULTS } from './harness.js';
+import { HARNESS_DEFAULTS, HARNESS_PREVIOUS } from './harness.js';
 
 export interface PromptServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'prompts'> };
@@ -28,12 +28,24 @@ export class PromptService {
       : this.opts.db.transaction(fn);
   }
 
-  /** Seeds the default harness prompts that do not exist yet (author `system`, no event). */
+  /**
+   * Seeds the default harness prompts that do not exist yet and upgrades global ones still equal to an earlier
+   * default (a new version by `system`; owner edits are never touched). No event.
+   */
   seedHarness(): string[] {
     const seeded: string[] = [];
     for (const name of HARNESS_PROMPTS) {
-      if (this.repo.getByName(null, name)) continue;
-      this.repo.put({ project_id: null, name, body: HARNESS_DEFAULTS[name], author: 'system', agent_editable: false });
+      const current = this.repo.getByName(null, name);
+      if (current && (current.body === HARNESS_DEFAULTS[name] || !HARNESS_PREVIOUS[name].includes(current.body))) {
+        continue;
+      }
+      this.repo.put({
+        project_id: null,
+        name,
+        body: HARNESS_DEFAULTS[name],
+        author: 'system',
+        ...(current ? { diff: unifiedDiff(current.body, HARNESS_DEFAULTS[name]) } : { agent_editable: false }),
+      });
       seeded.push(name);
     }
     return seeded;
