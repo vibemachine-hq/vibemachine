@@ -11,6 +11,7 @@ import { lstat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { managedLabels, VIBEM_LABELS, type Runtime } from '@vibem/shared';
 import type { NodeDataDir } from './data-dir.js';
+import type { ToolConformance } from './conformance.js';
 
 /** One installable tool: an npm (or PyPI via uv) package with its bin, optionally a post-install step and session env. */
 export interface ToolSpec {
@@ -153,6 +154,11 @@ export interface ToolChange {
   action: 'installed' | 'switched' | 'unchanged';
   smoke: string | null;
   removed: string[];
+  /**
+   * Format-drift check of the new version (task 217): only when asked for and the tool has one (claude, codex); see
+   * conformance.ts.
+   */
+  conformance?: ToolConformance;
 }
 
 export class ToolError extends Error {
@@ -173,6 +179,11 @@ export interface ToolManagerOptions {
   inUse?: () => Record<string, readonly string[]>;
   keepPrevious?: number;
   log?: (msg: string) => void;
+  /**
+   * Conformance check of a freshly updated version (task 217, SPEC §17.31): one cheap real call compared with the mock
+   * output schema; null for tools without one. Runs after the update when `update(…, { conformance: true })`.
+   */
+  conformance?: (name: string, version: string) => Promise<ToolConformance | null>;
 }
 
 /** Python of uv-installed tools (Debian's 3.11 in the run image is too old for some MCP servers, e.g. mcp-server-fetch). */
@@ -341,7 +352,24 @@ export class ToolManager {
    * Installs (or re-activates) `version` — default: the registry's latest — and makes it current. `keep` = versions
    * projects pin (task 280): the cleanup leaves them.
    */
-  update(name: string, version?: string, keep: readonly string[] = []): Promise<ToolChange> {
+  async update(
+    name: string,
+    version?: string,
+    keep: readonly string[] = [],
+    opts: { conformance?: boolean } = {},
+  ): Promise<ToolChange> {
+    const change = await this.change(name, version, keep);
+    // After the switch, outside the tool's lock: the new version is current whatever the check finds.
+    if (opts.conformance && change.action !== 'unchanged' && change.current && this.opts.conformance) {
+      const conformance = await this.opts
+        .conformance(name, change.current)
+        .catch((err: unknown): ToolConformance => ({ status: 'failed', reason: message(err).slice(0, 500) }));
+      if (conformance) return { ...change, conformance };
+    }
+    return change;
+  }
+
+  private change(name: string, version: string | undefined, keep: readonly string[]): Promise<ToolChange> {
     return this.exclusive(name, async () => {
       const spec = catalogSpec(name, this.dynamic);
       const target = version ?? (await this.opts.registry.latest(spec.package));

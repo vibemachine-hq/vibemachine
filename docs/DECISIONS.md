@@ -643,3 +643,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   silently ignores it (verified on the Pi: 100 MB written into a 50 MB quota), so "accepted" cannot mean "enforced".
   Elsewhere the measured quota of task 132 stays, now with an immediate `run.stop` on the node.
 
+- 2026-11-26 (task 217): format-drift conformance runs **inside the tool update** (`tools.update {conformance: true}`
+  → `NodeToolChange.conformance`) instead of as a separate node→master event: no protocol bump (older masters strip the
+  field, older nodes ignore the flag and are never asked for a call they do not know), and manual updates, scheduled
+  auto updates and preinstall share one path; the update waits for the call (≤ 2 min, inside the 15 min tool timeout).
+  Config `tools.conformance: on` (default) only asks; the node calls only with a **node login** of the provider
+  (`accounts/<a>/<provider>/` with its credential file), never waits for a login a session holds, and a vault
+  credential (Claude setup token) counts as "no account" — so a node without logins never spends a call. The call is
+  the run argv with a one-word prompt at effort `low` (models `haiku` / `gpt-6-luna`, node env
+  `VIBEM_CONFORMANCE_MODEL_CLAUDE|CODEX`). The schema is structural (event types, discriminated variants, required
+  fields and their JSON types; extra fields are fine); drift opens one `node` inbox item per tool, version and node;
+  a call that fails without drift (auth, limit, no result) is `failed` and opens nothing. The recorder ships as
+  `node testkit/mock-cli.mjs record …` (no `vibem-mock` bin yet) and adds a `files:` key to the DSL for the workspace a
+  replay needs (files the transcript showed); events the DSL cannot express are replayed as `raw` lines.

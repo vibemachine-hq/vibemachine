@@ -147,6 +147,12 @@ function build() {
        * the list changes, as `tool_preinstall` jobs; chosen at owner setup (`recommended` | `none` | a list).
        */
       preinstall: z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name')).max(50),
+      /**
+       * Format-drift conformance (task 217, SPEC §17.31): after an update of claude/codex the node makes one cheap real
+       * call with a node login of the provider (none → skipped) and compares its output with the mock's schema;
+       * drift opens an inbox item. `off` never spends a call.
+       */
+      conformance: z.enum(['on', 'off']),
       /** Per-node exclusions from `preinstall`, by node name: `{pi: [playwright]}`. */
       exclude: z.record(
         z.string().min(1).max(64),
@@ -302,6 +308,7 @@ export const DEFAULT_CONFIG: Config = {
     pins: {},
     require: [],
     preinstall: [],
+    conformance: 'on',
     exclude: {},
   },
   mcp: { dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] },

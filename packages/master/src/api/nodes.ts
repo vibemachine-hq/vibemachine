@@ -11,7 +11,13 @@ import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
-import { pinnedVersions, resolveToolOffers, toolUpdateJob } from '../tools/updates.js';
+import {
+  conformanceEnabled,
+  pinnedVersions,
+  reportConformance,
+  resolveToolOffers,
+  toolUpdateJob,
+} from '../tools/updates.js';
 import { toolCatalog } from '../tools/preinstall.js';
 import type { Repositories } from '../db/index.js';
 import { nodeRunResources } from '../runs/resources.js';
@@ -134,6 +140,13 @@ export function registerNodeRoutes(
   // A manual update/rollback resolves the tool's inbox offers the new current version made obsolete (task 286).
   const settleOffers = (change: NodeToolChange) => {
     if (deps.repos.inbox) {
+      // Drift found by the update's conformance check (task 217) → inbox item.
+      reportConformance(
+        deps.repos as Pick<Repositories, 'inbox'>,
+        events,
+        { id: change.node_id, name: change.node_name },
+        change,
+      );
       resolveToolOffers(
         deps.repos as Pick<Repositories, 'inbox'>,
         events,
@@ -153,6 +166,7 @@ export function registerNodeRoutes(
         body,
         actorOf(principal),
         pinnedVersions(deps.repos, params.name),
+        conformanceEnabled(deps.repos),
       ),
     ),
   );

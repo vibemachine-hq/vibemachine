@@ -40,6 +40,13 @@ import {
 import { stat } from 'node:fs/promises';
 import { RunStatsCollector, type RunStat } from './run-stats.js';
 import { AccountLogin, LOGIN_TIMEOUT_MS } from './login.js';
+import {
+  checkToolConformance,
+  CONFORMANCE_TIMEOUT_MS,
+  containerConformanceRunner,
+  nodeLogins,
+  type ConformanceRunner,
+} from './conformance.js';
 
 /** The agent options every node sets; the rest (master, token, hello, heartbeat, spool, logging) is per caller. */
 export type NodeCapabilityOptions = Required<
@@ -109,6 +116,8 @@ export interface NodeCapabilitiesInput {
   /** Tool updates (tests): registry and installer; defaults: npm (`VIBEM_NPM_REGISTRY`) and the run image. */
   toolRegistry?: ToolRegistry;
   toolInstaller?: ToolInstaller;
+  /** Format-drift calls after tool updates (tests: a fake); default: the CLI in the run image (task 217). */
+  conformanceRunner?: ConformanceRunner;
 }
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
@@ -132,6 +141,26 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     ensureMcp: (server) => tools.ensureMcp(server),
   });
   const runImage = input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE;
+  const nodeUser = process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : undefined;
+  // One cheap real call per updated provider CLI when the master asks for it (`tools.conformance`, task 217).
+  const conformanceRunner =
+    input.conformanceRunner ??
+    containerConformanceRunner({
+      runtime: input.runtime ?? new DockerRuntime({ engine: engine(CONFORMANCE_TIMEOUT_MS + 60_000) }),
+      image: runImage,
+      dataDir: input.dataDir,
+      locks: new AccountLocks(input.dataDir.path('locks')),
+      ...(nodeUser ? { user: nodeUser } : {}),
+      ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+      models: {
+        ...(input.env.VIBEM_CONFORMANCE_MODEL_CLAUDE?.trim()
+          ? { claude: input.env.VIBEM_CONFORMANCE_MODEL_CLAUDE.trim() }
+          : {}),
+        ...(input.env.VIBEM_CONFORMANCE_MODEL_CODEX?.trim()
+          ? { codex: input.env.VIBEM_CONFORMANCE_MODEL_CODEX.trim() }
+          : {}),
+      },
+    });
   const tools: ToolManager = new ToolManager({
     dataDir: input.dataDir,
     registry: input.toolRegistry ?? npmRegistry(input.env.VIBEM_NPM_REGISTRY?.trim() || undefined),
@@ -144,8 +173,9 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         ...(input.nodeId ? { nodeId: input.nodeId } : {}),
       }),
     inUse: () => runs.toolVersionsInUse(),
+    conformance: (name, version) =>
+      checkToolConformance(name, version, { runner: conformanceRunner, accounts: nodeLogins(input.dataDir) }),
   });
-  const nodeUser = process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : undefined;
   const login = new AccountLogin({
     runtime: input.runtime ?? new DockerRuntime({ engine: engine(LOGIN_TIMEOUT_MS + 60_000) }),
     dataDir: input.dataDir,

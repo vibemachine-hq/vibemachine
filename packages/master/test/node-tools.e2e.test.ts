@@ -1,9 +1,10 @@
 // Tool updates over the node channel (task 211): `GET /nodes/:id/tools`, `POST /nodes/:id/tools/:name/update|rollback`
 // on a real master with its in-process node; the node's ToolManager uses a fake registry and installer.
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { NodeDataDir, type ToolInstaller } from '@vibem/node';
+import { NodeDataDir, type ConformanceCall, type ConformanceRunner, type ToolInstaller } from '@vibem/node';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
@@ -29,7 +30,12 @@ async function until(cond: () => boolean, ms = 8000): Promise<void> {
 }
 
 async function setup(
-  opts: { env?: Record<string, string>; before?: (db: ReturnType<typeof memoryDb>) => void; failing?: string } = {},
+  opts: {
+    env?: Record<string, string>;
+    before?: (db: ReturnType<typeof memoryDb>) => void;
+    failing?: string;
+    conformanceRunner?: ConformanceRunner;
+  } = {},
 ) {
   const tmp = await mkdtemp(join(tmpdir(), 'vibem-tools-e2e-'));
   const dataDir = new NodeDataDir(join(tmp, 'node'), { homes: [join(tmp, 'home')] });
@@ -66,6 +72,7 @@ async function setup(
     spoolDir: join(tmp, 'spool'),
     toolRegistry: { latest: () => Promise.resolve(latest) },
     toolInstaller: installer,
+    ...(opts.conformanceRunner ? { conformanceRunner: opts.conformanceRunner } : {}),
     diskUsage: () =>
       Promise.resolve({
         measured_at: new Date().toISOString(),
@@ -315,5 +322,69 @@ describe('master-level tool preinstall list (task 266)', () => {
     expect(res.status).toBe(201);
     expect((await none.call('GET', '/tools/catalog')).body.preinstall).toEqual([]);
     expect(jobsOf(none.db)).toEqual([]);
+  });
+});
+
+describe('format-drift conformance after tool updates (task 217)', () => {
+  const FIXTURES = join(import.meta.dirname, '..', '..', 'agent-adapters', 'test', 'fixtures', 'codex');
+  const recorded = readFileSync(join(FIXTURES, 'recorded-tool-call.jsonl'), 'utf8').trim().split('\n');
+  /** What a codex release with a changed format prints: the usage field renamed. */
+  const drifted = recorded.map((l) => l.replace('"input_tokens":', '"prompt_tokens":'));
+
+  it('drift in the cheap real call opens one inbox item; no drift, no login or tools.conformance off: none', async () => {
+    let output = recorded;
+    const calls: ConformanceCall[] = [];
+    // The fake stands in for the real CLI run (never a provider call in tests).
+    const conformanceRunner: ConformanceRunner = {
+      run: (call) => {
+        calls.push(call);
+        return Promise.resolve({ lines: output, exitCode: 0 });
+      },
+    };
+    const { call, db, dataDir, setLatest } = await setup({ conformanceRunner });
+    const drift = () => db.repos.inbox.list({ status: 'open' }).filter((i) => i.title.startsWith('Format drift:'));
+
+    // No node login of codex yet: skipped, no call.
+    const first = await call('POST', '/nodes/pi/tools/codex/update', {});
+    expect(first.body.conformance).toEqual({ status: 'skipped', reason: 'no codex login on this node' });
+    expect(calls).toEqual([]);
+
+    await writeFile(join(await dataDir.providerDir('codex-pi', 'codex'), 'auth.json'), '{}');
+    setLatest('0.173.0');
+    const ok = await call('POST', '/nodes/pi/tools/codex/update', {});
+    expect(ok.body.conformance).toEqual({ status: 'ok', account: 'codex-pi', events: 6 });
+    expect(calls).toEqual([{ tool: 'codex', version: '0.173.0', account: 'codex-pi' }]);
+    expect(drift()).toEqual([]);
+
+    // A release whose output changed: the scheduled auto update reports drift → one inbox item (not repeated).
+    output = drifted;
+    setLatest('0.175.0');
+    const check = async () => {
+      const res = await call('POST', '/nodes/pi/tools/check');
+      const id = res.body.job_id as string;
+      await until(() => ['succeeded', 'failed'].includes(db.repos.jobs.get(id)!.status));
+      return db.repos.jobs.get(id)!.result as { tools: Record<string, { outcome: string; conformance?: string }> };
+    };
+    expect((await check()).tools.codex).toMatchObject({ outcome: 'updated', conformance: 'drift' });
+    expect(await dataDir.currentTool('codex')).toBe('0.175.0');
+    expect(drift().map((i) => [i.title, i.type, i.urgency])).toEqual([
+      ['Format drift: codex 0.175.0 on pi no longer matches the mock', 'node', 'normal'],
+    ]);
+    expect(drift()[0]!.context).toContain('missing usage.input_tokens (number) in turn.completed (line 6)');
+    await call('POST', '/nodes/pi/tools/codex/rollback', {});
+    expect((await call('POST', '/nodes/pi/tools/codex/update', { version: '0.175.0' })).body.conformance).toMatchObject(
+      {
+        status: 'drift',
+      },
+    );
+    expect(drift()).toHaveLength(1);
+
+    // tools.conformance: off — never a call.
+    expect((await call('PATCH', '/config', { tools: { conformance: 'off' } })).status).toBe(200);
+    setLatest('0.176.0');
+    const off = await call('POST', '/nodes/pi/tools/codex/update', {});
+    expect(off.body).toMatchObject({ current: '0.176.0', action: 'installed' });
+    expect(off.body).not.toHaveProperty('conformance');
+    expect(calls).toHaveLength(3);
   });
 });

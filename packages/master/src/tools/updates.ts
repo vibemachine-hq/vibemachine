@@ -7,9 +7,20 @@
  * - `manual`: nothing (the owner runs `vibem tool update`).
  * A failed automatic update keeps the old version and raises one inbox item per version. Tools that are not installed
  * on the node are left to their first use (task 259).
+ *
+ * With `tools.conformance: on` (default) every update asks the node for the format-drift check of the new claude/codex
+ * version (task 217, SPEC §17.31); drift opens one `node` inbox item per tool, version and node
+ * ({@link reportConformance}).
  */
 import { compareVersions, TOOL_CATALOG, type ToolRegistry } from '@vibem/node';
-import { resolveConfig, type ConfigOverrides, type Job, type JsonObject, type Node } from '@vibem/shared';
+import {
+  resolveConfig,
+  type ConfigOverrides,
+  type Job,
+  type JsonObject,
+  type Node,
+  type NodeToolChange,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import type { JobRunner, JobService } from '../jobs/index.js';
@@ -52,6 +63,58 @@ function toolsConfig(repos: Pick<Repositories, 'config'>) {
   return resolveConfig(global ? { global } : {}).config.tools;
 }
 
+/** Whether updates ask for the format-drift check (global config `tools.conformance`, default on; task 217). */
+export function conformanceEnabled(repos: Pick<Repositories, 'config'>): boolean {
+  try {
+    return toolsConfig(repos).conformance === 'on';
+  } catch {
+    return false; // invalid global config: no real calls
+  }
+}
+
+/**
+ * Opens one `node` inbox item when the update's format-drift check found drift (task 217, SPEC §17.31): the real CLI's
+ * output no longer matches the mock's output schema, so the mocks (and the adapters) must follow. Returns whether it
+ * created one; `ok`, `skipped` and `failed` checks create none.
+ */
+export function reportConformance(
+  repos: Pick<Repositories, 'inbox'>,
+  events: EventBus | undefined,
+  node: Pick<Node, 'id' | 'name'>,
+  change: Pick<NodeToolChange, 'name' | 'current' | 'conformance'>,
+): boolean {
+  const check = change.conformance;
+  if (check?.status !== 'drift' || !change.current) return false;
+  const title = `Format drift: ${change.name} ${change.current} on ${node.name} no longer matches the mock`;
+  if (repos.inbox.list({ status: 'open' }).some((i) => i.title === title)) return false;
+  const drift = (check.drift ?? []).slice(0, 20);
+  const item = repos.inbox.create({
+    project_id: null,
+    type: 'node',
+    title,
+    context:
+      `After the update to ${change.name} ${change.current}, one cheap real call` +
+      `${check.account ? ` (node login ${check.account})` : ''} printed output that differs from the mock CLI's ` +
+      `output schema (packages/agent-adapters/src/conformance.ts):\n` +
+      drift.map((d) => `- ${d}`).join('\n') +
+      `${(check.drift?.length ?? 0) > drift.length ? `\n- … ${check.drift!.length - drift.length} more` : ''}\n\n` +
+      `Runs keep working as far as the adapters cope, but tests against the mocks no longer prove it. Re-record the ` +
+      `fixtures in packages/agent-adapters/test/fixtures/${change.name} (the conformance test fails on drift), ` +
+      `then update the adapter and the mock (testkit/${change.name}.mjs) to the new format. ` +
+      `\`vibem tool rollback ${change.name} --node ${node.name}\` returns to the previous version meanwhile.`,
+    urgency: 'normal',
+    created_by: 'system',
+  });
+  events?.publish({
+    type: 'inbox.created',
+    actor: 'system',
+    node_id: node.id,
+    summary: title,
+    data: item as unknown as JsonObject,
+  });
+  return true;
+}
+
 export interface ToolUpdateDeps {
   nodes: Pick<NodeService, 'load' | 'tools' | 'changeTool'>;
   registry: ToolRegistry;
@@ -69,8 +132,10 @@ export function toolUpdateRunner(deps: ToolUpdateDeps): JobRunner {
     const node = deps.nodes.load(String(params.node_id));
     const policy = toolsConfig(deps.repos).policy;
     const listed = (await deps.nodes.tools(node.id)).tools;
-    const results: Record<string, { outcome: Outcome; current: string | null; latest: string | null; error?: string }> =
-      {};
+    const results: Record<
+      string,
+      { outcome: Outcome; current: string | null; latest: string | null; error?: string; conformance?: string }
+    > = {};
     const names = Object.keys(TOOL_CATALOG) as (keyof typeof TOOL_CATALOG)[];
     for (const [i, name] of names.entries()) {
       signal.throwIfAborted();
@@ -110,16 +175,24 @@ export function toolUpdateRunner(deps: ToolUpdateDeps): JobRunner {
         continue;
       }
       try {
-        await deps.nodes.changeTool(
+        const change = await deps.nodes.changeTool(
           node.id,
           name,
           'update',
           { version: latest },
           'system',
           pinnedVersions(deps.repos, name),
+          conformanceEnabled(deps.repos),
         );
         results[name] = { outcome: 'updated', current: latest, latest };
         log(`${name}: updated ${current} → ${latest}`);
+        if (change.conformance) {
+          results[name].conformance = change.conformance.status;
+          log(
+            `${name}: conformance ${change.conformance.status}${change.conformance.reason ? ` (${change.conformance.reason})` : ''}`,
+          );
+          reportConformance(deps.repos, deps.events, node, change);
+        }
         resolveToolOffers(deps.repos, deps.events, node, name, latest);
       } catch (err) {
         const message = (err as Error).message;

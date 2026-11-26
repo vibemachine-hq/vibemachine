@@ -63,6 +63,7 @@ describe('defaults', () => {
       pins: {},
       require: [],
       preinstall: [],
+      conformance: 'on',
       exclude: {},
     });
     expect(c.mcp).toEqual({ dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] });

@@ -41,6 +41,7 @@ ID: …`, exit 1). Text/json output formats print only the result. Unknown optio
 name: dev-session # optional
 model: claude-haiku-5-5 # optional: model reported (default: from --model; claude aliases haiku/sonnet/opus)
 session_id: fixed-id # optional: fixed session/thread id for new sessions
+files: { note.txt: "hello\n" } # optional: workspace a new session starts with (relative paths; existing files kept)
 turns: # one turn per prompt/message (resume continues with the next unplayed turn)
   - match: 'stop|steer' # optional regex (case-insensitive): preferred for a matching prompt
     steps: [...]
@@ -79,6 +80,36 @@ sorted and comma-separated, `name!missing:VAR` when a variable the server needs 
 
 Usage: per turn, estimated from text lengths unless the turn has `usage`. Claude reports per-turn
 `model_usage_since_last_result` and cumulative `modelUsage`/`total_cost_usd` (as the real CLI on resume).
+
+Codex `turn.completed` always carries `cache_write_input_tokens` (`usage.cache_write`, counted inside `input_tokens`
+like codex-cli ≥ 0.172 does).
+
+## Record & replay (task 217)
+
+`node testkit/mock-cli.mjs record --provider claude|codex [--cwd <dir>] [--name <name>] <transcript.jsonl|->` prints
+the scenario of a recorded session (the fixture format: Claude stream-json / Codex `exec --json` lines); in code
+`recordScenario(provider, lines, opts)` + `scenarioYaml()`. It records the session id, model, per-turn usage, text and
+thinking, tool calls (Bash → `shell`, Write, Edit, Read, `mcp__…`, Task → `subagent`; Codex commands unwrapped from
+`bash -lc '…'`, single-file `file_change` → `write`) and failures (limit with window/reset, credits, auth, API errors).
+Paths below the session cwd (Claude: from `system/init`; Codex: `--cwd`, default `/workspace`) become relative; tool
+calls outside it and events the DSL has no step for (other tools, todo lists, transient errors) are replayed as `raw`
+lines. Tool effects the transcript shows become `files:` (files read or `cat`, the old text of an edit, a Codex
+`update` of an existing file), so a replay in an empty directory sees the same workspace. A recording that ends
+without a result ends with a `crash` step. Remove `session_id` when the scenario runs in parallel sessions.
+
+`normaliseTranscript(provider, lines, { cwd })` reduces a transcript to what a replay must reproduce (event order,
+texts, tool calls with inputs and results, failures, token usage; ids, timestamps, durations, costs and informational
+events dropped, paths as `<cwd>/…`). `test/record.test.ts` records every fixture, replays it through the mock and
+compares the normalised transcripts.
+
+## Output schema and format-drift conformance (task 217)
+
+`src/conformance.ts` (`OUTPUT_SCHEMAS`, `checkConformance(provider, lines)`, exported by `@vibem/agent-adapters`)
+describes what the mocks emit and the adapters rely on: event types, discriminated variants (content blocks, item
+types, system subtypes), required fields and their JSON types. Unknown types/variants, missing or retyped fields and
+broken JSON objects are drift; extra fields and non-JSON lines are not. `src/conformance.test.ts` checks every fixture
+(a re-recorded fixture with drift fails), `test/record.test.ts` the mock's own output. After a tool update the node runs
+one cheap real call through it (`packages/node/src/conformance.ts`, SPEC §17.31).
 
 ## Built-in scenarios (`scenarios/`)
 

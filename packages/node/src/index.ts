@@ -143,6 +143,18 @@ export {
   type ToolState,
 } from './tools.js';
 export {
+  checkToolConformance,
+  CONFORMANCE_MODELS,
+  CONFORMANCE_PROMPT,
+  CONFORMANCE_TOOLS,
+  containerConformanceRunner,
+  nodeLogins,
+  type ConformanceCall,
+  type ConformanceRunner,
+  type ToolConformance,
+  type ToolConformanceOptions,
+} from './conformance.js';
+export {
   AccountLogin,
   LOGIN_TIMEOUT_MS,
   LoginError,

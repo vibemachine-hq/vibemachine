@@ -8,7 +8,20 @@ const changeLine = (c: NodeToolChange) =>
   c.action === 'unchanged'
     ? `${c.node_name}: ${c.name} stays at ${c.current ?? 'none'}`
     : `${c.node_name}: ${c.name} ${c.previous ?? 'none'} → ${c.current ?? 'none'} (${c.action})` +
-      (c.removed.length ? `; removed ${c.removed.join(', ')}` : '');
+      (c.removed.length ? `; removed ${c.removed.join(', ')}` : '') +
+      conformanceText(c);
+
+/** The format-drift check of the new version (task 217): drift lines follow, other outcomes in a few words. */
+function conformanceText(c: NodeToolChange): string {
+  const k = c.conformance;
+  if (!k) return '';
+  if (k.status === 'drift') {
+    const issues = k.drift ?? [];
+    return `; FORMAT DRIFT vs the mock (${issues.length} issue${issues.length === 1 ? '' : 's'}, inbox item opened)${issues.map((d) => `\n  ${d}`).join('')}`;
+  }
+  if (k.status === 'ok') return '; conformance ok';
+  return `; conformance ${k.status}${k.reason ? ` (${k.reason})` : ''}`;
+}
 
 const VERSION_OPTION = {
   version: { type: 'string', value: '<x.y.z>', description: 'exact version' },

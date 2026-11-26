@@ -419,6 +419,22 @@ export const NodeToolChangeRequest = named(
 );
 export type NodeToolChangeRequest = z.infer<typeof NodeToolChangeRequest>;
 
+/** Outcome of the format-drift check after a tool update (task 217). */
+export const ToolConformance = named(
+  'ToolConformance',
+  z.object({
+    status: z.enum(['ok', 'drift', 'skipped', 'failed']),
+    /** Node login (account directory) the call used. */
+    account: z.string().max(64).optional(),
+    /** JSON events the CLI printed. */
+    events: z.int().min(0).optional(),
+    /** One line per drift issue (at most 50). */
+    drift: z.array(z.string().max(1000)).max(50).optional(),
+    reason: z.string().max(1000).optional(),
+  }),
+);
+export type ToolConformance = z.infer<typeof ToolConformance>;
+
 /** Result of a tool update or rollback on a node. */
 export const NodeToolChange = named(
   'NodeToolChange',
@@ -434,6 +450,12 @@ export const NodeToolChange = named(
     smoke: z.string().nullable(),
     /** Old versions removed (current + the 2 previous ones are kept, and versions live sessions run). */
     removed: z.array(z.string()),
+    /**
+     * Format-drift check of the new version (task 217, SPEC §17.31; claude/codex with `tools.conformance: on`):
+     * `ok`, `drift` (the output no longer matches the mock's schema → inbox item), `skipped` (no free node login of
+     * the provider) or `failed` (the call failed without drift: inconclusive). Absent when no check ran.
+     */
+    conformance: ToolConformance.optional(),
   }),
 );
 export type NodeToolChange = z.infer<typeof NodeToolChange>;

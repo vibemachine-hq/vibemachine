@@ -391,6 +391,8 @@ export class NodeService {
     actor: string,
     /** Versions projects pin (task 280): the update's cleanup keeps them. */
     keep: readonly string[] = [],
+    /** Ask for the format-drift check of the new version (task 217; config `tools.conformance`). */
+    conformance = false,
   ): Promise<NodeToolChange> {
     const node = this.load(ref);
     const result = await this.toolCommand(node, `${kind} ${name}`, TOOLS_TIMEOUT_MS, (request_id) =>
@@ -401,6 +403,7 @@ export class NodeService {
             name,
             version: req.version ?? null,
             ...(keep.length ? { keep: [...keep] } : {}),
+            ...(conformance ? { conformance: true } : {}),
           }
         : { type: 'tools.rollback', request_id, name, version: req.version ?? null },
     );

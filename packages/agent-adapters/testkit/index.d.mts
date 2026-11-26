@@ -28,6 +28,8 @@ export interface MockScenario {
   name: string;
   model?: string;
   sessionId?: string;
+  /** Workspace files a new session starts with (relative path → content; existing files are kept). */
+  files?: Record<string, string>;
   turns: MockTurn[];
 }
 
@@ -39,3 +41,29 @@ export const CLAUDE_MOCK_VERSION: string;
 export const CODEX_MOCK_VERSION: string;
 /** Path of the CLI entry: `node <MOCK_CLI> <claude|codex> …`. */
 export const MOCK_CLI: string;
+
+export interface RecordOptions {
+  /** The session's working directory (Claude: default from `system/init`; Codex: default `/workspace`). */
+  cwd?: string;
+  /** Scenario name (default `recorded-<provider>`). */
+  name?: string;
+}
+/** Scenario (DSL form, ready for YAML) of a recorded Claude stream-json / Codex `exec --json` transcript (task 217). */
+export function recordScenario(
+  provider: MockTool,
+  transcript: string | readonly string[],
+  opts?: RecordOptions,
+): Record<string, unknown>;
+/** The scenario as YAML with a header naming its source. */
+export function scenarioYaml(scenario: Record<string, unknown>, source?: string): string;
+/**
+ * The comparable essence of a transcript (event order, texts, tool calls and results, failures, token usage); ids,
+ * timestamps, durations, costs and informational events dropped, paths below `cwd` as `<cwd>/…`.
+ */
+export function normaliseTranscript(
+  provider: MockTool,
+  transcript: string | readonly string[],
+  opts?: { cwd?: string | readonly string[] },
+): Record<string, unknown>[];
+/** `bash -lc 'cmd'` (any shell path) → `cmd`. */
+export function unwrapShell(command: string): string;

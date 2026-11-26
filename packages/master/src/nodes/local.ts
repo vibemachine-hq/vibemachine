@@ -14,6 +14,7 @@ import {
   nodeHello,
   TranscriptSpool,
   type AgentState,
+  type ConformanceRunner,
   type DiskReport,
   type DockerActionHandler,
   type MetricsProbe,
@@ -63,6 +64,8 @@ export interface LocalNodeOptions {
   /** Tool updates (tests): registry and installer. */
   toolRegistry?: ToolRegistry;
   toolInstaller?: ToolInstaller;
+  /** Format-drift calls after tool updates (tests: a fake, task 217). */
+  conformanceRunner?: ConformanceRunner;
   initialBackoffMs?: number;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
   onState?: (state: AgentState) => void;
@@ -107,6 +110,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     ...(opts.imageInfo ? { imageInfo: opts.imageInfo } : {}),
     ...(opts.toolRegistry ? { toolRegistry: opts.toolRegistry } : {}),
     ...(opts.toolInstaller ? { toolInstaller: opts.toolInstaller } : {}),
+    ...(opts.conformanceRunner ? { conformanceRunner: opts.conformanceRunner } : {}),
   });
   const agent = new NodeAgent({
     master: opts.url,

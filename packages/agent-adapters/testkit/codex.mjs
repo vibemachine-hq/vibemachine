@@ -189,10 +189,12 @@ class CodexStream {
       }
     }
     const t = turn.usage ?? {};
-    const input = (t.input ?? tokens(prompt) + 1000) + (t.cache_read ?? 0);
+    // OpenAI counts cache reads and writes inside input_tokens; codex-cli ≥ 0.172 always reports the writes.
+    const input = (t.input ?? tokens(prompt) + 1000) + (t.cache_read ?? 0) + (t.cache_write ?? 0);
     const usage = {
       input_tokens: input,
       cached_input_tokens: t.cache_read ?? 0,
+      cache_write_input_tokens: t.cache_write ?? 0,
       output_tokens: t.output ?? this.output + (t.reasoning ?? 0),
       reasoning_output_tokens: t.reasoning ?? 0,
     };

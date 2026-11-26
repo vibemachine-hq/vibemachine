@@ -1,5 +1,7 @@
 /** Session handling shared by the mock CLIs: scenario + resume state + invocation log. */
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { writeFile } from './actions.mjs';
 import { loadScenario, nextTurn, readSession, render, writeSession } from './scenario.mjs';
 
 export class MockSession {
@@ -29,6 +31,12 @@ export class MockSession {
 
   /** The next turn for a prompt, rendered with the session's variables; marks it played. */
   take(prompt, cwd) {
+    // A new session starts in the scenario's workspace (`files:`, task 217); existing files are left alone.
+    if (this.state.played.length === 0 && this.turnNo === 0 && this.scenario.files) {
+      for (const [path, content] of Object.entries(this.scenario.files)) {
+        if (!existsSync(resolve(cwd, path))) writeFile(cwd, path, content);
+      }
+    }
     const { index, turn } = nextTurn(this.scenario, this.state.played, prompt);
     if (index >= 0) this.state.played.push(index);
     this.turnNo += 1;

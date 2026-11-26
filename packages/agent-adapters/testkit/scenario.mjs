@@ -44,7 +44,7 @@ export function loadScenario(ref, baseDir = process.cwd()) {
 /**
  * @typedef {{ type: string, [k: string]: unknown }} Step
  * @typedef {{ match?: RegExp, steps: Step[], usage?: Record<string, number>, result?: string }} Turn
- * @typedef {{ name: string, model?: string, sessionId?: string, turns: Turn[] }} Scenario
+ * @typedef {{ name: string, model?: string, sessionId?: string, files?: Record<string, string>, turns: Turn[] }} Scenario
  */
 
 /**
@@ -68,6 +68,7 @@ export function parseScenario(text, where = 'scenario') {
     name: typeof doc.name === 'string' ? doc.name : 'unnamed',
     ...(typeof doc.model === 'string' ? { model: doc.model } : {}),
     ...(typeof doc.session_id === 'string' ? { sessionId: doc.session_id } : {}),
+    ...(doc.files !== undefined ? { files: files(doc.files, `${where}: files`) } : {}),
     turns: rawTurns.map((t, i) => normaliseTurn(t, `${where}: turns[${i}]`)),
   };
 }
@@ -296,6 +297,20 @@ function epochOf(v, where) {
   if (typeof v === 'number') return v;
   if (typeof v === 'string' && !Number.isNaN(Date.parse(v))) return Math.floor(Date.parse(v) / 1000);
   throw new Error(`mock: ${where}: epoch seconds or an ISO time`);
+}
+
+/** `files:` (task 217): relative path → content, the workspace a new session starts with. */
+function files(v, where) {
+  if (!isObj(v)) throw new Error(`mock: ${where}: a mapping of relative path → content`);
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const [path, content] of Object.entries(v)) {
+    if (!path || isAbsolute(path) || path.split('/').includes('..')) {
+      throw new Error(`mock: ${where}: ${path} must be a relative path inside the working directory`);
+    }
+    out[path] = str(content ?? '', `${where}.${path}`);
+  }
+  return out;
 }
 
 function numbers(o, where) {

@@ -20,7 +20,7 @@ import type { EventBus } from '../events/index.js';
 import type { JobRunner, JobService } from '../jobs/index.js';
 import type { NodeService } from '../nodes/index.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
-import { pinnedVersions } from './updates.js';
+import { conformanceEnabled, pinnedVersions, reportConformance } from './updates.js';
 
 export const TOOL_PREINSTALL_JOB = 'tool_preinstall';
 
@@ -113,9 +113,14 @@ export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
           pin ? { version: pin } : {},
           'system',
           pinnedVersions(deps.repos, name),
+          conformanceEnabled(deps.repos),
         );
         results[name] = { outcome: 'installed', version: change.current };
         log(`${name}: installed ${change.current ?? '?'}`);
+        if (change.conformance) {
+          log(`${name}: conformance ${change.conformance.status}`);
+          reportConformance(deps.repos, deps.events, node, change);
+        }
       } catch (err) {
         const message = (err as Error).message;
         results[name] = { outcome: 'failed', version: null, error: message.slice(0, 1500) };

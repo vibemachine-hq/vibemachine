@@ -433,7 +433,7 @@ run_as: { dev: user, test: user, merge: user }      # container user per mode: u
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 network:                         # §17.26 run network policy: full | allowlist | none
   dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR
-tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], exclude: {} }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }
+tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31)
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval
@@ -1208,7 +1208,24 @@ All tests of VibeMachine itself run **without provider subscriptions or API keys
 - **Scenario library** used by integration and e2e tests and milestone acceptance (M2, M3, M5): happy dev session,
   test session verifying/rejecting tasks, stall, limit → wait/fallback, auth invalid → inbox, merge conflict → merge
   run, guard exceeded, steer message, takeover, controller chat that creates tasks/config via vibem-mcp.
-- **Record & replay**: a real session can be recorded (transcript + tool effects) and converted to a scenario.
-- **Format-drift conformance**: after a tool update (§17.30) one cheap real call per CLI (when an account is
-  available) is compared against the mock's output schema; drift → inbox item + failing conformance test, so mocks stay
-  faithful. Real-provider smoke runs remain rare and opt-in (CLAUDE.md rule 5).
+- **Record & replay** (task 217): a real session can be recorded (transcript + tool effects) and converted to a
+  scenario: `node packages/agent-adapters/testkit/mock-cli.mjs record --provider claude|codex [--cwd <dir>] [--name n]
+  <transcript.jsonl|->` (or `recordScenario()` of the testkit) prints YAML with the session id, model, per-turn usage,
+  text/thinking, tool calls (shell, write, edit, read, MCP, sub-agents) and failures (limit with window and reset,
+  credits, auth, API error); tool effects visible in the transcript become the scenario's `files:` (the workspace a
+  new session starts with: files the session read or `cat`, the old text of an edit); other events are replayed as
+  `raw` lines. Replaying the scenario through the mock gives the same **normalised transcript**
+  (`normaliseTranscript()`: ids, uuids, timestamps, durations, costs and informational events dropped, paths below the
+  cwd as `<cwd>`), tested for every fixture.
+- **Format-drift conformance** (task 217): the mock's output schema per CLI (`OUTPUT_SCHEMAS` /
+  `checkConformance(provider, lines)` of `@vibem/agent-adapters`: event types, discriminated variants such as content
+  blocks and item types, required fields and their JSON types; extra fields are not drift) is checked against every
+  committed fixture and the mock's own output in CI, so a re-recorded fixture with drift fails the conformance test.
+  After a tool update (§17.30) of claude/codex the master asks for the check (config `tools.conformance: on|off`,
+  default `on`; `tools.update {conformance: true}`): the node makes **one** cheap real call of the new version — the
+  run argv with a one-word prompt at effort `low`, in a throwaway run-image container — only with a free node login of
+  the provider (`accounts/<a>/<provider>/`; none or all in use → `skipped`, no call), and returns the outcome in
+  `NodeToolChange.conformance {status: ok|drift|skipped|failed, account?, events?, drift?[], reason?}`. Drift opens one
+  `node` inbox item per tool, version and node ("Format drift: …") with the issues; a call that fails without drift
+  (auth, limit, no result) is `failed` and opens none. Real-provider smoke runs remain rare and opt-in (CLAUDE.md
+  rule 5).

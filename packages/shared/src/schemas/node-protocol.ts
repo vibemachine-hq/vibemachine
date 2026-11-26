@@ -297,6 +297,12 @@ export const NodeToolsUpdateMessage = z.object({
   version: ToolVersion.nullable(),
   /** Versions projects pin (task 280): never removed by this update's cleanup. */
   keep: z.array(ToolVersion).max(500).optional(),
+  /**
+   * Run the format-drift check of the new version (task 217, SPEC §17.31; config `tools.conformance`): one cheap real
+   * call with a node login of the provider, compared with the mock's output schema; the outcome is the result's
+   * `conformance`. Absent (older masters) = no check.
+   */
+  conformance: z.boolean().optional(),
 });
 export type NodeToolsUpdateMessage = z.infer<typeof NodeToolsUpdateMessage>;
 
