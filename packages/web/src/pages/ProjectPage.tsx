@@ -15,6 +15,7 @@ import { useDocumentTitle } from '../shell/Shell.js';
 import { BoardPage } from './board/BoardPage.js';
 import { MilestonesPage } from './milestones/MilestonesPage.js';
 import { RunPage } from './runs/RunPage.js';
+import { ContainersPanel } from './containers/ContainersPanel.js';
 import { MemoryPage } from './memory/MemoryPage.js';
 import { ReposPage } from './repos/ReposPage.js';
 import { RunsPage } from './runs/RunsPage.js';
@@ -97,6 +98,8 @@ export function ProjectPage() {
         <MemoryPage project={project} />
       ) : tab.path === 'workbench' ? (
         <WorkbenchPage project={project} sub={rest.split('/')[1]} />
+      ) : tab.path === 'containers' ? (
+        <ContainersPanel project={project} />
       ) : tab.path === 'settings' ? (
         <ProjectSettings project={project} />
       ) : tab.path === 'runs' ? (

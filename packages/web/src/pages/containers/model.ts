@@ -1,0 +1,225 @@
+/**
+ * Containers tab / node Docker section (task 182, SPEC §17.28, DESIGN `Containers tab`): pure helpers that group the
+ * nodes' inventory reports for display — containers by kind, images with the "current" (newest) image per project,
+ * volumes — plus the prune-preview result shape. The data comes from `GET /projects/:id/containers` (project) or
+ * `GET /nodes/:id/inventory` (node, managed + unmanaged).
+ */
+import type { InventoryContainer, InventoryImage, InventoryVolume, NodeInventoryView } from '@vibem/shared';
+import type { Tone } from '../../ui/kit.js';
+
+/** A container/image/volume with the node it lives on. */
+export type OnNode<T> = T & { node_id: string; node_name: string };
+export type CContainer = OnNode<InventoryContainer>;
+export type CImage = OnNode<InventoryImage>;
+export type CVolume = OnNode<InventoryVolume>;
+
+export interface ContainersData {
+  containers: CContainer[];
+  images: CImage[];
+  volumes: CVolume[];
+}
+
+/** Display order and labels of the container groups (DESIGN: run, test stack, environment, browser, …). */
+export const KIND_GROUPS = [
+  { kind: 'run', label: 'Runs' },
+  { kind: 'controller', label: 'Controllers' },
+  { kind: 'chat', label: 'Chats' },
+  { kind: 'test_stack', label: 'Test stacks' },
+  { kind: 'environment', label: 'Environments' },
+  { kind: 'browser', label: 'Browser sessions' },
+  { kind: 'terminal', label: 'Terminals' },
+  { kind: 'mcp_install', label: 'MCP installs' },
+  { kind: 'image_build', label: 'Image builds' },
+  { kind: 'job', label: 'Jobs' },
+] as const;
+
+export const UNMANAGED = 'unmanaged';
+
+export interface ContainerGroup {
+  /** A managed kind, `other` (managed without a known kind) or `unmanaged`. */
+  key: string;
+  label: string;
+  items: CContainer[];
+}
+
+/**
+ * Containers grouped by kind in the DESIGN order; managed containers without a known kind go to "Other", unmanaged
+ * ones (node view only) to a last read-only group. Inside a group: running first, then newest first.
+ */
+export function groupContainers(list: readonly CContainer[]): ContainerGroup[] {
+  const known = new Set<string>(KIND_GROUPS.map((g) => g.kind));
+  const buckets = new Map<string, CContainer[]>();
+  for (const c of list) {
+    const key = !c.managed ? UNMANAGED : c.kind && known.has(c.kind) ? c.kind : 'other';
+    const b = buckets.get(key) ?? [];
+    b.push(c);
+    buckets.set(key, b);
+  }
+  const order: { key: string; label: string }[] = [
+    ...KIND_GROUPS.map((g) => ({ key: g.kind, label: g.label })),
+    { key: 'other', label: 'Other' },
+    { key: UNMANAGED, label: 'Unmanaged (read-only)' },
+  ];
+  const rank = (c: CContainer) => (c.state === 'running' ? 0 : 1);
+  return order
+    .filter((g) => buckets.has(g.key))
+    .map((g) => ({
+      ...g,
+      items: [...buckets.get(g.key)!].sort(
+        (a, b) => rank(a) - rank(b) || Date.parse(b.created_at) - Date.parse(a.created_at),
+      ),
+    }));
+}
+
+/** Docker state → pill tone. */
+export function stateTone(state: string): Tone {
+  switch (state) {
+    case 'running':
+      return 'green';
+    case 'restarting':
+    case 'paused':
+    case 'created':
+      return 'yellow';
+    case 'dead':
+      return 'red';
+    default:
+      return 'gray';
+  }
+}
+
+/** `0.0.0.0:3000→3000/tcp` style, published ports first; unpublished ones as `3000/tcp`. */
+export function portsLabel(ports: InventoryContainer['ports']): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const p of [...ports].sort((a, b) => (a.public === null ? 1 : 0) - (b.public === null ? 1 : 0))) {
+    const s = p.public === null ? `${p.private}/${p.type}` : `${p.public}→${p.private}/${p.type}`;
+    if (!seen.has(s)) out.push(s);
+    seen.add(s);
+  }
+  return out;
+}
+
+/** Bytes → `1.2 GB`, `350 MB`, `12 KB`. */
+export function bytes(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return '—';
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
+  if (n >= 1024 ** 2) return `${Math.round(n / 1024 ** 2)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+}
+
+/** Readable image name: first tag, else the short id. */
+export function imageName(i: Pick<InventoryImage, 'tags' | 'id'>): string {
+  return i.tags[0] ?? shortId(i.id);
+}
+
+export function shortId(id: string): string {
+  return id.replace(/^sha256:/, '').slice(0, 12);
+}
+
+/**
+ * Ids of the "current" images: the newest managed image of each project on each node — the one prune keeps
+ * (SPEC §17.28 prune rule "except the newest of each project").
+ */
+export function currentImageIds(images: readonly CImage[]): Set<string> {
+  const newest = new Map<string, CImage>();
+  for (const i of images) {
+    if (!i.managed || !i.project_id) continue;
+    const key = `${i.node_id}|${i.project_id}`;
+    const prev = newest.get(key);
+    if (!prev || Date.parse(i.created_at) > Date.parse(prev.created_at)) newest.set(key, i);
+  }
+  return new Set([...newest.values()].map((i) => `${i.node_id}|${i.id}`));
+}
+
+/** Header summary: running/total containers, image disk, volume count. */
+export function summary(d: ContainersData): {
+  running: number;
+  containers: number;
+  imageBytes: number;
+  images: number;
+  volumes: number;
+  orphans: number;
+} {
+  return {
+    running: d.containers.filter((c) => c.state === 'running').length,
+    containers: d.containers.length,
+    imageBytes: d.images.reduce((s, i) => s + i.size_bytes, 0),
+    images: d.images.length,
+    volumes: d.volumes.length,
+    orphans: d.containers.filter((c) => c.orphan).length,
+  };
+}
+
+/** The node view as a `ContainersData` (every object tagged with the node). */
+export function fromNodeInventory(v: NodeInventoryView): ContainersData {
+  const on = { node_id: v.node_id, node_name: v.node_name };
+  const inv = v.inventory;
+  return {
+    containers: (inv?.containers ?? []).map((c) => ({ ...c, ...on })),
+    images: (inv?.images ?? []).map((i) => ({ ...i, ...on })),
+    volumes: (inv?.volumes ?? []).map((x) => ({ ...x, ...on })),
+  };
+}
+
+/** Restricts the data to one node (`null` = all). */
+export function onNode(d: ContainersData, nodeId: string | null): ContainersData {
+  if (!nodeId) return d;
+  return {
+    containers: d.containers.filter((c) => c.node_id === nodeId),
+    images: d.images.filter((i) => i.node_id === nodeId),
+    volumes: d.volumes.filter((x) => x.node_id === nodeId),
+  };
+}
+
+/** Distinct nodes present in the data, by name. */
+export function nodesOf(d: ContainersData): { id: string; name: string }[] {
+  const m = new Map<string, string>();
+  for (const x of [...d.containers, ...d.images, ...d.volumes]) m.set(x.node_id, x.node_name);
+  return [...m.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+const ORPHAN_REASON: Record<string, string> = {
+  run_ended: 'run ended',
+  run_unknown: 'unknown run',
+  project_archived: 'project archived',
+  project_unknown: 'unknown project',
+};
+
+/** "orphaned · auto-stop in 8 min" / "orphaned · stopped" / "orphaned · stop failed" (DESIGN Containers tab). */
+export function orphanLabel(c: Pick<InventoryContainer, 'orphan' | 'state'>, now = Date.now()): string | null {
+  const o = c.orphan;
+  if (!o) return null;
+  if (o.stop_error) return 'orphaned · stop failed';
+  if (o.stopped_at || c.state !== 'running') return 'orphaned';
+  const min = Math.max(0, Math.round((Date.parse(o.stop_at) - now) / 60_000));
+  return min >= 90 ? `orphaned · auto-stop in ${Math.round(min / 60)}h` : `orphaned · auto-stop in ${min} min`;
+}
+
+export function orphanReason(c: Pick<InventoryContainer, 'orphan'>): string {
+  return c.orphan ? (ORPHAN_REASON[c.orphan.reason] ?? c.orphan.reason) : '';
+}
+
+/** One entry of a `docker.prune` job result (`would_remove[]` / `removed[]` / `failed[]`). */
+export interface PruneItem {
+  kind: 'container' | 'image' | 'volume';
+  target: string;
+  name: string;
+  reason: string;
+  error?: string;
+}
+
+export interface PruneResult {
+  node_id: string;
+  node_name: string;
+  dry_run: boolean;
+  would_remove?: PruneItem[];
+  removed?: PruneItem[];
+  failed?: PruneItem[];
+}
+
+/** Bytes the listed images would free (sizes from the data; containers/volumes have no size in the report). */
+export function pruneFrees(items: readonly PruneItem[], d: ContainersData): number {
+  const size = new Map(d.images.map((i) => [i.id, i.size_bytes]));
+  return items.filter((i) => i.kind === 'image').reduce((s, i) => s + (size.get(i.target) ?? 0), 0);
+}

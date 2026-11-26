@@ -1,0 +1,736 @@
+/**
+ * Containers tab (project) and Docker section (node page) — task 182, SPEC §17.28, DESIGN `Containers tab`:
+ * summary line, node filter chips, Prune… (preview job, then apply), containers grouped by kind with state, uptime,
+ * ports, created_by, orphan flag and row actions (logs, stop, restart, remove), images (current pill, size, use count,
+ * delete) and volumes (kind, driver, delete). The node variant adds an "Unmanaged" read-only group (no actions).
+ * Terminals into containers come with task 169.
+ */
+import type { Job, JobAccepted, NodeInventoryView, Project, ProjectContainers } from '@vibem/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { FileText, RotateCw, Square, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { ago, fullTime, plural } from '../../ui/format.js';
+import { Card, CardHeader, Chip, EmptyState, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
+import { Button, Dialog, Toggle } from '../controls.js';
+import {
+  bytes,
+  currentImageIds,
+  fromNodeInventory,
+  groupContainers,
+  imageName,
+  nodesOf,
+  onNode,
+  orphanLabel,
+  orphanReason,
+  portsLabel,
+  pruneFrees,
+  shortId,
+  stateTone,
+  summary,
+  type CContainer,
+  type CImage,
+  type ContainersData,
+  type CVolume,
+  type PruneItem,
+  type PruneResult,
+} from './model.js';
+
+export const containersKey = (scope: Scope) =>
+  scope.project ? ['containers', 'project', scope.project.id] : ['containers', 'node', scope.nodeId];
+
+type Scope = { project: Project; nodeId?: undefined } | { project?: undefined; nodeId: string };
+
+/** Loads the scope's data: the project view across nodes, or one node's inventory (managed + unmanaged). */
+function useContainers(scope: Scope) {
+  return useQuery({
+    queryKey: containersKey(scope),
+    queryFn: async (): Promise<ContainersData & { receivedAt?: string | null; error?: string | null }> => {
+      if (scope.project) {
+        return (await api.ops.getProjectContainers({ params: { id: scope.project.id } })) as ProjectContainers;
+      }
+      const v = (await api.ops.getNodeInventory({ params: { id: scope.nodeId } })) as NodeInventoryView;
+      return { ...fromNodeInventory(v), receivedAt: v.received_at, error: v.inventory?.error ?? null };
+    },
+    // Nodes report every 60 s and after every Docker action.
+    refetchInterval: 20_000,
+  });
+}
+
+export function ContainersPanel(props: { project: Project } | { nodeId: string }) {
+  const scope: Scope = 'project' in props ? { project: props.project } : { nodeId: props.nodeId };
+  const q = useContainers(scope);
+  const [node, setNode] = useState<string | null>(null);
+  const [pruning, setPruning] = useState(false);
+  const [logs, setLogs] = useState<CContainer | null>(null);
+  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (!q.data) return <Note>Loading…</Note>;
+  const all = q.data;
+  const nodes = nodesOf(all);
+  const d = onNode(all, scope.project ? node : null);
+  const s = summary(d);
+  const empty = d.containers.length + d.images.length + d.volumes.length === 0;
+  // A project prune needs a node when its objects live on several (the API picks the only one otherwise).
+  const pruneNode = scope.project ? (node ?? (nodes.length === 1 ? nodes[0]!.id : null)) : scope.nodeId;
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <p className="min-w-0 flex-1 text-[13px] text-tx2" aria-label="Containers summary">
+          {`${s.running} running · ${plural(s.containers, 'container')} · ${plural(s.images, 'image')} (${bytes(s.imageBytes)}) · ${plural(s.volumes, 'volume')}`}
+          {s.orphans ? <span className="text-ac">{` · ${s.orphans} orphaned`}</span> : null}
+          {'receivedAt' in all && all.receivedAt ? (
+            <span className="text-tx3" title={fullTime(all.receivedAt)}>{` · reported ${ago(all.receivedAt)}`}</span>
+          ) : null}
+        </p>
+        <Button
+          kind="primary"
+          onClick={() => setPruning(true)}
+          disabled={!pruneNode}
+          title={pruneNode ? undefined : 'Pick a node first: the objects live on several nodes'}
+        >
+          Prune…
+        </Button>
+      </div>
+      {scope.project && nodes.length > 1 ? (
+        <div className={`flex gap-1.5 overflow-x-auto pb-0.5 ${SCROLL_FADE}`} aria-label="Node filter">
+          <Chip active={node === null} onClick={() => setNode(null)}>
+            All nodes
+          </Chip>
+          {nodes.map((n) => (
+            <Chip key={n.id} active={node === n.id} onClick={() => setNode(n.id)}>
+              {n.name}
+            </Chip>
+          ))}
+        </div>
+      ) : null}
+      {'error' in all && all.error ? <Note tone="red">{`The node cannot read Docker: ${all.error}`}</Note> : null}
+      {empty ? (
+        <EmptyState title="Nothing here">
+          {scope.project
+            ? 'No containers, images or volumes of this project on any node right now.'
+            : 'This node reported no containers, images or volumes.'}
+        </EmptyState>
+      ) : (
+        <>
+          <ContainerTable data={d} scope={scope} onLogs={setLogs} />
+          <ImageTable data={d} scope={scope} />
+          <VolumeTable data={d} scope={scope} />
+        </>
+      )}
+      {pruning && pruneNode ? (
+        <PruneDialog scope={scope} nodeId={pruneNode} data={all} onClose={() => setPruning(false)} />
+      ) : null}
+      {logs ? <LogsDialog container={logs} onClose={() => setLogs(null)} /> : null}
+    </div>
+  );
+}
+
+/**
+ * Dashboard counter of one node (SPEC §17.28 "Dashboard: counts of running containers and disk used by
+ * images/volumes"): `Docker 3 running · images 4.2 GB · 2 volumes`, from the node's last inventory report.
+ */
+export function NodeDockerLine({ nodeId }: { nodeId: string }) {
+  const q = useContainers({ nodeId });
+  if (!q.data || q.data.error) return null;
+  const s = summary(q.data);
+  return (
+    <p className="mt-2 truncate text-[12px] text-tx3" aria-label="Docker usage">
+      {`Docker ${s.running} running · images ${bytes(s.imageBytes)} · ${plural(s.volumes, 'volume')}`}
+    </p>
+  );
+}
+
+const th = 'px-2 py-1.5 text-left text-[11px] font-semibold tracking-wide text-tx3 uppercase';
+const td = 'px-2 py-2 align-middle';
+
+function ContainerTable({
+  data,
+  scope,
+  onLogs,
+}: {
+  data: ContainersData;
+  scope: Scope;
+  onLogs: (c: CContainer) => void;
+}) {
+  const groups = groupContainers(data.containers);
+  return (
+    <Card>
+      <CardHeader title="Containers" right={<span className="font-mono">{data.containers.length}</span>} />
+      {groups.length === 0 ? (
+        <p className="px-4 py-3 text-[13px] text-tx3">No containers.</p>
+      ) : (
+        <>
+          <table className="w-full text-[13px] max-md:hidden">
+            <thead>
+              <tr className="border-b border-bd">
+                <th className={`${th} pl-4`}>Name</th>
+                {scope.project ? <th className={th}>Node</th> : null}
+                <th className={th}>Image</th>
+                <th className={th}>State</th>
+                <th className={th}>Ports</th>
+                <th className={th}>By</th>
+                <th className={`${th} pr-4 text-right`}>
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            {groups.map((g) => (
+              <tbody key={g.key}>
+                <tr className="bg-s2">
+                  <th colSpan={7} className="px-4 py-1 text-left text-[12px] font-semibold text-tx2">
+                    {`${g.label} · ${g.items.length}`}
+                  </th>
+                </tr>
+                {g.items.map((c) => (
+                  <ContainerRow key={`${c.node_id}|${c.id}`} c={c} scope={scope} onLogs={onLogs} />
+                ))}
+              </tbody>
+            ))}
+          </table>
+          <div className="md:hidden">
+            {groups.map((g) => (
+              <section key={g.key} aria-label={g.label}>
+                <h3 className="bg-s2 px-3 py-1 text-[12px] font-semibold text-tx2">{`${g.label} · ${g.items.length}`}</h3>
+                <ul className="divide-y divide-bd">
+                  {g.items.map((c) => (
+                    <ContainerCard key={`${c.node_id}|${c.id}`} c={c} scope={scope} onLogs={onLogs} />
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
+/** Stop / restart / remove of one container (refreshes the scope's data afterwards). */
+function useContainerAction(scope: Scope, c: CContainer) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (action: 'stop' | 'restart' | 'remove') => {
+      const params = { id: c.node_id, container: c.id };
+      if (action === 'stop') return api.ops.stopContainer({ params });
+      if (action === 'restart') return api.ops.restartContainer({ params });
+      return api.ops.removeContainer({ params, query: (c.state === 'running' ? { force: 'true' } : {}) as never });
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: containersKey(scope) }),
+  });
+}
+
+function ContainerName({ c, scope }: { c: CContainer; scope: Scope }) {
+  const orphan = orphanLabel(c);
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5">
+      <span className="truncate font-mono text-[12px]" title={c.name}>
+        {c.name}
+      </span>
+      <span className="flex flex-wrap items-center gap-1">
+        {orphan ? (
+          <Pill tone="ac" title={`${orphanReason(c)} since ${fullTime(c.orphan!.since)}`}>
+            {orphan}
+          </Pill>
+        ) : null}
+        {!c.managed ? <Pill tone="gray">unmanaged</Pill> : null}
+        {c.run_id && scope.project ? (
+          <Link
+            className="text-[11px] text-blue hover:underline"
+            to={`/projects/${encodeURIComponent(scope.project.slug)}/runs/${c.run_id}`}
+          >
+            {`run ${c.run_id.slice(-6).toLowerCase()}`}
+          </Link>
+        ) : null}
+      </span>
+    </span>
+  );
+}
+
+function rowTint(c: CContainer): string {
+  return c.orphan
+    ? 'border-l-2 border-l-[var(--ac)] bg-[color-mix(in_srgb,var(--ac)_8%,transparent)]'
+    : 'border-l-2 border-l-transparent';
+}
+
+function ContainerRow({ c, scope, onLogs }: { c: CContainer; scope: Scope; onLogs: (c: CContainer) => void }) {
+  return (
+    <tr className={`border-b border-bd last:border-0 ${rowTint(c)}`}>
+      <td className={`${td} max-w-[280px] pl-4`}>
+        <ContainerName c={c} scope={scope} />
+      </td>
+      {scope.project ? <td className={`${td} text-tx2`}>{c.node_name}</td> : null}
+      <td className={`${td} max-w-[220px] truncate font-mono text-[12px] text-tx2`} title={c.image}>
+        {c.image}
+      </td>
+      <td className={td}>
+        <span className="flex flex-col gap-0.5">
+          <Pill tone={stateTone(c.state)}>{c.state}</Pill>
+          <span className="text-[11px] text-tx3">{c.status}</span>
+        </span>
+      </td>
+      <td className={`${td} font-mono text-[11px] text-tx2`}>{portsLabel(c.ports).join(', ') || '—'}</td>
+      <td className={`${td} text-[12px] text-tx2`}>{c.labels['vibem.created_by'] ?? '—'}</td>
+      <td className={`${td} pr-4`}>
+        <ContainerActions c={c} scope={scope} onLogs={onLogs} />
+      </td>
+    </tr>
+  );
+}
+
+function ContainerCard({ c, scope, onLogs }: { c: CContainer; scope: Scope; onLogs: (c: CContainer) => void }) {
+  const ports = portsLabel(c.ports);
+  return (
+    <li className={`flex flex-col gap-1.5 px-3 py-2.5 ${rowTint(c)}`}>
+      <div className="flex min-w-0 items-start gap-2">
+        <span className="min-w-0 flex-1">
+          <ContainerName c={c} scope={scope} />
+        </span>
+        <Pill tone={stateTone(c.state)}>{c.state}</Pill>
+      </div>
+      <p className="truncate font-mono text-[11px] text-tx3" title={c.image}>
+        {c.image}
+      </p>
+      <p className="flex flex-wrap gap-x-3 text-[12px] text-tx2">
+        <span>{c.status}</span>
+        {scope.project ? <span>{c.node_name}</span> : null}
+        {ports.length ? <span className="font-mono text-[11px]">{ports.join(', ')}</span> : null}
+        {c.labels['vibem.created_by'] ? <span>{`by ${c.labels['vibem.created_by']}`}</span> : null}
+      </p>
+      <ContainerActions c={c} scope={scope} onLogs={onLogs} />
+    </li>
+  );
+}
+
+function ContainerActions({ c, scope, onLogs }: { c: CContainer; scope: Scope; onLogs: (c: CContainer) => void }) {
+  const act = useContainerAction(scope, c);
+  const [removing, setRemoving] = useState(false);
+  const running = c.state === 'running';
+  return (
+    <div className="flex flex-col items-end gap-1 max-md:items-start">
+      <div className="flex flex-wrap justify-end gap-1">
+        <Button label={`Logs of ${c.name}`} title="Logs" onClick={() => onLogs(c)}>
+          <FileText size={14} aria-hidden="true" />
+        </Button>
+        {c.managed ? (
+          <>
+            {running ? (
+              <Button label={`Stop ${c.name}`} title="Stop" disabled={act.isPending} onClick={() => act.mutate('stop')}>
+                <Square size={14} aria-hidden="true" />
+              </Button>
+            ) : null}
+            <Button
+              label={`Restart ${c.name}`}
+              title={running ? 'Restart' : 'Start again'}
+              disabled={act.isPending}
+              onClick={() => act.mutate('restart')}
+            >
+              <RotateCw size={14} aria-hidden="true" />
+            </Button>
+            <Button
+              kind="danger"
+              label={`Remove ${c.name}`}
+              title="Remove"
+              disabled={act.isPending}
+              onClick={() => setRemoving(true)}
+            >
+              <Trash2 size={14} aria-hidden="true" />
+            </Button>
+          </>
+        ) : null}
+      </div>
+      {act.error ? <span className="text-[12px] text-red">{errorMessage(act.error)}</span> : null}
+      {removing ? (
+        <Dialog
+          title={`Remove ${c.name}?`}
+          onClose={() => setRemoving(false)}
+          actions={
+            <>
+              <Button onClick={() => setRemoving(false)}>Cancel</Button>
+              <Button
+                kind="danger"
+                disabled={act.isPending}
+                onClick={() => act.mutate('remove', { onSettled: () => setRemoving(false) })}
+              >
+                {running ? 'Stop and remove' : 'Remove'}
+              </Button>
+            </>
+          }
+        >
+          {running
+            ? 'The container is running: it is killed and removed. Its logs are gone afterwards.'
+            : 'The stopped container and its logs are removed.'}
+          {c.run_id ? ' A run that still needs it fails.' : ''}
+        </Dialog>
+      ) : null}
+    </div>
+  );
+}
+
+/** Container logs: the last 200 lines, Refresh, or Follow (a text/plain stream of new output). */
+function LogsDialog({ container: c, onClose }: { container: CContainer; onClose: () => void }) {
+  const [follow, setFollow] = useState(false);
+  const [streamed, setStreamed] = useState('');
+  const [streamError, setStreamError] = useState<string | null>(null);
+  const pre = useRef<HTMLPreElement>(null);
+  const tail = useQuery({
+    queryKey: ['containers', 'logs', c.node_id, c.id],
+    queryFn: () =>
+      api.ops.getContainerLogs({ params: { id: c.node_id, container: c.id }, query: { tail: 200 } as never }),
+    enabled: !follow,
+  });
+  useEffect(() => {
+    if (!follow) return;
+    const ctl = new AbortController();
+    setStreamed('');
+    setStreamError(null);
+    void (async () => {
+      try {
+        const res = await fetch(
+          `/api/v1/nodes/${encodeURIComponent(c.node_id)}/containers/${encodeURIComponent(c.id)}/logs?tail=200&follow=true`,
+          { credentials: 'same-origin', signal: ctl.signal },
+        );
+        if (!res.ok || !res.body) {
+          const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+          throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+        }
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          // Keep the last ~200 KB so a chatty container cannot grow the page without bound.
+          setStreamed((s) => (s + dec.decode(value, { stream: true })).slice(-200_000));
+        }
+      } catch (err) {
+        if (!ctl.signal.aborted) setStreamError(errorMessage(err));
+      }
+    })();
+    return () => ctl.abort();
+  }, [follow, c.node_id, c.id]);
+  const text = follow ? streamed : String((tail.data?.result as { logs?: unknown } | undefined)?.logs ?? '');
+  useEffect(() => {
+    if (pre.current) pre.current.scrollTop = pre.current.scrollHeight;
+  }, [text]);
+  return (
+    <Dialog
+      wide
+      title={`Logs · ${c.name}`}
+      onClose={onClose}
+      actions={
+        <>
+          <span className="mr-auto flex items-center gap-2 text-[12px] text-tx2">
+            <Toggle on={follow} label="Follow" onChange={setFollow} />
+            Follow
+          </span>
+          {!follow ? (
+            <Button onClick={() => void tail.refetch()} disabled={tail.isFetching}>
+              Refresh
+            </Button>
+          ) : null}
+          <Button onClick={onClose}>Close</Button>
+        </>
+      }
+    >
+      {tail.error && !follow ? <p className="mb-2 text-red">{errorMessage(tail.error)}</p> : null}
+      {streamError ? <p className="mb-2 text-red">{streamError}</p> : null}
+      <pre
+        ref={pre}
+        aria-label="Container log"
+        className="max-h-[60vh] min-h-[160px] overflow-auto rounded-md border border-bd bg-bg p-2 font-mono text-[11px] leading-[1.45] [overflow-wrap:anywhere] whitespace-pre-wrap text-tx"
+      >
+        {text || (tail.isFetching || follow ? 'Loading…' : 'No output.')}
+      </pre>
+    </Dialog>
+  );
+}
+
+function ImageTable({ data, scope }: { data: ContainersData; scope: Scope }) {
+  const current = currentImageIds(data.images);
+  const images = [...data.images].sort(
+    (a, b) => Number(b.managed) - Number(a.managed) || Date.parse(b.created_at) - Date.parse(a.created_at),
+  );
+  return (
+    <Card>
+      <CardHeader title="Images" right={<span className="font-mono">{images.length}</span>} />
+      {images.length === 0 ? (
+        <p className="px-4 py-3 text-[13px] text-tx3">No images.</p>
+      ) : (
+        <ul className="divide-y divide-bd">
+          {images.map((i) => (
+            <ImageRow key={`${i.node_id}|${i.id}`} i={i} scope={scope} current={current.has(`${i.node_id}|${i.id}`)} />
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function useRemove(scope: Scope, kind: 'image' | 'volume', nodeId: string, ref: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      kind === 'image'
+        ? api.ops.removeImage({ params: { id: nodeId, image: ref } })
+        : api.ops.removeVolume({ params: { id: nodeId, volume: ref } }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: containersKey(scope) }),
+  });
+}
+
+function ImageRow({ i, scope, current }: { i: CImage; scope: Scope; current: boolean }) {
+  const rm = useRemove(scope, 'image', i.node_id, i.id);
+  const [confirm, setConfirm] = useState(false);
+  const name = imageName(i);
+  return (
+    <li className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px] max-md:px-3">
+      <span className="flex min-w-0 flex-1 basis-[240px] flex-col">
+        <span className="truncate font-mono text-[12px]" title={i.tags.join(', ') || i.id}>
+          {name}
+        </span>
+        <span className="font-mono text-[11px] text-tx3">{shortId(i.id)}</span>
+      </span>
+      <span className="flex flex-wrap items-center gap-1">
+        {current ? (
+          <Pill tone="green" title="Newest image of the project on this node: prune keeps it">
+            current
+          </Pill>
+        ) : null}
+        {!i.managed ? <Pill tone="gray">unmanaged</Pill> : i.kind ? <Pill tone="tx3">{i.kind}</Pill> : null}
+      </span>
+      {scope.project ? <span className="text-[12px] text-tx2">{i.node_name}</span> : null}
+      <span className="w-[64px] text-right font-mono text-[12px] text-tx2">{bytes(i.size_bytes)}</span>
+      <span className="text-[12px] text-tx3" title={fullTime(i.created_at)}>
+        {`${i.containers ? plural(i.containers, 'container') : 'unused'} · built ${ago(i.created_at)}`}
+      </span>
+      {i.managed ? (
+        <Button kind="danger" label={`Delete image ${name}`} disabled={rm.isPending} onClick={() => setConfirm(true)}>
+          <Trash2 size={14} aria-hidden="true" />
+        </Button>
+      ) : null}
+      {rm.error ? <span className="basis-full text-[12px] text-red">{errorMessage(rm.error)}</span> : null}
+      {confirm ? (
+        <Dialog
+          title={`Delete ${name}?`}
+          onClose={() => setConfirm(false)}
+          actions={
+            <>
+              <Button onClick={() => setConfirm(false)}>Cancel</Button>
+              <Button kind="danger" onClick={() => rm.mutate(undefined, { onSettled: () => setConfirm(false) })}>
+                Delete image
+              </Button>
+            </>
+          }
+        >
+          {i.containers
+            ? `${plural(i.containers, 'container')} still use this image; Docker refuses until they are removed.`
+            : `Frees ${bytes(i.size_bytes)} on ${i.node_name}.`}
+          {current ? ' It is the current project image: the next run rebuilds it.' : ''}
+        </Dialog>
+      ) : null}
+    </li>
+  );
+}
+
+function VolumeTable({ data, scope }: { data: ContainersData; scope: Scope }) {
+  if (data.volumes.length === 0) return null;
+  return (
+    <Card>
+      <CardHeader title="Volumes" right={<span className="font-mono">{data.volumes.length}</span>} />
+      <ul className="divide-y divide-bd">
+        {data.volumes.map((v) => (
+          <VolumeRow key={`${v.node_id}|${v.name}`} v={v} scope={scope} />
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function VolumeRow({ v, scope }: { v: CVolume; scope: Scope }) {
+  const rm = useRemove(scope, 'volume', v.node_id, v.name);
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <li className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px] max-md:px-3">
+      <span className="min-w-0 flex-1 basis-[240px] truncate font-mono text-[12px]" title={v.name}>
+        {v.name}
+      </span>
+      {!v.managed ? <Pill tone="gray">unmanaged</Pill> : v.kind ? <Pill tone="tx3">{v.kind}</Pill> : null}
+      {scope.project ? <span className="text-[12px] text-tx2">{v.node_name}</span> : null}
+      <span className="text-[12px] text-tx3">{v.driver}</span>
+      {v.created_at ? (
+        <span className="text-[12px] text-tx3" title={fullTime(v.created_at)}>{`created ${ago(v.created_at)}`}</span>
+      ) : null}
+      {v.managed ? (
+        <Button
+          kind="danger"
+          label={`Delete volume ${v.name}`}
+          disabled={rm.isPending}
+          onClick={() => setConfirm(true)}
+        >
+          <Trash2 size={14} aria-hidden="true" />
+        </Button>
+      ) : null}
+      {rm.error ? <span className="basis-full text-[12px] text-red">{errorMessage(rm.error)}</span> : null}
+      {confirm ? (
+        <Dialog
+          title={`Delete ${v.name}?`}
+          onClose={() => setConfirm(false)}
+          actions={
+            <>
+              <Button onClick={() => setConfirm(false)}>Cancel</Button>
+              <Button kind="danger" onClick={() => rm.mutate(undefined, { onSettled: () => setConfirm(false) })}>
+                Delete volume
+              </Button>
+            </>
+          }
+        >
+          The data in this volume is deleted for good.
+        </Dialog>
+      ) : null}
+    </li>
+  );
+}
+
+const DONE = new Set(['succeeded', 'failed', 'cancelled']);
+
+/**
+ * Prune: options → a dry-run job (preview list with reasons, "frees ≈ X") → "Prune n items" runs the real job and
+ * shows what was removed or failed (DESIGN `PrunePreview`).
+ */
+function PruneDialog({
+  scope,
+  nodeId,
+  data,
+  onClose,
+}: {
+  scope: Scope;
+  nodeId: string;
+  data: ContainersData;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const [opts, setOpts] = useState({ containers: true, images: true, volumes: false });
+  const [jobId, setJobId] = useState<string | null>(null);
+  const start = useMutation({
+    mutationFn: (dry_run: boolean) => {
+      const body = { ...opts, dry_run };
+      const res = scope.project
+        ? api.ops.pruneProject({ params: { id: scope.project.id }, body: { ...body, node: nodeId } })
+        : api.ops.pruneNode({ params: { id: nodeId }, body });
+      return res as Promise<JobAccepted>;
+    },
+    onSuccess: (r) => setJobId(r.job.id),
+  });
+  const job = useQuery({
+    queryKey: ['jobs', 'one', jobId],
+    queryFn: () => api.ops.getJob({ params: { id: jobId! } }) as Promise<Job>,
+    enabled: jobId !== null,
+    refetchInterval: (q) => (q.state.data && DONE.has(q.state.data.status) ? false : 1500),
+  });
+  const done = job.data && DONE.has(job.data.status) ? job.data : null;
+  const result = done?.status === 'succeeded' ? (done.result as unknown as PruneResult | null) : null;
+  // The preview stays on screen while the real job runs; a finished real job refreshes the lists.
+  const [preview, setPreview] = useState<PruneItem[] | null>(null);
+  const applied = result && !result.dry_run ? result : null;
+  useEffect(() => {
+    if (!result) return;
+    if (result.dry_run) setPreview(result.would_remove ?? []);
+    else void qc.invalidateQueries({ queryKey: containersKey(scope) });
+  }, [result]);
+  const running = start.isPending || (jobId !== null && !done);
+  const nodeName = nodesOf(data).find((n) => n.id === nodeId)?.name ?? 'the node';
+  return (
+    <Dialog
+      wide
+      title={`Prune on ${nodeName}`}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>{applied ? 'Close' : 'Cancel'}</Button>
+          {preview === null ? (
+            <Button kind="primary" disabled={running} onClick={() => start.mutate(true)}>
+              {running ? 'Checking…' : 'Preview'}
+            </Button>
+          ) : null}
+          {preview && preview.length > 0 && !applied ? (
+            <Button kind="danger" disabled={running} onClick={() => start.mutate(false)}>
+              {running ? 'Pruning…' : `Prune ${plural(preview.length, 'item')}`}
+            </Button>
+          ) : null}
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <p>Removes only VibeMachine-managed objects nothing uses; unmanaged objects and data volumes stay.</p>
+        <fieldset className="flex flex-wrap gap-4" disabled={running || preview !== null}>
+          <legend className="sr-only">What to prune</legend>
+          {(
+            [
+              ['containers', 'Stopped containers'],
+              ['images', 'Unused images'],
+              ['volumes', 'Throwaway volumes'],
+            ] as const
+          ).map(([k, label]) => (
+            <label key={k} className="flex items-center gap-2 text-[13px] text-tx">
+              <input
+                type="checkbox"
+                checked={opts[k]}
+                onChange={(e) => setOpts((o) => ({ ...o, [k]: e.target.checked }))}
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+        {start.error ? <p className="text-red">{errorMessage(start.error)}</p> : null}
+        {done && done.status !== 'succeeded' ? (
+          <p className="text-red">{`The job ${done.status}: ${done.error ?? ''}`}</p>
+        ) : null}
+        {running && jobId ? <p className="text-tx3">{job.data?.progress.message || 'Waiting for the node…'}</p> : null}
+        {preview && !applied ? (
+          preview.length === 0 ? (
+            <p className="text-tx2">Nothing to prune.</p>
+          ) : (
+            <>
+              <p className="text-tx2">
+                {`${plural(preview.length, 'item')} would be removed`}
+                {pruneFrees(preview, data) ? `, frees ≈ ${bytes(pruneFrees(preview, data))}` : ''}:
+              </p>
+              <PruneList items={preview} />
+            </>
+          )
+        ) : null}
+        {applied ? (
+          <>
+            <p className="text-tx2">
+              {`Removed ${plural(applied.removed?.length ?? 0, 'item')}`}
+              {applied.failed?.length ? `, ${applied.failed.length} failed` : ''}.
+            </p>
+            <PruneList items={[...(applied.failed ?? []), ...(applied.removed ?? [])]} />
+          </>
+        ) : null}
+      </div>
+    </Dialog>
+  );
+}
+
+function PruneList({ items }: { items: PruneItem[] }) {
+  return (
+    <ul
+      aria-label="Prune items"
+      className="max-h-[40vh] divide-y divide-bd overflow-y-auto rounded-md border border-bd"
+    >
+      {items.map((i) => (
+        <li key={`${i.kind}|${i.target}`} className="flex min-w-0 flex-wrap items-center gap-2 px-2.5 py-1.5">
+          <Pill tone="tx3">{i.kind}</Pill>
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-tx" title={i.name}>
+            {i.name}
+          </span>
+          {i.error ? (
+            <span className="text-[12px] text-red">{i.error}</span>
+          ) : (
+            <span className="text-[12px] text-tx3">{i.reason}</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}

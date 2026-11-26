@@ -172,11 +172,14 @@ export function Dialog({
   children,
   onClose,
   actions,
+  wide = false,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   actions: ReactNode;
+  /** Logs, previews and lists: up to 860 px instead of 420 px. */
+  wide?: boolean;
 }) {
   const id = useId();
   useEffect(() => {
@@ -191,7 +194,7 @@ export function Dialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={id}
-        className="relative w-full max-w-[420px] rounded-lg border border-bd bg-s1 shadow-lg"
+        className={`relative w-full ${wide ? 'max-w-[860px]' : 'max-w-[420px]'} rounded-lg border border-bd bg-s1 shadow-lg`}
       >
         <header className="flex items-center justify-between border-b border-bd px-4 py-2.5">
           <h2 id={id} className="text-[14px] font-[650]">
@@ -202,7 +205,7 @@ export function Dialog({
           </button>
         </header>
         <div className="px-4 py-3 text-[13px] text-tx2">{children}</div>
-        <footer className="flex justify-end gap-2 px-4 pb-3">{actions}</footer>
+        <footer className="flex flex-wrap items-center justify-end gap-2 px-4 pb-3">{actions}</footer>
       </div>
     </div>
   );

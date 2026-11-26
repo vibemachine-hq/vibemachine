@@ -1,0 +1,165 @@
+// Containers tab and node Docker section (task 182): grouped containers with actions, orphan flag, images, volumes,
+// unmanaged read-only group.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { NodeInventoryView, Project, ProjectContainers } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { ContainersPanel, containersKey } from './ContainersPanel.js';
+
+const P = '01JPROJ0000000000000000001';
+const project = { id: P, slug: 'shop', name: 'Shop', status: 'active', version: 1 } as unknown as Project;
+const at = '2026-11-26T10:00:00.000Z';
+const on = { node_id: 'N1', node_name: 'pi' };
+const ctr = {
+  image: 'vibemachine-run:dev',
+  created_at: at,
+  ports: [],
+  managed: true,
+  project_id: P,
+  orphan: null,
+  run_id: null,
+  ...on,
+};
+const data = {
+  containers: [
+    {
+      ...ctr,
+      id: 'c1',
+      name: 'vibem-run-01jrun',
+      state: 'running',
+      status: 'Up 3 minutes',
+      kind: 'run',
+      run_id: '01JRUN000000000000000ABCDE',
+      labels: { 'vibem.created_by': 'system' },
+    },
+    {
+      ...ctr,
+      id: 'c2',
+      name: 'shop-db-1',
+      image: 'postgres:16',
+      state: 'running',
+      status: 'Up 2 hours',
+      kind: 'test_stack',
+      ports: [{ private: 5432, public: 5432, ip: '0.0.0.0', type: 'tcp' }],
+      labels: { 'vibem.created_by': 'agent' },
+      orphan: {
+        reason: 'run_ended',
+        since: at,
+        stop_at: new Date(Date.now() + 8 * 60_000).toISOString(),
+        stopped_at: null,
+        stop_error: null,
+      },
+    },
+  ],
+  images: [
+    {
+      id: 'sha256:abcdef1234567890',
+      tags: ['vibem-proj-shop:3'],
+      size_bytes: 1.4 * 1024 ** 3,
+      created_at: at,
+      containers: 1,
+      labels: {},
+      managed: true,
+      project_id: P,
+      kind: 'image_build',
+      ...on,
+    },
+  ],
+  volumes: [
+    {
+      name: 'vibem-ts-shop-db',
+      driver: 'local',
+      created_at: at,
+      labels: {},
+      managed: true,
+      project_id: P,
+      kind: 'test_stack',
+      ...on,
+    },
+  ],
+} as unknown as ProjectContainers;
+
+function render(el: React.ReactElement, key: readonly unknown[], value: unknown) {
+  const c = new QueryClient();
+  c.setQueryData(key, value);
+  return renderToString(
+    <QueryClientProvider client={c}>
+      <StaticRouter location="/">{el}</StaticRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('containers panel (task 182)', () => {
+  it('project: summary, groups by kind, orphan pill, actions, images with current pill, volumes', () => {
+    const html = render(<ContainersPanel project={project} />, containersKey({ project }), data);
+    expect(html).toContain('2 running · 2 containers · 1 image (1.4 GB) · 1 volume');
+    expect(html).toContain('1 orphaned');
+    expect(html).toContain('Runs · 1');
+    expect(html).toContain('Test stacks · 1');
+    expect(html).toContain('orphaned · auto-stop in 8 min');
+    expect(html).toContain('5432→5432/tcp');
+    expect(html).toContain('aria-label="Logs of shop-db-1"');
+    expect(html).toContain('aria-label="Stop shop-db-1"');
+    expect(html).toContain('aria-label="Remove vibem-run-01jrun"');
+    expect(html).toContain('/projects/shop/runs/01JRUN000000000000000ABCDE');
+    expect(html).toContain('vibem-proj-shop:3');
+    expect(html).toContain('>current<');
+    expect(html).toContain('vibem-ts-shop-db');
+    expect(html).toContain('>Prune…</button>');
+  });
+
+  it('node: unmanaged containers are a read-only group without actions', () => {
+    const view = {
+      node_id: 'N1',
+      node_name: 'pi',
+      received_at: at,
+      inventory: {
+        collected_at: at,
+        containers: [
+          { ...data.containers[0] },
+          {
+            id: 'u1',
+            name: 'agentwebui',
+            image: 'node:22',
+            state: 'running',
+            status: 'Up 5 days',
+            created_at: at,
+            ports: [],
+            labels: {},
+            managed: false,
+            project_id: null,
+            kind: null,
+            run_id: null,
+          },
+        ],
+        images: [],
+        volumes: [],
+        networks: [],
+        truncated: false,
+        error: null,
+      },
+    } as unknown as NodeInventoryView;
+    const html = render(<ContainersPanel nodeId="N1" />, containersKey({ nodeId: 'N1' }), {
+      containers: view.inventory!.containers.map((x) => ({ ...x, ...on })),
+      images: [],
+      volumes: [],
+      receivedAt: at,
+      error: null,
+    });
+    expect(html).toContain('Unmanaged (read-only) · 1');
+    expect(html).toContain('aria-label="Logs of agentwebui"');
+    expect(html).not.toContain('aria-label="Stop agentwebui"');
+    expect(html).not.toContain('aria-label="Remove agentwebui"');
+    expect(html).toContain('reported');
+  });
+
+  it('empty project', () => {
+    const html = render(<ContainersPanel project={project} />, containersKey({ project }), {
+      containers: [],
+      images: [],
+      volumes: [],
+    });
+    expect(html).toContain('Nothing here');
+  });
+});

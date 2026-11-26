@@ -15,6 +15,7 @@ import { Link, Route, Routes, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
 import { ago, plural } from '../ui/format.js';
+import { ContainersPanel } from './containers/ContainersPanel.js';
 import {
   Card,
   CardHeader,
@@ -455,6 +456,10 @@ function NodeDetail() {
           <DiskCard node={n} />
         </div>
       </div>
+      <section aria-label="Docker" className="flex min-w-0 flex-col gap-2">
+        <h2 className="text-[15px] font-[650]">Docker</h2>
+        <ContainersPanel nodeId={n.id} />
+      </section>
     </div>
   );
 }

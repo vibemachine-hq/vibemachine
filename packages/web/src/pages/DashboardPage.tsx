@@ -28,6 +28,7 @@ import {
   type Tone,
 } from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
+import { NodeDockerLine } from './containers/ContainersPanel.js';
 
 const ACTIVE_RUN = new Set(['queued', 'starting', 'running']);
 
@@ -472,6 +473,7 @@ function NodesCard({ nodes, loading, error }: { nodes: Node[] | undefined; loadi
                       }
                     />
                   </StaleMeters>
+                  {stale ? null : <NodeDockerLine nodeId={n.id} />}
                 </li>
               );
             })}
