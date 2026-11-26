@@ -1,0 +1,13 @@
+# Loop (task 218): a test run takes the task in review, runs the project's test.sh for real and verifies the task
+# when it passes, else rejects it with the failure as the note.
+name: loop-test
+turns:
+  - steps:
+      - text: Verifying the task in review.
+      - shell: >-
+          vibem next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).task.key' > "$HOME/.vibem-task"
+      - shell: >-
+          if sh test.sh; then vibem task verify "$(cat "$HOME/.vibem-task")" -m "test.sh passes.";
+          else vibem task reject "$(cat "$HOME/.vibem-task")" -m "test.sh fails: an src/*.txt file is empty."; fi
+      - vibem: summary "Tested the task in review."
+    usage: { input: 800, output: 100, cost_usd: 0.02 }

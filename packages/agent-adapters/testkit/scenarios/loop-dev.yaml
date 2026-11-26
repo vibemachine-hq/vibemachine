@@ -1,0 +1,17 @@
+# Loop (task 218): a dev run takes its next task, implements it (a non-empty src/*.txt, which the sample project's
+# test.sh checks), commits, sends the task to review and writes its summary.
+name: loop-dev
+turns:
+  - steps:
+      - text: Taking the next task.
+      - shell: >-
+          vibem next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).task.key' > "$HOME/.vibem-task"
+          && vibem task start "$(cat "$HOME/.vibem-task")"
+      - write: { path: 'src/feature-{{session}}.txt', content: "implemented\n" }
+      # Fixes what an earlier attempt left broken (the test run's rejection note says which file is empty).
+      - shell: 'for f in src/*.txt; do [ -s "$f" ] || echo fixed > "$f"; done; sh test.sh && echo tests pass'
+      - commit: 'feat: implement the task'
+      - shell: vibem task review "$(cat "$HOME/.vibem-task")" -m "Implemented in src/; test.sh passes."
+      - vibem: summary "Implemented the task and sent it to review."
+      - text: Implemented the task and sent it to review.
+    usage: { input: 1000, output: 200, cost_usd: 0.05 }

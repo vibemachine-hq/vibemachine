@@ -1,0 +1,14 @@
+# Loop (task 218): like loop-dev, but the implementation is wrong (an empty src/*.txt fails the project's test.sh),
+# so a test run rejects it.
+name: loop-dev-broken
+turns:
+  - steps:
+      - text: Taking the next task.
+      - shell: >-
+          vibem next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).task.key' > "$HOME/.vibem-task"
+          && vibem task start "$(cat "$HOME/.vibem-task")"
+      - write: { path: 'src/feature-{{session}}.txt', content: '' }
+      - commit: 'feat: implement the task (broken)'
+      - shell: vibem task review "$(cat "$HOME/.vibem-task")" -m "Implemented."
+      - vibem: summary "Implemented the task and sent it to review."
+    usage: { input: 1000, output: 200, cost_usd: 0.05 }
