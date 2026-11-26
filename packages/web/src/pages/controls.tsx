@@ -270,7 +270,7 @@ export function TagListEditor({
           onChange={(e) => setDraft(e.target.value)}
           placeholder={placeholder}
           aria-label={label}
-          className="h-8 min-w-0 flex-1 rounded-md border border-bd bg-s2 px-2 font-mono text-[12px] max-md:h-11"
+          className="h-8 min-w-0 flex-1 rounded-md border border-bd bg-s1 px-2 font-mono text-[12px] placeholder:text-tx3 hover:border-tx3 max-md:h-11"
         />
         <Button type="submit" disabled={busy || !draft.trim()}>
           Add
