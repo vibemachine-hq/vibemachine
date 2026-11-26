@@ -133,7 +133,7 @@ export function ProjectsPage() {
         <Card>
           <div
             role="row"
-            className="grid grid-cols-[minmax(0,2fr)_90px_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_80px] gap-3 border-b border-bd px-4 py-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden"
+            className="grid grid-cols-[minmax(0,1.6fr)_76px_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_64px] gap-3 border-b border-bd px-4 py-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden"
           >
             <span>Project</span>
             <span>Status</span>
@@ -179,7 +179,7 @@ function ProjectRow({ project, lastRun, today }: { project: Project; lastRun: Ru
   const m = currentMilestone(ms.data ?? []);
   const href = `/projects/${encodeURIComponent(project.slug)}`;
   return (
-    <li className="grid grid-cols-[minmax(0,2fr)_90px_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_80px] items-center gap-3 px-4 py-3 text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1.5">
+    <li className="grid grid-cols-[minmax(0,1.6fr)_76px_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_64px] items-center gap-3 px-4 py-3 text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1.5">
       <div className="min-w-0">
         <Link to={href} className="block truncate font-[650] hover:underline" title={project.name}>
           {project.name}
@@ -203,13 +203,15 @@ function ProjectRow({ project, lastRun, today }: { project: Project; lastRun: Ru
       <div className="min-w-0 max-lg:col-span-2">
         {m ? <MilestoneBar m={m} /> : <span className="text-[12px] text-tx3">no milestone</span>}
       </div>
-      <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3">
+      <div className="min-w-0 text-[12px] text-tx3">
         {lastRun ? (
-          <>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <ModePill mode={lastRun.mode} />
             <StatusPill status={lastRun.status} />
-            <span className="truncate">{ago(lastRun.ended_at ?? lastRun.started_at ?? lastRun.created_at)}</span>
-          </>
+            <span className="whitespace-nowrap lg:basis-full">
+              {ago(lastRun.ended_at ?? lastRun.started_at ?? lastRun.created_at)}
+            </span>
+          </div>
         ) : (
           'no runs yet'
         )}

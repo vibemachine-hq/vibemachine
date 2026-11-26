@@ -83,7 +83,7 @@ describe('shell (task 60)', () => {
     expect(isDense('/projects/shop')).toBe(false);
     expect(isDense('/settings/mcp')).toBe(true);
     expect([badgeText(0), badgeText(undefined), badgeText(7), badgeText(250)]).toEqual([null, null, '7', '99+']);
-    expect(titleOf('/projects/sync-music/board')).toBe('sync-music');
+    expect(titleOf('/projects/sync-music/board')).toBe('Projects');
     expect(titleOf('/controller')).toBe('Global controller');
     expect(titleOf('/zzz')).toBe('Not found');
   });

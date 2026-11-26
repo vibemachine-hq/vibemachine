@@ -60,6 +60,6 @@ export function titleOf(pathname: string): string {
   if (pathname === '/more') return 'More';
   if (pathname.startsWith('/search')) return 'Search';
   const item = [...NAV].reverse().find((n) => isActive(n.to, pathname));
-  if (pathname.startsWith('/projects/')) return decodeURIComponent(pathname.split('/')[2] ?? 'Project');
+  if (pathname.startsWith('/projects/')) return 'Projects';
   return item?.label ?? 'Not found';
 }
