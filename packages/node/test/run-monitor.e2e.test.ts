@@ -161,7 +161,13 @@ describe('live run monitor (task 183)', () => {
       container: { memory_mb: 300, memory_limit_mb: 1024, pids: 9 },
       agent: { last_tool: { name: 'Bash', at: '2026-11-25T12:00:05.000Z' }, subagent_calls: 1 },
       ports: [{ port: 3000, address: '0.0.0.0', pid: 55 }],
-      previews: [{ port: 3000, path: `/api/v1/preview/${run.id}/3000/` }],
+      // Origin mode when the master has a preview suffix (sslip.io default), else the sandboxed path (task 294).
+      previews: [
+        expect.objectContaining({
+          port: 3000,
+          path: expect.stringMatching(new RegExp(`^/api/v1/preview(-open/${run.id}/3000|/${run.id}/3000/)$`)),
+        }),
+      ],
       children: [{ name: 'vibem-test-shop-db', kind: 'test_stack' }],
     });
     expect(first.body.processes.map((p) => [p.pid, p.background])).toEqual([
