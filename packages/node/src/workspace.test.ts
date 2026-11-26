@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   credentialHelperScript,
+  hostGit,
   nodeCredentials,
   remoteProtocol,
   WorkspaceManager,
@@ -156,6 +157,49 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     // The node pushes the workspace branch itself after the run.
     await wm.push('p', 'R2', repos[0]!, 'vibem/run-R2');
     expect(git(ws, 'log', '--format=%s', '-1', 'vibem/run-R2')).toBe('work');
+  });
+
+  it('the session credential helper answers for every session repo, push-allowed or not (task 300)', async () => {
+    const bare = remote('ws', { 'a.md': 'a\n' });
+    const ref = remote('lib', { 'l.md': 'l\n' });
+    const url = (n: string) => `http://gitea.test/org/${n}.git`;
+    // The node's git reaches the "http" remotes through insteadOf rewrites to the local bare repos.
+    const base = hostGit();
+    const rewrites = {
+      GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_0: `url.${bare}.insteadOf`,
+      GIT_CONFIG_VALUE_0: url('ws'),
+    };
+    Object.assign(rewrites, { GIT_CONFIG_KEY_1: `url.${ref}.insteadOf`, GIT_CONFIG_VALUE_1: url('lib') });
+    const rewriting = new WorkspaceManager(
+      join(tmp, 'nodes-http'),
+      {
+        run: (args, opts = {}) => base.run(args, { ...opts, env: { ...opts.env, ...rewrites } }),
+      },
+      { protocols: ['http', 'file'] },
+    );
+    const repos = [
+      repo({ name: 'workspace', role: 'workspace', path: '.', remote: url('ws'), push_allow: [] }),
+      repo({ name: 'lib', role: 'reference', path: 'ref/lib', remote: url('lib'), push_allow: [] }),
+    ];
+    const p = await rewriting.prepare({
+      projectSlug: 'p',
+      sessionId: 'H1',
+      branch: 'vibem/run-H1',
+      repos,
+      gitOrigin: 'http://gitea.test',
+    });
+    expect(p.repos.map((r) => r.pushAllowed)).toEqual([false, false]);
+    const helper = join(p.metaDir, 'git-credential-vibem');
+    for (const path of ['org/ws.git', 'org/lib.git']) {
+      const out = execFileSync(helper, ['get'], {
+        input: `protocol=http\nhost=gitea.test\npath=${path}\n\n`,
+        env: { PATH: process.env.PATH, VIBEM_GIT_TOKEN: 'ro-token' },
+      }).toString();
+      expect(out, path).toContain('password=ro-token');
+    }
+    // Pushes stay denied by the session config, whatever credentials the helper hands out.
+    expect(await readFile(join(p.metaDir, 'gitconfig'), 'utf8')).toContain(`pushInsteadOf = "${url('ws')}"`);
   });
 
   it('two sessions of one project get separate repos sharing one mirror; release removes session and branch', async () => {

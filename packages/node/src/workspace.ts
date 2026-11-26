@@ -16,9 +16,10 @@
  * to a URL a run could have written.
  *
  * Inside the container git uses `GIT_CONFIG_GLOBAL=<meta>/gitconfig`, whose credential helper answers only for the
- * URLs of repos the run may push to (`origin` in `push_allow`, not in `push_deny`, not read-only/reference) with the
+ * URLs of this session's repos (any role, so fetch/pull/ls-remote work — task 300) with the
  * token from `$VIBEM_GIT_TOKEN` (never written to disk; since task 238 a **read-only** token — the push token stays
- * on the node, so pushes from the run are refused by the provider whatever the agent does). The other repos get a dead `pushurl` plus a
+ * on the node, so pushes from the run are refused by the provider whatever the agent does). Repos the run may not
+ * push to (`origin` not in `push_allow`, in `push_deny`, read-only/reference) get a dead `pushurl` plus a
  * `pushInsteadOf` rewrite in the read-only session config, so a push from the run fails with a clear error even if
  * the agent edits its repo config — and gets no credentials even if it bypasses both. Paths are absolute (the
  * alternates file), so the runtime mounts {@link PreparedWorkspace.mounts} at the same paths (task 42).
@@ -295,7 +296,15 @@ export class WorkspaceManager {
       .filter((_, i) => !prepared[i]!.pushAllowed)
       .map((r) => ({ name: r.name, remote: r.remote }));
     const helper = join(metaDir, 'git-credential-vibem');
-    await writeFile(helper, credentialHelperScript(allowedRemotes, input.gitOrigin ?? input.credentials?.origin));
+    // Reads (fetch/pull/ls-remote) work for every session repo: the run's token is read-only (task 238), push denial
+    // is the dead pushurl + pushInsteadOf below and the provider refusing the token (task 300).
+    await writeFile(
+      helper,
+      credentialHelperScript(
+        repos.map((r) => r.remote),
+        input.gitOrigin ?? input.credentials?.origin,
+      ),
+    );
     await chmod(helper, 0o755);
     const gitconfig = join(metaDir, 'gitconfig');
     await writeFile(gitconfig, sessionGitConfig(helper, deniedRemotes, allowedRemotes));

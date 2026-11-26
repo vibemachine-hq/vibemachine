@@ -185,7 +185,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('secret.put', NamedSecret))
   .define(v1('secret.deleted', NamedSecret))
   .define(v1('run.queued', loose({ run: Run })))
-  // Post-run merge per repo (task 52): result {status: fast_forward|merged|up_to_date|conflict|missing|error, …}.
+  // Post-run merge per repo (task 52): result {status: fast_forward|merged|up_to_date|conflict|missing|error, …};
+  // run.merged with status branch_deleted = a conflicting branch merge_to now contains was deleted (task 300).
   .define(v1('run.merged', RepoMerge))
   .define(v1('run.merge_conflict', RepoMerge))
   .define(v1('run.merge_failed', RepoMerge))

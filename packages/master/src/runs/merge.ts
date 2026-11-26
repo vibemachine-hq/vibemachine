@@ -3,7 +3,8 @@
  * with commits on the run branch the node pushed is merged into its `merge_to` on the git provider — fast-forward,
  * else a merge commit — and the run branch is deleted. A conflict changes nothing on `merge_to` and becomes a
  * **merge task** (type `merge`, priority 0), which makes the next run a merge run (§6.2) that gets the project's
- * agent-editable `merge-rules` prompt. Merges of one project run one after another.
+ * agent-editable `merge-rules` prompt. Merges of one project run one after another. Once `merge_to` contains a
+ * conflicting branch (the merge run merged it), the branch is deleted on the provider too (task 300).
  */
 import type { GitProvider, JsonObject, MergeBranchResult, Repo, Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -22,6 +23,12 @@ export const MERGE_RULES_DEFAULT = `# Merge rules of this project
   merge easier.
 `;
 
+/** Title of the merge task of a conflicting branch; {@link MERGE_TASK_TITLE} parses it back. */
+const mergeTaskTitle = (branch: string, base: string, repo: string) => `Merge ${branch} into ${base} (${repo})`;
+const MERGE_TASK_TITLE = /^Merge (\S+) into (\S+) \(([^()]+)\)$/;
+/** Merge tasks whose conflicting branch is still cleaned up after a successful merge (task 300). */
+const CLEANUP_WINDOW_MS = 14 * 24 * 3600_000;
+
 /** Run outcomes whose commits are merged (a failed run's partial work stays on its branch). */
 const MERGED_OUTCOMES = new Set(['succeeded', 'stopped', 'limited']);
 
@@ -36,7 +43,7 @@ export interface RepoMerge {
 
 export interface MergeServiceOptions {
   repos: Pick<Repositories, 'runs' | 'repos' | 'tasks' | 'projects'>;
-  git: Pick<GitProvider, 'capabilities' | 'mergeBranch'>;
+  git: Pick<GitProvider, 'capabilities' | 'mergeBranch' | 'deleteMergedBranch'>;
   tasks: Pick<TaskService, 'create'>;
   prompts?: Pick<PromptService, 'list' | 'put'>;
   events?: EventBus;
@@ -89,6 +96,9 @@ export class MergeService {
       if (result.status === 'conflict') merge.task = this.conflictTask(fresh, repo, branch, result.files, keys);
       this.publish(fresh, merge);
       out.push(merge);
+      if (result.status === 'fast_forward' || result.status === 'merged' || result.status === 'up_to_date') {
+        await this.cleanupConflictBranches(fresh, repo, remote, branch);
+      }
     }
     return out;
   }
@@ -96,7 +106,7 @@ export class MergeService {
   /** The merge task for a conflicting branch (one per branch while open) and the project's merge rules. */
   private conflictTask(run: Run, repo: Repo, branch: string, files: string[], keys: (string | undefined)[]): string {
     const { repos } = this.opts;
-    const title = `Merge ${branch} into ${repo.merge_to} (${repo.name})`;
+    const title = mergeTaskTitle(branch, repo.merge_to, repo.name);
     const open = repos.tasks
       .list(run.project_id, { status: ['backlog', 'ready', 'in_progress', 'review', 'blocked'] })
       .find((t) => t.type === 'merge' && t.title === title);
@@ -117,9 +127,10 @@ export class MergeService {
             .map((f) => `- ${f}`)
             .join('\n') +
           (files.length > 50 ? `\n- … ${files.length - 50} more` : '') +
-          `\n\nIn your run branch: \`git fetch origin ${branch} && git merge origin/${branch}\`, resolve the ` +
-          `conflicts following the project's merge rules, run the tests and commit; VibeMachine merges your branch ` +
-          `into \`${repo.merge_to}\` after the run.`,
+          `\n\nThe branch is already in your session repo as \`origin/${branch}\` (\`git fetch origin ${branch}\` ` +
+          `refreshes it). In your run branch: \`git merge origin/${branch}\`, resolve the conflicts following the ` +
+          `project's merge rules, run the tests and commit; VibeMachine merges your branch into ` +
+          `\`${repo.merge_to}\` after the run and then deletes \`${branch}\`.`,
         acceptance: [
           `\`${branch}\` is merged into the run branch with every conflict resolved`,
           'the tests covering the conflicting files pass',
@@ -129,6 +140,42 @@ export class MergeService {
       { kind: 'controller', actor: 'system' },
     );
     return task.key;
+  }
+
+  /**
+   * After `merge_to` of a repo moved, deletes the conflicting branches of the project's recent merge tasks for that
+   * repo that it now contains (the provider keeps a branch with commits of its own). Never fails the merge.
+   */
+  private async cleanupConflictBranches(run: Run, repo: Repo, remote: string, merged: string): Promise<void> {
+    const { repos, git } = this.opts;
+    if (!git.deleteMergedBranch) return;
+    const since = Date.now() - CLEANUP_WINDOW_MS;
+    const branches = new Set<string>();
+    for (const t of repos.tasks.list(run.project_id)) {
+      if (t.type !== 'merge' || t.status === 'cancelled' || Date.parse(t.updated_at) < since) continue;
+      const m = MERGE_TASK_TITLE.exec(t.title);
+      if (m && m[2] === repo.merge_to && m[3] === repo.name && m[1] !== merged) branches.add(m[1]!);
+    }
+    for (const branch of branches) {
+      try {
+        const r = await git.deleteMergedBranch({ repo: remote, branch, base: repo.merge_to });
+        if (r !== 'deleted') continue;
+        this.opts.events?.publish({
+          type: 'run.merged',
+          actor: 'system',
+          project_id: run.project_id,
+          run_id: run.id,
+          summary: `${branch} (${repo.name}) is in ${repo.merge_to}: branch deleted`,
+          data: { repo: repo.name, branch, base: repo.merge_to, result: { status: 'branch_deleted' } },
+        });
+      } catch (err) {
+        this.opts.log?.('merge branch cleanup failed', {
+          run_id: run.id,
+          branch,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
   }
 
   /** Seeds the agent-editable `merge-rules` prompt of a project on its first conflict. */

@@ -43,6 +43,17 @@ export type MergeBranchResult =
   /** The repo, `head` or `base` does not exist. */
   | { status: 'missing'; message: string };
 
+/** `deleteMergedBranch` (task 300): delete `branch` only when `base` already contains its head. */
+export interface DeleteMergedBranchInput {
+  /** Repo name under the provider owner. */
+  repo: string;
+  branch: string;
+  base: string;
+}
+
+/** `deleted`; `not_merged` = `branch` has commits `base` lacks (kept); `missing` = repo or a branch does not exist. */
+export type DeleteMergedBranchResult = 'deleted' | 'not_merged' | 'missing';
+
 export interface ProtectBranchesInput {
   /** Repo name under the provider owner. */
   repo: string;
@@ -197,6 +208,11 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * changes nothing. Only with `capabilities.merge`.
    */
   mergeBranch?(input: MergeBranchInput): Promise<MergeBranchResult>;
+  /**
+   * Deletes a branch whose head `base` already contains (task 300: a conflicting run branch after a merge run merged
+   * it); a branch with commits of its own is kept. Only with `capabilities.merge`.
+   */
+  deleteMergedBranch?(input: DeleteMergedBranchInput): Promise<DeleteMergedBranchResult>;
 }
 
 /** Provider used when none is configured: every operation fails with `not_configured`. */

@@ -201,7 +201,7 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     await git.deleteRepo('it-d-code');
   });
 
-  it('mergeBranch (task 52): fast-forward, merge commit, up to date, conflict (base untouched), missing branch', async () => {
+  it('mergeBranch (task 52): fast-forward, merge commit, up to date, conflict (base untouched), missing branch; deleteMergedBranch (task 300)', async () => {
     await git.createRepo({ name: 'it-m-code' });
     await git.seedFiles({ repo: 'it-m-code', files: [{ path: 'a.txt', content: 'a\n' }], message: 'init' });
     const me = (await (await fetch(`${url}/api/v1/user`, { headers: { authorization: `token ${token}` } })).json()) as {
@@ -259,7 +259,11 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     await g('add', 'a.txt');
     await g('commit', '-qm', 'merge: vibem/run-c2 (P-9)');
     await g('push', '-q', 'origin', 'vibem/run-fix:vibem/run-fix');
+    const cleanup = { repo: 'it-m-code', branch: 'vibem/run-c2', base: 'main' };
+    expect(await git.deleteMergedBranch!(cleanup)).toBe('not_merged'); // task 300: main lacks c2 yet
     expect((await git.mergeBranch!(title('vibem/run-fix'))).status).toBe('fast_forward');
+    expect(await git.deleteMergedBranch!(cleanup)).toBe('deleted');
+    expect(await git.deleteMergedBranch!(cleanup)).toBe('missing');
     const raw = await fetch(`${url}/api/v1/repos/${owner}/it-m-code/raw/a.txt?ref=main`, {
       headers: { authorization: `token ${token}` },
     });

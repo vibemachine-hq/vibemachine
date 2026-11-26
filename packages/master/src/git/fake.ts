@@ -6,6 +6,8 @@ import {
   type CreateRepoInput,
   type GitProvider,
   type GitProviderStatus,
+  type DeleteMergedBranchInput,
+  type DeleteMergedBranchResult,
   type MergeBranchInput,
   type MergeBranchResult,
   type ProtectBranchesInput,
@@ -32,6 +34,9 @@ export class FakeGitProvider implements GitProvider {
    */
   readonly mergeOutcomes = new Map<string, MergeBranchResult>();
   readonly merges: MergeBranchInput[] = [];
+  /** Outcome of `deleteMergedBranch` per `repo:branch` (default `deleted`); deleted branches land in {@link deleted}. */
+  readonly deleteOutcomes = new Map<string, DeleteMergedBranchResult>();
+  readonly deleted: DeleteMergedBranchInput[] = [];
   /** Protected branches by repo name (task 287). */
   readonly protectedBranches = new Map<string, Set<string>>();
   readonly repos = new Map<string, RemoteRepo>();
@@ -163,6 +168,17 @@ export class FakeGitProvider implements GitProvider {
       sha: `m${++this.seq}`,
     };
     if (outcome.status === 'merged' || outcome.status === 'fast_forward') this.merges.push({ ...input });
+    return outcome;
+  }
+
+  async deleteMergedBranch(input: DeleteMergedBranchInput): Promise<DeleteMergedBranchResult> {
+    this.guard(`deleteMergedBranch:${input.repo}:${input.branch}->${input.base}`);
+    if (!this.repos.has(input.repo)) return 'missing';
+    const outcome = this.deleteOutcomes.get(`${input.repo}:${input.branch}`) ?? 'deleted';
+    if (outcome === 'deleted') {
+      this.deleted.push({ ...input });
+      this.deleteOutcomes.set(`${input.repo}:${input.branch}`, 'missing');
+    }
     return outcome;
   }
 

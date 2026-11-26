@@ -104,7 +104,8 @@ describe('MergeService (task 52)', () => {
       labels: ['merge'],
     });
     expect(task!.description).toContain('- src/a.ts');
-    expect(task!.description).toContain(`git fetch origin vibem/run-${run.id}`);
+    expect(task!.description).toContain(`git merge origin/vibem/run-${run.id}`);
+    expect(task!.description).toContain(`already in your session repo as \`origin/vibem/run-${run.id}\``);
     const rules = prompts.list(projectId).find((p) => p.name === MERGE_RULES_PROMPT);
     expect(rules).toMatchObject({ agent_editable: true, version: 1 });
     expect(mdb.repos.events.list({ type: 'run.merge_conflict' })[0]?.summary).toBe(
@@ -123,6 +124,29 @@ describe('MergeService (task 52)', () => {
     );
     expect(edited.version).toBe(2);
     expect(mdb.repos.events.list({ type: 'prompt.changed' })[0]?.summary).toMatch(/merge-rules v2/);
+  });
+
+  it('after the merge run merged a conflicting branch, that branch is deleted; other repos/bases are left (task 300)', async () => {
+    const run = endedRun('succeeded', ['workspace', 'lib']);
+    const branch = `vibem/run-${run.id}`;
+    git.mergeOutcomes.set(`p-workspace:${branch}`, { status: 'conflict', files: ['a.ts'] });
+    git.mergeOutcomes.set(`p-lib:${branch}`, { status: 'conflict', files: ['b.ts'] });
+    await merges.afterRun(run);
+    expect(git.deleted).toEqual([]);
+    // The merge run (for the workspace task) merges its own branch into main.
+    const mergeRun = endedRun('succeeded', ['workspace'], 'merge');
+    await merges.afterRun(mergeRun);
+    expect(git.deleted).toEqual([{ repo: 'p-workspace', branch, base: 'main' }]);
+    expect(git.calls).not.toContain(`deleteMergedBranch:p-lib:${branch}->develop`);
+    expect(mdb.repos.events.list({ type: 'run.merged' })[0]?.summary).toBe(
+      `${branch} (workspace) is in main: branch deleted`,
+    );
+    // Later merges try again but the branch is gone: no second event.
+    await merges.afterRun(endedRun('succeeded', ['workspace']));
+    expect(git.deleted).toHaveLength(1);
+    expect(mdb.repos.events.list({ type: 'run.merged' }).filter((e) => /branch deleted/.test(e.summary))).toHaveLength(
+      1,
+    );
   });
 
   it('skips failed runs, repos without commits or remotes, and records provider failures', async () => {

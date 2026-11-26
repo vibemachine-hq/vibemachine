@@ -5,6 +5,8 @@ export {
   type CommitFilesInput,
   type CommitFilesResult,
   type CreateRepoInput,
+  type DeleteMergedBranchInput,
+  type DeleteMergedBranchResult,
   type GitProvider,
   type GitProviderCapabilities,
   type GitProviderErrorCode,

@@ -7,6 +7,8 @@ import {
   type CreateRepoInput,
   type GitProvider,
   type GitProviderStatus,
+  type DeleteMergedBranchInput,
+  type DeleteMergedBranchResult,
   type MergeBranchInput,
   type MergeBranchResult,
   type ProtectBranchesInput,
@@ -308,6 +310,26 @@ export class GiteaProvider implements GitProvider {
       throw new GitProviderError('invalid', `Gitea refused the pull request${giteaMessage(created.body)}`);
     }
     return this.mergePull(repo, created.body!.number!, input);
+  }
+
+  /** Deletes `branch` when `base` contains its head (compare `base...branch` lists no commits); task 300. */
+  async deleteMergedBranch(input: DeleteMergedBranchInput): Promise<DeleteMergedBranchResult> {
+    const owner = await this.owner();
+    const repo = `/repos/${enc(owner.login)}/${enc(input.repo)}`;
+    for (const branch of [input.base, input.branch]) {
+      const r = await this.request('GET', `${repo}/branches/${enc(branch)}`, { allow: [404] });
+      if (r.status === 404) return 'missing';
+    }
+    const cmp = await this.request<{ total_commits?: number; commits?: unknown[] }>(
+      'GET',
+      `${repo}/compare/${enc(input.base)}...${enc(input.branch)}`,
+      { allow: [404] },
+    );
+    if (cmp.status === 404) return 'missing';
+    const ahead = cmp.body?.total_commits ?? cmp.body?.commits?.length ?? 1;
+    if (ahead > 0) return 'not_merged';
+    const del = await this.request('DELETE', `${repo}/branches/${enc(input.branch)}`, { allow: [404] });
+    return del.status === 404 ? 'missing' : 'deleted';
   }
 
   private async findOpenPull(repo: string, head: string, base: string): Promise<number | undefined> {
