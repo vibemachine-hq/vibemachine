@@ -1,0 +1,211 @@
+// Nodes (task 71): list table/cards, unreachable after 2 min, detail with resources, runs, placement and devices.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Node } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { Route, Routes, StaticRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { PROJECTS_KEY } from '../ui/projects.js';
+import {
+  NODES_KEYS,
+  NodesPage,
+  amount,
+  isThrottled,
+  labelsToList,
+  listToLabels,
+  nodeState,
+  resourceRows,
+  validateLabel,
+  validateTaint,
+  validateWindow,
+} from './NodesPage.js';
+
+const NOW = Date.now();
+const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
+
+const node = (over: Partial<Node> = {}): Node =>
+  ({
+    id: '01N1',
+    version: 4,
+    name: 'pi5',
+    arch: 'arm64',
+    status: 'ready',
+    labels: { role: 'master', gpu: 'none' },
+    taints: ['slow=true:PreferNoSchedule'],
+    capacity: { max_runs: 2, min_free_ram_mb: 1024, max_temp_c: 80, cpu_limit: 3, mem_limit_mb: 6144 },
+    work_windows: ['Mon-Fri 09:00-18:00'],
+    vibem_version: '0.9.1',
+    last_heartbeat: {
+      at: iso(5000),
+      cpu: 50,
+      cpus: 4,
+      ram: { total_mb: 8192, free_mb: 4096 },
+      temperature: 71,
+      throttling: '0x50005',
+      disk_usage: {
+        measured_at: iso(30_000),
+        images_mb: 4096,
+        caches_mb: 1024,
+        workspaces_mb: 2048,
+        total_mb: 7168,
+      },
+    },
+    resources: {},
+    effective_resources: {
+      totals: { cpus: 4, memory_mb: 8192, disk_gb: 238, pids: null },
+      reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 },
+      allocatable: { cpus: 3, memory_mb: 6144, disk_gb: 218, pids: 8192 },
+      limits_per_run_max: { cpus: 3, memory_mb: 6144, disk_gb: 218 },
+      warnings: ['reserve.cpus (4) is not below the node total (4)'],
+      disk: {
+        used_mb: 7168,
+        budget_mb: 223_232,
+        used_pct: 3.2,
+        host_free_pct: 61,
+        pressure: false,
+        below_floor: false,
+        accepting_runs: true,
+      },
+    },
+    devices: [
+      {
+        id: '01D1',
+        version: 1,
+        node_id: '01N1',
+        kind: 'usb',
+        match: { vendor: '0403', product: '6001', serial: 'A1' },
+        label: 'FTDI serial',
+        connected: true,
+        expose: true,
+        exclusive: false,
+        protect: 'none',
+        lock_run_id: null,
+      },
+    ],
+    runs_resources: {
+      active_runs: 1,
+      requested: { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 10 },
+      runs: [
+        {
+          run_id: '01RUN0000000000000000ABCD',
+          project_id: 'P1',
+          status: 'running',
+          requests: { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 10 },
+          limits: { cpus: 3, memory_mb: 4096, pids: 2048, disk_gb: 20 },
+          usage: { cpu_pct: 120, memory_mb: 1500, disk_mb: 800 },
+        },
+      ],
+    },
+    ...over,
+  }) as Node;
+
+function render(location: string, fill: (c: QueryClient) => void) {
+  const client = new QueryClient();
+  fill(client);
+  return renderToString(
+    <QueryClientProvider client={client}>
+      <StaticRouter location={location}>
+        <Routes>
+          <Route path="/nodes/*" element={<NodesPage />} />
+        </Routes>
+      </StaticRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('nodes helpers', () => {
+  it('a heartbeat older than 2 min shows as unreachable', () => {
+    expect(nodeState(node(), NOW)).toBe('ready');
+    expect(nodeState(node({ status: 'cordoned' }), NOW)).toBe('cordoned');
+    expect(nodeState(node({ last_heartbeat: { at: iso(3 * 60_000) } }), NOW)).toBe('unreachable');
+    expect(nodeState(node({ last_heartbeat: null }), NOW)).toBe('unreachable');
+  });
+
+  it('throttling flags', () => {
+    expect(isThrottled('0x0')).toBe(false);
+    expect(isThrottled(null)).toBe(false);
+    expect(isThrottled('0x50005')).toBe(true);
+  });
+
+  it('labels round-trip and validation of labels, taints and windows', () => {
+    expect(labelsToList({ a: '1', b: 'x' })).toEqual(['a=1', 'b=x']);
+    expect(listToLabels(['a=1', 'b=x=y'])).toEqual({ a: '1', b: 'x=y' });
+    expect(validateLabel('gpu=nvidia', [])).toBeNull();
+    expect(validateLabel('gpu', [])).toMatch(/key=value/);
+    expect(validateLabel('gpu=amd', ['gpu=nvidia'])).toMatch(/already exists/);
+    expect(validateTaint('gpu=true:NoSchedule', [])).toBeNull();
+    expect(validateTaint('dedicated:NoExecute', [])).toBeNull();
+    expect(validateTaint('gpu=true', [])).toMatch(/effect/);
+    expect(validateWindow('Sat 10:00-14:00', [])).toBeNull();
+    expect(validateWindow('weekends', [])).not.toBeNull();
+  });
+
+  it('resource rows: totals, allocatable, requested, used and per-run max', () => {
+    const [cpu, mem, disk, pids] = resourceRows(node());
+    expect(cpu).toMatchObject({ total: 4, allocatable: 3, requested: 2, used: 2, perRunMax: 3 });
+    expect(mem).toMatchObject({ total: 8192, allocatable: 6144, requested: 3072, used: 4096 });
+    expect(disk).toMatchObject({ total: 238, requested: 10, used: 7 });
+    expect(pids).toMatchObject({ allocatable: 8192, requested: 1024, used: null });
+    expect(amount('memory', 6144)).toBe('6.0 GB');
+    expect(amount('memory', 512)).toBe('512 MB');
+    expect(amount('disk', 218)).toBe('218 GB');
+    expect(amount('cpus', 2.25)).toBe('2.3');
+    expect(amount('pids', null)).toBe('—');
+  });
+});
+
+describe('NodesPage (task 71)', () => {
+  it('lists nodes as a table and phone cards', () => {
+    const html = render('/nodes', (c) => {
+      c.setQueryData(NODES_KEYS.list, [
+        node(),
+        node({ id: '01N2', name: 'nuc', last_heartbeat: { at: iso(600_000) } }),
+      ]);
+    });
+    expect(html).toContain('<table');
+    expect(html).toContain('href="/nodes/01N1"');
+    expect(html).toContain('pi5');
+    expect(html).toContain('master');
+    expect(html).toContain('50%');
+    expect(html).toContain('4.0/8 GB');
+    expect(html).toContain('71°C');
+    expect(html).toContain('throttled 0x50005');
+    expect(html).toContain('role=master');
+    expect(html).toContain('slow=true:PreferNoSchedule');
+    expect(html).toContain('0.9.1');
+    expect(html).toContain('>unreachable<');
+    expect(html).toContain('md:hidden');
+  });
+
+  it('empty list explains how to join a node', () => {
+    const html = render('/nodes', (c) => c.setQueryData(NODES_KEYS.list, []));
+    expect(html).toContain('No node has joined yet');
+  });
+
+  it('renders the detail: actions, resources, runs, placement, disk and devices', () => {
+    const html = render('/nodes/01N1', (c) => {
+      c.setQueryData(PROJECTS_KEY, [{ id: 'P1', slug: 'shop', name: 'Shop' }]);
+      c.setQueryData(NODES_KEYS.detail('01N1'), node());
+    });
+    expect(html).toContain('Cordon');
+    expect(html).toContain('Drain');
+    expect(html).not.toContain('Uncordon');
+    expect(html).toContain('reserve.cpus (4) is not below the node total (4)');
+    expect(html).toContain('Allocatable');
+    expect(html).toContain('6.0 GB');
+    expect(html).toContain('Per-run max');
+    expect(html).toContain('href="/projects/shop/runs/01RUN0000000000000000ABCD"');
+    expect(html).toMatch(/cpu(<!-- -->)? (<!-- -->)?120%/);
+    expect(html).toContain('gpu=none');
+    expect(html).toContain('Mon-Fri 09:00-18:00');
+    expect(html).toContain('Max runs');
+    expect(html).toContain('Workspaces');
+    expect(html).toContain('FTDI serial');
+    expect(html).toContain('aria-checked="true"');
+    expect(html).toContain('0403:6001:A1');
+  });
+
+  it('a cordoned node offers Uncordon', () => {
+    const html = render('/nodes/01N1', (c) => c.setQueryData(NODES_KEYS.detail('01N1'), node({ status: 'cordoned' })));
+    expect(html).toContain('Uncordon');
+  });
+});

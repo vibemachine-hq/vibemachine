@@ -1,0 +1,252 @@
+/**
+ * Small controls used by the Nodes and Accounts screens (DESIGN §4): `Tag`, `Segmented`, a read-only `Switch`,
+ * buttons, a confirm `Dialog` and a list editor for `key=value` strings (labels, taints, work windows).
+ */
+import { X } from 'lucide-react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
+
+/** Mono 11 px on s3 — labels; taints in orange text. Optional remove button. */
+export function Tag({
+  children,
+  taint = false,
+  onRemove,
+  removeLabel,
+}: {
+  children: ReactNode;
+  taint?: boolean;
+  onRemove?: (() => void) | undefined;
+  removeLabel?: string;
+}) {
+  return (
+    <span
+      className={`inline-flex max-w-full min-w-0 items-center gap-1 rounded bg-s3 px-1.5 font-mono text-[11px] leading-[18px] ${
+        taint ? 'text-ac' : 'text-tx2'
+      }`}
+    >
+      <span className="truncate">{children}</span>
+      {onRemove ? (
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={removeLabel ?? 'Remove'}
+          className="-mr-0.5 inline-flex shrink-0 items-center rounded text-tx3 hover:text-tx"
+        >
+          <X size={11} aria-hidden="true" />
+        </button>
+      ) : null}
+    </span>
+  );
+}
+
+/** Segmented control (radio group semantics). */
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+  disabled = false,
+}: {
+  value: T | undefined;
+  options: readonly T[];
+  onChange: (v: T) => void;
+  label: string;
+  disabled?: boolean;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="inline-flex rounded-md border border-bd bg-s2 p-0.5">
+      {options.map((o) => (
+        <button
+          key={o}
+          type="button"
+          role="radio"
+          aria-checked={o === value}
+          disabled={disabled}
+          onClick={() => o !== value && onChange(o)}
+          className={`h-8 min-w-16 rounded px-3 text-[12px] disabled:opacity-60 max-md:h-11 ${
+            o === value ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:text-tx'
+          }`}
+        >
+          {o}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** 34×20 switch showing a state (read-only here: device expose/exclusive are changed in a later task). */
+export function Switch({ on, label }: { on: boolean; label: string }) {
+  return (
+    <span
+      role="switch"
+      aria-checked={on}
+      aria-readonly="true"
+      aria-label={label}
+      className="relative inline-block h-5 w-[34px] shrink-0 rounded-full opacity-80"
+      style={{ background: on ? 'var(--ac)' : 'var(--s3)' }}
+    >
+      <span
+        className="absolute top-0.5 size-4 rounded-full bg-s1 shadow"
+        style={{ left: on ? 16 : 2, transition: 'left 120ms' }}
+      />
+    </span>
+  );
+}
+
+const BTN = {
+  primary: 'bg-ac text-ac-tx font-semibold hover:opacity-90',
+  secondary: 'border border-bd bg-s2 text-tx hover:bg-s3',
+  danger: 'border border-red text-red hover:bg-[color-mix(in_srgb,var(--red)_10%,transparent)]',
+} as const;
+
+export function Button({
+  kind = 'secondary',
+  children,
+  onClick,
+  disabled,
+  title,
+  type = 'button',
+  label,
+}: {
+  kind?: keyof typeof BTN;
+  children: ReactNode;
+  onClick?: () => void;
+  disabled?: boolean;
+  title?: string;
+  type?: 'button' | 'submit';
+  label?: string;
+}) {
+  return (
+    <button
+      type={type}
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      aria-label={label}
+      className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-3 text-[12px] disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11 ${BTN[kind]}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Centered card on the scrim; Escape or the scrim closes it. */
+export function Dialog({
+  title,
+  children,
+  onClose,
+  actions,
+}: {
+  title: string;
+  children: ReactNode;
+  onClose: () => void;
+  actions: ReactNode;
+}) {
+  const id = useId();
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'var(--scrim)' }}>
+      <button type="button" aria-label="Close" className="absolute inset-0 cursor-default" onClick={onClose} />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={id}
+        className="relative w-full max-w-[420px] rounded-lg border border-bd bg-s1 shadow-lg"
+      >
+        <header className="flex items-center justify-between border-b border-bd px-4 py-2.5">
+          <h2 id={id} className="text-[14px] font-[650]">
+            {title}
+          </h2>
+          <button type="button" aria-label="Close" onClick={onClose} className="text-tx3 hover:text-tx">
+            <X size={16} aria-hidden="true" />
+          </button>
+        </header>
+        <div className="px-4 py-3 text-[13px] text-tx2">{children}</div>
+        <footer className="flex justify-end gap-2 px-4 pb-3">{actions}</footer>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Editable list of strings shown as tags with an add field. `validate` returns an error message or null; `onSave`
+ * receives the whole new list.
+ */
+export function TagListEditor({
+  items,
+  placeholder,
+  taint = false,
+  validate,
+  onSave,
+  busy,
+  label,
+}: {
+  items: string[];
+  placeholder: string;
+  taint?: boolean;
+  validate: (v: string, items: string[]) => string | null;
+  onSave: (next: string[]) => void;
+  busy: boolean;
+  label: string;
+}) {
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const add = () => {
+    const v = draft.trim();
+    if (!v) return;
+    const err = validate(v, items);
+    setError(err);
+    if (err) return;
+    setDraft('');
+    onSave([...items, v]);
+  };
+  return (
+    <div className="min-w-0">
+      <div className="flex min-h-6 flex-wrap gap-1.5">
+        {items.length === 0 ? <span className="text-[12px] text-tx3">none</span> : null}
+        {items.map((t) => (
+          <Tag
+            key={t}
+            taint={taint}
+            removeLabel={`Remove ${t}`}
+            onRemove={busy ? undefined : () => onSave(items.filter((x) => x !== t))}
+          >
+            {t}
+          </Tag>
+        ))}
+      </div>
+      <form
+        className="mt-2 flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          add();
+        }}
+      >
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder={placeholder}
+          aria-label={label}
+          className="h-8 min-w-0 flex-1 rounded-md border border-bd bg-s2 px-2 font-mono text-[12px] max-md:h-11"
+        />
+        <Button type="submit" disabled={busy || !draft.trim()}>
+          Add
+        </Button>
+      </form>
+      {error ? <p className="mt-1 text-[12px] text-red">{error}</p> : null}
+    </div>
+  );
+}
+
+/** A label/value grid row used in detail cards. */
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[120px_minmax(0,1fr)] items-start gap-3 py-1 text-[13px] max-md:grid-cols-1 max-md:gap-0.5">
+      <span className="text-tx3">{label}</span>
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}

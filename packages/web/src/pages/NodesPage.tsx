@@ -1,0 +1,861 @@
+/**
+ * Nodes (task 71, DESIGN §5 `Nodes` / `NodeResources`): the list at `/nodes` (table on desktop, cards on phones) and a
+ * node's detail at `/nodes/:id` — Cordon/Uncordon/Drain, resource stacks (total, allocatable, requested, used,
+ * per-run max), active runs, labels/taints/work windows editing (PATCH with If-Match), capacity, disk usage and the
+ * devices (read-only: expose/exclusive switches come with a later task).
+ *
+ * A node whose last heartbeat is older than 2 min shows as `unreachable` (the master marks it after 60 s, but only
+ * on its own sweep). Queries are keyed `['nodes', …]`, so `node.*` live events refresh them; heartbeats are polled.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { Device, Node, NodePatch } from '@vibem/shared';
+import { AlertTriangle, ArrowLeft } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { Link, Route, Routes, useParams } from 'react-router';
+import { ApiError, api, errorMessage } from '../lib/api.js';
+import { ago } from '../ui/format.js';
+import { Card, CardHeader, EmptyState, Note, Pill, ResourceMeter, StatusPill, tempTone, toneVar } from '../ui/kit.js';
+import { useProjectMap } from '../ui/projects.js';
+import { Button, Dialog, Field, Switch, Tag, TagListEditor } from './controls.js';
+
+export const NODES_KEYS = {
+  list: ['nodes', 'list'] as const,
+  detail: (id: string) => ['nodes', 'detail', id] as const,
+};
+
+/** A heartbeat older than this shows the node as unreachable. */
+export const HEARTBEAT_STALE_MS = 120_000;
+
+// ── Pure helpers ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Displayed state: the stored status, or `unreachable` when the last heartbeat is missing or older than 2 min. */
+export function nodeState(node: Pick<Node, 'status' | 'last_heartbeat'>, now = Date.now()): string {
+  const at = node.last_heartbeat?.at;
+  if (!at || now - Date.parse(at) > HEARTBEAT_STALE_MS) return 'unreachable';
+  return node.status;
+}
+
+/** `0x0` (or nothing) = fine; anything else means the board throttled or hit an under-voltage. */
+export function isThrottled(throttling: string | null | undefined): boolean {
+  return !!throttling && throttling !== '0x0' && throttling !== '0';
+}
+
+/** Labels map ⇄ `key=value` strings. */
+export function labelsToList(labels: Record<string, string>): string[] {
+  return Object.entries(labels).map(([k, v]) => `${k}=${v}`);
+}
+export function listToLabels(list: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const s of list) {
+    const i = s.indexOf('=');
+    if (i > 0) out[s.slice(0, i).trim()] = s.slice(i + 1).trim();
+  }
+  return out;
+}
+
+export function validateLabel(v: string, items: string[]): string | null {
+  if (!/^[^=\s]+=\S*$/.test(v)) return 'Use key=value (no spaces).';
+  const key = v.slice(0, v.indexOf('='));
+  if (items.some((x) => x.startsWith(`${key}=`))) return `Label ${key} already exists — remove it first.`;
+  return null;
+}
+
+export function validateTaint(v: string, items: string[]): string | null {
+  if (!/^[^=:\s]+(=[^:\s]*)?:\S+$/.test(v)) return 'Use key=value:effect (e.g. gpu=true:NoSchedule).';
+  return items.includes(v) ? 'Already there.' : null;
+}
+
+export function validateWindow(v: string, items: string[]): string | null {
+  if (!/\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}/.test(v)) return 'Use e.g. "Mon-Fri 09:00-18:00".';
+  return items.includes(v) ? 'Already there.' : null;
+}
+
+export type StackRow = {
+  key: 'cpus' | 'memory' | 'disk' | 'pids';
+  label: string;
+  total: number | null;
+  reserve: number | null;
+  allocatable: number | null;
+  requested: number | null;
+  used: number | null;
+  perRunMax: number | null;
+};
+
+/**
+ * Resource rows of a node (DESIGN `ResourceStack`): memory in MB, disk in GB. Used CPU = heartbeat CPU % of the
+ * detected cores; used memory = total − free; used disk = what VibeMachine uses on the node (heartbeat `disk_usage`).
+ */
+export function resourceRows(
+  node: Pick<Node, 'effective_resources' | 'runs_resources' | 'last_heartbeat'>,
+): StackRow[] {
+  const e = node.effective_resources;
+  const req = node.runs_resources?.requested;
+  const hb = node.last_heartbeat;
+  const cpuUsed = hb?.cpu !== undefined && e.totals.cpus !== null ? (hb.cpu / 100) * e.totals.cpus : null;
+  return [
+    {
+      key: 'cpus',
+      label: 'CPU',
+      total: e.totals.cpus,
+      reserve: e.reserve.cpus,
+      allocatable: e.allocatable.cpus,
+      requested: req?.cpus ?? null,
+      used: cpuUsed,
+      perRunMax: e.limits_per_run_max.cpus,
+    },
+    {
+      key: 'memory',
+      label: 'Memory',
+      total: e.totals.memory_mb,
+      reserve: e.reserve.memory_mb,
+      allocatable: e.allocatable.memory_mb,
+      requested: req?.memory_mb ?? null,
+      used: hb?.ram ? hb.ram.total_mb - hb.ram.free_mb : null,
+      perRunMax: e.limits_per_run_max.memory_mb,
+    },
+    {
+      key: 'disk',
+      label: 'Disk',
+      total: e.totals.disk_gb,
+      reserve: e.reserve.disk_gb,
+      allocatable: e.allocatable.disk_gb,
+      requested: req?.disk_gb ?? null,
+      used: e.disk.used_mb !== null ? e.disk.used_mb / 1024 : null,
+      perRunMax: e.limits_per_run_max.disk_gb,
+    },
+    {
+      key: 'pids',
+      label: 'PIDs',
+      total: e.totals.pids,
+      reserve: null,
+      allocatable: e.allocatable.pids,
+      requested: req?.pids ?? null,
+      used: null,
+      perRunMax: null,
+    },
+  ];
+}
+
+/** `2.5` cores, `5.0 GB` (from MB), `120 GB`, `8192`. */
+export function amount(key: StackRow['key'], v: number | null | undefined): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '—';
+  switch (key) {
+    case 'cpus':
+      return `${Number(v.toFixed(1))}`;
+    case 'memory':
+      return v >= 1024 ? `${(v / 1024).toFixed(1)} GB` : `${Math.round(v)} MB`;
+    case 'disk':
+      return `${Number(v.toFixed(v >= 10 ? 0 : 1))} GB`;
+    default:
+      return String(Math.round(v));
+  }
+}
+
+/** MB → `1.2 GB` / `350 MB`. */
+export function mb(v: number | null | undefined): string {
+  return amount('memory', v);
+}
+
+/** POST /nodes/:id/{cordon,uncordon,drain} (API.md; not in the typed route manifest yet, so a plain fetch). */
+export async function nodeAction(id: string, action: 'cordon' | 'uncordon' | 'drain'): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/v1/nodes/${encodeURIComponent(id)}/${action}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: '{}',
+    });
+  } catch (err) {
+    throw new ApiError(0, 'network_error', err instanceof Error ? err.message : String(err));
+  }
+  const text = await res.text();
+  const data = text ? (JSON.parse(text) as { error?: { code: string; message: string } }) : undefined;
+  if (res.ok) return data;
+  if (res.status === 404 || res.status === 405) {
+    throw new ApiError(res.status, 'not_supported', `This master does not offer ${action} yet.`);
+  }
+  throw new ApiError(res.status, data?.error?.code ?? `http_${res.status}`, data?.error?.message ?? res.statusText);
+}
+
+// ── Data ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export function useNodeList() {
+  return useQuery({
+    queryKey: NODES_KEYS.list,
+    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } as never })).items as Node[],
+    refetchInterval: 30_000,
+  });
+}
+
+function useNode(id: string) {
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: NODES_KEYS.detail(id),
+    queryFn: () => api.ops.getNode({ params: { id } }) as Promise<Node>,
+    placeholderData: () =>
+      qc.getQueryData<Node[]>(NODES_KEYS.list)?.find((n) => n.id === id || n.name === id) as Node | undefined,
+    refetchInterval: 15_000,
+  });
+}
+
+// ── Page ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export function NodesPage() {
+  return (
+    <Routes>
+      <Route index element={<NodeList />} />
+      <Route path=":id" element={<NodeDetail />} />
+    </Routes>
+  );
+}
+
+function NodeList() {
+  const q = useNodeList();
+  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.isPending) return <Note>Loading…</Note>;
+  const nodes = [...q.data].sort((a, b) => a.name.localeCompare(b.name));
+  if (nodes.length === 0) {
+    return (
+      <EmptyState title="No node has joined yet">
+        Create a join token with <span className="font-mono text-[12px]">vibem node token create</span> and run{' '}
+        <span className="font-mono text-[12px]">vibem-node join</span> on the machine.
+      </EmptyState>
+    );
+  }
+  return (
+    <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+      <Card className="max-md:hidden">
+        <CardHeader title="Nodes" right={<span className="font-mono">{nodes.length}</span>} />
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-[13px]">
+            <thead className="text-[12px] text-tx3">
+              <tr className="border-b border-bd">
+                <th className="px-4 py-2 font-normal">Node</th>
+                <th className="px-2 py-2 font-normal">State</th>
+                <th className="px-2 py-2 font-normal">CPU</th>
+                <th className="px-2 py-2 font-normal">RAM</th>
+                <th className="px-2 py-2 font-normal">Temp</th>
+                <th className="px-2 py-2 text-right font-normal">Runs</th>
+                <th className="px-2 py-2 font-normal">Labels · taints</th>
+                <th className="px-4 py-2 font-normal">Version</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-bd">
+              {nodes.map((n) => (
+                <NodeRow key={n.id} node={n} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+      <ul className="flex flex-col gap-3 md:hidden">
+        {nodes.map((n) => (
+          <NodeCard key={n.id} node={n} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function role(n: Node): string {
+  return n.labels.role ?? n.labels['vibem.role'] ?? n.arch;
+}
+
+function activeRuns(n: Node): number {
+  return n.runs_resources?.active_runs ?? n.last_heartbeat?.running_runs?.length ?? 0;
+}
+
+function MiniMeter({ pct, value, tone }: { pct: number | null; value: string; tone: 'blue' | 'teal' }) {
+  const p = pct === null ? 0 : Math.max(0, Math.min(100, pct));
+  return (
+    <div className="flex items-center gap-2">
+      <span className="h-1.5 w-11 overflow-hidden rounded-full bg-s3" aria-hidden="true">
+        <span className="block h-full rounded-full" style={{ width: `${p}%`, background: toneVar(tone) }} />
+      </span>
+      <span className="font-mono text-[12px] whitespace-nowrap text-tx2">{value}</span>
+    </div>
+  );
+}
+
+function ramOf(n: Node) {
+  const ram = n.last_heartbeat?.ram;
+  if (!ram || ram.total_mb <= 0) return { pct: null, value: '–' };
+  const used = ram.total_mb - ram.free_mb;
+  return {
+    pct: (used / ram.total_mb) * 100,
+    value: `${(used / 1024).toFixed(1)}/${(ram.total_mb / 1024).toFixed(0)} GB`,
+  };
+}
+
+function Temp({ node }: { node: Node }) {
+  const hb = node.last_heartbeat;
+  const t = hb?.temperature;
+  return (
+    <span className="inline-flex items-center gap-1 font-mono text-[12px] whitespace-nowrap">
+      <span style={{ color: toneVar(tempTone(t)) }}>{t !== undefined && t !== null ? `${Math.round(t)}°C` : '–'}</span>
+      {isThrottled(hb?.throttling) && (
+        <span title={`throttled: ${hb?.throttling}`} className="inline-flex text-yellow">
+          <AlertTriangle size={12} aria-label={`throttled ${hb?.throttling}`} />
+        </span>
+      )}
+    </span>
+  );
+}
+
+function Tags({ node }: { node: Node }) {
+  const labels = labelsToList(node.labels);
+  if (!labels.length && !node.taints.length) return <span className="text-tx3">—</span>;
+  return (
+    <div className="flex min-w-0 flex-wrap gap-1">
+      {labels.map((l) => (
+        <Tag key={l}>{l}</Tag>
+      ))}
+      {node.taints.map((t) => (
+        <Tag key={t} taint>
+          {t}
+        </Tag>
+      ))}
+    </div>
+  );
+}
+
+function NodeRow({ node: n }: { node: Node }) {
+  const hb = n.last_heartbeat;
+  const ram = ramOf(n);
+  return (
+    <tr className="align-middle hover:bg-s2">
+      <td className="px-4 py-2.5">
+        <Link to={`/nodes/${n.id}`} className="font-[650] hover:underline">
+          {n.name}
+        </Link>
+        <div className="font-mono text-[11px] text-tx3">{role(n)}</div>
+      </td>
+      <td className="px-2 py-2.5">
+        <StatusPill status={nodeState(n)} />
+      </td>
+      <td className="px-2 py-2.5">
+        <MiniMeter tone="blue" pct={hb?.cpu ?? null} value={hb?.cpu !== undefined ? `${Math.round(hb.cpu)}%` : '–'} />
+      </td>
+      <td className="px-2 py-2.5">
+        <MiniMeter tone="teal" pct={ram.pct} value={ram.value} />
+      </td>
+      <td className="px-2 py-2.5">
+        <Temp node={n} />
+      </td>
+      <td className="px-2 py-2.5 text-right font-mono">{activeRuns(n)}</td>
+      <td className="max-w-[320px] px-2 py-2.5">
+        <Tags node={n} />
+      </td>
+      <td className="px-4 py-2.5 font-mono text-[12px] text-tx2">{n.vibem_version || '—'}</td>
+    </tr>
+  );
+}
+
+function NodeCard({ node: n }: { node: Node }) {
+  const hb = n.last_heartbeat;
+  const ram = ramOf(n);
+  return (
+    <li>
+      <Card className="px-4 py-3">
+        <div className="mb-2 flex min-w-0 items-center gap-2">
+          <Link to={`/nodes/${n.id}`} className="min-w-0 truncate font-[650] hover:underline">
+            {n.name}
+          </Link>
+          <StatusPill status={nodeState(n)} />
+          <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{activeRuns(n)} runs</span>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <ResourceMeter
+            label="CPU"
+            pct={hb?.cpu ?? null}
+            value={hb?.cpu !== undefined ? `${Math.round(hb.cpu)}%` : '–'}
+          />
+          <ResourceMeter label="RAM" tone="teal" pct={ram.pct} value={ram.value} />
+          <ResourceMeter
+            label="Temp"
+            tone={tempTone(hb?.temperature)}
+            pct={hb?.temperature ?? null}
+            value={<Temp node={n} />}
+          />
+        </div>
+        <div className="mt-2 flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <Tags node={n} />
+          </div>
+          <span className="shrink-0 font-mono text-[11px] text-tx3">{n.vibem_version}</span>
+        </div>
+      </Card>
+    </li>
+  );
+}
+
+// ── Detail ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+function NodeDetail() {
+  const { id = '' } = useParams();
+  const q = useNode(id);
+  const back = (
+    <Link to="/nodes" className="mb-2 inline-flex h-8 items-center gap-1.5 text-[13px] text-tx2 hover:text-tx">
+      <ArrowLeft size={15} aria-hidden="true" /> Nodes
+    </Link>
+  );
+  if (!q.data) {
+    return (
+      <div className="mx-auto max-w-[1240px]">
+        {back}
+        {q.error ? <Note tone="red">{errorMessage(q.error)}</Note> : <Note>Loading…</Note>}
+      </div>
+    );
+  }
+  const n = q.data;
+  return (
+    <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+      <div>
+        {back}
+        <NodeHeader node={n} />
+      </div>
+      {n.effective_resources.warnings.length > 0 && (
+        <Card className="border-[color-mix(in_srgb,var(--yellow)_45%,var(--bd))] px-4 py-2.5">
+          <ul className="text-[13px] text-yellow">
+            {n.effective_resources.warnings.map((w) => (
+              <li key={w}>{w}</li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <ResourcesCard node={n} />
+          <RunsCard node={n} />
+          <DevicesCard devices={n.devices} />
+        </div>
+        <div className="flex min-w-0 flex-col gap-4">
+          <LiveCard node={n} />
+          <SettingsCard node={n} />
+          <DiskCard node={n} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function NodeHeader({ node: n }: { node: Node }) {
+  const qc = useQueryClient();
+  const [confirm, setConfirm] = useState(false);
+  const action = useMutation({
+    mutationFn: (a: 'cordon' | 'uncordon' | 'drain') => nodeAction(n.id, a),
+    onSuccess: () => {
+      setConfirm(false);
+      void qc.invalidateQueries({ queryKey: ['nodes'] });
+    },
+  });
+  const hb = n.last_heartbeat;
+  const cores = n.effective_resources.totals.cpus;
+  const ram = n.effective_resources.totals.memory_mb;
+  return (
+    <Card className="px-4 py-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h1 className="min-w-0 truncate text-[18px] font-[650]">{n.name}</h1>
+        <StatusPill status={nodeState(n)} />
+        <div className="flex flex-wrap gap-1">
+          <Tag>{n.arch}</Tag>
+          {cores !== null && <Tag>{cores} cores</Tag>}
+          {ram !== null && <Tag>{mb(ram)}</Tag>}
+          {hb?.docker_ok === false && <Pill tone="red">docker down</Pill>}
+        </div>
+        <div className="ml-auto flex gap-2 max-md:ml-0 max-md:w-full">
+          {n.status === 'cordoned' || n.status === 'draining' ? (
+            <Button disabled={action.isPending} onClick={() => action.mutate('uncordon')}>
+              Uncordon
+            </Button>
+          ) : (
+            <Button disabled={action.isPending} onClick={() => action.mutate('cordon')}>
+              Cordon
+            </Button>
+          )}
+          <Button kind="danger" disabled={action.isPending || n.status === 'draining'} onClick={() => setConfirm(true)}>
+            Drain
+          </Button>
+        </div>
+      </div>
+      <div className="mt-1.5 flex flex-wrap gap-x-3 text-[12px] text-tx3">
+        <span className="font-mono">vibem {n.vibem_version || '?'}</span>
+        <span>heartbeat {ago(hb?.at)}</span>
+        {hb?.clis &&
+          Object.entries(hb.clis).map(([k, v]) => (
+            <span key={k} className="font-mono">
+              {k} {v}
+            </span>
+          ))}
+      </div>
+      {action.error && !confirm ? <p className="mt-2 text-[12px] text-red">{errorMessage(action.error)}</p> : null}
+      {confirm && (
+        <Dialog
+          title={`Drain ${n.name}?`}
+          onClose={() => setConfirm(false)}
+          actions={
+            <>
+              <Button onClick={() => setConfirm(false)}>Cancel</Button>
+              <Button kind="primary" disabled={action.isPending} onClick={() => action.mutate('drain')}>
+                Drain node
+              </Button>
+            </>
+          }
+        >
+          The node takes no new runs; its {activeRuns(n)} active run(s) finish first.
+          {action.error ? <p className="mt-2 text-red">{errorMessage(action.error)}</p> : null}
+        </Dialog>
+      )}
+    </Card>
+  );
+}
+
+function ResourceStack({ row }: { row: StackRow }) {
+  const scale = Math.max(row.total ?? 0, row.allocatable ?? 0, row.requested ?? 0, row.used ?? 0);
+  const at = (v: number | null) => (v === null || scale <= 0 ? null : Math.min(100, (v / scale) * 100));
+  const alloc = at(row.allocatable);
+  const req = at(row.requested);
+  const used = at(row.used);
+  return (
+    <div
+      className="relative h-3 overflow-hidden rounded bg-s3"
+      role="img"
+      aria-label={`${row.label}: requested ${amount(row.key, row.requested)} of ${amount(row.key, row.allocatable)} allocatable`}
+    >
+      {req !== null && (
+        <span
+          className="absolute inset-y-0 left-0"
+          style={{ width: `${req}%`, background: 'color-mix(in srgb, var(--ac) 45%, transparent)' }}
+        />
+      )}
+      {used !== null && (
+        <span className="absolute bottom-0 left-0 h-1.5" style={{ width: `${used}%`, background: 'var(--teal)' }} />
+      )}
+      {alloc !== null && (
+        <span
+          className="absolute inset-y-0 border-r-2 border-dashed border-tx2"
+          style={{ left: 0, width: `${alloc}%` }}
+        />
+      )}
+    </div>
+  );
+}
+
+function ResourcesCard({ node }: { node: Node }) {
+  const rows = resourceRows(node);
+  const cols: [string, (r: StackRow) => number | null][] = [
+    ['Total', (r) => r.total],
+    ['Reserve', (r) => r.reserve],
+    ['Allocatable', (r) => r.allocatable],
+    ['Requested', (r) => r.requested],
+    ['Used', (r) => r.used],
+    ['Per-run max', (r) => r.perRunMax],
+  ];
+  return (
+    <Card>
+      <CardHeader
+        title="Resources"
+        right={
+          <span className="flex flex-wrap gap-x-2 max-md:hidden">
+            <span style={{ color: 'var(--ac)' }}>■ requested</span>
+            <span style={{ color: 'var(--teal)' }}>■ used</span>
+            <span>┊ allocatable</span>
+          </span>
+        }
+      />
+      <ul className="divide-y divide-bd">
+        {rows.map((r) => (
+          <li key={r.key} className="px-4 py-2.5">
+            <div className="mb-1.5 flex items-center gap-2 text-[13px]">
+              <span className="font-[650]">{r.label}</span>
+              {r.key === 'disk' && !node.effective_resources.disk.accepting_runs && <Pill tone="red">no new runs</Pill>}
+            </div>
+            <ResourceStack row={r} />
+            <dl className="mt-1.5 grid grid-cols-6 gap-2 text-[12px] max-md:grid-cols-3">
+              {cols.map(([label, get]) => (
+                <div key={label} className="min-w-0">
+                  <dt className="truncate text-tx3">{label}</dt>
+                  <dd className="truncate font-mono text-tx2">{amount(r.key, get(r))}</dd>
+                </div>
+              ))}
+            </dl>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function RunsCard({ node }: { node: Node }) {
+  const projects = useProjectMap();
+  const runs = node.runs_resources?.runs ?? [];
+  return (
+    <Card>
+      <CardHeader title="Active runs" right={runs.length ? <span className="font-mono">{runs.length}</span> : null} />
+      {runs.length === 0 ? (
+        <Note>No run on this node right now.</Note>
+      ) : (
+        <ul className="divide-y divide-bd">
+          {runs.map((r) => {
+            const p = projects.get(r.project_id);
+            const href = p ? `/projects/${p.slug}/runs/${r.run_id}` : undefined;
+            const name = p?.name ?? 'Project';
+            return (
+              <li key={r.run_id} className="px-4 py-2.5 text-[13px]">
+                <div className="flex min-w-0 items-center gap-2">
+                  {href ? (
+                    <Link to={href} className="min-w-0 truncate font-[650] hover:underline">
+                      {name}
+                    </Link>
+                  ) : (
+                    <span className="min-w-0 truncate font-[650]">{name}</span>
+                  )}
+                  <StatusPill status={r.status} />
+                  <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{r.run_id.slice(-8)}</span>
+                </div>
+                <div className="mt-1 flex flex-wrap gap-x-3 font-mono text-[11px] text-tx3">
+                  <span>
+                    cpu{' '}
+                    {r.usage?.cpu_pct !== null && r.usage?.cpu_pct !== undefined
+                      ? `${Math.round(r.usage.cpu_pct)}%`
+                      : '–'}
+                    {r.requests ? ` / req ${r.requests.cpus}` : ''}
+                    {r.limits ? ` / lim ${r.limits.cpus}` : ''}
+                  </span>
+                  <span>
+                    mem {mb(r.usage?.memory_mb)}
+                    {r.requests ? ` / req ${mb(r.requests.memory_mb)}` : ''}
+                    {r.limits ? ` / lim ${mb(r.limits.memory_mb)}` : ''}
+                  </span>
+                  <span>
+                    disk {mb(r.usage?.disk_mb)}
+                    {r.limits ? ` / lim ${r.limits.disk_gb} GB` : ''}
+                  </span>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function LiveCard({ node: n }: { node: Node }) {
+  const hb = n.last_heartbeat;
+  const ram = ramOf(n);
+  return (
+    <Card>
+      <CardHeader title="Live" right={<span>{ago(hb?.at)}</span>} />
+      <div className="flex flex-col gap-1.5 px-4 py-3">
+        <ResourceMeter
+          label="CPU"
+          pct={hb?.cpu ?? null}
+          value={hb?.cpu !== undefined ? `${Math.round(hb.cpu)}%` : '–'}
+        />
+        <ResourceMeter label="RAM" tone="teal" pct={ram.pct} value={ram.value} />
+        <ResourceMeter
+          label="Temp"
+          tone={tempTone(hb?.temperature)}
+          pct={hb?.temperature ?? null}
+          value={<Temp node={n} />}
+        />
+        {hb?.load && (
+          <div className="font-mono text-[12px] text-tx3">load {hb.load.map((l) => l.toFixed(2)).join(' ')}</div>
+        )}
+        {isThrottled(hb?.throttling) && (
+          <div className="text-[12px] text-yellow">Throttling reported: {hb?.throttling}</div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function SettingsCard({ node: n }: { node: Node }) {
+  const qc = useQueryClient();
+  const patch = useMutation({
+    mutationFn: (body: NodePatch) =>
+      api.ops.patchNode({ params: { id: n.id }, body }, { ifVersion: n.version }) as Promise<Node>,
+    onSuccess: (updated) => {
+      qc.setQueryData(NODES_KEYS.detail(n.id), updated);
+      void qc.invalidateQueries({ queryKey: ['nodes'] });
+    },
+    onError: () => void qc.invalidateQueries({ queryKey: ['nodes'] }),
+  });
+  const c = n.capacity;
+  return (
+    <Card>
+      <CardHeader title="Placement" />
+      <div className="flex flex-col gap-3 px-4 py-3">
+        <Section title="Labels">
+          <TagListEditor
+            label="Add label"
+            items={labelsToList(n.labels)}
+            placeholder="key=value"
+            validate={validateLabel}
+            busy={patch.isPending}
+            onSave={(list) => patch.mutate({ labels: listToLabels(list) })}
+          />
+        </Section>
+        <Section title="Taints">
+          <TagListEditor
+            label="Add taint"
+            taint
+            items={n.taints}
+            placeholder="key=value:NoSchedule"
+            validate={validateTaint}
+            busy={patch.isPending}
+            onSave={(taints) => patch.mutate({ taints })}
+          />
+        </Section>
+        <Section title="Work windows">
+          <TagListEditor
+            label="Add work window"
+            items={n.work_windows}
+            placeholder="Mon-Fri 09:00-18:00"
+            validate={validateWindow}
+            busy={patch.isPending}
+            onSave={(work_windows) => patch.mutate({ work_windows })}
+          />
+          {n.work_windows.length === 0 && <p className="mt-1 text-[12px] text-tx3">No windows: available any time.</p>}
+        </Section>
+        {patch.error ? (
+          <p className="text-[12px] text-red">
+            {patch.error instanceof ApiError && patch.error.code === 'version_conflict'
+              ? 'The node changed meanwhile — reloaded, try again.'
+              : errorMessage(patch.error)}
+          </p>
+        ) : null}
+        <Section title="Capacity">
+          <Field label="Max runs">
+            <span className="font-mono">{c.max_runs}</span>
+          </Field>
+          <Field label="Min free RAM">
+            <span className="font-mono">{mb(c.min_free_ram_mb)}</span>
+          </Field>
+          <Field label="Max temperature">
+            <span className="font-mono">{c.max_temp_c}°C</span>
+          </Field>
+          <Field label="CPU / memory">
+            <span className="font-mono">
+              {c.cpu_limit} · {mb(c.mem_limit_mb)}
+            </span>
+          </Field>
+        </Section>
+      </div>
+    </Card>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div>
+      <h3 className="mb-1.5 text-[12px] font-semibold text-tx2">{title}</h3>
+      {children}
+    </div>
+  );
+}
+
+function DiskCard({ node: n }: { node: Node }) {
+  const d = n.effective_resources.disk;
+  const u = n.last_heartbeat?.disk_usage;
+  const parts: [string, number | undefined][] = u
+    ? [
+        ['Images', u.images_mb],
+        ['Caches', u.caches_mb],
+        ['Workspaces', u.workspaces_mb],
+        ['Nix store', u.nix_mb],
+      ]
+    : [];
+  return (
+    <Card>
+      <CardHeader
+        title="Disk"
+        right={
+          d.pressure ? (
+            <Pill tone="yellow">GC pressure</Pill>
+          ) : d.below_floor ? (
+            <Pill tone="red">host disk low</Pill>
+          ) : null
+        }
+      />
+      <div className="flex flex-col gap-1.5 px-4 py-3">
+        <ResourceMeter
+          label="Budget"
+          tone={d.pressure ? 'ac' : 'teal'}
+          pct={d.used_pct}
+          value={`${mb(d.used_mb)} / ${mb(d.budget_mb)}`}
+        />
+        <div className="text-[12px] text-tx3">
+          Host free: <span className="font-mono">{d.host_free_pct !== null ? `${d.host_free_pct}%` : '–'}</span>
+          {u ? ` · measured ${ago(u.measured_at)}` : ''}
+        </div>
+        {parts.length > 0 && (
+          <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
+            {parts
+              .filter(([, v]) => v !== undefined)
+              .map(([k, v]) => (
+                <div key={k} className="flex justify-between gap-2">
+                  <dt className="text-tx3">{k}</dt>
+                  <dd className="font-mono text-tx2">{mb(v)}</dd>
+                </div>
+              ))}
+          </dl>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function DevicesCard({ devices }: { devices: Device[] }) {
+  return (
+    <Card>
+      <CardHeader title="Devices" right={devices.length ? <span className="font-mono">{devices.length}</span> : null} />
+      {devices.length === 0 ? (
+        <Note>No devices reported.</Note>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[520px] text-left text-[13px]">
+            <thead className="text-[12px] text-tx3">
+              <tr className="border-b border-bd">
+                <th className="px-4 py-2 font-normal">Device</th>
+                <th className="px-2 py-2 font-normal">Kind</th>
+                <th className="px-2 py-2 font-normal">Expose</th>
+                <th className="px-2 py-2 font-normal">Exclusive</th>
+                <th className="px-2 py-2 font-normal">Protect</th>
+                <th className="px-4 py-2 font-normal">Lock</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-bd">
+              {devices.map((d) => (
+                <tr key={d.id}>
+                  <td className="px-4 py-2">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate">{d.label || d.match.product || d.id}</span>
+                      {!d.connected && <Pill tone="tx3">disconnected</Pill>}
+                    </div>
+                    <div className="truncate font-mono text-[11px] text-tx3">
+                      {[d.match.vendor, d.match.product, d.match.serial].filter(Boolean).join(':') || d.match.path}
+                    </div>
+                  </td>
+                  <td className="px-2 py-2 font-mono text-[12px] text-tx2">{d.kind}</td>
+                  <td className="px-2 py-2">
+                    <Switch on={d.expose} label={`${d.label} exposed`} />
+                  </td>
+                  <td className="px-2 py-2">
+                    <Switch on={d.exclusive} label={`${d.label} exclusive`} />
+                  </td>
+                  <td className="px-2 py-2 font-mono text-[12px] text-tx2">{d.protect}</td>
+                  <td className="px-4 py-2 font-mono text-[12px] text-tx3">
+                    {d.lock_run_id ? d.lock_run_id.slice(-8) : '—'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}
