@@ -130,9 +130,11 @@ export function FilesPane({ project }: { project: Project }) {
               onCompare={(compare) => update({ compare })}
             />
           ) : (
-            <EmptyState title="Files">
-              Pick a file in the tree, search the contents, or show the diff against the merge target.
-            </EmptyState>
+            <div className="max-lg:hidden">
+              <EmptyState title="Files">
+                Pick a file in the tree, search the contents, or show the diff against the merge target.
+              </EmptyState>
+            </div>
           )}
         </div>
       </div>

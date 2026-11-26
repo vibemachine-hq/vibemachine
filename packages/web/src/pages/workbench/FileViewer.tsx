@@ -209,7 +209,7 @@ function CodeView({ text, lang }: { text: string; lang: string }) {
           <div key={k} className="flex pr-4 hover:bg-s2">
             <span
               className="sticky left-0 shrink-0 bg-s1 pr-3 pl-3 text-right text-tx3 select-none"
-              style={{ minWidth: `${width + 3}ch` }}
+              style={{ minWidth: `calc(${width}ch + 1.5rem)` }}
               aria-hidden="true"
             >
               {k + 1}
@@ -240,7 +240,7 @@ function ImageView({ file, compare }: { file: FilesRead; compare?: CompareProps 
           {f?.path ?? label}
         </figcaption>
         <div
-          className="flex max-h-[calc(100vh-300px)] min-h-40 items-start justify-center overflow-auto rounded-md border border-bd p-2 max-lg:max-h-[70vh]"
+          className="flex max-h-[calc(100vh-300px)] min-h-40 items-start justify-center-safe overflow-auto rounded-md border border-bd p-2 max-lg:max-h-[70vh]"
           style={{
             backgroundImage:
               'repeating-conic-gradient(color-mix(in srgb, var(--tx3) 14%, transparent) 0% 25%, transparent 0% 50%)',
