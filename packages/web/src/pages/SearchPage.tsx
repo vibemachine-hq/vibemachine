@@ -165,7 +165,8 @@ export function SearchResultRow({ hit, href, project }: { hit: SearchHit; href: 
           <span className="min-w-0 flex-1 basis-40 truncate text-[14px] font-semibold" title={hit.title}>
             {hit.title}
           </span>
-          <span className="flex min-w-0 shrink items-center gap-1.5 text-[12px] text-tx3">
+          {/* The title gets the space: the project name shrinks first (task 349). */}
+          <span className="flex max-w-[40%] min-w-0 shrink items-center gap-1.5 text-[12px] text-tx3 max-md:max-w-full">
             <span className="min-w-0 truncate" title={project}>
               {project}
             </span>

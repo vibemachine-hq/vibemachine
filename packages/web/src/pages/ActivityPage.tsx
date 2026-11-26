@@ -187,9 +187,9 @@ export function ActivityRow({
           {clock(ev.ts)}
         </time>
         <span aria-hidden className="size-2.5 shrink-0 rounded-[3px]" style={{ background: toneVar(tone) }} />
-        <span className="flex shrink-0 @3xl:w-[128px]">
+        <span className="flex shrink-0 @3xl:w-[172px]">
           <Pill tone={danger ? 'red' : 'gray'} mono title={ev.type}>
-            <span className="max-w-[124px] truncate">{ev.type}</span>
+            <span className="max-w-[160px] truncate">{ev.type}</span>
           </Pill>
         </span>
         {showProject ? (

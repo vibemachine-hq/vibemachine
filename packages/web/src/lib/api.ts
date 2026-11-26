@@ -8,8 +8,18 @@ export const api = createClient({ baseUrl: '', credentials: 'same-origin', idemp
 
 export { ApiError };
 
-/** A readable one-line message for an error from the API (or anything thrown). */
+/**
+ * A readable one-line message for an error from the API (or anything thrown). Server messages are lowercase
+ * fragments ("project not found"); shown on their own they start with a capital and end with a full stop.
+ */
 export function errorMessage(err: unknown): string {
-  if (err instanceof ApiError) return err.status === 0 ? 'The master is not reachable.' : err.message;
-  return err instanceof Error ? err.message : String(err);
+  if (err instanceof ApiError) return err.status === 0 ? 'The master is not reachable.' : sentence(err.message);
+  return sentence(err instanceof Error ? err.message : String(err));
+}
+
+function sentence(msg: string): string {
+  const t = msg.trim();
+  if (!t) return t;
+  const cap = t[0]!.toUpperCase() + t.slice(1);
+  return /[.!?…)]$/.test(cap) ? cap : `${cap}.`;
 }

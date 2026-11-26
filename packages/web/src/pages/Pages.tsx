@@ -46,7 +46,7 @@ export function MorePage() {
           );
         })}
       </ul>
-      <div className="mt-4 flex flex-col gap-1 rounded-xl border border-bd bg-s1 p-2">
+      <div className="mt-4 flex flex-col divide-y divide-bd overflow-hidden rounded-xl border border-bd bg-s1">
         <ThemeButton />
         <SignOutButton />
       </div>

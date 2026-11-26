@@ -142,7 +142,11 @@ export function MemoryPage({ project }: { project: Project }) {
             </li>
           ) : items.length === 0 ? (
             <li className="px-1 py-3 text-[13px] text-tx3">
-              {filter.q || filter.kind ? 'No entries match.' : 'No memory entries yet.'}
+              {filter.q || filter.kind
+                ? 'No entries match.'
+                : showState
+                  ? 'No other entries yet: decisions, facts and notes appear here.'
+                  : 'No memory entries yet.'}
             </li>
           ) : (
             items.map((m) => (

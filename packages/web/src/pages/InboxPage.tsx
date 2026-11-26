@@ -404,7 +404,9 @@ function InboxCard({
           <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-tx2">
             {item.options.map((o, i) => (
               <span key={o.key} className="min-w-0 break-words">
-                <span className="font-mono text-tx3">{optionLetter(i)}</span> {o.label}
+                {/* A lone option needs no letter ("A OK" read like a typo, task 349). */}
+                {item.options.length > 1 ? <span className="font-mono text-tx3">{optionLetter(i)} </span> : null}
+                {o.label}
                 {o.key === item.default_option ? (
                   <span className="ml-1 rounded border border-ac px-1 text-[10px] font-bold text-ac">default</span>
                 ) : null}
@@ -615,9 +617,7 @@ function DetailCard({
             </span>
           ) : null}
           {item.task_ids.length ? (
-            <span>
-              tasks <span className="font-mono text-tx2">{item.task_ids.length}</span>
-            </span>
+            <span>{item.task_ids.length === 1 ? '1 linked task' : `${item.task_ids.length} linked tasks`}</span>
           ) : null}
           {item.run_id ? (
             <span>

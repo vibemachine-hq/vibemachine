@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { FilesDiff, FilesSearch, FilesTree, Project, Repo, Run } from '@vibem/shared';
 import { ArrowLeft, ChevronRight, File, FileDiff, Folder, FolderOpen, Search } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { DiffBlocks } from '../../transcript/Transcript.js';
 import { parseUnified } from '../../transcript/diff.js';
@@ -71,6 +71,16 @@ export function FilesPane({ project }: { project: Project }) {
   const detailOpen = state.diff || state.path !== null;
   const base = state.base ?? repo?.merge_to ?? null;
 
+  if (repos.data && repos.data.length === 0) {
+    return (
+      <EmptyState title="No repositories">
+        Files show once the project has a repo.{' '}
+        <Link className="text-blue hover:underline" to={`/projects/${encodeURIComponent(project.slug)}/repos`}>
+          Repos
+        </Link>
+      </EmptyState>
+    );
+  }
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <SourceBar
@@ -203,7 +213,7 @@ function SourceBar({
         }}
         className={`${field} max-w-[280px]`}
       >
-        <option value="">{`${repo?.default_branch ?? 'default branch'} (default)`}</option>
+        <option value="">{repo ? `${repo.default_branch} (default)` : 'Default branch'}</option>
         {branches
           .filter((b) => b !== repo?.default_branch)
           .map((b) => (

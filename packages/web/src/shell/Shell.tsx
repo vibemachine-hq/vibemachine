@@ -394,7 +394,10 @@ export function ReconnectBanner() {
 
 function BottomTabs({ inbox, pathname }: { inbox: number | undefined; pathname: string }) {
   const tabs = PHONE_TABS.map((to) => NAV.find((n) => n.to === to)!);
-  const moreActive = !tabs.some((t) => isActive(t.to, pathname));
+  // More is active on /more and the screens it lists — not on search or an unknown path (task 349).
+  const moreActive =
+    pathname === '/more' ||
+    NAV.some((n) => !(PHONE_TABS as readonly string[]).includes(n.to) && isActive(n.to, pathname));
   const cls = (active: boolean) =>
     `relative flex h-[52px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px] ${active ? 'font-semibold text-tx' : 'text-tx3'}`;
   return (
