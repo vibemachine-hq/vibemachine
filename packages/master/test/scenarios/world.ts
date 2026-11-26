@@ -3,6 +3,7 @@
 // `vibem` CLI, a sample project whose workspace remote is a bare repo served over HTTP, and a git provider that really
 // merges. The test chooses each run's scenario; the scheduler is driven by `tick()` (cluster.scheduler off).
 import { execFileSync } from 'node:child_process';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -70,6 +71,10 @@ export interface World {
   /** Scenario (built-in name or inline YAML/JSON) for the next started session; falls back to `byMode`. */
   queue: string[];
   byMode: Record<string, string>;
+  /** Called when a session starts (its workspace is prepared), e.g. to push a concurrent commit to the remote. */
+  onSessionStart?: (spec: RuntimeSpec) => void;
+  /** Commits `files` on `branch` of the remote as a human would (a fresh clone, commit, push). */
+  pushRemote(branch: string, files: Record<string, string>, message: string): void;
   /** API call as the owner. */
   api<T = unknown>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T }>;
   addTask(title: string, extra?: Record<string, unknown>): Promise<Task>;
@@ -136,10 +141,13 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     world.byMode = { dev: 'happy', test: 'happy', merge: 'happy' };
     const runtime = new ProcessRuntime({
       root: join(tmp, 'proc'),
-      envFor: (spec: RuntimeSpec) => ({
-        VIBEM_MOCK_SCENARIO: world.queue.shift() ?? world.byMode[spec.labels?.['vibem.mode'] ?? 'dev'] ?? 'happy',
-        VIBEM_MOCK_STATE_DIR: join(tmp, 'mock-state'),
-      }),
+      envFor: (spec: RuntimeSpec) => {
+        world.onSessionStart?.(spec);
+        return {
+          VIBEM_MOCK_SCENARIO: world.queue.shift() ?? world.byMode[spec.labels?.['vibem.mode'] ?? 'dev'] ?? 'happy',
+          VIBEM_MOCK_STATE_DIR: join(tmp, 'mock-state'),
+        };
+      },
     });
     cleanups.push(() => runtime.killAll());
 
@@ -295,6 +303,18 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
         return `run ${run.id} ${run.mode} ${run.status}: ${run.reason}\n${tail}\nnode log:\n${nodeLog.slice(-30).join('\n')}`;
       },
       inbox: (type?: string) => db.repos.inbox.list({ project_id: project.id }).filter((i) => !type || i.type === type),
+      pushRemote(branch: string, files: Record<string, string>, message: string) {
+        const clone = join(tmp, `human-${Date.now()}`);
+        git(tmp, 'clone', '--quiet', '-b', branch, bare, clone);
+        for (const [path, content] of Object.entries(files)) {
+          mkdirSync(dirname(join(clone, path)), { recursive: true });
+          writeFileSync(join(clone, path), content);
+        }
+        git(clone, 'add', '-A');
+        git(clone, '-c', 'user.name=Owner', '-c', 'user.email=o@o', 'commit', '--quiet', '-m', message);
+        git(clone, 'push', '--quiet', 'origin', branch);
+        rmSync(clone, { recursive: true, force: true });
+      },
       ls(ref: string) {
         try {
           return git(remotes, '--git-dir', bare, 'ls-tree', '-r', '--name-only', ref).split('\n').filter(Boolean);

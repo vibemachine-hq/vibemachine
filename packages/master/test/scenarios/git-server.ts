@@ -5,7 +5,12 @@ import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
-import type { MergeBranchInput, MergeBranchResult } from '@vibem/shared';
+import type {
+  DeleteMergedBranchInput,
+  DeleteMergedBranchResult,
+  MergeBranchInput,
+  MergeBranchResult,
+} from '@vibem/shared';
 import { FakeGitProvider } from '../../src/git/fake.js';
 
 const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
@@ -118,5 +123,24 @@ export class BareGitProvider extends FakeGitProvider {
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
+  }
+
+  /** Deletes `branch` only when `base` already contains its head (task 300), like the Gitea provider. */
+  override async deleteMergedBranch(input: DeleteMergedBranchInput): Promise<DeleteMergedBranchResult> {
+    this.calls.push(`deleteMergedBranch:${input.repo}:${input.branch}->${input.base}`);
+    const bare = join(this.root, `${input.repo}.git`);
+    try {
+      git(this.root, '--git-dir', bare, 'rev-parse', '--verify', `refs/heads/${input.branch}`);
+    } catch {
+      return 'missing';
+    }
+    try {
+      git(this.root, '--git-dir', bare, 'merge-base', '--is-ancestor', input.branch, input.base);
+    } catch {
+      return 'not_merged';
+    }
+    git(this.root, '--git-dir', bare, 'branch', '-D', input.branch);
+    this.deleted.push({ ...input });
+    return 'deleted';
   }
 }

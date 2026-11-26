@@ -1,0 +1,13 @@
+# Loop (task 218): a dev run that changes the shared file src/shared.txt (a scenario test pushes a conflicting change
+# to main meanwhile, so the post-run merge conflicts and becomes a merge task).
+name: loop-dev-shared
+turns:
+  - steps:
+      - shell: >-
+          vibem next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).task.key' > "$HOME/.vibem-task"
+          && vibem task start "$(cat "$HOME/.vibem-task")"
+      - write: { path: src/shared.txt, content: "from the agent\n" }
+      - commit: 'feat: shared text from the agent'
+      - shell: vibem task review "$(cat "$HOME/.vibem-task")" -m "Changed src/shared.txt."
+      - vibem: summary "Changed src/shared.txt."
+    usage: { input: 900, output: 150, cost_usd: 0.03 }

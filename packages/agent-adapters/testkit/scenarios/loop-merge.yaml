@@ -1,0 +1,20 @@
+# Loop (task 218): a merge run takes the merge task, merges the conflicting run branch named in its title into its own
+# branch (based on the target), resolves the conflict keeping both sides, commits naming the task, hands it to review.
+name: loop-merge
+turns:
+  - steps:
+      - text: Resolving the merge task.
+      - shell: >-
+          vibem next --json | node -p 'const t = JSON.parse(require("fs").readFileSync(0, "utf8")).task;
+          t.key + " " + /^Merge (\S+) into/.exec(t.title)[1]' > "$HOME/.vibem-merge"
+          && set -- $(cat "$HOME/.vibem-merge") && vibem task start "$1"
+      - shell: >-
+          set -- $(cat "$HOME/.vibem-merge");
+          git fetch -q origin "$2" && (git merge -q --no-edit FETCH_HEAD || true);
+          printf 'from the agent\nfrom the owner\n' > src/shared.txt;
+          git add -A && git -c core.editor=true commit -q -m "merge: $2 ($1)" && git log --oneline -1
+      - shell: >-
+          set -- $(cat "$HOME/.vibem-merge");
+          vibem handoff "$1" "Kept both lines of src/shared.txt." && vibem task review "$1" -m "Merged, test.sh passes."
+      - vibem: summary "Resolved the merge conflict in src/shared.txt."
+    usage: { input: 1500, output: 300, cost_usd: 0.06 }
