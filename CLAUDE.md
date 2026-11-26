@@ -15,7 +15,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
 ## Commands
 - pnpm via corepack (`corepack enable --install-directory ~/.local/bin` if `pnpm` is missing; no sudo needed). Node 22.
 - Quality gate: `scripts/gate.sh` = install (frozen lockfile) + prettier check + lint + typecheck + unit tests +
-  licence check + build (`--fast` skips the build). It runs every step and prints a summary; must be green before push.
+  licence check + build (`--fast` skips the build) + performance budgets (`pnpm perf`, warns only on > 20 %
+  regressions vs `perf/baseline.json`; update with `pnpm perf --fast --update-baseline` and give the reason in the
+  commit). It runs every step and prints a summary; must be green before push.
 - Single steps: `pnpm build` · `pnpm test` (vitest, root `vitest.config.ts`) · `pnpm lint` · `pnpm typecheck` ·
   `pnpm format` / `pnpm format:check` · `pnpm license:check`.
 - Image/compose smoke (M0 acceptance): `scripts/compose-smoke.sh` builds `vibemachine:dev`, starts the master

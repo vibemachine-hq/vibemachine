@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# VibeMachine quality gate: format check, lint, typecheck, unit tests, licence check, build.
+# VibeMachine quality gate: format check, lint, typecheck, unit tests, licence check, build, performance budgets.
 # Usage: scripts/gate.sh [--fast]   (--fast skips the build)
-# Runs every step even after a failure and prints a summary; exits non-zero if any step failed.
+# Runs every step even after a failure and prints a summary; exits non-zero if any step failed. The performance
+# budgets (scripts/perf-budget.mjs --fast, decision 43) only warn: a regression > 20 % vs perf/baseline.json shows as
+# "warn" in the summary and never fails the gate (with --fast they use the last build's dist/).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -40,6 +42,22 @@ for step in "${steps[@]}"; do
     [[ "$name" == "install" ]] && break
   fi
 done
+
+# Performance budgets: report + warnings, never a failure (task 228).
+if [[ "${VIBEM_GATE_PERF:-1}" != "0" ]]; then
+  echo "━━ gate: perf (node scripts/perf-budget.mjs --fast)"
+  start=$(date +%s)
+  perf_out=$(node scripts/perf-budget.mjs --fast 2>&1)
+  echo "$perf_out"
+  warns=$(grep -c '^WARN' <<<"$perf_out" || true)
+  if grep -q '^perf-budget:' <<<"$perf_out"; then
+    results+=("warn  perf: measurement failed ($(( $(date +%s) - start ))s)")
+  elif [[ "$warns" -gt 0 ]]; then
+    results+=("warn  perf: $warns regression(s) > 20 % ($(( $(date +%s) - start ))s)")
+  else
+    results+=("ok    perf ($(( $(date +%s) - start ))s)")
+  fi
+fi
 
 echo "━━ gate summary"
 printf '  %s\n' "${results[@]}"

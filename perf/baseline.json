@@ -1,0 +1,17 @@
+{
+  "measured_at": "2026-11-26T00:16:30.737Z",
+  "host": "arm64",
+  "fast": true,
+  "metrics": {
+    "cli_cold_ms": 61.2,
+    "cli_warm_median_ms": 50.2,
+    "master_rss_idle_mb": 179.4,
+    "api_health_p95_ms": 1.8,
+    "api_tasks_list_p95_ms": 91.1,
+    "api_tasks_next_p95_ms": 95.4,
+    "master_rss_load_mb": 222.2,
+    "node_rss_idle_mb": 87.5,
+    "image_vibemachine_mb": 527.3,
+    "image_vibemachine_run_mb": 1362.8
+  }
+}

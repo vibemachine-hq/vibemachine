@@ -1,0 +1,312 @@
+#!/usr/bin/env node
+// Performance budgets (decision 43, task 228): measures the CLI start, master API latency on a fixture of 5000 tasks,
+// master RSS idle and under load, the node daemon's idle RSS and the image sizes, compares them with
+// perf/baseline.json and WARNS (never fails) when a metric regressed by more than 20 %.
+//
+//   node scripts/perf-budget.mjs [--fast] [--json] [--cli-bin <file>] [--update-baseline]
+//
+// --fast (the gate's form): fewer CLI runs and a 10 s load instead of 60 s. The master and node run from their built
+// `dist/` (`pnpm build`); without it those metrics are skipped. --update-baseline writes the measured values to
+// perf/baseline.json — commit it with the reason in the message (e.g. "perf: new baseline, sqlite upgrade").
+// Servers bind 127.0.0.1 on a free port in 3101–3119 and run in a temp dir that is removed afterwards.
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+export const BASELINE_FILE = join(root, 'perf', 'baseline.json');
+/** A metric this much worse than its baseline is reported as a regression. */
+export const REGRESSION = 0.2;
+
+/** Metric metadata: unit and whether smaller is better (all of ours are). */
+export const METRICS = {
+  cli_cold_ms: 'ms',
+  cli_warm_median_ms: 'ms',
+  api_health_p95_ms: 'ms',
+  api_tasks_list_p95_ms: 'ms',
+  api_tasks_next_p95_ms: 'ms',
+  master_rss_idle_mb: 'MB',
+  master_rss_load_mb: 'MB',
+  node_rss_idle_mb: 'MB',
+  image_vibemachine_mb: 'MB',
+  image_vibemachine_run_mb: 'MB',
+};
+
+/**
+ * Compares measured values with the baseline: one row per metric with the change and whether it regressed
+ * (> {@link REGRESSION} worse). Metrics missing on either side are reported without a verdict.
+ */
+export function compare(measured, baseline) {
+  return Object.keys(METRICS).map((name) => {
+    const value = measured[name] ?? null;
+    const base = baseline?.metrics?.[name] ?? null;
+    const change = value !== null && base !== null && base > 0 ? (value - base) / base : null;
+    return {
+      name,
+      unit: METRICS[name],
+      value,
+      baseline: base,
+      change,
+      regressed: change !== null && change > REGRESSION,
+    };
+  });
+}
+
+/** The report lines (`name value (baseline, change)` and a WARN line per regression). */
+export function report(rows) {
+  const fmt = (v, unit) => (v === null ? 'n/a' : `${Math.round(v * 10) / 10} ${unit}`);
+  const lines = rows.map((r) => {
+    const delta = r.change === null ? '' : ` (${r.change >= 0 ? '+' : ''}${Math.round(r.change * 100)} %)`;
+    return `${r.name.padEnd(26)} ${fmt(r.value, r.unit).padStart(10)}   baseline ${fmt(r.baseline, r.unit)}${delta}`;
+  });
+  for (const r of rows.filter((x) => x.regressed)) {
+    lines.push(`WARN: ${r.name} regressed ${Math.round(r.change * 100)} % (> ${REGRESSION * 100} %) vs the baseline`);
+  }
+  return lines;
+}
+
+const p95 = (xs) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * 0.95))];
+const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const rssMb = (pid) => {
+  try {
+    const kb = /VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, 'utf8'))?.[1];
+    return kb ? Number(kb) / 1024 : null;
+  } catch {
+    return null;
+  }
+};
+
+/** CLI start: the first run with an empty compile cache, then the median of warm runs (`vibem --version`). */
+export function measureCli(bin, runs) {
+  const cache = mkdtempSync(join(tmpdir(), 'vibem-perf-cli-'));
+  try {
+    const env = { ...process.env, XDG_CACHE_HOME: cache };
+    const once = () => {
+      const t = process.hrtime.bigint();
+      const r = spawnSync(process.execPath, [bin, '--version'], { env, encoding: 'utf8' });
+      if (r.status !== 0) throw new Error(`vibem --version exited ${r.status}: ${r.stderr.trim()}`);
+      return Number(process.hrtime.bigint() - t) / 1e6;
+    };
+    const cold = once();
+    const warm = Array.from({ length: runs }, once);
+    return { cli_cold_ms: cold, cli_warm_median_ms: median(warm) };
+  } finally {
+    rmSync(cache, { recursive: true, force: true });
+  }
+}
+
+async function freePort() {
+  for (let port = 3101; port <= 3119; port++) {
+    const ok = await new Promise((resolve) => {
+      const s = createServer();
+      s.once('error', () => resolve(false));
+      s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
+    });
+    if (ok) return port;
+  }
+  throw new Error('no free port in 3101–3119');
+}
+
+/** Master on a 5000-task fixture: API p95 (health, tasks list, tasks next), RSS idle and under load; node RSS idle. */
+async function measureServers({ loadMs, tasks }) {
+  const masterMain = join(root, 'packages', 'master', 'dist', 'main.js');
+  const nodeBin = join(root, 'packages', 'node', 'dist', 'bin.js');
+  if (!existsSync(masterMain)) return { skipped: 'packages/master/dist missing (pnpm build)' };
+  const dir = mkdtempSync(join(tmpdir(), 'vibem-perf-'));
+  const children = [];
+  const out = {};
+  try {
+    const port = await freePort();
+    const env = {
+      ...process.env,
+      VIBEM_ROLE: 'master',
+      VIBEM_DATA_DIR: join(dir, 'master'),
+      VIBEM_HOST: '127.0.0.1',
+      VIBEM_PORT: String(port),
+      VIBEM_LOG_LEVEL: 'warn',
+    };
+    const master = spawn(process.execPath, [masterMain], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+    children.push(master);
+    let stderr = '';
+    master.stderr.on('data', (c) => (stderr += c));
+    const base = `http://127.0.0.1:${port}/api/v1`;
+    let token = '';
+    const api = async (method, path, body, bearer = token) => {
+      const res = await fetch(base + path, {
+        method,
+        headers: { authorization: `Bearer ${bearer}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      if (!res.ok) throw new Error(`${method} ${path}: HTTP ${res.status} ${await res.text()}`);
+      return res.json();
+    };
+    for (let i = 0; ; i++) {
+      if (master.exitCode !== null) throw new Error(`master exited: ${stderr.slice(-500)}`);
+      if (
+        await fetch(`${base}/health`).then(
+          (r) => r.ok,
+          () => false,
+        )
+      )
+        break;
+      if (i > 300) throw new Error('master did not become healthy in 30 s');
+      await sleep(100);
+    }
+    // An owner token through the local admin command (works beside the running master).
+    const minted = spawnSync(process.execPath, [masterMain, 'token', 'create', '--name', 'perf'], {
+      env,
+      encoding: 'utf8',
+    });
+    token = /vbm_[A-Za-z0-9_-]+/.exec(minted.stdout)?.[0] ?? '';
+    if (!token) throw new Error(`token create failed: ${minted.stderr || minted.stdout}`);
+    // The owner rate limit (6000/min) would throttle the fixture and the load: lift it for this throwaway master.
+    const unlimited = { per_minute: 10_000_000, burst: 1_000_000 };
+    await api('PATCH', '/config', { guards: { rate: { owner: unlimited, controller: unlimited } } });
+    const project = await api('POST', '/projects', { name: 'Perf' });
+    const slug = project.slug;
+    // The fixture: `tasks` tasks, created 8 at a time.
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: 8 }, async () => {
+        while (next < tasks) {
+          const n = next++;
+          await api('POST', `/projects/${slug}/tasks`, { title: `Perf task ${n}`, priority: n % 3 });
+        }
+      }),
+    );
+    // `tasks/next` is for agents: a controller token of the project (owner tokens are refused there).
+    const controller = (await api('POST', '/tokens', { scope: `controller:${slug}`, name: 'perf' })).secret;
+    await sleep(2000);
+    out.master_rss_idle_mb = rssMb(master.pid);
+    const timed = async (path, n, bearer = token) => {
+      const xs = [];
+      for (let i = 0; i < n; i++) {
+        const t = performance.now();
+        await api('GET', path, undefined, bearer);
+        xs.push(performance.now() - t);
+      }
+      return p95(xs);
+    };
+    out.api_health_p95_ms = await timed('/health', 200);
+    out.api_tasks_list_p95_ms = await timed(`/projects/${slug}/tasks?limit=50`, 100);
+    out.api_tasks_next_p95_ms = await timed(`/projects/${slug}/tasks/next`, 100, controller);
+    // Load: 4 concurrent clients mixing list/next/health for `loadMs`; the peak RSS is the metric.
+    let peak = 0;
+    const end = Date.now() + loadMs;
+    const sampler = setInterval(() => (peak = Math.max(peak, rssMb(master.pid) ?? 0)), 250);
+    const calls = [
+      () => api('GET', `/projects/${slug}/tasks?limit=50`),
+      () => api('GET', `/projects/${slug}/tasks/next`, undefined, controller),
+      () => api('GET', '/health'),
+    ];
+    await Promise.all(
+      Array.from({ length: 4 }, async (_, w) => {
+        for (let i = w; Date.now() < end; i++) await calls[i % calls.length]();
+      }),
+    );
+    clearInterval(sampler);
+    out.master_rss_load_mb = peak || null;
+    // Node daemon idle: join, run, wait for its first heartbeats.
+    if (existsSync(nodeBin)) {
+      const join_ = await api('POST', '/nodes/tokens', { name: 'perf' });
+      const nodeEnv = {
+        ...process.env,
+        HOME: join(dir, 'home'),
+        VIBEM_NODE_CONFIG: join(dir, 'node.json'),
+        VIBEM_NODE_DATA: join(dir, 'node-data'),
+        VIBEM_NODE_SPOOL_DIR: join(dir, 'spool'),
+        VIBEM_NODE_REAP_ORPHANS: '0',
+      };
+      const joined = spawnSync(
+        process.execPath,
+        [nodeBin, 'join', '--master', `http://127.0.0.1:${port}`, '--token', join_.secret, '--name', 'perf'],
+        { env: nodeEnv, encoding: 'utf8' },
+      );
+      if (joined.status !== 0) throw new Error(`node join failed: ${joined.stderr}`);
+      const node = spawn(process.execPath, [nodeBin, 'run'], { env: nodeEnv, stdio: 'ignore' });
+      children.push(node);
+      await sleep(8000);
+      out.node_rss_idle_mb = rssMb(node.pid);
+    }
+    return out;
+  } finally {
+    for (const c of children) if (c.exitCode === null) c.kill('SIGTERM');
+    await sleep(500);
+    for (const c of children) if (c.exitCode === null) c.kill('SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Sizes of the local images (decision 35: report, warn on > 20 % growth). */
+function measureImages() {
+  const size = (image) => {
+    const r = spawnSync('docker', ['image', 'inspect', image, '--format', '{{.Size}}'], { encoding: 'utf8' });
+    return r.status === 0 ? Number(r.stdout.trim()) / 1024 / 1024 : null;
+  };
+  return { image_vibemachine_mb: size('vibemachine:dev'), image_vibemachine_run_mb: size('vibemachine-run:dev') };
+}
+
+async function main() {
+  const { values } = parseArgs({
+    options: {
+      fast: { type: 'boolean', default: false },
+      json: { type: 'boolean', default: false },
+      'cli-bin': { type: 'string' },
+      'update-baseline': { type: 'boolean', default: false },
+      tasks: { type: 'string', default: '5000' },
+    },
+  });
+  const notes = [];
+  let bin = values['cli-bin'];
+  let bundleDir;
+  if (!bin) {
+    // A fresh bundle of the current sources (esbuild, ~1 s), so --fast does not need `pnpm build`.
+    bundleDir = mkdtempSync(join(tmpdir(), 'vibem-perf-bundle-'));
+    const { bundleCli } = await import(join(root, 'packages', 'cli', 'build.mjs'));
+    await bundleCli(bundleDir);
+    bin = join(bundleDir, 'vibem.mjs');
+  }
+  const measured = {};
+  try {
+    Object.assign(measured, measureCli(bin, values.fast ? 10 : 30));
+  } finally {
+    if (bundleDir) rmSync(bundleDir, { recursive: true, force: true });
+  }
+  const servers = await measureServers({ loadMs: values.fast ? 10_000 : 60_000, tasks: Number(values.tasks) });
+  if (servers.skipped) notes.push(`master/node metrics skipped: ${servers.skipped}`);
+  else Object.assign(measured, servers);
+  Object.assign(measured, measureImages());
+
+  const baseline = existsSync(BASELINE_FILE) ? JSON.parse(readFileSync(BASELINE_FILE, 'utf8')) : null;
+  const rows = compare(measured, baseline);
+  if (values.json) console.log(JSON.stringify({ measured, rows, notes }, null, 2));
+  else {
+    for (const line of report(rows)) console.log(line);
+    for (const n of notes) console.log(`note: ${n}`);
+    if (!baseline) console.log(`note: no baseline (${BASELINE_FILE}); create it with --update-baseline`);
+  }
+  if (values['update-baseline']) {
+    const metrics = Object.fromEntries(
+      Object.entries(measured)
+        .filter(([, v]) => typeof v === 'number')
+        .map(([k, v]) => [k, Math.round(v * 10) / 10]),
+    );
+    writeFileSync(
+      BASELINE_FILE,
+      `${JSON.stringify({ measured_at: new Date().toISOString(), host: process.arch, fast: values.fast, metrics }, null, 2)}\n`,
+    );
+    console.log(`baseline written to ${BASELINE_FILE} — commit it with the reason`);
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    // A broken measurement is reported, but the budget never fails the gate (decision 43).
+    console.error(`perf-budget: ${err instanceof Error ? err.message : String(err)}`);
+  });
+}
