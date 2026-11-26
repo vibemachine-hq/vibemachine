@@ -1326,6 +1326,15 @@ All tests of VibeMachine itself run **without provider subscriptions or API keys
 - **Scenario library** used by integration and e2e tests and milestone acceptance (M2, M3, M5): happy dev session,
   test session verifying/rejecting tasks, stall, limit → wait/fallback, auth invalid → inbox, merge conflict → merge
   run, guard exceeded, steer message, takeover, controller chat that creates tasks/config via vibem-mcp.
+  Task 218: the loop part is `packages/master/test/scenarios.e2e.test.ts` (in the gate, ~20 s, no Docker): a real
+  master on a test port with its in-process node running sessions as **local processes** (`ProcessRuntime` in
+  `packages/master/test/scenarios/`: mount targets mapped to their host sources) with the mock CLIs and a freshly
+  bundled `vibem`, the sample project's remote a bare repo served over smart HTTP, and a git provider that really
+  merges in it; the scheduler is driven pass by pass. Scenarios (`testkit/scenarios/loop-*.yaml`): happy dev → test
+  verify → done and merged; test reject → retry → done; stall → cooldown → owner resume; limit → wait; limit →
+  fallback provider; auth invalid → re-login item; merge conflict → merge task → merge run → both sides on main and
+  the run branch deleted; guard exceeded → run stopped + blocked item. Steer, takeover and controller chat follow with
+  M5 (task 315).
 - **Record & replay** (task 217): a real session can be recorded (transcript + tool effects) and converted to a
   scenario: `node packages/agent-adapters/testkit/mock-cli.mjs record --provider claude|codex [--cwd <dir>] [--name n]
   <transcript.jsonl|->` (or `recordScenario()` of the testkit) prints YAML with the session id, model, per-turn usage,

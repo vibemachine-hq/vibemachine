@@ -175,4 +175,24 @@ describe('loop scenarios (task 218)', () => {
       await expect.poll(() => world!.ls(`vibem/run-${dev!.id}`)).toEqual([]);
     },
   );
+
+  it(
+    'guard exceeded: a runaway run filing tasks is refused past its guard, stopped, and reported to the owner',
+    { timeout: 120_000 },
+    async () => {
+      world = await createWorld({ config: { guards: { run: { dev: { tasks_created: 3 } } } } });
+      await world.addTask('Plan the work');
+      world.queue = ['loop-runaway'];
+      const started = Date.now();
+      const [run] = await world.tick();
+      expect(run, world.diagnose(run)).toMatchObject({ mode: 'dev', status: 'stopped' });
+      expect(run!.reason).toMatch(/guard/);
+      // Stopped long before the session's 20 s delay ended.
+      expect(Date.now() - started).toBeLessThan(15_000);
+      const titles = world.db.repos.tasks.list(world.project.id).map((t) => t.title);
+      expect(titles.filter((t) => t.startsWith('Follow-up'))).toEqual(['Follow-up 1', 'Follow-up 2', 'Follow-up 3']);
+      const [item] = world.inbox('blocked');
+      expect(item?.title).toMatch(/guard/i);
+    },
+  );
 });

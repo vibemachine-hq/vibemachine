@@ -1,0 +1,10 @@
+# Loop (task 218): a runaway dev run that keeps filing follow-up tasks; the run guard (guards.run.dev.tasks_created)
+# refuses the excess with 429 guard_exceeded and the master stops the run.
+name: loop-runaway
+turns:
+  - steps:
+      - text: Filing follow-ups.
+      - shell: 'for i in 1 2 3 4 5 6 7 8; do vibem task add "Follow-up $i" || echo "refused $i"; done'
+      - delay: 20000
+      - text: Still here.
+    usage: { input: 500, output: 100, cost_usd: 0.01 }
