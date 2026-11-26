@@ -1,0 +1,146 @@
+// Prompt builder (task 142): defaults = the built-in harness; every option value renders its block; layers and
+// provenance; owner-edited mode prompts keep the added blocks.
+import { DEFAULT_CONFIG, type Config } from '@vibem/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { renderHarness, type BuilderMode } from './builder.js';
+import { HARNESS_DEFAULTS } from './harness.js';
+import { effectiveHarness } from './preview.js';
+
+type Builder = Config['prompt_builder'];
+const D = DEFAULT_CONFIG.prompt_builder;
+const MODES: BuilderMode[] = ['dev', 'test', 'merge'];
+
+/** Options with one mode's settings changed. */
+const opts = <M extends BuilderMode>(mode: M, patch: Partial<Builder[M]>): Builder => ({
+  ...D,
+  [mode]: { ...D[mode], ...patch },
+});
+const render = (mode: BuilderMode, options: Builder) => renderHarness(mode, { options }).text;
+
+describe('renderHarness (task 142)', () => {
+  it('default options render the built-in harness byte for byte; same input, same text', () => {
+    for (const mode of MODES) {
+      expect(render(mode, D)).toBe(HARNESS_DEFAULTS[mode]);
+      expect(render(mode, D)).toBe(render(mode, structuredClone(D)));
+    }
+    expect(renderHarness('dev', { options: D }).blocks.map((b) => b.id)).toEqual([
+      'title',
+      'protocol',
+      'dev.steps',
+      'ui_checks',
+    ]);
+  });
+
+  it('every option value renders its own block text', () => {
+    const variants: [BuilderMode, Partial<Builder[BuilderMode]>, RegExp][] = [
+      [
+        'dev',
+        { targeted_tests: false },
+        /Implement it with tests; its test strategy is its acceptance\. Run the project/,
+      ],
+      ['dev', { full_gate: 'if_code_changed' }, /If you changed code, run the project's full quality gate/],
+      ['dev', { full_gate: 'never' }, /Do not run the full quality gate; test runs do\./],
+      ['dev', { max_tasks: 2 }, /finish when it has nothing for you or after 2 tasks in this run\./],
+      ['dev', { subagents: 0 }, /## Subagents\nDo not use subagents\./],
+      ['dev', { subagents: 3 }, /You may run up to 3 subagents in parallel/],
+      [
+        'dev',
+        { forbid: ['docker', 'real_provider_calls'] },
+        /## Not allowed in this run\nDo not:\n- start Docker containers\n- call real AI provider/,
+      ],
+      ['dev', { extra: 'Prefer small commits.' }, /## Additional instructions \(dev runs\)\nPrefer small commits\./],
+      ['test', { full_suite: 'when_review' }, /When tasks wait in review, run the project's full test suites/],
+      ['test', { may_write_tests: false }, /5\. Do not change tests or product code/],
+      ['test', { focus: ['checkout', 'login'] }, /## Focus\nExplore especially:\n- checkout\n- login/],
+      ['merge', { ask_owner: 'always' }, /Every conflict that is not purely mechanical goes to the owner/],
+      ['merge', { ask_owner: 'never' }, /Never ask the owner: decide product questions yourself/],
+      ['merge', { forbid: ['network'] }, /- use the network beyond the project's git remotes/],
+    ];
+    for (const [mode, patch, re] of variants) {
+      const text = render(mode, opts(mode, patch as never));
+      expect(text, JSON.stringify(patch)).toMatch(re);
+      expect(text).not.toBe(HARNESS_DEFAULTS[mode]);
+      // Wrapped steps stay under the 120-column limit of the built-in text.
+      expect(
+        text.split('\n').every((l) => l.length <= 120),
+        JSON.stringify(patch),
+      ).toBe(true);
+    }
+    // UI checks can be turned off.
+    expect(render('dev', opts('dev', { ui_checks: 'off' }))).not.toContain('## Web UI checks');
+    expect(render('test', opts('test', { browser_checks: 'never' }))).not.toContain('## Web UI checks');
+  });
+
+  it('blocks name the options that shaped them; an edited mode prompt keeps the added blocks', () => {
+    const r = renderHarness('dev', {
+      options: opts('dev', { full_gate: 'never', forbid: ['sudo'] }),
+      extra: { global: 'Global rule.', project: 'Project rule.' },
+    });
+    expect(r.blocks.map((b) => [b.id, b.options])).toEqual([
+      ['title', []],
+      ['protocol', []],
+      ['dev.steps', ['prompt_builder.dev.targeted_tests', 'prompt_builder.dev.full_gate']],
+      ['ui_checks', []],
+      ['forbid', ['prompt_builder.dev.forbid']],
+      ['extra.global', ['prompt_builder.extra']],
+      ['extra.project', ['prompt_builder.extra']],
+    ]);
+    expect(r.text.indexOf('(global)')).toBeLessThan(r.text.indexOf('(project)'));
+    const custom = renderHarness('dev', { options: opts('dev', { forbid: ['sudo'] }), custom: '# My own harness' });
+    expect(custom.text).toBe(
+      '# My own harness\n\n## Not allowed in this run\nDo not:\n- use sudo or run anything as root\nIf the task needs one of them, write the handoff and ask with `vibem ask`.\n',
+    );
+  });
+});
+
+describe('effectiveHarness (task 142)', () => {
+  let mdb: MasterDatabase;
+  beforeEach(() => {
+    mdb = memoryDb();
+  });
+  afterEach(() => mdb.close());
+
+  it('layers global → project with sources; an edited stored prompt becomes the base', () => {
+    const project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    expect(effectiveHarness(mdb.repos, project, 'dev')).toMatchObject({
+      text: HARNESS_DEFAULTS.dev,
+      base: null,
+      project_id: project.id,
+    });
+    mdb.repos.config.put({ prompt_builder: { extra: 'Global rule.', dev: { full_gate: 'never' } } } as never);
+    const p = mdb.repos.projects.update(project.id, {
+      config_overrides: { prompt_builder: { extra: 'Project rule.', dev: { max_tasks: 1 } } },
+    } as never)!;
+    const h = effectiveHarness(mdb.repos, p, 'dev');
+    expect(h.text).toContain('## Additional instructions (global)\nGlobal rule.');
+    expect(h.text).toContain('## Additional instructions (project)\nProject rule.');
+    expect(h.blocks.find((b) => b.id === 'dev.steps')?.sources).toEqual([
+      { path: 'prompt_builder.dev.targeted_tests', source: 'default' },
+      { path: 'prompt_builder.dev.full_gate', source: 'global' },
+      { path: 'prompt_builder.dev.max_tasks', source: 'project' },
+    ]);
+    expect(h.tokens).toBeGreaterThan(500);
+    // Globally only the global layer applies.
+    expect(effectiveHarness(mdb.repos, null, 'dev').text).not.toContain('Project rule.');
+
+    // An unedited stored default is not a custom base; an edit is.
+    mdb.repos.prompts.put({
+      project_id: null,
+      name: 'test',
+      body: HARNESS_DEFAULTS.test,
+      author: 'system',
+    } as never);
+    expect(effectiveHarness(mdb.repos, p, 'test').base).toBeNull();
+    mdb.repos.prompts.put({
+      project_id: project.id,
+      name: 'test',
+      body: '# Our test run',
+      author: 'owner',
+    } as never);
+    const edited = effectiveHarness(mdb.repos, p, 'test');
+    expect(edited.base).toEqual({ scope: 'project', version: 1 });
+    expect(edited.text).toMatch(/^# Our test run\n\n## Additional instructions \(global\)/);
+  });
+});

@@ -731,7 +731,7 @@ export async function buildApp({
         registerInboxRoutes(api, { repos: db.repos }, inbox, taskService);
         const promptService = new PromptService({ db, ...(bus ? { events: bus } : {}) });
         promptService.seedHarness();
-        registerPromptRoutes(api, { repos: db.repos }, promptService, taskService);
+        registerPromptRoutes(api, { repos: db.repos }, promptService, taskService, db.repos);
         registerSearchRoutes(api, { repos: db.repos });
         registerMemoryRoutes(
           api,

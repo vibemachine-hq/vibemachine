@@ -143,6 +143,22 @@ describe('vibem state', () => {
   });
 });
 
+describe('vibem prompt preview (task 142)', () => {
+  it('prints the assembled harness, or its blocks with tokens and option sources', async () => {
+    const text = await vibem(['prompt', 'preview', '--global', '--mode', 'merge']);
+    expect(text.code, text.err.join('\n')).toBe(0);
+    expect(text.out[0]).toBe('# Merge run');
+    await vibem(['config', 'set', 'prompt_builder.test.focus', '["checkout"]', '-p', 'know-proj']);
+    const blocks = await vibem(['prompt', 'preview', '-m', 'test', '--blocks', '-p', 'know-proj']);
+    expect(blocks.code, blocks.err.join('\n')).toBe(0);
+    expect(blocks.out[0]).toMatch(/^test harness {2}~\d+ tokens {2}base: built-in blocks$/);
+    expect(blocks.out).toContainEqual(
+      expect.stringMatching(/^focus {2}~\d+ {2}prompt_builder\.test\.focus \(project\)$/),
+    );
+    expect((await vibem(['prompt', 'preview', '-m', 'chat', '-p', 'know-proj'])).code).toBe(2);
+  });
+});
+
 describe('vibem prompt', () => {
   it('ls, show (fallback, --version, --history), edit (-f file|-, --agent-editable), revert; project and --global', async () => {
     const globals = await vibem(['prompt', 'ls', '--global']);

@@ -115,7 +115,16 @@ import {
 } from '../schemas/task.js';
 import { ApiToken, ApiTokenCreate, ApiTokenCreated } from '../schemas/token.js';
 import { SearchQuery, SearchResult } from '../schemas/search.js';
-import { Prompt, PromptGetQuery, PromptListQuery, PromptName, PromptPut, PromptRevert } from '../schemas/prompt.js';
+import {
+  HarnessQuery,
+  Prompt,
+  PromptGetQuery,
+  PromptListQuery,
+  PromptName,
+  PromptPreview,
+  PromptPut,
+  PromptRevert,
+} from '../schemas/prompt.js';
 import { listQuery } from './list.js';
 import { defineRoutes, type RouteDef } from './route.js';
 
@@ -839,6 +848,25 @@ export const routes = defineRoutes({
     params: ProjectPromptParams,
     body: PromptRevert,
     response: Prompt,
+  },
+  getProjectHarness: {
+    method: 'GET',
+    path: '/projects/:id/harness',
+    summary: 'The assembled harness of a run mode for the project (prompt builder blocks, sources, tokens; task 142)',
+    tags: ['prompts'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: HarnessQuery,
+    response: PromptPreview,
+  },
+  getHarness: {
+    method: 'GET',
+    path: '/harness',
+    summary: 'The assembled global harness of a run mode (prompt builder defaults + global layer; task 142)',
+    tags: ['prompts'],
+    scopes: [O, C],
+    query: HarnessQuery,
+    response: PromptPreview,
   },
   listGlobalPrompts: {
     method: 'GET',

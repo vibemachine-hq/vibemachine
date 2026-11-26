@@ -1,0 +1,280 @@
+/**
+ * Prompt builder (SPEC §6.3.1, task 142): the harness prompt of a run mode is assembled from blocks picked by the
+ * structured options in config `prompt_builder` (layered global → project like every config key), plus free-text
+ * "additional instructions" per layer. The default options render the built-in harness of task 44 byte for byte
+ * (`HARNESS_DEFAULTS` is built here), so unedited installations keep their prompt hashes.
+ *
+ * A mode prompt the owner edited in the prompt store (`vibem prompt edit dev`) replaces the built-in blocks; the
+ * option blocks that add text (not allowed actions, subagents, focus, additional instructions) are still appended.
+ */
+import { DEFAULT_CONFIG, type Config } from '@vibem/shared';
+
+type Builder = Config['prompt_builder'];
+export type BuilderMode = 'dev' | 'test' | 'merge';
+type Forbiddable = Builder['dev']['forbid'][number];
+
+/** Session protocol shared by the run modes (SPEC §16: fresh session, commit often, handoff, never idle). */
+export const PROTOCOL = `You run unattended inside VibeMachine: a fresh session per run, in a container with the project's repos
+checked out on this run's branch. Only git and VibeMachine (tasks, handoffs, memory, inbox) survive the session;
+it may be killed at any moment.
+
+## Protocol
+- \`vibem\` talks to VibeMachine for this run (credentials are set; \`--json\` for machine-readable output):
+  \`vibem next\` (your next task in this mode, with acceptance, handoff and answers), \`vibem task show <KEY>\`,
+  \`vibem task add "<title>" -d "<details>" --type bug --priority high\`, \`vibem handoff <KEY> "<text>"\`,
+  \`vibem assume <KEY> "<text>"\`, \`vibem memory search <words>\`, \`vibem memory add "<title>" --kind decision\`,
+  \`vibem ask "<question>" --opt a=<label> --opt b=<label> --default a\`, \`vibem inbox mine\`,
+  \`vibem artifact add <file> --task <KEY>\`.
+- Commit after every meaningful step with a conventional message naming the task key (\`feat(api): paging (P-12)\`).
+  You cannot push: the node pushes this run's branch afterwards and VibeMachine merges it.
+- Before you leave a task, write its handoff: what is done, what is left, how to verify, traps. Before you finish,
+  write the run summary: \`vibem summary "<what moved, what is open, what comes next>"\`.
+- Ask the owner only when you cannot continue without them: options and a default. Otherwise pick the most
+  reasonable option, record it with \`vibem assume\` and go on.
+- Deploys, publishing, pushing anywhere, deleting data and spending money are gated: file
+  \`vibem approve-request <gate> "<what>" -d "<why>"\` (gate e.g. deploy, publish); it waits for the owner and exits 0
+  only when approved — never perform the action otherwise (\`--no-wait\` to go on with other work and check back).
+- Work while this mode has work; then finish. Never idle, never repeat checks that cannot change, never invent work.
+- No secrets in git, logs, tasks, memory or artifacts.
+
+## Processes and resources
+- Run tests in the foreground with a timeout. If you must wait in the background, wait on a PID (\`wait $pid\`) or a
+  file the job writes, with a time limit; \`pgrep -f <pattern>\` matches your own wait loop — never wait on it.
+- Every container you start has a memory limit and no restart policy; tear test stacks down when done. Keep
+  parallelism moderate (\`-j2\`, few test workers): the node may be small and shared.
+- Before you finish, stop everything you started (servers, watchers, containers, background jobs).`;
+
+/** Real-browser UI checks (SPEC §16): always in test runs, for changed pages in dev runs. */
+export const UI_CHECKS = `## Web UI checks
+Checking an API is not testing a UI. Open each page in a real browser (Playwright MCP) in every relevant state
+(empty, loading, filled, error, dialogs, long and non-Latin text) at 1280 px and 390 px wide, take a screenshot of
+each and look at it like a demanding user: overlapping or cut-off text, broken layout, unreadable elements, raw keys
+or \`undefined\`, horizontal scrolling on the phone. Check the browser console for errors and failed requests. Attach
+screenshots with \`vibem artifact add\`; every problem becomes a bug task with the screenshot and steps.`;
+
+/** What a forbidden action means in the prompt. */
+const FORBID_TEXT: Record<Forbiddable, string> = {
+  system_packages: 'install system packages (apt, apk, a Nix profile); ask for packages with `vibem pkg install`',
+  sudo: 'use sudo or run anything as root',
+  add_dependencies: 'add new dependencies (package manifests, lock files); file a task instead',
+  ci_config: 'change CI or build configuration',
+  docs_spec: 'edit the docs or the spec',
+  db_migrations: 'add or change database migrations',
+  network: "use the network beyond the project's git remotes and package registries",
+  docker: 'start Docker containers',
+  hardware: 'touch real hardware (devices, serial ports, GPIO)',
+  real_provider_calls: 'call real AI provider APIs or CLIs; use the mock providers and recorded fixtures',
+};
+
+/** One block of an assembled harness; `options` are the config paths that shaped it. */
+export interface HarnessBlock {
+  id: string;
+  text: string;
+  options: string[];
+}
+
+export interface HarnessInput {
+  /** Effective `prompt_builder` config. */
+  options: Builder;
+  /** Additional instructions per layer (from the config explain; null = none). */
+  extra?: { global?: string | null; project?: string | null };
+  /** An owner-edited mode prompt replacing the built-in blocks (null = built-in). */
+  custom?: string | null;
+}
+
+/** Wraps a numbered step at 116 columns with the list's 3-space continuation indent. */
+function step(n: number, text: string): string {
+  const out: string[] = [];
+  let line = `${n}.`;
+  for (const w of text.split(' ')) {
+    if (line.length + 1 + w.length > 116) {
+      out.push(line);
+      line = `   ${w}`;
+    } else line += ` ${w}`;
+  }
+  out.push(line);
+  return out.join('\n');
+}
+
+const DEV_STEP3_DEFAULT = `3. Implement it with tests; its test strategy is its acceptance. Before each commit run the tests covering your
+   change and lint/typecheck the changed files. Run the project's full quality gate once before you finish and fix
+   what it finds; if you cannot, say so in the handoff.`;
+
+function devSteps(o: Builder['dev']): HarnessBlock {
+  const options: string[] = [];
+  let step3 = DEV_STEP3_DEFAULT;
+  if (!o.targeted_tests || o.full_gate !== 'always') {
+    options.push('prompt_builder.dev.targeted_tests', 'prompt_builder.dev.full_gate');
+    const parts = ['Implement it with tests; its test strategy is its acceptance.'];
+    if (o.targeted_tests) {
+      parts.push('Before each commit run the tests covering your change and lint/typecheck the changed files.');
+    }
+    if (o.full_gate === 'always') {
+      parts.push("Run the project's full quality gate once before you finish and fix what it finds;");
+      parts.push('if you cannot, say so in the handoff.');
+    } else if (o.full_gate === 'if_code_changed') {
+      parts.push("If you changed code, run the project's full quality gate once before you finish and fix what it");
+      parts.push('finds; if you cannot, say so in the handoff.');
+    } else {
+      parts.push('Do not run the full quality gate; test runs do.');
+    }
+    step3 = step(3, parts.join(' '));
+  }
+  let step6 = '6. Then `vibem next`; finish when it has nothing for you.';
+  if (o.max_tasks !== null) {
+    options.push('prompt_builder.dev.max_tasks');
+    step6 = step(
+      6,
+      `Then \`vibem next\`; finish when it has nothing for you or after ${o.max_tasks} task${o.max_tasks === 1 ? '' : 's'} in this run.`,
+    );
+  }
+  const text = `## This run
+1. Take your task: the one in the run context below, else \`vibem next\`; \`vibem task start <KEY>\` if it is ready.
+2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
+${step3}
+4. Write the handoff, then \`vibem task review <KEY>\`. Never verify your own tasks or mark them done.
+5. New work found on the way becomes a new task; do not widen the current one. Split a task that is clearly bigger
+   than one session into subtasks (\`vibem task add … --parent <KEY>\`).
+${step6}`;
+  return { id: 'dev.steps', text, options };
+}
+
+function testSteps(o: Builder['test']): HarnessBlock {
+  const options: string[] = [];
+  let step1 = "1. Run the project's full test suites (unit, integration, e2e) and its quality gate.";
+  if (o.full_suite === 'when_review') {
+    options.push('prompt_builder.test.full_suite');
+    step1 = step(
+      1,
+      "When tasks wait in review, run the project's full test suites (unit, integration, e2e) and its quality gate; otherwise run the fast suites only.",
+    );
+  }
+  let step5 = '5. You may add or fix tests; product code changes belong to development runs (file a task).';
+  if (!o.may_write_tests) {
+    options.push('prompt_builder.test.may_write_tests');
+    step5 = '5. Do not change tests or product code: file a task for every change you would make.';
+  }
+  const text = `## This run
+You verify the work of development runs; you do not build features.
+${step1}
+2. For each task in review (\`vibem task ls --status review\`, oldest first) check its acceptance criteria yourself:
+   run it, use it, try edge cases and failure paths. Reading the diff or the tests is not enough.
+3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
+   steps to reproduce, expected vs actual>"\`.
+4. Every new problem is a bug task with steps, expected, actual and evidence: priority high for data loss, security
+   holes, crashes or a broken main flow; medium for wrong behaviour with a workaround; low for cosmetics.
+${step5}
+6. Finish when every task in review is verified or rejected and the suites have run.`;
+  return { id: 'test.steps', text, options };
+}
+
+function mergeSteps(o: Builder['merge']): HarnessBlock {
+  const step3 = {
+    product_decisions:
+      '3. A conflict that needs a product decision: `vibem ask` with the options, then `vibem task block <KEY> -m "<why>"`.',
+    always: step(
+      3,
+      'Every conflict that is not purely mechanical goes to the owner: `vibem ask` with the options, then `vibem task block <KEY> -m "<why>"`.',
+    ),
+    never: step(
+      3,
+      'Never ask the owner: decide product questions yourself from the tasks, docs and memory and record the choice with `vibem assume`.',
+    ),
+  }[o.ask_owner];
+  const text = `## This run
+A run branch could not be merged cleanly; the merge task in the run context names the repo, branches and files.
+1. Merge the target branch into your branch and resolve every conflict keeping the intent of both sides; when the
+   intent is unclear, read both sides' commits (\`git log\`) and tasks (\`vibem task show\`).
+2. Run the tests covering the conflicting code and the quality gate; commit the merge naming the merge task.
+${step3}
+4. Write the handoff (what you resolved and how), then \`vibem task review <KEY>\`.`;
+  return {
+    id: 'merge.steps',
+    text,
+    options: o.ask_owner === 'product_decisions' ? [] : ['prompt_builder.merge.ask_owner'],
+  };
+}
+
+const TITLES: Record<BuilderMode, string> = { dev: '# Development run', test: '# Test run', merge: '# Merge run' };
+
+/** The option blocks that only add text (also appended to an owner-edited prompt). */
+function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
+  const o = input.options;
+  const out: HarnessBlock[] = [];
+  const forbid = o[mode].forbid;
+  if (forbid.length > 0) {
+    out.push({
+      id: 'forbid',
+      text: `## Not allowed in this run\nDo not:\n${forbid.map((f) => `- ${FORBID_TEXT[f]}`).join('\n')}\nIf the task needs one of them, write the handoff and ask with \`vibem ask\`.`,
+      options: [`prompt_builder.${mode}.forbid`],
+    });
+  }
+  if (mode === 'dev' && o.dev.subagents !== null) {
+    out.push({
+      id: 'subagents',
+      text:
+        o.dev.subagents === 0
+          ? '## Subagents\nDo not use subagents.'
+          : `## Subagents\nYou may run up to ${o.dev.subagents} subagents in parallel for independent work (research, reviews,\ndisjoint files); you review, merge and commit their results.`,
+      options: ['prompt_builder.dev.subagents'],
+    });
+  }
+  if (mode === 'test' && o.test.focus.length > 0) {
+    out.push({
+      id: 'focus',
+      text: `## Focus\nExplore especially:\n${o.test.focus.map((f) => `- ${f}`).join('\n')}`,
+      options: ['prompt_builder.test.focus'],
+    });
+  }
+  const extras: [string, string | null | undefined, string][] = [
+    ['extra.global', input.extra?.global, 'global'],
+    ['extra.project', input.extra?.project, 'project'],
+    [`extra.${mode}`, o[mode].extra, `${mode} runs`],
+  ];
+  for (const [id, text, label] of extras) {
+    if (text?.trim()) {
+      out.push({
+        id,
+        text: `## Additional instructions (${label})\n${text.trim()}`,
+        options: [id === `extra.${mode}` ? `prompt_builder.${mode}.extra` : 'prompt_builder.extra'],
+      });
+    }
+  }
+  return out;
+}
+
+/** Assembles the harness of a run mode from the builder options; `text` ends with a newline. */
+export function renderHarness(mode: BuilderMode, input: HarnessInput): { text: string; blocks: HarnessBlock[] } {
+  const o = input.options;
+  let blocks: HarnessBlock[];
+  if (input.custom?.trim()) {
+    blocks = [{ id: 'custom', text: input.custom.trim(), options: [] }];
+  } else {
+    blocks = [
+      { id: 'title', text: TITLES[mode], options: [] },
+      { id: 'protocol', text: PROTOCOL, options: [] },
+    ];
+    if (mode === 'dev') {
+      blocks.push(devSteps(o.dev));
+      if (o.dev.ui_checks === 'changed_pages') {
+        blocks.push({
+          id: 'ui_checks',
+          text: `If you changed a web UI, check the changed pages:\n\n${UI_CHECKS}`,
+          options: [],
+        });
+      }
+    } else if (mode === 'test') {
+      blocks.push(testSteps(o.test));
+      if (o.test.browser_checks === 'always') blocks.push({ id: 'ui_checks', text: UI_CHECKS, options: [] });
+    } else {
+      blocks.push(mergeSteps(o.merge));
+    }
+  }
+  blocks.push(...addedBlocks(mode, input));
+  return { text: `${blocks.map((b) => b.text).join('\n\n')}\n`, blocks };
+}
+
+/** The built-in harness of a mode (default options). */
+export function defaultHarness(mode: BuilderMode): string {
+  return renderHarness(mode, { options: DEFAULT_CONFIG.prompt_builder }).text;
+}

@@ -7,100 +7,17 @@
  * (`vibem prompt edit dev`), and unedited defaults follow this file on every start ({@link HARNESS_PREVIOUS}).
  */
 import { createHash } from 'node:crypto';
+import { defaultHarness } from './builder.js';
 import type { HARNESS_PROMPTS } from '@vibem/shared';
 
 type HarnessName = (typeof HARNESS_PROMPTS)[number];
 
-/** Session protocol shared by the run modes (SPEC §16: fresh session, commit often, handoff, never idle). */
-export const PROTOCOL = `You run unattended inside VibeMachine: a fresh session per run, in a container with the project's repos
-checked out on this run's branch. Only git and VibeMachine (tasks, handoffs, memory, inbox) survive the session;
-it may be killed at any moment.
+export { PROTOCOL, UI_CHECKS } from './builder.js';
 
-## Protocol
-- \`vibem\` talks to VibeMachine for this run (credentials are set; \`--json\` for machine-readable output):
-  \`vibem next\` (your next task in this mode, with acceptance, handoff and answers), \`vibem task show <KEY>\`,
-  \`vibem task add "<title>" -d "<details>" --type bug --priority high\`, \`vibem handoff <KEY> "<text>"\`,
-  \`vibem assume <KEY> "<text>"\`, \`vibem memory search <words>\`, \`vibem memory add "<title>" --kind decision\`,
-  \`vibem ask "<question>" --opt a=<label> --opt b=<label> --default a\`, \`vibem inbox mine\`,
-  \`vibem artifact add <file> --task <KEY>\`.
-- Commit after every meaningful step with a conventional message naming the task key (\`feat(api): paging (P-12)\`).
-  You cannot push: the node pushes this run's branch afterwards and VibeMachine merges it.
-- Before you leave a task, write its handoff: what is done, what is left, how to verify, traps. Before you finish,
-  write the run summary: \`vibem summary "<what moved, what is open, what comes next>"\`.
-- Ask the owner only when you cannot continue without them: options and a default. Otherwise pick the most
-  reasonable option, record it with \`vibem assume\` and go on.
-- Deploys, publishing, pushing anywhere, deleting data and spending money are gated: file
-  \`vibem approve-request <gate> "<what>" -d "<why>"\` (gate e.g. deploy, publish); it waits for the owner and exits 0
-  only when approved — never perform the action otherwise (\`--no-wait\` to go on with other work and check back).
-- Work while this mode has work; then finish. Never idle, never repeat checks that cannot change, never invent work.
-- No secrets in git, logs, tasks, memory or artifacts.
-
-## Processes and resources
-- Run tests in the foreground with a timeout. If you must wait in the background, wait on a PID (\`wait $pid\`) or a
-  file the job writes, with a time limit; \`pgrep -f <pattern>\` matches your own wait loop — never wait on it.
-- Every container you start has a memory limit and no restart policy; tear test stacks down when done. Keep
-  parallelism moderate (\`-j2\`, few test workers): the node may be small and shared.
-- Before you finish, stop everything you started (servers, watchers, containers, background jobs).`;
-
-/** Real-browser UI checks (SPEC §16): always in test runs, for changed pages in dev runs. */
-export const UI_CHECKS = `## Web UI checks
-Checking an API is not testing a UI. Open each page in a real browser (Playwright MCP) in every relevant state
-(empty, loading, filled, error, dialogs, long and non-Latin text) at 1280 px and 390 px wide, take a screenshot of
-each and look at it like a demanding user: overlapping or cut-off text, broken layout, unreadable elements, raw keys
-or \`undefined\`, horizontal scrolling on the phone. Check the browser console for errors and failed requests. Attach
-screenshots with \`vibem artifact add\`; every problem becomes a bug task with the screenshot and steps.`;
-
-const DEV = `# Development run
-
-${PROTOCOL}
-
-## This run
-1. Take your task: the one in the run context below, else \`vibem next\`; \`vibem task start <KEY>\` if it is ready.
-2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
-3. Implement it with tests; its test strategy is its acceptance. Before each commit run the tests covering your
-   change and lint/typecheck the changed files. Run the project's full quality gate once before you finish and fix
-   what it finds; if you cannot, say so in the handoff.
-4. Write the handoff, then \`vibem task review <KEY>\`. Never verify your own tasks or mark them done.
-5. New work found on the way becomes a new task; do not widen the current one. Split a task that is clearly bigger
-   than one session into subtasks (\`vibem task add … --parent <KEY>\`).
-6. Then \`vibem next\`; finish when it has nothing for you.
-
-If you changed a web UI, check the changed pages:
-
-${UI_CHECKS}
-`;
-
-const TEST = `# Test run
-
-${PROTOCOL}
-
-## This run
-You verify the work of development runs; you do not build features.
-1. Run the project's full test suites (unit, integration, e2e) and its quality gate.
-2. For each task in review (\`vibem task ls --status review\`, oldest first) check its acceptance criteria yourself:
-   run it, use it, try edge cases and failure paths. Reading the diff or the tests is not enough.
-3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
-   steps to reproduce, expected vs actual>"\`.
-4. Every new problem is a bug task with steps, expected, actual and evidence: priority high for data loss, security
-   holes, crashes or a broken main flow; medium for wrong behaviour with a workaround; low for cosmetics.
-5. You may add or fix tests; product code changes belong to development runs (file a task).
-6. Finish when every task in review is verified or rejected and the suites have run.
-
-${UI_CHECKS}
-`;
-
-const MERGE = `# Merge run
-
-${PROTOCOL}
-
-## This run
-A run branch could not be merged cleanly; the merge task in the run context names the repo, branches and files.
-1. Merge the target branch into your branch and resolve every conflict keeping the intent of both sides; when the
-   intent is unclear, read both sides' commits (\`git log\`) and tasks (\`vibem task show\`).
-2. Run the tests covering the conflicting code and the quality gate; commit the merge naming the merge task.
-3. A conflict that needs a product decision: \`vibem ask\` with the options, then \`vibem task block <KEY> -m "<why>"\`.
-4. Write the handoff (what you resolved and how), then \`vibem task review <KEY>\`.
-`;
+// The run-mode harnesses are the prompt builder's default blocks (task 142).
+const DEV = defaultHarness('dev');
+const TEST = defaultHarness('test');
+const MERGE = defaultHarness('merge');
 
 const CONTROLLER = `# Project controller
 

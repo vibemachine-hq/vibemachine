@@ -10,6 +10,7 @@ import {
   type Redactor,
   type InboxItem,
   type Run,
+  type Project,
   type Task,
 } from '@vibem/shared';
 import type { GitProvider } from '@vibem/shared';
@@ -22,6 +23,7 @@ import { ENDED_RUN_STATUSES, type RunDispatcher, type RunService } from './servi
 import { assembleContext, type AssembledContext } from './context.js';
 import { stampHash } from './stamps.js';
 import { runTag } from './summary.js';
+import { effectiveHarness } from '../prompts/preview.js';
 import { nodeInstallable } from '../mcp/service.js';
 
 export interface NodeRunDispatcherOptions {
@@ -402,14 +404,17 @@ export class NodeRunDispatcher implements RunDispatcher {
   }
 
   /** Inputs of the run's prompt from the stores, assembled by {@link assembleContext} (SPEC §6.3, task 46). */
-  private context(run: Run, project: { id: string; name: string; slug: string }, budget: number): AssembledContext {
+  private context(run: Run, project: Project, budget: number): AssembledContext {
     const { repos } = this.opts;
     const work = run.mode === 'test' || run.mode === 'merge' || run.mode === 'dev' ? run.mode : null;
-    // The harness: the project's own prompt of the mode, else the global one (task 44).
-    const prompt = (name: string) =>
-      repos.prompts?.list(project.id).find((p) => p.name === name) ??
-      repos.prompts?.list(null).find((p) => p.name === name);
-    const harness = prompt(run.mode)?.body ?? null;
+    // The harness: work modes are assembled by the prompt builder (options, additional instructions, an owner-edited
+    // mode prompt; task 142); other modes use their stored prompt (project, else global; task 44).
+    const harness = work
+      ? effectiveHarness(repos, project, work).text
+      : ((
+          repos.prompts?.list(project.id).find((p) => p.name === run.mode) ??
+          repos.prompts?.list(null).find((p) => p.name === run.mode)
+        )?.body ?? null);
     // Merge runs follow the project's agent-editable merge rules (task 52).
     const mergeRules =
       run.mode === 'merge' ? repos.prompts?.list(project.id).find((p) => p.name === MERGE_RULES_PROMPT)?.body : null;

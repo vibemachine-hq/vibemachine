@@ -75,3 +75,33 @@ export type PromptRevert = z.input<typeof PromptRevert>;
 /** `GET /projects/:id/prompts`, `GET /prompts` — by name. */
 export const PromptListQuery = listQuery({ name: 'string', agent_editable: 'boolean', updated_at: 'time' });
 export type PromptListQuery = z.input<typeof PromptListQuery>;
+
+/** `?mode=` of the harness preview (task 142). */
+export const HarnessQuery = named('HarnessQuery', z.object({ mode: z.enum(['dev', 'test', 'merge']).default('dev') }));
+export type HarnessQuery = z.infer<typeof HarnessQuery>;
+
+/**
+ * `GET /projects/:id/harness`, `GET /harness` (SPEC §6.3.1, task 142): the harness a run of the mode gets, from the
+ * prompt builder options and additional instructions, with each block's token estimate and the config options (and
+ * their layer) that shaped it. `base` is set when an owner-edited mode prompt replaces the built-in blocks.
+ */
+export const PromptPreview = named(
+  'PromptPreview',
+  z.object({
+    mode: z.enum(['dev', 'test', 'merge']),
+    project_id: Ulid.nullable(),
+    text: z.string(),
+    tokens: z.int().min(0),
+    base: z.object({ scope: PromptScope, version: z.int().min(1) }).nullable(),
+    blocks: z.array(
+      z.object({
+        id: z.string(),
+        tokens: z.int().min(0),
+        sources: z.array(
+          z.object({ path: z.string(), source: z.enum(['default', 'global', 'project', 'mode', 'task']) }),
+        ),
+      }),
+    ),
+  }),
+);
+export type PromptPreview = z.infer<typeof PromptPreview>;

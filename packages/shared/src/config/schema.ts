@@ -39,6 +39,21 @@ const TIME_RANGE = /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
 export const AUTO_RESOLVE_MAX_MINUTES = 90 * 24 * 60;
 
 const obj = <S extends z.ZodRawShape>(shape: S) => z.strictObject(shape);
+/** Free-text prompt block ("additional instructions"), null = none. */
+const extraText = z.string().max(8000).nullable();
+/** Actions the prompt builder can forbid (SPEC §6.3.1 "allowed actions"). */
+export const PROMPT_FORBIDDABLE = [
+  'system_packages',
+  'sudo',
+  'add_dependencies',
+  'ci_config',
+  'docs_spec',
+  'db_migrations',
+  'network',
+  'docker',
+  'hardware',
+  'real_provider_calls',
+] as const;
 /** Object keyed by work mode (dev, test, merge), every mode required in the effective config. */
 const byMode = <T extends z.ZodType>(value: T) =>
   z.strictObject({ dev: value, test: value, merge: value } satisfies Record<(typeof WORK_MODES)[number], T>);
@@ -272,6 +287,46 @@ function build() {
       }),
     ),
     context: obj({ dynamic_budget_tokens: z.number().int().positive() }),
+    /**
+     * Prompt builder (SPEC §6.3.1, task 142): structured options that pick the harness blocks of each run mode, plus
+     * free-text "additional instructions" (`extra`) per layer (global, project) and per mode. Defaults render the
+     * built-in harness unchanged.
+     */
+    prompt_builder: obj({
+      extra: extraText,
+      dev: obj({
+        /** Run the tests covering the change before each commit. */
+        targeted_tests: z.boolean(),
+        /** The project's full quality gate before finishing. */
+        full_gate: z.enum(['always', 'if_code_changed', 'never']),
+        /** Real-browser checks of changed pages. */
+        ui_checks: z.enum(['changed_pages', 'off']),
+        /** Most tasks per run (null = while there is work). */
+        max_tasks: z.number().int().min(1).max(100).nullable(),
+        /** Parallel subagents the agent may use (null = not mentioned, 0 = none). */
+        subagents: z.number().int().min(0).max(8).nullable(),
+        /** Actions the agent must not take. */
+        forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
+        extra: extraText,
+      }),
+      test: obj({
+        /** Full suites every test run, or only when tasks wait in review. */
+        full_suite: z.enum(['every_session', 'when_review']),
+        browser_checks: z.enum(['always', 'never']),
+        /** Test runs may add or fix tests (never product code). */
+        may_write_tests: z.boolean(),
+        /** Areas for exploratory testing. */
+        focus: z.array(z.string().min(1).max(200)).max(20),
+        forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
+        extra: extraText,
+      }),
+      merge: obj({
+        /** When a conflict goes to the owner: product decisions only, every non-trivial conflict, or never. */
+        ask_owner: z.enum(['product_decisions', 'always', 'never']),
+        forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
+        extra: extraText,
+      }),
+    }),
     schedule: obj({
       /** Owner timezone (IANA, e.g. `Europe/Lisbon`); null = the master host's zone (SPEC §17.24). */
       timezone: z.string().refine(isValidTimeZone, 'expected an IANA timezone such as Europe/Lisbon').nullable(),
@@ -481,6 +536,27 @@ export const DEFAULT_CONFIG: Config = {
   gates: ['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write'],
   gate_hooks: {},
   context: { dynamic_budget_tokens: 6000 },
+  prompt_builder: {
+    extra: null,
+    dev: {
+      targeted_tests: true,
+      full_gate: 'always',
+      ui_checks: 'changed_pages',
+      max_tasks: null,
+      subagents: null,
+      forbid: [],
+      extra: null,
+    },
+    test: {
+      full_suite: 'every_session',
+      browser_checks: 'always',
+      may_write_tests: true,
+      focus: [],
+      forbid: [],
+      extra: null,
+    },
+    merge: { ask_owner: 'product_decisions', forbid: [], extra: null },
+  },
   schedule: { timezone: null, work_windows: [], quiet_hours: '23:00-08:00' },
   inbox: {
     auto_resolve_minutes: {

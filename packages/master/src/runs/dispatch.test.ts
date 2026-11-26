@@ -98,6 +98,17 @@ describe('NodeRunDispatcher', () => {
     expect(mdb.repos.runs.get(run.id)?.status).toBe('starting');
   });
 
+  it('the prompt carries the prompt-builder harness of the project (task 142)', async () => {
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { prompt_builder: { extra: 'Use pnpm.', dev: { forbid: ['docker'] } } },
+    } as never);
+    await dispatcher.start(mkRun());
+    const prompt = sent[0]!.run.prompt;
+    expect(prompt).toMatch(/^# Development run\n/);
+    expect(prompt).toContain('- start Docker containers');
+    expect(prompt).toContain('## Additional instructions (project)\nUse pnpm.');
+  });
+
   it('needs: config tools.require plus the tools of enabled browser MCPs of the mode (task 288)', async () => {
     seedMcpCatalog(mdb.repos);
     await dispatcher.start(mkRun()); // dev: context7 + gitea need no node tool

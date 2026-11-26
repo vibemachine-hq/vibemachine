@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors.js';
 import type { PromptService } from '../prompts/index.js';
 import type { TaskService } from '../tasks/index.js';
+import { effectiveHarness } from '../prompts/preview.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -13,6 +14,7 @@ export function registerPromptRoutes(
   deps: RegisterDeps,
   prompts: PromptService,
   tasks: TaskService,
+  harnessRepos: Parameters<typeof effectiveHarness>[0],
 ): void {
   const project = (ref: string) => {
     const p = deps.repos.projects.resolve(ref);
@@ -29,6 +31,11 @@ export function registerPromptRoutes(
     sort: (p: { name: string; id: string }) => [p.name, p.id],
   };
 
+  // The assembled harness per mode (prompt builder, task 142).
+  registerRoute(api, routes.getProjectHarness, deps, ({ params, query }) =>
+    effectiveHarness(harnessRepos, project(params.id), query.mode),
+  );
+  registerRoute(api, routes.getHarness, deps, ({ query }) => effectiveHarness(harnessRepos, null, query.mode));
   registerRoute(api, routes.listProjectPrompts, deps, ({ params, query, principal }) =>
     pageList(prompts.effective(project(params.id).id), query, principal, byName),
   );

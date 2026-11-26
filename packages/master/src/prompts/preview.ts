@@ -1,0 +1,52 @@
+/**
+ * The effective harness of a run mode for a project (or globally): prompt builder options of the effective config,
+ * additional instructions per layer, and the mode prompt from the store when the owner edited it (task 142). Used
+ * by the run dispatcher (task 46) and `GET …/prompts/preview`.
+ */
+import { resolveConfig, type ConfigOverrides, type Project, type PromptPreview } from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import { renderHarness, type BuilderMode } from './builder.js';
+import { estimateTokens, HARNESS_PREVIOUS, harnessHash } from './harness.js';
+
+type Repos = Pick<Repositories, 'config'> & Partial<Pick<Repositories, 'prompts'>>;
+
+export function effectiveHarness(repos: Repos, project: Project | null, mode: BuilderMode): PromptPreview {
+  const resolved = resolveConfig({
+    global: (repos.config.get()?.data ?? {}) as ConfigOverrides,
+    ...(project ? { project: project.config_overrides as ConfigOverrides } : {}),
+  });
+  const explainOf = new Map(resolved.explain.map((e) => [e.path, e]));
+  // Additional instructions per layer: the project's value overrides the global one in the merged config, so both
+  // are read from the provenance.
+  const extraEntry = explainOf.get('prompt_builder.extra');
+  const layerValue = (layer: 'global' | 'project') => {
+    if (!extraEntry) return null;
+    if (extraEntry.source === layer) return extraEntry.value as string | null;
+    return (extraEntry.overridden.find((o) => o.source === layer)?.value as string | null | undefined) ?? null;
+  };
+  // The stored mode prompt (project, else global) replaces the built-in blocks only when someone edited it.
+  const stored =
+    (project ? repos.prompts?.list(project.id).find((p) => p.name === mode) : undefined) ??
+    repos.prompts?.list(null).find((p) => p.name === mode);
+  const edited = stored && !HARNESS_PREVIOUS[mode].includes(harnessHash(stored.body)) ? stored : undefined;
+  const { text, blocks } = renderHarness(mode, {
+    options: resolved.config.prompt_builder,
+    extra: { global: layerValue('global'), project: layerValue('project') },
+    custom: edited?.body ?? null,
+  });
+  return {
+    mode,
+    project_id: project?.id ?? null,
+    text,
+    tokens: estimateTokens(text),
+    base: edited ? { scope: edited.scope, version: edited.version } : null,
+    blocks: blocks.map((b) => ({
+      id: b.id,
+      tokens: estimateTokens(b.text),
+      sources: b.options.map((path) => {
+        const e = explainOf.get(path);
+        return { path, source: e?.source ?? 'default' };
+      }),
+    })),
+  };
+}

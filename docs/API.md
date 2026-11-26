@@ -101,6 +101,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | GET / PATCH | /projects/:id/config (`?effective=1&explain=1`) → ConfigDocument; a controller patch touching the owner-only security keys `gates`, `packages.agent_policy`, `network`, `run_as`, `docker_in_run` → 403 (task 306) | O C, R read | `vibem config get|set` |
 | GET / POST / PATCH / DELETE | /projects/:id/repos[/:repo] (`:repo` = name, case-insensitive, or ULID). `remote`: http(s) or ssh URL (no password), `user@host:path`, or a provider ref `gitea:owner/repo`; local paths, `file://` and `<transport>::` helpers → 400 | O C | `vibem repo ls|add|set|rm` |
 | GET | /projects/:id/prompts (effective: own + inherited global ones it does not override, `scope` tells which; task 303) · /prompts/:name (`?version=&history=1`) | O C R | `vibem prompt ls [-p p]` · `vibem prompt show` |
+| GET | /projects/:id/harness?mode=dev\|test\|merge · /harness?mode= (global) → `PromptPreview {mode, project_id, text, tokens, base: {scope, version}\|null, blocks[{id, tokens, sources[{path, source}]}]}` — the assembled harness from the prompt builder options (config `prompt_builder`, task 142) | O C R (global: O C) | `vibem prompt preview [-m mode] [--blocks] [-p p\|--global]` |
 | PUT | /projects/:id/prompts/:name `{body, agent_editable?}` | O C, R if agent_editable | `vibem prompt edit` |
 | POST | /projects/:id/prompts/:name/revert `{version}` | O C | `vibem prompt revert` |
 

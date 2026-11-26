@@ -538,6 +538,18 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
 - Agent-editable blocks (e.g. merge rules) keep working as in §6.5.
 - Structured options also feed runtime guarantees where possible (e.g. "no network" → container network policy,
   "no push" → credential helper without remotes), so the prompt and the runtime agree.
+- Task 142 (implementation): the options are config `prompt_builder` (layered global → project, validated, with
+  history and provenance like every key): `extra` (all modes), `dev {targeted_tests, full_gate always|if_code_changed|
+  never, ui_checks changed_pages|off, max_tasks, subagents, forbid[], extra}`, `test {full_suite every_session|
+  when_review, browser_checks always|never, may_write_tests, focus[], forbid[], extra}`, `merge {ask_owner
+  product_decisions|always|never, forbid[], extra}`; `forbid` takes system_packages, sudo, add_dependencies,
+  ci_config, docs_spec, db_migrations, network, docker, hardware, real_provider_calls. The block library is
+  `packages/master/src/prompts/builder.ts`; the default options render task 44's harness byte for byte. A mode
+  prompt edited in the prompt store (hash not a known default) replaces the built-in blocks, the adding blocks (not
+  allowed, subagents, focus, additional instructions global → project → mode) are still appended. The task layer is
+  the task's own description in the run context (§6.3). Preview: `GET /projects/:id/harness?mode=` / `GET
+  /harness?mode=` (`vibem prompt preview [-m mode] [--blocks]`) with tokens and each block's option sources.
+  Runtime mapping of options (network, docker, …) is task 309.
 
 ### 6.4 Progress, stall and limits
 - Progress = new commits, task status change, or memory/handoff written. `stall.limit` runs without progress →

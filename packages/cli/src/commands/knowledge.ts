@@ -206,6 +206,35 @@ export const knowledgeCommands: Command[] = [
     },
   },
   {
+    path: ['prompt', 'preview'],
+    summary:
+      'the harness a run of the mode gets (prompt builder: config prompt_builder.*); --blocks lists blocks, tokens, sources',
+    options: {
+      ...promptScope,
+      mode: { type: 'string', short: 'm', value: '<dev|test|merge>', description: 'run mode (default dev)' },
+      blocks: { type: 'boolean', description: 'list the blocks instead of the text' },
+    },
+    async run(ctx) {
+      const mode = ctx.str('mode') ?? 'dev';
+      if (!['dev', 'test', 'merge'].includes(mode))
+        throw new UsageError('--mode must be dev, test or merge', ctx.command);
+      const query = { mode: mode as 'dev' | 'test' | 'merge' };
+      const p = ctx.flag('global')
+        ? await ctx.call('getHarness', { query })
+        : await ctx.call('getProjectHarness', { params: { id: ctx.project() }, query });
+      ctx.print(p, () => {
+        const head = `${p.mode} harness  ~${p.tokens} tokens  ${p.base ? `base: edited ${p.base.scope} prompt v${p.base.version}` : 'base: built-in blocks'}`;
+        if (!ctx.flag('blocks')) return [...p.text.replace(/\n$/, '').split('\n')];
+        return [
+          head,
+          ...p.blocks.map((b) =>
+            line(b.id, `~${b.tokens}`, b.sources.map((s) => `${s.path} (${s.source})`).join(', ') || 'default'),
+          ),
+        ];
+      });
+    },
+  },
+  {
     path: ['prompt', 'show'],
     summary: 'print a prompt (project prompts fall back to the global one); --history lists versions',
     args: [{ name: 'name', required: true }],

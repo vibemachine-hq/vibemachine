@@ -748,3 +748,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   host, Gitea Actions). Richer actions (deploy to environments §17.12, automations §17.11) build on the same job.
   `vibem approve-request` now waits for the answer by default (`--no-wait` restores the old behaviour); the dev/test/
   merge harness says so.
+
+- 2026-11-26 (task 142): prompt builder options live in **config** (`prompt_builder.*`) instead of a separate builder
+  store: they get layering, validation, history/undo, `If-Match`, provenance and owner/controller access rules for
+  free, and `vibem config set prompt_builder.dev.full_gate never` is the "build" command (no separate `vibem prompt
+  build`). Block texts are code (tested, versioned with VibeMachine); owners who want different wording edit the
+  mode prompt in the prompt store as before, which then replaces the built-in blocks.
