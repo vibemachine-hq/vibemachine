@@ -29,6 +29,11 @@ import type { RunService } from '../runs/service.js';
 export const SCHEDULER_TICK_MS = 15_000;
 /** Delay of an event-triggered pass; events arriving meanwhile join it. */
 export const SCHEDULER_EVENT_DELAY_MS = 1_000;
+/**
+ * Least time between the starts of two event-triggered passes: a burst of task changes (an agent filing tasks, an
+ * import) must not run the mode choice of every project many times a second.
+ */
+export const SCHEDULER_MIN_GAP_MS = 5_000;
 /** Runs closer than this belong to one stretch of work (slice fairness). */
 const STREAK_GAP_MS = 10 * 60_000;
 const WORK_MODES = new Set(['dev', 'test', 'merge']);
@@ -42,17 +47,20 @@ export interface SchedulerOptions {
   runs: Pick<RunService, 'start'>;
   /** Mode choice of SPEC §6.2 for a project (null mode = no work in any mode). */
   selectMode: (project: Project, config: Config) => ModeChoice;
+  /** Whether any node could take a run now (connected, ready); a pass without one does nothing. */
+  hasNodes?: () => boolean;
   /** Cooldown end of a project (ms) after stalls (task 49); none when omitted. */
   cooldownUntil?: (project: Project) => number | null;
   now?: () => number;
   tickMs?: number;
   eventDelayMs?: number;
+  minGapMs?: number;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
 
 export interface SchedulerPass {
   /** Why nothing could start, when the pass did not look at projects. */
-  skipped?: 'off' | 'busy' | 'full';
+  skipped?: 'off' | 'busy' | 'full' | 'no_nodes';
   started: { project: string; run: string; mode: string }[];
   /** Candidates that could not start this pass, with the reason. */
   refused: { project: string; reason: string }[];
@@ -71,6 +79,7 @@ export class Scheduler {
   private eventTimer: NodeJS.Timeout | undefined;
   private running: Promise<SchedulerPass> | undefined;
   private again = false;
+  private lastPassAt = 0;
   /** Last refusal reported per project, so a stuck project is logged once per reason. */
   private readonly reported = new Map<string, string>();
 
@@ -97,10 +106,15 @@ export class Scheduler {
   /** Event hook: a relevant event schedules a pass soon (coalesced). */
   onEvent(event: Pick<EventEnvelope, 'type'>): void {
     if (!this.timer || !TRIGGER.test(event.type) || this.eventTimer) return;
+    const sinceLast = Date.now() - this.lastPassAt;
+    const delay = Math.max(
+      this.opts.eventDelayMs ?? SCHEDULER_EVENT_DELAY_MS,
+      (this.opts.minGapMs ?? SCHEDULER_MIN_GAP_MS) - sinceLast,
+    );
     this.eventTimer = setTimeout(() => {
       this.eventTimer = undefined;
       void this.tick();
-    }, this.opts.eventDelayMs ?? SCHEDULER_EVENT_DELAY_MS);
+    }, delay);
     this.eventTimer.unref();
   }
 
@@ -110,6 +124,7 @@ export class Scheduler {
       this.again = true;
       return { skipped: 'busy', started: [], refused: [], yielded: [] };
     }
+    this.lastPassAt = Date.now();
     this.running = this.pass();
     try {
       return await this.running;
@@ -140,13 +155,20 @@ export class Scheduler {
     const result: SchedulerPass = { started: [], refused: [], yielded: [] };
     const global = this.globalConfig();
     if (global.cluster.scheduler === 'off') return { ...result, skipped: 'off' };
+    // Cheap exits first: a pass runs after every task/inbox event, so it must not scan projects when it cannot start.
+    if (this.opts.hasNodes && !this.opts.hasNodes()) return { ...result, skipped: 'no_nodes' };
     const { repos } = this.opts;
     const active = ACTIVE_STATUSES.flatMap((status) => repos.runs.list({ status })).filter((r) =>
       WORK_MODES.has(r.mode),
     );
     let free = global.cluster.max_parallel_runs - active.length;
-    const busy = new Set(active.map((r) => r.project_id));
     const now = this.now;
+    if (free <= 0) {
+      // Slots are taken: projects running past their slice yield (they finish the current run; their next run waits
+      // behind the waiting projects, see the ordering below).
+      return { ...result, skipped: 'full', yielded: this.yielding(active, now) };
+    }
+    const busy = new Set(active.map((r) => r.project_id));
 
     const candidates: Candidate[] = [];
     for (const project of repos.projects.list()) {
@@ -165,12 +187,6 @@ export class Scheduler {
       });
     }
     if (candidates.length === 0) return result;
-    if (free <= 0) {
-      // Slots are taken: projects running past their slice while others wait yield (finish the current run; their
-      // next run waits behind the waiting projects).
-      result.yielded = candidates.length ? this.yielding(active, now) : [];
-      return { ...result, skipped: 'full' };
-    }
     // A project that used its slice goes last only when someone else is waiting.
     const others = candidates.filter((c) => !c.yields).length > 0;
     candidates.sort(

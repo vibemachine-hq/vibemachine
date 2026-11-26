@@ -571,6 +571,7 @@ export async function buildApp({
       now,
       log: (msg, data) => app.log.info(data ?? {}, msg),
       ...(stallMonitor ? { cooldownUntil: (project: Project) => stallMonitor.cooldownUntil(project) } : {}),
+      ...(nodeService ? { hasNodes: () => nodeService.connectedNodes().length > 0 } : {}),
     });
     scheduler = sched;
     if (bus) {

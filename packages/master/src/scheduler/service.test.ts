@@ -199,7 +199,7 @@ describe('Scheduler (task 48)', () => {
         return runs.start(p, body, actor, opts);
       },
     };
-    const s = scheduler({ runs: slow, tickMs: 3_600_000, eventDelayMs: 5 });
+    const s = scheduler({ runs: slow, tickMs: 3_600_000, eventDelayMs: 5, minGapMs: 0 });
     s.start();
     // A pass is running (started by start()); a second tick is coalesced.
     expect((await s.tick()).skipped).toBe('busy');
