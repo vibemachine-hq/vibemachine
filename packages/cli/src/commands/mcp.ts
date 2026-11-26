@@ -347,7 +347,9 @@ function checkLine(c: McpCheck): string {
   return line(
     c.node_name,
     c.ok ? 'ok' : 'FAILED',
-    c.ok ? `${c.tools.length} tools  ~${c.schema_tokens} tokens` : oneLine(c.error ?? 'failed', 160),
+    c.ok
+      ? `${c.tools.length} tool${c.tools.length === 1 ? '' : 's'}  ~${c.schema_tokens} tokens`
+      : oneLine(c.error ?? 'failed', 160),
     c.skipped_env.length ? `skipped ${c.skipped_env.join(', ')}` : '',
     c.checked_at,
   );

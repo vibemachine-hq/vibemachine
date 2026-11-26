@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import { freeTestPort } from '../../master/test/ports.js';
-import { checkMcpServer } from './mcp-check.js';
+import { checkMcpServer, stderrExcerpt } from './mcp-check.js';
 
 const tools = [
   { name: 'resolve-library-id', description: 'Find a library', inputSchema: { type: 'object' } },
@@ -44,6 +44,22 @@ describe('checkMcpServer (stdio via the runtime)', () => {
     const r = await checkMcpServer({ name: 'gitea', transport: 'stdio', command: 'gitea-mcp', args: [] }, { runtime });
     expect(r.ok).toBe(false);
     expect(r.error).toMatch(/no tools\/list answer \(exit 1\): Error: GITEA_ACCESS_TOKEN missing/);
+  });
+
+  it('keeps the first error lines of npm output instead of its generic footer', () => {
+    const npm = [
+      'npm error code E404',
+      'npm error 404 Not Found - GET https://registry.npmjs.org/@vibem-nonexistent%2fmcp-xyz - Not found',
+      "npm error 404  '@vibem-nonexistent/mcp-xyz@*' is not in this registry.",
+      'npm error 404',
+      'npm error 404 Note that you can also install from a',
+      'npm error 404 tarball, folder, http url, or git url.',
+      'npm error A complete log of this run can be found in: /root/.npm/_logs/x.log',
+    ];
+    const ex = stderrExcerpt(npm);
+    expect(ex).toMatch(/404 Not Found - GET https:\/\/registry\.npmjs\.org/);
+    expect(ex).not.toMatch(/tarball/);
+    expect(stderrExcerpt(['starting', 'listening', 'bye'])).toBe('starting | listening | bye');
   });
 
   it('reports JSON-RPC errors and a missing runtime', async () => {

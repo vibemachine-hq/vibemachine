@@ -387,6 +387,11 @@ export class NodeAgent {
       void this.command(ws, msg.request_id, handler, 'this node cannot manage tools');
       return;
     }
+    if (msg.type === 'inventory.request') {
+      const handler = this.opts.inventory && (() => this.reportInventory(ws).then(() => ({})));
+      void this.command(ws, msg.request_id, handler, 'this node reports no inventory');
+      return;
+    }
     if (msg.type === 'disk.gc') {
       const gc = this.opts.diskGc;
       const { type: _t, request_id: _r, ...input } = msg;

@@ -80,7 +80,17 @@ export const accountCommands: Command[] = [
           ['priority', a.priority],
           ['state', stateLabel(a)],
           ['reason', a.state_reason ? oneLine(a.state_reason, 200) : undefined],
-          ['logged in on', a.nodes.length ? a.nodes.map((id) => nodes.get(id) ?? id) : a.secret ? 'any node' : 'none'],
+          // Nodes holding a credential dir; a refused login is marked (its state is in "node logins").
+          [
+            'credential on',
+            a.nodes.length
+              ? a.nodes.map(
+                  (id) => (nodes.get(id) ?? id) + (a.node_states[id]?.state === 'invalid' ? ' (invalid)' : ''),
+                )
+              : a.secret
+                ? 'any node'
+                : 'none',
+          ],
           // Per-node login state (task 215): refused logins wait for a re-login on that node.
           [
             'node logins',

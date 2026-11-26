@@ -248,6 +248,16 @@ export const NodeDiskGcMessage = z.object({
 });
 export type NodeDiskGcMessage = z.infer<typeof NodeDiskGcMessage>;
 
+/**
+ * Master → node (protocol 10, task 262): report the inventory now. The node sends `inventory` and then answers
+ * `command.result {}` on the same socket, so the master holds the fresh inventory when the result arrives.
+ */
+export const NodeInventoryRequestMessage = z.object({
+  type: z.literal('inventory.request'),
+  request_id: z.string().min(1).max(64),
+});
+export type NodeInventoryRequestMessage = z.infer<typeof NodeInventoryRequestMessage>;
+
 /** Tool names and versions on the wire (task 211). */
 const ToolName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
 const ToolVersion = z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/);
@@ -628,6 +638,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeSecretsResultMessage,
   NodeAccountsWipeMessage,
   NodeDiskGcMessage,
+  NodeInventoryRequestMessage,
   NodeMcpCheckMessage,
   NodeMcpInstallMessage,
   NodeRunMonitorMessage,

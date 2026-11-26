@@ -54,7 +54,7 @@ const imageLine = (i: InventoryImage & At, slugs: Slugs) =>
     i.node_name,
     i.tags.length ? oneLine(i.tags.join(','), 80) : i.id.slice(0, 19),
     bytes(i.size_bytes),
-    `${i.containers} containers`,
+    `${i.containers} container${i.containers === 1 ? '' : 's'}`,
     owner(i, slugs),
   );
 

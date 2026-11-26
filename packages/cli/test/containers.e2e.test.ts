@@ -10,6 +10,11 @@ let m: TestMaster;
 let agent: NodeAgent | undefined;
 const actions: string[] = [];
 let projectId = '';
+/** Objects created on the node after the agent's first report (task 262). */
+const later: { containers: NodeInventory['containers']; volumes: NodeInventory['volumes'] } = {
+  containers: [],
+  volumes: [],
+};
 beforeAll(async () => {
   m = await startTestMaster();
   projectId = m.db.repos.projects.create({ slug: 'demo', name: 'Demo' }).id;
@@ -59,6 +64,7 @@ function inventory(): NodeInventory {
         ...ownership({}),
         run_id: null,
       },
+      ...later.containers,
     ],
     images: [
       {
@@ -85,6 +91,7 @@ function inventory(): NodeInventory {
         created_at: null,
         ...ownership({ 'vibem.managed': 'true', 'vibem.project': projectId }),
       },
+      ...later.volumes,
     ],
     networks: [],
     truncated: false,
@@ -115,11 +122,13 @@ describe('vibem container|image|volume ls (task 180)', () => {
         actions.push(`${msg.action} ${msg.target}${msg.force ? ' force' : ''}`);
         if (msg.action === 'container.logs') return { ok: true, result: { logs: 'first\nsecond\n' } };
         if (msg.action === 'container.inspect') return { ok: true, result: { inspect: { Id: msg.target } } };
-        if (msg.action === 'container.rm' && !msg.force) {
+        if (msg.action === 'container.rm' && !msg.force && msg.target === 'c1') {
           // What the node sends for Docker's 409 (engine request line already stripped; task 250).
           const m = `cannot remove container "${msg.target}": container is running: stop the container before removing or force remove`;
           return { ok: false, error: { code: 'conflict', message: m } };
         }
+        if (msg.action === 'container.rm') later.containers = later.containers.filter((c) => c.id !== msg.target);
+        if (msg.action === 'volume.rm') later.volumes = later.volumes.filter((v) => v.name !== msg.target);
         return { ok: true, result: {} };
       },
     });
@@ -141,7 +150,7 @@ describe('vibem container|image|volume ls (task 180)', () => {
 
     const images = await vibem(['image', 'ls']);
     expect(images.out).toEqual([
-      expect.stringMatching(/^pi-5 {2}vibem-project-demo:abc {2}600 MB {2}1 containers {2}image_build project demo$/),
+      expect.stringMatching(/^pi-5 {2}vibem-project-demo:abc {2}600 MB {2}1 container {2}image_build project demo$/),
     ]);
     expect((await vibem(['image', 'ls', '--unmanaged'])).out).toHaveLength(2);
     expect((await vibem(['volume', 'ls'])).out).toEqual([
@@ -198,11 +207,45 @@ describe('vibem container|image|volume ls (task 180)', () => {
     // Nothing in this inventory is prunable: the run container runs, its image is the newest of the project.
     const node = await vibem(['container', 'prune', '--node', 'pi-5', '--volumes']);
     expect(node.code, node.err.join('\n')).toBe(0);
-    expect(node.out.at(-1)).toBe('nothing to remove');
-    expect(node.out[0]).toMatch(/docker\.prune/);
+    // The result only, no job progress lines (task 262).
+    expect(node.out).toEqual(['nothing to remove']);
     const project = await vibem(['container', 'prune', '--project', 'demo']);
     expect(project.code, project.err.join('\n')).toBe(0);
     expect(project.out.at(-1)).toBe('nothing to remove');
     expect((await vibem(['container', 'prune'])).code).toBe(2);
+  });
+
+  it('container prune plans from a fresh inventory; activity names containers (task 262)', async () => {
+    // Created right after the last report: the periodic report (60 s) has not seen them yet.
+    const labels = managedLabels({ kind: 'test_stack', createdBy: 'system', project: projectId });
+    const owned = { labels, managed: true, project_id: projectId, kind: 'test_stack' };
+    later.containers.push({
+      id: 'f'.repeat(64),
+      name: 'vibem-test-stack-db',
+      image: 'postgres:16',
+      state: 'exited',
+      status: 'Exited (0) 1 second ago',
+      created_at: new Date().toISOString(),
+      ports: [],
+      ...owned,
+      run_id: null,
+    });
+    later.volumes.push({ name: 'vibem-test-stack-data', driver: 'local', created_at: null, ...owned });
+    const preview = await vibem(['container', 'prune', '--node', 'pi-5', '--volumes']);
+    expect(preview.code, preview.err.join('\n')).toBe(0);
+    expect(preview.out).toEqual([
+      'would remove  container  vibem-test-stack-db  test_stack exited',
+      'would remove  volume  vibem-test-stack-data  test_stack volume',
+      'dry run: repeat with --apply to remove',
+    ]);
+    const applied = await vibem(['container', 'prune', '--node', 'pi-5', '--volumes', '--apply']);
+    expect(applied.code, [...applied.out, ...applied.err].join('\n')).toBe(0);
+    expect(applied.out).toEqual([
+      'removed  container  vibem-test-stack-db  test_stack exited',
+      'removed  volume  vibem-test-stack-data  test_stack volume',
+    ]);
+    const activity = (await vibem(['activity', '--limit', '20'])).out.join('\n');
+    expect(activity).toContain('container rm vibem-test-stack-db on pi-5');
+    expect(activity).not.toMatch(/[0-9a-f]{64}/);
   });
 });

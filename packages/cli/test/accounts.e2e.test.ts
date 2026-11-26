@@ -36,7 +36,7 @@ describe('vibem account', () => {
       expect.stringMatching(/^codex-pi {2}codex {2}subscription {2}prio 1 {2}ok {2}node login$/),
     ]);
     const show = await run(['account', 'show', 'codex-pi']);
-    expect(show.out).toMatch(/logged in on: none/);
+    expect(show.out).toMatch(/credential on: none/);
     expect(show.out).toMatch(/projects: all/);
 
     const set = await run(['account', 'set', 'claude-main', '--priority', '3', '--if-version', '1']);

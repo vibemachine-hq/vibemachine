@@ -1004,7 +1004,7 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   `vibem.node` (ULID of the creating node; task 232). Containers
   that agents start through the socket proxy (docker-in-run) get these labels **injected by the proxy** (agents can't
   create unlabelled containers). Host-runtime units are tracked the same way (`vibem-run-<id>` systemd units).
-- **Inventory** (task 180, proto 3: node → master `inventory` after `welcome` and every 60 s; the master keeps the
+- **Inventory** (task 180, proto 3: node → master `inventory` after `welcome`, after a mutating Docker action, on the master's `inventory.request` (proto 10, task 262 — the prune job plans from a fresh report) and every 60 s; the master keeps the
   last report per node in memory, `GET /nodes/:id/inventory`, `GET /projects/:id/containers`, `vibem container|image|
   volume ls`; per-container CPU/RAM, restart counts, image lineage/last use, volume sizes and host units come with
   the live monitor 183 / node GC 132). Nodes report containers (state, image, uptime, CPU/RAM, ports, restart count, labels), images

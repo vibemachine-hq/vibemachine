@@ -120,7 +120,7 @@ async function checkStdio(target: McpCheckTarget, opts: McpCheckOptions): Promis
     }
     const exit = await handle.wait();
     throw new Error(
-      `no tools/list answer (exit ${exit.exitCode ?? exit.signal ?? '?'})${stderr.length ? `: ${stderr.slice(-3).join(' | ').slice(0, 300)}` : ''}`,
+      `no tools/list answer (exit ${exit.exitCode ?? exit.signal ?? '?'})${stderr.length ? `: ${stderrExcerpt(stderr)}` : ''}`,
     );
   } finally {
     clearTimeout(timer);
@@ -226,4 +226,16 @@ export async function checkOnNode(
     { ...target, env: { ...session.env, ...target.env } },
     { ...opts, mounts: session.mounts.filter((m) => m.target === SESSION_PATHS.tools) },
   );
+}
+
+/**
+ * The useful part of a failed server's output: the first error lines (npm prints the cause first —
+ * `404 Not Found - GET https://registry…` — and a generic footer last), else the last lines (task 262).
+ */
+export function stderrExcerpt(lines: readonly string[], max = 3): string {
+  const errors = lines.filter((l) =>
+    /\b(err(or)?|fatal|panic|not found|denied|refused|missing)\b|\bE[A-Z0-9]{3,}\b/i.test(l),
+  );
+  const picked = errors.length ? errors.slice(0, max) : lines.slice(-max);
+  return picked.join(' | ').slice(0, 300);
 }

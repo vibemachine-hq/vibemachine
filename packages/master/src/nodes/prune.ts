@@ -80,15 +80,22 @@ export function planPrune(inv: NodeInventory, p: PruneParams, activeRuns: Readon
 }
 
 export function pruneRunner(
-  nodes: Pick<NodeService, 'inventory' | 'load'>,
+  nodes: Pick<NodeService, 'inventory' | 'load'> & Partial<Pick<NodeService, 'refreshInventory'>>,
   actions: Pick<DockerActionService, 'perform'>,
   repos: Pick<Repositories, 'runs'>,
 ): JobRunner {
   return async ({ job, params, log, progress, signal }) => {
     const p = params as unknown as PruneParams;
     const node = nodes.load(p.node_id);
-    const inv = nodes.inventory(node.id).inventory;
+    // Plan from a fresh report: the periodic one may be up to a minute old (task 262).
+    const fresh = (await nodes.refreshInventory?.(node.id)) ?? false;
+    const view = nodes.inventory(node.id);
+    const inv = view.inventory;
     if (!inv) throw new Error(`node ${node.name} has not reported its inventory yet`);
+    if (!fresh && view.received_at) {
+      const age = Math.max(0, Math.round((Date.now() - Date.parse(view.received_at)) / 1000));
+      log(`could not refresh the inventory of ${node.name}; planning from the report of ${age}s ago`);
+    }
     const active = new Set(
       repos.runs
         .list({ node_id: node.id })

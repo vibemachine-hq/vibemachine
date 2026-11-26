@@ -64,9 +64,10 @@ const waitOptions = {
 
 /**
  * Follows a job until it ends: polls `GET /jobs/:id` every WAIT_POLL_MS (bounded by `--timeout`), prints a progress
- * line whenever it changes (stderr with --json) and finally the job. Exit 0 when it succeeded, else 1.
+ * line whenever it changes (stderr with --json; none with `quiet`, for commands that print their own result) and
+ * finally the job. Exit 0 when it succeeded, else 1.
  */
-async function follow(ctx: Context, start: Job): Promise<number> {
+async function follow(ctx: Context, start: Job, opts: { quiet?: boolean } = {}): Promise<number> {
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
   const timeoutS = ctx.int('timeout', { min: 1 }) ?? DEFAULT_WAIT_TIMEOUT_S;
@@ -77,7 +78,7 @@ async function follow(ctx: Context, start: Job): Promise<number> {
   let last = '';
   for (let poll = 0; ; poll++) {
     const current = jobLine(job);
-    if (current !== last) progress(current);
+    if (current !== last && !opts.quiet) progress(current);
     last = current;
     if (TERMINAL.has(job.status)) break;
     if (poll >= maxPolls || now() >= deadline) {
@@ -284,7 +285,8 @@ export const opsCommands: Command[] = [
       const accepted = project
         ? await ctx.call('pruneProject', { params: { id: project }, body })
         : await ctx.call('pruneNode', { params: { id: node! }, body });
-      const code = await follow(ctx, accepted.job);
+      // The result lines below say everything; no job progress lines (task 262).
+      const code = await follow(ctx, accepted.job, { quiet: true });
       if (ctx.json || code !== 0) return code;
       const job = await ctx.call('getJob', { params: { id: accepted.job.id } });
       const r = (job.result ?? {}) as {

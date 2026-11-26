@@ -138,7 +138,8 @@ export class DockerActionService {
         actor,
         ...(found?.project_id ? { project_id: found.project_id } : {}),
         node_id: node.id,
-        summary: `${req.action.replace('.', ' ')} ${req.target} on ${node.name}`,
+        // The readable name, as `vibem container ls` shows it (task 262); never a 64-hex id.
+        summary: `${req.action.replace('.', ' ')} ${/^(sha256:)?[0-9a-f]{64}$/i.test(name) ? shortId(name) : name} on ${node.name}`,
         data: { node_id: node.id, action: req.action, target, name, force: req.force === true },
       });
     }

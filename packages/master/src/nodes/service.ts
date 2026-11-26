@@ -151,6 +151,9 @@ export interface NodeMcpCheckResult {
   error: string | null;
 }
 
+/** First protocol with `inventory.request` (task 262). */
+export const INVENTORY_REQUEST_PROTOCOL = 10;
+
 export class NodeService {
   private readonly now: () => number;
   private readonly connections = new Map<string, Connection>();
@@ -207,6 +210,26 @@ export class NodeService {
         ? { ...last.inventory, containers: last.inventory.containers.map((c) => this.flag(node.id, c)) }
         : null,
     };
+  }
+
+  /**
+   * Asks a connected node of protocol ≥ 10 for a fresh inventory and waits until it arrived (task 262). Returns false
+   * (the last report stays) when the node is offline, older, or does not answer within `timeoutMs`.
+   */
+  async refreshInventory(ref: string, timeoutMs = 15_000): Promise<boolean> {
+    const node = this.load(ref);
+    try {
+      const res = await this.request<NodeCommandResultMessage>(
+        node.id,
+        INVENTORY_REQUEST_PROTOCOL,
+        'inventory refresh',
+        timeoutMs,
+        (request_id) => ({ type: 'inventory.request', request_id }),
+      );
+      return res.ok;
+    } catch {
+      return false;
+    }
   }
 
   /** The container with the master's orphan flag (a node-sent `orphan` is never trusted). */
