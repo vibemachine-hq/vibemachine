@@ -11,6 +11,8 @@ import { selectMode } from '../runs/mode.js';
 import { RunService } from '../runs/service.js';
 import { SecretVault } from '../secrets/vault.js';
 import { TaskService } from '../tasks/index.js';
+import { BudgetMonitor } from '../usage/budget.js';
+import { UsageService } from '../usage/service.js';
 import { Scheduler, streakMs, type SchedulerOptions } from './service.js';
 
 let mdb: MasterDatabase;
@@ -176,6 +178,38 @@ describe('Scheduler (task 48)', () => {
     project('warm');
     const s = scheduler({ cooldownUntil: (p) => (p.id === cold.id ? now + HOUR : null) });
     expect((await s.tick()).started.map((x) => x.project)).toEqual(['warm']);
+  });
+
+  it('a daily budget breach stops the run and holds the project; the others keep running (task 55)', async () => {
+    node('pi', 5);
+    const shop = project('shop');
+    project('blog');
+    mdb.repos.projects.update(shop.id, { config_overrides: { budget: { daily_usd: 3 } } } as never);
+    const budget = new BudgetMonitor({
+      repos: mdb.repos,
+      stopRun: (run, reason) => runs.stop(run, 'system', reason),
+      now: () => now,
+    });
+    const usage = new UsageService({ repos: mdb.repos, afterRecord: (run) => budget.check(run), now: () => now });
+    const s = scheduler({ cooldownUntil: (p) => budget.holdUntil(p) });
+    expect((await s.tick()).started.map((x) => x.project).sort()).toEqual(['blog', 'shop']);
+    const run = mdb.repos.runs.list({ project_id: shop.id })[0] as Run;
+    usage.record(run, new Date(now).toISOString(), { usage: { input: 1, output: 1, cost_usd: 3.2 } as never });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({
+      status: 'stopped',
+      reason: 'budget: shop spent $3.20 in 24 h, budget.daily_usd $3.00',
+    });
+    expect(mdb.repos.inbox.list({ project_id: shop.id }).map((i) => i.type)).toEqual(['limit']);
+    expect(budget.holdMessage(mdb.repos.projects.get(shop.id)!)).toMatch(
+      /^daily budget reached: shop spent \$3\.20 of \$3\.00 in 24 h; held until 20\d\d-.*continue/,
+    );
+    endRun('blog');
+    // Held: only blog starts again; after the rolling window shop runs again.
+    expect((await s.tick()).started.map((x) => x.project)).toEqual(['blog']);
+    endRun('blog');
+    now += 24 * HOUR + 2 * 60_000;
+    expect((await s.tick()).started.map((x) => x.project).sort()).toEqual(['blog', 'shop']);
   });
 
   it('a project that cannot be placed is reported once per reason, not on every tick', async () => {

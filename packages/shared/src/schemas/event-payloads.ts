@@ -168,6 +168,20 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('project.done', ProjectStatusChange))
   // Stall detection (task 49): cooldown end, the blocked inbox item and the runs without progress.
   .define(v1('project.stalled', loose({ until: z.string(), item_id: Ulid.nullable(), runs: z.array(Ulid) })))
+  // Budget limits (task 55): a run stopped at budget.per_run_usd, or a daily budget (project / global cap) reached.
+  .define(
+    v1(
+      'budget.exceeded',
+      loose({
+        scope: z.enum(['run', 'project', 'global']),
+        spent_usd: z.number(),
+        limit_usd: z.number(),
+        until: z.string().optional(),
+        run_id: Ulid.optional(),
+        item_id: Ulid.nullable(),
+      }),
+    ),
+  )
   .define(v1('milestone.created', loose({ milestone: Milestone })))
   .define(v1('milestone.checked', loose({ id: Ulid, passed: z.boolean(), note: z.string().nullable() })))
   .define(v1('milestone.done', MilestoneFlip))

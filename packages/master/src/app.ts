@@ -110,7 +110,7 @@ import {
   packageSyncRunner,
 } from './packages/service.js';
 import { registerRunRoutes, registerUsageRoutes } from './api/runs.js';
-import { UsageService } from './usage/index.js';
+import { BudgetMonitor, UsageService } from './usage/index.js';
 import { registerMcpRoutes } from './api/mcp.js';
 import { MCP_INSTALL_JOB, McpService, mcpInstallRunner, seedMcpCatalog } from './mcp/index.js';
 import { MemoryTranscriptStore, TranscriptService, type TranscriptStore } from './transcripts/index.js';
@@ -362,8 +362,27 @@ export async function buildApp({
       })
     : undefined;
   // Usage per run, project and account (task 157); the account's rolling windows too (task 50).
+  // Budget limits (task 55): per-run and daily budgets checked after every usage event and before scheduling; the
+  // inbox and the run service it needs are created further down.
+  const budgetMonitor = db
+    ? new BudgetMonitor({
+        repos: db.repos,
+        ...(bus ? { events: bus } : {}),
+        stopRun: async (run, reason) => {
+          if (!runService) return;
+          await runService.stop(run, 'system', reason);
+        },
+        now,
+        log: (msg, data) => app.log.warn(data ?? {}, msg),
+      })
+    : undefined;
   const usageService = db
-    ? new UsageService({ repos: db.repos, ...(accountService ? { accounts: accountService } : {}), now })
+    ? new UsageService({
+        repos: db.repos,
+        ...(accountService ? { accounts: accountService } : {}),
+        ...(budgetMonitor ? { afterRecord: (run: Run) => budgetMonitor.check(run) } : {}),
+        now,
+      })
     : undefined;
   const transcriptService = db
     ? new TranscriptService({
@@ -520,6 +539,7 @@ export async function buildApp({
         ...(limitPolicy
           ? { limitFallback: (project: Project, provider: Provider) => limitPolicy.fallbackAllowed(project, provider) }
           : {}),
+        ...(budgetMonitor ? { budgetHold: (project: Project) => budgetMonitor.holdMessage(project) } : {}),
       })
     : undefined;
   // Runs on nodes (task 268): run.start/run.stop, run.status/run.exit reports, run token in the session env.
@@ -570,7 +590,16 @@ export async function buildApp({
         selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
       now,
       log: (msg, data) => app.log.info(data ?? {}, msg),
-      ...(stallMonitor ? { cooldownUntil: (project: Project) => stallMonitor.cooldownUntil(project) } : {}),
+      // Stall cooldown (task 49) and budget hold (task 55): the later end wins.
+      ...(stallMonitor || budgetMonitor
+        ? {
+            cooldownUntil: (project: Project) => {
+              const ends = [stallMonitor?.cooldownUntil(project) ?? null, budgetMonitor?.holdUntil(project) ?? null];
+              const set = ends.filter((e): e is number => e !== null);
+              return set.length > 0 ? Math.max(...set) : null;
+            },
+          }
+        : {}),
       ...(nodeService ? { hasNodes: () => nodeService.connectedNodes().length > 0 } : {}),
     });
     scheduler = sched;

@@ -16,6 +16,8 @@ export interface UsageServiceOptions {
   repos: Pick<Repositories, 'usage' | 'runs' | 'projects' | 'accounts'>;
   /** Rolling usage windows of the run's account (task 50). */
   accounts?: Pick<AccountService, 'recordUsage'>;
+  /** Called after a usage event was added to the run (budget checks, task 55); errors are ignored. */
+  afterRecord?: (run: Run) => void;
   now?: () => number;
 }
 
@@ -73,6 +75,11 @@ export class UsageService {
       ...(prev.window_ids ? { window_ids: prev.window_ids } : {}),
     };
     this.opts.repos.runs.update(run.id, { usage: next });
+    try {
+      this.opts.afterRecord?.(run);
+    } catch {
+      // A failing budget check must not lose usage.
+    }
   }
 
   report(q: UsageQuery): UsageReport {

@@ -63,6 +63,8 @@ export interface RunServiceOptions {
   selectMode?: (project: Project, config: Config) => ModeChoice;
   /** Fallback beyond `on_limit: fallback` (task 50, LimitPolicy.fallbackAllowed). */
   limitFallback?: (project: Project, provider: Provider) => boolean;
+  /** Daily-budget hold of the project (task 55, BudgetMonitor.holdMessage): a message refuses the start (409). */
+  budgetHold?: (project: Project) => string | null;
   /** Share of the project's daily budget spent today, 0–100 (model policy input; null = no budget). */
   budgetPct?: (project: Project, config: Config) => number | null;
   /** Called after a run ended (outside the transaction; task 54: summaries and handoffs). Errors are logged. */
@@ -173,6 +175,8 @@ export class RunService {
     if (project.status !== 'active') {
       throw HttpError.conflict(`project ${project.slug} is ${project.status}; resume it before starting runs`);
     }
+    const hold = this.opts.budgetHold?.(project) ?? null;
+    if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
     const config = resolveConfig({
       global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,
@@ -280,11 +284,12 @@ export class RunService {
 
   /**
    * `POST /runs/:id/stop`: a queued run (or one whose node cannot be reached) ends `stopped` at once; an active run is
-   * stopped by its node, which reports the exit (the run keeps its status until then; `reason` records the request).
+   * stopped by its node, which reports the exit (the run keeps its status until then; `reason` records the request,
+   * `why` replaces the default "stopped by <actor>", e.g. for budget stops).
    */
-  async stop(run: Run, actor: string): Promise<Run> {
+  async stop(run: Run, actor: string, why?: string): Promise<Run> {
     if (ENDED_RUN_STATUSES.has(run.status)) throw HttpError.conflict(`run ${run.id} already ended (${run.status})`);
-    const reason = `stopped by ${actor}`;
+    const reason = why ?? `stopped by ${actor}`;
     if (run.status === 'queued' || !this.dispatcher) return this.end(run, 'stopped', reason, actor);
     const delivered = await this.dispatcher.stop(run, reason).catch(() => false);
     if (!delivered) return this.end(run, 'stopped', `${reason} (node unreachable)`, actor);

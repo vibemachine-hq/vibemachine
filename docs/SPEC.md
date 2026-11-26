@@ -576,6 +576,16 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   configured); answering `fallback` lets runs use the fallback provider until that reset. Accounts are tried in
   `limits.account_order` (names), then priority, then name. Account `usage_windows` (`five_hour`, `weekly`) add every
   usage event and count ended runs; a window restarts at the first usage after it elapsed.
+- Budgets (task 55, `packages/master/src/usage/budget.ts`), checked after every recorded usage event and before the
+  scheduler starts a project: a run whose cost reaches the project's effective `budget.per_run_usd` is stopped (reason
+  `budget: …`) with one non-blocking `limit` item; the next run has a fresh budget. `budget.daily_usd` of the project's
+  effective config is checked against the project's spend over the last 24 h, and the **global layer's**
+  `budget.daily_usd` against the spend of all projects together (cluster cap). When reached: the active runs of the
+  project (all projects for the cap) are stopped, event `budget.exceeded`, one `limit` item per hold (options `wait`,
+  default, and `continue`), and the scheduler skips the project until the rolling 24 h spend falls below the budget
+  (the hold end is the time the oldest spend leaves the window). Answering `continue` allows runs for 24 h; dismissing
+  the item lifts that hold (more spend that moves the hold end is a new hold); raising/removing the budget ends it.
+  A manual `vibem run start` during a hold gets 409 `{reason: budget_exceeded}` with the hold end.
 
 ### 6.5 Git and merge
 - One active run per project (v1). Manual chats while a run is active work on `vibem/chat-<id>` branches.
