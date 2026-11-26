@@ -153,10 +153,11 @@ export class Scheduler {
 
   private async pass(): Promise<SchedulerPass> {
     const result: SchedulerPass = { started: [], refused: [], yielded: [] };
+    // Cheap exits first: a pass runs after every task/inbox event, so it must not even resolve the config when it
+    // cannot start anything (task 310).
+    if (this.opts.hasNodes && !this.opts.hasNodes()) return { ...result, skipped: 'no_nodes' };
     const global = this.globalConfig();
     if (global.cluster.scheduler === 'off') return { ...result, skipped: 'off' };
-    // Cheap exits first: a pass runs after every task/inbox event, so it must not scan projects when it cannot start.
-    if (this.opts.hasNodes && !this.opts.hasNodes()) return { ...result, skipped: 'no_nodes' };
     const { repos } = this.opts;
     const active = ACTIVE_STATUSES.flatMap((status) => repos.runs.list({ status })).filter((r) =>
       WORK_MODES.has(r.mode),
