@@ -157,24 +157,19 @@ describe('NodeRunDispatcher', () => {
 
   it('needs: config tools.require plus the tools of enabled browser MCPs of the mode (task 288)', async () => {
     seedMcpCatalog(mdb.repos);
-    await dispatcher.start(mkRun()); // dev: context7 + gitea need no node tool
+    await dispatcher.start(mkRun()); // dev: context7 needs no node tool
     expect(sent[0]!.run.needs).toBeUndefined();
-    // context7 (npm, task 257) and gitea (a release binary, task 291) are installed on the node.
+    // context7 (npm, task 257) is installed on the node; gitea only with a gitea provider (task 327, see below).
     expect(sent[0]!.run.mcp_installs).toEqual([
       {
         name: 'context7',
         command: 'context7-mcp',
         install: { kind: 'npx', package: '@upstash/context7-mcp', version: '4.8.0' },
       },
-      {
-        name: 'gitea',
-        command: 'gitea-mcp',
-        install: expect.objectContaining({ kind: 'binary', version: '1.13.0', member: 'gitea-mcp' }),
-      },
     ]);
     await dispatcher.start(mkRun({ mode: 'test' } as never)); // test: playwright MCP → Chromium of playwright
     expect(sent[1]!.run.needs).toEqual(['playwright']);
-    expect(sent[1]!.run.mcp_installs?.map((m) => m.name)).toEqual(['playwright', 'gitea']);
+    expect(sent[1]!.run.mcp_installs?.map((m) => m.name)).toEqual(['playwright']);
     mdb.repos.projects.update(project.id, {
       config_overrides: { tools: { require: ['codex', 'claude'] }, mcp: { dev: ['chrome-devtools'] } },
     } as never);
@@ -191,13 +186,8 @@ describe('NodeRunDispatcher', () => {
     seedMcpCatalog(mdb.repos);
     await dispatcher.start(mkRun());
     const servers = sent[0]!.run.mcp_servers!;
-    expect(servers.map((s) => s.name)).toEqual(['context7', 'gitea']);
-    expect(servers[1]).toMatchObject({
-      transport: 'stdio',
-      command: 'gitea-mcp',
-      env: { GITEA_HOST: '${VIBEM_GITEA_URL}', GITEA_ACCESS_TOKEN: '${VIBEM_GIT_TOKEN}' },
-      tool_allowlist: [],
-    });
+    // No gitea provider here: the gitea MCP server (it needs VIBEM_GITEA_URL) is left out (task 327).
+    expect(servers.map((s) => s.name)).toEqual(['context7']);
     await dispatcher.start(mkRun({ mode: 'test' } as never));
     expect(sent[1]!.run.mcp_servers?.map((s) => s.name)).toContain('playwright');
     mdb.repos.projects.update(project.id, { config_overrides: { mcp: { dev: [] } } } as never);
@@ -331,9 +321,17 @@ describe('NodeRunDispatcher git (task 269)', () => {
     await git.createRepo({ name: 'alpha-workspace' } as never);
     const remote = git.repos.get('alpha-workspace')!.cloneUrl;
     mdb.repos.repos.update(mdb.repos.repos.list(project.id)[0]!.id, { remote });
+    seedMcpCatalog(mdb.repos);
+    const started: NodeRunStartMessage['run'][] = [];
     const d = new NodeRunDispatcher({
       repos: mdb.repos,
-      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      nodes: {
+        startRun: (_node, r) => {
+          started.push(r);
+          return Promise.resolve();
+        },
+        stopRun: () => Promise.resolve(true),
+      },
       runs,
       tokens,
       events,
@@ -345,6 +343,13 @@ describe('NodeRunDispatcher git (task 269)', () => {
     expect(d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId }).VIBEM_GITEA_URL).toBe(
       new URL(remote).origin,
     );
+    // With a gitea provider the gitea MCP server is part of the run, its references kept.
+    expect(started[0]!.mcp_servers?.find((s) => s.name === 'gitea')).toMatchObject({
+      transport: 'stdio',
+      command: 'gitea-mcp',
+      env: { GITEA_HOST: '${VIBEM_GITEA_URL}', GITEA_ACCESS_TOKEN: '${VIBEM_GIT_TOKEN}' },
+      tool_allowlist: [],
+    });
   });
 
   it('issues a project-scoped git token for the session env, records pushed branches and commits at exit', async () => {

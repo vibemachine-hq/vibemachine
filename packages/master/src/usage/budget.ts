@@ -22,6 +22,7 @@ import {
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import type { EventEnvelope } from '@vibem/shared';
 
 export const BUDGET_EVENT = 'budget.exceeded';
 const DAY_MS = 24 * 3_600_000;
@@ -196,6 +197,20 @@ export class BudgetMonitor {
         });
       }
     }
+  }
+
+  /**
+   * Bus listener (task 327): a `config.changed` touching `budget.*` lifts holds that no longer apply right away —
+   * not only on the next scheduler pass or run start (with the scheduler off they stayed open until then).
+   */
+  onEvent(event: Pick<EventEnvelope, 'type' | 'project_id' | 'data'>): void {
+    if (event.type !== 'config.changed') return;
+    const paths = ((event.data as { paths?: unknown } | null)?.paths ?? []) as unknown[];
+    if (!paths.some((p) => typeof p === 'string' && (p === 'budget' || p.startsWith('budget.')))) return;
+    const projects = event.project_id
+      ? [this.opts.repos.projects.get(event.project_id)].filter((p) => p !== undefined)
+      : this.opts.repos.projects.list();
+    for (const project of projects) this.liftEnded(project, this.breaches(project));
   }
 
   /** Why the project may not start a run now (a daily budget hold), or null (RunService.start → 409). */

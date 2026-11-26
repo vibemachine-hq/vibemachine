@@ -445,10 +445,14 @@ export class NodeRunDispatcher implements RunDispatcher {
 
   /** Enabled MCP entries of the run's mode it may use (provider, project scope). */
   private mcpServers(run: Run, projectId: string, mcp: readonly string[]): McpServer[] {
-    return [...new Set(mcp)]
-      .map((name) => this.opts.repos.mcpCatalog?.get(name))
-      .filter((e): e is McpServer => !!e && e.enabled && e.providers.includes(run.provider))
-      .filter((e) => e.scope !== 'project' || e.project_id === projectId);
+    return (
+      [...new Set(mcp)]
+        .map((name) => this.opts.repos.mcpCatalog?.get(name))
+        .filter((e): e is McpServer => !!e && e.enabled && e.providers.includes(run.provider))
+        .filter((e) => e.scope !== 'project' || e.project_id === projectId)
+        // Servers that need the Gitea URL only exist for runs on a gitea provider (task 327: not on builtin/none).
+        .filter((e) => this.opts.git?.name === 'gitea' || !needsGiteaUrl(e))
+    );
   }
 
   /** Inputs of the run's prompt from the stores, assembled by {@link assembleContext} (SPEC §6.3, task 46). */
@@ -487,6 +491,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     });
     return { ...assembled, task };
   }
+}
+
+/** Whether a catalog entry's env references `${VIBEM_GITEA_URL}` (only set with a gitea provider). */
+function needsGiteaUrl(e: McpServer): boolean {
+  return Object.values(e.env ?? {}).some((v) => typeof v === 'string' && v.includes('${VIBEM_GITEA_URL}'));
 }
 
 function parseUrl(remote: string): URL | null {

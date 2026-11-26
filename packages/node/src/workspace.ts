@@ -42,6 +42,34 @@ export interface GitRunner {
   run(args: readonly string[], opts?: { cwd?: string; env?: Readonly<Record<string, string>> }): Promise<string>;
 }
 
+/** The git subcommand of an argument list (`-c k=v` and other leading options skipped). */
+function subcommand(args: readonly string[]): string {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === '-c' || a === '-C' || a === '--git-dir' || a === '--work-tree') i++;
+    else if (!a.startsWith('-')) return a;
+  }
+  return '';
+}
+
+/**
+ * Error message of a failed git call (task 327): the subcommand, then stderr without ssh's `@@@` banner lines; a
+ * changed or unknown host key becomes one line `Host key verification failed for <host>`.
+ */
+export function gitFailure(args: readonly string[], stderr: string): string {
+  const head = `git ${subcommand(args)} failed`;
+  if (/Host key verification failed/i.test(stderr)) {
+    const host =
+      /Host key for (\S+) has changed/i.exec(stderr)?.[1] ?? /host key is known for (\S+)/i.exec(stderr)?.[1];
+    return `${head}: Host key verification failed${host ? ` for ${host}` : ''}`;
+  }
+  const lines = stderr
+    .split('\n')
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim() && !/^@+/.test(l.trim()));
+  return `${head}: ${lines.join('\n').trim()}`;
+}
+
 export const hostGit = (timeoutMs = 10 * 60_000): GitRunner => ({
   run: (args, opts = {}) =>
     new Promise((resolve, reject) => {
@@ -55,7 +83,7 @@ export const hostGit = (timeoutMs = 10 * 60_000): GitRunner => ({
           maxBuffer: 16 * 1024 * 1024,
         },
         (err, stdout, stderr) => {
-          if (err) reject(new GitError(`git ${args[0] ?? ''} failed: ${String(stderr || err.message).trim()}`));
+          if (err) reject(new GitError(gitFailure(args, String(stderr || err.message))));
           else resolve(stdout);
         },
       );

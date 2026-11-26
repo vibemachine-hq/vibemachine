@@ -531,6 +531,10 @@ export async function buildApp({
         log: (msg, data) => app.log.warn(data ?? {}, msg),
       })
     : undefined;
+  if (budgetMonitor && bus) {
+    const off = bus.subscribe((event) => budgetMonitor.onEvent(event));
+    app.addHook('onClose', async () => void off());
+  }
   const usageService = db
     ? new UsageService({
         repos: db.repos,

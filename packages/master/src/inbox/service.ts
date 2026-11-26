@@ -314,7 +314,7 @@ export class InboxService {
   private apply(item: InboxItem, answer: InboxAnswer, who: TaskActor, auto: boolean): InboxItem {
     const text = answer.text;
     let updated = this.repos.inbox.update(item.id, { status: auto ? 'expired' : 'answered', answer }) ?? item;
-    const shown = [answer.option, answer.text].filter(Boolean).join(': ');
+    const shown = answerSummary(item, answer);
     this.publish(
       'inbox.answered',
       updated,
@@ -356,7 +356,7 @@ export class InboxService {
     const system: TaskActor = { kind: 'controller', actor: who.actor };
     const confirms = answer.option === item.default_option && !answer.text;
     let updated = this.repos.inbox.update(item.id, { status: 'answered', answer }) ?? item;
-    const shown = [answer.option, answer.text].filter(Boolean).join(': ');
+    const shown = answerSummary(item, answer);
     this.publish('inbox.answered', updated, who.actor, `${item.title} → ${shown.slice(0, 200)} (review)`);
     const linked = item.task_ids.map((id) => this.repos.tasks.get(id)).filter((t) => t !== undefined);
     if (confirms) {
@@ -477,4 +477,10 @@ export class InboxService {
       .list({ status: 'open' })
       .some((i) => i.id !== exceptId && i.task_ids.includes(taskId) && (i.blocking || i.type === 'blocked'));
   }
+}
+
+/** `Label: text` of an answer for activity summaries: the option's label (its key only when unknown) (task 327). */
+export function answerSummary(item: Pick<InboxItem, 'options'>, answer: InboxAnswer): string {
+  const label = answer.option ? (item.options.find((o) => o.key === answer.option)?.label ?? answer.option) : null;
+  return [label, answer.text].filter(Boolean).join(': ');
 }

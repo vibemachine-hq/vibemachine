@@ -173,6 +173,22 @@ describe('BudgetMonitor (task 55)', () => {
     expect(budgetItems().map((i) => i.status)).toEqual(['resolved']);
   });
 
+  it('a budget change lifts the hold item at once, without a scheduler pass (task 327)', () => {
+    setBudget({ daily_usd: 0.002 }, shop);
+    spend(running(shop), 0.003);
+    expect(budgetItems().map((i) => i.status)).toEqual(['open']);
+    setBudget({ daily_usd: null }, shop);
+    // Changes of other keys do not touch budget items.
+    monitor.onEvent({ type: 'config.changed', project_id: shop.id, data: { layer: 'project', paths: ['gates'] } });
+    expect(budgetItems().map((i) => i.status)).toEqual(['open']);
+    monitor.onEvent({
+      type: 'config.changed',
+      project_id: shop.id,
+      data: { layer: 'project', paths: ['budget.daily_usd'] },
+    });
+    expect(budgetItems().map((i) => i.status)).toEqual(['resolved']);
+  });
+
   it('the global layer daily_usd caps all projects together and stops every active run', () => {
     setBudget({ daily_usd: 4 });
     // The project overrides its own budget (higher); the global cap still applies to the sum.

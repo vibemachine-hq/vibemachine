@@ -11,6 +11,7 @@ import {
   credentialHelperScript,
   hostGit,
   nodeCredentials,
+  gitFailure,
   remoteProtocol,
   WorkspaceManager,
   type WorkspaceRepo,
@@ -608,5 +609,25 @@ describe('rule files (task 45)', () => {
     git(work, 'push', '--quiet', bare, 'main');
     const q = await prepare(bare, 'R5');
     expect(await readdir(q.dir)).not.toContain('AGENTS.md');
+  });
+});
+
+describe('git failure messages (task 327)', () => {
+  it('name the subcommand after -c options and shorten host key failures', () => {
+    expect(gitFailure(['-c', 'core.hooksPath=/dev/null', 'fetch', 'origin'], 'fatal: nope\n')).toBe(
+      'git fetch failed: fatal: nope',
+    );
+    const banner = [
+      '@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@',
+      '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @',
+      '@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@',
+      'IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!',
+      'Host key for [172.17.0.1]:3117 has changed and you have requested strict checking.',
+      'Host key verification failed.',
+      'fatal: Could not read from remote repository.',
+    ].join('\n');
+    expect(gitFailure(['-c', 'x=y', 'push', 'origin'], banner)).toBe(
+      'git push failed: Host key verification failed for [172.17.0.1]:3117',
+    );
   });
 });
