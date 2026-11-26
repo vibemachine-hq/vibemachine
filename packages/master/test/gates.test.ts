@@ -172,4 +172,16 @@ describe('gated actions (task 53)', () => {
     const after = (await call<InboxItem>('GET', `/inbox/${failing.id}`)).body;
     expect(after.thread.at(-1)?.text).toMatch(/^Gate action deploy failed: gate hook deploy answered HTTP 500/);
   });
+
+  // Task 312 (testing session 26): prompt_builder.<mode>.forbid network/sudo feed the run's network policy and
+  // non-root runs (task 309), so lifting them must be owner-only like network/run_as (task 306). Remove .fails when fixed.
+  it.fails('a project controller cannot lift runtime-mapped prompt_builder forbid values (task 312)', async () => {
+    const forbid = { prompt_builder: { dev: { forbid: ['network', 'sudo'] } } };
+    expect((await call('PATCH', '/projects/shop/config', forbid)).status).toBe(200);
+    expect((await call('PATCH', '/projects/shop/config', { network: { dev: { policy: 'full' } } }, ctl)).status).toBe(
+      403,
+    );
+    const lifted = await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { forbid: [] } } }, ctl);
+    expect(lifted.status).toBe(403);
+  });
 });
