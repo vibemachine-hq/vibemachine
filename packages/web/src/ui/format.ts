@@ -12,9 +12,9 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
   return `${Math.round(h / 24)} d ago`;
 }
 
-/** Clock time `14:05` in the browser's zone. */
+/** Clock time `14:05` in the browser's zone, always 24 h (a 12 h locale's `09:40 PM` overflows the time columns). */
 export function clock(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 }
 
 /** Full local date and time for tooltips, e.g. `26 Nov 2026, 21:04` (never a raw ISO string, task 347). */

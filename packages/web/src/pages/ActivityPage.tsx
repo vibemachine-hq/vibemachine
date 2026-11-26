@@ -8,7 +8,7 @@ import type { ActivityEvent, Project } from '@vibem/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
-import { actorLabel, clock, dayLabel, readableSummary } from '../ui/format.js';
+import { actorLabel, clock, dayLabel, fullTime, readableSummary } from '../ui/format.js';
 import { Card, CardHeader, Chip, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
 import { useProjectMap, useProjects } from '../ui/projects.js';
 
@@ -183,7 +183,7 @@ export function ActivityRow({
       data-danger={danger ? 'true' : undefined}
     >
       <div className="flex min-w-0 items-center gap-2 @3xl:shrink-0">
-        <time dateTime={ev.ts} title={ev.ts} className="w-11 shrink-0 font-mono text-[12px] text-tx3">
+        <time dateTime={ev.ts} title={fullTime(ev.ts)} className="w-11 shrink-0 font-mono text-[12px] text-tx3">
           {clock(ev.ts)}
         </time>
         <span aria-hidden className="size-2.5 shrink-0 rounded-[3px]" style={{ background: toneVar(tone) }} />

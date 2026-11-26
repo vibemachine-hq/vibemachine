@@ -83,15 +83,20 @@ export function ContainersPanel(props: { project: Project } | { nodeId: string }
             <span className="text-tx3" title={fullTime(all.receivedAt)}>{` · reported ${ago(all.receivedAt)}`}</span>
           ) : null}
         </p>
-        {pruneNode ? null : <span className="text-[12px] text-tx3 max-md:hidden">Pick a node to prune</span>}
-        <Button
-          kind="primary"
-          onClick={() => setPruning(true)}
-          disabled={!pruneNode}
-          title={pruneNode ? undefined : 'Pick a node first: the objects live on several nodes'}
-        >
-          Prune…
-        </Button>
+        {/* Nothing reported on any node → nothing to prune (task 73 review). */}
+        {nodes.length === 0 ? null : (
+          <>
+            {pruneNode ? null : <span className="text-[12px] text-tx3">Pick a node below to prune</span>}
+            <Button
+              kind="primary"
+              onClick={() => setPruning(true)}
+              disabled={!pruneNode}
+              title={pruneNode ? undefined : 'Pick a node first: the objects live on several nodes'}
+            >
+              Prune…
+            </Button>
+          </>
+        )}
       </div>
       {scope.project && nodes.length > 1 ? (
         <div className={`flex gap-1.5 overflow-x-auto pb-0.5 ${SCROLL_FADE}`} aria-label="Node filter">

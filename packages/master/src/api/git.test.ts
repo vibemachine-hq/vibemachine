@@ -85,7 +85,7 @@ describe('git provider info and remote test (task 324)', () => {
     expect((await call('POST', '/git/test', { remote: 'https://x.dev/r.git', credential: 'MISSING' })).status).toBe(
       404,
     );
-    expect((await call('POST', '/secrets', { name: 'VIBEM_DEPLOY_KEY_X', value: 'k' })).status).toBe(201);
+    expect((await call('POST', '/secrets', { name: 'VIBEM_DEPLOY_KEY_X', value: 'k' })).status).toBe(409); // system name (task 345)
     const key = await call('POST', '/git/test', { remote: 'https://x.dev/r.git', credential: 'VIBEM_DEPLOY_KEY_X' });
     expect(key.status).toBe(400);
     expect((await call('POST', '/git/test', { remote: 'https://x.dev/r.git' }, controller)).status).toBe(403);

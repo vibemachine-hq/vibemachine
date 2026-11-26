@@ -52,7 +52,8 @@ async function check(page: Page, w: Watch, info: TestInfo, name: string): Promis
   mkdirSync(dir, { recursive: true });
   // The shell scrolls inside #main; let it grow so the full-page screenshot shows the whole screen.
   await page.addStyleTag({
-    content: 'html,body,#root{height:auto!important;overflow:visible!important} #main{overflow:visible!important}',
+    content:
+      'html,body,#root{height:auto!important;min-height:100vh!important;overflow:visible!important} #main{overflow:visible!important}',
   });
   await page.screenshot({ path: join(dir, `${name}.png`), fullPage: true });
   expect(w.problems, `${name}: errors`).toEqual([]);

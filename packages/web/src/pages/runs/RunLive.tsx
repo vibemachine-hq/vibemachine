@@ -75,7 +75,7 @@ export function RunLive({
           {!running ? (
             <Note>{`The run is ${run.status}; the monitor starts when it runs.`}</Note>
           ) : monitor.error ? (
-            <Note tone="red">{errorMessage(monitor.error)}</Note>
+            <Note tone="red">{`Monitor unavailable: ${errorMessage(monitor.error)}`}</Note>
           ) : !monitor.data ? (
             <Note>Loading…</Note>
           ) : (
@@ -156,7 +156,7 @@ function ControlBar({ run, project }: { run: Run; project: Project }) {
         </span>
         <span className="mx-1 h-6 w-px bg-bd max-md:hidden" aria-hidden="true" />
         <span className="flex items-center gap-2 text-[12px] text-tx2">
-          <span className="font-mono">
+          <span className="font-mono whitespace-nowrap">
             {lim.cpus || lim.memory_mb
               ? `${lim.cpus ?? '–'} CPU · ${lim.memory_mb ? `${lim.memory_mb} MB` : '–'}`
               : 'node default limits'}

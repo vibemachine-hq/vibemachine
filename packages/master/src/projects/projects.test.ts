@@ -201,7 +201,7 @@ describe('projects API (task 15)', () => {
     expect([...git.repos.keys()]).toEqual(['gen-workspace']); // own remote: nothing provisioned
     expect((await call('PATCH', `/projects/${project.id}/repos/lib`, { credential: 'NOPE' })).status).toBe(404);
     // A project's SSH deploy key is never sent as an http credential (task 344).
-    expect((await call('POST', '/secrets', { name: 'VIBEM_DEPLOY_KEY_X', value: 'k' })).status).toBe(201);
+    expect((await call('POST', '/secrets', { name: 'VIBEM_DEPLOY_KEY_X', value: 'k' })).status).toBe(409); // system name (task 345)
     const deploy = await call('PATCH', `/projects/${project.id}/repos/lib`, { credential: 'VIBEM_DEPLOY_KEY_X' });
     expect(deploy.status).toBe(400);
     expect(JSON.stringify(deploy.body)).toContain('deploy key');
