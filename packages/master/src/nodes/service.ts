@@ -34,7 +34,9 @@ import {
   NodeDiskGcResult,
   NodeToolChange,
   NodeTools,
+  RunControlState,
   RunMonitorSnapshot,
+  type RunControlAction,
   type JsonObject,
   type NodeToolChangeRequest,
   effectiveNodeResources,
@@ -157,6 +159,10 @@ export interface NodeMcpCheckResult {
 export const INVENTORY_REQUEST_PROTOCOL = 10;
 /** First protocol with `packages.*` (Nix packages, task 297). */
 export const PACKAGES_PROTOCOL = 11;
+/** First protocol with `run.control` and `run.stop.kill` (task 184). */
+export const RUN_CONTROL_PROTOCOL = 12;
+/** A kill waits up to its grace period (≤ 120 s) inside the node. */
+export const RUN_CONTROL_TIMEOUT_MS = 150_000;
 /** A converge may bootstrap Nix and download large closures on a Pi. */
 export const PACKAGES_TIMEOUT_MS = 60 * 60_000;
 
@@ -581,15 +587,38 @@ export class NodeService {
   }
 
   /** `run.stop` on the run's node; false when the node is not connected or does not know the run. */
-  async stopRun(nodeId: string, runId: string, reason: string): Promise<boolean> {
+  async stopRun(nodeId: string, runId: string, reason: string, kill = false): Promise<boolean> {
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,
       RUNS_PROTOCOL,
       'runs',
       RUN_START_TIMEOUT_MS,
-      (request_id) => ({ type: 'run.stop', request_id, run_id: runId, reason }),
+      // Nodes before protocol 12 ignore `kill` (they interrupt with their grace period).
+      (request_id) => ({ type: 'run.stop', request_id, run_id: runId, reason, ...(kill ? { kill: true } : {}) }),
     );
     return res.ok;
+  }
+
+  /** `run.control` on the run's node (protocol 12, task 184); the node's new control state of the run. */
+  async runControl(nodeId: string, runId: string, control: RunControlAction): Promise<RunControlState> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      RUN_CONTROL_PROTOCOL,
+      'run control',
+      RUN_CONTROL_TIMEOUT_MS,
+      (request_id) => ({ type: 'run.control', request_id, run_id: runId, control }),
+    );
+    if (!res.ok && res.error?.code === 'unsupported') {
+      throw HttpError.conflict(res.error.message, { reason: 'node_unsupported' });
+    }
+    if (!res.ok) {
+      throw HttpError.conflict(res.error?.message ?? 'the node could not control the run', {
+        reason: res.error?.code ?? 'failed',
+      });
+    }
+    const parsed = RunControlState.safeParse(res.result);
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid run control state');
+    return parsed.data;
   }
 
   /** `run.monitor` on the run's node (protocol 6, task 183). */

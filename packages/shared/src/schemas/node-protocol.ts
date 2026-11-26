@@ -22,6 +22,7 @@ import { LINE_CONTROL_CHARS, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
 import { NodeInventory } from './inventory.js';
 import { Node, NodeHeartbeat } from './node.js';
 import { named } from './registry.js';
+import { RunControlAction } from './run.js';
 
 /** Heartbeat interval the master asks for (SPEC §3.3: every 10 s). */
 export const NODE_HEARTBEAT_INTERVAL_MS = 10_000;
@@ -519,8 +520,23 @@ export const NodeRunStopMessage = z.object({
   request_id: z.string().min(1).max(64),
   run_id: Ulid,
   reason: z.string().max(500),
+  /** Kill at once instead of interrupt + grace period (protocol 12, task 184). */
+  kill: z.boolean().optional(),
 });
 export type NodeRunStopMessage = z.infer<typeof NodeRunStopMessage>;
+
+/**
+ * Master → node (protocol 12, task 184): manual control of a running run — pause/resume, kill a process (group), stop
+ * a child container, live CPU/memory limits, time limit. Answered by `command.result` (`result`: the node's new
+ * control state for the run).
+ */
+export const NodeRunControlMessage = z.object({
+  type: z.literal('run.control'),
+  request_id: z.string().min(1).max(64),
+  run_id: Ulid,
+  control: RunControlAction,
+});
+export type NodeRunControlMessage = z.infer<typeof NodeRunControlMessage>;
 
 /** Node → master: the run's container is up (`running`). */
 export const NodeRunStatusMessage = z.object({
@@ -711,6 +727,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeRunMonitorMessage,
   NodeRunStartMessage,
   NodeRunStopMessage,
+  NodeRunControlMessage,
   NodeToolsListMessage,
   NodeToolsUpdateMessage,
   NodeToolsRollbackMessage,

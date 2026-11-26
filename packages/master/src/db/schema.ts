@@ -23,6 +23,7 @@ import {
 } from 'drizzle-orm/sqlite-core';
 import type {
   AccountNodeState,
+  RunControlState,
   RunResources,
   RunStamps,
   AccountKind,
@@ -260,6 +261,8 @@ export const runs = sqliteTable(
       .default(sql`'{}'`),
     /** Requests and limits (SPEC §4.7.1, task 212); null on runs from before. */
     resources: json<RunResources>('resources'),
+    /** Manual control state (SPEC §17.29, task 184); null = never controlled. */
+    control: json<RunControlState>('control'),
   },
   (t) => [
     index('runs_project_idx').on(t.project_id, t.created_at),

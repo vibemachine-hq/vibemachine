@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { InboxItem } from './inbox.js';
 import { named } from './registry.js';
 import { Task } from './task.js';
-import { Run } from './run.js';
+import { Run, RunControlAction, RunControlState } from './run.js';
 import { Ulid } from './common.js';
 import { Account, AccountState } from './account.js';
 import { Job } from './job.js';
@@ -222,6 +222,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   )
   // Post-run merge per repo (task 52): result {status: fast_forward|merged|up_to_date|conflict|missing|error, …};
   // run.merged with status branch_deleted = a conflicting branch merge_to now contains was deleted (task 300).
+  // Manual control of a running run (task 184): the action and the node's control state after it.
+  .define(v1('run.control', loose({ action: RunControlAction, state: RunControlState })))
   .define(v1('run.merged', RepoMerge))
   .define(v1('run.merge_conflict', RepoMerge))
   .define(v1('run.merge_failed', RepoMerge))

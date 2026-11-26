@@ -167,6 +167,7 @@ const run = {
     limits: { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 20 },
     requests: { cpus: 1, memory_mb: 2048, pids: 1024, disk_gb: 20 },
   },
+  control: { paused_at: null, max_run_minutes: 90, cpus: 1.5, memory_mb: 2048 },
 };
 
 const device = {

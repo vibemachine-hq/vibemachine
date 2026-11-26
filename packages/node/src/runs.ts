@@ -15,11 +15,14 @@ import {
   type NodeRunStartMessage,
   type NodeRunStatusMessage,
   type ProviderAdapter,
+  type RunControlAction,
+  type RunControlState,
   type Runtime,
   type RuntimeHandle,
 } from '@vibem/shared';
 import { stat } from 'node:fs/promises';
 import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
+import type { RunControl } from './docker/run-control.js';
 import type { GitCredentials, PreparedWorkspace, PrepareInput, WorkspaceRepo } from './workspace.js';
 
 export type RunStart = NodeRunStartMessage['run'];
@@ -107,6 +110,8 @@ export interface RunExecutorOptions {
   accountWaitMs?: number;
   /** Grace between SIGINT and kill on stop/timeout (default 10 s). */
   stopGraceMs?: number;
+  /** Manual control of running runs (task 184: pause, limits, kill, child containers); without it only time limits. */
+  control?: RunControl;
   now?: () => number;
   log?: (msg: string) => void;
 }
@@ -115,6 +120,12 @@ interface ActiveRun {
   handle?: RuntimeHandle;
   stopReason?: string;
   abort: AbortController;
+  /** When the session's container started (the time limit counts from here). */
+  startedAt?: number;
+  /** The time-limit timer (re-armed by `control` time_limit, task 184). */
+  timer?: NodeJS.Timeout;
+  /** Manual control state (task 184). */
+  control: RunControlState;
   /** Tool versions on the session's PATH (kept by tool updates, task 211). */
   tools?: Record<string, string>;
 }
@@ -232,26 +243,98 @@ export class RunExecutor {
     if (!this.opts.adapters[run.provider]) {
       return Promise.reject(new Error(`no ${run.provider} adapter on this node`));
     }
-    const entry: ActiveRun = { abort: new AbortController() };
+    const entry: ActiveRun = {
+      abort: new AbortController(),
+      control: { paused_at: null, max_run_minutes: null, cpus: null, memory_mb: null },
+    };
     this.active.set(run.id, entry);
     void this.execute(run, entry, this.channel);
     return Promise.resolve();
   }
 
-  /** Stops a run's session: before its container started the run is abandoned, else SIGINT then kill. */
-  stop(runId: string, reason: string): Promise<boolean> {
+  /**
+   * Stops a run's session: before its container started the run is abandoned, else SIGINT then kill after the grace
+   * period — or at once with `kill` (task 184). A paused run is resumed first so it can react.
+   */
+  async stop(runId: string, reason: string, kill = false): Promise<boolean> {
     const entry = this.active.get(runId);
-    if (!entry) return Promise.resolve(false);
+    if (!entry) return false;
     entry.stopReason ??= reason;
     entry.abort.abort();
-    if (entry.handle) void entry.handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
-    return Promise.resolve(true);
+    if (entry.control.paused_at && this.opts.control) {
+      await this.opts.control.resume(runId).catch(() => undefined);
+      entry.control.paused_at = null;
+    }
+    if (entry.handle) void entry.handle.stop(kill ? 0 : (this.opts.stopGraceMs ?? 10_000)).catch(() => undefined);
+    return true;
+  }
+
+  /**
+   * Manual control of a running run (SPEC §17.29, task 184); returns the run's control state. Errors (not running
+   * here, no such process/container, unsupported) are thrown for the master's `command.result`.
+   */
+  async control(runId: string, action: RunControlAction): Promise<RunControlState> {
+    const entry = this.active.get(runId);
+    if (!entry?.handle || entry.startedAt === undefined) throw new Error('the run is not running on this node');
+    if (entry.stopReason) throw new Error('the run is stopping');
+    const ctl = this.opts.control;
+    if (!ctl && action.action !== 'time_limit') throw new Error('this node cannot control runs');
+    const state = entry.control;
+    switch (action.action) {
+      case 'pause':
+        if (!state.paused_at) {
+          await ctl!.pause(runId);
+          state.paused_at = new Date(this.now()).toISOString();
+        }
+        break;
+      case 'resume':
+        if (state.paused_at) {
+          await ctl!.resume(runId);
+          state.paused_at = null;
+        }
+        break;
+      case 'kill':
+        await ctl!.kill(runId, action.pid, {
+          ...(action.group !== undefined ? { group: action.group } : {}),
+          ...(action.signal ? { signal: action.signal } : {}),
+          graceMs: (action.grace_s ?? 5) * 1000,
+        });
+        break;
+      case 'stop_container':
+        await ctl!.stopChild(runId, action.container);
+        break;
+      case 'limits':
+        await ctl!.update(runId, {
+          ...(action.cpus !== undefined ? { cpus: action.cpus } : {}),
+          ...(action.memory_mb !== undefined ? { memoryMb: action.memory_mb } : {}),
+        });
+        if (action.cpus !== undefined) state.cpus = action.cpus;
+        if (action.memory_mb !== undefined) state.memory_mb = action.memory_mb;
+        break;
+      case 'time_limit':
+        state.max_run_minutes = action.max_run_minutes;
+        this.arm(entry, action.max_run_minutes);
+        break;
+    }
+    return { ...state };
+  }
+
+  /** (Re-)arms the time limit: `minutes` after the container started; already past → stop now. */
+  private arm(entry: ActiveRun, minutes: number): void {
+    if (entry.timer) clearTimeout(entry.timer);
+    const handle = entry.handle;
+    if (!handle || entry.startedAt === undefined) return;
+    const left = Math.max(0, entry.startedAt + minutes * 60_000 - this.now());
+    entry.timer = setTimeout(() => {
+      entry.stopReason ??= `timed out after ${minutes} min`;
+      void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+    }, left);
+    entry.timer.unref?.();
   }
 
   private async execute(run: RunStart, entry: ActiveRun, channel: RunChannel): Promise<void> {
     const adapter = this.opts.adapters[run.provider]!;
     let lease: AccountLease | undefined;
-    let timer: NodeJS.Timeout | undefined;
     const tally: Tally = {};
     let ws: PreparedWorkspace | undefined;
     let credentials: GitCredentials | undefined;
@@ -435,11 +518,8 @@ export class RunExecutor {
       });
       // A stop that raced the start.
       if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
-      timer = setTimeout(() => {
-        entry.stopReason ??= `timed out after ${run.max_run_minutes} min`;
-        void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
-      }, run.max_run_minutes * 60_000);
-      timer.unref?.();
+      entry.startedAt = this.now();
+      this.arm(entry, run.max_run_minutes);
       for await (const line of handle.output()) {
         const events = adapter.parse(line);
         await channel.runEvent(run.id, line, events);
@@ -456,7 +536,7 @@ export class RunExecutor {
         : { ...exit, outcome: 'failed', reason: message.slice(0, 2000) };
       this.opts.log?.(`run ${run.id}: ${message}`);
     } finally {
-      if (timer) clearTimeout(timer);
+      if (entry.timer) clearTimeout(entry.timer);
       lease?.release();
       if (ws && this.opts.workspace.release) {
         await this.opts.workspace

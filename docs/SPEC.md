@@ -1173,7 +1173,17 @@ The owner can see **everything a run has started right now** and control it by h
   (other than the agent CLI) are flagged `background`. The master adds the last tool call and subagent (`Task`/`Agent`)
   calls from the transcript and preview links for ports in `preview.ports`: `GET /runs/:id/monitor`, `vibem run top`.
   Not yet: pushing snapshots as live events (the UI polls; M4), browser sessions (§14.1), open files and disk written
-  per process, manual control (tasks 247 and later).
+  per process.
+- Implemented (task 184, manual control): `POST /runs/:id/control` (owner + controllers) → node protocol 12
+  `run.control`; the node's `DockerRunControl` pauses/unpauses the run container (cgroup freezer), changes CPU/memory
+  live (`docker update`, memory = memory + swap, checked by the master against the node's per-run max), signals a
+  process or process group inside the container as the run user with one `docker exec` of a POSIX sh loop (TERM → wait
+  → KILL), stops + removes child containers labelled with the run (never others), and re-arms the run's time-limit
+  timer (from the start; already past → stop now). The run's `control {paused_at, max_run_minutes, cpus, memory_mb}`
+  is stored, every action is event `run.control {action, state}` (audit, activity). `POST /runs/:id/stop {kill: true}`
+  kills at once (`run.stop.kill`); a paused run is resumed before any stop. CLI: `vibem run
+  pause|resume|kill|stop-container|limit|time`, `vibem run stop --kill`. Not yet: steer messages into the session and
+  owner events in the transcript (task 316), close a browser session / attached terminal (M4/M5).
 
 ### 17.30 Node data directory: tools, accounts, configs (owner 2026-11-25)
 Each node has one **read-write data directory** (`VIBEM_NODE_DATA`, default `/var/lib/vibemachine/node`, a named

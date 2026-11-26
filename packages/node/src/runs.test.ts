@@ -16,6 +16,7 @@ import {
   type RunExecutorOptions,
   type RunStart,
 } from './runs.js';
+import type { RunControl } from './docker/run-control.js';
 import type { PrepareInput, PreparedWorkspace } from './workspace.js';
 
 const RUN = '01M8A0000000000000000000R1';
@@ -337,6 +338,95 @@ describe('RunExecutor', () => {
     await executor.stop(RUN, 'cleanup');
     const lonely = new RunExecutor({ adapters: {} } as unknown as RunExecutorOptions);
     await expect(lonely.start(run())).rejects.toThrow(/channel is not ready/);
+  });
+});
+
+describe('RunExecutor manual control (task 184)', () => {
+  let calls: string[];
+  let ex: RunExecutor;
+  let clock: number;
+  beforeEach(() => {
+    calls = [];
+    clock = Date.parse('2026-11-26T10:00:00.000Z');
+    const control: RunControl = {
+      pause: (id) => (calls.push(`pause ${id}`), Promise.resolve()),
+      resume: (id) => (calls.push(`resume ${id}`), Promise.resolve()),
+      update: (id, l) => (calls.push(`update ${id} ${JSON.stringify(l)}`), Promise.resolve()),
+      kill: (id, pid, o) => (calls.push(`kill ${id} ${pid} ${JSON.stringify(o)}`), Promise.resolve('exited' as const)),
+      stopChild: (id, c) => (calls.push(`stopChild ${id} ${c}`), Promise.resolve(c)),
+    };
+    ex = new RunExecutor({
+      runtime,
+      workspace: {
+        prepare: (input) =>
+          Promise.resolve({
+            sessionId: input.sessionId,
+            dir: '/w',
+            metaDir: '/m',
+            mounts: [],
+            user: '1000:1000',
+            repos: [],
+            env: {},
+          }),
+      },
+      dataDir: data,
+      locks,
+      adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
+      image: 'vibemachine-run:dev',
+      masterUrl: 'http://master:3100',
+      stopGraceMs: 10,
+      control,
+      now: () => clock,
+    });
+    ex.attach(channel);
+  });
+
+  const running = async () => {
+    runtime.script({ hang: true });
+    await ex.start(run({ provider: 'claude', model: 'claude-haiku-5-5' }));
+    await until(() => reports.some((r) => r.type === 'run.status'));
+  };
+
+  it('pause/resume (idempotent), limits, kill and child containers go to the runtime control; state is returned', async () => {
+    await running();
+    expect(await ex.control(RUN, { action: 'pause' })).toMatchObject({ paused_at: '2026-11-26T10:00:00.000Z' });
+    await ex.control(RUN, { action: 'pause' });
+    expect(await ex.control(RUN, { action: 'resume' })).toMatchObject({ paused_at: null });
+    expect(await ex.control(RUN, { action: 'limits', memory_mb: 2048 })).toEqual({
+      paused_at: null,
+      max_run_minutes: null,
+      cpus: null,
+      memory_mb: 2048,
+    });
+    await ex.control(RUN, { action: 'kill', pid: 42, group: true });
+    await ex.control(RUN, { action: 'stop_container', container: 'vibem-test-db' });
+    expect(calls).toEqual([
+      `pause ${RUN}`,
+      `resume ${RUN}`,
+      `update ${RUN} {"memoryMb":2048}`,
+      `kill ${RUN} 42 {"group":true,"graceMs":5000}`,
+      `stopChild ${RUN} vibem-test-db`,
+    ]);
+    await expect(ex.control('01M8A0000000000000000000XX', { action: 'pause' })).rejects.toThrow(/not running/);
+    await ex.stop(RUN, 'done');
+    await until(() => exitReport() !== undefined);
+  });
+
+  it('a shorter time limit already past stops the run at once with the timeout reason', async () => {
+    await running();
+    clock += 3 * 60_000;
+    expect(await ex.control(RUN, { action: 'time_limit', max_run_minutes: 2 })).toMatchObject({ max_run_minutes: 2 });
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()).toMatchObject({ outcome: 'stopped', reason: 'timed out after 2 min' });
+  });
+
+  it('stop of a paused run resumes it first; kill stops without the grace period', async () => {
+    await running();
+    await ex.control(RUN, { action: 'pause' });
+    expect(await ex.stop(RUN, 'killed by owner', true)).toBe(true);
+    expect(calls).toEqual([`pause ${RUN}`, `resume ${RUN}`]);
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()).toMatchObject({ outcome: 'stopped', reason: 'killed by owner' });
   });
 });
 

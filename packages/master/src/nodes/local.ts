@@ -21,6 +21,7 @@ import {
   type NodeAgentOptions,
   type NodeDataDir,
   type NixRunner,
+  type RunControl,
   type RunExecutorOptions,
   type ToolInstaller,
   type ToolRegistry,
@@ -59,6 +60,8 @@ export interface LocalNodeOptions {
   reapOrphans?: boolean;
   /** Run sessions (tests): runtime and workspace of the executor (task 268). */
   runtime?: Runtime;
+  /** Manual run control (tests: a fake; default: Docker's when the runtime is Docker, task 184). */
+  runControl?: RunControl;
   workspace?: RunExecutorOptions['workspace'];
   /** Run image inspection for version stamps (tests); default: the local Docker engine. */
   imageInfo?: RunExecutorOptions['imageInfo'];
@@ -109,6 +112,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     ...(opts.tunnel ? { tunnel: opts.tunnel } : {}),
     ...(opts.containerLogs ? { containerLogs: opts.containerLogs } : {}),
     ...(opts.runtime ? { runtime: opts.runtime } : {}),
+    ...(opts.runControl ? { runControl: opts.runControl } : {}),
     ...(opts.workspace ? { workspace: opts.workspace } : {}),
     ...(opts.imageInfo ? { imageInfo: opts.imageInfo } : {}),
     ...(opts.toolRegistry ? { toolRegistry: opts.toolRegistry } : {}),

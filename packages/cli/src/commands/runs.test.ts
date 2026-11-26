@@ -66,3 +66,53 @@ describe('run stop and show helpers (task 275)', () => {
     expect(shortDigest(`sha256:${'cd34'.repeat(16)}`)).toBe('sha256:cd34cd34cd34');
   });
 });
+
+describe('run control commands (task 184)', () => {
+  it('send the control action, print the control state; usage errors for bad input', async () => {
+    const { main } = await import('../index.js');
+    const { fakeIO } = await import('../../test/io.js');
+    const calls: { method: string; url: string; body: unknown }[] = [];
+    const run = {
+      id: 'R1',
+      status: 'running',
+      control: { paused_at: '2026-11-26T10:00:00.000Z', max_run_minutes: 90, cpus: 1.5, memory_mb: 2048 },
+    };
+    const fetch = (url: string, init: { method?: string; body?: string }) => {
+      calls.push({ method: init.method ?? 'GET', url, body: init.body ? JSON.parse(init.body) : undefined });
+      return Promise.resolve({
+        status: 200,
+        ok: true,
+        statusText: 'OK',
+        text: () => Promise.resolve(JSON.stringify(run)),
+      });
+    };
+    const vibem = async (...argv: string[]) => {
+      const io = fakeIO({ env: { VIBEM_API: 'http://m', VIBEM_TOKEN: 't' }, fetch: fetch as never });
+      return { code: await main(argv, io), out: io.stdout, err: io.stderr };
+    };
+    expect(await vibem('run', 'pause', 'R1')).toMatchObject({
+      code: 0,
+      out: ['R1 paused since 2026-11-26T10:00:00.000Z, time limit 90 min, 1.5 CPUs, 2048 MB'],
+    });
+    await vibem('run', 'resume', 'R1');
+    await vibem('run', 'kill', 'R1', '42', '--group', '--signal', 'sigkill');
+    await vibem('run', 'limit', 'R1', '--cpus', '1.5', '--memory', '2048');
+    await vibem('run', 'time', 'R1', '90');
+    await vibem('run', 'stop-container', 'R1', 'vibem-test-db');
+    await vibem('run', 'stop', 'R1', '--kill');
+    expect(calls.map((c) => [c.method, c.url.replace('http://m/api/v1', ''), c.body])).toEqual([
+      ['POST', '/runs/R1/control', { action: 'pause' }],
+      ['POST', '/runs/R1/control', { action: 'resume' }],
+      ['POST', '/runs/R1/control', { action: 'kill', pid: 42, group: true, signal: 'KILL' }],
+      ['POST', '/runs/R1/control', { action: 'limits', cpus: 1.5, memory_mb: 2048 }],
+      ['POST', '/runs/R1/control', { action: 'time_limit', max_run_minutes: 90 }],
+      ['POST', '/runs/R1/control', { action: 'stop_container', container: 'vibem-test-db' }],
+      ['POST', '/runs/R1/stop', { kill: true }],
+    ]);
+    expect((await vibem('run', 'limit', 'R1')).code).toBe(2);
+    expect((await vibem('run', 'kill', 'R1', '1')).code).toBe(2);
+    expect((await vibem('run', 'kill', 'R1', '7', '--signal', 'HUP')).code).toBe(2);
+    expect((await vibem('run', 'time', 'R1', '0')).code).toBe(2);
+    expect(calls).toHaveLength(7);
+  });
+});

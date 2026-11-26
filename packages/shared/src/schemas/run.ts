@@ -142,6 +142,59 @@ const ResourceAmounts = z.object({
 export const RunResources = named('RunResources', z.object({ limits: ResourceAmounts, requests: ResourceAmounts }));
 export type RunResources = z.infer<typeof RunResources>;
 
+/**
+ * Manual control state of a running run (SPEC §17.29, task 184): paused since, and the live limits / time limit the
+ * owner or a controller changed (null = as started).
+ */
+export const RunControlState = named(
+  'RunControlState',
+  z.object({
+    paused_at: Timestamp.nullable(),
+    max_run_minutes: z.int().positive().nullable(),
+    cpus: z.number().positive().nullable(),
+    memory_mb: z.int().positive().nullable(),
+  }),
+);
+export type RunControlState = z.infer<typeof RunControlState>;
+
+/** A manual control action (task 184): `POST /runs/:id/control`, node message `run.control`. */
+export const RunControlAction = named(
+  'RunControlAction',
+  z.discriminatedUnion('action', [
+    z.object({ action: z.literal('pause') }),
+    z.object({ action: z.literal('resume') }),
+    /** SIGTERM (then SIGKILL after `grace_s`, default 5) to a process of the run, or its whole process group. */
+    z.object({
+      action: z.literal('kill'),
+      pid: z.int().min(2),
+      group: z.boolean().optional(),
+      signal: z.enum(['TERM', 'KILL', 'INT']).optional(),
+      grace_s: z.int().min(0).max(120).optional(),
+    }),
+    /** Stop and remove a child container the run started (test stacks, §17.28). */
+    z.object({ action: z.literal('stop_container'), container: z.string().min(1).max(128) }),
+    /** Live CPU/memory limits within the node's per-run maximum. */
+    z.object({
+      action: z.literal('limits'),
+      cpus: z.number().positive().max(256).optional(),
+      memory_mb: z.int().min(64).max(1_048_576).optional(),
+    }),
+    /** New time limit, counted from the run's start (shorter than the time it already ran → it stops now). */
+    z.object({
+      action: z.literal('time_limit'),
+      max_run_minutes: z
+        .int()
+        .min(1)
+        .max(7 * 24 * 60),
+    }),
+  ]),
+);
+export type RunControlAction = z.infer<typeof RunControlAction>;
+
+/** `POST /runs/:id/stop` body (task 184): `kill` = at once instead of interrupt + grace period. */
+export const RunStopRequest = named('RunStopRequest', z.object({ kill: z.boolean().optional() }));
+export type RunStopRequest = z.infer<typeof RunStopRequest>;
+
 export const Run = named(
   'Run',
   z.object({
@@ -176,6 +229,8 @@ export const Run = named(
     stamps: RunStamps,
     /** Requests and limits at creation; null for runs from before task 212. */
     resources: RunResources.nullable(),
+    /** Manual control (pause, live limits, time limit; task 184); null = never controlled. */
+    control: RunControlState.nullable(),
   }),
   'One agent session in a container (SPEC §4.6)',
 );

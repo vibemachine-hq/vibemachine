@@ -20,6 +20,8 @@ import {
   type NodePackageProfileSpec,
   type NodeRunExitMessage,
   type NodeRunStartMessage,
+  type RunControlAction,
+  type RunControlState,
   type NodeRunStatusMessage,
   type NodeSecretsResultMessage,
   type NodeToMasterMessage,
@@ -142,7 +144,9 @@ export interface NodeAgentOptions {
    */
   runs?: {
     start(run: NodeRunStartMessage['run']): Promise<void>;
-    stop(runId: string, reason: string): Promise<boolean>;
+    stop(runId: string, reason: string, kill?: boolean): Promise<boolean>;
+    /** Manual control (protocol 12, task 184). */
+    control?(runId: string, action: RunControlAction): Promise<RunControlState>;
   };
 }
 
@@ -345,15 +349,28 @@ export class NodeAgent {
       );
       return;
     }
+    if (msg.type === 'run.control') {
+      const control = this.opts.runs?.control?.bind(this.opts.runs);
+      const { run_id, control: action } = msg;
+      void this.command(
+        ws,
+        msg.request_id,
+        control && (() => control(run_id, action)),
+        'this node cannot control runs',
+      );
+      return;
+    }
     if (msg.type === 'run.stop') {
       const runs = this.opts.runs;
-      const { run_id, reason } = msg;
+      const { run_id, reason, kill } = msg;
       void this.command(
         ws,
         msg.request_id,
         runs &&
           (async () => {
-            if (!(await runs.stop(run_id, reason))) throw new Error(`run ${run_id} is not active on this node`);
+            if (!(await runs.stop(run_id, reason, kill === true))) {
+              throw new Error(`run ${run_id} is not active on this node`);
+            }
             return { stopping: true };
           }),
         'this node cannot run sessions',

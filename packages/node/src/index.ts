@@ -122,6 +122,7 @@ export {
   type RunMonitorOptions,
 } from './run-monitor.js';
 export { outcomeOf, RunExecutor, type RunChannel, type RunExecutorOptions, type RunStart } from './runs.js';
+export { DockerRunControl, type RunControl } from './docker/run-control.js';
 export {
   compareVersions,
   containerToolInstaller,

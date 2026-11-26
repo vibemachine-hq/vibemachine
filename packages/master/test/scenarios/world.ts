@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DockerRuntime, NodeDataDir, WorkspaceManager } from '@vibem/node';
+import { DockerRuntime, NodeDataDir, WorkspaceManager, type RunControl } from '@vibem/node';
 import type { InboxItem, Project, Run, Runtime, RuntimeSpec, Task } from '@vibem/shared';
 import { buildApp } from '../../src/app.js';
 import { TokenService } from '../../src/auth/tokens.js';
@@ -63,6 +63,8 @@ export interface WorldOptions {
    * (the docker0 gateway, reachable from run containers, not from the LAN).
    */
   real?: { provider: 'codex'; model: string; image: string; host: string; hostData: string; account: string };
+  /** Manual run control of the node (task 184; default: none for local processes, Docker's in real mode). */
+  runControl?: RunControl;
 }
 
 export interface World {
@@ -224,6 +226,7 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
       env: real ? { VIBEM_RUN_IMAGE: real.image, VIBEM_NODE_SECRETS_INSECURE: '1' } : { VIBEM_RUN_IMAGE: 'process' },
       spoolDir: join(tmp, 'spool'),
       runtime,
+      ...(opts.runControl ? { runControl: opts.runControl } : {}),
       workspace: new WorkspaceManager(join(tmp, 'workspaces'), undefined, { protocols: ['http', 'file'] }),
       diskUsage: () =>
         Promise.resolve({

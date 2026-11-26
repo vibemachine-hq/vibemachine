@@ -6,6 +6,7 @@
  */
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
 import type { NodeInventory, Runtime } from '@vibem/shared';
+import { DockerRunControl, type RunControl } from './docker/run-control.js';
 import { RunExecutor, type RunExecutorOptions } from './runs.js';
 import { WorkspaceManager } from './workspace.js';
 import type { NodeAgentOptions } from './agent.js';
@@ -124,12 +125,19 @@ export interface NodeCapabilitiesInput {
   conformanceRunner?: ConformanceRunner;
   /** Nix writes (tests: a fake); default: helper containers of the run image (task 297). */
   nixRunner?: NixRunner;
+  /** Manual run control (task 184); default: the Docker one when the runtime is Docker. */
+  runControl?: RunControl;
 }
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
   const engine = (timeoutMs: number) => new DockerEngine({ timeoutMs });
   const inventoryEngine = input.inventory ? undefined : engine(10_000);
   const monitor = new RunMonitor(input.monitorEngine ?? engine(15_000));
+  const runControl =
+    input.runControl ??
+    (input.runtime === undefined || input.runtime instanceof DockerRuntime
+      ? new DockerRunControl(engine(60_000))
+      : undefined);
   const runs = new RunExecutor({
     runtime: input.runtime ?? new DockerRuntime({ engine: engine(120_000) }),
     workspace: input.workspace ?? new WorkspaceManager(input.dataDir.path('workspaces')),
@@ -145,6 +153,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     ensureProvider: (provider) => (provider in TOOL_CATALOG ? tools.ensureCurrent(provider) : Promise.resolve(null)),
     ensureCurrent: (name) => tools.ensureCurrent(name),
     ensureMcp: (server) => tools.ensureMcp(server),
+    ...(runControl ? { control: runControl } : {}),
   });
   const runImage = input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE;
   const nodeUser = process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : undefined;

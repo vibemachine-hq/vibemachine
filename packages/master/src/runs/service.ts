@@ -10,6 +10,8 @@ import {
   type Project,
   type Provider,
   type Run,
+  type RunControlAction,
+  type RunControlState,
   type RunListQuery,
   type RunMcpStamp,
   type RunResources,
@@ -46,7 +48,9 @@ export interface RunDispatcher {
   /** Sends the run to its node; a rejection marks the run `failed` with the message as reason. */
   start(run: Run): Promise<void>;
   /** Asks the node to stop the run's session; the node reports the exit. False = the node is not reachable. */
-  stop(run: Run, reason: string): Promise<boolean>;
+  stop(run: Run, reason: string, kill?: boolean): Promise<boolean>;
+  /** Manual control on the run's node (task 184); the node's new control state. */
+  control?(run: Run, action: RunControlAction): Promise<RunControlState>;
 }
 
 export interface RunServiceOptions {
@@ -287,13 +291,61 @@ export class RunService {
    * stopped by its node, which reports the exit (the run keeps its status until then; `reason` records the request,
    * `why` replaces the default "stopped by <actor>", e.g. for budget stops).
    */
-  async stop(run: Run, actor: string, why?: string): Promise<Run> {
+  async stop(run: Run, actor: string, why?: string, kill = false): Promise<Run> {
     if (ENDED_RUN_STATUSES.has(run.status)) throw HttpError.conflict(`run ${run.id} already ended (${run.status})`);
-    const reason = why ?? `stopped by ${actor}`;
+    const reason = why ?? `${kill ? 'killed' : 'stopped'} by ${actor}`;
     if (run.status === 'queued' || !this.dispatcher) return this.end(run, 'stopped', reason, actor);
-    const delivered = await this.dispatcher.stop(run, reason).catch(() => false);
+    const delivered = await this.dispatcher.stop(run, reason, kill).catch(() => false);
     if (!delivered) return this.end(run, 'stopped', `${reason} (node unreachable)`, actor);
     return this.opts.repos.runs.update(run.id, { reason }) as Run;
+  }
+
+  /**
+   * `POST /runs/:id/control` (SPEC §17.29, task 184): manual control of a running run on its node. Live limits must
+   * fit the node's per-run max. The node's new control state is stored on the run and the action is audited as
+   * `run.control` (actor, action, state).
+   */
+  async control(run: Run, action: RunControlAction, actor: string): Promise<Run> {
+    if (run.status !== 'running') {
+      throw HttpError.conflict(`run ${run.id} is ${run.status}; only running runs can be controlled`, {
+        reason: 'not_running',
+      });
+    }
+    if (!this.dispatcher?.control || !run.node_id) {
+      throw new HttpError(503, 'unavailable', 'this master cannot reach the run on its node');
+    }
+    if (action.action === 'limits') {
+      if (action.cpus === undefined && action.memory_mb === undefined) {
+        throw HttpError.badRequest('limits: give cpus and/or memory_mb');
+      }
+      const node = this.opts.connectedNodes?.().find((n) => n.id === run.node_id);
+      const max = node?.effective_resources.limits_per_run_max;
+      const over = [
+        action.cpus !== undefined && max?.cpus != null && action.cpus > max.cpus
+          ? `cpus ${action.cpus} > ${max.cpus}`
+          : null,
+        action.memory_mb !== undefined && max?.memory_mb != null && action.memory_mb > max.memory_mb
+          ? `memory ${action.memory_mb} MB > ${max.memory_mb} MB`
+          : null,
+      ].filter(Boolean);
+      if (over.length > 0) {
+        throw HttpError.badRequest(`above the node's per-run max (${over.join(', ')})`, { reason: 'above_max' });
+      }
+    }
+    const state = await this.dispatcher.control(run, action);
+    return this.atomic(() => {
+      const updated = this.opts.repos.runs.update(run.id, { control: state } as never) as Run;
+      this.opts.events?.publish({
+        type: 'run.control',
+        actor,
+        project_id: run.project_id,
+        run_id: run.id,
+        ...(run.node_id ? { node_id: run.node_id } : {}),
+        summary: `run ${run.id}: ${describeControl(action)} by ${actor}`,
+        data: { action, state } as unknown as JsonObject,
+      });
+      return updated;
+    });
   }
 
   /** Ends a run with `status` and publishes `run.ended`. */
@@ -385,4 +437,26 @@ export function taskMode(task: Pick<Task, 'type' | 'status' | 'mode'>): ModeChoi
   if (task.status === 'review') return { mode: 'test', reason: 'task in review' };
   if (task.mode === 'test') return { mode: 'test', reason: 'test task' };
   return { mode: 'dev', reason: 'task' };
+}
+
+/** One line for the audit event of a control action. */
+function describeControl(a: RunControlAction): string {
+  switch (a.action) {
+    case 'pause':
+    case 'resume':
+      return a.action === 'pause' ? 'paused' : 'resumed';
+    case 'kill':
+      return `${a.signal ?? 'TERM'} to ${a.group ? 'process group' : 'process'} ${a.pid}`;
+    case 'stop_container':
+      return `child container ${a.container} stopped`;
+    case 'limits':
+      return `limits → ${[
+        a.cpus !== undefined ? `${a.cpus} CPUs` : null,
+        a.memory_mb !== undefined ? `${a.memory_mb} MB` : null,
+      ]
+        .filter(Boolean)
+        .join(', ')}`;
+    case 'time_limit':
+      return `time limit → ${a.max_run_minutes} min`;
+  }
 }

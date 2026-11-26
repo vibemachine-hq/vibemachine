@@ -274,14 +274,13 @@ describe('docker actions over the node channel (task 233)', () => {
     expect(proj.containers.find((c) => c.id === 'aaaa1111')?.orphan?.reason).toBe('run_ended');
   });
 
-  it('a node of protocol N-1 keeps Docker actions (4) and log follow (10) but gets no Nix packages (11)', async () => {
+  it('a node of protocol N-1 keeps Docker actions (4), log follow (10) and Nix packages (11) but no run control (12)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    expect(PROTOCOL_VERSION - 1).toBe(10);
+    expect(PROTOCOL_VERSION - 1).toBe(11);
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);
-    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(10);
-    await expect(t.app.nodes!.packages('pi', { type: 'packages.list' })).rejects.toMatchObject({
-      statusCode: 409,
-      details: { reason: 'node_outdated' },
-    });
+    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(11);
+    await expect(
+      t.app.nodes!.runControl(t.nodeId, '01M8A0000000000000000000R1', { action: 'pause' }),
+    ).rejects.toMatchObject({ statusCode: 409, details: { reason: 'node_outdated' } });
   });
 });

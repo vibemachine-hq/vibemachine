@@ -75,7 +75,9 @@ import {
   RunListQuery,
   RunStats,
   RunStatsQuery,
+  RunControlAction,
   RunMonitor,
+  RunStopRequest,
   NextModeView,
   RunStart,
   RunSummary,
@@ -1013,10 +1015,23 @@ export const routes = defineRoutes({
   stopRun: {
     method: 'POST',
     path: '/runs/:id/stop',
-    summary: 'Stop a run',
+    summary: 'Stop a run: interrupt + grace period, or at once with `kill` (task 184)',
     tags: ['runs'],
     scopes: [O, C],
     params: IdParams,
+    body: RunStopRequest,
+    response: Run,
+  },
+  controlRun: {
+    method: 'POST',
+    path: '/runs/:id/control',
+    summary:
+      'Manual control of a running run (SPEC §17.29, task 184): pause/resume, kill a process (group), stop a child ' +
+      'container, live CPU/memory limits within the node per-run max, time limit; audited (`run.control`)',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    body: RunControlAction,
     response: Run,
   },
   writeRunSummary: {

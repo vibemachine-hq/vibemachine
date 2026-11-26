@@ -1,7 +1,8 @@
 // Run commands (API.md "Runs"). Task 39: `vibem run log` prints a run's transcript; task 183: `vibem run top`;
 // task 267: `vibem run start|ls|show|stop`.
-import type { Run, RunMonitor, RunTranscript } from '@vibem/shared';
+import type { Run, RunControlAction, RunMonitor, RunTranscript } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
+import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
 import { taskKeys } from './slugs.js';
 
@@ -288,13 +289,86 @@ export const runCommands: Command[] = [
   },
   {
     path: ['run', 'stop'],
-    summary: 'stop a run (queued: at once; running: its node stops the session)',
+    summary: 'stop a run (queued: at once; running: interrupt + grace period, --kill: at once)',
     args: [{ name: 'id', required: true }],
+    options: { kill: { type: 'boolean', description: 'kill the session at once (no time to commit or hand off)' } },
+    write: true,
     async run(ctx) {
-      const r = await ctx.call('stopRun', { params: { id: ctx.arg('id') as string } });
+      const r = await ctx.call('stopRun', {
+        params: { id: ctx.arg('id') as string },
+        body: ctx.flag('kill') ? { kill: true } : {},
+      });
       ctx.print(r, () => [stopLine(r)]);
     },
   },
+  // ── Manual control of a running run (SPEC §17.29, task 184) ─────────────
+  controlCommand(
+    ['run', 'pause'],
+    'freeze a running run (cgroup freezer); long pauses may time out the provider',
+    () => ({
+      action: 'pause',
+    }),
+  ),
+  controlCommand(['run', 'resume'], 'continue a paused run', () => ({ action: 'resume' })),
+  {
+    ...controlCommand(
+      ['run', 'kill'],
+      'signal a process of a running run (TERM, then KILL after --grace seconds); see vibem run top for pids',
+      (ctx) => ({
+        action: 'kill',
+        pid: Number(ctx.arg('pid')),
+        ...(ctx.flag('group') ? { group: true } : {}),
+        ...(ctx.str('signal') ? { signal: signalOf(ctx) } : {}),
+        ...(ctx.int('grace', { min: 0, max: 120 }) !== undefined ? { grace_s: ctx.int('grace')! } : {}),
+      }),
+      [{ name: 'pid', required: true }],
+    ),
+    options: {
+      group: { type: 'boolean', description: 'the whole process group of pid' },
+      signal: { type: 'string', value: '<TERM|KILL|INT>', description: 'first signal (default TERM)' },
+      grace: { type: 'string', value: '<seconds>', description: 'wait before KILL (default 5)' },
+    },
+  },
+  controlCommand(
+    ['run', 'stop-container'],
+    'stop and remove a child container the run started (a test stack)',
+    (ctx) => ({ action: 'stop_container', container: ctx.arg('container') as string }),
+    [{ name: 'container', required: true }],
+  ),
+  {
+    ...controlCommand(
+      ['run', 'limit'],
+      "change a running run's CPU/memory limits (within the node's per-run max)",
+      (ctx) => {
+        const cpus = ctx.str('cpus');
+        const memory = ctx.int('memory', { min: 64 });
+        if (cpus === undefined && memory === undefined)
+          throw new UsageError('give --cpus and/or --memory', ctx.command);
+        if (cpus !== undefined && !(Number(cpus) > 0))
+          throw new UsageError('--cpus must be a positive number', ctx.command);
+        return {
+          action: 'limits',
+          ...(cpus !== undefined ? { cpus: Number(cpus) } : {}),
+          ...(memory !== undefined ? { memory_mb: memory } : {}),
+        };
+      },
+    ),
+    options: {
+      cpus: { type: 'string', value: '<n>', description: 'CPUs (e.g. 1.5)' },
+      memory: { type: 'string', value: '<MB>', description: 'memory limit in MB' },
+    },
+  },
+  controlCommand(
+    ['run', 'time'],
+    "set a running run's time limit in minutes from its start (shorter than it ran: it stops now)",
+    (ctx) => {
+      const minutes = Number(ctx.arg('minutes'));
+      if (!Number.isInteger(minutes) || minutes < 1)
+        throw new UsageError('minutes must be an integer ≥ 1', ctx.command);
+      return { action: 'time_limit', max_run_minutes: minutes };
+    },
+    [{ name: 'minutes', required: true }],
+  ),
   {
     path: ['run', 'top'],
     summary: 'what an active run is doing now: processes, background jobs, ports (preview links), child containers',
@@ -345,4 +419,44 @@ export function shortDigest(digest: string): string {
 /** `vibem run stop` output: a running run ends once its node stopped the session, so it says `stopping` (task 275). */
 export function stopLine(r: Run): string {
   return `${r.id} ${r.status === 'running' || r.status === 'starting' ? 'stopping (the node stops the session)' : runState(r)}`;
+}
+
+/** `vibem run <action> <id> …`: POST /runs/:id/control, prints the run's control state. */
+function controlCommand(
+  path: string[],
+  summary: string,
+  body: (ctx: Context) => RunControlAction,
+  extraArgs: { name: string; required: boolean }[] = [],
+): Command {
+  return {
+    path,
+    summary,
+    args: [{ name: 'id', required: true }, ...extraArgs],
+    write: true,
+    async run(ctx) {
+      const action = body(ctx);
+      if (action.action === 'kill' && !(Number.isInteger(action.pid) && action.pid > 1)) {
+        throw new UsageError('pid must be a process id > 1 (see vibem run top)', ctx.command);
+      }
+      const r = await ctx.call('controlRun', { params: { id: ctx.arg('id') as string }, body: action });
+      ctx.print(r, () => [controlLine(r)]);
+    },
+  };
+}
+
+export function controlLine(r: Run): string {
+  const c = r.control;
+  const parts = [
+    c?.paused_at ? `paused since ${c.paused_at}` : 'running',
+    c?.max_run_minutes ? `time limit ${c.max_run_minutes} min` : null,
+    c?.cpus ? `${c.cpus} CPUs` : null,
+    c?.memory_mb ? `${c.memory_mb} MB` : null,
+  ].filter(Boolean);
+  return `${r.id} ${parts.join(', ')}`;
+}
+
+function signalOf(ctx: Context): 'TERM' | 'KILL' | 'INT' {
+  const sig = (ctx.str('signal') ?? '').toUpperCase().replace(/^SIG/, '');
+  if (sig === 'TERM' || sig === 'KILL' || sig === 'INT') return sig;
+  throw new UsageError('--signal must be TERM, KILL or INT', ctx.command);
 }
