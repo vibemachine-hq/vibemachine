@@ -102,11 +102,13 @@ export function MemoryPage({ project }: { project: Project }) {
               {c.label}
             </Chip>
           ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+          {/* In the kind row so a wrap never leaves one kind chip alone (task 342). */}
+          <span className="mx-0.5 w-px shrink-0 self-stretch bg-bd" aria-hidden="true" />
           <Chip active={filter.superseded} onClick={() => set('superseded', filter.superseded ? null : '1')}>
             Superseded
           </Chip>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           <span className="flex-1" />
           <ExportButton project={project} />
           <Button kind="primary" onClick={() => setCreating({ supersedes: null })}>
