@@ -10,6 +10,8 @@ export {
   type GitProviderErrorCode,
   type GitProviderKind,
   type GitProviderStatus,
+  type MergeBranchInput,
+  type MergeBranchResult,
   type ProtectBranchesInput,
   type RemoteRepo,
   type RepoAccess,

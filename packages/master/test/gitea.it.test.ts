@@ -201,6 +201,68 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     await git.deleteRepo('it-d-code');
   });
 
+  it('mergeBranch (task 52): fast-forward, merge commit, up to date, conflict (base untouched), missing branch', async () => {
+    await git.createRepo({ name: 'it-m-code' });
+    await git.seedFiles({ repo: 'it-m-code', files: [{ path: 'a.txt', content: 'a\n' }], message: 'init' });
+    const me = (await (await fetch(`${url}/api/v1/user`, { headers: { authorization: `token ${token}` } })).json()) as {
+      login: string;
+    };
+    const dir = await mkdtemp(join(tmpdir(), 'vibem-gitea-merge-'));
+    tmp.push(dir);
+    const remote = new URL(`${url}/${owner}/it-m-code.git`);
+    remote.username = me.login;
+    remote.password = token!;
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+    const g = (...args: string[]) =>
+      run('git', ['-c', 'user.name=it', '-c', 'user.email=it@vibemachine.invalid', ...args], { cwd: dir, env });
+    await g('clone', '-q', remote.toString(), '.');
+    /** Commits `content` to `file` on a branch from `from` and pushes it. */
+    const branch = async (name: string, from: string, file: string, content: string) => {
+      await g('fetch', '-q', 'origin');
+      await g('checkout', '-q', '-B', name, `origin/${from}`);
+      await writeFile(join(dir, file), content);
+      await g('add', file);
+      await g('commit', '-qm', `${name}: ${file}`);
+      await g('push', '-q', 'origin', `${name}:${name}`);
+    };
+    const mainSha = async () => {
+      const r = await fetch(`${url}/api/v1/repos/${owner}/it-m-code/branches/main`, {
+        headers: { authorization: `token ${token}` },
+      });
+      return ((await r.json()) as { commit: { id: string } }).commit.id;
+    };
+    const title = (h: string) => ({ repo: 'it-m-code', head: h, base: 'main', title: `Merge ${h}`, deleteHead: true });
+
+    await branch('vibem/run-ff', 'main', 'a.txt', 'a ff\n');
+    const ff = await git.mergeBranch!(title('vibem/run-ff'));
+    expect(ff).toEqual({ status: 'fast_forward', sha: await mainSha() });
+
+    // Diverged without overlap: a merge commit.
+    await branch('vibem/run-side', 'main', 'side.txt', 'side\n');
+    await branch('vibem/run-other', 'main', 'other.txt', 'other\n');
+    expect(await git.mergeBranch!(title('vibem/run-side'))).toMatchObject({ status: 'fast_forward' });
+    const merged = await git.mergeBranch!(title('vibem/run-other'));
+    expect(merged).toEqual({ status: 'merged', sha: await mainSha() });
+
+    // The same line changed on both sides: a conflict; main stays where it was.
+    await branch('vibem/run-c1', 'main', 'a.txt', 'one\n');
+    await branch('vibem/run-c2', 'main', 'a.txt', 'two\n');
+    expect((await git.mergeBranch!(title('vibem/run-c1'))).status).toBe('fast_forward');
+    const before = await mainSha();
+    expect(await git.mergeBranch!(title('vibem/run-c2'))).toEqual({ status: 'conflict', files: ['a.txt'] });
+    expect(await mainSha()).toBe(before);
+
+    // Nothing new: a branch at main.
+    await g('fetch', '-q', 'origin');
+    await g('push', '-q', 'origin', 'origin/main:refs/heads/vibem/run-same');
+    expect(await git.mergeBranch!(title('vibem/run-same'))).toEqual({ status: 'up_to_date' });
+    // Already merged: an older commit of main.
+    await g('push', '-q', 'origin', 'origin/main~1:refs/heads/vibem/run-old');
+    expect(await git.mergeBranch!(title('vibem/run-old'))).toEqual({ status: 'up_to_date' });
+    expect((await git.mergeBranch!(title('vibem/run-nope'))).status).toBe('missing');
+    await git.deleteRepo('it-m-code');
+  }, 120_000);
+
   it('POST /projects creates the repos in Gitea with the workspace template (task 15)', async () => {
     const mdb = memoryDb();
     const tokens = new TokenService({ repos: mdb.repos });

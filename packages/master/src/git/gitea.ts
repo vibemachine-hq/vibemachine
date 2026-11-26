@@ -7,6 +7,8 @@ import {
   type CreateRepoInput,
   type GitProvider,
   type GitProviderStatus,
+  type MergeBranchInput,
+  type MergeBranchResult,
   type ProtectBranchesInput,
   type RemoteRepo,
   type RepoAccess,
@@ -27,6 +29,8 @@ export interface GiteaProviderOptions {
   fetch?: FetchLike;
   /** Per-request timeout (default 15 s). */
   timeoutMs?: number;
+  /** How long a pull request may stay unmergeable before `mergeBranch` calls it a conflict (default 10 s). */
+  mergeCheckMs?: number;
 }
 
 /** Token scopes per access level (Gitea ≥ 1.20 scope names). */
@@ -65,7 +69,13 @@ interface RequestOpts {
 /** Gitea implementation of {@link GitProvider} over its REST API (`/api/v1`). */
 export class GiteaProvider implements GitProvider {
   readonly name = 'gitea';
-  readonly capabilities = { repos: true, scopedTokens: true, pullRequests: false, branchProtection: true };
+  readonly capabilities = {
+    repos: true,
+    scopedTokens: true,
+    pullRequests: false,
+    branchProtection: true,
+    merge: true,
+  };
   private readonly base: string;
   private readonly fetchFn: FetchLike;
   private readonly timeoutMs: number;
@@ -265,6 +275,102 @@ export class GiteaProvider implements GitProvider {
       if (names.has(branch)) await this.request('PATCH', `${base}/${enc(branch)}`, { body: rule });
       else await this.request('POST', base, { body: { rule_name: branch, branch_name: branch, ...rule } });
     }
+  }
+
+  /**
+   * Post-run merge (task 52) through a pull request the admin opens and merges at once: fast-forward first, else a
+   * merge commit (`title`). Gitea checks mergeability in the background, so "try again later" answers are retried
+   * for a few seconds. A conflict closes the pull request and lists the files `head` changes; `base` is untouched.
+   */
+  async mergeBranch(input: MergeBranchInput): Promise<MergeBranchResult> {
+    const owner = await this.owner();
+    const repo = `/repos/${enc(owner.login)}/${enc(input.repo)}`;
+    const tips: string[] = [];
+    for (const branch of [input.base, input.head]) {
+      const r = await this.request<{ commit?: { id?: string } }>('GET', `${repo}/branches/${enc(branch)}`, {
+        allow: [404],
+      });
+      if (r.status === 404) return { status: 'missing', message: `branch ${branch} not found in ${input.repo}` };
+      tips.push(r.body?.commit?.id ?? '');
+    }
+    if (tips[0] && tips[0] === tips[1]) return { status: 'up_to_date' };
+    const created = await this.request<{ number?: number; message?: string }>('POST', `${repo}/pulls`, {
+      body: { head: input.head, base: input.base, title: input.title },
+      allow: [409, 422],
+    });
+    if (created.status === 422 || created.status === 409) {
+      // No commits between the branches, or a pull request for them is already open.
+      if (/no changes|up to date|already/i.test(giteaMessage(created.body))) {
+        const open = await this.findOpenPull(repo, input.head, input.base);
+        if (open === undefined) return { status: 'up_to_date' };
+        return this.mergePull(repo, open, input);
+      }
+      throw new GitProviderError('invalid', `Gitea refused the pull request${giteaMessage(created.body)}`);
+    }
+    return this.mergePull(repo, created.body!.number!, input);
+  }
+
+  private async findOpenPull(repo: string, head: string, base: string): Promise<number | undefined> {
+    const r = await this.request<{ number: number; head?: { ref?: string }; base?: { ref?: string } }[]>(
+      'GET',
+      `${repo}/pulls?state=open&limit=50`,
+    );
+    return (r.body ?? []).find((p) => p.head?.ref === head && p.base?.ref === base)?.number;
+  }
+
+  private async mergePull(repo: string, index: number, input: MergeBranchInput): Promise<MergeBranchResult> {
+    // `head` already contained in `base`: Gitea 1.22 opens an empty pull request that never becomes mergeable.
+    const commits = await this.request<unknown[]>('GET', `${repo}/pulls/${index}/commits?limit=1`);
+    if ((commits.body ?? []).length === 0) {
+      await this.request('PATCH', `${repo}/pulls/${index}`, { body: { state: 'closed' } });
+      return { status: 'up_to_date' };
+    }
+    const attempt = (Do: 'fast-forward-only' | 'merge') =>
+      this.request('POST', `${repo}/pulls/${index}/merge`, {
+        body: {
+          Do,
+          ...(Do === 'merge' ? { MergeTitleField: input.title } : {}),
+          delete_branch_after_merge: input.deleteHead === true,
+        },
+        // Gitea 1.22 answers a diverged fast-forward-only merge with 500 "DivergingFastForwardOnly".
+        allow: Do === 'fast-forward-only' ? [405, 409, 500] : [405, 409],
+      });
+    let merged: 'fast_forward' | 'merged' | undefined;
+    // Gitea 1.22 answers "Please try again later" with `mergeable: false` both while it checks the pull request and
+    // once it found a conflict; clean ones become mergeable within a second or two. Still not mergeable after
+    // `mergeCheckMs` → a conflict (a slow Gitea at worst yields a merge task with nothing to resolve).
+    const deadline = Date.now() + (this.opts.mergeCheckMs ?? 10_000);
+    for (let tries = 0; !merged; tries++) {
+      if (tries > 0) await new Promise((r) => setTimeout(r, 500));
+      const ff = await attempt('fast-forward-only');
+      if (ff.status < 300) {
+        merged = 'fast_forward';
+        break;
+      }
+      if (ff.status === 500 && !/diverging|fast.?forward/i.test(giteaMessage(ff.body))) {
+        throw new GitProviderError('unavailable', `Gitea could not merge${giteaMessage(ff.body)}`, 500);
+      }
+      const full = await attempt('merge');
+      if (full.status < 300) {
+        merged = 'merged';
+        break;
+      }
+      const pr = await this.request<{ mergeable?: boolean; merged?: boolean }>('GET', `${repo}/pulls/${index}`);
+      if (pr.body?.merged) {
+        merged = 'merged';
+        break;
+      }
+      if (pr.body?.mergeable === false && Date.now() >= deadline) {
+        const files = await this.request<{ filename: string }[]>('GET', `${repo}/pulls/${index}/files?limit=100`);
+        await this.request('PATCH', `${repo}/pulls/${index}`, { body: { state: 'closed' } });
+        return { status: 'conflict', files: (files.body ?? []).map((f) => f.filename) };
+      }
+      if (Date.now() >= deadline + 20_000) {
+        throw new GitProviderError('unavailable', `Gitea did not merge ${input.head} into ${input.base}`);
+      }
+    }
+    const head = await this.request<{ commit?: { id?: string } }>('GET', `${repo}/branches/${enc(input.base)}`);
+    return { status: merged, sha: head.body?.commit?.id ?? null };
   }
 
   async revokeScopedTokens(principal: string, tokenNames: readonly string[]): Promise<void> {

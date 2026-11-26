@@ -17,7 +17,31 @@ export interface GitProviderCapabilities {
   pullRequests: boolean;
   /** Can protect branches against pushes by anyone but the master (task 287). */
   branchProtection?: boolean;
+  /** Can merge a branch into another on the server (post-run merge, SPEC §6.5, task 52). */
+  merge?: boolean;
 }
+
+/** `mergeBranch` (task 52): merge `head` into `base` on the server, as the provider's own identity. */
+export interface MergeBranchInput {
+  /** Repo name under the provider owner. */
+  repo: string;
+  head: string;
+  base: string;
+  /** Subject of a merge commit (fast-forwards create none). */
+  title: string;
+  /** Delete `head` after a successful merge. */
+  deleteHead?: boolean;
+}
+
+export type MergeBranchResult =
+  /** `base` moved to the merge commit or, fast-forwarded, to `head`. */
+  | { status: 'fast_forward' | 'merged'; sha: string | null }
+  /** `head` adds nothing to `base`. */
+  | { status: 'up_to_date' }
+  /** `head` does not merge cleanly; `files` = the files it changes (the conflicts are among them). */
+  | { status: 'conflict'; files: string[] }
+  /** The repo, `head` or `base` does not exist. */
+  | { status: 'missing'; message: string };
 
 export interface ProtectBranchesInput {
   /** Repo name under the provider owner. */
@@ -168,6 +192,11 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * the master acts as — merges, seeding) may push; machine accounts of runs cannot, whatever their token. Idempotent.
    */
   protectBranches?(input: ProtectBranchesInput): Promise<void>;
+  /**
+   * Merges `head` into `base` on the server (task 52): fast-forward when possible, else a merge commit; a conflict
+   * changes nothing. Only with `capabilities.merge`.
+   */
+  mergeBranch?(input: MergeBranchInput): Promise<MergeBranchResult>;
 }
 
 /** Provider used when none is configured: every operation fails with `not_configured`. */

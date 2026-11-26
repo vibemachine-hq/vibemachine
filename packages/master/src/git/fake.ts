@@ -6,6 +6,8 @@ import {
   type CreateRepoInput,
   type GitProvider,
   type GitProviderStatus,
+  type MergeBranchInput,
+  type MergeBranchResult,
   type ProtectBranchesInput,
   type RemoteRepo,
   type RepoAccess,
@@ -17,7 +19,19 @@ import {
 /** In-memory {@link GitProvider} for unit tests: records repos, machine accounts and tokens. */
 export class FakeGitProvider implements GitProvider {
   readonly name: string = 'fake';
-  readonly capabilities = { repos: true, scopedTokens: true, pullRequests: false, branchProtection: true };
+  readonly capabilities = {
+    repos: true,
+    scopedTokens: true,
+    pullRequests: false,
+    branchProtection: true,
+    merge: true,
+  };
+  /**
+   * Outcome of `mergeBranch` per `repo:head` (default `merged`); a test sets `conflict` etc. Merged heads are recorded
+   * in {@link merges}.
+   */
+  readonly mergeOutcomes = new Map<string, MergeBranchResult>();
+  readonly merges: MergeBranchInput[] = [];
   /** Protected branches by repo name (task 287). */
   readonly protectedBranches = new Map<string, Set<string>>();
   readonly repos = new Map<string, RemoteRepo>();
@@ -139,6 +153,17 @@ export class FakeGitProvider implements GitProvider {
     const set = this.protectedBranches.get(input.repo) ?? new Set<string>();
     for (const b of input.branches) set.add(b);
     this.protectedBranches.set(input.repo, set);
+  }
+
+  async mergeBranch(input: MergeBranchInput): Promise<MergeBranchResult> {
+    this.guard(`mergeBranch:${input.repo}:${input.head}->${input.base}`);
+    if (!this.repos.has(input.repo)) return { status: 'missing', message: `repo ${input.repo} not found` };
+    const outcome = this.mergeOutcomes.get(`${input.repo}:${input.head}`) ?? {
+      status: 'merged',
+      sha: `m${++this.seq}`,
+    };
+    if (outcome.status === 'merged' || outcome.status === 'fast_forward') this.merges.push({ ...input });
+    return outcome;
   }
 
   async revokePrincipal(principal: string): Promise<boolean> {
