@@ -19,6 +19,15 @@ const git = (cwd: string, ...args: string[]) =>
     .toString()
     .trim();
 
+/** Bare mirror laid out exactly like the node's WorkspaceManager.syncMirror: remote branches only as refs/remotes/origin/*. */
+function nodeMirror(from: string, mirror: string): void {
+  git(root, 'clone', '-q', '--bare', from, mirror);
+  git(mirror, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
+  const heads = git(mirror, 'for-each-ref', '--format=%(refname)', 'refs/heads/').split('\n').filter(Boolean);
+  git(mirror, 'fetch', '-q', '--prune', 'origin');
+  for (const h of heads) git(mirror, 'update-ref', '-d', h);
+}
+
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'vibem-files-'));
   src = join(root, 'src-repo');
@@ -39,7 +48,10 @@ beforeAll(() => {
   git(src, 'checkout', '-q', 'main');
   // Mirror and a session worktree as the workspace manager lays them out.
   mkdirSync(join(root, 'nodews', 'shop', 'mirrors'), { recursive: true });
-  git(root, 'clone', '-q', '--bare', src, join(root, 'nodews', 'shop', 'mirrors', 'app.git'));
+  const mirror = join(root, 'nodews', 'shop', 'mirrors', 'app.git');
+  nodeMirror(src, mirror);
+  // A session branch pushed back into the mirror lives in refs/heads (vibem/run-<id>).
+  git(mirror, 'update-ref', 'refs/heads/vibem/run-r1', git(mirror, 'rev-parse', 'refs/remotes/origin/feature'));
   const session = join(root, 'nodews', 'shop', 'sessions', SESSION);
   mkdirSync(session, { recursive: true });
   ws = join(session, 'ws');
@@ -73,6 +85,21 @@ describe('FileBrowser at a ref (mirror)', () => {
     expect(sub.entries.map((e) => e.path)).toEqual(['src/cart.ts']);
     const feature = (await browser().handle(ref({ source: { ref: 'feature' } }))) as FilesTree;
     expect(feature.entries.map((e) => e.path)).toContain('NEW.md');
+  });
+
+  it('resolves names like the real mirror: remote branches, session branches, origin/<b>, shas (test session 28)', async () => {
+    const tree = (r: string) => browser().handle(ref({ source: { ref: r } })) as Promise<FilesTree>;
+    expect((await tree('main')).commit).toBe(mainSha);
+    expect((await tree('origin/main')).commit).toBe(mainSha);
+    expect((await tree('refs/remotes/origin/main')).commit).toBe(mainSha);
+    expect((await tree(mainSha)).commit).toBe(mainSha);
+    expect((await tree('vibem/run-r1')).entries.map((e) => e.path)).toContain('NEW.md');
+    const d = (await browser().handle(ref({ op: 'diff', source: { ref: 'vibem/run-r1' }, base: 'main' }))) as FilesDiff;
+    expect(d.base).toBe(mainSha);
+    expect(d.files.map((f) => f.path)).toEqual(['NEW.md', 'src/cart.ts']);
+    await expect(
+      browser().handle(ref({ op: 'diff', source: { ref: 'feature' }, base: 'nope' })),
+    ).rejects.toMatchObject({ code: 'not_found', message: 'unknown base nope' });
   });
 
   it('read: text as utf8, images as base64 with their mime, big files only a download hint', async () => {
@@ -109,6 +136,13 @@ describe('FileBrowser at a ref (mirror)', () => {
 });
 
 describe('FileBrowser in a live worktree', () => {
+  it('a too-large file is still typed by its first bytes (text without a known extension)', async () => {
+    writeFileSync(join(ws, 'big.txt'), 'aGVsbG8gd29ybGQ='.repeat(200_000) + 'é');
+    const r = (await browser().handle(live({ op: 'read', path: 'big.txt' }))) as FilesRead;
+    expect(r).toMatchObject({ too_large: true, mime: 'text/plain', content: null });
+    rmSync(join(ws, 'big.txt'));
+  });
+
   it('shows uncommitted and untracked files with their status; reads the working copy', async () => {
     const t = (await browser().handle(live({}))) as FilesTree;
     expect(t.entries.find((e) => e.path === 'README.md')?.status).toBe('M');

@@ -77,7 +77,12 @@ beforeAll(async () => {
   mainSha = git(src, 'rev-parse', 'HEAD');
   const ws = join(root, 'node', 'shop');
   mkdirSync(join(ws, 'mirrors'), { recursive: true });
-  git(root, 'clone', '-q', '--bare', src, join(ws, 'mirrors', 'app.git'));
+  // The node mirror layout of WorkspaceManager.syncMirror: remote branches only as refs/remotes/origin/*.
+  const mirror = join(ws, 'mirrors', 'app.git');
+  git(root, 'clone', '-q', '--bare', src, mirror);
+  git(mirror, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
+  git(mirror, 'fetch', '-q', '--prune', 'origin');
+  git(mirror, 'update-ref', '-d', 'refs/heads/main');
 
   const join_ = app.nodes!.createJoinToken({ name: 'pi' });
   const joined = await joinMaster({ master: url, joinToken: join_.secret, name: 'pi', hello: nodeHello() });

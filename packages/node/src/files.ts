@@ -8,7 +8,7 @@
  * files. Content above {@link FILES_READ_MAX_BYTES} is not sent (`too_large` + a download hint).
  */
 import { execFile } from 'node:child_process';
-import { lstat, readFile, realpath, stat } from 'node:fs/promises';
+import { lstat, open, readFile, realpath, stat } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
 import {
   FILES_DIFF_MAX_FILES,
@@ -107,6 +107,14 @@ export function sniff(path: string, bytes: Buffer): { mime: string; text: boolea
   return { mime: text ? 'text/plain' : 'application/octet-stream', text };
 }
 
+/** MIME type from the first bytes of a large file (a cut multi-byte UTF-8 character at the end is tolerated). */
+function sniffHead(path: string, head: Buffer): string {
+  const byExt = MIME[extname(path).toLowerCase()];
+  if (byExt) return byExt;
+  if (head.includes(0)) return 'application/octet-stream';
+  return sniff(path, head.subarray(0, Math.max(0, head.length - 3))).mime;
+}
+
 function nulSplit(buf: Buffer): string[] {
   return buf.toString('utf8').split('\0').filter(Boolean);
 }
@@ -156,13 +164,8 @@ export class FileBrowser {
           `this node has no copy of ${repo.name} yet (it appears after the first run here)`,
         );
       }
-      const commit = (
-        await this.git(['rev-parse', '--verify', '--end-of-options', `${refName}^{commit}`], dir).catch(() => {
-          throw new FilesError('not_found', `unknown ref ${refName}`);
-        })
-      )
-        .toString()
-        .trim();
+      const commit = await this.resolveMirrorRef(dir, refName);
+      if (!commit) throw new FilesError('not_found', `unknown ref ${refName}`);
       return { dir, commit, sessionBase: null };
     }
     const session = req.source.session;
@@ -178,6 +181,22 @@ export class FileBrowser {
       .then((s) => JSON.parse(s) as { repos?: { name: string; base: string }[] })
       .catch(() => null);
     return { dir, commit: null, sessionBase: state?.repos?.find((r) => r.name === repo.name)?.base ?? null };
+  }
+
+  /**
+   * Resolves a branch/tag/sha in a node mirror. Mirrors track the remote's branches as `refs/remotes/origin/<b>`
+   * (workspace.ts syncMirror); only session branches live in `refs/heads`. So a plain branch name is tried as the
+   * remote branch first, then as a local head, then as given (sha, tag, `origin/<b>`).
+   */
+  private async resolveMirrorRef(dir: string, name: string): Promise<string | null> {
+    const candidates = name.startsWith('refs/') ? [name] : [`refs/remotes/origin/${name}`, `refs/heads/${name}`, name];
+    for (const c of candidates) {
+      const out = await this.git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${c}^{commit}`], dir).catch(
+        () => null,
+      );
+      if (out && out.toString().trim()) return out.toString().trim();
+    }
+    return null;
   }
 
   private async tree(at: Located, path: string): Promise<FilesTree> {
@@ -236,6 +255,8 @@ export class FileBrowser {
   private async read(at: Located, path: string): Promise<FilesRead> {
     let size: number;
     let load: () => Promise<Buffer>;
+    /** First bytes for MIME sniffing of files too large to load (worktree only; blobs fall back to the extension). */
+    let head: () => Promise<Buffer | null> = async () => null;
     if (at.commit) {
       const spec = `${at.commit}:${path}`;
       const type = (await this.git(['cat-file', '-t', spec], at.dir).catch(() => Buffer.from(''))).toString().trim();
@@ -253,12 +274,25 @@ export class FileBrowser {
       if (!st.isFile()) throw new FilesError('not_found', `${path} is not a file`);
       size = st.size;
       load = () => readFile(real);
+      head = async () => {
+        const fh = await open(real, 'r');
+        try {
+          const buf = Buffer.alloc(8192);
+          const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+          return buf.subarray(0, bytesRead);
+        } finally {
+          await fh.close();
+        }
+      };
     }
     if (size > FILES_READ_MAX_BYTES) {
+      const first = await head().catch(() => null);
       return {
         path,
         size,
-        mime: MIME[extname(path).toLowerCase()] ?? 'application/octet-stream',
+        mime: first
+          ? sniffHead(path, first)
+          : (MIME[extname(path).toLowerCase()] ?? 'application/octet-stream'),
         encoding: null,
         content: null,
         too_large: true,
@@ -319,8 +353,10 @@ export class FileBrowser {
     let head: string;
     if (at.commit) {
       const ref = baseRef ?? 'HEAD';
-      const b = await this.git(['merge-base', '--end-of-options', ref, at.commit], at.dir).catch(() => {
-        throw new FilesError('not_found', `unknown base ${ref}`);
+      const baseCommit = await this.resolveMirrorRef(at.dir, ref);
+      if (!baseCommit) throw new FilesError('not_found', `unknown base ${ref}`);
+      const b = await this.git(['merge-base', '--end-of-options', baseCommit, at.commit], at.dir).catch(() => {
+        throw new FilesError('not_found', `no common history between ${ref} and the browsed ref`);
       });
       base = b.toString().trim();
       head = at.commit;
