@@ -148,6 +148,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     (e.g. an upstream tool for debloatTV). SPEC §17.34.
 57. **`parallel.max_lanes` defaults to 1 and only the owner can raise it** (owner 2026-11-26; refines decision 54):
     owner-only key; controllers open lanes only within what the owner allowed. SPEC §17.35.
+58. **Repo credentials and remotes are owner-only** (owner 2026-11-26): confirms the agent's restriction (task 337);
+    controllers cannot bind credentials to repos or change remotes, no "git-use" secret delegation. Can only be
+    relaxed together with the danger switch `controllers.allow_security_changes` (decision 51).
 
 ## Agent decisions
 
