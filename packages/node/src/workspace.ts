@@ -27,7 +27,14 @@
 import { execFile } from 'node:child_process';
 import { chmod, lchown, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { RuntimeMount } from '@vibem/shared';
+import {
+  GENERATED_RULES_FILES,
+  generatedRules,
+  isGeneratedRules,
+  RULES_MAX_BYTES,
+  RULES_SOURCE,
+  type RuntimeMount,
+} from '@vibem/shared';
 
 /** Runs git; rejects with stderr on a non-zero exit. */
 export interface GitRunner {
@@ -286,9 +293,15 @@ export class WorkspaceManager {
       });
     }
     if (!state) {
-      // Nested repos must not show up as untracked embedded repos in the workspace repo.
+      // Nested repos must not show up as untracked embedded repos in the workspace repo; generated rule files that
+      // the project does not track are never committed (task 45).
       const nested = prepared.filter((r) => r.role !== 'workspace').map((r) => `/${relPath(ws, r.dir)}/`);
-      await writeFile(join(ws, '.git', 'info', 'exclude'), `# vibem: nested session repos\n${nested.join('\n')}\n`);
+      const rules = await this.generateRules(ws);
+      await writeFile(
+        join(ws, '.git', 'info', 'exclude'),
+        `# vibem: nested session repos\n${nested.join('\n')}\n` +
+          (rules.length ? `# vibem: rule files generated from ${RULES_SOURCE}\n${rules.join('\n')}\n` : ''),
+      );
     }
 
     const allowedRemotes = repos.filter((_, i) => prepared[i]!.pushAllowed).map((r) => r.remote);
@@ -328,6 +341,35 @@ export class WorkspaceManager {
       repos: prepared,
       env: { GIT_CONFIG_GLOBAL: gitconfig, GIT_TERMINAL_PROMPT: '0' },
     };
+  }
+
+  /**
+   * Generates `CLAUDE.md` and `AGENTS.md` in a new session's workspace from `.vibemachine/rules.md` (SPEC §6.3, task 45)
+   * so Claude Code and Codex read identical rules. A rule file that exists without the generated note is hand-written
+   * and kept. Only regular files are read or written (a repo could commit symlinks pointing anywhere on the node).
+   * Returns the exclude patterns of generated files the repo does not track.
+   */
+  private async generateRules(ws: string): Promise<string[]> {
+    const rules = await readRegularFile(ws, RULES_SOURCE, RULES_MAX_BYTES);
+    if (rules === null) return [];
+    const content = generatedRules(rules);
+    const tracked = new Set(
+      (await this.run(['-C', ws, 'ls-files', '--', ...GENERATED_RULES_FILES])).split('\n').filter(Boolean),
+    );
+    const excluded: string[] = [];
+    for (const file of GENERATED_RULES_FILES) {
+      const path = join(ws, file);
+      const kind = await lstat(path).then(
+        (st) => (st.isFile() ? 'file' : 'other'),
+        () => 'missing' as const,
+      );
+      if (kind === 'other') continue;
+      const current = kind === 'file' ? await readFile(path, 'utf8') : null;
+      if (current !== null && !isGeneratedRules(current)) continue;
+      if (current !== content) await writeFile(path, content);
+      if (!tracked.has(file)) excluded.push(`/${file}`);
+    }
+    return excluded;
   }
 
   /**
@@ -523,6 +565,23 @@ function deadPushUrl(repoName: string): string {
  * `shallow`, …) would be followed by the host's git and could point into another project's mirror (task 220).
  * Only sound once the run's container has exited (nothing can swap entries between this check and the fetch).
  */
+/**
+ * A file of a session repo when it and every directory on its path are plain (no symlinks) and it is at most `max`
+ * bytes; null otherwise.
+ */
+async function readRegularFile(root: string, rel: string, max: number): Promise<string | null> {
+  let path = root;
+  const parts = rel.split('/');
+  for (const [i, part] of parts.entries()) {
+    path = join(path, part);
+    const st = await lstat(path).catch(() => null);
+    if (!st) return null;
+    const last = i === parts.length - 1;
+    if (last ? !st.isFile() || st.size > max : !st.isDirectory()) return null;
+  }
+  return readFile(path, 'utf8');
+}
+
 async function assertPlainGitDir(gitDir: string, mirrorObjects: string): Promise<void> {
   const fail = (why: string) => new GitError(`session repo ${gitDir} rejected: ${why}`);
   for (const p of [gitDir, join(gitDir, 'objects'), join(gitDir, 'refs')]) {

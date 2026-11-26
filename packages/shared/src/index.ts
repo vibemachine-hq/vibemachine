@@ -7,3 +7,4 @@ export * from './config/index.js';
 export * from './extensions/index.js';
 export * from './format/index.js';
 export * from './redact.js';
+export * from './rules.js';

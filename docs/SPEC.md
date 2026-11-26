@@ -200,8 +200,9 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
   diacritics dropped, ≤ 64 chars, `project` if nothing is left); taken slugs get `-2`, `-3`, ….
 - **Repos on create**: the given `repos` plus a workspace repo `workspace` (path ".") when none is listed. Repos
   without a `remote` (workspace/code) are created in the git provider as `<slug>-<name>`; reference repos need a
-  remote. The workspace repo is seeded from the template (`default`: `.vibemachine/rules.md`, generated `CLAUDE.md`
-  and `AGENTS.md`, `.vibemachine/Dockerfile` `FROM vibemachine-run`, `.vibemachine/README.md`, `.gitignore`). If the
+  remote. The workspace repo is seeded from the template (`default`: `.vibemachine/rules.md`,
+  `.vibemachine/Dockerfile` `FROM vibemachine-run`, `.vibemachine/README.md`, `.gitignore` ignoring `/CLAUDE.md` and
+  `/AGENTS.md`, which every run generates, §6.3). If the
   provider fails, the project and every repo created so far are removed (409 on a remote name clash, 503 otherwise);
   without a configured provider the project is created with empty remotes.
 - **Status actions**: `pause` (active → paused), `resume` (paused|archived|done → active), `archive`
@@ -501,6 +502,11 @@ Order (stable → dynamic, so prompt caching hits):
    that every `vibem` command and option they teach exists and that §16 is covered; global prompts still equal to an
    earlier default are upgraded on master start, owner edits never).
 2. **Project rules** (workspace `CLAUDE.md` / `AGENTS.md`, generated from one source `.vibemachine/rules.md`).
+   Task 45: the node writes both (identical: a generated note + `rules.md`) into every new session's workspace before
+   the run starts; the CLIs load them themselves, so they are not repeated in the prompt and carry no harness text.
+   Copies the repo does not track are excluded via `.git/info/exclude` (never committed); tracked generated copies
+   (a project that wants them committed, `git add -f` once) are refreshed in place; a rule file without the generated
+   note is hand-written and kept; symlinks and sources over 256 KiB are ignored.
 3. **Project state** (memory `state`, capped size).
 4. **Dynamic**: chosen task(s) with acceptance, handoff, answered inbox items, relevant memory (tag/task match,
    capped), last run summary of this mode. Total dynamic budget configurable (default ~6k tokens).

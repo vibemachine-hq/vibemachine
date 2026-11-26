@@ -40,7 +40,7 @@ describe('slugify (task 15)', () => {
 });
 
 describe('workspace template (task 15)', () => {
-  it('generates rules.md with CLAUDE.md/AGENTS.md copies and the .vibemachine dir', () => {
+  it('generates rules.md (CLAUDE.md/AGENTS.md are generated per run, task 45) and the .vibemachine dir', () => {
     const files = templateFiles('default', {
       name: 'Sync Music',
       slug: 'sync-music',
@@ -54,16 +54,13 @@ describe('workspace template (task 15)', () => {
       '.vibemachine/Dockerfile',
       '.vibemachine/README.md',
       '.vibemachine/rules.md',
-      'AGENTS.md',
-      'CLAUDE.md',
     ]);
     const rules = byPath.get('.vibemachine/rules.md') ?? '';
     expect(rules).toContain('# Sync Music — agent rules');
     expect(rules).toContain('Sync playlists.');
     expect(rules).toContain('`repo/` — code repo `code`');
     expect(rules).toContain('SM-1');
-    expect(byPath.get('CLAUDE.md')).toContain(rules);
-    expect(byPath.get('AGENTS.md')).toBe(byPath.get('CLAUDE.md'));
+    expect(byPath.get('.gitignore')).toContain('/CLAUDE.md\n/AGENTS.md\n');
     expect(byPath.get('.vibemachine/Dockerfile')).toMatch(/^FROM vibemachine-run/m);
   });
 });
@@ -127,8 +124,7 @@ describe('projects API (task 15)', () => {
     const files = git.files.get('test-proj-workspace');
     expect(files?.get('.vibemachine/rules.md')).toContain('# Test Proj — agent rules');
     expect(files?.get('.vibemachine/rules.md')).toContain('A test project.');
-    expect(files?.has('CLAUDE.md')).toBe(true);
-    expect(files?.has('AGENTS.md')).toBe(true);
+    expect(files?.has('CLAUDE.md')).toBe(false); // generated per run (task 45)
 
     const created = activity().find((e) => e.type === 'project.created');
     expect(created).toMatchObject({ project_id: project.id, actor: 'owner' });

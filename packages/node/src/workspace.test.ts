@@ -3,6 +3,7 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { generatedRules } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   credentialHelperScript,
@@ -403,5 +404,67 @@ describe('remote transports and node credentials (task 235)', () => {
     expect(await fill('http://gitea.lan:3001/org/repo.git')).not.toContain('tok-235');
     expect(await fill('https://gitea.lan:3000/org/repo.git')).not.toContain('tok-235');
     expect(creds.args.join(' ')).not.toContain('tok-235');
+  });
+});
+
+describe('rule files (task 45)', () => {
+  const prepare = (remoteUrl: string, id: string) =>
+    wm.prepare({
+      projectSlug: 'p',
+      sessionId: id,
+      branch: `vibem/run-${id}`,
+      repos: [repo({ name: 'workspace', role: 'workspace', path: '.', remote: remoteUrl })],
+    });
+  const read = (dir: string, f: string) => readFile(join(dir, f), 'utf8');
+
+  it('claude and codex runs see identical rules generated from .vibemachine/rules.md; untracked copies stay out of git', async () => {
+    const p = await prepare(remote('ws', { '.vibemachine/rules.md': '# Rules\n- be brief\n' }), 'R1');
+    expect(await read(p.dir, 'CLAUDE.md')).toBe(generatedRules('# Rules\n- be brief\n'));
+    expect(await read(p.dir, 'AGENTS.md')).toBe(await read(p.dir, 'CLAUDE.md'));
+    expect(git(p.dir, 'status', '--porcelain')).toBe('');
+    git(p.dir, 'add', '-A');
+    expect(git(p.dir, 'diff', '--cached', '--name-only')).toBe('');
+  });
+
+  it('tracked generated copies are refreshed in place; hand-written files are kept; no rules source, no files', async () => {
+    const stale = generatedRules('old\n');
+    const p = await prepare(
+      remote('ws', { '.vibemachine/rules.md': 'new\n', 'CLAUDE.md': stale, 'AGENTS.md': '# My own agents file\n' }),
+      'R2',
+    );
+    expect(await read(p.dir, 'CLAUDE.md')).toBe(generatedRules('new\n'));
+    expect(await read(p.dir, 'AGENTS.md')).toBe('# My own agents file\n');
+    expect(git(p.dir, 'status', '--porcelain')).toBe('M CLAUDE.md');
+
+    const bare = await prepare(remote('bare', { 'README.md': 'x\n' }), 'R3');
+    expect(await readdir(bare.dir)).not.toContain('CLAUDE.md');
+  });
+
+  it('never follows symlinks a repo commits (rules source or rule files)', async () => {
+    const outside = join(tmp, 'outside.txt');
+    await writeFile(outside, 'node secret\n');
+    const bare = join(remotes, 'links.git');
+    execFileSync('git', ['init', '--quiet', '--bare', '-b', 'main', bare]);
+    const work = join(remotes, 'links-seed');
+    await mkdir(join(work, '.vibemachine'), { recursive: true });
+    execFileSync('git', ['init', '--quiet', '-b', 'main', work]);
+    execFileSync('ln', ['-s', outside, join(work, 'CLAUDE.md')]);
+    await writeFile(join(work, '.vibemachine', 'rules.md'), 'rules\n');
+    git(work, 'add', '-A');
+    git(work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'seed');
+    git(work, 'push', '--quiet', bare, 'main');
+    const p = await prepare(bare, 'R4');
+    expect(await readFile(outside, 'utf8')).toBe('node secret\n');
+    expect(await read(p.dir, 'AGENTS.md')).toBe(generatedRules('rules\n'));
+
+    // A symlinked rules source is not read.
+    git(work, 'rm', '-q', '.vibemachine/rules.md');
+    await mkdir(join(work, '.vibemachine'), { recursive: true });
+    execFileSync('ln', ['-s', outside, join(work, '.vibemachine', 'rules.md')]);
+    git(work, 'add', '-A');
+    git(work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'link');
+    git(work, 'push', '--quiet', bare, 'main');
+    const q = await prepare(bare, 'R5');
+    expect(await readdir(q.dir)).not.toContain('AGENTS.md');
   });
 });
