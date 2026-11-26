@@ -485,7 +485,10 @@ otherwise `dev`. Owner can force a mode once (`vibem run start --mode test`).
 ### 6.3 Prompt and context assembly
 Order (stable → dynamic, so prompt caching hits):
 1. **Harness** (global prompt, per mode): run protocol, `vibem` usage, commit discipline, test rules, UI testing rules,
-   background-process rules, safety gates. Ported and condensed from LegacyAgent `template/HARNESS.md`.
+   background-process rules, safety gates. Ported and condensed from LegacyAgent `template/HARNESS.md` (task 44:
+   `packages/master/src/prompts/harness.ts`, ≈ 930 tokens dev, 940 test, 720 merge, 230 controller; a test checks
+   that every `vibem` command and option they teach exists and that §16 is covered; global prompts still equal to an
+   earlier default are upgraded on master start, owner edits never).
 2. **Project rules** (workspace `CLAUDE.md` / `AGENTS.md`, generated from one source `.vibemachine/rules.md`).
 3. **Project state** (memory `state`, capped size).
 4. **Dynamic**: chosen task(s) with acceptance, handoff, answered inbox items, relevant memory (tag/task match,
