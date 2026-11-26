@@ -94,6 +94,41 @@ export function Switch({ on, label }: { on: boolean; label: string }) {
   );
 }
 
+/** Interactive 34×20 switch (DESIGN `Switch`: MCP per mode, enable). */
+export function Toggle({
+  on,
+  label,
+  onChange,
+  disabled = false,
+}: {
+  on: boolean;
+  label: string;
+  onChange: (on: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!on)}
+      className="relative inline-flex h-8 w-[34px] shrink-0 items-center disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11"
+    >
+      <span
+        className="relative block h-5 w-[34px] rounded-full"
+        style={{ background: on ? 'var(--ac)' : 'var(--s3)', transition: 'background 120ms' }}
+      >
+        <span
+          className="absolute top-0.5 size-4 rounded-full bg-s1 shadow"
+          style={{ left: on ? 16 : 2, transition: 'left 120ms' }}
+        />
+      </span>
+    </button>
+  );
+}
+
 const BTN = {
   primary: 'bg-ac text-ac-tx font-semibold hover:opacity-90',
   secondary: 'border border-bd bg-s2 text-tx hover:bg-s3',

@@ -1,0 +1,159 @@
+/**
+ * Project › Settings › MCP (task 138, DESIGN "MCP × mode switch matrix"): one row per server the project may use,
+ * one switch per work mode writing the project's `mcp.<mode>` list (If-Match on the project config), the context cost
+ * per mode from `GET /projects/:id/mcp?mode=` (tool schemas per session, unchecked/failing servers), and Reset to global.
+ */
+import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
+import type { ConfigDocument, Project, ProjectMcp as ProjectMcpView } from '@vibem/shared';
+import { Link } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { rowsOf } from '../../ui/config.js';
+import { Card, CardHeader, Note, Pill, toneVar } from '../../ui/kit.js';
+import { Button, Toggle } from '../controls.js';
+import { projectConfigKey } from '../settings/ProjectSettings.js';
+import { useMcpCatalog } from './McpSettings.js';
+import { mcpKind, projectMcpKey, projectServers, toggled, tokensShort, tokenTone, WORK_MODES } from './model.js';
+
+export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocument | undefined }) {
+  const qc = useQueryClient();
+  const catalog = useMcpCatalog();
+  const views = useQueries({
+    queries: WORK_MODES.map((mode) => ({
+      queryKey: projectMcpKey(project.id, mode),
+      queryFn: () =>
+        api.ops.getProjectMcp({ params: { id: project.id }, query: { mode } as never }) as Promise<ProjectMcpView>,
+    })),
+  });
+  const rows = rowsOf(doc);
+  const lists = Object.fromEntries(
+    WORK_MODES.map((m) => {
+      const row = rows.find((r) => r.path === `mcp.${m}`);
+      return [m, { names: Array.isArray(row?.value) ? (row.value as string[]) : [], own: row?.source === 'project' }];
+    }),
+  ) as Record<(typeof WORK_MODES)[number], { names: string[]; own: boolean }>;
+  const save = useMutation({
+    mutationFn: (v: { mode: string; names: string[] | null }) =>
+      api.ops.patchProjectConfig(
+        { params: { id: project.id }, body: { mcp: { [v.mode]: v.names } } as never },
+        { ifVersion: doc!.version },
+      ),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: projectConfigKey(project.id) });
+      void qc.invalidateQueries({ queryKey: ['mcp', 'project', project.id] });
+    },
+  });
+  const servers = projectServers(catalog.data ?? [], project.id);
+  const known = new Set(servers.map((s) => s.name));
+  const missing = [...new Set(WORK_MODES.flatMap((m) => lists[m].names))].filter((n) => !known.has(n));
+  return (
+    <Card>
+      <CardHeader
+        title="MCP servers per mode"
+        right={
+          <Link to="/settings?section=mcp" className="text-blue hover:underline">
+            Catalog
+          </Link>
+        }
+      />
+      {catalog.error || !doc ? (
+        <Note tone={catalog.error ? 'red' : 'tx3'}>{catalog.error ? errorMessage(catalog.error) : 'Loading…'}</Note>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[480px] text-[13px]" aria-label="MCP servers per mode">
+            <thead>
+              <tr className="border-b border-bd text-left text-[12px] text-tx3">
+                <th className="px-4 py-2 font-normal">Server</th>
+                {WORK_MODES.map((m) => (
+                  <th key={m} className="w-24 px-2 py-2 text-center font-normal">
+                    <span className="flex flex-col items-center gap-0.5">
+                      <span className="font-semibold text-tx">{m}</span>
+                      <span className="text-[11px]">{lists[m].own ? 'project' : 'global'}</span>
+                    </span>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-bd">
+              {servers.map((s) => {
+                const kind = mcpKind(s);
+                return (
+                  <tr key={s.name} className={s.enabled ? '' : 'text-tx3'}>
+                    <td className="px-4 py-1.5">
+                      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span className="font-mono">{s.name}</span>
+                        <Pill tone={kind.tone}>{kind.label}</Pill>
+                        {s.enabled ? null : <Pill tone="tx3">disabled</Pill>}
+                      </span>
+                    </td>
+                    {WORK_MODES.map((m) => {
+                      const on = lists[m].names.includes(s.name);
+                      return (
+                        <td key={m} className="px-2 py-1 text-center">
+                          <span className="inline-flex">
+                            <Toggle
+                              on={on}
+                              label={`${s.name} in ${m}`}
+                              disabled={save.isPending}
+                              onChange={(v) => save.mutate({ mode: m, names: toggled(lists[m].names, s.name, v) })}
+                            />
+                          </span>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              <tr className="border-t border-bd text-[12px]">
+                <td className="px-4 py-2 text-tx3">Context per session</td>
+                {WORK_MODES.map((m, i) => {
+                  const v = views[i]?.data;
+                  return (
+                    <td key={m} className="px-2 py-2 text-center align-top">
+                      {v ? (
+                        <span className="flex flex-col items-center gap-0.5">
+                          <span className="font-mono" style={{ color: toneVar(tokenTone(v.schema_tokens)) }}>
+                            {`~${tokensShort(v.schema_tokens)}`}
+                          </span>
+                          {v.unchecked.length ? (
+                            <span
+                              className="text-tx3"
+                              title={v.unchecked.join(', ')}
+                            >{`${v.unchecked.length} unchecked`}</span>
+                          ) : null}
+                          {v.failing.length ? (
+                            <span
+                              className="text-red"
+                              title={v.failing.join(', ')}
+                            >{`${v.failing.length} failing`}</span>
+                          ) : null}
+                        </span>
+                      ) : (
+                        <span className="text-tx3">…</span>
+                      )}
+                      {lists[m].own ? (
+                        <button
+                          type="button"
+                          onClick={() => save.mutate({ mode: m, names: null })}
+                          className="mt-1 text-[11px] text-blue hover:underline"
+                        >
+                          Reset
+                        </button>
+                      ) : null}
+                    </td>
+                  );
+                })}
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+      {missing.length ? <Note tone="red">{`Enabled but not in the catalog: ${missing.join(', ')}`}</Note> : null}
+      {save.error ? <Note tone="red">{errorMessage(save.error)}</Note> : null}
+      <div className="flex justify-end px-4 pb-3">
+        <Button onClick={() => void qc.invalidateQueries({ queryKey: ['mcp'] })}>Refresh costs</Button>
+      </div>
+    </Card>
+  );
+}

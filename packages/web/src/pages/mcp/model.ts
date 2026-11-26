@@ -1,0 +1,238 @@
+/**
+ * MCP management (task 138, SPEC §13, DESIGN `McpRow` / MCP drawer / project switch matrix): pure helpers — the kind
+ * pill of a catalog entry, cost colouring, the edit form ⇄ API body, `KEY=value` lists, and the per-mode lists.
+ */
+import type { McpCheck, McpServer, McpServerCreate, McpServerPatch } from '@vibem/shared';
+import type { Tone } from '../../ui/kit.js';
+
+export const MCP_KEY = ['mcp', 'list'] as const;
+export const mcpChecksKey = (name: string) => ['mcp', 'checks', name] as const;
+export const projectMcpKey = (projectId: string, mode: string) => ['mcp', 'project', projectId, mode] as const;
+
+export const WORK_MODES = ['dev', 'test', 'merge'] as const;
+export type WorkModeKey = (typeof WORK_MODES)[number];
+export const PROVIDERS = ['claude', 'codex'] as const;
+export const TRANSPORTS = ['stdio', 'http', 'sse'] as const;
+export const INSTALL_KINDS = ['npx', 'uvx', 'pip', 'binary', 'preinstalled'] as const;
+
+/** DESIGN `McpRow` kind pill: built-in orange, preinstalled gray, custom blue. */
+export function mcpKind(s: Pick<McpServer, 'builtin' | 'install'>): { label: string; tone: Tone } {
+  if (s.builtin) return { label: 'built-in', tone: 'ac' };
+  if (s.install?.kind === 'preinstalled') return { label: 'preinstalled', tone: 'gray' };
+  return { label: 'custom', tone: 'blue' };
+}
+
+/** Context cost colour of a tool-schema estimate: cheap (tx2), noticeable (yellow), heavy (red). */
+export function tokenTone(tokens: number): Tone {
+  if (tokens >= 8000) return 'red';
+  if (tokens >= 3000) return 'yellow';
+  return 'tx2';
+}
+
+/** 950 → "950", 12_400 → "12.4k". */
+export function tokensShort(n: number): string {
+  return n < 1000 ? String(n) : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
+}
+
+/** Summary of a server's latest checks: per node ok/failed, tools exposed and the largest schema estimate. */
+export function checkSummary(
+  checks: readonly McpCheck[] | undefined,
+  allowlist: readonly string[] = [],
+): { ok: number; failed: number; tools: number | null; tokens: number | null; latest: McpCheck | null } {
+  const list = checks ?? [];
+  const good = list.filter((c) => c.ok);
+  const best = good.reduce<McpCheck | null>((a, c) => (!a || c.schema_tokens > a.schema_tokens ? c : a), null);
+  const latest = list.reduce<McpCheck | null>((a, c) => (!a || c.checked_at > a.checked_at ? c : a), null);
+  const tools = best
+    ? allowlist.length
+      ? best.tools.filter((t) => allowlist.includes(t)).length
+      : best.tools.length
+    : null;
+  return { ok: good.length, failed: list.length - good.length, tools, tokens: best?.schema_tokens ?? null, latest };
+}
+
+// ── KEY=value lists ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** `KEY=value` lines (blank lines and `#` comments skipped) → map, with the lines that are not `KEY=value`. */
+export function parsePairs(text: string, sep: '=' | ':' = '='): { map: Record<string, string>; bad: string[] } {
+  const map: Record<string, string> = {};
+  const bad: string[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const i = line.indexOf(sep);
+    const key = i > 0 ? line.slice(0, i).trim() : '';
+    if (!key || /\s/.test(key)) bad.push(line);
+    else map[key] = line.slice(i + 1).trim();
+  }
+  return { map, bad };
+}
+
+export function pairsText(map: Record<string, string>, sep: '=' | ':' = '='): string {
+  return Object.entries(map)
+    .map(([k, v]) => `${k}${sep === ':' ? ': ' : '='}${v}`)
+    .join('\n');
+}
+
+/** Vault references in env/header values. */
+export function secretRefs(values: Iterable<string>): string[] {
+  const out = new Set<string>();
+  for (const v of values) for (const m of v.matchAll(/\{\{secret:([A-Za-z_][A-Za-z0-9_]*)\}\}/g)) out.add(m[1]!);
+  return [...out];
+}
+
+// ── edit form ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface McpForm {
+  name: string;
+  /** '' = global, else the project id (project-only server). */
+  project: string;
+  description: string;
+  providers: string[];
+  transport: (typeof TRANSPORTS)[number];
+  installKind: '' | (typeof INSTALL_KINDS)[number];
+  installPackage: string;
+  installVersion: string;
+  command: string;
+  /** One argument per line. */
+  args: string;
+  env: string;
+  url: string;
+  headers: string;
+  /** Comma or newline separated tool names. */
+  allowlist: string;
+  modes: string[];
+  enabled: boolean;
+  notes: string;
+}
+
+export function mcpForm(s?: McpServer): McpForm {
+  return {
+    name: s?.name ?? '',
+    project: s?.scope === 'project' ? (s.project_id ?? '') : '',
+    description: s?.description ?? '',
+    providers: s ? [...s.providers] : ['claude', 'codex'],
+    transport: (s?.transport as McpForm['transport']) ?? 'stdio',
+    installKind: (s?.install?.kind as McpForm['installKind']) ?? '',
+    installPackage: s?.install?.package ?? '',
+    installVersion: s?.install?.version ?? '',
+    command: s?.command ?? '',
+    args: (s?.args ?? []).join('\n'),
+    env: pairsText(s?.env ?? {}),
+    url: s?.url ?? '',
+    headers: pairsText(s?.headers ?? {}, ':'),
+    allowlist: (s?.tool_allowlist ?? []).join(', '),
+    modes: [...(s?.default_modes ?? [])],
+    enabled: s?.enabled ?? true,
+    notes: s?.notes ?? '',
+  };
+}
+
+const list = (text: string) =>
+  text
+    .split(/[\n,]/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+/** Problems the form can tell before the master does. */
+export function formProblems(f: McpForm, creating: boolean): string[] {
+  const out: string[] = [];
+  if (creating && !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(f.name)) {
+    out.push('Name: lowercase letters, digits, "_" and "-" (max 64).');
+  }
+  if (f.providers.length === 0) out.push('Pick at least one provider.');
+  if (f.transport === 'stdio') {
+    if (!f.command.trim()) out.push('A stdio server needs a command.');
+    if (f.installKind && f.installKind !== 'preinstalled' && f.installKind !== 'binary' && !f.installVersion.trim()) {
+      out.push('Installs need a pinned version.');
+    }
+    if (f.installKind && f.installKind !== 'preinstalled' && !f.installPackage.trim())
+      out.push('Installs need a package.');
+  } else if (!/^https?:\/\/\S+$/.test(f.url.trim())) out.push('An http/sse server needs an http(s) URL.');
+  const env = parsePairs(f.env);
+  if (env.bad.length) out.push(`Env lines must be KEY=value: ${env.bad[0]}`);
+  const headers = parsePairs(f.headers, ':');
+  if (headers.bad.length) out.push(`Header lines must be Name: value: ${headers.bad[0]}`);
+  return out;
+}
+
+/** Writable fields of the form, transport-dependent (stdio: command/args/env/install; http/sse: url/headers). */
+function fields(f: McpForm): McpServerPatch {
+  const stdio = f.transport === 'stdio';
+  return {
+    transport: f.transport,
+    description: f.description.trim(),
+    providers: f.providers as McpServerPatch['providers'],
+    command: stdio ? f.command.trim() : null,
+    args: stdio
+      ? f.args
+          .split('\n')
+          .map((a) => a.trim())
+          .filter(Boolean)
+      : [],
+    env: parsePairs(f.env).map,
+    url: stdio ? null : f.url.trim(),
+    headers: stdio ? {} : parsePairs(f.headers, ':').map,
+    install:
+      stdio && f.installKind
+        ? {
+            kind: f.installKind,
+            ...(f.installPackage.trim() ? { package: f.installPackage.trim() } : {}),
+            ...(f.installVersion.trim() ? { version: f.installVersion.trim() } : {}),
+          }
+        : null,
+    tool_allowlist: list(f.allowlist),
+    default_modes: f.modes as McpServerPatch['default_modes'],
+    enabled: f.enabled,
+    notes: f.notes.trim(),
+  };
+}
+
+export function createBody(f: McpForm): McpServerCreate {
+  return { name: f.name.trim(), ...fields(f), ...(f.project ? { project: f.project } : {}) } as McpServerCreate;
+}
+
+/**
+ * Changed fields of an existing server. Built-ins keep transport, command, args, url and install (the master refuses
+ * them), so those are never sent for one.
+ */
+export function patchBody(f: McpForm, s: McpServer): McpServerPatch {
+  const next = fields(f) as Record<string, unknown>;
+  const cur: Record<string, unknown> = {
+    transport: s.transport,
+    description: s.description,
+    providers: s.providers,
+    command: s.command,
+    args: s.args,
+    env: s.env,
+    url: s.url,
+    headers: s.headers,
+    install: s.install,
+    tool_allowlist: s.tool_allowlist,
+    default_modes: s.default_modes,
+    enabled: s.enabled,
+    notes: s.notes,
+  };
+  const locked = s.builtin ? new Set(['transport', 'command', 'args', 'url', 'install']) : new Set<string>();
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(next)) {
+    if (locked.has(k)) continue;
+    if (JSON.stringify(v) !== JSON.stringify(cur[k])) out[k] = v;
+  }
+  return out as McpServerPatch;
+}
+
+// ── project matrix ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The mode's list with `name` switched on or off (order kept, new names appended). */
+export function toggled(listNow: readonly string[], name: string, on: boolean): string[] {
+  const without = listNow.filter((n) => n !== name);
+  return on ? [...without, name] : without;
+}
+
+/** Servers a project can switch: enabled-or-not catalog entries that are global or this project's own. */
+export function projectServers(all: readonly McpServer[], projectId: string): McpServer[] {
+  return all
+    .filter((s) => s.scope === 'global' || s.project_id === projectId)
+    .sort((a, b) => Number(b.builtin) - Number(a.builtin) || a.name.localeCompare(b.name));
+}

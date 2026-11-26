@@ -5,6 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
+import { MCP_KEY, projectMcpKey } from '../mcp/model.js';
 import { projectConfigKey } from './ProjectSettings.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -35,6 +36,9 @@ const doc = {
     { path: 'modes.dev.effort', value: 'medium', source: 'default', overridden: [] },
     { path: 'budget.daily_usd', value: 5, source: 'global', overridden: [{ source: 'default', value: null }] },
     { path: 'controllers.allow_approvals', value: false, source: 'default', overridden: [] },
+    { path: 'mcp.dev', value: ['context7', 'linear'], source: 'project', overridden: [] },
+    { path: 'mcp.test', value: ['playwright'], source: 'default', overridden: [] },
+    { path: 'mcp.merge', value: [], source: 'default', overridden: [] },
   ],
 } as unknown as ConfigDocument;
 
@@ -43,6 +47,26 @@ function render(path: string) {
   c.setQueryData(projectKey('shop'), project);
   c.setQueryData(projectConfigKey(P), doc);
   c.setQueryData(['config', 'danger'], { active: [], warning: 'Dangerous: be careful.' });
+  const mcp = (name: string, o: object = {}) => ({
+    name,
+    version: 1,
+    transport: 'stdio',
+    builtin: true,
+    scope: 'global',
+    project_id: null,
+    enabled: true,
+    install: null,
+    ...o,
+  });
+  c.setQueryData(MCP_KEY, [
+    mcp('context7'),
+    mcp('playwright'),
+    mcp('linear', { builtin: false, transport: 'http' }),
+    mcp('other-project', { builtin: false, scope: 'project', project_id: 'P2' }),
+  ] as never);
+  c.setQueryData(projectMcpKey(P, 'dev'), { schema_tokens: 9100, unchecked: ['linear'], failing: [] } as never);
+  c.setQueryData(projectMcpKey(P, 'test'), { schema_tokens: 2400, unchecked: [], failing: ['playwright'] } as never);
+  c.setQueryData(projectMcpKey(P, 'merge'), { schema_tokens: 0, unchecked: [], failing: [] } as never);
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location={path}>
@@ -55,6 +79,20 @@ function render(path: string) {
 }
 
 describe('project settings (task 70)', () => {
+  it('MCP: server × mode switch matrix with provenance and context cost per mode (task 138)', () => {
+    const html = render('/projects/shop/settings?section=mcp');
+    expect(html).toContain('aria-label="MCP servers per mode"');
+    expect(html).toMatch(/aria-checked="true"[^>]*aria-label="context7 in dev"/);
+    expect(html).toMatch(/aria-checked="false"[^>]*aria-label="context7 in test"/);
+    expect(html).toMatch(/aria-checked="true"[^>]*aria-label="playwright in test"/);
+    expect(html).not.toContain('other-project');
+    expect(html).toContain('~9.1k');
+    expect(html).toContain('1 unchecked');
+    expect(html).toContain('1 failing');
+    expect(html).toContain('>Reset</button>'); // dev is a project override
+    expect(html).not.toContain('coming with task 138');
+  });
+
   it('General: project facts, the override list and the sub-nav with override counts', () => {
     const html = render('/projects/shop/settings');
     expect(html).not.toContain('coming with task 70');

@@ -1,0 +1,146 @@
+import type { McpCheck, McpServer } from '@vibem/shared';
+import { describe, expect, it } from 'vitest';
+import {
+  checkSummary,
+  createBody,
+  formProblems,
+  mcpForm,
+  mcpKind,
+  pairsText,
+  parsePairs,
+  patchBody,
+  projectServers,
+  secretRefs,
+  toggled,
+  tokensShort,
+  tokenTone,
+} from './model.js';
+
+const server = (o: Partial<McpServer> = {}): McpServer =>
+  ({
+    name: 'linear',
+    version: 3,
+    transport: 'http',
+    command: null,
+    args: [],
+    url: 'https://mcp.linear.app/mcp',
+    needs_secret: null,
+    default_modes: ['dev'],
+    description: 'Linear issues',
+    providers: ['claude', 'codex'],
+    env: {},
+    builtin: false,
+    scope: 'global',
+    project_id: null,
+    install: null,
+    headers: { Authorization: 'Bearer {{secret:LINEAR}}' },
+    enabled: true,
+    tool_allowlist: [],
+    resources: {},
+    notes: '',
+    ...o,
+  }) as McpServer;
+
+const check = (o: Partial<McpCheck>): McpCheck =>
+  ({
+    name: 'linear',
+    node_id: 'N1',
+    node_name: 'pi',
+    ok: true,
+    tools: ['a', 'b', 'c'],
+    schema_tokens: 1200,
+    ms: 40,
+    error: null,
+    skipped_env: [],
+    checked_at: '2026-11-26T10:00:00Z',
+    ...o,
+  }) as McpCheck;
+
+describe('mcp model (task 138)', () => {
+  it('kind pills and cost colours', () => {
+    expect(mcpKind(server({ builtin: true }))).toEqual({ label: 'built-in', tone: 'ac' });
+    expect(mcpKind(server({ install: { kind: 'preinstalled' } }))).toEqual({ label: 'preinstalled', tone: 'gray' });
+    expect(mcpKind(server()).label).toBe('custom');
+    expect([tokenTone(900), tokenTone(4000), tokenTone(9000)]).toEqual(['tx2', 'yellow', 'red']);
+    expect([tokensShort(950), tokensShort(1240), tokensShort(12_400)]).toEqual(['950', '1.2k', '12k']);
+  });
+
+  it('summarises checks per node; the allowlist limits the tool count', () => {
+    const s = checkSummary(
+      [check({}), check({ node_id: 'N2', ok: false, error: 'spawn failed', checked_at: '2026-11-26T11:00:00Z' })],
+      ['a'],
+    );
+    expect(s).toMatchObject({ ok: 1, failed: 1, tools: 1, tokens: 1200 });
+    expect(s.latest?.error).toBe('spawn failed');
+    expect(checkSummary(undefined)).toMatchObject({ ok: 0, failed: 0, tools: null, tokens: null });
+  });
+
+  it('KEY=value and header lists round-trip; bad lines are reported; secret refs found', () => {
+    expect(parsePairs('A=1\n# c\n\nB = x=y\nbad line')).toEqual({ map: { A: '1', B: 'x=y' }, bad: ['bad line'] });
+    expect(parsePairs('Authorization: Bearer x', ':').map).toEqual({ Authorization: 'Bearer x' });
+    expect(pairsText({ A: '1', B: '2' })).toBe('A=1\nB=2');
+    expect(secretRefs(['T={{secret:GH}}', 'x {{secret:GH}} {{secret:Other_1}}'])).toEqual(['GH', 'Other_1']);
+  });
+
+  it('form validation by transport', () => {
+    const f = mcpForm();
+    expect(formProblems({ ...f, name: 'Bad Name' }, true)[0]).toContain('Name');
+    expect(formProblems({ ...f, name: 'x' }, true)).toContain('A stdio server needs a command.');
+    expect(formProblems({ ...f, name: 'x', command: 'npx', installKind: 'npx', installPackage: 'p' }, true)).toContain(
+      'Installs need a pinned version.',
+    );
+    expect(formProblems({ ...f, name: 'x', transport: 'http', url: 'ftp://x' }, true)[0]).toContain('http(s) URL');
+    expect(formProblems({ ...f, name: 'x', transport: 'http', url: 'https://x.dev/mcp' }, true)).toEqual([]);
+  });
+
+  it('create body: stdio fields only for stdio, project scope', () => {
+    const body = createBody({
+      ...mcpForm(),
+      name: 'fs',
+      project: 'P1',
+      command: 'npx',
+      args: '-y\n@modelcontextprotocol/server-filesystem\n',
+      env: 'ROOT=/workspace\nTOKEN={{secret:FS}}',
+      installKind: 'npx',
+      installPackage: '@modelcontextprotocol/server-filesystem',
+      installVersion: '1.0.0',
+      allowlist: 'read_file, list_dir',
+      url: 'https://ignored',
+    });
+    expect(body).toMatchObject({
+      name: 'fs',
+      project: 'P1',
+      transport: 'stdio',
+      command: 'npx',
+      args: ['-y', '@modelcontextprotocol/server-filesystem'],
+      env: { ROOT: '/workspace', TOKEN: '{{secret:FS}}' },
+      url: null,
+      install: { kind: 'npx', package: '@modelcontextprotocol/server-filesystem', version: '1.0.0' },
+      tool_allowlist: ['read_file', 'list_dir'],
+    });
+  });
+
+  it('patch body: only changed fields; built-ins never send locked fields', () => {
+    const s = server();
+    expect(patchBody(mcpForm(s), s)).toEqual({});
+    expect(patchBody({ ...mcpForm(s), description: 'New', modes: ['dev', 'test'] }, s)).toEqual({
+      description: 'New',
+      default_modes: ['dev', 'test'],
+    });
+    const b = server({ builtin: true, transport: 'stdio', command: 'npx', url: null, headers: {} });
+    expect(patchBody({ ...mcpForm(b), command: 'other', enabled: false }, b)).toEqual({ enabled: false });
+  });
+
+  it('mode lists toggle; projects see global and their own servers', () => {
+    expect(toggled(['a', 'b'], 'c', true)).toEqual(['a', 'b', 'c']);
+    expect(toggled(['a', 'b'], 'a', false)).toEqual(['b']);
+    expect(toggled(['a'], 'a', true)).toEqual(['a']);
+    const list = [
+      server({ name: 'z' }),
+      server({ name: 'mine', scope: 'project', project_id: 'P1' }),
+      server({ name: 'theirs', scope: 'project', project_id: 'P2' }),
+      server({ name: 'context7', builtin: true }),
+    ];
+    expect(projectServers(list, 'P1').map((s) => s.name)).toEqual(['context7', 'mine', 'z']);
+  });
+});

@@ -19,25 +19,27 @@ import { useProjects } from '../../ui/projects.js';
 import { Card, CardHeader, EmptyState, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { GitSettings } from './GitSettings.js';
+import { McpSettings } from '../mcp/McpSettings.js';
 
 export const GLOBAL_CONFIG_KEY = ['config', 'global', 'explain'] as const;
 export const SECRETS_KEY = ['secrets', 'list'] as const;
 export const TOKENS_KEY = ['tokens', 'list'] as const;
 
 const PLACEHOLDERS = [
-  { key: 'mcp', label: 'MCP', task: 138, what: 'MCP server catalog: import, check, edit.' },
   { key: 'prompts', label: 'Prompt builder', task: 143, what: 'Global prompt blocks with versions, diff and revert.' },
 ] as const;
 
 type SectionKey =
   | (typeof GLOBAL_CONFIG_SECTIONS)[number]['key']
   | (typeof PLACEHOLDERS)[number]['key']
+  | 'mcp'
   | 'secrets'
   | 'tokens'
   | 'danger';
 
 const NAV: { key: SectionKey; label: string }[] = [
   ...GLOBAL_CONFIG_SECTIONS.map((s) => ({ key: s.key, label: s.label })),
+  { key: 'mcp', label: 'MCP' },
   ...PLACEHOLDERS.map((p) => ({ key: p.key, label: p.label })),
   { key: 'secrets', label: 'Secrets' },
   { key: 'tokens', label: 'API tokens' },
@@ -114,6 +116,8 @@ export function GlobalSettings() {
           <EmptyState title={placeholder.label}>
             {placeholder.what} <span className="text-tx3">{`(coming with task ${placeholder.task})`}</span>
           </EmptyState>
+        ) : section === 'mcp' ? (
+          <McpSettings />
         ) : section === 'secrets' ? (
           <Secrets />
         ) : section === 'tokens' ? (

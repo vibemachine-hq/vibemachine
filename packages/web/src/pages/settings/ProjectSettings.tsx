@@ -16,21 +16,22 @@ import { DangerSwitches } from '../../ui/DangerSwitches.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
+import { ProjectMcp } from '../mcp/ProjectMcp.js';
 
 export const projectConfigKey = (projectId: string) => ['config', 'project', projectId] as const;
 
 const PLACEHOLDERS = [
-  { key: 'mcp', label: 'MCP', task: 138, what: 'MCP servers per mode (switch matrix).' },
   { key: 'prompts', label: 'Prompts', task: 143, what: 'Prompt builder with versions, diff and revert.' },
   { key: 'secrets', label: 'Secrets', task: 326, what: 'Project-scoped vault secrets (names only).' },
 ] as const;
 
 type SectionKey =
-  'general' | (typeof PROJECT_CONFIG_SECTIONS)[number]['key'] | (typeof PLACEHOLDERS)[number]['key'] | 'danger';
+  'general' | (typeof PROJECT_CONFIG_SECTIONS)[number]['key'] | 'mcp' | (typeof PLACEHOLDERS)[number]['key'] | 'danger';
 
 const NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
   ...PROJECT_CONFIG_SECTIONS.map((s) => ({ key: s.key, label: s.label })),
+  { key: 'mcp', label: 'MCP' },
   ...PLACEHOLDERS.map((p) => ({ key: p.key, label: p.label })),
   { key: 'danger', label: 'Danger zone' },
 ];
@@ -98,6 +99,8 @@ export function ProjectSettings({ project }: { project: Project }) {
               editing={editing}
             />
           )
+        ) : section === 'mcp' ? (
+          <ProjectMcp project={project} doc={doc.data} />
         ) : placeholder ? (
           <EmptyState title={placeholder.label}>
             {placeholder.what} <span className="text-tx3">{`(coming with task ${placeholder.task})`}</span>

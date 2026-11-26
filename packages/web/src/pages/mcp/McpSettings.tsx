@@ -1,0 +1,187 @@
+/**
+ * Settings › MCP (task 138, SPEC §13, DESIGN `MCP`): Import / Check all / + Add server over a table of `McpRow`s —
+ * name with its kind pill (built-in, preinstalled, custom) and scope, transport, per-node check status, tools exposed,
+ * estimated tokens per session coloured by cost, default modes, and the enable switch. A row opens the edit drawer.
+ */
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { McpCheckList, McpServer } from '@vibem/shared';
+import { Check, FileDown, Plus, RefreshCw, X } from 'lucide-react';
+import { useState } from 'react';
+import { api, errorMessage } from '../../lib/api.js';
+import { Card, CardHeader, EmptyState, Note, Pill, toneVar } from '../../ui/kit.js';
+import { useProjects } from '../../ui/projects.js';
+import { Button, Toggle } from '../controls.js';
+import { McpDrawer } from './McpDrawer.js';
+import { McpImport } from './McpImport.js';
+import { checkSummary, MCP_KEY, mcpChecksKey, mcpKind, tokensShort, tokenTone } from './model.js';
+
+export function useMcpCatalog() {
+  return useQuery({
+    queryKey: MCP_KEY,
+    queryFn: async () => (await api.ops.listMcp({ query: { limit: 200 } as never })).items as McpServer[],
+  });
+}
+
+export function useMcpChecks(names: readonly string[]) {
+  return useQueries({
+    queries: names.map((name) => ({
+      queryKey: mcpChecksKey(name),
+      queryFn: () => api.ops.getMcpChecks({ params: { name } }) as Promise<McpCheckList>,
+      staleTime: 30_000,
+    })),
+  });
+}
+
+export function McpSettings() {
+  const qc = useQueryClient();
+  const catalog = useMcpCatalog();
+  const projects = useProjects();
+  const servers = catalog.data ?? [];
+  const checks = useMcpChecks(servers.map((s) => s.name));
+  const [editing, setEditing] = useState<McpServer | 'new' | null>(null);
+  const [importing, setImporting] = useState(false);
+  const toggle = useMutation({
+    mutationFn: (s: McpServer) =>
+      api.ops.patchMcp({ params: { name: s.name }, body: { enabled: !s.enabled } }, { ifVersion: s.version }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: MCP_KEY }),
+  });
+  const checkAll = useMutation({
+    mutationFn: async () => {
+      const failures: string[] = [];
+      for (const s of servers.filter((x) => x.enabled)) {
+        try {
+          await api.ops.checkMcp({ params: { name: s.name }, body: {} });
+        } catch (err) {
+          failures.push(`${s.name}: ${errorMessage(err)}`);
+        }
+      }
+      return failures;
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['mcp', 'checks'] }),
+  });
+  const slugOf = new Map((projects.data ?? []).map((p) => [p.id, p.slug]));
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="min-w-0 flex-1 text-[13px] text-tx2">
+          Servers runs and controllers can use. Projects switch them per mode; every enabled server adds its tool
+          schemas to each session.
+        </p>
+        <Button onClick={() => setImporting((v) => !v)}>
+          <FileDown size={14} aria-hidden="true" />
+          Import
+        </Button>
+        <Button onClick={() => checkAll.mutate()} disabled={checkAll.isPending || servers.length === 0}>
+          <RefreshCw size={14} aria-hidden="true" className={checkAll.isPending ? 'animate-spin' : ''} />
+          {checkAll.isPending ? 'Checking…' : 'Check all'}
+        </Button>
+        <Button kind="primary" onClick={() => setEditing('new')}>
+          <Plus size={14} aria-hidden="true" />
+          Add server
+        </Button>
+      </div>
+      {checkAll.data?.length ? <Note tone="red">{checkAll.data.join(' · ')}</Note> : null}
+      {importing ? <McpImport onClose={() => setImporting(false)} /> : null}
+      <Card>
+        <CardHeader title="MCP servers" right={<span className="font-mono">{servers.length || ''}</span>} />
+        {catalog.error ? (
+          <p className="px-4 py-3 text-[13px] text-red">{errorMessage(catalog.error)}</p>
+        ) : !catalog.data ? (
+          <Note>Loading…</Note>
+        ) : servers.length === 0 ? (
+          <EmptyState title="No MCP servers">Add one or import a Claude / Codex config.</EmptyState>
+        ) : (
+          <ul className="divide-y divide-bd" aria-label="MCP servers">
+            {servers.map((s, i) => {
+              const kind = mcpKind(s);
+              const sum = checkSummary(checks[i]?.data?.checks, s.tool_allowlist);
+              return (
+                <li
+                  key={s.name}
+                  className={`flex min-w-0 items-center gap-3 px-4 py-2.5 max-md:flex-wrap ${s.enabled ? '' : 'opacity-60'}`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setEditing(s)}
+                    className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left max-md:basis-full"
+                    aria-label={`Edit ${s.name}`}
+                  >
+                    <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <span className="truncate font-mono text-[13px] font-semibold hover:underline">{s.name}</span>
+                      <Pill tone={kind.tone}>{kind.label}</Pill>
+                      {s.scope === 'project' ? (
+                        <Pill tone="blue" mono>
+                          {slugOf.get(s.project_id ?? '') ?? 'project'}
+                        </Pill>
+                      ) : null}
+                      <Pill tone="tx3" mono>
+                        {s.transport}
+                      </Pill>
+                    </span>
+                    {s.description ? <span className="line-clamp-1 text-[12px] text-tx3">{s.description}</span> : null}
+                  </button>
+                  <span
+                    className="flex shrink-0 items-center gap-1 text-[12px]"
+                    title={
+                      sum.latest
+                        ? `${sum.ok} node(s) ok, ${sum.failed} failed${sum.latest.error ? ` — ${sum.latest.error}` : ''}`
+                        : 'not checked yet'
+                    }
+                  >
+                    {sum.ok + sum.failed === 0 ? (
+                      <span className="text-tx3">unchecked</span>
+                    ) : (
+                      <>
+                        {sum.ok ? (
+                          <span className="inline-flex items-center gap-0.5 text-green">
+                            <Check size={12} aria-hidden="true" />
+                            {sum.ok}
+                          </span>
+                        ) : null}
+                        {sum.failed ? (
+                          <span className="inline-flex items-center gap-0.5 text-red">
+                            <X size={12} aria-hidden="true" />
+                            {sum.failed}
+                          </span>
+                        ) : null}
+                      </>
+                    )}
+                  </span>
+                  <span className="w-16 shrink-0 text-right font-mono text-[12px] text-tx2" title="Tools exposed">
+                    {sum.tools === null ? '–' : `${sum.tools} tools`}
+                  </span>
+                  <span
+                    className="w-14 shrink-0 text-right font-mono text-[12px]"
+                    style={sum.tokens !== null ? { color: toneVar(tokenTone(sum.tokens)) } : undefined}
+                    title="Estimated tokens the tool schemas add to every session"
+                  >
+                    {sum.tokens === null ? '–' : `~${tokensShort(sum.tokens)}`}
+                  </span>
+                  <span className="flex w-28 shrink-0 flex-wrap justify-end gap-1 max-md:w-auto" title="Default modes">
+                    {s.default_modes.length ? (
+                      s.default_modes.map((m) => (
+                        <Pill key={m} tone={m === 'dev' ? 'blue' : m === 'test' ? 'yellow' : 'teal'}>
+                          {m}
+                        </Pill>
+                      ))
+                    ) : (
+                      <span className="text-[12px] text-tx3">no modes</span>
+                    )}
+                  </span>
+                  <Toggle
+                    on={s.enabled}
+                    label={`${s.enabled ? 'Disable' : 'Enable'} ${s.name}`}
+                    disabled={toggle.isPending}
+                    onChange={() => toggle.mutate(s)}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {toggle.error ? <p className="px-4 pb-3 text-[13px] text-red">{errorMessage(toggle.error)}</p> : null}
+      </Card>
+      {editing ? <McpDrawer server={editing === 'new' ? null : editing} onClose={() => setEditing(null)} /> : null}
+    </div>
+  );
+}

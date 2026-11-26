@@ -5,6 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
+import { MCP_KEY, mcpChecksKey } from '../mcp/model.js';
 import { GIT_PROVIDER_KEY, KNOWN_HOSTS_KEY } from './GitSettings.js';
 import { GLOBAL_CONFIG_KEY, GlobalSettings, SECRETS_KEY, TOKENS_KEY } from './GlobalSettings.js';
 
@@ -61,6 +62,52 @@ function render(path: string) {
   c.setQueryData(TOKENS_KEY, tokens);
   c.setQueryData(PROJECTS_KEY, [{ id: P, slug: 'shop', name: 'Shop' } as Project]);
   c.setQueryData(['config', 'danger'], { active: [], warning: 'Dangerous: careful.' });
+  c.setQueryData(MCP_KEY, [
+    {
+      name: 'context7',
+      version: 1,
+      transport: 'stdio',
+      builtin: true,
+      scope: 'global',
+      project_id: null,
+      enabled: true,
+      install: { kind: 'npx', package: '@upstash/context7-mcp', version: '4.8.0' },
+      default_modes: ['dev'],
+      description: 'Library docs',
+      tool_allowlist: [],
+    },
+    {
+      name: 'linear',
+      version: 2,
+      transport: 'http',
+      builtin: false,
+      scope: 'global',
+      project_id: null,
+      enabled: false,
+      install: null,
+      default_modes: [],
+      description: '',
+      tool_allowlist: [],
+    },
+  ] as never);
+  c.setQueryData(mcpChecksKey('context7'), {
+    name: 'context7',
+    checks: [
+      {
+        name: 'context7',
+        node_id: 'N1',
+        node_name: 'pi',
+        ok: true,
+        tools: ['resolve', 'docs'],
+        schema_tokens: 4200,
+        ms: 30,
+        error: null,
+        skipped_env: [],
+        checked_at: new Date().toISOString(),
+      },
+    ],
+  });
+  c.setQueryData(mcpChecksKey('linear'), { name: 'linear', checks: [] });
   c.setQueryData(GIT_PROVIDER_KEY, {
     kind: 'builtin',
     ok: true,
@@ -132,6 +179,20 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('Accept new key');
     expect(html).toContain('new: SHA256:new');
     expect(html).toContain('Global overrides apply to every project'); // the config rows stay below
+  });
+
+  it('MCP: server rows with kind, checks, tools, cost and the enable switch (task 138)', () => {
+    const html = render('/settings?section=mcp');
+    expect(html).toContain('aria-label="MCP servers"');
+    expect(html).toContain('>built-in</span>');
+    expect(html).toContain('>custom</span>');
+    expect(html).toContain('2 tools');
+    expect(html).toContain('~4.2k');
+    expect(html).toContain('unchecked');
+    expect(html).toMatch(/aria-checked="false"[^>]*aria-label="Enable linear"/);
+    expect(html).toContain('Add server');
+    expect(html).toContain('Check all');
+    expect(html).not.toContain('coming with task 138');
   });
 
   it('API tokens: owner and controller tokens, system tokens hidden', () => {

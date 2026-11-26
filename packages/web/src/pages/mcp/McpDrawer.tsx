@@ -1,0 +1,485 @@
+/**
+ * MCP edit drawer (task 138, DESIGN "edit drawer"): name, scope, providers, transport segmented stdio/http/sse (stdio:
+ * install kind/package/version, command, args, env; http/sse: URL, headers), a `SecretPicker` that inserts
+ * `{{secret:NAME}}` (plain secrets are refused by the master), tool allowlist, default modes, enable; Check per node
+ * with tools and tokens, Install for node-installable servers, Delete for custom ones. Built-ins keep their command.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { McpCheckList, McpServer, Secret } from '@vibem/shared';
+import { KeyRound, Trash2, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ApiError, api, errorMessage } from '../../lib/api.js';
+import { ago } from '../../ui/format.js';
+import { Note, Pill, toneVar } from '../../ui/kit.js';
+import { useProjects } from '../../ui/projects.js';
+import { Button, Dialog, Segmented } from '../controls.js';
+import { SECRETS_KEY } from '../settings/GlobalSettings.js';
+import {
+  createBody,
+  formProblems,
+  INSTALL_KINDS,
+  MCP_KEY,
+  mcpChecksKey,
+  mcpForm,
+  mcpKind,
+  patchBody,
+  PROVIDERS,
+  secretRefs,
+  tokensShort,
+  tokenTone,
+  TRANSPORTS,
+  WORK_MODES,
+  type McpForm,
+} from './model.js';
+
+const input =
+  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 disabled:opacity-60 max-md:h-11';
+const area =
+  'w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 py-2 font-mono text-[12px] text-tx placeholder:text-tx3 disabled:opacity-60';
+
+function Labeled({
+  label,
+  hint,
+  children,
+  group = false,
+}: {
+  label: string;
+  hint?: string;
+  children: ReactNode;
+  group?: boolean;
+}) {
+  const Tag = group ? 'div' : 'label';
+  return (
+    <Tag className="flex min-w-0 flex-col gap-1">
+      <span className="text-[12px] text-tx3">{label}</span>
+      {children}
+      {hint ? <span className="text-[11px] text-tx3">{hint}</span> : null}
+    </Tag>
+  );
+}
+
+export function McpDrawer({ server, onClose }: { server: McpServer | null; onClose: () => void }) {
+  const qc = useQueryClient();
+  const creating = server === null;
+  const [form, setForm] = useState<McpForm>(() => mcpForm(server ?? undefined));
+  const [removing, setRemoving] = useState(false);
+  const set = <K extends keyof McpForm>(k: K, v: McpForm[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const projects = useProjects();
+  const secrets = useQuery({
+    queryKey: SECRETS_KEY,
+    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } as never })).items as Secret[],
+  });
+  const checks = useQuery({
+    queryKey: mcpChecksKey(server?.name ?? ''),
+    queryFn: () => api.ops.getMcpChecks({ params: { name: server!.name } }) as Promise<McpCheckList>,
+    enabled: !creating,
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !removing && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, removing]);
+
+  const done = () => void qc.invalidateQueries({ queryKey: MCP_KEY });
+  const patch = server ? patchBody(form, server) : {};
+  const save = useMutation({
+    mutationFn: () =>
+      server
+        ? api.ops.patchMcp({ params: { name: server.name }, body: patch as never }, { ifVersion: server.version })
+        : api.ops.createMcp({ body: createBody(form) as never }),
+    onSuccess: () => {
+      done();
+      onClose();
+    },
+  });
+  const check = useMutation({
+    mutationFn: () => api.ops.checkMcp({ params: { name: server!.name }, body: {} }) as Promise<McpCheckList>,
+    onSuccess: (r) => qc.setQueryData(mcpChecksKey(r.name), r),
+  });
+  const install = useMutation({
+    mutationFn: () => api.ops.installMcp({ params: { name: server!.name }, body: {} }),
+  });
+  const del = useMutation({
+    mutationFn: () => api.ops.deleteMcp({ params: { name: server!.name } }, { ifVersion: server!.version }),
+    onSuccess: () => {
+      done();
+      onClose();
+    },
+  });
+  const problems = formProblems(form, creating);
+  const dirty = creating || Object.keys(patch).length > 0;
+  const locked = !!server?.builtin;
+  const stdio = form.transport === 'stdio';
+  const missing = secretRefs([...form.env.split('\n'), ...form.headers.split('\n')]).filter(
+    (n) => secrets.data && !secrets.data.some((s) => s.name === n),
+  );
+  const insertSecret = (field: 'env' | 'headers', name: string) => {
+    if (!name) return;
+    const ref = `{{secret:${name}}}`;
+    set(
+      field,
+      form[field]
+        ? `${form[field].replace(/\n$/, '')}\n${field === 'env' ? `${name}=${ref}` : `Authorization: Bearer ${ref}`}`
+        : field === 'env'
+          ? `${name}=${ref}`
+          : `Authorization: Bearer ${ref}`,
+    );
+  };
+  const saveError = save.error
+    ? save.error instanceof ApiError && Array.isArray(save.error.details)
+      ? (save.error.details as { path?: string; message?: string }[])
+          .map((d) => `${String(d.path ?? '').replace(/^body\.?/, '') || 'body'}: ${d.message ?? ''}`)
+          .join(' · ') || errorMessage(save.error)
+      : errorMessage(save.error)
+    : null;
+
+  return (
+    <aside
+      aria-label={creating ? 'Add MCP server' : `MCP server ${server.name}`}
+      className="fixed inset-y-0 right-0 z-40 flex w-[420px] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
+    >
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4">
+        <h2 className="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold">
+          {creating ? 'New MCP server' : server.name}
+        </h2>
+        {server ? <Pill tone={mcpKind(server).tone}>{mcpKind(server).label}</Pill> : null}
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={onClose}
+          className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
+      </header>
+      <form
+        className="flex min-h-0 flex-1 flex-col"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!problems.length && dirty) save.mutate();
+        }}
+      >
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
+          {locked ? <Note>Built-in server: transport, command, args and install come with VibeMachine.</Note> : null}
+          {creating ? (
+            <Labeled label="Name" hint="Tools appear as mcp__<name>__<tool>.">
+              <input
+                aria-label="Server name"
+                value={form.name}
+                onChange={(e) => set('name', e.target.value)}
+                placeholder="linear"
+                className={`${input} font-mono`}
+                autoFocus
+              />
+            </Labeled>
+          ) : null}
+          <Labeled label="Scope">
+            <select
+              aria-label="Scope"
+              value={form.project}
+              disabled={!creating}
+              onChange={(e) => set('project', e.target.value)}
+              className={input}
+            >
+              <option value="">All projects (global)</option>
+              {(projects.data ?? []).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {`Only ${p.name}`}
+                </option>
+              ))}
+            </select>
+          </Labeled>
+          <Labeled label="Description">
+            <input
+              aria-label="Description"
+              value={form.description}
+              onChange={(e) => set('description', e.target.value)}
+              className={input}
+            />
+          </Labeled>
+          <Labeled label="Providers" group>
+            <div className="flex gap-3" role="group" aria-label="Providers">
+              {PROVIDERS.map((p) => (
+                <label key={p} className="flex items-center gap-1.5 text-[13px]">
+                  <input
+                    type="checkbox"
+                    checked={form.providers.includes(p)}
+                    onChange={(e) =>
+                      set(
+                        'providers',
+                        e.target.checked ? [...form.providers, p] : form.providers.filter((x) => x !== p),
+                      )
+                    }
+                  />
+                  {p}
+                </label>
+              ))}
+            </div>
+          </Labeled>
+          <Labeled label="Transport" group>
+            <Segmented
+              label="Transport"
+              value={form.transport}
+              options={TRANSPORTS}
+              disabled={locked}
+              onChange={(v) => set('transport', v)}
+            />
+          </Labeled>
+          {stdio ? (
+            <>
+              <div className="grid grid-cols-[120px_minmax(0,1fr)_100px] gap-2 max-md:grid-cols-1">
+                <Labeled label="Install">
+                  <select
+                    aria-label="Install kind"
+                    value={form.installKind}
+                    disabled={locked}
+                    onChange={(e) => set('installKind', e.target.value as McpForm['installKind'])}
+                    className={input}
+                  >
+                    <option value="">none</option>
+                    {INSTALL_KINDS.map((k) => (
+                      <option key={k} value={k}>
+                        {k}
+                      </option>
+                    ))}
+                  </select>
+                </Labeled>
+                <Labeled label="Package">
+                  <input
+                    aria-label="Install package"
+                    value={form.installPackage}
+                    disabled={locked || !form.installKind || form.installKind === 'preinstalled'}
+                    onChange={(e) => set('installPackage', e.target.value)}
+                    placeholder="@scope/server"
+                    className={`${input} font-mono`}
+                  />
+                </Labeled>
+                <Labeled label="Version">
+                  <input
+                    aria-label="Install version"
+                    value={form.installVersion}
+                    disabled={locked || !form.installKind || form.installKind === 'preinstalled'}
+                    onChange={(e) => set('installVersion', e.target.value)}
+                    placeholder="1.2.3"
+                    className={`${input} font-mono`}
+                  />
+                </Labeled>
+              </div>
+              <Labeled label="Command">
+                <input
+                  aria-label="Command"
+                  value={form.command}
+                  disabled={locked}
+                  onChange={(e) => set('command', e.target.value)}
+                  placeholder="npx"
+                  className={`${input} font-mono`}
+                />
+              </Labeled>
+              <Labeled label="Arguments" hint="One per line.">
+                <textarea
+                  aria-label="Arguments"
+                  value={form.args}
+                  disabled={locked}
+                  rows={Math.min(6, Math.max(2, form.args.split('\n').length))}
+                  onChange={(e) => set('args', e.target.value)}
+                  className={area}
+                />
+              </Labeled>
+              <SecretField
+                label="Environment"
+                hint="KEY=value per line; values: literal, ${RUN_ENV} or {{secret:NAME}} from the vault."
+                value={form.env}
+                onChange={(v) => set('env', v)}
+                secrets={secrets.data ?? []}
+                onPick={(n) => insertSecret('env', n)}
+              />
+            </>
+          ) : (
+            <>
+              <Labeled label="URL">
+                <input
+                  aria-label="URL"
+                  value={form.url}
+                  disabled={locked}
+                  onChange={(e) => set('url', e.target.value)}
+                  placeholder="https://mcp.example.com/mcp"
+                  className={`${input} font-mono`}
+                />
+              </Labeled>
+              <SecretField
+                label="Headers"
+                hint="Name: value per line; put tokens in the vault: Authorization: Bearer {{secret:NAME}}."
+                value={form.headers}
+                onChange={(v) => set('headers', v)}
+                secrets={secrets.data ?? []}
+                onPick={(n) => insertSecret('headers', n)}
+              />
+            </>
+          )}
+          {missing.length ? <Note tone="red">{`Not in the vault: ${missing.join(', ')}`}</Note> : null}
+          <Labeled label="Tool allowlist" hint="Comma separated; empty exposes every tool (more context per session).">
+            <input
+              aria-label="Tool allowlist"
+              value={form.allowlist}
+              onChange={(e) => set('allowlist', e.target.value)}
+              placeholder="search, fetch"
+              className={`${input} font-mono`}
+            />
+          </Labeled>
+          <Labeled label="Default modes" hint="Suggested for new projects; each project switches modes itself." group>
+            <div className="flex gap-3" role="group" aria-label="Default modes">
+              {WORK_MODES.map((m) => (
+                <label key={m} className="flex items-center gap-1.5 text-[13px]">
+                  <input
+                    type="checkbox"
+                    checked={form.modes.includes(m)}
+                    onChange={(e) =>
+                      set('modes', e.target.checked ? [...form.modes, m] : form.modes.filter((x) => x !== m))
+                    }
+                  />
+                  {m}
+                </label>
+              ))}
+            </div>
+          </Labeled>
+          <label className="flex items-center gap-2 text-[13px]">
+            <input type="checkbox" checked={form.enabled} onChange={(e) => set('enabled', e.target.checked)} />
+            Enabled
+          </label>
+          {server ? (
+            <section aria-label="Checks" className="flex flex-col gap-2 rounded-md border border-bd p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="flex-1 text-[13px] font-[650]">Check</span>
+                {server.install && ['npx', 'uvx', 'pip', 'binary'].includes(server.install.kind) ? (
+                  <Button onClick={() => install.mutate()} disabled={install.isPending}>
+                    {install.isPending ? 'Queuing…' : install.isSuccess ? 'Install queued' : 'Install on nodes'}
+                  </Button>
+                ) : null}
+                <Button onClick={() => check.mutate()} disabled={check.isPending}>
+                  {check.isPending ? 'Checking…' : 'Check now'}
+                </Button>
+              </div>
+              {check.error ? <p className="text-[12px] text-red">{errorMessage(check.error)}</p> : null}
+              {install.error ? <p className="text-[12px] text-red">{errorMessage(install.error)}</p> : null}
+              {checks.data?.checks.length ? (
+                <ul className="flex flex-col gap-2">
+                  {checks.data.checks.map((c) => (
+                    <li key={c.node_id} className="flex flex-col gap-0.5 text-[12px]">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <Pill tone={c.ok ? 'green' : 'red'}>{c.ok ? 'ok' : 'failed'}</Pill>
+                        <span className="font-mono">{c.node_name}</span>
+                        {c.ok ? (
+                          <span style={{ color: toneVar(tokenTone(c.schema_tokens)) }} className="font-mono">
+                            {`${c.tools.length} tools · ~${tokensShort(c.schema_tokens)} tokens`}
+                          </span>
+                        ) : null}
+                        <span className="text-tx3">{ago(c.checked_at)}</span>
+                      </span>
+                      {c.error ? <span className="[overflow-wrap:anywhere] text-red">{c.error}</span> : null}
+                      {c.ok && c.tools.length ? (
+                        <span className="font-mono text-[11px] [overflow-wrap:anywhere] text-tx2">
+                          {c.tools.join(', ')}
+                        </span>
+                      ) : null}
+                      {c.skipped_env.length ? (
+                        <span className="text-tx3">{`Left out of the check: ${c.skipped_env.join(', ')}`}</span>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[12px] text-tx3">Not checked yet: Check starts it on every connected node.</p>
+              )}
+            </section>
+          ) : null}
+        </div>
+        <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-bd px-4 py-2.5">
+          {server && !server.builtin ? (
+            <Button kind="danger" label={`Delete ${server.name}`} onClick={() => setRemoving(true)}>
+              <Trash2 size={14} aria-hidden="true" />
+            </Button>
+          ) : null}
+          <span className="min-w-0 flex-1 text-[12px]">
+            {saveError ? (
+              <span className="text-red">{saveError}</span>
+            ) : problems.length ? (
+              <span className="text-tx3">{problems[0]}</span>
+            ) : null}
+          </span>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" kind="primary" disabled={!dirty || problems.length > 0 || save.isPending}>
+            {creating ? 'Add server' : 'Save'}
+          </Button>
+        </footer>
+      </form>
+      {removing && server ? (
+        <Dialog
+          title={`Delete ${server.name}?`}
+          onClose={() => setRemoving(false)}
+          actions={
+            <>
+              <Button onClick={() => setRemoving(false)}>Cancel</Button>
+              <Button kind="danger" disabled={del.isPending} onClick={() => del.mutate()}>
+                Delete
+              </Button>
+            </>
+          }
+        >
+          <p>Projects that enable it in a mode report it as missing until you add it again.</p>
+          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+        </Dialog>
+      ) : null}
+    </aside>
+  );
+}
+
+/** A KEY/value textarea with a vault secret picker that appends a `{{secret:NAME}}` line. */
+function SecretField({
+  label,
+  hint,
+  value,
+  onChange,
+  secrets,
+  onPick,
+}: {
+  label: string;
+  hint: string;
+  value: string;
+  onChange: (v: string) => void;
+  secrets: readonly Secret[];
+  onPick: (name: string) => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex items-center gap-2">
+        <span className="flex-1 text-[12px] text-tx3">{label}</span>
+        <label className="flex items-center gap-1 text-[12px] text-tx3">
+          <KeyRound size={12} aria-hidden="true" />
+          <select
+            aria-label={`Insert a vault secret into ${label}`}
+            value=""
+            onChange={(e) => onPick(e.target.value)}
+            className="h-7 max-w-[180px] rounded-md border border-bd bg-bg px-1.5 text-[12px] text-tx max-md:h-10"
+          >
+            <option value="">Insert secret…</option>
+            {secrets
+              .filter((s) => !s.name.startsWith('VIBEM_DEPLOY_KEY_'))
+              .map((s) => (
+                <option key={s.name} value={s.name}>
+                  {s.name}
+                </option>
+              ))}
+          </select>
+        </label>
+      </div>
+      <textarea
+        aria-label={label}
+        value={value}
+        rows={Math.min(8, Math.max(2, value.split('\n').length + 1))}
+        onChange={(e) => onChange(e.target.value)}
+        className={area}
+      />
+      <span className="text-[11px] text-tx3">{hint}</span>
+    </div>
+  );
+}
