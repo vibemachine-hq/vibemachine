@@ -624,6 +624,20 @@ export class PackageService {
     this.edit(attrs, project.id, 'owner', (list) => [...new Set([...list, ...attrs])]);
   }
 
+  /**
+   * Refuses attributes the indexed cluster revision does not have (custom catalog entries, task 307); without an
+   * index nothing is checked (the node reports the failure on install).
+   */
+  async assertKnown(attrs: readonly string[], path = 'body.attr'): Promise<void> {
+    const known = await this.knownAttrs();
+    const unknown = known ? attrs.filter((a) => !known.has(a)) : [];
+    if (unknown.length) {
+      throw new HttpError(400, 'validation_failed', `nixpkgs has no package ${unknown.join(', ')} (vibem pkg search)`, [
+        { path, message: `unknown nixpkgs attribute ${unknown[0]}` },
+      ]);
+    }
+  }
+
   private async knownAttrs(): Promise<Map<string, NixpkgsEntry> | null> {
     const index = this.opts.index;
     const revision = globalPackages(this.opts.repos).nixpkgs;
@@ -680,7 +694,22 @@ export class PackageService {
 
   remove(attrs: readonly string[], projectRef: string | undefined, actor: string): { scope: string; wanted: string[] } {
     const drop = new Set(attrs);
-    return this.edit(attrs, projectRef, actor, (list) => list.filter((a) => !drop.has(a)));
+    const result = this.edit(attrs, projectRef, actor, (list) => list.filter((a) => !drop.has(a)));
+    // A global pin goes with the package's last list entry (task 307): no list → nothing installs it any more.
+    const g = globalPackages(this.opts.repos);
+    const stale = [...drop].filter((a) => g.pins[a] && !this.onAnyList(a));
+    if (stale.length) {
+      this.opts.config.patchGlobal({ packages: { pins: Object.fromEntries(stale.map((a) => [a, null])) } }, actor);
+    }
+    return result;
+  }
+
+  /** Whether a package is on the shared list or the list of any live project. */
+  private onAnyList(attr: string): boolean {
+    if (globalPackages(this.opts.repos).shared.includes(attr)) return true;
+    return this.opts.repos.projects
+      .list()
+      .some((p) => p.status !== 'archived' && (projectPackages(this.opts.repos, p)?.project ?? []).includes(attr));
   }
 
   /** Pins a package to a nixpkgs commit (global), or unpins it (`revision` null). */

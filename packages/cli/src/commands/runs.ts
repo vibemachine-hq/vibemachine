@@ -297,6 +297,15 @@ export const runCommands: Command[] = [
               ? `master ${r.stamps.vibem_version}, node ${r.stamps.node_version ?? '?'}`
               : undefined,
           ],
+          // The run's `vibem` (task 302): the node's bundle (hash) or the image's own CLI (null).
+          [
+            'vibem cli',
+            r.stamps.vibem_cli === undefined
+              ? undefined
+              : r.stamps.vibem_cli
+                ? `node bundle ${r.stamps.vibem_cli.slice(0, 8)}`
+                : 'image',
+          ],
           ['prompt', r.stamps.prompt_hash],
           ['config', r.stamps.config_hash],
           ['mcp', r.stamps.mcp.map((m) => `${m.name}@${m.version ?? `r${m.revision}`}`)],

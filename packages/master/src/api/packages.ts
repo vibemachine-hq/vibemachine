@@ -26,9 +26,10 @@ export function registerPackageRoutes(
   config: Pick<ConfigService, 'patchGlobal'>,
 ): void {
   // Custom tool catalog entries (task 296) live in config like the package lists.
-  registerRoute(api, routes.addCatalogEntry, deps, ({ body, principal }) =>
-    addCustomEntry(config, deps.repos, body, actorOf(principal)),
-  );
+  registerRoute(api, routes.addCatalogEntry, deps, async ({ body, principal }) => {
+    await packages.assertKnown([body.attr]);
+    return addCustomEntry(config, deps.repos, body, actorOf(principal));
+  });
   registerRoute(api, routes.removeCatalogEntry, deps, ({ params, principal }) =>
     removeCustomEntry(config, deps.repos, params.name, actorOf(principal)),
   );

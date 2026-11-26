@@ -65,12 +65,13 @@ async function requestPackages(ctx: Context, project: string | undefined): Promi
     body: { attrs, ...(project ? { project } : {}), ...(reason ? { reason } : {}) },
   });
   const say = (l: string) => (ctx.json ? ctx.io.err(l) : ctx.out(l));
+  const wait = !ctx.flag('no-wait');
   say(
     res.status === 'pending_approval'
-      ? `asked the owner to approve ${attrs.join(', ')} (inbox ${res.approval_id}); waiting…`
+      ? `asked the owner to approve ${attrs.join(', ')} (inbox ${res.approval_id}); ${wait ? 'waiting…' : 'not waiting (--no-wait)'}`
       : res.status === 'listed'
         ? `${attrs.join(', ')} already on the package lists of ${res.project}`
-        : `installing ${attrs.join(', ')} for ${res.project}…`,
+        : `installing ${attrs.join(', ')} for ${res.project}${wait ? '…' : ' (not waiting: --no-wait)'}`,
   );
   if (ctx.flag('no-wait')) {
     if (ctx.json) ctx.print(res, () => []);

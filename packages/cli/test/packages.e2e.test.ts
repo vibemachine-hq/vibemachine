@@ -11,7 +11,7 @@ const REV = '0dc498bfe49baeb18b0f9891e800b53bb2603193';
 const NEXT = 'f'.repeat(40);
 const RELEASES: Record<string, Record<string, string>> = {
   [REV]: { ripgrep: '15.1.0', 'ripgrep-all': '0.10.9', jq: '1.8.1' },
-  [NEXT]: { ripgrep: '15.2.0', jq: '1.8.1', cowsay: '3.8.4', sl: '5.05' },
+  [NEXT]: { ripgrep: '15.2.0', jq: '1.8.1', cowsay: '3.8.4', sl: '5.05', figlet: '2.2.5' },
 };
 const fakeNixpkgs: NixpkgsSource = {
   current: () => Promise.resolve({ revision: NEXT, release: `rel/${NEXT}` }),
@@ -104,6 +104,11 @@ describe('vibem pkg', () => {
     ]);
     expect((await vibem(['pkg', 'pin', 'ripgrep', '--unpin'])).out).toEqual(['no pinned packages']);
     expect((await vibem(['pkg', 'pin', 'ripgrep'])).code).toBe(2);
+    // A pin goes with the package's last list entry (task 307).
+    await vibem(['pkg', 'install', 'jq']);
+    await vibem(['pkg', 'pin', 'jq', 'b'.repeat(40)]);
+    await vibem(['pkg', 'rm', 'jq']);
+    expect((await vibem(['pkg', 'pin', 'ripgrep', '--unpin'])).out).toEqual(['no pinned packages']);
     const sync = await vibem(['pkg', 'sync']);
     expect(sync.out[0]).toMatch(/^queued [0-9A-Z]{26} \(vibem job show <id>\)$/);
     expect((await vibem(['pkg', 'gc', '--node', 'pi'])).out[0]).toMatch(/^queued /);
@@ -190,6 +195,15 @@ describe('vibem pkg', () => {
       expect(waiting.stdout[0]).toMatch(/^asked the owner to approve cowsay \(inbox [0-9A-Z]{26}\); waiting…$/);
       expect(waiting.stdout.at(-1)).toBe('installed: cowsay (on PATH in this session)');
 
+      // --no-wait says it does not wait (task 307).
+      const nowait = fakeIO({ env });
+      expect(await main(['pkg', 'install', 'figlet', '--no-wait'], nowait)).toBe(0);
+      expect(nowait.stdout).toEqual([
+        expect.stringMatching(/^asked the owner to approve figlet \(inbox [0-9A-Z]{26}\); not waiting \(--no-wait\)$/),
+      ]);
+      const figlet = m.db.repos.inbox.list({ status: 'open' }).find((x) => x.title === 'Install figlet for demo')!;
+      await answer(figlet.id, { option: 'reject' });
+
       // Rejected: exit 1 with the owner's text.
       const rejected = realSleep(fakeIO({ env }));
       const pending = main(['pkg', 'install', 'sl'], rejected);
@@ -218,6 +232,10 @@ describe('vibem pkg', () => {
       'preinstall: (none)',
     ]);
     expect((await vibem(['tool', 'catalog', 'add', 'x'])).code).toBe(2);
+    // With the index built, unknown attributes are refused like pkg install (task 307).
+    const bad = await vibem(['tool', 'catalog', 'add', 'bad', '--nix', 'nosuchpkgxyz', '--description', 'x']);
+    expect(bad.code).toBe(1);
+    expect(bad.err.join('\n')).toMatch(/nixpkgs has no package nosuchpkgxyz/);
     expect((await vibem(['tool', 'catalog', 'rm', 'cowsay'])).out).toEqual(['removed cowsay']);
   });
 });
