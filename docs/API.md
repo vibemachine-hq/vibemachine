@@ -352,7 +352,6 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | GET/POST/DELETE | /secrets[/:name] (values write-only; POST creates or replaces `{name, value, project_ids?}` → 201 metadata; `project_ids` accept ULIDs or slugs, kept on replace) | O | `vibem secret set|ls|rm` |
 | GET/POST/DELETE | /tokens | O | `vibem token …` |
 | GET/POST/PATCH/DELETE | /schedules | O C | `vibem schedule …` |
-| POST | /import/legacyagent `{path}` | O | `vibem import legacyagent <dir>` |
 | POST | /backup | O | `vibem backup` |
 | GET | /search `?q&types=task,inbox,memory&project&limit` (≤ 100, default 20) → `{items: SearchHit[]}` | O C | `vibem search "<q>" [--type task,inbox] [--project P] [-n N]` |
 | GET | /health · /version (`{version, protocol, api}`) | any | `vibem status` |

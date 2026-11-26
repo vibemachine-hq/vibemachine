@@ -141,6 +141,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 54. **Parallel lanes** (owner 2026-11-26): default one stream per project; the controller may open lanes for
     independent work (disjoint tasks and owned paths), up to `parallel.max_lanes` (default 2) concurrent dev runs,
     serialized merges, tests exclusive. SPEC §17.35. Task 114 (moved from M9 to M5).
+55. **No LegacyAgent importer** (owner 2026-11-26): VibeMachine is meant for general use where LegacyAgent does not
+    exist; existing projects (incl. VibeMachine itself at M5.5) are moved by hand. Task 100 cancelled; generic imports
+    (plain folders, project export/import) stay.
 
 ## Agent decisions
 

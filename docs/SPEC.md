@@ -870,10 +870,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
 - **Metrics**: per run/task/project/account: tokens, cost, duration, success; per node: resource history.
 - **Schedules**: cron-like recurring tasks (nightly full test, dependency updates).
 - **External triggers** (later): Gitea issue/webhook → task, CI failure → task.
-- **Import from LegacyAgent**: `vibem import legacyagent <dir>` maps `.legacyagent/config.env` → project config,
-  Task Master `tasks.json` → tasks (ids preserved as keys), PROGRESS.md *Owner notes* / *Blocked* /
-  *Assumptions to review* → inbox items, the rest of PROGRESS.md → archived memory note; repos from `ADD_DIRS` and
-  git remotes.
+- ~~Import from LegacyAgent~~ — dropped (decision 55): VibeMachine is a general product; projects are moved by hand
+  (create by name, link repos, `vibem task bulk` for backlogs). Generic imports stay: plain folders (§17.34), project
+  export/import between installations (§17.16).
 
 ## 16. Lessons carried over from LegacyAgent (must keep)
 - Fresh session per run; everything the next session needs is in the DB/git (commit often, write handoff).
