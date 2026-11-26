@@ -4,9 +4,13 @@
  * inline editor, Reset removes this layer's override. Edits stay pending until the sticky Save bar sends them as one
  * merge patch.
  */
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { ConfigDocument } from '@vibem/shared';
 import { useState, type ReactNode } from 'react';
+import { ApiError, errorMessage } from '../lib/api.js';
 import { Button } from '../pages/controls.js';
 import {
+  buildPatch,
   editText,
   isReadOnly,
   parseValue,
@@ -15,7 +19,7 @@ import {
   type ConfigRow,
   type PendingEdit,
 } from './config.js';
-import { toneVar, type Tone } from './kit.js';
+import { Card, CardHeader, toneVar, type Tone } from './kit.js';
 
 const LAYER_TONE: Record<ConfigLayer, Tone> = {
   default: 'tx3',
@@ -305,5 +309,116 @@ export function SaveBar({
         {saving ? 'Saving…' : 'Save'}
       </Button>
     </div>
+  );
+}
+
+// ── Section editor (shared by project and global settings) ──────────────────────────────────────────────────────
+
+export interface ConfigEditing {
+  pending: Map<string, PendingEdit>;
+  selected: string | null;
+  select: (path: string) => void;
+  edit: (path: string, edit: PendingEdit) => void;
+  undo: (path: string) => void;
+  discard: () => void;
+  submit: () => void;
+  saving: boolean;
+  error: string | null;
+}
+
+function saveError(err: unknown): string {
+  return err instanceof ApiError && err.code === 'version_conflict'
+    ? 'The config changed meanwhile — reloaded; check your edits and save again.'
+    : errorMessage(err);
+}
+
+/** Pending edits of one config layer and their save (one merge patch with If-Match on the document's version). */
+export function useConfigEditing(
+  doc: ConfigDocument | undefined,
+  patch: (body: Record<string, unknown>, version: number) => Promise<unknown>,
+): ConfigEditing {
+  const qc = useQueryClient();
+  const [pending, setPending] = useState<Map<string, PendingEdit>>(new Map());
+  const [selected, setSelected] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: (v: { body: Record<string, unknown>; version: number }) => patch(v.body, v.version),
+    onSuccess: () => setPending(new Map()),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['config'] }),
+  });
+  return {
+    pending,
+    selected,
+    select: setSelected,
+    edit: (path, e) => {
+      save.reset();
+      setPending((p) => new Map(p).set(path, e));
+    },
+    undo: (path) =>
+      setPending((p) => {
+        const next = new Map(p);
+        next.delete(path);
+        return next;
+      }),
+    discard: () => {
+      save.reset();
+      setPending(new Map());
+    },
+    submit: () => doc && save.mutate({ body: buildPatch(pending), version: doc.version }),
+    saving: save.isPending,
+    error: save.error ? saveError(save.error) : null,
+  };
+}
+
+/** A config section: the table of its keys beside the explain panel. */
+export function ConfigSectionPanel({
+  title,
+  hint,
+  rows,
+  allRows,
+  layer,
+  editing,
+}: {
+  title: string;
+  hint?: string;
+  rows: readonly ConfigRow[];
+  allRows: readonly ConfigRow[];
+  layer: 'global' | 'project';
+  editing: ConfigEditing;
+}) {
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_280px] items-start gap-3 max-lg:grid-cols-1">
+      <Card>
+        <CardHeader
+          title={title}
+          right={hint ? <span className="text-[12px] text-tx3 max-md:hidden">{hint}</span> : undefined}
+        />
+        <ConfigTable
+          rows={rows}
+          layer={layer}
+          pending={editing.pending}
+          selected={editing.selected}
+          onSelect={editing.select}
+          onEdit={editing.edit}
+          onUndo={editing.undo}
+        />
+      </Card>
+      <Card className="sticky top-0 max-lg:static">
+        <CardHeader title="Explain" />
+        <ExplainPanel row={allRows.find((r) => r.path === editing.selected)} />
+      </Card>
+    </div>
+  );
+}
+
+/** The sticky Save bar of a `ConfigEditing`. */
+export function ConfigSaveBar({ editing }: { editing: ConfigEditing }) {
+  return (
+    <SaveBar
+      count={editing.pending.size}
+      saving={editing.saving}
+      error={editing.error}
+      onDiscard={editing.discard}
+      onSave={editing.submit}
+    />
   );
 }

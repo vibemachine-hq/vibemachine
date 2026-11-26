@@ -9,19 +9,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, Project } from '@vibem/shared';
 import { useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { ApiError, api, errorMessage } from '../../lib/api.js';
-import {
-  buildPatch,
-  PROJECT_CONFIG_SECTIONS,
-  rowsOf,
-  sectionRows,
-  showValue,
-  type PendingEdit,
-} from '../../ui/config.js';
-import { ConfigTable, ExplainPanel, SaveBar, SettingsSubNav } from '../../ui/ConfigEditor.js';
+import { api, errorMessage } from '../../lib/api.js';
+import { PROJECT_CONFIG_SECTIONS, rowsOf, sectionRows, showValue } from '../../ui/config.js';
+import { ConfigSaveBar, ConfigSectionPanel, SettingsSubNav, useConfigEditing } from '../../ui/ConfigEditor.js';
+import { DangerSwitches } from '../../ui/DangerSwitches.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, StatusPill } from '../../ui/kit.js';
-import { Button, Dialog, Segmented } from '../controls.js';
+import { Button, Dialog } from '../controls.js';
 
 export const projectConfigKey = (projectId: string) => ['config', 'project', projectId] as const;
 
@@ -52,29 +46,14 @@ export function useProjectConfig(projectId: string) {
   });
 }
 
-function saveError(err: unknown): string {
-  return err instanceof ApiError && err.code === 'version_conflict'
-    ? 'The config changed meanwhile — reloaded; check your edits and save again.'
-    : errorMessage(err);
-}
-
 export function ProjectSettings({ project }: { project: Project }) {
   const [params, setParams] = useSearchParams();
   const raw = params.get('section');
   const section: SectionKey = NAV.some((n) => n.key === raw) ? (raw as SectionKey) : 'general';
   const doc = useProjectConfig(project.id);
-  const qc = useQueryClient();
-  const [pending, setPending] = useState<Map<string, PendingEdit>>(new Map());
-  const [selected, setSelected] = useState<string | null>(null);
-  const save = useMutation({
-    mutationFn: (v: { patch: Record<string, unknown>; version: number }) =>
-      api.ops.patchProjectConfig(
-        { params: { id: project.id }, body: v.patch as never },
-        { ifVersion: v.version },
-      ) as Promise<ConfigDocument>,
-    onSuccess: () => setPending(new Map()),
-    onSettled: () => void qc.invalidateQueries({ queryKey: ['config'] }),
-  });
+  const editing = useConfigEditing(doc.data, (body, version) =>
+    api.ops.patchProjectConfig({ params: { id: project.id }, body: body as never }, { ifVersion: version }),
+  );
   const go = (k: SectionKey) => {
     const next = new URLSearchParams(params);
     if (k === 'general') next.delete('section');
@@ -110,40 +89,14 @@ export function ProjectSettings({ project }: { project: Project }) {
           ) : !doc.data ? (
             <Note>Loading…</Note>
           ) : (
-            <>
-              <div className="grid grid-cols-[minmax(0,1fr)_280px] items-start gap-3 max-lg:grid-cols-1">
-                <Card>
-                  <CardHeader
-                    title={cfgSection.label}
-                    right={
-                      <span className="text-[12px] text-tx3 max-md:hidden">Project overrides win over global</span>
-                    }
-                  />
-                  <ConfigTable
-                    rows={sectionRows(rows, cfgSection, PROJECT_CONFIG_SECTIONS)}
-                    layer="project"
-                    pending={pending}
-                    selected={selected}
-                    onSelect={setSelected}
-                    onEdit={(path, edit) => {
-                      save.reset();
-                      setPending((p) => new Map(p).set(path, edit));
-                    }}
-                    onUndo={(path) =>
-                      setPending((p) => {
-                        const next = new Map(p);
-                        next.delete(path);
-                        return next;
-                      })
-                    }
-                  />
-                </Card>
-                <Card className="sticky top-0 max-lg:static">
-                  <CardHeader title="Explain" />
-                  <ExplainPanel row={rows.find((r) => r.path === selected)} />
-                </Card>
-              </div>
-            </>
+            <ConfigSectionPanel
+              title={cfgSection.label}
+              hint="Project overrides win over global"
+              rows={sectionRows(rows, cfgSection, PROJECT_CONFIG_SECTIONS)}
+              allRows={rows}
+              layer="project"
+              editing={editing}
+            />
           )
         ) : placeholder ? (
           <EmptyState title={placeholder.label}>
@@ -154,16 +107,7 @@ export function ProjectSettings({ project }: { project: Project }) {
         ) : (
           <General project={project} doc={doc.data} />
         )}
-        <SaveBar
-          count={pending.size}
-          saving={save.isPending}
-          error={save.error ? saveError(save.error) : null}
-          onDiscard={() => {
-            save.reset();
-            setPending(new Map());
-          }}
-          onSave={() => doc.data && save.mutate({ patch: buildPatch(pending), version: doc.data.version })}
-        />
+        <ConfigSaveBar editing={editing} />
       </div>
     </div>
   );
@@ -218,45 +162,10 @@ function General({ project, doc }: { project: Project; doc: ConfigDocument | und
   );
 }
 
-const SWITCHES = [
-  {
-    key: 'allow_approvals',
-    label: 'Controllers may approve gated actions',
-    hint: 'The project controller can answer deploy/publish/delete approvals for you.',
-  },
-  {
-    key: 'allow_security_changes',
-    label: 'Controllers may change security settings',
-    hint: 'gates, gate hooks, network, run_as, docker_in_run and the package policy.',
-  },
-] as const;
-type SwitchKey = (typeof SWITCHES)[number]['key'];
-
-const DURATIONS = ['60', '480', 'off'] as const;
-const DURATION_LABELS = { '60': '1 h', '480': '8 h', off: 'Until turned off' } as const;
-
-function switchState(doc: ConfigDocument | undefined, key: SwitchKey): { on: boolean; until: string | null } {
-  const c = (doc?.effective as { controllers?: Record<string, unknown> } | undefined)?.controllers ?? {};
-  const until = (c[`${key}_until`] as string | null | undefined) ?? null;
-  const on = c[key] === true && (until === null || Date.parse(until) > Date.now());
-  return { on, until };
-}
-
 function DangerZone({ project, doc }: { project: Project; doc: ConfigDocument | undefined }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [turningOn, setTurningOn] = useState<SwitchKey | null>(null);
   const [archiving, setArchiving] = useState(false);
-  const danger = useQuery({ queryKey: ['config', 'danger'], queryFn: () => api.ops.getDangerSwitches() });
-  const toggle = useMutation({
-    mutationFn: (b: { switch: SwitchKey; on: boolean; password?: string; revert_after_minutes?: number | null }) =>
-      api.ops.setDangerSwitch({ body: { ...b, project: project.id } }),
-    onSuccess: (state) => {
-      qc.setQueryData(['config', 'danger'], state);
-      setTurningOn(null);
-    },
-    onSettled: () => void qc.invalidateQueries({ queryKey: ['config'] }),
-  });
   const archive = useMutation({
     mutationFn: () => api.ops.archiveProject({ params: { id: project.id } }),
     onSuccess: () => {
@@ -267,44 +176,7 @@ function DangerZone({ project, doc }: { project: Project; doc: ConfigDocument | 
   });
   return (
     <div className="flex flex-col gap-3">
-      <Card className="border-red">
-        <CardHeader title="Danger switches" />
-        <p className="px-4 pt-3 text-[13px] text-red">{danger.data?.warning ?? ''}</p>
-        <ul className="divide-y divide-bd">
-          {SWITCHES.map((s) => {
-            const st = switchState(doc, s.key);
-            return (
-              <li key={s.key} className="flex flex-wrap items-center gap-3 px-4 py-3">
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="text-[13px] font-semibold">{s.label}</span>
-                  <span className="text-[12px] text-tx3">{s.hint}</span>
-                  {st.on ? (
-                    <span className="text-[12px] text-red">
-                      {st.until ? `On — turns off ${new Date(st.until).toLocaleString()}` : 'On until turned off'}
-                    </span>
-                  ) : null}
-                </span>
-                {st.on ? (
-                  <Button
-                    kind="danger"
-                    disabled={toggle.isPending}
-                    onClick={() => toggle.mutate({ switch: s.key, on: false })}
-                  >
-                    Turn off
-                  </Button>
-                ) : (
-                  <Button kind="danger" onClick={() => setTurningOn(s.key)}>
-                    Turn on…
-                  </Button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-        {toggle.error && !turningOn ? (
-          <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(toggle.error)}</p>
-        ) : null}
-      </Card>
+      <DangerSwitches doc={doc} projectId={project.id} />
       <Card>
         <CardHeader title="Archive project" />
         <div className="flex flex-wrap items-center gap-3 px-4 py-3">
@@ -316,21 +188,6 @@ function DangerZone({ project, doc }: { project: Project; doc: ConfigDocument | 
           </Button>
         </div>
       </Card>
-      {turningOn ? (
-        <TurnOnDialog
-          label={SWITCHES.find((s) => s.key === turningOn)!.label}
-          warning={danger.data?.warning ?? ''}
-          pending={toggle.isPending}
-          error={toggle.error ? errorMessage(toggle.error) : null}
-          onClose={() => {
-            toggle.reset();
-            setTurningOn(null);
-          }}
-          onConfirm={(password, minutes) =>
-            toggle.mutate({ switch: turningOn, on: true, password, revert_after_minutes: minutes })
-          }
-        />
-      ) : null}
       {archiving ? (
         <Dialog
           title={`Archive ${project.name}?`}
@@ -349,67 +206,5 @@ function DangerZone({ project, doc }: { project: Project; doc: ConfigDocument | 
         </Dialog>
       ) : null}
     </div>
-  );
-}
-
-function TurnOnDialog({
-  label,
-  warning,
-  pending,
-  error,
-  onClose,
-  onConfirm,
-}: {
-  label: string;
-  warning: string;
-  pending: boolean;
-  error: string | null;
-  onClose: () => void;
-  onConfirm: (password: string, minutes: number | null) => void;
-}) {
-  const [password, setPassword] = useState('');
-  const [dur, setDur] = useState<(typeof DURATIONS)[number]>('60');
-  return (
-    <Dialog
-      title={`Turn on: ${label}`}
-      onClose={onClose}
-      actions={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button
-            kind="danger"
-            disabled={!password || pending}
-            onClick={() => onConfirm(password, dur === 'off' ? null : Number(dur))}
-          >
-            Turn on
-          </Button>
-        </>
-      }
-    >
-      <div className="flex flex-col gap-3">
-        <p className="text-red">{warning}</p>
-        <label className="flex flex-col gap-1">
-          <span className="text-[12px] text-tx3">Turn off automatically after</span>
-          <Segmented
-            label="Duration"
-            value={dur}
-            options={DURATIONS}
-            labels={DURATION_LABELS}
-            onChange={(v) => setDur(v)}
-          />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-[12px] text-tx3">Owner password</span>
-          <input
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="h-9 w-full rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx max-md:h-11"
-          />
-        </label>
-        {error ? <p className="text-red">{error}</p> : null}
-      </div>
-    </Dialog>
   );
 }
