@@ -52,7 +52,10 @@ describe.skipIf(!enabled)('followed container logs against Docker (task 258)', (
     const name = start('a', 'echo old1; echo old2; sleep 1; echo new-out; echo new-err >&2; sleep 1');
     await new Promise((r) => setTimeout(r, 400));
     const out = await readAll(await follow({ type: 'logs.open', stream_id: 's', container: name, tail: 1 }));
-    expect(out).toBe('old2\nnew-out\nnew-err\n');
+    // stdout and stderr are separate pipes: Docker does not guarantee their relative order (flaked in test 33).
+    const lines = out.split('\n');
+    expect(lines[0]).toBe('old2');
+    expect(lines.slice(1).sort()).toEqual(['', 'new-err', 'new-out']);
   });
 
   it('streams raw output of a TTY container and stops following when destroyed', async () => {
