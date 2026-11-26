@@ -170,7 +170,7 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     gitBaseUrl: (
       env.VIBEM_GIT_BASE_URL?.trim() ||
       env.VIBEM_RUN_MASTER_URL?.trim() ||
-      `http://127.0.0.1:${port}`
+      `http://${localUrlHost(host)}:${port}`
     ).replace(/\/+$/, ''),
     giteaUrl,
     giteaOwner,
@@ -180,6 +180,15 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     ...(/^(?:1|true|yes)$/i.test(env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? '') ? { nodeSecretsInsecure: true } : {}),
     ...(previewHost ? { previewHost } : {}),
   };
+}
+
+/**
+ * Host part of a URL that reaches this master locally: loopback for wildcard binds (0.0.0.0, ::), otherwise the
+ * concrete bind address — a master bound to one IP does not listen on 127.0.0.1 (task 348). IPv6 gets brackets.
+ */
+function localUrlHost(host: string): string {
+  if (host === '0.0.0.0' || host === '::' || host === '') return '127.0.0.1';
+  return host.includes(':') ? `[${host}]` : host;
 }
 
 /** Comma- or whitespace-separated list; empty entries are dropped. */

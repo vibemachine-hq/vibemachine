@@ -1477,7 +1477,7 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     Implemented (task 322): the default of every image (`VIBEM_DATA_DIR` set, no `VIBEM_GITEA_URL`); a checkout without
     a data dir keeps `none`. Repos live in `<data>/git/repos/<slug>-<repo>.git` and are served at `/git/<slug>-<repo>.git`
     (flat provider names as with Gitea, not `/git/<slug>/<repo>.git`); clone URLs use `VIBEM_GIT_BASE_URL`, else
-    `VIBEM_RUN_MASTER_URL`, else `http://127.0.0.1:<port>`. Basic auth with an owner API token (everything) or a scoped
+    `VIBEM_RUN_MASTER_URL`, else `http://<VIBEM_HOST>:<port>` (`127.0.0.1` when bound to `0.0.0.0`/`::`). Basic auth with an owner API token (everything) or a scoped
     token the provider issued for a run (its project's repos; read or write); `main`/`merge_to` are protected by a
     pre-receive hook (only the owner/master moves them). Merges and seeding run in the bare repos. Backups (task 101)
     must include `<data>/git`.

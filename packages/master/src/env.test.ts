@@ -12,6 +12,11 @@ describe('loadEnv', () => {
     expect(loadEnv({ VIBEM_GIT_BASE_URL: 'https://vm.lan', VIBEM_RUN_MASTER_URL: 'http://x' }).gitBaseUrl).toBe(
       'https://vm.lan',
     );
+    // a concrete bind address is the fallback base, loopback only for wildcard binds (task 348)
+    expect(loadEnv({ VIBEM_HOST: '172.17.0.1', VIBEM_PORT: '3113' }).gitBaseUrl).toBe('http://172.17.0.1:3113');
+    expect(loadEnv({ VIBEM_HOST: '0.0.0.0', VIBEM_PORT: '3113' }).gitBaseUrl).toBe('http://127.0.0.1:3113');
+    expect(loadEnv({ VIBEM_HOST: '::', VIBEM_PORT: '3113' }).gitBaseUrl).toBe('http://127.0.0.1:3113');
+    expect(loadEnv({ VIBEM_HOST: 'fd00::5', VIBEM_PORT: '3113' }).gitBaseUrl).toBe('http://[fd00::5]:3113');
   });
 
   it('uses defaults', () => {
