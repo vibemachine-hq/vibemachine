@@ -394,11 +394,10 @@ export class NodeDataDir {
     // Nix packages (SPEC §17.32, task 297): the store read-only at /nix, the project's then the shared profile on PATH
     // after the data-dir tools. No LD_LIBRARY_PATH: Nix binaries carry their rpath, and Nix's glibc must not leak into
     // the image's own programs.
+    // Mounted even before Nix is bootstrapped, so a first install during the session appears in it.
     const nix = await nixSessionPaths(this.path('nix'), input.projectId);
-    if (nix.bootstrapped) {
-      mounts.push({ source: this.path('nix'), target: NIX_MOUNT, readonly: true });
-      if (nix.man.length) env.MANPATH = `${nix.man.join(':')}:`;
-    }
+    mounts.push({ source: this.path('nix'), target: NIX_MOUNT, readonly: true });
+    env.MANPATH = `${nix.man.join(':')}:`;
     env.PATH = [...(cli ? [SESSION_PATHS.cli] : []), ...bins, ...nix.bins, DEFAULT_SESSION_PATH].join(':');
     if (input.account) {
       if (!input.provider) throw new Error('provider is required with an account');

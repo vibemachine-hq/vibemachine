@@ -17,6 +17,14 @@ export const NOTIFICATION_CHANNELS = ['webpush', 'telegram'] as const;
 export const NETWORK_POLICIES = ['full', 'allowlist', 'none'] as const;
 /** Tool update policies (SPEC §17.30, task 279): install new versions, ask the owner, or leave it to them. */
 export const TOOL_POLICIES = ['auto', 'notify', 'manual'] as const;
+/** Who may add Nix packages without the owner (SPEC §17.32): catalog packages only, nobody, everybody. */
+export const PACKAGE_AGENT_POLICIES = ['catalog', 'ask', 'allow'] as const;
+/** nixpkgs attribute path (`ripgrep`, `python3Packages.requests`). */
+export const NIX_ATTR = /^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$/;
+/** A nixpkgs git commit. */
+export const NIXPKGS_REVISION = /^[0-9a-f]{40}$/;
+/** nixos-26.05 on 2026-11-26 (channels.nixos.org/nixos-26.05/git-revision); `vibem pkg update-nixpkgs` moves it. */
+export const DEFAULT_NIXPKGS_REVISION = '0dc498bfe49baeb18b0f9891e800b53bb2603193';
 /** `run_as` values (task 139). */
 export const RUN_AS = ['user', 'root'] as const;
 export type NetworkPolicy = (typeof NETWORK_POLICIES)[number];
@@ -189,6 +197,25 @@ function build() {
         z.string().min(1).max(64),
         z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name')).max(50),
       ),
+    }),
+    /**
+     * Nix packages (SPEC §17.32, task 298): declarative lists every node converges to. `shared` (global layer) goes
+     * into every node's shared profile, `project` (effective per project) into the project's profile; `pins` keep a
+     * package at another nixpkgs commit than `nixpkgs` (global).
+     */
+    packages: obj({
+      nixpkgs: z.string().regex(NIXPKGS_REVISION, 'expected a 40-hex nixpkgs commit'),
+      /** Channel `nixpkgs` follows for updates and search (channels.nixos.org). */
+      channel: z.string().regex(/^(nixos|nixpkgs)-[a-z0-9.-]{1,40}$/, 'expected a channel such as nixos-26.05'),
+      shared: z.array(z.string().regex(NIX_ATTR, 'expected a nixpkgs attribute such as ripgrep')).max(500),
+      project: z.array(z.string().regex(NIX_ATTR, 'expected a nixpkgs attribute such as ripgrep')).max(500),
+      pins: z.record(
+        z.string().regex(NIX_ATTR, 'expected a nixpkgs attribute'),
+        z.string().regex(NIXPKGS_REVISION, 'expected a 40-hex nixpkgs commit'),
+      ),
+      /** Packages agents may add during runs without approval under `agent_policy: catalog`. */
+      catalog: z.array(z.string().regex(NIX_ATTR, 'expected a nixpkgs attribute')).max(1000),
+      agent_policy: z.enum(PACKAGE_AGENT_POLICIES),
     }),
     /** MCP catalog names enabled per mode. */
     mcp: byMode(z.array(z.string().min(1))),
@@ -379,6 +406,36 @@ export const DEFAULT_CONFIG: Config = {
     preinstall: [],
     conformance: 'on',
     exclude: {},
+  },
+  packages: {
+    nixpkgs: DEFAULT_NIXPKGS_REVISION,
+    channel: 'nixos-26.05',
+    shared: [],
+    project: [],
+    pins: {},
+    catalog: [
+      'ripgrep',
+      'fd',
+      'jq',
+      'yq-go',
+      'tree',
+      'ffmpeg',
+      'imagemagick',
+      'sqlite',
+      'postgresql',
+      'redis',
+      'graphviz',
+      'pandoc',
+      'shellcheck',
+      'gh',
+      'tea',
+      'go',
+      'rustup',
+      'cmake',
+      'gnumake',
+      'protobuf',
+    ],
+    agent_policy: 'catalog',
   },
   mcp: { dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] },
   preview: { ports: [3000, 4173, 5173, 8000, 8080], host: null },

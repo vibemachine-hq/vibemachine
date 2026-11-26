@@ -197,11 +197,12 @@ describe('NixManager (task 297)', () => {
 });
 
 describe('Nix in sessions (task 297)', () => {
-  it('sessions get /nix read-only and their project + shared profiles on PATH once Nix is bootstrapped', async () => {
+  it('sessions get /nix read-only and their project + shared profiles on PATH', async () => {
     const data = new NodeDataDir(join(tmp, 'data'), { homes: [join(tmp, 'home')] });
     await data.init();
+    // Mounted (empty) before the bootstrap too: a first install during the session shows up in it.
     const before = await data.sessionData({ projectId: '01PROJ' });
-    expect(before.mounts.some((m) => m.target === '/nix')).toBe(false);
+    expect(before.mounts).toContainEqual({ source: data.path('nix'), target: '/nix', readonly: true });
     store = data.path('nix');
     const nix = new NixManager({ storeDir: store, runner: new FakeNix(), arch: 'aarch64' });
     await nix.ensureBootstrapped();
@@ -217,9 +218,33 @@ describe('Nix in sessions (task 297)', () => {
       '/nix/var/vibem/profiles/project-01PROJ/share/man:/nix/var/vibem/profiles/shared/share/man:',
     );
     expect(s.env.LD_LIBRARY_PATH).toBeUndefined();
-    // Another project sees only the shared profile.
-    expect((await data.sessionData({ projectId: '01OTHER' })).env.PATH!.split(':')[0]).toBe(
+    // Another project gets its own (not yet existing) profile and the shared one, never 01PROJ's.
+    const other = (await data.sessionData({ projectId: '01OTHER' })).env.PATH!;
+    expect(other.split(':').slice(0, 2)).toEqual([
+      '/nix/var/vibem/profiles/project-01OTHER/bin',
       '/nix/var/vibem/profiles/shared/bin',
-    );
+    ]);
+    expect(other).not.toContain('01PROJ');
+  });
+});
+
+describe('pins (task 298)', () => {
+  it('attr@commit takes that package from another revision and keeps it when the main revision moves', async () => {
+    const fake = new FakeNix();
+    const nix = new NixManager({ storeDir: store, runner: fake, arch: 'aarch64' });
+    await nix.ensureBootstrapped();
+    await writeProfile('shared', { ripgrep: '15.1.0' }, REV2);
+    // ripgrep pinned at REV2 (installed from REV2): nothing to do although the revision is REV.
+    await nix.converge({ revision: REV, profiles: [{ scope: 'shared', attrs: [`ripgrep@${REV2}`] }] });
+    expect(fake.scripts).toHaveLength(1); // the bootstrap only
+    // Unpinned: re-installed from REV.
+    fake.next.push(async () => 'VIBEM_RM shared ripgrep\nVIBEM_ADD shared ripgrep');
+    await nix.converge({ revision: REV, profiles: [{ scope: 'shared', attrs: ['ripgrep'] }] });
+    expect(fake.scripts.at(-1)).toContain(`'github:NixOS/nixpkgs/${REV}#ripgrep'`);
+    // A pin to a third revision installs from it.
+    const REV3 = 'd'.repeat(40);
+    fake.next.push(async () => '');
+    await nix.converge({ revision: REV, profiles: [{ scope: 'shared', attrs: [`ripgrep@${REV3}`] }] });
+    expect(fake.scripts.at(-1)).toContain(`'github:NixOS/nixpkgs/${REV3}#ripgrep'`);
   });
 });

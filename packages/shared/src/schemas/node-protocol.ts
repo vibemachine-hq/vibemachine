@@ -265,8 +265,8 @@ export const NodePackageProfileSpec = z.object({
     .string()
     .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/)
     .optional(),
-  /** nixpkgs attribute paths; the profile is made to hold exactly these. */
-  attrs: z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$/)).max(500),
+  /** nixpkgs attribute paths, optionally `@<commit>` (a pin); the profile is made to hold exactly these. */
+  attrs: z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}(?:@[0-9a-f]{40})?$/)).max(500),
 });
 export type NodePackageProfileSpec = z.infer<typeof NodePackageProfileSpec>;
 

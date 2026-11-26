@@ -14,6 +14,8 @@ import {
   SESSION_PATHS,
 } from './data-dir.js';
 
+/** The shared Nix profile every session has on PATH (task 297). */
+const NIX_SHARED = '/nix/var/vibem/profiles/shared/bin';
 let tmp: string;
 let data: NodeDataDir;
 let hostHome: string;
@@ -72,7 +74,7 @@ describe('session tool pins (task 280)', () => {
       await mkdir(join(await data.toolVersionDir('codex', v), 'bin'), { recursive: true });
     await data.activateTool('codex', '0.60.0');
     const pinned = await data.sessionData({ pins: { codex: '0.50.0' } });
-    expect(pinned.env.PATH).toBe(`${SESSION_PATHS.tools}/codex/0.50.0/bin:${DEFAULT_SESSION_PATH}`);
+    expect(pinned.env.PATH).toBe(`${SESSION_PATHS.tools}/codex/0.50.0/bin:${NIX_SHARED}:${DEFAULT_SESSION_PATH}`);
     expect(pinned.tools).toEqual({ codex: '0.50.0' });
     await expect(data.sessionData({ pins: { codex: '0.70.0' } })).rejects.toThrow(
       /pinned codex 0.70.0 is not installed/,
@@ -88,7 +90,7 @@ describe('session tool env (task 288)', () => {
     await data.activateTool('playwright', '1.65.1');
     const s = await data.sessionData();
     expect(s.env.PLAYWRIGHT_BROWSERS_PATH).toBe(`${SESSION_PATHS.tools}/playwright/1.65.1/browsers`);
-    expect(s.env.PATH).toBe(`${SESSION_PATHS.tools}/playwright/1.65.1/bin:${DEFAULT_SESSION_PATH}`);
+    expect(s.env.PATH).toBe(`${SESSION_PATHS.tools}/playwright/1.65.1/bin:${NIX_SHARED}:${DEFAULT_SESSION_PATH}`);
   });
 });
 
@@ -98,8 +100,9 @@ describe('session mounts', () => {
     await data.activateTool('codex', '0.50.0');
     const s = await data.sessionData({ account: await lease('ACC1'), provider: 'codex' });
     expect(s.env).toEqual({
-      PATH: `${SESSION_PATHS.tools}/codex/0.50.0/bin:${DEFAULT_SESSION_PATH}`,
+      PATH: `${SESSION_PATHS.tools}/codex/0.50.0/bin:${NIX_SHARED}:${DEFAULT_SESSION_PATH}`,
       CODEX_HOME: '/vibem/account/codex',
+      MANPATH: '/nix/var/vibem/profiles/shared/share/man:',
     });
     // The version, not `current`: a tool update during the session leaves its binaries alone (task 211).
     expect(s.tools).toEqual({ codex: '0.50.0' });
@@ -284,7 +287,7 @@ describe('vibem CLI bundle for sessions (task 302)', () => {
     expect(await data.installCli(undefined)).toBeUndefined();
     const s = await data.sessionData();
     expect(s.cli).toBeUndefined();
-    expect(s.env.PATH).toBe(DEFAULT_SESSION_PATH);
+    expect(s.env.PATH).toBe(`${NIX_SHARED}:${DEFAULT_SESSION_PATH}`);
   });
 
   it('cliBundleSource: $VIBEM_CLI_BUNDLE wins', () => {

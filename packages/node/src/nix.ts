@@ -44,7 +44,8 @@ max-jobs = 1
 cores = 2
 `;
 
-const ATTR = /^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$/;
+/** `attr` or `attr@<nixpkgs commit>` (a pin: that package from another revision; task 298). */
+const ATTR = /^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}(?:@[0-9a-f]{40})?$/;
 const REVISION = /^[0-9a-f]{40}$/;
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
@@ -53,7 +54,10 @@ export type NixScope = { scope: 'shared' } | { scope: 'project'; project_id: str
 export interface NixProfileSpec {
   scope: 'shared' | 'project';
   project_id?: string;
-  /** nixpkgs attribute paths (`ripgrep`, `python3Packages.requests`); the profile is made to hold exactly these. */
+  /**
+   * nixpkgs attribute paths (`ripgrep`, `python3Packages.requests`), each optionally `@<commit>` to take it from
+   * another nixpkgs revision (a pin); the profile is made to hold exactly these.
+   */
   attrs: string[];
 }
 
@@ -152,23 +156,22 @@ const SCRIPT_ENV = [
   `mkdir -p ${PROFILES} ${GCROOTS}`,
 ];
 
-/** Paths a session adds for its profiles (project first, then shared); only profiles that exist. */
+/** Paths a session adds for its profiles (project first, then shared). */
 export async function nixSessionPaths(
   storeDir: string,
   projectId?: string,
 ): Promise<{ bootstrapped: boolean; bins: string[]; man: string[] }> {
   const bootstrapped = await exists(join(storeDir, 'var', 'nix', 'profiles', 'default'));
-  if (!bootstrapped) return { bootstrapped, bins: [], man: [] };
+  // Both profiles are listed even before they exist: a package installed during the session (an approved agent
+  // request, task 298) shows up at once — the store is a live bind mount and a missing PATH entry costs nothing.
   const names = [
     ...(projectId && PROJECT_ID.test(projectId) ? [profileName({ scope: 'project', project_id: projectId })] : []),
     'shared',
   ];
-  const present: string[] = [];
-  for (const n of names) if (await exists(join(storeDir, 'var', 'vibem', 'profiles', n))) present.push(n);
   return {
     bootstrapped,
-    bins: present.map((n) => `${PROFILES}/${n}/bin`),
-    man: present.map((n) => `${PROFILES}/${n}/share/man`),
+    bins: names.map((n) => `${PROFILES}/${n}/bin`),
+    man: names.map((n) => `${PROFILES}/${n}/share/man`),
   };
 }
 
@@ -238,22 +241,34 @@ export class NixManager {
     }
     return this.exclusive(async () => {
       await this.bootstrapUnlocked();
-      const ref = `github:NixOS/nixpkgs/${input.revision}`;
-      const plans: { spec: NixProfileSpec; name: string; add: string[]; remove: { attr: string; name: string }[] }[] =
-        [];
+      const ref = (rev: string) => `github:NixOS/nixpkgs/${rev}`;
+      const plans: {
+        spec: NixProfileSpec;
+        name: string;
+        add: { attr: string; revision: string }[];
+        remove: { attr: string; name: string }[];
+      }[] = [];
       for (const spec of input.profiles) {
         const name = profileName(scopeOf(spec));
         const elements = await this.manifest(name);
-        const want = new Set(spec.attrs);
+        // attr → the revision it must come from (its pin, else the input's).
+        const want = new Map(
+          spec.attrs.map((a) => {
+            const [attr, pin] = a.split('@') as [string, string | undefined];
+            return [attr, pin ?? input.revision] as const;
+          }),
+        );
         const have = new Map<string, { name: string; revision: string | null }>();
         for (const [el, e] of Object.entries(elements)) {
           const attr = attrOf(e);
           if (attr) have.set(attr, { name: el, revision: revisionOf(e) });
         }
         const remove = [...have]
-          .filter(([attr, h]) => !want.has(attr) || h.revision !== input.revision)
+          .filter(([attr, h]) => h.revision !== want.get(attr))
           .map(([attr, h]) => ({ attr, name: h.name }));
-        const add = [...want].filter((a) => !have.has(a) || have.get(a)!.revision !== input.revision);
+        const add = [...want]
+          .filter(([attr, rev]) => have.get(attr)?.revision !== rev)
+          .map(([attr, revision]) => ({ attr, revision }));
         plans.push({ spec, name, add, remove });
       }
       const lines = [...SCRIPT_ENV];
@@ -267,9 +282,9 @@ export class NixManager {
               `else echo ${shq(`VIBEM_FAIL ${p.name} ${r.attr}`)} "$(printf %s "$out" | tail -n 3 | tr '\\n' ' ')"; fi`,
           );
         }
-        for (const a of p.add) {
+        for (const { attr: a, revision } of p.add) {
           lines.push(
-            `if out=$(${NIX_BIN}/nix profile add --profile ${shq(prof)} ${shq(`${ref}#${a}`)} 2>&1); then echo ${shq(`VIBEM_ADD ${p.name} ${a}`)}; ` +
+            `if out=$(${NIX_BIN}/nix profile add --profile ${shq(prof)} ${shq(`${ref(revision)}#${a}`)} 2>&1); then echo ${shq(`VIBEM_ADD ${p.name} ${a}`)}; ` +
               `else echo ${shq(`VIBEM_FAIL ${p.name} ${a}`)} "$(printf %s "$out" | tail -n 3 | tr '\\n' ' ')"; fi`,
           );
         }
