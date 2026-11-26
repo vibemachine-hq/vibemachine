@@ -65,7 +65,7 @@ describe('assembleContext (task 46)', () => {
   it('orders harness → state → run → task → answers → summary → memory and is deterministic', () => {
     const a = assembleContext(input());
     expect(a.sections.map((s) => s.name)).toEqual(['harness', 'state', 'run', 'task', 'answers', 'summary', 'memory']);
-    const order = ['# Dev harness', '## Project state', '## This run', '## Your task: BB-7', '## Owner answers'];
+    const order = ['# Dev harness', '## Project state', '## Run context', '## Your task: BB-7', '## Owner answers'];
     const at = order.map((h) => a.prompt.indexOf(h));
     expect(at.every((x, i) => x >= 0 && (i === 0 || x > at[i - 1]!))).toBe(true);
     expect(a.prompt).toContain('- totals include tax');
@@ -80,6 +80,23 @@ describe('assembleContext (task 46)', () => {
       input({ memory: [...input().memory].reverse(), answers: [...input().answers].reverse() }),
     );
     expect(b.prompt).toBe(a.prompt);
+  });
+
+  it('lists only open assumptions; answered ones are left to the owner answers (task 313)', () => {
+    const a = assembleContext(
+      input({
+        task: task({
+          assumptions: [
+            'Assumed "red" for: Which color? (inbox X; open until answered)',
+            'Answered: "blue" for: Size?',
+          ],
+        }),
+      }),
+    );
+    expect(a.prompt).toContain('Open assumptions:\n- Assumed "red"');
+    expect(a.prompt).not.toContain('Answered: "blue"');
+    const none = assembleContext(input({ task: task({ assumptions: ['Answered: "blue" for: Size?'] }) }));
+    expect(none.prompt).not.toContain('Open assumptions');
   });
 
   it('respects the dynamic budget: the task is cut to fit, lower-priority items are dropped and logged', () => {

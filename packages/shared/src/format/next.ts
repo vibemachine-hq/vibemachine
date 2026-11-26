@@ -4,6 +4,7 @@
  * to the full object (`vibem task show <key>`).
  */
 import type { TaskNext } from '../schemas/task.js';
+import { isOpenAssumption } from '../constants.js';
 
 const LIMITS = { title: 200, description: 700, acceptance: 200, acceptanceItems: 12, handoff: 500, answer: 200 };
 
@@ -31,7 +32,8 @@ export function formatTaskNext(next: TaskNext, opts: { mode?: string } = {}): st
     }
   }
   if (t.handoff?.trim()) lines.push('', `Handoff: ${cut(t.handoff, LIMITS.handoff)}`);
-  if (t.assumptions.length > 0) lines.push('', `Open assumptions: ${t.assumptions.length}`);
+  const open = t.assumptions.filter(isOpenAssumption).length;
+  if (open > 0) lines.push('', `Open assumptions: ${open}`);
   if (next.answers.length > 0) {
     lines.push('', 'Answers:');
     for (const item of next.answers) {

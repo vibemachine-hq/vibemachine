@@ -516,8 +516,9 @@ The agent fetches more with `vibem` on demand (`vibem task show`, `vibem memory 
 Implementation (task 46, `packages/master/src/runs/context.ts`): the dispatcher assembles the prompt at run start —
 harness = the effective prompt named after the run's mode (project, else global; built-in one-line fallback), merge
 runs add the project's `merge-rules`; state = the current `state` memory entry cut to ~2,000 tokens; dynamic =
-`## This run`, the run's task as `vibem next` would answer this run (title, description, acceptance, handoff, open
-assumptions; always included, cut to the budget), the owner's answers linked to it (oldest first), the last summary of
+`## Run context`, the run's task as `vibem next` would answer this run (title, description, acceptance, handoff, open
+assumptions — an assumption recorded for a non-blocking question becomes `Answered: …` once the owner answers and is
+no longer listed as open, task 313; always included, cut to the budget), the owner's answers linked to it (oldest first), the last summary of
 this mode, relevant memory (linked to the task, then sharing a task label, then decisions; ≤ 20, newest first) —
 added in that priority while they fit `context.dynamic_budget_tokens` (≈ 4 characters per token). Equal inputs give
 the same prompt. Every start publishes `run.context` {tokens, prompt_hash, sections[{name, tokens, ids,

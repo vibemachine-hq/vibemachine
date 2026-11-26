@@ -11,7 +11,7 @@
  * {@link assembleContext} is pure: the same inputs give the same prompt. It returns what was included and dropped
  * (the `run.context` event) with token estimates.
  */
-import type { InboxItem, Memory, Task } from '@vibem/shared';
+import { isOpenAssumption, type InboxItem, type Memory, type Task } from '@vibem/shared';
 
 /** Rough token estimate (≈ 4 characters per token for English text and code). */
 export function estimateTokens(text: string): number {
@@ -77,7 +77,8 @@ function taskBlock(task: Task): string {
   if (task.description.trim()) lines.push('', task.description.trim());
   if (task.acceptance.length) lines.push('', 'Acceptance:', ...task.acceptance.map((a) => `- ${a}`));
   if (task.handoff?.trim()) lines.push('', 'Handoff from the previous run:', task.handoff.trim());
-  if (task.assumptions.length) lines.push('', 'Open assumptions:', ...task.assumptions.map((a) => `- ${a}`));
+  const open = task.assumptions.filter(isOpenAssumption);
+  if (open.length) lines.push('', 'Open assumptions:', ...open.map((a) => `- ${a}`));
   return lines.join('\n');
 }
 
@@ -127,7 +128,7 @@ export function assembleContext(input: ContextInput): AssembledContext {
   // Dynamic part, in priority order within the budget.
   let left = input.budgetTokens;
   const dropped: string[] = [];
-  const run = `## This run\n${input.run.mode} run ${input.run.id} of project "${input.project.name}" (${input.project.slug}).`;
+  const run = `## Run context\n${input.run.mode} run ${input.run.id} of project "${input.project.name}" (${input.project.slug}).`;
   add('run', run);
   left -= estimateTokens(run);
 

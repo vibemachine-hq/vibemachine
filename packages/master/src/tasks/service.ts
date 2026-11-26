@@ -640,6 +640,19 @@ export class TaskService {
     return this.atomic(() => this.doAddAssumption(task, text, who));
   }
 
+  /**
+   * Replaces the assumption recorded for inbox item `itemId` (`… (inbox <id>; open until answered)`) by `text`
+   * (task 313: the owner answered the question). No-op when the task has no such assumption.
+   */
+  answerAssumption(task: Task, itemId: string, text: string, who: TaskActor): Task {
+    const marker = `(inbox ${itemId}; open until answered)`;
+    if (!task.assumptions.some((a) => a.includes(marker))) return task;
+    const assumptions = task.assumptions.map((a) => (a.includes(marker) ? text : a));
+    const updated = this.repos.tasks.update(task.id, { assumptions }) ?? task;
+    this.publish('task.updated', updated, who, `${task.key}: assumption answered`, { fields: ['assumptions'] });
+    return updated;
+  }
+
   private doAddAssumption(task: Task, text: string, who: TaskActor): Task {
     const updated = this.repos.tasks.update(task.id, { assumptions: [...task.assumptions, text] }) ?? task;
     this.publish('task.updated', updated, who, `${task.key}: assumption recorded`, { fields: ['assumptions'] });

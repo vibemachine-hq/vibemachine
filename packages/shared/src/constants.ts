@@ -24,3 +24,7 @@ export const MCP_COMMAND_TOOLS: Readonly<Record<string, readonly string[]>> = {
   'playwright-mcp': ['playwright'],
   'chrome-devtools-mcp': ['playwright'],
 };
+
+/** Prefix of a task assumption the owner has answered (task 313); every other assumption is still open. */
+export const ANSWERED_ASSUMPTION_PREFIX = 'Answered: ';
+export const isOpenAssumption = (text: string): boolean => !text.startsWith(ANSWERED_ASSUMPTION_PREFIX);

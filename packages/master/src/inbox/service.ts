@@ -5,6 +5,7 @@
  * Answering an owner-review approval completes or rejects its verified task.
  */
 import {
+  ANSWERED_ASSUMPTION_PREFIX,
   addActiveMinutes,
   DEFAULT_CONFIG,
   ownerTimeZone,
@@ -332,9 +333,10 @@ export class InboxService {
     } else if (item.type === 'question' && item.default_option && !auto) {
       if (answer.option === item.default_option && !text) {
         // The answer confirms the assumption the agent made: nothing left to do.
+        this.answerAssumptions(item, answer, linked, system, true, null);
         updated = this.resolveSilently(updated, who.actor, 'answer confirms the default');
       } else {
-        this.revisit(item, answer, linked, system);
+        this.answerAssumptions(item, answer, linked, system, false, this.revisit(item, answer, linked, system));
       }
     }
     return this.repos.inbox.get(item.id) ?? updated;
@@ -350,20 +352,21 @@ export class InboxService {
     let updated = this.repos.inbox.update(item.id, { status: 'answered', answer }) ?? item;
     const shown = [answer.option, answer.text].filter(Boolean).join(': ');
     this.publish('inbox.answered', updated, who.actor, `${item.title} → ${shown.slice(0, 200)} (review)`);
+    const linked = item.task_ids.map((id) => this.repos.tasks.get(id)).filter((t) => t !== undefined);
     if (confirms) {
+      this.answerAssumptions(item, answer, linked, system, true, null);
       updated = this.resolveSilently(updated, who.actor, 'review confirms the auto-resolved default');
     } else {
-      const linked = item.task_ids.map((id) => this.repos.tasks.get(id)).filter((t) => t !== undefined);
-      this.revisit(item, answer, linked, system);
+      this.answerAssumptions(item, answer, linked, system, false, this.revisit(item, answer, linked, system));
     }
     return this.repos.inbox.get(item.id) ?? updated;
   }
 
   /** Follow-up task when the owner's answer differs from the default the work continued with. */
-  private revisit(item: InboxItem, answer: InboxAnswer, linked: readonly Task[], system: TaskActor): void {
-    if (!item.project_id) return;
+  private revisit(item: InboxItem, answer: InboxAnswer, linked: readonly Task[], system: TaskActor): Task | null {
+    if (!item.project_id) return null;
     const label = item.options.find((o) => o.key === answer.option)?.label ?? answer.option ?? '';
-    this.opts.tasks.create(
+    return this.opts.tasks.create(
       item.project_id,
       {
         title: `Revisit assumption: ${item.title}`.slice(0, 200),
@@ -383,6 +386,30 @@ export class InboxService {
       system,
     );
   }
+  /**
+   * Marks the assumption a non-blocking question recorded on its tasks as answered (task 313), so neither
+   * `vibem task show` nor the run context lists it as open next to the owner's answer.
+   */
+  private answerAssumptions(
+    item: InboxItem,
+    answer: InboxAnswer,
+    linked: readonly Task[],
+    system: TaskActor,
+    confirms: boolean,
+    followUp: Task | null,
+  ): void {
+    const label = (key: string | null) => item.options.find((o) => o.key === key)?.label ?? key ?? '';
+    const said = [answer.option ? label(answer.option) : '', answer.text ?? ''].filter(Boolean).join(' — ');
+    const note = confirms
+      ? 'confirms the assumption'
+      : `assumed "${label(item.default_option)}"${followUp ? `; revisit in ${followUp.key}` : ''}`;
+    const text = `${ANSWERED_ASSUMPTION_PREFIX}"${said || label(item.default_option)}" for: ${item.title} (inbox ${item.id}; ${note})`;
+    for (const t of linked) {
+      const current = this.repos.tasks.get(t.id) ?? t;
+      this.opts.tasks.answerAssumption(current, item.id, text.slice(0, TEXT_MAX), system);
+    }
+  }
+
   /** Resolves an item without (further) answer; tasks it alone blocked go back to `ready`. */
   resolve(item: InboxItem, who: TaskActor): InboxItem {
     // An `expired` (auto-resolved) item can still be resolved: the owner reviewed it and dismisses it.

@@ -138,6 +138,9 @@ describe('non-blocking questions', () => {
     ]);
     const answered = await call('POST', `/inbox/${q.id}/answer`, { option: 'a' });
     expect(answered.body.status).toBe('resolved');
+    expect((await getTask(t.key)).assumptions).toEqual([
+      `Answered: "Last modified wins" for: Conflict policy? (inbox ${q.id}; confirms the assumption)`,
+    ]);
   });
 
   it('a different answer creates a follow-up task', async () => {
@@ -158,6 +161,10 @@ describe('non-blocking questions', () => {
     expect(follow).toMatchObject({ type: 'chore', priority: 1, labels: ['assumption'], status: 'ready' });
     expect(follow?.description).toContain('Ask every time');
     expect(follow?.description).toContain(`Affected tasks: ${t.key}`);
+    // Task 313: the assumption is no longer open once the owner answered.
+    expect((await getTask(t.key)).assumptions).toEqual([
+      `Answered: "Ask every time" for: Conflict policy? (inbox ${q.id}; assumed "Last modified wins"; revisit in ${follow?.key})`,
+    ]);
   });
 });
 
