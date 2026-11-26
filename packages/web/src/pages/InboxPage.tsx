@@ -1,0 +1,745 @@
+/**
+ * Inbox screen (task 67, DESIGN §4 InboxCard/ApprovalCard, §5 "Inbox desktop" + "Inbox phone"). Desktop: header with
+ * counters and view chips (Open / Answered / Archive), type chips and a project filter, then two panes — the list
+ * (440 px) and the detail of the selected item (deep link `?item=<id>`). Phone: the list first, urgent items and
+ * approvals carry full-width 48 px option buttons where one tap answers; tapping a card opens the detail full-width
+ * with a Back button. Answers invalidate `['inbox', …]` and `['tasks', …]`; live events invalidate `['inbox']` too.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { InboxItem, InboxStatus, InboxType, Urgency } from '@vibem/shared';
+import { ArrowLeft, Check, MessageSquare, Send, X } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
+import { api, errorMessage } from '../lib/api.js';
+import { ago, clock } from '../ui/format.js';
+import { Card, Chip, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
+import { useProjects } from '../ui/projects.js';
+
+// ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
+
+/** Inbox views of the header chips and the statuses each one lists. */
+export const INBOX_VIEWS = {
+  open: { label: 'Open', counter: 'open', statuses: ['open'] },
+  answered: { label: 'Answered', counter: 'answered', statuses: ['answered'] },
+  archive: { label: 'Archive', counter: 'archived', statuses: ['resolved', 'expired'] },
+} as const satisfies Record<string, { label: string; counter: string; statuses: readonly InboxStatus[] }>;
+export type InboxView = keyof typeof INBOX_VIEWS;
+
+/** Item types in chip order (SPEC §4.5; kept local so the bundle does not load the zod schemas). */
+export const INBOX_TYPE_CHIPS = [
+  'question',
+  'decision',
+  'approval',
+  'proposal',
+  'blocked',
+  'owner_task',
+  'limit',
+  'node',
+] as const satisfies readonly InboxType[];
+
+export type ProjectFilter = string | null;
+
+/** Query keys (all under `['inbox', …]` so answers and live events invalidate them). */
+export const inboxListKey = (view: InboxView, type: InboxType | null, project: ProjectFilter) =>
+  ['inbox', 'list', view, type ?? 'all', project ?? 'all'] as const;
+export const inboxItemKey = (id: string) => ['inbox', 'item', id] as const;
+
+export function parseView(v: string | null): InboxView {
+  return v === 'answered' || v === 'archive' ? v : 'open';
+}
+
+export function parseType(v: string | null): InboxType | null {
+  return (INBOX_TYPE_CHIPS as readonly string[]).includes(v ?? '') ? (v as InboxType) : null;
+}
+
+/** A, B, C … Z, then 27, 28 … */
+export function optionLetter(index: number): string {
+  return index >= 0 && index < 26 ? String.fromCharCode(65 + index) : String(index + 1);
+}
+
+/** Colour of the type pill: approvals and blocked orange, questions/decisions blue, proposals yellow, limits red. */
+export function typeTone(type: InboxType): Tone {
+  switch (type) {
+    case 'approval':
+    case 'blocked':
+    case 'owner_task':
+      return 'ac';
+    case 'question':
+    case 'decision':
+      return 'blue';
+    case 'proposal':
+      return 'yellow';
+    case 'limit':
+      return 'red';
+    default:
+      return 'gray';
+  }
+}
+
+/** Colour of the card's left edge: urgent items red, else the type colour. */
+export function edgeTone(type: InboxType, urgency: Urgency): Tone {
+  return urgency === 'urgent' ? 'red' : typeTone(type);
+}
+
+export function typeLabel(type: InboxType): string {
+  return type.replace(/_/g, ' ');
+}
+
+/** True below the 768 px breakpoint (one tap on an option answers there). */
+export function isPhoneWidth(): boolean {
+  return typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 767px)').matches;
+}
+
+/** Whether a phone list card shows its option buttons inline (urgent items and approvals). */
+export function showsQuickOptions(item: Pick<InboxItem, 'status' | 'urgency' | 'type' | 'options'>): boolean {
+  return item.status === 'open' && item.options.length > 0 && (item.urgency === 'urgent' || item.type === 'approval');
+}
+
+/** Primary (orange) option: `approve` on approvals, else the default option. */
+export function isPrimaryOption(item: Pick<InboxItem, 'type' | 'default_option'>, key: string): boolean {
+  return item.type === 'approval' ? key === 'approve' : key === item.default_option;
+}
+
+/** The note under the answer form: where the answer goes and what it does (API.md, inbox). */
+export function answerDestination(
+  item: Pick<InboxItem, 'type' | 'gate' | 'blocking' | 'task_ids' | 'default_option' | 'run_id' | 'project_id'>,
+): string {
+  const tasks = item.task_ids.length;
+  const linked = `${tasks} linked task${tasks === 1 ? '' : 's'}`;
+  if (item.type === 'approval') {
+    return item.gate
+      ? `Only you can answer approvals. Approving runs the "${item.gate}" gate action of this project.`
+      : 'Only you can answer approvals. Approve marks the task done; Reject sends it back to ready with your text as the rejection note.';
+  }
+  if (item.blocking && tasks > 0) return `Your answer unblocks the ${linked}; the next run gets it with the task.`;
+  if (item.default_option && tasks > 0) {
+    return `The agent assumed the default for the ${linked}. Answering with the default resolves it; any other answer creates a "Revisit assumption" task.`;
+  }
+  if (item.run_id) return 'Your answer goes back to the run that asked.';
+  return item.project_id
+    ? "Your answer goes to the project's controller and the linked tasks."
+    : 'Your answer goes to the global controller.';
+}
+
+// ── Data ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const byNewest = (a: InboxItem, b: InboxItem) => b.created_at.localeCompare(a.created_at);
+
+async function fetchList(view: InboxView, type: InboxType | null, project: ProjectFilter): Promise<InboxItem[]> {
+  const pages = await Promise.all(
+    INBOX_VIEWS[view].statuses.map((status) =>
+      api.ops.listInbox({
+        query: {
+          status,
+          limit: 200,
+          ...(type ? { type } : {}),
+          ...(project ? { project } : {}),
+        } as never,
+      }),
+    ),
+  );
+  return pages.flatMap((p) => p.items as InboxItem[]).sort(byNewest);
+}
+
+function useInboxMutations() {
+  const qc = useQueryClient();
+  const done = (item: InboxItem) => {
+    qc.setQueryData(inboxItemKey(item.id), item);
+    void qc.invalidateQueries({ queryKey: ['inbox'] });
+    void qc.invalidateQueries({ queryKey: ['tasks'] });
+  };
+  const answer = useMutation({
+    mutationFn: (v: { id: string; option?: string; text?: string }) =>
+      api.ops.answerInboxItem({
+        params: { id: v.id },
+        body: { ...(v.option ? { option: v.option } : {}), ...(v.text ? { text: v.text } : {}) },
+      }) as Promise<InboxItem>,
+    onSuccess: done,
+  });
+  const message = useMutation({
+    mutationFn: (v: { id: string; text: string }) =>
+      api.ops.addInboxMessage({ params: { id: v.id }, body: { text: v.text } }) as Promise<InboxItem>,
+    onSuccess: done,
+  });
+  const resolve = useMutation({
+    mutationFn: (id: string) => api.ops.resolveInboxItem({ params: { id } }) as Promise<InboxItem>,
+    onSuccess: done,
+  });
+  const discuss = useMutation({
+    mutationFn: (id: string) => api.ops.discussInboxItem({ params: { id } }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['inbox'] }),
+  });
+  return { answer, message, resolve, discuss };
+}
+type Mutations = ReturnType<typeof useInboxMutations>;
+
+// ── Page ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export function InboxPage() {
+  const [params, setParams] = useSearchParams();
+  const view = parseView(params.get('view'));
+  const type = parseType(params.get('type'));
+  const project = params.get('project') || null;
+  const selectedId = params.get('item');
+
+  const set = (key: string, value: string | null) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value === null || value === '') next.delete(key);
+        else next.set(key, value);
+        if (key !== 'item') next.delete('item');
+        return next;
+      },
+      { replace: key !== 'item' },
+    );
+
+  const list = useQuery({
+    queryKey: inboxListKey(view, type, project),
+    queryFn: () => fetchList(view, type, project),
+    staleTime: 15_000,
+  });
+  const projects = useProjects();
+  const projectMap = new Map((projects.data ?? []).map((p) => [p.id, p]));
+  const projectName = (id: string | null) => (id ? (projectMap.get(id)?.name ?? 'project') : 'Global');
+  const mutations = useInboxMutations();
+
+  const items = list.data ?? [];
+  const urgent = items.filter((i) => i.urgency === 'urgent').length;
+  const blocking = items.filter((i) => i.blocking).length;
+  const filtered = type !== null || project !== null;
+
+  return (
+    <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0">
+          <h1 className="text-[22px] font-[650] max-md:text-[18px]">Inbox</h1>
+          <p className="text-[12px] text-tx2" aria-live="polite">
+            <span className="font-mono">{items.length}</span>
+            {` ${INBOX_VIEWS[view].counter}`}
+            {view === 'open' ? (
+              <>
+                {' · '}
+                <span className="font-mono" style={{ color: urgent ? toneVar('red') : undefined }}>
+                  {urgent}
+                </span>
+                {' urgent · '}
+                <span className="font-mono">{blocking}</span>
+                {' blocking'}
+              </>
+            ) : null}
+          </p>
+        </div>
+        <nav aria-label="Inbox view" className="flex gap-1.5">
+          {(Object.keys(INBOX_VIEWS) as InboxView[]).map((v) => (
+            <Chip key={v} active={view === v} onClick={() => set('view', v === 'open' ? null : v)}>
+              {INBOX_VIEWS[v].label}
+            </Chip>
+          ))}
+        </nav>
+      </header>
+
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filters">
+        <Chip active={type === null} onClick={() => set('type', null)}>
+          All types
+        </Chip>
+        {INBOX_TYPE_CHIPS.map((t) => (
+          <Chip key={t} active={type === t} onClick={() => set('type', type === t ? null : t)}>
+            {typeLabel(t)}
+          </Chip>
+        ))}
+        <label className="ml-auto flex items-center gap-1.5 text-[12px] text-tx2 max-md:ml-0 max-md:w-full">
+          <span>Project</span>
+          <select
+            value={project ?? ''}
+            onChange={(e) => set('project', e.target.value || null)}
+            className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11 max-md:flex-1"
+          >
+            <option value="">All projects</option>
+            <option value="global">Global</option>
+            {(projects.data ?? []).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      {list.isPending ? (
+        <Card>
+          <Note>Loading the inbox…</Note>
+        </Card>
+      ) : list.isError ? (
+        <Card>
+          <Note tone="red">
+            Could not load the inbox: {errorMessage(list.error)}{' '}
+            <button type="button" className="font-semibold text-ac hover:underline" onClick={() => void list.refetch()}>
+              Retry
+            </button>
+          </Note>
+        </Card>
+      ) : items.length === 0 && view === 'open' && !filtered ? (
+        <EmptyState title="Agents need nothing from you right now">
+          Questions, approvals, proposals and limits show up here as soon as an agent needs you.
+        </EmptyState>
+      ) : (
+        <div className="grid min-w-0 grid-cols-[440px_minmax(0,1fr)] items-start gap-4 max-lg:grid-cols-[360px_minmax(0,1fr)] max-md:grid-cols-1">
+          <section
+            aria-label="Inbox items"
+            className={`flex min-w-0 flex-col gap-2 ${selectedId ? 'max-md:hidden' : ''}`}
+          >
+            {items.length === 0 ? (
+              <Card>
+                <Note>{`Nothing here${filtered ? ' with these filters' : ''}.`}</Note>
+              </Card>
+            ) : (
+              items.map((item) => (
+                <InboxCard
+                  key={item.id}
+                  item={item}
+                  selected={item.id === selectedId}
+                  project={projectName(item.project_id)}
+                  onSelect={() => set('item', item.id)}
+                  mutations={mutations}
+                />
+              ))
+            )}
+          </section>
+          <div className={`min-w-0 ${selectedId ? '' : 'max-md:hidden'}`}>
+            {selectedId ? (
+              <InboxDetail
+                id={selectedId}
+                fallback={items.find((i) => i.id === selectedId)}
+                projectName={projectName}
+                projectSlug={(id) => (id ? projectMap.get(id)?.slug : undefined)}
+                onBack={() => set('item', null)}
+                mutations={mutations}
+              />
+            ) : (
+              <Card>
+                <Note>Select an item to see its context and answer it.</Note>
+              </Card>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── List card ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+function Pills({ item, project }: { item: InboxItem; project: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-tx3">
+      <Pill tone={typeTone(item.type)}>{typeLabel(item.type)}</Pill>
+      {item.urgency === 'urgent' ? <Pill tone="red">urgent</Pill> : null}
+      {item.urgency === 'low' ? <Pill tone="gray">low</Pill> : null}
+      {item.blocking ? <Pill tone="ac">blocking</Pill> : null}
+      {item.status !== 'open' ? <Pill tone="tx2">{item.status}</Pill> : null}
+      <span className="min-w-0 truncate">{project}</span>
+      <span aria-hidden>·</span>
+      <time dateTime={item.created_at} title={new Date(item.created_at).toLocaleString()} className="font-mono">
+        {ago(item.created_at)}
+      </time>
+    </div>
+  );
+}
+
+function InboxCard({
+  item,
+  selected,
+  project,
+  onSelect,
+  mutations,
+}: {
+  item: InboxItem;
+  selected: boolean;
+  project: string;
+  onSelect: () => void;
+  mutations: Mutations;
+}) {
+  const quick = showsQuickOptions(item);
+  const pending = mutations.answer.isPending && mutations.answer.variables?.id === item.id;
+  return (
+    <article
+      className={`min-w-0 overflow-hidden rounded-lg border border-l-[3px] bg-s1 max-md:rounded-xl ${
+        selected ? 'border-tx3 bg-s2' : 'border-bd'
+      }`}
+      style={{ borderLeftColor: toneVar(edgeTone(item.type, item.urgency)) }}
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-current={selected ? 'true' : undefined}
+        className="flex w-full min-w-0 flex-col gap-1.5 px-3 py-2.5 text-left hover:bg-s2 max-md:min-h-12"
+      >
+        <Pills item={item} project={project} />
+        <span className="text-[13px] leading-[1.45] font-semibold break-words max-md:text-[14px]">{item.title}</span>
+        {item.options.length > 0 && !quick ? (
+          <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-tx2">
+            {item.options.map((o, i) => (
+              <span key={o.key} className="min-w-0 break-words">
+                <span className="font-mono text-tx3">{optionLetter(i)}</span> {o.label}
+                {o.key === item.default_option ? (
+                  <span className="ml-1 rounded border border-ac px-1 text-[10px] font-bold text-ac">default</span>
+                ) : null}
+              </span>
+            ))}
+          </span>
+        ) : null}
+      </button>
+      {quick ? (
+        <div className="hidden px-3 pb-3 max-md:block">
+          <OptionButtons
+            item={item}
+            onPick={(key) => mutations.answer.mutate({ id: item.id, option: key })}
+            disabled={pending}
+          />
+          {mutations.answer.isError && mutations.answer.variables?.id === item.id ? (
+            <p className="mt-2 text-[13px] text-red">{errorMessage(mutations.answer.error)}</p>
+          ) : null}
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
+// ── Option buttons ────────────────────────────────────────────────────────────────────────────────────────────────
+
+function OptionButtons({
+  item,
+  onPick,
+  selected,
+  disabled,
+}: {
+  item: InboxItem;
+  onPick: (key: string) => void;
+  selected?: string | null;
+  disabled?: boolean;
+}) {
+  const approval = item.type === 'approval';
+  return (
+    <div className={approval ? 'grid grid-cols-2 gap-2' : 'flex flex-col gap-2'} role="group" aria-label="Options">
+      {item.options.map((o, i) => {
+        const isDefault = o.key === item.default_option;
+        const primary = approval && isPrimaryOption(item, o.key);
+        const picked = selected === o.key;
+        return (
+          <button
+            key={o.key}
+            type="button"
+            disabled={disabled}
+            aria-pressed={selected !== undefined ? picked : undefined}
+            onClick={() => onPick(o.key)}
+            className={`flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-md border px-3 py-1.5 text-left text-[13px] disabled:opacity-60 max-md:min-h-12 max-md:text-[14px] ${
+              primary
+                ? 'justify-center border-ac bg-ac font-semibold text-ac-tx hover:bg-ac2'
+                : picked
+                  ? 'border-tx3 bg-s3'
+                  : isDefault
+                    ? 'border-ac bg-s2 hover:bg-s3'
+                    : 'border-bd bg-s2 hover:bg-s3'
+            }${approval && !primary ? ' justify-center' : ''}`}
+          >
+            {approval ? (
+              <>
+                {o.key === 'approve' ? (
+                  <Check size={16} aria-hidden />
+                ) : o.key === 'reject' ? (
+                  <X size={16} aria-hidden />
+                ) : null}
+                <span className="break-words">{o.label}</span>
+              </>
+            ) : (
+              <>
+                <span className="grid size-6 shrink-0 place-items-center rounded bg-s3 font-mono text-[12px] font-semibold">
+                  {optionLetter(i)}
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="font-medium break-words">{o.label}</span>
+                  {o.description ? <span className="text-[12px] break-words text-tx2">{o.description}</span> : null}
+                </span>
+                {isDefault ? (
+                  <span className="shrink-0 rounded border border-ac px-1 text-[10px] font-bold text-ac">default</span>
+                ) : null}
+              </>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── Detail ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+function InboxDetail({
+  id,
+  fallback,
+  projectName,
+  projectSlug,
+  onBack,
+  mutations,
+}: {
+  id: string;
+  fallback: InboxItem | undefined;
+  projectName: (id: string | null) => string;
+  projectSlug: (id: string | null) => string | undefined;
+  onBack: () => void;
+  mutations: Mutations;
+}) {
+  const q = useQuery({
+    queryKey: inboxItemKey(id),
+    queryFn: () => api.ops.getInboxItem({ params: { id } }) as Promise<InboxItem>,
+    ...(fallback ? { placeholderData: fallback } : {}),
+    staleTime: 15_000,
+  });
+  const back = (
+    <button
+      type="button"
+      onClick={onBack}
+      className="mb-2 hidden h-11 items-center gap-1.5 rounded-md px-1 text-[14px] text-tx2 max-md:inline-flex"
+    >
+      <ArrowLeft size={16} aria-hidden /> Back to inbox
+    </button>
+  );
+  const item = q.data;
+  if (!item) {
+    return (
+      <div>
+        {back}
+        <Card>{q.isError ? <Note tone="red">{errorMessage(q.error)}</Note> : <Note>Loading the item…</Note>}</Card>
+      </div>
+    );
+  }
+  return (
+    <div>
+      {back}
+      <DetailCard
+        key={item.id}
+        item={item}
+        project={projectName(item.project_id)}
+        slug={projectSlug(item.project_id)}
+        mutations={mutations}
+      />
+    </div>
+  );
+}
+
+function Section({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <section className="flex min-w-0 flex-col gap-2 border-t border-bd px-4 py-3">
+      <h3 className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">{label}</h3>
+      {children}
+    </section>
+  );
+}
+
+function DetailCard({
+  item,
+  project,
+  slug,
+  mutations,
+}: {
+  item: InboxItem;
+  project: string;
+  slug: string | undefined;
+  mutations: Mutations;
+}) {
+  const navigate = useNavigate();
+  const [option, setOption] = useState<string | null>(null);
+  const [text, setText] = useState('');
+  const [reply, setReply] = useState('');
+  const open = item.status === 'open';
+  const { answer, message, resolve, discuss } = mutations;
+  const busy = answer.isPending || resolve.isPending;
+  const canAnswer = option !== null || text.trim() !== '';
+
+  const submit = (key: string | null) => {
+    const t = text.trim();
+    answer.mutate(
+      { id: item.id, ...(key ? { option: key } : {}), ...(t ? { text: t } : {}) },
+      { onSuccess: () => setText('') },
+    );
+  };
+  const pick = (key: string) => {
+    // Phones: one tap answers (DESIGN §5 "Inbox phone"); desktop: pick, then Answer (optionally with a text).
+    if (isPhoneWidth()) submit(key);
+    else setOption((cur) => (cur === key ? null : key));
+  };
+  const controllerPath = slug ? `/projects/${slug}/controller` : '/controller';
+  const error = [answer, resolve, discuss, message].find((m) => m.isError)?.error;
+
+  return (
+    <Card className="max-md:rounded-xl">
+      <div
+        className="flex flex-col gap-2 border-l-[3px] px-4 py-3"
+        style={{ borderLeftColor: toneVar(edgeTone(item.type, item.urgency)) }}
+      >
+        <Pills item={item} project={project} />
+        <h2 className="text-[16px] leading-snug font-[650] break-words">{item.title}</h2>
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-tx3">
+          {item.gate ? (
+            <span>
+              gate <span className="font-mono text-tx2">{item.gate}</span>
+            </span>
+          ) : null}
+          {item.task_ids.length ? (
+            <span>
+              tasks <span className="font-mono text-tx2">{item.task_ids.length}</span>
+            </span>
+          ) : null}
+          {item.run_id ? (
+            <span>
+              run <span className="font-mono text-tx2">{item.run_id.slice(0, 10)}</span>
+            </span>
+          ) : null}
+          <span className="min-w-0 break-words">by {item.created_by}</span>
+          {open && item.auto_resolve_at ? (
+            <span title={new Date(item.auto_resolve_at).toLocaleString()}>
+              default applies at <span className="font-mono text-tx2">{clock(item.auto_resolve_at)}</span>
+            </span>
+          ) : null}
+        </div>
+      </div>
+
+      {item.context.trim() ? (
+        <Section label="Context">
+          <div className="max-h-[420px] overflow-y-auto rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words whitespace-pre-wrap max-md:max-h-none max-md:text-[14px]">
+            {item.context}
+          </div>
+        </Section>
+      ) : null}
+
+      {item.answer ? (
+        <Section label="Answer">
+          <p className="text-[13px] break-words">
+            {item.answer.option ? (
+              <span className="font-semibold">
+                {item.options.find((o) => o.key === item.answer?.option)?.label ?? item.answer.option}
+              </span>
+            ) : null}
+            {item.answer.option && item.answer.text ? ' — ' : null}
+            {item.answer.text ? <span className="whitespace-pre-wrap">{item.answer.text}</span> : null}
+          </p>
+          <p className="text-[12px] text-tx3">
+            by {item.answer.by} ·{' '}
+            <time dateTime={item.answer.at} title={new Date(item.answer.at).toLocaleString()}>
+              {ago(item.answer.at)}
+            </time>
+          </p>
+        </Section>
+      ) : null}
+
+      {open ? (
+        <Section label={item.options.length ? 'Options' : 'Answer'}>
+          {item.options.length ? <OptionButtons item={item} onPick={pick} selected={option} disabled={busy} /> : null}
+          <label className="flex flex-col gap-1 text-[12px] text-tx2">
+            <span>{item.options.length ? 'Add a note (optional)' : 'Your answer'}</span>
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              rows={3}
+              placeholder={item.options.length ? 'Explain or add constraints…' : 'Type your answer…'}
+              className="w-full min-w-0 resize-y rounded-md border border-bd bg-s1 px-3 py-2 text-[13px] text-tx max-md:text-[16px]"
+            />
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!canAnswer || busy}
+              onClick={() => submit(option)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-12 max-md:flex-1 max-md:justify-center"
+            >
+              <Send size={14} aria-hidden /> {answer.isPending ? 'Answering…' : 'Answer'}
+            </button>
+            <button
+              type="button"
+              disabled={discuss.isPending}
+              onClick={() => discuss.mutate(item.id, { onSuccess: () => void navigate(controllerPath) })}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[13px] hover:bg-s3 max-md:h-12 max-md:flex-1 max-md:justify-center"
+            >
+              <MessageSquare size={14} aria-hidden /> Discuss
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => resolve.mutate(item.id)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx2 hover:bg-s2 max-md:h-12 max-md:flex-1 max-md:justify-center"
+            >
+              <X size={14} aria-hidden /> Dismiss
+            </button>
+          </div>
+          <p className="text-[12px] text-tx3">
+            {answerDestination(item)} <span className="md:hidden">Tap an option to answer right away.</span>
+          </p>
+        </Section>
+      ) : item.status === 'answered' ? (
+        <Section label="Next">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => resolve.mutate(item.id)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[13px] hover:bg-s3 max-md:h-12"
+            >
+              <Check size={14} aria-hidden /> Resolve
+            </button>
+            <Link to={controllerPath} className="text-[13px] text-blue hover:underline">
+              Open the controller
+            </Link>
+          </div>
+        </Section>
+      ) : null}
+
+      {error ? (
+        <p role="alert" className="px-4 pb-3 text-[13px] text-red">
+          {errorMessage(error)}
+        </p>
+      ) : null}
+
+      <Section label={`Thread (${item.thread.length})`}>
+        {item.thread.length === 0 ? <p className="text-[12px] text-tx3">No messages yet.</p> : null}
+        <ol className="flex flex-col gap-2">
+          {item.thread.map((m, i) => (
+            <li key={`${m.at}-${i}`} className="min-w-0 rounded-md bg-s2 px-3 py-2">
+              <div className="flex flex-wrap gap-x-2 text-[12px] text-tx3">
+                <span className="font-semibold text-tx2">{m.by}</span>
+                <time dateTime={m.at} title={new Date(m.at).toLocaleString()} className="font-mono">
+                  {clock(m.at)}
+                </time>
+              </div>
+              <p className="text-[13px] break-words whitespace-pre-wrap">{m.text}</p>
+            </li>
+          ))}
+        </ol>
+        <form
+          className="flex min-w-0 gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const t = reply.trim();
+            if (t) message.mutate({ id: item.id, text: t }, { onSuccess: () => setReply('') });
+          }}
+        >
+          <input
+            value={reply}
+            onChange={(e) => setReply(e.target.value)}
+            placeholder="Reply in the thread…"
+            aria-label="Reply in the thread"
+            className="h-8 min-w-0 flex-1 rounded-md border border-bd bg-s1 px-3 text-[13px] text-tx max-md:h-11 max-md:text-[16px]"
+          />
+          <button
+            type="submit"
+            disabled={!reply.trim() || message.isPending}
+            aria-label="Send message"
+            className="grid h-8 w-9 shrink-0 place-items-center rounded-md border border-bd bg-s2 hover:bg-s3 disabled:opacity-50 max-md:h-11 max-md:w-11"
+          >
+            <Send size={14} aria-hidden />
+          </button>
+        </form>
+      </Section>
+    </Card>
+  );
+}
