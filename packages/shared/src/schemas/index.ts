@@ -25,3 +25,4 @@ export * from './event-payloads.js';
 export * from './search.js';
 export * from './inventory.js';
 export * from './artifact.js';
+export * from './packages.js';

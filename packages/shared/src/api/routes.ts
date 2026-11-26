@@ -4,6 +4,16 @@ import { AuthMe, AuthPasswordBody, AuthSetupBody } from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, Ulid } from '../schemas/common.js';
 import { Artifact, ArtifactListQuery, ArtifactUploadQuery } from '../schemas/artifact.js';
 import { described } from '../schemas/registry.js';
+import {
+  PackageChangeRequest,
+  PackageChangeResult,
+  PackageJobRequest,
+  PackageJobsAccepted,
+  PackagePinRequest,
+  PackagePins,
+  PackagesOverview,
+  PackagesQuery,
+} from '../schemas/packages.js';
 import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
 import {
   HistoryDiff,
@@ -1382,6 +1392,66 @@ export const routes = defineRoutes({
     tags: ['nodes'],
     scopes: [O],
     response: ToolCatalog,
+  },
+  getPackages: {
+    method: 'GET',
+    path: '/packages',
+    summary:
+      'Nix packages (SPEC §17.32, task 298): the shared list (or ?project= a project list), nixpkgs revision, pins, ' +
+      'agent policy and what every node has of the list',
+    tags: ['nodes'],
+    scopes: [O, C],
+    query: PackagesQuery,
+    response: PackagesOverview,
+  },
+  addPackages: {
+    method: 'POST',
+    path: '/packages',
+    summary:
+      'Add packages to the shared list (config packages.shared) or a project list (packages.project); every ' +
+      'connected node converges in a package_sync job',
+    tags: ['nodes'],
+    scopes: [O, C],
+    body: PackageChangeRequest,
+    response: PackageChangeResult,
+  },
+  removePackages: {
+    method: 'POST',
+    path: '/packages/remove',
+    summary: 'Remove packages from the shared list or a project list; nodes drop them in package_sync jobs',
+    tags: ['nodes'],
+    scopes: [O, C],
+    body: PackageChangeRequest,
+    response: PackageChangeResult,
+  },
+  pinPackage: {
+    method: 'POST',
+    path: '/packages/pins',
+    summary: 'Keep a package at a nixpkgs commit (config packages.pins), or unpin it with revision null',
+    tags: ['nodes'],
+    scopes: [O],
+    body: PackagePinRequest,
+    response: PackagePins,
+  },
+  syncPackages: {
+    method: 'POST',
+    path: '/packages/sync',
+    summary: 'Queue package_sync jobs now (one node or every connected node of protocol ≥ 11)',
+    tags: ['nodes'],
+    scopes: [O, C],
+    body: PackageJobRequest,
+    response: PackageJobsAccepted,
+    status: 202,
+  },
+  gcPackages: {
+    method: 'POST',
+    path: '/packages/gc',
+    summary: 'Queue package_gc jobs: drop old profile generations and collect unreferenced Nix store paths',
+    tags: ['nodes'],
+    scopes: [O],
+    body: PackageJobRequest,
+    response: PackageJobsAccepted,
+    status: 202,
   },
   checkNodeTools: {
     method: 'POST',

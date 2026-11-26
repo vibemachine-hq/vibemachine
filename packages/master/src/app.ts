@@ -95,6 +95,15 @@ import {
   type NodeChannelInfo,
 } from './nodes/index.js';
 import { registerNodeRoutes } from './api/nodes.js';
+import { registerPackageRoutes } from './api/packages.js';
+import {
+  PACKAGE_GC_JOB,
+  PACKAGE_SYNC_JOB,
+  PackageService,
+  PackageSyncTrigger,
+  packageGcRunner,
+  packageSyncRunner,
+} from './packages/service.js';
 import { registerRunRoutes, registerUsageRoutes } from './api/runs.js';
 import { UsageService } from './usage/index.js';
 import { registerMcpRoutes } from './api/mcp.js';
@@ -512,9 +521,22 @@ export async function buildApp({
       toolPreinstallRunner({ nodes: nodeService, repos: db.repos, ...(bus ? { events: bus } : {}) }),
     );
     const preinstall = new ToolPreinstallTrigger({ jobs, nodes: nodeService, repos: db.repos });
-    nodeService.onConnected = (nodeId) => preinstall.onConnected(nodeId);
+    // Nix packages (task 298): node connect and changes of `packages.*` queue package_sync jobs.
+    jobs.register(
+      PACKAGE_SYNC_JOB,
+      packageSyncRunner({ nodes: nodeService, repos: db.repos, ...(bus ? { events: bus } : {}) }),
+    );
+    jobs.register(PACKAGE_GC_JOB, packageGcRunner({ nodes: nodeService }));
+    const packageSync = new PackageSyncTrigger({ jobs, nodes: nodeService, repos: db.repos });
+    nodeService.onConnected = (nodeId) => {
+      preinstall.onConnected(nodeId);
+      packageSync.onConnected(nodeId);
+    };
     if (bus) {
-      const off = bus.subscribe((event) => preinstall.onEvent(event));
+      const off = bus.subscribe((event) => {
+        preinstall.onEvent(event);
+        packageSync.onEvent(event);
+      });
       app.addHook('onClose', async () => void off());
     }
     const toolUpdates = new ToolUpdateScheduler({ jobs, nodes: nodeService, repos: db.repos, now });
@@ -655,6 +677,18 @@ export async function buildApp({
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
       if (db && accountService) registerAccountRoutes(api, { repos: db.repos }, accountService, nodeService, bus);
       if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs);
+      if (db && nodeService) {
+        registerPackageRoutes(
+          api,
+          { repos: db.repos },
+          new PackageService({
+            repos: db.repos,
+            config: new ConfigService({ db, ...(bus ? { events: bus } : {}) }),
+            nodes: nodeService,
+            ...(jobs ? { jobs } : {}),
+          }),
+        );
+      }
       if (db && nodeService) {
         await registerPreviewRoutes(api, { repos: db.repos }, nodeService, {
           ...(previewHost ? { hostSuffix: () => previewHost.suffix() } : {}),

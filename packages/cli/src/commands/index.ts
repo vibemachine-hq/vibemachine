@@ -9,6 +9,7 @@ import { knowledgeCommands } from './knowledge.js';
 import { mcpCommands } from './mcp.js';
 import { nodeCommands } from './nodes.js';
 import { opsCommands } from './ops.js';
+import { packageCommands } from './packages.js';
 import { runCommands } from './runs.js';
 import { taskCommands } from './tasks.js';
 import { toolCommands } from './tools.js';
@@ -27,6 +28,7 @@ export const COMMANDS: readonly Command[] = [
   ...containerActionCommands,
   ...runCommands,
   ...toolCommands,
+  ...packageCommands,
   ...mcpCommands,
   ...artifactCommands,
   ...usageCommands,

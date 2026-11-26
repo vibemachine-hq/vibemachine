@@ -440,6 +440,7 @@ run_as: { dev: user, test: user, merge: user }      # container user per mode: u
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 network:                         # §17.26 run network policy: full | allowlist | none
   dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR
+packages: { nixpkgs: <40-hex commit of nixos-26.05>, channel: nixos-26.05, shared: [], project: [], pins: {}, catalog: [ripgrep, fd, jq, …], agent_policy: catalog }   # §17.32 Nix packages: shared (global) → every node's shared profile, project → the project's profile, pins e.g. { ripgrep: <commit> }
 tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31)
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
@@ -1309,5 +1310,13 @@ System-level packages (what one would `apt install`) are installed **without roo
   hold exactly those packages (missing added, extra removed, other revisions re-installed; per-package failures
   reported), `packages.list`, `packages.gc`. Sessions mount `/nix` read-only once Nix is bootstrapped and get the
   project's then the shared profile's `bin` on PATH (after data-dir tools) and `MANPATH`; no `LD_LIBRARY_PATH`. The
-  store counts as `disk_usage.nix_mb` and the disk GC's first step `nix_store` collects unreferenced paths. Master
-  lists, API, CLI, approvals and convergence on connect: task 298.
+  store counts as `disk_usage.nix_mb` and the disk GC's first step `nix_store` collects unreferenced paths.
+- Implemented on the master (task 298): the lists are **config** (`packages.shared` global, `packages.project`
+  effective per project, `packages.pins`, `packages.nixpkgs`, `packages.channel`, `packages.catalog`,
+  `packages.agent_policy`; config §5), so changes have history, undo and `config.changed` audit. A `package_sync` job
+  per connected node (protocol ≥ 11) runs on node connect (only when anything is wanted — no Nix bootstrap for
+  nothing) and on every `packages.*` change; it converges the shared profile and every live project's profile and
+  empties profiles of projects that no longer want packages. Failed packages → one `node` inbox item per node and
+  package. `package_gc` jobs collect the store. API `/packages` (API.md), CLI `vibem pkg ls|install|rm|pin|sync|gc`.
+  Sessions list both profiles on PATH from the start and see `/nix` live, so a package installed during a run is
+  usable at once. Search + nixpkgs update with diff preview: task 304; agent requests, approvals, vibem-mcp: task 305.

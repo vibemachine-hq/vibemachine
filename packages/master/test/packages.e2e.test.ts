@@ -1,0 +1,283 @@
+// Nix packages, master side (SPEC §17.32, task 298): `/packages` lists in config, package_sync jobs converge the
+// in-process node, pins, removal, failures → inbox, GC. The node's Nix runner is a fake that plays `nix profile`
+// against manifests in the node data dir (the real Nix run is packages/node/test/nix.it.test.ts).
+import { mkdir, mkdtemp, readFile, readlink, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { NodeDataDir, type NixRunner } from '@vibem/node';
+import { afterEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import { loadEnv } from '../src/env.js';
+import { createLogger } from '../src/logger.js';
+import { startLocalNode } from '../src/nodes/local.js';
+import { Redactor } from '../src/redact.js';
+import { memoryDb } from './db.js';
+import { listenOnTestPort } from './ports.js';
+
+const REV = 'c'.repeat(40);
+const PIN = 'e'.repeat(40);
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+});
+
+async function until(cond: () => boolean, ms = 8000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+/** Plays Nix: bootstrap, then `nix profile add|remove` lines of converge scripts against per-profile manifests. */
+function fakeNix(store: () => string, failing = new Set<string>()): NixRunner & { scripts: string[] } {
+  let gen = 0;
+  const scripts: string[] = [];
+  const profiles = () => join(store(), 'var', 'vibem', 'profiles');
+  const read = async (name: string): Promise<Record<string, object>> => {
+    const gl = await readlink(join(profiles(), name)).catch(() => null);
+    if (!gl) return {};
+    const target = await readlink(join(profiles(), gl));
+    const m = JSON.parse(await readFile(join(store(), target.slice('/nix/'.length), 'manifest.json'), 'utf8')) as {
+      elements: Record<string, object>;
+    };
+    return m.elements;
+  };
+  const write = async (name: string, elements: Record<string, object>) => {
+    gen++;
+    const hash = String(gen).padStart(32, '0');
+    await mkdir(join(store(), 'store', `${hash}-profile`), { recursive: true });
+    await writeFile(
+      join(store(), 'store', `${hash}-profile`, 'manifest.json'),
+      JSON.stringify({ version: 3, elements }),
+    );
+    await mkdir(profiles(), { recursive: true });
+    await symlink(`/nix/store/${hash}-profile`, join(profiles(), `${name}-${gen}-link`));
+    await unlink(join(profiles(), name)).catch(() => undefined);
+    await symlink(`${name}-${gen}-link`, join(profiles(), name));
+  };
+  return {
+    scripts,
+    async run(script) {
+      scripts.push(script);
+      if (script.includes('--load-db')) {
+        await mkdir(join(store(), 'var', 'nix', 'profiles'), { recursive: true });
+        await symlink('/nix/store/x-env', join(store(), 'var', 'nix', 'profiles', 'default'));
+        return 'nix (Nix) 2.31.2';
+      }
+      if (script.includes('nix-store --gc')) return '7 store paths deleted, 12.00 MiB freed';
+      const out: string[] = [];
+      for (const line of script.split('\n')) {
+        const rm = /nix profile remove --profile '\/nix\/var\/vibem\/profiles\/([^']+)' '([^']+)'/.exec(line);
+        if (rm) {
+          const els = await read(rm[1]!);
+          delete els[rm[2]!];
+          await write(rm[1]!, els);
+          out.push(`VIBEM_RM ${rm[1]} ${rm[2]}`);
+          continue;
+        }
+        const add =
+          /nix profile add --profile '\/nix\/var\/vibem\/profiles\/([^']+)' 'github:NixOS\/nixpkgs\/([0-9a-f]{40})#([^']+)'/.exec(
+            line,
+          );
+        if (add) {
+          const [, name, rev, attr] = add as unknown as [string, string, string, string];
+          if (failing.has(attr)) {
+            out.push(
+              `VIBEM_FAIL ${name} ${attr} error: flake 'github:NixOS/nixpkgs' does not provide attribute '${attr}'`,
+            );
+            continue;
+          }
+          const els = await read(name);
+          els[attr] = {
+            attrPath: `legacyPackages.aarch64-linux.${attr}`,
+            originalUrl: `github:NixOS/nixpkgs/${rev}`,
+            storePaths: [`/nix/store/${'s'.repeat(32)}-${attr}-1.${gen}`],
+          };
+          await write(name, els);
+          out.push(`VIBEM_ADD ${name} ${attr}`);
+        }
+      }
+      return out.join('\n');
+    },
+  };
+}
+
+async function setup() {
+  const tmp = await mkdtemp(join(tmpdir(), 'vibem-pkg-e2e-'));
+  const dataDir = new NodeDataDir(join(tmp, 'node'), { homes: [join(tmp, 'home')] });
+  await dataDir.init();
+  const failing = new Set<string>();
+  const nix = fakeNix(() => dataDir.path('nix'), failing);
+  const db = memoryDb();
+  db.repos.config.put({ packages: { nixpkgs: REV } });
+  const tokens = new TokenService({ repos: db.repos });
+  const owner = tokens.create({ scope: 'owner' }).secret;
+  const app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: createLogger({ level: 'silent', redactor: new Redactor() }),
+    db,
+    tokens,
+  });
+  const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
+  const url = `http://127.0.0.1:${port}`;
+  const local = startLocalNode({
+    nodes: app.nodes!,
+    url,
+    name: 'pi',
+    dataDir,
+    env: {},
+    spoolDir: join(tmp, 'spool'),
+    nixRunner: nix,
+    diskUsage: () =>
+      Promise.resolve({
+        measured_at: new Date().toISOString(),
+        images_mb: 0,
+        caches_mb: 0,
+        workspaces_mb: 0,
+        total_mb: 0,
+        runs: {},
+      }),
+    inventory: () =>
+      Promise.resolve({
+        collected_at: new Date().toISOString(),
+        containers: [],
+        images: [],
+        volumes: [],
+        networks: [],
+        truncated: false,
+        error: null,
+      }),
+    initialBackoffMs: 20,
+  });
+  cleanups.push(async () => {
+    local.stop();
+    await app.close();
+    db.close();
+    await rm(tmp, { recursive: true, force: true });
+  });
+  await until(() => local.agent.state === 'connected');
+  const call = async (method: 'GET' | 'POST', path: string, body?: object) => {
+    const res = await fetch(`${url}/api/v1${path}`, {
+      method,
+      headers: { authorization: `Bearer ${owner}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+  /** Waits until every package job is done; returns the newest. */
+  const settled = async () => {
+    const jobs = () => [...db.repos.jobs.list({ kind: 'package_sync' }), ...db.repos.jobs.list({ kind: 'package_gc' })];
+    await until(() => jobs().length > 0 && jobs().every((j) => ['succeeded', 'failed'].includes(j.status)));
+    return jobs().sort((a, b) => (a.id < b.id ? 1 : -1))[0]!;
+  };
+  return { call, app, db, dataDir, nix, failing, settled };
+}
+
+type Overview = {
+  wanted: string[];
+  nodes: {
+    node_name: string;
+    state: string;
+    bootstrapped: boolean | null;
+    installed: { attr: string; revision: string }[];
+    missing: string[];
+  }[];
+};
+
+describe('Nix packages over the master API (task 298)', () => {
+  it('lists converge on the node: shared and project lists, pins, removal; nothing wanted never bootstraps Nix', async () => {
+    const t = await setup();
+    const empty = (await t.call('GET', '/packages')).body as unknown as Overview;
+    expect(empty).toMatchObject({
+      scope: 'shared',
+      nixpkgs: REV,
+      channel: 'nixos-26.05',
+      agent_policy: 'catalog',
+      wanted: [],
+    });
+    expect(empty.nodes).toMatchObject([
+      { node_name: 'pi', state: 'ok', bootstrapped: false, installed: [], missing: [] },
+    ]);
+    expect(t.db.repos.jobs.list({ kind: 'package_sync' })).toEqual([]); // nothing wanted: no job on connect
+
+    const added = await t.call('POST', '/packages', { attrs: ['ripgrep', 'jq'] });
+    expect(added).toMatchObject({ status: 200, body: { scope: 'shared', wanted: ['ripgrep', 'jq'] } });
+    await t.settled();
+    const shared = (await t.call('GET', '/packages')).body as unknown as Overview;
+    expect(shared.nodes[0]).toMatchObject({ state: 'ok', bootstrapped: true, missing: [] });
+    expect(shared.nodes[0]!.installed.map((p) => [p.attr, p.revision])).toEqual([
+      ['jq', REV],
+      ['ripgrep', REV],
+    ]);
+    // Audited and undoable like any config change.
+    expect(t.db.repos.events.list({ type: 'config.changed' })[0]?.summary).toMatch(/packages\.shared/);
+
+    // A project list goes into the project's profile only.
+    const project = t.db.repos.projects.create({ slug: 'demo', name: 'Demo' });
+    expect((await t.call('POST', '/packages', { attrs: ['hello'], project: 'demo' })).body).toEqual({
+      scope: 'project:demo',
+      wanted: ['hello'],
+    });
+    await t.settled();
+    const proj = (await t.call('GET', '/packages?project=demo')).body as unknown as Overview & { project_id: string };
+    expect(proj).toMatchObject({ scope: 'project', project_id: project.id, wanted: ['hello'] });
+    expect(proj.nodes[0]!.installed.map((p) => p.attr)).toEqual(['hello']);
+
+    // A pin re-installs that package from its commit.
+    expect((await t.call('POST', '/packages/pins', { attr: 'ripgrep', revision: PIN })).body).toEqual({
+      pins: { ripgrep: PIN },
+    });
+    await t.settled();
+    expect(t.nix.scripts.at(-1)).toContain(`'github:NixOS/nixpkgs/${PIN}#ripgrep'`);
+    const pinned = (await t.call('GET', '/packages')).body as unknown as Overview;
+    expect(pinned.nodes[0]!.installed.find((p) => p.attr === 'ripgrep')?.revision).toBe(PIN);
+
+    // Removing every shared package empties the profile (forced sync); the project keeps its own.
+    await t.call('POST', '/packages/remove', { attrs: ['ripgrep', 'jq'] });
+    await t.settled();
+    expect(((await t.call('GET', '/packages')).body as unknown as Overview).nodes[0]!.installed).toEqual([]);
+    expect(
+      ((await t.call('GET', '/packages?project=demo')).body as unknown as Overview).nodes[0]!.installed.map(
+        (p) => p.attr,
+      ),
+    ).toEqual(['hello']);
+
+    // An archived project's profile is emptied by the next sync.
+    t.db.repos.projects.update(project.id, { status: 'archived' } as never);
+    expect((await t.call('POST', '/packages/sync', {})).status).toBe(202);
+    await t.settled();
+    expect(
+      ((await t.call('GET', `/packages?project=${project.id}`)).body as unknown as Overview).nodes[0]!.installed,
+    ).toEqual([]);
+  });
+
+  it('a package that fails opens one inbox item; GC runs as a job; bad input is refused', async () => {
+    const t = await setup();
+    t.failing.add('nope');
+    await t.call('POST', '/packages', { attrs: ['nope', 'ripgrep'] });
+    const job = await t.settled();
+    expect(job.status).toBe('succeeded');
+    const items = t.db.repos.inbox.list({ status: 'open' }).filter((i) => i.title.startsWith('Package install failed'));
+    expect(items.map((i) => i.title)).toEqual(['Package install failed: nope on pi']);
+    expect(items[0]!.context).toContain('does not provide attribute');
+    const state = (await t.call('GET', '/packages')).body as unknown as Overview;
+    expect(state.nodes[0]).toMatchObject({ state: 'pending', missing: ['nope'] });
+    // A retry that fails again does not open a second item.
+    await t.call('POST', '/packages/sync', {});
+    await t.settled();
+    expect(t.db.repos.inbox.list({ status: 'open' }).filter((i) => i.title.startsWith('Package install'))).toHaveLength(
+      1,
+    );
+
+    const gc = await t.call('POST', '/packages/gc', { node: 'pi' });
+    expect(gc.status).toBe(202);
+    await until(() => t.db.repos.jobs.list({ kind: 'package_gc' }).every((j) => j.status === 'succeeded'));
+    expect(t.db.repos.jobs.list({ kind: 'package_gc' })[0]!.result).toMatchObject({ freed_mb: 12, deleted_paths: 7 });
+
+    expect((await t.call('POST', '/packages', { attrs: ["rg'; rm -rf /"] })).status).toBe(400);
+    expect((await t.call('POST', '/packages', { attrs: ['rg'], project: 'missing' })).status).toBe(404);
+    expect((await t.call('POST', '/packages/pins', { attr: 'rg', revision: 'main' })).status).toBe(400);
+  });
+});
