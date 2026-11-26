@@ -109,7 +109,11 @@ describe('live events (task 60, 179)', () => {
     expect([0, 1, 2, 5, 10].map(backoffMs)).toEqual([1000, 2000, 4000, 30000, 30000]);
     expect(domainsOf('inbox.answered')).toEqual(['inbox', 'tasks', 'activity']);
     expect(domainsOf('run.started')).toEqual(['runs', 'tasks', 'activity']);
-    expect(domainsOf('node.updated')).toEqual(['node', 'activity']);
+    expect(domainsOf('node.updated')).toEqual(['nodes', 'activity']);
+    // Milestone queries are keyed `['milestones', …]`; task changes move milestone progress (task 64).
+    expect(domainsOf('milestone.done')).toEqual(['milestones', 'tasks', 'activity']);
+    expect(domainsOf('task.updated')).toEqual(['tasks', 'milestones', 'activity']);
+    expect(domainsOf('project.updated')).toEqual(['projects', 'activity']);
     expect(eventsUrl({ protocol: 'https:', host: 'vm.lan' }, 42)).toBe('wss://vm.lan/api/v1/events?since_seq=42');
     expect(eventsUrl({ protocol: 'http:', host: '10.0.1.140:3100' }, null)).toBe(
       'ws://10.0.1.140:3100/api/v1/events',

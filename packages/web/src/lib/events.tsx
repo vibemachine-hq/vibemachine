@@ -17,22 +17,32 @@ export function backoffMs(attempt: number): number {
   return Math.min(30_000, 1000 * 2 ** Math.max(0, attempt));
 }
 
-/** Query-key roots an event touches (its domain, plus the activity feed which shows every event). */
+/**
+ * Query-key root of each event domain: events are singular (`milestone.done`), query keys plural
+ * (`['milestones', …]`). Domains not listed use their own name.
+ */
+const ROOT: Record<string, string> = {
+  run: 'runs',
+  task: 'tasks',
+  milestone: 'milestones',
+  project: 'projects',
+  node: 'nodes',
+  account: 'accounts',
+};
+
+/** Query-key roots an event touches (its domain, related domains, plus the activity feed which shows every event). */
 export function domainsOf(type: string): string[] {
   const domain = type.split('.')[0] ?? type;
   const extra: Record<string, string[]> = {
     // Inbox answers move tasks; task and run changes show on the dashboard.
     inbox: ['tasks'],
-    run: ['runs', 'tasks'],
+    run: ['tasks'],
     budget: ['inbox'],
+    // Task changes move milestone progress; a deleted milestone detaches its tasks.
+    task: ['milestones'],
+    milestone: ['tasks'],
   };
-  return [
-    ...new Set([
-      domain === 'run' ? 'runs' : domain === 'task' ? 'tasks' : domain,
-      ...(extra[domain] ?? []),
-      'activity',
-    ]),
-  ];
+  return [...new Set([ROOT[domain] ?? domain, ...(extra[domain] ?? []), 'activity'])];
 }
 
 export function eventsUrl(loc: Pick<Location, 'protocol' | 'host'>, sinceSeq: number | null): string {
