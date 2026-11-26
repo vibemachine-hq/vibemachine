@@ -92,6 +92,17 @@ describe('StallMonitor (task 49)', () => {
       events.publish({ type: 'memory.created', actor: 'system', project_id: project.id, summary: 's', data: {} }),
     );
     expect(bySystem.progress).toBe(false);
+    // The run's own summary is its report, not progress (task 56); other memory it writes is.
+    const memory = (kind: string) => (r: Run) =>
+      events.publish({
+        type: 'memory.created',
+        actor: `run:${r.id}`,
+        project_id: project.id,
+        summary: 's',
+        data: { id: 'm', kind, title: 't' } as never,
+      });
+    expect(endRun('succeeded', memory('run_summary')).progress).toBe(false);
+    expect(endRun('succeeded', memory('decision')).progress).toBe(true);
   });
 
   it('a progressing run in between, stopped and limited runs do not stall; counting restarts after a stall', () => {

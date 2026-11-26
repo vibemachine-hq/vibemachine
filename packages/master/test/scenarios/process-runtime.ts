@@ -12,7 +12,7 @@ export interface ProcessRuntimeOptions {
   /** Per-run scratch root (HOME, files of the spec). */
   root: string;
   /** Extra env for a run (e.g. `VIBEM_MOCK_SCENARIO` chosen by the test); wins over the spec. */
-  envFor?: (spec: RuntimeSpec) => Record<string, string>;
+  envFor?: (spec: RuntimeSpec) => Record<string, string> | Promise<Record<string, string>>;
 }
 
 export class ProcessRuntime implements Runtime {
@@ -58,7 +58,7 @@ export class ProcessRuntime implements Runtime {
     env.PATH = [env.PATH ?? '', dirname(process.execPath), process.env.PATH ?? ''].filter(Boolean).join(':');
     env.HOME = home;
     env.GIT_CONFIG_NOSYSTEM = '1';
-    Object.assign(env, this.opts.envFor?.(spec));
+    Object.assign(env, await this.opts.envFor?.(spec));
     const [cmd, ...args] = spec.argv.map(map);
     const child = spawn(cmd!, args, {
       cwd: map(spec.cwd),

@@ -113,6 +113,18 @@ describe('modes', () => {
     expect(await nextKey('?mode=dev')).toBeNull();
   });
 
+  it('a merge task the merge run handed to review is verified by a test run, never by a dev run (task 56)', async () => {
+    const merge = await create({ title: 'Merge vibem/run-x into main (workspace)', type: 'merge', priority: 0 });
+    // Ready merge tasks only go to merge runs.
+    expect(await nextKey('?mode=test')).toBeNull();
+    expect(await nextKey('?mode=dev')).toBeNull();
+    await call('POST', `/tasks/${merge.key}/start`);
+    await call('POST', `/tasks/${merge.key}/review`);
+    expect(await nextKey('?mode=test')).toBe(merge.key);
+    expect(await nextKey('?mode=merge')).toBeNull();
+    expect(await nextKey('?mode=dev')).toBeNull();
+  });
+
   it("run tokens get their run's mode; asking for another mode → 403", async () => {
     await create({ title: 'dev work', mode: 'dev' });
     const t = await create({ title: 'test work', mode: 'test' });

@@ -208,9 +208,10 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
           ? and(eq(tasks.type, 'merge'), eq(tasks.status, 'ready'))
           : mode === 'dev'
             ? and(ne(tasks.type, 'merge'), eq(tasks.status, 'ready'), inArray(tasks.mode, ['dev', 'any']))
-            : and(
-                ne(tasks.type, 'merge'),
-                or(eq(tasks.status, 'review'), and(eq(tasks.status, 'ready'), inArray(tasks.mode, ['test', 'any']))),
+            : // Test runs verify every task in review — merge tasks too (a merge run hands its task to review, task 56).
+              or(
+                eq(tasks.status, 'review'),
+                and(ne(tasks.type, 'merge'), eq(tasks.status, 'ready'), inArray(tasks.mode, ['test', 'any'])),
               );
       return db
         .select({ id: tasks.id })

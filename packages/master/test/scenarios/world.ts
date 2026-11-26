@@ -12,14 +12,13 @@ import { NodeDataDir, WorkspaceManager } from '@vibem/node';
 import type { InboxItem, Project, Run, RuntimeSpec, Task } from '@vibem/shared';
 import { buildApp } from '../../src/app.js';
 import { TokenService } from '../../src/auth/tokens.js';
-import type { MasterDatabase } from '../../src/db/index.js';
+import { createMasterDatabase, type MasterDatabase } from '../../src/db/index.js';
 import { loadEnv } from '../../src/env.js';
 import { createLogger } from '../../src/logger.js';
 import { startLocalNode, type LocalNode } from '../../src/nodes/local.js';
 import { Redactor } from '../../src/redact.js';
-import type { Scheduler } from '../../src/scheduler/service.js';
-import { memoryDb } from '../db.js';
-import { freeTestPort } from '../ports.js';
+import type { Scheduler, SchedulerPass } from '../../src/scheduler/service.js';
+import { listenOnTestPort } from '../ports.js';
 import { BareGitProvider, git, serveGit } from './git-server.js';
 import { ProcessRuntime } from './process-runtime.js';
 
@@ -41,6 +40,7 @@ export async function until<T>(probe: () => T | undefined | null | false, ms = 3
 let bundled: Promise<string> | undefined;
 export function cliBundle(dir: string): Promise<string> {
   bundled ??= (async () => {
+    process.once('exit', () => rmSync(dir, { recursive: true, force: true }));
     const { bundleCli } = (await import(pathToFileURL(CLI_BUILD).href)) as {
       bundleCli: (out: string) => Promise<string>;
     };
@@ -71,16 +71,22 @@ export interface World {
   /** Scenario (built-in name or inline YAML/JSON) for the next started session; falls back to `byMode`. */
   queue: string[];
   byMode: Record<string, string>;
+  /** Picks the scenario of a starting session (wins over `queue`/`byMode` unless it returns undefined). */
+  director?: (spec: RuntimeSpec, mode: string) => Promise<string | undefined> | string | undefined;
   /** Called when a session starts (its workspace is prepared), e.g. to push a concurrent commit to the remote. */
   onSessionStart?: (spec: RuntimeSpec) => void;
   /** Commits `files` on `branch` of the remote as a human would (a fresh clone, commit, push). */
   pushRemote(branch: string, files: Record<string, string>, message: string): void;
-  /** API call as the owner. */
-  api<T = unknown>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T }>;
+  /** API call as the owner, or with `token` (e.g. a session's run token from its env). */
+  api<T = unknown>(method: string, path: string, body?: unknown, token?: string): Promise<{ status: number; body: T }>;
+  /** The run token a session got (its `VIBEM_TOKEN`). */
+  runToken(spec: RuntimeSpec): string;
   addTask(title: string, extra?: Record<string, unknown>): Promise<Task>;
   task(key: string): Task;
   /** Starts a run like `vibem run start` and waits until it ended (and its after-run work settled). */
   runOnce(body?: Record<string, unknown>): Promise<Run>;
+  /** The last scheduler pass of `tick()` (refusals explain why nothing started). */
+  lastPass?: SchedulerPass;
   /** One scheduler pass; returns the runs it started, after they ended. */
   tick(): Promise<Run[]>;
   waitEnded(id: string, ms?: number): Promise<Run>;
@@ -120,8 +126,7 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     git(seed, 'add', '-A');
     git(seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'seed');
     git(seed, 'push', '--quiet', bare, 'main');
-    const gitPort = await freeTestPort(3101);
-    const gitServer = await serveGit(remotes, gitPort);
+    const gitServer = await serveGit(remotes);
     cleanups.push(() => gitServer.close());
     const provider = new BareGitProvider(remotes);
 
@@ -134,6 +139,15 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
       execFileSync('node', [KIT, dir, tool]);
       await symlink('mock', join(dataDir.path('tools'), tool, 'current'));
     }
+    // (Fake) node logins `accounts/<name>/<provider>/`: heartbeats keep the accounts' `nodes[]` in sync with these
+    // credential files (cached for minutes, so they must exist before the node starts).
+    for (const p of opts.providers ?? ['codex']) {
+      const creds = join(dataDir.root, 'accounts', `${p}-mock`, p);
+      mkdirSync(creds, { recursive: true, mode: 0o700 });
+      writeFileSync(join(creds, p === 'claude' ? '.credentials.json' : 'auth.json'), '{"mock":true}\n', {
+        mode: 0o600,
+      });
+    }
     await dataDir.installCli(await cliBundle(join(tmpdir(), `vibem-scn-cli-${process.pid}`)));
 
     const world = {} as World;
@@ -141,17 +155,20 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     world.byMode = { dev: 'happy', test: 'happy', merge: 'happy' };
     const runtime = new ProcessRuntime({
       root: join(tmp, 'proc'),
-      envFor: (spec: RuntimeSpec) => {
+      envFor: async (spec: RuntimeSpec) => {
         world.onSessionStart?.(spec);
+        const mode = spec.labels?.['vibem.mode'] ?? 'dev';
+        const chosen = world.director ? await world.director(spec, mode) : undefined;
         return {
-          VIBEM_MOCK_SCENARIO: world.queue.shift() ?? world.byMode[spec.labels?.['vibem.mode'] ?? 'dev'] ?? 'happy',
+          VIBEM_MOCK_SCENARIO: chosen ?? world.queue.shift() ?? world.byMode[mode] ?? 'happy',
           VIBEM_MOCK_STATE_DIR: join(tmp, 'mock-state'),
         };
       },
     });
     cleanups.push(() => runtime.killAll());
 
-    const db = memoryDb();
+    // Real clock: run times come from the node's reports, and progress detection compares them with event times.
+    const db = createMasterDatabase({ path: ':memory:' });
     const tokens = new TokenService({ repos: db.repos });
     const app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master' }),
@@ -167,8 +184,7 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
       db.repos.config.put({ ...data, cluster: { ...data.cluster, scheduler: on ? 'on' : 'off' } } as never);
     };
     schedulerSwitch(false);
-    const port = await freeTestPort(gitPort + 1);
-    await app.listen({ port, host: '127.0.0.1' });
+    const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
     cleanups.push(async () => {
       await app.close();
       db.close();
@@ -234,11 +250,11 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     }
     const owner = tokens.create({ scope: 'owner' }).secret;
 
-    const api = async <T>(method: string, path: string, body?: unknown) => {
+    const api = async <T>(method: string, path: string, body?: unknown, token = owner) => {
       const res = await fetch(`${url}/api/v1${path}`, {
         method,
         headers: {
-          authorization: `Bearer ${owner}`,
+          authorization: `Bearer ${token}`,
           ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
         },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -287,13 +303,15 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
         schedulerSwitch(true);
         let ids: string[];
         try {
-          ids = (await world.scheduler.tick()).started.map((s) => s.run);
+          world.lastPass = await world.scheduler.tick();
+          ids = world.lastPass.started.map((s) => s.run);
         } finally {
           schedulerSwitch(false);
         }
         return Promise.all(ids.map((id) => waitEnded(id)));
       },
       waitEnded,
+      runToken: (spec: RuntimeSpec) => spec.secretEnv?.VIBEM_TOKEN ?? spec.env.VIBEM_TOKEN ?? '',
       diagnose(run: Run | undefined) {
         if (!run) return 'no run';
         const tail = app

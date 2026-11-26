@@ -2,8 +2,8 @@
  * Progress and stall detection (SPEC §6.4, task 49).
  *
  * Progress of a run = it recorded commits, or it changed tasks (status, handoff, new tasks) or wrote memory — events
- * whose actor is the run itself (`run:<id>`); what the master writes after the run (generated summaries and
- * handoffs, task 54) does not count. `run.progress` is set when the run ends.
+ * whose actor is the run itself (`run:<id>`); its own run summary and what the master writes after the run
+ * (generated summaries and handoffs, task 54) do not count. `run.progress` is set when the run ends.
  *
  * A project stalls when its last `stall.limit` runs that started and ended on their own (succeeded/failed; stopped
  * and limited runs say nothing about the agent) all made no progress — counting only runs since the previous stall.
@@ -37,6 +37,15 @@ export interface StallMonitorOptions {
   now?: () => number;
 }
 
+/**
+ * The run's own summary (`vibem summary`, memory kind `run_summary`) is the report every run writes, not progress —
+ * counting it would keep a stuck agent that dutifully reports from ever stalling (task 56).
+ */
+function isOwnSummary(data: unknown): boolean {
+  const d = data as { kind?: unknown; memory?: { kind?: unknown } } | null;
+  return d?.kind === 'run_summary' || d?.memory?.kind === 'run_summary';
+}
+
 export class StallMonitor {
   constructor(private readonly opts: StallMonitorOptions) {}
 
@@ -53,7 +62,7 @@ export class StallMonitor {
       (run.commits ?? []).length > 0 ||
       this.opts.repos.events
         .list({ project_id: run.project_id, types: ['task', 'memory'], since: run.started_at, limit: 5000 })
-        .some((e) => e.actor === actor && e.type !== 'memory.exported');
+        .some((e) => e.actor === actor && e.type !== 'memory.exported' && !isOwnSummary(e.data));
     if (acted !== run.progress) this.opts.repos.runs.update(run.id, { progress: acted } as never);
     return acted;
   }

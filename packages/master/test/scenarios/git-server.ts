@@ -12,14 +12,18 @@ import type {
   MergeBranchResult,
 } from '@vibem/shared';
 import { FakeGitProvider } from '../../src/git/fake.js';
+import { listenOnTestPort } from '../ports.js';
 
 const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 
 export const git = (cwd: string, ...args: string[]): string =>
   execFileSync('git', args, { cwd, encoding: 'utf8', env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
-/** Serves `<root>/<name>.git` at `http://127.0.0.1:<port>/<name>.git` (read + push, no auth). */
-export async function serveGit(root: string, port: number): Promise<{ url: string; close: () => Promise<void> }> {
+/**
+ * Serves `<root>/<name>.git` at `http://127.0.0.1:<port>/<name>.git` (read + push, no auth) on a free test port
+ * (retried when another worker takes it first).
+ */
+export async function serveGit(root: string): Promise<{ url: string; close: () => Promise<void> }> {
   const backend = join(git(root, '--exec-path'), 'git-http-backend');
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
@@ -64,7 +68,16 @@ export async function serveGit(root: string, port: number): Promise<{ url: strin
     cgi.stdout.on('end', () => res.end());
     cgi.on('error', () => res.writeHead(500).end());
   });
-  await new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
+  const port = await listenOnTestPort(
+    (p) =>
+      new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(p, '127.0.0.1', () => {
+          server.off('error', reject);
+          resolve();
+        });
+      }),
+  );
   return {
     url: `http://127.0.0.1:${port}`,
     close: () => new Promise<void>((r) => server.close(() => r())),

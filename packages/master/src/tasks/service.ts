@@ -182,9 +182,9 @@ export class TaskService {
 
   /**
    * Next-task selection (SPEC §4.3): candidates are actionable for the mode — dev: `ready` tasks with mode dev|any;
-   * test: `review` tasks to verify (any mode) and `ready` tasks with mode test|any; merge: `ready` merge tasks — with
-   * every dependency `done` (missing dependencies block) and requirements satisfiable. Merge tasks only go to merge
-   * runs. Order: priority, milestone order (tasks without a milestone last), `source=owner` first, age, key.
+   * test: `review` tasks to verify (any mode and type, merge tasks too) and `ready` tasks with mode test|any; merge:
+   * `ready` merge tasks — with every dependency `done` (missing dependencies block) and requirements satisfiable.
+   * Ready merge tasks only go to merge runs; a merge task in review is verified by a test run like any other. Order: priority, milestone order (tasks without a milestone last), `source=owner` first, age, key.
    * `answers` are the answered (not yet resolved) inbox items linked to the task.
    */
   next(
@@ -206,7 +206,7 @@ export class TaskService {
         t &&
         t.project_id === projectId &&
         ownStatuses.includes(t.status) &&
-        (mode === 'merge') === (t.type === 'merge') &&
+        ((mode === 'merge') === (t.type === 'merge') || (mode === 'test' && t.status === 'review')) &&
         depsDone(t)
       ) {
         found = t;

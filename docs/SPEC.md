@@ -253,7 +253,8 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
 - **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done`, requirements satisfiable on the
   current node, mode matches; order by priority, milestone order, `source=owner` first on ties, then age.
   Per mode (task 20): dev = `ready` tasks with mode dev|any; test = `review` tasks to verify plus `ready` tasks with
-  mode test|any; merge = `ready` merge tasks (merge tasks never go to dev/test runs). A missing dependency counts as
+  mode test|any; merge = `ready` merge tasks (merge tasks never go to dev runs; a merge task the merge run handed to
+  `review` is verified by a test run like any other task, task 56). A missing dependency counts as
   not done; tasks without a milestone come after all milestones. Placement is a hook (all tasks placeable until M2).
 - **Cross-project request**: `vibem request <project> …` creates a `request` task in the target project
   (`source: project:<from>`) and sets the calling task to `waiting` on it. When the request is `done`, its delivery
@@ -559,7 +560,8 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
 - Progress = new commits, task status change, or memory/handoff written. `stall.limit` runs without progress →
   cooldown + inbox `blocked` (diagnosis from last transcripts).
 - Task 49 (`packages/master/src/runs/stall.ts`): `run.progress` is set at the run's end — commits, or `task.*` /
-  `memory.*` events whose actor is the run (`run:<id>`); the master's generated summaries/handoffs do not count.
+  `memory.*` events whose actor is the run (`run:<id>`); the run's own summary (`vibem summary`, the report every
+  run writes; task 56) and the master's generated summaries/handoffs do not count.
   Stall = the last `stall.limit` started runs that ended `succeeded`/`failed` (stopped and limited runs are not
   counted), since the previous stall, all without progress → event `project.stalled {until, item_id, runs}` + one
   `blocked` inbox item (non-blocking; options `resume` / `wait`; diagnosis = each run's outcome and summary, no model

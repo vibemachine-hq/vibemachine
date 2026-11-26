@@ -173,6 +173,12 @@ describe('loop scenarios (task 218)', () => {
       expect(world.show('main', 'src/shared.txt')).toBe('from the agent\nfrom the owner');
       // The conflicting run branch is gone once main contains it (task 300).
       await expect.poll(() => world!.ls(`vibem/run-${dev!.id}`)).toEqual([]);
+      // Test runs verify the merge task and the original task like any task in review (task 56).
+      world.byMode.test = 'loop-test';
+      const verified = [...(await world.tick()), ...(await world.tick())];
+      expect(verified.map((r) => r.mode)).toEqual(['test', 'test']);
+      expect(world.task(merge.key)).toMatchObject({ status: 'done' });
+      expect(world.task(task.key)).toMatchObject({ status: 'done' });
     },
   );
 
