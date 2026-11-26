@@ -155,7 +155,7 @@ function ConfigRowView({
         >
           {row.path}
         </button>
-        <span className="flex max-w-[45%] min-w-0 items-center gap-2 max-md:max-w-full max-md:flex-1">
+        <span className="flex max-w-[60%] min-w-0 items-center justify-end gap-2 max-md:max-w-full max-md:flex-1 max-md:justify-start">
           {edit ? (
             <span className="min-w-0 truncate font-mono text-[12px] text-ac">
               {edit.kind === 'reset' ? `reset → ${showValue(lower?.value)}` : showValue(edit.value)}
@@ -166,13 +166,13 @@ function ConfigRowView({
                 {showValue(row.value)}
               </span>
               {own && lower ? (
-                <span className="min-w-0 truncate font-mono text-[11px] text-tx3 line-through">
+                <span className="min-w-0 shrink-[4] truncate font-mono text-[11px] text-tx3 line-through max-md:hidden">
                   {showValue(lower.value)}
                 </span>
               ) : null}
             </>
           )}
-          <ProvenanceBadge source={row.source} />
+          <ProvenanceBadge source={edit ? (edit.kind === 'set' ? layer : (lower?.source ?? 'default')) : row.source} />
         </span>
         <span className="flex shrink-0 gap-1">
           {edit ? (

@@ -115,7 +115,9 @@ export function ProjectSettings({ project }: { project: Project }) {
                 <Card>
                   <CardHeader
                     title={cfgSection.label}
-                    right={<span className="text-[12px] text-tx3">Project overrides win over global</span>}
+                    right={
+                      <span className="text-[12px] text-tx3 max-md:hidden">Project overrides win over global</span>
+                    }
                   />
                   <ConfigTable
                     rows={sectionRows(rows, cfgSection, PROJECT_CONFIG_SECTIONS)}

@@ -27,7 +27,7 @@ export const PROJECT_TABS = [
   { path: 'workbench', label: 'Workbench', task: 168, what: 'Files, browser and terminals of the workspace.' },
   { path: 'containers', label: 'Containers', task: 182, what: 'Containers, images and volumes of this project.' },
   { path: 'memory', label: 'Memory', task: 69, what: 'Decisions, facts, state and run summaries.' },
-  { path: 'repos', label: 'Repos', task: 70, what: 'Repositories with their roles and branches.' },
+  { path: 'repos', label: 'Repos', task: 339, what: 'Repositories with their roles and branches.' },
   { path: 'automations', label: 'Automations', task: 159, what: 'Rules that react to events.' },
   { path: 'settings', label: 'Settings', task: 70, what: 'Config overrides, prompts, MCP and the danger zone.' },
 ] as const;

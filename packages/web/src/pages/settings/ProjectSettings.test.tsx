@@ -70,7 +70,7 @@ describe('project settings (task 70)', () => {
     const html = render('/projects/shop/settings?section=models');
     expect(html).toContain('modes.dev.model');
     expect(html).toContain('claude-sonnet-5-5');
-    expect(html).toContain('line-through">claude-opus-5-5');
+    expect(html).toMatch(/line-through[^"]*">claude-opus-5-5/);
     expect(html).toContain('>project</span>');
     expect(html).toContain('>Reset</button>');
     expect(html).toContain('>Override</button>');
