@@ -124,7 +124,7 @@ export function GlobalSettings() {
 }
 
 const field =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
+  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
 
 /** Secret names follow environment variable names (they become run env). */
 const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -227,7 +227,7 @@ function Secrets() {
               aria-label="Secret name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="GH_TOKEN"
+              placeholder="e.g. GH_TOKEN"
               className={`${field} font-mono`}
               autoComplete="off"
             />
@@ -252,7 +252,7 @@ function Secrets() {
               aria-label="Secret projects"
               value={scope}
               onChange={(e) => setScope(e.target.value)}
-              placeholder="shop, sync-music"
+              placeholder="e.g. shop, sync-music"
               className={field}
             />
           </label>
@@ -420,7 +420,7 @@ function Tokens() {
               value={name}
               maxLength={100}
               onChange={(e) => setName(e.target.value)}
-              placeholder="laptop CLI"
+              placeholder="e.g. laptop CLI"
               className={field}
             />
           </label>

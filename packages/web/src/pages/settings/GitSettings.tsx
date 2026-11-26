@@ -18,7 +18,7 @@ export const GIT_PROVIDER_KEY = ['git', 'provider'] as const;
 export const KNOWN_HOSTS_KEY = ['git', 'known-hosts'] as const;
 
 const field =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
+  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
 
 /** Badge labels of the capability flags, with what they mean for projects. */
 export const CAPABILITIES: { key: keyof GitProviderInfo['capabilities']; label: string; hint: string }[] = [
@@ -149,7 +149,7 @@ function TestRemote() {
               setRemote(e.target.value);
               test.reset();
             }}
-            placeholder="https://github.com/me/app.git"
+            placeholder="e.g. https://github.com/me/app.git"
             className={`${field} font-mono`}
           />
         </label>

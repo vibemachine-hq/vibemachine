@@ -92,6 +92,102 @@ export function showValue(v: unknown): string {
   return JSON.stringify(v);
 }
 
+/** Words shown in capitals in key labels. */
+const ACRONYMS: Record<string, string> = {
+  api: 'API',
+  cpu: 'CPU',
+  cpus: 'CPUs',
+  gb: 'GB',
+  id: 'ID',
+  ids: 'IDs',
+  mb: 'MB',
+  mcp: 'MCP',
+  pids: 'PIDs',
+  ram: 'RAM',
+  ssh: 'SSH',
+  ttl: 'TTL',
+  ui: 'UI',
+  url: 'URL',
+  usd: 'USD',
+};
+
+function words(segment: string): string {
+  return segment
+    .split(/[_-]+/)
+    .filter(Boolean)
+    .map((w) => ACRONYMS[w.toLowerCase()] ?? w)
+    .join(' ');
+}
+
+/**
+ * Human label of a config key, derived from its path (the shared schema carries no titles): segments become words
+ * joined by `›`, the first capitalised — `inbox.auto_resolve_minutes.question.urgent` →
+ * `Inbox › auto resolve minutes › question › urgent` (task 349).
+ */
+export function keyLabel(path: string): string {
+  const label = path.split('.').map(words).filter(Boolean).join(' › ');
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+type Unit = 'minutes' | 'hours' | 'days' | 'seconds' | 'ms' | 'mb' | 'gb' | 'usd' | 'pct';
+const UNIT_RE = /(?:^|_)(minutes|hours|days|seconds|ms|mb|gb|usd|pct|percent)$/;
+
+/** The unit a key's name declares (`…_minutes`, `retention_days.task`, `memory_mb`), nearest segment first. */
+export function keyUnit(path: string): Unit | null {
+  const segs = path.split('.');
+  for (let i = segs.length - 1; i >= 0; i--) {
+    const m = UNIT_RE.exec(segs[i]!);
+    if (m) return m[1] === 'percent' ? 'pct' : (m[1] as Unit);
+  }
+  return null;
+}
+
+function withUnit(n: number, unit: Unit | null): string {
+  switch (unit) {
+    case 'minutes':
+      if (n > 0 && n % 1440 === 0) return `${n / 1440} d`;
+      if (n > 0 && n % 60 === 0) return `${n / 60} h`;
+      return `${n} min`;
+    case 'hours':
+      return `${n} h`;
+    case 'days':
+      return `${n} d`;
+    case 'seconds':
+      return `${n} s`;
+    case 'ms':
+      return `${n} ms`;
+    case 'mb':
+      return `${n} MB`;
+    case 'gb':
+      return `${n} GB`;
+    case 'usd':
+      return `$${n}`;
+    case 'pct':
+      return `${n}%`;
+    default:
+      return String(n);
+  }
+}
+
+/**
+ * Readable value of a config key (task 349): `null` → `not set`, empty lists/objects → `none`, booleans `on`/`off`,
+ * numbers with the unit the key name declares (`1440` minutes → `1 d`), lists of plain values comma-separated;
+ * strings bare and other objects as compact JSON.
+ */
+export function displayValue(path: string, v: unknown): string {
+  if (v === null || v === undefined) return 'not set';
+  if (typeof v === 'boolean') return v ? 'on' : 'off';
+  if (typeof v === 'number') return withUnit(v, keyUnit(path));
+  if (typeof v === 'string') return v === '' ? 'empty' : v;
+  if (Array.isArray(v)) {
+    if (v.length === 0) return 'none';
+    if (v.every((x) => x === null || typeof x !== 'object')) return v.map((x) => String(x)).join(', ');
+    return JSON.stringify(v);
+  }
+  if (typeof v === 'object' && Object.keys(v).length === 0) return 'none';
+  return JSON.stringify(v);
+}
+
 /** Text in the override editor for a value (strings bare, arrays/objects pretty JSON). */
 export function editText(v: unknown): string {
   if (typeof v === 'string') return v;
