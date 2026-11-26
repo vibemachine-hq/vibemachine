@@ -301,6 +301,8 @@ export type NodePackagesGcMessage = z.infer<typeof NodePackagesGcMessage>;
 /** Tool names and versions on the wire (task 211). */
 const ToolName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
 const ToolVersion = z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/);
+/** Any installed version directory (rollback): semver, or e.g. the test kit's `mock` (task 303). */
+const InstalledToolVersion = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/);
 
 /**
  * Master → node (protocol 8, task 281): start the provider's device login of a node account; answered by
@@ -351,7 +353,7 @@ export const NodeToolsRollbackMessage = z.object({
   type: z.literal('tools.rollback'),
   request_id: z.string().min(1).max(64),
   name: ToolName,
-  version: ToolVersion.nullable(),
+  version: InstalledToolVersion.nullable(),
 });
 export type NodeToolsRollbackMessage = z.infer<typeof NodeToolsRollbackMessage>;
 

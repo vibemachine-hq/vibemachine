@@ -30,7 +30,7 @@ export function registerPromptRoutes(
   };
 
   registerRoute(api, routes.listProjectPrompts, deps, ({ params, query, principal }) =>
-    pageList(prompts.list(project(params.id).id), query, principal, byName),
+    pageList(prompts.effective(project(params.id).id), query, principal, byName),
   );
   registerRoute(api, routes.getProjectPrompt, deps, ({ params, query }) =>
     prompts.get(project(params.id).id, params.name, query, true),

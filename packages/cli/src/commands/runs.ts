@@ -86,12 +86,19 @@ export function monitorLines(m: RunMonitor, now = Date.now()): string[] {
   return out;
 }
 
+/** `vibem run mode`: a project never tested counts from its first dev run — say so instead of a fake test time. */
+function lastTest(at: string | null, everTested: boolean | undefined): string {
+  if (!at) return 'never';
+  if (everTested === false) return `never (counting from the first dev run ${at.slice(11, 16)} UTC)`;
+  return at;
+}
+
 export const runCommands: Command[] = [
   {
     path: ['run', 'start'],
     summary: 'start a run now in the current project (mode: chosen like the scheduler, see `vibem run mode`)',
     options: {
-      project: { type: 'string', value: '<slug>', description: 'project (default $VIBEM_PROJECT)' },
+      project: { type: 'string', short: 'p', value: '<slug>', description: 'project (default $VIBEM_PROJECT)' },
       mode: {
         type: 'string',
         value: '<dev|test|merge>',
@@ -119,7 +126,9 @@ export const runCommands: Command[] = [
   {
     path: ['run', 'mode'],
     summary: 'the mode a run started now would get, and why (merge → due test → dev)',
-    options: { project: { type: 'string', value: '<slug>', description: 'project (default $VIBEM_PROJECT)' } },
+    options: {
+      project: { type: 'string', short: 'p', value: '<slug>', description: 'project (default $VIBEM_PROJECT)' },
+    },
     async run(ctx) {
       const r = await ctx.call('getNextMode', { params: { id: ctx.project() } });
       ctx.print(r, () => {
@@ -131,7 +140,7 @@ export const runCommands: Command[] = [
                 `work: ${(['merge', 'dev', 'test'] as const).filter((m) => i[`${m}_work`]).join(', ') || 'none'}` +
                   `  review: ${i.review}/${i.alternation.test_review_threshold}` +
                   `  dev runs since test: ${i.dev_runs_since_test}/${i.alternation.test_every_runs}` +
-                  `  last test: ${i.last_test_at ?? 'never'} (max ${i.alternation.test_max_hours} h)`,
+                  `  last test: ${lastTest(i.last_test_at, i.ever_tested)} (max ${i.alternation.test_max_hours} h)`,
               ]
             : []),
         ];
@@ -143,7 +152,7 @@ export const runCommands: Command[] = [
     summary: 'list runs, newest first (--project, --node, --status, --mode, --since)',
     list: true,
     options: {
-      project: { type: 'string', value: '<slug>', description: 'only this project' },
+      project: { type: 'string', short: 'p', value: '<slug>', description: 'only this project' },
       node: { type: 'string', value: '<node>', description: 'only this node' },
       status: { type: 'string', value: '<status>', description: 'queued, running, succeeded, failed, …' },
       mode: { type: 'string', value: '<mode>', description: 'dev, test, merge, controller, chat' },
@@ -170,7 +179,7 @@ export const runCommands: Command[] = [
         value: '<fields>',
         description: 'comma-separated: model, provider, cli_version, prompt_hash, …',
       },
-      project: { type: 'string', value: '<slug>', description: 'only this project' },
+      project: { type: 'string', short: 'p', value: '<slug>', description: 'only this project' },
       node: { type: 'string', value: '<node>', description: 'only this node' },
       status: { type: 'string', value: '<status>', description: 'only runs with this status' },
       mode: { type: 'string', value: '<mode>', description: 'dev, test, merge, controller, chat' },

@@ -453,10 +453,13 @@ export const ToolCatalogNameParams = z.object({ name: z.string().regex(/^[a-z0-9
 export const NodeToolChangeRequest = named(
   'NodeToolChangeRequest',
   z.object({
-    /** Exact version (`2.1.332`); default: the registry's latest (update) or the newest older version (rollback). */
+    /**
+     * Exact version (`2.1.332`); default: the registry's latest (update) or the newest older version (rollback).
+     * Rollback takes any installed version directory (e.g. the test kit's `mock`; task 303); update needs semver.
+     */
     version: z
       .string()
-      .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/)
       .optional(),
   }),
 );

@@ -1,4 +1,5 @@
 // Inbox, ask, propose and approve-request commands (task 196, API.md "Inbox, activity").
+import { loadProjectSlugs, taskKeys } from './slugs.js';
 import type { InboxCreate, InboxItem } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
@@ -39,7 +40,8 @@ export const inboxLine = (i: InboxItem) =>
     i.status === 'open' && i.auto_resolve_at && `auto ${i.default_option ?? ''} at ${i.auto_resolve_at}`,
   );
 
-function inboxDetail(i: InboxItem): string[] {
+/** Project slug and task keys instead of ULIDs in `inbox show` (task 303). */
+function inboxDetail(i: InboxItem, names: { project?: string; tasks?: string[] } = {}): string[] {
   const answer = i.answer
     ? line(
         i.answer.option,
@@ -54,11 +56,11 @@ function inboxDetail(i: InboxItem): string[] {
       ['id', i.id],
       ['type', i.type],
       ['status', statusOf(i)],
-      ['project', i.project_id ?? 'global'],
+      ['project', i.project_id ? (names.project ?? i.project_id) : 'global'],
       ['urgency', i.urgency],
       ['blocking', i.blocking ? 'yes' : ''],
       ['gate', i.gate],
-      ['tasks', i.task_ids],
+      ['tasks', names.tasks ?? i.task_ids],
       ['run', i.run_id],
       ['created', `${i.created_at} by ${i.created_by}`],
       ['default', i.default_option],
@@ -188,7 +190,11 @@ export const inboxCommands: Command[] = [
     args: [{ name: 'id', required: true }],
     async run(ctx) {
       const item = await ctx.call('getInboxItem', { params: { id: ctx.arg('id') as string } });
-      ctx.print(item, () => inboxDetail(item));
+      const slugs = await loadProjectSlugs(ctx, item.project_id !== null);
+      const tasks = await taskKeys(ctx, item.task_ids);
+      ctx.print(item, () =>
+        inboxDetail(item, { ...(item.project_id ? { project: slugs.get(item.project_id) } : {}), tasks }),
+      );
     },
   },
   {

@@ -69,14 +69,14 @@ describe('selectMode over tasks and runs', () => {
       } as never);
       if (startedHoursAgo !== null) db.repos.runs.update(r.id, { started_at: hoursAgo(startedHoursAgo) } as never);
     };
-    expect(runCounters(db.repos, project.id)).toEqual({ devRunsSinceTest: 0, lastTestAt: null });
+    expect(runCounters(db.repos, project.id)).toEqual({ devRunsSinceTest: 0, lastTestAt: null, tested: false });
     run('dev', 10);
-    expect(runCounters(db.repos, project.id)).toEqual({ devRunsSinceTest: 1, lastTestAt: hoursAgo(10) });
+    expect(runCounters(db.repos, project.id)).toEqual({ devRunsSinceTest: 1, lastTestAt: hoursAgo(10), tested: false });
     run('test', 3);
     run('test', null); // queued, never started: not the last test
     run('dev', 2);
     run('dev', null);
-    expect(runCounters(db.repos, project.id)).toEqual({ devRunsSinceTest: 1, lastTestAt: hoursAgo(3) });
+    expect(runCounters(db.repos, project.id)).toEqual({ devRunsSinceTest: 1, lastTestAt: hoursAgo(3), tested: true });
 
     const tasks = new TaskService({ db });
     const alternation = { test_every_runs: 2, test_max_hours: 4, test_review_threshold: 2 };

@@ -104,6 +104,27 @@ function collect<T extends { managed: boolean }>(
   );
 }
 
+/**
+ * An empty listing says so (task 303): how many unmanaged objects `--unmanaged` would add and how old the inventory is
+ * (nodes report every 60 s, so a container started seconds ago may not be listed yet).
+ */
+function emptyHint(
+  ctx: Context,
+  kind: ObjectKind,
+  views: NodeInventoryView[],
+  pick: (inv: NonNullable<NodeInventoryView['inventory']>) => { managed: boolean }[],
+): void {
+  if (ctx.json) return;
+  const reported = views.filter((v) => v.inventory);
+  if (reported.length === 0) return; // silent nodes are already named on stderr (task 245)
+  const unmanaged = reported.flatMap((v) => pick(v.inventory!)).filter((x) => !x.managed).length;
+  const now = (ctx.io.now ?? Date.now)();
+  const ages = reported.map((v) => Math.max(0, Math.round((now - Date.parse(v.inventory!.collected_at)) / 1000)));
+  const age = ages.length ? `; inventory from ${Math.max(...ages)} s ago (nodes report every 60 s)` : '';
+  const more = !ctx.flag('unmanaged') && unmanaged ? ` (${unmanaged} unmanaged: --unmanaged)` : '';
+  ctx.out(`no ${ctx.flag('unmanaged') ? '' : 'managed '}${kind}s${more}${age}`);
+}
+
 const scopeOptions = {
   node: { type: 'string', value: '<node>', description: 'only this node (ULID or name)' },
   project: { type: 'string', value: '<project>', description: "only this project's managed objects (across nodes)" },
@@ -128,7 +149,9 @@ export const containerCommands: Command[] = [
         await printRows(ctx, rows, containerLine);
         return;
       }
-      const rows = collect(await inventories(ctx), (i) => i.containers, ctx.flag('unmanaged'));
+      const views = await inventories(ctx);
+      const rows = collect(views, (i) => i.containers, ctx.flag('unmanaged'));
+      if (rows.length === 0) emptyHint(ctx, 'container', views, (i) => i.containers);
       await printRows(ctx, rows, containerLine);
     },
   },
@@ -142,7 +165,9 @@ export const containerCommands: Command[] = [
         await printRows(ctx, rows, imageLine);
         return;
       }
-      const rows = collect(await inventories(ctx), (i) => i.images, ctx.flag('unmanaged'));
+      const views = await inventories(ctx);
+      const rows = collect(views, (i) => i.images, ctx.flag('unmanaged'));
+      if (rows.length === 0) emptyHint(ctx, 'image', views, (i) => i.images);
       await printRows(ctx, rows, imageLine);
     },
   },
@@ -156,7 +181,9 @@ export const containerCommands: Command[] = [
         await printRows(ctx, rows, volumeLine);
         return;
       }
-      const rows = collect(await inventories(ctx), (i) => i.volumes, ctx.flag('unmanaged'));
+      const views = await inventories(ctx);
+      const rows = collect(views, (i) => i.volumes, ctx.flag('unmanaged'));
+      if (rows.length === 0) emptyHint(ctx, 'volume', views, (i) => i.volumes);
       await printRows(ctx, rows, volumeLine);
     },
   },

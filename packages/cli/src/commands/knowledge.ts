@@ -190,7 +190,7 @@ export const knowledgeCommands: Command[] = [
   // ── Prompts ─────────────────────────────────────────────────────────────
   {
     path: ['prompt', 'ls'],
-    summary: 'list the prompts of a project (or --global)',
+    summary: 'list the prompts a project runs with (own + inherited global, scope column) or --global',
     list: true,
     options: promptScope,
     async run(ctx) {

@@ -60,6 +60,18 @@ export class PromptService {
   }
 
   /**
+   * The prompts a project runs with (task 303): its own plus the global ones it does not override, by name; each
+   * keeps its `scope` (`project` or `global`) so a listing shows where it comes from.
+   */
+  effective(projectId: string): Prompt[] {
+    const own = this.repo.list(projectId);
+    const names = new Set(own.map((p) => p.name));
+    return [...own, ...this.repo.list(null).filter((p) => !names.has(p.name))].sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+  }
+
+  /**
    * One prompt: the project's, else (with `fallback`) the global one of that name; `version` returns that version's
    * body, `history` adds every version (newest first).
    */

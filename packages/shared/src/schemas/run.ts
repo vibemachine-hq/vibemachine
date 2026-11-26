@@ -321,7 +321,9 @@ export const NextModeView = named(
         review: z.int().min(0),
         /** Dev runs started since the last test run started. */
         dev_runs_since_test: z.int().min(0),
+        /** The last test run's start; without one (`ever_tested` false) the first dev run's start (the counter base). */
         last_test_at: Timestamp.nullable(),
+        ever_tested: z.boolean().optional(),
         alternation: z.object({
           test_every_runs: z.int(),
           test_max_hours: z.number(),

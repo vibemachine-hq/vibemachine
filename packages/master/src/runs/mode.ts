@@ -69,14 +69,18 @@ export function chooseMode(i: ModeInput): ModeChoice {
 export function runCounters(
   repos: Pick<Repositories, 'runs'>,
   projectId: string,
-): Pick<ModeInput, 'devRunsSinceTest' | 'lastTestAt'> {
+): Pick<ModeInput, 'devRunsSinceTest' | 'lastTestAt'> & { tested: boolean } {
   const started = (r: { started_at: string | null }) => r.started_at !== null;
   const lastTest = repos.runs.list({ project_id: projectId, mode: 'test' }).find(started);
   const dev = repos.runs
     .list({ project_id: projectId, mode: 'dev', ...(lastTest ? { since: lastTest.created_at } : {}) })
     .filter((r) => started(r) && (!lastTest || r.started_at! > lastTest.started_at!));
   const firstDev = dev.at(-1);
-  return { devRunsSinceTest: dev.length, lastTestAt: lastTest?.started_at ?? firstDev?.started_at ?? null };
+  return {
+    devRunsSinceTest: dev.length,
+    lastTestAt: lastTest?.started_at ?? firstDev?.started_at ?? null,
+    tested: lastTest !== undefined,
+  };
 }
 
 /** {@link chooseMode} over a project's tasks and runs. */
@@ -88,13 +92,14 @@ export function selectMode(
   now: number,
 ): ModeChoice {
   const has = (mode: WorkMode) => deps.tasks.next(projectId, mode).task !== null;
+  const { tested, ...counters } = runCounters(deps.repos, projectId);
   const input: ModeInput = {
     forced,
     merge: has('merge'),
     dev: has('dev'),
     test: has('test'),
     review: deps.repos.tasks.list(projectId, { status: 'review' }).length,
-    ...runCounters(deps.repos, projectId),
+    ...counters,
     now,
     alternation: config.alternation,
   };
@@ -107,6 +112,7 @@ export function selectMode(
       review: input.review,
       dev_runs_since_test: input.devRunsSinceTest,
       last_test_at: input.lastTestAt,
+      ever_tested: tested,
       alternation: config.alternation,
     },
   };

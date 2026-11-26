@@ -401,6 +401,15 @@ export class NodeService {
     conformance = false,
   ): Promise<NodeToolChange> {
     const node = this.load(ref);
+    // Rollback takes any installed version directory (task 303); an update installs a published semver.
+    if (kind === 'update' && req.version && !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/.test(req.version)) {
+      throw new HttpError(
+        400,
+        'validation_failed',
+        `update needs an exact version such as 2.1.332 (got ${req.version})`,
+        [{ path: 'body.version', message: 'expected an exact version such as 2.1.332' }],
+      );
+    }
     const result = await this.toolCommand(node, `${kind} ${name}`, TOOLS_TIMEOUT_MS, (request_id) =>
       kind === 'update'
         ? {

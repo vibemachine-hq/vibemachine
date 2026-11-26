@@ -148,7 +148,13 @@ describe('vibem prompt', () => {
     const globals = await vibem(['prompt', 'ls', '--global']);
     expect(globals.out.map((l) => l.split('  ')[0])).toEqual(['controller', 'dev', 'merge', 'test']);
     expect(globals.out[0]).toMatch(/^controller {2}v1 {2}global {2}updated /);
-    expect((await vibem(['prompt', 'ls'], P)).out).toEqual([]);
+    // A project without own prompts lists the inherited global ones (task 303).
+    expect((await vibem(['prompt', 'ls'], P)).out.map((l) => l.split('  ').slice(0, 3).join(' '))).toEqual([
+      'controller v1 global',
+      'dev v1 global',
+      'merge v1 global',
+      'test v1 global',
+    ]);
 
     // A project prompt falls back to the global one.
     const fallback = await vibem(['prompt', 'show', 'dev'], P);
@@ -163,9 +169,9 @@ describe('vibem prompt', () => {
     ).toMatch(/^review {2}v2 /);
     const flag = await vibem(['prompt', 'edit', 'review', '--agent-editable', 'true'], P);
     expect(flag.out[0]).toMatch(/^review {2}v2 {2}project {2}agent-editable /);
-    expect((await vibem(['prompt', 'ls'], P)).out).toEqual([
-      expect.stringMatching(/^review {2}v2 {2}project {2}agent-editable/),
-    ]);
+    const own = await vibem(['prompt', 'ls'], P);
+    expect(own.out).toHaveLength(5);
+    expect(own.out).toContainEqual(expect.stringMatching(/^review {2}v2 {2}project {2}agent-editable/));
 
     expect((await vibem(['prompt', 'show', 'review'], P)).out.slice(1)).toEqual(['Review twice.', '']);
     expect((await vibem(['prompt', 'show', 'review', '--version', '1'], P)).out.slice(1)).toEqual([

@@ -802,7 +802,8 @@ export const routes = defineRoutes({
   listProjectPrompts: {
     method: 'GET',
     path: '/projects/:id/prompts',
-    summary: 'Prompts of a project (current versions, by name)',
+    summary:
+      'Prompts a project runs with: its own plus the global ones it does not override (scope shows which; by name)',
     tags: ['prompts'],
     scopes: [O, C, R],
     params: ProjectParams,
