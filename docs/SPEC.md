@@ -1319,4 +1319,11 @@ System-level packages (what one would `apt install`) are installed **without roo
   empties profiles of projects that no longer want packages. Failed packages → one `node` inbox item per node and
   package. `package_gc` jobs collect the store. API `/packages` (API.md), CLI `vibem pkg ls|install|rm|pin|sync|gc`.
   Sessions list both profiles on PATH from the start and see `/nix` live, so a package installed during a run is
-  usable at once. Search + nixpkgs update with diff preview: task 304; agent requests, approvals, vibem-mcp: task 305.
+  usable at once. Agent requests, approvals, vibem-mcp: task 305.
+- Search and updates (task 304): every channel release publishes `packages.json.br` (attr → version, description;
+  ~380 MB of JSON); the master streams it once per revision (`nixpkgs_index` job, never the whole document in memory)
+  into `<data>/nixpkgs/index-<rev>.tsv` and answers `vibem pkg search` from it; with the cluster revision indexed,
+  installing an unknown attribute is refused with suggestions. "Update nixpkgs" = a `nixpkgs_preview` job (the
+  channel's current commit via `channels.nixos.org/<channel>/git-revision`, an older commit's release via the
+  release bucket listing) listing version changes of every listed, unpinned package; applying sets
+  `packages.nixpkgs`.

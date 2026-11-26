@@ -11,12 +11,36 @@ import { TokenService } from '../src/auth/tokens.js';
 import { loadEnv } from '../src/env.js';
 import { createLogger } from '../src/logger.js';
 import { startLocalNode } from '../src/nodes/local.js';
+import type { NixpkgsSource } from '../src/packages/nixpkgs.js';
 import { Redactor } from '../src/redact.js';
 import { memoryDb } from './db.js';
 import { listenOnTestPort } from './ports.js';
 
 const REV = 'c'.repeat(40);
 const PIN = 'e'.repeat(40);
+const NEXT = 'f'.repeat(40);
+/** Channel releases: REV (the cluster's) and NEXT (the channel's newest). */
+const RELEASES: Record<string, Record<string, string>> = {
+  [REV]: { ripgrep: '15.1.0', jq: '1.8.1', hello: '2.12.3', ffmpeg: '8.1.3', nope2: '1' },
+  [NEXT]: { ripgrep: '15.2.0', jq: '1.8.1', hello: '2.13.0' },
+};
+const fakeNixpkgs: NixpkgsSource = {
+  current: () => Promise.resolve({ revision: NEXT, release: `rel/${NEXT}` }),
+  release: (_c, rev) => Promise.resolve(RELEASES[rev] ? `rel/${rev}` : null),
+  packages: (release) =>
+    Promise.resolve(
+      (async function* () {
+        const pkgs = RELEASES[release.slice(4)]!;
+        yield new TextEncoder().encode(
+          JSON.stringify({
+            packages: Object.fromEntries(
+              Object.entries(pkgs).map(([a, v]) => [a, { version: v, meta: { description: `the ${a} tool` } }]),
+            ),
+          }),
+        );
+      })(),
+    ),
+};
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
@@ -115,7 +139,8 @@ async function setup() {
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner' }).secret;
   const app = await buildApp({
-    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_DATA_DIR: join(tmp, 'master') }),
+    nixpkgsSource: fakeNixpkgs,
     logger: createLogger({ level: 'silent', redactor: new Redactor() }),
     db,
     tokens,
@@ -279,5 +304,52 @@ describe('Nix packages over the master API (task 298)', () => {
     expect((await t.call('POST', '/packages', { attrs: ["rg'; rm -rf /"] })).status).toBe(400);
     expect((await t.call('POST', '/packages', { attrs: ['rg'], project: 'missing' })).status).toBe(404);
     expect((await t.call('POST', '/packages/pins', { attr: 'rg', revision: 'main' })).status).toBe(400);
+  });
+
+  it('search indexes the revision first; unknown attributes are refused; preview diffs; a new revision re-syncs (task 304)', async () => {
+    const t = await setup();
+    const first = await t.call('GET', '/packages/search?q=rip');
+    expect(first.status).toBe(409);
+    expect(first.body).toMatchObject({ error: { details: { reason: 'index_building' } } });
+    const jobId = (first.body as { error: { details: { job_id: string } } }).error.details.job_id;
+    await until(() => t.db.repos.jobs.get(jobId)?.status === 'succeeded');
+    const found = await t.call('GET', '/packages/search?q=rip');
+    expect(found.body).toEqual({
+      revision: REV,
+      items: [{ attr: 'ripgrep', version: '15.1.0', description: 'the ripgrep tool' }],
+    });
+    // With the revision indexed an unknown attribute never reaches a node.
+    const unknown = await t.call('POST', '/packages', { attrs: ['nope'] });
+    expect(unknown.status).toBe(400);
+    expect((unknown.body as { error: { message: string } }).error.message).toMatch(
+      /has no package nope \(did you mean nope2\?\)/,
+    );
+
+    await t.call('POST', '/packages', { attrs: ['ripgrep', 'hello', 'ffmpeg'] });
+    t.db.repos.projects.create({ slug: 'demo', name: 'Demo' });
+    await t.call('POST', '/packages', { attrs: ['jq', 'hello'], project: 'demo' });
+    await t.call('POST', '/packages/pins', { attr: 'ffmpeg', revision: PIN });
+    await t.settled();
+    const preview = await t.call('POST', '/packages/nixpkgs/preview', {});
+    expect(preview.status).toBe(202);
+    const pid = (preview.body as { job_id: string }).job_id;
+    await until(() => ['succeeded', 'failed'].includes(t.db.repos.jobs.get(pid)!.status));
+    expect(t.db.repos.jobs.get(pid)!.result).toEqual({
+      channel: 'nixos-26.05',
+      from: REV,
+      to: NEXT,
+      changes: [
+        { attr: 'hello', from: '2.12.3', to: '2.13.0', scopes: ['shared', 'project:demo'] },
+        { attr: 'ripgrep', from: '15.1.0', to: '15.2.0', scopes: ['shared'] },
+      ],
+      unchanged: 1, // jq; ffmpeg is pinned
+    });
+
+    const moved = await t.call('POST', '/packages/nixpkgs', { revision: NEXT });
+    expect(moved.body).toEqual({ nixpkgs: NEXT, previous: REV });
+    await t.settled();
+    expect(t.nix.scripts.at(-1)).toContain(`'github:NixOS/nixpkgs/${NEXT}#ripgrep'`);
+    expect(t.nix.scripts.at(-1)).not.toContain(`${NEXT}#ffmpeg`); // pinned
+    expect((await t.call('POST', '/packages/nixpkgs', { revision: 'main' })).status).toBe(400);
   });
 });

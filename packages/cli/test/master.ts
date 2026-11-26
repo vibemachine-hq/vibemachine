@@ -1,4 +1,5 @@
 // A real master for CLI e2e tests: in-memory DB, fake git provider, listening on a free test port (3101–3119).
+import type { NixpkgsSource } from '../../master/src/packages/nixpkgs.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,7 +26,7 @@ export interface TestMaster {
   close(): Promise<void>;
 }
 
-export async function startTestMaster(): Promise<TestMaster> {
+export async function startTestMaster(opts: { nixpkgsSource?: NixpkgsSource } = {}): Promise<TestMaster> {
   const db = memoryDb();
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner', name: 'test owner' }).secret;
@@ -37,6 +38,12 @@ export async function startTestMaster(): Promise<TestMaster> {
     db,
     tokens,
     git: new FakeGitProvider(),
+    // Never the real channels.nixos.org from tests (task 304).
+    nixpkgsSource: opts.nixpkgsSource ?? {
+      current: () => Promise.reject(new Error('no nixpkgs source in tests')),
+      release: () => Promise.resolve(null),
+      packages: () => Promise.reject(new Error('no nixpkgs source in tests')),
+    },
   });
   // Test files run in parallel workers: two may pick the same free port, so try the next one on a clash.
   let port = await freeTestPort();

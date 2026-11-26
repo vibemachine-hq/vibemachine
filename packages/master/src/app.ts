@@ -96,7 +96,12 @@ import {
 } from './nodes/index.js';
 import { registerNodeRoutes } from './api/nodes.js';
 import { registerPackageRoutes } from './api/packages.js';
+import { NixpkgsIndex, nixosSource, type NixpkgsSource } from './packages/nixpkgs.js';
 import {
+  NIXPKGS_INDEX_JOB,
+  NIXPKGS_PREVIEW_JOB,
+  nixpkgsIndexRunner,
+  nixpkgsPreviewRunner,
   PACKAGE_GC_JOB,
   PACKAGE_SYNC_JOB,
   PackageService,
@@ -135,6 +140,8 @@ export interface AppDeps {
   transcripts?: TranscriptStore;
   /** Registry of tool versions for scheduled tool updates (task 279); npm (`VIBEM_NPM_REGISTRY`) when omitted. */
   toolRegistry?: ToolRegistry;
+  /** nixpkgs releases for package search and update previews (tests: a fake; task 304). */
+  nixpkgsSource?: NixpkgsSource;
   /** DNS lookups of the preview Check DNS action (tests: a fake; task 271). */
   previewResolver?: DnsResolver;
 }
@@ -184,6 +191,7 @@ export async function buildApp({
   extensions,
   transcripts,
   toolRegistry,
+  nixpkgsSource,
   previewResolver,
   redactor = vault?.redactor ?? new Redactor(),
 }: AppDeps): Promise<FastifyInstance> {
@@ -287,6 +295,9 @@ export async function buildApp({
     app.addHook('onReady', async () => outbox.start());
     app.addHook('onClose', async () => outbox.stop());
   }
+  // nixpkgs search index per revision in the data dir (task 304); built lazily by nixpkgs_index jobs.
+  const nixpkgs = nixpkgsSource ?? nixosSource();
+  const nixpkgsIndex = new NixpkgsIndex(join(env.dataDir, 'nixpkgs'), nixpkgs);
   // Artifacts (task 155): the registry's `artifacts` store (plugins) or the local one in the data dir.
   const artifactStore =
     registry.list('artifacts')[0] ??
@@ -527,6 +538,8 @@ export async function buildApp({
       packageSyncRunner({ nodes: nodeService, repos: db.repos, ...(bus ? { events: bus } : {}) }),
     );
     jobs.register(PACKAGE_GC_JOB, packageGcRunner({ nodes: nodeService }));
+    jobs.register(NIXPKGS_INDEX_JOB, nixpkgsIndexRunner(nixpkgsIndex));
+    jobs.register(NIXPKGS_PREVIEW_JOB, nixpkgsPreviewRunner({ repos: db.repos, index: nixpkgsIndex, source: nixpkgs }));
     const packageSync = new PackageSyncTrigger({ jobs, nodes: nodeService, repos: db.repos });
     nodeService.onConnected = (nodeId) => {
       preinstall.onConnected(nodeId);
@@ -686,6 +699,7 @@ export async function buildApp({
             config: new ConfigService({ db, ...(bus ? { events: bus } : {}) }),
             nodes: nodeService,
             ...(jobs ? { jobs } : {}),
+            index: nixpkgsIndex,
           }),
         );
       }

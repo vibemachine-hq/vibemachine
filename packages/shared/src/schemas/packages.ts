@@ -98,3 +98,54 @@ export const PackageJobsAccepted = named(
   'Queued package_sync / package_gc jobs',
 );
 export type PackageJobsAccepted = z.infer<typeof PackageJobsAccepted>;
+
+/** `GET /packages/search?q=` (task 304). */
+export const PackageSearchQuery = z.object({
+  q: z.string().min(1).max(100),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+});
+
+export const PackageSearchResult = named(
+  'PackageSearchResult',
+  z.object({
+    revision: z.string(),
+    items: z.array(z.object({ attr: z.string(), version: z.string(), description: z.string() })),
+  }),
+  'nixpkgs packages of the cluster revision matching a query (attribute, then description)',
+);
+export type PackageSearchResult = z.infer<typeof PackageSearchResult>;
+
+/** `POST /packages/nixpkgs/preview`. */
+export const NixpkgsPreviewRequest = named(
+  'NixpkgsPreviewRequest',
+  z.object({
+    channel: z
+      .string()
+      .regex(/^(nixos|nixpkgs)-[a-z0-9.-]{1,40}$/)
+      .optional(),
+  }),
+  'Channel to compare with (default config packages.channel)',
+);
+export type NixpkgsPreviewRequest = z.infer<typeof NixpkgsPreviewRequest>;
+
+export const NixpkgsPreviewAccepted = named(
+  'NixpkgsPreviewAccepted',
+  z.object({ job_id: Ulid }),
+  'The nixpkgs_preview job; its result is {channel, from, to, changes[{attr, from, to, scopes[]}], unchanged}',
+);
+export type NixpkgsPreviewAccepted = z.infer<typeof NixpkgsPreviewAccepted>;
+
+/** `POST /packages/nixpkgs`. */
+export const NixpkgsRevisionRequest = named(
+  'NixpkgsRevisionRequest',
+  z.object({ revision: z.string().regex(/^[0-9a-f]{40}$/, 'expected a 40-hex nixpkgs commit') }),
+  'The nixpkgs commit every node installs from',
+);
+export type NixpkgsRevisionRequest = z.infer<typeof NixpkgsRevisionRequest>;
+
+export const NixpkgsRevisionChanged = named(
+  'NixpkgsRevisionChanged',
+  z.object({ nixpkgs: z.string(), previous: z.string() }),
+  'New and previous cluster nixpkgs commit',
+);
+export type NixpkgsRevisionChanged = z.infer<typeof NixpkgsRevisionChanged>;

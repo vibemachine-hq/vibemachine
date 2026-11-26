@@ -7,6 +7,13 @@ import { registerRoute, type RegisterDeps } from './register.js';
 /** `/packages` (SPEC §17.32, task 298): package lists (config edits), per-node state, sync and GC jobs. */
 export function registerPackageRoutes(api: FastifyInstance, deps: RegisterDeps, packages: PackageService): void {
   registerRoute(api, routes.getPackages, deps, ({ query }) => packages.overview(query.project));
+  registerRoute(api, routes.searchPackages, deps, ({ query }) => packages.search(query.q, query.limit));
+  registerRoute(api, routes.previewNixpkgs, deps, ({ body, principal }) =>
+    packages.preview(body.channel, actorOf(principal)),
+  );
+  registerRoute(api, routes.setNixpkgs, deps, ({ body, principal }) =>
+    packages.setRevision(body.revision, actorOf(principal)),
+  );
   registerRoute(api, routes.addPackages, deps, ({ body, principal }) =>
     packages.add(body.attrs, body.project, actorOf(principal)),
   );

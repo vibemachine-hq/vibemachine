@@ -28,9 +28,14 @@ import type { EventBus } from '../events/index.js';
 import type { JobRunner, JobService } from '../jobs/index.js';
 import type { NodeService } from '../nodes/index.js';
 import { PACKAGES_PROTOCOL } from '../nodes/service.js';
+import { diffRevisions, type NixpkgsEntry, type NixpkgsIndex } from './nixpkgs.js';
 
 export const PACKAGE_SYNC_JOB = 'package_sync';
 export const PACKAGE_GC_JOB = 'package_gc';
+/** Builds the search index of a nixpkgs revision (task 304). */
+export const NIXPKGS_INDEX_JOB = 'nixpkgs_index';
+/** Version diff of the listed packages between the cluster's revision and the channel's newest (task 304). */
+export const NIXPKGS_PREVIEW_JOB = 'nixpkgs_preview';
 
 type Repos = Pick<Repositories, 'config' | 'projects' | 'inbox'>;
 
@@ -228,11 +233,85 @@ export class PackageSyncTrigger {
   }
 }
 
+export function nixpkgsIndexJob(channel: string, revision: string, createdBy: string) {
+  return {
+    kind: NIXPKGS_INDEX_JOB,
+    scope: 'global' as const,
+    runs_on: 'master' as const,
+    params: { channel, revision },
+    max_attempts: 2,
+    created_by: createdBy,
+  };
+}
+
+export function nixpkgsPreviewJob(channel: string, createdBy: string) {
+  return {
+    kind: NIXPKGS_PREVIEW_JOB,
+    scope: 'global' as const,
+    runs_on: 'master' as const,
+    params: { channel },
+    max_attempts: 1,
+    created_by: createdBy,
+  };
+}
+
+/** The `nixpkgs_index` job: params `{channel, revision}`. */
+export function nixpkgsIndexRunner(index: NixpkgsIndex): JobRunner {
+  return async ({ params, log }) => {
+    const revision = String(params.revision);
+    log(`indexing ${String(params.channel)} ${revision.slice(0, 12)}…`);
+    const n = await index.build(String(params.channel), revision);
+    log(n === null ? 'already indexed' : `${n} packages`);
+    return { revision, packages: n };
+  };
+}
+
+/** Packages on any list (shared + live projects) that follow the cluster revision (pinned ones excluded). */
+export function listedPackages(repos: Pick<Repositories, 'config' | 'projects'>): Map<string, string[]> {
+  const g = globalPackages(repos);
+  const out = new Map<string, string[]>();
+  const add = (attr: string, scope: string, pins: Readonly<Record<string, string>>) => {
+    if (pins[attr]) return;
+    out.set(attr, [...(out.get(attr) ?? []), scope]);
+  };
+  for (const a of g.shared) add(a, 'shared', g.pins);
+  for (const project of repos.projects.list()) {
+    if (project.status === 'archived') continue;
+    const p = projectPackages(repos, project);
+    for (const a of new Set(p?.project ?? [])) add(a, `project:${project.slug}`, p?.pins ?? {});
+  }
+  return out;
+}
+
+/** The `nixpkgs_preview` job: params `{channel}` → `{channel, from, to, changes[], unchanged}`. */
+export function nixpkgsPreviewRunner(deps: {
+  repos: Pick<Repositories, 'config' | 'projects'>;
+  index: NixpkgsIndex;
+  source: { current(channel: string): Promise<{ revision: string }> };
+}): JobRunner {
+  return async ({ params, log, progress }) => {
+    const channel = String(params.channel);
+    const from = globalPackages(deps.repos).nixpkgs;
+    const { revision: to } = await deps.source.current(channel);
+    log(`${channel}: ${from.slice(0, 12)} → ${to.slice(0, 12)}`);
+    progress(10, `indexing ${from.slice(0, 12)}`);
+    await deps.index.build(channel, from);
+    progress(50, `indexing ${to.slice(0, 12)}`);
+    await deps.index.build(channel, to);
+    const { changes, unchanged } = await diffRevisions(deps.index, from, to, listedPackages(deps.repos));
+    for (const c of changes) log(`${c.attr}: ${c.from ?? '(none)'} → ${c.to ?? '(gone)'}`);
+    progress(100, 'done');
+    return { channel, from, to, changes: changes as unknown as JsonObject[], unchanged };
+  };
+}
+
 export interface PackageServiceOptions {
   repos: Pick<Repositories, 'config' | 'projects'>;
   config: Pick<ConfigService, 'patchGlobal' | 'patchProject'>;
   nodes: Pick<NodeService, 'list' | 'connectedNodes' | 'protocolOf' | 'packages' | 'load'>;
   jobs?: Pick<JobService, 'enqueue'>;
+  /** nixpkgs search index (task 304); without it search is unavailable and attributes are not checked. */
+  index?: NixpkgsIndex;
 }
 
 /** The `/packages` API: lists (config edits), per-node state, sync and GC jobs. */
@@ -310,9 +389,79 @@ export class PackageService {
     };
   }
 
-  /** Adds packages to the shared list (global layer) or a project's list (its layer). */
-  add(attrs: readonly string[], projectRef: string | undefined, actor: string): { scope: string; wanted: string[] } {
+  /**
+   * Adds packages to the shared list (global layer) or a project's list (its layer). With the cluster revision
+   * indexed, unknown attributes are refused (with suggestions) before any node tries them.
+   */
+  async add(
+    attrs: readonly string[],
+    projectRef: string | undefined,
+    actor: string,
+  ): Promise<{ scope: string; wanted: string[] }> {
+    const index = this.opts.index;
+    const revision = globalPackages(this.opts.repos).nixpkgs;
+    if (index && attrs.every((a) => NIX_ATTR.test(a)) && (await index.has(revision))) {
+      const known = await index.load(revision);
+      for (const a of attrs) {
+        if (known.has(a)) continue;
+        const near = (await index.search(revision, a.split('.').pop()!, 5)).map((e) => e.attr);
+        throw new HttpError(
+          400,
+          'validation_failed',
+          `nixpkgs ${revision.slice(0, 12)} has no package ${a}${near.length ? ` (did you mean ${near.join(', ')}?)` : ''}`,
+          [{ path: 'body.attrs', message: `unknown nixpkgs attribute ${a}` }],
+        );
+      }
+    }
     return this.edit(attrs, projectRef, actor, (list) => [...new Set([...list, ...attrs])]);
+  }
+
+  /**
+   * `GET /packages/search`: nixpkgs packages of the cluster revision by attribute and description. A revision not
+   * indexed yet → 409 `index_building` with the `nixpkgs_index` job to wait for.
+   */
+  async search(query: string, limit = 50): Promise<{ revision: string; items: NixpkgsEntry[] }> {
+    const index = this.requireIndex();
+    const g = globalPackages(this.opts.repos);
+    if (!(await index.has(g.nixpkgs))) {
+      const jobs = this.opts.jobs;
+      if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
+      const { job } = jobs.enqueue(nixpkgsIndexJob(g.channel, g.nixpkgs, 'system'), { reuseActive: true });
+      throw HttpError.conflict(
+        `indexing nixpkgs ${g.nixpkgs.slice(0, 12)} (about a minute); retry when job ${job.id} ended`,
+        {
+          reason: 'index_building',
+          job_id: job.id,
+        },
+      );
+    }
+    return { revision: g.nixpkgs, items: await index.search(g.nixpkgs, query, limit) };
+  }
+
+  /** `POST /packages/nixpkgs/preview`: queues the version diff against the channel's newest revision. */
+  preview(channel: string | undefined, actor: string): { job_id: string } {
+    this.requireIndex();
+    const jobs = this.opts.jobs;
+    if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
+    const ch = channel ?? globalPackages(this.opts.repos).channel;
+    return { job_id: jobs.enqueue(nixpkgsPreviewJob(ch, actor), { reuseActive: true }).job.id };
+  }
+
+  /** `POST /packages/nixpkgs`: moves the cluster to a nixpkgs commit (config; nodes re-install in package_sync). */
+  setRevision(revision: string, actor: string): { nixpkgs: string; previous: string } {
+    if (!NIXPKGS_REVISION.test(revision)) {
+      throw new HttpError(400, 'validation_failed', 'revision must be a 40-hex nixpkgs commit', [
+        { path: 'body.revision', message: 'expected a 40-hex nixpkgs commit' },
+      ]);
+    }
+    const previous = globalPackages(this.opts.repos).nixpkgs;
+    this.opts.config.patchGlobal({ packages: { nixpkgs: revision } }, actor);
+    return { nixpkgs: revision, previous };
+  }
+
+  private requireIndex(): NixpkgsIndex {
+    if (!this.opts.index) throw new HttpError(503, 'unavailable', 'nixpkgs search is not available on this master');
+    return this.opts.index;
   }
 
   remove(attrs: readonly string[], projectRef: string | undefined, actor: string): { scope: string; wanted: string[] } {

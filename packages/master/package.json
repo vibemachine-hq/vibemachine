@@ -25,6 +25,7 @@
     "@fastify/cookie": "^11.1.5",
     "@fastify/websocket": "^11.3.7",
     "@node-rs/argon2": "^2.2.2",
+    "@streamparser/json": "0.0.26",
     "@vibem/agent-adapters": "workspace:*",
     "@vibem/node": "workspace:*",
     "@vibem/shared": "workspace:*",

@@ -13,6 +13,12 @@ import {
   PackagePins,
   PackagesOverview,
   PackagesQuery,
+  PackageSearchQuery,
+  PackageSearchResult,
+  NixpkgsPreviewAccepted,
+  NixpkgsPreviewRequest,
+  NixpkgsRevisionChanged,
+  NixpkgsRevisionRequest,
 } from '../schemas/packages.js';
 import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
 import {
@@ -1403,6 +1409,37 @@ export const routes = defineRoutes({
     scopes: [O, C],
     query: PackagesQuery,
     response: PackagesOverview,
+  },
+  searchPackages: {
+    method: 'GET',
+    path: '/packages/search',
+    summary:
+      'Search nixpkgs (the cluster revision) by attribute and description; 409 index_building with the ' +
+      'nixpkgs_index job while the revision is being indexed (task 304)',
+    tags: ['nodes'],
+    scopes: [O, C],
+    query: PackageSearchQuery,
+    response: PackageSearchResult,
+  },
+  previewNixpkgs: {
+    method: 'POST',
+    path: '/packages/nixpkgs/preview',
+    summary:
+      "Queue a nixpkgs_preview job: version changes of every listed package between packages.nixpkgs and the channel's newest revision",
+    tags: ['nodes'],
+    scopes: [O],
+    body: NixpkgsPreviewRequest,
+    response: NixpkgsPreviewAccepted,
+    status: 202,
+  },
+  setNixpkgs: {
+    method: 'POST',
+    path: '/packages/nixpkgs',
+    summary: 'Move the cluster to a nixpkgs commit (config packages.nixpkgs); nodes re-install in package_sync jobs',
+    tags: ['nodes'],
+    scopes: [O],
+    body: NixpkgsRevisionRequest,
+    response: NixpkgsRevisionChanged,
   },
   addPackages: {
     method: 'POST',
