@@ -113,6 +113,13 @@ export class GiteaProvider implements GitProvider {
     return status;
   }
 
+  /** The admin account and its token: what the master uses for git over http (task 335). */
+  async gitCredential(): Promise<{ username: string; password: string } | null> {
+    const token = this.opts.token();
+    if (!token) return null;
+    return { username: await this.tokenUser(), password: token };
+  }
+
   async createRepo(input: CreateRepoInput): Promise<RemoteRepo> {
     const owner = await this.owner();
     const me = await this.tokenUser();

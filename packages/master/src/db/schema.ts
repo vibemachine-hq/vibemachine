@@ -51,6 +51,7 @@ import type {
   ProjectStatus,
   PromptScope,
   Provider,
+  RepoMirror,
   RepoRole,
   RunCommit,
   RunMode,
@@ -107,6 +108,8 @@ export const repos = sqliteTable(
     merge_to: text('merge_to').notNull(),
     /** Vault secret with the remote's credential (generic remotes, SPEC §17.33, task 332); null = none. */
     credential: text('credential'),
+    /** Push-only mirror remotes (task 335). */
+    mirrors: json<RepoMirror[]>('mirrors').notNull().default([]),
   },
   (t) => [
     uniqueIndex('repos_project_name_uq').on(t.project_id, t.name),

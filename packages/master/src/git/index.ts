@@ -12,3 +12,12 @@ export {
   type RemoteCredential,
 } from './remote-creds.js';
 export { gitLsRemote, RemotePoller, type LsRemote, type RemoteHeads, type RemotePollerOptions } from './poll.js';
+export {
+  enqueueMirrorPush,
+  MIRROR_GATE,
+  MIRROR_PUSH_JOB,
+  mirrorPushRunner,
+  MirrorTriggers,
+  type GitExec,
+  type MirrorPushOptions,
+} from './mirrors.js';

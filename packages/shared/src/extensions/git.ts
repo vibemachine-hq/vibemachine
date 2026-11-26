@@ -199,6 +199,11 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   /** Deletes the principal's machine account and with it every token it holds; false when it did not exist. */
   revokePrincipal(principal: string): Promise<boolean>;
   /**
+   * The provider's own identity for git over http(s) (task 335: the master fetches a hosted repo to push it to a
+   * mirror); null when it has none. Never log the password.
+   */
+  gitCredential?(): Promise<{ username: string; password: string } | null>;
+  /**
    * Protects branches (task 287): no force push or deletion, and only the provider's own identity (the admin account
    * the master acts as — merges, seeding) may push; machine accounts of runs cannot, whatever their token. Idempotent.
    */

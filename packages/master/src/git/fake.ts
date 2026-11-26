@@ -55,6 +55,11 @@ export class FakeGitProvider implements GitProvider {
 
   constructor(readonly owner = 'vibem') {}
 
+  /** The provider identity for git over http (task 335). */
+  gitCredential(): Promise<{ username: string; password: string } | null> {
+    return Promise.resolve({ username: this.owner, password: 'fake-admin-token' });
+  }
+
   async check(): Promise<GitProviderStatus> {
     if (this.failWith) return { kind: 'fake', ok: false, error: this.failWith.message };
     return { kind: 'fake', ok: true, owner: this.owner, version: 'fake' };

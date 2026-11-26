@@ -82,6 +82,10 @@ import { HttpError, installErrorHandlers } from './errors.js';
 import type { ExtensionRegistry } from '@vibem/shared';
 import { registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import {
+  MIRROR_GATE,
+  MIRROR_PUSH_JOB,
+  mirrorPushRunner,
+  MirrorTriggers,
   parseCredential,
   reconcileBranchProtection,
   RemotePoller,
@@ -370,6 +374,49 @@ export async function buildApp({
         note: (item, text) => queueMicrotask(() => void inboxService?.message(item, text, 'system')),
       });
       const off = bus.subscribe((event) => gateHooks.onEvent(event));
+      app.addHook('onClose', async () => void off());
+    }
+    // Push-only mirror remotes (task 335): pushes are master jobs; auto pushes after merges go through push_public.
+    jobs.register(
+      MIRROR_PUSH_JOB,
+      mirrorPushRunner({
+        repos: db.repos,
+        git: gitProvider,
+        ...(secretVault ? { vault: secretVault } : {}),
+        cacheDir: join(env.dataDir, 'mirror-cache'),
+        ...(bus ? { events: bus } : {}),
+      }),
+    );
+    if (bus) {
+      const mirrors = new MirrorTriggers({
+        repos: db.repos,
+        jobs,
+        ask: ({ project_id, title, context }) =>
+          // After the publishing transaction (the item is an event of its own).
+          queueMicrotask(() => {
+            try {
+              inboxService?.create(
+                {
+                  project_id,
+                  type: 'approval',
+                  gate: MIRROR_GATE,
+                  title,
+                  context,
+                  options: [
+                    { key: 'approve', label: 'Approve (push)' },
+                    { key: 'reject', label: 'Reject' },
+                  ],
+                },
+                null,
+                { kind: 'controller', actor: 'system' },
+              );
+            } catch (err) {
+              app.log.warn({ err }, 'mirror push approval could not be created');
+            }
+          }),
+        log: (msg) => app.log.warn(msg),
+      });
+      const off = bus.subscribe((event) => mirrors.onEvent(event));
       app.addHook('onClose', async () => void off());
     }
   }
@@ -850,7 +897,7 @@ export async function buildApp({
           ...(bus ? { events: bus } : {}),
           ...(secretVault ? { secrets: secretVault } : {}),
         });
-        registerRepoRoutes(api, { repos: db.repos }, repoService);
+        registerRepoRoutes(api, { repos: db.repos }, repoService, jobs);
         if (configService) registerConfigRoutes(api, { repos: db.repos }, configService);
       }
       if (db) {

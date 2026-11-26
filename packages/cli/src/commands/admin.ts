@@ -36,6 +36,12 @@ const repoDetail = (r: Repo) =>
     ['default branch', r.default_branch],
     ['merge to', r.merge_to],
     ['credential', r.credential ? `vault ${r.credential}` : ''],
+    [
+      'mirrors',
+      r.mirrors.map(
+        (m) => `${m.name} ${m.url}${m.credential ? ` (vault ${m.credential})` : ''}${m.auto ? ' auto' : ''}`,
+      ),
+    ],
     ['agent branches', r.agent_branch_pattern],
     ['readonly', r.readonly ? 'yes' : ''],
     ['push allow', r.push_allow],
@@ -324,6 +330,13 @@ export const adminCommands: Command[] = [
         description: 'vault secret with the remote credential (user:password or token)',
       },
       'no-credential': { type: 'boolean', description: 'remove the remote credential' },
+      mirror: {
+        type: 'string',
+        multiple: true,
+        value: '<name=url[,credential=S][,auto]>',
+        description: 'push-only mirror remote (replaces the list; owner only)',
+      },
+      'no-mirrors': { type: 'boolean', description: 'remove every mirror remote' },
     },
     async run(ctx) {
       const body: Record<string, unknown> = pick(ctx, {
@@ -339,12 +352,36 @@ export const adminCommands: Command[] = [
         credential: 'string',
       });
       if (ctx.flag('no-credential')) body.credential = null;
+      const mirrors = ctx.strs('mirror');
+      if (mirrors.length) body.mirrors = mirrors.map((m) => parseMirror(m, ctx.command));
+      if (ctx.flag('no-mirrors')) body.mirrors = [];
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const r = await ctx.call('updateRepo', {
         params: { id: ctx.project(), repo: ctx.arg('repo') as string },
         body: body as never,
       });
       ctx.print(r, () => [repoLine(r)]);
+    },
+  },
+  {
+    path: ['repo', 'push-mirror'],
+    summary: "push a branch (default merge_to) to one of the repo's mirrors, as a job (owner)",
+    args: [
+      { name: 'repo', required: true },
+      { name: 'mirror', required: true },
+    ],
+    write: true,
+    options: {
+      project: projectOpt,
+      branch: { type: 'string', value: '<branch>', description: 'branch to push (default merge_to)' },
+    },
+    async run(ctx) {
+      const branch = ctx.str('branch');
+      const res = await ctx.call('pushRepoMirror', {
+        params: { id: ctx.project(), repo: ctx.arg('repo') as string, mirror: ctx.arg('mirror') as string },
+        body: branch ? { branch } : {},
+      });
+      ctx.print(res, () => [`queued ${res.job.kind} job ${res.job_id} (vibem job show ${res.job_id})`]);
     },
   },
   {
@@ -598,3 +635,17 @@ export const adminCommands: Command[] = [
     },
   },
 ];
+
+/** `name=url[,credential=SECRET][,auto]` → a mirror body (task 335). */
+function parseMirror(spec: string, command?: Command): Record<string, unknown> {
+  const [head, ...flags] = spec.split(',');
+  const eq = head?.indexOf('=') ?? -1;
+  if (!head || eq <= 0) throw new UsageError(`--mirror ${spec}: expected name=url[,credential=S][,auto]`, command);
+  const mirror: Record<string, unknown> = { name: head.slice(0, eq), url: head.slice(eq + 1) };
+  for (const f of flags) {
+    if (f === 'auto') mirror.auto = true;
+    else if (f.startsWith('credential=')) mirror.credential = f.slice('credential='.length);
+    else throw new UsageError(`--mirror ${spec}: unknown option ${f}`, command);
+  }
+  return mirror;
+}

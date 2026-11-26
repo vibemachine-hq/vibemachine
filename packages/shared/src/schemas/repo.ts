@@ -78,6 +78,31 @@ const AgentBranchPattern = NonEmptyString.max(200).refine((s) => s.includes('{ru
   message: 'must contain {run}',
 });
 
+/**
+ * A push-only mirror of a repo (SPEC §17.33, task 335): VibeMachine pushes branches there, never fetches from it.
+ * Pushes are gated like `push_public`; `auto` asks after every merge into `merge_to`.
+ */
+export const RepoMirror = named(
+  'RepoMirror',
+  z.object({
+    /** Unique per repo: letters, digits, `.`, `_`, `-`. */
+    name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/, 'expected letters, digits, ".", "_" or "-"'),
+    /** http(s) URL of the mirror (ssh mirrors come with deploy keys, task 323). */
+    url: noControl(500).regex(/^https?:\/\/[^\s@/]+\//i, 'expected an http(s) URL without a password'),
+    /** Vault secret with the mirror's credential (`user:password` or a token); null = anonymous. */
+    credential: SecretName.nullable().default(null),
+    /** Push `merge_to` after every merge (through the `push_public` gate when that gate is on). */
+    auto: z.boolean().default(false),
+  }),
+);
+export type RepoMirror = z.infer<typeof RepoMirror>;
+const RepoMirrors = z
+  .array(RepoMirror)
+  .max(10)
+  .refine((ms) => new Set(ms.map((m) => m.name.toLowerCase())).size === ms.length, {
+    message: 'mirror names must be unique',
+  });
+
 export const Repo = named(
   'Repo',
   z.object({
@@ -103,6 +128,8 @@ export const Repo = named(
      * `user:password` or a bare token. Only the node uses it (fetch, push, merges); runs never see it. Null = none.
      */
     credential: z.string().nullable(),
+    /** Push-only mirror remotes (task 335). */
+    mirrors: z.array(RepoMirror),
   }),
   'A git repository of a project (SPEC §4.2)',
 );
@@ -122,6 +149,7 @@ export const RepoCreate = named(
     agent_branch_pattern: AgentBranchPattern.optional(),
     merge_to: BranchName.optional(),
     credential: SecretRef.nullable().optional(),
+    mirrors: RepoMirrors.optional(),
   }),
 );
 export type RepoCreate = z.input<typeof RepoCreate>;
@@ -140,6 +168,7 @@ export const RepoPatch = named(
       agent_branch_pattern: AgentBranchPattern,
       merge_to: BranchName,
       credential: SecretRef.nullable(),
+      mirrors: RepoMirrors,
     })
     .partial(),
 );

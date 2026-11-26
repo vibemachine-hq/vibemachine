@@ -379,6 +379,18 @@ export const routes = defineRoutes({
     response: OkResponse,
   },
 
+  pushRepoMirror: {
+    method: 'POST',
+    path: '/projects/:id/repos/:repo/mirrors/:mirror/push',
+    summary: 'Push a branch (default merge_to) of a repo to one of its mirrors, as a job (owner only, task 335)',
+    tags: ['repos'],
+    scopes: [O],
+    params: RepoParams.extend({ mirror: z.string().min(1).max(63) }),
+    body: z.object({ branch: z.string().min(1).max(255).optional() }),
+    response: JobAccepted,
+    status: 202,
+  },
+
   // ── Tasks ─────────────────────────────────────────────────────────────────
   listTasks: {
     method: 'GET',

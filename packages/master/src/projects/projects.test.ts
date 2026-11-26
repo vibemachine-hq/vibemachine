@@ -208,6 +208,43 @@ describe('projects API (task 15)', () => {
     expect(mdb.repos.repos.list(project.id)[0]).toMatchObject({ name: 'workspace', credential: null });
   });
 
+  it('mirror remotes: owner only, credentials checked, push as a job (task 335)', async () => {
+    const created = await call('POST', '/projects', { name: 'Mir' });
+    const project = created.body as unknown as Project;
+    const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+    const mirrors = [{ name: 'gh', url: 'https://github.com/o/mir.git', auto: true }];
+    expect((await call('PATCH', `/projects/${project.id}/repos/workspace`, { mirrors }, ctl)).status).toBe(403);
+    expect(
+      (
+        await call('PATCH', `/projects/${project.id}/repos/workspace`, {
+          mirrors: [{ name: 'gh', url: 'https://github.com/o/mir.git', credential: 'NOPE' }],
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await call('PATCH', `/projects/${project.id}/repos/workspace`, {
+          mirrors: [...mirrors, { name: 'GH', url: 'https://x.test/o/m.git' }],
+        })
+      ).status,
+    ).toBe(400); // names unique
+    const ok = await call('PATCH', `/projects/${project.id}/repos/workspace`, { mirrors });
+    expect(ok.status).toBe(200);
+    expect(ok.body.mirrors).toEqual([
+      { name: 'gh', url: 'https://github.com/o/mir.git', credential: null, auto: true },
+    ]);
+    // Other fields stay open to controllers.
+    expect((await call('PATCH', `/projects/${project.id}/repos/workspace`, { merge_to: 'dev' }, ctl)).status).toBe(200);
+
+    expect((await call('POST', `/projects/${project.id}/repos/workspace/mirrors/gh/push`, {}, ctl)).status).toBe(403);
+    expect((await call('POST', `/projects/${project.id}/repos/workspace/mirrors/nope/push`, {})).status).toBe(404);
+    const pushed = await call('POST', `/projects/${project.id}/repos/workspace/mirrors/gh/push`, {});
+    expect(pushed.status).toBe(202);
+    expect(pushed.body).toMatchObject({
+      job: { kind: 'mirror_push', params: { mirror: 'gh', branch: 'dev' }, created_by: 'owner' },
+    });
+  });
+
   it('gives a second project with the same name its own slug and prefix', async () => {
     const a = (await call('POST', '/projects', { name: 'Test Proj' })).body as unknown as Project;
     const b = (await call('POST', '/projects', { name: 'test proj' })).body as unknown as Project;

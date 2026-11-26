@@ -33,6 +33,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getRepo: { operationId: 'getRepo', method: 'GET', path: '/projects/:id/repos/:repo', body: false },
   updateRepo: { operationId: 'updateRepo', method: 'PATCH', path: '/projects/:id/repos/:repo', body: true },
   deleteRepo: { operationId: 'deleteRepo', method: 'DELETE', path: '/projects/:id/repos/:repo', body: false },
+  pushRepoMirror: { operationId: 'pushRepoMirror', method: 'POST', path: '/projects/:id/repos/:repo/mirrors/:mirror/push', body: true },
   listTasks: { operationId: 'listTasks', method: 'GET', path: '/projects/:id/tasks', body: false },
   getNextTask: { operationId: 'getNextTask', method: 'GET', path: '/projects/:id/tasks/next', body: false },
   createTask: { operationId: 'createTask', method: 'POST', path: '/projects/:id/tasks', body: true },

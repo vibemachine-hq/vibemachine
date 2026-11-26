@@ -1498,6 +1498,9 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   `run.merged` events are skipped). The first poll after a master start only records the heads.
 - **Mixed projects**: each repo of a project may use a different provider/remote (e.g. workspace on `builtin`, code on
   GitHub via `generic`), and a repo can have extra **mirror remotes** (push-only, gated like `push_public`).
+  Implemented (task 335): `repo.mirrors[{name, url, credential, auto}]` (owner-only field, http(s)); pushes are
+  `mirror_push` master jobs from a master-side fetch cache, never forced. The owner pushes directly (API/CLI);
+  `auto` mirrors follow every merge into `merge_to` through a `push_public` approval item when the gate is on.
 - **Settings → Git**: list of providers/credentials (builtin, generic remotes, Gitea, …), capability badges per provider,
   "test connection", deploy-key display/copy, known_hosts fingerprints.
 

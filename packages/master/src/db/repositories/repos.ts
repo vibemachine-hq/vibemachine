@@ -1,4 +1,4 @@
-import { DEFAULT_AGENT_BRANCH_PATTERN, type Repo, type RepoRole } from '@vibem/shared';
+import { DEFAULT_AGENT_BRANCH_PATTERN, type Repo, type RepoMirror, type RepoRole } from '@vibem/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import { repos } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
@@ -20,9 +20,20 @@ export interface RepoInput {
   merge_to?: string;
   /** Vault secret of a generic remote's credential (task 332). */
   credential?: string | null;
+  mirrors?: RepoMirrorInput[];
 }
 
-export type RepoUpdate = Partial<Omit<Repo, 'id' | 'project_id' | 'role'>>;
+/** A mirror as given (defaults not applied yet). */
+export type RepoMirrorInput = Pick<RepoMirror, 'name' | 'url'> & Partial<Pick<RepoMirror, 'credential' | 'auto'>>;
+
+/** Mirrors with their defaults (`credential` null, `auto` false). */
+export function normalizeMirrors(mirrors: readonly RepoMirrorInput[]): RepoMirror[] {
+  return mirrors.map((m) => ({ name: m.name, url: m.url, credential: m.credential ?? null, auto: m.auto ?? false }));
+}
+
+export type RepoUpdate = Partial<Omit<Repo, 'id' | 'project_id' | 'role' | 'mirrors'>> & {
+  mirrors?: RepoMirrorInput[];
+};
 
 export function repoRepository({ db, newId }: RepoContext) {
   return {
@@ -45,6 +56,7 @@ export function repoRepository({ db, newId }: RepoContext) {
           agent_branch_pattern: input.agent_branch_pattern ?? DEFAULT_AGENT_BRANCH_PATTERN,
           merge_to: input.merge_to ?? defaultBranch,
           credential: input.credential ?? null,
+          mirrors: normalizeMirrors(input.mirrors ?? []),
         })
         .returning()
         .get();
@@ -79,7 +91,8 @@ export function repoRepository({ db, newId }: RepoContext) {
     },
 
     update(id: string, patch: RepoUpdate): Repo | undefined {
-      const values = defined(patch);
+      const { mirrors, ...rest } = patch;
+      const values = defined({ ...rest, ...(mirrors ? { mirrors: normalizeMirrors(mirrors) } : {}) });
       if (!hasKeys(values)) return this.get(id);
       return db
         .update(repos)

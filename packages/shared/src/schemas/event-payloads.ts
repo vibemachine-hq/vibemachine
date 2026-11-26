@@ -260,6 +260,12 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   // VibeMachine.
   .define(
     v1(
+      'repo.mirrored',
+      loose({ repo_id: Ulid, repo: z.string(), mirror: z.string(), branch: z.string(), sha: z.string() }),
+    ),
+  )
+  .define(
+    v1(
       'repo.pushed',
       loose({
         repo_id: Ulid,

@@ -9,6 +9,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import { createProjectRemote, protectRepoBranches, RESERVED_REPO_SUFFIX, type GitProvider } from '../git/index.js';
 import {
+  checkMirrorCredentials,
   checkRepoCredential,
   providerHttpError,
   REPO_NAME_PATTERN,
@@ -66,6 +67,7 @@ export class RepoService {
       throw new HttpError(400, 'validation_failed', 'a reference repo needs a remote');
     }
     checkRepoCredential(input.credential, input.remote, this.opts.secrets);
+    checkMirrorCredentials(input.mirrors, this.opts.secrets);
     const git = this.opts.git;
     const provision = !input.remote && git.capabilities.repos;
     // Row first (name/path reserved), then the provider; a provider failure removes the row again.
@@ -112,6 +114,7 @@ export class RepoService {
     if (repo.role === 'reference' && values.remote === '') {
       throw new HttpError(400, 'validation_failed', 'a reference repo needs a remote');
     }
+    if (values.mirrors !== undefined) checkMirrorCredentials(values.mirrors, this.opts.secrets);
     if (values.credential !== undefined || values.remote !== undefined) {
       checkRepoCredential(
         values.credential === undefined ? repo.credential : values.credential,

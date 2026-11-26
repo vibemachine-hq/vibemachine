@@ -64,6 +64,7 @@ const repo = {
   agent_branch_pattern: 'vibem/run-{run}',
   merge_to: 'main',
   credential: null,
+  mirrors: [],
 };
 
 const task = {

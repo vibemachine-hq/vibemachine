@@ -1,0 +1,1 @@
+ALTER TABLE `repos` ADD `mirrors` text DEFAULT '[]' NOT NULL;

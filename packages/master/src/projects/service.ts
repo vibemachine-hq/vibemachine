@@ -58,6 +58,18 @@ export function checkRepoCredential(
   if (secrets && !secrets.get(credential)) throw HttpError.notFound(`secret ${credential} not found`);
 }
 
+/** Mirror credentials (task 335) must name existing vault secrets. */
+export function checkMirrorCredentials(
+  mirrors: readonly { name: string; credential?: string | null }[] | undefined,
+  secrets: SecretLookup | undefined,
+): void {
+  for (const m of mirrors ?? []) {
+    if (m.credential && secrets && !secrets.get(m.credential)) {
+      throw HttpError.notFound(`secret ${m.credential} (mirror ${m.name}) not found`);
+    }
+  }
+}
+
 type ProjectCreateInput = Omit<ProjectCreate, 'repos'> & { repos?: RepoCreate[] | undefined };
 
 interface PlannedRepo extends RepoCreate {
@@ -82,7 +94,10 @@ export class ProjectService {
       });
     }
     const planned = planRepos(input.repos ?? []);
-    for (const r of planned) checkRepoCredential(r.credential, r.remote, this.opts.secrets);
+    for (const r of planned) {
+      checkRepoCredential(r.credential, r.remote, this.opts.secrets);
+      checkMirrorCredentials(r.mirrors, this.opts.secrets);
+    }
     const { projects, repos } = this.opts.db.repos;
     if (input.key_prefix && projects.list().some((p) => p.key_prefix === input.key_prefix)) {
       throw HttpError.conflict(`key prefix ${input.key_prefix} is already used by another project`);
