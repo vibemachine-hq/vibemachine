@@ -10,7 +10,6 @@ import { ApiError } from './lib/api.js';
 import {
   AccountsPage,
   ControllerPage,
-  InboxPage,
   JobsPage,
   MorePage,
   NodesPage,
@@ -22,6 +21,7 @@ import {
 } from './pages/Pages.js';
 import { ActivityPage } from './pages/ActivityPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
+import { InboxPage } from './pages/InboxPage.js';
 import { Shell } from './shell/Shell.js';
 
 export function makeQueryClient(): QueryClient {

@@ -5,7 +5,7 @@
 import type { ReactNode } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router';
 import { NAV } from '../shell/nav.js';
-import { SignOutButton, ThemeButton, useOpenInboxCount } from '../shell/Shell.js';
+import { SignOutButton, ThemeButton } from '../shell/Shell.js';
 
 function Empty({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -14,19 +14,6 @@ function Empty({ title, children }: { title: string; children: ReactNode }) {
       <div className="text-tx2">{children}</div>
     </section>
   );
-}
-
-export function InboxPage() {
-  const open = useOpenInboxCount();
-  if (open) {
-    return (
-      <Empty title={`${open} open item${open === 1 ? '' : 's'}`}>
-        The inbox list comes with the Inbox screen; until then answer with{' '}
-        <span className="font-mono text-[12px] whitespace-nowrap">vibem inbox</span>.
-      </Empty>
-    );
-  }
-  return <Empty title="Agents need nothing from you right now">Questions, approvals and limits show up here.</Empty>;
 }
 
 export function ProjectsPage() {

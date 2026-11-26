@@ -38,7 +38,6 @@ describe('shell (task 60)', () => {
     }
     expect(html).toMatch(/aria-current="page"[^>]*href="\/inbox"|href="\/inbox"[^>]*aria-current="page"/);
     expect(html).toContain('3 open');
-    expect(html).toContain('3 open items');
     expect(html).toContain('Ctrl K');
   });
 
