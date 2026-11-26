@@ -741,3 +741,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   vibem-dev with `VIBEM_SCHEDULER=0` so the dev instance never spends provider limits on its own; the owner turns it on
   with `VIBEM_DEV_SCHEDULER=1`. Per-node `capacity.max_runs` caps scheduler starts only; manual starts keep the
   resource-fit placement (§8) so the owner can always start a run by hand.
+
+- 2026-11-26 (task 53): the "privileged master job" of a gated action is a **signed webhook** (`gate_hooks.<gate>`,
+  owner-only config, HMAC-SHA256 with a vault secret) rather than scripts run by the master: the master container has
+  no business running host scripts, and a webhook reaches any deploy/publish system (CI, a small receiver on the
+  host, Gitea Actions). Richer actions (deploy to environments §17.12, automations §17.11) build on the same job.
+  `vibem approve-request` now waits for the answer by default (`--no-wait` restores the old behaviour); the dev/test/
+  merge harness says so.

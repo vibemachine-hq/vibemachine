@@ -128,7 +128,15 @@ describe('vibem propose / approve-request', () => {
     expect(prop.out[0]).toMatch(/^created [0-9A-Z]{26} {2}proposal {2}open {2}Add dark mode$/);
     expect((await vibem(['inbox', 'show', idOf(prop.out)])).out).toContain('context: Users asked for it.');
 
-    const appr = await vibem(['approve-request', 'deploy', 'Deploy v1.2 to prod', '-p', 'inbox-proj', '--low']);
+    const appr = await vibem([
+      'approve-request',
+      'deploy',
+      'Deploy v1.2 to prod',
+      '-p',
+      'inbox-proj',
+      '--low',
+      '--no-wait',
+    ]);
     expect(appr.code).toBe(0);
     expect(appr.out[0]).toMatch(/approval {2}open {2}low {2}gate:deploy {2}Deploy v1\.2 to prod$/);
     const show = await vibem(['inbox', 'show', idOf(appr.out)]);
@@ -136,6 +144,44 @@ describe('vibem propose / approve-request', () => {
     expect(show.out).toContain('  approve: Approve');
     expect(show.out).toContain('  reject: Reject');
     expect((await vibem(['approve-request', 'deploy'])).code).toBe(2);
+  });
+
+  it('approve-request waits for the owner: exit 0 when approved, 1 when rejected or at the timeout (task 53)', async () => {
+    // The owner answers while the agent waits (the fake sleep is the moment between two polls).
+    const waitWith = async (answer: { option: string; text?: string } | null, extra: string[] = []) => {
+      const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
+      const sleep = io.sleep!;
+      io.sleep = async (ms) => {
+        const id = /([0-9A-Z]{26})/.exec(io.stdout[0] ?? '')?.[1];
+        if (answer && id) {
+          await fetch(`${m.url}/api/v1/inbox/${id}/answer`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${m.owner}`, 'content-type': 'application/json' },
+            body: JSON.stringify(answer),
+          });
+        }
+        await sleep(ms);
+      };
+      const code = await main(['approve-request', 'deploy', 'Ship it', '-p', 'inbox-proj', ...extra], io);
+      return { code, out: io.stdout, err: io.stderr };
+    };
+    const ok = await waitWith({ option: 'approve', text: 'go ahead' });
+    expect(ok.code).toBe(0);
+    expect(ok.err[0]).toMatch(/^waiting for the owner to answer [0-9A-Z]{26} \(gate deploy\)…$/);
+    expect(ok.out.at(-1)).toBe('approved by owner: go ahead');
+
+    const no = await waitWith({ option: 'reject', text: 'not now' });
+    expect(no.code).toBe(1);
+    expect(no.err.at(-1)).toBe('vibem: not approved (reject: not now) — do not perform the gated action');
+
+    const late = await waitWith(null, ['--timeout', '12']);
+    expect(late.code).toBe(1);
+    expect(late.err.at(-1)).toMatch(/no answer after the timeout; the request stays open/);
+
+    // Unknown gates are refused by the master.
+    const bad = await vibem(['approve-request', 'launch', 'Rockets', '-p', 'inbox-proj', '--no-wait']);
+    expect(bad.code).not.toBe(0);
+    expect(bad.err.join('\n')).toMatch(/unknown gate launch/);
   });
 });
 

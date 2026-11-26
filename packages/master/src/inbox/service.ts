@@ -36,6 +36,9 @@ export interface InboxServiceOptions {
   onError?: (err: unknown) => void;
 }
 
+/** Gates whose approvals only VibeMachine creates (task 53): approving them has side effects (package install). */
+const INTERNAL_GATES = new Set(['package_install']);
+
 /** Actor of answers applied by auto-resolve (SPEC §17.24). */
 export const AUTO_ACTOR = 'auto';
 const AUTO_RESOLVE_TYPES = ['question', 'decision', 'proposal', 'blocked'] as const;
@@ -77,6 +80,30 @@ export class InboxService {
   }
 
   /** Effective config for a project (or the global layer); an invalid stored layer falls back to the defaults. */
+  /**
+   * An approval names a gate of the effective config `gates` (task 53). Gates VibeMachine raises itself
+   * (`package_install`, through `vibem pkg install`) cannot be requested here: approving one has side effects.
+   */
+  private checkGate(gate: string, projectId: string | null): void {
+    if (INTERNAL_GATES.has(gate)) {
+      throw new HttpError(
+        400,
+        'validation_failed',
+        `gate ${gate} is raised by VibeMachine itself (use vibem pkg install)`,
+        [{ path: 'body.gate', message: 'internal gate' }],
+      );
+    }
+    const gates = this.config(projectId).gates;
+    if (!gates.includes(gate)) {
+      throw new HttpError(
+        400,
+        'validation_failed',
+        `unknown gate ${gate.slice(0, 64)}; configured gates: ${gates.join(', ') || 'none'}`,
+        [{ path: 'body.gate', message: 'not in config gates' }],
+      );
+    }
+  }
+
   private config(projectId: string | null): Config {
     try {
       const global = this.repos.config.get()?.data;
@@ -189,6 +216,7 @@ export class InboxService {
       }
       return t;
     });
+    if (input.type === 'approval' && input.gate !== undefined) this.checkGate(input.gate, projectId);
     const options = input.options ?? [];
     if (new Set(options.map((o) => o.key)).size !== options.length) {
       throw new HttpError(400, 'validation_failed', 'option keys must be unique');

@@ -30,7 +30,8 @@ it may be killed at any moment.
 - Ask the owner only when you cannot continue without them: options and a default. Otherwise pick the most
   reasonable option, record it with \`vibem assume\` and go on.
 - Deploys, publishing, pushing anywhere, deleting data and spending money are gated: file
-  \`vibem approve-request <gate> "<what>" -d "<why>"\` (gate e.g. deploy, publish) and continue with other work.
+  \`vibem approve-request <gate> "<what>" -d "<why>"\` (gate e.g. deploy, publish); it waits for the owner and exits 0
+  only when approved — never perform the action otherwise (\`--no-wait\` to go on with other work and check back).
 - Work while this mode has work; then finish. Never idle, never repeat checks that cannot change, never invent work.
 - No secrets in git, logs, tasks, memory or artifacts.
 
@@ -130,16 +131,19 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '918bd078f14f4bb39f22270af2d8ce840b0029f2018386ba9316cb2e80c80596', // placeholder (before task 44)
     '2bde5196539bfe10f15c8d61b7e9c1545b78bebdc665faa245b3577d6e2183bf', // task 44
     '898b5e81f9385189444b5633b5640771a0f6e32bd9565c41d1ad605171fd8143', // task 54
+    '7412e97fda5ee2d17440be656549c79279b437abbc12bcee3f47414f929eca64', // task 53
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
     '7e94e444da58e715d14beb7bc1b2a12dd73de0c9c1cc6265109c9893a4a504b8',
     '5b2d2e0d5213127e30cc2baca04d16288ed6e1882026d96e1021b7f7ef2e54ee', // task 54
+    '0d1363309e53bf63262d9eecca1c2d987f79a599d6e1c9358c9f0f26f3869bb2', // task 53
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
     'c7307fddca9a99e481d579f21c53f8971d11ffeb023f6a7cbccd17c106c57705',
     '1a6f8febd0f783d3c52dca2915382ffaca2f3cfffc9d09da919be92b40c9aea9', // task 54
+    '27e2c9f486b5eacb12c7b3517268f01e2a163494c51627ab489b63a9f7c2823e', // task 53
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

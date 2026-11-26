@@ -253,6 +253,24 @@ function build() {
     }),
     /** Gated actions that need owner approval. */
     gates: z.array(z.string().min(1)),
+    /**
+     * What the master does when the owner approves a gated action (task 53): a webhook POSTed by a master job with
+     * the approval (HMAC-SHA256 signature from vault secret `secret` in `X-VibeMachine-Signature`). Gates without a
+     * hook only unblock the waiting agent. Owner-only config.
+     */
+    gate_hooks: z.record(
+      z.string().regex(/^[a-z][a-z0-9_]{0,39}$/, 'expected a gate name'),
+      obj({
+        webhook: z.url({ protocol: /^https?$/ }),
+        secret: z
+          .string()
+          .regex(/^[A-Z][A-Z0-9_]{0,63}$/, 'expected a vault secret name')
+          .nullable()
+          .optional(),
+        /** Default 30. */
+        timeout_seconds: z.number().int().min(1).max(600).optional(),
+      }),
+    ),
     context: obj({ dynamic_budget_tokens: z.number().int().positive() }),
     schedule: obj({
       /** Owner timezone (IANA, e.g. `Europe/Lisbon`); null = the master host's zone (SPEC §17.24). */
@@ -461,6 +479,7 @@ export const DEFAULT_CONFIG: Config = {
   mcp: { dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] },
   preview: { ports: [3000, 4173, 5173, 8000, 8080], host: null },
   gates: ['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write'],
+  gate_hooks: {},
   context: { dynamic_budget_tokens: 6000 },
   schedule: { timezone: null, work_windows: [], quiet_hours: '23:00-08:00' },
   inbox: {

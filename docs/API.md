@@ -222,7 +222,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | POST | /inbox/:id/messages `{text}` — append to the thread | O C, R(own items) | `vibem inbox say <id> "…"` |
 | POST | /inbox `{type, title, context, options, default, urgency, blocking, task_ids, auto_resolve_after}` | O C R | `vibem ask "<q>" --opt a="…" --opt b="…" --default a [--blocking] [--urgent\|--low] [--task K]… [--auto-resolve 30m\|2h\|1d\|never] [-c ctx]` |
 | POST | /inbox (type=proposal) | C R | `vibem propose "<title>" -d …` |
-| POST | /inbox (type=approval, gate) | R C | `vibem approve-request <gate> "<what>"` (options approve/reject) |
+| POST | /inbox (type=approval, gate) — the gate must be in the effective config `gates` (400 `unknown gate …` otherwise; `package_install` is internal: 400). Owner approval runs the project's `gate_hooks.<gate>` webhook as master job `gate_action` (POST JSON `{event: gate.approved, gate, delivery, project, item, approval, run_id, tasks, sent_at}`, `X-VibeMachine-Signature: sha256=<HMAC of the body with vault secret gate_hooks.<gate>.secret>`, timeout `timeout_seconds` default 30, one attempt; outcome noted in the item thread, failure = failed job) (task 53) | R C | `vibem approve-request <gate> "<what>" [-d text] [--no-wait] [--timeout s]` (options approve/reject; waits for the answer, default 3600 s: exit 0 approved, 1 rejected/dismissed/timeout) |
 | POST | /inbox/:id/answer `{option?, text?}`; approvals (gated actions: package_install, deploy, …) only by the owner — 403 for controllers, which may `inbox say` (task 306) | O, C (not approvals) | `vibem inbox answer <id> [option] [-m text]` |
 | POST | /inbox/:id/resolve · /discuss | O C | `vibem inbox resolve\|discuss <id>` |
 

@@ -115,6 +115,7 @@ import { registerMcpRoutes } from './api/mcp.js';
 import { MCP_INSTALL_JOB, McpService, mcpInstallRunner, seedMcpCatalog } from './mcp/index.js';
 import { MemoryTranscriptStore, TranscriptService, type TranscriptStore } from './transcripts/index.js';
 import { Scheduler } from './scheduler/service.js';
+import { GATE_ACTION_JOB, GateHooks, gateActionRunner } from './gates/service.js';
 
 export interface AppDeps {
   env: MasterEnv;
@@ -328,6 +329,23 @@ export async function buildApp({
   app.decorate('jobs', jobs);
   // Inbox auto-resolve sweep (SPEC §17.24); the service is built with the routes below.
   let inboxService: InboxService | undefined;
+  // Gated actions (task 53): an owner approval with a configured gate_hooks.<gate> runs the hook as a master job.
+  if (jobs && db) {
+    jobs.register(
+      GATE_ACTION_JOB,
+      gateActionRunner({
+        repos: db.repos,
+        ...(secretVault ? { vault: secretVault } : {}),
+        note: (item, text) => void inboxService?.message(item, text, 'system'),
+        now,
+      }),
+    );
+    if (bus) {
+      const gateHooks = new GateHooks({ repos: db.repos, jobs });
+      const off = bus.subscribe((event) => gateHooks.onEvent(event));
+      app.addHook('onClose', async () => void off());
+    }
+  }
   app.addHook('onReady', async () => inboxService?.start());
   app.addHook('onClose', async () => inboxService?.stop());
   // Node registry: unreachable sweep on ready; node sockets closed on shutdown so nodes reconnect (SPEC §3.3).

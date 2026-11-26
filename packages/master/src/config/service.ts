@@ -44,6 +44,7 @@ function validationError(where: string, errors: { path: string; message: string 
  */
 export const OWNER_ONLY_CONFIG_PATHS = [
   'gates',
+  'gate_hooks',
   'packages.agent_policy',
   'network',
   'run_as',

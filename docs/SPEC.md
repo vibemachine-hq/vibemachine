@@ -446,6 +446,7 @@ tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: 
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
+gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
 context: { dynamic_budget_tokens: 6000 }   # §6.3 dynamic prompt budget
 schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00" }   # timezone: IANA (e.g. "Europe/Lisbon"), null = master host
 inbox: {                                      # §17.24 auto-resolve: minutes until the default applies; null = never
@@ -566,7 +567,10 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   They can read every session repo with it (fetch/pull/ls-remote: the session credential helper answers for all of
   them; task 300).
 - Push to remotes not in `push_allow` is impossible from runs; publishing is a gated action: the agent files an
-  approval, the owner approves, then a privileged master job performs it.
+  approval, the owner approves, then a privileged master job performs it. Task 53: `vibem approve-request <gate>` (gate from
+  config `gates`) waits for the answer — exit 0 only when approved; the agent performs gates without a hook itself
+  after approval, and gates with `gate_hooks.<gate>` are performed by the `gate_action` master job (signed webhook,
+  result in the item thread). Rejections end the wait with exit 1 and run nothing.
 
 ### 6.6 Takeover
 `Take over` on a running run: interrupts it, pauses the project loop, opens the same provider session (resume) as an

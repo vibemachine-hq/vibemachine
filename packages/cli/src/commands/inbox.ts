@@ -126,7 +126,7 @@ const createOptions = {
   opt: { type: 'string', multiple: true, value: '<key=label>', description: 'an answer option (repeatable)' },
 } as const;
 
-async function createItem(ctx: Context, body: InboxCreate): Promise<void> {
+async function createItem(ctx: Context, body: InboxCreate): Promise<InboxItem> {
   if (ctx.flag('urgent') && ctx.flag('low')) throw new UsageError('--urgent and --low exclude each other', ctx.command);
   const tasks = ctx
     .strs('task')
@@ -144,6 +144,43 @@ async function createItem(ctx: Context, body: InboxCreate): Promise<void> {
   };
   const item = await ctx.call('createInboxItem', { body: full });
   ctx.print(item, () => [`created ${inboxLine(item)}`]);
+  return item;
+}
+
+/** How long `vibem approve-request` waits for the owner by default (seconds). */
+const APPROVAL_WAIT_S = 3600;
+const APPROVAL_POLL_MS = 5000;
+
+/**
+ * Waits for the owner's answer on an approval (task 53): 0 when approved, 1 when rejected, dismissed or still open at
+ * the timeout. Progress goes to stderr so `--json` output stays the item.
+ */
+async function waitForApproval(ctx: Context, item: InboxItem): Promise<number> {
+  const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = ctx.io.now ?? Date.now;
+  const deadline = now() + (ctx.int('timeout', { min: 1 }) ?? APPROVAL_WAIT_S) * 1000;
+  ctx.io.err(`waiting for the owner to answer ${item.id} (gate ${item.gate ?? '-'})…`);
+  for (;;) {
+    const current = await ctx.call('getInboxItem', { params: { id: item.id } });
+    const answer = current.answer;
+    if (answer?.option === 'approve') {
+      ctx.out(`approved by ${answer.by}${answer.text ? `: ${answer.text}` : ''}`);
+      return 0;
+    }
+    if (answer || current.status === 'resolved') {
+      const said = answer ? [answer.option, answer.text].filter(Boolean).join(': ') || 'answered' : 'dismissed';
+      ctx.io.err(`vibem: not approved (${said}) — do not perform the gated action`);
+      return 1;
+    }
+    if (now() >= deadline) {
+      ctx.io.err(
+        `vibem: no answer after the timeout; the request stays open (vibem inbox show ${item.id}; ` +
+          'continue with other work and check back)',
+      );
+      return 1;
+    }
+    await sleep(APPROVAL_POLL_MS);
+  }
 }
 
 const listOptions = {
@@ -299,7 +336,8 @@ export const inboxCommands: Command[] = [
   },
   {
     path: ['approve-request'],
-    summary: 'ask the owner to approve a gated action (deploy, publish, …); options approve/reject',
+    summary:
+      'ask the owner to approve a gated action (deploy, publish, …; config gates) and wait for the answer: exit 0 = approved',
     args: [
       { name: 'gate', required: true },
       { name: 'what', required: true },
@@ -307,10 +345,12 @@ export const inboxCommands: Command[] = [
     options: {
       ...createOptions,
       description: { type: 'string', short: 'd', value: '<text|-|@file>', description: 'details (markdown)' },
+      'no-wait': { type: 'boolean', description: 'create the request and return at once' },
+      timeout: { type: 'string', value: '<seconds>', description: `how long to wait (default ${APPROVAL_WAIT_S})` },
     },
     async run(ctx) {
       const context = await textArg(ctx, ctx.str('description'));
-      await createItem(ctx, {
+      const item = await createItem(ctx, {
         type: 'approval',
         gate: ctx.arg('gate') as string,
         title: ctx.arg('what') as string,
@@ -324,6 +364,7 @@ export const inboxCommands: Command[] = [
             }
           : {}),
       });
+      return ctx.flag('no-wait') ? 0 : waitForApproval(ctx, item);
     },
   },
 ];
