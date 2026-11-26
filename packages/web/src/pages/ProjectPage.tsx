@@ -1,7 +1,7 @@
 /**
  * Project page frame (task 62, DESIGN §4 `ProjectTabs`): header with the name (rename in place), status, Pause /
  * Resume and Run now ▾ (auto, dev, test, merge), then the tabs of SPEC §14. Each tab's screen arrives with its own
- * task; until then the tab says what will be there.
+ * task (Board: task 63); until then the tab says what will be there.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Project } from '@vibem/shared';
@@ -11,6 +11,7 @@ import { Link, NavLink, useNavigate, useParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { EmptyState, Note, StatusPill } from '../ui/kit.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
+import { BoardPage } from './board/BoardPage.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -76,9 +77,13 @@ export function ProjectPage() {
           </NavLink>
         ))}
       </nav>
-      <EmptyState title={tab.label}>
-        {tab.what} <span className="text-tx3">{`(coming with task ${tab.task})`}</span>
-      </EmptyState>
+      {tab.path === 'board' ? (
+        <BoardPage project={project} />
+      ) : (
+        <EmptyState title={tab.label}>
+          {tab.what} <span className="text-tx3">{`(coming with task ${tab.task})`}</span>
+        </EmptyState>
+      )}
     </div>
   );
 }

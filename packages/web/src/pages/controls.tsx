@@ -38,19 +38,21 @@ export function Tag({
   );
 }
 
-/** Segmented control (radio group semantics). */
+/** Segmented control (radio group semantics). `labels` overrides the shown text of options (default: the value). */
 export function Segmented<T extends string>({
   value,
   options,
   onChange,
   label,
   disabled = false,
+  labels,
 }: {
   value: T | undefined;
   options: readonly T[];
   onChange: (v: T) => void;
   label: string;
   disabled?: boolean;
+  labels?: Partial<Record<T, string>>;
 }) {
   return (
     <div role="radiogroup" aria-label={label} className="inline-flex rounded-md border border-bd bg-s2 p-0.5">
@@ -66,7 +68,7 @@ export function Segmented<T extends string>({
             o === value ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:text-tx'
           }`}
         >
-          {o}
+          {labels?.[o] ?? o}
         </button>
       ))}
     </div>

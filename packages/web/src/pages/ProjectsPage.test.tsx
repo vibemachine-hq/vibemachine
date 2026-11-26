@@ -132,7 +132,8 @@ describe('ProjectPage frame (task 62)', () => {
     expect(html).toMatch(
       /aria-current="page"[^>]*href="\/projects\/shop\/board"|href="\/projects\/shop\/board"[^>]*aria-current="page"/,
     );
-    expect(html).toContain('coming with task 63');
+    // The Board tab renders the task board (task 63).
+    expect(html).toContain('aria-label="Search tasks"');
   });
 
   it('the controller tab is the default; a paused project offers Resume', () => {

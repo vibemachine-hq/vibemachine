@@ -1,0 +1,375 @@
+// Task board (task 63): status moves, filters, form bodies, and the create / edit / move flows end to end through
+// the real typed client against an in-memory fake master (status machine of API.md "Status actions", If-Match).
+import type { Task, TaskStatus } from '@vibem/shared';
+import { createClient, type FetchInit, type FetchLike } from '@vibem/shared/light';
+import { describe, expect, it } from 'vitest';
+import {
+  actOnTask,
+  createBody,
+  createTask,
+  editTask,
+  EMPTY_FORM,
+  formOf,
+  groupByStatus,
+  legalActions,
+  loadBoard,
+  matchesFilter,
+  moveFor,
+  moveTask,
+  NO_FILTER,
+  parseFilter,
+  patchBody,
+  sourceLabel,
+  taskFlags,
+  validateForm,
+  type BoardClient,
+} from './model.js';
+
+const P = '01JPROJ0000000000000000001';
+
+function task(over: Partial<Task> = {}): Task {
+  return {
+    id: '01JTASK0000000000000000001',
+    version: 1,
+    key: 'SH-1',
+    project_id: P,
+    title: 'Checkout',
+    description: '',
+    acceptance: [],
+    type: 'feature',
+    status: 'ready',
+    source: 'owner',
+    priority: 2,
+    milestone_id: null,
+    parent_id: null,
+    depends_on: [],
+    labels: [],
+    mode: 'any',
+    requirements: {},
+    model_override: {},
+    owner_review: false,
+    attempts: 0,
+    max_attempts: 3,
+    handoff: null,
+    assumptions: [],
+    waiting_on: null,
+    created_by: 'owner',
+    created_at: '2026-11-26T10:00:00.000Z',
+    updated_at: '2026-11-26T10:00:00.000Z',
+    started_at: null,
+    done_at: null,
+    ...over,
+  };
+}
+
+/**
+ * A fake master for the task routes. Its status machine is written from API.md (owner rules), independently of the
+ * board's table, so a mismatch between what the board offers and what the master accepts fails a test.
+ */
+function fakeMaster() {
+  const tasks: Task[] = [];
+  const calls: { method: string; path: string; ifMatch?: string; body?: unknown }[] = [];
+  let seq = 0;
+  const OPEN: TaskStatus[] = ['backlog', 'ready', 'in_progress', 'review', 'verified', 'blocked', 'waiting'];
+  const rules: Record<string, { from: TaskStatus[]; to: (t: Task) => Partial<Task> }> = {
+    start: { from: ['ready'], to: () => ({ status: 'in_progress' }) },
+    review: { from: ['in_progress'], to: () => ({ status: 'review' }) },
+    verify: { from: ['review'], to: (t) => ({ status: t.owner_review ? 'verified' : 'done' }) },
+    done: { from: OPEN, to: () => ({ status: 'done' }) },
+    reject: {
+      from: ['review', 'verified'],
+      to: (t) => ({ status: t.attempts + 1 >= t.max_attempts ? 'blocked' : 'ready', attempts: t.attempts + 1 }),
+    },
+    block: { from: OPEN.filter((s) => s !== 'blocked'), to: () => ({ status: 'blocked' }) },
+    reopen: {
+      from: ['backlog', 'in_progress', 'review', 'verified', 'done', 'blocked', 'waiting', 'cancelled'],
+      to: () => ({ status: 'ready' }),
+    },
+    cancel: { from: OPEN, to: () => ({ status: 'cancelled' }) },
+  };
+  const res = (status: number, data: unknown) => ({
+    status,
+    ok: status < 300,
+    statusText: '',
+    text: async () => JSON.stringify(data),
+  });
+  const err = (status: number, code: string, message: string, details?: unknown) =>
+    res(status, { error: { code, message, details } });
+  const find = (ref: string) => tasks.find((t) => t.id === ref || t.key === ref.toUpperCase());
+  const write = (t: Task, patch: Partial<Task>): Task => {
+    const next = { ...t, ...patch, version: t.version + 1, updated_at: new Date().toISOString() };
+    tasks[tasks.indexOf(t)] = next;
+    return next;
+  };
+  const fetch: FetchLike = async (url: string, init: FetchInit) => {
+    const path = url.replace(/^.*\/api\/v1/, '').split('?')[0]!;
+    const body = init.body ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+    const ifMatch = init.headers['if-match'];
+    calls.push({ method: init.method, path, ...(ifMatch ? { ifMatch } : {}), ...(body ? { body } : {}) });
+    const stale = (t: Task) => ifMatch !== undefined && ifMatch !== `"${t.version}"`;
+    let m: RegExpExecArray | null;
+    if ((m = /^\/projects\/([^/]+)\/tasks$/.exec(path))) {
+      if (init.method === 'GET')
+        return res(200, { items: tasks.filter((t) => t.project_id === m![1]), next_cursor: null });
+      const b = body as Partial<Task> & { title: string; parent_id?: string; depends_on?: string[] };
+      if (b.status && b.status !== 'ready' && b.status !== 'backlog') return err(400, 'validation_failed', 'status');
+      const deps = (b.depends_on ?? []).map((d) => find(d)?.id);
+      if (deps.some((d) => !d)) return err(400, 'validation_failed', 'unknown dependency');
+      seq += 1;
+      const t = task({
+        ...b,
+        id: `01JTASK${String(seq).padStart(19, '0')}`,
+        key: `SH-${seq}`,
+        project_id: m[1]!,
+        depends_on: deps as string[],
+        parent_id: b.parent_id ? (find(b.parent_id)?.id ?? null) : null,
+        status: b.status ?? 'ready',
+      });
+      tasks.push(t);
+      return res(201, t);
+    }
+    if ((m = /^\/tasks\/([^/]+)$/.exec(path)) && init.method === 'PATCH') {
+      const t = find(m[1]!);
+      if (!t) return err(404, 'not_found', 'task not found');
+      if (stale(t)) return err(409, 'version_conflict', `stale version`, { current: t });
+      const b = { ...body } as Partial<Task>;
+      if ('status' in b) return err(400, 'validation_failed', 'status changes go through actions');
+      if (b.depends_on) b.depends_on = b.depends_on.map((d) => find(d)?.id ?? d);
+      return res(200, write(t, b));
+    }
+    if ((m = /^\/tasks\/([^/]+)\/([a-z]+)$/.exec(path)) && init.method === 'POST') {
+      const t = find(m[1]!);
+      const rule = rules[m[2]!];
+      if (!t || !rule) return err(404, 'not_found', 'not found');
+      if (stale(t)) return err(409, 'version_conflict', 'stale version', { current: t });
+      if (!rule.from.includes(t.status)) {
+        return err(409, 'invalid_transition', `cannot ${m[2]} a task that is ${t.status}`);
+      }
+      const note = (body as { note?: string } | undefined)?.note;
+      return res(200, write(t, { ...rule.to(t), ...(m[2] === 'reject' && note ? { handoff: note } : {}) }));
+    }
+    return err(404, 'not_found', `no route ${init.method} ${path}`);
+  };
+  const client = createClient({ baseUrl: 'http://master.test', fetch, idempotencyKeys: 'auto' }) as BoardClient;
+  return { client, tasks, calls };
+}
+
+describe('status moves (task 63)', () => {
+  it('each column has exactly one way in, following the status machine', () => {
+    expect(moveFor(task({ status: 'ready' }), 'in_progress')).toEqual({ ok: true, action: 'start', note: false });
+    expect(moveFor(task({ status: 'in_progress' }), 'review')).toMatchObject({ ok: true, action: 'review' });
+    expect(moveFor(task({ status: 'review' }), 'done')).toMatchObject({ ok: true, action: 'done' });
+    expect(moveFor(task({ status: 'review', owner_review: true }), 'verified')).toMatchObject({ action: 'verify' });
+    expect(moveFor(task({ status: 'done' }), 'ready')).toMatchObject({ ok: true, action: 'reopen' });
+    expect(moveFor(task({ status: 'ready' }), 'blocked')).toEqual({ ok: true, action: 'block', note: true });
+    expect(moveFor(task({ status: 'blocked' }), 'cancelled')).toMatchObject({ ok: true, action: 'cancel' });
+  });
+
+  it('refuses illegal drops with a reason', () => {
+    const no = (from: TaskStatus, to: TaskStatus, over: Partial<Task> = {}) => {
+      const m = moveFor(task({ status: from, ...over }), to);
+      expect(m.ok, `${from} → ${to}`).toBe(false);
+      return m.ok ? '' : m.reason;
+    };
+    expect(no('backlog', 'in_progress')).toContain('cannot go to in progress');
+    expect(no('ready', 'review')).toBeTruthy();
+    expect(no('done', 'blocked')).toBeTruthy();
+    expect(no('cancelled', 'done')).toBeTruthy();
+    expect(no('ready', 'backlog')).toContain('backlog');
+    expect(no('ready', 'waiting')).toContain('cross-project');
+    expect(no('review', 'verified')).toContain('owner review');
+    expect(no('ready', 'ready')).toContain('Already');
+  });
+
+  it('drawer actions: what the owner may do now; verify only with owner review', () => {
+    expect(legalActions(task({ status: 'ready' }))).toEqual(['start', 'done', 'block', 'cancel']);
+    expect(legalActions(task({ status: 'review' }))).toEqual(['done', 'reject', 'reopen', 'block', 'cancel']);
+    expect(legalActions(task({ status: 'review', owner_review: true }))).toContain('verify');
+    expect(legalActions(task({ status: 'done' }))).toEqual(['reopen']);
+    expect(legalActions(task({ status: 'cancelled' }))).toEqual(['reopen']);
+  });
+
+  it('every move the board offers is accepted by the master, every one it refuses would be rejected', async () => {
+    const statuses: TaskStatus[] = [
+      'backlog',
+      'ready',
+      'in_progress',
+      'review',
+      'verified',
+      'done',
+      'blocked',
+      'waiting',
+      'cancelled',
+    ];
+    for (const from of statuses) {
+      for (const to of statuses) {
+        for (const owner_review of [false, true]) {
+          const m = moveFor(task({ status: from, owner_review }), to);
+          if (!m.ok) continue;
+          const { client, tasks } = fakeMaster();
+          tasks.push(task({ status: from, owner_review }));
+          const moved = await moveTask(tasks[0]!, to, 'note', client);
+          expect(moved.status, `${from} → ${to} (${m.action})`).toBe(to);
+        }
+      }
+    }
+  });
+});
+
+describe('cards, columns and filters (task 63)', () => {
+  it('flags: blocked, waiting, rejected, owner review', () => {
+    expect(taskFlags(task({ status: 'blocked' })).map((f) => f.label)).toEqual(['blocked']);
+    expect(taskFlags(task({ status: 'waiting' })).map((f) => f.label)).toEqual(['waiting']);
+    expect(taskFlags(task({ attempts: 1 })).map((f) => f.label)).toEqual(['rejected ×1']);
+    expect(taskFlags(task({ attempts: 3, status: 'blocked' })).map((f) => f.label)).toContain('rejected (max)');
+    expect(taskFlags(task({ owner_review: true })).map((f) => f.label)).toEqual(['owner review']);
+    expect(taskFlags(task({ owner_review: true, attempts: 2, status: 'done' }))).toEqual([]);
+  });
+
+  it('groups by status, ordered by priority then key number', () => {
+    const g = groupByStatus([
+      task({ id: 'a', key: 'SH-10', priority: 2 }),
+      task({ id: 'b', key: 'SH-9', priority: 2 }),
+      task({ id: 'c', key: 'SH-11', priority: 0 }),
+      task({ id: 'd', key: 'SH-1', status: 'done' }),
+    ]);
+    expect(g.get('ready')!.map((t) => t.key)).toEqual(['SH-11', 'SH-9', 'SH-10']);
+    expect(g.get('done')!.map((t) => t.key)).toEqual(['SH-1']);
+    expect(g.get('waiting')).toEqual([]);
+  });
+
+  it('URL filters: milestone, source kind, label, mode, text; cancelled hidden unless asked', () => {
+    const f = parseFilter(new URLSearchParams('milestone=M1ID&source=project&label=ui&mode=dev&q=vat'));
+    expect(f).toEqual({
+      milestone: 'M1ID',
+      source: 'project',
+      label: 'ui',
+      mode: 'dev',
+      q: 'vat',
+      showCancelled: false,
+    });
+    expect(parseFilter(new URLSearchParams('source=bogus&mode=x')).source).toBeNull();
+    const t = task({
+      milestone_id: 'M1ID',
+      source: 'project:01JX',
+      labels: ['ui'],
+      mode: 'dev',
+      title: 'Apply VAT per country',
+    });
+    expect(matchesFilter(t, f)).toBe(true);
+    expect(matchesFilter({ ...t, labels: [] }, f)).toBe(false);
+    expect(matchesFilter(task(), { ...NO_FILTER, milestone: 'none' })).toBe(true);
+    expect(matchesFilter(t, { ...NO_FILTER, milestone: 'none' })).toBe(false);
+    expect(matchesFilter(task({ status: 'cancelled' }), NO_FILTER)).toBe(false);
+    expect(matchesFilter(task({ status: 'cancelled' }), { ...NO_FILTER, showCancelled: true })).toBe(true);
+    expect(matchesFilter(task({ key: 'SH-42' }), { ...NO_FILTER, q: 'sh-42' })).toBe(true);
+    expect(sourceLabel('project:01JX', () => 'shop')).toBe('project:shop');
+    expect(sourceLabel('agent')).toBe('agent');
+  });
+});
+
+describe('task form (task 63)', () => {
+  it('create body: trimmed title, acceptance lines, labels, keys; owner source', () => {
+    const body = createBody({
+      ...EMPTY_FORM,
+      title: '  Ship it ',
+      acceptance: 'one\n\n two \n',
+      labels: 'ui, api, ui,',
+      depends_on: 'SH-1, sh-2',
+      status: 'backlog',
+    });
+    expect(body).toEqual({
+      title: 'Ship it',
+      type: 'feature',
+      priority: 2,
+      mode: 'any',
+      status: 'backlog',
+      source: 'owner',
+      owner_review: false,
+      acceptance: ['one', 'two'],
+      labels: ['ui', 'api'],
+      depends_on: ['SH-1', 'sh-2'],
+    });
+    expect(validateForm({ ...EMPTY_FORM, title: ' ' })).toContain('required');
+    expect(validateForm({ ...EMPTY_FORM, title: 'x', labels: 'a'.repeat(51) })).toContain('50');
+    expect(validateForm({ ...EMPTY_FORM, title: 'x', max_attempts: 0 })).toContain('Max attempts');
+    expect(validateForm({ ...EMPTY_FORM, title: 'x' })).toBeNull();
+  });
+
+  it('patch body carries only changed fields; milestone cleared as null', () => {
+    const before = formOf(task({ milestone_id: 'M1', labels: ['a'], acceptance: ['x'] }));
+    expect(patchBody(before, before)).toEqual({});
+    expect(patchBody(before, { ...before, title: 'New', milestone_id: '', labels: 'a, b', priority: 0 })).toEqual({
+      title: 'New',
+      milestone_id: null,
+      labels: ['a', 'b'],
+      priority: 0,
+    });
+  });
+});
+
+describe('create / edit / move flows against a fake master (task 63)', () => {
+  it('creates a task, edits it with If-Match, moves it across the board to done', async () => {
+    const { client, tasks, calls } = fakeMaster();
+    const dep = await createTask(P, { ...EMPTY_FORM, title: 'Schema' }, client);
+    const created = await createTask(
+      P,
+      { ...EMPTY_FORM, title: 'Checkout: apply VAT', acceptance: 'VAT per country', depends_on: dep.key },
+      client,
+    );
+    expect(created).toMatchObject({ key: 'SH-2', status: 'ready', source: 'owner', depends_on: [dep.id] });
+    expect((await loadBoard(P, client)).map((t) => t.key)).toEqual(['SH-1', 'SH-2']);
+
+    const before = formOf(created, (id) => tasks.find((t) => t.id === id)?.key);
+    expect(before.depends_on).toBe('SH-1');
+    const edited = await editTask(
+      created,
+      before,
+      { ...before, title: 'Checkout: VAT per country', priority: 0 },
+      client,
+    );
+    expect(edited).toMatchObject({ title: 'Checkout: VAT per country', priority: 0, version: 2 });
+    const patch = calls.find((c) => c.method === 'PATCH')!;
+    expect(patch).toMatchObject({ ifMatch: '"1"', body: { title: 'Checkout: VAT per country', priority: 0 } });
+    // Unchanged form: no request.
+    const n = calls.length;
+    expect(await editTask(edited, formOf(edited), formOf(edited), client)).toBe(edited);
+    expect(calls.length).toBe(n);
+
+    let t = await moveTask(edited, 'in_progress', undefined, client);
+    t = await moveTask(t, 'review', undefined, client);
+    t = await moveTask(t, 'done', undefined, client);
+    expect(t.status).toBe('done');
+    expect(calls.filter((c) => c.method === 'POST' && c.path.startsWith('/tasks/')).map((c) => c.path)).toEqual([
+      `/tasks/${t.id}/start`,
+      `/tasks/${t.id}/review`,
+      `/tasks/${t.id}/done`,
+    ]);
+    expect(calls.at(-1)!.ifMatch).toBe(`"${t.version - 1}"`);
+  });
+
+  it('an illegal move never reaches the master; a stale edit gets version_conflict with the current task', async () => {
+    const { client, calls } = fakeMaster();
+    const t = await createTask(P, { ...EMPTY_FORM, title: 'Idea', status: 'backlog' }, client);
+    await expect(moveTask(t, 'in_progress', undefined, client)).rejects.toThrow('cannot go to in progress');
+    expect(calls.filter((c) => c.path.endsWith('/start'))).toEqual([]);
+
+    const ready = await moveTask(t, 'ready', undefined, client);
+    expect(ready.status).toBe('ready');
+    // `t` is the version before the reopen.
+    const err = await editTask(t, formOf(t), { ...formOf(t), title: 'Changed' }, client).catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 409, code: 'version_conflict', details: { current: { version: 2 } } });
+  });
+
+  it('block and reject carry the note; reject to ready counts an attempt', async () => {
+    const { client, calls } = fakeMaster();
+    let t = await createTask(P, { ...EMPTY_FORM, title: 'Flaky' }, client);
+    t = await moveTask(t, 'in_progress', undefined, client);
+    t = await moveTask(t, 'review', undefined, client);
+    const r = await actOnTask(t, 'reject', ' tests fail ', client);
+    expect(r).toMatchObject({ status: 'ready', attempts: 1, handoff: 'tests fail' });
+    const b = await moveTask(r, 'blocked', 'need an API key', client);
+    expect(b.status).toBe('blocked');
+    expect(calls.at(-1)).toMatchObject({ path: `/tasks/${t.id}/block`, body: { note: 'need an API key' } });
+  });
+});

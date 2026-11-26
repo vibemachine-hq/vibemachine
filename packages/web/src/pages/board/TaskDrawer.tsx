@@ -1,0 +1,579 @@
+/**
+ * Task drawer (task 63, DESIGN §4 `TaskDrawer`): 380 px right panel (full screen on phones) with key + status, title,
+ * the status actions the owner may take now, a fields grid, description, acceptance checklist, handoff (mono block),
+ * assumptions, dependencies and subtasks, runs, commits and related inbox items. Deep link `?task=KEY`.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { InboxItem, MilestoneView, Project, Run, Task, TaskAction } from '@vibem/shared';
+import { Check, Pencil, Trash2, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { ago } from '../../ui/format.js';
+import { ModePill, Note, Pill, StatusPill } from '../../ui/kit.js';
+import { useProjectMap } from '../../ui/projects.js';
+import { Button, Dialog, Field, Tag } from '../controls.js';
+import {
+  ACTION_LABEL,
+  actOnTask,
+  boardKey,
+  byPriority,
+  legalActions,
+  NOTE_ACTIONS,
+  priorityTone,
+  sourceLabel,
+  taskFlags,
+  taskKey,
+  upsert,
+} from './model.js';
+
+export const taskRunsKey = (id: string) => ['runs', 'task', id] as const;
+export const taskInboxKey = (id: string) => ['inbox', 'task', id] as const;
+
+export function TaskDrawer({
+  project,
+  taskRef,
+  listed,
+  all,
+  milestones,
+  onClose,
+  onOpen,
+  onEdit,
+}: {
+  project: Project;
+  /** Key or id from the URL. */
+  taskRef: string;
+  /** The task from the board list, shown at once while the fresh copy loads. */
+  listed: Task | undefined;
+  all: Task[];
+  milestones: MilestoneView[];
+  onClose: () => void;
+  onOpen: (key: string) => void;
+  onEdit: (t: Task) => void;
+}) {
+  const q = useQuery({
+    queryKey: taskKey(taskRef),
+    queryFn: () => api.ops.getTask({ params: { id: taskRef } }) as Promise<Task>,
+    placeholderData: listed,
+  });
+  // The board list may be fresher (a move just landed): show whichever version is newer.
+  const task = q.data && listed && listed.version > q.data.version ? listed : (q.data ?? listed);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return (
+    <aside
+      aria-label="Task details"
+      className="fixed inset-y-0 right-0 z-40 flex w-[380px] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
+    >
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4">
+        {task ? (
+          <>
+            <span className="font-mono text-[12px] text-tx2">{task.key}</span>
+            <StatusPill status={task.status} />
+          </>
+        ) : (
+          <span className="font-mono text-[12px] text-tx2">{taskRef}</span>
+        )}
+        <div className="ml-auto flex items-center gap-1">
+          {task ? (
+            <button
+              type="button"
+              aria-label="Edit task"
+              onClick={() => onEdit(task)}
+              className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
+            >
+              <Pencil size={14} aria-hidden="true" />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            aria-label="Close task"
+            onClick={onClose}
+            className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {task ? (
+          <DrawerBody
+            task={task}
+            project={project}
+            all={all}
+            milestones={milestones}
+            onOpen={onOpen}
+            onClose={onClose}
+          />
+        ) : q.error ? (
+          <Note tone="red">{errorMessage(q.error)}</Note>
+        ) : (
+          <Note>Loading…</Note>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function Section({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
+  return (
+    <section className="border-t border-bd px-4 py-3">
+      <h3 className="mb-1.5 flex items-center gap-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase">
+        {title}
+        {right}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+function DrawerBody({
+  task,
+  project,
+  all,
+  milestones,
+  onOpen,
+  onClose,
+}: {
+  task: Task;
+  project: Project;
+  all: Task[];
+  milestones: MilestoneView[];
+  onOpen: (key: string) => void;
+  onClose: () => void;
+}) {
+  const projects = useProjectMap();
+  const byId = new Map(all.map((t) => [t.id, t]));
+  const ms = milestones.find((m) => m.id === task.milestone_id);
+  const parent = task.parent_id ? byId.get(task.parent_id) : undefined;
+  const subtasks = all.filter((t) => t.parent_id === task.id).sort(byPriority);
+  const dependents = all.filter((t) => t.depends_on.includes(task.id)).sort(byPriority);
+  const flags = taskFlags(task).filter((f) => f.label !== task.status);
+  const closed = task.status === 'done' || task.status === 'verified';
+  return (
+    <>
+      <div className="px-4 py-3">
+        <h2 className="text-[16px] leading-6 font-[650] break-words">{task.title}</h2>
+        {flags.length ? (
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            {flags.map((f) => (
+              <Pill key={f.label} tone={f.tone}>
+                {f.label}
+              </Pill>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      <StatusActions task={task} />
+      <Section title="Fields">
+        <Field label="Type">{task.type}</Field>
+        <Field label="Priority">
+          <Pill tone={priorityTone(task.priority)} mono>
+            {`P${task.priority}`}
+          </Pill>
+        </Field>
+        <Field label="Source">
+          <Tag>{sourceLabel(task.source, (id) => projects.get(id)?.slug)}</Tag>
+        </Field>
+        <Field label="Mode">
+          <ModePill mode={task.mode} />
+        </Field>
+        <Field label="Milestone">
+          {ms ? (
+            <span className="break-words">
+              <span className="font-mono text-tx3">{ms.key}</span> {ms.title}
+            </span>
+          ) : (
+            <span className="text-tx3">none</span>
+          )}
+        </Field>
+        <Field label="Labels">
+          {task.labels.length ? (
+            <span className="flex flex-wrap gap-1">
+              {task.labels.map((l) => (
+                <Tag key={l}>{l}</Tag>
+              ))}
+            </span>
+          ) : (
+            <span className="text-tx3">none</span>
+          )}
+        </Field>
+        <Field label="Owner review">{task.owner_review ? 'required' : 'no'}</Field>
+        <Field label="Attempts">
+          <span className="font-mono">{`${task.attempts} / ${task.max_attempts}`}</span>
+        </Field>
+        {parent || task.parent_id ? (
+          <Field label="Parent">
+            {parent ? <TaskLink t={parent} onOpen={onOpen} /> : <span className="font-mono">{task.parent_id}</span>}
+          </Field>
+        ) : null}
+        {task.waiting_on ? (
+          <Field label="Waiting on">
+            <span className="font-mono text-[12px] break-all">{byId.get(task.waiting_on)?.key ?? task.waiting_on}</span>
+          </Field>
+        ) : null}
+        <Field label="Created">
+          <span title={task.created_at}>{`${ago(task.created_at)} by ${task.created_by}`}</span>
+        </Field>
+        <Field label="Updated">{ago(task.updated_at)}</Field>
+        {task.started_at ? <Field label="Started">{ago(task.started_at)}</Field> : null}
+        {task.done_at ? <Field label="Done">{ago(task.done_at)}</Field> : null}
+      </Section>
+      <Section title="Description">
+        {task.description.trim() ? (
+          <p className="text-[13px] break-words whitespace-pre-wrap text-tx2">{task.description}</p>
+        ) : (
+          <p className="text-[13px] text-tx3">No description.</p>
+        )}
+      </Section>
+      <Section title="Acceptance">
+        {task.acceptance.length ? (
+          <ul className="flex flex-col gap-1.5">
+            {task.acceptance.map((a, i) => (
+              <li key={i} className="flex items-start gap-2 text-[13px]">
+                <span
+                  aria-hidden="true"
+                  className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border ${
+                    closed ? 'border-green bg-green text-s1' : 'border-tx3'
+                  }`}
+                >
+                  {closed ? <Check size={11} strokeWidth={3} /> : null}
+                </span>
+                <span className="min-w-0 break-words">{a}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-[13px] text-tx3">No acceptance criteria.</p>
+        )}
+      </Section>
+      <Section title="Handoff">
+        {task.handoff ? (
+          <pre className="max-h-64 overflow-auto rounded-md bg-s2 p-2.5 font-mono text-[12px] break-words whitespace-pre-wrap text-tx2">
+            {task.handoff}
+          </pre>
+        ) : (
+          <p className="text-[13px] text-tx3">No handoff yet.</p>
+        )}
+      </Section>
+      {task.assumptions.length ? (
+        <Section title="Assumptions" right={<span className="font-mono normal-case">{task.assumptions.length}</span>}>
+          <ul className="flex list-disc flex-col gap-1 pl-4 text-[13px] text-tx2">
+            {task.assumptions.map((a, i) => (
+              <li key={i} className="break-words">
+                {a}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
+      <Section title="Dependencies">
+        {task.depends_on.length ? (
+          <ul className="flex flex-col gap-1">
+            {task.depends_on.map((id) => (
+              <li key={id}>
+                <DependencyRow id={id} local={byId.get(id)} onOpen={onOpen} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-[13px] text-tx3">Depends on nothing.</p>
+        )}
+        {dependents.length ? (
+          <>
+            <p className="mt-2 mb-1 text-[12px] text-tx3">Needed by</p>
+            <ul className="flex flex-col gap-1">
+              {dependents.map((t) => (
+                <li key={t.id}>
+                  <TaskLink t={t} onOpen={onOpen} />
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+      </Section>
+      {subtasks.length ? (
+        <Section title="Subtasks">
+          <ul className="flex flex-col gap-1">
+            {subtasks.map((t) => (
+              <li key={t.id}>
+                <TaskLink t={t} onOpen={onOpen} />
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
+      <RunsAndCommits task={task} project={project} />
+      <InboxLinks task={task} />
+      <DeleteTask task={task} onDeleted={onClose} />
+    </>
+  );
+}
+
+function TaskLink({ t, onOpen }: { t: Pick<Task, 'key' | 'title' | 'status'>; onOpen: (key: string) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(t.key)}
+      className="flex w-full min-w-0 items-center gap-2 rounded px-1 py-1 text-left text-[13px] hover:bg-s2"
+    >
+      <span className="shrink-0 font-mono text-[12px] text-tx3">{t.key}</span>
+      <span className="min-w-0 flex-1 truncate">{t.title}</span>
+      <StatusPill status={t.status} />
+    </button>
+  );
+}
+
+/** A dependency: from the board list, else fetched (dependencies may live in another project). */
+function DependencyRow({ id, local, onOpen }: { id: string; local: Task | undefined; onOpen: (key: string) => void }) {
+  const q = useQuery({
+    queryKey: taskKey(id),
+    queryFn: () => api.ops.getTask({ params: { id } }) as Promise<Task>,
+    enabled: !local,
+    staleTime: 60_000,
+  });
+  const t = local ?? q.data;
+  if (!t) return <span className="font-mono text-[12px] text-tx3">{q.error ? `${id} (not found)` : id}</span>;
+  if (local) return <TaskLink t={t} onOpen={onOpen} />;
+  return (
+    <span className="flex min-w-0 items-center gap-2 px-1 py-1 text-[13px]">
+      <span className="shrink-0 font-mono text-[12px] text-tx3">{t.key}</span>
+      <span className="min-w-0 flex-1 truncate">{t.title}</span>
+      <StatusPill status={t.status} />
+    </span>
+  );
+}
+
+function RunsAndCommits({ task, project }: { task: Task; project: Project }) {
+  const runs = useQuery({
+    queryKey: taskRunsKey(task.id),
+    queryFn: async () =>
+      (
+        (await api.ops.listRuns({ query: { filter: { task_ids: task.id }, limit: 50 } as never })) as {
+          items: Run[];
+        }
+      ).items,
+  });
+  const list = runs.data ?? [];
+  const commits = list.flatMap((r) => r.commits.map((c) => ({ ...c, run: r.id })));
+  return (
+    <>
+      <Section title="Runs" right={<span className="font-mono normal-case">{list.length || ''}</span>}>
+        {runs.error ? (
+          <p className="text-[13px] text-red">{errorMessage(runs.error)}</p>
+        ) : runs.isPending ? (
+          <p className="text-[13px] text-tx3">Loading…</p>
+        ) : list.length === 0 ? (
+          <p className="text-[13px] text-tx3">No runs yet.</p>
+        ) : (
+          <ul className="flex flex-col gap-1">
+            {list.map((r) => (
+              <li key={r.id}>
+                <Link
+                  to={`/projects/${encodeURIComponent(project.slug)}/runs/${r.id}`}
+                  className="flex min-w-0 items-center gap-2 rounded px-1 py-1 text-[13px] hover:bg-s2"
+                >
+                  <ModePill mode={r.mode} />
+                  <StatusPill status={r.status} />
+                  <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-tx3">{r.model}</span>
+                  <span className="shrink-0 text-[12px] text-tx3">{ago(r.started_at ?? r.created_at)}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+      <Section title="Commits" right={<span className="font-mono normal-case">{commits.length || ''}</span>}>
+        {commits.length === 0 ? (
+          <p className="text-[13px] text-tx3">{runs.isPending ? 'Loading…' : 'No commits yet.'}</p>
+        ) : (
+          <ul className="flex flex-col gap-1">
+            {commits.map((c) => (
+              <li key={`${c.run}-${c.repo}-${c.sha}`} className="flex min-w-0 items-baseline gap-2 text-[13px]">
+                <span className="shrink-0 font-mono text-[12px] text-blue">{c.sha.slice(0, 7)}</span>
+                <span className="shrink-0 font-mono text-[11px] text-tx3">{c.repo}</span>
+                <span className="min-w-0 truncate text-tx2" title={c.message}>
+                  {c.message ?? ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+    </>
+  );
+}
+
+function InboxLinks({ task }: { task: Task }) {
+  const q = useQuery({
+    queryKey: taskInboxKey(task.id),
+    queryFn: async () =>
+      (
+        (await api.ops.listInbox({ query: { filter: { task_ids: task.id }, limit: 50 } as never })) as {
+          items: InboxItem[];
+        }
+      ).items,
+  });
+  const items = q.data ?? [];
+  return (
+    <Section title="Inbox" right={<span className="font-mono normal-case">{items.length || ''}</span>}>
+      {q.error ? (
+        <p className="text-[13px] text-red">{errorMessage(q.error)}</p>
+      ) : items.length === 0 ? (
+        <p className="text-[13px] text-tx3">{q.isPending ? 'Loading…' : 'No inbox items.'}</p>
+      ) : (
+        <ul className="flex flex-col gap-1">
+          {items.map((i) => (
+            <li key={i.id}>
+              <Link
+                to={`/inbox?item=${i.id}`}
+                className="flex min-w-0 items-center gap-2 rounded px-1 py-1 text-[13px] hover:bg-s2"
+              >
+                <Pill tone={i.type === 'question' ? 'blue' : i.type === 'proposal' ? 'yellow' : 'ac'}>
+                  {i.type.replace(/_/g, ' ')}
+                </Pill>
+                <span className="min-w-0 flex-1 truncate">{i.title}</span>
+                <StatusPill status={i.status} />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+/** The status actions the owner may take now (the same rules as drag and drop); block / reject ask for a note. */
+function StatusActions({ task }: { task: Task }) {
+  const client = useQueryClient();
+  const [asking, setAsking] = useState<TaskAction | null>(null);
+  const act = useMutation({
+    mutationFn: ({ action, note }: { action: TaskAction; note?: string }) => actOnTask(task, action, note),
+    onSuccess: (t) => {
+      client.setQueryData(taskKey(t.key), t);
+      client.setQueryData(taskKey(t.id), t);
+      client.setQueryData<Task[]>(boardKey(t.project_id), (l) => upsert(l, t));
+      void client.invalidateQueries({ queryKey: ['tasks'] });
+      void client.invalidateQueries({ queryKey: ['inbox'] });
+    },
+  });
+  const actions = legalActions(task);
+  if (actions.length === 0) return null;
+  return (
+    <div className="px-4 pb-3">
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Status actions">
+        {actions.map((a) => (
+          <Button
+            key={a}
+            kind={a === 'cancel' ? 'danger' : 'secondary'}
+            disabled={act.isPending}
+            onClick={() => (NOTE_ACTIONS.has(a) ? setAsking(a) : act.mutate({ action: a }))}
+          >
+            {ACTION_LABEL[a]}
+          </Button>
+        ))}
+      </div>
+      {act.error ? <p className="mt-2 text-[13px] text-red">{errorMessage(act.error)}</p> : null}
+      {asking ? (
+        <NotePrompt
+          task={task}
+          action={asking}
+          onCancel={() => setAsking(null)}
+          onConfirm={(note) => {
+            act.mutate({ action: asking, note });
+            setAsking(null);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+const NOTE_HINT: Partial<Record<TaskAction, string>> = {
+  block: 'The note becomes the context of the blocked inbox item.',
+  reject: 'The note becomes the handoff; the attempt counter goes up.',
+};
+
+/** Asks for the note of a block / reject before the action runs. */
+export function NotePrompt({
+  task,
+  action,
+  onCancel,
+  onConfirm,
+}: {
+  task: Task;
+  action: TaskAction;
+  onCancel: () => void;
+  onConfirm: (note: string) => void;
+}) {
+  const [note, setNote] = useState('');
+  return (
+    <Dialog
+      title={`${ACTION_LABEL[action]} ${task.key}`}
+      onClose={onCancel}
+      actions={
+        <>
+          <Button onClick={onCancel}>Back</Button>
+          <Button kind="primary" onClick={() => onConfirm(note)}>
+            {ACTION_LABEL[action]}
+          </Button>
+        </>
+      }
+    >
+      <label htmlFor="task-action-note" className="mb-1 block text-[12px]">
+        Note {action === 'block' ? '(what is needed)' : '(why)'}
+      </label>
+      <textarea
+        id="task-action-note"
+        value={note}
+        rows={4}
+        onChange={(e) => setNote(e.target.value)}
+        className="w-full rounded-md border border-bd bg-bg px-2 py-1.5 text-[13px] text-tx"
+      />
+      {NOTE_HINT[action] ? <p className="mt-1 text-[12px] text-tx3">{NOTE_HINT[action]}</p> : null}
+    </Dialog>
+  );
+}
+
+function DeleteTask({ task, onDeleted }: { task: Task; onDeleted: () => void }) {
+  const client = useQueryClient();
+  const [confirm, setConfirm] = useState(false);
+  const del = useMutation({
+    mutationFn: () => api.ops.deleteTask({ params: { id: task.id } }, { ifVersion: task.version }),
+    onSuccess: () => {
+      client.setQueryData<Task[]>(boardKey(task.project_id), (l) => (l ?? []).filter((t) => t.id !== task.id));
+      void client.invalidateQueries({ queryKey: ['tasks'] });
+      setConfirm(false);
+      onDeleted();
+    },
+  });
+  return (
+    <div className="border-t border-bd px-4 py-3">
+      <Button kind="danger" onClick={() => setConfirm(true)}>
+        <Trash2 size={13} aria-hidden="true" /> Delete task
+      </Button>
+      {confirm ? (
+        <Dialog
+          title={`Delete ${task.key}?`}
+          onClose={() => setConfirm(false)}
+          actions={
+            <>
+              <Button onClick={() => setConfirm(false)}>Keep</Button>
+              <Button kind="danger" disabled={del.isPending} onClick={() => del.mutate()}>
+                Delete
+              </Button>
+            </>
+          }
+        >
+          The task is removed from other tasks&apos; dependencies and its subtasks are detached. Its key is never
+          reused. Cancel the task instead to keep its history.
+          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+        </Dialog>
+      ) : null}
+    </div>
+  );
+}
