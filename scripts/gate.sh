@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# VibeMachine quality gate: format check, lint, typecheck, unit tests, licence check, secret scan, build, dependency
-# audit, performance budgets.
+# VibeMachine quality gate: format check, lint, typecheck, unit tests, licence check, secret scan, build, UI e2e,
+# dependency audit, performance budgets.
 # Usage: scripts/gate.sh [--fast]   (--fast skips the build)
 # Runs every step even after a failure and prints a summary; exits non-zero if any step failed. The performance
 # budgets (scripts/perf-budget.mjs --fast, decision 43) only warn: a regression > 20 % vs perf/baseline.json shows as
@@ -30,6 +30,9 @@ steps=(
   "secrets|node scripts/secret-scan.mjs --staged"
 )
 [[ $fast -eq 0 ]] && steps+=("build|pnpm -s build")
+# UI e2e suite (task 73): every M4 screen at 1280/390 px in headless Chromium against a seeded throwaway master on a
+# 3101–3119 port; needs the build, so not with --fast. Skip with VIBEM_GATE_E2E=0. Screenshots: /var/tmp/VibeMachine-shots/e2e.
+[[ $fast -eq 0 && "${VIBEM_GATE_E2E:-1}" != "0" ]] && steps+=("e2e|pnpm -s e2e")
 
 declare -a results=()
 failed=0
