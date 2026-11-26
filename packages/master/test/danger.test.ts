@@ -1,6 +1,6 @@
 // Danger switches (decision 51, task 319): owner-only toggles that let controllers answer approvals / change the
 // security keys; on only with the owner password, auto-revert, audited, visible as banner state.
-import type { ActivityEntry, DangerState, InboxItem, Project, SECURITY_CONFIG_PATHS } from '@vibem/shared';
+import type { ActivityEvent, DangerState, InboxItem, Project, SECURITY_CONFIG_PATHS } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -134,7 +134,7 @@ describe('danger switches (task 319)', () => {
     // Runs never answer approvals, switch or not.
     const other = await approval();
     expect((await call('POST', `/inbox/${other.id}/answer`, { option: 'approve' }, runSecret)).status).toBe(403);
-    const activity = await call<{ items: ActivityEntry[] }>('GET', '/activity?limit=50');
+    const activity = await call<{ items: ActivityEvent[] }>('GET', '/activity?limit=50');
     expect(JSON.stringify(activity.body)).toContain('DANGER ON (project Shop)');
   });
 

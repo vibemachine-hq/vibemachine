@@ -149,7 +149,7 @@ describe('createClient', () => {
 
   it('auto idempotency keys work without crypto.randomUUID (plain-HTTP LAN origin, task 60)', async () => {
     const real = globalThis.crypto;
-    vi.stubGlobal('crypto', { getRandomValues: (a: Uint8Array) => real.getRandomValues(a) });
+    vi.stubGlobal('crypto', { getRandomValues: (a: Uint8Array<ArrayBuffer>) => real.getRandomValues(a) });
     try {
       const { fetch, calls } = fakeFetch(201, {});
       const client = createClient({ baseUrl: '', fetch, idempotencyKeys: 'auto' });

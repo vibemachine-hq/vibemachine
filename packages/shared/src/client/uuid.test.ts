@@ -12,7 +12,7 @@ describe('randomUuid', () => {
 
   it('falls back to getRandomValues in insecure contexts (no randomUUID)', () => {
     const real = globalThis.crypto;
-    vi.stubGlobal('crypto', { getRandomValues: (a: Uint8Array) => real.getRandomValues(a) });
+    vi.stubGlobal('crypto', { getRandomValues: (a: Uint8Array<ArrayBuffer>) => real.getRandomValues(a) });
     const ids = new Set(Array.from({ length: 50 }, () => randomUuid()));
     expect(ids.size).toBe(50);
     for (const id of ids) expect(id).toMatch(V4);
