@@ -102,6 +102,8 @@ export const nodeCommands: Command[] = [
           ['reserve', amounts(n.effective_resources.reserve)],
           ['allocatable', amounts(n.effective_resources.allocatable)],
           ['per-run max', amounts(n.effective_resources.limits_per_run_max)],
+          ['requested', requestedLine(n)],
+          ['runs', runLines(n)],
           ['vibem disk', diskLine(n)],
           ['warnings', n.effective_resources.warnings],
           ['devices', n.devices.map((d) => `${d.kind} ${d.label || d.id}`)],
@@ -231,6 +233,34 @@ export const nodeCommands: Command[] = [
     },
   },
 ];
+
+/** `cpus 2 of 3, memory 4096 of 6144 MB, disk 40 of 437 GB (2 active runs)` (task 277). */
+function requestedLine(n: Node): string | undefined {
+  const r = n.runs_resources;
+  if (!r) return undefined;
+  const a = n.effective_resources.allocatable;
+  const of = (v: number, max: number | null, unit = '') =>
+    `${Math.round(v * 100) / 100}${max !== null ? ` of ${max}` : ''}${unit}`;
+  return (
+    `cpus ${of(r.requested.cpus, a.cpus)}, memory ${of(r.requested.memory_mb, a.memory_mb, ' MB')}, ` +
+    `disk ${of(r.requested.disk_gb, a.disk_gb, ' GB')} (${r.active_runs} active run${r.active_runs === 1 ? '' : 's'})`
+  );
+}
+
+/** Per active run: `<id> running  req 1 CPU/2048 MB  limit 2 CPUs/3072 MB  now 35 % CPU, 812 MB, disk 120 MB`. */
+function runLines(n: Node): string[] | undefined {
+  const runs = n.runs_resources?.runs;
+  if (!runs?.length) return undefined;
+  return runs.map((r) => {
+    const req = r.requests ? `req ${r.requests.cpus} CPU/${r.requests.memory_mb} MB` : 'req n/a';
+    const lim = r.limits ? `limit ${r.limits.cpus} CPU/${r.limits.memory_mb} MB` : 'limit n/a';
+    const u = r.usage;
+    const now = u
+      ? `now ${u.cpu_pct !== null ? `${u.cpu_pct} % CPU` : 'CPU n/a'}, ${u.memory_mb !== null ? `${u.memory_mb} MB` : 'memory n/a'}${u.disk_mb !== null ? `, disk ${u.disk_mb} MB` : ''}`
+      : 'not measured yet';
+    return `${r.run_id} ${r.status}  ${req}  ${lim}  ${now}`;
+  });
+}
 
 /** `1234 of 10240 MB (12 %), host 35 % free · not accepting runs (disk pressure)`. */
 function diskLine(n: Node): string | undefined {

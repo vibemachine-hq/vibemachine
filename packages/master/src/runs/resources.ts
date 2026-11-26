@@ -60,3 +60,34 @@ export function resourceRefusal(
   }
   return null;
 }
+
+/**
+ * What a node's active runs hold (task 277): summed requests (as placement counts them) and per run its requests,
+ * limits and live usage from the node's last heartbeat (`run_stats` CPU/memory, `run_disk_mb`).
+ */
+export function nodeRunResources(
+  node: Pick<Node, 'last_heartbeat'>,
+  active: readonly Pick<Run, 'id' | 'project_id' | 'status' | 'resources'>[],
+): NonNullable<Node['runs_resources']> {
+  const stats = node.last_heartbeat?.run_stats ?? {};
+  const disk = node.last_heartbeat?.run_disk_mb ?? {};
+  return {
+    active_runs: active.length,
+    requested: requestedBy(active),
+    runs: active.map((r) => {
+      const s = stats[r.id];
+      const d = disk[r.id];
+      return {
+        run_id: r.id,
+        project_id: r.project_id,
+        status: r.status,
+        requests: r.resources?.requests ?? null,
+        limits: r.resources?.limits ?? null,
+        usage:
+          s || d !== undefined
+            ? { cpu_pct: s?.cpu_pct ?? null, memory_mb: s?.memory_mb ?? null, disk_mb: d ?? null }
+            : null,
+      };
+    }),
+  };
+}

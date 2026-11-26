@@ -58,6 +58,9 @@ export interface MetricsOptions {
   /** VibeMachine disk usage (task 132); measured in the background at most every `diskEveryMs` (default 60 s). */
   diskUsage?: () => Promise<DiskReport>;
   diskEveryMs?: number;
+  /** Live CPU/memory per run (task 277); measured in the background at most every `statsEveryMs` (default 30 s). */
+  runStats?: () => Promise<Record<string, { cpu_pct: number | null; memory_mb: number }>>;
+  statsEveryMs?: number;
   now?: () => number;
 }
 
@@ -109,6 +112,9 @@ export class MetricsCollector {
   private diskReport: DiskReport | undefined;
   private diskStarted: number | undefined;
   private diskInflight: Promise<void> | undefined;
+  private stats: Record<string, { cpu_pct: number | null; memory_mb: number }> | undefined;
+  private statsStarted: number | undefined;
+  private statsInflight: Promise<void> | undefined;
 
   constructor(private readonly opts: MetricsOptions = {}) {
     this.probe = opts.probe ?? realProbe;
@@ -155,7 +161,30 @@ export class MetricsCollector {
       hb.disk_usage = usage;
       hb.run_disk_mb = runs;
     }
+    this.refreshRunStats(now);
+    if (this.stats) hb.run_stats = this.stats;
     return hb;
+  }
+
+  /** Waits for a running run stats measurement (tests). */
+  async statsSettled(): Promise<void> {
+    await this.statsInflight;
+  }
+
+  /** Like {@link refreshDiskUsage} for live run usage: the heartbeat carries the latest finished measurement. */
+  private refreshRunStats(now: number): void {
+    const measure = this.opts.runStats;
+    if (!measure || this.statsInflight) return;
+    if (this.statsStarted !== undefined && now - this.statsStarted < (this.opts.statsEveryMs ?? 30_000)) return;
+    this.statsStarted = now;
+    this.statsInflight = measure()
+      .then((r) => {
+        this.stats = r;
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.statsInflight = undefined;
+      });
   }
 
   /** Waits for a running disk measurement (tests). */

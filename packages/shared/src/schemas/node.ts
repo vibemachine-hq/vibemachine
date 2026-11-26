@@ -52,6 +52,11 @@ export const NodeHeartbeat = named(
       .optional(),
     /** Per run: session directory + container writable layer, MB (task 132). */
     run_disk_mb: z.record(z.string(), z.number()).optional(),
+    /**
+     * Per run: live CPU (100 = one core, since the previous measurement; null on the first) and memory without page
+     * cache, MB (task 277), measured at most every 30 s.
+     */
+    run_stats: z.record(z.string(), z.object({ cpu_pct: z.number().nullable(), memory_mb: z.number() })).optional(),
   }),
 );
 export type NodeHeartbeat = z.infer<typeof NodeHeartbeat>;
@@ -259,6 +264,37 @@ export const Node = named(
     /** Effective resources (computed from `resources` and the last heartbeat). */
     effective_resources: NodeEffectiveResources,
     devices: z.array(Device),
+    /**
+     * What the node's queued/starting/running runs hold (task 277; `GET /nodes`, `GET /nodes/:id`): summed requests
+     * against `allocatable`, and per run its requests, limits and live usage from the last heartbeat (`run_stats`,
+     * `run_disk_mb`; null before the first measurement).
+     */
+    runs_resources: z
+      .object({
+        active_runs: z.int(),
+        requested: z.object({ cpus: z.number(), memory_mb: z.number(), pids: z.number(), disk_gb: z.number() }),
+        runs: z.array(
+          z.object({
+            run_id: Ulid,
+            project_id: Ulid,
+            status: z.string(),
+            requests: z
+              .object({ cpus: z.number(), memory_mb: z.number(), pids: z.number(), disk_gb: z.number() })
+              .nullable(),
+            limits: z
+              .object({ cpus: z.number(), memory_mb: z.number(), pids: z.number(), disk_gb: z.number() })
+              .nullable(),
+            usage: z
+              .object({
+                cpu_pct: z.number().nullable(),
+                memory_mb: z.number().nullable(),
+                disk_mb: z.number().nullable(),
+              })
+              .nullable(),
+          }),
+        ),
+      })
+      .optional(),
   }),
   'A machine that executes runs (SPEC §4.7)',
 );

@@ -38,6 +38,7 @@ import {
   type ToolRegistry,
 } from './tools.js';
 import { stat } from 'node:fs/promises';
+import { RunStatsCollector, type RunStat } from './run-stats.js';
 import { AccountLogin, LOGIN_TIMEOUT_MS } from './login.js';
 
 /** The agent options every node sets; the rest (master, token, hello, heartbeat, spool, logging) is per caller. */
@@ -197,6 +198,12 @@ export function nodeDiskLayout(dataDir: NodeDataDir): DiskLayout {
 }
 
 /** The heartbeat's disk measurement of a node (`MetricsOptions.diskUsage`), over the local Docker engine. */
+/** Live CPU/memory of this node's run containers for the heartbeat (task 277). */
+export function nodeRunStats(nodeId?: string): () => Promise<Record<string, RunStat>> {
+  const collector = new RunStatsCollector(new DockerEngine({ timeoutMs: 15_000 }), nodeId);
+  return () => collector.collect();
+}
+
 export function nodeDiskUsage(dataDir: NodeDataDir): () => Promise<DiskReport> {
   const docker = engineDiskDocker(new DockerEngine({ timeoutMs: 60_000 }));
   const fs = hostDiskFs();

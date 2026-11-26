@@ -1,4 +1,4 @@
-import { filtersOf, routes, type JsonObject, type NodeToolChange, type PruneRequest } from '@vibem/shared';
+import { filtersOf, routes, type JsonObject, type Node, type NodeToolChange, type PruneRequest } from '@vibem/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
 import { HttpError } from '../errors.js';
@@ -14,11 +14,12 @@ import { TOOLS_PROTOCOL } from '../nodes/service.js';
 import { pinnedVersions, resolveToolOffers, toolUpdateJob } from '../tools/updates.js';
 import { toolCatalog } from '../tools/preinstall.js';
 import type { Repositories } from '../db/index.js';
+import { nodeRunResources } from '../runs/resources.js';
 
 /** `/nodes`, `/nodes/tokens`, `/nodes/join` and the node channel `/nodes/ws` (SPEC §3.3, API.md "Nodes"). */
 export function registerNodeRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps & { repos: Pick<Repositories, 'config'> },
+  deps: RegisterDeps & { repos: Pick<Repositories, 'config' | 'runs'> },
   nodes: NodeService,
   events?: EventBus,
   jobs?: JobService,
@@ -92,13 +93,20 @@ export function registerNodeRoutes(
   registerRoute(api, routes.removeVolume, deps, ({ params, query, principal }) =>
     act(principal, { node: params.id, action: 'volume.rm', target: params.volume, ...force(query) }),
   );
+  // Requests and live usage of the node's active runs (task 277), computed on read.
+  const withRuns = (node: Node): Node => {
+    const active = (['queued', 'starting', 'running'] as const).flatMap((status) =>
+      deps.repos.runs.list({ node_id: node.id, status }),
+    );
+    return { ...node, runs_resources: nodeRunResources(node, active) };
+  };
   registerRoute(api, routes.listNodes, deps, ({ query, principal }) =>
-    pageList(nodes.list(), query, principal, {
+    pageList(nodes.list().map(withRuns), query, principal, {
       filters: filtersOf(routes.listNodes),
       sort: (n) => [n.name, n.id],
     }),
   );
-  registerRoute(api, routes.getNode, deps, ({ params }) => nodes.load(params.id));
+  registerRoute(api, routes.getNode, deps, ({ params }) => withRuns(nodes.load(params.id)));
   registerRoute(api, routes.getNodeInventory, deps, ({ params }) => nodes.inventory(params.id));
   registerRoute(api, routes.getProjectContainers, deps, ({ params }) => {
     const project = deps.repos.projects.resolve(params.id);

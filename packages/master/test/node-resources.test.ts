@@ -179,3 +179,51 @@ describe('PATCH /nodes/:id (task 131)', () => {
     expect(db.repos.nodes.get(node.id)!.version).toBe(fresh.body.version);
   });
 });
+
+describe('GET /nodes/:id runs_resources (task 277)', () => {
+  it('sums the requests of active runs and shows live usage per run from the heartbeat', async () => {
+    const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+    const project = db.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    const res = (cpus: number, memory_mb: number) => ({
+      limits: { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 20 },
+      requests: { cpus, memory_mb, pids: 1024, disk_gb: 20 },
+    });
+    const mk = (status: string, resources: object) =>
+      db.repos.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        provider: 'codex',
+        model: 'm',
+        effort: 'low',
+        node_id: node.id,
+        status,
+        resources,
+      } as never);
+    const a = mk('running', res(1, 2048));
+    const b = mk('queued', res(0.5, 1024));
+    mk('succeeded', res(2, 3072)); // ended runs hold nothing
+    db.repos.nodes.recordHeartbeat(node.id, {
+      at: new Date().toISOString(),
+      ...PI,
+      run_stats: { [a.id]: { cpu_pct: 35.2, memory_mb: 812.4 } },
+      run_disk_mb: { [a.id]: 120 },
+    });
+    const get = async (url: string) =>
+      (await app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${owner}` } })).json() as never;
+    const view: Node = await get(`/api/v1/nodes/${node.id}`);
+    expect(view.runs_resources).toMatchObject({
+      active_runs: 2,
+      requested: { cpus: 1.5, memory_mb: 3072, pids: 2048, disk_gb: 40 },
+    });
+    const byId = new Map(view.runs_resources!.runs.map((r) => [r.run_id, r]));
+    expect(byId.get(a.id)).toMatchObject({
+      status: 'running',
+      requests: { cpus: 1, memory_mb: 2048 },
+      limits: { cpus: 2, memory_mb: 3072 },
+      usage: { cpu_pct: 35.2, memory_mb: 812.4, disk_mb: 120 },
+    });
+    expect(byId.get(b.id)?.usage).toBeNull();
+    const list: { items: Node[] } = await get('/api/v1/nodes');
+    expect(list.items[0]!.runs_resources?.active_runs).toBe(2);
+  });
+});

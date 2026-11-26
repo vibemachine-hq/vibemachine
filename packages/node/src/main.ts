@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import type { NodeInventory } from '@vibem/shared';
 import { NodeAgent, type WebSocketFactory } from './agent.js';
 import type { DockerActionHandler } from './docker/actions.js';
-import { nodeCapabilities, nodeDiskUsage } from './capabilities.js';
+import { nodeCapabilities, nodeDiskUsage, nodeRunStats } from './capabilities.js';
 import type { DiskReport } from './disk.js';
 import { loadNodeConfig, nodeConfigPath, nodeSpoolDir, saveNodeConfig } from './config.js';
 import { TranscriptSpool } from './spool.js';
@@ -29,6 +29,8 @@ export interface NodeMainIO {
   tunnel?: TunnelResolver;
   /** Disk measurement (tests); default: the data dir and the local Docker engine (task 132). */
   diskUsage?: () => Promise<DiskReport>;
+  /** Live run usage (tests); default: Docker stats of this node's run containers (task 277). */
+  runStats?: () => Promise<Record<string, { cpu_pct: number | null; memory_mb: number }>>;
   /** Called with the running agent (tests). */
   onAgent?: (agent: NodeAgent) => void;
 }
@@ -105,6 +107,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       ...(io.env.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: io.env.VIBEM_NODE_ACCOUNTS_DIR } : {}),
       dataAccountsDir: `${dataDir.root}/accounts`,
       diskUsage: io.diskUsage ?? nodeDiskUsage(dataDir),
+      runStats: io.runStats ?? nodeRunStats(cfg.node_id),
     });
     const caps = nodeCapabilities({
       dataDir,

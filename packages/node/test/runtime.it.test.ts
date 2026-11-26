@@ -237,3 +237,23 @@ describe.skipIf(!enabled)('hard disk quota on this Docker (task 256)', () => {
     if (!quotaRt.diskQuotaSupported()) expect(inspect.HostConfig.StorageOpt ?? null).toBeNull();
   });
 });
+
+describe.skipIf(!enabled)('live run usage from Docker stats (task 277)', () => {
+  it('reports CPU (from the second sample) and memory of a running run container', async () => {
+    const { RunStatsCollector } = await import('../src/run-stats.js');
+    const { DockerEngine } = await import('../src/docker/engine.js');
+    const h = await rt.start(
+      base('S', ['sh', '-c', 'i=0; while [ $i -lt 4000000 ]; do i=$((i+1)); done; sleep 30'], {
+        limits: { memoryMb: 64, cpus: 0.5, pids: 32 },
+      }),
+    );
+    const stats = new RunStatsCollector(new DockerEngine({ timeoutMs: 15_000 }));
+    const first = await stats.collect();
+    expect(first[runId('S')]).toMatchObject({ cpu_pct: null, memory_mb: expect.any(Number) });
+    await new Promise((r) => setTimeout(r, 1500));
+    const second = (await stats.collect())[runId('S')]!;
+    expect(second.cpu_pct).toBeGreaterThan(0);
+    expect(second.cpu_pct).toBeLessThanOrEqual(60); // capped at 0.5 CPU (+ measurement slack)
+    await h.stop(1000);
+  });
+});

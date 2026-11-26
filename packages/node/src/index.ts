@@ -14,6 +14,7 @@ export {
   nodeCapabilities,
   nodeDiskLayout,
   nodeDiskUsage,
+  nodeRunStats,
   type NodeCapabilitiesInput,
   type NodeCapabilityOptions,
 } from './capabilities.js';

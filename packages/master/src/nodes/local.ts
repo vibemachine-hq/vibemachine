@@ -10,6 +10,7 @@ import {
   NodeAgent,
   nodeCapabilities,
   nodeDiskUsage,
+  nodeRunStats,
   nodeHello,
   TranscriptSpool,
   type AgentState,
@@ -45,6 +46,8 @@ export interface LocalNodeOptions {
   dockerActions?: DockerActionHandler;
   /** Disk measurement (task 132); default: the data dir and the local Docker engine. */
   diskUsage?: () => Promise<DiskReport>;
+  /** Live run usage (tests); default: Docker stats of this node's run containers (task 277). */
+  runStats?: () => Promise<Record<string, { cpu_pct: number | null; memory_mb: number }>>;
   /** Tunnel targets (task 158); default: run containers in the local Docker engine. */
   tunnel?: TunnelResolver;
   /** Remove leftover run containers at start (task 269; the master's own start sets it, tests leave it off). */
@@ -84,6 +87,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     dataAccountsDir: `${opts.dataDir.root}/accounts`,
     ...(opts.probe ? { probe: opts.probe } : {}),
     diskUsage: opts.diskUsage ?? nodeDiskUsage(opts.dataDir),
+    runStats: opts.runStats ?? nodeRunStats(joined.node.id),
   });
   // Same capabilities as `vibem-node run` (task 254).
   const caps = nodeCapabilities({

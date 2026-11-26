@@ -358,7 +358,10 @@ reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 }               # used to compu
   GPUs: it is monitored (nvidia-smi / rocm-smi) and a run above its `vram_mb` limit gets a warning, then is stopped
   if configured (`gpu.enforce_vram: stop|warn`).
 - The scheduler places a run only if `sum(requests of runs on node) + new request ≤ allocatable` for every resource
-  (§8). Usage vs requests vs limits per run and per node is shown in the UI and API.
+  (§8). Usage vs requests vs limits per run and per node is shown in the UI and API: nodes report live CPU/memory per
+  run container in the heartbeat (`run_stats`, Docker one-shot stats at most every 30 s; CPU 100 = one core, memory
+  without page cache) next to `run_disk_mb`; `GET /nodes[/:id]` adds `runs_resources` (summed requests of the
+  queued/starting/running runs against `allocatable`, per run requests, limits and usage) (task 277).
 
 ### 4.8 Device (node resource)
 `id, node_id, kind (usb|block|serial|kvm|gpu|other), match {vendor, product, serial, path}, label, connected (bool),
