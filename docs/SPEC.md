@@ -582,8 +582,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   usage event and count ended runs; a window restarts at the first usage after it elapsed.
 - Budgets (task 55, `packages/master/src/usage/budget.ts`), checked after every recorded usage event and before the
   scheduler starts a project: a run whose cost reaches the project's effective `budget.per_run_usd` is stopped (reason
-  `budget: …`) with one non-blocking `limit` item; the next run has a fresh budget. `budget.daily_usd` of the project's
-  effective config is checked against the project's spend over the last 24 h, and the **global layer's**
+  `budget: …`) with one non-blocking `limit` item; the next run has a fresh budget. `budget.daily_usd` set in the
+  **project layer** is checked against the project's spend over the last 24 h (a value only inherited from the global
+  layer is the cluster cap alone — one item, task 320), and the **global layer's**
   `budget.daily_usd` against the spend of all projects together (cluster cap). When reached: the active runs of the
   project (all projects for the cap) are stopped, event `budget.exceeded`, one `limit` item per hold (options `wait`,
   default, and `continue`), and the scheduler skips the project until the rolling 24 h spend falls below the budget

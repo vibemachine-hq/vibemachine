@@ -7,7 +7,7 @@ import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { InboxService } from '../inbox/index.js';
 import { TaskService } from '../tasks/index.js';
-import { BudgetMonitor } from './budget.js';
+import { BudgetMonitor, usd } from './budget.js';
 import { UsageService } from './service.js';
 
 const HOUR = 3_600_000;
@@ -195,5 +195,30 @@ describe('BudgetMonitor (task 55)', () => {
     setBudget({ daily_usd: null });
     expect(monitor.holdUntil(project(blog))).toBeNull();
     expect(budgetItems()[0]?.status).toBe('resolved');
+  });
+
+  it('a budget only inherited from the global layer opens one item (the global one), not a project item too (task 320)', () => {
+    setBudget({ daily_usd: 0.001 });
+    const a = running(shop);
+    spend(a, 0.003);
+    const items = budgetItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      project_id: null,
+      title: 'All projects: daily budget reached ($0.003 of $0.001)',
+    });
+    expect(items[0]!.context).toContain('`vibem config set --global budget.daily_usd <usd>`');
+    expect(monitor.holdMessage(project(shop))).toMatch(
+      /^daily budget reached: all projects spent \$0\.003 of \$0\.001/,
+    );
+  });
+
+  it('money: cents, and sub-cent amounts with two significant digits (task 320)', () => {
+    expect(usd(0)).toBe('$0.00');
+    expect(usd(4.5)).toBe('$4.50');
+    expect(usd(0.003)).toBe('$0.003');
+    expect(usd(0.00123)).toBe('$0.0012');
+    expect(usd(0.01)).toBe('$0.01');
+    expect(usd(12.345)).toBe('$12.35');
   });
 });

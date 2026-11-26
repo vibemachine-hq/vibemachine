@@ -59,8 +59,14 @@ export interface BudgetMonitorOptions {
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
 
-const round = (n: number) => Math.round(n * 100) / 100;
-const usd = (n: number) => `$${round(n).toFixed(2)}`;
+/** Money kept to 1/100 cent so sub-cent spend stays visible (task 320). */
+const round = (n: number) => Math.round(n * 10_000) / 10_000;
+/** `$1.23`; amounts under a cent keep two significant digits (`$0.003`, `$0.0012`) instead of `$0.00`. */
+export const usd = (n: number) => {
+  const abs = Math.abs(n);
+  if (abs > 0 && abs < 0.01) return `$${Number(n.toPrecision(2))}`;
+  return `$${(Math.round(n * 100) / 100).toFixed(2)}`;
+};
 
 export class BudgetMonitor {
   /** Runs already being stopped for the budget (one stop request per run). */
@@ -133,10 +139,16 @@ export class BudgetMonitor {
     return false;
   }
 
-  /** Breaches that hold the project now (project budget first, then the cluster cap), owner overrides applied. */
+  /**
+   * Breaches that hold the project now (project budget first, then the cluster cap), owner overrides applied. A
+   * `daily_usd` the project only inherits from the global layer is the cluster cap alone (task 320): the project's
+   * spend is part of all projects' spend, so the global breach always fires too — a second, per-project item that
+   * points at the project layer would only confuse.
+   */
   breaches(project: Project): BudgetBreach[] {
     const out: BudgetBreach[] = [];
-    const own = this.projectBudget(project).daily_usd;
+    const projectLayer = (project.config_overrides as { budget?: { daily_usd?: unknown } }).budget;
+    const own = projectLayer?.daily_usd !== undefined ? this.projectBudget(project).daily_usd : null;
     if (own !== null) {
       const s = this.spend(project.id, own);
       if (s.spent >= own && !this.overridden('project', project.id, project.id, s.until)) {
@@ -299,7 +311,7 @@ export class BudgetMonitor {
     if (latest && (latest.item.status === 'open' || latest.until + 60_000 >= Date.parse(breach.until))) return;
     const what = global ? 'All projects' : project.name;
     const knob = global
-      ? '`vibem config set budget.daily_usd <usd>`'
+      ? '`vibem config set --global budget.daily_usd <usd>`'
       : `\`vibem config set -p ${project.slug} budget.daily_usd <usd>\``;
     this.create(
       {
