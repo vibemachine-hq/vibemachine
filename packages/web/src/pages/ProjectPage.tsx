@@ -10,6 +10,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { EmptyState, Note, SCROLL_FADE, StatusPill } from '../ui/kit.js';
+import { useActiveInView } from '../ui/scroll.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { useDocumentTitle } from '../shell/Shell.js';
 import { BoardPage } from './board/BoardPage.js';
@@ -55,6 +56,8 @@ export function ProjectPage() {
     queryFn: () => api.ops.getProject({ params: { id: slug } }),
   });
   useDocumentTitle(q.data ? `${q.data.name} · ${tab.label}` : null);
+  // Phones: the tab row scrolls sideways; keep the active tab in view (task 347).
+  const navRef = useActiveInView<HTMLElement>(`${tab.path}|${q.data !== undefined}`);
   if (q.error) {
     return (
       <EmptyState title="Project not found">
@@ -71,6 +74,7 @@ export function ProjectPage() {
     <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
       <ProjectHeader project={project} />
       <nav
+        ref={navRef}
         aria-label="Project sections"
         className={`-mx-6 flex gap-1 overflow-x-auto border-b border-bd px-6 max-md:-mx-3 max-md:px-3 ${SCROLL_FADE}`}
       >

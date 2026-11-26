@@ -99,10 +99,10 @@ export function portsLabel(ports: InventoryContainer['ports']): string[] {
   return out;
 }
 
-/** Bytes → `1.2 GB`, `350 MB`, `12 KB`. */
+/** Bytes → `1.2 GB`, `350 MB`, `12 KB` (GB from 1000 MB on, never `1015 MB`). */
 export function bytes(n: number | null | undefined): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return '—';
-  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
+  if (n >= 1000 * 1024 ** 2) return `${(n / 1024 ** 3).toFixed(1)} GB`;
   if (n >= 1024 ** 2) return `${Math.round(n / 1024 ** 2)} MB`;
   if (n >= 1024) return `${Math.round(n / 1024)} KB`;
   return `${n} B`;

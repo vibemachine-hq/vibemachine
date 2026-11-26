@@ -81,6 +81,7 @@ describe('containers model (task 182)', () => {
     ).toEqual(['3000→3000/tcp', '5432/tcp']);
     expect(bytes(1.5 * 1024 ** 3)).toBe('1.5 GB');
     expect(bytes(350 * 1024 ** 2)).toBe('350 MB');
+    expect(bytes(1015 * 1024 ** 2)).toBe('1.0 GB');
     const now = Date.parse('2026-11-26T10:00:00.000Z');
     const orphan = {
       reason: 'run_ended' as const,

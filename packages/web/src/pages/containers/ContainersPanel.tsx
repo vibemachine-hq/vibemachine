@@ -83,6 +83,7 @@ export function ContainersPanel(props: { project: Project } | { nodeId: string }
             <span className="text-tx3" title={fullTime(all.receivedAt)}>{` · reported ${ago(all.receivedAt)}`}</span>
           ) : null}
         </p>
+        {pruneNode ? null : <span className="text-[12px] text-tx3 max-md:hidden">Pick a node to prune</span>}
         <Button
           kind="primary"
           onClick={() => setPruning(true)}
@@ -139,6 +140,28 @@ export function NodeDockerLine({ nodeId }: { nodeId: string }) {
       {`Docker ${s.running} running · images ${bytes(s.imageBytes)} · ${plural(s.volumes, 'volume')}`}
     </p>
   );
+}
+
+/** Long lists (a host can have hundreds of volumes) show the first `LIST_LIMIT` rows and a "Show all" button. */
+const LIST_LIMIT = 20;
+
+function ShowAll({ total, shown, onClick }: { total: number; shown: number; onClick: () => void }) {
+  if (shown >= total) return null;
+  return (
+    <div className="border-t border-bd px-4 py-2">
+      <button type="button" className="text-[12px] font-semibold text-blue hover:underline" onClick={onClick}>
+        {`Show all ${total} (${total - shown} more)`}
+      </button>
+    </div>
+  );
+}
+
+/** Ports cell: the first three, then "+n" with the full list on hover. */
+function Ports({ ports }: { ports: CContainer['ports'] }) {
+  const all = portsLabel(ports);
+  if (all.length === 0) return <>—</>;
+  const head = all.slice(0, 3).join(', ');
+  return <span title={all.join(', ')}>{all.length > 3 ? `${head} +${all.length - 3}` : head}</span>;
 }
 
 const th = 'px-2 py-1.5 text-left text-[11px] font-semibold tracking-wide text-tx3 uppercase';
@@ -264,12 +287,14 @@ function ContainerRow({ c, scope, onLogs }: { c: CContainer; scope: Scope; onLog
         {c.image}
       </td>
       <td className={td}>
-        <span className="flex flex-col gap-0.5">
+        <span className="flex flex-col items-start gap-0.5">
           <Pill tone={stateTone(c.state)}>{c.state}</Pill>
           <span className="text-[11px] text-tx3">{c.status}</span>
         </span>
       </td>
-      <td className={`${td} font-mono text-[11px] text-tx2`}>{portsLabel(c.ports).join(', ') || '—'}</td>
+      <td className={`${td} font-mono text-[11px] text-tx2`}>
+        <Ports ports={c.ports} />
+      </td>
       <td className={`${td} text-[12px] text-tx2`}>{c.labels['vibem.created_by'] ?? '—'}</td>
       <td className={`${td} pr-4`}>
         <ContainerActions c={c} scope={scope} onLogs={onLogs} />
@@ -294,7 +319,11 @@ function ContainerCard({ c, scope, onLogs }: { c: CContainer; scope: Scope; onLo
       <p className="flex flex-wrap gap-x-3 text-[12px] text-tx2">
         <span>{c.status}</span>
         {scope.project ? <span>{c.node_name}</span> : null}
-        {ports.length ? <span className="font-mono text-[11px]">{ports.join(', ')}</span> : null}
+        {ports.length ? (
+          <span className="font-mono text-[11px]">
+            <Ports ports={c.ports} />
+          </span>
+        ) : null}
         {c.labels['vibem.created_by'] ? <span>{`by ${c.labels['vibem.created_by']}`}</span> : null}
       </p>
       <ContainerActions c={c} scope={scope} onLogs={onLogs} />
@@ -447,12 +476,14 @@ function LogsDialog({ container: c, onClose }: { container: CContainer; onClose:
 
 function ImageTable({ data, scope }: { data: ContainersData; scope: Scope }) {
   const current = currentImageIds(data.images);
-  const images = [...data.images].sort(
+  const [all, setAll] = useState(false);
+  const sorted = [...data.images].sort(
     (a, b) => Number(b.managed) - Number(a.managed) || Date.parse(b.created_at) - Date.parse(a.created_at),
   );
+  const images = all ? sorted : sorted.slice(0, LIST_LIMIT);
   return (
     <Card>
-      <CardHeader title="Images" right={<span className="font-mono">{images.length}</span>} />
+      <CardHeader title="Images" right={<span className="font-mono">{sorted.length}</span>} />
       {images.length === 0 ? (
         <p className="px-4 py-3 text-[13px] text-tx3">No images.</p>
       ) : (
@@ -462,6 +493,7 @@ function ImageTable({ data, scope }: { data: ContainersData; scope: Scope }) {
           ))}
         </ul>
       )}
+      <ShowAll total={sorted.length} shown={images.length} onClick={() => setAll(true)} />
     </Card>
   );
 }
@@ -489,7 +521,7 @@ function ImageRow({ i, scope, current }: { i: CImage; scope: Scope; current: boo
         </span>
         <span className="font-mono text-[11px] text-tx3">{shortId(i.id)}</span>
       </span>
-      <span className="flex flex-wrap items-center gap-1">
+      <span className="flex w-[150px] flex-wrap items-center justify-end gap-1 max-md:w-auto max-md:justify-start">
         {current ? (
           <Pill tone="green" title="Newest image of the project on this node: prune keeps it">
             current
@@ -497,9 +529,11 @@ function ImageRow({ i, scope, current }: { i: CImage; scope: Scope; current: boo
         ) : null}
         {!i.managed ? <Pill tone="gray">unmanaged</Pill> : i.kind ? <Pill tone="tx3">{i.kind}</Pill> : null}
       </span>
-      {scope.project ? <span className="text-[12px] text-tx2">{i.node_name}</span> : null}
-      <span className="w-[64px] text-right font-mono text-[12px] text-tx2">{bytes(i.size_bytes)}</span>
-      <span className="text-[12px] text-tx3" title={fullTime(i.created_at)}>
+      {scope.project ? (
+        <span className="w-[90px] truncate text-[12px] text-tx2 max-md:w-auto">{i.node_name}</span>
+      ) : null}
+      <span className="w-[64px] text-right font-mono text-[12px] text-tx2 max-md:w-auto">{bytes(i.size_bytes)}</span>
+      <span className="w-[190px] text-[12px] text-tx3 max-md:w-auto" title={fullTime(i.created_at)}>
         {`${i.containers ? plural(i.containers, 'container') : 'unused'} · built ${ago(i.created_at)}`}
       </span>
       {i.managed ? (
@@ -532,15 +566,22 @@ function ImageRow({ i, scope, current }: { i: CImage; scope: Scope; current: boo
 }
 
 function VolumeTable({ data, scope }: { data: ContainersData; scope: Scope }) {
+  const [all, setAll] = useState(false);
   if (data.volumes.length === 0) return null;
+  // Managed first (the ones VibeMachine can act on), then by name.
+  const sorted = [...data.volumes].sort(
+    (a, b) => Number(b.managed) - Number(a.managed) || a.name.localeCompare(b.name),
+  );
+  const volumes = all ? sorted : sorted.slice(0, LIST_LIMIT);
   return (
     <Card>
-      <CardHeader title="Volumes" right={<span className="font-mono">{data.volumes.length}</span>} />
+      <CardHeader title="Volumes" right={<span className="font-mono">{sorted.length}</span>} />
       <ul className="divide-y divide-bd">
-        {data.volumes.map((v) => (
+        {volumes.map((v) => (
           <VolumeRow key={`${v.node_id}|${v.name}`} v={v} scope={scope} />
         ))}
       </ul>
+      <ShowAll total={sorted.length} shown={volumes.length} onClick={() => setAll(true)} />
     </Card>
   );
 }

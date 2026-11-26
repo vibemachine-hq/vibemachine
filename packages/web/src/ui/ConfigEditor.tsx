@@ -21,6 +21,7 @@ import {
   type PendingEdit,
 } from './config.js';
 import { Card, CardHeader, SCROLL_FADE, toneVar, type Tone } from './kit.js';
+import { useActiveInView } from './scroll.js';
 
 const LAYER_TONE: Record<ConfigLayer, Tone> = {
   default: 'tx3',
@@ -53,8 +54,10 @@ export function SettingsSubNav<K extends string>({
   value: K;
   onChange: (k: K) => void;
 }) {
+  const ref = useActiveInView<HTMLElement>(value);
   return (
     <nav
+      ref={ref}
       aria-label="Settings sections"
       className={`flex w-[180px] shrink-0 flex-col gap-0.5 max-md:w-full max-md:flex-row max-md:overflow-x-auto ${SCROLL_FADE}`}
     >

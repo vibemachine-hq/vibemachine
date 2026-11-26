@@ -84,7 +84,7 @@ export function MemoryPage({ project }: { project: Project }) {
   const detailOpen = entryId !== null;
 
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(320px,400px)_minmax(0,1fr)] items-start gap-4 max-lg:grid-cols-1">
+    <div className="grid min-w-0 grid-cols-[minmax(320px,440px)_minmax(0,1fr)] items-start gap-4 max-lg:grid-cols-1">
       <section className={`flex min-w-0 flex-col gap-2 ${detailOpen ? 'max-lg:hidden' : ''}`} aria-label="Entries">
         <label className="relative">
           <Search size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-tx3" aria-hidden="true" />
