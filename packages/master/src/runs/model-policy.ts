@@ -4,8 +4,12 @@
  * `model_override` for the mode (wins over rules), then the limit fallback: when the chosen provider has no usable
  * account and `limits.on_limit` is `fallback`, the run uses `limits.fallback.<mode>` with its
  * `model_policy.providers` profile. The reason is stamped on the run (`stamps.model_reason`).
+ *
+ * A model that evidently belongs to another provider (e.g. only `modes.dev.provider` switched to codex while the
+ * model stays the Claude default) is replaced by `model_policy.providers.<provider>` (task 317), so the CLI never
+ * gets a model it rejects.
  */
-import type { Config, Effort, Provider, Task, WorkMode } from '@vibem/shared';
+import { modelProvider, type Config, type Effort, type Provider, type Task, type WorkMode } from '@vibem/shared';
 
 export interface ModelChoice {
   provider: Provider;
@@ -56,6 +60,7 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
   }
   const override = i.task?.model_override?.[i.mode];
   if (override) c = { ...c, model: override, reason: `task model_override (${override})` };
+  c = fitModel(c, policy);
   const byPolicy = i.config.limits.on_limit === 'fallback';
   if (i.usable && !i.usable(c.provider) && (byPolicy || i.fallbackAllowed?.(c.provider))) {
     const fallback = i.config.limits.fallback[i.mode];
@@ -70,6 +75,19 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
     }
   }
   return c;
+}
+
+/** Replaces a model of another provider by that provider's `model_policy.providers` profile model (task 317). */
+function fitModel(c: ModelChoice, policy: Config['model_policy']): ModelChoice {
+  const owner = modelProvider(c.model);
+  if (!owner || owner === c.provider) return c;
+  const p = policy.providers[c.provider];
+  if (!p) return c;
+  return {
+    ...c,
+    model: p.model,
+    reason: `${c.reason}; model ${c.model} is a ${owner} model: ${c.provider} uses model_policy.providers.${c.provider} (${p.model})`,
+  };
 }
 
 function matches(rule: Rule, i: ModelPolicyInput, provider: Provider): boolean {

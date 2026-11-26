@@ -1056,7 +1056,10 @@ providers?, types?, labels?, min_attempts?, min_budget_pct?}, set {provider?, mo
 (rules replace per layer; first match wins), then `model_override.<mode>`, then the fallback: a provider that cannot
 be placed (no usable account) switches to `limits.fallback.<mode>` with its `model_policy.providers` profile when
 `limits.on_limit` is `fallback`. Budget = the project's spend in the last 24 h against `budget.daily_usd`. The reason is
-`Run.stamps.model_reason`.
+`Run.stamps.model_reason`. A model that evidently belongs to another provider than the chosen one (Claude names
+`claude-*`/`opus`/`sonnet`/`haiku`/`fable`; OpenAI names `gpt-*`/`o<n>*`/`codex-*`; unknown names are kept) is replaced
+by `model_policy.providers.<provider>.model`, with the reason appended — e.g. only `modes.dev.provider: codex` set on a
+project runs `gpt-6-luna`, not the Claude default (task 317).
 
 ### 17.24 Inbox auto-resolve and owner timezone
 Inbox items with a default may set `auto_resolve_after` (per type/urgency defaults in config; never for approvals

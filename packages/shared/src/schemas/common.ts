@@ -118,3 +118,15 @@ export type WorkMode = z.infer<typeof WorkMode>;
 export const PROVIDERS = ['claude', 'codex'] as const;
 export const Provider = named('Provider', z.enum(PROVIDERS));
 export type Provider = z.infer<typeof Provider>;
+
+/**
+ * The provider a model name evidently belongs to (task 317): Claude names (`claude-*`, the CLI aliases `opus`,
+ * `sonnet`, `haiku`, `fable`, `default`) and OpenAI/Codex names (`gpt-*`, `o<digit>*`, `codex-*`). Unknown names
+ * (custom or future models) return null and are taken as they are.
+ */
+export function modelProvider(model: string): Provider | null {
+  const m = model.trim().toLowerCase();
+  if (/^claude-/.test(m) || /^(opus|sonnet|haiku|fable|default)(\[.*\])?$/.test(m)) return 'claude';
+  if (/^(gpt-|codex-|o\d)/.test(m)) return 'codex';
+  return null;
+}

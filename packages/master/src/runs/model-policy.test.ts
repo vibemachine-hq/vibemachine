@@ -101,4 +101,24 @@ describe('chooseModel (task 175)', () => {
       reason: 'mode profile',
     });
   });
+
+  it('a provider switched without a model uses the provider profile model (task 317)', () => {
+    const only = (provider: Provider, model: string) =>
+      withConfig({ modes: { ...DEFAULT_CONFIG.modes, dev: { ...DEFAULT_CONFIG.modes.dev, provider, model } } });
+    const c = chooseModel({ mode: 'dev', config: only('codex', 'claude-opus-5-5'), task: task() });
+    expect(c).toMatchObject({ provider: 'codex', model: 'gpt-6-luna', effort: 'medium' });
+    expect(c.reason).toMatch(/claude-opus-5-5 is a claude model: codex uses model_policy\.providers\.codex/);
+    // An explicit codex model or an unknown custom model is kept.
+    expect(chooseModel({ mode: 'dev', config: only('codex', 'gpt-6'), task: task() }).model).toBe('gpt-6');
+    expect(chooseModel({ mode: 'dev', config: only('codex', 'my-local-model'), task: task() }).model).toBe(
+      'my-local-model',
+    );
+    // The other way round, and for a task override of the wrong provider.
+    expect(chooseModel({ mode: 'test', config: withConfig({}), task: task() }).model).toBe('claude-sonnet-5-5');
+    expect(chooseModel({ mode: 'dev', config: only('claude', 'gpt-6'), task: task() }).model).toBe('claude-sonnet-5-5');
+    expect(
+      chooseModel({ mode: 'dev', config: only('codex', 'gpt-6'), task: task({ model_override: { dev: 'opus' } }) })
+        .model,
+    ).toBe('gpt-6-luna');
+  });
 });
