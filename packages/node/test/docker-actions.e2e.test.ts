@@ -7,6 +7,7 @@ import {
   type DockerActionResult,
   type InventoryContainer,
   type NodeDockerActionMessage,
+  type NodeGitMergeMessage,
   type NodeInventory,
 } from '@vibem/shared';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -52,7 +53,7 @@ function container(id: string, name: string, labels: Record<string, string>): In
   };
 }
 
-async function setup(opts: { proto?: number } = {}) {
+async function setup(opts: { proto?: number; gitMerge?: (m: NodeGitMergeMessage) => Promise<object> } = {}) {
   const db = memoryDb();
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner' }).secret;
@@ -135,6 +136,7 @@ async function setup(opts: { proto?: number } = {}) {
       outcome.next = undefined;
       return o;
     },
+    ...(opts.gitMerge ? { gitMerge: opts.gitMerge } : {}),
     initialBackoffMs: 20,
   });
   cleanups.push(() => agent.stop());
@@ -274,18 +276,54 @@ describe('docker actions over the node channel (task 233)', () => {
     expect(proj.containers.find((c) => c.id === 'aaaa1111')?.orphan?.reason).toBe('run_ended');
   });
 
-  it('a node of protocol N-1 keeps Docker actions (4) and run control (12) but no file browser (13)', async () => {
+  const mergeInput = {
+    project_slug: 'shop',
+    repo: {
+      name: 'app',
+      role: 'code' as const,
+      remote: 'https://github.com/o/app.git',
+      path: 'app',
+      default_branch: 'main',
+      merge_to: 'main',
+      readonly: false,
+      push_allow: [],
+      push_deny: [],
+    },
+    head: 'vibem/run-1',
+    base: 'main',
+    title: 'Merge',
+    delete_head: true,
+    credentials: { username: 'bot', password: 'pw' },
+  };
+
+  it('a node of protocol N-1 keeps Docker actions (4) and the file browser (13) but no node-side merges (14)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    expect(PROTOCOL_VERSION - 1).toBe(12);
+    expect(PROTOCOL_VERSION - 1).toBe(13);
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);
-    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(12);
-    await expect(
-      t.app.nodes!.files(t.nodeId, {
-        op: 'tree',
-        project_slug: 'shop',
-        repo: { name: 'app', path: '.' },
-        source: { ref: 'main' },
-      }),
-    ).rejects.toMatchObject({ statusCode: 409, details: { reason: 'node_outdated' } });
+    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(13);
+    await expect(t.app.nodes!.gitMerge(t.nodeId, mergeInput)).rejects.toMatchObject({
+      statusCode: 409,
+      details: { reason: 'node_outdated' },
+    });
+  });
+
+  it('git.merge (task 333): the node answers with its merge result; failures and bad results are 502', async () => {
+    const seen: NodeGitMergeMessage[] = [];
+    let answer: () => Promise<object> = () => Promise.resolve({ status: 'fast_forward', sha: 'abc' });
+    const t = await setup({
+      gitMerge: (m) => {
+        seen.push(m);
+        return answer();
+      },
+    });
+    expect(await t.app.nodes!.gitMerge(t.nodeId, mergeInput)).toEqual({ status: 'fast_forward', sha: 'abc' });
+    expect(seen[0]).toMatchObject({ type: 'git.merge', ...mergeInput });
+    answer = () => Promise.reject(new Error('push rejected'));
+    await expect(t.app.nodes!.gitMerge(t.nodeId, mergeInput)).rejects.toMatchObject({
+      statusCode: 502,
+      message: 'push rejected',
+    });
+    answer = () => Promise.resolve({ status: 'weird' });
+    await expect(t.app.nodes!.gitMerge(t.nodeId, mergeInput)).rejects.toMatchObject({ statusCode: 502 });
   });
 });

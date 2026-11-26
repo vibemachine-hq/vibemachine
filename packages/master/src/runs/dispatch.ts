@@ -11,6 +11,7 @@ import {
   type InboxItem,
   type Run,
   type Project,
+  type Repo,
   type Task,
 } from '@vibem/shared';
 import type { GitProvider, RunControlAction, RunControlState } from '@vibem/shared';
@@ -421,17 +422,7 @@ export class NodeRunDispatcher implements RunDispatcher {
           tool_allowlist: [...e.tool_allowlist],
         })),
       ),
-      repos: projectRepos.map((r) => ({
-        name: r.name,
-        role: r.role,
-        remote: r.remote,
-        path: r.path,
-        default_branch: r.default_branch,
-        merge_to: r.merge_to,
-        readonly: r.readonly,
-        push_allow: r.push_allow,
-        push_deny: r.push_deny,
-      })),
+      repos: projectRepos.map(runStartRepo),
     };
     return { payload, context };
   }
@@ -502,4 +493,19 @@ function parseUrl(remote: string): URL | null {
   } catch {
     return null;
   }
+}
+
+/** A repo as the node clones it (`run.start`, `git.merge`): no credentials, those travel separately. */
+export function runStartRepo(r: Repo): NodeRunStartMessage['run']['repos'][number] {
+  return {
+    name: r.name,
+    role: r.role,
+    remote: r.remote,
+    path: r.path,
+    default_branch: r.default_branch,
+    merge_to: r.merge_to,
+    readonly: r.readonly,
+    push_allow: r.push_allow,
+    push_deny: r.push_deny,
+  };
 }

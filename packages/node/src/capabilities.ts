@@ -5,10 +5,10 @@
  * in the other (task 254).
  */
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
-import type { NodeInventory, Runtime } from '@vibem/shared';
+import type { NodeGitMergeMessage, NodeInventory, Runtime } from '@vibem/shared';
 import { DockerRunControl, type RunControl } from './docker/run-control.js';
 import { RunExecutor, type RunExecutorOptions } from './runs.js';
-import { hostGit, WorkspaceManager } from './workspace.js';
+import { hostGit, WorkspaceManager, type GitCredentials } from './workspace.js';
 import { WorktreeContext } from './context.js';
 import { FileBrowser } from './files.js';
 import type { NodeAgentOptions } from './agent.js';
@@ -66,6 +66,7 @@ export type NodeCapabilityOptions = Required<
     | 'mcpInstall'
     | 'runMonitor'
     | 'files'
+    | 'gitMerge'
     | 'accountLogin'
     | 'allowInsecureSecrets'
   >
@@ -90,6 +91,7 @@ export const NODE_CAPABILITIES = [
   'mcpInstall',
   'runMonitor',
   'files',
+  'gitMerge',
   'accountLogin',
   'tools',
   'allowInsecureSecrets',
@@ -143,9 +145,10 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     (input.runtime === undefined || input.runtime instanceof DockerRuntime
       ? new DockerRunControl(engine(60_000))
       : undefined);
+  const workspace = input.workspace ?? new WorkspaceManager(input.dataDir.path('workspaces'));
   const runs = new RunExecutor({
     runtime: input.runtime ?? new DockerRuntime({ engine: engine(120_000) }),
-    workspace: input.workspace ?? new WorkspaceManager(input.dataDir.path('workspaces')),
+    workspace,
     dataDir: input.dataDir,
     locks: new AccountLocks(input.dataDir.path('locks')),
     adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
@@ -245,6 +248,11 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       }),
     runMonitor: (runId) => monitor.snapshot(runId),
     files: (request) => fileBrowser.handle(request),
+    // Node-side merges of generic remotes (task 333), in the same mirrors the runs use.
+    gitMerge: (msg: NodeGitMergeMessage) =>
+      workspace instanceof WorkspaceManager
+        ? gitMerge(workspace, msg)
+        : Promise.reject(Object.assign(new Error('this node has no repo mirrors'), { code: 'unsupported' })),
     runs,
     tools,
     packages: {
@@ -303,4 +311,25 @@ export function engineImageInfo(
     }>('GET', `/images/${encodeURIComponent(image)}/json`);
     return { digest: info.RepoDigests?.[0] ?? info.Id ?? null, labels: info.Config?.Labels ?? {} };
   };
+}
+
+/** `git.merge` (task 333): the credential is scoped to the repo's remote origin; a bad message is `invalid`. */
+async function gitMerge(workspace: WorkspaceManager, msg: NodeGitMergeMessage): Promise<object> {
+  let credentials: GitCredentials | undefined;
+  if (msg.credentials) {
+    let origin: string;
+    try {
+      origin = new URL(msg.repo.remote).origin;
+    } catch {
+      throw Object.assign(new Error('credentials need an http(s) remote'), { code: 'invalid' });
+    }
+    credentials = { username: msg.credentials.username || 'git', token: msg.credentials.password, origin };
+  }
+  return workspace.mergeBranch(msg.project_slug, msg.repo, {
+    head: msg.head,
+    base: msg.base,
+    title: msg.title,
+    deleteHead: msg.delete_head,
+    ...(credentials ? { credentials } : {}),
+  });
 }

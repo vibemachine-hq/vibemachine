@@ -1483,9 +1483,13 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   to the run's node only (`VIBEM_GIT_REMOTE_CREDS` in the session env, stripped before the container starts — there is
   no read-only variant to give the run), and the node fetches the mirror and pushes the run branch with it, scoped to
   the remote's origin. Repos with a credential are never provisioned, protected or given provider tokens; post-run
-  merges of them wait for node-side merges (task 333).
+  merges of them are node-side (task 333).
 - **Merges without an API**: the node merges in its mirror (fast-forward, else merge commit) and pushes `merge_to`
-  with the remote's credential; conflicts → merge task as before. PR mode (§17.13) requires a provider with
+  with the remote's credential; conflicts → merge task as before.
+  Implemented (task 333): node protocol 14 `git.merge` on the **run's node** (it has the mirror); the master sends the
+  credential only over TLS/loopback (like session secrets). A `merge_to` that moved between fetch and push is refused
+  by the remote (no force) and reported as `run.merge_failed`; an offline node too. Conflict-branch cleanup (task
+  300) stays provider-only — on generic remotes the old conflicting branch is kept. PR mode (§17.13) requires a provider with
   `pullRequests`.
 - **Events without webhooks**: `generic` remotes are polled (configurable interval) for external pushes.
 - **Mixed projects**: each repo of a project may use a different provider/remote (e.g. workspace on `builtin`, code on

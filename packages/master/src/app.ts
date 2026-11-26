@@ -11,6 +11,7 @@ import {
   type OpenApiDocument,
   type Project,
   type Provider,
+  type Repo,
   type Run,
   type VersionInfo,
   type WorkMode,
@@ -41,7 +42,15 @@ import { registerRepoRoutes } from './api/repos.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { AccountService } from './accounts/index.js';
-import { MergeService, mcpStamp, NodeRunDispatcher, RunService, RunSummaries, selectMode } from './runs/index.js';
+import {
+  MergeService,
+  mcpStamp,
+  NodeRunDispatcher,
+  RunService,
+  RunSummaries,
+  runStartRepo,
+  selectMode,
+} from './runs/index.js';
 import {
   preinstallList,
   TOOL_PREINSTALL_JOB,
@@ -72,7 +81,7 @@ import type { MasterEnv } from './env.js';
 import { HttpError, installErrorHandlers } from './errors.js';
 import type { ExtensionRegistry } from '@vibem/shared';
 import { registerMasterBuiltins, selectGitProvider } from './extensions.js';
-import { reconcileBranchProtection, remoteCredentialsEnv, type GitProvider } from './git/index.js';
+import { parseCredential, reconcileBranchProtection, remoteCredentialsEnv, type GitProvider } from './git/index.js';
 import { GuardService } from './guards/index.js';
 import { HistoryService } from './history/index.js';
 import { ProjectService, RepoService } from './projects/index.js';
@@ -582,6 +591,18 @@ export async function buildApp({
         ...(budgetMonitor ? { budgetHold: (project: Project) => budgetMonitor.holdMessage(project) } : {}),
       })
     : undefined;
+  // The credential of a generic remote for a node-side merge (task 333): like session secrets, only over TLS/loopback.
+  const mergeCredentials = (repo: Repo, nodeId: string): { username: string; password: string } | null => {
+    if (!repo.credential || !secretVault) return null;
+    if (nodeService && !nodeService.channelSecure(nodeId) && env.nodeSecretsInsecure !== true) {
+      throw new HttpError(
+        403,
+        'forbidden',
+        'repo credentials are only sent to nodes over TLS or loopback (or set VIBEM_NODE_SECRETS_INSECURE=1)',
+      );
+    }
+    return parseCredential(secretVault.reveal(repo.credential));
+  };
   // Runs on nodes (task 268): run.start/run.stop, run.status/run.exit reports, run token in the session env.
   const runDispatcher: NodeRunDispatcher | undefined =
     db && nodeService && runService && tokenService
@@ -597,19 +618,26 @@ export async function buildApp({
           git: gitProvider,
           log: (msg, data) => app.log.warn(data ?? {}, msg),
           ...(bus ? { events: bus } : {}),
-          // Post-run merge into merge_to on the git provider (task 52).
-          ...(gitProvider?.capabilities.merge
-            ? {
-                merges: new MergeService({
-                  repos: db.repos,
-                  git: gitProvider,
-                  tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
-                  prompts: new PromptService({ db, ...(bus ? { events: bus } : {}) }),
-                  log: (msg, data) => app.log.warn(data ?? {}, msg),
-                  ...(bus ? { events: bus } : {}),
-                }),
-              }
-            : {}),
+          // Post-run merge into merge_to on the git provider (task 52) or, for generic remotes, on the run's node
+          // (task 333).
+          merges: new MergeService({
+            repos: db.repos,
+            git: gitProvider,
+            tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
+            prompts: new PromptService({ db, ...(bus ? { events: bus } : {}) }),
+            log: (msg, data) => app.log.warn(data ?? {}, msg),
+            ...(bus ? { events: bus } : {}),
+            nodeMerge: (run, repo, input) =>
+              nodeService.gitMerge(run.node_id ?? '', {
+                project_slug: db.repos.projects.get(run.project_id)?.slug ?? '',
+                repo: runStartRepo(repo),
+                head: input.head,
+                base: input.base,
+                title: input.title,
+                delete_head: input.deleteHead === true,
+                credentials: mergeCredentials(repo, run.node_id ?? ''),
+              }),
+          }),
         })
       : undefined;
   if (runDispatcher && runService && nodeService) {

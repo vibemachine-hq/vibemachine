@@ -33,6 +33,7 @@ import {
   isGeneratedRules,
   RULES_MAX_BYTES,
   RULES_SOURCE,
+  type MergeBranchResult,
   type RuntimeMount,
 } from '@vibem/shared';
 
@@ -172,6 +173,16 @@ interface SessionState {
 }
 
 export const DEAD_PUSH_URL_PREFIX = 'vibem-push-denied://';
+
+/** Branch names the node merges (task 333): git-safe, no option-like or path-escaping names. */
+const SAFE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/;
+/** Author and committer of node-side merge commits. */
+const MERGE_IDENTITY = {
+  GIT_AUTHOR_NAME: 'VibeMachine',
+  GIT_AUTHOR_EMAIL: 'vibemachine@localhost',
+  GIT_COMMITTER_NAME: 'VibeMachine',
+  GIT_COMMITTER_EMAIL: 'vibemachine@localhost',
+};
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
@@ -529,6 +540,85 @@ export class WorkspaceManager {
       if (repo.role === 'reference') continue;
       await this.run(['-C', this.mirrorDir(slug, repo.name), 'branch', '-D', opts.branch]).catch(() => undefined);
     }
+  }
+
+  /**
+   * Node-side merge (task 333) for remotes without a merging provider (generic remotes, SPEC §17.33): fetches the
+   * mirror, then merges `head` into `base` like the provider would — up to date, fast-forward, else a merge commit
+   * built with `git merge-tree` (no worktree) — and pushes `base` without force (a `base` that moved meanwhile is
+   * refused by the remote and reported as an error). A conflict changes nothing; `files` lists what `head` changes.
+   * With `deleteHead` the merged branch is deleted on the remote (best effort).
+   */
+  async mergeBranch(
+    slug: string,
+    repo: WorkspaceRepo,
+    input: { head: string; base: string; title: string; deleteHead?: boolean; credentials?: GitCredentials },
+  ): Promise<MergeBranchResult> {
+    assertSafeName(slug, 'project slug');
+    assertSafeName(repo.name, 'repo name');
+    for (const b of [input.head, input.base]) {
+      if (!SAFE_BRANCH.test(b) || b.includes('..')) throw new GitError(`invalid branch name: ${b}`);
+    }
+    const env = credentialEnv(input.credentials);
+    const mirror = await this.syncMirror(slug, repo, env);
+    const resolve = (b: string) =>
+      this.run(['-C', mirror, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${b}^{commit}`]).then(
+        (out) => out.trim(),
+        () => null,
+      );
+    const head = await resolve(input.head);
+    const base = await resolve(input.base);
+    if (!head || !base) {
+      return { status: 'missing', message: `${repo.name}: branch ${head ? input.base : input.head} does not exist` };
+    }
+    const isAncestor = (a: string, b: string) =>
+      this.run(['-C', mirror, 'merge-base', '--is-ancestor', a, b]).then(
+        () => true,
+        () => false,
+      );
+    const remote = [...this.remoteArgs(repo), ...credentialArgs(input.credentials)];
+    const deleteHead = async () => {
+      if (!input.deleteHead) return;
+      await this.run(['-C', mirror, ...remote, 'push', '--quiet', repo.remote, `:refs/heads/${input.head}`], {
+        env,
+      }).catch(() => undefined);
+    };
+    if (await isAncestor(head, base)) {
+      await deleteHead();
+      return { status: 'up_to_date' };
+    }
+    let sha: string;
+    let status: 'fast_forward' | 'merged';
+    if (await isAncestor(base, head)) {
+      sha = head;
+      status = 'fast_forward';
+    } else {
+      const tree = await this.run(['-C', mirror, 'merge-tree', '--write-tree', '--no-messages', base, head]).then(
+        (out) => out.split('\n')[0]!.trim(),
+        () => null,
+      );
+      if (!tree || !/^[0-9a-f]{40,64}$/.test(tree)) {
+        const mergeBase = (await this.run(['-C', mirror, 'merge-base', base, head]).catch(() => '')).trim();
+        const files = (
+          await this.run(['-C', mirror, 'diff', '--name-only', '-z', mergeBase || base, head]).catch(() => '')
+        )
+          .split('\0')
+          .filter(Boolean);
+        return { status: 'conflict', files };
+      }
+      sha = (
+        await this.run(['-C', mirror, 'commit-tree', tree, '-p', base, '-p', head, '-m', input.title], {
+          env: MERGE_IDENTITY,
+        })
+      ).trim();
+      status = 'merged';
+    }
+    await this.run(['-C', mirror, ...remote, 'push', '--quiet', repo.remote, `${sha}:refs/heads/${input.base}`], {
+      env,
+    });
+    await this.run(['-C', mirror, 'update-ref', `refs/remotes/origin/${input.base}`, sha]).catch(() => undefined);
+    await deleteHead();
+    return { status, sha };
   }
 
   /** Clones the repo bare on first use, else fetches; `refs/remotes/origin/*` track the remote branches. */

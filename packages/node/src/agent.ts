@@ -9,6 +9,7 @@ import {
   MasterToNodeMessage,
   type LogsOpenMessage,
   type FilesRequest,
+  type NodeGitMergeMessage,
   NODE_HEARTBEAT_INTERVAL_MS,
   NODE_INVENTORY_INTERVAL_MS,
   NODE_WS_CLOSE,
@@ -97,6 +98,8 @@ export interface NodeAgentOptions {
   wipeAccounts?: () => Promise<{ removed: string[]; busy: string[] }>;
   /** `files` (protocol 13, task 167): the read-only file browser; without it `unsupported`. */
   files?: (request: FilesRequest) => Promise<object>;
+  /** `git.merge` (protocol 14, task 333): a merge in the node's mirror of a generic remote; without it `unsupported`. */
+  gitMerge?: (msg: NodeGitMergeMessage) => Promise<object>;
   /** `run.monitor` (protocol 6, task 183): a snapshot of what a run is doing; without it `unsupported`. */
   runMonitor?: (runId: string) => Promise<RunMonitorSnapshot>;
   /** `mcp.check` (protocol 6, task 137): starts an MCP server and lists its tools; without it `unsupported`. */
@@ -344,6 +347,11 @@ export class NodeAgent {
       const files = this.opts.files;
       const request = msg.request;
       void this.command(ws, msg.request_id, files && (() => files(request)), 'this node has no file browser');
+      return;
+    }
+    if (msg.type === 'git.merge') {
+      const merge = this.opts.gitMerge;
+      void this.command(ws, msg.request_id, merge && (() => merge(msg)), 'this node cannot merge branches');
       return;
     }
     if (msg.type === 'run.monitor') {

@@ -6,7 +6,7 @@
  * agent-editable `merge-rules` prompt. Merges of one project run one after another. Once `merge_to` contains a
  * conflicting branch (the merge run merged it), the branch is deleted on the provider too (task 300).
  */
-import type { GitProvider, JsonObject, MergeBranchResult, Repo, Run } from '@vibem/shared';
+import type { GitProvider, JsonObject, MergeBranchInput, MergeBranchResult, Repo, Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import type { PromptService } from '../prompts/index.js';
@@ -48,6 +48,11 @@ export interface MergeServiceOptions {
   prompts?: Pick<PromptService, 'list' | 'put'>;
   events?: EventBus;
   log?: (msg: string, data?: Record<string, unknown>) => void;
+  /**
+   * Node-side merge (task 333) for repos with their own credential (generic remotes, SPEC §17.33): merges in the
+   * mirror of the run's node and pushes `base` with the remote credential. Without it those repos are not merged.
+   */
+  nodeMerge?: (run: Run, repo: Repo, input: Omit<MergeBranchInput, 'repo'>) => Promise<MergeBranchResult>;
 }
 
 export class MergeService {
@@ -74,7 +79,10 @@ export class MergeService {
 
   private async merge(run: Run): Promise<RepoMerge[]> {
     const { repos, git } = this.opts;
-    if (!MERGED_OUTCOMES.has(run.status) || !git.capabilities.merge || !git.mergeBranch) return [];
+    if (!MERGED_OUTCOMES.has(run.status)) return [];
+    const mergeBranch = git.capabilities.merge ? git.mergeBranch?.bind(git) : undefined;
+    const nodeMerge = this.opts.nodeMerge;
+    if (!mergeBranch && !nodeMerge) return [];
     const fresh = (repos.runs.get(run.id) as Run | undefined) ?? run;
     const project = repos.projects.get(run.project_id);
     if (!project) return [];
@@ -82,15 +90,17 @@ export class MergeService {
     for (const repo of repos.repos.list(project.id)) {
       const branch = fresh.branches?.[repo.name];
       const commits = (fresh.commits ?? []).filter((c) => c.repo === repo.name);
-      const remote = remoteName(repo);
-      if (!branch || commits.length === 0 || !remote || repo.readonly || repo.role === 'reference') continue;
-      // Generic remotes (own credential, task 332) are not on the provider: node-side merges are task 333.
-      if (repo.credential) continue;
+      if (!branch || commits.length === 0 || repo.readonly || repo.role === 'reference') continue;
+      // Generic remotes (own credential, task 332) merge on the run's node (task 333), the others on the provider.
+      const generic = Boolean(repo.credential);
+      const remote = generic ? null : remoteName(repo);
+      if (generic ? !nodeMerge : !remote || !mergeBranch) continue;
       const keys = fresh.task_ids.map((id) => repos.tasks.get(id)?.key).filter(Boolean);
       const title = `Merge ${branch} into ${repo.merge_to}${keys.length ? ` (${keys.join(', ')})` : ''}`;
       let result: RepoMerge['result'];
       try {
-        result = await git.mergeBranch({ repo: remote, head: branch, base: repo.merge_to, title, deleteHead: true });
+        const input = { head: branch, base: repo.merge_to, title, deleteHead: true };
+        result = generic ? await nodeMerge!(fresh, repo, input) : await mergeBranch!({ repo: remote!, ...input });
       } catch (err) {
         result = { status: 'error', message: err instanceof Error ? err.message : String(err) };
       }
@@ -98,7 +108,11 @@ export class MergeService {
       if (result.status === 'conflict') merge.task = this.conflictTask(fresh, repo, branch, result.files, keys);
       this.publish(fresh, merge);
       out.push(merge);
-      if (result.status === 'fast_forward' || result.status === 'merged' || result.status === 'up_to_date') {
+      // Conflict branch cleanup (task 300) needs the provider; on generic remotes the old branch stays.
+      if (
+        remote &&
+        (result.status === 'fast_forward' || result.status === 'merged' || result.status === 'up_to_date')
+      ) {
         await this.cleanupConflictBranches(fresh, repo, remote, branch);
       }
     }

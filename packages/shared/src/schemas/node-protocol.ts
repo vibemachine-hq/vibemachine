@@ -569,6 +569,25 @@ export const NodeFilesMessage = z.object({
 });
 export type NodeFilesMessage = z.infer<typeof NodeFilesMessage>;
 
+/**
+ * Master → node (protocol 14, task 333): merge `head` into `base` of a repo without a merging provider (a generic
+ * remote, SPEC §17.33) in the node's mirror and push `base`; answered by `command.result` with a `MergeBranchResult`.
+ * `credentials` = the remote's credential (only sent over a secure channel, like session secrets); error codes
+ * `invalid`, `failed`.
+ */
+export const NodeGitMergeMessage = z.object({
+  type: z.literal('git.merge'),
+  request_id: z.string().min(1).max(64),
+  project_slug: z.string().min(1).max(64),
+  repo: RunStartRepo,
+  head: z.string().min(1).max(255),
+  base: z.string().min(1).max(255),
+  title: z.string().max(500),
+  delete_head: z.boolean(),
+  credentials: z.object({ username: z.string().max(255), password: z.string().max(65536) }).nullable(),
+});
+export type NodeGitMergeMessage = z.infer<typeof NodeGitMergeMessage>;
+
 /** Master → node (protocol 12, task 316): a steer message into the running session; `by` names who sent it. */
 export const NodeRunSteerMessage = z.object({
   type: z.literal('run.steer'),
@@ -758,6 +777,7 @@ export const NodeRunAckMessage = z.object({ type: z.literal('run.ack'), run_id: 
 /** Master → node. */
 export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeFilesMessage,
+  NodeGitMergeMessage,
   NodeWelcomeMessage,
   NodeErrorMessage,
   NodeRunAckMessage,

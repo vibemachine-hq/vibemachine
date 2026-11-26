@@ -10,6 +10,8 @@ import type {
   NodeAccountLoginDoneMessage,
   NodeCommandResultMessage,
   FilesRequest,
+  MergeBranchResult,
+  NodeGitMergeMessage,
   NodePackageProfileSpec,
   NodeDiskGcMessage,
   NodeDiskGcRequest,
@@ -164,6 +166,9 @@ export const PACKAGES_PROTOCOL = 11;
 export const RUN_CONTROL_PROTOCOL = 12;
 /** The file browser (task 167). */
 export const FILES_PROTOCOL = 13;
+/** `git.merge` (task 333): node-side merges of generic remotes. */
+export const GIT_MERGE_PROTOCOL = 14;
+export const GIT_MERGE_TIMEOUT_MS = 5 * 60_000;
 export const FILES_TIMEOUT_MS = 60_000;
 /** A kill waits up to its grace period (≤ 120 s) inside the node. */
 export const RUN_CONTROL_TIMEOUT_MS = 150_000;
@@ -661,6 +666,30 @@ export class NodeService {
     if (code === 'forbidden') throw new HttpError(403, 'forbidden', message);
     if (code === 'unsupported') throw HttpError.conflict(message, { reason: 'node_unsupported' });
     throw new HttpError(502, 'unavailable', message, { reason: code ?? 'failed' });
+  }
+
+  /**
+   * `git.merge` on a node (protocol 14, task 333): the node's `MergeBranchResult`, or an `HttpError` (409 offline /
+   * outdated node, 502 when the node's git failed — the message says why).
+   */
+  async gitMerge(nodeId: string, input: Omit<NodeGitMergeMessage, 'type' | 'request_id'>): Promise<MergeBranchResult> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      GIT_MERGE_PROTOCOL,
+      'node-side merges',
+      GIT_MERGE_TIMEOUT_MS,
+      (request_id) => ({ type: 'git.merge', request_id, ...input }),
+    );
+    if (!res.ok) {
+      throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not merge', {
+        reason: res.error?.code ?? 'failed',
+      });
+    }
+    const r = (res.result ?? {}) as MergeBranchResult;
+    if (!['fast_forward', 'merged', 'up_to_date', 'conflict', 'missing'].includes(r.status)) {
+      throw new HttpError(502, 'unavailable', 'the node sent an invalid merge result');
+    }
+    return r;
   }
 
   /** `run.monitor` on the run's node (protocol 6, task 183). */

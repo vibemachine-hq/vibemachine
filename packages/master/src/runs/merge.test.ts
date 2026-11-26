@@ -1,6 +1,6 @@
 // Post-run merge (SPEC §6.5, task 52): merged branches, conflicts → one merge task + agent-editable merge rules,
 // skipped repos and outcomes, and the merge run's prompt.
-import type { Run, WorkMode } from '@vibem/shared';
+import type { MergeBranchResult, Repo, Run, WorkMode } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -161,5 +161,73 @@ describe('MergeService (task 52)', () => {
     expect(m!.result).toEqual({ status: 'error', message: 'Gitea unreachable' });
     expect(mdb.repos.events.list({ type: 'run.merge_failed' })).toHaveLength(1);
     expect(git.calls.filter((c) => c.startsWith('mergeBranch'))).toHaveLength(1);
+  });
+});
+
+describe('MergeService node-side merges of generic remotes (task 333)', () => {
+  it('repos with their own credential merge on the run node; conflicts file a merge task; no node merger → skipped', async () => {
+    const gen = mdb.repos.repos.create({
+      project_id: projectId,
+      name: 'gen',
+      remote: 'https://github.com/o/gen.git',
+      credential: 'GH',
+    });
+    const calls: { run: string; repo: string; head: string; base: string; deleteHead?: boolean }[] = [];
+    let outcome: MergeBranchResult = { status: 'merged', sha: 'm1' };
+    const withNode = new MergeService({
+      repos: mdb.repos,
+      git,
+      tasks: new TaskService({ db: mdb, events }),
+      prompts,
+      events,
+      nodeMerge: (run: Run, repo: Repo, input) => {
+        calls.push({ run: run.id, repo: repo.name, ...input });
+        return Promise.resolve(outcome);
+      },
+    });
+    const run = endedRun('succeeded', ['workspace', 'gen']);
+    const res = await withNode.afterRun(run);
+    expect(res.map((m) => [m.repo, m.result.status])).toEqual([
+      ['workspace', 'merged'],
+      ['gen', 'merged'],
+    ]);
+    // The provider never sees the generic repo; the node gets it with the run branch.
+    expect(git.merges.map((m) => m.repo)).toEqual(['p-workspace']);
+    expect(calls).toEqual([
+      {
+        run: run.id,
+        repo: 'gen',
+        head: `vibem/run-${run.id}`,
+        base: gen.merge_to,
+        title: expect.any(String),
+        deleteHead: true,
+      },
+    ]);
+
+    outcome = { status: 'conflict', files: ['x.ts'] };
+    const second = endedRun('succeeded', ['gen']);
+    const [m] = await withNode.afterRun(second);
+    expect(m).toMatchObject({
+      repo: 'gen',
+      result: { status: 'conflict' },
+      task: expect.stringMatching(/^P-\d+$/) as string,
+    });
+    expect(mdb.repos.tasks.list(projectId).find((t) => t.type === 'merge')?.title).toBe(
+      `Merge vibem/run-${second.id} into main (gen)`,
+    );
+
+    // A node failure is a merge_failed event, not a thrown merge.
+    const failing = new MergeService({
+      repos: mdb.repos,
+      git,
+      tasks: new TaskService({ db: mdb, events }),
+      events,
+      nodeMerge: () => Promise.reject(new Error('node offline')),
+    });
+    const [f] = await failing.afterRun(endedRun('succeeded', ['gen']));
+    expect(f?.result).toEqual({ status: 'error', message: 'node offline' });
+
+    // Without a node merger (the default service) generic repos are left alone.
+    expect(await merges.afterRun(endedRun('succeeded', ['gen']))).toEqual([]);
   });
 });

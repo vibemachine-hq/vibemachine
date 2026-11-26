@@ -455,6 +455,100 @@ describe('generic remotes with their own credential (task 332)', () => {
   });
 });
 
+describe('node-side merges (task 333)', () => {
+  /** Commits `files` on `branch` of the bare remote, starting from `from` (default: the branch itself or main). */
+  function commitOn(bare: string, branch: string, files: Record<string, string>, from = branch, msg = 'change') {
+    const work = join(remotes, `w-${Math.random().toString(36).slice(2)}`);
+    execFileSync('git', ['clone', '--quiet', bare, work]);
+    git(work, 'checkout', '--quiet', '-B', branch, `origin/${from}`);
+    for (const [f, c] of Object.entries(files))
+      execFileSync('sh', ['-c', 'printf %s "$2" > "$1"', 'sh', join(work, f), c]);
+    git(work, 'add', '-A');
+    git(work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', msg);
+    git(work, 'push', '--quiet', 'origin', `${branch}:${branch}`);
+    return git(work, 'rev-parse', 'HEAD');
+  }
+  const head = (bare: string, ref: string) => git(bare, 'rev-parse', ref);
+  const branches = (bare: string) => git(bare, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/').split('\n');
+
+  it('fast-forwards, merges with a merge commit, reports conflicts, up to date and missing branches', async () => {
+    const bare = remote('m', { 'a.txt': 'a\n', 'b.txt': 'b\n' });
+    const r = repo({ name: 'code', remote: bare });
+    const ff = commitOn(bare, 'vibem/run-1', { 'a.txt': 'a1\n' }, 'main');
+    expect(
+      await wm.mergeBranch('p', r, { head: 'vibem/run-1', base: 'main', title: 'Merge 1', deleteHead: true }),
+    ).toEqual({
+      status: 'fast_forward',
+      sha: ff,
+    });
+    expect(head(bare, 'main')).toBe(ff);
+    expect(branches(bare)).toEqual(['main']);
+
+    // Diverged without conflicts → merge commit by VibeMachine with both parents.
+    const side = commitOn(bare, 'vibem/run-2', { 'b.txt': 'b2\n' }, 'main');
+    const moved = commitOn(bare, 'main', { 'c.txt': 'c\n' });
+    const merged = await wm.mergeBranch('p', r, { head: 'vibem/run-2', base: 'main', title: 'Merge run 2' });
+    expect(merged.status).toBe('merged');
+    const sha = (merged as { sha: string }).sha;
+    expect(head(bare, 'main')).toBe(sha);
+    expect(git(bare, 'log', '-1', '--format=%P|%s|%an', sha)).toBe(`${moved} ${side}|Merge run 2|VibeMachine`);
+    expect(git(bare, 'show', `${sha}:b.txt`)).toBe('b2');
+    expect(branches(bare)).toContain('vibem/run-2'); // no deleteHead
+
+    // Already contained.
+    expect(await wm.mergeBranch('p', r, { head: 'vibem/run-2', base: 'main', title: 'x', deleteHead: true })).toEqual({
+      status: 'up_to_date',
+    });
+    expect(branches(bare)).toEqual(['main']);
+
+    // Conflict: main unchanged, files = what the branch changes.
+    commitOn(bare, 'vibem/run-3', { 'a.txt': 'run3\n', 'd.txt': 'd\n' }, 'main');
+    const before = head(bare, 'main');
+    commitOn(bare, 'main', { 'a.txt': 'main\n' });
+    const mainNow = head(bare, 'main');
+    expect(before).not.toBe(mainNow);
+    const conflict = await wm.mergeBranch('p', r, { head: 'vibem/run-3', base: 'main', title: 'x', deleteHead: true });
+    expect(conflict).toEqual({ status: 'conflict', files: ['a.txt', 'd.txt'] });
+    expect(head(bare, 'main')).toBe(mainNow);
+    expect(branches(bare)).toContain('vibem/run-3');
+
+    expect(await wm.mergeBranch('p', r, { head: 'nope', base: 'main', title: 'x' })).toMatchObject({
+      status: 'missing',
+    });
+    await expect(wm.mergeBranch('p', r, { head: '--upload-pack=x', base: 'main', title: 'x' })).rejects.toThrow(
+      /invalid branch/,
+    );
+  });
+
+  it('merges and pushes over smart HTTP with the remote credential', async () => {
+    const bare = remote('hm', { 'a.txt': 'a\n' });
+    const ff = commitOn(bare, 'vibem/run-9', { 'a.txt': 'a9\n' }, 'main');
+    let server: HttpGitServer | undefined;
+    await listenOnTestPort(async (port) => {
+      server = await startHttpGit(remotes, port, { username: 'bot', password: 'merge-333' });
+    });
+    try {
+      const http = new WorkspaceManager(join(tmp, 'http-merge'), undefined, { protocols: ['http'] });
+      const r = repo({ name: 'code', remote: `${server!.url}/hm.git` });
+      const credentials = { username: 'bot', token: 'merge-333', origin: server!.url };
+      await expect(http.mergeBranch('p', r, { head: 'vibem/run-9', base: 'main', title: 'x' })).rejects.toThrow();
+      expect(
+        await http.mergeBranch('p', r, {
+          head: 'vibem/run-9',
+          base: 'main',
+          title: 'x',
+          deleteHead: true,
+          credentials,
+        }),
+      ).toEqual({ status: 'fast_forward', sha: ff });
+      expect(head(bare, 'main')).toBe(ff);
+      expect(branches(bare)).toEqual(['main']);
+    } finally {
+      await server?.close();
+    }
+  });
+});
+
 describe('rule files (task 45)', () => {
   const prepare = (remoteUrl: string, id: string) =>
     wm.prepare({
