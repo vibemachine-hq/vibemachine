@@ -33,6 +33,11 @@ export interface TaskServiceOptions {
   requirementsSatisfiable?: (task: Task, context: { runId?: string }) => boolean;
   /** Called after a task of a milestone changed (status, membership, delete): recompute its derived status. */
   milestoneTouched?: (milestoneId: string, actor: string) => void;
+  /**
+   * The project's effective `require_test_verification` (SPEC §4.3, task 51; default true). Off: `review` applies the
+   * verification at once — `done`, or `verified` + approval inbox item with `owner_review`.
+   */
+  requireTestVerification?: (projectId: string) => boolean;
 }
 
 /** Work modes for next-task selection. */
@@ -544,6 +549,10 @@ export class TaskService {
           waiting_on: null,
         });
       case 'review':
+        if (this.opts.requireTestVerification?.(task.project_id) === false) {
+          const why = 'Test verification is off for this project (require_test_verification: false).';
+          return this.applyAction(task, 'verify', who, now, created, note ? `${note}\n\n${why}` : why);
+        }
         return repos.tasks.update(task.id, { status: 'review' });
       case 'verify': {
         if (!task.owner_review) return repos.tasks.update(task.id, { status: 'done', done_at: now });

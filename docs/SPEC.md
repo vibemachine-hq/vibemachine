@@ -244,7 +244,9 @@ handoff (text, latest), assumptions[] (text, to review), created_by, created_at,
 `verified` (test passed, only when `owner_review`) → `done`. Side states: `blocked` (needs owner; always has an open
 inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `cancelled`.
 - Dev runs never set `done`; a test run verifies acceptance → `done` (or `verified` + approval inbox item), or back to
-  `ready` with a rejection note and `attempts+1`. Projects may switch this off (`require_test_verification: false`).
+  `ready` with a rejection note and `attempts+1`. Projects may switch this off (`require_test_verification: false`):
+  then a dev run's `review` applies the verification at once — `done`, or `verified` + approval with `owner_review`
+  (task 51).
 - `attempts >= max_attempts` → `blocked` + inbox item with the diagnosis.
 - Links: task ↔ runs, task ↔ commits (per repo), task ↔ inbox items, task ↔ memory entries.
 - **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done`, requirements satisfiable on the

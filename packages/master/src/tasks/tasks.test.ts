@@ -213,6 +213,28 @@ describe('task status machine (task 19)', () => {
     expect((await act(t.key, 'done')).body.status).toBe('done');
   });
 
+  it('require_test_verification: false — a dev run’s review completes the task (owner_review still asks) (task 51)', async () => {
+    mdb.repos.projects.update(project.id, { config_overrides: { require_test_verification: false } } as never);
+    const dev = runToken('dev');
+    const plain = await add({ title: 'No test run needed' });
+    await act(plain.key, 'start', dev);
+    expect((await act(plain.key, 'review', dev, 'tests pass')).body).toMatchObject({
+      status: 'done',
+      done_at: expect.any(String),
+    });
+    const reviewed = await add({ title: 'Owner looks', owner_review: true });
+    await act(reviewed.key, 'start', dev);
+    expect((await act(reviewed.key, 'review', dev)).body.status).toBe('verified');
+    const [item] = mdb.repos.inbox.list({ project_id: project.id, status: 'open' }) as InboxItem[];
+    expect(item).toMatchObject({ type: 'approval', task_ids: [reviewed.id] });
+    expect(item!.context).toMatch(/require_test_verification: false/);
+    // On by default: review stays review until a test run verifies.
+    mdb.repos.projects.update(project.id, { config_overrides: {} } as never);
+    const t = await add({ title: 'Needs a test run' });
+    await act(t.key, 'start', dev);
+    expect((await act(t.key, 'review', dev)).body.status).toBe('review');
+  });
+
   it('reject → ready with attempts+1 and the note as handoff; max_attempts → blocked + inbox item', async () => {
     const t = await add({ title: 'Flaky', max_attempts: 2 });
     const dev = runToken('dev');

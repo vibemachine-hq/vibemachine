@@ -4,6 +4,8 @@ import {
   PROTOCOL_VERSION,
   VERSION,
   buildOpenApi,
+  resolveConfig,
+  type ConfigOverrides,
   parseQueryString,
   type Health,
   type OpenApiDocument,
@@ -603,6 +605,14 @@ export async function buildApp({
           db,
           ...(bus ? { events: bus } : {}),
           milestoneTouched: (id, actor) => milestones.refresh(id, actor),
+          // Effective per project (task 51): off lets a dev run's review complete the task without a test run.
+          requireTestVerification: (projectId) => {
+            const project = db.repos.projects.get(projectId);
+            return resolveConfig({
+              global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+              project: (project?.config_overrides ?? {}) as ConfigOverrides,
+            }).config.require_test_verification;
+          },
         });
         registerMilestoneRoutes(api, { repos: db.repos }, milestones);
         const inbox = new InboxService({
