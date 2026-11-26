@@ -1,0 +1,184 @@
+// Search screen (task 72): query field, type chips, project select, highlighted typed hits with correct links.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { SearchHit } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { PROJECTS_KEY } from '../ui/projects.js';
+import {
+  SEARCH_PAGE_LIMIT,
+  SearchPage,
+  hitHref,
+  parseTypes,
+  searchHref,
+  searchKey,
+  searchTypeTone,
+  splitHighlights,
+  toggleType,
+  type SearchData,
+} from './SearchPage.js';
+
+const P1 = '01JPROJ0000000000000000001';
+
+function hit(over: Partial<SearchHit>): SearchHit {
+  return {
+    type: 'task',
+    id: '01JTASK0000000000000000001',
+    project_id: P1,
+    key: 'SH-12',
+    title: 'Checkout page',
+    status: 'in_progress',
+    snippet: 'Build the **checkout** page with <b>cards</b>',
+    rank: -3.2,
+    ...over,
+  };
+}
+
+const task = hit({});
+const inbox = hit({
+  type: 'inbox',
+  id: '01JITEM0000000000000000001',
+  key: null,
+  title: 'Which payment provider for checkout?',
+  status: 'open',
+  snippet: 'Stripe or **checkout** by Adyen',
+});
+const memory = hit({
+  type: 'memory',
+  id: '01JMEM00000000000000000001',
+  key: null,
+  title: 'Checkout decisions',
+  status: 'decision',
+  snippet: '**Checkout** uses SQLite',
+});
+
+function render(path: string, data: SearchData | null, key = searchKey('checkout', [], null, SEARCH_PAGE_LIMIT)) {
+  const client = new QueryClient();
+  client.setQueryData(PROJECTS_KEY, [{ id: P1, slug: 'shop', name: 'Shop' }]);
+  if (data) client.setQueryData(key, data);
+  return renderToString(
+    <QueryClientProvider client={client}>
+      <StaticRouter location={path}>
+        <SearchPage />
+      </StaticRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('search helpers (task 72)', () => {
+  it('splits **…** marks into parts and keeps unclosed markers as text', () => {
+    expect(splitHighlights('a **b** c **d**')).toEqual([
+      { text: 'a ', mark: false },
+      { text: 'b', mark: true },
+      { text: ' c ', mark: false },
+      { text: 'd', mark: true },
+    ]);
+    expect(splitHighlights('**x**')).toEqual([{ text: 'x', mark: true }]);
+    expect(splitHighlights('a **b')).toEqual([{ text: 'a **b', mark: false }]);
+    expect(splitHighlights('')).toEqual([]);
+    expect(splitHighlights('plain')).toEqual([{ text: 'plain', mark: false }]);
+  });
+
+  it('links each hit type to its screen', () => {
+    const slugOf = (id: string) => (id === P1 ? 'shop' : undefined);
+    expect(hitHref(task, slugOf)).toBe(`/projects/shop/board?task=${task.id}`);
+    expect(hitHref(inbox, slugOf)).toBe(`/inbox?item=${inbox.id}`);
+    expect(hitHref(memory, slugOf)).toBe(`/projects/shop/memory?entry=${memory.id}`);
+    // Projects not loaded yet: the id works as the project reference.
+    expect(hitHref(task, () => undefined)).toBe(`/projects/${P1}/board?task=${task.id}`);
+    expect(hitHref({ ...inbox, project_id: null }, slugOf)).toBe(`/inbox?item=${inbox.id}`);
+  });
+
+  it('parses and toggles type filters; all types = no filter', () => {
+    expect(parseTypes('memory,bogus,task,task')).toEqual(['task', 'memory']);
+    expect(parseTypes(null)).toEqual([]);
+    expect(toggleType([], 'inbox')).toEqual(['inbox']);
+    expect(toggleType(['inbox'], 'inbox')).toEqual([]);
+    expect(toggleType(['memory', 'inbox'], 'task')).toEqual([]);
+    expect(toggleType(['memory'], 'task')).toEqual(['task', 'memory']);
+  });
+
+  it('query keys start with search and normalise the type order; hrefs and tones', () => {
+    expect(searchKey('x', ['memory', 'task'], null, 50)).toEqual(['search', 'list', 'x', 'memory,task', 'all', 50]);
+    expect(searchKey('x', ['task', 'memory'], P1, 5)[3]).toBe('memory,task');
+    expect(searchKey('x', [], P1, 5)).toEqual(['search', 'list', 'x', 'all', P1, 5]);
+    expect(searchHref(' a b ')).toBe('/search?q=a+b');
+    expect(searchHref('', ['task'], P1)).toBe(`/search?types=task&project=${P1}`);
+    expect(searchHref('')).toBe('/search');
+    expect(searchTypeTone('task')).toBe('blue');
+    expect(searchTypeTone('inbox')).toBe('ac');
+    expect(searchTypeTone('memory')).toBe('teal');
+  });
+});
+
+describe('search screen (task 72)', () => {
+  it('renders typed hits with highlights, escaped text, meta and links', () => {
+    const html = render('/search?q=checkout', { items: [task, inbox, memory], ms: 12 });
+    expect(html).toContain('Checkout page');
+    expect(html).toContain('SH-12');
+    expect(html).toContain('Shop');
+    expect(html).toContain('in progress');
+    expect(html).toMatch(/<mark[^>]*color-mix\(in srgb, var\(--ac\) 28%, transparent\)[^>]*>checkout<\/mark>/);
+    expect(html).toContain('&lt;b&gt;cards&lt;/b&gt;');
+    expect(html).not.toContain('<b>cards</b>');
+    expect(html).toContain(`href="/projects/shop/board?task=${task.id}"`);
+    expect(html).toContain(`href="/inbox?item=${inbox.id}"`);
+    expect(html).toContain(`href="/projects/shop/memory?entry=${memory.id}"`);
+    expect(html).toMatch(/>3<\/span> results/);
+    expect(html).toContain('12 ms');
+    expect(html).toContain('value="checkout"');
+  });
+
+  it('type chips with counts and the project select', () => {
+    const html = render('/search?q=checkout', { items: [task, inbox, memory], ms: 3 });
+    expect(html).toMatch(/aria-pressed="true"[^>]*>All</);
+    for (const s of ['Tasks', 'Inbox', 'Memory', 'All projects']) expect(html).toContain(s);
+    expect(html).toContain(`<option value="${P1}">Shop</option>`);
+    expect(html).toMatch(/>Tasks<span class="font-mono text-tx3">1<\/span>/);
+  });
+
+  it('filters come from the URL and select the matching query', () => {
+    const key = searchKey('checkout', ['inbox'], P1, SEARCH_PAGE_LIMIT);
+    const html = render(`/search?q=checkout&types=inbox&project=${P1}`, { items: [inbox], ms: 1 }, key);
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Inbox</);
+    expect(html).toContain(`<option value="${P1}" selected="">Shop</option>`);
+    expect(html).toMatch(/>1<\/span> result /);
+  });
+
+  it('empty query, loading and no-results states', () => {
+    expect(render('/search', null)).toContain('Search tasks, inbox and memory');
+    expect(render('/search?q=checkout', null)).toContain('Searching…');
+    const none = render('/search?q=checkout', { items: [], ms: 2 });
+    expect(none).toContain('No results for “checkout”.');
+    const filtered = render(
+      '/search?q=checkout&types=task',
+      { items: [], ms: 2 },
+      searchKey('checkout', ['task'], null, SEARCH_PAGE_LIMIT),
+    );
+    expect(filtered).toContain('with these filters');
+    expect(filtered).toContain('Clear filters');
+  });
+
+  it('shows the error state with a retry', () => {
+    // A failed query is shown as failed (not re-fetched on mount) when the client does not retry on mount.
+    const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+    const key = searchKey('boom', [], null, SEARCH_PAGE_LIMIT);
+    client
+      .getQueryCache()
+      .build(client, { queryKey: key })
+      .setState({
+        status: 'error',
+        error: new Error('master down'),
+        fetchStatus: 'idle',
+      });
+    const html = renderToString(
+      <QueryClientProvider client={client}>
+        <StaticRouter location="/search?q=boom">
+          <SearchPage />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('Search failed: master down');
+    expect(html).toContain('Retry');
+  });
+});

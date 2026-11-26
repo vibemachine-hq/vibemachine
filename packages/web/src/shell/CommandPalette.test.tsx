@@ -1,0 +1,145 @@
+// Command palette (task 72): jump targets, top search hits, keyboard model, dialog/listbox semantics.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { SearchHit } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { PROJECTS_KEY } from '../ui/projects.js';
+import {
+  CommandPalette,
+  PALETTE_HITS,
+  jumpTargets,
+  moveActive,
+  paletteOptions,
+  paletteSearchKey,
+  rankJumps,
+} from './CommandPalette.js';
+import { NAV } from './nav.js';
+
+const P1 = '01JPROJ0000000000000000001';
+const P2 = '01JPROJ0000000000000000002';
+const projects = [
+  { id: P1, slug: 'shop', name: 'Shop' },
+  { id: P2, slug: 'sync-music', name: 'SyncMusic' },
+];
+
+function hit(i: number, over: Partial<SearchHit> = {}): SearchHit {
+  return {
+    type: 'task',
+    id: `01JTASK000000000000000000${i}`,
+    project_id: P1,
+    key: `SH-${i}`,
+    title: `Settings task ${i}`,
+    status: 'ready',
+    snippet: `the **settings** <i>${i}</i>`,
+    rank: -i,
+    ...over,
+  };
+}
+
+function render(open: boolean, initialQuery = '', hits: SearchHit[] | null = null) {
+  const client = new QueryClient();
+  client.setQueryData(PROJECTS_KEY, projects);
+  if (hits) client.setQueryData(paletteSearchKey(initialQuery), hits);
+  return renderToString(
+    <QueryClientProvider client={client}>
+      <StaticRouter location="/">
+        <CommandPalette open={open} onClose={() => undefined} initialQuery={initialQuery} />
+      </StaticRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('palette helpers (task 72)', () => {
+  const targets = jumpTargets(projects);
+
+  it('jump targets are the nav sections then the projects', () => {
+    expect(targets).toHaveLength(NAV.length + 2);
+    expect(targets[0]).toMatchObject({ id: 'nav:/', label: 'Dashboard', href: '/', kind: 'nav' });
+    expect(targets.at(-1)).toMatchObject({ label: 'SyncMusic', href: '/projects/sync-music', kind: 'project' });
+  });
+
+  it('ranks prefix, then word start, then substring, then slug; empty query = nav only', () => {
+    expect(rankJumps(targets, '').map((t) => t.label)).toEqual(NAV.slice(0, 8).map((n) => n.label));
+    expect(rankJumps(targets, 'S').map((t) => t.label)).toEqual([
+      'Settings',
+      'Shop',
+      'SyncMusic',
+      'Dashboard',
+      'Projects',
+      'Nodes',
+      'Accounts',
+      'Jobs',
+    ]);
+    expect(rankJumps(targets, 'contr').map((t) => t.label)).toEqual(['Global controller']);
+    expect(rankJumps(targets, 'sync-mu').map((t) => t.label)).toEqual(['SyncMusic']);
+    expect(rankJumps(targets, 'zzz')).toEqual([]);
+    expect(rankJumps(targets, 's', 2)).toHaveLength(2);
+  });
+
+  it('options: jumps, at most five hits, then "All results"', () => {
+    const hits = [1, 2, 3, 4, 5, 6].map((i) => hit(i));
+    const opts = paletteOptions(rankJumps(targets, 'set'), hits, ' set ', () => 'shop');
+    expect(opts.map((o) => o.kind)).toEqual(['jump', 'hit', 'hit', 'hit', 'hit', 'hit', 'all']);
+    expect(opts.filter((o) => o.kind === 'hit')).toHaveLength(PALETTE_HITS);
+    expect(opts[1]?.href).toBe(`/projects/shop/board?task=${hits[0]?.id}`);
+    expect(opts.at(-1)?.href).toBe('/search?q=set');
+    expect(paletteOptions([], [], '  ', () => undefined)).toEqual([]);
+  });
+
+  it('arrow keys wrap around', () => {
+    expect(moveActive(0, 1, 3)).toBe(1);
+    expect(moveActive(2, 1, 3)).toBe(0);
+    expect(moveActive(0, -1, 3)).toBe(2);
+    expect(moveActive(-1, 1, 3)).toBe(0);
+    expect(moveActive(-1, -1, 3)).toBe(2);
+    expect(moveActive(0, 1, 0)).toBe(-1);
+  });
+
+  it('palette query keys start with search', () => {
+    expect(paletteSearchKey('x')[0]).toBe('search');
+  });
+});
+
+describe('command palette (task 72)', () => {
+  it('renders nothing while closed', () => {
+    expect(render(false)).toBe('');
+  });
+
+  it('is a modal dialog over the scrim with a combobox, listbox and footer hints', () => {
+    const html = render(true);
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
+    expect(html).toContain('background:var(--scrim)');
+    expect(html).toContain('role="combobox"');
+    expect(html).toContain('role="listbox"');
+    expect(html).toMatch(/aria-activedescendant="[^"]+-opt-0"/);
+    expect(html).toContain('Jump to');
+    expect(html).not.toContain('Search results');
+    for (const n of NAV.slice(0, 8)) expect(html).toContain(n.label);
+    expect(html).toMatch(/role="option" aria-selected="true"[^>]*>.*?Dashboard/);
+    expect((html.match(/aria-selected="true"/g) ?? []).length).toBe(1);
+    for (const s of ['navigate', 'open', 'close', 'Esc']) expect(html).toContain(s);
+    // Phone: full width near the top.
+    expect(html).toContain('max-md:w-full');
+    expect(html).toContain('max-md:pt-2');
+  });
+
+  it('shows matching jumps, search hits (escaped, highlighted) and the all-results option', () => {
+    const html = render(true, 'settings', [hit(1), hit(2, { type: 'inbox', key: null, title: 'Settings question' })]);
+    expect(html).toContain('Search results');
+    expect(html).toContain('Settings task 1');
+    expect(html).toContain('Settings question');
+    expect(html).toContain('>settings</mark>');
+    expect(html).toContain('&lt;i&gt;1&lt;/i&gt;');
+    expect(html).toContain('All results for');
+    expect(html).toContain('“settings”');
+    expect((html.match(/role="option"/g) ?? []).length).toBe(4); // Settings, 2 hits, all results
+  });
+
+  it('says when the search found nothing', () => {
+    const html = render(true, 'zzz', []);
+    expect(html).toContain('No matching tasks, inbox items or memory.');
+    expect(html).toContain('All results for');
+  });
+});
