@@ -13,8 +13,8 @@ import { api, errorMessage } from '../../lib/api.js';
 import { GLOBAL_CONFIG_SECTIONS, rowsOf, sectionRows } from '../../ui/config.js';
 import { ConfigSaveBar, ConfigSectionPanel, SettingsSubNav, useConfigEditing } from '../../ui/ConfigEditor.js';
 import { DangerSwitches } from '../../ui/DangerSwitches.js';
-import { copyText } from '../../ui/clipboard.js';
-import { ago } from '../../ui/format.js';
+import { useCopied } from '../../ui/clipboard.js';
+import { ago, fullTime } from '../../ui/format.js';
 import { useProjects } from '../../ui/projects.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
@@ -204,7 +204,10 @@ function Secrets() {
                     <Pill tone="tx3">by name only</Pill>
                   </span>
                 )}
-                <span className="text-[12px] text-tx3" title={s.updated_at}>{`set ${ago(s.updated_at)}`}</span>
+                <span
+                  className="text-[12px] text-tx3"
+                  title={fullTime(s.updated_at)}
+                >{`set ${ago(s.updated_at)}`}</span>
                 {s.name.startsWith(DEPLOY_KEY_PREFIX) ? null : (
                   <Button kind="danger" label={`Delete ${s.name}`} onClick={() => setRemoving(s.name)}>
                     <Trash2 size={14} aria-hidden="true" />
@@ -310,7 +313,7 @@ function Tokens() {
   const [expiry, setExpiry] = useState<(typeof EXPIRY)[number]['key']>('never');
   const [created, setCreated] = useState<ApiTokenCreated | null>(null);
   const [revoking, setRevoking] = useState<ApiToken | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, copy, resetCopied] = useCopied();
   const create = useMutation({
     mutationFn: () => {
       const days = EXPIRY.find((e) => e.key === expiry)?.days ?? null;
@@ -324,7 +327,7 @@ function Tokens() {
     },
     onSuccess: (t) => {
       setCreated(t);
-      setCopied(false);
+      resetCopied();
       setName('');
       void qc.invalidateQueries({ queryKey: ['tokens'] });
     },
@@ -360,10 +363,7 @@ function Tokens() {
                 onFocus={(e) => e.currentTarget.select()}
                 className="h-9 min-w-0 flex-1 rounded-md border border-bd bg-bg px-2.5 font-mono text-[12px] max-md:h-11"
               />
-              <Button
-                label="Copy token"
-                onClick={() => void copyText(created.secret, 'new-token-secret').then(setCopied)}
-              >
+              <Button label="Copy token" onClick={() => copy(created.secret, 'new-token-secret')}>
                 <Copy size={14} aria-hidden="true" />
                 {copied ? 'Copied' : 'Copy'}
               </Button>

@@ -17,6 +17,25 @@ export function clock(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+/** Full local date and time for tooltips, e.g. `26 Nov 2026, 21:04` (never a raw ISO string, task 347). */
+export function fullTime(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+/** `1 tool`, `3 tools` — count with a singular or plural noun (`plural` defaults to noun + "s"). */
+export function plural(n: number, noun: string, pluralNoun = `${noun}s`): string {
+  return `${n} ${n === 1 ? noun : pluralNoun}`;
+}
+
 /** Day heading for grouped lists: Today, Yesterday, else `Mon 24 Nov`. */
 export function dayLabel(iso: string, now = Date.now()): string {
   const d = new Date(iso);

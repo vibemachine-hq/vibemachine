@@ -9,7 +9,7 @@ import type { DeployKey, Project, Repo, Secret } from '@vibem/shared';
 import { Copy, KeyRound, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
-import { copyText } from '../../ui/clipboard.js';
+import { useCopied } from '../../ui/clipboard.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
@@ -399,7 +399,7 @@ function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolea
   const qc = useQueryClient();
   const [show, setShow] = useState(usesSsh);
   const [rotating, setRotating] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, copy, resetCopied] = useCopied();
   const key = useQuery({
     queryKey: deployKeyKey(project.id),
     queryFn: () => api.ops.getDeployKey({ params: { id: project.id } }) as Promise<DeployKey>,
@@ -410,6 +410,7 @@ function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolea
     onSuccess: (k) => {
       qc.setQueryData(deployKeyKey(project.id), k);
       setRotating(false);
+      resetCopied();
     },
   });
   return (
@@ -445,10 +446,7 @@ function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolea
                 onFocus={(e) => e.currentTarget.select()}
                 className={`${input} font-mono text-[12px]`}
               />
-              <Button
-                label="Copy public key"
-                onClick={() => void copyText(key.data.public_key, 'deploy-public-key').then(setCopied)}
-              >
+              <Button label="Copy public key" onClick={() => copy(key.data.public_key, 'deploy-public-key')}>
                 <Copy size={14} aria-hidden="true" />
                 {copied ? 'Copied' : 'Copy'}
               </Button>

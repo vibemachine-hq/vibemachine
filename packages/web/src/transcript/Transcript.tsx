@@ -19,7 +19,7 @@ import {
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { useEventListener } from '../lib/events.js';
-import { ago, clock, tokens, usd } from '../ui/format.js';
+import { ago, clock, plural, tokens, usd } from '../ui/format.js';
 import { Chip, Pill, SCROLL_FADE } from '../ui/kit.js';
 import { looksLikeDiff, parseUnified, type DiffFile } from './diff.js';
 import { CodeLine, langOf } from './highlight.js';
@@ -206,7 +206,7 @@ export function TranscriptView({
             </span>
           ) : null}
           {/* Same counts as the filter chips, so "Messages 2" never sits beside "1 msg" (task 342). */}
-          <span>{`${counts.messages} msg · ${counts.tools} tools`}</span>
+          <span>{`${counts.messages} msg · ${plural(counts.tools, 'tool')}`}</span>
           <span title="input / output tokens (cache read + write)">
             {`${tokens(stats.input)} in · ${tokens(stats.output)} out · ${tokens(stats.cache)} cache`}
           </span>

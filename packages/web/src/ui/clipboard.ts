@@ -1,3 +1,5 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
 /**
  * Copies text: the Clipboard API where available (secure origins only), else the legacy copy command on the given
  * field (selected first) or on a temporary off-screen textarea — plain-HTTP LAN origins have no `navigator.clipboard`.
@@ -29,4 +31,29 @@ export async function copyText(text: string, fieldId?: string): Promise<boolean>
   } finally {
     tmp.remove();
   }
+}
+
+/**
+ * "Copied" feedback that resets by itself after `ms` (task 347): `[copied, copy, reset]` — `copy(text, fieldId?)`
+ * copies and flags success; call `reset()` when the copied content changes (e.g. after a key rotation).
+ */
+export function useCopied(ms = 2000): [boolean, (text: string, fieldId?: string) => void, () => void] {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const reset = useCallback(() => {
+    clearTimeout(timer.current);
+    setCopied(false);
+  }, []);
+  const copy = useCallback(
+    (text: string, fieldId?: string) => {
+      void copyText(text, fieldId).then((ok) => {
+        clearTimeout(timer.current);
+        setCopied(ok);
+        if (ok) timer.current = setTimeout(() => setCopied(false), ms);
+      });
+    },
+    [ms],
+  );
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return [copied, copy, reset];
 }

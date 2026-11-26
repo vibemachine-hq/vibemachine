@@ -10,7 +10,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Markdown } from '../../transcript/markdown.js';
 import { api, errorMessage } from '../../lib/api.js';
-import { ago } from '../../ui/format.js';
+import { ago, fullTime } from '../../ui/format.js';
 import { ModePill, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Button, Dialog, Field, Tag } from '../controls.js';
@@ -218,7 +218,7 @@ function DrawerBody({
           </Field>
         ) : null}
         <Field label="Created">
-          <span title={task.created_at}>{`${ago(task.created_at)} by ${task.created_by}`}</span>
+          <span title={fullTime(task.created_at)}>{`${ago(task.created_at)} by ${task.created_by}`}</span>
         </Field>
         <Field label="Updated">{ago(task.updated_at)}</Field>
         {task.started_at ? <Field label="Started">{ago(task.started_at)}</Field> : null}

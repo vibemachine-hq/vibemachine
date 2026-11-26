@@ -7,7 +7,7 @@ import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-q
 import type { Account, Node, Project, Run } from '@vibem/shared';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { ago, tokens, usd } from '../../ui/format.js';
+import { ago, fullTime, tokens, usd } from '../../ui/format.js';
 import { Card, EmptyState, ModePill, Note, StatusPill } from '../../ui/kit.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { Button, Segmented } from '../controls.js';
@@ -189,7 +189,7 @@ function RunRow({ run, href, names }: { run: Run; href: string; names: RunNames 
       </td>
       <td className="max-w-[220px] truncate px-2 py-2 text-tx2">{`${names.node(run.node_id)} · ${names.account(run.account_id)}`}</td>
       <td className="max-w-[200px] truncate px-2 py-2 font-mono text-[12px] text-tx2">{`${run.model} · ${run.effort}`}</td>
-      <td className="px-2 py-2 whitespace-nowrap text-tx2" title={run.started_at ?? run.created_at}>
+      <td className="px-2 py-2 whitespace-nowrap text-tx2" title={fullTime(run.started_at ?? run.created_at)}>
         {run.started_at ? ago(run.started_at) : `queued ${ago(run.created_at)}`}
       </td>
       <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2">{runDuration(run) ?? '–'}</td>

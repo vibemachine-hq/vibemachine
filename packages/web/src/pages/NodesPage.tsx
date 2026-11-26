@@ -14,7 +14,7 @@ import { useState, type ReactNode } from 'react';
 import { Link, Route, Routes, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
-import { ago } from '../ui/format.js';
+import { ago, plural } from '../ui/format.js';
 import {
   Card,
   CardHeader,
@@ -530,7 +530,7 @@ function NodeHeader({ node: n }: { node: Node }) {
             </>
           }
         >
-          The node takes no new runs; its {activeRuns(n)} active run(s) finish first.
+          The node takes no new runs; its {plural(activeRuns(n), 'active run')} finish first.
           {action.error ? <p className="mt-2 text-red">{errorMessage(action.error)}</p> : null}
         </Dialog>
       )}

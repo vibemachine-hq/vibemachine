@@ -9,7 +9,7 @@ import { ChevronDown, Pause, Pencil, Play } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
-import { EmptyState, Note, StatusPill } from '../ui/kit.js';
+import { EmptyState, Note, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { useDocumentTitle } from '../shell/Shell.js';
 import { BoardPage } from './board/BoardPage.js';
@@ -71,7 +71,7 @@ export function ProjectPage() {
       <ProjectHeader project={project} />
       <nav
         aria-label="Project sections"
-        className="-mx-6 flex gap-1 overflow-x-auto border-b border-bd px-6 max-md:-mx-3 max-md:px-3"
+        className={`-mx-6 flex gap-1 overflow-x-auto border-b border-bd px-6 max-md:-mx-3 max-md:px-3 ${SCROLL_FADE}`}
       >
         {PROJECT_TABS.map((t) => (
           <NavLink

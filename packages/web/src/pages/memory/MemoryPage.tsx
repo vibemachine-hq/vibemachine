@@ -12,7 +12,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { Markdown } from '../../transcript/markdown.js';
-import { ago } from '../../ui/format.js';
+import { ago, fullTime } from '../../ui/format.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { TaskChip } from '../runs/RunPage.js';
@@ -102,13 +102,12 @@ export function MemoryPage({ project }: { project: Project }) {
               {c.label}
             </Chip>
           ))}
-          {/* In the kind row so a wrap never leaves one kind chip alone (task 342). */}
-          <span className="mx-0.5 w-px shrink-0 self-stretch bg-bd" aria-hidden="true" />
+        </div>
+        {/* Superseded is a separate toggle, kept off the kind row so that row fits the column at 1280 (task 347). */}
+        <div className="flex flex-wrap items-center gap-2">
           <Chip active={filter.superseded} onClick={() => set('superseded', filter.superseded ? null : '1')}>
             Superseded
           </Chip>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
           <span className="flex-1" />
           <ExportButton project={project} />
           <Button kind="primary" onClick={() => setCreating({ supersedes: null })}>
@@ -293,7 +292,7 @@ function EntryView({
               {KIND_LABEL[m.kind as MemoryKindKey] ?? m.kind}
             </Pill>
             {superseded ? <Pill tone="gray">superseded</Pill> : null}
-            <span className="text-[12px] text-tx3" title={m.created_at}>
+            <span className="text-[12px] text-tx3" title={fullTime(m.created_at)}>
               {`by ${m.source} · ${ago(m.created_at)}`}
             </span>
           </div>

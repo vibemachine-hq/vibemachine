@@ -11,7 +11,7 @@ import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
-import { ago, tokens, usd } from '../../ui/format.js';
+import { ago, fullTime, tokens, usd } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, ModePill, Note, StatusPill } from '../../ui/kit.js';
 import { taskKey } from '../board/model.js';
 import { Button, Dialog, Segmented } from '../controls.js';
@@ -77,10 +77,10 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
         <p className="flex flex-wrap gap-x-3 gap-y-0.5 pl-10 font-mono text-[12px] text-tx3 max-md:pl-0">
           <span>{`${run.provider} · ${run.model} · ${run.effort}`}</span>
           <span>{`${names.node(run.node_id)} · ${names.account(run.account_id)}`}</span>
-          <span title={run.started_at ?? run.created_at}>
+          <span title={fullTime(run.started_at ?? run.created_at)}>
             {run.started_at ? `started ${ago(run.started_at)}` : `queued ${ago(run.created_at)}`}
           </span>
-          {run.ended_at ? <span title={run.ended_at}>{`ended ${ago(run.ended_at)}`}</span> : null}
+          {run.ended_at ? <span title={fullTime(run.ended_at)}>{`ended ${ago(run.ended_at)}`}</span> : null}
           {dur ? <span>{dur}</span> : null}
           <span>{`${tokens(run.usage.input)} in · ${tokens(run.usage.output)} out`}</span>
           {run.usage.cost_usd > 0 ? <span>{usd(run.usage.cost_usd)}</span> : null}
