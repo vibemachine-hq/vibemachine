@@ -8,7 +8,7 @@ import type { Project } from '@vibem/shared';
 import { ChevronDown, Pause, Pencil, Play } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router';
-import { api, errorMessage } from '../lib/api.js';
+import { ApiError, api, errorMessage } from '../lib/api.js';
 import { EmptyState, Note, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { useActiveInView } from '../ui/scroll.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
@@ -61,7 +61,9 @@ export function ProjectPage() {
   if (q.error) {
     return (
       <EmptyState title="Project not found">
-        {errorMessage(q.error)}{' '}
+        {q.error instanceof ApiError && q.error.status === 404
+          ? `There is no project “${slug}”.`
+          : errorMessage(q.error)}{' '}
         <Link className="text-blue hover:underline" to="/projects">
           All projects
         </Link>
