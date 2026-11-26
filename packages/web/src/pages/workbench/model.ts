@@ -19,6 +19,8 @@ export interface FilesState {
   base: string | null;
   /** Second image shown beside the open one. */
   compare: string | null;
+  /** 1-based line of `path` to jump to and highlight (a content-search hit). */
+  line: number | null;
 }
 
 const KEYS = ['repo', 'run', 'ref', 'path', 'base', 'compare'] as const;
@@ -33,7 +35,13 @@ export function parseFilesState(p: URLSearchParams): FilesState {
     diff: p.get('diff') === '1',
     base: get('base'),
     compare: get('compare'),
+    line: lineParam(p.get('line')),
   };
+}
+
+function lineParam(v: string | null): number | null {
+  const n = Number(v);
+  return v && Number.isInteger(n) && n > 0 ? n : null;
 }
 
 /** URL params of a state (empty values left out). */
@@ -44,6 +52,7 @@ export function filesParams(s: FilesState): URLSearchParams {
     if (v) p.set(k, v);
   }
   if (s.diff) p.set('diff', '1');
+  if (s.line) p.set('line', String(s.line));
   return p;
 }
 
@@ -126,6 +135,16 @@ export function filterFiles(entries: readonly TreeEntry[], filter: string, max =
 /** Uncommitted changes of a live worktree (entries with a status). */
 export function uncommitted(entries: readonly TreeEntry[]): number {
   return entries.filter((e) => e.status !== undefined).length;
+}
+
+/** Directories holding at least one changed entry (any depth), so a collapsed folder can show it has changes. */
+export function changedDirs(entries: readonly TreeEntry[]): Set<string> {
+  const out = new Set<string>();
+  for (const e of entries) {
+    if (e.status === undefined) continue;
+    for (const d of ancestors(e.path)) out.add(d);
+  }
+  return out;
 }
 
 // ── viewer ──────────────────────────────────────────────────────────────────────────────────────────────────────────

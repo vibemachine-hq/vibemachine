@@ -18,6 +18,7 @@ import { FileViewer } from './FileViewer.js';
 import {
   ancestors,
   baseName,
+  changedDirs,
   childrenOf,
   filesKey,
   filesParams,
@@ -37,8 +38,9 @@ const STATUS_TONE: Record<string, Tone> = { A: 'green', M: 'teal', D: 'red', R: 
 export function FilesPane({ project }: { project: Project }) {
   const [params, setParams] = useSearchParams();
   const state = parseFilesState(params);
+  // Opening another file drops the line anchor of a search hit unless the patch sets one.
   const update = (patch: Partial<FilesState>, push = false) =>
-    setParams(filesParams({ ...state, ...patch }), { replace: !push });
+    setParams(filesParams({ ...state, ...('path' in patch ? { line: null } : {}), ...patch }), { replace: !push });
 
   const repos = useQuery({
     queryKey: reposKey(project.id),
@@ -98,7 +100,7 @@ export function FilesPane({ project }: { project: Project }) {
               source={source}
               tree={tree.data}
               selected={state.path}
-              onOpen={(path) => update({ path, diff: false, compare: null }, true)}
+              onOpen={(path, line) => update({ path, line: line ?? null, diff: false, compare: null }, true)}
             />
           )}
         </Card>
@@ -125,6 +127,7 @@ export function FilesPane({ project }: { project: Project }) {
               projectId={project.id}
               source={source}
               path={state.path}
+              line={state.line}
               compare={state.compare}
               images={tree.data?.entries ?? []}
               onCompare={(compare) => update({ compare })}
@@ -258,11 +261,12 @@ function TreePanel({
   source: Record<string, string>;
   tree: FilesTree;
   selected: string | null;
-  onOpen: (path: string) => void;
+  onOpen: (path: string, line?: number) => void;
 }) {
   const [filter, setFilter] = useState('');
   const [query, setQuery] = useState<string | null>(null);
   const children = useMemo(() => childrenOf(tree.entries), [tree.entries]);
+  const changed = useMemo(() => changedDirs(tree.entries), [tree.entries]);
   const [open, setOpen] = useState<Set<string>>(() => new Set(selected ? ancestors(selected) : []));
   // A file opened from the filter, search or diff shows in the tree with its folders open.
   useEffect(() => {
@@ -332,6 +336,7 @@ function TreePanel({
               dir=""
               depth={0}
               children={children}
+              changed={changed}
               open={open}
               selected={selected}
               onToggle={toggle}
@@ -348,6 +353,7 @@ function TreeLevel({
   dir,
   depth,
   children,
+  changed,
   open,
   selected,
   onToggle,
@@ -356,6 +362,8 @@ function TreeLevel({
   dir: string;
   depth: number;
   children: Map<string, TreeEntry[]>;
+  /** Directories containing changed files (`changedDirs`). */
+  changed: ReadonlySet<string>;
   open: ReadonlySet<string>;
   selected: string | null;
   onToggle: (dir: string) => void;
@@ -382,7 +390,15 @@ function TreeLevel({
               ) : (
                 <Folder size={14} aria-hidden="true" className="shrink-0 text-tx3" />
               )}
-              <span className="min-w-0 truncate">{baseName(e.path)}</span>
+              <span className="min-w-0 flex-1 truncate">{baseName(e.path)}</span>
+              {changed.has(e.path) ? (
+                <span
+                  className="size-1.5 shrink-0 rounded-full bg-yellow"
+                  role="img"
+                  aria-label="contains changes"
+                  title="Contains changed files"
+                />
+              ) : null}
             </button>
             {open.has(e.path) ? (
               <ul role="group">
@@ -390,6 +406,7 @@ function TreeLevel({
                   dir={e.path}
                   depth={depth + 1}
                   children={children}
+                  changed={changed}
                   open={open}
                   selected={selected}
                   onToggle={onToggle}
@@ -454,7 +471,7 @@ function SearchResults({
   projectId: string;
   source: Record<string, string>;
   query: string;
-  onOpen: (path: string) => void;
+  onOpen: (path: string, line?: number) => void;
   onClose: () => void;
 }) {
   const q = { ...source, q: query };
@@ -495,7 +512,7 @@ function SearchResults({
             <li key={`m:${m.path}:${m.line}:${k}`}>
               <button
                 type="button"
-                onClick={() => onOpen(m.path)}
+                onClick={() => onOpen(m.path, m.line)}
                 className="flex w-full min-w-0 flex-col rounded px-2 py-1 text-left hover:bg-s2"
               >
                 <span className="truncate font-mono text-[11px] text-tx3">{`${m.path}:${m.line}`}</span>

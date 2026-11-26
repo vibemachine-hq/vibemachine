@@ -161,15 +161,26 @@ export function McpSettings() {
                         </>
                       )}
                     </span>
-                    <span className="w-16 shrink-0 text-right font-mono text-[12px] text-tx2" title="Tools exposed">
+                    {/* Unknown values are a bare dash in the desktop columns; the phone row has no headers, so hide them. */}
+                    <span
+                      className={`w-16 shrink-0 text-right font-mono text-[12px] text-tx2 max-md:w-auto ${sum.tools === null ? 'max-md:hidden' : ''}`}
+                      title="Tools exposed"
+                    >
                       {sum.tools === null ? '–' : `${sum.tools} tools`}
                     </span>
                     <span
-                      className="w-14 shrink-0 text-right font-mono text-[12px]"
+                      className={`w-14 shrink-0 text-right font-mono text-[12px] max-md:w-auto ${sum.tokens === null ? 'max-md:hidden' : ''}`}
                       style={sum.tokens !== null ? { color: toneVar(tokenTone(sum.tokens)) } : undefined}
                       title="Estimated tokens the tool schemas add to every session"
                     >
-                      {sum.tokens === null ? '–' : `~${tokensShort(sum.tokens)}`}
+                      {sum.tokens === null ? (
+                        '–'
+                      ) : (
+                        <>
+                          {`~${tokensShort(sum.tokens)}`}
+                          <span className="md:hidden"> tokens</span>
+                        </>
+                      )}
                     </span>
                     <span
                       className="flex w-28 shrink-0 flex-wrap justify-end gap-1 max-md:w-auto"
@@ -185,12 +196,15 @@ export function McpSettings() {
                         <span className="text-[12px] text-tx3">no modes</span>
                       )}
                     </span>
-                    <Toggle
-                      on={s.enabled}
-                      label={`${s.enabled ? 'Disable' : 'Enable'} ${s.name}`}
-                      disabled={toggle.isPending}
-                      onChange={() => toggle.mutate(s)}
-                    />
+                    {/* Fixed slot at the row end, so the switch does not move with the width of the modes. */}
+                    <span className="ml-auto flex w-[34px] shrink-0 justify-end">
+                      <Toggle
+                        on={s.enabled}
+                        label={`${s.enabled ? 'Disable' : 'Enable'} ${s.name}`}
+                        disabled={toggle.isPending}
+                        onChange={() => toggle.mutate(s)}
+                      />
+                    </span>
                   </li>
                 );
               })}
