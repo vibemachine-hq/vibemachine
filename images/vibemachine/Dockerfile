@@ -38,7 +38,8 @@ ENV NODE_ENV=production \
     VIBEM_ROLE=master+node \
     VIBEM_DATA_DIR=/data \
     VIBEM_PORT=3100 \
-    VIBEM_HOST=0.0.0.0
+    VIBEM_HOST=0.0.0.0 \
+    VIBEM_CLI_BUNDLE=/app/cli/dist/bundle
 # git: the in-process node of master+node prepares workspaces with host git (task 205; no image size budget,
 # decision 35). Remotes are HTTPS with a token credential helper, so no ssh client is needed.
 # npm, yarn and corepack are not needed at runtime.

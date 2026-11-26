@@ -103,6 +103,11 @@ export const RunStamps = named(
     config_hash: z.string().nullable(),
     /** Why the run got its provider/model/effort (model policy, SPEC §17.23, task 175); null on older runs. */
     model_reason: z.string().nullable().optional(),
+    /**
+     * The vibem CLI the run used (task 302): hash of the node's CLI bundle mounted first on PATH, or null when the run
+     * image's own (possibly older) build was used.
+     */
+    vibem_cli: z.string().nullable().optional(),
   }),
   'What shaped a run (SPEC §17.7)',
 );

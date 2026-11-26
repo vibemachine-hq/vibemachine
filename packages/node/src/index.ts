@@ -25,6 +25,7 @@ export {
   AccountLocks,
   DEFAULT_SESSION_PATH,
   NODE_DATA_SUBDIRS,
+  cliBundleSource,
   NodeDataDir,
   SESSION_PATHS,
   nodeDataDirPath,

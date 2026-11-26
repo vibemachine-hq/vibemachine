@@ -7,7 +7,7 @@ import { nodeCapabilities, nodeDiskUsage, nodeRunStats } from './capabilities.js
 import type { DiskReport } from './disk.js';
 import { loadNodeConfig, nodeConfigPath, nodeSpoolDir, saveNodeConfig } from './config.js';
 import { TranscriptSpool } from './spool.js';
-import { NodeDataDir, nodeDataDirPath } from './data-dir.js';
+import { cliBundleSource, NodeDataDir, nodeDataDirPath } from './data-dir.js';
 import type { TunnelResolver } from './tunnel.js';
 import { nodeHello } from './hello.js';
 import { JoinError, joinMaster } from './join.js';
@@ -105,6 +105,12 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     const dataDir = new NodeDataDir(nodeDataDirPath(io.env));
     await dataDir.init();
     io.err(`${new Date().toISOString()} data dir ${dataDir.root}`);
+    // Sessions get this node's vibem CLI, not the run image's build (task 302).
+    const cli = await dataDir.installCli(cliBundleSource(io.env)).catch((err: unknown) => {
+      io.err(`${new Date().toISOString()} vibem CLI bundle not installed: ${String(err)}`);
+      return undefined;
+    });
+    if (cli) io.err(`${new Date().toISOString()} vibem CLI bundle ${cli}`);
     const metrics = new MetricsCollector({
       ...(io.env.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: io.env.VIBEM_NODE_ACCOUNTS_DIR } : {}),
       dataAccountsDir: `${dataDir.root}/accounts`,

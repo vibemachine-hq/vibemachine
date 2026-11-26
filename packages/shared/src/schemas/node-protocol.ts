@@ -492,6 +492,8 @@ export const NodeRunStatusMessage = z.object({
   /** Provider CLI version and where it came from (task 156). */
   cli_version: z.string().max(100).nullable().optional(),
   cli_source: z.enum(['tools', 'image']).nullable().optional(),
+  /** Hash of the node's vibem CLI bundle on the session PATH; null = the image's own `vibem` (task 302). */
+  vibem_cli: z.string().max(100).nullable().optional(),
 });
 export type NodeRunStatusMessage = z.infer<typeof NodeRunStatusMessage>;
 

@@ -1113,6 +1113,7 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   skills/  mcp/                delivered skills and rendered MCP bundles (§13)
   cache/<project-id>/           package caches of one project (npm, uv, pip, playwright); cache/shared/ = read-only seed
   locks/                       account single-writer locks
+  cli/<hash>/                  the node's own vibem CLI bundle (task 302), read-only at /vibem/cli, first on PATH
 ```
 - **Mounting into sessions** (run/controller/chat/terminal): the data dir is mounted read-write by the node; each
   session gets `tools/*/current` on its PATH, its account directory as `HOME`-relative credential paths
@@ -1131,6 +1132,11 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   Locks: `locks/<account>.lock` (O_EXCL, holder + node pid; a lock of a dead node process is stale and taken over),
   `acquire` waits FIFO up to a timeout. A mount source that is, contains or lies inside the node user's `~/.claude`,
   `~/.codex` or `~/.claude.json` is refused.
+- **vibem CLI in sessions** (task 302): the node copies its own self-contained CLI bundle (`$VIBEM_CLI_BUNDLE`, set to
+  `/app/cli/dist/bundle` in the master/node image; the workspace build in development) into `cli/<sha256-16>/` at
+  start (the 3 newest are kept) and mounts it read-only at `/vibem/cli`, first on every session's `PATH`, so a run
+  uses the CLI matching its node/master even when `vibemachine-run` is older. `Run.stamps.vibem_cli` = that hash
+  (`null` = the image's own `vibem`); the session env has `VIBEM_CLI_BUNDLE=<hash>`.
 - **Autonomous tool updates** (job `tool_update`): per tool a policy `auto | notify | manual` (default auto for
   claude/codex, notify for MCP servers) and a check interval (default daily). Update = install the new version into
   `tools/<name>/<new>/` → smoke test (`--version`, a no-cost self check; for MCP: start + list tools) → atomically switch

@@ -8,6 +8,7 @@
  * <data>/accounts/<id>/claude|codex provider credentials of one account (0700), owned by VibeMachine
  * <data>/config/ skills/ mcp/       shared defaults, delivered skills, rendered MCP bundles (read-only in sessions)
  * <data>/cache/                     package caches (read-write)
+ * <data>/cli/<hash>/                the node's own vibem CLI bundle (read-only at /vibem/cli, first on PATH; task 302)
  * <data>/locks/<account>.lock       single-writer lock of an account
  * ```
  *
@@ -16,10 +17,27 @@
  * their credentials through `CLAUDE_CONFIG_DIR` / `CODEX_HOME`. The host user's own `~/.claude` / `~/.codex` are never
  * mounted ({@link assertNotHostLogin}).
  */
-import { constants, readFileSync, realpathSync } from 'node:fs';
-import { chmod, cp, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, symlink } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { constants, existsSync, readFileSync, realpathSync } from 'node:fs';
+import {
+  chmod,
+  copyFile,
+  cp,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  readlink,
+  rename,
+  rm,
+  stat,
+  symlink,
+  utimes,
+} from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { RuntimeMount } from '@vibem/shared';
 import { toolSessionEnv } from './tools.js';
 
@@ -33,6 +51,7 @@ export const NODE_DATA_SUBDIRS = [
   'cache',
   'locks',
   'workspaces',
+  'cli',
 ] as const;
 
 /** Where a session sees the parts of the data directory. */
@@ -44,7 +63,11 @@ export const SESSION_PATHS = {
   mcp: '/vibem/mcp',
   cache: '/vibem/cache',
   cacheSeed: '/vibem/cache-seed',
+  cli: '/vibem/cli',
 } as const;
+
+/** CLI bundles kept in `cli/` (the installed one plus older ones running sessions may still use). */
+const CLI_KEEP = 3;
 
 /** PATH of a session without data-dir tools (the run image's system tools; no provider CLI, task 259). */
 export const DEFAULT_SESSION_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
@@ -120,6 +143,18 @@ export interface SessionData {
   env: Record<string, string>;
   /** Tool versions on the session's PATH (name → version): the session keeps them even when `current` moves. */
   tools: Record<string, string>;
+  /** Hash of the node's vibem CLI bundle on the session's PATH (task 302); absent: the run image's own `vibem`. */
+  cli?: string;
+}
+
+/**
+ * Directory with the node's own vibem CLI bundle (`vibem.mjs` + `main.mjs`, task 302): `$VIBEM_CLI_BUNDLE`, else the
+ * workspace build next to this package (`packages/cli/dist/bundle`) when it exists.
+ */
+export function cliBundleSource(env: Readonly<Record<string, string | undefined>> = process.env): string | undefined {
+  if (env.VIBEM_CLI_BUNDLE) return env.VIBEM_CLI_BUNDLE;
+  const dev = fileURLToPath(new URL('../../cli/dist/bundle', import.meta.url));
+  return existsSync(join(dev, 'main.mjs')) ? dev : undefined;
 }
 
 export class NodeDataDir {
@@ -186,6 +221,53 @@ export class NodeDataDir {
       out.push({ name, version, versions: versions.sort() });
     }
     return out;
+  }
+
+  // ── vibem CLI (task 302) ──────────────────────────────────────────────────────────────────────────────────────
+
+  private cli: string | undefined;
+
+  /**
+   * Copies the node's vibem CLI bundle into `cli/<hash>/` (once per bundle) so sessions run the CLI matching this
+   * node/master instead of whatever the run image was built with. Keeps the {@link CLI_KEEP} most recently installed
+   * bundles. Without a source (or on a broken one) sessions keep the image's `vibem`; returns the hash or undefined.
+   */
+  async installCli(source: string | undefined): Promise<string | undefined> {
+    this.cli = undefined;
+    if (!source) return undefined;
+    const main = await readFile(join(source, 'main.mjs')).catch(() => null);
+    const bin = await readFile(join(source, 'vibem.mjs')).catch(() => null);
+    if (!main || !bin) return undefined;
+    const hash = createHash('sha256').update(bin).update(main).digest('hex').slice(0, 16);
+    const root = this.path('cli');
+    await mkdir(root, { recursive: true });
+    const dir = join(root, hash);
+    if (!(await lstat(join(dir, 'vibem')).catch(() => null))) {
+      const tmp = join(root, `.tmp-${process.pid}-${Date.now()}`);
+      await mkdir(tmp, { recursive: true });
+      await copyFile(join(source, 'main.mjs'), join(tmp, 'main.mjs'));
+      await copyFile(join(source, 'vibem.mjs'), join(tmp, 'vibem.mjs'));
+      // Readable by any run uid (the session user is rarely the node user).
+      await chmod(join(tmp, 'main.mjs'), 0o644);
+      await chmod(join(tmp, 'vibem.mjs'), 0o755);
+      await chmod(tmp, 0o755);
+      await symlink('vibem.mjs', join(tmp, 'vibem'));
+      await rm(dir, { recursive: true, force: true });
+      await rename(tmp, dir);
+    }
+    const now = new Date();
+    await utimes(dir, now, now);
+    const entries = await readdir(root);
+    const bundles = await Promise.all(
+      entries.map(async (name) => ({ name, mtime: (await stat(join(root, name)).catch(() => null))?.mtimeMs ?? 0 })),
+    );
+    const old = bundles
+      .filter((b) => b.name !== hash)
+      .sort((a, b) => b.mtime - a.mtime)
+      .slice(CLI_KEEP - 1);
+    for (const b of old) await rm(join(root, b.name), { recursive: true, force: true });
+    this.cli = hash;
+    return hash;
   }
 
   // ── caches ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -300,7 +382,13 @@ export class NodeDataDir {
     // Tool env (e.g. Playwright's browsers in its version dir, task 288), then PATH.
     for (const [name, version] of chosen)
       Object.assign(env, toolSessionEnv(name, `${SESSION_PATHS.tools}/${name}/${version}`));
-    env.PATH = [...bins, DEFAULT_SESSION_PATH].join(':');
+    // The node's CLI bundle first: `vibem` matches this node/master, not the run image's build (task 302).
+    const cli = this.cli;
+    if (cli) {
+      mounts.push({ source: join(this.path('cli'), cli), target: SESSION_PATHS.cli, readonly: true });
+      env.VIBEM_CLI_BUNDLE = cli;
+    }
+    env.PATH = [...(cli ? [SESSION_PATHS.cli] : []), ...bins, DEFAULT_SESSION_PATH].join(':');
     if (input.account) {
       if (!input.provider) throw new Error('provider is required with an account');
       const { accountId } = input.account;
@@ -315,7 +403,7 @@ export class NodeDataDir {
       else env.CODEX_HOME = dir;
     }
     for (const m of mounts) this.assertNotHostLogin(m.source);
-    return { mounts, env, tools };
+    return { mounts, env, tools, ...(cli ? { cli } : {}) };
   }
 
   /**

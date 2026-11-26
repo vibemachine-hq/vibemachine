@@ -2,7 +2,7 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { FileTranscriptStore } from './transcripts/index.js';
 import type { FastifyInstance } from 'fastify';
-import { NodeDataDir } from '@vibem/node';
+import { cliBundleSource, NodeDataDir } from '@vibem/node';
 import { buildApp } from './app.js';
 import { createMasterDatabase, type MasterDatabase } from './db/index.js';
 import { localNodeName, loopbackUrl, startLocalNode, type LocalNode } from './nodes/index.js';
@@ -95,6 +95,12 @@ export async function startMaster(
       // master's data dir so it lives in the same volume.
       const nodeData = new NodeDataDir(processEnv.VIBEM_NODE_DATA || join(env.dataDir, 'node'));
       await nodeData.init();
+      // Runs get the CLI of this master image, not the run image's build (task 302).
+      const cli = await nodeData.installCli(cliBundleSource(processEnv)).catch((err: unknown) => {
+        logger.warn({ err }, 'could not install the vibem CLI bundle for sessions');
+        return undefined;
+      });
+      if (cli) logger.info({ cli }, 'vibem CLI bundle for sessions');
       localNode = startLocalNode({
         dataDir: nodeData,
         env: processEnv,

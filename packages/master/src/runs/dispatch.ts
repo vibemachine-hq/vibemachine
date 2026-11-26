@@ -89,6 +89,7 @@ export class NodeRunDispatcher implements RunDispatcher {
           image: msg.image,
           ...(msg.cli_version !== undefined ? { cli_version: msg.cli_version } : {}),
           ...(msg.cli_source !== undefined ? { cli_source: msg.cli_source } : {}),
+          ...(msg.vibem_cli !== undefined ? { vibem_cli: msg.vibem_cli } : {}),
         },
       }) as Run;
       this.opts.events?.publish({

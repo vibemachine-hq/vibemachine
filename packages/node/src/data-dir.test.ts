@@ -1,10 +1,12 @@
-import { mkdtemp, mkdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   AccountBusyError,
   AccountLocks,
+  cliBundleSource,
   DEFAULT_SESSION_PATH,
   NODE_DATA_SUBDIRS,
   NodeDataDir,
@@ -231,5 +233,61 @@ describe('AccountLocks: one session per account', () => {
     expect(await locks.holder('ACC1')).toBeUndefined();
     expect(await locks.tryAcquire('ACC1', 'run-new')).toBe(true);
     expect((await locks.holder('ACC1'))?.holder).toBe('run-new');
+  });
+});
+
+describe('vibem CLI bundle for sessions (task 302)', () => {
+  /** A minimal bundle like packages/cli/build.mjs writes: a bin importing ./main.mjs. */
+  const bundle = async (dir: string, out: string) => {
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, 'vibem.mjs'),
+      "#!/usr/bin/env node\nconst { main } = await import('./main.mjs');\nprocess.exitCode = main(process.argv.slice(2));\n",
+    );
+    await writeFile(
+      join(dir, 'main.mjs'),
+      `export const main = (a) => { console.log(${JSON.stringify(out)}, ...a); return 0; };\n`,
+    );
+    return dir;
+  };
+
+  it('installs the bundle once, mounts it read-only first on PATH and runs through the vibem link', async () => {
+    const src = await bundle(join(tmp, 'b1'), 'cli v1');
+    expect((await data.sessionData()).cli).toBeUndefined();
+    const hash = await data.installCli(src);
+    expect(hash).toMatch(/^[0-9a-f]{16}$/);
+    expect(await data.installCli(src)).toBe(hash); // idempotent
+    const s = await data.sessionData();
+    expect(s.cli).toBe(hash);
+    expect(s.mounts).toContainEqual({
+      source: join(data.path('cli'), hash!),
+      target: SESSION_PATHS.cli,
+      readonly: true,
+    });
+    expect(s.env.PATH!.split(':')[0]).toBe(SESSION_PATHS.cli);
+    expect(s.env.PATH!.endsWith(DEFAULT_SESSION_PATH)).toBe(true);
+    expect(s.env.VIBEM_CLI_BUNDLE).toBe(hash);
+    const out = execFileSync(join(data.path('cli'), hash!, 'vibem'), ['summary', 'x']).toString();
+    expect(out.trim()).toBe('cli v1 summary x');
+  });
+
+  it('a new bundle replaces the session CLI; only the newest 3 are kept; a missing source keeps the image CLI', async () => {
+    const hashes: string[] = [];
+    for (let i = 1; i <= 4; i++) {
+      hashes.push((await data.installCli(await bundle(join(tmp, `b${i}`), `cli v${i}`)))!);
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    expect(new Set(hashes).size).toBe(4);
+    expect((await data.sessionData()).cli).toBe(hashes[3]);
+    expect((await readdir(data.path('cli'))).sort()).toEqual(hashes.slice(1).sort());
+    expect(await data.installCli(join(tmp, 'nothing'))).toBeUndefined();
+    expect(await data.installCli(undefined)).toBeUndefined();
+    const s = await data.sessionData();
+    expect(s.cli).toBeUndefined();
+    expect(s.env.PATH).toBe(DEFAULT_SESSION_PATH);
+  });
+
+  it('cliBundleSource: $VIBEM_CLI_BUNDLE wins', () => {
+    expect(cliBundleSource({ VIBEM_CLI_BUNDLE: '/app/cli/dist/bundle' })).toBe('/app/cli/dist/bundle');
   });
 });

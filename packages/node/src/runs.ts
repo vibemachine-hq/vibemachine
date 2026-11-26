@@ -431,6 +431,7 @@ export class RunExecutor {
         at: new Date(this.now()).toISOString(),
         image: this.opts.image,
         ...(await stamps),
+        vibem_cli: session.cli ?? null,
       });
       // A stop that raced the start.
       if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);

@@ -105,3 +105,47 @@ describe.skipIf(!enabled)('node data directory in a real container (task 210)', 
     expect(order).toEqual(['start one', 'end one', 'start two', 'end two']);
   });
 });
+
+describe.skipIf(!enabled)("the node's vibem CLI in the run image (task 302)", () => {
+  it('a session runs the node CLI bundle (first on PATH, read-only), not the image build', async () => {
+    const image = process.env.VIBEM_IT_RUN_IMAGE ?? 'vibemachine-run:latest';
+    // A "newer" CLI than the image's: its main answers a command the image's build does not know.
+    const src = join(tmp, 'cli-bundle');
+    await mkdir(src, { recursive: true });
+    await writeFile(
+      join(src, 'vibem.mjs'),
+      "#!/usr/bin/env node\nconst { main } = await import('./main.mjs');\nprocess.exitCode = main(process.argv.slice(2));\n",
+    );
+    await writeFile(
+      join(src, 'main.mjs'),
+      'export const main = (a) => { console.log("node cli", ...a); return 0; };\n',
+    );
+    const hash = await data.installCli(src);
+    const s = await data.sessionData();
+    const h = await rt.start({
+      runId: runId('C'),
+      image,
+      argv: [
+        'sh',
+        '-c',
+        'command -v vibem; vibem brand-new-command; echo "$VIBEM_CLI_BUNDLE"; ' +
+          'touch /vibem/cli/x 2>/dev/null && echo cli-writable || echo cli-ro',
+      ],
+      env: s.env,
+      cwd: '/tmp',
+      user,
+      mounts: s.mounts,
+      labels: { 'vibem.it': tag },
+      limits: { memoryMb: 256 },
+    });
+    const out: string[] = [];
+    for await (const l of h.output()) out.push(l);
+    expect((await h.wait()).exitCode, out.join('\n')).toBe(0);
+    expect(out.filter((l) => !l.startsWith('vibem-run'))).toEqual([
+      '/vibem/cli/vibem',
+      'node cli brand-new-command',
+      hash,
+      'cli-ro',
+    ]);
+  }, 120_000);
+});

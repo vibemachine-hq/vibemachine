@@ -240,14 +240,23 @@ describe('version stamping (task 156)', () => {
       prompt_blocks: [],
       skills: [],
     });
+    // Without a CLI bundle on the node the run used the image's own vibem (task 302).
+    expect(first.stamps.vibem_cli).toBeNull();
     expect(first.stamps.mcp.map((m) => m.name)).toEqual(['context7', 'gitea']);
     expect(first.stamps.mcp[0]).toMatchObject({ revision: expect.any(Number), tools: expect.any(Array) });
 
     // 2: same inputs → same hashes; a newer current Codex is used (no second first-use install).
     await t.dataDir.toolVersionDir('codex', '0.180.0');
     await t.dataDir.activateTool('codex', '0.180.0');
+    // With the node's CLI bundle installed, the session runs it and the run stamps its hash (task 302).
+    const bundle = join(t.dataDir.root, '..', 'cli-bundle');
+    await mkdir(bundle, { recursive: true });
+    await writeFile(join(bundle, 'vibem.mjs'), "await import('./main.mjs');\n");
+    await writeFile(join(bundle, 'main.mjs'), 'export {};\n');
+    const cliHash = await t.dataDir.installCli(bundle);
     const second = await runOnce({ mode: 'dev', task: task.id });
-    expect(second.stamps).toMatchObject({ cli_version: '0.180.0', cli_source: 'tools' });
+    expect(second.stamps).toMatchObject({ cli_version: '0.180.0', cli_source: 'tools', vibem_cli: cliHash });
+    expect(t.runtime.started.at(-1)?.env?.PATH?.split(':')[0]).toBe('/vibem/cli');
     expect(second.stamps.config_hash).toBe(first.stamps.config_hash);
     expect(t.installs).toEqual(['0.172.0']);
 
