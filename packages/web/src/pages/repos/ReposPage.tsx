@@ -60,7 +60,9 @@ export function ReposPage({ project }: { project: Project }) {
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : repos.length === 0 ? (
-        <EmptyState title="No repositories">Add the project&apos;s workspace repo or code repos to work on.</EmptyState>
+        <EmptyState title="No repositories">
+          Add code or reference repos to work on. The workspace repo is created with the project.
+        </EmptyState>
       ) : (
         <ul className="grid grid-cols-2 gap-3 max-lg:grid-cols-1">
           {repos.map((r) => (
@@ -248,6 +250,12 @@ function Labeled({
   );
 }
 
+/**
+ * Roles the Add dialog offers: the workspace repo only comes from project creation (exactly one per project; the
+ * server refuses adding another), so it is never offered here (task 346).
+ */
+export const ADDABLE_ROLES = ['code', 'reference'] as const;
+
 function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo | null; onClose: () => void }) {
   const qc = useQueryClient();
   const [form, setForm] = useState<RepoForm>(repoForm(repo));
@@ -306,12 +314,7 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
               />
             </Labeled>
             <Labeled label="Role" hint={REPO_ROLE_HINT[form.role]} group>
-              <Segmented
-                label="Role"
-                value={form.role}
-                options={['workspace', 'code', 'reference'] as const}
-                onChange={(v) => set('role', v)}
-              />
+              <Segmented label="Role" value={form.role} options={ADDABLE_ROLES} onChange={(v) => set('role', v)} />
             </Labeled>
           </>
         )}

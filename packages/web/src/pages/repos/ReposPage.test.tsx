@@ -5,7 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
-import { reposKey } from './ReposPage.js';
+import { ADDABLE_ROLES, reposKey } from './ReposPage.js';
 
 const P = '01JPROJ0000000000000000001';
 const project = { id: P, slug: 'shop', name: 'Shop', status: 'active', version: 1 } as unknown as Project;
@@ -68,6 +68,10 @@ function render(path: string) {
 }
 
 describe('repos tab (task 339)', () => {
+  it('the Add dialog never offers the workspace role (one per project, task 346)', () => {
+    expect(ADDABLE_ROLES).toEqual(['code', 'reference']);
+  });
+
   it('cards with role, remote, branches, credential, read-only and mirrors', () => {
     const html = render('/projects/shop/repos');
     expect(html).not.toContain('coming with task 339');
