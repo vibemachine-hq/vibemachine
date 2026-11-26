@@ -18,7 +18,8 @@ export const MEMORY_KINDS = ['decision', 'fact', 'run_summary', 'state', 'note']
 export const MemoryKind = named('MemoryKind', z.enum(MEMORY_KINDS));
 export type MemoryKind = z.infer<typeof MemoryKind>;
 
-export const MEMORY_SOURCES = ['agent', 'owner', 'controller'] as const;
+/** `system` = written by VibeMachine itself (e.g. a generated run summary; task 301). */
+export const MEMORY_SOURCES = ['agent', 'owner', 'controller', 'system'] as const;
 export const MemorySource = named('MemorySource', z.enum(MEMORY_SOURCES));
 export type MemorySource = z.infer<typeof MemorySource>;
 

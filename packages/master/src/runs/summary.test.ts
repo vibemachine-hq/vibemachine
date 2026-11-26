@@ -88,7 +88,7 @@ describe('RunSummaries (task 54)', () => {
     expect(mdb.repos.tasks.get(started.id)?.handoff).toContain('Hit the usage limit while testing.');
     expect(mdb.repos.tasks.get(handed.id)?.handoff).toBe('Half done: parser left.');
     expect(mdb.repos.tasks.get(reviewed.id)?.handoff).toBeNull();
-    expect(res.summary).toMatchObject({ kind: 'run_summary', source: 'controller' });
+    expect(res.summary).toMatchObject({ kind: 'run_summary', source: 'system' });
     expect(res.summary!.tags).toEqual([runTag(run.id), 'dev', 'generated']);
     expect(res.summary!.body).toContain('Outcome: limited — usage limit.');
     expect(res.summary!.body).toContain('Commits: 1 (workspace).');
@@ -108,5 +108,45 @@ describe('RunSummaries (task 54)', () => {
     summaries.write(own, 'My summary', as(own));
     expect(summaries.afterRun(own).summary).toBeNull();
     expect(summaries.afterRun(mkRun({ status: 'failed' }))).toEqual({ summary: null, handoffs: [] });
+  });
+});
+
+describe('runs record the tasks they take (task 301)', () => {
+  it('a task the run starts joins run.task_ids; the generated summary lists it, links it and says source system', () => {
+    const task = mdb.repos.tasks.create({ project_id: projectId, key: 'P-1', title: 'T', status: 'ready' } as never);
+    const run = mkRun({ started_at: at, status: 'running' });
+    expect(run.task_ids).toEqual([]);
+    tasks.act(task, 'start', as(run));
+    expect(mdb.repos.runs.get(run.id)?.task_ids).toEqual([task.id]);
+    // Acting again does not add it twice.
+    tasks.act(mdb.repos.tasks.get(task.id)!, 'review', as(run));
+    expect(mdb.repos.runs.get(run.id)?.task_ids).toEqual([task.id]);
+    mdb.repos.runs.update(run.id, { status: 'succeeded' } as never);
+    const { summary } = summaries.afterRun(mdb.repos.runs.get(run.id) as Run);
+    expect(summary).toMatchObject({ source: 'system', task_ids: [task.id] });
+    expect(summary!.body).toContain('Tasks: P-1.');
+  });
+
+  it('vibem next in a run returns its own unfinished task before other candidates', () => {
+    const urgent = mdb.repos.tasks.create({
+      project_id: projectId,
+      title: 'Urgent',
+      status: 'ready',
+      priority: 0,
+    } as never);
+    const mine = mdb.repos.tasks.create({
+      project_id: projectId,
+      title: 'Mine',
+      status: 'ready',
+      priority: 3,
+    } as never);
+    const run = mkRun({ task_ids: [mine.id], started_at: at, status: 'running' });
+    expect(tasks.next(projectId, 'dev', { runId: run.id }).task?.id).toBe(mine.id);
+    expect(tasks.next(projectId, 'dev').task?.id).toBe(urgent.id);
+    // Once the run's task is in review, a dev run gets the next candidate; a merge run never gets a dev task.
+    mdb.repos.tasks.update(mine.id, { status: 'review' } as never);
+    expect(tasks.next(projectId, 'dev', { runId: run.id }).task?.id).toBe(urgent.id);
+    mdb.repos.tasks.update(mine.id, { status: 'ready' } as never);
+    expect(tasks.next(projectId, 'merge', { runId: run.id }).task).toBeNull();
   });
 });

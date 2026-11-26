@@ -264,11 +264,18 @@ export class MemoryService {
 /** Runs always write as `agent`; controllers may not claim `owner`; the owner may set any source. */
 function sourceFor(who: TaskActor, requested: MemorySource | undefined): MemorySource {
   if (who.kind === 'run') return 'agent';
+  // VibeMachine's own entries (generated run summaries; task 301).
+  if (who.kind === 'controller' && who.actor === 'system') return 'system';
   if (who.kind === 'controller') {
-    if (requested === 'owner') {
-      throw new HttpError(400, 'validation_failed', 'only the owner can write entries with source "owner"', {
-        field: 'source',
-      });
+    if (requested === 'owner' || requested === 'system') {
+      throw new HttpError(
+        400,
+        'validation_failed',
+        `only ${requested === 'owner' ? 'the owner' : 'VibeMachine'} can write entries with source "${requested}"`,
+        {
+          field: 'source',
+        },
+      );
     }
     return requested ?? 'controller';
   }

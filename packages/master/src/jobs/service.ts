@@ -117,17 +117,21 @@ export class JobService {
   /**
    * Queues a job. With a `key`, an existing job of the same kind + key that is queued, running or succeeded is
    * returned instead (idempotent by key). `reuseActive` also returns a queued/running job of the same kind and
-   * scope without a key (one gc at a time).
+   * scope without a key (one gc at a time). `reuseQueued` returns only a *queued* one: a running job may have read its
+   * inputs before the change that asks for another pass (convergence jobs, task 298).
    */
-  enqueue(input: JobInput, opts: { reuseActive?: boolean } = {}): { job: Job; created: boolean } {
+  enqueue(
+    input: JobInput,
+    opts: { reuseActive?: boolean; reuseQueued?: boolean } = {},
+  ): { job: Job; created: boolean } {
     const result = this.atomic(() => {
       if (input.key) {
         const existing = this.repo.findByKey(input.kind, input.key, ['queued', 'running', 'succeeded']);
         if (existing) return { job: existing, created: false };
       }
-      if (opts.reuseActive) {
+      if (opts.reuseActive || opts.reuseQueued) {
         const existing = [
-          ...this.repo.list({ kind: input.kind, status: 'running' }),
+          ...(opts.reuseActive ? this.repo.list({ kind: input.kind, status: 'running' }) : []),
           ...this.repo.list({ kind: input.kind, status: 'queued' }),
         ].find(
           (j) =>

@@ -231,7 +231,7 @@ export class PackageSyncTrigger {
         return; // invalid global config: the config API reports it
       }
     }
-    this.opts.jobs.enqueue(packageSyncJob(nodeId, 'system'), { reuseActive: true });
+    this.opts.jobs.enqueue(packageSyncJob(nodeId, 'system'), { reuseQueued: true });
   }
 
   onEvent(event: Pick<EventEnvelope, 'type' | 'data'>): void {
@@ -252,6 +252,7 @@ export function nixpkgsIndexJob(channel: string, revision: string, createdBy: st
     scope: 'global' as const,
     runs_on: 'master' as const,
     params: { channel, revision },
+    key: `nixpkgs_index:${revision}`,
     max_attempts: 2,
     created_by: createdBy,
   };
@@ -465,7 +466,8 @@ export class PackageService {
     if (!(await index.has(g.nixpkgs))) {
       const jobs = this.opts.jobs;
       if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
-      const { job } = jobs.enqueue(nixpkgsIndexJob(g.channel, g.nixpkgs, 'system'), { reuseActive: true });
+      // One index job per revision (a key, not reuseActive: that would hand out another revision's job).
+      const { job } = jobs.enqueue(nixpkgsIndexJob(g.channel, g.nixpkgs, 'system'));
       throw HttpError.conflict(
         `indexing nixpkgs ${g.nixpkgs.slice(0, 12)} (about a minute); retry when job ${job.id} ended`,
         {
@@ -701,8 +703,10 @@ export class PackageService {
       : this.opts.nodes.connectedNodes().filter((n) => (this.opts.nodes.protocolOf(n.id) ?? 0) >= PACKAGES_PROTOCOL);
     const job_ids = targets.map(
       (n) =>
-        jobs.enqueue(kind === 'sync' ? packageSyncJob(n.id, actor) : packageGcJob(n.id, actor), { reuseActive: true })
-          .job.id,
+        jobs.enqueue(
+          kind === 'sync' ? packageSyncJob(n.id, actor) : packageGcJob(n.id, actor),
+          kind === 'sync' ? { reuseQueued: true } : { reuseActive: true },
+        ).job.id,
     );
     return { job_ids };
   }

@@ -262,7 +262,8 @@ export class ToolPreinstallTrigger {
     } catch {
       return; // invalid global config: the config API reports it
     }
-    if (wanted.length) this.opts.jobs.enqueue(toolPreinstallJob(nodeId, 'system'), { reuseActive: true });
+    // Only a queued pass is reused: a running one may have read the list before this change.
+    if (wanted.length) this.opts.jobs.enqueue(toolPreinstallJob(nodeId, 'system'), { reuseQueued: true });
   }
 
   /** `config.changed` of `tools.preinstall` / `tools.exclude` in the global layer: every connected node. */

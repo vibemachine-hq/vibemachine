@@ -195,9 +195,26 @@ export class TaskService {
     const repos = this.repos;
     const depsDone = (t: Task) => t.depends_on.every((id) => repos.tasks.get(id)?.status === 'done');
     const placeable = this.opts.requirementsSatisfiable ?? (() => true);
-    // Candidates come ranked from the database (task 295); only those looked at are loaded.
     let found: Task | null = null;
-    for (const id of repos.tasks.nextCandidateIds(projectId, mode)) {
+    // A run's own unfinished task comes first (task 301): a `--task` run, or the task it already started.
+    const run = context.runId ? repos.runs.get(context.runId) : undefined;
+    const ownStatuses: readonly string[] =
+      mode === 'test' ? ['review', 'ready', 'in_progress'] : ['ready', 'in_progress'];
+    for (const id of run?.task_ids ?? []) {
+      const t = repos.tasks.get(id);
+      if (
+        t &&
+        t.project_id === projectId &&
+        ownStatuses.includes(t.status) &&
+        (mode === 'merge') === (t.type === 'merge') &&
+        depsDone(t)
+      ) {
+        found = t;
+        break;
+      }
+    }
+    // Candidates come ranked from the database (task 295); only those looked at are loaded.
+    for (const id of found ? [] : repos.tasks.nextCandidateIds(projectId, mode)) {
       const t = repos.tasks.get(id);
       if (t && depsDone(t) && placeable(t, context)) {
         found = t;
@@ -445,6 +462,11 @@ export class TaskService {
     return this.atomic(() => this.doAct(task, action, who, note, opts));
   }
 
+  private claimForRun(runId: string, taskId: string): void {
+    const run = this.repos.runs.get(runId);
+    if (run && !run.task_ids.includes(taskId)) this.repos.runs.update(runId, { task_ids: [...run.task_ids, taskId] });
+  }
+
   private checkAction(task: Task, action: TaskAction, who: TaskActor): void {
     if (who.kind === 'run') {
       const allowed = RUN_ACTIONS[who.mode === 'test' ? 'test' : 'dev'];
@@ -479,6 +501,9 @@ export class TaskService {
     const updated =
       this.opts.db.transaction(() => {
         const next = this.applyAction(task, action, who, now, created, note, opts.blockedBy);
+        // A task a run acts on is the run's task (task 301): summaries, memory links, handoff enforcement and
+        // `vibem next` of that run follow `run.task_ids`.
+        if (who.kind === 'run') this.claimForRun(who.runId, task.id);
         // Inbox items follow the task (task 127): a `blocked` item lives while the task is blocked, an `approval`
         // item while it is verified. Leaving that status (or blocking again) resolves the old items.
         const stale = this.repos.inbox

@@ -82,6 +82,26 @@ describe('POST /system/gc', () => {
     expect(k2.body.job.status).toBe('succeeded');
   });
 
+  it('reuseQueued coalesces into a queued job only, never a running one (convergence jobs, task 298)', () => {
+    const jobs = app.jobs!;
+    const input = {
+      kind: 'converge-test',
+      scope: 'node' as const,
+      node_id: null,
+      runs_on: 'master' as const,
+      params: {},
+      max_attempts: 1,
+      created_by: 'system',
+    };
+    const first = jobs.enqueue(input, { reuseQueued: true });
+    expect(jobs.enqueue(input, { reuseQueued: true })).toEqual({ job: first.job, created: false });
+    mdb.repos.jobs.update(first.job.id, { status: 'running' } as never);
+    const second = jobs.enqueue(input, { reuseQueued: true });
+    expect(second.created).toBe(true);
+    // reuseActive would have handed out the running one.
+    expect(jobs.enqueue(input, { reuseActive: true }).job.id).toBe(first.job.id);
+  });
+
   it('is owner or global controller only', async () => {
     expect((await call('POST', '/system/gc', {}, ctl)).status).toBe(403);
     expect((await call('POST', '/system/gc', {}, globalCtl)).status).toBe(202);
