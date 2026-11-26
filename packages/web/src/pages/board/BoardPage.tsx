@@ -24,6 +24,7 @@ import {
   boardKey,
   byStatus,
   groupByStatus,
+  clearedFilters,
   isFiltered,
   loadBoard,
   matchesFilter,
@@ -116,6 +117,7 @@ export function BoardPage({ project }: { project: Project }) {
         view={view}
         filter={filter}
         set={set}
+        clear={() => setParams(clearedFilters(params), { replace: true })}
         milestones={ms}
         labels={allLabels(all)}
         count={shown.length}
@@ -193,6 +195,7 @@ function Toolbar({
   view,
   filter,
   set,
+  clear,
   milestones,
   labels,
   count,
@@ -202,6 +205,7 @@ function Toolbar({
   view: BoardView;
   filter: BoardFilter;
   set: (key: string, value: string | null) => void;
+  clear: () => void;
   milestones: MilestoneView[];
   labels: string[];
   count: number;
@@ -301,9 +305,7 @@ function Toolbar({
         {isFiltered(filter) ? (
           <button
             type="button"
-            onClick={() => {
-              for (const k of ['milestone', 'source', 'label', 'mode', 'q']) set(k, null);
-            }}
+            onClick={clear}
             className="h-8 rounded-md px-2 text-[12px] text-blue hover:underline max-md:h-10"
           >
             Clear filters

@@ -226,6 +226,16 @@ export function isFiltered(f: BoardFilter): boolean {
   return Boolean(f.milestone || f.source || f.label || f.mode || f.q.trim());
 }
 
+/** URL keys of the filters `isFiltered` reports ("Clear filters" removes them; view, task and cancelled stay). */
+export const FILTER_KEYS = ['milestone', 'source', 'label', 'mode', 'q'] as const;
+
+/** The board's search params without any filter (task 336: one update, not one per key from stale params). */
+export function clearedFilters(params: URLSearchParams): URLSearchParams {
+  const next = new URLSearchParams(params);
+  for (const k of FILTER_KEYS) next.delete(k);
+  return next;
+}
+
 /** Every label used in the project, sorted. */
 export function allLabels(tasks: Task[]): string[] {
   return [...new Set(tasks.flatMap((t) => t.labels))].sort((a, b) => a.localeCompare(b));

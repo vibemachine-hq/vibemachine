@@ -5,6 +5,8 @@ import { createClient, type FetchInit, type FetchLike } from '@vibem/shared/ligh
 import { describe, expect, it } from 'vitest';
 import {
   actOnTask,
+  clearedFilters,
+  isFiltered,
   createBody,
   createTask,
   editTask,
@@ -265,6 +267,19 @@ describe('cards, columns and filters (task 63)', () => {
     expect(matchesFilter(task({ key: 'SH-42' }), { ...NO_FILTER, q: 'sh-42' })).toBe(true);
     expect(sourceLabel('project:01JX', () => 'shop')).toBe('project:shop');
     expect(sourceLabel('agent')).toBe('agent');
+  });
+});
+
+describe('clear filters (task 336)', () => {
+  it('removes every filter at once and keeps view, open task and cancelled', () => {
+    const params = new URLSearchParams(
+      'view=list&milestone=m1&source=agent&label=ui&mode=dev&q=cart&cancelled=1&task=SH-1',
+    );
+    expect(isFiltered(parseFilter(params))).toBe(true);
+    const next = clearedFilters(params);
+    expect(isFiltered(parseFilter(next))).toBe(false);
+    expect(next.toString()).toBe('view=list&cancelled=1&task=SH-1');
+    expect(params.get('milestone')).toBe('m1');
   });
 });
 
