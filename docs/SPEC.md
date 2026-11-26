@@ -1072,7 +1072,9 @@ CONNECT + absolute-URI HTTP) that allows only the hosts of the list (`allowlist`
 decision as JSON on stdout; and TCP forwards (a plain-HTTP master is forwarded on port 3100 and the run's `VIBEM_API`
 points at the sidecar, so clients without proxy support reach it). The run gets `HTTP(S)_PROXY`/`NO_PROXY`
 (`planRunNetwork` in `@vibem/shared`). Rules match names by name (`*.x` = sub-domains only) and IPv4 literals by
-IP/CIDR. Sidecar and network are removed with the run; `reapOrphans` removes those of inactive runs.
+IP/CIDR. A refusal or a client/upstream socket error never stops the proxy (every socket has an error
+handler, task 311); should it still exit, Docker restarts it (`on-failure`, at most 5 times). Sidecar and network are
+removed with the run; `reapOrphans` removes those of inactive runs.
 
 ### 17.27 Upgrades without killing runs
 Master upgrades: automatic DB backup before migrations, migrations are forward-only and tested on a copy of real

@@ -245,7 +245,9 @@ export class DockerRuntime implements Runtime {
             Init: true,
             SecurityOpt: ['no-new-privileges'],
             CapDrop: ['ALL'],
-            RestartPolicy: { Name: 'no' },
+            // A crashed proxy would cut the run off its registries, git and the master (task 311): Docker brings it
+            // back a few times. The sidecar is removed with its run, so this never outlives the run.
+            RestartPolicy: { Name: 'on-failure', MaximumRetryCount: 5 },
           },
         },
       );

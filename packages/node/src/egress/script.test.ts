@@ -119,4 +119,43 @@ describe('egress proxy script (task 178)', () => {
     const res = await fetch(`http://127.0.0.1:${forwardPort}/fwd`);
     expect(await res.text()).toBe('upstream GET /fwd');
   });
+
+  it('survives clients that reset the connection after a refusal; allowed hosts and forwards keep working (task 311)', async () => {
+    // curl's behaviour on a denied HTTPS URL: CONNECT, the TLS hello right behind it, then a reset.
+    for (let i = 0; i < 5; i++) {
+      await new Promise<void>((resolve) => {
+        const s = connect(proxyPort, '127.0.0.1', () => {
+          s.write('CONNECT denied.test:443 HTTP/1.1\r\nhost: denied.test:443\r\n\r\n');
+          s.write(Buffer.alloc(512, 0x16));
+          setTimeout(() => {
+            s.resetAndDestroy();
+            resolve();
+          }, 5);
+        });
+        s.on('error', () => resolve());
+      });
+    }
+    // A malformed request reset mid-way and a forward client that resets.
+    await new Promise<void>((resolve) => {
+      const s = connect(proxyPort, '127.0.0.1', () => {
+        s.write('\x00\x01garbage\r\n\r\n');
+        setTimeout(() => (s.resetAndDestroy(), resolve()), 5);
+      });
+      s.on('error', () => resolve());
+    });
+    await new Promise<void>((resolve) => {
+      const s = connect(forwardPort, '127.0.0.1', () => {
+        s.write('GET /');
+        s.resetAndDestroy();
+        resolve();
+      });
+      s.on('error', () => resolve());
+    });
+    await new Promise((r) => setTimeout(r, 100));
+
+    expect(child.exitCode).toBeNull();
+    expect((await tunnel(`127.0.0.1:${upstreamPort}`)).body).toContain('upstream GET /tunnelled');
+    expect(await viaProxy(`http://127.0.0.1:${upstreamPort}/after`)).toMatchObject({ status: 200 });
+    expect(await (await fetch(`http://127.0.0.1:${forwardPort}/after`)).text()).toBe('upstream GET /after');
+  });
 });

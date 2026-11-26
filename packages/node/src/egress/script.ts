@@ -54,7 +54,14 @@ function splitHostPort(s, defaultPort) {
   return { host: m[1], port: Number(m[2] || defaultPort) };
 }
 
+// Every socket of the proxy has an error listener before anything is written to it: a client that resets the
+// connection right after a refusal (curl sends its TLS hello, then RST) must never crash the proxy (task 311).
+function quiet(...streams) {
+  for (const s of streams) s.on('error', () => s.destroy());
+}
+
 const server = createServer((req, res) => {
+  quiet(req, res);
   let url;
   try {
     url = new URL(req.url);
@@ -74,6 +81,8 @@ const server = createServer((req, res) => {
   const upstream = httpRequest(
     { host: url.hostname, port: url.port || 80, method: req.method, path: url.pathname + url.search, headers },
     (up) => {
+      quiet(up);
+      up.on('error', () => res.destroy());
       res.writeHead(up.statusCode || 502, up.headers);
       up.pipe(res);
     },
@@ -82,10 +91,18 @@ const server = createServer((req, res) => {
     if (!res.headersSent) res.writeHead(502).end('upstream error: ' + err.message + '\n');
     else res.destroy();
   });
+  res.on('close', () => upstream.destroy());
   req.pipe(upstream);
 });
 
+server.on('clientError', (_err, socket) => {
+  quiet(socket);
+  if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+  else socket.destroy();
+});
+
 server.on('connect', (req, socket, head) => {
+  quiet(socket);
   const target = splitHostPort(req.url || '', 443);
   const ok = !!target && hostAllowed(target.host, allow);
   log({ kind: 'connect', host: target ? target.host : req.url, port: target ? target.port : null, allowed: ok });
@@ -93,28 +110,48 @@ server.on('connect', (req, socket, head) => {
     socket.end('HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\n\r\nblocked by the run network policy\n');
     return;
   }
+  let established = false;
   const up = connect(target.port, target.host, () => {
+    if (socket.destroyed) return up.destroy();
+    established = true;
     socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
     if (head && head.length) up.write(head);
     up.pipe(socket);
     socket.pipe(up);
   });
-  up.on('error', () => socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n'));
-  socket.on('error', () => up.destroy());
+  up.on('error', () => {
+    if (socket.writable) socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+    else socket.destroy();
+  });
+  up.on('close', () => {
+    if (established) socket.destroy();
+  });
+  socket.on('close', () => up.destroy());
 });
 
 for (const f of forwards) {
   const t = splitHostPort(f.target, 80);
-  createTcpServer((client) => {
+  const fw = createTcpServer((client) => {
+    quiet(client);
     log({ kind: 'forward', port: f.port, target: f.target });
     const up = connect(t.port, t.host);
+    quiet(up);
     client.pipe(up);
     up.pipe(client);
-    up.on('error', () => client.destroy());
-    client.on('error', () => up.destroy());
-  }).listen(f.port, '0.0.0.0');
+    up.on('close', () => client.destroy());
+    client.on('close', () => up.destroy());
+  });
+  fw.on('error', (err) => log({ kind: 'error', where: 'forward ' + f.port, message: String(err && err.message) }));
+  fw.listen(f.port, '0.0.0.0');
 }
 
+// Safety net: a stray socket error is logged, never fatal — a dead proxy would cut the run off its registries, git
+// and the master for the rest of the session (task 311). Listen errors still exit (the node sees the exit).
+server.on('error', (err) => {
+  log({ kind: 'error', where: 'listen', message: String(err && err.message) });
+  process.exit(1);
+});
+process.on('uncaughtException', (err) => log({ kind: 'error', where: 'uncaught', message: String(err && err.message) }));
 server.listen(port, '0.0.0.0', () => log({ kind: 'ready', port, allow, forwards }));
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => process.exit(0));
 `;

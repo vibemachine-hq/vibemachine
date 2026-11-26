@@ -188,13 +188,21 @@ describe.skipIf(!enabled)('DockerRuntime against Docker (task 36)', () => {
             'sh',
             '-c',
             [
-              `echo "A:$(wget -q -T 5 -O- http://${gateway}:${port}/ 2>&1)"`,
-              'echo "B:$(wget -q -T 5 -O- http://blocked.example.org/ 2>&1)"',
-              `echo "C:$(env -u http_proxy wget -q -T 3 -O- http://${gateway}:${port}/ 2>&1)"`,
-              `echo "D:$(env -u http_proxy wget -q -T 5 -O- http://vibem-egress-${id.toLowerCase()}:3100/ 2>&1)"`,
+              `echo "A:$(curl -s -m 5 http://${gateway}:${port}/ 2>&1)"`,
+              'echo "B:$(curl -s -m 5 http://blocked.example.org/ 2>&1)"',
+              `echo "C:$(curl -s -m 3 --noproxy '*' http://${gateway}:${port}/ 2>&1)"`,
+              `echo "D:$(curl -s -m 5 --noproxy '*' http://vibem-egress-${id.toLowerCase()}:3100/ 2>&1)"`,
+              // Task 311: a refused HTTPS CONNECT (curl sends its TLS hello, then resets) must not kill the proxy —
+              // allowed hosts and the master forward keep working afterwards.
+              `curl -s -m 5 -o /dev/null -x ${proxy} https://denied.example.org/; echo "E:rc=$?"`,
+              `curl -s -m 5 -o /dev/null -x ${proxy} https://denied.example.org/ ; true`,
+              `echo "F:$(curl -s -m 5 -x ${proxy} http://${gateway}:${port}/ 2>&1)"`,
+              `echo "G:$(curl -s -m 5 --noproxy '*' http://vibem-egress-${id.toLowerCase()}:3100/ 2>&1)"`,
             ].join('; '),
           ],
           {
+            image: 'vibemachine-run:dev',
+            user: undefined,
             env: { http_proxy: proxy },
             egress: { allow: [gateway], forwards: [{ port: 3100, target: `${gateway}:${port}` }] },
           },
@@ -205,9 +213,12 @@ describe.skipIf(!enabled)('DockerRuntime against Docker (task 36)', () => {
       const [out, exit] = await Promise.all([collect(h), h.wait()]);
       expect(exit.exitCode).toBe(0);
       expect(out.find((l) => l.startsWith('A:'))).toBe('A:allowed-upstream');
-      expect(out.find((l) => l.startsWith('B:'))).toMatch(/403|Forbidden/);
+      expect(out.find((l) => l.startsWith('B:'))).toMatch(/blocked by the run network policy/);
       expect(out.find((l) => l.startsWith('C:'))).not.toContain('allowed-upstream');
       expect(out.find((l) => l.startsWith('D:'))).toBe('D:allowed-upstream');
+      expect(out.find((l) => l.startsWith('E:'))).not.toBe('E:rc=0');
+      expect(out.find((l) => l.startsWith('F:'))).toBe('F:allowed-upstream');
+      expect(out.find((l) => l.startsWith('G:'))).toBe('G:allowed-upstream');
       const left = execFileSync('docker', ['ps', '-aq', '--filter', `name=vibem-egress-${id.toLowerCase()}`], {
         encoding: 'utf8',
       }).trim();
