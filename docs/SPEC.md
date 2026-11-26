@@ -1319,7 +1319,14 @@ System-level packages (what one would `apt install`) are installed **without roo
   empties profiles of projects that no longer want packages. Failed packages → one `node` inbox item per node and
   package. `package_gc` jobs collect the store. API `/packages` (API.md), CLI `vibem pkg ls|install|rm|pin|sync|gc`.
   Sessions list both profiles on PATH from the start and see `/nix` live, so a package installed during a run is
-  usable at once. Agent requests, approvals, vibem-mcp: task 305.
+  usable at once.
+- Agent requests (task 305): `vibem pkg install <attr>` inside a run (`VIBEM_RUN_ID` set) calls `POST /packages/requests`
+  and waits (default 30 min) until the packages are on the run's node — the session already has the project profile
+  on PATH and `/nix` live, so the run continues with them. `packages.agent_policy`: `catalog` (default; packages in
+  `packages.catalog` are added at once), `ask`, `allow`; everything else becomes an `approval` inbox item (gate
+  `package_install`) whose approval adds the packages to the project list (audited as the answering owner); a
+  rejection ends the wait with exit 1. The vibem-mcp tools (`pkg_search`, `pkg_list`, `pkg_install`) come with the
+  built-in MCP server (task 144).
 - Search and updates (task 304): every channel release publishes `packages.json.br` (attr → version, description;
   ~380 MB of JSON); the master streams it once per revision (`nixpkgs_index` job, never the whole document in memory)
   into `<data>/nixpkgs/index-<rev>.tsv` and answers `vibem pkg search` from it; with the cluster revision indexed,

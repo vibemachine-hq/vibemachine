@@ -50,6 +50,68 @@ interface PreviewResult {
   unchanged: number;
 }
 
+/** How long `vibem pkg install` in a run waits for approval + installation by default. */
+const REQUEST_WAIT_S = 1800;
+const REQUEST_POLL_MS = 5000;
+
+/**
+ * The agent's install (task 305): request, then poll until the packages are on this run's node (the session already
+ * has the project and shared profiles on PATH), the owner rejected the request or the install failed.
+ */
+async function requestPackages(ctx: Context, project: string | undefined): Promise<number> {
+  const attrs = attrsOf(ctx);
+  const reason = ctx.str('reason');
+  const res = await ctx.call('requestPackages', {
+    body: { attrs, ...(project ? { project } : {}), ...(reason ? { reason } : {}) },
+  });
+  const say = (l: string) => (ctx.json ? ctx.io.err(l) : ctx.out(l));
+  say(
+    res.status === 'pending_approval'
+      ? `asked the owner to approve ${attrs.join(', ')} (inbox ${res.approval_id}); waiting…`
+      : res.status === 'listed'
+        ? `${attrs.join(', ')} already on the package lists of ${res.project}`
+        : `installing ${attrs.join(', ')} for ${res.project}…`,
+  );
+  if (ctx.flag('no-wait')) {
+    if (ctx.json) ctx.print(res, () => []);
+    return 0;
+  }
+  const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = ctx.io.now ?? Date.now;
+  const deadline = now() + (ctx.int('timeout', { min: 1 }) ?? REQUEST_WAIT_S) * 1000;
+  let last = '';
+  for (;;) {
+    const state = await ctx.call('packageRequestState', {
+      query: {
+        attrs: attrs.join(','),
+        ...(res.approval_id ? { approval: res.approval_id } : {}),
+        ...(project ? { project } : {}),
+      },
+    });
+    const terminal = ['installed', 'rejected', 'failed'].includes(state.state);
+    if (state.state !== last && last && !terminal)
+      say(`${state.state}${state.missing.length ? `: ${state.missing.join(', ')}` : ''}`);
+    last = state.state;
+    if (state.state === 'installed') {
+      if (ctx.json) ctx.print({ ...res, state }, () => []);
+      else ctx.out(`installed: ${attrs.join(', ')} (on PATH in this session)`);
+      return 0;
+    }
+    if (state.state === 'rejected' || state.state === 'failed') {
+      ctx.io.err(`vibem: package request ${state.state}${state.error ? `: ${state.error}` : ''}`);
+      if (ctx.json) ctx.print({ ...res, state }, () => []);
+      return 1;
+    }
+    if (now() >= deadline) {
+      ctx.io.err(
+        `vibem: still ${state.state} after the timeout (vibem pkg install ${attrs.join(' ')} again to keep waiting)`,
+      );
+      return 1;
+    }
+    await sleep(REQUEST_POLL_MS);
+  }
+}
+
 export const packageCommands: Command[] = [
   {
     path: ['pkg', 'search'],
@@ -122,11 +184,24 @@ export const packageCommands: Command[] = [
   },
   {
     path: ['pkg', 'install'],
-    summary: 'add nixpkgs packages (e.g. ripgrep, python3Packages.requests) to the shared list or -p a project list',
+    summary:
+      'add nixpkgs packages (e.g. ripgrep) to the shared list or -p a project list; inside a run: request them for ' +
+      'the project (packages.agent_policy may ask the owner) and wait until they are on PATH',
     args: [{ name: 'attrs', required: true, rest: true }],
-    options: { project: projectOpt },
+    options: {
+      project: projectOpt,
+      request: { type: 'boolean', description: 'request as an agent (default inside runs: VIBEM_RUN_ID is set)' },
+      reason: { type: 'string', value: '<text>', description: 'why (shown to the owner when approval is needed)' },
+      'no-wait': { type: 'boolean', description: 'do not wait for approval and installation' },
+      timeout: {
+        type: 'string',
+        value: '<s>',
+        description: `give up waiting after s seconds (default ${REQUEST_WAIT_S})`,
+      },
+    },
     async run(ctx) {
       const project = ctx.str('project');
+      if (ctx.flag('request') || ctx.io.env.VIBEM_RUN_ID) return requestPackages(ctx, project);
       const res = await ctx.call('addPackages', { body: { attrs: attrsOf(ctx), ...(project ? { project } : {}) } });
       ctx.print(res, () => [
         `${res.scope}: ${res.wanted.join(' ')}`,

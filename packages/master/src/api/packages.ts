@@ -1,12 +1,29 @@
 import { routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import type { PackageService } from '../packages/service.js';
+import type { Principal } from '../auth/routes.js';
+import { HttpError } from '../errors.js';
+import type { PackageRequester, PackageService } from '../packages/service.js';
 import { actorOf } from './actor.js';
 import { registerRoute, type RegisterDeps } from './register.js';
+
+function requester(principal: Principal | null): PackageRequester {
+  const actor = actorOf(principal);
+  const grant = principal?.grant;
+  if (grant?.kind === 'run') return { kind: 'run', run: grant.run, project: grant.project, actor };
+  if (grant?.kind === 'controller') return { kind: 'controller', project: grant.project, actor };
+  if (grant?.kind === 'owner') return { kind: 'owner', actor };
+  throw new HttpError(403, 'forbidden', 'not allowed to request packages');
+}
 
 /** `/packages` (SPEC §17.32, task 298): package lists (config edits), per-node state, sync and GC jobs. */
 export function registerPackageRoutes(api: FastifyInstance, deps: RegisterDeps, packages: PackageService): void {
   registerRoute(api, routes.getPackages, deps, ({ query }) => packages.overview(query.project));
+  registerRoute(api, routes.requestPackages, deps, ({ body, principal }) =>
+    packages.request(requester(principal), body.attrs, body.project, body.reason),
+  );
+  registerRoute(api, routes.packageRequestState, deps, ({ query, principal }) =>
+    packages.requestState(requester(principal), query.attrs, query.approval, query.project),
+  );
   registerRoute(api, routes.searchPackages, deps, ({ query }) => packages.search(query.q, query.limit));
   registerRoute(api, routes.previewNixpkgs, deps, ({ body, principal }) =>
     packages.preview(body.channel, actorOf(principal)),

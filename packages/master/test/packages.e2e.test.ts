@@ -183,10 +183,10 @@ async function setup() {
     await rm(tmp, { recursive: true, force: true });
   });
   await until(() => local.agent.state === 'connected');
-  const call = async (method: 'GET' | 'POST', path: string, body?: object) => {
+  const call = async (method: 'GET' | 'POST' | 'PATCH', path: string, body?: object, token = owner) => {
     const res = await fetch(`${url}/api/v1${path}`, {
       method,
-      headers: { authorization: `Bearer ${owner}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+      headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
@@ -197,7 +197,7 @@ async function setup() {
     await until(() => jobs().length > 0 && jobs().every((j) => ['succeeded', 'failed'].includes(j.status)));
     return jobs().sort((a, b) => (a.id < b.id ? 1 : -1))[0]!;
   };
-  return { call, app, db, dataDir, nix, failing, settled };
+  return { call, app, db, dataDir, nix, failing, settled, tokens, nodeId: local.node.id };
 }
 
 type Overview = {
@@ -351,5 +351,89 @@ describe('Nix packages over the master API (task 298)', () => {
     expect(t.nix.scripts.at(-1)).toContain(`'github:NixOS/nixpkgs/${NEXT}#ripgrep'`);
     expect(t.nix.scripts.at(-1)).not.toContain(`${NEXT}#ffmpeg`); // pinned
     expect((await t.call('POST', '/packages/nixpkgs', { revision: 'main' })).status).toBe(400);
+  });
+
+  it('agents request packages: catalog ones install at once, others after the owner approves; rejected stays out (task 305)', async () => {
+    const t = await setup();
+    const project = t.db.repos.projects.create({ slug: 'demo', name: 'Demo' });
+    const task = t.db.repos.tasks.create({ project_id: project.id, title: 'Render the video' } as never);
+    const run = t.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      task_ids: [task.id],
+    } as never);
+    t.db.repos.runs.update(run.id, { status: 'running', node_id: t.nodeId } as never);
+    const runToken = t.tokens.create({ scope: `run:${run.id}` }).secret;
+    const state = async (attrs: string, approval?: string) =>
+      (
+        await t.call(
+          'GET',
+          `/packages/requests/state?attrs=${attrs}${approval ? `&approval=${approval}` : ''}`,
+          undefined,
+          runToken,
+        )
+      ).body as { state: string; missing: string[] };
+
+    // jq is in the default packages.catalog: added to the project's list at once (policy catalog).
+    const jq = await t.call('POST', '/packages/requests', { attrs: ['jq'] }, runToken);
+    expect(jq.body).toEqual({ status: 'installing', project: 'demo', attrs: ['jq'], approval_id: null });
+    await t.settled();
+    expect(await state('jq')).toEqual({ state: 'installed', missing: [], error: null });
+    expect(t.db.repos.events.list({ type: 'config.changed' })[0]?.actor).toBe(`run:${run.id}`);
+
+    // hello is not: an approval item for the owner, nothing installed yet.
+    const hello = await t.call('POST', '/packages/requests', { attrs: ['hello'], reason: 'greeting tests' }, runToken);
+    expect(hello.body).toMatchObject({ status: 'pending_approval', attrs: ['hello'] });
+    const approvalId = (hello.body as { approval_id: string }).approval_id;
+    const item = t.db.repos.inbox.get(approvalId)!;
+    expect(item).toMatchObject({
+      type: 'approval',
+      gate: 'package_install',
+      title: 'Install hello for demo',
+      run_id: run.id,
+      task_ids: [task.id],
+      status: 'open',
+    });
+    expect(item.context).toContain('Reason: greeting tests');
+    // Asking again does not open a second item.
+    expect((await t.call('POST', '/packages/requests', { attrs: ['hello'] }, runToken)).body).toMatchObject({
+      approval_id: approvalId,
+    });
+    expect(await state('hello', approvalId)).toMatchObject({ state: 'pending_approval' });
+
+    // The owner approves: hello joins the project list and the node installs it; the run's wait ends.
+    expect((await t.call('POST', `/inbox/${approvalId}/answer`, { option: 'approve' })).status).toBe(200);
+    await t.settled();
+    expect(((await t.call('GET', '/packages?project=demo')).body as unknown as Overview).wanted).toEqual([
+      'jq',
+      'hello',
+    ]);
+    expect(await state('hello', approvalId)).toEqual({ state: 'installed', missing: [], error: null });
+
+    // A rejected request changes nothing.
+    const cowsay = await t.call('POST', '/packages/requests', { attrs: ['cowsay'] }, runToken);
+    const ffId = (cowsay.body as { approval_id: string }).approval_id;
+    const rej = await t.call('POST', `/inbox/${ffId}/answer`, { option: 'reject', text: 'too big' });
+    expect(rej.status, JSON.stringify(rej.body)).toBe(200);
+    expect(await state('cowsay', ffId)).toMatchObject({ state: 'rejected', error: 'too big' });
+    expect(((await t.call('GET', '/packages?project=demo')).body as unknown as Overview).wanted).toEqual([
+      'jq',
+      'hello',
+    ]);
+
+    // Policy allow: anything goes in; an owner request never asks.
+    expect((await t.call('PATCH', '/projects/demo/config', { packages: { agent_policy: 'allow' } })).status).toBe(200);
+    expect((await t.call('POST', '/packages/requests', { attrs: ['cowsay'] }, runToken)).body).toMatchObject({
+      status: 'installing',
+    });
+    expect((await t.call('POST', '/packages/requests', { attrs: ['ripgrep'], project: 'demo' })).body).toMatchObject({
+      status: 'installing',
+    });
+    expect((await t.call('POST', '/packages/requests', { attrs: ['ripgrep'] }, runToken)).body).toMatchObject({
+      status: 'listed',
+    });
   });
 });

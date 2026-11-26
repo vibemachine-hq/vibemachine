@@ -139,6 +139,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getToolCatalog: { operationId: 'getToolCatalog', method: 'GET', path: '/tools/catalog', body: false },
   getPackages: { operationId: 'getPackages', method: 'GET', path: '/packages', body: false },
   searchPackages: { operationId: 'searchPackages', method: 'GET', path: '/packages/search', body: false },
+  requestPackages: { operationId: 'requestPackages', method: 'POST', path: '/packages/requests', body: true },
+  packageRequestState: { operationId: 'packageRequestState', method: 'GET', path: '/packages/requests/state', body: false },
   previewNixpkgs: { operationId: 'previewNixpkgs', method: 'POST', path: '/packages/nixpkgs/preview', body: true },
   setNixpkgs: { operationId: 'setNixpkgs', method: 'POST', path: '/packages/nixpkgs', body: true },
   addPackages: { operationId: 'addPackages', method: 'POST', path: '/packages', body: true },

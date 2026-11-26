@@ -305,8 +305,34 @@ export function nixpkgsPreviewRunner(deps: {
   };
 }
 
+/** Gate of approval items for packages agents asked for (task 305). */
+export const PACKAGE_GATE = 'package_install';
+/** Machine-readable part of a package approval's context (an HTML comment, hidden in rendered Markdown). */
+const REQUEST_MARKER = /<!-- vibem:packages ([A-Za-z0-9_.+ -]+) -->/;
+
+/** Who asks for packages (the API's token grant, reduced to what matters here). */
+export type PackageRequester =
+  | { kind: 'owner'; actor: string }
+  | { kind: 'controller'; project: string | null; actor: string }
+  | { kind: 'run'; run: string; project: string; actor: string };
+
+export interface PackageRequestResult {
+  /** listed = already on a list; installing = added (nodes converge); pending_approval = waits for the owner. */
+  status: 'listed' | 'installing' | 'pending_approval';
+  project: string;
+  attrs: string[];
+  approval_id: string | null;
+}
+
+export interface PackageRequestState {
+  state: 'pending_approval' | 'rejected' | 'installing' | 'installed' | 'failed';
+  missing: string[];
+  error: string | null;
+}
+
 export interface PackageServiceOptions {
-  repos: Pick<Repositories, 'config' | 'projects'>;
+  repos: Pick<Repositories, 'config' | 'projects'> & Partial<Pick<Repositories, 'inbox' | 'runs'>>;
+  events?: EventBus;
   config: Pick<ConfigService, 'patchGlobal' | 'patchProject'>;
   nodes: Pick<NodeService, 'list' | 'connectedNodes' | 'protocolOf' | 'packages' | 'load'>;
   jobs?: Pick<JobService, 'enqueue'>;
@@ -457,6 +483,178 @@ export class PackageService {
     const previous = globalPackages(this.opts.repos).nixpkgs;
     this.opts.config.patchGlobal({ packages: { nixpkgs: revision } }, actor);
     return { nixpkgs: revision, previous };
+  }
+
+  /**
+   * `POST /packages/requests` (task 305): an agent (run or controller token) asks for packages for its project.
+   * Policy `packages.agent_policy` of the project: `allow` adds them, `catalog` adds catalog packages
+   * (`packages.catalog`) and asks the owner for the rest, `ask` asks for everything. Owners are never asked. Asking
+   * = one `approval` inbox item (gate `package_install`) with versions and descriptions when the revision is indexed
+   * and the requesting run's tasks; approving it adds the packages ({@link onEvent}).
+   */
+  async request(
+    who: PackageRequester,
+    attrs: readonly string[],
+    projectRef: string | undefined,
+    reason?: string,
+  ): Promise<PackageRequestResult> {
+    const project =
+      who.kind === 'run'
+        ? this.opts.repos.projects.get(who.project)
+        : who.kind === 'controller' && who.project
+          ? this.opts.repos.projects.get(who.project)
+          : this.project(projectRef);
+    if (!project) throw HttpError.notFound('project not found (pass project for owner and global controller tokens)');
+    if (attrs.length === 0) throw new HttpError(400, 'validation_failed', 'no packages given');
+    for (const a of attrs) checkAttr(a);
+    const known = await this.knownAttrs();
+    if (known) {
+      const unknown = attrs.filter((a) => !known.has(a));
+      if (unknown.length) {
+        throw new HttpError(
+          400,
+          'validation_failed',
+          `nixpkgs has no package ${unknown.join(', ')} (vibem pkg search)`,
+          [{ path: 'body.attrs', message: `unknown nixpkgs attribute ${unknown[0]}` }],
+        );
+      }
+    }
+    const g = globalPackages(this.opts.repos);
+    const p = projectPackages(this.opts.repos, project) ?? g;
+    const listed = new Set([...g.shared, ...p.project]);
+    const wanted = [...new Set(attrs)].filter((a) => !listed.has(a));
+    const base = { project: project.slug, attrs: [...new Set(attrs)] };
+    if (wanted.length === 0) return { ...base, status: 'listed', approval_id: null };
+    const catalog = new Set(p.catalog);
+    const free =
+      who.kind === 'owner' ||
+      p.agent_policy === 'allow' ||
+      (p.agent_policy === 'catalog' && wanted.every((a) => catalog.has(a)));
+    if (free) {
+      this.edit(wanted, project.id, who.actor, (list) => [...new Set([...list, ...wanted])]);
+      return { ...base, status: 'installing', approval_id: null };
+    }
+    return { ...base, status: 'pending_approval', approval_id: (await this.approval(who, project, wanted, reason)).id };
+  }
+
+  /** `GET /packages/requests/state`: whether requested packages are on the requester's node (or every connected one). */
+  async requestState(
+    who: PackageRequester,
+    attrs: readonly string[],
+    approvalId: string | undefined,
+    projectRef: string | undefined,
+  ): Promise<PackageRequestState> {
+    for (const a of attrs) checkAttr(a);
+    const inbox = this.opts.repos.inbox;
+    if (approvalId && inbox) {
+      const item = inbox.get(approvalId);
+      if (!item || item.gate !== PACKAGE_GATE) throw HttpError.notFound('package request not found');
+      if (item.status === 'open') return { state: 'pending_approval', missing: [...attrs], error: null };
+      if (item.answer?.option !== 'approve') {
+        return { state: 'rejected', missing: [...attrs], error: item.answer?.text ?? null };
+      }
+    }
+    const project =
+      who.kind === 'run'
+        ? this.opts.repos.projects.get(who.project)
+        : who.kind === 'controller' && who.project
+          ? this.opts.repos.projects.get(who.project)
+          : this.project(projectRef);
+    if (!project) throw HttpError.notFound('project not found');
+    const runNode = who.kind === 'run' ? this.opts.repos.runs?.get(who.run)?.node_id : undefined;
+    const nodes = runNode
+      ? [this.opts.nodes.load(runNode)]
+      : this.opts.nodes.connectedNodes().filter((n) => (this.opts.nodes.protocolOf(n.id) ?? 0) >= PACKAGES_PROTOCOL);
+    const missing = new Set<string>();
+    for (const node of nodes) {
+      const listed = (await this.opts.nodes.packages(node.id, { type: 'packages.list' })) as {
+        profiles?: NodeProfile[];
+      };
+      const have = new Set(
+        (listed.profiles ?? [])
+          .filter((pr) => pr.scope === 'shared' || pr.project_id === project.id)
+          .flatMap((pr) => pr.packages.map((x) => x.attr)),
+      );
+      for (const a of attrs) if (!have.has(a)) missing.add(a);
+      const failedItem = inbox
+        ?.list({ status: 'open' })
+        .find((i) =>
+          [...missing].some((a) => i.title === `Package install failed: ${a} on ${node.name} (${project.slug})`),
+        );
+      if (failedItem) return { state: 'failed', missing: [...missing], error: failedItem.context.slice(0, 1000) };
+    }
+    return { state: missing.size ? 'installing' : 'installed', missing: [...missing], error: null };
+  }
+
+  /** Approving a package request adds its packages to the project's list (as the owner who answered). */
+  onEvent(event: Pick<EventEnvelope, 'type' | 'data'>): void {
+    if (event.type !== 'inbox.answered') return;
+    const item = event.data as {
+      id?: string;
+      gate?: unknown;
+      project_id?: unknown;
+      context?: unknown;
+      answer?: { option?: unknown; by?: unknown } | null;
+      status?: unknown;
+    };
+    if (item.gate !== PACKAGE_GATE || item.answer?.option !== 'approve' || typeof item.project_id !== 'string') return;
+    const attrs = REQUEST_MARKER.exec(typeof item.context === 'string' ? item.context : '')?.[1]
+      ?.split(' ')
+      .filter((a) => NIX_ATTR.test(a));
+    if (!attrs?.length) return;
+    const project = this.opts.repos.projects.get(item.project_id);
+    if (!project || project.status === 'archived') return;
+    const by = typeof item.answer.by === 'string' ? item.answer.by : 'owner';
+    this.edit(attrs, project.id, by, (list) => [...new Set([...list, ...attrs])]);
+  }
+
+  private async knownAttrs(): Promise<Map<string, NixpkgsEntry> | null> {
+    const index = this.opts.index;
+    const revision = globalPackages(this.opts.repos).nixpkgs;
+    if (!index || !(await index.has(revision))) return null;
+    return index.load(revision);
+  }
+
+  private async approval(who: PackageRequester, project: Project, attrs: string[], reason: string | undefined) {
+    const inbox = this.opts.repos.inbox;
+    if (!inbox) throw new HttpError(503, 'unavailable', 'the inbox is not available on this master');
+    const title = `Install ${attrs.join(', ')} for ${project.slug}`.slice(0, 200);
+    const open = inbox.list({ status: 'open' }).find((i) => i.gate === PACKAGE_GATE && i.title === title);
+    if (open) return open;
+    const known = await this.knownAttrs();
+    const run = who.kind === 'run' ? this.opts.repos.runs?.get(who.run) : undefined;
+    const lines = attrs.map((a) => {
+      const e = known?.get(a);
+      return `- \`${a}\`${e ? ` ${e.version} — ${e.description || 'no description'}` : ''}`;
+    });
+    const item = inbox.create({
+      project_id: project.id,
+      type: 'approval',
+      gate: PACKAGE_GATE,
+      title,
+      context:
+        `${who.kind === 'run' ? `Run ${who.run}` : who.actor} asks to install Nix packages into the project's profile ` +
+        `(policy \`packages.agent_policy\`):\n\n${lines.join('\n')}\n\n` +
+        (reason ? `Reason: ${reason.slice(0, 1000)}\n\n` : '') +
+        `Approve adds them to \`packages.project\` of ${project.slug}; every node installs them. ` +
+        `<!-- vibem:packages ${attrs.join(' ')} -->`,
+      options: [
+        { key: 'approve', label: 'Approve (install)' },
+        { key: 'reject', label: 'Reject' },
+      ],
+      task_ids: run?.task_ids ?? [],
+      ...(run ? { run_id: run.id } : {}),
+      created_by: who.actor,
+    });
+    this.opts.events?.publish({
+      type: 'inbox.created',
+      actor: who.actor,
+      project_id: project.id,
+      ...(run ? { run_id: run.id } : {}),
+      summary: title,
+      data: item as unknown as JsonObject,
+    });
+    return item;
   }
 
   private requireIndex(): NixpkgsIndex {

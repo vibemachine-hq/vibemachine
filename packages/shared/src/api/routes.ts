@@ -15,6 +15,10 @@ import {
   PackagesQuery,
   PackageSearchQuery,
   PackageSearchResult,
+  PackageRequest,
+  PackageRequestResult,
+  PackageRequestState,
+  PackageRequestStateQuery,
   NixpkgsPreviewAccepted,
   NixpkgsPreviewRequest,
   NixpkgsRevisionChanged,
@@ -1420,6 +1424,28 @@ export const routes = defineRoutes({
     scopes: [O, C],
     query: PackageSearchQuery,
     response: PackageSearchResult,
+  },
+  requestPackages: {
+    method: 'POST',
+    path: '/packages/requests',
+    summary:
+      'An agent asks for packages for its project: packages.agent_policy decides — added at once (allow, catalog ' +
+      'packages) or an approval inbox item (gate package_install) whose approval adds them (task 305)',
+    tags: ['nodes'],
+    scopes: [O, C, R],
+    body: PackageRequest,
+    response: PackageRequestResult,
+  },
+  packageRequestState: {
+    method: 'GET',
+    path: '/packages/requests/state',
+    summary:
+      "Whether requested packages are installed on the requesting run's node (else every connected node), still " +
+      'waiting for approval, rejected or failed (task 305)',
+    tags: ['nodes'],
+    scopes: [O, C, R],
+    query: PackageRequestStateQuery,
+    response: PackageRequestState,
   },
   previewNixpkgs: {
     method: 'POST',

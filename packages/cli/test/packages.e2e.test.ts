@@ -11,7 +11,7 @@ const REV = '0dc498bfe49baeb18b0f9891e800b53bb2603193';
 const NEXT = 'f'.repeat(40);
 const RELEASES: Record<string, Record<string, string>> = {
   [REV]: { ripgrep: '15.1.0', 'ripgrep-all': '0.10.9', jq: '1.8.1' },
-  [NEXT]: { ripgrep: '15.2.0', jq: '1.8.1' },
+  [NEXT]: { ripgrep: '15.2.0', jq: '1.8.1', cowsay: '3.8.4', sl: '5.05' },
 };
 const fakeNixpkgs: NixpkgsSource = {
   current: () => Promise.resolve({ revision: NEXT, release: `rel/${NEXT}` }),
@@ -33,6 +33,8 @@ const fakeNixpkgs: NixpkgsSource = {
 let m: TestMaster;
 let agent: NodeAgent;
 const converged: unknown[] = [];
+/** What the fake node holds per profile (`shared` or a project id), as the last converge left it. */
+const held = new Map<string, string[]>([['shared', ['ripgrep']]]);
 
 beforeAll(async () => {
   m = await startTestMaster({ nixpkgsSource: fakeNixpkgs });
@@ -44,15 +46,30 @@ beforeAll(async () => {
     hello: () => nodeHello({ arch: 'arm64' }),
     heartbeat: () => ({ cpu: 1, ram: { total_mb: 8000, free_mb: 6000 } }),
     packages: {
+      // Project profiles follow the converges; the shared one stays at ripgrep (the first test expects jq missing).
       converge: async (input) => {
         converged.push(input);
+        for (const p of input.profiles) {
+          if (p.project_id)
+            held.set(
+              p.project_id,
+              p.attrs.map((a) => a.split('@')[0]!),
+            );
+        }
         return { revision: input.revision, profiles: [] };
       },
       list: async () => ({
         bootstrapped: true,
-        profiles: [
-          { scope: 'shared', packages: [{ attr: 'ripgrep', version: '15.1.0', revision: REV, store_paths: [] }] },
-        ],
+        profiles: [...held].map(([key, attrs]) => ({
+          scope: key === 'shared' ? ('shared' as const) : ('project' as const),
+          ...(key === 'shared' ? {} : { project_id: key }),
+          packages: attrs.map((attr) => ({
+            attr,
+            version: attr === 'ripgrep' ? '15.1.0' : '1.0',
+            revision: REV,
+            store_paths: [],
+          })),
+        })),
       }),
       gc: async () => ({ freed_mb: 1, deleted_paths: 2 }),
     },
@@ -120,4 +137,65 @@ describe('vibem pkg', () => {
       `nixpkgs ${NEXT.slice(0, 12)} (nixos-26.05), agent policy catalog`,
     );
   });
+
+  it(
+    'inside a run: catalog packages install at once, others wait for the owner (task 305)',
+    { timeout: 30_000 },
+    async () => {
+      const project = m.db.repos.projects.create({ slug: 'demo', name: 'Demo' });
+      const node = m.app.nodes!.list().find((n) => n.name === 'pi')!;
+      const run = m.db.repos.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        task_ids: [],
+      } as never);
+      m.db.repos.runs.update(run.id, { status: 'running', node_id: node.id } as never);
+      const env = {
+        VIBEM_API: m.url,
+        VIBEM_TOKEN: m.tokens.create({ scope: `run:${run.id}` }).secret,
+        VIBEM_RUN_ID: run.id,
+      };
+      const approvalItem = async () => {
+        for (let i = 0; i < 250; i++) {
+          const item = m.db.repos.inbox.list({ status: 'open' }).find((x) => x.gate === 'package_install');
+          if (item) return item;
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        throw new Error('no approval item');
+      };
+      const answer = (id: string, body: object) =>
+        fetch(`${m.url}/api/v1/inbox/${id}/answer`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${m.owner}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+
+      const io = fakeIO({ env });
+      expect(await main(['pkg', 'install', 'jq'], io)).toBe(0);
+      expect(io.stdout).toEqual(['installing jq for demo…', 'installed: jq (on PATH in this session)']);
+
+      // Not in the catalog: the CLI waits until the owner approves and the node has it.
+      // A real (short) pause between polls, so the owner's answer below arrives while the CLI waits.
+      const realSleep = <T extends object>(x: T) =>
+        Object.assign(x, { sleep: () => new Promise<void>((r) => setTimeout(r, 20)) });
+      const waiting = realSleep(fakeIO({ env }));
+      const done = main(['pkg', 'install', 'cowsay', '--reason', 'banner'], waiting);
+      const item = await approvalItem();
+      expect(item.title).toBe('Install cowsay for demo');
+      expect((await answer(item.id, { option: 'approve' })).status).toBe(200);
+      expect(await done).toBe(0);
+      expect(waiting.stdout[0]).toMatch(/^asked the owner to approve cowsay \(inbox [0-9A-Z]{26}\); waiting…$/);
+      expect(waiting.stdout.at(-1)).toBe('installed: cowsay (on PATH in this session)');
+
+      // Rejected: exit 1 with the owner's text.
+      const rejected = realSleep(fakeIO({ env }));
+      const pending = main(['pkg', 'install', 'sl'], rejected);
+      await answer((await approvalItem()).id, { option: 'reject', text: 'not needed' });
+      expect(await pending).toBe(1);
+      expect(rejected.stderr.join('\n')).toContain('package request rejected: not needed');
+    },
+  );
 });

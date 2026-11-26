@@ -149,3 +149,51 @@ export const NixpkgsRevisionChanged = named(
   'New and previous cluster nixpkgs commit',
 );
 export type NixpkgsRevisionChanged = z.infer<typeof NixpkgsRevisionChanged>;
+
+/** `POST /packages/requests` (task 305): an agent asks for packages for its project. */
+export const PackageRequest = named(
+  'PackageRequest',
+  z.object({
+    attrs: z.array(Attr).min(1).max(50),
+    /** Owner and global controller tokens name the project; run/project tokens use their own. */
+    project: z.string().min(1).max(200).optional(),
+    /** Why (shown in the approval item). */
+    reason: z.string().max(1000).optional(),
+  }),
+  'Packages an agent needs; installed at once or after owner approval (packages.agent_policy)',
+);
+export type PackageRequest = z.infer<typeof PackageRequest>;
+
+export const PackageRequestResult = named(
+  'PackageRequestResult',
+  z.object({
+    status: z.enum(['listed', 'installing', 'pending_approval']),
+    project: z.string(),
+    attrs: z.array(z.string()),
+    approval_id: Ulid.nullable(),
+  }),
+  'listed = already on a list; installing = added (nodes converge); pending_approval = an approval inbox item',
+);
+export type PackageRequestResult = z.infer<typeof PackageRequestResult>;
+
+/** `GET /packages/requests/state?attrs=a,b&approval=&project=`. */
+export const PackageRequestStateQuery = z.object({
+  attrs: z
+    .string()
+    .min(1)
+    .max(2000)
+    .transform((s) => s.split(',').filter(Boolean)),
+  approval: Ulid.optional(),
+  project: z.string().min(1).max(200).optional(),
+});
+
+export const PackageRequestState = named(
+  'PackageRequestState',
+  z.object({
+    state: z.enum(['pending_approval', 'rejected', 'installing', 'installed', 'failed']),
+    missing: z.array(z.string()),
+    error: z.string().nullable(),
+  }),
+  "Requested packages on the requesting run's node (else every connected node)",
+);
+export type PackageRequestState = z.infer<typeof PackageRequestState>;

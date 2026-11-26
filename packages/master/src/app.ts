@@ -691,17 +691,20 @@ export async function buildApp({
       if (db && accountService) registerAccountRoutes(api, { repos: db.repos }, accountService, nodeService, bus);
       if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs);
       if (db && nodeService) {
-        registerPackageRoutes(
-          api,
-          { repos: db.repos },
-          new PackageService({
-            repos: db.repos,
-            config: new ConfigService({ db, ...(bus ? { events: bus } : {}) }),
-            nodes: nodeService,
-            ...(jobs ? { jobs } : {}),
-            index: nixpkgsIndex,
-          }),
-        );
+        const packageService = new PackageService({
+          repos: db.repos,
+          config: new ConfigService({ db, ...(bus ? { events: bus } : {}) }),
+          nodes: nodeService,
+          ...(jobs ? { jobs } : {}),
+          ...(bus ? { events: bus } : {}),
+          index: nixpkgsIndex,
+        });
+        registerPackageRoutes(api, { repos: db.repos }, packageService);
+        // Approved package requests of agents become list entries (task 305).
+        if (bus) {
+          const off = bus.subscribe((event) => packageService.onEvent(event));
+          app.addHook('onClose', async () => void off());
+        }
       }
       if (db && nodeService) {
         await registerPreviewRoutes(api, { repos: db.repos }, nodeService, {
