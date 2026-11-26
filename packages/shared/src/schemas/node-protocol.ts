@@ -449,6 +449,23 @@ export const RunMcpServer = z.object({
 });
 export type RunMcpServer = z.infer<typeof RunMcpServer>;
 
+/** What the node adds to a run's prompt from the checked-out worktree (`run.start` `context`, task 164). */
+export const RunWorktreeContext = z.object({
+  terms: z.array(z.string().min(1).max(64)).max(20),
+  repo_map_tokens: z.int().min(0).max(50_000),
+  code_search_tokens: z.int().min(0).max(50_000),
+});
+export type RunWorktreeContext = z.infer<typeof RunWorktreeContext>;
+
+/** Token accounting of one worktree context provider (`run.status` `context`). */
+export const RunWorktreeContextSection = z.object({
+  name: z.enum(['repo_map', 'code_search']),
+  tokens: z.int().min(0),
+  items: z.int().min(0),
+  truncated: z.boolean().optional(),
+});
+export type RunWorktreeContextSection = z.infer<typeof RunWorktreeContextSection>;
+
 /**
  * Master → node: start the run's session (answered by `command.result` once the node accepted it; the session then
  * reports `run.status` and `run.exit`). Carries no secrets: the node fetches the session env (run token, account
@@ -510,6 +527,11 @@ export const NodeRunStartMessage = z.object({
      * Older masters send none (the run gets no MCP servers).
      */
     mcp_servers: z.array(RunMcpServer).max(100).optional(),
+    /**
+     * Worktree context providers (task 164, SPEC §17.17): after checkout the node appends a repo map and `git grep`
+     * hits for `terms` to `prompt`, each within its token budget (0 = off). Older masters send none.
+     */
+    context: RunWorktreeContext.optional(),
   }),
 });
 export type NodeRunStartMessage = z.infer<typeof NodeRunStartMessage>;
@@ -562,6 +584,8 @@ export const NodeRunStatusMessage = z.object({
   cli_source: z.enum(['tools', 'image']).nullable().optional(),
   /** Hash of the node's vibem CLI bundle on the session PATH; null = the image's own `vibem` (task 302). */
   vibem_cli: z.string().max(100).nullable().optional(),
+  /** What the worktree context providers added to the prompt (task 164); none when the master asked for nothing. */
+  context: z.array(RunWorktreeContextSection).max(10).optional(),
 });
 export type NodeRunStatusMessage = z.infer<typeof NodeRunStatusMessage>;
 

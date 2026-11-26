@@ -181,3 +181,54 @@ export function assembleContext(input: ContextInput): AssembledContext {
   const prompt = `${parts.join('\n\n')}\n`;
   return { prompt, tokens: estimateTokens(prompt), sections, dropped };
 }
+
+const STOPWORDS = new Set(
+  (
+    'the and for with that this from into when then than have has had are was were will would should could must ' +
+    'can not but all any each every some more most less only also just like such other them they their there ' +
+    'what which while where who whom why how does done make makes made use uses used using add adds added new ' +
+    'task run runs test tests owner agent file files code page pages show shows after before about over under ' +
+    'same both again once still even very via per its it’s our your you yes none null true false todo fix bug'
+  ).split(' '),
+);
+
+/**
+ * Search terms of a task for the worktree code search (task 164): identifiers and words from title, labels,
+ * acceptance and description — code-looking tokens (`camelCase`, `snake_case`, `a.b`, `path/x`, backticked) first,
+ * then the most frequent plain words of ≥ 4 letters (title words count thrice), without stopwords; at most `max`,
+ * deterministic (the search is case-insensitive).
+ */
+export function taskTerms(
+  task: Pick<Task, 'title' | 'description' | 'acceptance' | 'labels'> | null,
+  max = 8,
+): string[] {
+  if (!task) return [];
+  const text = [task.title, task.title, task.title, ...task.labels, ...task.acceptance, task.description].join('\n');
+  const code = new Map<string, number>();
+  const words = new Map<string, number>();
+  const bump = (m: Map<string, number>, k: string, at: number) => {
+    if (!m.has(k)) m.set(k, at);
+  };
+  let at = 0;
+  for (const m of text.matchAll(/`([^`\n]{3,64})`/g)) {
+    const t = m[1]!.trim();
+    if (/^[\w./-]+$/.test(t)) bump(code, t, at++);
+  }
+  for (const m of text.matchAll(/[A-Za-z_][\w./-]*\w/g)) {
+    const t = m[0];
+    if (t.length < 4 || t.length > 64) continue;
+    const codeLike = /[a-z][A-Z]|_|\w\.\w|-\w+-/.test(t) && !/^https?/.test(t);
+    if (codeLike) bump(code, t, at++);
+    else if (t.length >= 4 && /^[A-Za-z]+$/.test(t) && !STOPWORDS.has(t.toLowerCase())) {
+      const k = t.toLowerCase();
+      words.set(k, (words.get(k) ?? 0) + 1);
+    }
+  }
+  const out: string[] = [];
+  for (const k of [...code.entries()].sort((a, b) => a[1] - b[1]).map(([k]) => k)) {
+    if (!out.some((o) => o.toLowerCase() === k.toLowerCase())) out.push(k);
+  }
+  const ranked = [...words.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k]) => k);
+  for (const k of ranked) if (!out.some((o) => o.toLowerCase() === k)) out.push(k);
+  return out.slice(0, max);
+}

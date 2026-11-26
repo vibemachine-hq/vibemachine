@@ -94,8 +94,45 @@ describe('NodeRunDispatcher', () => {
     ]);
     expect(msg.prompt).toContain(`## Your task: ${task.key} — Add a README`);
     expect(mdb.repos.events.list({ type: 'run.context' })[0]?.data).toMatchObject({ dropped: [] });
-    expect(JSON.stringify(msg)).not.toMatch(/vbm_|token/i);
+    expect(JSON.stringify({ ...msg, context: undefined })).not.toMatch(/vbm_|token/i);
     expect(mdb.repos.runs.get(run.id)?.status).toBe('starting');
+  });
+
+  it('asks the node for worktree context: the task terms and budgets; 0 budgets send none (task 164)', async () => {
+    const task = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: 'Cart totals include tax',
+      description: 'Fix `computeTotals` in cart_service.',
+    } as never);
+    await dispatcher.start(mkRun({ task_ids: [task.id] } as never));
+    expect(sent[0]!.run.context).toEqual({
+      terms: ['computeTotals', 'cart_service', 'cart', 'include', 'totals'],
+      repo_map_tokens: 1500,
+      code_search_tokens: 1000,
+    });
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { context: { repo_map_tokens: 0, code_search_tokens: 0 } },
+    } as never);
+    await dispatcher.start(mkRun({ task_ids: [task.id] } as never));
+    expect(sent[1]!.run.context).toBeUndefined();
+  });
+
+  it('records the worktree context the node added as a run.context event (task 164)', () => {
+    const run = mkRun({ status: 'starting' } as never);
+    dispatcher.onStatus(nodeId, {
+      type: 'run.status',
+      run_id: run.id,
+      status: 'running',
+      at: '2026-11-25T18:00:00.000Z',
+      image: null,
+      context: [
+        { name: 'repo_map', tokens: 800, items: 1 },
+        { name: 'code_search', tokens: 300, items: 4, truncated: true },
+      ],
+    });
+    const ev = mdb.repos.events.list({ type: 'run.context' }).find((e) => e.actor === `node:${nodeId}`);
+    expect(ev?.summary).toBe('worktree context added: ~1100 tokens (repo_map ~800, code_search ~300)');
+    expect(ev?.data).toMatchObject({ worktree: true, tokens: 1100, sections: [{ name: 'repo_map', ids: [] }, {}] });
   });
 
   it('the prompt carries the prompt-builder harness of the project (task 142)', async () => {

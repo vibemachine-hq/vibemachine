@@ -21,7 +21,7 @@ import type { EventBus } from '../events/index.js';
 import type { NodeService } from '../nodes/index.js';
 import { MERGE_RULES_PROMPT, type MergeService } from './merge.js';
 import { ENDED_RUN_STATUSES, type RunDispatcher, type RunService } from './service.js';
-import { assembleContext, type AssembledContext } from './context.js';
+import { assembleContext, taskTerms, type AssembledContext } from './context.js';
 import { stampHash } from './stamps.js';
 import { runTag } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
@@ -136,6 +136,24 @@ export class NodeRunDispatcher implements RunDispatcher {
           ...(msg.vibem_cli !== undefined ? { vibem_cli: msg.vibem_cli } : {}),
         },
       }) as Run;
+      if (msg.context?.length) {
+        const tokens = msg.context.reduce((n, c) => n + c.tokens, 0);
+        this.opts.events?.publish({
+          type: 'run.context',
+          actor: `node:${nodeId}`,
+          project_id: run.project_id,
+          run_id: run.id,
+          node_id: nodeId,
+          summary: `worktree context added: ~${tokens} tokens (${msg.context.map((c) => `${c.name} ~${c.tokens}`).join(', ')})`,
+          data: {
+            worktree: true,
+            tokens,
+            prompt_hash: run.stamps?.prompt_hash ?? '',
+            sections: msg.context.map((c) => ({ ...c, ids: [] })),
+            dropped: [],
+          } as unknown as JsonObject,
+        });
+      }
       this.opts.events?.publish({
         type: 'run.started',
         actor: `node:${nodeId}`,
@@ -344,7 +362,13 @@ export class NodeRunDispatcher implements RunDispatcher {
       config.prompt_builder[mode].forbid.includes('network') && configured.policy === 'full'
         ? { ...configured, policy: 'allowlist' as const }
         : configured;
-    const context = this.context(run, project, config.context.dynamic_budget_tokens);
+    const { task, ...context } = this.context(run, project, config.context.dynamic_budget_tokens);
+    // Worktree context providers on the node (task 164): repo map + code search for the task's terms.
+    const { repo_map_tokens, code_search_tokens } = config.context;
+    const worktreeContext =
+      repo_map_tokens > 0 || code_search_tokens > 0
+        ? { terms: taskTerms(task), repo_map_tokens, code_search_tokens }
+        : null;
     const payload: NodeRunStartMessage['run'] = {
       id: run.id,
       project_id: project.id,
@@ -355,6 +379,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       effort: run.effort,
       as_root: run.as_root,
       prompt: context.prompt,
+      ...(worktreeContext ? { context: worktreeContext } : {}),
       resume_session: null,
       branch,
       max_run_minutes: config.modes[mode].max_run_minutes,
@@ -425,7 +450,7 @@ export class NodeRunDispatcher implements RunDispatcher {
   }
 
   /** Inputs of the run's prompt from the stores, assembled by {@link assembleContext} (SPEC §6.3, task 46). */
-  private context(run: Run, project: Project, budget: number): AssembledContext {
+  private context(run: Run, project: Project, budget: number): AssembledContext & { task: Task | null } {
     const { repos } = this.opts;
     const work = run.mode === 'test' || run.mode === 'merge' || run.mode === 'dev' ? run.mode : null;
     // The harness: work modes are assembled by the prompt builder (options, additional instructions, an owner-edited
@@ -444,7 +469,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (work && this.opts.nextTask) ({ task, answers } = this.opts.nextTask(project.id, work, run.id));
     else if (run.task_ids[0]) task = repos.tasks.get(run.task_ids[0]) ?? null;
     const memory = repos.memory?.list(project.id, { current_only: true }) ?? [];
-    return assembleContext({
+    const assembled = assembleContext({
       run: { id: run.id, mode: run.mode },
       project,
       harness,
@@ -458,6 +483,7 @@ export class NodeRunDispatcher implements RunDispatcher {
         null,
       budgetTokens: budget,
     });
+    return { ...assembled, task };
   }
 }
 

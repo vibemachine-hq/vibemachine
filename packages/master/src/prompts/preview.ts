@@ -34,9 +34,23 @@ export function effectiveHarness(repos: Repos, project: Project | null, mode: Bu
     extra: { global: layerValue('global'), project: layerValue('project') },
     custom: edited?.body ?? null,
   });
+  const ctx = resolved.config.context;
+  const provider = (
+    name: 'dynamic' | 'repo_map' | 'code_search',
+    key: 'dynamic_budget_tokens' | 'repo_map_tokens' | 'code_search_tokens',
+  ) => {
+    const path = `context.${key}`;
+    const source = (explainOf.get(path)?.source ?? 'default') as 'default' | 'global' | 'project';
+    return { name, budget_tokens: ctx[key], where: name === 'dynamic' ? 'master' : 'node', path, source } as const;
+  };
   return {
     mode,
     project_id: project?.id ?? null,
+    context: [
+      provider('dynamic', 'dynamic_budget_tokens'),
+      provider('repo_map', 'repo_map_tokens'),
+      provider('code_search', 'code_search_tokens'),
+    ],
     text,
     tokens: estimateTokens(text),
     base: edited ? { scope: edited.scope, version: edited.version } : null,

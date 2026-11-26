@@ -448,7 +448,7 @@ mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
-context: { dynamic_budget_tokens: 6000 }   # §6.3 dynamic prompt budget
+context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
 schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00" }   # timezone: IANA (e.g. "Europe/Lisbon"), null = master host
 inbox: {                                      # §17.24 auto-resolve: minutes until the default applies; null = never
   auto_resolve_minutes: { question|decision: { low: 1440, normal: 2880, urgent: null },
@@ -1009,6 +1009,17 @@ Context assembly (§6.3) asks registered `ContextProvider`s for task-relevant sn
 built-ins memory search, last run summaries, **repo map** (file tree + symbol outline, cached per commit),
 **code search** (ripgrep over the worktree for task keywords); optional embeddings provider later. Each provider
 reports tokens used; the prompt preview shows them.
+Implemented (task 164): memory and last run summaries are the master's dynamic part (§6.3, task 46). The worktree
+providers run **on the node** right after checkout (before the agent touched the repos): `run.start` carries
+`context {terms, repo_map_tokens, code_search_tokens}` — terms from the task (`taskTerms`: backticked/code-looking
+identifiers first, then frequent title/acceptance words, ≤ 8) — and the node (`packages/node/src/context.ts`) appends
+`## Repository map` (tracked files of every repo, test files last, top-level symbols of TS/JS, Python, Go, Rust,
+Java/Kotlin/C#/Swift files; files matching the terms first; outline cached per commit) and `## Code search` (`git
+grep -i -F` for the terms; files matching most distinct terms first, ≤ 3 hits each; build output, lock files and
+untracked files skipped) to the prompt, each within its budget (0 = off). **`git grep` replaces ripgrep**: always
+present, respects `.gitignore`, and no extra tool goes into any image (decision 45). The node reports the tokens used in
+`run.status.context`; the master records them as a second `run.context` event (`data.worktree: true`). `vibem prompt
+preview --blocks` / `PromptPreview.context` list the providers with their budgets and config sources.
 
 ### 17.18 Entity history and undo (owner 2026-11-25)
 Every version of tasks, milestones, config layers, prompt blocks/options, skills, MCP entries, automations,

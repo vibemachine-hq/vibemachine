@@ -23,6 +23,7 @@ import {
 import { stat } from 'node:fs/promises';
 import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
 import type { RunControl } from './docker/run-control.js';
+import type { WorktreeContext, WorktreeContextSection } from './context.js';
 import type { GitCredentials, PreparedWorkspace, PrepareInput, WorkspaceRepo } from './workspace.js';
 
 export type RunStart = NodeRunStartMessage['run'];
@@ -112,6 +113,8 @@ export interface RunExecutorOptions {
   stopGraceMs?: number;
   /** Manual control of running runs (task 184: pause, limits, kill, child containers); without it only time limits. */
   control?: RunControl;
+  /** Worktree context providers (task 164): repo map + code search added to the prompt after checkout. */
+  worktreeContext?: Pick<WorktreeContext, 'gather'>;
   /** Live-input sessions: close stdin this long after a result while a steer message is unanswered (default 30 s). */
   inputQuietMs?: number;
   now?: () => number;
@@ -399,6 +402,8 @@ export class RunExecutor {
       oom: false,
       killed: false,
     };
+    let prompt = run.prompt;
+    let contextSections: WorktreeContextSection[] | undefined;
     try {
       // The session env first: it carries the run's git credentials for cloning (task 269).
       const secrets = await channel.requestSecrets(run.id);
@@ -411,6 +416,21 @@ export class RunExecutor {
         asRoot: run.as_root,
         ...(credentials ? { credentials } : {}),
       });
+      // Worktree context providers (task 164): repo map + code search, appended to the master's prompt.
+      if (run.context && this.opts.worktreeContext) {
+        const added = await this.opts.worktreeContext
+          .gather(
+            run.context,
+            ws.repos.map((r) => ({ name: r.name, dir: r.dir })),
+            { projectId: run.project_id },
+          )
+          .catch((err: Error) => {
+            this.opts.log?.(`run ${run.id}: worktree context failed: ${err.message}`);
+            return null;
+          });
+        if (added?.text) prompt = `${run.prompt.trimEnd()}\n\n${added.text}\n`;
+        if (added?.sections.length) contextSections = added.sections;
+      }
       // First use of the provider CLI on this node (task 259): no image carries it; install the latest into the data
       // dir before taking the account (an install may take minutes). A project pin of the provider installs below.
       if (this.opts.ensureProvider && !run.tools?.[run.provider]) {
@@ -509,7 +529,7 @@ export class RunExecutor {
       const withMcp = mcp && mcp.servers.length > 0 ? mcp : null;
       const command = adapter.command({
         runId: run.id,
-        prompt: run.prompt,
+        prompt,
         model: run.model,
         effort: run.effort,
         cwd: ws.dir,
@@ -569,6 +589,7 @@ export class RunExecutor {
         image: this.opts.image,
         ...(await stamps),
         vibem_cli: session.cli ?? null,
+        ...(contextSections ? { context: contextSections } : {}),
       });
       // A stop that raced the start.
       if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);

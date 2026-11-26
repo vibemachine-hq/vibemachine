@@ -8,7 +8,8 @@ import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
 import type { NodeInventory, Runtime } from '@vibem/shared';
 import { DockerRunControl, type RunControl } from './docker/run-control.js';
 import { RunExecutor, type RunExecutorOptions } from './runs.js';
-import { WorkspaceManager } from './workspace.js';
+import { hostGit, WorkspaceManager } from './workspace.js';
+import { WorktreeContext } from './context.js';
 import type { NodeAgentOptions } from './agent.js';
 import { containerLogFollower, dockerActions, type DockerActionHandler } from './docker/actions.js';
 import { DockerEngine } from './docker/engine.js';
@@ -154,6 +155,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     ensureCurrent: (name) => tools.ensureCurrent(name),
     ensureMcp: (server) => tools.ensureMcp(server),
     ...(runControl ? { control: runControl } : {}),
+    worktreeContext: WorktreeContext.forGit(hostGit(60_000)),
   });
   const runImage = input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE;
   const nodeUser = process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : undefined;

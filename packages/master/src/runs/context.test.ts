@@ -1,7 +1,7 @@
 // Prompt and context assembly (task 46): order, determinism, budget, state cap, relevance.
 import type { InboxItem, Memory, Task } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { assembleContext, estimateTokens, relevantMemory, type ContextInput } from './context.js';
+import { assembleContext, estimateTokens, relevantMemory, taskTerms, type ContextInput } from './context.js';
 
 const id = (n: number) => `01M8000000000000000000${String(n).padStart(4, '0')}`;
 
@@ -136,5 +136,24 @@ describe('assembleContext (task 46)', () => {
     const a = assembleContext(input({ task: null, answers: [] }));
     expect(a.sections.map((s) => s.name)).not.toContain('task');
     expect(relevantMemory(input().memory, null).map((m) => m.id)).toEqual([id(104), id(103), id(102), id(101)]);
+  });
+});
+
+describe('taskTerms (task 164)', () => {
+  it('code-looking tokens first, then frequent words (title weighted), no stopwords, capped', () => {
+    const t = {
+      title: 'Cart totals include tax',
+      labels: ['checkout'],
+      acceptance: ['the `computeTotals` result includes tax', 'cart_service keeps the cart'],
+      description: 'See src/cart.ts for the totals.',
+    };
+    const terms = taskTerms(t);
+    expect(terms.slice(0, 3)).toEqual(['computeTotals', 'cart_service', 'src/cart.ts']);
+    expect(terms[3]).toBe('cart');
+    expect(terms).not.toContain('the');
+    expect(terms).not.toContain('tax'); // < 4 letters
+    expect(terms.length).toBeLessThanOrEqual(8);
+    expect(taskTerms(t, 2)).toEqual(['computeTotals', 'cart_service']);
+    expect(taskTerms(null)).toEqual([]);
   });
 });

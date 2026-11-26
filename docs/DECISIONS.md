@@ -766,3 +766,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   tasks still go only to merge runs) — before, it stayed in review forever and the project idled. (2) A run's **own
   summary** (`vibem summary`, memory kind `run_summary`) no longer counts as progress: every run writes one, so a stuck
   agent that reports dutifully never stalled. Handoffs still count (SPEC §6.4 lists them).
+- 2026-11-26 (task 164): worktree context providers (repo map, code search) run **on the node** after checkout and
+  append their sections to the master's prompt (`run.start.context`, tokens back in `run.status.context`) — the master
+  has no worktree. Code search uses **`git grep`** instead of ripgrep: always available where git is, respects
+  `.gitignore`, and keeps optional tools out of images (decision 45). Budgets `context.repo_map_tokens` (1500) and
+  `context.code_search_tokens` (1000), 0 = off.

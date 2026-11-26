@@ -230,6 +230,13 @@ export const knowledgeCommands: Command[] = [
           ...p.blocks.map((b) =>
             line(b.id, `~${b.tokens}`, b.sources.map((s) => `${s.path} (${s.source})`).join(', ') || 'default'),
           ),
+          ...(p.context ?? []).map((c) =>
+            line(
+              `context.${c.name}`,
+              c.budget_tokens > 0 ? `≤${c.budget_tokens}` : 'off',
+              `${c.where === 'node' ? 'node, after checkout' : 'master'}; ${c.path} (${c.source})`,
+            ),
+          ),
         ];
       });
     },

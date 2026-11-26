@@ -17,6 +17,8 @@ export interface ContextRequest {
   budgetTokens: number;
   /** Worktree path when `needsWorktree`. */
   worktree?: string;
+  /** All repos of a multi-repo workspace (name + worktree path); `worktree` alone means one repo. */
+  worktrees?: readonly { name: string; dir: string }[];
 }
 
 export interface ContextSnippet {

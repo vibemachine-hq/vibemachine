@@ -278,6 +278,28 @@ describe('RunExecutor', () => {
     expect(spec.argv).not.toContain('--mcp-config');
   });
 
+  it('worktree context (task 164): appended to the prompt after checkout, accounted in run.status', async () => {
+    const asked: unknown[] = [];
+    (executor as unknown as { opts: RunExecutorOptions }).opts.worktreeContext = {
+      gather: (spec, repos) => {
+        asked.push({ spec, repos });
+        return Promise.resolve({
+          text: '## Repository map (tracked files: top-level symbols)\n\nsrc/a.ts: a()',
+          sections: [{ name: 'repo_map', tokens: 14, items: 1 }],
+        });
+      },
+    };
+    runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
+    const context = { terms: ['cart'], repo_map_tokens: 500, code_search_tokens: 0 };
+    await executor.start(run({ context }));
+    await until(() => exitReport() !== undefined);
+    expect(asked).toEqual([{ spec: context, repos: [] }]);
+    expect(runtime.started[0]!.stdin).toBe(
+      'Run cat note.txt and reply with the secret word.\n\n## Repository map (tracked files: top-level symbols)\n\nsrc/a.ts: a()\n',
+    );
+    expect(reports[0]).toMatchObject({ type: 'run.status', context: [{ name: 'repo_map', tokens: 14, items: 1 }] });
+  });
+
   it('passes the run disk limit to the runtime as its hard quota (task 256)', async () => {
     runtime.script({ output: [], exitCode: 0 });
     await executor.start(run({ resources: { mem_limit_mb: 1024, cpus: 1, pids: 256, disk_gb: 20 } }));

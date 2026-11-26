@@ -122,6 +122,21 @@ describe('effectiveHarness (task 142)', () => {
       { path: 'prompt_builder.dev.max_tasks', source: 'project' },
     ]);
     expect(h.tokens).toBeGreaterThan(500);
+    // Context providers and their budgets (task 164).
+    const q = mdb.repos.projects.update(project.id, {
+      config_overrides: { ...p.config_overrides, context: { code_search_tokens: 0 } },
+    } as never)!;
+    expect(effectiveHarness(mdb.repos, q, 'dev').context).toEqual([
+      {
+        name: 'dynamic',
+        budget_tokens: 6000,
+        where: 'master',
+        path: 'context.dynamic_budget_tokens',
+        source: 'default',
+      },
+      { name: 'repo_map', budget_tokens: 1500, where: 'node', path: 'context.repo_map_tokens', source: 'default' },
+      { name: 'code_search', budget_tokens: 0, where: 'node', path: 'context.code_search_tokens', source: 'project' },
+    ]);
     // Globally only the global layer applies.
     expect(effectiveHarness(mdb.repos, null, 'dev').text).not.toContain('Project rule.');
 

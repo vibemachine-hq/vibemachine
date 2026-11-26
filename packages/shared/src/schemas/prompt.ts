@@ -102,6 +102,22 @@ export const PromptPreview = named(
         ),
       }),
     ),
+    /**
+     * Context providers added after the harness and their token budgets (task 164, SPEC §17.17): `dynamic` (task,
+     * answers, memory, summary) is assembled by the master; `repo_map` and `code_search` by the node after checkout.
+     * The tokens they used per run are in the run's `run.context` events.
+     */
+    context: z
+      .array(
+        z.object({
+          name: z.enum(['dynamic', 'repo_map', 'code_search']),
+          budget_tokens: z.int().min(0),
+          where: z.enum(['master', 'node']),
+          path: z.string(),
+          source: z.enum(['default', 'global', 'project', 'mode', 'task']),
+        }),
+      )
+      .optional(),
   }),
 );
 export type PromptPreview = z.infer<typeof PromptPreview>;

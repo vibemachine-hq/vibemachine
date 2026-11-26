@@ -295,7 +295,13 @@ function build() {
         timeout_seconds: z.number().int().min(1).max(600).optional(),
       }),
     ),
-    context: obj({ dynamic_budget_tokens: z.number().int().positive() }),
+    context: obj({
+      dynamic_budget_tokens: z.number().int().positive(),
+      /** Repo map (file tree + top-level symbols) the node adds after checkout; 0 = off (SPEC §17.17, task 164). */
+      repo_map_tokens: z.number().int().min(0).max(50_000),
+      /** `git grep` hits for the task's terms the node adds after checkout; 0 = off (task 164). */
+      code_search_tokens: z.number().int().min(0).max(50_000),
+    }),
     /**
      * Prompt builder (SPEC §6.3.1, task 142): structured options that pick the harness blocks of each run mode, plus
      * free-text "additional instructions" (`extra`) per layer (global, project) and per mode. Defaults render the
@@ -544,7 +550,7 @@ export const DEFAULT_CONFIG: Config = {
   preview: { ports: [3000, 4173, 5173, 8000, 8080], host: null },
   gates: ['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write'],
   gate_hooks: {},
-  context: { dynamic_budget_tokens: 6000 },
+  context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 },
   prompt_builder: {
     extra: null,
     dev: {
