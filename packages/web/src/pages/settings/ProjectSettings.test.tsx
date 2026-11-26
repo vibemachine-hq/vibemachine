@@ -174,7 +174,7 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('repo map ≤ 1500 tokens');
     expect(html).toContain('aria-label="Prompt builder versions"');
     expect(html).toContain('>v2</span>');
-    expect(html).toContain('Save as v4');
+    expect(html).not.toContain('Save as v4'); // the save bar shows only with pending changes
     expect(html).not.toContain('coming with task 143');
   });
 });

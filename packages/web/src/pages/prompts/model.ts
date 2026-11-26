@@ -224,11 +224,9 @@ export function builderVersions(entries: readonly HistoryEntry[], layer: 'global
   for (const e of asc) {
     const b = builderOf(e, layer);
     const changes = diffBuilder(prev, b);
-    if (changes.length || out.length === 0) {
-      if (changes.length || Object.keys(b).length) {
-        out.push({ version: e.version, actor: e.actor, at: e.at, builder: b, changes });
-      }
-    }
+    // The first version stays listed even without builder options: reverting to it means "no overrides".
+    if (changes.length || out.length === 0)
+      out.push({ version: e.version, actor: e.actor, at: e.at, builder: b, changes });
     prev = b;
   }
   return out.reverse();

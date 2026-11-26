@@ -46,7 +46,7 @@ describe('prompt builder model (task 143)', () => {
       ],
       'project',
     );
-    expect(versions.map((v) => v.version)).toEqual([4, 2]);
+    expect(versions.map((v) => v.version)).toEqual([4, 2, 1]); // v1: before any builder option
     expect(versions[0]!.changes).toEqual([{ path: 'extra', from: undefined, to: 'y' }]);
     expect(builderVersions([entry(1, 1, { merge: { ask_owner: 'never' } }, 'global')], 'global')[0]!.builder).toEqual({
       merge: { ask_owner: 'never' },

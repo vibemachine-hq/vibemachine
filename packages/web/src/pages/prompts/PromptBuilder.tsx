@@ -258,23 +258,25 @@ export function PromptBuilder({
           />
         </div>
       </div>
-      <div className="sticky bottom-0 z-10 flex items-center gap-2 rounded-lg border border-bd bg-s1 px-4 py-2.5 shadow-lg max-md:bottom-14">
-        <span className="min-w-0 flex-1 text-[13px]">
-          {save.error ? (
-            <span className="text-red">{errorMessage(save.error)}</span>
-          ) : dirty ? (
-            <strong className="font-semibold">{`${diffBuilder(saved, draft).length} unsaved change(s)`}</strong>
-          ) : (
-            <span className="text-tx3">{`Saved · config v${doc?.version ?? '…'}`}</span>
-          )}
-        </span>
-        <Button onClick={() => setDraft(saved)} disabled={!dirty || save.isPending}>
-          Discard
-        </Button>
-        <Button kind="primary" onClick={() => save.mutate(draft)} disabled={!dirty || !doc || save.isPending}>
-          {save.isPending ? 'Saving…' : `Save as v${(doc?.version ?? 0) + 1}`}
-        </Button>
-      </div>
+      {dirty || save.error ? (
+        <div className="sticky bottom-0 z-10 flex items-center gap-2 rounded-lg border border-bd bg-s1 px-4 py-2.5 shadow-lg max-md:bottom-14">
+          <span className="min-w-0 flex-1 text-[13px]">
+            {save.error ? (
+              <span className="text-red">{errorMessage(save.error)}</span>
+            ) : dirty ? (
+              <strong className="font-semibold">{`${diffBuilder(saved, draft).length} unsaved change(s)`}</strong>
+            ) : (
+              <span className="text-tx3">{`Saved · config v${doc?.version ?? '…'}`}</span>
+            )}
+          </span>
+          <Button onClick={() => setDraft(saved)} disabled={!dirty || save.isPending}>
+            Discard
+          </Button>
+          <Button kind="primary" onClick={() => save.mutate(draft)} disabled={!dirty || !doc || save.isPending}>
+            {save.isPending ? 'Saving…' : `Save as v${(doc?.version ?? 0) + 1}`}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -485,7 +487,9 @@ function Versions({
                 </div>
                 {open === v.version ? (
                   <ul className="flex flex-col gap-0.5 font-mono text-[11px]" aria-label={`Changes in v${v.version}`}>
-                    {v.changes.length === 0 ? <li className="text-tx3">no builder changes</li> : null}
+                    {v.changes.length === 0 ? (
+                      <li className="text-tx3">no builder options (defaults and lower layers)</li>
+                    ) : null}
                     {v.changes.map((c) => (
                       <li key={c.path} className="[overflow-wrap:anywhere]">
                         <span className="text-tx2">{c.path}</span>{' '}
