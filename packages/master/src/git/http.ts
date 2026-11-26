@@ -1,0 +1,146 @@
+/**
+ * Smart HTTP for the built-in git provider (task 322): `GET /git/<name>.git/info/refs?service=…`,
+ * `POST /git/<name>.git/git-upload-pack|git-receive-pack` run `git http-backend` (CGI) over the built-in repos.
+ * HTTP Basic auth, password = a credential:
+ * - an owner API token (`vbm_…`): every repo, read and write, protected branches included (the master's identity);
+ * - a scoped token the provider issued (runs: read for the container, push for the node): only its repos, its scope;
+ *   protected branches refused by the repo's pre-receive hook.
+ * Anything else gets 401 with a Basic challenge (git then asks its credential helper). Nothing is logged with secrets.
+ */
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { BuiltinAccess, BuiltinGitProvider } from './builtin.js';
+
+/** Resolves an API token secret to its grant kind (TokenService.resolve). */
+export type ApiTokenCheck = (secret: string) => { kind: string } | undefined;
+
+const PATH = /^\/git\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\.git(\/(?:info\/refs|git-upload-pack|git-receive-pack|HEAD))$/;
+
+let backendPath: string | undefined;
+function backend(): string {
+  backendPath ??= join(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), 'git-http-backend');
+  return backendPath;
+}
+
+export function registerGitHttp(app: FastifyInstance, provider: BuiltinGitProvider, apiToken: ApiTokenCheck): void {
+  void app.register(async (scope) => {
+    // Keep pack bodies as raw streams for the CGI.
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser('*', (_req, payload, done) => done(null, payload));
+    scope.route({
+      method: ['GET', 'POST'],
+      url: '/git/*',
+      handler: (request, reply) => serve(request, reply, provider, apiToken),
+    });
+  });
+}
+
+async function authorize(
+  request: FastifyRequest,
+  provider: BuiltinGitProvider,
+  apiToken: ApiTokenCheck,
+): Promise<BuiltinAccess | undefined> {
+  const header = request.headers.authorization ?? '';
+  if (!header.startsWith('Basic ')) return undefined;
+  const decoded = Buffer.from(header.slice(6), 'base64').toString();
+  const secret = decoded.slice(decoded.indexOf(':') + 1);
+  if (!secret) return undefined;
+  if (apiToken(secret)?.kind === 'owner') return { who: 'owner', admin: true, can: () => true };
+  return provider.tokenAccess(secret);
+}
+
+async function serve(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  provider: BuiltinGitProvider,
+  apiToken: ApiTokenCheck,
+): Promise<void> {
+  const url = new URL(request.url, 'http://x');
+  const m = PATH.exec(url.pathname);
+  if (!m) return void reply.code(404).send({ error: { code: 'not_found', message: 'not a git repository path' } });
+  const [, name, rest] = m as unknown as [string, string, string];
+  const service =
+    rest === '/info/refs'
+      ? url.searchParams.get('service')
+      : rest.slice(1) === 'HEAD'
+        ? 'git-upload-pack'
+        : rest.slice(1);
+  if (service !== 'git-upload-pack' && service !== 'git-receive-pack') {
+    return void reply.code(403).send({ error: { code: 'forbidden', message: 'dumb http is not served' } });
+  }
+  const access = await authorize(request, provider, apiToken);
+  if (!access) {
+    return void reply
+      .code(401)
+      .header('www-authenticate', 'Basic realm="VibeMachine git"')
+      .send({ error: { code: 'unauthorized', message: 'git credentials required' } });
+  }
+  const need = service === 'git-receive-pack' ? 'write' : 'read';
+  // Unknown and forbidden repos look the same (no probing for names).
+  if (!existsSync(provider.repoDir(name)) || !access.can(name, need)) {
+    return void reply.code(404).send({ error: { code: 'not_found', message: 'repository not found' } });
+  }
+  reply.hijack();
+  const res = reply.raw;
+  const child = spawn(backend(), [], {
+    env: {
+      PATH: process.env.PATH ?? '/usr/bin:/bin',
+      HOME: process.env.HOME ?? '/tmp',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_PROJECT_ROOT: provider.reposDir,
+      GIT_HTTP_EXPORT_ALL: '1',
+      REMOTE_USER: access.who,
+      VIBEM_GIT_ADMIN: access.admin ? '1' : '0',
+      PATH_INFO: `/${name}.git${rest}`,
+      QUERY_STRING: url.search.slice(1),
+      REQUEST_METHOD: request.method,
+      CONTENT_TYPE: request.headers['content-type'] ?? '',
+      ...(request.headers['content-encoding']
+        ? { HTTP_CONTENT_ENCODING: String(request.headers['content-encoding']) }
+        : {}),
+      ...(request.headers['git-protocol'] ? { GIT_PROTOCOL: String(request.headers['git-protocol']) } : {}),
+    },
+  });
+  if (request.method === 'POST' && request.body && typeof (request.body as NodeJS.ReadableStream).pipe === 'function') {
+    (request.body as NodeJS.ReadableStream).pipe(child.stdin);
+  } else child.stdin.end();
+  let head = Buffer.alloc(0);
+  let started = false;
+  child.stdout.on('data', (chunk: Buffer) => {
+    if (started) {
+      res.write(chunk);
+      return;
+    }
+    head = Buffer.concat([head, chunk]);
+    const end = head.indexOf('\r\n\r\n');
+    if (end < 0) return;
+    started = true;
+    let status = 200;
+    const headers: Record<string, string> = {};
+    for (const line of head.subarray(0, end).toString().split('\r\n')) {
+      const i = line.indexOf(':');
+      if (i < 0) continue;
+      const k = line.slice(0, i).trim();
+      const v = line.slice(i + 1).trim();
+      if (k.toLowerCase() === 'status') status = Number.parseInt(v, 10) || 200;
+      else headers[k] = v;
+    }
+    res.writeHead(status, headers);
+    res.write(head.subarray(end + 4));
+  });
+  child.on('error', () => {
+    if (!res.headersSent) res.writeHead(500);
+    res.end();
+  });
+  child.on('close', () => {
+    if (!started && !res.headersSent) res.writeHead(500);
+    res.end();
+  });
+  // The client went away (or the response is done): never leave a backend behind.
+  res.on('close', () => {
+    if (child.exitCode === null) child.kill('SIGTERM');
+  });
+}

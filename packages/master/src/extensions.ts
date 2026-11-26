@@ -5,19 +5,29 @@
  */
 import { ExtensionRegistry, NoGitProvider, type GitProvider } from '@vibem/shared';
 import type { MasterEnv } from './env.js';
+import { join } from 'node:path';
+import { BuiltinGitProvider } from './git/builtin.js';
 import { createGitProvider } from './git/factory.js';
 import type { SecretVault } from './secrets/index.js';
 
 export interface MasterExtensionsInput {
-  env: Pick<MasterEnv, 'gitProvider' | 'giteaUrl' | 'giteaOwner' | 'giteaTokenSecret'>;
+  env: Pick<MasterEnv, 'gitProvider' | 'giteaUrl' | 'giteaOwner' | 'giteaTokenSecret'> &
+    Partial<Pick<MasterEnv, 'dataDir' | 'gitBaseUrl'>>;
   vault: Pick<SecretVault, 'reveal'> | undefined;
   /** Pre-filled registry (tests, plugins): its entries win over built-ins with the same name. */
   registry?: ExtensionRegistry;
 }
 
-/** Registers the master's built-ins (git: `none`, `gitea` when configured) into a (new) registry. */
+/** Registers the master's built-ins (git: `none`, `builtin` with a data dir, `gitea` when configured). */
 export function registerMasterBuiltins({ env, vault, registry = new ExtensionRegistry() }: MasterExtensionsInput) {
   registry.registerBuiltin('git', new NoGitProvider());
+  // Built-in hosting on the master (task 322): repos in <data>/git, served at /git/<name>.git.
+  if (env.dataDir && env.gitBaseUrl) {
+    registry.registerBuiltin(
+      'git',
+      new BuiltinGitProvider({ root: join(env.dataDir, 'git'), baseUrl: env.gitBaseUrl }),
+    );
+  }
   // Gitea is available whenever its URL is configured; VIBEM_GIT_PROVIDER picks the active one.
   if (env.giteaUrl) registry.registerBuiltin('git', createGitProvider({ ...env, gitProvider: 'gitea' }, vault));
   return registry;

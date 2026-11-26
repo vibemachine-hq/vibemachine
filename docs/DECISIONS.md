@@ -808,3 +808,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   keys). Mirror pushes and host-key-change approvals are identified by their inbox item title (inbox items carry no
   structured payload). Polling (334) keeps remote heads in memory: pushes while the master is down are not reported.
   Polling and mirrors are http(s)-only for now.
+- 2026-11-26 (task 322): built-in git hosting serves flat repo names (`/git/<slug>-<repo>.git`, the names the master
+  already gives provider repos) instead of `/git/<slug>/<repo>.git`, and keeps run-scoped git tokens in its own hashed
+  store (`<data>/git/tokens.json`) rather than as API tokens (they must outlive the run's API token for the node's
+  post-run push). It becomes the default provider only where `VIBEM_DATA_DIR` is set (every image), so tests and bare
+  checkouts never write repos into the working tree. Clone URLs are absolute (`VIBEM_GIT_BASE_URL` /
+  `VIBEM_RUN_MASTER_URL`): when the master's address changes, existing repo remotes must be updated.

@@ -3,6 +3,17 @@ import { describe, expect, it } from 'vitest';
 import { EnvError, loadEnv } from './env.js';
 
 describe('loadEnv', () => {
+  it('defaults to built-in git hosting with a data dir, gitea with its URL (task 322)', () => {
+    expect(loadEnv({ VIBEM_DATA_DIR: '/data' }).gitProvider).toBe('builtin');
+    expect(loadEnv({ VIBEM_DATA_DIR: '/data', VIBEM_GITEA_URL: 'http://g:3000' }).gitProvider).toBe('gitea');
+    expect(loadEnv({ VIBEM_DATA_DIR: '/data', VIBEM_RUN_MASTER_URL: 'http://10.0.0.5:3100/' }).gitBaseUrl).toBe(
+      'http://10.0.0.5:3100',
+    );
+    expect(loadEnv({ VIBEM_GIT_BASE_URL: 'https://vm.lan', VIBEM_RUN_MASTER_URL: 'http://x' }).gitBaseUrl).toBe(
+      'https://vm.lan',
+    );
+  });
+
   it('uses defaults', () => {
     expect(loadEnv({})).toEqual({
       role: 'master+node',
@@ -20,6 +31,7 @@ describe('loadEnv', () => {
       masterKey: undefined,
       masterKeyFile: undefined,
       gitProvider: 'none',
+      gitBaseUrl: 'http://127.0.0.1:3100',
       giteaUrl: undefined,
       giteaOwner: undefined,
       giteaTokenSecret: 'GITEA_ADMIN_TOKEN',

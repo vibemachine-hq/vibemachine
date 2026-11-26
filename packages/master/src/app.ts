@@ -81,6 +81,8 @@ import type { MasterEnv } from './env.js';
 import { HttpError, installErrorHandlers } from './errors.js';
 import type { ExtensionRegistry } from '@vibem/shared';
 import { registerMasterBuiltins, selectGitProvider } from './extensions.js';
+import { BuiltinGitProvider } from './git/builtin.js';
+import { registerGitHttp } from './git/http.js';
 import {
   DeployKeys,
   HOST_KEY_FAILURE,
@@ -314,6 +316,10 @@ export async function buildApp({
   const gitProvider = git ?? selectGitProvider(registry, env);
   app.decorate('extensions', registry);
   app.decorate('git', gitProvider);
+  // Built-in git hosting (task 322): smart HTTP at /git/<name>.git for owner tokens and the provider's scoped tokens.
+  if (gitProvider instanceof BuiltinGitProvider) {
+    registerGitHttp(app, gitProvider, (secret) => tokenService?.resolve(secret)?.grant);
+  }
   const outbox =
     db && bus
       ? new OutboxDispatcher({

@@ -29,10 +29,16 @@ export interface MasterEnv {
   /** `VIBEM_MASTER_KEY_FILE`: file holding the master key (docker secret). Default: `<dataDir>/master.key`. */
   masterKeyFile: string | undefined;
   /**
-   * `VIBEM_GIT_PROVIDER`: name of a registered git provider (built-ins `gitea`, `none`; SPEC §17.4); default `gitea`
-   * when `VIBEM_GITEA_URL` is set, else `none`. An unregistered name fails at startup.
+   * `VIBEM_GIT_PROVIDER`: name of a registered git provider (built-ins `builtin`, `gitea`, `none`; SPEC §17.4,
+   * §17.33); default `gitea` when `VIBEM_GITEA_URL` is set, else `builtin` when `VIBEM_DATA_DIR` is set (every image),
+   * else `none`. An unregistered name fails at startup.
    */
   gitProvider: string;
+  /**
+   * Base URL of the built-in git server in clone URLs (task 322): `VIBEM_GIT_BASE_URL`, else `VIBEM_RUN_MASTER_URL`,
+   * else `http://127.0.0.1:<port>`. Nodes must reach it.
+   */
+  gitBaseUrl: string;
   /**
    * `VIBEM_NODE_SECRETS_INSECURE=1`: owner opt-in to deliver session secrets to nodes over plain ws:// from
    * non-loopback addresses (trusted LAN/VPN; task 214, SECURITY.md G2). Default off.
@@ -104,7 +110,10 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
 
   const giteaUrl = env.VIBEM_GITEA_URL?.trim() || undefined;
   if (giteaUrl && !/^https?:\/\/[^\s/]+/.test(giteaUrl)) problems.push('VIBEM_GITEA_URL must be an http(s) URL');
-  const gitProviderRaw = env.VIBEM_GIT_PROVIDER?.trim() || (giteaUrl ? 'gitea' : 'none');
+  // Built-in hosting is the default of real installs (task 322): an explicit data dir (the images set /data). A bare
+  // checkout (tests, `pnpm dev`) without one keeps `none` so nothing writes repos into the working tree.
+  const gitProviderRaw =
+    env.VIBEM_GIT_PROVIDER?.trim() || (giteaUrl ? 'gitea' : env.VIBEM_DATA_DIR?.trim() ? 'builtin' : 'none');
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(gitProviderRaw)) {
     problems.push(`VIBEM_GIT_PROVIDER must be a provider name such as gitea or none (got "${gitProviderRaw}")`);
   } else if (gitProviderRaw === 'gitea' && !giteaUrl) {
@@ -158,6 +167,11 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     masterKey: env.VIBEM_MASTER_KEY?.trim() || undefined,
     masterKeyFile: env.VIBEM_MASTER_KEY_FILE?.trim() ? resolve(env.VIBEM_MASTER_KEY_FILE.trim()) : undefined,
     gitProvider: gitProviderRaw,
+    gitBaseUrl: (
+      env.VIBEM_GIT_BASE_URL?.trim() ||
+      env.VIBEM_RUN_MASTER_URL?.trim() ||
+      `http://127.0.0.1:${port}`
+    ).replace(/\/+$/, ''),
     giteaUrl,
     giteaOwner,
     giteaTokenSecret,

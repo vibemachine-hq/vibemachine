@@ -38,3 +38,5 @@ export {
   type KeyScan,
   type KnownHostView,
 } from './ssh.js';
+export { BuiltinGitProvider, BUILTIN_OWNER, type BuiltinAccess, type BuiltinGitOptions } from './builtin.js';
+export { registerGitHttp, type ApiTokenCheck } from './http.js';

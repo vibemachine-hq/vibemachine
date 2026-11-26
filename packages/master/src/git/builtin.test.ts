@@ -1,0 +1,218 @@
+// Built-in git hosting (task 322): bare repos on the master, served over smart HTTP with VibeMachine credentials.
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import pino from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import { freeTestPort } from '../../test/ports.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import { loadEnv } from '../env.js';
+import { BuiltinGitProvider } from './builtin.js';
+
+let tmp: string;
+beforeEach(async () => {
+  tmp = await mkdtemp(join(tmpdir(), 'vibem-builtin-'));
+});
+afterEach(async () => {
+  await rm(tmp, { recursive: true, force: true });
+});
+
+const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: gitEnv }).trim();
+
+describe('BuiltinGitProvider (task 322)', () => {
+  it('creates repos, commits files without a worktree, merges, protects and issues scoped tokens', async () => {
+    const p = new BuiltinGitProvider({ root: join(tmp, 'git'), baseUrl: 'http://master:3100/' });
+    expect(await p.check()).toMatchObject({ kind: 'builtin', ok: true });
+    const repo = await p.createRepo({ name: 'shop-workspace', description: 'Shop' });
+    expect(repo).toMatchObject({
+      cloneUrl: 'http://master:3100/git/shop-workspace.git',
+      empty: true,
+      defaultBranch: 'main',
+    });
+    await expect(p.createRepo({ name: 'shop-workspace' })).rejects.toMatchObject({ code: 'exists' });
+    await p.seedFiles({ repo: 'shop-workspace', files: [{ path: 'README.md', content: '# Shop\n' }], message: 'seed' });
+    const again = await p.commitFiles({
+      repo: 'shop-workspace',
+      files: [{ path: 'README.md', content: '# Shop\n' }],
+      message: 'x',
+    });
+    expect(again).toEqual({ commit: null, changed: [] });
+    const two = await p.commitFiles({
+      repo: 'shop-workspace',
+      files: [
+        { path: 'README.md', content: '# Shop\n' },
+        { path: 'docs/a.md', content: 'a\n' },
+      ],
+      message: 'docs',
+    });
+    expect(two.changed).toEqual(['docs/a.md']);
+    const dir = p.repoDir('shop-workspace');
+    expect(git(dir, 'show', 'main:docs/a.md')).toBe('a');
+    expect(git(dir, 'log', '--format=%s|%an', 'main')).toBe('docs|VibeMachine\nseed|VibeMachine');
+    await expect(
+      p.commitFiles({ repo: 'shop-workspace', files: [{ path: '../x', content: '' }], message: 'x' }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+
+    // Merges in the bare repo: fast-forward, merge commit, conflict, up to date; merged branch cleanup.
+    git(dir, 'branch', 'vibem/run-1', 'main');
+    git(dir, 'branch', 'side', 'main');
+    await p.commitFiles({ repo: 'shop-workspace', files: [{ path: 'c.txt', content: 'c\n' }], message: 'c' });
+    await p.commitFiles({
+      repo: 'shop-workspace',
+      files: [{ path: 'b.txt', content: 'b\n' }],
+      message: 'b',
+      branch: 'vibem/run-1',
+    });
+    expect(
+      await p.mergeBranch({ repo: 'shop-workspace', head: 'vibem/run-1', base: 'main', title: 'm', deleteHead: true }),
+    ).toMatchObject({ status: 'merged' });
+    expect(git(dir, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/')).toBe('main\nside');
+    expect(git(dir, 'show', 'main:b.txt')).toBe('b');
+    await p.commitFiles({
+      repo: 'shop-workspace',
+      files: [{ path: 'b.txt', content: 'side\n' }],
+      message: 's',
+      branch: 'side',
+    });
+    await p.commitFiles({ repo: 'shop-workspace', files: [{ path: 'b.txt', content: 'main\n' }], message: 'm' });
+    expect(await p.mergeBranch({ repo: 'shop-workspace', head: 'side', base: 'main', title: 'm' })).toMatchObject({
+      status: 'conflict',
+    });
+    expect(await p.mergeBranch({ repo: 'shop-workspace', head: 'nope', base: 'main', title: 'm' })).toMatchObject({
+      status: 'missing',
+    });
+    expect(await p.deleteMergedBranch({ repo: 'shop-workspace', branch: 'side', base: 'main' })).toBe('not_merged');
+
+    const read = await p.issueScopedToken({
+      principal: 'shop',
+      repos: [{ name: 'shop-workspace', access: 'write' }],
+      tokenName: 'r',
+      scope: 'read',
+    });
+    const push = await p.issueScopedToken({
+      principal: 'shop',
+      repos: [{ name: 'shop-workspace', access: 'write' }],
+      tokenName: 'w',
+    });
+    expect(read.username).toBe('vibem-shop');
+    expect((await p.tokenAccess(read.token))?.can('shop-workspace', 'write')).toBe(false);
+    expect((await p.tokenAccess(read.token))?.can('shop-workspace', 'read')).toBe(true);
+    expect((await p.tokenAccess(push.token))?.can('shop-workspace', 'write')).toBe(true);
+    expect((await p.tokenAccess(push.token))?.can('other-workspace', 'read')).toBe(false);
+    await p.revokeScopedTokens('shop', ['r']);
+    expect(await p.tokenAccess(read.token)).toBeUndefined();
+    // Persisted: a new provider instance (master restart) still knows the push token.
+    const restarted = new BuiltinGitProvider({ root: join(tmp, 'git'), baseUrl: 'http://master:3100' });
+    expect((await restarted.tokenAccess(push.token))?.who).toBe('vibem-shop');
+    expect(await restarted.revokePrincipal('shop')).toBe(true);
+    expect(await restarted.tokenAccess(push.token)).toBeUndefined();
+    expect(await p.deleteRepo('shop-workspace')).toBe(true);
+    expect(await p.getRepo('shop-workspace')).toBeNull();
+  });
+});
+
+/** Async git: the server under test runs in this process, so a sync call would deadlock it. */
+const agit = (cwd: string, ...args: string[]) =>
+  new Promise<{ ok: boolean; out: string }>((resolve) => {
+    execFile('git', ['-C', cwd, ...args], { env: gitEnv, timeout: 30_000 }, (err, stdout, stderr) =>
+      resolve({ ok: !err, out: `${stdout}${stderr}` }),
+    );
+  });
+
+describe('built-in git over smart HTTP (task 322)', () => {
+  it('a fresh install hosts project repos; owner and scoped tokens clone/push within their grants; main is protected', async () => {
+    const port = await freeTestPort(3113);
+    const mdb = memoryDb();
+    const tokens = new TokenService({ repos: mdb.repos });
+    const owner = tokens.create({ scope: 'owner' }).secret;
+    const app = await buildApp({
+      env: loadEnv({
+        VIBEM_ROLE: 'master',
+        VIBEM_DATA_DIR: join(tmp, 'data'),
+        VIBEM_GIT_BASE_URL: `http://127.0.0.1:${port}`,
+      }),
+      logger: pino({ level: 'silent' }),
+      db: mdb,
+      tokens,
+    });
+    try {
+      await app.listen({ port, host: '127.0.0.1' });
+      expect(app.git.name).toBe('builtin');
+      const call = async (method: 'POST' | 'GET', url: string, payload?: object) => {
+        const res = await app.inject({
+          method,
+          url: `/api/v1${url}`,
+          headers: { authorization: `Bearer ${owner}` },
+          ...(payload ? { payload } : {}),
+        });
+        return res.json() as Record<string, unknown>;
+      };
+      const a = (await call('POST', '/projects', { name: 'Alpha' })) as { id: string };
+      await call('POST', '/projects', { name: 'Beta' });
+      const ws = mdb.repos.repos.list(a.id)[0]!;
+      expect(ws.remote).toBe(`http://127.0.0.1:${port}/git/alpha-workspace.git`);
+
+      const url = (token: string, name = 'alpha-workspace') => `http://x:${token}@127.0.0.1:${port}/git/${name}.git`;
+      // Anonymous: refused.
+      expect((await agit(tmp, 'ls-remote', `http://127.0.0.1:${port}/git/alpha-workspace.git`)).ok).toBe(false);
+      // Owner: clone (seeded rules) and push anywhere.
+      const work = join(tmp, 'owner');
+      expect((await agit(tmp, 'clone', '--quiet', url(owner), work)).ok).toBe(true);
+      expect(git(work, 'ls-files')).toContain('.vibemachine/rules.md');
+
+      // Run-scoped tokens of project alpha (as the dispatcher issues them).
+      const provider = app.git as BuiltinGitProvider;
+      const read = await provider.issueScopedToken({
+        principal: 'alpha',
+        repos: [{ name: 'alpha-workspace', access: 'write' }],
+        tokenName: 'vibem-runs',
+        scope: 'read',
+      });
+      const push = await provider.issueScopedToken({
+        principal: 'alpha',
+        repos: [{ name: 'alpha-workspace', access: 'write' }],
+        tokenName: 'vibem-runs-push',
+        scope: 'write',
+      });
+      expect((await agit(tmp, 'ls-remote', url(read.token))).ok).toBe(true);
+      expect((await agit(tmp, 'ls-remote', url(push.token, 'beta-workspace'))).ok).toBe(false); // other project
+      await agit(
+        work,
+        '-c',
+        'user.name=r',
+        '-c',
+        'user.email=r@r',
+        'commit',
+        '--quiet',
+        '--allow-empty',
+        '-m',
+        'run work',
+      );
+      expect((await agit(work, 'push', url(read.token), 'HEAD:refs/heads/vibem/run-1')).ok).toBe(false); // read-only
+      expect((await agit(work, 'push', url(push.token), 'HEAD:refs/heads/vibem/run-1')).ok).toBe(true);
+      const denied = await agit(work, 'push', url(push.token), 'HEAD:refs/heads/main');
+      expect(denied.ok).toBe(false);
+      expect(denied.out).toContain('main is protected');
+      expect((await agit(work, 'push', url(owner), 'HEAD:refs/heads/main')).ok).toBe(true);
+      expect(git(provider.repoDir('alpha-workspace'), 'rev-parse', 'main')).toBe(git(work, 'rev-parse', 'HEAD'));
+      // The master's own credential (mirror pushes) reads every repo.
+      const self = await provider.gitCredential();
+      expect((await agit(tmp, 'ls-remote', url(self!.password, 'beta-workspace'))).ok).toBe(true);
+      // Paths outside the repos are 404, dumb http is refused.
+      const outside = await app.inject({
+        method: 'GET',
+        url: '/git/../../etc/passwd',
+        headers: { authorization: `Basic ${Buffer.from(`x:${owner}`).toString('base64')}` },
+      });
+      expect(outside.statusCode).toBe(404);
+    } finally {
+      await app.close();
+      mdb.close();
+    }
+  });
+});
