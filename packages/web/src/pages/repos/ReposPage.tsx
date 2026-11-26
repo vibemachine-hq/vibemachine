@@ -9,6 +9,7 @@ import type { DeployKey, Project, Repo, Secret } from '@vibem/shared';
 import { Copy, KeyRound, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
+import { copyText } from '../../ui/clipboard.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
@@ -410,6 +411,7 @@ function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolea
           <>
             <div className="flex min-w-0 items-center gap-2">
               <input
+                id="deploy-public-key"
                 aria-label="Public key"
                 readOnly
                 value={key.data.public_key}
@@ -418,19 +420,14 @@ function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolea
               />
               <Button
                 label="Copy public key"
-                onClick={() =>
-                  void navigator.clipboard
-                    ?.writeText(key.data.public_key)
-                    .then(() => setCopied(true))
-                    .catch(() => undefined)
-                }
+                onClick={() => void copyText(key.data.public_key, 'deploy-public-key').then(setCopied)}
               >
                 <Copy size={14} aria-hidden="true" />
                 {copied ? 'Copied' : 'Copy'}
               </Button>
             </div>
             <p className="flex flex-wrap items-center gap-2 text-[12px] text-tx3">
-              <span className={mono}>{key.data.fingerprint}</span>
+              <span className={`${mono} min-w-0 [overflow-wrap:anywhere]`}>{key.data.fingerprint}</span>
               <span>{`created ${ago(key.data.created_at)}`}</span>
               <span className="flex-1" />
               <Button kind="danger" onClick={() => setRotating(true)}>

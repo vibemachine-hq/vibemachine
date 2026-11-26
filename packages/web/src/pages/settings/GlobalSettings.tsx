@@ -13,6 +13,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { GLOBAL_CONFIG_SECTIONS, rowsOf, sectionRows } from '../../ui/config.js';
 import { ConfigSaveBar, ConfigSectionPanel, SettingsSubNav, useConfigEditing } from '../../ui/ConfigEditor.js';
 import { DangerSwitches } from '../../ui/DangerSwitches.js';
+import { copyText } from '../../ui/clipboard.js';
 import { ago } from '../../ui/format.js';
 import { useProjects } from '../../ui/projects.js';
 import { Card, CardHeader, EmptyState, Note, Pill } from '../../ui/kit.js';
@@ -281,21 +282,6 @@ function Secrets() {
   );
 }
 
-/** Clipboard API where available (secure origins), else select the field and use the legacy copy command. */
-async function copySecret(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // fall through to the legacy path
-  }
-  const el = document.getElementById('new-token-secret') as HTMLInputElement | null;
-  el?.select();
-  return document.execCommand?.('copy') ?? false;
-}
-
 const EXPIRY = [
   { key: 'never', label: 'Never', days: null },
   { key: '30', label: '30 days', days: 30 },
@@ -364,7 +350,10 @@ function Tokens() {
                 onFocus={(e) => e.currentTarget.select()}
                 className="h-9 min-w-0 flex-1 rounded-md border border-bd bg-bg px-2.5 font-mono text-[12px] max-md:h-11"
               />
-              <Button label="Copy token" onClick={() => void copySecret(created.secret).then(setCopied)}>
+              <Button
+                label="Copy token"
+                onClick={() => void copyText(created.secret, 'new-token-secret').then(setCopied)}
+              >
                 <Copy size={14} aria-hidden="true" />
                 {copied ? 'Copied' : 'Copy'}
               </Button>
