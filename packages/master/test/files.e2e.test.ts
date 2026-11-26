@@ -1,0 +1,162 @@
+// File browser API (task 167): a real master and a joined node agent whose `files` handler is the real FileBrowser
+// over a fixture repo — tree/read/search/diff at a ref and in a live run worktree, scopes, errors.
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { FilesDiff, FilesRead, FilesSearch, FilesTree, Project } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { FileBrowser } from '../../node/src/files.js';
+import { NodeAgent, joinMaster, nodeHello } from '../../node/src/index.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { createLogger } from '../src/logger.js';
+import { Redactor } from '../src/redact.js';
+import { memoryDb } from './db.js';
+import { freeTestPort } from './ports.js';
+
+let root: string;
+let app: FastifyInstance;
+let db: MasterDatabase;
+let url: string;
+let owner: string;
+let ctlOther: string;
+let agent: NodeAgent;
+let project: Project;
+let runId: string;
+let mainSha: string;
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' })
+    .toString()
+    .trim();
+
+async function get<T>(path: string, bearer = owner): Promise<{ status: number; body: T }> {
+  const res = await fetch(`${url}/api/v1${path}`, { headers: { authorization: `Bearer ${bearer}` } });
+  return { status: res.status, body: (await res.json()) as T };
+}
+
+beforeAll(async () => {
+  root = mkdtempSync(join(tmpdir(), 'vibem-files-api-'));
+  db = memoryDb();
+  const tokens = new TokenService({ repos: db.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_DATA_DIR: join(root, 'master') }),
+    logger: createLogger({ level: 'silent', redactor: new Redactor() }),
+    db,
+    tokens,
+    git: new FakeGitProvider(),
+  });
+  const port = await freeTestPort();
+  await app.listen({ port, host: '127.0.0.1' });
+  url = `http://127.0.0.1:${port}`;
+
+  project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+  const other = db.repos.projects.create({ slug: 'other', name: 'Other' });
+  ctlOther = tokens.create({ scope: `controller:${other.id}` }).secret;
+  db.repos.repos.create({
+    project_id: project.id,
+    name: 'app',
+    role: 'workspace',
+    remote: 'http://git/app.git',
+  } as never);
+
+  // Fixture repo → mirror and a live session worktree, laid out like the node's workspace manager does.
+  const src = join(root, 'src');
+  mkdirSync(join(src, 'src'), { recursive: true });
+  writeFileSync(join(src, 'README.md'), '# Shop\n');
+  writeFileSync(join(src, 'src', 'cart.ts'), 'export const tax = 1;\n');
+  git(src, 'init', '-q', '-b', 'main');
+  git(src, 'add', '-A');
+  git(src, 'commit', '-q', '-m', 'init');
+  mainSha = git(src, 'rev-parse', 'HEAD');
+  const ws = join(root, 'node', 'shop');
+  mkdirSync(join(ws, 'mirrors'), { recursive: true });
+  git(root, 'clone', '-q', '--bare', src, join(ws, 'mirrors', 'app.git'));
+
+  const join_ = app.nodes!.createJoinToken({ name: 'pi' });
+  const joined = await joinMaster({ master: url, joinToken: join_.secret, name: 'pi', hello: nodeHello() });
+  const browser = new FileBrowser(join(root, 'node'));
+  agent = new NodeAgent({
+    master: url,
+    token: joined.token,
+    hello: () => nodeHello({ arch: 'arm64' }),
+    heartbeat: () => ({ cpu: 1 }),
+    files: (req) => browser.handle(req),
+  });
+  agent.start();
+  const end = Date.now() + 8000;
+  while (agent.state !== 'connected' && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+
+  const node = db.repos.nodes.list()[0]!;
+  const run = db.repos.runs.create({
+    project_id: project.id,
+    mode: 'dev',
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+  } as never);
+  db.repos.runs.update(run.id, { status: 'running', node_id: node.id } as never);
+  runId = run.id;
+  const session = join(ws, 'sessions', run.id);
+  mkdirSync(session, { recursive: true });
+  git(root, 'clone', '-q', src, join(session, 'ws'));
+  writeFileSync(join(session, 'state.json'), JSON.stringify({ branch: 'b', repos: [{ name: 'app', base: mainSha }] }));
+  writeFileSync(join(session, 'ws', 'src', 'cart.ts'), 'export const tax = 2; // live edit\n');
+});
+afterAll(async () => {
+  agent?.stop();
+  await app?.close();
+  db?.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe('file browser API (task 167)', () => {
+  it('tree, read, search at the default branch through the node mirror', async () => {
+    const tree = await get<FilesTree>('/projects/shop/files/tree');
+    expect(tree.status).toBe(200);
+    expect(tree.body.commit).toBe(mainSha);
+    expect(tree.body.entries.map((e) => e.path)).toEqual(['README.md', 'src', 'src/cart.ts']);
+    const read = await get<FilesRead>('/projects/shop/files/read?path=src/cart.ts');
+    expect(read.body).toMatchObject({ mime: 'text/typescript', encoding: 'utf8', content: 'export const tax = 1;\n' });
+    const search = await get<FilesSearch>('/projects/shop/files/search?q=tax');
+    expect(search.body.matches).toEqual([{ path: 'src/cart.ts', line: 1, text: 'export const tax = 1;' }]);
+  });
+
+  it('a live run worktree shows uncommitted changes; diff against the session base', async () => {
+    const tree = await get<FilesTree>(`/projects/shop/files/tree?run=${runId}`);
+    expect(tree.body.entries.find((e) => e.path === 'src/cart.ts')?.status).toBe('M');
+    const read = await get<FilesRead>(`/projects/shop/files/read?run=${runId}&path=src/cart.ts`);
+    expect(read.body.content).toContain('live edit');
+    const diff = await get<FilesDiff>(`/projects/shop/files/diff?run=${runId}`);
+    expect(diff.body).toMatchObject({ base: mainSha, head: 'worktree' });
+    expect(diff.body.files).toEqual([{ path: 'src/cart.ts', status: 'M', additions: 1, deletions: 1 }]);
+  });
+
+  it('errors: missing path/q, unknown ref or file, ended runs, other projects, traversal', async () => {
+    expect((await get('/projects/shop/files/read')).status).toBe(400);
+    expect((await get('/projects/shop/files/search')).status).toBe(400);
+    expect((await get('/projects/shop/files/tree?ref=nope')).status).toBe(404);
+    expect((await get('/projects/shop/files/read?path=missing.txt')).status).toBe(404);
+    expect((await get('/projects/shop/files/read?path=../etc/passwd')).status).toBe(400);
+    expect((await get('/projects/shop/files/tree?ref=--upload-pack=x')).status).toBe(400);
+    expect((await get('/projects/shop/files/tree?repo=nope')).status).toBe(404);
+    expect((await get('/projects/shop/files/tree', ctlOther)).status).toBe(403);
+    const ended = db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    } as never);
+    db.repos.runs.update(ended.id, { status: 'succeeded' } as never);
+    const gone = await get<{ error: { message: string } }>(`/projects/shop/files/tree?run=${ended.id}`);
+    expect(gone.status).toBe(409);
+    expect(gone.body.error.message).toContain(`ref=vibem/run-${ended.id}`);
+  });
+});

@@ -116,6 +116,7 @@ import { MCP_INSTALL_JOB, McpService, mcpInstallRunner, seedMcpCatalog } from '.
 import { MemoryTranscriptStore, TranscriptService, type TranscriptStore } from './transcripts/index.js';
 import { Scheduler } from './scheduler/service.js';
 import { registerWebUi } from './web.js';
+import { registerFileRoutes } from './api/files.js';
 import { StallMonitor } from './runs/stall.js';
 import { LimitPolicy } from './accounts/limits.js';
 import { GATE_ACTION_JOB, GateHooks, gateActionRunner } from './gates/service.js';
@@ -849,6 +850,7 @@ export async function buildApp({
           runSummaries,
         );
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);
+      if (db && nodeService) registerFileRoutes(api, { repos: db.repos }, nodeService);
       if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService, jobs);
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);
       if (db && artifactService) await registerArtifactRoutes(api, { repos: db.repos }, artifactService);

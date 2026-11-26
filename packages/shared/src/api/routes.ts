@@ -3,6 +3,7 @@ import { Account, AccountCreate, AccountLoginPrompt, AccountLoginRequest, Accoun
 import { AuthMe, AuthPasswordBody, AuthSetupBody } from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, Ulid } from '../schemas/common.js';
 import { Artifact, ArtifactListQuery, ArtifactUploadQuery } from '../schemas/artifact.js';
+import { FilesDiff, FilesQuery, FilesRead, FilesSearch, FilesTree } from '../schemas/files.js';
 import { described } from '../schemas/registry.js';
 import {
   PackageChangeRequest,
@@ -861,6 +862,52 @@ export const routes = defineRoutes({
     params: ProjectParams,
     query: HarnessQuery,
     response: PromptPreview,
+  },
+  // ── File browser (SPEC §14.1, task 167): read-only, through the node holding the mirror or the run's worktree ──
+  getFilesTree: {
+    method: 'GET',
+    path: '/projects/:id/files/tree',
+    summary:
+      'Files and directories of a project repo at a ref (`ref`, default its default branch) or in a live run worktree ' +
+      '(`run`, uncommitted changes with their status); `path` narrows to a directory',
+    tags: ['files'],
+    scopes: [O, C],
+    params: ProjectParams,
+    query: FilesQuery,
+    response: FilesTree,
+  },
+  getFilesRead: {
+    method: 'GET',
+    path: '/projects/:id/files/read',
+    summary:
+      'One file (`path`): text as utf8, images/PDF as base64, larger than 2 MB or other binaries only a download hint',
+    tags: ['files'],
+    scopes: [O, C],
+    params: ProjectParams,
+    query: FilesQuery,
+    response: FilesRead,
+  },
+  getFilesSearch: {
+    method: 'GET',
+    path: '/projects/:id/files/search',
+    summary: 'Find `q` in file names and contents (case-insensitive, literal) at a ref or in a live run worktree',
+    tags: ['files'],
+    scopes: [O, C],
+    params: ProjectParams,
+    query: FilesQuery,
+    response: FilesSearch,
+  },
+  getFilesDiff: {
+    method: 'GET',
+    path: '/projects/:id/files/diff',
+    summary:
+      'Changes of a ref (or a live run worktree, uncommitted included) against `base` (default the repo merge_to; a ' +
+      "run's worktree: the commit its session started from): files with counts and the patch",
+    tags: ['files'],
+    scopes: [O, C],
+    params: ProjectParams,
+    query: FilesQuery,
+    response: FilesDiff,
   },
   getHarness: {
     method: 'GET',
