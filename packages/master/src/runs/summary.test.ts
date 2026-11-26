@@ -1,0 +1,112 @@
+// Run summaries and handoff enforcement (task 54): explicit summaries, generated ones from the transcript tail,
+// handoffs on unfinished tasks the run left without one.
+import type { Run, TranscriptEntry } from '@vibem/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { MemoryService } from '../memory/service.js';
+import { TaskService, type TaskActor } from '../tasks/service.js';
+import { RunSummaries, runTag } from './summary.js';
+
+let mdb: MasterDatabase;
+let tasks: TaskService;
+let summaries: RunSummaries;
+let projectId: string;
+let transcript: TranscriptEntry[];
+const at = '2026-11-26T10:00:00.000Z';
+
+beforeEach(() => {
+  mdb = memoryDb();
+  const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+  tasks = new TaskService({ db: mdb, events });
+  transcript = [];
+  summaries = new RunSummaries({
+    repos: mdb.repos,
+    memory: new MemoryService({ db: mdb, events }),
+    tasks,
+    transcriptTail: () => transcript,
+  });
+  projectId = mdb.repos.projects.create({ slug: 'p', name: 'P' }).id;
+});
+afterEach(() => mdb.close());
+
+function mkRun(extra: Partial<Run> = {}): Run {
+  const r = mdb.repos.runs.create({
+    project_id: projectId,
+    mode: 'dev',
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+  } as never) as Run;
+  return mdb.repos.runs.update(r.id, extra as never) as Run;
+}
+const as = (run: Run): TaskActor => ({ kind: 'run', actor: `run:${run.id}`, runId: run.id, mode: 'dev' });
+
+describe('RunSummaries (task 54)', () => {
+  it('stores the run’s own summary as run_summary memory; a rewrite supersedes it', () => {
+    const task = mdb.repos.tasks.create({ project_id: projectId, title: 'T' } as never);
+    const run = mkRun({ task_ids: [task.id], started_at: at, status: 'running' });
+    const first = summaries.write(run, '## Added paging\nAll list endpoints page.', as(run));
+    expect(first).toMatchObject({
+      kind: 'run_summary',
+      source: 'agent',
+      tags: [runTag(run.id), 'dev'],
+      task_ids: [task.id],
+    });
+    expect(first.title).toMatch(/^dev run \w{6}: Added paging$/);
+    const second = summaries.write(run, 'Paging done; cursor docs open.', as(run));
+    expect(summaries.find(run)?.id).toBe(second.id);
+    expect(mdb.repos.memory.get(first.id)?.superseded_by).toBe(second.id);
+  });
+
+  it('after a run without summary or handoff: generates both from the transcript tail', () => {
+    const mine = mdb.repos.tasks.create({ project_id: projectId, title: 'Mine', status: 'ready' } as never);
+    const started = mdb.repos.tasks.create({ project_id: projectId, title: 'Picked', status: 'ready' } as never);
+    const handed = mdb.repos.tasks.create({ project_id: projectId, title: 'Handed', status: 'ready' } as never);
+    const reviewed = mdb.repos.tasks.create({ project_id: projectId, title: 'Reviewed', status: 'ready' } as never);
+    const run = mkRun({
+      task_ids: [mine.id],
+      started_at: at,
+      status: 'limited',
+      reason: 'usage limit',
+      commits: [{ repo: 'workspace', sha: 'a1', message: 'wip' }],
+    });
+    // What the run did through the API (events by run:<id>).
+    tasks.act(started, 'start', as(run));
+    tasks.act(handed, 'start', as(run));
+    tasks.handoff(mdb.repos.tasks.get(handed.id)!, 'Half done: parser left.', as(run));
+    tasks.act(reviewed, 'start', as(run));
+    tasks.act(mdb.repos.tasks.get(reviewed.id)!, 'review', as(run));
+    transcript = [
+      { seq: 1, at, line: '{}', events: [{ kind: 'text', text: 'Working on the parser.' }] },
+      { seq: 2, at, line: '{}', events: [{ kind: 'text', text: 'Hit the usage limit while testing.' }] },
+    ];
+    const res = summaries.afterRun(run);
+    expect(res.handoffs.sort()).toEqual([mine.key, started.key].sort());
+    expect(mdb.repos.tasks.get(mine.id)?.handoff).toMatch(/ended limited \(usage limit\) without a handoff/);
+    expect(mdb.repos.tasks.get(started.id)?.handoff).toContain('Hit the usage limit while testing.');
+    expect(mdb.repos.tasks.get(handed.id)?.handoff).toBe('Half done: parser left.');
+    expect(mdb.repos.tasks.get(reviewed.id)?.handoff).toBeNull();
+    expect(res.summary).toMatchObject({ kind: 'run_summary', source: 'controller' });
+    expect(res.summary!.tags).toEqual([runTag(run.id), 'dev', 'generated']);
+    expect(res.summary!.body).toContain('Outcome: limited — usage limit.');
+    expect(res.summary!.body).toContain('Commits: 1 (workspace).');
+    expect(res.summary!.body).toContain('Working on the parser.\n\nHit the usage limit while testing.');
+    // Idempotent: the run now has a summary and every touched task a handoff.
+    expect(summaries.afterRun(run)).toEqual({ summary: null, handoffs: [] });
+  });
+
+  it('prefers the final result text, keeps an explicit summary and skips runs that never started', () => {
+    const run = mkRun({ started_at: at, status: 'succeeded' });
+    transcript = [
+      { seq: 1, at, line: '{}', events: [{ kind: 'text', text: 'thinking' }] },
+      { seq: 2, at, line: '{}', events: [{ kind: 'result', ok: true, summary: 'Implemented X; tests green.' }] },
+    ];
+    expect(summaries.afterRun(run).summary?.title).toMatch(/: Implemented X; tests green\.$/);
+    const own = mkRun({ started_at: at, status: 'succeeded' });
+    summaries.write(own, 'My summary', as(own));
+    expect(summaries.afterRun(own).summary).toBeNull();
+    expect(summaries.afterRun(mkRun({ status: 'failed' }))).toEqual({ summary: null, handoffs: [] });
+  });
+});

@@ -6,7 +6,7 @@ import type { NodeService } from '../nodes/index.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { UsageService } from '../usage/index.js';
 import { projectRestriction } from '../auth/authorize.js';
-import type { RunService } from '../runs/index.js';
+import type { RunService, RunSummaries } from '../runs/index.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -65,7 +65,20 @@ export function registerRunRoutes(
   runs?: RunService,
   /** Preview origin suffix (task 271), read per request; null or absent = path mode. */
   previewSuffix?: () => string | null,
+  /** `POST /runs/:id/summary` (task 54). */
+  summaries?: RunSummaries,
 ): void {
+  if (runs && summaries) {
+    registerRoute(api, routes.writeRunSummary, deps, ({ params, body, principal }) => {
+      const run = runs.load(params.id);
+      const grant = principal?.grant;
+      if (grant?.kind !== 'run' || grant.run !== run.id) {
+        throw new HttpError(403, 'forbidden', 'only the run itself writes its summary');
+      }
+      summaries.write(run, body.text, { kind: 'run', actor: `run:${run.id}`, runId: run.id, mode: run.mode });
+      return { ok: true as const };
+    });
+  }
   if (runs) {
     registerRoute(api, routes.listRuns, deps, ({ query, principal }) =>
       pageList(runs.list(query, principal ? projectRestriction(principal.grant) : null), query, principal, {

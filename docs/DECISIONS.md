@@ -680,3 +680,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   merged; a failed run's commits stay on its branch. The agent-editable merge prompt is the project prompt
   `merge-rules`, seeded on the project's first conflict and appended to merge-run prompts until task 46 assembles
   prompts.
+
+- 2026-11-26 (task 54): the master's fallback summary and handoffs are **text extracts, not model calls** (no provider
+  limits spent after every run): the final `result` text of the transcript, else its last three assistant messages
+  (≤ 1500 characters), plus outcome, commits and tasks. Handoff enforcement covers the run's tasks and every task it
+  changed through the API (`task.updated` events by `run:<id>`) that is still ready / in progress / blocked and got no
+  handoff (from anyone) since the run started. Harness prompt fingerprints are now sha256 hashes
+  (`HARNESS_PREVIOUS`), and a test requires the current defaults to be listed, so each harness change keeps upgrading
+  unedited prompts.

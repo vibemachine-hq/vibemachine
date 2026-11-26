@@ -203,7 +203,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | GET | /projects/:id/next-mode → `NextModeView {mode: dev\|test\|merge\|null, reason, inputs {merge_work, dev_work, test_work, review, dev_runs_since_test, last_test_at, alternation}}` — the mode a start without `mode` would get now (SPEC §6.2, task 47) | O C | `vibem run mode [--project p]` |
 | POST | /runs/:id/stop · /takeover · /release — stop: a `queued` run (or one whose node is unreachable) ends `stopped` at once with `run.ended`; an active run is stopped by its node, which reports the exit (`reason` records who asked); an ended run → 409 | O C | `vibem run stop|takeover|release` |
 | POST | /runs/:id/input `{text}` (controller/chat/takeover only) | O | — |
-| POST | /runs/:id/summary `{text}` | R(self) | `vibem summary "<text>"` |
+| POST | /runs/:id/summary `{text}` → `{ok}`: memory entry `run_summary` tagged `run:<id>` (+ mode) linked to the run's tasks; a rewrite supersedes the previous one. Only the run's own token (403 otherwise). After every run that started, the master writes a summary when the run wrote none (tag `generated`: outcome, commits, tasks, the final result text or last assistant messages from the transcript) and a handoff on each task the run had or changed that is still ready/in progress/blocked without a handoff since the run started (task 54) | R(self) | `vibem summary "<text>" [--run id]` (default `$VIBEM_RUN_ID`) |
 
 ## Chats and controllers
 | Method | Path | Scopes | CLI |

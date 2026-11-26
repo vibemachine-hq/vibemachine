@@ -130,6 +130,12 @@ export class TranscriptService {
     this.opts.store.finalize(runId);
   }
 
+  /** The last `entries` transcript entries of a run, oldest first (task 54: generated summaries). */
+  tail(runId: string, entries: number): TranscriptEntry[] {
+    const last = this.opts.store.lastSeq(runId);
+    return this.opts.store.read(runId, Math.max(0, last - entries), entries);
+  }
+
   read(runId: string, opts: { format?: TranscriptFormat; afterSeq?: number; limit?: number } = {}): TranscriptPage {
     if (!this.opts.repos.runs.get(runId)) throw HttpError.notFound('run not found');
     const format = opts.format ?? 'normalized';

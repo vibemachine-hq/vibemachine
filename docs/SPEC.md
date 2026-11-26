@@ -787,6 +787,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   and do real-browser UI checks at 1280 px and 390 px with screenshots they actually look at.
 - Usage-limit text detection must not match the agent's own summary text.
 - Keep only the newest N transcripts per mode; delete provider session files the platform created.
+- Every run ends with a summary (`vibem summary`) and handoffs on the tasks it leaves unfinished; when it does not,
+  the master writes both from the run's transcript tail after the run, without a model call (task 54).
 
 ## 17. Architecture foundations (owner 2026-11-25)
 Cross-cutting rules every package follows. They are cheap now and expensive to retrofit; new code must comply and

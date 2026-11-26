@@ -60,6 +60,8 @@ export interface RunServiceOptions {
   mcpStamps?: (project: Project, mode: WorkMode, provider: Provider) => RunMcpStamp[];
   /** Mode choice of SPEC §6.2 (task 47) for starts without a mode; without it they run `dev`. */
   selectMode?: (project: Project, config: Config) => ModeChoice;
+  /** Called after a run ended (outside the transaction; task 54: summaries and handoffs). Errors are logged. */
+  afterEnd?: (run: Run) => void;
   now?: () => number;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
@@ -253,6 +255,19 @@ export class RunService {
 
   /** Ends a run with `status` and publishes `run.ended`. */
   end(run: Run, status: Run['status'], reason: string, actor: string): Run {
+    const ended = this.endRecord(run, status, reason, actor);
+    try {
+      this.opts.afterEnd?.(ended);
+    } catch (err) {
+      this.opts.log?.('after-run work failed', {
+        run_id: run.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return ended;
+  }
+
+  private endRecord(run: Run, status: Run['status'], reason: string, actor: string): Run {
     return this.atomic(() => {
       const ended = this.opts.repos.runs.update(run.id, {
         status,

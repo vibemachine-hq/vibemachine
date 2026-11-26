@@ -216,4 +216,26 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     };
     expect(json).toMatchObject({ mode: 'test', inputs: { review: 5, test_work: true } });
   });
+
+  it('vibem summary writes the run summary as memory; only the run itself may (task 54)', async () => {
+    const project = m.db.repos.projects.create({ slug: 'summ', name: 'Summ' });
+    const mk = () =>
+      m.db.repos.runs.create({ project_id: project.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
+    const run = mk();
+    const other = mk();
+    const token = m.tokens.create({ scope: `run:${run.id}` }).secret;
+    const as = async (argv: string[], env: Record<string, string>) => {
+      const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: token, ...env } });
+      return { code: await main(argv, io), out: io.stdout, err: io.stderr };
+    };
+    const ok = await as(['summary', 'Paging done; docs open.'], { VIBEM_RUN_ID: run.id });
+    expect(ok.code, ok.err.join('\n')).toBe(0);
+    expect(ok.out).toEqual([`summary saved for run ${run.id}`]);
+    const [mem] = m.db.repos.memory.list(project.id, { kind: 'run_summary' });
+    expect(mem).toMatchObject({ body: 'Paging done; docs open.', source: 'agent' });
+    expect(mem!.tags).toContain(`run:${run.id.toLowerCase()}`);
+    expect((await as(['summary', 'x', '--run', other.id], {})).code).toBe(1);
+    expect((await as(['summary', 'x'], {})).code).toBe(2);
+    expect((await vibem(['summary', 'by the owner', '--run', run.id])).err.join('\n')).toMatch(/forbidden/);
+  });
 });

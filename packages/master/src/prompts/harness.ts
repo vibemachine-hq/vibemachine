@@ -6,6 +6,7 @@
  * The prompt builder (task 142) turns these blocks into options; until then the owner edits the prompts directly
  * (`vibem prompt edit dev`), and unedited defaults follow this file on every start ({@link HARNESS_PREVIOUS}).
  */
+import { createHash } from 'node:crypto';
 import type { HARNESS_PROMPTS } from '@vibem/shared';
 
 type HarnessName = (typeof HARNESS_PROMPTS)[number];
@@ -24,7 +25,8 @@ it may be killed at any moment.
   \`vibem artifact add <file> --task <KEY>\`.
 - Commit after every meaningful step with a conventional message naming the task key (\`feat(api): paging (P-12)\`).
   You cannot push: the node pushes this run's branch afterwards and VibeMachine merges it.
-- Before you leave a task, write its handoff: what is done, what is left, how to verify, traps.
+- Before you leave a task, write its handoff: what is done, what is left, how to verify, traps. Before you finish,
+  write the run summary: \`vibem summary "<what moved, what is open, what comes next>"\`.
 - Ask the owner only when you cannot continue without them: options and a default. Otherwise pick the most
   reasonable option, record it with \`vibem assume\` and go on.
 - Deploys, publishing, pushing anywhere, deleting data and spending money are gated: file
@@ -119,55 +121,36 @@ export const HARNESS_DEFAULTS: Record<HarnessName, string> = {
   controller: CONTROLLER,
 };
 
-/** Earlier seeded defaults: a global prompt whose current body still equals one of them is upgraded on start. */
+/**
+ * sha256 of earlier seeded defaults (hex): a global prompt whose current body hashes to one of them was never edited
+ * and is upgraded on start. Add the hash of the current default here whenever you change it (harness.test.ts checks).
+ */
 export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
   dev: [
-    `# Development run
-
-You are running inside VibeMachine. Use the \`vibem\` CLI for everything that concerns the project:
-tasks (\`vibem task show <key>\`), the inbox (\`vibem ask\`, \`vibem inbox mine\`), memory (\`vibem memory search\`)
-and handoffs (\`vibem handoff <key> "<text>"\`). Keep output compact. Never print secrets.
-
-1. Take the task you were given; read its acceptance criteria and handoff.
-2. Implement it with tests; commit with a conventional message that names the task key.
-3. Write a handoff, then \`vibem task review <key>\`. Never mark tasks done yourself.
-4. Ask the owner only when you cannot continue; otherwise record an assumption (\`vibem assume\`).
-`,
+    '918bd078f14f4bb39f22270af2d8ce840b0029f2018386ba9316cb2e80c80596', // placeholder (before task 44)
+    '2bde5196539bfe10f15c8d61b7e9c1545b78bebdc665faa245b3577d6e2183bf', // task 44
+    '898b5e81f9385189444b5633b5640771a0f6e32bd9565c41d1ad605171fd8143', // task 54
   ],
   test: [
-    `# Test run
-
-You are running inside VibeMachine. Use the \`vibem\` CLI for everything that concerns the project:
-tasks (\`vibem task show <key>\`), the inbox (\`vibem ask\`, \`vibem inbox mine\`), memory (\`vibem memory search\`)
-and handoffs (\`vibem handoff <key> "<text>"\`). Keep output compact. Never print secrets.
-
-1. Verify each task in review against its acceptance criteria — run the tests and check the behaviour yourself.
-2. Passed: \`vibem task verify <key>\`. Failed: \`vibem task reject <key> -m "<what failed, how to reproduce>"\`.
-3. File new problems as bug tasks with steps to reproduce.
-`,
+    '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
+    '7e94e444da58e715d14beb7bc1b2a12dd73de0c9c1cc6265109c9893a4a504b8',
+    '5b2d2e0d5213127e30cc2baca04d16288ed6e1882026d96e1021b7f7ef2e54ee', // task 54
   ],
   merge: [
-    `# Merge run
-
-You are running inside VibeMachine. Use the \`vibem\` CLI for everything that concerns the project:
-tasks (\`vibem task show <key>\`), the inbox (\`vibem ask\`, \`vibem inbox mine\`), memory (\`vibem memory search\`)
-and handoffs (\`vibem handoff <key> "<text>"\`). Keep output compact. Never print secrets.
-
-Resolve the merge conflict of the given task: keep both sides' intent, run the tests, commit the merge and hand off.
-`,
+    '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
+    'c7307fddca9a99e481d579f21c53f8971d11ffeb023f6a7cbccd17c106c57705',
+    '1a6f8febd0f783d3c52dca2915382ffaca2f3cfffc9d09da919be92b40c9aea9', // task 54
   ],
   controller: [
-    `# Project controller
-
-You are running inside VibeMachine. Use the \`vibem\` CLI for everything that concerns the project:
-tasks (\`vibem task show <key>\`), the inbox (\`vibem ask\`, \`vibem inbox mine\`), memory (\`vibem memory search\`)
-and handoffs (\`vibem handoff <key> "<text>"\`). Keep output compact. Never print secrets.
-
-You steer this project for the owner: plan milestones and tasks, keep the backlog healthy, answer what you can from
-the project's rules and memory, and bring the owner only the decisions that need them.
-`,
+    '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',
+    '3b780fbe76e2dbfad48cca9f634998562a3cce7ca2f06cbb10b11a5c33adee4c', // task 44
   ],
 };
+
+/** Fingerprint of a prompt body for {@link HARNESS_PREVIOUS}. */
+export function harnessHash(body: string): string {
+  return createHash('sha256').update(body).digest('hex');
+}
 
 /** Rough token count (≈ 4 characters per token), as used for MCP schema costs. */
 export function estimateTokens(text: string): number {

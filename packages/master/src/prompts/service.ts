@@ -8,7 +8,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { TaskActor } from '../tasks/index.js';
 import { unifiedDiff } from './diff.js';
-import { HARNESS_DEFAULTS, HARNESS_PREVIOUS } from './harness.js';
+import { HARNESS_DEFAULTS, HARNESS_PREVIOUS, harnessHash } from './harness.js';
 
 export interface PromptServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'prompts'> };
@@ -32,11 +32,14 @@ export class PromptService {
    * Seeds the default harness prompts that do not exist yet and upgrades global ones still equal to an earlier
    * default (a new version by `system`; owner edits are never touched). No event.
    */
-  seedHarness(): string[] {
+  seedHarness(previous: Record<string, readonly string[]> = HARNESS_PREVIOUS): string[] {
     const seeded: string[] = [];
     for (const name of HARNESS_PROMPTS) {
       const current = this.repo.getByName(null, name);
-      if (current && (current.body === HARNESS_DEFAULTS[name] || !HARNESS_PREVIOUS[name].includes(current.body))) {
+      if (
+        current &&
+        (current.body === HARNESS_DEFAULTS[name] || !(previous[name] ?? []).includes(harnessHash(current.body)))
+      ) {
         continue;
       }
       this.repo.put({

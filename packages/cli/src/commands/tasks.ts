@@ -476,6 +476,21 @@ export const taskCommands: Command[] = [
     },
   },
   textCommand('handoff', 'replace the latest handoff note of a task (text, - for stdin or @file)'),
+  {
+    path: ['summary'],
+    summary: "write this run's summary before it ends (runs; text, - for stdin or @file)",
+    args: [{ name: 'text', required: true }],
+    options: { run: { type: 'string', value: '<run-id>', description: 'the run (default $VIBEM_RUN_ID)' } },
+    write: true,
+    async run(ctx) {
+      const run = ctx.str('run') ?? ctx.io.env.VIBEM_RUN_ID;
+      if (!run) throw new UsageError('no run: pass --run or run inside a run ($VIBEM_RUN_ID)', ctx.command);
+      const text = (await textArg(ctx, ctx.arg('text'))) as string;
+      if (!text.trim()) throw new UsageError('empty text', ctx.command);
+      const r = await ctx.call('writeRunSummary', { params: { id: run }, body: { text } });
+      ctx.print(r, () => [`summary saved for run ${run}`]);
+    },
+  },
   textCommand('assume', 'record an assumption for the owner to review (runs; text, - or @file)'),
 
   // ── Milestones ──────────────────────────────────────────────────────────

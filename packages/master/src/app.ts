@@ -9,6 +9,7 @@ import {
   type OpenApiDocument,
   type Project,
   type Provider,
+  type Run,
   type VersionInfo,
   type WorkMode,
 } from '@vibem/shared';
@@ -38,7 +39,7 @@ import { registerRepoRoutes } from './api/repos.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { AccountService } from './accounts/index.js';
-import { MergeService, mcpStamp, NodeRunDispatcher, RunService, selectMode } from './runs/index.js';
+import { MergeService, mcpStamp, NodeRunDispatcher, RunService, RunSummaries, selectMode } from './runs/index.js';
 import {
   preinstallList,
   TOOL_PREINSTALL_JOB,
@@ -396,6 +397,15 @@ export async function buildApp({
         })
       : undefined;
   if (nodeService) nodeService.orphans = orphans;
+  // Run summaries and handoffs after every run (task 54).
+  const runSummaries = db
+    ? new RunSummaries({
+        repos: db.repos,
+        memory: new MemoryService({ db, git: gitProvider, ...(bus ? { events: bus } : {}) }),
+        tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
+        ...(transcriptService ? { transcriptTail: (id: string, n: number) => transcriptService.tail(id, n) } : {}),
+      })
+    : undefined;
   // Manual runs (task 267); the node dispatcher arrives with task 268.
   const runService = db
     ? new RunService({
@@ -412,6 +422,14 @@ export async function buildApp({
             }
           : {}),
         // Mode choice of SPEC §6.2 (task 47) over the project's actionable tasks and run history.
+        ...(runSummaries
+          ? {
+              afterEnd: (run: Run) => {
+                runSummaries.afterRun(run);
+              },
+            }
+          : {}),
+        log: (msg: string, data?: Record<string, unknown>) => app.log.warn(data ?? {}, msg),
         selectMode: (project, config) =>
           selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
       })
@@ -628,6 +646,7 @@ export async function buildApp({
           nodeService,
           runService,
           previewHost ? () => previewHost.suffix() : undefined,
+          runSummaries,
         );
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);
       if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService, jobs);

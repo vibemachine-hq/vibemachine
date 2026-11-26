@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { COMMANDS } from '../../../cli/src/commands/index.js';
 import { optionsOf } from '../../../cli/src/command.js';
 import { memoryDb } from '../../test/db.js';
-import { HARNESS_DEFAULTS, HARNESS_PREVIOUS, estimateTokens } from './harness.js';
+import { HARNESS_DEFAULTS, HARNESS_PREVIOUS, estimateTokens, harnessHash } from './harness.js';
 import { PromptService } from './service.js';
 
 /** `vibem …` spans in backticks, alternatives (`get|set`) expanded. */
@@ -56,6 +56,7 @@ describe('harness prompts (task 44)', () => {
       'task verify',
       'task reject',
       'approve-request',
+      'summary',
     ]) {
       expect(seen).toContain(c);
     }
@@ -98,14 +99,23 @@ describe('harness prompts (task 44)', () => {
     const db = memoryDb();
     const prompts = new PromptService({ db });
     const repo = db.repos.prompts;
-    repo.put({ project_id: null, name: 'dev', body: HARNESS_PREVIOUS.dev[0]!, author: 'system' });
+    repo.put({ project_id: null, name: 'dev', body: 'an old default', author: 'system' });
     repo.put({ project_id: null, name: 'test', body: 'my own test prompt', author: 'owner' });
-    expect(prompts.seedHarness().sort()).toEqual(['controller', 'dev', 'merge']);
+    const previous = { ...HARNESS_PREVIOUS, dev: [harnessHash('an old default')] };
+    expect(prompts.seedHarness(previous).sort()).toEqual(['controller', 'dev', 'merge']);
     expect(repo.getByName(null, 'dev')).toMatchObject({ body: HARNESS_DEFAULTS.dev, version: 2 });
     expect(repo.versions(repo.getByName(null, 'dev')!.id)[0]!.diff).toMatch(/^\+# Development run|^-/m);
     expect(repo.getByName(null, 'test')).toMatchObject({ body: 'my own test prompt', version: 1 });
     expect(repo.getByName(null, 'merge')).toMatchObject({ body: HARNESS_DEFAULTS.merge, version: 1 });
     // Idempotent.
-    expect(prompts.seedHarness()).toEqual([]);
+    expect(prompts.seedHarness(previous)).toEqual([]);
+  });
+
+  it('list the current defaults among the upgradable fingerprints (so the next change still upgrades them)', () => {
+    for (const name of HARNESS_PROMPTS) {
+      expect(HARNESS_PREVIOUS[name], `${name}: add '${harnessHash(HARNESS_DEFAULTS[name])}'`).toContain(
+        harnessHash(HARNESS_DEFAULTS[name]),
+      );
+    }
   });
 });
