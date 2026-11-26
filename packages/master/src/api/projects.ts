@@ -23,7 +23,17 @@ export function registerProjectRoutes(api: FastifyInstance, deps: RegisterDeps, 
       sort: (p) => [p.created_at, p.id],
     });
   });
-  registerRoute(api, routes.createProject, deps, ({ body, principal }) => service.create(body, actorOf(principal)));
+  registerRoute(api, routes.createProject, deps, ({ body, principal }) => {
+    // Repo credentials and mirrors send vault secrets to a remote: owner only (tasks 335, 337).
+    if (principal?.grant?.kind !== 'owner') {
+      for (const r of body.repos ?? []) {
+        if (r.credential)
+          throw new HttpError(403, 'forbidden', 'only the owner binds a vault secret as repo credential');
+        if (r.mirrors !== undefined) throw new HttpError(403, 'forbidden', 'only the owner changes mirror remotes');
+      }
+    }
+    return service.create(body, actorOf(principal));
+  });
   registerRoute(api, routes.getProject, deps, ({ params }) => load(params.id));
   registerRoute(api, routes.updateProject, deps, ({ params, body, principal, expectVersion }) =>
     service.update(expectVersion(load(params.id)), body, actorOf(principal)),

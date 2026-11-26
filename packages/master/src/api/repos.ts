@@ -17,10 +17,19 @@ export function registerRepoRoutes(
   jobs?: Pick<JobService, 'enqueue'>,
   ssh?: { deployKeys?: DeployKeys; knownHosts?: KnownHosts; repos: Pick<Repositories, 'knownHosts'> },
 ): void {
-  // Mirrors are push targets outside the provider: only the owner sets them (task 335).
-  const ownerOnlyMirrors = (body: { mirrors?: unknown }, principal: { grant?: { kind: string } } | null) => {
-    if (body.mirrors !== undefined && principal?.grant?.kind !== 'owner') {
-      throw new HttpError(403, 'forbidden', 'only the owner changes mirror remotes');
+  // Mirrors are push targets outside the provider and a repo's credential/remote decide where the node sends a vault
+  // secret or a push token: only the owner sets them (tasks 335, 337). Clearing a credential stays open to controllers.
+  const ownerOnly = (
+    body: { mirrors?: unknown; credential?: string | null; remote?: string },
+    principal: { grant?: { kind: string } } | null,
+    update: boolean,
+  ) => {
+    if (principal?.grant?.kind === 'owner') return;
+    if (body.mirrors !== undefined) throw new HttpError(403, 'forbidden', 'only the owner changes mirror remotes');
+    if (body.credential)
+      throw new HttpError(403, 'forbidden', 'only the owner binds a vault secret as repo credential');
+    if (update && body.remote !== undefined) {
+      throw new HttpError(403, 'forbidden', 'only the owner changes the remote of an existing repo');
     }
   };
   const project = (ref: string) => {
@@ -37,12 +46,12 @@ export function registerRepoRoutes(
     });
   });
   registerRoute(api, routes.createRepo, deps, ({ params, body, principal }) => {
-    ownerOnlyMirrors(body, principal);
+    ownerOnly(body, principal, false);
     return service.create(project(params.id), body, actorOf(principal));
   });
   registerRoute(api, routes.getRepo, deps, ({ params }) => service.load(project(params.id), params.repo));
   registerRoute(api, routes.updateRepo, deps, ({ params, body, principal, expectVersion }) => {
-    ownerOnlyMirrors(body, principal);
+    ownerOnly(body, principal, true);
     const p = project(params.id);
     return service.update(p, expectVersion(service.load(p, params.repo)), body, actorOf(principal));
   });

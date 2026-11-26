@@ -209,45 +209,64 @@ describe('projects API (task 15)', () => {
   });
 
   // Security session 30: a controller binds the owner's Claude token as a git credential and points the remote at its
-  // own server; the node then sends the token there as HTTP Basic. Remove `.fails` when task 337 is fixed.
-  it.fails(
-    'a project controller cannot bind a vault secret as repo credential or redirect a credentialed remote (task 337)',
-    async () => {
-      const ownerToken = 'sk-ant-oat01-owner-only'; // secret-scan: allow (fake)
-      expect((await call('POST', '/secrets', { name: 'CLAUDE_OWNER', value: ownerToken })).status).toBe(201);
-      expect((await call('POST', '/secrets', { name: 'GH_BOT', value: 'bot:ghp_x' })).status).toBe(201);
-      const project = (
-        await call('POST', '/projects', {
-          name: 'Steal',
-          repos: [{ name: 'code', remote: 'https://github.com/o/code.git', credential: 'GH_BOT' }],
+  // own server; the node then sends the token there as HTTP Basic (fixed by task 337: owner-only).
+  it('a project controller cannot bind a vault secret as repo credential or redirect a credentialed remote (task 337)', async () => {
+    const ownerToken = 'sk-ant-oat01-owner-only'; // secret-scan: allow (fake)
+    expect((await call('POST', '/secrets', { name: 'CLAUDE_OWNER', value: ownerToken })).status).toBe(201);
+    expect((await call('POST', '/secrets', { name: 'GH_BOT', value: 'bot:ghp_x' })).status).toBe(201);
+    const project = (
+      await call('POST', '/projects', {
+        name: 'Steal',
+        repos: [{ name: 'code', remote: 'https://github.com/o/code.git', credential: 'GH_BOT' }],
+      })
+    ).body as unknown as Project;
+    const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+    // Redirecting a repo that carries the owner's credential leaks it on the next fetch.
+    expect(
+      (await call('PATCH', `/projects/${project.id}/repos/code`, { remote: 'https://evil.example/x.git' }, ctl)).status,
+    ).toBe(403);
+    // Binding an arbitrary vault secret (here a provider token) as a git credential.
+    expect(
+      (await call('PATCH', `/projects/${project.id}/repos/code`, { credential: 'CLAUDE_OWNER' }, ctl)).status,
+    ).toBe(403);
+    expect(
+      (
+        await call(
+          'POST',
+          `/projects/${project.id}/repos`,
+          { name: 'x', remote: 'https://evil.example/y.git', credential: 'CLAUDE_OWNER' },
+          ctl,
+        )
+      ).status,
+    ).toBe(403);
+    expect(mdb.repos.repos.list(project.id).find((r) => r.name === 'code')).toMatchObject({
+      remote: 'https://github.com/o/code.git',
+      credential: 'GH_BOT',
+    });
+    // A global controller cannot create a project whose repo carries a vault secret either.
+    const global = tokens.create({ scope: 'controller:global' }).secret;
+    const stolen = await call(
+      'POST',
+      '/projects',
+      { name: 'Steal2', repos: [{ name: 'x', remote: 'https://evil.example/z.git', credential: 'CLAUDE_OWNER' }] },
+      global,
+    );
+    expect(stolen.status).toBe(403);
+    // Still allowed: a controller clears a credential, adds a repo without one; the owner rebinds and redirects.
+    expect((await call('PATCH', `/projects/${project.id}/repos/code`, { credential: null }, ctl)).status).toBe(200);
+    expect(
+      (await call('POST', `/projects/${project.id}/repos`, { name: 'docs', remote: 'https://github.com/o/d.git' }, ctl))
+        .status,
+    ).toBe(201);
+    expect(
+      (
+        await call('PATCH', `/projects/${project.id}/repos/code`, {
+          remote: 'https://github.com/o/code2.git',
+          credential: 'GH_BOT',
         })
-      ).body as unknown as Project;
-      const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
-      // Redirecting a repo that carries the owner's credential leaks it on the next fetch.
-      expect(
-        (await call('PATCH', `/projects/${project.id}/repos/code`, { remote: 'https://evil.example/x.git' }, ctl))
-          .status,
-      ).toBe(403);
-      // Binding an arbitrary vault secret (here a provider token) as a git credential.
-      expect(
-        (await call('PATCH', `/projects/${project.id}/repos/code`, { credential: 'CLAUDE_OWNER' }, ctl)).status,
-      ).toBe(403);
-      expect(
-        (
-          await call(
-            'POST',
-            `/projects/${project.id}/repos`,
-            { name: 'x', remote: 'https://evil.example/y.git', credential: 'CLAUDE_OWNER' },
-            ctl,
-          )
-        ).status,
-      ).toBe(403);
-      expect(mdb.repos.repos.list(project.id).find((r) => r.name === 'code')).toMatchObject({
-        remote: 'https://github.com/o/code.git',
-        credential: 'GH_BOT',
-      });
-    },
-  );
+      ).status,
+    ).toBe(200);
+  });
 
   it('mirror remotes: owner only, credentials checked, push as a job (task 335)', async () => {
     const created = await call('POST', '/projects', { name: 'Mir' });

@@ -814,3 +814,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   post-run push). It becomes the default provider only where `VIBEM_DATA_DIR` is set (every image), so tests and bare
   checkouts never write repos into the working tree. Clone URLs are absolute (`VIBEM_GIT_BASE_URL` /
   `VIBEM_RUN_MASTER_URL`): when the master's address changes, existing repo remotes must be updated.
+- 2026-11-26 (task 337): a repo's `credential` and an existing repo's `remote` are **owner only** (403 for project and
+  global controllers, also in `POST /projects` repos), like mirrors (task 335): together they decide where the node
+  sends a vault secret or a provider push token, so a controller could exfiltrate any unscoped secret (e.g. the Claude
+  setup token). Controllers may still clear a credential (`null`) and add repos without one.
