@@ -806,6 +806,9 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   controller or run, by the route scopes (HTTP: the request's principal; stdio: `GET /auth/me` once, at the first
   list — a failed lookup lists everything and the API still refuses); hidden tools answer "unknown tool". Node and
   join tokens get 403 on the HTTP endpoint.
+  A failed call is a tool result with `isError`: `<status> <code>: <message> — <details>` (validation issues as
+  `body.title: expected string; …`, task 351) plus `structuredContent.error` `{status, code, message, details}`; a
+  message that is not valid JSON gets the JSON-RPC parse error (-32700) on stdio and HTTP alike.
 - Tool descriptions are kept terse; the check action (§13) reports its context cost like any other MCP.
 
 #### 13.2 Skills (built-in + custom)

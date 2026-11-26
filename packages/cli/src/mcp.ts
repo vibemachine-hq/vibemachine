@@ -6,7 +6,14 @@
  */
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
-import { mcpCallerFromScope, McpHandler, parseToolFilter, VERSION, type McpExecute } from '@vibem/shared';
+import {
+  MCP_PARSE_ERROR,
+  mcpCallerFromScope,
+  McpHandler,
+  parseToolFilter,
+  VERSION,
+  type McpExecute,
+} from '@vibem/shared';
 import { createClient, type VibemClient } from '@vibem/shared/light';
 import { loadSettings } from './settings.js';
 import type { CliIO } from './io.js';
@@ -51,7 +58,7 @@ export async function runStdioMcp(io: CliIO, input: NodeJS.ReadableStream, write
     try {
       msg = JSON.parse(line);
     } catch {
-      write(`${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } })}\n`);
+      write(`${JSON.stringify(MCP_PARSE_ERROR)}\n`);
       continue;
     }
     // Calls run concurrently (a slow call must not block pings); answers are written as they finish.

@@ -6,7 +6,15 @@
  * credentials, IP and host, so authorization, guards, audit and idempotency are exactly the API's.
  */
 import { randomUUID } from 'node:crypto';
-import { createClient, mcpCallerFromScope, McpHandler, parseToolFilter, routes, VERSION } from '@vibem/shared';
+import {
+  createClient,
+  MCP_PARSE_ERROR,
+  mcpCallerFromScope,
+  McpHandler,
+  parseToolFilter,
+  routes,
+  VERSION,
+} from '@vibem/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from '../errors.js';
 
@@ -42,8 +50,23 @@ function clientFor(api: FastifyInstance, request: FastifyRequest) {
   });
 }
 
-export function registerVibemMcp(api: FastifyInstance, opts: { tools?: string } = {}): void {
+/** Marks a body that is not valid JSON: answered with a JSON-RPC parse error instead of the REST 400. */
+const UNPARSABLE = Symbol('unparsable');
+
+export async function registerVibemMcp(api: FastifyInstance, opts: { tools?: string } = {}): Promise<void> {
   const filter = parseToolFilter(opts.tools);
+  await api.register(async (scope) => registerIn(scope, filter));
+}
+
+function registerIn(api: FastifyInstance, filter: ReturnType<typeof parseToolFilter>): void {
+  api.removeContentTypeParser('application/json');
+  api.addContentTypeParser('application/json', { parseAs: 'string' }, (_request, body, done) => {
+    try {
+      done(null, JSON.parse(body as string));
+    } catch {
+      done(null, UNPARSABLE);
+    }
+  });
   api.post(VIBEM_MCP_PATH, async (request, reply) => {
     if (!request.principal) {
       throw new HttpError(401, 'unauthorized', 'authentication required');
@@ -63,6 +86,7 @@ export function registerVibemMcp(api: FastifyInstance, opts: { tools?: string } 
         return ops[operationId]!(input, { idempotencyKey: randomUUID() });
       },
     });
+    if (request.body === UNPARSABLE) return reply.header('content-type', 'application/json').send(MCP_PARSE_ERROR);
     const res = await handler.handle(request.body);
     if (res === null) return reply.code(202).send();
     return reply.header('content-type', 'application/json').send(res);

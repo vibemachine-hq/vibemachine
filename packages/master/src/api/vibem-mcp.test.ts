@@ -113,6 +113,40 @@ describe('vibem-mcp tools/list by scope (task 352)', () => {
   });
 });
 
+describe('vibem-mcp errors (task 351)', () => {
+  it('validation details reach the model; a body that is not JSON is a JSON-RPC parse error', async () => {
+    const bad = await call('create_task', { id: 'shop', body: {} }, owner);
+    expect(bad.body.result.isError).toBe(true);
+    expect(bad.body.result.content[0].text).toMatch(/^400 validation_failed: .* — body\.title: /);
+    const cfg = await call('patch_project_config', { id: 'shop', body: { 'runs.max_parallel': 2 } }, owner);
+    expect(cfg.body.result.content[0].text).toMatch(/runs\.max_parallel/);
+    const garbage = await app.inject({
+      method: 'POST',
+      url: '/api/v1/vibem-mcp',
+      headers: { authorization: `Bearer ${owner}`, 'content-type': 'application/json' },
+      payload: '{"jsonrpc": "2.0", "id": 1,',
+    });
+    expect(garbage.statusCode).toBe(200);
+    expect(garbage.json()).toEqual({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } });
+    // Still authenticated first.
+    const anon = await app.inject({
+      method: 'POST',
+      url: '/api/v1/vibem-mcp',
+      headers: { 'content-type': 'application/json' },
+      payload: 'nope',
+    });
+    expect(anon.statusCode).toBe(401);
+    // Other routes keep the normal JSON parser.
+    const rest = await app.inject({
+      method: 'POST',
+      url: '/api/v1/projects',
+      headers: { authorization: `Bearer ${owner}`, 'content-type': 'application/json' },
+      payload: '{',
+    });
+    expect(rest.statusCode).toBe(400);
+  });
+});
+
 describe('vibem-mcp over stdio (task 144)', () => {
   it('speaks newline-delimited JSON-RPC with the token from the environment', async () => {
     const input = new PassThrough();

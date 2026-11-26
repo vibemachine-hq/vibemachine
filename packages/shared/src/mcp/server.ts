@@ -25,6 +25,42 @@ export type JsonRpcResponse =
   | { jsonrpc: '2.0'; id: string | number | null; result: unknown }
   | { jsonrpc: '2.0'; id: string | number | null; error: { code: number; message: string; data?: unknown } };
 
+/** JSON-RPC parse error (-32700) for a message that is not valid JSON (stdio line or HTTP body). */
+export const MCP_PARSE_ERROR: JsonRpcResponse = {
+  jsonrpc: '2.0',
+  id: null,
+  error: { code: -32700, message: 'parse error' },
+};
+
+const MAX_DETAIL_CHARS = 600;
+
+/**
+ * The API error's `details` in one compact line, so the model can fix its call (task 351): validation issues
+ * (`[{path, message}]`) as `body.title: expected string; body.x: unknown key`, anything else as compact JSON.
+ */
+export function formatErrorDetails(details: unknown): string {
+  if (details === undefined || details === null) return '';
+  let text: string;
+  if (Array.isArray(details)) {
+    text = details
+      .map((d) => {
+        const item = d as { path?: unknown; message?: unknown } | null;
+        if (item && typeof item === 'object' && typeof item.message === 'string') {
+          const path = Array.isArray(item.path) ? item.path.join('.') : typeof item.path === 'string' ? item.path : '';
+          const message = item.message.replace(/^Invalid input: /, '');
+          return path ? `${path}: ${message}` : message;
+        }
+        return JSON.stringify(d);
+      })
+      .join('; ');
+  } else if (typeof details === 'object') {
+    text = Object.keys(details).length ? JSON.stringify(details) : '';
+  } else {
+    text = String(details);
+  }
+  return text.length > MAX_DETAIL_CHARS ? `${text.slice(0, MAX_DETAIL_CHARS - 1)}…` : text;
+}
+
 export interface McpHandlerOptions {
   execute: McpExecute;
   filter?: McpToolFilter;
@@ -104,9 +140,25 @@ export class McpHandler {
               : {}),
           });
         } catch (err) {
-          const e = err as { status?: number; code?: string; message?: string };
+          const e = err as { status?: number; code?: string; message?: string; details?: unknown };
           const prefix = e.status ? `${e.status} ${e.code ?? 'error'}: ` : '';
-          return ok({ content: [{ type: 'text', text: `${prefix}${e.message ?? String(err)}` }], isError: true });
+          const detail = formatErrorDetails(e.details);
+          return ok({
+            content: [{ type: 'text', text: `${prefix}${e.message ?? String(err)}${detail ? ` — ${detail}` : ''}` }],
+            ...(e.status
+              ? {
+                  structuredContent: {
+                    error: {
+                      status: e.status,
+                      code: e.code ?? 'error',
+                      message: e.message ?? '',
+                      ...(e.details !== undefined ? { details: e.details } : {}),
+                    },
+                  },
+                }
+              : {}),
+            isError: true,
+          });
         }
       }
       default:

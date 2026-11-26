@@ -1,7 +1,7 @@
 // vibem-mcp tools and JSON-RPC handler (task 144).
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON-RPC answers are inspected loosely in assertions */
 import { describe, expect, it, vi } from 'vitest';
-import { McpHandler } from './server.js';
+import { formatErrorDetails, McpHandler } from './server.js';
 import {
   allMcpTools,
   mcpCallerFromScope,
@@ -157,5 +157,44 @@ describe('McpHandler (task 144)', () => {
     expect(await h.handle({ foo: 1 })).toMatchObject({ error: { code: -32600 } });
     const batch = await h.handle([rpc('ping', undefined, 7), rpc('notifications/x', undefined, undefined)]);
     expect(batch).toEqual([{ jsonrpc: '2.0', id: 7, result: {} }]);
+  });
+});
+
+describe('vibem-mcp error details (task 351)', () => {
+  it('formats validation issues and other details compactly', () => {
+    expect(
+      formatErrorDetails([
+        { path: 'body.title', message: 'Invalid input: expected string, received undefined' },
+        { path: ['body', 'runs.max_parallel'], message: 'unknown key' },
+      ]),
+    ).toBe('body.title: expected string, received undefined; body.runs.max_parallel: unknown key');
+    expect(formatErrorDetails({ key: 'SM-9' })).toBe('{"key":"SM-9"}');
+    expect(formatErrorDetails({})).toBe('');
+    expect(formatErrorDetails(undefined)).toBe('');
+    expect(formatErrorDetails('x'.repeat(2000)).length).toBe(600);
+  });
+
+  it('tool errors carry the details in the text and as structuredContent', async () => {
+    const details = [{ path: 'body.title', message: 'Invalid input: expected string, received undefined' }];
+    const execute = vi.fn(async () => {
+      throw Object.assign(new Error('invalid request body'), { status: 400, code: 'validation_failed', details });
+    });
+    const h = new McpHandler({ execute });
+    const res = (await h.handle({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'create_task', arguments: { id: 'shop', body: {} } },
+    })) as any;
+    expect(res.result.isError).toBe(true);
+    expect(res.result.content[0].text).toBe(
+      '400 validation_failed: invalid request body — body.title: expected string, received undefined',
+    );
+    expect(res.result.structuredContent.error).toEqual({
+      status: 400,
+      code: 'validation_failed',
+      message: 'invalid request body',
+      details,
+    });
   });
 });

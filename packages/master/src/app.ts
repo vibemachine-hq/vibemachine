@@ -1101,7 +1101,7 @@ export async function buildApp({
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);
       if (db && artifactService) await registerArtifactRoutes(api, { repos: db.repos }, artifactService);
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
-      if (db && authService) registerVibemMcp(api, { ...(env.mcpTools ? { tools: env.mcpTools } : {}) });
+      if (db && authService) await registerVibemMcp(api, { ...(env.mcpTools ? { tools: env.mcpTools } : {}) });
       api.get('/health', async (): Promise<Health> => ({
         status: 'ok',
         role: env.role,
