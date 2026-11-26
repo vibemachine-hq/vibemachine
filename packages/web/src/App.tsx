@@ -1,10 +1,75 @@
-import { PRODUCT_NAME, VERSION } from '@vibem/shared';
+/**
+ * Web UI root (task 60): query client, auth gate, live events, router and the shell. `routes` is separate from the
+ * router so tests render it inside a `MemoryRouter` / `StaticRouter`.
+ */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { BrowserRouter, Route, Routes } from 'react-router';
+import { AuthGate } from './auth/AuthGate.js';
+import { EventsProvider } from './lib/events.js';
+import { ApiError } from './lib/api.js';
+import {
+  AccountsPage,
+  ActivityPage,
+  ControllerPage,
+  DashboardPage,
+  InboxPage,
+  JobsPage,
+  MorePage,
+  NodesPage,
+  NotFoundPage,
+  ProjectPage,
+  ProjectsPage,
+  SearchPage,
+  SettingsPage,
+} from './pages/Pages.js';
+import { Shell } from './shell/Shell.js';
 
-export function App() {
+export function makeQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        // 4xx answers do not get better by retrying; network errors and 5xx do (master restart).
+        retry: (count, err) => count < 3 && !(err instanceof ApiError && err.status >= 400 && err.status < 500),
+        refetchOnWindowFocus: true,
+      },
+    },
+  });
+}
+
+export function AppRoutes() {
   return (
-    <main>
-      <h1>{PRODUCT_NAME}</h1>
-      <p>version {VERSION}</p>
-    </main>
+    <Shell>
+      <Routes>
+        <Route path="/" element={<DashboardPage />} />
+        <Route path="/inbox" element={<InboxPage />} />
+        <Route path="/activity" element={<ActivityPage />} />
+        <Route path="/projects" element={<ProjectsPage />} />
+        <Route path="/projects/:slug/*" element={<ProjectPage />} />
+        <Route path="/controller" element={<ControllerPage />} />
+        <Route path="/nodes/*" element={<NodesPage />} />
+        <Route path="/accounts" element={<AccountsPage />} />
+        <Route path="/jobs" element={<JobsPage />} />
+        <Route path="/settings/*" element={<SettingsPage />} />
+        <Route path="/search" element={<SearchPage />} />
+        <Route path="/more" element={<MorePage />} />
+        <Route path="*" element={<NotFoundPage />} />
+      </Routes>
+    </Shell>
+  );
+}
+
+export function App({ client = makeQueryClient() }: { client?: QueryClient }) {
+  return (
+    <QueryClientProvider client={client}>
+      <AuthGate>
+        {() => (
+          <EventsProvider enabled>
+            <BrowserRouter>
+              <AppRoutes />
+            </BrowserRouter>
+          </EventsProvider>
+        )}
+      </AuthGate>
+    </QueryClientProvider>
   );
 }

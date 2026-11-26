@@ -1,0 +1,109 @@
+/**
+ * Live updates (DESIGN §3, SPEC §17.27, task 179): one WebSocket to `/api/v1/events` with the session cookie. Events
+ * invalidate the queries of their domain (`inbox.answered` → queries keyed `['inbox', …]`); a dropped socket shows a
+ * "reconnecting" state and reconnects with back-off, replaying from the last seen `seq` (a master restart or upgrade
+ * loses nothing); when the master asks for a resync, every query is refetched.
+ */
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+
+export type LiveState = 'connecting' | 'live' | 'reconnecting';
+
+/** Close code the master uses when the client is too far behind (`WS_CLOSE.resyncRequired`). */
+const RESYNC_REQUIRED = 4410;
+
+/** Reconnect delay after `attempt` failed tries: 1 s doubling to 30 s. */
+export function backoffMs(attempt: number): number {
+  return Math.min(30_000, 1000 * 2 ** Math.max(0, attempt));
+}
+
+/** Query-key roots an event touches (its domain, plus the activity feed which shows every event). */
+export function domainsOf(type: string): string[] {
+  const domain = type.split('.')[0] ?? type;
+  const extra: Record<string, string[]> = {
+    // Inbox answers move tasks; task and run changes show on the dashboard.
+    inbox: ['tasks'],
+    run: ['runs', 'tasks'],
+    budget: ['inbox'],
+  };
+  return [
+    ...new Set([
+      domain === 'run' ? 'runs' : domain === 'task' ? 'tasks' : domain,
+      ...(extra[domain] ?? []),
+      'activity',
+    ]),
+  ];
+}
+
+export function eventsUrl(loc: Pick<Location, 'protocol' | 'host'>, sinceSeq: number | null): string {
+  const scheme = loc.protocol === 'https:' ? 'wss' : 'ws';
+  return `${scheme}://${loc.host}/api/v1/events${sinceSeq !== null ? `?since_seq=${sinceSeq}` : ''}`;
+}
+
+function invalidate(client: QueryClient, roots: Iterable<string>): void {
+  for (const root of roots) void client.invalidateQueries({ queryKey: [root] });
+}
+
+const LiveContext = createContext<LiveState>('connecting');
+
+export function useLiveState(): LiveState {
+  return useContext(LiveContext);
+}
+
+export function EventsProvider({ children, enabled }: { children: ReactNode; enabled: boolean }) {
+  const client = useQueryClient();
+  const [state, setState] = useState<LiveState>('connecting');
+
+  useEffect(() => {
+    if (!enabled || typeof WebSocket === 'undefined') return;
+    let socket: WebSocket | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+    let lastSeq: number | null = null;
+    let stopped = false;
+    let pending = new Set<string>();
+    let flush: ReturnType<typeof setTimeout> | undefined;
+
+    const connect = () => {
+      socket = new WebSocket(eventsUrl(location, lastSeq));
+      socket.onopen = () => {
+        // After a drop the cached data may be stale (events while away are replayed, but be sure).
+        if (attempt > 0) void client.invalidateQueries();
+        attempt = 0;
+        setState('live');
+      };
+      socket.onmessage = (msg) => {
+        try {
+          const event = JSON.parse(String(msg.data)) as { seq?: number; type?: string };
+          if (typeof event.seq === 'number') lastSeq = event.seq;
+          if (typeof event.type !== 'string') return;
+          for (const d of domainsOf(event.type)) pending.add(d);
+          flush ??= setTimeout(() => {
+            flush = undefined;
+            const roots = pending;
+            pending = new Set();
+            invalidate(client, roots);
+          }, 150);
+        } catch {
+          // not an event envelope
+        }
+      };
+      socket.onclose = (ev) => {
+        socket = null;
+        if (stopped) return;
+        if (ev.code === RESYNC_REQUIRED) lastSeq = null;
+        setState('reconnecting');
+        timer = setTimeout(connect, backoffMs(attempt++));
+      };
+    };
+    connect();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      clearTimeout(flush);
+      socket?.close();
+    };
+  }, [client, enabled]);
+
+  return <LiveContext.Provider value={state}>{children}</LiveContext.Provider>;
+}

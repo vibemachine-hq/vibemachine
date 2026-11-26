@@ -775,3 +775,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   has no worktree. Code search uses **`git grep`** instead of ripgrep: always available where git is, respects
   `.gitignore`, and keeps optional tools out of images (decision 45). Budgets `context.repo_map_tokens` (1500) and
   `context.code_search_tokens` (1000), 0 = off.
+- 2026-11-26 (task 60): the master serves the web UI itself (no reverse proxy needed): every non-`/api/` path gets
+  the built SPA (`VIBEM_WEB_DIR`, else `/app/web` in the image, else `packages/web/dist`), unknown client routes get
+  `index.html`, hashed assets are cached immutable, missing assets are real 404s. The UI uses the zod-free client core
+  (`@vibem/shared/light`) so no schemas ship to the browser; live updates come from one `/api/v1/events` socket that
+  invalidates TanStack Query keys by event domain and reconnects with `since_seq`.

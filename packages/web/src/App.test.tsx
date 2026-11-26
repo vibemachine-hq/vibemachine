@@ -1,9 +1,102 @@
+// Web shell (task 60): navigation, rail on dense screens, auth screens, live-event helpers, theme resolution.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { App } from './App.js';
+import { AppRoutes, makeQueryClient } from './App.js';
+import { LoginPage, SetupPage } from './auth/AuthGate.js';
+import { backoffMs, domainsOf, eventsUrl } from './lib/events.js';
+import { resolveTheme, storedTheme } from './lib/theme.js';
+import { badgeText, isActive, isDense, titleOf } from './shell/nav.js';
 
-describe('web smoke', () => {
-  it('renders the product name', () => {
-    expect(renderToString(<App />)).toContain('VibeMachine');
+const render = (path: string, client = new QueryClient()) =>
+  renderToString(
+    <QueryClientProvider client={client}>
+      <StaticRouter location={path}>
+        <AppRoutes />
+      </StaticRouter>
+    </QueryClientProvider>,
+  );
+
+describe('shell (task 60)', () => {
+  it('renders every nav section with the current one marked; the open-inbox badge shows the count', () => {
+    const client = new QueryClient();
+    client.setQueryData(['inbox', 'open-count'], 3);
+    const html = render('/inbox', client);
+    for (const label of [
+      'Dashboard',
+      'Inbox',
+      'Activity',
+      'Projects',
+      'Global controller',
+      'Nodes',
+      'Accounts',
+      'Jobs',
+      'Settings',
+    ]) {
+      expect(html).toContain(label);
+    }
+    expect(html).toMatch(/aria-current="page"[^>]*href="\/inbox"|href="\/inbox"[^>]*aria-current="page"/);
+    expect(html).toContain('3 open');
+    expect(html).toContain('3 open items');
+    expect(html).toContain('Ctrl K');
+  });
+
+  it('dense screens use the 56 px rail; others the 232 px sidebar; unknown paths say so', () => {
+    expect(render('/nodes')).toContain('w-14');
+    expect(render('/')).toContain('w-[232px]');
+    expect(render('/no/such/page')).toContain('Page not found');
+  });
+
+  it('nav helpers: active section, dense routes, badge text, titles', () => {
+    expect(isActive('/', '/')).toBe(true);
+    expect(isActive('/', '/inbox')).toBe(false);
+    expect(isActive('/projects', '/projects/shop/board')).toBe(true);
+    expect(isActive('/projects', '/projectsx')).toBe(false);
+    expect(isDense('/projects/shop/board')).toBe(true);
+    expect(isDense('/projects/shop')).toBe(false);
+    expect(isDense('/settings/mcp')).toBe(true);
+    expect([badgeText(0), badgeText(undefined), badgeText(7), badgeText(250)]).toEqual([null, null, '7', '99+']);
+    expect(titleOf('/projects/sync-music/board')).toBe('sync-music');
+    expect(titleOf('/controller')).toBe('Global controller');
+    expect(titleOf('/zzz')).toBe('Not found');
+  });
+});
+
+describe('auth screens (task 60, 225, 239)', () => {
+  const wrap = (node: React.ReactNode) =>
+    renderToString(<QueryClientProvider client={makeQueryClient()}>{node}</QueryClientProvider>);
+
+  it('login explains the 48 h sliding session; setup asks for the setup code', () => {
+    const login = wrap(<LoginPage />);
+    expect(login).toContain('Sign in');
+    expect(login).toContain('autoComplete="current-password"');
+    expect(login).toContain('48 h after your last visit');
+    const setup = wrap(<SetupPage />);
+    expect(setup).toContain('Setup code');
+    expect(setup).toContain('docker compose logs master');
+  });
+});
+
+describe('live events (task 60, 179)', () => {
+  it('back-off doubles from 1 s to 30 s; events invalidate their domain and activity; URL keeps the last seq', () => {
+    expect([0, 1, 2, 5, 10].map(backoffMs)).toEqual([1000, 2000, 4000, 30000, 30000]);
+    expect(domainsOf('inbox.answered')).toEqual(['inbox', 'tasks', 'activity']);
+    expect(domainsOf('run.started')).toEqual(['runs', 'tasks', 'activity']);
+    expect(domainsOf('node.updated')).toEqual(['node', 'activity']);
+    expect(eventsUrl({ protocol: 'https:', host: 'vm.lan' }, 42)).toBe('wss://vm.lan/api/v1/events?since_seq=42');
+    expect(eventsUrl({ protocol: 'http:', host: '10.0.1.140:3100' }, null)).toBe(
+      'ws://10.0.1.140:3100/api/v1/events',
+    );
+  });
+});
+
+describe('theme', () => {
+  it('explicit setting wins, else the OS preference; unknown stored values mean system', () => {
+    expect(resolveTheme('light', false)).toBe('light');
+    expect(resolveTheme('system', true)).toBe('light');
+    expect(resolveTheme('system', false)).toBe('dark');
+    expect(storedTheme({ getItem: () => 'purple' })).toBe('system');
+    expect(storedTheme({ getItem: () => 'dark' })).toBe('dark');
   });
 });

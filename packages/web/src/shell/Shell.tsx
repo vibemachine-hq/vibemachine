@@ -1,0 +1,344 @@
+/**
+ * App shell (DESIGN §3): 232 px sidebar (logo, nav, theme, sign out) that collapses to a 56 px icon rail on dense
+ * screens or when the user toggles it (remembered); below 768 px a bottom tab bar (Dashboard, Inbox · N, Projects,
+ * Nodes, More) with 52 px targets. Top bar 58 px: page title, global search, live state. A dropped event socket shows
+ * the reconnecting banner (task 179).
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { LogOut, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, RefreshCw, Search, Sun } from 'lucide-react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router';
+import { ME_KEY } from '../auth/AuthGate.js';
+import { api } from '../lib/api.js';
+import { useLiveState, type LiveState } from '../lib/events.js';
+import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
+import { Logo } from './Logo.js';
+import { NAV, PHONE_TABS, badgeText, isActive, isDense, titleOf, type NavItem } from './nav.js';
+
+const RAIL_KEY = 'vm-rail';
+
+/** Open inbox items (the orange counter); live events invalidate `['inbox', …]`. */
+export function useOpenInboxCount(enabled = true): number | undefined {
+  const q = useQuery({
+    queryKey: ['inbox', 'open-count'],
+    queryFn: async () => {
+      const res = (await api.ops.listInbox({ query: { status: 'open', limit: 200, fields: 'id' } as never })) as {
+        items: unknown[];
+      };
+      return res.items.length;
+    },
+    enabled,
+    staleTime: 30_000,
+  });
+  return q.data;
+}
+
+function readRail(): boolean | null {
+  const v = globalThis.localStorage?.getItem(RAIL_KEY);
+  return v === '1' ? true : v === '0' ? false : null;
+}
+
+export function Shell({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
+  const [railPref, setRailPref] = useState<boolean | null>(readRail);
+  const rail = railPref ?? isDense(pathname);
+  const inbox = useOpenInboxCount();
+  const live = useLiveState();
+  const title = titleOf(pathname);
+
+  useEffect(() => {
+    document.title = title === 'Dashboard' ? 'VibeMachine' : `${title} · VibeMachine`;
+  }, [title]);
+
+  const toggleRail = () => {
+    const next = !rail;
+    setRailPref(next);
+    localStorage.setItem(RAIL_KEY, next ? '1' : '0');
+  };
+
+  return (
+    <div className="flex h-full min-h-0 bg-bg text-tx">
+      <Sidebar rail={rail} onToggle={toggleRail} inbox={inbox} pathname={pathname} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopBar title={title} live={live} />
+        {live === 'reconnecting' && <ReconnectBanner />}
+        <main id="main" className="min-h-0 flex-1 overflow-y-auto px-6 py-5 max-md:px-3 max-md:pt-3 max-md:pb-[76px]">
+          {children}
+        </main>
+      </div>
+      <BottomTabs inbox={inbox} pathname={pathname} />
+    </div>
+  );
+}
+
+function Badge({ n, small = false }: { n: number | undefined; small?: boolean }) {
+  const text = badgeText(n);
+  if (!text) return null;
+  return (
+    <span
+      className={`rounded-full bg-ac font-mono font-bold text-ac-tx ${small ? 'px-1 text-[10px] leading-[14px]' : 'px-1.5 text-[11px] leading-[18px]'}`}
+      aria-label={`${text} open`}
+    >
+      {text}
+    </span>
+  );
+}
+
+function Sidebar({
+  rail,
+  onToggle,
+  inbox,
+  pathname,
+}: {
+  rail: boolean;
+  onToggle: () => void;
+  inbox: number | undefined;
+  pathname: string;
+}) {
+  return (
+    <nav
+      aria-label="Main"
+      className={`flex shrink-0 flex-col border-r border-bd bg-s1 max-md:hidden ${rail ? 'w-14 items-center' : 'w-[232px]'}`}
+    >
+      <Link to="/" className={`flex h-[58px] shrink-0 items-center ${rail ? 'justify-center' : 'px-4'}`}>
+        <Logo compact={rail} />
+      </Link>
+      <ul className={`flex flex-1 flex-col gap-0.5 overflow-y-auto ${rail ? 'px-2' : 'px-2.5'}`}>
+        {NAV.map((item) => (
+          <li key={item.to}>
+            <NavEntry item={item} rail={rail} active={isActive(item.to, pathname)} inbox={inbox} />
+          </li>
+        ))}
+      </ul>
+      <div className={`flex shrink-0 flex-col gap-0.5 border-t border-bd py-2 ${rail ? 'px-2' : 'px-2.5'}`}>
+        <ThemeButton rail={rail} />
+        <SignOutButton rail={rail} />
+        <button
+          type="button"
+          onClick={onToggle}
+          className={navClass(false, rail)}
+          aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'}
+          title={rail ? 'Expand sidebar' : 'Collapse sidebar'}
+        >
+          {rail ? <PanelLeftOpen size={16} strokeWidth={1.8} /> : <PanelLeftClose size={16} strokeWidth={1.8} />}
+          {!rail && <span>Collapse</span>}
+        </button>
+      </div>
+    </nav>
+  );
+}
+
+function navClass(active: boolean, rail: boolean): string {
+  return [
+    'relative flex items-center gap-2.5 rounded-md text-left',
+    rail ? 'h-10 w-10 justify-center' : 'h-[34px] w-full px-2.5 max-md:h-11',
+    active ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:bg-s2 hover:text-tx',
+  ].join(' ');
+}
+
+function NavEntry({
+  item,
+  rail,
+  active,
+  inbox,
+}: {
+  item: NavItem;
+  rail: boolean;
+  active: boolean;
+  inbox: number | undefined;
+}) {
+  const Icon = item.icon;
+  const count = item.badge === 'inbox' ? inbox : undefined;
+  return (
+    <NavLink
+      to={item.to}
+      end={item.to === '/'}
+      className={navClass(active, rail)}
+      aria-current={active ? 'page' : undefined}
+      title={rail ? item.label : undefined}
+      aria-label={rail ? item.label : undefined}
+    >
+      {active && <span className="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded bg-ac" aria-hidden="true" />}
+      <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
+      {!rail && <span className="flex-1 truncate">{item.label}</span>}
+      {rail ? (
+        count ? (
+          <span className="absolute -top-0.5 -right-0.5">
+            <Badge n={count} small />
+          </span>
+        ) : null
+      ) : (
+        <Badge n={count} />
+      )}
+    </NavLink>
+  );
+}
+
+export function ThemeButton({ rail = false }: { rail?: boolean }) {
+  const [theme, setTheme] = useState<'dark' | 'light'>(() =>
+    typeof document === 'undefined' ? 'dark' : applyTheme(storedTheme()),
+  );
+  const next = theme === 'dark' ? 'light' : 'dark';
+  return (
+    <button
+      type="button"
+      className={navClass(false, rail)}
+      onClick={() => {
+        saveTheme(next);
+        setTheme(next);
+      }}
+      aria-label={`Switch to ${next} theme`}
+      title={`Switch to ${next} theme`}
+    >
+      {theme === 'dark' ? <Sun size={16} strokeWidth={1.8} /> : <Moon size={16} strokeWidth={1.8} />}
+      {!rail && <span>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</span>}
+    </button>
+  );
+}
+
+export function SignOutButton({ rail = false }: { rail?: boolean }) {
+  const client = useQueryClient();
+  const logout = useMutation({
+    mutationFn: () => api.ops.authLogout(),
+    onSettled: () => void client.invalidateQueries({ queryKey: ME_KEY }),
+  });
+  return (
+    <button
+      type="button"
+      className={navClass(false, rail)}
+      onClick={() => logout.mutate()}
+      aria-label="Sign out"
+      title="Sign out"
+    >
+      <LogOut size={16} strokeWidth={1.8} />
+      {!rail && <span>Sign out</span>}
+    </button>
+  );
+}
+
+function TopBar({ title, live }: { title: string; live: LiveState }) {
+  const navigate = useNavigate();
+  const [q, setQ] = useState('');
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    navigate(q.trim() ? `/search?q=${encodeURIComponent(q.trim())}` : '/search');
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        document.getElementById('global-search')?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  return (
+    <header className="flex h-[58px] shrink-0 items-center gap-4 border-b border-bd bg-bg px-6 max-md:h-[52px] max-md:px-3">
+      <span className="md:hidden">
+        <Logo compact />
+      </span>
+      <h1 className="min-w-0 flex-1 truncate text-[16px] font-[650] md:text-[18px]">{title}</h1>
+      <form role="search" onSubmit={submit} className="relative max-md:hidden">
+        <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-tx3" />
+        <input
+          id="global-search"
+          type="search"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search…"
+          aria-label="Search"
+          className="h-8 w-[280px] rounded-md border border-bd bg-s1 pr-14 pl-8 text-tx placeholder:text-tx3"
+        />
+        <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border border-bd px-1 font-mono text-[10px] text-tx3">
+          Ctrl K
+        </kbd>
+      </form>
+      <Link
+        to="/search"
+        className="flex h-11 w-11 items-center justify-center rounded-md text-tx2 md:hidden"
+        aria-label="Search"
+      >
+        <Search size={18} strokeWidth={1.8} />
+      </Link>
+      <LivePill state={live} />
+    </header>
+  );
+}
+
+function LivePill({ state }: { state: LiveState }) {
+  const map = {
+    live: { text: 'live', color: 'var(--green)' },
+    connecting: { text: 'connecting', color: 'var(--gray)' },
+    reconnecting: { text: 'offline', color: 'var(--red)' },
+  } as const;
+  const s = map[state];
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-bd px-2 font-mono text-[11px] leading-[22px] text-tx2"
+      title={state === 'live' ? 'Live updates on' : state === 'connecting' ? 'Connecting…' : 'Reconnecting…'}
+    >
+      <span className="h-1.5 w-1.5 rounded-full" style={{ background: s.color }} aria-hidden="true" />
+      {s.text}
+    </span>
+  );
+}
+
+export function ReconnectBanner() {
+  return (
+    <div
+      role="status"
+      className="flex shrink-0 items-center gap-2 border-b border-bd px-6 py-2 text-tx max-md:px-3"
+      style={{ background: 'color-mix(in srgb, var(--ac) 12%, transparent)' }}
+    >
+      <RefreshCw size={14} className="animate-spin text-ac" aria-hidden="true" />
+      <span className="min-w-0">
+        <strong className="font-semibold">Reconnecting to the master…</strong>{' '}
+        <span className="text-tx2">Live updates pause meanwhile; nothing is lost.</span>
+      </span>
+    </div>
+  );
+}
+
+function BottomTabs({ inbox, pathname }: { inbox: number | undefined; pathname: string }) {
+  const tabs = PHONE_TABS.map((to) => NAV.find((n) => n.to === to)!);
+  const moreActive = !tabs.some((t) => isActive(t.to, pathname));
+  const cls = (active: boolean) =>
+    `relative flex h-[52px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px] ${active ? 'font-semibold text-tx' : 'text-tx3'}`;
+  return (
+    <nav
+      aria-label="Main"
+      className="fixed inset-x-0 bottom-0 z-20 flex border-t border-bd bg-s1 pb-[env(safe-area-inset-bottom)] md:hidden"
+    >
+      {tabs.map((t) => {
+        const Icon = t.icon;
+        const active = isActive(t.to, pathname);
+        return (
+          <NavLink
+            key={t.to}
+            to={t.to}
+            end={t.to === '/'}
+            className={cls(active)}
+            aria-current={active ? 'page' : undefined}
+          >
+            {active && <span className="absolute top-0 h-0.5 w-8 rounded bg-ac" aria-hidden="true" />}
+            <span className="relative">
+              <Icon size={20} strokeWidth={1.8} aria-hidden="true" />
+              {t.badge === 'inbox' && (
+                <span className="absolute -top-1.5 left-3">
+                  <Badge n={inbox} small />
+                </span>
+              )}
+            </span>
+            {t.label === 'Dashboard' ? 'Home' : t.label}
+          </NavLink>
+        );
+      })}
+      <NavLink to="/more" className={cls(moreActive)} aria-current={moreActive ? 'page' : undefined}>
+        {moreActive && <span className="absolute top-0 h-0.5 w-8 rounded bg-ac" aria-hidden="true" />}
+        <MoreHorizontal size={20} strokeWidth={1.8} aria-hidden="true" />
+        More
+      </NavLink>
+    </nav>
+  );
+}
