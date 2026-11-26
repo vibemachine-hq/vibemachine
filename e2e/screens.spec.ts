@@ -50,11 +50,17 @@ async function check(page: Page, w: Watch, info: TestInfo, name: string): Promis
   expect(text, `${name}: raw placeholder in the page`).not.toMatch(/\bundefined\b|\bNaN\b|\[object Object\]/);
   const dir = join(SHOTS, info.project.name);
   mkdirSync(dir, { recursive: true });
-  // The shell scrolls inside #main; let it grow so the full-page screenshot shows the whole screen.
-  await page.addStyleTag({
-    content:
-      'html,body,#root{height:auto!important;min-height:100vh!important;overflow:visible!important} #main{overflow:visible!important}',
+  // The shell scrolls inside #main; when the screen is taller than the viewport, let it grow so the full-page
+  // screenshot shows all of it (short screens keep the real layout: the override would shorten the sidebar).
+  const tall = await page.evaluate(() => {
+    const m = document.getElementById('main');
+    return !!m && m.scrollHeight > m.clientHeight + 1;
   });
+  if (tall) {
+    await page.addStyleTag({
+      content: 'html,body,#root{height:auto!important;overflow:visible!important} #main{overflow:visible!important}',
+    });
+  }
   await page.screenshot({ path: join(dir, `${name}.png`), fullPage: true });
   expect(w.problems, `${name}: errors`).toEqual([]);
 }
