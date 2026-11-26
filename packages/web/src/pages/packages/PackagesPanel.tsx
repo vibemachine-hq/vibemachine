@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { InboxItem, Job, PackagesOverview, Project } from '@vibem/shared';
 import { Check, Pin, PinOff, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { api, errorMessage } from '../../lib/api.js';
+import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import {
@@ -24,6 +24,15 @@ import {
 
 const input =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
+
+/** The master is building the search index of the cluster's nixpkgs revision (task 304). */
+function indexBuilding(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    err.status === 409 &&
+    (err.details as { reason?: string } | undefined)?.reason === 'index_building'
+  );
+}
 
 interface SearchResult {
   revision: string;
@@ -208,7 +217,9 @@ function SearchCard({
     queryKey: packageSearchKey(q),
     queryFn: () => api.ops.searchPackages({ query: { q, limit: 20 } as never }) as Promise<SearchResult>,
     enabled: q.length > 0,
-    retry: false,
+    // The first search of a revision starts its index job (409 index_building): wait for it instead of failing.
+    retry: (count, err) => indexBuilding(err) && count < 40,
+    retryDelay: 5000,
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -238,7 +249,11 @@ function SearchCard({
         ) : res.error ? (
           <p className="text-[13px] text-red">{errorMessage(res.error)}</p>
         ) : !res.data ? (
-          <p className="text-[13px] text-tx3">Searching… (the first search of a revision builds its index)</p>
+          <p className="text-[13px] text-tx3">
+            {indexBuilding(res.failureReason)
+              ? 'Building the package index of this nixpkgs revision (about a minute, once per revision)…'
+              : 'Searching…'}
+          </p>
         ) : res.data.items.length === 0 ? (
           <p className="text-[13px] text-tx3">Nothing found.</p>
         ) : (
@@ -364,7 +379,7 @@ function NixpkgsCard({ current, channel }: { current: string | null; channel: st
       <CardHeader title="nixpkgs and store" />
       <div className="flex flex-col gap-3 px-4 py-3 text-[13px]">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="min-w-0 flex-1 font-mono text-[12px] [overflow-wrap:anywhere] text-tx2">
+          <span className="min-w-0 flex-1 font-mono text-[12px] [overflow-wrap:anywhere] text-tx2 max-md:basis-full">
             {current ? `${current} (${channel})` : '…'}
           </span>
           <Button
@@ -411,8 +426,12 @@ function NixpkgsCard({ current, channel }: { current: string | null; channel: st
           )
         ) : null}
         {gc.error ? <p className="text-red">{errorMessage(gc.error)}</p> : null}
-        {gcJobs.length ? (
-          <p className="text-tx3">{`Garbage collection queued on ${gcJobs.length} node(s) — results in Jobs.`}</p>
+        {gc.isSuccess ? (
+          <p className="text-tx3">
+            {gcJobs.length
+              ? `Garbage collection queued on ${gcJobs.length} node(s) — results in Jobs.`
+              : 'No connected node with Nix to collect on.'}
+          </p>
         ) : null}
       </div>
     </Card>
