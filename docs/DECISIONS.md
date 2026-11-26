@@ -131,6 +131,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     confirms the agent's restriction (task 306) and adds owner-only toggles `controllers.allow_approvals` /
     `controllers.allow_security_changes` (default off) in a red Danger zone with a loud warning, password re-entry,
     auto-revert timer, audit and a persistent banner while on. Refines decision 28. Task 319.
+52. **Any git, Gitea optional** (owner 2026-11-26): providers `builtin` (bare repos hosted by the master over smart
+    HTTP — the default without external setup), `generic` (any remote via vault credentials or SSH deploy keys, no
+    API), `gitea`, later `github`/`gitlab`; capability flags with graceful degradation; mixed providers per repo and
+    mirror remotes. Supersedes decision 4's "bundled or owner's Gitea" as the only options. SPEC §17.33. Tasks 321–324.
 
 ## Agent decisions
 

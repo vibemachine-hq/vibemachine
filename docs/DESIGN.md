@@ -311,3 +311,9 @@ Controllers may change security settings), warning text in bold red ("Dangerous:
 agent could approve deploys, open the network or run as root without you"), duration select (1 h default, 8 h,
 until turned off), password prompt on enable. While on: persistent red banner under the top bar on every page with
 the remaining time and a "Turn off" button.
+
+## Settings → Git (SPEC §17.33, added 2026-11-26, not drawn yet)
+Providers table (name, type builtin/generic/gitea, capability badges: repos · scoped tokens · PRs · webhooks, status,
+Test connection); Add provider drawer with type-dependent fields and vault pickers; Deploy keys section per project
+(public key in mono with Copy, fingerprint, Rotate); known_hosts fingerprints with Accept/Revoke. Repos tab shows
+each repo's provider and greys out features the provider lacks (e.g. PR mode) with a tooltip.
