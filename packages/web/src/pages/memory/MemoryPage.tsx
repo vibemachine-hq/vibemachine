@@ -1,0 +1,636 @@
+/**
+ * Memory tab (task 69, DESIGN §5 `Memory`): left full-text search + kind chips (State, Decisions, Facts, Run
+ * summaries, Notes), superseded toggle and the entry list (superseded entries greyed with a pill), the pinned project
+ * state document; right the selected entry rendered as markdown with Edit / Supersede / Delete, tags and linked tasks;
+ * "Export now" writes the docs into the workspace repo. Phones show the list, then the entry with a back button.
+ * Filters and the selection live in the URL (`kind`, `q`, `superseded`, `entry`).
+ */
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { Memory, MemoryExportResult, Project, ProjectState } from '@vibem/shared';
+import { ChevronLeft, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router';
+import { ApiError, api, errorMessage } from '../../lib/api.js';
+import { Markdown } from '../../transcript/markdown.js';
+import { ago } from '../../ui/format.js';
+import { Card, Chip, EmptyState, Note, Pill } from '../../ui/kit.js';
+import { Button, Dialog, Segmented } from '../controls.js';
+import { TaskChip } from '../runs/RunPage.js';
+import {
+  formOf,
+  KIND_CHIPS,
+  KIND_LABEL,
+  memoryListKey,
+  memoryListQuery,
+  parseMemoryFilter,
+  parseTags,
+  patchOf,
+  projectStateKey,
+  WRITABLE_KINDS,
+  type EntryForm,
+  type MemoryFilter,
+  type MemoryKindKey,
+} from './model.js';
+
+type MemoryPageData = { items: Memory[]; next_cursor?: string | null };
+
+function useMemoryList(projectId: string, f: MemoryFilter) {
+  return useInfiniteQuery({
+    queryKey: memoryListKey(projectId, f),
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) =>
+      (await api.ops.listMemory({
+        params: { id: projectId },
+        query: memoryListQuery(f, pageParam) as never,
+      })) as MemoryPageData,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+  });
+}
+
+function useProjectState(projectId: string) {
+  return useQuery({
+    queryKey: projectStateKey(projectId),
+    queryFn: () => api.ops.getProjectState({ params: { id: projectId } }) as Promise<ProjectState>,
+  });
+}
+
+const KIND_TONE = { decision: 'ac', fact: 'blue', run_summary: 'teal', state: 'yellow', note: 'tx2' } as const;
+
+export function MemoryPage({ project }: { project: Project }) {
+  const [params, setParams] = useSearchParams();
+  const filter = parseMemoryFilter(params);
+  const entryId = params.get('entry');
+  const list = useMemoryList(project.id, filter);
+  const [q, setQ] = useState(filter.q);
+  const [creating, setCreating] = useState<{ supersedes: Memory | null } | null>(null);
+  const set = (key: string, value: string | null) => {
+    const next = new URLSearchParams(params);
+    if (value === null || value === '') next.delete(key);
+    else next.set(key, value);
+    setParams(next, { replace: key !== 'entry' });
+  };
+  // Search as you type, debounced into the URL.
+  useEffect(() => {
+    if (q === filter.q) return;
+    const t = setTimeout(() => set('q', q.trim() || null), 300);
+    return () => clearTimeout(t);
+  }, [q]);
+  const items = list.data?.pages.flatMap((p) => p.items) ?? [];
+  const selected = entryId && entryId !== 'state' ? items.find((m) => m.id === entryId) : undefined;
+  const showState = filter.kind === null || filter.kind === 'state';
+  const detailOpen = entryId !== null;
+
+  return (
+    <div className="grid min-w-0 grid-cols-[minmax(320px,400px)_minmax(0,1fr)] items-start gap-4 max-lg:grid-cols-1">
+      <section className={`flex min-w-0 flex-col gap-2 ${detailOpen ? 'max-lg:hidden' : ''}`} aria-label="Entries">
+        <label className="relative">
+          <Search size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-tx3" aria-hidden="true" />
+          <input
+            aria-label="Search memory"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search titles, tags and text"
+            className="h-9 w-full rounded-md border border-bd bg-s1 pr-2.5 pl-8 text-[13px] text-tx placeholder:text-tx3 max-md:h-11"
+          />
+        </label>
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+          {KIND_CHIPS.map((c) => (
+            <Chip key={c.label} active={filter.kind === c.kind} onClick={() => set('kind', c.kind)}>
+              {c.label}
+            </Chip>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Chip active={filter.superseded} onClick={() => set('superseded', filter.superseded ? null : '1')}>
+            Superseded
+          </Chip>
+          <span className="flex-1" />
+          <ExportButton project={project} />
+          <Button kind="primary" onClick={() => setCreating({ supersedes: null })}>
+            <Plus size={14} aria-hidden="true" />
+            New
+          </Button>
+        </div>
+        <ul className="flex flex-col gap-1.5">
+          {showState ? (
+            <li>
+              <button
+                type="button"
+                onClick={() => set('entry', 'state')}
+                aria-current={entryId === 'state' ? 'true' : undefined}
+                className={`flex w-full min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-left ${
+                  entryId === 'state' ? 'border-ac bg-s2' : 'border-bd bg-s1 hover:bg-s2'
+                }`}
+              >
+                <Pill tone="yellow">state</Pill>
+                <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">Project state</span>
+                <span className="text-[11px] text-tx3">in every prompt</span>
+              </button>
+            </li>
+          ) : null}
+          {list.error ? (
+            <li>
+              <Note tone="red">{errorMessage(list.error)}</Note>
+            </li>
+          ) : list.isPending ? (
+            <li>
+              <Note>Loading…</Note>
+            </li>
+          ) : items.length === 0 ? (
+            <li className="px-1 py-3 text-[13px] text-tx3">
+              {filter.q || filter.kind ? 'No entries match.' : 'No memory entries yet.'}
+            </li>
+          ) : (
+            items.map((m) => (
+              <li key={m.id}>
+                <EntryRow memory={m} active={m.id === entryId} onOpen={() => set('entry', m.id)} />
+              </li>
+            ))
+          )}
+        </ul>
+        {list.hasNextPage ? (
+          <div className="flex justify-center">
+            <Button onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
+              {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+            </Button>
+          </div>
+        ) : null}
+      </section>
+      <section className={`min-w-0 ${detailOpen ? '' : 'max-lg:hidden'}`} aria-label="Entry">
+        {detailOpen ? (
+          <button
+            type="button"
+            onClick={() => set('entry', null)}
+            className="mb-2 hidden h-10 items-center gap-1 text-[13px] text-tx2 max-lg:flex"
+          >
+            <ChevronLeft size={16} aria-hidden="true" />
+            Memory
+          </button>
+        ) : null}
+        {entryId === 'state' ? (
+          <StateView project={project} />
+        ) : selected ? (
+          <EntryView
+            key={selected.id}
+            memory={selected}
+            project={project}
+            onSupersede={() => setCreating({ supersedes: selected })}
+            onDeleted={() => set('entry', null)}
+          />
+        ) : entryId ? (
+          <EntryById id={entryId} project={project} onSupersede={(m) => setCreating({ supersedes: m })} />
+        ) : (
+          <EmptyState title="Project memory">
+            Decisions, facts, run summaries and notes the agents and you keep for this project. Select an entry.
+          </EmptyState>
+        )}
+      </section>
+      {creating ? (
+        <EntryDialog
+          project={project}
+          supersedes={creating.supersedes}
+          onClose={() => setCreating(null)}
+          onSaved={(m) => {
+            setCreating(null);
+            set('entry', m.id);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function EntryRow({ memory: m, active, onOpen }: { memory: Memory; active: boolean; onOpen: () => void }) {
+  const superseded = m.superseded_by !== null;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-current={active ? 'true' : undefined}
+      className={`flex w-full min-w-0 flex-col gap-1 rounded-lg border px-3 py-2 text-left ${
+        active ? 'border-ac bg-s2' : 'border-bd bg-s1 hover:bg-s2'
+      } ${superseded ? 'opacity-60' : ''}`}
+    >
+      <span className="flex min-w-0 items-center gap-2">
+        <Pill tone={KIND_TONE[m.kind as MemoryKindKey] ?? 'gray'}>{KIND_LABEL[m.kind as MemoryKindKey] ?? m.kind}</Pill>
+        <span className={`min-w-0 flex-1 truncate text-[13px] font-semibold ${superseded ? 'line-through' : ''}`}>
+          {m.title}
+        </span>
+        {superseded ? <Pill tone="gray">superseded</Pill> : null}
+      </span>
+      <span className="flex min-w-0 items-center gap-2 text-[11px] text-tx3">
+        <span className="shrink-0">{ago(m.created_at)}</span>
+        {m.tags.length ? (
+          <span className="min-w-0 truncate font-mono">{m.tags.map((t) => `#${t}`).join(' ')}</span>
+        ) : null}
+      </span>
+    </button>
+  );
+}
+
+/** An entry outside the loaded list (deep link, a superseded one while hidden): found among the newest 200. */
+function EntryById({ id, project, onSupersede }: { id: string; project: Project; onSupersede: (m: Memory) => void }) {
+  const q = useQuery({
+    queryKey: ['memory', 'one', id],
+    queryFn: async () => {
+      const page = (await api.ops.listMemory({
+        params: { id: project.id },
+        query: { include_superseded: true, limit: 200 } as never,
+      })) as MemoryPageData;
+      return page.items.find((m) => m.id === id) ?? null;
+    },
+  });
+  if (q.isPending) return <Note>Loading…</Note>;
+  if (!q.data) return <EmptyState title="Entry not found">{q.error ? errorMessage(q.error) : null}</EmptyState>;
+  return <EntryView memory={q.data} project={project} onSupersede={() => onSupersede(q.data!)} onDeleted={() => {}} />;
+}
+
+function Meta({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px]">
+      <span className="text-tx3">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+function EntryView({
+  memory: m,
+  project,
+  onSupersede,
+  onDeleted,
+}: {
+  memory: Memory;
+  project: Project;
+  onSupersede: () => void;
+  onDeleted: () => void;
+}) {
+  const qc = useQueryClient();
+  const [, setParams] = useSearchParams();
+  const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const del = useMutation({
+    mutationFn: () => api.ops.deleteMemory({ params: { id: m.id } }),
+    onSuccess: () => {
+      setDeleting(false);
+      void qc.invalidateQueries({ queryKey: ['memory'] });
+      onDeleted();
+    },
+  });
+  const board = `/projects/${encodeURIComponent(project.slug)}/board`;
+  const superseded = m.superseded_by !== null;
+  return (
+    <Card>
+      <div className="flex flex-col gap-3 px-5 py-4 max-md:px-3">
+        <header className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Pill tone={KIND_TONE[m.kind as MemoryKindKey] ?? 'gray'}>
+              {KIND_LABEL[m.kind as MemoryKindKey] ?? m.kind}
+            </Pill>
+            {superseded ? <Pill tone="gray">superseded</Pill> : null}
+            <span className="text-[12px] text-tx3" title={m.created_at}>
+              {`by ${m.source} · ${ago(m.created_at)}`}
+            </span>
+          </div>
+          <h2 className="text-[18px] font-[650] break-words">{m.title}</h2>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => setEditing(true)}>
+              <Pencil size={13} aria-hidden="true" />
+              Edit
+            </Button>
+            {!superseded && m.kind !== 'run_summary' ? <Button onClick={onSupersede}>Supersede</Button> : null}
+            <Button kind="danger" label="Delete entry" onClick={() => setDeleting(true)}>
+              <Trash2 size={13} aria-hidden="true" />
+            </Button>
+          </div>
+        </header>
+        {superseded ? (
+          <Note>
+            Replaced by a newer entry.{' '}
+            <button
+              type="button"
+              className="text-blue hover:underline"
+              onClick={() =>
+                setParams(
+                  (p) => {
+                    const n = new URLSearchParams(p);
+                    n.set('entry', m.superseded_by!);
+                    n.set('superseded', '1');
+                    return n;
+                  },
+                  { replace: false },
+                )
+              }
+            >
+              Open it
+            </button>
+          </Note>
+        ) : null}
+        {m.body.trim() ? (
+          <Markdown text={m.body} className="text-[14px]" />
+        ) : (
+          <p className="text-[13px] text-tx3">No text.</p>
+        )}
+        {m.tags.length ? (
+          <Meta label="Tags">
+            {m.tags.map((t) => (
+              <Pill key={t} tone="tx2" mono>
+                {t}
+              </Pill>
+            ))}
+          </Meta>
+        ) : null}
+        {m.task_ids.length ? (
+          <div className="flex flex-col gap-0.5">
+            <span className="text-[12px] text-tx3">Linked tasks</span>
+            {m.task_ids.map((id) => (
+              <TaskChip key={id} id={id} board={board} />
+            ))}
+          </div>
+        ) : null}
+      </div>
+      {editing ? <EditDialog memory={m} onClose={() => setEditing(false)} /> : null}
+      {deleting ? (
+        <Dialog
+          title={`Delete “${m.title}”?`}
+          onClose={() => setDeleting(false)}
+          actions={
+            <>
+              <Button onClick={() => setDeleting(false)}>Cancel</Button>
+              <Button kind="danger" disabled={del.isPending} onClick={() => del.mutate()}>
+                Delete
+              </Button>
+            </>
+          }
+        >
+          <p>
+            Agents no longer see it. To record that a decision changed, <strong>Supersede</strong> it instead — the old
+            entry stays as history.
+          </p>
+          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+        </Dialog>
+      ) : null}
+    </Card>
+  );
+}
+
+const input =
+  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
+const textarea =
+  'min-h-40 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 py-2 font-mono text-[12px] text-tx placeholder:text-tx3';
+
+function FormFields({
+  form,
+  set,
+  withKind,
+}: {
+  form: EntryForm;
+  set: <K extends keyof EntryForm>(k: K, v: EntryForm[K]) => void;
+  withKind: boolean;
+}) {
+  return (
+    <div className="flex flex-col gap-3">
+      {withKind ? (
+        <Segmented<EntryForm['kind']>
+          label="Kind"
+          value={form.kind}
+          options={WRITABLE_KINDS}
+          labels={{ decision: 'Decision', fact: 'Fact', note: 'Note' }}
+          onChange={(v) => set('kind', v)}
+        />
+      ) : null}
+      <label className="flex flex-col gap-1">
+        <span className="text-[12px] text-tx3">Title</span>
+        <input aria-label="Title" value={form.title} onChange={(e) => set('title', e.target.value)} className={input} />
+      </label>
+      <label className="flex flex-col gap-1">
+        <span className="text-[12px] text-tx3">Text (markdown)</span>
+        <textarea
+          aria-label="Text"
+          value={form.body}
+          rows={8}
+          onChange={(e) => set('body', e.target.value)}
+          className={textarea}
+        />
+      </label>
+      <label className="flex flex-col gap-1">
+        <span className="text-[12px] text-tx3">Tags (comma-separated)</span>
+        <input
+          aria-label="Tags"
+          value={form.tags}
+          onChange={(e) => set('tags', e.target.value)}
+          placeholder="api, auth"
+          className={input}
+        />
+      </label>
+    </div>
+  );
+}
+
+function conflictText(err: unknown): string {
+  return err instanceof ApiError && err.code === 'version_conflict'
+    ? 'Someone changed this entry meanwhile — close and open it again.'
+    : errorMessage(err);
+}
+
+function EditDialog({ memory: m, onClose }: { memory: Memory; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [form, setForm] = useState(formOf(m));
+  const set = <K extends keyof EntryForm>(k: K, v: EntryForm[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const patch = patchOf(m, form);
+  const save = useMutation({
+    mutationFn: () =>
+      api.ops.updateMemory({ params: { id: m.id }, body: patch as never }, { ifVersion: m.version }) as Promise<Memory>,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['memory'] });
+      onClose();
+    },
+  });
+  return (
+    <Dialog
+      title="Edit entry"
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            kind="primary"
+            disabled={!form.title.trim() || Object.keys(patch).length === 0 || save.isPending}
+            onClick={() => save.mutate()}
+          >
+            Save
+          </Button>
+        </>
+      }
+    >
+      <FormFields form={form} set={set} withKind={false} />
+      {save.error ? <p className="mt-2 text-red">{conflictText(save.error)}</p> : null}
+    </Dialog>
+  );
+}
+
+function EntryDialog({
+  project,
+  supersedes,
+  onClose,
+  onSaved,
+}: {
+  project: Project;
+  supersedes: Memory | null;
+  onClose: () => void;
+  onSaved: (m: Memory) => void;
+}) {
+  const qc = useQueryClient();
+  const [form, setForm] = useState<EntryForm>(formOf(supersedes));
+  const set = <K extends keyof EntryForm>(k: K, v: EntryForm[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const create = useMutation({
+    mutationFn: () =>
+      api.ops.createMemory({
+        params: { id: project.id },
+        body: {
+          kind: form.kind,
+          title: form.title.trim(),
+          body: form.body,
+          tags: parseTags(form.tags),
+          ...(supersedes ? { supersedes: supersedes.id, task_ids: supersedes.task_ids } : {}),
+        },
+      }) as Promise<Memory>,
+    onSuccess: (m) => {
+      void qc.invalidateQueries({ queryKey: ['memory'] });
+      onSaved(m);
+    },
+  });
+  return (
+    <Dialog
+      title={supersedes ? `Supersede “${supersedes.title}”` : 'New memory entry'}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" disabled={!form.title.trim() || create.isPending} onClick={() => create.mutate()}>
+            {supersedes ? 'Save new version' : 'Create'}
+          </Button>
+        </>
+      }
+    >
+      {supersedes ? <p className="mb-3 text-[12px] text-tx3">The old entry stays as superseded history.</p> : null}
+      <FormFields form={form} set={set} withKind={!supersedes} />
+      {create.error ? <p className="mt-2 text-red">{errorMessage(create.error)}</p> : null}
+    </Dialog>
+  );
+}
+
+function StateView({ project }: { project: Project }) {
+  const qc = useQueryClient();
+  const q = useProjectState(project.id);
+  const [draft, setDraft] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: (body: string) => api.ops.putProjectState({ params: { id: project.id }, body: { body } }),
+    onSuccess: (state) => {
+      qc.setQueryData(projectStateKey(project.id), state);
+      setDraft(null);
+    },
+  });
+  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (!q.data) return <Note>Loading…</Note>;
+  return (
+    <Card>
+      <div className="flex flex-col gap-3 px-5 py-4 max-md:px-3">
+        <header className="flex flex-wrap items-center gap-2">
+          <Pill tone="yellow">state</Pill>
+          <h2 className="flex-1 text-[18px] font-[650]">Project state</h2>
+          <span className="text-[12px] text-tx3">
+            {q.data.updated_at ? `updated ${ago(q.data.updated_at)}` : 'never written'}
+          </span>
+          {draft === null ? (
+            <Button onClick={() => setDraft(q.data.body)}>
+              <Pencil size={13} aria-hidden="true" />
+              Edit
+            </Button>
+          ) : null}
+        </header>
+        <p className="text-[12px] text-tx3">
+          Compact current state; it goes into every run prompt (≤ 16 384 characters).
+        </p>
+        {draft !== null ? (
+          <>
+            <textarea
+              aria-label="Project state"
+              value={draft}
+              maxLength={16_384}
+              rows={14}
+              onChange={(e) => setDraft(e.target.value)}
+              className={textarea}
+            />
+            <div className="flex items-center gap-2">
+              <span className="flex-1 font-mono text-[11px] text-tx3">{`${draft.length} / 16384`}</span>
+              <Button onClick={() => setDraft(null)}>Cancel</Button>
+              <Button kind="primary" disabled={save.isPending} onClick={() => save.mutate(draft)}>
+                Save
+              </Button>
+            </div>
+            {save.error ? <p className="text-[12px] text-red">{errorMessage(save.error)}</p> : null}
+          </>
+        ) : q.data.body.trim() ? (
+          <Markdown text={q.data.body} className="text-[14px]" />
+        ) : (
+          <p className="text-[13px] text-tx3">Empty — runs write it with `vibem state --set`.</p>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function ExportButton({ project }: { project: Project }) {
+  const [result, setResult] = useState<MemoryExportResult | null>(null);
+  const exp = useMutation({
+    mutationFn: () => api.ops.exportMemory({ params: { id: project.id } }) as Promise<MemoryExportResult>,
+    onSuccess: setResult,
+  });
+  return (
+    <>
+      <Button
+        onClick={() => exp.mutate()}
+        disabled={exp.isPending}
+        title="Write docs/vibemachine/*.md into the workspace repo"
+      >
+        <Download size={14} aria-hidden="true" />
+        {exp.isPending ? 'Exporting…' : 'Export now'}
+      </Button>
+      {result || exp.error ? (
+        <Dialog
+          title="Memory export"
+          onClose={() => {
+            setResult(null);
+            exp.reset();
+          }}
+          actions={
+            <Button
+              onClick={() => {
+                setResult(null);
+                exp.reset();
+              }}
+            >
+              Close
+            </Button>
+          }
+        >
+          {exp.error ? (
+            <p className="text-red">{errorMessage(exp.error)}</p>
+          ) : result ? (
+            <>
+              <p>
+                {result.commit ? `Committed ${result.commit.slice(0, 7)}:` : 'Nothing changed since the last export:'}
+              </p>
+              <ul className="mt-1 font-mono text-[12px]">
+                {result.files.map((f) => (
+                  <li key={f}>{f}</li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+        </Dialog>
+      ) : null}
+    </>
+  );
+}

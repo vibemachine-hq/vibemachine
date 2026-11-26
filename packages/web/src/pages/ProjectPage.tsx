@@ -14,6 +14,7 @@ import { PROJECTS_KEY } from '../ui/projects.js';
 import { BoardPage } from './board/BoardPage.js';
 import { MilestonesPage } from './milestones/MilestonesPage.js';
 import { RunPage } from './runs/RunPage.js';
+import { MemoryPage } from './memory/MemoryPage.js';
 import { RunsPage } from './runs/RunsPage.js';
 import { ProjectSettings } from './settings/ProjectSettings.js';
 
@@ -86,6 +87,8 @@ export function ProjectPage() {
         <BoardPage project={project} />
       ) : tab.path === 'milestones' ? (
         <MilestonesPage project={project} />
+      ) : tab.path === 'memory' ? (
+        <MemoryPage project={project} />
       ) : tab.path === 'settings' ? (
         <ProjectSettings project={project} />
       ) : tab.path === 'runs' ? (

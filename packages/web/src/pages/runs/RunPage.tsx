@@ -318,7 +318,7 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
 }
 
 /** A linked task: key, title and status (fetched; tasks are cached by id), opening the board drawer. */
-function TaskChip({ id, board }: { id: string; board: string }) {
+export function TaskChip({ id, board }: { id: string; board: string }) {
   const q = useQuery({
     queryKey: taskKey(id),
     queryFn: () => api.ops.getTask({ params: { id } }) as Promise<Task>,
