@@ -1,6 +1,6 @@
 // Task lists page in SQL when no in-memory filter applies (task 295): same items, order and cursors as the generic
 // path, so clients can mix them; status/mode filters stay exact; next picks the same task as before.
-import type { Page, Task } from '@vibem/shared';
+import type { Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -14,6 +14,11 @@ let mdb: MasterDatabase;
 let app: FastifyInstance;
 let owner: string;
 let projectId: string;
+
+interface Page<T> {
+  items: T[];
+  next_cursor: string | null;
+}
 
 beforeEach(async () => {
   mdb = memoryDb();
