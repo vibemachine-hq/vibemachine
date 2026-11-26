@@ -50,6 +50,8 @@ export interface MasterEnv {
    * `<master ip>.sslip.io` (task 271); config `preview.host: off` = the sandboxed path `/api/v1/preview/…` only.
    */
   previewHost?: string;
+  /** `VIBEM_MCP_TOOLS`: tool groups/names the HTTP `vibem-mcp` endpoint offers (empty = all, task 144). */
+  mcpTools?: string;
   /** `VIBEM_GITEA_URL`: base URL of the Gitea server (bundled or external). */
   giteaUrl: string | undefined;
   /** `VIBEM_GITEA_OWNER`: organisation/user owning project repos; default: the admin token's user. */
@@ -179,6 +181,7 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     ...(setupTools ? { setupTools } : {}),
     ...(/^(?:1|true|yes)$/i.test(env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? '') ? { nodeSecretsInsecure: true } : {}),
     ...(previewHost ? { previewHost } : {}),
+    ...(env.VIBEM_MCP_TOOLS?.trim() ? { mcpTools: env.VIBEM_MCP_TOOLS.trim() } : {}),
   };
 }
 

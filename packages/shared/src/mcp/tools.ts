@@ -1,0 +1,131 @@
+/**
+ * Built-in MCP server `vibem-mcp` (SPEC §13.1, task 144): its tools are generated from the same route table as the
+ * API and the CLI — one tool per operation a token holder (owner or controller) may call, named in snake_case
+ * (`createTask` → `create_task`), grouped by the route's tag (`tasks`, `inbox`, `memory`, …) for allowlists. Input:
+ * the path params as top-level properties plus optional `query` and `body` objects; the call goes through the normal
+ * API with the session's token, so scope rules are exactly the API's.
+ */
+import { z } from 'zod';
+import { routes, type OperationId } from '../api/routes.js';
+import type { RouteDef } from '../api/route.js';
+
+export interface McpTool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  operationId: OperationId;
+  group: string;
+}
+
+/**
+ * Tags never exposed: logins and token/secret management stay with the owner's UI/CLI (a model holding a token must
+ * not mint more), node/run plumbing has its own channels.
+ */
+export const MCP_EXCLUDED_GROUPS: readonly string[] = ['auth', 'tokens', 'secrets'];
+/** Operations that take a raw body or stream, or are not meant for agents. */
+const EXCLUDED_OPS = new Set<string>(['uploadArtifact', 'setDangerSwitch']);
+
+export function snakeName(operationId: string): string {
+  return operationId.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+}
+
+/** First sentence of the summary, at most ~160 characters (tool descriptions cost context in every session). */
+export function terse(summary: string): string {
+  const first = summary.split(/(?<=[.;])\s|\s\(/)[0] ?? summary;
+  const s = first.replace(/[.;]$/, '');
+  return s.length > 160 ? `${s.slice(0, 157)}…` : s;
+}
+
+function jsonSchema(schema: z.ZodType): Record<string, unknown> {
+  const out = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>;
+  delete out.$schema;
+  return out;
+}
+
+function inputSchema(def: RouteDef): Record<string, unknown> {
+  const properties: Record<string, unknown> = {};
+  const required: string[] = [];
+  if (def.params) {
+    const p = jsonSchema(def.params) as { properties?: Record<string, unknown> };
+    for (const [k, v] of Object.entries(p.properties ?? {})) {
+      properties[k] = v;
+      required.push(k);
+    }
+  }
+  if (def.query) properties.query = jsonSchema(def.query);
+  if (def.body) {
+    properties.body = jsonSchema(def.body);
+    if (!def.body.safeParse(undefined).success) required.push('body');
+  }
+  return { type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false };
+}
+
+export interface McpToolFilter {
+  /** Only these groups (route tags), e.g. `['tasks', 'inbox', 'memory']`; empty/absent = all. */
+  groups?: readonly string[];
+  /** Only these tool names (snake_case) — combined with `groups` as a union. */
+  tools?: readonly string[];
+}
+
+let cache: McpTool[] | undefined;
+
+/** Every tool an owner/controller token can use (cached; schemas are built once per process). */
+export function allMcpTools(): McpTool[] {
+  if (cache) return cache;
+  const out: McpTool[] = [];
+  for (const [id, def] of Object.entries(routes) as [OperationId, RouteDef][]) {
+    const group = def.tags[0] ?? 'other';
+    if (MCP_EXCLUDED_GROUPS.includes(group) || EXCLUDED_OPS.has(id)) continue;
+    if (!def.scopes.some((s) => s === 'owner' || s === 'controller' || s === 'global_controller')) continue;
+    out.push({
+      name: snakeName(id),
+      description: terse(def.summary),
+      inputSchema: inputSchema(def),
+      operationId: id,
+      group,
+    });
+  }
+  cache = out;
+  return out;
+}
+
+export function mcpTools(filter: McpToolFilter = {}): McpTool[] {
+  const groups = filter.groups?.filter(Boolean) ?? [];
+  const names = filter.tools?.filter(Boolean) ?? [];
+  if (groups.length === 0 && names.length === 0) return allMcpTools();
+  return allMcpTools().filter((t) => groups.includes(t.group) || names.includes(t.name));
+}
+
+/** Parses `VIBEM_MCP_TOOLS` (`tasks,inbox,create_memory`): known group names are groups, the rest tool names. */
+export function parseToolFilter(raw: string | undefined): McpToolFilter {
+  const items = (raw ?? '').split(/[\s,]+/).filter(Boolean);
+  const known = new Set(allMcpTools().map((t) => t.group));
+  return { groups: items.filter((i) => known.has(i)), tools: items.filter((i) => !known.has(i)) };
+}
+
+/** Tool arguments → the client call input (`{params, query, body}`). */
+export function toCallInput(
+  tool: McpTool,
+  args: Record<string, unknown> = {},
+): {
+  params?: Record<string, unknown>;
+  query?: unknown;
+  body?: unknown;
+} {
+  const def = routes[tool.operationId] as RouteDef;
+  const params: Record<string, unknown> = {};
+  for (const k of Object.keys((def.params?.shape as Record<string, unknown> | undefined) ?? {})) {
+    if (args[k] !== undefined) params[k] = args[k];
+  }
+  return {
+    ...(def.params ? { params } : {}),
+    ...(args.query !== undefined ? { query: args.query } : {}),
+    ...(args.body !== undefined ? { body: args.body } : {}),
+  };
+}
+
+/** Rough context cost of a tool list in tokens (JSON size / 4), reported by the MCP check (§13). */
+export function toolsContextCost(tools: readonly McpTool[]): number {
+  const json = JSON.stringify(tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })));
+  return Math.ceil(json.length / 4);
+}

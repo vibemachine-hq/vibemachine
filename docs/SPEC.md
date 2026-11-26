@@ -793,8 +793,15 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   prompt builder, MCP catalog, skills, runs, nodes/devices, accounts/usage, search.
 - Enabled by default for **controllers**; for **runs** off by default (CLI is cheaper), switchable per mode with a
   tool allowlist (e.g. only tasks + inbox + memory).
-- Exposed over stdio (inside runs/controllers) and Streamable HTTP at `/api/v1/mcp` (owner token), so the owner can
-  also drive VibeMachine from Claude Desktop / Claude Code / Codex elsewhere.
+- Exposed over stdio (inside runs/controllers) and Streamable HTTP at `/api/v1/vibem-mcp` (`/api/v1/mcp` is the MCP
+  catalog API; owner token, controller tokens within their scope), so the owner can also drive VibeMachine from
+  Claude Desktop / Claude Code / Codex elsewhere.
+  Implemented (task 144): one tool per owner/controller operation of the route table (snake_case names, e.g.
+  `create_task`, grouped by the route tag for allowlists), input = path params + `query` + `body` objects; auth,
+  token and secret management are never exposed. Every call goes through the API with the caller's token (stdio:
+  `VIBEM_API`/`VIBEM_TOKEN`; HTTP: the request's own credentials and IP), so scopes, guards, audit and idempotency are
+  the API's. `VIBEM_MCP_TOOLS=tasks,inbox,memory` (groups and/or tool names) limits the list — all 159 tools cost
+  ≈ 26k tokens of context, tasks+inbox+memory ≈ 7k. The bin `vibem-mcp` ships in the CLI bundle (both images).
 - Tool descriptions are kept terse; the check action (§13) reports its context cost like any other MCP.
 
 #### 13.2 Skills (built-in + custom)

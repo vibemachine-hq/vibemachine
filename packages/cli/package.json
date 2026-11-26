@@ -15,7 +15,8 @@
     "dist"
   ],
   "bin": {
-    "vibem": "./dist/bundle/vibem.mjs"
+    "vibem": "./dist/bundle/vibem.mjs",
+    "vibem-mcp": "./dist/bundle/vibem-mcp.mjs"
   },
   "scripts": {
     "build": "tsc -b && node build.mjs",

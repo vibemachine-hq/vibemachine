@@ -1,0 +1,136 @@
+// vibem-mcp over Streamable HTTP and stdio (task 144): a client lists tools, creates/updates a task and sets config
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON-RPC answers are inspected loosely in assertions */
+// within its scope; an out-of-scope call is refused by the API's own rules; anonymous callers get 401.
+import { PassThrough } from 'node:stream';
+import type { FastifyInstance } from 'fastify';
+import pino from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { runStdioMcp } from '../../../cli/src/mcp.js';
+import { memoryDb } from '../../test/db.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { FakeGitProvider } from '../git/index.js';
+
+let mdb: MasterDatabase;
+let app: FastifyInstance;
+let owner: string;
+let ctlShop: string;
+let ctlOther: string;
+let shopId: string;
+
+beforeEach(async () => {
+  mdb = memoryDb();
+  const tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db: mdb,
+    tokens,
+    git: new FakeGitProvider('vibem'),
+  });
+  const shop = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
+  const other = mdb.repos.projects.create({ slug: 'other', name: 'Other' });
+  shopId = shop.id;
+  ctlShop = tokens.create({ scope: `controller:${shop.id}` }).secret;
+  ctlOther = tokens.create({ scope: `controller:${other.id}` }).secret;
+});
+afterEach(async () => {
+  await app.close();
+  mdb.close();
+});
+
+let seq = 0;
+const rpc = async (method: string, params: object | undefined, bearer?: string) => {
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/v1/vibem-mcp',
+    headers: { 'content-type': 'application/json', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
+    payload: { jsonrpc: '2.0', id: ++seq, method, ...(params ? { params } : {}) },
+  });
+  return { status: res.statusCode, body: res.body ? (res.json() as any) : null };
+};
+const call = (name: string, args: object, bearer: string) => rpc('tools/call', { name, arguments: args }, bearer);
+
+describe('vibem-mcp over HTTP (task 144)', () => {
+  it('owner token: initialize, list, create + update a task, set config', async () => {
+    const init = await rpc('initialize', { protocolVersion: '2025-06-18' }, owner);
+    expect(init.body.result.serverInfo.name).toBe('vibem-mcp');
+    const list = await rpc('tools/list', undefined, owner);
+    const names = list.body.result.tools.map((t: { name: string }) => t.name);
+    expect(names).toEqual(expect.arrayContaining(['create_task', 'update_task', 'patch_project_config']));
+    const created = await call('create_task', { id: 'shop', body: { title: 'From MCP' } }, owner);
+    expect(created.body.result.isError).toBeUndefined();
+    const task = created.body.result.structuredContent;
+    expect(task).toMatchObject({ title: 'From MCP', key: 'SHO-1' });
+    const updated = await call('update_task', { id: task.key, body: { priority: 0 } }, owner);
+    expect(updated.body.result.structuredContent).toMatchObject({ priority: 0 });
+    const cfg = await call(
+      'patch_project_config',
+      { id: 'shop', body: { schedule: { timezone: 'Europe/Lisbon' } } },
+      owner,
+    );
+    expect(cfg.body.result.isError).toBeUndefined();
+    expect(mdb.repos.tasks.list(shopId).map((t) => t.title)).toEqual(['From MCP']);
+  });
+
+  it('a project controller acts in its project only; anonymous callers get 401; notifications 202', async () => {
+    const own = await call('create_task', { id: 'shop', body: { title: 'ctl task' } }, ctlShop);
+    expect(own.body.result.isError).toBeUndefined();
+    const foreign = await call('create_task', { id: 'shop', body: { title: 'nope' } }, ctlOther);
+    expect(foreign.body.result.isError).toBe(true);
+    expect(foreign.body.result.content[0].text).toMatch(/^40[34] /);
+    expect((await rpc('tools/list', undefined)).status).toBe(401);
+    const note = await app.inject({
+      method: 'POST',
+      url: '/api/v1/vibem-mcp',
+      headers: { authorization: `Bearer ${owner}`, 'content-type': 'application/json' },
+      payload: { jsonrpc: '2.0', method: 'notifications/initialized' },
+    });
+    expect(note.statusCode).toBe(202);
+    expect((await app.inject({ method: 'GET', url: '/api/v1/vibem-mcp' })).statusCode).toBe(405);
+  });
+});
+
+describe('vibem-mcp over stdio (task 144)', () => {
+  it('speaks newline-delimited JSON-RPC with the token from the environment', async () => {
+    const input = new PassThrough();
+    const out: string[] = [];
+    const fetch = async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
+      const res = await app.inject({
+        method: init.method as 'GET',
+        url: new URL(url).pathname + new URL(url).search,
+        headers: init.headers,
+        ...(init.body !== undefined ? { payload: init.body } : {}),
+      });
+      return { status: res.statusCode, ok: res.statusCode < 400, statusText: '', text: async () => res.body };
+    };
+    const io = {
+      out: () => undefined,
+      err: () => undefined,
+      env: { VIBEM_API: 'http://master.test', VIBEM_TOKEN: ctlShop, VIBEM_MCP_TOOLS: 'tasks', HOME: '/nonexistent' },
+      readStdin: async () => '',
+      readFile: async () => {
+        throw new Error('no file');
+      },
+      writeFile: async () => undefined,
+      fetch,
+      hostname: () => 'test',
+    };
+    const done = runStdioMcp(io as never, input, (s) => out.push(s));
+    input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n`);
+    input.write(
+      `${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'create_task', arguments: { id: 'shop', body: { title: 'via stdio' } } } })}\n`,
+    );
+    input.write('not json\n');
+    input.end();
+    await done;
+    const msgs = out.map((l) => JSON.parse(l));
+    const list = msgs.find((m) => m.id === 1);
+    expect(list.result.tools.every((t: { name: string }) => !t.name.startsWith('get_project'))).toBe(true);
+    expect(msgs.find((m) => m.id === 2).result.structuredContent).toMatchObject({ title: 'via stdio' });
+    expect(msgs.find((m) => m.error?.code === -32700)).toBeTruthy();
+  });
+});

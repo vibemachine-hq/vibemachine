@@ -146,6 +146,7 @@ import { MemoryTranscriptStore, TranscriptService, type TranscriptStore } from '
 import { Scheduler } from './scheduler/service.js';
 import { registerWebUi } from './web.js';
 import { registerFileRoutes } from './api/files.js';
+import { registerVibemMcp } from './api/vibem-mcp.js';
 import { StallMonitor } from './runs/stall.js';
 import { LimitPolicy } from './accounts/limits.js';
 import { GATE_ACTION_JOB, GateHooks, gateActionRunner } from './gates/service.js';
@@ -1100,6 +1101,7 @@ export async function buildApp({
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);
       if (db && artifactService) await registerArtifactRoutes(api, { repos: db.repos }, artifactService);
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
+      if (db && authService) registerVibemMcp(api, { ...(env.mcpTools ? { tools: env.mcpTools } : {}) });
       api.get('/health', async (): Promise<Health> => ({
         status: 'ok',
         role: env.role,

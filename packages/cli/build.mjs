@@ -40,6 +40,21 @@ export async function bundleCli(outdir = join(here, 'dist', 'bundle')) {
   });
   await writeFile(join(out, 'vibem.mjs'), BIN);
   await chmod(join(out, 'vibem.mjs'), 0o755);
+  // vibem-mcp (task 144): the stdio MCP server, a separate bundle (it needs the zod schemas the CLI avoids).
+  await build({
+    entryPoints: [join(here, 'src', 'mcp-entry.ts')],
+    outfile: join(out, 'vibem-mcp.mjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node22',
+    conditions: ['@vibem/source'],
+    minifySyntax: true,
+    legalComments: 'none',
+    logLevel: 'warning',
+    banner: { js: '#!/usr/bin/env node' },
+  });
+  await chmod(join(out, 'vibem-mcp.mjs'), 0o755);
   return join(out, 'vibem.mjs');
 }
 

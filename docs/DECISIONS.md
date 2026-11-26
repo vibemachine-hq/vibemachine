@@ -828,3 +828,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   session (decision 58), and the copy refreshes anyway on the node's next run of the project.
 - 2026-11-26 (task 345): project deploy keys (`VIBEM_DEPLOY_KEY_*`) are system secrets: `POST`/`DELETE /secrets` on
   them answer 409 (use `vibem git key rotate`); Settings › Secrets lists them read-only.
+- 2026-11-26 (task 144): `vibem-mcp` is served at **`/api/v1/vibem-mcp`**, not `/api/v1/mcp` (that path is the MCP
+  catalog API since task 136). The stdio bin ships in the **CLI bundle** (`packages/cli`, `dist/bundle/vibem-mcp.mjs`,
+  a second esbuild entry) instead of a new `packages/mcp`: it shares the CLI's settings and client, nodes already mount
+  that bundle into runs (task 302). JSON-RPC is implemented in `@vibem/shared` (`mcp/`, tools only) — no MCP SDK
+  dependency. Tool calls are replayed through the API (`inject` on the master, the HTTP client on stdio), never
+  executed directly, so scopes/guards/audit cannot drift. Auth, token and secret operations are not exposed.
