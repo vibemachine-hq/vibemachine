@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import { NAV } from '../shell/nav.js';
 import { SignOutButton, ThemeButton } from '../shell/Shell.js';
+import { GlobalSettings } from './settings/GlobalSettings.js';
 
 function Empty({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -25,7 +26,7 @@ export function JobsPage() {
 }
 
 export function SettingsPage() {
-  return <Empty title="Settings">Global configuration with provenance, prompts, MCP servers and secrets.</Empty>;
+  return <GlobalSettings />;
 }
 
 export function MorePage() {

@@ -1,0 +1,476 @@
+/**
+ * Settings (task 326, DESIGN §5 `GlobalSettings`): `SettingsSubNav` with the global config sections (General, Models
+ * & policy, Limits & budgets, Notifications, Network & security, Git provider, Other — table with provenance,
+ * Override/Reset, explain, sticky Save), MCP and Prompt builder (their own tasks), Secrets (names only; values are
+ * write-only, set from a password field), API tokens (create shows the secret once, revoke) and the Danger zone.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ApiToken, ApiTokenCreated, ConfigDocument, Secret } from '@vibem/shared';
+import { Copy, Trash2 } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { GLOBAL_CONFIG_SECTIONS, rowsOf, sectionRows } from '../../ui/config.js';
+import { ConfigSaveBar, ConfigSectionPanel, SettingsSubNav, useConfigEditing } from '../../ui/ConfigEditor.js';
+import { DangerSwitches } from '../../ui/DangerSwitches.js';
+import { ago } from '../../ui/format.js';
+import { useProjects } from '../../ui/projects.js';
+import { Card, CardHeader, EmptyState, Note, Pill } from '../../ui/kit.js';
+import { Button, Dialog } from '../controls.js';
+
+export const GLOBAL_CONFIG_KEY = ['config', 'global', 'explain'] as const;
+export const SECRETS_KEY = ['secrets', 'list'] as const;
+export const TOKENS_KEY = ['tokens', 'list'] as const;
+
+const PLACEHOLDERS = [
+  { key: 'mcp', label: 'MCP', task: 138, what: 'MCP server catalog: import, check, edit.' },
+  { key: 'prompts', label: 'Prompt builder', task: 143, what: 'Global prompt blocks with versions, diff and revert.' },
+] as const;
+
+type SectionKey =
+  | (typeof GLOBAL_CONFIG_SECTIONS)[number]['key']
+  | (typeof PLACEHOLDERS)[number]['key']
+  | 'secrets'
+  | 'tokens'
+  | 'danger';
+
+const NAV: { key: SectionKey; label: string }[] = [
+  ...GLOBAL_CONFIG_SECTIONS.map((s) => ({ key: s.key, label: s.label })),
+  ...PLACEHOLDERS.map((p) => ({ key: p.key, label: p.label })),
+  { key: 'secrets', label: 'Secrets' },
+  { key: 'tokens', label: 'API tokens' },
+  { key: 'danger', label: 'Danger zone' },
+];
+
+const HINTS: Partial<Record<SectionKey, string>> = {
+  security: 'Trusted networks and proxies are set on the master (VIBEM_TRUSTED_CIDRS / VIBEM_TRUSTED_PROXIES).',
+  git: 'The provider itself is chosen on the master (VIBEM_GIT_PROVIDER, VIBEM_GITEA_URL).',
+};
+
+export function useGlobalConfigExplain() {
+  return useQuery({
+    queryKey: GLOBAL_CONFIG_KEY,
+    queryFn: () => api.ops.getConfig({ query: { effective: true, explain: true } as never }) as Promise<ConfigDocument>,
+  });
+}
+
+export function GlobalSettings() {
+  const [params, setParams] = useSearchParams();
+  const raw = params.get('section');
+  const section: SectionKey = NAV.some((n) => n.key === raw) ? (raw as SectionKey) : 'general';
+  const doc = useGlobalConfigExplain();
+  const editing = useConfigEditing(doc.data, (body, version) =>
+    api.ops.patchConfig({ body: body as never }, { ifVersion: version }),
+  );
+  const rows = rowsOf(doc.data);
+  const counts = new Map<string, number>();
+  for (const s of GLOBAL_CONFIG_SECTIONS) {
+    counts.set(s.key, sectionRows(rows, s, GLOBAL_CONFIG_SECTIONS).filter((r) => r.source === 'global').length);
+  }
+  const go = (k: SectionKey) => {
+    const next = new URLSearchParams(params);
+    if (k === 'general') next.delete('section');
+    else next.set('section', k);
+    setParams(next, { replace: true });
+  };
+  const cfgSection = GLOBAL_CONFIG_SECTIONS.find((s) => s.key === section);
+  const placeholder = PLACEHOLDERS.find((p) => p.key === section);
+  return (
+    <div className="mx-auto flex w-full max-w-[1240px] min-w-0 gap-5 max-md:flex-col max-md:gap-3">
+      <SettingsSubNav<SectionKey>
+        value={section}
+        onChange={go}
+        items={NAV.map((n) => ({
+          ...n,
+          badge: counts.get(n.key) ? (
+            <span className="font-mono text-[11px] text-tx2" title="Global overrides">
+              {counts.get(n.key)}
+            </span>
+          ) : undefined,
+        }))}
+      />
+      <div className="flex min-w-0 flex-1 flex-col gap-3">
+        {cfgSection ? (
+          doc.error ? (
+            <Note tone="red">{errorMessage(doc.error)}</Note>
+          ) : !doc.data ? (
+            <Note>Loading…</Note>
+          ) : (
+            <>
+              {HINTS[section] ? <Note>{HINTS[section]}</Note> : null}
+              <ConfigSectionPanel
+                title={cfgSection.label}
+                hint="Global overrides apply to every project"
+                rows={sectionRows(rows, cfgSection, GLOBAL_CONFIG_SECTIONS)}
+                allRows={rows}
+                layer="global"
+                editing={editing}
+              />
+            </>
+          )
+        ) : placeholder ? (
+          <EmptyState title={placeholder.label}>
+            {placeholder.what} <span className="text-tx3">{`(coming with task ${placeholder.task})`}</span>
+          </EmptyState>
+        ) : section === 'secrets' ? (
+          <Secrets />
+        ) : section === 'tokens' ? (
+          <Tokens />
+        ) : (
+          <DangerSwitches doc={doc.data} />
+        )}
+        <ConfigSaveBar editing={editing} />
+      </div>
+    </div>
+  );
+}
+
+const field =
+  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
+
+/** Secret names follow environment variable names (they become run env). */
+const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+
+function Secrets() {
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: SECRETS_KEY,
+    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } as never })).items as Secret[],
+  });
+  const projects = useProjects();
+  const bySlug = new Map((projects.data ?? []).map((p) => [p.id, p.slug]));
+  const [name, setName] = useState('');
+  const [value, setValue] = useState('');
+  const [scope, setScope] = useState('');
+  const [removing, setRemoving] = useState<string | null>(null);
+  const put = useMutation({
+    mutationFn: () => {
+      const project_ids = scope
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return api.ops.putSecret({ body: { name, value, ...(project_ids.length ? { project_ids } : {}) } });
+    },
+    onSuccess: () => {
+      setName('');
+      setValue('');
+      setScope('');
+      void qc.invalidateQueries({ queryKey: ['secrets'] });
+    },
+  });
+  const del = useMutation({
+    mutationFn: (n: string) => api.ops.deleteSecret({ params: { name: n } }),
+    onSuccess: () => {
+      setRemoving(null);
+      void qc.invalidateQueries({ queryKey: ['secrets'] });
+    },
+  });
+  const validName = SECRET_NAME.test(name);
+  const exists = (q.data ?? []).some((s) => s.name === name);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (validName && value) put.mutate();
+  };
+  return (
+    <div className="flex flex-col gap-3">
+      <Card>
+        <CardHeader title="Secrets" right={<span className="font-mono">{q.data?.length ?? ''}</span>} />
+        {q.error ? (
+          <p className="px-4 py-3 text-[13px] text-red">{errorMessage(q.error)}</p>
+        ) : !q.data ? (
+          <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
+        ) : q.data.length === 0 ? (
+          <p className="px-4 py-3 text-[13px] text-tx3">No secrets yet.</p>
+        ) : (
+          <ul className="divide-y divide-bd">
+            {q.data.map((s) => (
+              <li key={s.name} className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-2">
+                <span className="min-w-0 flex-1 truncate font-mono text-[13px]">{s.name}</span>
+                {s.project_ids.length ? (
+                  s.project_ids.map((id) => (
+                    <Pill key={id} tone="blue" mono>
+                      {bySlug.get(id) ?? id.slice(-6).toLowerCase()}
+                    </Pill>
+                  ))
+                ) : (
+                  <Pill tone="tx3">all projects</Pill>
+                )}
+                <span className="text-[12px] text-tx3" title={s.updated_at}>{`set ${ago(s.updated_at)}`}</span>
+                <Button kind="danger" label={`Delete ${s.name}`} onClick={() => setRemoving(s.name)}>
+                  <Trash2 size={14} aria-hidden="true" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+      <Card>
+        <CardHeader title="Set a secret" />
+        <form className="grid grid-cols-2 gap-3 px-4 py-3 max-md:grid-cols-1" onSubmit={submit}>
+          <label className="flex flex-col gap-1">
+            <span className="text-[12px] text-tx3">Name (env variable in runs)</span>
+            <input
+              aria-label="Secret name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="GH_TOKEN"
+              className={`${field} font-mono`}
+              autoComplete="off"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[12px] text-tx3">Value (write-only)</span>
+            <input
+              aria-label="Secret value"
+              type="password"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              className={field}
+              autoComplete="new-password"
+            />
+          </label>
+          <label className="col-span-2 flex flex-col gap-1 max-md:col-span-1">
+            <span className="text-[12px] text-tx3">
+              Projects (slugs, comma-separated) — scoped secrets become run env of those projects; empty = usable as a
+              credential by name only
+            </span>
+            <input
+              aria-label="Secret projects"
+              value={scope}
+              onChange={(e) => setScope(e.target.value)}
+              placeholder="shop, sync-music"
+              className={field}
+            />
+          </label>
+          <div className="col-span-2 flex items-center gap-2 max-md:col-span-1">
+            <span className="flex-1 text-[12px]">
+              {put.error ? (
+                <span className="text-red">{errorMessage(put.error)}</span>
+              ) : name && !validName ? (
+                <span className="text-red">Letters, digits and _ ; not starting with a digit.</span>
+              ) : exists ? (
+                <span className="text-yellow">Replaces the stored value of {name}.</span>
+              ) : null}
+            </span>
+            <Button type="submit" kind="primary" disabled={!validName || !value || put.isPending}>
+              {exists ? 'Replace' : 'Save secret'}
+            </Button>
+          </div>
+        </form>
+      </Card>
+      {removing ? (
+        <Dialog
+          title={`Delete ${removing}?`}
+          onClose={() => setRemoving(null)}
+          actions={
+            <>
+              <Button onClick={() => setRemoving(null)}>Cancel</Button>
+              <Button kind="danger" disabled={del.isPending} onClick={() => del.mutate(removing)}>
+                Delete
+              </Button>
+            </>
+          }
+        >
+          <p>Runs, accounts and repos that use this secret stop working until it is set again.</p>
+          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+        </Dialog>
+      ) : null}
+    </div>
+  );
+}
+
+/** Clipboard API where available (secure origins), else select the field and use the legacy copy command. */
+async function copySecret(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through to the legacy path
+  }
+  const el = document.getElementById('new-token-secret') as HTMLInputElement | null;
+  el?.select();
+  return document.execCommand?.('copy') ?? false;
+}
+
+const EXPIRY = [
+  { key: 'never', label: 'Never', days: null },
+  { key: '30', label: '30 days', days: 30 },
+  { key: '90', label: '90 days', days: 90 },
+] as const;
+
+function Tokens() {
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: TOKENS_KEY,
+    queryFn: async () => (await api.ops.listTokens({ query: { limit: 200 } as never })).items as ApiToken[],
+  });
+  const projects = useProjects();
+  const [name, setName] = useState('');
+  const [scope, setScope] = useState('owner');
+  const [expiry, setExpiry] = useState<(typeof EXPIRY)[number]['key']>('never');
+  const [created, setCreated] = useState<ApiTokenCreated | null>(null);
+  const [revoking, setRevoking] = useState<ApiToken | null>(null);
+  const [copied, setCopied] = useState(false);
+  const create = useMutation({
+    mutationFn: () => {
+      const days = EXPIRY.find((e) => e.key === expiry)?.days ?? null;
+      return api.ops.createToken({
+        body: {
+          name: name.trim(),
+          scope,
+          ...(days ? { expires_at: new Date(Date.now() + days * 86_400_000).toISOString() } : {}),
+        },
+      }) as Promise<ApiTokenCreated>;
+    },
+    onSuccess: (t) => {
+      setCreated(t);
+      setCopied(false);
+      setName('');
+      void qc.invalidateQueries({ queryKey: ['tokens'] });
+    },
+  });
+  const revoke = useMutation({
+    mutationFn: (id: string) => api.ops.deleteToken({ params: { id } }),
+    onSuccess: () => {
+      setRevoking(null);
+      void qc.invalidateQueries({ queryKey: ['tokens'] });
+    },
+  });
+  // Run, node and join tokens are minted by the system; the owner manages owner and controller tokens here.
+  const shown = (q.data ?? []).filter((t) => t.scope === 'owner' || t.scope.startsWith('controller:'));
+  const scopeLabel = (s: string) => {
+    if (!s.startsWith('controller:')) return s;
+    const subject = s.slice('controller:'.length);
+    if (subject === 'global') return 'global controller';
+    return `controller · ${(projects.data ?? []).find((p) => p.id === subject)?.slug ?? subject.slice(-6)}`;
+  };
+  return (
+    <div className="flex flex-col gap-3">
+      {created ? (
+        <Card className="border-ac">
+          <CardHeader title={`Token “${created.token.name}” created`} />
+          <div className="flex flex-col gap-2 px-4 py-3">
+            <p className="text-[13px] text-tx2">Copy it now — it is shown only once.</p>
+            <div className="flex min-w-0 items-center gap-2">
+              <input
+                id="new-token-secret"
+                aria-label="New token"
+                readOnly
+                value={created.secret}
+                onFocus={(e) => e.currentTarget.select()}
+                className="h-9 min-w-0 flex-1 rounded-md border border-bd bg-bg px-2.5 font-mono text-[12px] max-md:h-11"
+              />
+              <Button label="Copy token" onClick={() => void copySecret(created.secret).then(setCopied)}>
+                <Copy size={14} aria-hidden="true" />
+                {copied ? 'Copied' : 'Copy'}
+              </Button>
+            </div>
+            <div>
+              <Button onClick={() => setCreated(null)}>Done</Button>
+            </div>
+          </div>
+        </Card>
+      ) : null}
+      <Card>
+        <CardHeader title="API tokens" right={<span className="font-mono">{shown.length || ''}</span>} />
+        {q.error ? (
+          <p className="px-4 py-3 text-[13px] text-red">{errorMessage(q.error)}</p>
+        ) : !q.data ? (
+          <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
+        ) : shown.length === 0 ? (
+          <p className="px-4 py-3 text-[13px] text-tx3">No owner or controller tokens.</p>
+        ) : (
+          <ul className="divide-y divide-bd">
+            {shown.map((t) => (
+              <li key={t.id} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
+                <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{t.name}</span>
+                <Pill tone={t.scope === 'owner' ? 'ac' : 'blue'} mono>
+                  {scopeLabel(t.scope)}
+                </Pill>
+                <span className="text-[12px] text-tx3">
+                  {t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}
+                  {t.expires_at ? ` · expires ${new Date(t.expires_at).toLocaleDateString()}` : ''}
+                </span>
+                <Button kind="danger" onClick={() => setRevoking(t)}>
+                  Revoke
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+      <Card>
+        <CardHeader title="Create a token" />
+        <form
+          className="grid grid-cols-[minmax(0,1fr)_200px_140px_auto] items-end gap-3 px-4 py-3 max-md:grid-cols-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (name.trim()) create.mutate();
+          }}
+        >
+          <label className="flex flex-col gap-1">
+            <span className="text-[12px] text-tx3">Name</span>
+            <input
+              aria-label="Token name"
+              value={name}
+              maxLength={100}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="laptop CLI"
+              className={field}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[12px] text-tx3">Scope</span>
+            <select aria-label="Token scope" value={scope} onChange={(e) => setScope(e.target.value)} className={field}>
+              <option value="owner">owner</option>
+              <option value="controller:global">global controller</option>
+              {(projects.data ?? []).map((p) => (
+                <option key={p.id} value={`controller:${p.id}`}>{`controller · ${p.slug}`}</option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[12px] text-tx3">Expires</span>
+            <select
+              aria-label="Token expiry"
+              value={expiry}
+              onChange={(e) => setExpiry(e.target.value as typeof expiry)}
+              className={field}
+            >
+              {EXPIRY.map((x) => (
+                <option key={x.key} value={x.key}>
+                  {x.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Button type="submit" kind="primary" disabled={!name.trim() || create.isPending}>
+            Create
+          </Button>
+          {create.error ? (
+            <p className="col-span-4 text-[12px] text-red max-md:col-span-1">{errorMessage(create.error)}</p>
+          ) : null}
+        </form>
+      </Card>
+      {revoking ? (
+        <Dialog
+          title={`Revoke “${revoking.name}”?`}
+          onClose={() => setRevoking(null)}
+          actions={
+            <>
+              <Button onClick={() => setRevoking(null)}>Cancel</Button>
+              <Button kind="danger" disabled={revoke.isPending} onClick={() => revoke.mutate(revoking.id)}>
+                Revoke
+              </Button>
+            </>
+          }
+        >
+          <p>Clients using this token get 401 at once.</p>
+          {revoke.error ? <p className="mt-2 text-red">{errorMessage(revoke.error)}</p> : null}
+        </Dialog>
+      ) : null}
+    </div>
+  );
+}

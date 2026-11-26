@@ -38,6 +38,25 @@ export const PROJECT_CONFIG_SECTIONS: readonly ConfigSection[] = [
   { key: 'other', label: 'Other', prefixes: null },
 ];
 
+/** Global settings sections with config rows (DESIGN §5 Settings · General). */
+export const GLOBAL_CONFIG_SECTIONS: readonly ConfigSection[] = [
+  { key: 'general', label: 'General', prefixes: ['schedule', 'inbox', 'cluster', 'history'] },
+  {
+    key: 'models',
+    label: 'Models & policy',
+    prefixes: ['modes', 'controller', 'model_policy', 'alternation', 'require_test_verification', 'stall'],
+  },
+  { key: 'limits', label: 'Limits & budgets', prefixes: ['limits', 'budget', 'resources', 'guards'] },
+  { key: 'notifications', label: 'Notifications', prefixes: ['notifications'] },
+  {
+    key: 'security',
+    label: 'Network & security',
+    prefixes: ['network', 'run_as', 'docker_in_run', 'gates', 'gate_hooks', 'packages', 'tools', 'preview'],
+  },
+  { key: 'git', label: 'Git provider', prefixes: ['git'] },
+  { key: 'other', label: 'Other', prefixes: null },
+];
+
 /** Keys changed only through the Danger zone (password-confirmed, auto-revert). */
 export const READ_ONLY_PREFIXES = ['controllers'] as const;
 
