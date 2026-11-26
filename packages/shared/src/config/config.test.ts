@@ -73,7 +73,7 @@ describe('defaults', () => {
     expect(c.inbox.auto_resolve_minutes.question).toEqual({ low: 1440, normal: 2880, urgent: null });
     expect(c.inbox.pause_in_quiet_hours).toBe(false);
     expect(c.notifications).toEqual({ channels: ['webpush'], urgent_bypass_quiet: true, digest: '08:30' });
-    expect(c.cluster).toEqual({ max_parallel_runs: 2, slice_hours: 4 });
+    expect(c.cluster).toEqual({ max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' });
   });
 
   it('resolve to the defaults with no layers, all from `default`', () => {

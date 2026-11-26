@@ -13,6 +13,8 @@ export interface MasterEnv {
   logLevel: string;
   /** Max time for graceful shutdown before the process exits anyway. */
   shutdownTimeoutMs: number;
+  /** `VIBEM_SCHEDULER=0` keeps the scheduler from starting runs (SPEC §7, task 48); default on. */
+  scheduler?: boolean;
   /** `VIBEM_TRUSTED_CIDRS`: individual client addresses that get an owner session without a password (SPEC §12). */
   trustedCidrs: string[];
   /** `VIBEM_TRUSTED_PROXIES`: reverse proxies whose `X-Forwarded-For` / `-Proto` headers are honoured. */
@@ -148,6 +150,7 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     host,
     logLevel,
     shutdownTimeoutMs,
+    scheduler: !['0', 'false', 'off'].includes((env.VIBEM_SCHEDULER ?? '').trim().toLowerCase()),
     trustedCidrs,
     trustedProxies,
     publicHosts,

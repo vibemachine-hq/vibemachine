@@ -735,3 +735,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   workspace repos (the template's `.gitignore` lists them). They contain only the rules, not the harness: the harness
   is the run prompt (§6.3 item 1) and duplicating it in auto-loaded files would cost tokens twice. "The project wants
   them committed" = the repo tracks them.
+
+- 2026-11-26 (task 48): the scheduler has an on/off switch at two levels — config `cluster.scheduler` (owner/global
+  controller, runtime) and env `VIBEM_SCHEDULER` (process; compose default `1`). `scripts/deploy-dev.sh` deploys
+  vibem-dev with `VIBEM_SCHEDULER=0` so the dev instance never spends provider limits on its own; the owner turns it on
+  with `VIBEM_DEV_SCHEDULER=1`. Per-node `capacity.max_runs` caps scheduler starts only; manual starts keep the
+  resource-fit placement (§8) so the owner can always start a run by hand.

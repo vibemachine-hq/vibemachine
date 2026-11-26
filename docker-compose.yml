@@ -20,6 +20,8 @@ services:
       # Name of the master's own node (master+node; the container host name is random).
       VIBEM_NODE_NAME: ${VIBEM_NODE_NAME:-master}
       VIBEM_LOG_LEVEL: ${VIBEM_LOG_LEVEL:-info}
+      # 0 = the scheduler never starts runs on its own (SPEC §7, task 48); config cluster.scheduler switches it at runtime.
+      VIBEM_SCHEDULER: ${VIBEM_SCHEDULER:-1}
       # Tools every node preinstalls, chosen at the owner setup unless it names them: recommended (Claude Code, Codex,
       # Playwright + Chromium), none (installed on first use) or a list such as "codex,playwright" (task 266).
       VIBEM_SETUP_TOOLS: ${VIBEM_SETUP_TOOLS:-recommended}

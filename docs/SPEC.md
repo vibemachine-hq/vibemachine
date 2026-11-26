@@ -453,7 +453,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
                           proposal|blocked: { low: null, normal: null, urgent: null } },
   pause_in_quiet_hours: false }
 notifications: { channels: [webpush], urgent_bypass_quiet: true, digest: "08:30" }
-cluster: { max_parallel_runs: 2, slice_hours: 4 }
+cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
 guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
   run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100 } },
   controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },
@@ -578,6 +578,16 @@ interactive chat (or a terminal in the container). `Release` → project loop re
 - Global cap `cluster.max_parallel_runs` + per-node `capacity.max_runs`. Order: priority, then least recently run.
   Fairness: a project running longer than `slice_hours` while others wait gets *yield* (finishes current run).
 - Controllers and chats don't count toward run caps but count toward node resources.
+- Task 48 (`packages/master/src/scheduler/service.ts`): a pass runs every 15 s and 1 s after `run.ended`, `task.*`,
+  `inbox.answered`, `project.created|resumed|updated`, `config.changed`, `node.*` (coalesced; passes never overlap).
+  Free slots = `max_parallel_runs` − active (queued/starting/running) dev/test/merge runs. Candidates: active
+  projects without an active run (one run per project), not cooling down (hook for §6.4 stalls, task 49), inside
+  `schedule.work_windows` (owner time zone), whose §6.2 choice has work. Order: yielding projects last when others
+  wait (a *stretch* of back-to-back runs — gaps < 10 min — reached `slice_hours`), then project priority, then least
+  recently run (never-run first). Starts go through the normal run start (actor `scheduler`, placement + accounts)
+  and additionally respect each node's `capacity.max_runs` (manual starts do not); a project that cannot be placed is
+  skipped and logged once per reason. Off when config `cluster.scheduler: off` or the master runs with
+  `VIBEM_SCHEDULER=0` (the vibem-dev deploy does, unless `VIBEM_DEV_SCHEDULER=1`); test masters never schedule.
 
 ## 8. Placement
 Filter nodes: `ready`, version ok, inside work windows, `require` labels match, taints tolerated, requested devices

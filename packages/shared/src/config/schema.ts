@@ -280,7 +280,12 @@ function build() {
       urgent_bypass_quiet: z.boolean(),
       digest: z.string().regex(HHMM, 'expected HH:MM').nullable(),
     }),
-    cluster: obj({ max_parallel_runs: z.number().int().positive(), slice_hours: z.number().positive() }),
+    cluster: obj({
+      max_parallel_runs: z.number().int().positive(),
+      slice_hours: z.number().positive(),
+      /** The scheduler starts runs on its own (SPEC §7, task 48); `off` = manual starts only. */
+      scheduler: z.enum(['on', 'off']),
+    }),
     guards: obj({
       /** Work runs by mode. */
       run: byMode(guardLimits),
@@ -468,7 +473,7 @@ export const DEFAULT_CONFIG: Config = {
     pause_in_quiet_hours: false,
   },
   notifications: { channels: ['webpush'], urgent_bypass_quiet: true, digest: '08:30' },
-  cluster: { max_parallel_runs: 2, slice_hours: 4 },
+  cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' },
   guards: {
     run: {
       dev: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100 },

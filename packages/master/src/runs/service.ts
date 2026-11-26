@@ -75,6 +75,9 @@ export interface RunServiceOptions {
  * Placement here is the manual-start subset of SPEC §8: an explicit node, else the first ready, connected node that
  * accepts runs (disk) and has a usable account for the provider.
  */
+/** Runs that count toward run caps (SPEC §7: controllers and chats do not). */
+const WORK_RUN_MODES = new Set(['dev', 'test', 'merge']);
+
 export class RunService {
   private dispatcher: RunDispatcher | undefined;
   private readonly now: () => number;
@@ -155,7 +158,16 @@ export class RunService {
   }
 
   /** `POST /projects/:id/runs`: creates the run (queued), then dispatches it. */
-  async start(project: Project, body: RunStart, actor: string): Promise<Run> {
+  async start(
+    project: Project,
+    body: RunStart,
+    actor: string,
+    opts: {
+      /** Scheduler starts respect each node's `capacity.max_runs` (SPEC §7); manual starts do not (task 48). */
+      nodeCaps?: boolean;
+    } = {},
+  ): Promise<Run> {
+    const nodeCaps = opts.nodeCaps === true;
     if (project.status !== 'active') {
       throw HttpError.conflict(`project ${project.slug} is ${project.status}; resume it before starting runs`);
     }
@@ -199,14 +211,14 @@ export class RunService {
       budgetPct: this.opts.budgetPct?.(project, config) ?? null,
       usable: (provider) => {
         try {
-          this.place(project, provider, body.node, resources);
+          this.place(project, provider, body.node, resources, nodeCaps);
           return true;
         } catch {
           return false;
         }
       },
     });
-    const { node, account } = this.place(project, profile.provider, body.node, resources);
+    const { node, account } = this.place(project, profile.provider, body.node, resources, nodeCaps);
     const asRoot = config.run_as[mode] === 'root';
     const run = this.atomic(() => {
       const created = this.opts.repos.runs.create({
@@ -311,6 +323,7 @@ export class RunService {
     provider: Provider,
     nodeRef: string | undefined,
     resources: RunResources,
+    nodeCaps = false,
   ): { node: Node; account: ReturnType<AccountService['select']> } {
     const { repos } = this.opts;
     const connected = new Set(
@@ -334,6 +347,8 @@ export class RunService {
       if (node.status !== 'ready') refused.push(`${node.name}: ${node.status}`);
       else if (!connected.has(node.id)) refused.push(`${node.name}: not connected`);
       else if (!node.effective_resources.disk.accepting_runs) refused.push(`${node.name}: not accepting runs (disk)`);
+      else if (nodeCaps && active(node.id).filter((r) => WORK_RUN_MODES.has(r.mode)).length >= node.capacity.max_runs)
+        refused.push(`${node.name}: at its run limit (capacity.max_runs ${node.capacity.max_runs})`);
       else if ((why = misfit()) !== null) refused.push(`${node.name}: ${why}`);
       else if (!this.opts.accounts) return { node, account: undefined };
       else {

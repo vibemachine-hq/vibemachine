@@ -1,0 +1,226 @@
+// Scheduler (task 48): simulation with fake nodes (node records + a connected set), a real RunService without a
+// dispatcher (started runs stay queued = active) and the real mode choice over tasks.
+import { randomBytes } from 'node:crypto';
+import type { Project, Run } from '@vibem/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import { AccountService } from '../accounts/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { selectMode } from '../runs/mode.js';
+import { RunService } from '../runs/service.js';
+import { SecretVault } from '../secrets/vault.js';
+import { TaskService } from '../tasks/index.js';
+import { Scheduler, streakMs, type SchedulerOptions } from './service.js';
+
+let mdb: MasterDatabase;
+let runs: RunService;
+let connected: Set<string>;
+let now: number;
+const HOUR = 3_600_000;
+
+const node = (name: string, maxRuns = 2) => {
+  const n = mdb.repos.nodes.create({ name, url: `http://${name}`, arch: 'arm64' } as never);
+  mdb.repos.nodes.update(n.id, { status: 'ready', capacity: { ...n.capacity, max_runs: maxRuns } } as never);
+  connected.add(n.id);
+  return n;
+};
+
+const project = (slug: string, opts: { priority?: number; work?: boolean } = {}): Project => {
+  const p = mdb.repos.projects.create({ slug, name: slug, priority: opts.priority ?? 0 } as never);
+  if (opts.work !== false) mdb.repos.tasks.create({ project_id: p.id, title: `work of ${slug}` } as never);
+  return p;
+};
+
+const scheduler = (over: Partial<SchedulerOptions> = {}) =>
+  new Scheduler({
+    repos: mdb.repos,
+    runs,
+    selectMode: (p, config) =>
+      selectMode({ repos: mdb.repos, tasks: new TaskService({ db: mdb }) }, p.id, config, null, now),
+    now: () => now,
+    ...over,
+  });
+
+const setGlobal = (data: object) => mdb.repos.config.put(data as never);
+const endRun = (slug: string) => {
+  const run = mdb.repos.runs
+    .list({ status: 'queued' })
+    .find((r) => r.project_id === mdb.repos.projects.resolve(slug)!.id) as Run;
+  runs.end(run, 'succeeded', 'done', 'test');
+};
+
+beforeEach(() => {
+  mdb = memoryDb();
+  const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+  const vault = new SecretVault({ repos: mdb.repos, key: randomBytes(32) });
+  vault.put({ name: 'CLAUDE_SETUP_TOKEN', value: 'sk-ant-oat01-abcdef' });
+  const accounts = new AccountService({ db: mdb, repos: mdb.repos, vault, events });
+  accounts.create({ provider: 'claude', name: 'c', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'owner');
+  connected = new Set();
+  now = Date.now();
+  runs = new RunService({
+    db: mdb,
+    repos: mdb.repos,
+    accounts,
+    events,
+    connectedNodes: () => mdb.repos.nodes.list().filter((n) => connected.has(n.id)),
+    selectMode: (p, config) =>
+      selectMode({ repos: mdb.repos, tasks: new TaskService({ db: mdb }) }, p.id, config, null, now),
+  });
+});
+afterEach(() => mdb.close());
+
+describe('Scheduler (task 48)', () => {
+  it('fills the global cap, one run per project; a freed slot goes to the waiting project', async () => {
+    node('pi', 5);
+    project('a');
+    project('b');
+    project('c');
+    const s = scheduler();
+    const first = await s.tick();
+    expect(first.started.map((x) => x.project)).toEqual(['a', 'b']);
+    expect(first.started.every((x) => x.mode === 'dev')).toBe(true);
+    expect(mdb.repos.runs.list().every((r) => r.status === 'queued')).toBe(true);
+    // Full: nothing more; a/b are not started twice.
+    expect(await s.tick()).toMatchObject({ skipped: 'full', started: [] });
+    endRun('a');
+    expect((await s.tick()).started.map((x) => x.project)).toEqual(['c']);
+    // a has work left but the cap is reached again.
+    expect((await s.tick()).skipped).toBe('full');
+    // The activity names the scheduler as the actor.
+    expect(mdb.repos.events.list({ type: 'run.queued' }).every((e) => e.actor === 'scheduler')).toBe(true);
+  });
+
+  it('skips paused projects, projects without work and outside work windows; config cluster.scheduler off stops it', async () => {
+    node('pi', 5);
+    project('idle', { work: false });
+    const paused = project('paused');
+    mdb.repos.projects.update(paused.id, { status: 'paused' } as never);
+    const night = project('night');
+    // A work window that excludes now (owner time zone UTC).
+    const hh = new Date(now + 3 * HOUR).toISOString().slice(11, 13);
+    const hh2 = new Date(now + 4 * HOUR).toISOString().slice(11, 13);
+    mdb.repos.projects.update(night.id, {
+      config_overrides: { schedule: { timezone: 'UTC', work_windows: [`${hh}:00-${hh2}:00`] } },
+    } as never);
+    project('day');
+    setGlobal({ cluster: { scheduler: 'off' } });
+    expect(await scheduler().tick()).toMatchObject({ skipped: 'off', started: [] });
+    setGlobal({});
+    expect((await scheduler().tick()).started.map((x) => x.project)).toEqual(['day']);
+  });
+
+  it('orders by priority, then least recently run; respects per-node max_runs', async () => {
+    node('pi', 1);
+    const low = project('low', { priority: 5 });
+    project('high', { priority: 1 });
+    project('fresh', { priority: 5 });
+    // `low` ran before; never-run projects come first among equal priorities.
+    mdb.repos.runs.create({
+      project_id: low.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'succeeded',
+    } as never);
+    setGlobal({ cluster: { max_parallel_runs: 3 } });
+    const s = scheduler();
+    const pass = await s.tick();
+    // The node takes one run: the highest priority wins, the others are refused for the node's limit.
+    expect(pass.started.map((x) => x.project)).toEqual(['high']);
+    expect(pass.refused.map((x) => x.project)).toEqual(['fresh', 'low']);
+    expect(pass.refused[0]!.reason).toMatch(/pi: at its run limit \(capacity.max_runs 1\)/);
+    node('pi-2', 5);
+    // Among equal priority the never-run project goes before the one that ran.
+    expect((await s.tick()).started.map((x) => x.project)).toEqual(['fresh', 'low']);
+  });
+
+  it('slice fairness: a project that ran back to back past slice_hours yields to a waiting one', async () => {
+    node('pi', 5);
+    const busy = project('busy', { priority: 0 });
+    project('waiting', { priority: 9 });
+    // busy ran 5 h back to back, its last run ended a minute ago.
+    for (const [start, end] of [
+      [5, 3],
+      [3, 1],
+      [1, 1 / 60],
+    ] as const) {
+      const r = mdb.repos.runs.create({
+        project_id: busy.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+      } as never);
+      mdb.repos.runs.update(r.id, {
+        status: 'succeeded',
+        started_at: new Date(now - start * HOUR).toISOString(),
+        ended_at: new Date(now - end * HOUR).toISOString(),
+      } as never);
+    }
+    setGlobal({ cluster: { max_parallel_runs: 1, slice_hours: 4 } });
+    expect((await scheduler().tick()).started.map((x) => x.project)).toEqual(['waiting']);
+    // Alone, a yielding project still runs.
+    endRun('waiting');
+    mdb.repos.tasks
+      .list(mdb.repos.projects.resolve('waiting')!.id, {})
+      .forEach((t) => mdb.repos.tasks.update(t.id, { status: 'done' } as never));
+    expect((await scheduler().tick()).started.map((x) => x.project)).toEqual(['busy']);
+  });
+
+  it('a project that cannot be placed is reported once per reason, not on every tick', async () => {
+    project('a');
+    const logs: string[] = [];
+    const s = scheduler({ log: (msg, data) => logs.push(`${msg} ${String(data?.reason)}`) });
+    expect((await s.tick()).refused).toEqual([{ project: 'a', reason: 'no nodes have joined this master' }]);
+    await s.tick();
+    expect(logs).toEqual(['scheduler could not start a run no nodes have joined this master']);
+    node('pi');
+    expect((await s.tick()).started.map((x) => x.project)).toEqual(['a']);
+  });
+
+  it('events trigger a pass soon after; passes never overlap', async () => {
+    node('pi', 5);
+    let calls = 0;
+    const slow: SchedulerOptions['runs'] = {
+      start: async (p, body, actor, opts) => {
+        calls += 1;
+        await new Promise((r) => setTimeout(r, 30));
+        return runs.start(p, body, actor, opts);
+      },
+    };
+    const s = scheduler({ runs: slow, tickMs: 3_600_000, eventDelayMs: 5 });
+    s.start();
+    // A pass is running (started by start()); a second tick is coalesced.
+    expect((await s.tick()).skipped).toBe('busy');
+    project('late');
+    s.onEvent({ type: 'task.created' });
+    s.onEvent({ type: 'run.queued' }); // not a trigger
+    const end = Date.now() + 2000;
+    while (calls === 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 80));
+    s.stop();
+    expect(calls).toBe(1);
+    expect(mdb.repos.runs.list()).toHaveLength(1);
+  });
+});
+
+describe('streakMs', () => {
+  const at = (h: number) => new Date(Date.UTC(2026, 10, 26, 12) + h * HOUR).toISOString();
+  const T = Date.UTC(2026, 10, 26, 12);
+  it('measures back-to-back runs up to now and resets after a gap', () => {
+    const run = (s: number, e: number | null) => ({
+      created_at: at(s),
+      started_at: at(s),
+      ended_at: e === null ? null : at(e),
+    });
+    expect(streakMs([], T)).toBe(0);
+    expect(streakMs([run(-3, -2), run(-2, null)], T)).toBe(3 * HOUR);
+    // A gap over 10 min splits stretches.
+    expect(streakMs([run(-5, -4), run(-2, -0.05)], T)).toBe(2 * HOUR);
+    // Last run ended long ago: no stretch.
+    expect(streakMs([run(-5, -1)], T)).toBe(0);
+  });
+});

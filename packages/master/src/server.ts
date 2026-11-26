@@ -71,7 +71,14 @@ export async function startMaster(
     }
     const transcripts =
       env.dbPath === ':memory:' ? undefined : new FileTranscriptStore(join(env.dataDir, 'transcripts'));
-    app = await buildApp({ env, logger, db, vault, ...(transcripts ? { transcripts } : {}) });
+    app = await buildApp({
+      env,
+      logger,
+      db,
+      vault,
+      scheduler: env.scheduler !== false,
+      ...(transcripts ? { transcripts } : {}),
+    });
     url = await app.listen({ port: env.port, host: env.host });
   } catch (err) {
     db.close();

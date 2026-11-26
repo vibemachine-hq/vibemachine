@@ -114,6 +114,7 @@ import { UsageService } from './usage/index.js';
 import { registerMcpRoutes } from './api/mcp.js';
 import { MCP_INSTALL_JOB, McpService, mcpInstallRunner, seedMcpCatalog } from './mcp/index.js';
 import { MemoryTranscriptStore, TranscriptService, type TranscriptStore } from './transcripts/index.js';
+import { Scheduler } from './scheduler/service.js';
 
 export interface AppDeps {
   env: MasterEnv;
@@ -144,6 +145,8 @@ export interface AppDeps {
   nixpkgsSource?: NixpkgsSource;
   /** DNS lookups of the preview Check DNS action (tests: a fake; task 271). */
   previewResolver?: DnsResolver;
+  /** Start the scheduler (SPEC §7, task 48): `server.ts` from `VIBEM_SCHEDULER`; off when omitted (tests). */
+  scheduler?: boolean;
 }
 
 declare module 'fastify' {
@@ -168,6 +171,8 @@ declare module 'fastify' {
     orphans: OrphanTracker | undefined;
     /** Run transcripts (task 39); undefined without a database. */
     transcripts: TranscriptService | undefined;
+    /** Scheduler (SPEC §7, task 48); undefined unless enabled (`scheduler` dep) with a database and nodes. */
+    scheduler: Scheduler | undefined;
   }
 }
 
@@ -193,6 +198,7 @@ export async function buildApp({
   toolRegistry,
   nixpkgsSource,
   previewResolver,
+  scheduler: schedulerEnabled = false,
   redactor = vault?.redactor ?? new Redactor(),
 }: AppDeps): Promise<FastifyInstance> {
   const startedAt = now();
@@ -508,6 +514,26 @@ export async function buildApp({
       lost: (nodeId, active) => runDispatcher.onNodeSessions(nodeId, active),
     };
   }
+  // Scheduler (SPEC §7, task 48): only when enabled (server.ts, VIBEM_SCHEDULER) — test masters never start runs alone.
+  let scheduler: Scheduler | undefined;
+  if (schedulerEnabled && db && runService && runDispatcher) {
+    const sched = new Scheduler({
+      repos: db.repos,
+      runs: runService,
+      selectMode: (project, config) =>
+        selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
+      now,
+      log: (msg, data) => app.log.info(data ?? {}, msg),
+    });
+    scheduler = sched;
+    if (bus) {
+      const off = bus.subscribe((event) => sched.onEvent(event));
+      app.addHook('onClose', async () => void off());
+    }
+    app.addHook('onReady', async () => sched.start());
+    app.addHook('preClose', async () => sched.stop());
+  }
+  app.decorate('scheduler', scheduler);
   if (nodeService && mcpService) mcpService.nodes = nodeService;
   // MCP installs on nodes run as jobs (task 257).
   if (jobs && mcpService) jobs.register(MCP_INSTALL_JOB, mcpInstallRunner(mcpService));
