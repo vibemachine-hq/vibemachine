@@ -1,10 +1,11 @@
-// Minimal run view (task 65): `/projects/:slug/runs/:id` shows the run header and the transcript section.
+// Run view (tasks 65, 66): `/projects/:slug/runs/:id` and the runs list under the Runs tab.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Project, Run } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
+import { runsListKey } from './model.js';
 import { runKey } from './RunPage.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -23,14 +24,52 @@ const run = {
   started_at: new Date().toISOString(),
   ended_at: null,
   usage: { input: 48_000, output: 9_600, cache_read: 0, cache_write: 0, cost_usd: 0.96 },
+  node_id: null,
+  account_id: null,
+  task_ids: [],
+  branches: {},
   commits: [],
   takeover: false,
+} as unknown as Run;
+const ended = {
+  ...run,
+  id: '01JRUN00000000000000FEDCBA',
+  mode: 'test',
+  status: 'failed',
+  provider: 'codex',
+  reason: 'tests failed',
+  ended_at: new Date().toISOString(),
+  commits: [{ repo: 'workspace', sha: 'abcdef1234567', message: 'fix: cart badge' }],
+  branches: { workspace: 'vibem/run-x' },
+  stamps: {
+    vibem_version: '0.4.0',
+    node_version: '0.4.0',
+    cli_version: '0.172.0',
+    cli_source: 'tools',
+    image: 'vibemachine-run:dev',
+    host_fingerprint: null,
+    prompt_hash: 'deadbeefcafe0011',
+    prompt_blocks: ['harness', 'mode'],
+    options_hash: null,
+    skills: [],
+    mcp: [{ name: 'playwright', revision: 1, version: '0.0.40', tools: [] }],
+    config_hash: null,
+  },
 } as unknown as Run;
 
 function render(path: string) {
   const c = new QueryClient();
   c.setQueryData(projectKey('shop'), project);
   c.setQueryData(runKey(R), run);
+  c.setQueryData(runKey(ended.id), ended);
+  c.setQueryData(runsListKey(P, { group: 'all', mode: null }), {
+    pages: [{ items: [run, ended], next_cursor: 'c2' }],
+    pageParams: [undefined],
+  });
+  c.setQueryData(runsListKey(P, { group: 'active', mode: null }), {
+    pages: [{ items: [], next_cursor: null }],
+    pageParams: [undefined],
+  });
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location={path}>
@@ -42,7 +81,7 @@ function render(path: string) {
   );
 }
 
-describe('run view (task 65)', () => {
+describe('run view (tasks 65, 66)', () => {
   it('renders the run header and its transcript under the Runs tab', () => {
     const html = render(`/projects/shop/runs/${R}`);
     expect(html).toContain('run 00abcdef');
@@ -51,9 +90,41 @@ describe('run view (task 65)', () => {
     expect(html).toContain('$0.96');
     expect(html).toContain('aria-label="Transcript"');
     expect(html).toContain('Loading the transcript');
+    // A live run: Stop, and the steer box for a running Claude session.
+    expect(html).toContain('>Stop</button>');
+    expect(html).toContain('Send a note to the running agent');
   });
 
-  it('the Runs tab without a run id keeps its placeholder', () => {
-    expect(render('/projects/shop/runs')).toContain('coming with task 66');
+  it('an ended Codex run: no Stop or steer; details list commits, branches and versions', () => {
+    const transcript = render(`/projects/shop/runs/${ended.id}`);
+    expect(transcript).toContain('tests failed');
+    expect(transcript).not.toContain('>Stop</button>');
+    expect(transcript).not.toContain('Send a note');
+    const html = render(`/projects/shop/runs/${ended.id}?tab=details`);
+    expect(html).toContain('abcdef1');
+    expect(html).toContain('fix: cart badge');
+    expect(html).toContain('vibem/run-x');
+    expect(html).toContain('0.172.0 · tools');
+    expect(html).toContain('playwright@0.0.40');
+    expect(html).toContain('deadbeefcafe · 2 blocks');
+    expect(html).toContain('No task linked');
+    expect(html).not.toContain('Loading the transcript');
+  });
+
+  it('the Runs tab lists runs with links, filters and Load more', () => {
+    const html = render('/projects/shop/runs');
+    expect(html).not.toContain('coming with task 66');
+    expect(html).toContain(`href="/projects/shop/runs/${R}"`);
+    expect(html).toContain(`href="/projects/shop/runs/${ended.id}"`);
+    expect(html).toContain('run 00abcdef');
+    expect(html).toContain('aria-label="Status"');
+    expect(html).toContain('2+ runs');
+    expect(html).toContain('Load more');
+    expect(html).toContain('$0.96');
+  });
+
+  it('an empty filter result says so', () => {
+    const html = render('/projects/shop/runs?status=active');
+    expect(html).toContain('No runs match');
   });
 });

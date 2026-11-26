@@ -1,0 +1,226 @@
+/**
+ * Runs list of a project (task 66, DESIGN `ProjectTabs` · Runs): read-only, newest first, status-group and mode
+ * filters in the URL, cursor paging ("Load more"). Desktop: a table (status, mode, run, node, account, model,
+ * started, duration, tokens, cost); phones: cards. Live through the `runs` event domain.
+ */
+import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
+import type { Account, Node, Project, Run } from '@vibem/shared';
+import { Link, useSearchParams } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { ago, tokens, usd } from '../../ui/format.js';
+import { Card, EmptyState, ModePill, Note, StatusPill } from '../../ui/kit.js';
+import { ACCOUNTS_KEYS } from '../AccountsPage.js';
+import { Button, Segmented } from '../controls.js';
+import { useNodeList } from '../NodesPage.js';
+import {
+  LIST_MODES,
+  parseRunFilter,
+  runDuration,
+  runListQuery,
+  runsListKey,
+  shortRun,
+  STATUS_GROUPS,
+  type RunFilter,
+  type StatusGroup,
+} from './model.js';
+
+type RunsPageData = { items: Run[]; next_cursor?: string | null };
+export type RunsPages = InfiniteData<RunsPageData, string | undefined>;
+
+export function useRunsList(projectId: string, f: RunFilter) {
+  return useInfiniteQuery({
+    queryKey: runsListKey(projectId, f),
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) =>
+      (await api.ops.listRuns({ query: runListQuery(projectId, f, pageParam) as never })) as RunsPageData,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+  });
+}
+
+/** Accounts by id (names for run rows). */
+export function useAccountList() {
+  return useQuery({
+    queryKey: ACCOUNTS_KEYS.list,
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } as never })).items as Account[],
+    refetchInterval: 60_000,
+  });
+}
+
+export interface RunNames {
+  node: (id: string | null) => string;
+  account: (id: string | null) => string;
+}
+
+export function useRunNames(): RunNames {
+  const nodes = useNodeList();
+  const accounts = useAccountList();
+  const byId = <T extends { id: string; name: string }>(list: T[] | undefined) =>
+    new Map((list ?? []).map((x) => [x.id, x.name]));
+  const n = byId<Node>(nodes.data);
+  const a = byId<Account>(accounts.data);
+  return {
+    node: (id) => (id ? (n.get(id) ?? id.slice(-6).toLowerCase()) : '–'),
+    account: (id) => (id ? (a.get(id) ?? id.slice(-6).toLowerCase()) : '–'),
+  };
+}
+
+const select = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-10';
+
+export function RunsPage({ project }: { project: Project }) {
+  const [params, setParams] = useSearchParams();
+  const filter = parseRunFilter(params);
+  const q = useRunsList(project.id, filter);
+  const names = useRunNames();
+  const set = (key: string, value: string | null) => {
+    const next = new URLSearchParams(params);
+    if (value === null || value === '' || value === 'all') next.delete(key);
+    else next.set(key, value);
+    setParams(next, { replace: true });
+  };
+  const runs = q.data?.pages.flatMap((p) => p.items) ?? [];
+  const base = `/projects/${encodeURIComponent(project.slug)}/runs`;
+  const filtered = filter.group !== 'all' || filter.mode !== null;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="max-w-full overflow-x-auto">
+          <Segmented<StatusGroup>
+            label="Status"
+            value={filter.group}
+            options={STATUS_GROUPS.map((s) => s.key)}
+            labels={Object.fromEntries(STATUS_GROUPS.map((s) => [s.key, s.label]))}
+            onChange={(v) => set('status', v)}
+          />
+        </div>
+        <select
+          aria-label="Mode"
+          value={filter.mode ?? ''}
+          onChange={(e) => set('mode', e.target.value)}
+          className={select}
+        >
+          <option value="">All modes</option>
+          {LIST_MODES.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+        <span className="ml-auto font-mono text-[12px] text-tx3">
+          {q.data ? `${runs.length}${q.hasNextPage ? '+' : ''} runs` : ''}
+        </span>
+      </div>
+
+      {q.error ? (
+        <Note tone="red">{errorMessage(q.error)}</Note>
+      ) : q.isPending ? (
+        <Note>Loading…</Note>
+      ) : runs.length === 0 ? (
+        <EmptyState title={filtered ? 'No runs match' : 'No runs yet'}>
+          {filtered
+            ? 'Try another status or mode.'
+            : 'Runs appear here when the scheduler or “Run now” starts one for this project.'}
+        </EmptyState>
+      ) : (
+        <>
+          <Card className="max-md:hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-[13px]">
+                <thead className="text-[12px] text-tx3">
+                  <tr className="border-b border-bd">
+                    <th className="px-4 py-2 font-normal">Run</th>
+                    <th className="px-2 py-2 font-normal">Status</th>
+                    <th className="px-2 py-2 font-normal">Node · account</th>
+                    <th className="px-2 py-2 font-normal">Model</th>
+                    <th className="px-2 py-2 font-normal">Started</th>
+                    <th className="px-2 py-2 text-right font-normal">Duration</th>
+                    <th className="px-2 py-2 text-right font-normal">Tokens</th>
+                    <th className="px-4 py-2 text-right font-normal">Cost</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-bd">
+                  {runs.map((r) => (
+                    <RunRow key={r.id} run={r} href={`${base}/${r.id}`} names={names} />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+          <ul className="flex flex-col gap-2 md:hidden">
+            {runs.map((r) => (
+              <RunCard key={r.id} run={r} href={`${base}/${r.id}`} names={names} />
+            ))}
+          </ul>
+          {q.hasNextPage ? (
+            <div className="flex justify-center">
+              <Button onClick={() => void q.fetchNextPage()} disabled={q.isFetchingNextPage}>
+                {q.isFetchingNextPage ? 'Loading…' : 'Load more'}
+              </Button>
+            </div>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+function RunRow({ run, href, names }: { run: Run; href: string; names: RunNames }) {
+  return (
+    <tr className="hover:bg-s2">
+      <td className="px-4 py-2">
+        <Link to={href} className="flex items-center gap-2 hover:underline" title={run.id}>
+          <ModePill mode={run.mode} />
+          <span className="font-mono text-[12px] whitespace-nowrap">{shortRun(run.id)}</span>
+          {run.commits.length ? (
+            <span className="font-mono text-[11px] text-tx3">{`${run.commits.length}c`}</span>
+          ) : null}
+        </Link>
+      </td>
+      <td className="px-2 py-2">
+        <span className="flex items-center gap-1.5">
+          <StatusPill status={run.status} />
+          {run.takeover ? <StatusPill status="takeover" /> : null}
+        </span>
+      </td>
+      <td className="max-w-[220px] truncate px-2 py-2 text-tx2">{`${names.node(run.node_id)} · ${names.account(run.account_id)}`}</td>
+      <td className="max-w-[200px] truncate px-2 py-2 font-mono text-[12px] text-tx2">{`${run.model} · ${run.effort}`}</td>
+      <td className="px-2 py-2 whitespace-nowrap text-tx2" title={run.started_at ?? run.created_at}>
+        {run.started_at ? ago(run.started_at) : `queued ${ago(run.created_at)}`}
+      </td>
+      <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2">{runDuration(run) ?? '–'}</td>
+      <td className="px-2 py-2 text-right font-mono text-[12px] whitespace-nowrap text-tx2">
+        {`${tokens(run.usage.input)} / ${tokens(run.usage.output)}`}
+      </td>
+      <td className="px-4 py-2 text-right font-mono text-[12px] text-tx2">
+        {run.usage.cost_usd > 0 ? usd(run.usage.cost_usd) : '–'}
+      </td>
+    </tr>
+  );
+}
+
+function RunCard({ run, href, names }: { run: Run; href: string; names: RunNames }) {
+  const dur = runDuration(run);
+  return (
+    <li>
+      <Link to={href} className="flex flex-col gap-1.5 rounded-lg border border-bd bg-s1 px-3 py-2.5 hover:bg-s2">
+        <span className="flex flex-wrap items-center gap-2">
+          <ModePill mode={run.mode} />
+          <span className="font-mono text-[12px]">{shortRun(run.id)}</span>
+          <StatusPill status={run.status} />
+          <span className="ml-auto text-[12px] text-tx3">
+            {run.started_at ? ago(run.started_at) : `queued ${ago(run.created_at)}`}
+          </span>
+        </span>
+        <span className="truncate font-mono text-[11px] text-tx3">
+          {`${run.model} · ${names.node(run.node_id)} · ${names.account(run.account_id)}`}
+        </span>
+        <span className="flex gap-3 font-mono text-[11px] text-tx3">
+          {dur ? <span>{dur}</span> : null}
+          <span>{`${tokens(run.usage.input)} in · ${tokens(run.usage.output)} out`}</span>
+          {run.usage.cost_usd > 0 ? <span>{usd(run.usage.cost_usd)}</span> : null}
+          {run.commits.length ? <span>{`${run.commits.length} commits`}</span> : null}
+        </span>
+      </Link>
+    </li>
+  );
+}
