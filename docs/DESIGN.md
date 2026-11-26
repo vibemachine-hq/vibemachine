@@ -304,3 +304,10 @@ preview) and store usage meter; search field with results (name, version, descri
 installed table (name, version, scope, size, installed by + task link, node status dots, actions upgrade/pin/remove);
 "Pending approvals" cards from agents (package, version, size, task, Approve/Reject) highlighted with the accent;
 "Collect garbage" button runs a Job. Node page: store usage + convergence state per scope.
+
+## Danger zone switches (decision 51, added 2026-11-26)
+Settings → Security → Danger zone: card with `--red` border/tint, two toggles (Controllers may approve gated actions;
+Controllers may change security settings), warning text in bold red ("Dangerous: a prompt-injected or misbehaving
+agent could approve deploys, open the network or run as root without you"), duration select (1 h default, 8 h,
+until turned off), password prompt on enable. While on: persistent red banner under the top bar on every page with
+the remaining time and a "Turn off" button.

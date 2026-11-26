@@ -127,6 +127,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     single-user Nix store mounted at `/nix` (read-only in sessions), official cache, pinned nixpkgs, profiles `shared`
     and per project, declarative lists replicated to all nodes, agent requests with policy `catalog` (default: catalog
     auto, others need approval), and a **Packages UI** for control. SPEC §17.32. Tasks 297–299.
+51. **Controllers: approvals and security keys owner-only by default, with danger switches** (owner 2026-11-26):
+    confirms the agent's restriction (task 306) and adds owner-only toggles `controllers.allow_approvals` /
+    `controllers.allow_security_changes` (default off) in a red Danger zone with a loud warning, password re-entry,
+    auto-revert timer, audit and a persistent banner while on. Refines decision 28. Task 319.
 
 ## Agent decisions
 
