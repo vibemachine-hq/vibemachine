@@ -88,11 +88,14 @@ Scenario: `npm install` / `uv` / an MCP server runs attacker code inside the ses
 | Same containment as T1/T3 (container, limits, token scope)                            | see T3                                                                            | see T3                                                                                                                                     |
 | Run image tools pinned by build arg; gitea-mcp verified by checksum                   | `images/vibemachine-run/Dockerfile` (`ARG *_VERSION`, `sha256sum -c`)             | `scripts/run-image-smoke.sh` (manual)                                                                                                      |
 | VibeMachine's own dependencies: frozen lockfile + permissive licences only            | `scripts/gate.sh`, `scripts/license-check.mjs`, `scripts/license-policy.json`     | `scripts/license-check.test.mjs`                                                                                                           |
+| VibeMachine's own production dependencies: `pnpm audit --prod` advisories (warn-only, offline-tolerant; task 242) | `scripts/gate.sh` "audit" step (`VIBEM_GATE_AUDIT=0` skips) | manual: gate summary shows `ok`/`warn audit: N vulnerabilities found`/`warn audit: unavailable` |
 | Tools/config/skills/MCP bundles mounted read-only into sessions                       | `NodeDataDir.sessionData` (`node/src/data-dir.ts`)                                | `node/src/data-dir.test.ts` › 'puts data-dir tools first on PATH and mounts the account read-write with the provider variable'             |
 | Package caches per project (`cache/<project>/` rw), shared seed only read-only          | `NodeDataDir.sessionData` / `projectCacheDir` (`node/src/data-dir.ts`)            | `node/src/data-dir.test.ts` › 'mounts a per-project cache read-write and the shared seed read-only, never one cache for all (task 237)' |
 
 Network allowlist: `DockerRuntime` egress sidecar (`node/src/egress/script.ts`, tests `egress/script.test.ts`, `VIBEM_IT_DOCKER=1 runtime.it.test.ts` "restricted egress"), active once task 42 wires it into run start; MCP install + health check on nodes (task 137), autonomous tool updates with a
-smoke test before switching `current` (task 211). Not covered: vulnerability audit of dependencies (Gap G9).
+smoke test before switching `current` (task 211). Dependency advisories: the gate's warn-only `pnpm audit --prod`
+step (task 242). Not covered: advisories of the npm packages pinned in `images/vibemachine-run/Dockerfile`, and the
+audit never blocks the gate (Gap G9).
 
 ### T3. Session attacking the node or the master
 
@@ -169,7 +172,8 @@ clickjacking headers are set (G8, task 241).
 | Master data dir 0700, DB/WAL and transcripts 0600 regardless of umask | `ensurePrivateDir`/`ensurePrivateFile`/`restrictFile` in `master/src/fs-private.ts`, used by `startMaster` (`server.ts`), `openDatabase` (`db/database.ts`; SQLite gives -wal/-shm the DB file mode) and `FileTranscriptStore` (`transcripts/store.ts`); an existing 0755 dir we own is tightened, a foreign-owned one is warned about | `server.test.ts` "data dir permissions (task 231)" (both tests); `transcripts.test.ts` "keeps the directory 0700 and transcript files 0600 regardless of the umask (task 231)" |
 
 Not covered: patterns for Gitea tokens, JWT/OAuth tokens and private keys; node-side spool and logs are not redacted;
-no secret scan of recorded fixtures (Gaps G7, G10).
+recorded fixtures and staged files are scanned by the gate's "secrets" step (`scripts/secret-scan.mjs`, task 242;
+Gaps G7, G10).
 
 ### T7. Root host runtime
 
@@ -367,12 +371,16 @@ session). Ordered by priority.
 - **G8 No browser security headers — fixed (task 241).** `X-Frame-Options: DENY`, `frame-ancestors 'none'`,
   `nosniff`, `Referrer-Policy: same-origin` from the `onRequest` hook in `master/src/app.ts`; test `app.test.ts`
   "sends browser security headers on every response, errors included (task 241)". Full CSP with the M4 UI.
-- **G9 No dependency vulnerability scan (low).** The gate checks lockfile and licences but not advisories
-  (`pnpm audit` / OSV) for VibeMachine itself or the npm packages pinned in `images/vibemachine-run/Dockerfile`.
-- **G10 No secret scan of fixtures and commits (low).** Recorded provider fixtures
-  (`packages/agent-adapters/test/fixtures/`) and future recordings (§17.31 record & replay) are not scanned for
-  tokens; incident 209 came from a recording. Fix idea: a gate step that runs the `Redactor` patterns (and a
-  JWT/hex-token heuristic) over fixtures and staged files.
+- **G9 Dependency vulnerability scan — partly fixed (task 242).** The gate runs `pnpm audit --prod` as a warn-only,
+  offline-tolerant step ("audit"; advisories or an unreachable registry show as `warn`, never a failure;
+  `VIBEM_GATE_AUDIT=0` skips it). Open: dev dependencies, the npm packages pinned in
+  `images/vibemachine-run/Dockerfile`, and no OSV scan; a finding only warns.
+- **G10 Secret scan of fixtures and commits — fixed (task 242).** The gate step "secrets" runs
+  `scripts/secret-scan.mjs --staged`: the `Redactor` token shapes (duplicated from `SECRET_PATTERNS`, parity checked
+  in `scripts/secret-scan.test.mjs`) over every `fixtures/`, `__fixtures__/` and `recordings/` directory under
+  `packages/` and over the files staged in git; a hit fails the gate and prints `file:line pattern masked-value`,
+  never the value. Known fakes are allowed with a `secret-scan: allow` comment on the line or an entry in
+  `scripts/secret-scan-allowlist.json`. Open: already-committed history is not scanned.
 - **G11 `assertNotHostLogin` was path-based only — fixed (task 243).** Mount sources and login dirs are compared
   after `realpath` (symlinks into `~/.codex` are refused), against the node user's home, `/root` and every home in
   `/etc/passwd`. Tests: `data-dir.test.ts` "host login protection (task 243)".

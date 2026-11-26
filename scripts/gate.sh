@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# VibeMachine quality gate: format check, lint, typecheck, unit tests, licence check, build, performance budgets.
+# VibeMachine quality gate: format check, lint, typecheck, unit tests, licence check, secret scan, build, dependency
+# audit, performance budgets.
 # Usage: scripts/gate.sh [--fast]   (--fast skips the build)
 # Runs every step even after a failure and prints a summary; exits non-zero if any step failed. The performance
 # budgets (scripts/perf-budget.mjs --fast, decision 43) only warn: a regression > 20 % vs perf/baseline.json shows as
 # "warn" in the summary and never fails the gate (with --fast they use the last build's dist/).
+# The secret scan (scripts/secret-scan.mjs, task 242) fails the gate on a secret-looking value in fixtures or staged
+# files. The dependency audit (`pnpm audit --prod`, task 242) only warns: advisories or an unreachable registry show
+# as "warn"; skip it with VIBEM_GATE_AUDIT=0.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -23,6 +27,7 @@ steps=(
   "typecheck|pnpm -s typecheck"
   "test|pnpm -s test"
   "licence|pnpm -s license:check"
+  "secrets|node scripts/secret-scan.mjs --staged"
 )
 [[ $fast -eq 0 ]] && steps+=("build|pnpm -s build")
 
@@ -42,6 +47,23 @@ for step in "${steps[@]}"; do
     [[ "$name" == "install" ]] && break
   fi
 done
+
+# Dependency audit of production dependencies: warnings only, never a failure; offline-tolerant (task 242).
+if [[ "${VIBEM_GATE_AUDIT:-1}" != "0" ]]; then
+  echo "━━ gate: audit (pnpm audit --prod)"
+  start=$(date +%s)
+  audit_out=$(timeout 60 pnpm audit --prod --config.fetch-retries=0 --config.fetch-timeout=15000 2>&1)
+  audit_rc=$?
+  echo "$audit_out"
+  found=$(grep -oE '[0-9]+ vulnerabilit(y|ies) found' <<<"$audit_out" | head -n1)
+  if [[ -n "$found" ]]; then
+    results+=("warn  audit: $found ($(( $(date +%s) - start ))s)")
+  elif [[ $audit_rc -eq 0 ]]; then
+    results+=("ok    audit ($(( $(date +%s) - start ))s)")
+  else
+    results+=("warn  audit: unavailable ($(( $(date +%s) - start ))s)")
+  fi
+fi
 
 # Performance budgets: report + warnings, never a failure (task 228).
 if [[ "${VIBEM_GATE_PERF:-1}" != "0" ]]; then
