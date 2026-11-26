@@ -1,0 +1,143 @@
+// Projects list and project page frame (task 62).
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { MilestoneView, Project } from '@vibem/shared';
+import { slugify } from '@vibem/shared/light';
+import { renderToString } from 'react-dom/server';
+import { Route, Routes, StaticRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { PROJECTS_KEY } from '../ui/projects.js';
+import { PROJECT_TABS, ProjectPage, projectKey } from './ProjectPage.js';
+import {
+  PROJECTS_PAGE_KEYS,
+  ProjectsPage,
+  currentMilestone,
+  currentTaskKey,
+  milestonesKey,
+  visibleProjects,
+} from './ProjectsPage.js';
+
+const project = (over: Partial<Project>): Project =>
+  ({
+    id: 'P1',
+    version: 3,
+    slug: 'shop',
+    key_prefix: 'SHO',
+    name: 'Shop',
+    description: '',
+    status: 'active',
+    priority: 0,
+    created_at: '2026-11-20T10:00:00.000Z',
+    config_overrides: {},
+    definition_of_done: '',
+    ...over,
+  }) as Project;
+
+const milestone = (over: Partial<MilestoneView>): MilestoneView =>
+  ({
+    id: 'M1',
+    key: 'M1',
+    title: 'MVP',
+    order: 1,
+    status: 'open',
+    progress: { total: 10, done: 4, cancelled: 2, open: 4 },
+    ...over,
+  }) as MilestoneView;
+
+function render(path: string, fill: (c: QueryClient) => void, el = <ProjectsPage />) {
+  const client = new QueryClient();
+  fill(client);
+  return renderToString(
+    <QueryClientProvider client={client}>
+      <StaticRouter location={path}>
+        <Routes>
+          <Route path="/projects" element={el} />
+          <Route path="/projects/:slug/*" element={<ProjectPage />} />
+        </Routes>
+      </StaticRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('projects list helpers', () => {
+  it('filters by status (archived only on its own chip) and sorts', () => {
+    const list = [
+      project({ id: 'a', name: 'Beta', priority: 1, created_at: '2026-11-01T00:00:00Z' }),
+      project({ id: 'b', name: 'Alpha', priority: 5, created_at: '2026-11-02T00:00:00Z' }),
+      project({ id: 'c', name: 'Old', status: 'archived' }),
+      project({ id: 'd', name: 'Held', status: 'paused' }),
+    ];
+    expect(visibleProjects(list, 'all', 'priority').map((p) => p.id)).toEqual(['b', 'a', 'd']);
+    expect(visibleProjects(list, 'all', 'name').map((p) => p.name)).toEqual(['Alpha', 'Beta', 'Held']);
+    expect(visibleProjects(list, 'archived', 'name').map((p) => p.id)).toEqual(['c']);
+    expect(visibleProjects(list, 'paused', 'name').map((p) => p.id)).toEqual(['d']);
+  });
+
+  it('current milestone = first not done by order', () => {
+    expect(
+      currentMilestone([
+        milestone({ key: 'M2', order: 2 }),
+        milestone({ key: 'M1', order: 1, status: 'done' }),
+        milestone({ key: 'M3', order: 3 }),
+      ])?.key,
+    ).toBe('M2');
+    expect(currentMilestone([])).toBeUndefined();
+  });
+
+  it('slug preview uses the master rules (Cyrillic transliterated)', () => {
+    expect(slugify('SyncMusic')).toBe('sync-music');
+    expect(slugify('Квартирна бухгалтерія')).toBe('kvartyrna-bukhhalteriya');
+  });
+});
+
+describe('ProjectsPage (task 62)', () => {
+  it('rows show status, current task, milestone progress, last run and tokens today', () => {
+    const html = render('/projects', (c) => {
+      c.setQueryData(PROJECTS_KEY, [
+        project({}),
+        project({ id: 'P2', slug: 'arch', name: 'Archived one', status: 'archived' }),
+      ]);
+      c.setQueryData(PROJECTS_PAGE_KEYS.runs, [
+        { id: 'R1', project_id: 'P1', mode: 'test', status: 'succeeded', created_at: '2026-11-26T10:00:00Z' },
+      ]);
+      c.setQueryData(PROJECTS_PAGE_KEYS.stats, {
+        groups: [{ key: { project_id: 'P1' }, input: 9000, output: 1000 }],
+      });
+      c.setQueryData(currentTaskKey('P1'), { key: 'SHO-7', title: 'Checkout with VAT' });
+      c.setQueryData(milestonesKey('P1'), [milestone({})]);
+    });
+    expect(html).toContain('Shop');
+    expect(html).toContain('SHO-7');
+    expect(html).toContain('Checkout with VAT');
+    expect(html).toContain('4/8');
+    expect(html).toContain('>test<');
+    expect(html).toContain('10k');
+    expect(html).not.toContain('Archived one');
+    expect(html).toContain('New project');
+  });
+
+  it('empty list invites to create a project', () => {
+    expect(render('/projects', (c) => c.setQueryData(PROJECTS_KEY, []))).toContain('No projects yet');
+  });
+});
+
+describe('ProjectPage frame (task 62)', () => {
+  it('header with name, rename, pause, run now and every tab; the active tab is marked', () => {
+    const html = render('/projects/shop/board', (c) => c.setQueryData(projectKey('shop'), project({})));
+    expect(html).toContain('<h1');
+    expect(html).toContain('Shop');
+    expect(html).toContain('aria-label="Rename project"');
+    expect(html).toContain('Pause');
+    expect(html).toContain('Run now');
+    for (const t of PROJECT_TABS) expect(html).toContain(`href="/projects/shop/${t.path}"`);
+    expect(html).toMatch(
+      /aria-current="page"[^>]*href="\/projects\/shop\/board"|href="\/projects\/shop\/board"[^>]*aria-current="page"/,
+    );
+    expect(html).toContain('coming with task 63');
+  });
+
+  it('the controller tab is the default; a paused project offers Resume', () => {
+    const html = render('/projects/shop', (c) => c.setQueryData(projectKey('shop'), project({ status: 'paused' })));
+    expect(html).toContain('coming with task 76');
+    expect(html).toContain('Resume');
+  });
+});

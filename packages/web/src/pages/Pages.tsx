@@ -3,7 +3,7 @@
  * Projects 62, Inbox 67, Activity 68, Nodes/Accounts/Settings 71, Search 72); until then a page says what will appear.
  */
 import type { ReactNode } from 'react';
-import { Link, useLocation, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { NAV } from '../shell/nav.js';
 import { SignOutButton, ThemeButton } from '../shell/Shell.js';
 
@@ -13,27 +13,6 @@ function Empty({ title, children }: { title: string; children: ReactNode }) {
       <h2 className="mb-1.5 text-[16px] font-[650]">{title}</h2>
       <div className="text-tx2">{children}</div>
     </section>
-  );
-}
-
-export function ProjectsPage() {
-  return (
-    <Empty title="No projects on this page yet">
-      Projects with their status, current task and milestone progress appear here. Until then use{' '}
-      <span className="font-mono text-[12px] whitespace-nowrap">vibem project create</span>.
-    </Empty>
-  );
-}
-
-export function ProjectPage() {
-  const { slug = '' } = useParams();
-  return (
-    <Empty title={slug}>
-      The project page (controller, board, milestones, runs) comes next.{' '}
-      <Link className="text-blue hover:underline" to="/projects">
-        All projects
-      </Link>
-    </Empty>
   );
 }
 

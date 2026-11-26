@@ -12,3 +12,4 @@ export { formatTaskNext } from './format/next.js';
 export { hideMarkers } from './format/markers.js';
 export { overrideAtPath } from './config/path.js';
 export { createClientCore as createClient } from './client/core.js';
+export { slugify, uniqueSlug, SLUG_MAX } from './format/slug.js';

@@ -1,0 +1,340 @@
+/**
+ * Projects list (task 62, DESIGN §5 `Projects` / `ProjectsPhone`): counters, status chips, sort, a table on desktop
+ * (name + priority, status, current task, milestone progress, last run, tokens today) and cards on phones; the
+ * New project dialog asks only for a name (the slug preview uses the master's own rules).
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { MilestoneView, Project, Run, RunStats, Task } from '@vibem/shared';
+import { slugify } from '@vibem/shared/light';
+import { Plus, X } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
+import { api, errorMessage } from '../lib/api.js';
+import { ago, tokens } from '../ui/format.js';
+import { Card, Chip, EmptyState, ModePill, Note, StatusPill } from '../ui/kit.js';
+import { PROJECTS_KEY, useProjects } from '../ui/projects.js';
+import { startOfToday } from './DashboardPage.js';
+
+export const PROJECT_FILTERS = ['all', 'active', 'paused', 'done', 'archived'] as const;
+export type ProjectFilter = (typeof PROJECT_FILTERS)[number];
+export const PROJECT_SORTS = { priority: 'Priority', name: 'Name', recent: 'Newest' } as const;
+export type ProjectSort = keyof typeof PROJECT_SORTS;
+
+export const PROJECTS_PAGE_KEYS = {
+  runs: ['runs', 'projects-page'],
+  stats: ['runs', 'stats', 'projects-today'],
+} as const;
+export const currentTaskKey = (projectId: string) => ['tasks', 'current', projectId] as const;
+export const milestonesKey = (projectId: string) => ['milestones', 'list', projectId] as const;
+
+/** Filter + sort for the list (archived only under their own chip). */
+export function visibleProjects(list: Project[], filter: ProjectFilter, sort: ProjectSort): Project[] {
+  const shown = list.filter((p) => (filter === 'all' ? p.status !== 'archived' : p.status === filter));
+  const by: Record<ProjectSort, (a: Project, b: Project) => number> = {
+    priority: (a, b) => b.priority - a.priority || a.name.localeCompare(b.name),
+    name: (a, b) => a.name.localeCompare(b.name),
+    recent: (a, b) => b.created_at.localeCompare(a.created_at),
+  };
+  return [...shown].sort(by[sort]);
+}
+
+/** The milestone being worked on: the first one in order that is not done. */
+export function currentMilestone(ms: MilestoneView[]): MilestoneView | undefined {
+  return [...ms].sort((a, b) => a.order - b.order).find((m) => m.status !== 'done');
+}
+
+function useProjectsPageData() {
+  const runs = useQuery({
+    queryKey: PROJECTS_PAGE_KEYS.runs,
+    queryFn: async () => (await api.ops.listRuns({ query: { limit: 200 } as never })).items as Run[],
+  });
+  const stats = useQuery({
+    queryKey: PROJECTS_PAGE_KEYS.stats,
+    queryFn: async () =>
+      (await api.ops.getRunStats({ query: { group_by: 'project_id', since: startOfToday() } as never })) as RunStats,
+    refetchInterval: 60_000,
+  });
+  const lastRun = new Map<string, Run>();
+  for (const r of runs.data ?? []) if (!lastRun.has(r.project_id)) lastRun.set(r.project_id, r);
+  const today = new Map<string, number>();
+  for (const g of stats.data?.groups ?? []) {
+    const id = (g.key as Record<string, string | null>).project_id;
+    if (id) today.set(id, g.input + g.output);
+  }
+  return { lastRun, today };
+}
+
+export function ProjectsPage() {
+  const [params, setParams] = useSearchParams();
+  const filter = (PROJECT_FILTERS as readonly string[]).includes(params.get('status') ?? '')
+    ? (params.get('status') as ProjectFilter)
+    : 'all';
+  const sort = (params.get('sort') ?? 'priority') in PROJECT_SORTS ? (params.get('sort') as ProjectSort) : 'priority';
+  const [creating, setCreating] = useState(false);
+  const projects = useProjects();
+  const { lastRun, today } = useProjectsPageData();
+  const all = projects.data ?? [];
+  const list = visibleProjects(all, filter, sort);
+  const count = (s: ProjectFilter) =>
+    s === 'all' ? all.filter((p) => p.status !== 'archived').length : all.filter((p) => p.status === s).length;
+  const set = (key: string, value: string | null) => {
+    const next = new URLSearchParams(params);
+    if (value === null) next.delete(key);
+    else next.set(key, value);
+    setParams(next, { replace: true });
+  };
+
+  return (
+    <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
+      <header className="flex flex-wrap items-center gap-3">
+        <p className="text-[13px] text-tx2">
+          {all.length} project{all.length === 1 ? '' : 's'} · {count('active')} active · {count('paused')} paused
+        </p>
+        <button
+          type="button"
+          onClick={() => setCreating(true)}
+          className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2"
+        >
+          <Plus size={14} aria-hidden="true" /> New project
+        </button>
+      </header>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {PROJECT_FILTERS.map((f) => (
+          <Chip key={f} active={filter === f} onClick={() => set('status', f === 'all' ? null : f)} count={count(f)}>
+            {f === 'all' ? 'All' : f[0]!.toUpperCase() + f.slice(1)}
+          </Chip>
+        ))}
+        <label className="ml-auto flex items-center gap-1.5 text-[12px] text-tx2">
+          Sort
+          <select
+            value={sort}
+            onChange={(e) => set('sort', e.target.value === 'priority' ? null : e.target.value)}
+            className="h-8 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx"
+          >
+            {Object.entries(PROJECT_SORTS).map(([k, label]) => (
+              <option key={k} value={k}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {projects.error ? (
+        <Note tone="red">{errorMessage(projects.error)}</Note>
+      ) : projects.isPending ? (
+        <Note>Loading…</Note>
+      ) : list.length === 0 ? (
+        <EmptyState title={all.length === 0 ? 'No projects yet' : 'No project matches'}>
+          {all.length === 0
+            ? 'Create one with New project, or describe it to the global controller.'
+            : 'Try another status.'}
+        </EmptyState>
+      ) : (
+        <Card>
+          <div
+            role="row"
+            className="grid grid-cols-[minmax(0,2fr)_90px_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_80px] gap-3 border-b border-bd px-4 py-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden"
+          >
+            <span>Project</span>
+            <span>Status</span>
+            <span>Current task</span>
+            <span>Milestone</span>
+            <span>Last run</span>
+            <span className="text-right">Today</span>
+          </div>
+          <ul className="divide-y divide-bd">
+            {list.map((p) => (
+              <ProjectRow key={p.id} project={p} lastRun={lastRun.get(p.id)} today={today.get(p.id) ?? 0} />
+            ))}
+          </ul>
+        </Card>
+      )}
+      {creating && <NewProjectDialog onClose={() => setCreating(false)} />}
+    </div>
+  );
+}
+
+function ProjectRow({ project, lastRun, today }: { project: Project; lastRun: Run | undefined; today: number }) {
+  const task = useQuery({
+    queryKey: currentTaskKey(project.id),
+    queryFn: async () =>
+      (
+        (await api.ops.listTasks({
+          params: { id: project.id },
+          query: { status: 'in_progress', limit: 1 } as never,
+        })) as { items: Task[] }
+      ).items[0] ?? null,
+    staleTime: 30_000,
+  });
+  const ms = useQuery({
+    queryKey: milestonesKey(project.id),
+    queryFn: async () =>
+      (
+        (await api.ops.listMilestones({ params: { id: project.id }, query: { limit: 100 } as never })) as {
+          items: MilestoneView[];
+        }
+      ).items,
+    staleTime: 60_000,
+  });
+  const m = currentMilestone(ms.data ?? []);
+  const href = `/projects/${encodeURIComponent(project.slug)}`;
+  return (
+    <li className="grid grid-cols-[minmax(0,2fr)_90px_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_80px] items-center gap-3 px-4 py-3 text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1.5">
+      <div className="min-w-0">
+        <Link to={href} className="block truncate font-[650] hover:underline" title={project.name}>
+          {project.name}
+        </Link>
+        <div className="truncate font-mono text-[11px] text-tx3">
+          {project.key_prefix} · P{project.priority}
+        </div>
+      </div>
+      <div className="max-lg:justify-self-end">
+        <StatusPill status={project.status} />
+      </div>
+      <div className="min-w-0 truncate text-tx2 max-lg:col-span-2">
+        {task.data ? (
+          <>
+            <span className="font-mono text-tx3">{task.data.key}</span> {task.data.title}
+          </>
+        ) : (
+          <span className="text-tx3">{task.isPending ? '…' : 'no task in progress'}</span>
+        )}
+      </div>
+      <div className="min-w-0 max-lg:col-span-2">
+        {m ? <MilestoneBar m={m} /> : <span className="text-[12px] text-tx3">no milestone</span>}
+      </div>
+      <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3">
+        {lastRun ? (
+          <>
+            <ModePill mode={lastRun.mode} />
+            <StatusPill status={lastRun.status} />
+            <span className="truncate">{ago(lastRun.ended_at ?? lastRun.started_at ?? lastRun.created_at)}</span>
+          </>
+        ) : (
+          'no runs yet'
+        )}
+      </div>
+      <div className="text-right font-mono text-[12px] text-tx2 max-lg:text-left">
+        {tokens(today)}
+        <span className="text-tx3 lg:hidden"> tok today</span>
+      </div>
+    </li>
+  );
+}
+
+function MilestoneBar({ m }: { m: MilestoneView }) {
+  const total = Math.max(0, m.progress.total - m.progress.cancelled);
+  const pct = total ? (m.progress.done / total) * 100 : 0;
+  return (
+    <div className="min-w-0" title={`${m.key} ${m.title}: ${m.progress.done} of ${total} done`}>
+      <div className="flex items-center gap-2 text-[12px]">
+        <span className="font-mono text-tx3">{m.key}</span>
+        <span className="min-w-0 flex-1 truncate text-tx2">{m.title}</span>
+        <span className="shrink-0 font-mono text-tx3">{`${m.progress.done}/${total}`}</span>
+      </div>
+      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-s3">
+        <span className="block h-full rounded-full bg-green" style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+export function NewProjectDialog({ onClose }: { onClose: () => void }) {
+  const [name, setName] = useState('');
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => input.current?.focus(), []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const create = useMutation({
+    mutationFn: (n: string) => api.ops.createProject({ body: { name: n } }),
+    onSuccess: (p) => {
+      void client.invalidateQueries({ queryKey: PROJECTS_KEY });
+      onClose();
+      void navigate(`/projects/${encodeURIComponent(p.slug)}`);
+    },
+  });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (name.trim()) create.mutate(name.trim());
+  };
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-start justify-center p-4 pt-[12vh]"
+      style={{ background: 'var(--scrim)' }}
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="new-project-title"
+        onSubmit={submit}
+        className="w-full max-w-[460px] rounded-lg border border-bd bg-s1 p-5 shadow-xl"
+      >
+        <div className="mb-4 flex items-center justify-between">
+          <h2 id="new-project-title" className="text-[16px] font-[650]">
+            New project
+          </h2>
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2"
+          >
+            <X size={16} />
+          </button>
+        </div>
+        <label htmlFor="new-project-name" className="mb-1 block text-[12px] text-tx2">
+          Name
+        </label>
+        <input
+          id="new-project-name"
+          ref={input}
+          value={name}
+          maxLength={200}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="e.g. Sync Music"
+          className="h-10 w-full rounded-md border border-bd bg-bg px-3 text-tx placeholder:text-tx3"
+        />
+        <p className="mt-1.5 text-[12px] text-tx3">
+          {name.trim() ? (
+            <>
+              Folder and repos: <span className="font-mono text-tx2">{slugify(name)}</span> · created automatically ·
+              rename any time
+            </>
+          ) : (
+            'Folder and repos are created automatically; rename any time.'
+          )}
+        </p>
+        <p className="mt-3 text-[12px] text-tx3">
+          Or describe what you want to the{' '}
+          <Link to="/controller" onClick={onClose} className="text-blue hover:underline">
+            global controller
+          </Link>{' '}
+          and it plans the project for you.
+        </p>
+        {create.error ? <p className="mt-3 text-[13px] text-red">{errorMessage(create.error)}</p> : null}
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-9 rounded-md border border-bd px-3 text-[13px] text-tx2 hover:bg-s2"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!name.trim() || create.isPending}
+            className="h-9 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50"
+          >
+            {create.isPending ? 'Creating…' : 'Create project'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

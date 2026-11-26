@@ -14,14 +14,14 @@ import {
   MorePage,
   NodesPage,
   NotFoundPage,
-  ProjectPage,
-  ProjectsPage,
   SearchPage,
   SettingsPage,
 } from './pages/Pages.js';
 import { ActivityPage } from './pages/ActivityPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
 import { InboxPage } from './pages/InboxPage.js';
+import { ProjectPage } from './pages/ProjectPage.js';
+import { ProjectsPage } from './pages/ProjectsPage.js';
 import { Shell } from './shell/Shell.js';
 
 export function makeQueryClient(): QueryClient {

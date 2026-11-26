@@ -63,6 +63,7 @@ export function statusTone(status: string): Tone {
     case 'online':
     case 'answered':
     case 'ok':
+    case 'active':
       return 'green';
     case 'failed':
     case 'offline':

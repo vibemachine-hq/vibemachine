@@ -1,0 +1,262 @@
+/**
+ * Project page frame (task 62, DESIGN §4 `ProjectTabs`): header with the name (rename in place), status, Pause /
+ * Resume and Run now ▾ (auto, dev, test, merge), then the tabs of SPEC §14. Each tab's screen arrives with its own
+ * task; until then the tab says what will be there.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { Project } from '@vibem/shared';
+import { ChevronDown, Pause, Pencil, Play } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, NavLink, useNavigate, useParams } from 'react-router';
+import { api, errorMessage } from '../lib/api.js';
+import { EmptyState, Note, StatusPill } from '../ui/kit.js';
+import { PROJECTS_KEY } from '../ui/projects.js';
+
+/** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
+export const PROJECT_TABS = [
+  { path: 'controller', label: 'Controller', task: 76, what: 'The pinned chat with the project controller.' },
+  { path: 'board', label: 'Board', task: 63, what: 'Tasks by status with filters and the task drawer.' },
+  { path: 'milestones', label: 'Milestones', task: 64, what: 'Milestones with progress and acceptance.' },
+  { path: 'runs', label: 'Runs', task: 66, what: 'Runs of this project, live, with transcripts.' },
+  { path: 'chats', label: 'Chats', task: 80, what: 'Manual chats with Claude or Codex in the project.' },
+  { path: 'workbench', label: 'Workbench', task: 168, what: 'Files, browser and terminals of the workspace.' },
+  { path: 'containers', label: 'Containers', task: 182, what: 'Containers, images and volumes of this project.' },
+  { path: 'memory', label: 'Memory', task: 69, what: 'Decisions, facts, state and run summaries.' },
+  { path: 'repos', label: 'Repos', task: 70, what: 'Repositories with their roles and branches.' },
+  { path: 'automations', label: 'Automations', task: 159, what: 'Rules that react to events.' },
+  { path: 'settings', label: 'Settings', task: 70, what: 'Config overrides, prompts, MCP and the danger zone.' },
+] as const;
+
+export const RUN_MODES = [
+  { mode: null, label: 'Auto', hint: 'merge → due test → dev' },
+  { mode: 'dev', label: 'Dev', hint: 'work on the next task' },
+  { mode: 'test', label: 'Test', hint: 'verify tasks in review' },
+  { mode: 'merge', label: 'Merge', hint: 'resolve a merge task' },
+] as const;
+
+export const projectKey = (slug: string) => ['projects', 'one', slug] as const;
+
+export function ProjectPage() {
+  const { slug = '', '*': rest = '' } = useParams();
+  const tab = PROJECT_TABS.find((t) => rest.split('/')[0] === t.path) ?? PROJECT_TABS[0];
+  const q = useQuery({
+    queryKey: projectKey(slug),
+    queryFn: () => api.ops.getProject({ params: { id: slug } }),
+  });
+  if (q.error) {
+    return (
+      <EmptyState title="Project not found">
+        {errorMessage(q.error)}{' '}
+        <Link className="text-blue hover:underline" to="/projects">
+          All projects
+        </Link>
+      </EmptyState>
+    );
+  }
+  if (!q.data) return <Note>Loading…</Note>;
+  const project = q.data;
+  return (
+    <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
+      <ProjectHeader project={project} />
+      <nav
+        aria-label="Project sections"
+        className="-mx-6 flex gap-1 overflow-x-auto border-b border-bd px-6 max-md:-mx-3 max-md:px-3"
+      >
+        {PROJECT_TABS.map((t) => (
+          <NavLink
+            key={t.path}
+            to={`/projects/${encodeURIComponent(project.slug)}/${t.path}`}
+            aria-current={t === tab ? 'page' : undefined}
+            className={`relative shrink-0 px-3 py-2.5 text-[13px] whitespace-nowrap ${
+              t === tab ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'
+            }`}
+          >
+            {t.label}
+            {t === tab && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded bg-ac" aria-hidden="true" />}
+          </NavLink>
+        ))}
+      </nav>
+      <EmptyState title={tab.label}>
+        {tab.what} <span className="text-tx3">{`(coming with task ${tab.task})`}</span>
+      </EmptyState>
+    </div>
+  );
+}
+
+function ProjectHeader({ project }: { project: Project }) {
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const [editing, setEditing] = useState(false);
+  const refresh = (p: Project) => {
+    client.setQueryData(projectKey(p.slug), p);
+    void client.invalidateQueries({ queryKey: PROJECTS_KEY });
+  };
+  const pause = useMutation({
+    mutationFn: () =>
+      project.status === 'paused'
+        ? api.ops.resumeProject({ params: { id: project.id } })
+        : api.ops.pauseProject({ params: { id: project.id } }),
+    onSuccess: refresh,
+  });
+  const run = useMutation({
+    mutationFn: (mode: 'dev' | 'test' | 'merge' | null) =>
+      api.ops.startRun({ params: { id: project.id }, body: mode ? { mode } : {} }),
+    onSuccess: (r) => {
+      void client.invalidateQueries({ queryKey: ['runs'] });
+      void navigate(`/projects/${encodeURIComponent(project.slug)}/runs/${r.id}`);
+    },
+  });
+  const error = pause.error ?? run.error;
+  return (
+    <header className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {editing ? (
+          <RenameForm project={project} onDone={() => setEditing(false)} onSaved={refresh} />
+        ) : (
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h1 className="min-w-0 text-[20px] leading-7 font-[650] break-words">{project.name}</h1>
+            <button
+              type="button"
+              aria-label="Rename project"
+              onClick={() => setEditing(true)}
+              className="flex size-8 shrink-0 items-center justify-center rounded-md text-tx3 hover:bg-s2 hover:text-tx"
+            >
+              <Pencil size={14} />
+            </button>
+          </div>
+        )}
+        <StatusPill status={project.status} />
+        <span className="font-mono text-[12px] text-tx3">{project.slug}</span>
+        <div className="ml-auto flex items-center gap-2 max-md:ml-0 max-md:w-full">
+          {(project.status === 'active' || project.status === 'paused') && (
+            <button
+              type="button"
+              onClick={() => pause.mutate()}
+              disabled={pause.isPending}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 disabled:opacity-50 max-md:flex-1 max-md:justify-center"
+            >
+              {project.status === 'paused' ? <Play size={14} /> : <Pause size={14} />}
+              {project.status === 'paused' ? 'Resume' : 'Pause'}
+            </button>
+          )}
+          <RunNowButton disabled={project.status !== 'active' || run.isPending} onRun={(m) => run.mutate(m)} />
+        </div>
+      </div>
+      {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
+    </header>
+  );
+}
+
+function RenameForm({
+  project,
+  onDone,
+  onSaved,
+}: {
+  project: Project;
+  onDone: () => void;
+  onSaved: (p: Project) => void;
+}) {
+  const [name, setName] = useState(project.name);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => input.current?.select(), []);
+  const save = useMutation({
+    mutationFn: (n: string) =>
+      api.ops.updateProject({ params: { id: project.id }, body: { name: n } }, { ifVersion: project.version }),
+    onSuccess: (p) => {
+      onSaved(p);
+      onDone();
+    },
+  });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const n = name.trim();
+    if (!n || n === project.name) onDone();
+    else save.mutate(n);
+  };
+  return (
+    <form onSubmit={submit} className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+      <label htmlFor="rename-project" className="sr-only">
+        Project name
+      </label>
+      <input
+        id="rename-project"
+        ref={input}
+        value={name}
+        maxLength={200}
+        onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => e.key === 'Escape' && onDone()}
+        className="h-9 min-w-0 flex-1 rounded-md border border-bd bg-bg px-3 text-[15px] font-semibold text-tx"
+      />
+      <button
+        type="submit"
+        disabled={save.isPending}
+        className="h-9 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50"
+      >
+        Save
+      </button>
+      <button type="button" onClick={onDone} className="h-9 rounded-md px-2 text-[13px] text-tx2 hover:bg-s2">
+        Cancel
+      </button>
+      {save.error ? <p className="w-full text-[13px] text-red">{errorMessage(save.error)}</p> : null}
+    </form>
+  );
+}
+
+/** "Run now ▾" split menu (DESIGN §4 SplitButton). */
+function RunNowButton({
+  disabled,
+  onRun,
+}: {
+  disabled: boolean;
+  onRun: (mode: 'dev' | 'test' | 'merge' | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !box.current?.contains(e.target as globalThis.Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  return (
+    <div ref={box} className="relative max-md:flex-1">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50"
+      >
+        <Play size={14} /> Run now <ChevronDown size={14} />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl max-md:left-0 max-md:w-full"
+        >
+          {RUN_MODES.map((m) => (
+            <button
+              key={m.label}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onRun(m.mode);
+              }}
+              className="flex w-full flex-col px-3 py-2 text-left hover:bg-s2"
+            >
+              <span className="text-[13px] font-semibold">{m.label}</span>
+              <span className="text-[12px] text-tx3">{m.hint}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
