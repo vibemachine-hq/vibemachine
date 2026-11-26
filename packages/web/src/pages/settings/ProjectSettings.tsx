@@ -18,6 +18,9 @@ import { Card, CardHeader, EmptyState, Note, StatusPill } from '../../ui/kit.js'
 import { Button, Dialog } from '../controls.js';
 import { ProjectMcp } from '../mcp/ProjectMcp.js';
 
+/** `mcp.<mode>` lists are edited in the MCP matrix (task 138), not in Other. */
+const MATRIX_PREFIXES = ['mcp'];
+
 export const projectConfigKey = (projectId: string) => ['config', 'project', projectId] as const;
 
 const PLACEHOLDERS = [
@@ -64,8 +67,12 @@ export function ProjectSettings({ project }: { project: Project }) {
   const rows = rowsOf(doc.data);
   const counts = new Map<string, number>();
   for (const s of PROJECT_CONFIG_SECTIONS) {
-    counts.set(s.key, sectionRows(rows, s, PROJECT_CONFIG_SECTIONS).filter((r) => r.source === 'project').length);
+    counts.set(
+      s.key,
+      sectionRows(rows, s, PROJECT_CONFIG_SECTIONS, MATRIX_PREFIXES).filter((r) => r.source === 'project').length,
+    );
   }
+  counts.set('mcp', rows.filter((r) => r.path.startsWith('mcp.') && r.source === 'project').length);
   const cfgSection = PROJECT_CONFIG_SECTIONS.find((s) => s.key === section);
   const placeholder = PLACEHOLDERS.find((p) => p.key === section);
 
@@ -93,7 +100,7 @@ export function ProjectSettings({ project }: { project: Project }) {
             <ConfigSectionPanel
               title={cfgSection.label}
               hint="Project overrides win over global"
-              rows={sectionRows(rows, cfgSection, PROJECT_CONFIG_SECTIONS)}
+              rows={sectionRows(rows, cfgSection, PROJECT_CONFIG_SECTIONS, MATRIX_PREFIXES)}
               allRows={rows}
               layer="project"
               editing={editing}

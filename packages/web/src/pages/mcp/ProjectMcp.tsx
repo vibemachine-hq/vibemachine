@@ -59,12 +59,12 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
         <Note tone={catalog.error ? 'red' : 'tx3'}>{catalog.error ? errorMessage(catalog.error) : 'Loading…'}</Note>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[480px] text-[13px]" aria-label="MCP servers per mode">
+          <table className="w-full text-[13px]" aria-label="MCP servers per mode">
             <thead>
               <tr className="border-b border-bd text-left text-[12px] text-tx3">
                 <th className="px-4 py-2 font-normal">Server</th>
                 {WORK_MODES.map((m) => (
-                  <th key={m} className="w-24 px-2 py-2 text-center font-normal">
+                  <th key={m} className="w-24 px-2 py-2 text-center font-normal max-md:w-14 max-md:px-0">
                     <span className="flex flex-col items-center gap-0.5">
                       <span className="font-semibold text-tx">{m}</span>
                       <span className="text-[11px]">{lists[m].own ? 'project' : 'global'}</span>
@@ -78,7 +78,7 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
                 const kind = mcpKind(s);
                 return (
                   <tr key={s.name} className={s.enabled ? '' : 'text-tx3'}>
-                    <td className="px-4 py-1.5">
+                    <td className="px-4 py-1.5 max-md:pr-1">
                       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                         <span className="font-mono">{s.name}</span>
                         <Pill tone={kind.tone}>{kind.label}</Pill>

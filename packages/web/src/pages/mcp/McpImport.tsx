@@ -7,7 +7,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { McpImportResult } from '@vibem/shared';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, Pill } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { Button } from '../controls.js';
 import { MCP_KEY } from './model.js';
@@ -104,7 +104,7 @@ export function McpImport({ onClose }: { onClose: () => void }) {
         {r ? (
           <div className="flex flex-col gap-2 text-[13px]" aria-label="Import preview">
             {!r.dry_run ? (
-              <Note tone="green">{`Imported: ${r.created.join(', ') || 'nothing'}`}</Note>
+              <p className="text-green">{`Imported: ${r.created.join(', ') || 'nothing'}`}</p>
             ) : (
               <p className="text-tx2">{`${r.format === 'claude' ? 'Claude' : 'Codex'} config · ${r.servers.length} server(s)`}</p>
             )}
@@ -122,13 +122,13 @@ export function McpImport({ onClose }: { onClose: () => void }) {
               ))}
             </ul>
             {r.secrets.length ? (
-              <Note tone="yellow">
+              <p className="text-yellow [overflow-wrap:anywhere]">
                 {`Secrets found — ${r.dry_run ? 'they will move' : 'moved'} to the vault: `}
                 {r.secrets.map((x) => `${x.server}.${x.field} → ${x.secret}`).join(', ')}
-              </Note>
+              </p>
             ) : null}
             {r.skipped.length ? (
-              <Note>{`Skipped: ${r.skipped.map((x) => `${x.name} (${x.reason})`).join(', ')}`}</Note>
+              <p className="text-tx3">{`Skipped: ${r.skipped.map((x) => `${x.name} (${x.reason})`).join(', ')}`}</p>
             ) : null}
           </div>
         ) : null}

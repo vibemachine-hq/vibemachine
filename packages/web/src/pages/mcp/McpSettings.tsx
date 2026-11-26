@@ -63,7 +63,7 @@ export function McpSettings() {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1 text-[13px] text-tx2">
+        <p className="min-w-0 flex-1 text-[13px] text-tx2 max-md:basis-full">
           Servers runs and controllers can use. Projects switch them per mode; every enabled server adds its tool
           schemas to each session.
         </p>
@@ -91,93 +91,111 @@ export function McpSettings() {
         ) : servers.length === 0 ? (
           <EmptyState title="No MCP servers">Add one or import a Claude / Codex config.</EmptyState>
         ) : (
-          <ul className="divide-y divide-bd" aria-label="MCP servers">
-            {servers.map((s, i) => {
-              const kind = mcpKind(s);
-              const sum = checkSummary(checks[i]?.data?.checks, s.tool_allowlist);
-              return (
-                <li
-                  key={s.name}
-                  className={`flex min-w-0 items-center gap-3 px-4 py-2.5 max-md:flex-wrap ${s.enabled ? '' : 'opacity-60'}`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setEditing(s)}
-                    className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left max-md:basis-full"
-                    aria-label={`Edit ${s.name}`}
+          <>
+            <div
+              aria-hidden="true"
+              className="flex items-center gap-3 border-b border-bd px-4 py-1.5 text-[11px] text-tx3 max-md:hidden"
+            >
+              <span className="flex-1">Server</span>
+              <span className="shrink-0">Nodes</span>
+              <span className="w-16 shrink-0 text-right">Tools</span>
+              <span className="w-14 shrink-0 text-right">Tokens</span>
+              <span className="w-28 shrink-0 text-right">Default modes</span>
+              <span className="w-[34px] shrink-0 text-right">On</span>
+            </div>
+            <ul className="divide-y divide-bd" aria-label="MCP servers">
+              {servers.map((s, i) => {
+                const kind = mcpKind(s);
+                const sum = checkSummary(checks[i]?.data?.checks, s.tool_allowlist);
+                return (
+                  <li
+                    key={s.name}
+                    className={`flex min-w-0 items-center gap-3 px-4 py-2.5 max-md:flex-wrap ${s.enabled ? '' : 'opacity-60'}`}
                   >
-                    <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <span className="truncate font-mono text-[13px] font-semibold hover:underline">{s.name}</span>
-                      <Pill tone={kind.tone}>{kind.label}</Pill>
-                      {s.scope === 'project' ? (
-                        <Pill tone="blue" mono>
-                          {slugOf.get(s.project_id ?? '') ?? 'project'}
+                    <button
+                      type="button"
+                      onClick={() => setEditing(s)}
+                      className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left max-md:basis-full"
+                      aria-label={`Edit ${s.name}`}
+                    >
+                      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span className="truncate font-mono text-[13px] font-semibold hover:underline">{s.name}</span>
+                        <Pill tone={kind.tone}>{kind.label}</Pill>
+                        {s.scope === 'project' ? (
+                          <Pill tone="blue" mono>
+                            {slugOf.get(s.project_id ?? '') ?? 'project'}
+                          </Pill>
+                        ) : null}
+                        <Pill tone="tx3" mono>
+                          {s.transport}
                         </Pill>
+                      </span>
+                      {s.description ? (
+                        <span className="line-clamp-1 text-[12px] text-tx3">{s.description}</span>
                       ) : null}
-                      <Pill tone="tx3" mono>
-                        {s.transport}
-                      </Pill>
+                    </button>
+                    <span
+                      className="flex shrink-0 items-center gap-1 text-[12px]"
+                      title={
+                        sum.latest
+                          ? `${sum.ok} node(s) ok, ${sum.failed} failed${sum.latest.error ? ` — ${sum.latest.error}` : ''}`
+                          : 'not checked yet'
+                      }
+                    >
+                      {sum.ok + sum.failed === 0 ? (
+                        <span className="text-tx3">unchecked</span>
+                      ) : (
+                        <>
+                          {sum.ok ? (
+                            <span className="inline-flex items-center gap-0.5 text-green">
+                              <Check size={12} aria-hidden="true" />
+                              {sum.ok}
+                            </span>
+                          ) : null}
+                          {sum.failed ? (
+                            <span className="inline-flex items-center gap-0.5 text-red">
+                              <X size={12} aria-hidden="true" />
+                              {sum.failed}
+                            </span>
+                          ) : null}
+                        </>
+                      )}
                     </span>
-                    {s.description ? <span className="line-clamp-1 text-[12px] text-tx3">{s.description}</span> : null}
-                  </button>
-                  <span
-                    className="flex shrink-0 items-center gap-1 text-[12px]"
-                    title={
-                      sum.latest
-                        ? `${sum.ok} node(s) ok, ${sum.failed} failed${sum.latest.error ? ` — ${sum.latest.error}` : ''}`
-                        : 'not checked yet'
-                    }
-                  >
-                    {sum.ok + sum.failed === 0 ? (
-                      <span className="text-tx3">unchecked</span>
-                    ) : (
-                      <>
-                        {sum.ok ? (
-                          <span className="inline-flex items-center gap-0.5 text-green">
-                            <Check size={12} aria-hidden="true" />
-                            {sum.ok}
-                          </span>
-                        ) : null}
-                        {sum.failed ? (
-                          <span className="inline-flex items-center gap-0.5 text-red">
-                            <X size={12} aria-hidden="true" />
-                            {sum.failed}
-                          </span>
-                        ) : null}
-                      </>
-                    )}
-                  </span>
-                  <span className="w-16 shrink-0 text-right font-mono text-[12px] text-tx2" title="Tools exposed">
-                    {sum.tools === null ? '–' : `${sum.tools} tools`}
-                  </span>
-                  <span
-                    className="w-14 shrink-0 text-right font-mono text-[12px]"
-                    style={sum.tokens !== null ? { color: toneVar(tokenTone(sum.tokens)) } : undefined}
-                    title="Estimated tokens the tool schemas add to every session"
-                  >
-                    {sum.tokens === null ? '–' : `~${tokensShort(sum.tokens)}`}
-                  </span>
-                  <span className="flex w-28 shrink-0 flex-wrap justify-end gap-1 max-md:w-auto" title="Default modes">
-                    {s.default_modes.length ? (
-                      s.default_modes.map((m) => (
-                        <Pill key={m} tone={m === 'dev' ? 'blue' : m === 'test' ? 'yellow' : 'teal'}>
-                          {m}
-                        </Pill>
-                      ))
-                    ) : (
-                      <span className="text-[12px] text-tx3">no modes</span>
-                    )}
-                  </span>
-                  <Toggle
-                    on={s.enabled}
-                    label={`${s.enabled ? 'Disable' : 'Enable'} ${s.name}`}
-                    disabled={toggle.isPending}
-                    onChange={() => toggle.mutate(s)}
-                  />
-                </li>
-              );
-            })}
-          </ul>
+                    <span className="w-16 shrink-0 text-right font-mono text-[12px] text-tx2" title="Tools exposed">
+                      {sum.tools === null ? '–' : `${sum.tools} tools`}
+                    </span>
+                    <span
+                      className="w-14 shrink-0 text-right font-mono text-[12px]"
+                      style={sum.tokens !== null ? { color: toneVar(tokenTone(sum.tokens)) } : undefined}
+                      title="Estimated tokens the tool schemas add to every session"
+                    >
+                      {sum.tokens === null ? '–' : `~${tokensShort(sum.tokens)}`}
+                    </span>
+                    <span
+                      className="flex w-28 shrink-0 flex-wrap justify-end gap-1 max-md:w-auto"
+                      title="Default modes"
+                    >
+                      {s.default_modes.length ? (
+                        s.default_modes.map((m) => (
+                          <Pill key={m} tone={m === 'dev' ? 'blue' : m === 'test' ? 'yellow' : 'teal'}>
+                            {m}
+                          </Pill>
+                        ))
+                      ) : (
+                        <span className="text-[12px] text-tx3">no modes</span>
+                      )}
+                    </span>
+                    <Toggle
+                      on={s.enabled}
+                      label={`${s.enabled ? 'Disable' : 'Enable'} ${s.name}`}
+                      disabled={toggle.isPending}
+                      onChange={() => toggle.mutate(s)}
+                    />
+                  </li>
+                );
+              })}
+            </ul>
+          </>
         )}
         {toggle.error ? <p className="px-4 pb-3 text-[13px] text-red">{errorMessage(toggle.error)}</p> : null}
       </Card>

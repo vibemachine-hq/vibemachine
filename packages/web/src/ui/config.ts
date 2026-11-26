@@ -73,9 +73,11 @@ export function sectionRows(
   rows: readonly ConfigRow[],
   section: ConfigSection,
   all: readonly ConfigSection[],
+  /** Prefixes a dedicated editor owns (e.g. the project MCP matrix): never in the catch-all section. */
+  elsewhere: readonly string[] = [],
 ): ConfigRow[] {
   if (section.prefixes) return rows.filter((r) => section.prefixes!.some((p) => under(r.path, p)));
-  const claimed = all.flatMap((s) => s.prefixes ?? []);
+  const claimed = [...all.flatMap((s) => s.prefixes ?? []), ...elsewhere];
   return rows.filter((r) => !claimed.some((p) => under(r.path, p)));
 }
 
