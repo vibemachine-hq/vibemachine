@@ -448,6 +448,7 @@ mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
+controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null }   # danger switches (decision 51, task 319): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
 schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00" }   # timezone: IANA (e.g. "Europe/Lisbon"), null = master host
 inbox: {                                      # §17.24 auto-resolve: minutes until the default applies; null = never

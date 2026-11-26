@@ -368,6 +368,18 @@ function build() {
       urgent_bypass_quiet: z.boolean(),
       digest: z.string().regex(HHMM, 'expected HH:MM').nullable(),
     }),
+    /**
+     * Danger switches (decision 51, task 319): owner-only, default off. While on (and not past `*_until`),
+     * controllers may answer approvals / change the security keys. Only `POST /config/danger` (owner password)
+     * turns them on; a config patch may only turn them off.
+     */
+    controllers: obj({
+      allow_approvals: z.boolean(),
+      /** Auto-revert time (ISO); null = until the owner turns it off. */
+      allow_approvals_until: z.iso.datetime({ offset: true }).nullable(),
+      allow_security_changes: z.boolean(),
+      allow_security_changes_until: z.iso.datetime({ offset: true }).nullable(),
+    }),
     cluster: obj({
       max_parallel_runs: z.number().int().positive(),
       slice_hours: z.number().positive(),
@@ -583,6 +595,12 @@ export const DEFAULT_CONFIG: Config = {
     pause_in_quiet_hours: false,
   },
   notifications: { channels: ['webpush'], urgent_bypass_quiet: true, digest: '08:30' },
+  controllers: {
+    allow_approvals: false,
+    allow_approvals_until: null,
+    allow_security_changes: false,
+    allow_security_changes_until: null,
+  },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' },
   guards: {
     run: {

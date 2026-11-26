@@ -18,6 +18,10 @@ export function registerConfigRoutes(api: FastifyInstance, deps: RegisterDeps, c
   registerRoute(api, routes.patchConfig, deps, ({ body, principal, ifMatch }) =>
     config.patchGlobal(body, actorOf(principal), ifMatch, {}, writer(principal)),
   );
+  registerRoute(api, routes.getDangerSwitches, deps, () => config.dangerState());
+  registerRoute(api, routes.setDangerSwitch, deps, ({ body, principal, request }) =>
+    config.setDanger(body, actorOf(principal), request.ip),
+  );
   registerRoute(api, routes.getProjectConfig, deps, ({ params, query }) => config.project(project(params.id), query));
   registerRoute(api, routes.patchProjectConfig, deps, ({ params, body, principal, ifMatch }) =>
     config.patchProject(project(params.id), body, actorOf(principal), ifMatch, {}, writer(principal)),

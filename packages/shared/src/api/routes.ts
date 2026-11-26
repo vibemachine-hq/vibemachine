@@ -45,7 +45,13 @@ import {
   ProjectState,
   ProjectStatePut,
 } from '../schemas/memory.js';
-import { ConfigDocument, ConfigGetQuery, ConfigPatch } from '../schemas/config-doc.js';
+import {
+  ConfigDocument,
+  ConfigGetQuery,
+  ConfigPatch,
+  DangerState,
+  DangerSwitchRequest,
+} from '../schemas/config-doc.js';
 import { GcRequest, Job, JobAccepted, JobListQuery, JobLogLine, JobLogQuery, PruneRequest } from '../schemas/job.js';
 import { MilestoneCheck, MilestoneCreate, MilestonePatch, MilestoneView } from '../schemas/milestone.js';
 import {
@@ -1293,6 +1299,26 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     body: ConfigPatch,
     response: ConfigDocument,
+  },
+
+  getDangerSwitches: {
+    method: 'GET',
+    path: '/config/danger',
+    summary: 'Danger switches that are on right now (controllers may approve / change security settings; task 319)',
+    tags: ['config'],
+    scopes: [O, CG, C],
+    response: DangerState,
+  },
+  setDangerSwitch: {
+    method: 'POST',
+    path: '/config/danger',
+    summary:
+      'Turn a danger switch on (owner password, auto-revert, default 60 min) or off, globally or for a project ' +
+      '(owner only; decision 51)',
+    tags: ['config'],
+    scopes: [O],
+    body: DangerSwitchRequest,
+    response: DangerState,
   },
 
   // ── Jobs (SPEC §17.20) ────────────────────────────────────────────────────

@@ -10,6 +10,7 @@ import {
   DEFAULT_CONFIG,
   ownerTimeZone,
   resolveConfig,
+  dangerActive,
   type Config,
   type InboxAnswer,
   type InboxAnswerRequest,
@@ -276,7 +277,12 @@ export class InboxService {
     const text = input.text?.trim() ? input.text : null;
     // Approvals of gated actions (package_install, deploy, …) are the owner's (SPEC §5 gates, task 306): a controller
     // may discuss them (`inbox say`) but its answer would grant what the gate reserves for the owner.
-    if (item.type === 'approval' && who.kind !== 'owner') {
+    // The owner's danger switch `controllers.allow_approvals` (decision 51) lets controllers answer them too.
+    if (
+      item.type === 'approval' &&
+      who.kind !== 'owner' &&
+      !(who.kind === 'controller' && dangerActive(this.config(item.project_id), 'allow_approvals', this.now()))
+    ) {
       throw new HttpError(403, 'forbidden', `only the owner can answer an approval (gate ${item.gate ?? 'none'})`);
     }
     const answer = { option: input.option ?? null, text, by: who.actor, at: this.iso() };

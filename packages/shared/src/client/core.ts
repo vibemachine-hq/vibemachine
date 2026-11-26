@@ -181,8 +181,7 @@ export function createClientCore(options: ClientOptions, validate?: ResponseVali
     const token = typeof options.token === 'function' ? options.token() : options.token;
     if (token) headers.authorization = `Bearer ${token}`;
     if (reqOptions.ifVersion !== undefined) headers['if-match'] = `"${reqOptions.ifVersion}"`;
-    const idemKey =
-      reqOptions.idempotencyKey ?? (options.idempotencyKeys === 'auto' ? randomUuid() : undefined);
+    const idemKey = reqOptions.idempotencyKey ?? (options.idempotencyKeys === 'auto' ? randomUuid() : undefined);
     if (route.method === 'POST' && idemKey !== undefined) headers['idempotency-key'] = idemKey;
     const init: FetchInit = { method: route.method, headers };
     if (route.body && input.body !== undefined) {

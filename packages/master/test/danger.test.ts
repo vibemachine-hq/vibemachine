@@ -1,0 +1,201 @@
+// Danger switches (decision 51, task 319): owner-only toggles that let controllers answer approvals / change the
+// security keys; on only with the owner password, auto-revert, audited, visible as banner state.
+import type { ActivityEntry, DangerState, InboxItem, Project, SECURITY_CONFIG_PATHS } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { ConfigService } from '../src/config/index.js';
+import { AuthService, type PasswordHasher } from '../src/auth/index.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { memoryDb } from './db.js';
+
+const fakeHasher: PasswordHasher = {
+  hash: async (p) => `fake:${p}`,
+  verify: async (h, p) => h === `fake:${p}`,
+};
+const PASSWORD = 'owner-password-1';
+
+let mdb: MasterDatabase;
+let app: FastifyInstance;
+let owner: string;
+let ctl: string;
+let globalCtl: string;
+let runSecret: string;
+let project: Project;
+let nowMs: number;
+
+beforeEach(async () => {
+  nowMs = Date.parse('2026-11-26T12:00:00.000Z');
+  mdb = memoryDb();
+  mdb.repos.owner.initialize(`fake:${PASSWORD}`);
+  const tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
+  ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+  globalCtl = tokens.create({ scope: 'controller:global' }).secret;
+  const run = mdb.repos.runs.create({
+    project_id: project.id,
+    mode: 'dev',
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: 'running',
+  });
+  runSecret = tokens.create({ scope: `run:${run.id}` }).secret;
+  const env = loadEnv({ VIBEM_ROLE: 'master' });
+  app = await buildApp({
+    env,
+    logger: pino({ level: 'silent' }),
+    db: mdb,
+    tokens,
+    auth: new AuthService({ repos: mdb.repos, hasher: fakeHasher, trustedCidrs: env.trustedCidrs }),
+    git: new FakeGitProvider(),
+    now: () => nowMs,
+  });
+});
+afterEach(async () => {
+  await app.close();
+  mdb.close();
+});
+
+async function call<T>(method: 'GET' | 'PATCH' | 'POST', url: string, payload?: object, bearer = owner) {
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers: { authorization: `Bearer ${bearer}` },
+    ...(payload ? { payload } : {}),
+  });
+  return { status: res.statusCode, body: res.json() as T };
+}
+
+const danger = (body: object, bearer = owner) => call<DangerState>('POST', '/config/danger', body, bearer);
+
+const approval = async () =>
+  (
+    await call<InboxItem>(
+      'POST',
+      '/inbox',
+      {
+        type: 'approval',
+        gate: 'deploy',
+        title: 'Deploy v1.2',
+        options: [
+          { key: 'approve', label: 'Approve' },
+          { key: 'reject', label: 'Reject' },
+        ],
+      },
+      runSecret,
+    )
+  ).body;
+
+/** A valid value per security key (changes the default). */
+const SECURITY_PATCH: Record<(typeof SECURITY_CONFIG_PATHS)[number], object> = {
+  gates: { gates: ['deploy'] },
+  gate_hooks: { gate_hooks: { deploy: { webhook: 'http://127.0.0.1:3109/hook' } } },
+  'packages.agent_policy': { packages: { agent_policy: 'allow' } },
+  network: { network: { dev: { policy: 'none' } } },
+  run_as: { run_as: { dev: 'root' } },
+  docker_in_run: { docker_in_run: { enabled: true } },
+};
+
+describe('danger switches (task 319)', () => {
+  it('off by default: controllers get 403 for approvals and every security key', async () => {
+    expect((await call<DangerState>('GET', '/config/danger')).body.active).toEqual([]);
+    const item = await approval();
+    expect((await call('POST', `/inbox/${item.id}/answer`, { option: 'approve' }, ctl)).status).toBe(403);
+    for (const [key, patch] of Object.entries(SECURITY_PATCH)) {
+      const res = await call('PATCH', '/projects/shop/config', patch, ctl);
+      expect([key, res.status]).toEqual([key, 403]);
+      expect([key, (await call('PATCH', '/config', patch, globalCtl)).status]).toEqual([key, 403]);
+    }
+  });
+
+  it('allow_approvals: password required; then the controller answers; audited; banner state', async () => {
+    expect((await danger({ switch: 'allow_approvals', on: true })).status).toBe(400);
+    expect((await danger({ switch: 'allow_approvals', on: true, password: 'wrong' })).status).toBe(401);
+    const on = await danger({ switch: 'allow_approvals', on: true, password: PASSWORD, project: 'shop' });
+    expect(on.status).toBe(200);
+    expect(on.body.active).toEqual([
+      expect.objectContaining({
+        switch: 'allow_approvals',
+        layer: 'project',
+        project_id: project.id,
+        until: '2026-11-26T13:00:00.000Z',
+        banner: 'Controllers can approve gated actions (Shop)',
+      }),
+    ]);
+    expect(on.body.warning).toMatch(/prompt-injected/);
+    const item = await approval();
+    expect((await call('POST', `/inbox/${item.id}/answer`, { option: 'approve' }, ctl)).status).toBe(200);
+    // Runs never answer approvals, switch or not.
+    const other = await approval();
+    expect((await call('POST', `/inbox/${other.id}/answer`, { option: 'approve' }, runSecret)).status).toBe(403);
+    const activity = await call<{ items: ActivityEntry[] }>('GET', '/activity?limit=50');
+    expect(JSON.stringify(activity.body)).toContain('DANGER ON (project Shop)');
+  });
+
+  it('allow_security_changes opens every security key to controllers of that layer only', async () => {
+    await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD, project: 'shop' });
+    for (const [key, patch] of Object.entries(SECURITY_PATCH)) {
+      expect([key, (await call('PATCH', '/projects/shop/config', patch, ctl)).status]).toEqual([key, 200]);
+      // The project switch does not open the global layer.
+      expect([key, (await call('PATCH', '/config', patch, globalCtl)).status]).toEqual([key, 403]);
+    }
+  });
+
+  it('auto-reverts after the timer (lazy check and sweep); null = until turned off', async () => {
+    await danger({ switch: 'allow_approvals', on: true, password: PASSWORD, revert_after_minutes: 5 });
+    nowMs += 6 * 60_000;
+    expect((await call<DangerState>('GET', '/config/danger')).body.active).toEqual([]);
+    const item = await approval();
+    expect((await call('POST', `/inbox/${item.id}/answer`, { option: 'approve' }, ctl)).status).toBe(403);
+    // A switch past its time is still stored until the sweep turns it off (audited as auto-reverted).
+    const stored = await call<{ data: { controllers?: object } }>('GET', '/config');
+    expect(stored.body.data.controllers).toMatchObject({ allow_approvals: true });
+
+    await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD, revert_after_minutes: null });
+    nowMs += 30 * 24 * 60 * 60_000;
+    expect((await call<DangerState>('GET', '/config/danger')).body.active).toEqual([
+      expect.objectContaining({ switch: 'allow_security_changes', layer: 'global', until: null }),
+    ]);
+    expect((await danger({ switch: 'allow_security_changes', on: false })).body.active).toEqual([]);
+  });
+
+  it('only the owner changes the switches: never controllers or runs, not even with the switch on', async () => {
+    await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD });
+    expect((await danger({ switch: 'allow_approvals', on: false }, globalCtl)).status).toBe(403);
+    expect((await danger({ switch: 'allow_approvals', on: false }, runSecret)).status).toBe(403);
+    expect((await call('PATCH', '/config', { controllers: { allow_approvals: true } }, globalCtl)).status).toBe(403);
+    expect(
+      (await call('PATCH', '/projects/shop/config', { controllers: { allow_security_changes: false } }, ctl)).status,
+    ).toBe(403);
+    // A plain owner patch may turn a switch off, never on (that needs the password).
+    expect((await call('PATCH', '/config', { controllers: { allow_approvals: true } })).status).toBe(403);
+    expect(
+      (
+        await call('PATCH', '/config', {
+          controllers: { allow_security_changes: null, allow_security_changes_until: null },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await call<DangerState>('GET', '/config/danger')).body.active).toEqual([]);
+  });
+
+  it('the sweep turns expired switches off and audits the auto-revert', async () => {
+    await danger({ switch: 'allow_approvals', on: true, password: PASSWORD, project: 'shop', revert_after_minutes: 1 });
+    await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD, revert_after_minutes: 120 });
+    const svc = new ConfigService({ db: mdb, now: () => nowMs });
+    expect(svc.revertExpiredDanger()).toBe(0);
+    nowMs += 2 * 60_000;
+    expect(svc.revertExpiredDanger()).toBe(1);
+    expect(mdb.repos.projects.get(project.id)?.config_overrides).toEqual({});
+    expect(svc.dangerState().active.map((a) => a.switch)).toEqual(['allow_security_changes']);
+    nowMs += 3 * 60 * 60_000;
+    expect(svc.revertExpiredDanger()).toBe(1);
+    expect((await call<{ data: object }>('GET', '/config')).body.data).toEqual({});
+  });
+});

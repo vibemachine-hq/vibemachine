@@ -1,6 +1,7 @@
 /** Config API documents (SPEC §5, API.md "Projects" / "Global"): one override layer plus the effective config. */
 import { z } from 'zod';
 import { CONFIG_LAYERS } from '../config/merge.js';
+import { DANGER_SWITCHES } from '../config/danger.js';
 import { JsonObject, QueryFlag, Timestamp, Ulid } from './common.js';
 import { named } from './registry.js';
 
@@ -42,3 +43,46 @@ export const ConfigGetQuery = z.object({ effective: QueryFlag.optional(), explai
  */
 export const ConfigPatch = named('ConfigPatch', JsonObject.clone());
 export type ConfigPatch = z.infer<typeof ConfigPatch>;
+
+/**
+ * `POST /config/danger` (decision 51, task 319): turns a danger switch on (owner password required) or off, in the
+ * global layer or a project's. `revert_after_minutes` (default 60) sets the auto-revert; null = until turned off.
+ */
+export const DangerSwitchRequest = named(
+  'DangerSwitchRequest',
+  z.object({
+    switch: z.enum(DANGER_SWITCHES),
+    on: z.boolean(),
+    /** Project id or slug; absent = the global layer. */
+    project: z.string().min(1).max(200).optional(),
+    /** Required to turn a switch on (re-entered owner password). */
+    password: z.string().min(1).max(1024).optional(),
+    revert_after_minutes: z
+      .int()
+      .min(1)
+      .max(7 * 24 * 60)
+      .nullable()
+      .optional(),
+  }),
+);
+export type DangerSwitchRequest = z.infer<typeof DangerSwitchRequest>;
+
+/** Every danger switch that is on right now (UI banner; `GET /config/danger`). */
+export const DangerState = named(
+  'DangerState',
+  z.object({
+    active: z.array(
+      z.object({
+        switch: z.enum(DANGER_SWITCHES),
+        layer: z.enum(['global', 'project']),
+        project_id: Ulid.nullable(),
+        project_name: z.string().nullable(),
+        /** Auto-revert time; null = until the owner turns it off. */
+        until: z.string().nullable(),
+        banner: z.string(),
+      }),
+    ),
+    warning: z.string(),
+  }),
+);
+export type DangerState = z.infer<typeof DangerState>;

@@ -358,6 +358,31 @@ export async function buildApp({
       app.addHook('onClose', async () => void off());
     }
   }
+  // Config (SPEC §5) with the danger switches of decision 51: password re-entry and an auto-revert sweep (task 319).
+  const configService = db
+    ? new ConfigService({
+        db,
+        now,
+        ...(bus ? { events: bus } : {}),
+        ...(authService
+          ? { verifyOwnerPassword: (pw: string, ip?: string) => authService.verifyPassword(pw, ip) }
+          : {}),
+      })
+    : undefined;
+  if (configService) {
+    let dangerTimer: NodeJS.Timeout | undefined;
+    app.addHook('onReady', async () => {
+      dangerTimer = setInterval(() => {
+        try {
+          configService.revertExpiredDanger();
+        } catch (err) {
+          app.log.warn({ err }, 'danger switch auto-revert failed');
+        }
+      }, 30_000);
+      dangerTimer.unref();
+    });
+    app.addHook('onClose', async () => clearInterval(dangerTimer));
+  }
   app.addHook('onReady', async () => inboxService?.start());
   app.addHook('onClose', async () => inboxService?.stop());
   // Node registry: unreachable sweep on ready; node sockets closed on shutdown so nodes reconnect (SPEC §3.3).
@@ -751,11 +776,7 @@ export async function buildApp({
           ? {
               resolve: (choice: string | readonly string[] | undefined) =>
                 preinstallList(choice ?? env.setupTools ?? 'recommended'),
-              apply: (list: string[]) =>
-                new ConfigService({ db, ...(bus ? { events: bus } : {}) }).patchGlobal(
-                  { tools: { preinstall: list } },
-                  'owner',
-                ),
+              apply: (list: string[]) => configService!.patchGlobal({ tools: { preinstall: list } }, 'owner'),
             }
           : undefined;
         await registerAuth(api, authService, tokenService, browser, setupTools);
@@ -771,7 +792,7 @@ export async function buildApp({
           ...(bus ? { events: bus } : {}),
         });
         registerRepoRoutes(api, { repos: db.repos }, repoService);
-        registerConfigRoutes(api, { repos: db.repos }, new ConfigService({ db, ...(bus ? { events: bus } : {}) }));
+        if (configService) registerConfigRoutes(api, { repos: db.repos }, configService);
       }
       if (db) {
         const milestones = new MilestoneService({ db, now, ...(bus ? { events: bus } : {}) });

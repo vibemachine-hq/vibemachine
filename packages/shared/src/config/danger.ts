@@ -1,0 +1,41 @@
+/**
+ * Danger switches (decision 51, task 319): owner-only toggles that let controllers answer approvals of gated actions
+ * (`controllers.allow_approvals`) or change the security keys (`controllers.allow_security_changes`). Default off;
+ * a switch counts only while on and before its `*_until` auto-revert time.
+ */
+import type { Config } from './schema.js';
+
+export const DANGER_SWITCHES = ['allow_approvals', 'allow_security_changes'] as const;
+export type DangerSwitch = (typeof DANGER_SWITCHES)[number];
+
+/** Config keys that only `allow_security_changes` opens to controllers (task 306). */
+export const SECURITY_CONFIG_PATHS = [
+  'gates',
+  'gate_hooks',
+  'packages.agent_policy',
+  'network',
+  'run_as',
+  'docker_in_run',
+] as const;
+
+/** Warning shown wherever a switch is turned on (UI Danger zone, CLI). */
+export const DANGER_WARNING =
+  'Dangerous: a prompt-injected or misbehaving agent could approve deploys, open the network or run as root ' +
+  'without you. Turn on only for a short, supervised session.';
+
+/** Banner text while a switch is on. */
+export const DANGER_BANNER: Record<DangerSwitch, string> = {
+  allow_approvals: 'Controllers can approve gated actions',
+  allow_security_changes: 'Controllers can change security settings',
+};
+
+/** Default auto-revert of a switch turned on (minutes). */
+export const DANGER_DEFAULT_MINUTES = 60;
+
+/** Whether a switch is on in an effective config at `nowMs` (an expired `*_until` counts as off). */
+export function dangerActive(config: Pick<Config, 'controllers'>, sw: DangerSwitch, nowMs: number): boolean {
+  const c = config.controllers;
+  if (!c[sw]) return false;
+  const until = c[`${sw}_until`];
+  return until === null || Date.parse(until) > nowMs;
+}

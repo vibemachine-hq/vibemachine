@@ -1,5 +1,5 @@
 // Project, repo, config, token and secret commands (task 194, API.md "Projects", "Global").
-import type { ConfigDocument, Project, Repo } from '@vibem/shared';
+import type { ConfigDocument, DangerState, Project, Repo } from '@vibem/shared';
 import { overrideAtPath } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
@@ -128,6 +128,27 @@ const configScope = {
   global: { type: 'boolean', description: 'the global layer instead of a project' },
   project: projectOpt,
 } as const;
+
+const DANGER_SWITCH_NAMES = ['allow_approvals', 'allow_security_changes'] as const;
+
+function dangerSwitchArg(ctx: Context): (typeof DANGER_SWITCH_NAMES)[number] {
+  const sw = ctx.arg('switch') as string;
+  const found = DANGER_SWITCH_NAMES.find((n) => n === sw);
+  if (!found) throw new UsageError(`unknown switch ${sw}: ${DANGER_SWITCH_NAMES.join(' | ')}`, ctx.command);
+  return found;
+}
+
+function dangerLines(st: DangerState): string[] {
+  if (st.active.length === 0) return ['no danger switch is on'];
+  return st.active.map((a) =>
+    line(
+      'DANGER',
+      a.switch,
+      a.project_name ? `project ${a.project_name}` : 'global',
+      a.until ? `until ${a.until}` : 'until turned off',
+    ),
+  );
+}
 
 async function patchConfig(ctx: Context, patch: Record<string, unknown>): Promise<void> {
   const doc = ctx.flag('global')
@@ -372,6 +393,69 @@ export const adminCommands: Command[] = [
     options: configScope,
     async run(ctx) {
       await patchConfig(ctx, overrideAtPath(ctx.arg('path') as string, null));
+    },
+  },
+
+  {
+    path: ['config', 'danger'],
+    summary: 'danger switches that are on now (controllers may approve / change security settings)',
+    async run(ctx) {
+      const st = await ctx.call('getDangerSwitches', {});
+      ctx.print(st, () => dangerLines(st));
+    },
+  },
+  {
+    path: ['config', 'danger', 'on'],
+    summary:
+      'turn a danger switch on (allow_approvals | allow_security_changes); owner password on stdin; ' +
+      'auto-reverts after --minutes (default 60) unless --until-off',
+    args: [{ name: 'switch', required: true }],
+    write: true,
+    options: {
+      ...configScope,
+      minutes: { type: 'string', value: '<n>', description: 'auto-revert after n minutes (default 60)' },
+      'until-off': { type: 'boolean', description: 'no auto-revert: stays on until turned off' },
+    },
+    async run(ctx) {
+      const sw = dangerSwitchArg(ctx);
+      const password = (await ctx.io.readStdin()).replace(/\r?\n$/, '');
+      if (!password) {
+        throw new UsageError(
+          'pipe the owner password on stdin: vibem config danger on <switch> < password-file',
+          ctx.command,
+        );
+      }
+      const minutes = ctx.int('minutes', { min: 1, max: 7 * 24 * 60 });
+      if (minutes !== undefined && ctx.flag('until-off')) {
+        throw new UsageError('give either --minutes or --until-off', ctx.command);
+      }
+      const st = await ctx.call('setDangerSwitch', {
+        body: {
+          switch: sw,
+          on: true,
+          password,
+          ...(ctx.flag('global') ? {} : { project: ctx.project() }),
+          ...(ctx.flag('until-off')
+            ? { revert_after_minutes: null }
+            : minutes
+              ? { revert_after_minutes: minutes }
+              : {}),
+        },
+      });
+      ctx.print(st, () => [...dangerLines(st), st.warning]);
+    },
+  },
+  {
+    path: ['config', 'danger', 'off'],
+    summary: 'turn a danger switch off (allow_approvals | allow_security_changes)',
+    args: [{ name: 'switch', required: true }],
+    write: true,
+    options: configScope,
+    async run(ctx) {
+      const st = await ctx.call('setDangerSwitch', {
+        body: { switch: dangerSwitchArg(ctx), on: false, ...(ctx.flag('global') ? {} : { project: ctx.project() }) },
+      });
+      ctx.print(st, () => dangerLines(st));
     },
   },
 

@@ -155,6 +155,28 @@ export class AuthService {
     return this.openSession(client);
   }
 
+  /**
+   * Re-entered owner password for a sensitive action (danger switches, task 319): same rate limit as logins, no
+   * session. 429 while the client is locked out; false for a wrong password.
+   */
+  async verifyPassword(password: string, ip = 'local'): Promise<boolean> {
+    const run = this.queue.then(async () => {
+      const decision = this.limiter.check(ip);
+      if (!decision.allowed) {
+        throw new HttpError(429, 'rate_limited', 'too many wrong passwords; try again later', {
+          retry_after_s: decision.retryAfterS,
+        });
+      }
+      const owner = this.repos.owner.get();
+      const ok = owner ? await this.hasher.verify(owner.password_hash, password) : false;
+      if (ok) this.limiter.succeed(ip);
+      else this.limiter.fail(ip);
+      return ok;
+    });
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
   /** Resolves a cookie secret to a live session (refreshing it), or undefined. */
   resolveSession(secret: string | undefined): SessionRecord | undefined {
     return this.checkSession(secret)?.session;

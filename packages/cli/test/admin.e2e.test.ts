@@ -1,5 +1,6 @@
 // CLI e2e (task 194): project, repo, config, token and secret commands against a real test master.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { argon2idHasher } from '../../master/src/auth/index.js';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
@@ -98,6 +99,27 @@ describe('vibem config', () => {
     await vibem(['config', 'unset', 'budget', '--global']);
     expect((await vibem(['config', 'get', '--global'])).out).toEqual(['(no global overrides)']);
     expect((await vibem(['config', 'set', 'notifications.digest', '08:30', '--string', '--global'])).code).toBe(0);
+  });
+});
+
+describe('vibem config danger (task 319)', () => {
+  it('on needs the password on stdin; lists the active switch; off; usage errors', async () => {
+    m.db.repos.owner.initialize(await argon2idHasher.hash('cli-owner-pw'));
+    expect((await vibem(['config', 'danger'])).out).toEqual(['no danger switch is on']);
+    expect((await vibem(['config', 'danger', 'on', 'allow_root', '--global'], { stdin: 'x\n' })).code).toBe(2);
+    expect((await vibem(['config', 'danger', 'on', 'allow_approvals', '--global'], { stdin: '' })).code).toBe(2);
+    const wrong = await vibem(['config', 'danger', 'on', 'allow_approvals', '--global'], { stdin: 'nope\n' });
+    expect(wrong.code).toBe(1);
+    const on = await vibem(['config', 'danger', 'on', 'allow_approvals', '--global', '--until-off'], {
+      stdin: 'cli-owner-pw\n',
+    });
+    expect(on.code).toBe(0);
+    expect(on.out[0]).toMatch(/^DANGER\s+allow_approvals\s+global\s+until turned off$/);
+    expect(on.out.at(-1)).toMatch(/^Dangerous: /);
+    expect((await vibem(['config', 'danger'])).out).toHaveLength(1);
+    expect((await vibem(['config', 'danger', 'off', 'allow_approvals', '--global'])).out).toEqual([
+      'no danger switch is on',
+    ]);
   });
 });
 

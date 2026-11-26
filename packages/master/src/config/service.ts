@@ -8,6 +8,16 @@ import {
   pruneEmptyObjects,
   changedConfigPaths,
   ConfigValidationError,
+  DANGER_BANNER,
+  DANGER_DEFAULT_MINUTES,
+  DANGER_SWITCHES,
+  DANGER_WARNING,
+  dangerActive,
+  SECURITY_CONFIG_PATHS,
+  type Config,
+  type DangerState,
+  type DangerSwitch,
+  type DangerSwitchRequest,
   resolveConfig,
   RUNTIME_MAPPED_FORBID,
   validateConfigOverrides,
@@ -24,6 +34,10 @@ import type { EventBus } from '../events/index.js';
 export interface ConfigServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'config' | 'projects'> };
   events?: EventBus;
+  /** Clock for danger-switch auto-revert (ms). */
+  now?: () => number;
+  /** Verifies the owner password for turning a danger switch on (rate-limited by the auth service). */
+  verifyOwnerPassword?: (password: string, ip?: string) => Promise<boolean>;
 }
 
 export interface ConfigView {
@@ -43,15 +57,18 @@ function validationError(where: string, errors: { path: string; message: string 
 /**
  * Security policy only the owner changes (task 306): a controller token that patches one of these paths gets 403 —
  * otherwise a controller could lift the gates, let agents install any package, open the run network or run as root.
+ * The owner's danger switch `controllers.allow_security_changes` opens them to controllers (decision 51).
  */
-export const OWNER_ONLY_CONFIG_PATHS = [
-  'gates',
-  'gate_hooks',
-  'packages.agent_policy',
-  'network',
-  'run_as',
-  'docker_in_run',
-] as const;
+export const OWNER_ONLY_CONFIG_PATHS = SECURITY_CONFIG_PATHS;
+
+/** The danger switches themselves: never writable by controllers or runs, not even with a switch on. */
+const DANGER_PATH = 'controllers';
+
+/** A danger-switch change applied through a config patch (audit summary + event data). */
+interface DangerChange {
+  summary: string;
+  data: { switch: DangerSwitch; on: boolean; until: string | null; auto_reverted: boolean };
+}
 
 /** Who writes a config patch; internal callers (setup, deploy) act as the owner. */
 export interface ConfigWriter {
@@ -80,11 +97,31 @@ function liftedRuntimeForbids(before: Layers, after: Layers): string[] {
   return lifted;
 }
 
-function checkOwnerOnly(paths: readonly string[], writer: ConfigWriter, layers?: () => [Layers, Layers]): void {
+function underAny(p: string, prefixes: readonly string[]): boolean {
+  return prefixes.some((o) => p === o || p.startsWith(`${o}.`));
+}
+
+function effectiveOf(layers: Layers): Config | null {
+  try {
+    return resolveConfig(layers).config;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Who may write which paths: controllers never touch `controllers.*`; the security keys (and lifting runtime-mapped
+ * forbids) need the owner, or the switch `allow_security_changes` on in the layers being changed (`before`).
+ */
+function checkOwnerOnly(paths: readonly string[], writer: ConfigWriter, layers: () => [Layers, Layers], nowMs: number) {
   if (writer.owner) return;
-  const denied = paths.filter((p) => OWNER_ONLY_CONFIG_PATHS.some((o) => p === o || p.startsWith(`${o}.`)));
-  if (layers && paths.some((p) => p === 'prompt_builder' || p.startsWith('prompt_builder.'))) {
-    denied.push(...liftedRuntimeForbids(...layers()));
+  const denied = paths.filter((p) => underAny(p, [DANGER_PATH]));
+  const [before, after] = layers();
+  const was = effectiveOf(before);
+  const open = was !== null && dangerActive(was, 'allow_security_changes', nowMs);
+  if (!open) {
+    denied.push(...paths.filter((p) => underAny(p, OWNER_ONLY_CONFIG_PATHS)));
+    if (paths.some((p) => underAny(p, ['prompt_builder']))) denied.push(...liftedRuntimeForbids(before, after));
   }
   if (denied.length > 0) {
     throw new HttpError(403, 'forbidden', `only the owner can change ${denied.join(', ')}`, {
@@ -93,8 +130,37 @@ function checkOwnerOnly(paths: readonly string[], writer: ConfigWriter, layers?:
   }
 }
 
+/**
+ * A plain config patch may only turn danger switches off (or clear them): turning one on or setting its auto-revert
+ * goes through `POST /config/danger` with the owner password (decision 51).
+ */
+function checkDangerPatch(before: JsonObject, next: JsonObject): void {
+  const was = (before[DANGER_PATH] ?? {}) as Record<string, unknown>;
+  const now = (next[DANGER_PATH] ?? {}) as Record<string, unknown>;
+  const raised: string[] = [];
+  for (const sw of DANGER_SWITCHES) {
+    if (now[sw] === true && was[sw] !== true) raised.push(`controllers.${sw}`);
+    const until = `${sw}_until`;
+    if (now[until] !== undefined && now[until] !== null && now[until] !== was[until])
+      raised.push(`controllers.${until}`);
+  }
+  if (raised.length > 0) {
+    throw new HttpError(
+      403,
+      'forbidden',
+      `${raised.join(', ')}: danger switches are turned on only with the owner password (vibem config danger on …, ` +
+        'POST /config/danger); a config patch may only turn them off',
+      { paths: raised },
+    );
+  }
+}
+
 export class ConfigService {
-  constructor(private readonly opts: ConfigServiceOptions) {}
+  private readonly now: () => number;
+
+  constructor(private readonly opts: ConfigServiceOptions) {
+    this.now = opts.now ?? Date.now;
+  }
 
   private get repos() {
     return this.opts.db.repos;
@@ -157,6 +223,7 @@ export class ConfigService {
     ifMatch?: number[],
     view: ConfigView = {},
     writer: ConfigWriter = { owner: true },
+    danger?: DangerChange,
   ): ConfigDocument {
     return this.atomic(() => {
       const stored = this.repos.config.get();
@@ -166,14 +233,22 @@ export class ConfigService {
         global: doc,
       }));
       const paths = changedConfigPaths(before, next);
-      checkOwnerOnly(paths, writer, () => [{ global: before as ConfigOverrides }, { global: next as ConfigOverrides }]);
+      checkOwnerOnly(
+        paths,
+        writer,
+        () => [{ global: before as ConfigOverrides }, { global: next as ConfigOverrides }],
+        this.now(),
+      );
+      if (!danger) checkDangerPatch(before, next);
       if (paths.length > 0) {
         this.repos.config.put(next);
         this.opts.events?.publish({
           type: 'config.changed',
           actor,
-          summary: `global config changed: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ', …' : ''}`,
-          data: { layer: 'global', paths },
+          summary:
+            danger?.summary ??
+            `global config changed: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ', …' : ''}`,
+          data: { layer: 'global', paths, ...(danger ? { danger: danger.data } : {}) },
         });
       }
       return this.global(view);
@@ -188,6 +263,7 @@ export class ConfigService {
     ifMatch?: number[],
     view: ConfigView = {},
     writer: ConfigWriter = { owner: true },
+    danger?: DangerChange,
   ): ConfigDocument {
     return this.atomic(() => {
       const current = this.repos.projects.get(project.id) ?? project;
@@ -199,10 +275,16 @@ export class ConfigService {
         project: doc,
       }));
       const paths = changedConfigPaths(before, next);
-      checkOwnerOnly(paths, writer, () => [
-        { global: global as ConfigOverrides, project: before as ConfigOverrides },
-        { global: global as ConfigOverrides, project: next as ConfigOverrides },
-      ]);
+      checkOwnerOnly(
+        paths,
+        writer,
+        () => [
+          { global: global as ConfigOverrides, project: before as ConfigOverrides },
+          { global: global as ConfigOverrides, project: next as ConfigOverrides },
+        ],
+        this.now(),
+      );
+      if (!danger) checkDangerPatch(before, next);
       let updated = current;
       if (paths.length > 0) {
         updated = this.repos.projects.update(project.id, { config_overrides: next }) ?? current;
@@ -210,12 +292,106 @@ export class ConfigService {
           type: 'config.changed',
           project_id: project.id,
           actor,
-          summary: `config of ${project.name} changed: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ', …' : ''}`,
-          data: { layer: 'project', paths },
+          summary:
+            danger?.summary ??
+            `config of ${project.name} changed: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ', …' : ''}`,
+          data: { layer: 'project', paths, ...(danger ? { danger: danger.data } : {}) },
         });
       }
       return this.project(updated, view);
     });
+  }
+
+  /**
+   * Turns a danger switch on or off (decision 51, task 319). On needs the owner password and sets the auto-revert
+   * (default 60 min, null = until turned off); off needs nothing. Audited as `config.changed` with `data.danger`.
+   */
+  async setDanger(req: DangerSwitchRequest, actor: string, ip?: string): Promise<DangerState> {
+    const project = req.project ? this.repos.projects.resolve(req.project) : null;
+    if (req.project && !project) throw HttpError.notFound('project not found');
+    if (req.on) {
+      if (!req.password) {
+        throw new HttpError(400, 'validation_failed', 'turning a danger switch on needs the owner password', [
+          { path: 'body.password', message: 'required when on is true' },
+        ]);
+      }
+      if (!this.opts.verifyOwnerPassword || !(await this.opts.verifyOwnerPassword(req.password, ip))) {
+        throw new HttpError(401, 'unauthorized', 'wrong password');
+      }
+    }
+    const minutes = req.revert_after_minutes === undefined ? DANGER_DEFAULT_MINUTES : req.revert_after_minutes;
+    const until = req.on && minutes !== null ? new Date(this.now() + minutes * 60_000).toISOString() : null;
+    const where = project ? `project ${project.name}` : 'all projects';
+    const summary = req.on
+      ? `DANGER ON (${where}): ${DANGER_BANNER[req.switch]}${until ? ` until ${until}` : ' until turned off'}`
+      : `danger switch off (${where}): controllers.${req.switch}`;
+    const patch = { [DANGER_PATH]: { [req.switch]: req.on ? true : null, [`${req.switch}_until`]: until } };
+    const change: DangerChange = { summary, data: { switch: req.switch, on: req.on, until, auto_reverted: false } };
+    if (project) this.patchProject(project, patch, actor, undefined, {}, { owner: true }, change);
+    else this.patchGlobal(patch, actor, undefined, {}, { owner: true }, change);
+    return this.dangerState();
+  }
+
+  /** Every switch that is on now, per layer where it is set (for the UI banner). */
+  dangerState(): DangerState {
+    const nowMs = this.now();
+    const active: DangerState['active'] = [];
+    const layers: { layer: 'global' | 'project'; project: Project | null; data: JsonObject }[] = [
+      { layer: 'global', project: null, data: this.globalData() },
+      ...this.repos.projects
+        .list()
+        .filter((p) => p.config_overrides[DANGER_PATH] !== undefined)
+        .map((p) => ({ layer: 'project' as const, project: p, data: p.config_overrides })),
+    ];
+    for (const l of layers) {
+      const c = (l.data[DANGER_PATH] ?? {}) as Record<string, unknown>;
+      for (const sw of DANGER_SWITCHES) {
+        if (c[sw] !== true) continue;
+        const until = typeof c[`${sw}_until`] === 'string' ? (c[`${sw}_until`] as string) : null;
+        if (until !== null && Date.parse(until) <= nowMs) continue;
+        active.push({
+          switch: sw,
+          layer: l.layer,
+          project_id: l.project?.id ?? null,
+          project_name: l.project?.name ?? null,
+          until,
+          banner: `${DANGER_BANNER[sw]}${l.project ? ` (${l.project.name})` : ''}`,
+        });
+      }
+    }
+    return { active, warning: DANGER_WARNING };
+  }
+
+  /** Turns off every switch whose auto-revert time has passed (periodic sweep); returns how many. */
+  revertExpiredDanger(): number {
+    const nowMs = this.now();
+    let count = 0;
+    const expired = (data: JsonObject): DangerSwitch[] => {
+      const c = (data[DANGER_PATH] ?? {}) as Record<string, unknown>;
+      return DANGER_SWITCHES.filter((sw) => {
+        const until = c[`${sw}_until`];
+        return c[sw] === true && typeof until === 'string' && Date.parse(until) <= nowMs;
+      });
+    };
+    const off = (sw: DangerSwitch, where: string): [JsonObject, DangerChange] => [
+      { [DANGER_PATH]: { [sw]: null, [`${sw}_until`]: null } },
+      {
+        summary: `danger switch auto-reverted (${where}): controllers.${sw}`,
+        data: { switch: sw, on: false, until: null, auto_reverted: true },
+      },
+    ];
+    for (const sw of expired(this.globalData())) {
+      this.patchGlobal(...withActor(off(sw, 'all projects')));
+      count++;
+    }
+    for (const p of this.repos.projects.list()) {
+      for (const sw of expired(p.config_overrides)) {
+        const [patch, change] = off(sw, `project ${p.name}`);
+        this.patchProject(p, patch, 'system', undefined, {}, { owner: true }, change);
+        count++;
+      }
+    }
+    return count;
   }
 
   /** Validates a layer on its own and as part of the effective config (400 with dotted paths). */
@@ -234,4 +410,8 @@ export class ConfigService {
     }
     return doc as JsonObject;
   }
+}
+
+function withActor([patch, change]: [JsonObject, DangerChange]) {
+  return [patch, 'system', undefined, {}, { owner: true }, change] as const;
 }

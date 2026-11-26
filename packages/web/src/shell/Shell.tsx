@@ -5,7 +5,17 @@
  * the reconnecting banner (task 179).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { LogOut, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, RefreshCw, Search, Sun } from 'lucide-react';
+import {
+  LogOut,
+  Moon,
+  ShieldAlert,
+  MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
+  RefreshCw,
+  Search,
+  Sun,
+} from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import { ME_KEY } from '../auth/AuthGate.js';
@@ -62,6 +72,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar title={title} live={live} />
         {live === 'reconnecting' && <ReconnectBanner />}
+        <DangerBanner />
         <main id="main" className="min-h-0 flex-1 overflow-y-auto px-6 py-5 max-md:px-3 max-md:pt-3 max-md:pb-[76px]">
           {children}
         </main>
@@ -281,6 +292,46 @@ function LivePill({ state }: { state: LiveState }) {
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: s.color }} aria-hidden="true" />
       {s.text}
     </span>
+  );
+}
+
+/**
+ * Danger switches (decision 51, task 319): a persistent red banner while controllers may approve gated actions or
+ * change security settings. `config.changed` events invalidate it; the poll catches the silent auto-revert time.
+ */
+export function DangerBanner() {
+  const q = useQuery({
+    queryKey: ['config', 'danger'],
+    queryFn: () => api.ops.getDangerSwitches(),
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+  });
+  const active = q.data?.active ?? [];
+  if (active.length === 0) return null;
+  return (
+    <div
+      role="alert"
+      className="flex shrink-0 items-start gap-2 border-b px-6 py-2 text-tx max-md:px-3"
+      style={{
+        background: 'color-mix(in srgb, var(--red) 16%, transparent)',
+        borderColor: 'color-mix(in srgb, var(--red) 45%, transparent)',
+      }}
+    >
+      <ShieldAlert size={16} className="mt-0.5 shrink-0" style={{ color: 'var(--red)' }} aria-hidden="true" />
+      <span className="min-w-0 break-words">
+        {active.map((a, i) => (
+          <span key={`${a.switch}-${a.project_id ?? 'global'}`}>
+            {i > 0 && ' · '}
+            <strong className="font-semibold">{a.banner}</strong>
+            <span className="text-tx2">
+              {a.until
+                ? ` until ${new Date(a.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                : ' until turned off'}
+            </span>
+          </span>
+        ))}
+      </span>
+    </div>
   );
 }
 

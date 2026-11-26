@@ -42,6 +42,30 @@ describe('shell (task 60)', () => {
     expect(html).toContain('Ctrl K');
   });
 
+  it('shows the red danger banner while a switch is on, nothing otherwise (task 319)', () => {
+    const off = new QueryClient();
+    off.setQueryData(['config', 'danger'], { active: [], warning: 'w' });
+    expect(render('/', off)).not.toContain('role="alert"');
+    const on = new QueryClient();
+    on.setQueryData(['config', 'danger'], {
+      active: [
+        {
+          switch: 'allow_approvals',
+          layer: 'project',
+          project_id: 'P',
+          project_name: 'Shop',
+          until: null,
+          banner: 'Controllers can approve gated actions (Shop)',
+        },
+      ],
+      warning: 'w',
+    });
+    const html = render('/', on);
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Controllers can approve gated actions (Shop)');
+    expect(html).toContain('until turned off');
+  });
+
   it('dense screens use the 56 px rail; others the 232 px sidebar; unknown paths say so', () => {
     expect(render('/nodes')).toContain('w-14');
     expect(render('/')).toContain('w-[232px]');
