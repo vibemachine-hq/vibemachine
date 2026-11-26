@@ -322,7 +322,13 @@ export class NodeRunDispatcher implements RunDispatcher {
     const workspace = projectRepos.find((r) => r.role === 'workspace');
     const branch = (workspace?.agent_branch_pattern ?? 'vibem/run-{run}').replace('{run}', run.id);
     const account = run.account_id ? repos.accounts.get(run.account_id) : undefined;
-    const network = config.network[mode];
+    // The prompt builder's "no network" also narrows the runtime (task 309): full egress becomes the allowlist
+    // (package registries + the master and git provider the node adds).
+    const configured = config.network[mode];
+    const network =
+      config.prompt_builder[mode].forbid.includes('network') && configured.policy === 'full'
+        ? { ...configured, policy: 'allowlist' as const }
+        : configured;
     const context = this.context(run, project, config.context.dynamic_budget_tokens);
     const payload: NodeRunStartMessage['run'] = {
       id: run.id,

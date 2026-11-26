@@ -224,7 +224,10 @@ export class RunService {
       },
     });
     const { node, account } = this.place(project, profile.provider, body.node, resources, nodeCaps);
-    const asRoot = config.run_as[mode] === 'root';
+    // "No sudo / system packages" in the prompt builder keeps the run's user non-root (task 309).
+    const asRoot =
+      config.run_as[mode] === 'root' &&
+      !config.prompt_builder[mode].forbid.some((f) => f === 'sudo' || f === 'system_packages');
     const run = this.atomic(() => {
       const created = this.opts.repos.runs.create({
         project_id: project.id,

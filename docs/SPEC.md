@@ -549,7 +549,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   allowed, subagents, focus, additional instructions global → project → mode) are still appended. The task layer is
   the task's own description in the run context (§6.3). Preview: `GET /projects/:id/harness?mode=` / `GET
   /harness?mode=` (`vibem prompt preview [-m mode] [--blocks]`) with tokens and each block's option sources.
-  Runtime mapping of options (network, docker, …) is task 309.
+  Runtime mapping (task 309): `forbid: network` turns a `full` run network into the `allowlist` policy (registries +
+  the hosts the node adds); `forbid: sudo|system_packages` keeps the run non-root whatever `run_as` says. `docker`,
+  `hardware` and `real_provider_calls` are prompt-only until docker-in-run and device exposure exist.
 
 ### 6.4 Progress, stall and limits
 - Progress = new commits, task status change, or memory/handoff written. `stall.limit` runs without progress →

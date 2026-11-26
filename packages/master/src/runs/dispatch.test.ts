@@ -109,6 +109,15 @@ describe('NodeRunDispatcher', () => {
     expect(prompt).toContain('## Additional instructions (project)\nUse pnpm.');
   });
 
+  it('forbidding the network narrows full egress to the allowlist (task 309)', async () => {
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { prompt_builder: { dev: { forbid: ['network'] } } },
+    } as never);
+    await dispatcher.start(mkRun());
+    expect(sent[0]!.run.network.policy).toBe('allowlist');
+    expect(sent[0]!.run.network.allow).toContain('registry.npmjs.org');
+  });
+
   it('needs: config tools.require plus the tools of enabled browser MCPs of the mode (task 288)', async () => {
     seedMcpCatalog(mdb.repos);
     await dispatcher.start(mkRun()); // dev: context7 + gitea need no node tool

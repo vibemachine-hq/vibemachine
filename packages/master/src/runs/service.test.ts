@@ -116,6 +116,15 @@ describe('RunService.start', () => {
     const p = mdb.repos.projects.get(project.id)!;
     const run = await svc.start(p, {}, 'owner');
     expect(run).toMatchObject({ provider: 'codex', model: 'gpt-6-luna', as_root: true });
+    // The prompt builder forbidding sudo keeps the run non-root (task 309).
+    mdb.repos.projects.update(project.id, {
+      config_overrides: {
+        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+        run_as: { dev: 'root' },
+        prompt_builder: { dev: { forbid: ['sudo'] } },
+      },
+    } as never);
+    expect((await svc.start(mdb.repos.projects.get(project.id)!, {}, 'owner')).as_root).toBe(false);
     mdb.repos.projects.update(project.id, { status: 'paused' } as never);
     await expect(svc.start(mdb.repos.projects.get(project.id)!, {}, 'owner')).rejects.toThrow(/is paused/);
   });
