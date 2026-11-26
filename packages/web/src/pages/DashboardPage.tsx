@@ -49,6 +49,12 @@ export function startOfToday(now = Date.now()): string {
 }
 
 /** Minutes since the run started and the share of its time limit (null when unknown). */
+/** A node that reports: not marked unreachable and a heartbeat in the last 2 min (as the node pill shows it). */
+export function nodeReports(node: Node | undefined, now = Date.now()): boolean {
+  const at = node?.last_heartbeat?.at;
+  return !!node && node.status !== 'unreachable' && !!at && now - Date.parse(at) <= 120_000;
+}
+
 export function runProgress(run: Pick<Run, 'started_at' | 'created_at'>, limitMin: number | null, now = Date.now()) {
   const start = Date.parse(run.started_at ?? run.created_at);
   const minutes = Math.max(0, Math.round((now - start) / 60_000));
@@ -259,7 +265,7 @@ function RunCard({
     queryFn: () => api.ops.getRunMonitor({ params: { id: run.id } }),
     // Only for running runs on a node that reports (task 327); after an error (409: the node is not connected) the
     // card stops asking instead of logging a failed request every 15 s.
-    enabled: run.status === 'running' && node?.status !== 'unreachable',
+    enabled: run.status === 'running' && nodeReports(node),
     refetchInterval: (q) => (q.state.error ? false : 15_000),
     retry: false,
   });

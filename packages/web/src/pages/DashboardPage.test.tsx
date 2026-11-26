@@ -5,7 +5,15 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
-import { DASH_KEYS, DashboardPage, inboxTone, liveWindow, runProgress, topItems } from './DashboardPage.js';
+import {
+  DASH_KEYS,
+  DashboardPage,
+  inboxTone,
+  liveWindow,
+  nodeReports,
+  runProgress,
+  topItems,
+} from './DashboardPage.js';
 
 const NOW = Date.now();
 const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
@@ -77,6 +85,17 @@ describe('dashboard helpers', () => {
     expect(w(iso(60 * 60_000))).toBe(2);
     expect(w(iso(6 * 60 * 60_000))).toBe(0);
     expect(w(null)).toBe(0);
+  });
+
+  it('the run monitor is asked only for nodes that report (task 327)', () => {
+    const now = Date.parse('2026-11-26T12:00:00Z');
+    const n = (at: string | null, status = 'ready') =>
+      ({ status, last_heartbeat: at ? { at } : null }) as unknown as Node;
+    expect(nodeReports(n('2026-11-26T11:59:30Z'), now)).toBe(true);
+    expect(nodeReports(n('2026-11-26T11:50:00Z'), now)).toBe(false);
+    expect(nodeReports(n('2026-11-26T11:59:30Z', 'unreachable'), now)).toBe(false);
+    expect(nodeReports(n(null), now)).toBe(false);
+    expect(nodeReports(undefined, now)).toBe(false);
   });
 
   it('run progress against the time limit', () => {
