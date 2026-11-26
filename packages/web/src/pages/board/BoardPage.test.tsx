@@ -135,6 +135,17 @@ describe('task board (task 63)', () => {
     expect(html).toContain('overflow-x-auto');
   });
 
+  it('task 349: phone column nav with counts, columns flex to fit the desktop width, toolbar heights match', () => {
+    const html = render('/projects/shop/board');
+    expect(html).toContain('aria-label="Board columns"');
+    expect(html).toMatch(/In progress(<!-- -->)?<span class="font-mono">1<\/span>/);
+    expect(html).toMatch(/Verified(<!-- -->)?<span class="font-mono">0<\/span>/);
+    expect(html).toContain('flex-[1_1_0]');
+    expect(html).toContain('min-w-[216px]');
+    // + Task matches the search input height (h-8, h-10 on phones).
+    expect(html).toMatch(/ml-auto inline-flex h-8 [^"]*max-md:h-10/);
+  });
+
   it('filters from the URL narrow the board; cancelled column on request', () => {
     const html = render('/projects/shop/board?label=payments');
     expect(html).toContain('Checkout: apply VAT per country');

@@ -140,25 +140,29 @@ function ProjectHeader({ project }: { project: Project }) {
   const error = pause.error ?? run.error;
   return (
     <header className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        {editing ? (
-          <RenameForm project={project} onDone={() => setEditing(false)} onSaved={refresh} />
-        ) : (
-          <div className="flex min-w-0 items-center gap-1.5">
-            <h1 className="min-w-0 text-[20px] leading-7 font-[650] break-words">{project.name}</h1>
-            <button
-              type="button"
-              aria-label="Rename project"
-              onClick={() => setEditing(true)}
-              className="flex size-8 shrink-0 items-center justify-center rounded-md text-tx3 hover:bg-s2 hover:text-tx"
-            >
-              <Pencil size={14} />
-            </button>
-          </div>
-        )}
-        <StatusPill status={project.status} />
-        <span className="font-mono text-[12px] text-tx3">{project.slug}</span>
-        <div className="ml-auto flex items-center gap-2 max-md:ml-0 max-md:w-full">
+      <div className="flex items-start gap-x-4 gap-y-2 max-md:flex-col">
+        <div className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 max-md:w-full">
+          {editing ? (
+            <RenameForm project={project} onDone={() => setEditing(false)} onSaved={refresh} />
+          ) : (
+            <div className="flex min-w-0 items-center gap-1.5">
+              <h1 title={project.name} className="line-clamp-2 min-w-0 text-[20px] leading-7 font-[650] break-words">
+                {project.name}
+              </h1>
+              <button
+                type="button"
+                aria-label="Rename project"
+                onClick={() => setEditing(true)}
+                className="flex size-8 shrink-0 items-center justify-center rounded-md text-tx3 hover:bg-s2 hover:text-tx"
+              >
+                <Pencil size={14} />
+              </button>
+            </div>
+          )}
+          <StatusPill status={project.status} />
+          <span className="min-w-0 truncate font-mono text-[12px] text-tx3">{project.slug}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-2 max-md:w-full">
           {(project.status === 'active' || project.status === 'paused') && (
             <button
               type="button"
