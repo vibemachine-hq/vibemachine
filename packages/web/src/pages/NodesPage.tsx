@@ -149,14 +149,19 @@ export function resourceRows(
   ];
 }
 
-/** `2.5` cores, `5.0 GB` (from MB), `120 GB`, `8192`. */
+/**
+ * `2.5` cores, `5.0 GB` (from MB), `120 GB`, `8192`. Memory and disk share one style (task 349): zero is `0 GB`, from
+ * 10 GB on whole gigabytes (a 448.8 GB budget and 449 GB allocatable read the same).
+ */
 export function amount(key: StackRow['key'], v: number | null | undefined): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return '—';
   switch (key) {
     case 'cpus':
       return `${Number(v.toFixed(1))}`;
     case 'memory':
-      return v >= 1024 ? `${(v / 1024).toFixed(1)} GB` : `${Math.round(v)} MB`;
+      if (v === 0) return '0 GB';
+      if (v < 1024) return `${Math.round(v)} MB`;
+      return v >= 10 * 1024 ? `${Math.round(v / 1024)} GB` : `${(v / 1024).toFixed(1)} GB`;
     case 'disk':
       return `${Number(v.toFixed(v >= 10 ? 0 : 1))} GB`;
     default:
@@ -321,7 +326,7 @@ function Temp({ node }: { node: Node }) {
 
 function Tags({ node }: { node: Node }) {
   const labels = labelsToList(node.labels);
-  if (!labels.length && !node.taints.length) return <span className="text-tx3">—</span>;
+  if (!labels.length && !node.taints.length) return <span className="text-[12px] text-tx3">no labels</span>;
   return (
     <div className="flex min-w-0 flex-wrap gap-1">
       {labels.map((l) => (
@@ -444,22 +449,24 @@ function NodeDetail() {
           </ul>
         </Card>
       )}
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="flex min-w-0 flex-col gap-4">
+      {/* Docker sits in the main column right under Devices (row 2), the side column spans both rows: no gap below
+          the shorter column on desktop, and on phones it still comes after the side cards (task 349). */}
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:grid-rows-[auto_1fr]">
+        <div className="flex min-w-0 flex-col gap-4 lg:col-start-1 lg:row-start-1">
           <ResourcesCard node={n} />
           <RunsCard node={n} />
           <DevicesCard devices={n.devices} />
         </div>
-        <div className="flex min-w-0 flex-col gap-4">
+        <div className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
           <LiveCard node={n} />
           <SettingsCard node={n} />
           <DiskCard node={n} />
         </div>
+        <section aria-label="Docker" className="flex min-w-0 flex-col gap-2 lg:col-start-1 lg:row-start-2">
+          <h2 className="text-[15px] font-[650]">Docker</h2>
+          <ContainersPanel nodeId={n.id} />
+        </section>
       </div>
-      <section aria-label="Docker" className="flex min-w-0 flex-col gap-2">
-        <h2 className="text-[15px] font-[650]">Docker</h2>
-        <ContainersPanel nodeId={n.id} />
-      </section>
     </div>
   );
 }
@@ -488,9 +495,7 @@ function NodeHeader({ node: n }: { node: Node }) {
           {ram !== null && <Tag>{mb(ram)}</Tag>}
           {hb?.docker_ok === false && <Pill tone="red">docker down</Pill>}
         </div>
-        {!NODE_ACTIONS_OFFERED ? (
-          <span className="ml-auto text-[12px] text-tx3 max-md:ml-0">Cordon and drain arrive with task 96</span>
-        ) : (
+        {!NODE_ACTIONS_OFFERED ? null : (
           <div className="ml-auto flex gap-2 max-md:ml-0 max-md:w-full">
             {n.status === 'cordoned' || n.status === 'draining' ? (
               <Button disabled={action.isPending} onClick={() => action.mutate('uncordon')}>
@@ -730,7 +735,7 @@ function SettingsCard({ node: n }: { node: Node }) {
           <TagListEditor
             label="Add label"
             items={labelsToList(n.labels)}
-            placeholder="key=value"
+            placeholder="e.g. gpu=nvidia"
             validate={validateLabel}
             busy={patch.isPending}
             onSave={(list) => patch.mutate({ labels: listToLabels(list) })}
@@ -741,7 +746,7 @@ function SettingsCard({ node: n }: { node: Node }) {
             label="Add taint"
             taint
             items={n.taints}
-            placeholder="key=value:NoSchedule"
+            placeholder="e.g. gpu=true:NoSchedule"
             validate={validateTaint}
             busy={patch.isPending}
             onSave={(taints) => patch.mutate({ taints })}
@@ -751,7 +756,7 @@ function SettingsCard({ node: n }: { node: Node }) {
           <TagListEditor
             label="Add work window"
             items={n.work_windows}
-            placeholder="Mon-Fri 09:00-18:00"
+            placeholder="e.g. Mon-Fri 09:00-18:00"
             validate={validateWindow}
             busy={patch.isPending}
             onSave={(work_windows) => patch.mutate({ work_windows })}

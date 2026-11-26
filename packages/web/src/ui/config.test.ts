@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   buildPatch,
   configFieldErrors,
+  displayValue,
   editText,
   isReadOnly,
+  keyLabel,
+  keyUnit,
   parseValue,
   PROJECT_CONFIG_SECTIONS,
   sectionRows,
@@ -92,5 +95,27 @@ describe('config editing model (task 70)', () => {
     expect(showValue('x')).toBe('x');
     expect(showValue(null)).toBe('null');
     expect(showValue(['a', 1])).toBe('["a",1]');
+  });
+
+  it('readable labels and values from the key name (task 349)', () => {
+    expect(keyLabel('inbox.auto_resolve_minutes.question.urgent')).toBe(
+      'Inbox › auto resolve minutes › question › urgent',
+    );
+    expect(keyLabel('resources.limits.cpus')).toBe('Resources › limits › CPUs');
+    expect(keyUnit('inbox.auto_resolve_minutes.question.low')).toBe('minutes');
+    expect(keyUnit('history.retention_days.task')).toBe('days');
+    expect(keyUnit('schedule.items')).toBeNull();
+    expect(displayValue('inbox.auto_resolve_minutes.question.low', 1440)).toBe('1 d');
+    expect(displayValue('stall.cooldown_minutes', 90)).toBe('90 min');
+    expect(displayValue('stall.cooldown_minutes', 120)).toBe('2 h');
+    expect(displayValue('cluster.slice_hours', 4)).toBe('4 h');
+    expect(displayValue('resources.limits.memory_mb', 3072)).toBe('3072 MB');
+    expect(displayValue('cluster.max_parallel_runs', 2)).toBe('2');
+    expect(displayValue('schedule.timezone', null)).toBe('not set');
+    expect(displayValue('schedule.work_windows', [])).toBe('none');
+    expect(displayValue('gates', ['deploy', 'merge'])).toBe('deploy, merge');
+    expect(displayValue('inbox.pause_in_quiet_hours', false)).toBe('off');
+    expect(displayValue('schedule.quiet_hours', '23:00-08:00')).toBe('23:00-08:00');
+    expect(displayValue('x', { a: 1 })).toBe('{"a":1}');
   });
 });

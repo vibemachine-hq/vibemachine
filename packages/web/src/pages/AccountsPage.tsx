@@ -214,12 +214,17 @@ type RowCtx = {
 };
 type RowProps = { a: Account; five: Win; week: Win; index: number; ctx: RowCtx };
 
-function OrderButtons({ a, index, ctx }: Pick<RowProps, 'a' | 'index' | 'ctx'>) {
+function Rank({ index }: { index: number }) {
+  return <span className="w-5 shrink-0 font-mono text-[12px] text-tx3">{index + 1}</span>;
+}
+
+/** Up/down arrows of the pool order; 44 px tap targets with a visible outline on phones (task 349). */
+function OrderButtons({ a, index, ctx, rank = true }: Pick<RowProps, 'a' | 'index' | 'ctx'> & { rank?: boolean }) {
   const cls =
-    'inline-flex size-7 items-center justify-center rounded text-tx2 hover:bg-s3 disabled:opacity-30 max-md:size-11';
+    'inline-flex size-7 items-center justify-center rounded text-tx2 hover:bg-s3 disabled:opacity-30 max-md:size-11 max-md:rounded-md max-md:border max-md:border-bd max-md:bg-s1';
   return (
-    <span className="inline-flex items-center gap-0.5">
-      <span className="w-5 font-mono text-[12px] text-tx3">{index + 1}</span>
+    <span className="inline-flex shrink-0 items-center gap-0.5 max-md:gap-1.5">
+      {rank ? <Rank index={index} /> : null}
       <button
         type="button"
         className={cls}
@@ -227,7 +232,7 @@ function OrderButtons({ a, index, ctx }: Pick<RowProps, 'a' | 'index' | 'ctx'>) 
         disabled={!ctx.canMove || index === 0}
         onClick={() => ctx.move(a.name, -1)}
       >
-        <ArrowUp size={14} aria-hidden="true" />
+        <ArrowUp size={16} aria-hidden="true" />
       </button>
       <button
         type="button"
@@ -236,7 +241,7 @@ function OrderButtons({ a, index, ctx }: Pick<RowProps, 'a' | 'index' | 'ctx'>) 
         disabled={!ctx.canMove || index === ctx.last}
         onClick={() => ctx.move(a.name, 1)}
       >
-        <ArrowDown size={14} aria-hidden="true" />
+        <ArrowDown size={16} aria-hidden="true" />
       </button>
     </span>
   );
@@ -364,11 +369,16 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
   );
   return (
     <li className="flex flex-col gap-2 px-4 py-3">
+      {/* Rank, name and the order arrows share the top row (task 349); the state sits under the name. */}
       <div className="flex min-w-0 items-start gap-2">
-        <div className="min-w-0 flex-1">
+        <span className="pt-0.5">
+          <Rank index={index} />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
           <AccountName a={a} />
+          <AccountState a={a} now={ctx.now} />
         </div>
-        <AccountState a={a} now={ctx.now} />
+        <OrderButtons a={a} index={index} ctx={ctx} rank={false} />
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div>
@@ -382,9 +392,6 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
       </div>
       {line('Nodes', <NodeList a={a} ctx={ctx} />)}
       {line('Projects', <ProjectList a={a} ctx={ctx} />)}
-      <div className="-ml-1">
-        <OrderButtons a={a} index={index} ctx={ctx} />
-      </div>
     </li>
   );
 }
@@ -425,7 +432,15 @@ function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined;
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12px]">
             <dt className="text-tx3">Fallback</dt>
             <dd className="font-mono text-tx2">
-              {fallback.length ? fallback.map(([m, p]) => `${m} → ${p}`).join(' · ') : '—'}
+              {fallback.length ? (
+                <ul className="flex flex-wrap gap-x-3 gap-y-0.5" aria-label="Fallback per mode">
+                  {fallback.map(([m, p]) => (
+                    <li key={m} className="whitespace-nowrap">{`${m} → ${p}`}</li>
+                  ))}
+                </ul>
+              ) : (
+                '—'
+              )}
             </dd>
             <dt className="text-tx3">Wait</dt>
             <dd className="font-mono text-tx2">

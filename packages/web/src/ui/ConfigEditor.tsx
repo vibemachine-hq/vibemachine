@@ -11,8 +11,10 @@ import { ApiError, errorMessage } from '../lib/api.js';
 import { Button } from '../pages/controls.js';
 import {
   buildPatch,
+  displayValue,
   editText,
   isReadOnly,
+  keyLabel,
   parseValue,
   configFieldErrors,
   showValue,
@@ -94,7 +96,8 @@ export function ConfigTable({
   layer: 'global' | 'project';
   pending: ReadonlyMap<string, PendingEdit>;
   selected: string | null;
-  onSelect: (path: string) => void;
+  /** Selects a key (or clears the selection with `null`). */
+  onSelect: (path: string | null) => void;
   onEdit: (path: string, edit: PendingEdit) => void;
   onUndo: (path: string) => void;
   errors?: ReadonlyMap<string, string>;
@@ -112,7 +115,7 @@ export function ConfigTable({
           error={pending.has(r.path) ? errors?.get(r.path) : undefined}
           selected={selected === r.path}
           editing={editing === r.path}
-          onSelect={() => onSelect(r.path)}
+          onSelect={() => onSelect(selected === r.path ? null : r.path)}
           onStartEdit={() => {
             onSelect(r.path);
             setEditing(r.path);
@@ -154,6 +157,7 @@ function ConfigRowView({
   const own = row.source === layer;
   const readOnly = isReadOnly(row.path);
   const lower = row.overridden.at(-1);
+  const show = (v: unknown) => displayValue(row.path, v);
   return (
     <li
       className={`flex flex-col gap-1.5 px-4 py-2 ${selected ? 'bg-s2' : ''}`}
@@ -163,24 +167,26 @@ function ConfigRowView({
         <button
           type="button"
           onClick={onSelect}
-          className="min-w-0 flex-1 truncate text-left font-mono text-[12px] text-tx2 hover:text-tx max-md:basis-full"
-          title={row.path}
+          aria-expanded={selected}
+          className="group flex min-w-0 flex-1 flex-col text-left max-md:basis-full"
+          title={`${row.path} — explain`}
         >
-          {row.path}
+          <span className="truncate text-[13px] text-tx group-hover:underline">{keyLabel(row.path)}</span>
+          <span className="truncate font-mono text-[11px] text-tx3">{row.path}</span>
         </button>
         <span className="flex max-w-[60%] min-w-0 items-center justify-end gap-2 max-md:max-w-full max-md:flex-1 max-md:justify-start">
           {edit ? (
             <span className="min-w-0 truncate font-mono text-[12px] text-ac">
-              {edit.kind === 'reset' ? `reset → ${showValue(lower?.value)}` : showValue(edit.value)}
+              {edit.kind === 'reset' ? `reset → ${show(lower?.value)}` : show(edit.value)}
             </span>
           ) : (
             <>
               <span className="min-w-0 truncate font-mono text-[12px] text-tx" title={showValue(row.value)}>
-                {showValue(row.value)}
+                {show(row.value)}
               </span>
               {own && lower ? (
                 <span className="min-w-0 shrink-[4] truncate font-mono text-[11px] text-tx3 line-through max-md:hidden">
-                  {showValue(lower.value)}
+                  {show(lower.value)}
                 </span>
               ) : null}
             </>
@@ -202,6 +208,12 @@ function ConfigRowView({
       </div>
       {error ? <p className="text-[12px] text-red">{error}</p> : null}
       {editing ? <ValueEditor row={row} onDone={onDone} /> : null}
+      {selected && !editing ? (
+        // Below lg the side Explain card is hidden: the provenance shows right under the key (task 349).
+        <section className="rounded-md border border-bd bg-s1 lg:hidden" aria-label={`Explain ${row.path}`}>
+          <ExplainPanel row={row} compact />
+        </section>
+      ) : null}
     </li>
   );
 }
@@ -211,7 +223,7 @@ function ValueEditor({ row, onDone }: { row: ConfigRow; onDone: (edit: PendingEd
   const parsed = parseValue(text, row.value);
   const multiline = row.value !== null && typeof row.value === 'object';
   const field =
-    'w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 font-mono text-[12px] text-tx placeholder:text-tx3';
+    'w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[12px] text-tx placeholder:text-tx3 hover:border-tx3';
   const apply = () => parsed.ok && onDone({ kind: 'set', value: parsed.value });
   return (
     <form
@@ -262,12 +274,19 @@ function ValueEditor({ row, onDone }: { row: ConfigRow; onDone: (edit: PendingEd
 }
 
 /** Provenance chain of the selected key: every layer that set it, the winning value in orange. */
-export function ExplainPanel({ row }: { row: ConfigRow | undefined }) {
+export function ExplainPanel({ row, compact = false }: { row: ConfigRow | undefined; compact?: boolean }) {
   if (!row) return <p className="px-4 py-3 text-[13px] text-tx3">Select a key to see where its value comes from.</p>;
   const chain = [...row.overridden, { source: row.source, value: row.value }];
   return (
-    <div className="flex flex-col gap-2 px-4 py-3">
-      <p className="font-mono text-[12px] break-all text-tx2">{row.path}</p>
+    <div className={`flex flex-col gap-2 ${compact ? 'px-3 py-2' : 'px-4 py-3'}`}>
+      {compact ? (
+        <p className="text-[12px] font-semibold text-tx2">Where the value comes from</p>
+      ) : (
+        <div className="min-w-0">
+          <p className="text-[13px] text-tx">{keyLabel(row.path)}</p>
+          <p className="font-mono text-[11px] break-all text-tx3">{row.path}</p>
+        </div>
+      )}
       <ol className="flex flex-col gap-1.5">
         {chain.map((c, i) => {
           const last = i === chain.length - 1;
@@ -276,8 +295,9 @@ export function ExplainPanel({ row }: { row: ConfigRow | undefined }) {
               <ProvenanceBadge source={c.source} />
               <span
                 className={`min-w-0 font-mono text-[12px] break-all ${last ? 'font-semibold text-ac' : 'text-tx3 line-through'}`}
+                title={showValue(c.value)}
               >
-                {showValue(c.value)}
+                {displayValue(row.path, c.value)}
               </span>
             </li>
           );
@@ -327,7 +347,7 @@ export function SaveBar({
 export interface ConfigEditing {
   pending: Map<string, PendingEdit>;
   selected: string | null;
-  select: (path: string) => void;
+  select: (path: string | null) => void;
   edit: (path: string, edit: PendingEdit) => void;
   undo: (path: string) => void;
   discard: () => void;
@@ -422,7 +442,7 @@ export function ConfigSectionPanel({
           errors={editing.fieldErrors}
         />
       </Card>
-      <Card className="sticky top-0 max-lg:static">
+      <Card className="sticky top-0 max-lg:hidden">
         <CardHeader title="Explain" />
         <ExplainPanel row={allRows.find((r) => r.path === editing.selected)} />
       </Card>

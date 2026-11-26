@@ -148,6 +148,8 @@ describe('nodes helpers', () => {
     expect(pids).toMatchObject({ allocatable: 8192, requested: 1024, used: null });
     expect(amount('memory', 6144)).toBe('6.0 GB');
     expect(amount('memory', 512)).toBe('512 MB');
+    expect(amount('memory', 0)).toBe('0 GB');
+    expect(amount('memory', 459571)).toBe('449 GB');
     expect(amount('disk', 218)).toBe('218 GB');
     expect(amount('cpus', 2.25)).toBe('2.3');
     expect(amount('pids', null)).toBe('—');
@@ -190,9 +192,12 @@ describe('NodesPage (task 71)', () => {
       c.setQueryData(PROJECTS_KEY, [{ id: 'P1', slug: 'shop', name: 'Shop' }]);
       c.setQueryData(NODES_KEYS.detail('01N1'), node());
     });
-    expect(html).toContain('Cordon');
-    // Cordon/drain buttons appear once the master has the routes (task 96); until then a hint says so.
-    expect(html).toContain(NODE_ACTIONS_OFFERED ? 'Drain' : 'Cordon and drain arrive with task 96');
+    // Cordon/drain buttons appear once the master has the routes; until then nothing (no developer hint, task 349).
+    if (NODE_ACTIONS_OFFERED) {
+      expect(html).toContain('Cordon');
+      expect(html).toContain('Drain');
+    }
+    expect(html).not.toContain('task 96');
     expect(html).not.toContain('Uncordon');
     expect(html).toContain('reserve.cpus (4) is not below the node total (4)');
     expect(html).toContain('Allocatable');

@@ -10,7 +10,7 @@ import type { ConfigDocument, Project } from '@vibem/shared';
 import { useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { PROJECT_CONFIG_SECTIONS, rowsOf, sectionRows, showValue } from '../../ui/config.js';
+import { displayValue, PROJECT_CONFIG_SECTIONS, rowsOf, sectionRows, showValue } from '../../ui/config.js';
 import { ConfigSaveBar, ConfigSectionPanel, SettingsSubNav, useConfigEditing } from '../../ui/ConfigEditor.js';
 import { DangerSwitches } from '../../ui/DangerSwitches.js';
 import { ago } from '../../ui/format.js';
@@ -170,7 +170,9 @@ function General({ project, doc }: { project: Project; doc: ConfigDocument | und
             {overrides.map((r) => (
               <li key={r.path} className="flex min-w-0 gap-2 font-mono text-[12px]">
                 <span className="shrink-0 text-tx2">{r.path}</span>
-                <span className="min-w-0 truncate text-tx">{showValue(r.value)}</span>
+                <span className="min-w-0 truncate text-tx" title={showValue(r.value)}>
+                  {displayValue(r.path, r.value)}
+                </span>
               </li>
             ))}
           </ul>
