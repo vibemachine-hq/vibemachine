@@ -297,3 +297,10 @@ background jobs, listening ports with "Open preview" links, child containers (fr
 sessions, current tool call + active subagents, resource meters vs requests/limits. Control bar at the top: Pause /
 Resume, Stop gracefully, Kill, Time limit (+30 min / −), Limits (CPU/RAM sliders within node max), and a **Steer**
 input ("Send a note to the running agent") — the note appears in the transcript as an owner event (accent border).
+
+## Packages (SPEC §17.32, added 2026-11-26, not drawn yet)
+Settings → Packages and Project → Settings → Packages: top bar with nixpkgs revision chip (+ "Update…" opening a diff
+preview) and store usage meter; search field with results (name, version, description, size, Install ▾ scope);
+installed table (name, version, scope, size, installed by + task link, node status dots, actions upgrade/pin/remove);
+"Pending approvals" cards from agents (package, version, size, task, Approve/Reject) highlighted with the accent;
+"Collect garbage" button runs a Job. Node page: store usage + convergence state per scope.

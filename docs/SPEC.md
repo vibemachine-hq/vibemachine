@@ -1245,3 +1245,32 @@ All tests of VibeMachine itself run **without provider subscriptions or API keys
   `node` inbox item per tool, version and node ("Format drift: …") with the issues; a call that fails without drift
   (auth, limit, no result) is `failed` and opens none. Real-provider smoke runs remain rare and opt-in (CLAUDE.md
   rule 5).
+
+### 17.32 Packages via Nix in the node data dir (owner 2026-11-26)
+System-level packages (what one would `apt install`) are installed **without root into the node data dir via Nix**.
+- **Store**: single-user Nix owned by the node service; the store lives in `<node-data>/nix` and is mounted at `/nix`
+  (compose: volume mount into the node and into sessions; native install: a bind mount set up once by `install.sh`,
+  which runs as root). Only the node's install jobs write the store (single writer); sessions get `/nix`
+  **read-only** plus the PATH/`LD_LIBRARY_PATH`/`MANPATH` of their profiles.
+- **Sources**: the official binary cache (`cache.nixos.org`, signatures verified, no other substituters unless the
+  owner adds one); a **pinned nixpkgs revision** per cluster (global setting) with an explicit "update nixpkgs"
+  action showing the version diff of installed packages; building from source only as a fallback, resource-limited.
+- **Scopes / profiles**: `shared` (node-wide, every project sees it) and `project:<slug>` (only that project);
+  a run gets shared + its project profile. Package lists are **declarative and replicated**: global list and per-project
+  lists (with the nixpkgs revision = lock) live in the master; every node converges to them (install/remove as jobs),
+  so a new node or a project moved to another node gets the same packages.
+- **Who installs**: owner (UI/CLI), controllers (vibem-mcp), and agents during a run via `vibem pkg install <attr>`
+  (the run waits for the job). **Policy for agents** (config `packages.agent_policy`): `catalog` (packages from the
+  tool catalog install automatically, others need approval — default), `ask` (everything needs approval), `allow`.
+  Approvals are inbox items with package name, version, size, and the requesting task.
+- **Visibility and control** — **Packages UI** (global Settings → Packages, Project → Settings → Packages, node page):
+  search nixpkgs (name, description, version), installed packages per scope with version, size, who installed it and
+  why (task/run), which nodes have it (status per node), install / remove / upgrade / pin, pending approvals, nixpkgs
+  revision + "update" with diff preview, store disk usage + "collect garbage" (job). CLI `vibem pkg
+  search|ls|install|rm|upgrade|pin|approve|gc`, same tools in vibem-mcp.
+- **Relation to tools**: agent CLIs (claude, codex) and Playwright browsers keep their official installers (§17.30,
+  decision 45); other catalog utilities (ripgrep, jq, ffmpeg, …) may use nixpkgs as their source. Language package
+  managers (npm/uv/cargo/go) into `tools/` stay available for language-level tools. Project-specific needs that require
+  real apt/root stay in the project `.vibemachine/Dockerfile`.
+- **GC**: unused store paths are collected by the node GC (§4.7.1) after profiles change; disk usage counts toward the
+  node's disk budget.

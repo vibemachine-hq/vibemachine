@@ -123,6 +123,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 49. **Seed tool catalog with descriptions** (owner 2026-11-26): curated useful tools (agents, browser testing, code
     search/refactor, data, quality/security, performance, git/CI, media, toolchains, keyless MCP servers) with
     descriptions, official sources and sizes in `docs/TOOLS-CATALOG.md`; `recommended` preset ≈ 1.3 GB per node. Task 296.
+50. **Packages via Nix** (owner 2026-11-26): system packages install without root into the node data dir via a
+    single-user Nix store mounted at `/nix` (read-only in sessions), official cache, pinned nixpkgs, profiles `shared`
+    and per project, declarative lists replicated to all nodes, agent requests with policy `catalog` (default: catalog
+    auto, others need approval), and a **Packages UI** for control. SPEC §17.32. Tasks 297–299.
 
 ## Agent decisions
 
