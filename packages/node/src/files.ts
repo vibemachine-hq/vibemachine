@@ -290,9 +290,7 @@ export class FileBrowser {
       return {
         path,
         size,
-        mime: first
-          ? sniffHead(path, first)
-          : (MIME[extname(path).toLowerCase()] ?? 'application/octet-stream'),
+        mime: first ? sniffHead(path, first) : (MIME[extname(path).toLowerCase()] ?? 'application/octet-stream'),
         encoding: null,
         content: null,
         too_large: true,

@@ -97,9 +97,9 @@ describe('FileBrowser at a ref (mirror)', () => {
     const d = (await browser().handle(ref({ op: 'diff', source: { ref: 'vibem/run-r1' }, base: 'main' }))) as FilesDiff;
     expect(d.base).toBe(mainSha);
     expect(d.files.map((f) => f.path)).toEqual(['NEW.md', 'src/cart.ts']);
-    await expect(
-      browser().handle(ref({ op: 'diff', source: { ref: 'feature' }, base: 'nope' })),
-    ).rejects.toMatchObject({ code: 'not_found', message: 'unknown base nope' });
+    await expect(browser().handle(ref({ op: 'diff', source: { ref: 'feature' }, base: 'nope' }))).rejects.toMatchObject(
+      { code: 'not_found', message: 'unknown base nope' },
+    );
   });
 
   it('read: text as utf8, images as base64 with their mime, big files only a download hint', async () => {
