@@ -84,7 +84,8 @@ describe('global settings (task 326)', () => {
   it('secrets: names and scopes only, a write-only value field', () => {
     const html = render('/settings?section=secrets');
     expect(html).toContain('CLAUDE_SETUP_TOKEN');
-    expect(html).toContain('all projects');
+    expect(html).toContain('by name only'); // an unscoped secret is not run env (task 341)
+    expect(html).not.toContain('all projects');
     expect(html).toContain('>shop</span>');
     expect(html).toContain('type="password"');
   });

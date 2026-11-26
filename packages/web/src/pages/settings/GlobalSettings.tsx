@@ -193,7 +193,9 @@ function Secrets() {
                     </Pill>
                   ))
                 ) : (
-                  <Pill tone="tx3">all projects</Pill>
+                  <span title="Not injected into runs; used only where a repo, account or MCP server names it">
+                    <Pill tone="tx3">by name only</Pill>
+                  </span>
                 )}
                 <span className="text-[12px] text-tx3" title={s.updated_at}>{`set ${ago(s.updated_at)}`}</span>
                 <Button kind="danger" label={`Delete ${s.name}`} onClick={() => setRemoving(s.name)}>
