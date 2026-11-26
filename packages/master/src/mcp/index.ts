@@ -6,6 +6,7 @@ export {
   mcpSecretRefs,
   McpService,
   nodeInstallable,
+  usableWithGit,
   NODE_INSTALL_KINDS,
   type McpServiceDeps,
   type ProjectMcp,

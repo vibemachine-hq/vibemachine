@@ -26,7 +26,7 @@ import { assembleContext, taskTerms, type AssembledContext } from './context.js'
 import { stampHash } from './stamps.js';
 import { runTag } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
-import { nodeInstallable } from '../mcp/service.js';
+import { nodeInstallable, usableWithGit } from '../mcp/service.js';
 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
@@ -451,7 +451,7 @@ export class NodeRunDispatcher implements RunDispatcher {
         .filter((e): e is McpServer => !!e && e.enabled && e.providers.includes(run.provider))
         .filter((e) => e.scope !== 'project' || e.project_id === projectId)
         // Servers that need the Gitea URL only exist for runs on a gitea provider (task 327: not on builtin/none).
-        .filter((e) => this.opts.git?.name === 'gitea' || !needsGiteaUrl(e))
+        .filter((e) => usableWithGit(e, this.opts.git?.name))
     );
   }
 
@@ -491,11 +491,6 @@ export class NodeRunDispatcher implements RunDispatcher {
     });
     return { ...assembled, task };
   }
-}
-
-/** Whether a catalog entry's env references `${VIBEM_GITEA_URL}` (only set with a gitea provider). */
-function needsGiteaUrl(e: McpServer): boolean {
-  return Object.values(e.env ?? {}).some((v) => typeof v === 'string' && v.includes('${VIBEM_GITEA_URL}'));
 }
 
 function parseUrl(remote: string): URL | null {

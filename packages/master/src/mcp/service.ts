@@ -586,6 +586,15 @@ export function binaryInstallProblems(i: NonNullable<McpServer['install']>): str
 }
 
 /** Is the entry a stdio server a node installs (pinned npx/uvx/pip package or binary release with a command)? */
+/**
+ * Whether a run on the given git provider gets this server: entries whose env references `${VIBEM_GITEA_URL}` only
+ * exist with a gitea provider (task 327). The dispatcher and the run's version stamp share it (task 343).
+ */
+export function usableWithGit(e: Pick<McpServer, 'env'>, gitProvider: string | undefined): boolean {
+  if (gitProvider === 'gitea') return true;
+  return !Object.values(e.env ?? {}).some((v) => typeof v === 'string' && v.includes('${VIBEM_GITEA_URL}'));
+}
+
 export function nodeInstallable(entry: Pick<McpServer, 'transport' | 'command' | 'install'>): boolean {
   const i = entry.install;
   return (

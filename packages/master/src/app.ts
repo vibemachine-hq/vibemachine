@@ -139,7 +139,7 @@ import {
 import { registerRunRoutes, registerUsageRoutes } from './api/runs.js';
 import { BudgetMonitor, UsageService } from './usage/index.js';
 import { registerMcpRoutes } from './api/mcp.js';
-import { MCP_INSTALL_JOB, McpService, mcpInstallRunner, seedMcpCatalog } from './mcp/index.js';
+import { MCP_INSTALL_JOB, McpService, mcpInstallRunner, seedMcpCatalog, usableWithGit } from './mcp/index.js';
 import { MemoryTranscriptStore, TranscriptService, type TranscriptStore } from './transcripts/index.js';
 import { Scheduler } from './scheduler/service.js';
 import { registerWebUi } from './web.js';
@@ -680,7 +680,10 @@ export async function buildApp({
         ...(mcpService
           ? {
               mcpStamps: (project: Project, mode: WorkMode, provider: Provider) =>
-                mcpService.forProject(project, mode, provider).servers.map(mcpStamp),
+                mcpService
+                  .forProject(project, mode, provider)
+                  .servers.filter((e) => usableWithGit(e, gitProvider.name))
+                  .map(mcpStamp),
             }
           : {}),
         // Mode choice of SPEC §6.2 (task 47) over the project's actionable tasks and run history.

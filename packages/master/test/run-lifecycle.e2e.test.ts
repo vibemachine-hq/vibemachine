@@ -247,7 +247,8 @@ describe('version stamping (task 156)', () => {
     });
     // Without a CLI bundle on the node the run used the image's own vibem (task 302).
     expect(first.stamps.vibem_cli).toBeNull();
-    expect(first.stamps.mcp.map((m) => m.name)).toEqual(['context7', 'gitea']);
+    // The stamp lists the servers the run gets: no gitea MCP on the builtin git provider (task 343).
+    expect(first.stamps.mcp.map((m) => m.name)).toEqual(['context7']);
     expect(first.stamps.mcp[0]).toMatchObject({ revision: expect.any(Number), tools: expect.any(Array) });
 
     // 2: same inputs → same hashes; a newer current Codex is used (no second first-use install).
