@@ -44,11 +44,17 @@ export const toolCommands: Command[] = [
     options: { node: { type: 'string', value: '<node>', description: 'node name or ULID' } },
     async run(ctx) {
       const res = await ctx.call('getNodeTools', { params: { id: nodeOf(ctx.str('node')) } });
-      ctx.print(res, () =>
-        res.tools.map((t) =>
-          line(t.name, t.current ?? '(not installed)', t.versions.filter((v) => v !== t.current).join(', ') || '-'),
+      // A header names the columns; no other versions is said in words, not an unlabeled '-' (task 275).
+      ctx.print(res, () => [
+        line('TOOL', 'CURRENT', 'OTHER VERSIONS'),
+        ...res.tools.map((t) =>
+          line(
+            t.name,
+            t.current ?? '(not installed)',
+            t.versions.filter((v) => v !== t.current).join(', ') || '(none)',
+          ),
         ),
-      );
+      ]);
     },
   },
   {

@@ -1,12 +1,18 @@
 #!/usr/bin/env node
-import { isAdminCommand, runAdmin } from './admin.js';
+import { masterInvocation, runAdmin, unknownCommandMessage } from './admin.js';
 import { EnvError, loadEnv } from './env.js';
 import { MasterLockError } from './lock.js';
 import { MasterKeyError } from './secrets/index.js';
 import { installShutdown, startMaster } from './server.js';
 
+// A typo (`vibem-master reset-pasword`) prints usage instead of starting a second master (task 275).
+if (masterInvocation(process.argv[2]) === 'unknown') {
+  process.stderr.write(`${unknownCommandMessage(process.argv[2]!)}\n`);
+  process.exit(64);
+}
+
 // `vibem-master <admin command>` (task 264): local admin against the configured database, then exit.
-if (isAdminCommand(process.argv[2])) {
+if (masterInvocation(process.argv[2]) === 'admin') {
   const readStdin = async (): Promise<string> => {
     if (process.stdin.isTTY) process.stderr.write('new owner password (input is visible; prefer a pipe): ');
     const chunks: Buffer[] = [];

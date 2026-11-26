@@ -3,6 +3,7 @@
 import type { Run, RunMonitor, RunTranscript } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import { detail, line, oneLine } from '../output.js';
+import { taskKeys } from './slugs.js';
 
 const MODES = ['dev', 'test', 'merge'];
 
@@ -172,7 +173,7 @@ export const runCommands: Command[] = [
             g.cost_usd.toFixed(4),
           ),
         ),
-        `${s.total} runs`,
+        `${s.total} run${s.total === 1 ? '' : 's'}`,
       ]);
     },
   },
@@ -182,6 +183,31 @@ export const runCommands: Command[] = [
     args: [{ name: 'id', required: true }],
     async run(ctx) {
       const r = await ctx.call('getRun', { params: { id: ctx.arg('id') as string } });
+      // Readable names for text output (task 275); ids stay with --json or when an object is not visible.
+      const name = <T>(id: string | null, get: (id: string) => Promise<T>, pick: (o: T) => string) =>
+        id && !ctx.json
+          ? get(id)
+              .then(pick)
+              .catch(() => id)
+          : Promise.resolve(id);
+      const [project, node, account, tasks] = await Promise.all([
+        name(
+          r.project_id,
+          (id) => ctx.call('getProject', { params: { id } }),
+          (p) => p.slug,
+        ),
+        name(
+          r.node_id,
+          (id) => ctx.call('getNode', { params: { id } }),
+          (n) => n.name,
+        ),
+        name(
+          r.account_id,
+          (id) => ctx.call('getAccount', { params: { id } }),
+          (a) => a.name,
+        ),
+        taskKeys(ctx, r.task_ids),
+      ]);
       const usage =
         r.usage.input || r.usage.output
           ? `in ${r.usage.input}, out ${r.usage.output}, cache read ${r.usage.cache_read}` +
@@ -191,12 +217,12 @@ export const runCommands: Command[] = [
         detail([
           ['run', `${r.id} (${r.mode})`],
           ['status', runState(r)],
-          ['project', r.project_id],
-          ['node', r.node_id],
-          ['account', r.account_id],
+          ['project', project],
+          ['node', node],
+          ['account', account],
           ['provider', `${r.provider} ${r.model} (effort ${r.effort})`],
           ['as root', r.as_root ? 'yes' : undefined],
-          ['tasks', r.task_ids],
+          ['tasks', tasks],
           ['created', r.created_at],
           ['started', r.started_at],
           ['ended', r.ended_at],
@@ -208,7 +234,7 @@ export const runCommands: Command[] = [
           [
             'image',
             r.stamps.image
-              ? `${r.stamps.image}${r.image_digest ? ` (${r.image_digest.slice(0, 19)})` : ''}`
+              ? `${r.stamps.image}${r.image_digest ? ` (${shortDigest(r.image_digest)})` : ''}`
               : undefined,
           ],
           ['cli', r.stamps.cli_version ? `${r.stamps.cli_version} (${r.stamps.cli_source ?? '?'})` : undefined],
@@ -231,7 +257,7 @@ export const runCommands: Command[] = [
     args: [{ name: 'id', required: true }],
     async run(ctx) {
       const r = await ctx.call('stopRun', { params: { id: ctx.arg('id') as string } });
-      ctx.print(r, () => [`${r.id} ${runState(r)}`]);
+      ctx.print(r, () => [stopLine(r)]);
     },
   },
   {
@@ -274,3 +300,14 @@ export const runCommands: Command[] = [
     },
   },
 ];
+
+/** `sha256:` + 12 hex of an image id or RepoDigest (`repo@sha256:…`) (task 275). */
+export function shortDigest(digest: string): string {
+  const m = /sha256:([0-9a-f]{12})/.exec(digest);
+  return m ? `sha256:${m[1]}` : digest.slice(0, 19);
+}
+
+/** `vibem run stop` output: a running run ends once its node stopped the session, so it says `stopping` (task 275). */
+export function stopLine(r: Run): string {
+  return `${r.id} ${r.status === 'running' || r.status === 'starting' ? 'stopping (the node stops the session)' : runState(r)}`;
+}

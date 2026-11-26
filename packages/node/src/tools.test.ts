@@ -136,6 +136,19 @@ describe('ToolManager (task 211)', () => {
     await expect(tools.rollback('codex', '9.9.9')).rejects.toMatchObject({ code: 'not_installed' });
   });
 
+  it('reports the version line of the smoke test, not warnings around it (task 275)', async () => {
+    const tools = new ToolManager({
+      dataDir: data,
+      registry: { latest: () => Promise.resolve('0.172.0') },
+      installer: {
+        install: (_p, _v, dir) => mkdir(join(dir, 'bin'), { recursive: true }).then(() => undefined),
+        smoke: () =>
+          Promise.resolve('WARNING: proceeding, even though we could not create PATH aliases\ncodex-cli 0.172.0'),
+      },
+    });
+    expect((await tools.update('codex')).smoke).toBe('codex-cli 0.172.0');
+  });
+
   it('refuses unknown tools, bad versions and a second update of the same tool at once', async () => {
     let release!: () => void;
     const slow: ToolInstaller = {

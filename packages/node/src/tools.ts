@@ -449,8 +449,13 @@ export class ToolManager {
         if (!(await lstat(join(dir, 'bin', spec.bin)).catch(() => null))) throw new Error(`no bin/${spec.bin}`);
         return { installed: !present, smoke: null };
       }
-      const smoke = (await this.opts.installer.smoke(dir, spec.bin)).trim();
-      if (!smoke.includes(target)) throw new Error(`\`${spec.bin} --version\` printed "${smoke.slice(0, 200)}"`);
+      const output = (await this.opts.installer.smoke(dir, spec.bin)).trim();
+      if (!output.includes(target)) throw new Error(`\`${spec.bin} --version\` printed "${output.slice(0, 200)}"`);
+      // The version line, not warnings the CLI prints around it (codex: "WARNING: could not create PATH aliases", 275).
+      const smoke = output
+        .split('\n')
+        .find((l) => l.includes(target))!
+        .trim();
       return { installed: !present, smoke };
     } catch (err) {
       if (!present) await rm(dir, { recursive: true, force: true });

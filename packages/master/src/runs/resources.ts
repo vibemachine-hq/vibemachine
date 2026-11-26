@@ -8,6 +8,8 @@ const KEYS = ['cpus', 'memory_mb', 'pids', 'disk_gb'] as const;
 type Key = (typeof KEYS)[number];
 const UNIT: Record<Key, string> = { cpus: ' CPUs', memory_mb: ' MB', pids: ' PIDs', disk_gb: ' GB' };
 const fmt = (k: Key, n: number) => `${Math.round(n * 100) / 100}${UNIT[k]}`;
+/** Resource names in messages; the unit comes with the amount (`memory 4096 MB > 3072 MB`, task 275). */
+const LABEL: Record<Key, string> = { cpus: 'cpus', memory_mb: 'memory', pids: 'pids', disk_gb: 'disk' };
 
 /**
  * Requests and limits of a run from the effective config: a missing request is the limit, a request above the limit
@@ -44,7 +46,7 @@ export function resourceRefusal(
   );
   if (over.length > 0) {
     return `run limits above the node's per-run max (${over
-      .map((k) => `${k} ${fmt(k, resources.limits[k])} > ${fmt(k, max[k]!)}`)
+      .map((k) => `${LABEL[k]} ${fmt(k, resources.limits[k])} > ${fmt(k, max[k]!)}`)
       .join(', ')})`;
   }
   const alloc = node.effective_resources.allocatable;
@@ -54,7 +56,7 @@ export function resourceRefusal(
     return `not enough allocatable resources (${short
       .map(
         (k) =>
-          `${k}: ${fmt(k, used[k])} requested by ${active.length} active runs + ${fmt(k, resources.requests[k])} > ${fmt(k, alloc[k]!)}`,
+          `${LABEL[k]}: ${fmt(k, used[k])} requested by ${active.length} active run${active.length === 1 ? '' : 's'} + ${fmt(k, resources.requests[k])} > ${fmt(k, alloc[k]!)}`,
       )
       .join(', ')})`;
   }

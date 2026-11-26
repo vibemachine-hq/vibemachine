@@ -112,3 +112,14 @@ describe('openAdminDb', () => {
     expect(() => openAdminDb(env)).toThrow(/does not match this master/);
   });
 });
+
+describe('vibem-master invocation (task 275)', () => {
+  it('no argument serves, admin commands run, anything else is an unknown command with usage', async () => {
+    const { masterInvocation, unknownCommandMessage } = await import('./admin.js');
+    expect(masterInvocation(undefined)).toBe('serve');
+    expect(masterInvocation('reset-password')).toBe('admin');
+    expect(masterInvocation('--help')).toBe('admin');
+    expect(masterInvocation('reset-pasword')).toBe('unknown');
+    expect(unknownCommandMessage('reset-pasword')).toMatch(/^vibem-master: unknown command "reset-pasword"\nusage/);
+  });
+});

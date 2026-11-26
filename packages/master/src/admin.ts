@@ -39,6 +39,20 @@ export function isAdminCommand(arg: string | undefined): boolean {
 }
 
 /**
+ * What `vibem-master [arg]` does (task 275): no argument starts the master, an admin command runs it, anything else
+ * is a typo that must not start a second master (it would only fail on the data-dir lock).
+ */
+export function masterInvocation(arg: string | undefined): 'serve' | 'admin' | 'unknown' {
+  if (arg === undefined) return 'serve';
+  return isAdminCommand(arg) ? 'admin' : 'unknown';
+}
+
+/** The message and usage for an unknown first argument (exit 64). */
+export function unknownCommandMessage(arg: string): string {
+  return `vibem-master: unknown command "${arg}"\n${USAGE}`;
+}
+
+/**
  * Local admin commands of the master binary (task 264): they open the master's database directly — next to a running
  * master (SQLite WAL + busy timeout), without taking the single-master lock and **without migrating**: a schema that
  * differs from this binary's migrations is refused, so a newer image never migrates a database under an older master.

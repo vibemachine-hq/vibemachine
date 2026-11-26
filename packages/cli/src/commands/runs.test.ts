@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Run } from '@vibem/shared';
 import { monitorLines } from './runs.js';
 
 describe('vibem run top (task 183)', () => {
@@ -50,5 +51,18 @@ describe('vibem run top (task 183)', () => {
       'port 3000 on 0.0.0.0 (pid 55)  preview /api/v1/preview-open/R1/3000',
       'child vibem-test-db  postgres:16  running  test_stack',
     ]);
+  });
+});
+
+describe('run stop and show helpers (task 275)', () => {
+  it('a still running run says stopping; ended runs show their state; digests are short sha256', async () => {
+    const { shortDigest, stopLine } = await import('./runs.js');
+    const base = { id: 'R1', status: 'running', reason: null } as never as Run;
+    expect(stopLine(base)).toBe('R1 stopping (the node stops the session)');
+    expect(stopLine({ ...base, status: 'stopped', reason: 'stopped by owner' } as Run)).toBe(
+      'R1 stopped: stopped by owner',
+    );
+    expect(shortDigest(`vibemachine-run@sha256:${'ab12'.repeat(16)}`)).toBe('sha256:ab12ab12ab12');
+    expect(shortDigest(`sha256:${'cd34'.repeat(16)}`)).toBe('sha256:cd34cd34cd34');
   });
 });

@@ -311,9 +311,7 @@ describe('run resources (task 212)', () => {
     const tooBig = await t.call<Refusal>('POST', '/projects/demo/runs', { mode: 'dev' });
     expect(tooBig.status).toBe(409);
     expect(tooBig.body.error.details.reason).toBe('no_placement');
-    expect(tooBig.body.error.message).toContain(
-      "run limits above the node's per-run max (memory_mb 4096 MB > 3072 MB)",
-    );
+    expect(tooBig.body.error.message).toContain("run limits above the node's per-run max (memory 4096 MB > 3072 MB)");
 
     // Requests above what the active runs left of the allocatable memory.
     configure({ limits: { memory_mb: 2048, cpus: 1 }, requests: { memory_mb: 1536 } });
@@ -333,7 +331,7 @@ describe('run resources (task 212)', () => {
     const full = await t.call<Refusal>('POST', '/projects/demo/runs', { mode: 'dev' });
     expect(full.status).toBe(409);
     expect(full.body.error.message).toContain(
-      'not enough allocatable resources (memory_mb: 3000 MB requested by 1 active runs + 1536 MB > 4096 MB)',
+      'not enough allocatable resources (memory: 3000 MB requested by 1 active run + 1536 MB > 4096 MB)',
     );
 
     // Once the holder ended, the run fits: it records its resources and the container gets the limits.

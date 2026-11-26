@@ -155,4 +155,42 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     expect((await vibem(['run', 'stats'])).code).toBe(2);
     expect((await vibem(['run', 'stats', '--by', 'colour'])).code).toBe(1);
   });
+
+  it('show names project, node, account and tasks; a running run says stopping; short image digest (task 275)', async () => {
+    const project = m.db.repos.projects.create({ slug: 'names-cli', name: 'Names CLI' });
+    const node = m.db.repos.nodes.create({ name: 'pi-names', arch: 'arm64', vibem_version: '0.0.0' } as never);
+    const account = m.db.repos.accounts.create({ provider: 'codex', name: 'codex-names', kind: 'subscription' });
+    const task = m.db.repos.tasks.create({ project_id: project.id, title: 'Named' } as never);
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'codex',
+      model: 'm',
+      effort: 'low',
+      node_id: node.id,
+      account_id: account.id,
+      task_ids: [task.id],
+      status: 'running',
+      image_digest: `vibemachine-run@sha256:${'ab12'.repeat(16)}`,
+      stamps: { image: 'vibemachine-run:dev' },
+    } as never);
+    const show = await vibem(['run', 'show', run.id]);
+    expect(show.out).toEqual(
+      expect.arrayContaining([
+        'project: names-cli',
+        'node: pi-names',
+        'account: codex-names',
+        `tasks: ${task.key}`,
+        'image: vibemachine-run:dev (sha256:ab12ab12ab12)',
+      ]),
+    );
+    // --json keeps the ids.
+    const json = await vibem(['run', 'show', run.id, '--json']);
+    expect(JSON.parse(json.out.join('\n'))).toMatchObject({ project_id: project.id, node_id: node.id });
+    const stop = await vibem(['run', 'stop', run.id]);
+    // No node is connected here, so the master ends it at once; a connected node's run says `stopping` (runs.test.ts).
+    expect(stop.out).toEqual([`${run.id} stopped: stopped by owner (node unreachable)`]);
+    const one = await vibem(['run', 'stats', '--by', 'model', '--project', 'names-cli']);
+    expect(one.out.at(-1)).toBe('1 run');
+  });
 });
