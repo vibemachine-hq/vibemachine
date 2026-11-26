@@ -75,6 +75,12 @@ export const FilesTree = named(
     commit: z.string(),
     entries: z.array(FilesTreeEntry),
     truncated: z.boolean(),
+    /**
+     * Ref mode (task 325): the branch head on the remote as the master sees it (`git ls-remote`, cached ~60 s) — when
+     * it differs from `commit`, the node's copy is behind (it updates on the node's next run there). Absent when not
+     * checked (worktrees, shas, ssh remotes, unreachable remote).
+     */
+    remote_head: z.object({ branch: z.string(), sha: z.string(), checked_at: z.string() }).optional(),
   }),
 );
 export type FilesTree = z.infer<typeof FilesTree>;

@@ -1089,7 +1089,13 @@ export async function buildApp({
           runSummaries,
         );
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);
-      if (db && nodeService) registerFileRoutes(api, { repos: db.repos }, nodeService);
+      if (db && nodeService) {
+        registerFileRoutes(api, { repos: db.repos }, nodeService, {
+          ...(lsRemote ? { lsRemote } : {}),
+          ...(gitProvider.gitCredential ? { gitCredential: () => gitProvider.gitCredential!() } : {}),
+          ...(secretVault ? { vault: secretVault } : {}),
+        });
+      }
       if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService, jobs);
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);
       if (db && artifactService) await registerArtifactRoutes(api, { repos: db.repos }, artifactService);

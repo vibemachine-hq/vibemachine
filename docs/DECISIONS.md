@@ -821,3 +821,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   global controllers, also in `POST /projects` repos), like mirrors (task 335): together they decide where the node
   sends a vault secret or a provider push token, so a controller could exfiltrate any unscoped secret (e.g. the Claude
   setup token). Controllers may still clear a credential (`null`) and add repos without one.
+- 2026-11-26 (task 325): the file browser's stale-mirror problem is **shown, not fixed**: the master reads the remote's
+  branch head with `git ls-remote` (repo credential or the hosted provider's identity, cached 60 s) and adds it to
+  ref-mode trees as `remote_head`; the UI says "the remote is at …" when the node's copy is behind. Sending a
+  short-lived read token to the node so it could fetch was rejected: repo credentials stay with the master outside a
+  session (decision 58), and the copy refreshes anyway on the node's next run of the project.
+- 2026-11-26 (task 345): project deploy keys (`VIBEM_DEPLOY_KEY_*`) are system secrets: `POST`/`DELETE /secrets` on
+  them answer 409 (use `vibem git key rotate`); Settings › Secrets lists them read-only.

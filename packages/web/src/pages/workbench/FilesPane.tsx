@@ -92,6 +92,11 @@ export function FilesPane({ project }: { project: Project }) {
         base={base}
         onChange={update}
       />
+      {tree.data?.remote_head && tree.data.remote_head.sha !== tree.data.commit ? (
+        <Note tone="yellow">
+          {`Showing ${tree.data.commit.slice(0, 7)} from a node's copy; ${tree.data.remote_head.branch} on the remote is at ${tree.data.remote_head.sha.slice(0, 7)}. The copy updates on the node's next run of this project.`}
+        </Note>
+      ) : null}
       <div className="grid min-w-0 grid-cols-[minmax(240px,320px)_minmax(0,1fr)] items-start gap-3 max-lg:grid-cols-1">
         <Card className={detailOpen ? 'max-lg:hidden' : ''}>
           {tree.error ? (

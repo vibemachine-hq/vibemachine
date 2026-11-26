@@ -16,8 +16,11 @@ import {
   type Project,
 } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
+import type { Repo } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import { gitLsRemote, type LsRemote, type RemoteHeads } from '../git/poll.js';
+import { parseCredential } from '../git/remote-creds.js';
 import { FILES_PROTOCOL, type NodeService } from '../nodes/index.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
@@ -27,12 +30,63 @@ const SCHEMA = { tree: FilesTree, read: FilesRead, search: FilesSearch, diff: Fi
 type Repos = Pick<Repositories, 'projects' | 'repos' | 'runs' | 'nodes'>;
 type Nodes = Pick<NodeService, 'files' | 'protocolOf'>;
 
+/** How the master reads a repo's branch heads for the staleness hint of ref mode (task 325). */
+export interface RemoteHeadDeps {
+  lsRemote?: LsRemote;
+  /** The hosted provider's own git identity (built-in git, Gitea) for repos without their own credential. */
+  gitCredential?: () => Promise<{ username: string; password: string } | null>;
+  vault?: { get(name: string): unknown; reveal(name: string): string };
+  now?: () => number;
+}
+
+const HEADS_TTL_MS = 60_000;
+
+/**
+ * Branch heads per repo remote, cached for a minute (also failures, so a dead remote costs one ls-remote a minute).
+ * Only http(s) remotes; ssh remotes would need the deploy key on the master and are skipped.
+ */
+export class RemoteHeadCache {
+  private readonly cache = new Map<string, { at: number; heads: Promise<RemoteHeads | null> }>();
+  constructor(private readonly deps: RemoteHeadDeps) {}
+
+  async head(repo: Repo, branch: string): Promise<{ branch: string; sha: string; checked_at: string } | undefined> {
+    if (!/^https?:\/\//i.test(repo.remote)) return undefined;
+    const now = (this.deps.now ?? Date.now)();
+    const key = `${repo.id}|${repo.remote}|${repo.credential ?? ''}`;
+    let hit = this.cache.get(key);
+    if (!hit || now - hit.at > HEADS_TTL_MS) {
+      hit = { at: now, heads: this.list(repo).catch(() => null) };
+      this.cache.set(key, hit);
+      if (this.cache.size > 500) this.cache.delete(this.cache.keys().next().value!);
+    }
+    const heads = await hit.heads;
+    const sha = heads?.[branch];
+    return sha ? { branch, sha, checked_at: new Date(hit.at).toISOString() } : undefined;
+  }
+
+  private async list(repo: Repo): Promise<RemoteHeads> {
+    const { vault } = this.deps;
+    const credential =
+      repo.credential && vault?.get(repo.credential)
+        ? parseCredential(vault.reveal(repo.credential))
+        : ((await this.deps.gitCredential?.()) ?? { username: '', password: '' });
+    return (this.deps.lsRemote ?? gitLsRemote)(repo.remote, credential);
+  }
+}
+
+/** A plain branch name the remote can have (not a sha, tag path or `origin/…`). */
+function branchOf(ref: string, repo: Repo): string | null {
+  if (/^[0-9a-f]{7,40}$/i.test(ref) || ref.startsWith('refs/') || ref.includes('..')) return null;
+  return ref.replace(/^origin\//, '') || repo.default_branch;
+}
+
 export async function browseFiles(
   repos: Repos,
   nodes: Nodes,
   projectRef: string,
   op: FilesOp,
   query: FilesQuery,
+  heads?: RemoteHeadCache,
 ): Promise<unknown> {
   const project = repos.projects.resolve(projectRef) as Project | undefined;
   if (!project) throw HttpError.notFound('project not found');
@@ -93,10 +147,19 @@ export async function browseFiles(
       reason: 'node_unavailable',
     });
   }
+  // Ref-mode trees carry the remote's branch head so the UI can flag a stale node copy (task 325).
+  const ref = query.ref ?? repo.default_branch;
+  const branch = op === 'tree' && heads ? branchOf(ref, repo) : null;
+  const remoteHead = branch ? heads!.head(repo, branch) : Promise.resolve(undefined);
   let missing: HttpError | null = null;
   for (const nodeId of candidates) {
     try {
-      return parse(await nodes.files(nodeId, request));
+      const result = parse(await nodes.files(nodeId, request));
+      if (op === 'tree') {
+        const head = await remoteHead;
+        if (head) return { ...(result as FilesTree), remote_head: head };
+      }
+      return result;
     } catch (err) {
       // "no copy of the repo here" → try the next node; anything else (unknown ref, bad path) is the answer.
       if (err instanceof HttpError && err.statusCode === 404 && /no copy of/.test(err.message)) {
@@ -109,7 +172,13 @@ export async function browseFiles(
   throw missing ?? HttpError.notFound('no node has a copy of the repo');
 }
 
-export function registerFileRoutes(api: FastifyInstance, deps: RegisterDeps & { repos: Repos }, nodes: Nodes): void {
+export function registerFileRoutes(
+  api: FastifyInstance,
+  deps: RegisterDeps & { repos: Repos },
+  nodes: Nodes,
+  remote?: RemoteHeadDeps,
+): void {
+  const heads = remote ? new RemoteHeadCache(remote) : undefined;
   const ops: [FilesOp, (typeof routes)['getFilesTree' | 'getFilesRead' | 'getFilesSearch' | 'getFilesDiff']][] = [
     ['tree', routes.getFilesTree],
     ['read', routes.getFilesRead],
@@ -121,7 +190,7 @@ export function registerFileRoutes(api: FastifyInstance, deps: RegisterDeps & { 
       api,
       route,
       deps,
-      ({ params, query }) => browseFiles(deps.repos, nodes, params.id, op, query as FilesQuery) as never,
+      ({ params, query }) => browseFiles(deps.repos, nodes, params.id, op, query as FilesQuery, heads) as never,
     );
   }
 }

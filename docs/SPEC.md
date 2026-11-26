@@ -852,7 +852,10 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   the node (`packages/node/src/files.ts`) reads the bare mirror at a ref or a live session worktree with git (hooks
   and fsmonitor off), resolves symlinks inside the repo only, sends text ≤ 2 MB inline and png/jpg/gif/webp/pdf as
   base64; content search uses `git grep` (not ripgrep: no extra tool on nodes, decision 45). Streaming downloads of
-  larger files are a follow-up of the viewer (task 168).
+  larger files are a follow-up of the viewer (task 168). The mirror is as fresh as the node's last session there;
+  the master adds the remote's branch head (`git ls-remote`, cached 60 s) to ref-mode trees and the UI shows "the
+  remote is at …" when they differ (task 325). The node is not made to fetch: that would need git credentials on the
+  node outside a session (decision 58 keeps repo credentials with the master).
 - **Terminals**: PTY sessions (node-pty + xterm.js) in tabs, reconnectable (server-side scrollback buffer survives
   page reloads and network drops), resize, copy/paste, search:
   - *workspace terminal*: shell in the project's run environment (container from the project run image, or host
