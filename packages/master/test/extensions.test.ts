@@ -1,7 +1,8 @@
 // Extension interfaces and registry (task 152, SPEC §17.4): core code depends only on the interfaces; an
 // implementation registered at runtime is used without core changes; concrete implementations are only named by
 // the built-in registration module.
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { ExtensionRegistry, type GitProvider, type Project } from '@vibem/shared';
 import { pino } from 'pino';
@@ -40,7 +41,9 @@ describe('extension registry in the master', () => {
     );
     try {
       expect(app.git).toBe(acme);
-      expect(app.extensions.names('git')).toEqual(['acme', 'none']);
+      // `builtin` (task 322) is registered whenever the master has a data dir; it is only selected by default when
+      // VIBEM_DATA_DIR is set explicitly.
+      expect(app.extensions.names('git')).toEqual(['acme', 'none', 'builtin']);
       const res = await app.inject({
         method: 'POST',
         url: '/api/v1/projects',
@@ -56,7 +59,7 @@ describe('extension registry in the master', () => {
     }
   });
 
-  it('built-ins: none by default, gitea when configured; an unknown provider name fails at startup', async () => {
+  it('built-ins: none by default, builtin with VIBEM_DATA_DIR, gitea when configured; an unknown provider name fails at startup', async () => {
     const plain = await appWith({});
     expect(plain.app.git.name).toBe('none');
     expect(plain.app.extensions.describe('git')).toEqual([
@@ -66,6 +69,12 @@ describe('extension registry in the master', () => {
         builtin: true,
         capabilities: { repos: false, scopedTokens: false, pullRequests: false },
       },
+      {
+        kind: 'git',
+        name: 'builtin',
+        builtin: true,
+        capabilities: { repos: true, scopedTokens: true, pullRequests: false, merge: true, branchProtection: true },
+      },
     ]);
     await plain.app.close();
     plain.db.close();
@@ -73,7 +82,18 @@ describe('extension registry in the master', () => {
     expect(gitea.app.git.name).toBe('gitea');
     await gitea.app.close();
     gitea.db.close();
-    await expect(appWith({ VIBEM_GIT_PROVIDER: 'github' })).rejects.toThrow('unknown git "github" (registered: none)');
+    const dataDir = mkdtempSync(join(tmpdir(), 'vibem-ext-'));
+    try {
+      const hosted = await appWith({ VIBEM_DATA_DIR: dataDir });
+      expect(hosted.app.git.name).toBe('builtin');
+      await hosted.app.close();
+      hosted.db.close();
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+    await expect(appWith({ VIBEM_GIT_PROVIDER: 'github' })).rejects.toThrow(
+      'unknown git "github" (registered: none, builtin)',
+    );
   });
 
   it('a plugin can replace a built-in by registering under its name first', async () => {
