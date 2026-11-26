@@ -4,7 +4,25 @@ import { preinstallList, ToolPreinstallTrigger } from './preinstall.js';
 
 describe('tool preinstall list (task 266)', () => {
   it('resolves setup choices: recommended, none, lists; unknown tools are refused', () => {
-    expect(preinstallList('recommended')).toEqual(['claude', 'codex', 'playwright']);
+    // The recommended preset of docs/TOOLS-CATALOG.md (task 296).
+    expect(preinstallList('recommended')).toEqual([
+      'claude',
+      'codex',
+      'playwright',
+      'ripgrep',
+      'fd',
+      'ast-grep',
+      'jq',
+      'yq',
+      'sqlite3',
+      'gitleaks',
+      'shellcheck',
+      'mcp-playwright',
+      'mcp-context7',
+      'mcp-gitea',
+    ]);
+    // Custom entries are selectable too.
+    expect(preinstallList('rg2', { rg2: { attr: 'ripgrep', category: 'search', description: 'x' } })).toEqual(['rg2']);
     expect(preinstallList('none')).toEqual([]);
     expect(preinstallList('codex, playwright,codex')).toEqual(['codex', 'playwright']);
     expect(preinstallList(['playwright'])).toEqual(['playwright']);
@@ -42,5 +60,52 @@ describe('tool preinstall list (task 266)', () => {
     data = {};
     trigger.onConnected('A');
     expect(queued).toEqual(['A']);
+  });
+});
+
+describe('seed catalog in the preinstall job (task 296)', () => {
+  it('tool entries install through tools.update, nix entries are left to package_sync, mcp entries use mcp.install', async () => {
+    const { memoryDb } = await import('../../test/db.js');
+    const { toolPreinstallRunner } = await import('./preinstall.js');
+    const db = memoryDb();
+    db.repos.config.put({ tools: { preinstall: ['codex', 'ripgrep', 'mcp-context7', 'mcp-gitea'] } });
+    const changed: string[] = [];
+    const mcp: string[] = [];
+    const node = { id: '01NODE0000000000000000000A', name: 'pi' };
+    const runner = toolPreinstallRunner({
+      nodes: {
+        load: () => node as never,
+        tools: async () => ({ node_id: node.id, node_name: 'pi', tools: [] }),
+        changeTool: async (_n, name) => {
+          changed.push(name);
+          return { current: '1.0.0' } as never;
+        },
+      },
+      repos: db.repos,
+      mcpInstall: async (_n, name) => {
+        mcp.push(name);
+        if (name === 'gitea') throw new Error('checksum mismatch');
+        return { version: '4.8.0', installed: true };
+      },
+    });
+    const logs: string[] = [];
+    const res = (await runner({
+      params: { node_id: node.id },
+      log: (l: string) => logs.push(l),
+      progress: () => {},
+      signal: new AbortController().signal,
+    } as never)) as { tools: Record<string, { outcome: string }> };
+    expect(changed).toEqual(['codex']);
+    expect(mcp).toEqual(['context7', 'gitea']);
+    expect(Object.fromEntries(Object.entries(res.tools).map(([k, v]) => [k, v.outcome]))).toEqual({
+      codex: 'installed',
+      ripgrep: 'packages',
+      'mcp-context7': 'installed',
+      'mcp-gitea': 'failed',
+    });
+    expect(db.repos.inbox.list({ status: 'open' }).map((i) => i.title)).toEqual([
+      'Tool preinstall failed: mcp-gitea on pi',
+    ]);
+    db.close();
   });
 });

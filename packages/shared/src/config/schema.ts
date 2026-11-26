@@ -192,6 +192,21 @@ function build() {
        * drift opens an inbox item. `off` never spends a call.
        */
       conformance: z.enum(['on', 'off']),
+      /**
+       * Owner-added catalog entries (task 296): nixpkgs packages under a catalog name, selectable for `preinstall`
+       * like the seed entries: `{rg2: {attr: ripgrep, category: search, description: …}}`.
+       */
+      custom: z.record(
+        z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name'),
+        z.strictObject({
+          attr: z.string().regex(NIX_ATTR, 'expected a nixpkgs attribute'),
+          category: z.string().regex(/^[a-z]{1,20}$/),
+          description: z.string().min(1).max(300),
+          smoke: z.string().max(300).optional(),
+          size_mb: z.number().nonnegative().max(100_000).optional(),
+          licence: z.string().max(100).optional(),
+        }),
+      ),
       /** Per-node exclusions from `preinstall`, by node name: `{pi: [playwright]}`. */
       exclude: z.record(
         z.string().min(1).max(64),
@@ -405,6 +420,7 @@ export const DEFAULT_CONFIG: Config = {
     require: [],
     preinstall: [],
     conformance: 'on',
+    custom: {},
     exclude: {},
   },
   packages: {

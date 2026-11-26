@@ -1,5 +1,12 @@
 # VibeMachine — seed tool catalog
 
+> **Implemented (task 296):** `packages/node/src/catalog.ts` (`GET /tools/catalog`, `vibem tool catalog`). Agent CLIs,
+> Playwright browsers, lighthouse and axe install from npm into `tools/`; the CLI utilities, media tools and language
+> toolchains come from **nixpkgs** (SPEC §17.32: pinned by the cluster revision, official cache with signatures —
+> no per-tool installer, checksum list or arch map to maintain); MCP servers via the MCP catalog. Not seeded: the
+> Android SDK (licence acceptance, 1–5 GB: per project Dockerfile) and deepwiki (remote, nothing to install). Each nix
+> entry's install + smoke test on the Pi: `VIBEM_IT_NIX=1 pnpm vitest run packages/node/test/catalog.it.test.ts`.
+
 Owner request 2026-11-26 (decision 49): ship a curated catalog of useful tools with descriptions, selectable in the
 master's preinstall list (`tools.preinstall`, task 266) and installable on demand (task 259). This file is the seed;
 the implementation stores entries in the catalog (name, category, description, official source, install method,

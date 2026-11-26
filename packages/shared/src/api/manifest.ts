@@ -137,6 +137,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getPreviewSettings: { operationId: 'getPreviewSettings', method: 'GET', path: '/settings/preview', body: false },
   checkPreviewDns: { operationId: 'checkPreviewDns', method: 'POST', path: '/settings/preview/check-dns', body: false },
   getToolCatalog: { operationId: 'getToolCatalog', method: 'GET', path: '/tools/catalog', body: false },
+  addCatalogEntry: { operationId: 'addCatalogEntry', method: 'POST', path: '/tools/catalog/custom', body: true },
+  removeCatalogEntry: { operationId: 'removeCatalogEntry', method: 'DELETE', path: '/tools/catalog/custom/:name', body: false },
   getPackages: { operationId: 'getPackages', method: 'GET', path: '/packages', body: false },
   searchPackages: { operationId: 'searchPackages', method: 'GET', path: '/packages/search', body: false },
   requestPackages: { operationId: 'requestPackages', method: 'POST', path: '/packages/requests', body: true },

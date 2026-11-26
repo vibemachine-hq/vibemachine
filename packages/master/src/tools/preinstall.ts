@@ -6,16 +6,20 @@
  * the global pin) through `tools.update` and records the versions in its result. Failures open one `node` inbox item
  * per tool and node. Tools not on the list are still installed on first use (task 259).
  */
-import { RECOMMENDED_TOOLS, TOOL_CATALOG, type ToolSpec } from '@vibem/node';
+import { CATALOG_SEED, RECOMMENDED_CATALOG, TOOL_CATALOG, type CatalogEntry } from '@vibem/node';
 import {
   resolveConfig,
+  type Config,
   type ConfigOverrides,
   type EventEnvelope,
   type JsonObject,
   type Node,
   type ToolCatalog,
+  type ToolCatalogCustom,
 } from '@vibem/shared';
+import type { ConfigService } from '../config/index.js';
 import type { Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { JobRunner, JobService } from '../jobs/index.js';
 import type { NodeService } from '../nodes/index.js';
@@ -27,21 +31,55 @@ export const TOOL_PREINSTALL_JOB = 'tool_preinstall';
 /** `--tools` of master setup: `recommended`, `none` or a list of catalog names (array or comma-separated). */
 export type ToolsChoice = 'recommended' | 'none' | readonly string[];
 
+/** Seed entries plus the owner's `tools.custom` ones (task 296). */
+export function catalogEntries(custom: Config['tools']['custom'] = {}): CatalogEntry[] {
+  const seeded = new Set(CATALOG_SEED.map((e) => e.name));
+  return [
+    ...CATALOG_SEED,
+    ...Object.entries(custom)
+      .filter(([name]) => !seeded.has(name))
+      .map(([name, c]): CatalogEntry => ({
+        name,
+        category: c.category as CatalogEntry['category'],
+        description: c.description,
+        source: 'nix',
+        attr: c.attr,
+        size_mb: c.size_mb ?? 0,
+        licence: c.licence ?? 'unknown',
+        recommended: false,
+        ...(c.smoke ? { smoke: c.smoke } : {}),
+        custom: true,
+      })),
+  ];
+}
+
 /** Resolves a setup choice to the list stored in `tools.preinstall`; throws on unknown tool names. */
-export function preinstallList(choice: ToolsChoice | string): string[] {
+export function preinstallList(choice: ToolsChoice | string, custom: Config['tools']['custom'] = {}): string[] {
   const list =
     choice === 'recommended'
-      ? [...RECOMMENDED_TOOLS]
+      ? [...RECOMMENDED_CATALOG]
       : choice === 'none'
         ? []
         : (typeof choice === 'string' ? choice.split(',') : [...choice]).map((t) => t.trim()).filter(Boolean);
-  const unknown = list.filter((t) => !(t in TOOL_CATALOG));
+  const names = new Set(catalogEntries(custom).map((e) => e.name));
+  const unknown = list.filter((t) => !names.has(t));
   if (unknown.length) {
-    throw new Error(
-      `unknown tool(s) ${unknown.join(', ')} (catalog: ${Object.keys(TOOL_CATALOG).join(', ')}; or recommended | none)`,
-    );
+    throw new Error(`unknown tool(s) ${unknown.join(', ')} (vibem tool catalog lists them; or recommended | none)`);
   }
   return [...new Set(list)];
+}
+
+/** The `nix` entries of the preinstall list for a node (minus its exclusions): attrs for its shared profile. */
+export function preinstallNixAttrs(repos: Pick<Repositories, 'config'>, node?: Pick<Node, 'name'>): string[] {
+  const global = repos.config.get()?.data as ConfigOverrides | undefined;
+  const tools = resolveConfig(global ? { global } : {}).config.tools;
+  const excluded = new Set(node ? (tools.exclude[node.name] ?? []) : []);
+  const byName = new Map(catalogEntries(tools.custom).map((e) => [e.name, e]));
+  return tools.preinstall
+    .filter((t) => !excluded.has(t))
+    .map((t) => byName.get(t))
+    .filter((e): e is CatalogEntry => e?.source === 'nix' && !!e.attr)
+    .map((e) => e.attr!);
 }
 
 type Repos = Pick<Repositories, 'config' | 'inbox' | 'projects'>;
@@ -54,18 +92,25 @@ export function wantedTools(repos: Pick<Repositories, 'config'>, node: Pick<Node
   return tools.preinstall.filter((t) => !excluded.has(t));
 }
 
-/** `GET /tools/catalog`: the catalog with the preinstall flags. */
+/** `GET /tools/catalog`: the catalog (seed + custom, task 296) with the preinstall flags. */
 export function toolCatalog(repos: Pick<Repositories, 'config'>): ToolCatalog {
   const global = repos.config.get()?.data as ConfigOverrides | undefined;
   const tools = resolveConfig(global ? { global } : {}).config.tools;
   return {
-    tools: Object.entries(TOOL_CATALOG as Record<string, ToolSpec>).map(([name, spec]) => ({
-      name,
-      package: spec.package,
-      description: spec.description,
-      category: spec.category,
-      recommended: spec.recommended,
-      preinstall: tools.preinstall.includes(name),
+    tools: catalogEntries(tools.custom).map((e) => ({
+      name: e.name,
+      category: e.category,
+      description: e.description,
+      source: e.source,
+      package: e.attr ?? e.package ?? e.name,
+      size_mb: e.size_mb,
+      licence: e.licence,
+      recommended: e.recommended,
+      smoke: e.smoke ?? null,
+      login: e.login === true,
+      unavailable: [...(e.unavailable ?? [])],
+      custom: e.custom === true,
+      preinstall: tools.preinstall.includes(e.name),
     })),
     preinstall: [...tools.preinstall],
     exclude: Object.fromEntries(Object.entries(tools.exclude).map(([k, v]) => [k, [...v]])),
@@ -76,21 +121,51 @@ export interface ToolPreinstallDeps {
   nodes: Pick<NodeService, 'load' | 'tools' | 'changeTool'>;
   repos: Repos;
   events?: EventBus;
+  /** Installs an MCP catalog server on the node (`mcp` catalog entries, task 296); without it they are skipped. */
+  mcpInstall?: (nodeId: string, name: string) => Promise<{ version: string; installed: boolean }>;
 }
 
-type Outcome = 'present' | 'installed' | 'failed' | 'unknown';
+/** `packages` = a `nix` entry, installed by the node's package_sync into the shared profile (task 296). */
+type Outcome = 'present' | 'installed' | 'failed' | 'unknown' | 'packages';
 
 /** The `tool_preinstall` job: params `{node_id}`. */
 export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
   return async ({ params, log, progress, signal }) => {
     const node = deps.nodes.load(String(params.node_id));
     const wanted = wantedTools(deps.repos, node);
+    const global = deps.repos.config.get()?.data as ConfigOverrides | undefined;
+    const entries = new Map(
+      catalogEntries(resolveConfig(global ? { global } : {}).config.tools.custom).map((e) => [e.name, e]),
+    );
     const listed = (await deps.nodes.tools(node.id)).tools;
     const results: Record<string, { outcome: Outcome; version: string | null; error?: string }> = {};
     for (const [i, name] of wanted.entries()) {
       signal.throwIfAborted();
       progress(Math.round((i / Math.max(wanted.length, 1)) * 100), name);
       const current = listed.find((t) => t.name === name)?.current ?? null;
+      const entry = entries.get(name);
+      if (entry?.source === 'nix') {
+        results[name] = { outcome: 'packages', version: null };
+        log(`${name}: nixpkgs ${entry.attr} via the shared package profile (package_sync)`);
+        continue;
+      }
+      if (entry?.source === 'mcp') {
+        if (!deps.mcpInstall) {
+          results[name] = { outcome: 'unknown', version: null };
+          continue;
+        }
+        try {
+          const r = await deps.mcpInstall(node.id, entry.package!);
+          results[name] = { outcome: r.installed ? 'installed' : 'present', version: r.version };
+          log(`${name}: ${r.installed ? 'installed' : 'already installed'} ${r.version}`);
+        } catch (err) {
+          const message = (err as Error).message;
+          results[name] = { outcome: 'failed', version: null, error: message.slice(0, 1500) };
+          log(`${name}: failed: ${message}`);
+          failed(deps, node, name, message);
+        }
+        continue;
+      }
       if (!(name in TOOL_CATALOG)) {
         results[name] = { outcome: 'unknown', version: null };
         log(`${name}: not in the tool catalog, skipped`);
@@ -102,7 +177,6 @@ export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
         continue;
       }
       // The global pin (if any) instead of the latest: projects without their own pin run that version anyway.
-      const global = deps.repos.config.get()?.data as ConfigOverrides | undefined;
       const pin = resolveConfig(global ? { global } : {}).config.tools.pins[name];
       log(`${name}: installing ${pin ?? 'the latest version'}…`);
       try {
@@ -196,8 +270,50 @@ export class ToolPreinstallTrigger {
     if (event.type !== 'config.changed') return;
     const data = event.data as { layer?: unknown; paths?: unknown };
     const paths = Array.isArray(data.paths) ? (data.paths as unknown[]) : [];
-    const relevant = paths.some((p) => typeof p === 'string' && /^tools(\.(preinstall|exclude)(\.|$)|$)/.test(p));
+    const relevant = paths.some(
+      (p) => typeof p === 'string' && /^tools(\.(preinstall|exclude|custom)(\.|$)|$)/.test(p),
+    );
     if (data.layer !== 'global' || !relevant) return;
     for (const node of this.opts.nodes.connectedNodes()) this.onConnected(node.id);
   }
+}
+
+/** `POST /tools/catalog/custom` (task 296): add or replace an owner entry (config `tools.custom`). */
+export function addCustomEntry(
+  config: Pick<ConfigService, 'patchGlobal'>,
+  repos: Pick<Repositories, 'config'>,
+  entry: ToolCatalogCustom,
+  actor: string,
+): ToolCatalog {
+  if (CATALOG_SEED.some((e) => e.name === entry.name)) {
+    throw HttpError.conflict(`${entry.name} is a seed catalog entry; pick another name`);
+  }
+  const { name, ...rest } = entry;
+  config.patchGlobal(
+    { tools: { custom: { [name]: { category: 'custom', ...rest } } } } as unknown as JsonObject,
+    actor,
+  );
+  return toolCatalog(repos);
+}
+
+/** `DELETE /tools/catalog/custom/:name`: removes the entry and drops it from `tools.preinstall`. */
+export function removeCustomEntry(
+  config: Pick<ConfigService, 'patchGlobal'>,
+  repos: Pick<Repositories, 'config'>,
+  name: string,
+  actor: string,
+): ToolCatalog {
+  const global = repos.config.get()?.data as ConfigOverrides | undefined;
+  const tools = resolveConfig(global ? { global } : {}).config.tools;
+  if (!tools.custom[name]) throw HttpError.notFound(`no custom catalog entry ${name}`);
+  config.patchGlobal(
+    {
+      tools: {
+        custom: { [name]: null },
+        ...(tools.preinstall.includes(name) ? { preinstall: tools.preinstall.filter((t) => t !== name) } : {}),
+      },
+    } as unknown as JsonObject,
+    actor,
+  );
+  return toolCatalog(repos);
 }

@@ -441,7 +441,7 @@ docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via
 network:                         # §17.26 run network policy: full | allowlist | none
   dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR
 packages: { nixpkgs: <40-hex commit of nixos-26.05>, channel: nixos-26.05, shared: [], project: [], pins: {}, catalog: [ripgrep, fd, jq, …], agent_policy: catalog }   # §17.32 Nix packages: shared (global) → every node's shared profile, project → the project's profile, pins e.g. { ripgrep: <commit> }
-tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31)
+tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], custom: {}, exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31)
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval
@@ -1138,6 +1138,12 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   start (the 3 newest are kept) and mounts it read-only at `/vibem/cli`, first on every session's `PATH`, so a run
   uses the CLI matching its node/master even when `vibemachine-run` is older. `Run.stamps.vibem_cli` = that hash
   (`null` = the image's own `vibem`); the session env has `VIBEM_CLI_BUNDLE=<hash>`.
+- **Seed catalog** (task 296, decision 49, docs/TOOLS-CATALOG.md): `GET /tools/catalog` lists every entry with category,
+  description, source, size, licence, smoke test and the `recommended` flag. Sources: `tool` (npm into `tools/`:
+  claude, codex, Playwright with Chromium/Firefox/WebKit, lighthouse, axe), `nix` (the CLI utilities and toolchains,
+  pinned by the cluster's nixpkgs revision, §17.32) and `mcp` (MCP catalog servers). The preinstall list may name
+  any entry; owners add custom `nix` entries (`tools.custom`, `vibem tool catalog add`). The UI's grouped,
+  searchable list (setup wizard, Settings → Tools) comes with M4.
 - **Autonomous tool updates** (job `tool_update`): per tool a policy `auto | notify | manual` (default auto for
   claude/codex, notify for MCP servers) and a check interval (default daily). Update = install the new version into
   `tools/<name>/<new>/` → smoke test (`--version`, a no-cost self check; for MCP: start + list tools) → atomically switch

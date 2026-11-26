@@ -28,6 +28,7 @@ import type { EventBus } from '../events/index.js';
 import type { JobRunner, JobService } from '../jobs/index.js';
 import type { NodeService } from '../nodes/index.js';
 import { PACKAGES_PROTOCOL } from '../nodes/service.js';
+import { preinstallNixAttrs } from '../tools/preinstall.js';
 import { diffRevisions, type NixpkgsEntry, type NixpkgsIndex } from './nixpkgs.js';
 
 export const PACKAGE_SYNC_JOB = 'package_sync';
@@ -60,18 +61,28 @@ export function projectPackages(repos: Pick<Repositories, 'config'>, project: Pr
   }
 }
 
+/** The shared profile's packages: `packages.shared` plus the `nix` entries of the tool preinstall list (task 296). */
+export function sharedWanted(repos: Pick<Repositories, 'config'>, node?: Pick<Node, 'name'>): string[] {
+  return [...new Set([...globalPackages(repos).shared, ...preinstallNixAttrs(repos, node)])];
+}
+
 /** `attr` → `attr@<commit>` when pinned to another revision than the cluster's. */
 function withPins(attrs: readonly string[], pins: Readonly<Record<string, string>>, revision: string): string[] {
   return [...new Set(attrs)].map((a) => (pins[a] && pins[a] !== revision ? `${a}@${pins[a]}` : a));
 }
 
 /** What every node should hold: the shared profile and each live project's profile (only non-empty ones). */
-export function desiredPackages(repos: Pick<Repositories, 'config' | 'projects'>): {
+export function desiredPackages(
+  repos: Pick<Repositories, 'config' | 'projects'>,
+  /** The node (its `tools.exclude` applies to catalog preinstalls); none = the cluster-wide view. */
+  node?: Pick<Node, 'name'>,
+): {
   revision: string;
   profiles: NodePackageProfileSpec[];
 } {
   const g = globalPackages(repos);
-  const profiles: NodePackageProfileSpec[] = [{ scope: 'shared', attrs: withPins(g.shared, g.pins, g.nixpkgs) }];
+  const shared = sharedWanted(repos, node);
+  const profiles: NodePackageProfileSpec[] = [{ scope: 'shared', attrs: withPins(shared, g.pins, g.nixpkgs) }];
   for (const project of repos.projects.list()) {
     if (project.status === 'archived') continue;
     const p = projectPackages(repos, project);
@@ -116,7 +127,7 @@ export interface PackageJobDeps {
 export function packageSyncRunner(deps: PackageJobDeps): JobRunner {
   return async ({ params, log, progress }) => {
     const node = deps.nodes.load(String(params.node_id));
-    const desired = desiredPackages(deps.repos);
+    const desired = desiredPackages(deps.repos, node);
     const listed = (await deps.nodes.packages(node.id, { type: 'packages.list' })) as {
       bootstrapped?: boolean;
       profiles?: NodeProfile[];
@@ -226,7 +237,9 @@ export class PackageSyncTrigger {
   onEvent(event: Pick<EventEnvelope, 'type' | 'data'>): void {
     if (event.type !== 'config.changed') return;
     const paths = (event.data as { paths?: unknown }).paths;
-    const relevant = Array.isArray(paths) && paths.some((p) => typeof p === 'string' && /^packages(\.|$)/.test(p));
+    const relevant =
+      Array.isArray(paths) &&
+      paths.some((p) => typeof p === 'string' && /^(packages|tools\.(preinstall|exclude|custom))(\.|$)/.test(p));
     if (!relevant) return;
     // Forced: a list that became empty still has to empty the nodes' profiles.
     for (const node of this.opts.nodes.connectedNodes()) this.onConnected(node.id, true);
@@ -356,7 +369,7 @@ export class PackageService {
     const project = this.project(projectRef);
     const g = globalPackages(this.opts.repos);
     const scoped = project ? projectPackages(this.opts.repos, project) : g;
-    const wanted = project ? [...(scoped?.project ?? [])] : [...g.shared];
+    const wanted = project ? [...(scoped?.project ?? [])] : sharedWanted(this.opts.repos);
     const connected = new Set(this.opts.nodes.connectedNodes().map((n) => n.id));
     const nodes: PackageNodeState[] = [];
     for (const node of this.opts.nodes.list()) {

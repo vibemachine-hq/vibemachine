@@ -176,3 +176,11 @@ export {
   type NixProfileState,
   type NixRunner,
 } from './nix.js';
+export {
+  CATALOG_CATEGORIES,
+  CATALOG_NOT_SEEDED,
+  CATALOG_SEED,
+  RECOMMENDED_CATALOG,
+  type CatalogCategory,
+  type CatalogEntry,
+} from './catalog.js';

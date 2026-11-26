@@ -529,7 +529,17 @@ export async function buildApp({
     // Master-level preinstall list (task 266): node connect and changes of `tools.preinstall|exclude` queue jobs.
     jobs.register(
       TOOL_PREINSTALL_JOB,
-      toolPreinstallRunner({ nodes: nodeService, repos: db.repos, ...(bus ? { events: bus } : {}) }),
+      toolPreinstallRunner({
+        nodes: nodeService,
+        repos: db.repos,
+        ...(bus ? { events: bus } : {}),
+        // `mcp` catalog entries (task 296): the MCP catalog's install spec, installed like a run's first use.
+        mcpInstall: async (nodeId, name) => {
+          const entry = db.repos.mcpCatalog.get(name);
+          if (!entry?.install) throw new Error(`MCP server ${name} has no node install`);
+          return nodeService.mcpInstall(nodeId, { name: entry.name, command: entry.command, install: entry.install });
+        },
+      }),
     );
     const preinstall = new ToolPreinstallTrigger({ jobs, nodes: nodeService, repos: db.repos });
     // Nix packages (task 298): node connect and changes of `packages.*` queue package_sync jobs.
@@ -691,15 +701,16 @@ export async function buildApp({
       if (db && accountService) registerAccountRoutes(api, { repos: db.repos }, accountService, nodeService, bus);
       if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs);
       if (db && nodeService) {
+        const packageConfig = new ConfigService({ db, ...(bus ? { events: bus } : {}) });
         const packageService = new PackageService({
           repos: db.repos,
-          config: new ConfigService({ db, ...(bus ? { events: bus } : {}) }),
+          config: packageConfig,
           nodes: nodeService,
           ...(jobs ? { jobs } : {}),
           ...(bus ? { events: bus } : {}),
           index: nixpkgsIndex,
         });
-        registerPackageRoutes(api, { repos: db.repos }, packageService);
+        registerPackageRoutes(api, { repos: db.repos }, packageService, packageConfig);
         // Approved package requests of agents become list entries (task 305).
         if (bus) {
           const off = bus.subscribe((event) => packageService.onEvent(event));

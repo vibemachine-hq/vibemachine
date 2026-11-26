@@ -63,6 +63,7 @@ describe('defaults', () => {
       pins: {},
       require: [],
       preinstall: [],
+      custom: {},
       conformance: 'on',
       exclude: {},
     });

@@ -198,4 +198,26 @@ describe('vibem pkg', () => {
       expect(rejected.stderr.join('\n')).toContain('package request rejected: not needed');
     },
   );
+
+  it('tool catalog: grouped listing, search, custom add/rm (task 296)', async () => {
+    const list = await vibem(['tool', 'catalog']);
+    expect(list.code).toBe(0);
+    expect(list.out).toContain('search:');
+    expect(list.out).toContainEqual(
+      expect.stringMatching(/^ {2}ripgrep ★ {2}on demand {2}nix:ripgrep {2}~6 MB {2}Very fast/),
+    );
+    expect(list.out.at(-1)).toBe('preinstall: (none)');
+    const found = await vibem(['tool', 'catalog', '--search', 'dockerfile']);
+    expect(found.out).toEqual(['quality:', expect.stringMatching(/^ {2}hadolint /), 'preinstall: (none)']);
+    expect(
+      (await vibem(['tool', 'catalog', 'add', 'cowsay', '--nix', 'cowsay', '--description', 'Talking cow'])).out[0],
+    ).toMatch(/^added cowsay \(nixpkgs cowsay\)/);
+    expect((await vibem(['tool', 'catalog', '--search', 'cow'])).out).toEqual([
+      'custom:',
+      expect.stringMatching(/^ {2}cowsay {2}on demand {2}nix:cowsay {2}- {2}Talking cow \(custom\)$/),
+      'preinstall: (none)',
+    ]);
+    expect((await vibem(['tool', 'catalog', 'add', 'x'])).code).toBe(2);
+    expect((await vibem(['tool', 'catalog', 'rm', 'cowsay'])).out).toEqual(['removed cowsay']);
+  });
 });

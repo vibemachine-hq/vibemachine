@@ -35,20 +35,73 @@ function nodeOf(node: string | undefined): string {
 export const toolCommands: Command[] = [
   {
     path: ['tool', 'catalog'],
-    summary: 'tools nodes can install and the preinstall list every node installs on join (tools.preinstall)',
+    summary: 'the tool catalog by category (source, size, preinstall) and the preinstall list (tools.preinstall)',
+    options: { search: { type: 'string', value: '<text>', description: 'only entries whose name/description match' } },
     async run(ctx) {
       const res = await ctx.call('getToolCatalog', {});
+      const q = ctx.str('search')?.toLowerCase();
+      const shown = res.tools.filter(
+        (t) => !q || t.name.includes(q) || t.description.toLowerCase().includes(q) || t.package.includes(q),
+      );
+      ctx.print({ ...res, tools: shown }, () => {
+        const out: string[] = [];
+        for (const category of [...new Set(shown.map((t) => t.category))]) {
+          out.push(`${category}:`);
+          for (const t of shown.filter((x) => x.category === category)) {
+            out.push(
+              `  ${line(
+                t.name + (t.recommended ? ' ★' : ''),
+                t.preinstall ? 'preinstall' : 'on demand',
+                `${t.source}:${t.package}`,
+                t.size_mb ? `~${t.size_mb} MB` : '-',
+                t.description + (t.login ? ' (needs a login)' : '') + (t.custom ? ' (custom)' : ''),
+              )}`,
+            );
+          }
+        }
+        out.push(`preinstall: ${res.preinstall.join(', ') || '(none)'}`);
+        for (const [node, tools] of Object.entries(res.exclude)) out.push(`excluded on ${node}: ${tools.join(', ')}`);
+        return out;
+      });
+    },
+  },
+  {
+    path: ['tool', 'catalog', 'add'],
+    summary: 'add a custom catalog entry: a nixpkgs package under a catalog name (selectable for tools.preinstall)',
+    args: [{ name: 'name', required: true }],
+    options: {
+      nix: { type: 'string', value: '<attr>', description: 'nixpkgs attribute (e.g. ripgrep, python3Packages.black)' },
+      description: { type: 'string', value: '<text>', description: 'one line shown in the catalog' },
+      category: { type: 'string', value: '<word>', description: 'catalog group (default custom)' },
+      smoke: { type: 'string', value: '<cmd>', description: 'command that must exit 0 once installed' },
+    },
+    async run(ctx) {
+      const attr = ctx.str('nix');
+      const description = ctx.str('description');
+      if (!attr || !description) throw new UsageError('--nix <attr> and --description <text> are required');
+      const category = ctx.str('category');
+      const smoke = ctx.str('smoke');
+      const res = await ctx.call('addCatalogEntry', {
+        body: {
+          name: ctx.arg('name') as string,
+          attr,
+          description,
+          ...(category ? { category } : {}),
+          ...(smoke ? { smoke } : {}),
+        },
+      });
       ctx.print(res, () => [
-        ...res.tools.map((t) =>
-          line(
-            t.name,
-            t.preinstall ? 'preinstall' : 'on first use',
-            t.recommended ? 'recommended' : '-',
-            t.description,
-          ),
-        ),
-        ...Object.entries(res.exclude).map(([node, tools]) => `excluded on ${node}: ${tools.join(', ')}`),
+        `added ${ctx.arg('name')} (nixpkgs ${attr}); vibem config set --global tools.preinstall … to preinstall it`,
       ]);
+    },
+  },
+  {
+    path: ['tool', 'catalog', 'rm'],
+    summary: 'remove a custom catalog entry (and from tools.preinstall)',
+    args: [{ name: 'name', required: true }],
+    async run(ctx) {
+      const res = await ctx.call('removeCatalogEntry', { params: { name: ctx.arg('name') as string } });
+      ctx.print(res, () => [`removed ${ctx.arg('name')}`]);
     },
   },
   {

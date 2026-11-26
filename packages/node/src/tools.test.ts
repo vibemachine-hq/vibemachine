@@ -275,7 +275,15 @@ describe('optional tools out of the image (task 288)', () => {
     expect(posts[0]).toMatch(/PLAYWRIGHT_BROWSERS_PATH="\$TOOL_DIR\/browsers"/);
     expect(posts[0]).toMatch(/bin\/chromium/);
     expect(posts[1]).toBeUndefined();
-    expect((await tools.list()).map((t) => t.name)).toEqual(['claude', 'codex', 'playwright']);
+    expect((await tools.list()).map((t) => t.name)).toEqual([
+      'axe',
+      'claude',
+      'codex',
+      'lighthouse',
+      'playwright',
+      'playwright-firefox',
+      'playwright-webkit',
+    ]);
     expect(toolSessionEnv('playwright', '/vibem/tools/playwright/1.65.1')).toEqual({
       PLAYWRIGHT_BROWSERS_PATH: '/vibem/tools/playwright/1.65.1/browsers',
     });

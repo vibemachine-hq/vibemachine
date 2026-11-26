@@ -1,6 +1,9 @@
 import { routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Principal } from '../auth/routes.js';
+import type { ConfigService } from '../config/index.js';
+import type { Repositories } from '../db/index.js';
+import { addCustomEntry, removeCustomEntry } from '../tools/preinstall.js';
 import { HttpError } from '../errors.js';
 import type { PackageRequester, PackageService } from '../packages/service.js';
 import { actorOf } from './actor.js';
@@ -16,7 +19,19 @@ function requester(principal: Principal | null): PackageRequester {
 }
 
 /** `/packages` (SPEC §17.32, task 298): package lists (config edits), per-node state, sync and GC jobs. */
-export function registerPackageRoutes(api: FastifyInstance, deps: RegisterDeps, packages: PackageService): void {
+export function registerPackageRoutes(
+  api: FastifyInstance,
+  deps: RegisterDeps & { repos: Pick<Repositories, 'config'> },
+  packages: PackageService,
+  config: Pick<ConfigService, 'patchGlobal'>,
+): void {
+  // Custom tool catalog entries (task 296) live in config like the package lists.
+  registerRoute(api, routes.addCatalogEntry, deps, ({ body, principal }) =>
+    addCustomEntry(config, deps.repos, body, actorOf(principal)),
+  );
+  registerRoute(api, routes.removeCatalogEntry, deps, ({ params, principal }) =>
+    removeCustomEntry(config, deps.repos, params.name, actorOf(principal)),
+  );
   registerRoute(api, routes.getPackages, deps, ({ query }) => packages.overview(query.project));
   registerRoute(api, routes.requestPackages, deps, ({ body, principal }) =>
     packages.request(requester(principal), body.attrs, body.project, body.reason),

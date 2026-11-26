@@ -56,6 +56,8 @@ import {
   NodeToolChangeRequest,
   NodeTools,
   ToolCatalog,
+  ToolCatalogCustom,
+  ToolCatalogNameParams,
 } from '../schemas/node.js';
 import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate } from '../schemas/node-protocol.js';
 import {
@@ -1401,6 +1403,26 @@ export const routes = defineRoutes({
       'list every node installs on join (config tools.preinstall / tools.exclude; task 266)',
     tags: ['nodes'],
     scopes: [O],
+    response: ToolCatalog,
+  },
+  addCatalogEntry: {
+    method: 'POST',
+    path: '/tools/catalog/custom',
+    summary:
+      'Add or replace a custom catalog entry (a nixpkgs package under a catalog name, config tools.custom); ' +
+      'selectable for the preinstall list like seed entries (task 296)',
+    tags: ['nodes'],
+    scopes: [O],
+    body: ToolCatalogCustom,
+    response: ToolCatalog,
+  },
+  removeCatalogEntry: {
+    method: 'DELETE',
+    path: '/tools/catalog/custom/:name',
+    summary: 'Remove a custom catalog entry (and from tools.preinstall)',
+    tags: ['nodes'],
+    scopes: [O],
+    params: ToolCatalogNameParams,
     response: ToolCatalog,
   },
   getPackages: {

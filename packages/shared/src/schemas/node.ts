@@ -399,10 +399,23 @@ export const ToolCatalog = named(
     tools: z.array(
       z.object({
         name: z.string(),
-        package: z.string(),
+        /** agent, browser, search, data, quality, performance, git, media, toolchain, mcp (custom entries: any). */
+        category: z.string(),
         description: z.string(),
-        category: z.enum(['provider', 'browser', 'mcp']),
+        /** tool = node tool from npm (tools/), nix = nixpkgs into the shared profile, mcp = MCP catalog server. */
+        source: z.enum(['tool', 'nix', 'mcp']),
+        /** npm package (tool), nixpkgs attribute (nix) or MCP catalog name (mcp). */
+        package: z.string(),
+        size_mb: z.number(),
+        licence: z.string(),
         recommended: z.boolean(),
+        /** Shell command that must exit 0 once installed. */
+        smoke: z.string().nullable(),
+        login: z.boolean(),
+        /** Architectures without a build. */
+        unavailable: z.array(z.string()),
+        /** Owner-added (`tools.custom`). */
+        custom: z.boolean(),
         /** On the master's preinstall list (`tools.preinstall`). */
         preinstall: z.boolean(),
       }),
@@ -414,6 +427,27 @@ export const ToolCatalog = named(
   'Tools nodes can install (SPEC §17.30) and which of them every node preinstalls',
 );
 export type ToolCatalog = z.infer<typeof ToolCatalog>;
+
+/** `POST /tools/catalog/custom` (task 296): an owner-added nixpkgs entry. */
+export const ToolCatalogCustom = named(
+  'ToolCatalogCustom',
+  z.object({
+    name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a lower-case tool name'),
+    attr: z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$/, 'expected a nixpkgs attribute'),
+    category: z
+      .string()
+      .regex(/^[a-z]{1,20}$/)
+      .optional(),
+    description: z.string().min(1).max(300),
+    smoke: z.string().max(300).optional(),
+    size_mb: z.number().nonnegative().max(100_000).optional(),
+    licence: z.string().max(100).optional(),
+  }),
+  'A custom catalog entry: a nixpkgs package under a catalog name',
+);
+export type ToolCatalogCustom = z.infer<typeof ToolCatalogCustom>;
+
+export const ToolCatalogNameParams = z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/) });
 
 /** `POST /nodes/:id/tools/:name/update` and `/rollback` body. */
 export const NodeToolChangeRequest = named(

@@ -183,7 +183,7 @@ async function setup() {
     await rm(tmp, { recursive: true, force: true });
   });
   await until(() => local.agent.state === 'connected');
-  const call = async (method: 'GET' | 'POST' | 'PATCH', path: string, body?: object, token = owner) => {
+  const call = async (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: object, token = owner) => {
     const res = await fetch(`${url}/api/v1${path}`, {
       method,
       headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
@@ -435,5 +435,46 @@ describe('Nix packages over the master API (task 298)', () => {
     expect((await t.call('POST', '/packages/requests', { attrs: ['ripgrep'] }, runToken)).body).toMatchObject({
       status: 'listed',
     });
+  });
+
+  it('the tool catalog: nix entries of tools.preinstall join the shared profile (minus node exclusions); custom entries (task 296)', async () => {
+    const t = await setup();
+    const catalog = (await t.call('GET', '/tools/catalog')).body as {
+      tools: { name: string; source: string; package: string; category: string; recommended: boolean }[];
+    };
+    expect(catalog.tools.find((e) => e.name === 'ripgrep')).toMatchObject({
+      source: 'nix',
+      package: 'ripgrep',
+      category: 'search',
+      recommended: true,
+    });
+    expect(catalog.tools.find((e) => e.name === 'mcp-context7')).toMatchObject({ source: 'mcp', package: 'context7' });
+    expect(catalog.tools.find((e) => e.name === 'claude')).toMatchObject({ source: 'tool', category: 'agent' });
+
+    // A custom entry, selected for preinstall next to a seed one: both land in the node's shared profile.
+    const added = await t.call('POST', '/tools/catalog/custom', {
+      name: 'cowsay',
+      attr: 'cowsay',
+      description: 'Talking cow',
+      smoke: 'cowsay hi',
+    });
+    expect(added.status).toBe(200);
+    expect(
+      (await t.call('POST', '/tools/catalog/custom', { name: 'ripgrep', attr: 'x', description: 'x' })).status,
+    ).toBe(409);
+    await t.call('PATCH', '/config', { tools: { preinstall: ['jq', 'cowsay'] } });
+    await t.settled();
+    const shared = (await t.call('GET', '/packages')).body as unknown as Overview;
+    expect(shared.wanted).toEqual(['jq', 'cowsay']);
+    expect(shared.nodes[0]!.installed.map((p) => p.attr).sort()).toEqual(['cowsay', 'jq']);
+
+    // Excluded on this node: dropped from its profile; removing the custom entry drops it from the list.
+    await t.call('PATCH', '/config', { tools: { exclude: { pi: ['jq'] } } });
+    await t.settled();
+    expect(t.nix.scripts.at(-1)).toMatch(/nix profile remove .*'jq'/);
+    const removed = await t.call('DELETE', '/tools/catalog/custom/cowsay');
+    expect(removed.status).toBe(200);
+    expect((removed.body as { preinstall: string[] }).preinstall).toEqual(['jq']);
+    expect((await t.call('DELETE', '/tools/catalog/custom/cowsay')).status).toBe(404);
   });
 });

@@ -717,3 +717,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 - 2026-11-26 (task 300): runs may read every session repo (the session credential helper answers for all of them —
   the run token is read-only since task 238); conflicting run branches are deleted by the master once a later merge
   put them into `merge_to` (`GitProvider.deleteMergedBranch`).
+
+- 2026-11-26 (task 296): the seed catalog's CLI utilities, media tools and language toolchains are **nixpkgs packages**
+  (SPEC §17.32) instead of per-tool GitHub-release installers: the cluster's nixpkgs revision pins their versions, the
+  official cache's signatures replace hand-kept checksums, and arm64/x86 builds come from the same attribute. Agent
+  CLIs and Playwright browsers keep their official npm installers (decision 45). A `nix` entry on `tools.preinstall`
+  goes into every node's shared Nix profile; the recommended preset is the one of docs/TOOLS-CATALOG.md.

@@ -57,6 +57,16 @@ const PLAYWRIGHT_POST_INSTALL = [
   '"$TOOL_DIR/bin/chromium" --version',
 ].join('\n');
 
+/** Downloads one more Playwright browser into the version dir (its system libraries are in the run image or not). */
+function playwrightBrowser(browser: 'firefox' | 'webkit'): string {
+  return [
+    'set -eu',
+    'export PLAYWRIGHT_BROWSERS_PATH="$TOOL_DIR/browsers"',
+    `"$TOOL_DIR/bin/playwright" install ${browser}`,
+    `ls "$TOOL_DIR/browsers" | grep -q '^${browser}' || { echo "no ${browser} under $TOOL_DIR/browsers" >&2; exit 1; }`,
+  ].join('\n');
+}
+
 /** Tools the node can install and update (npm packages): provider CLIs and optional tools (decision 45). */
 export const TOOL_CATALOG = {
   claude: {
@@ -81,6 +91,39 @@ export const TOOL_CATALOG = {
     recommended: true,
     postInstall: PLAYWRIGHT_POST_INSTALL,
     env: { PLAYWRIGHT_BROWSERS_PATH: '{dir}/browsers' },
+  },
+  // Seed catalog (task 296, docs/TOOLS-CATALOG.md): further browsers and npm CLIs.
+  'playwright-firefox': {
+    package: 'playwright',
+    bin: 'playwright',
+    description: 'Playwright with Firefox (cross-browser runs)',
+    category: 'browser',
+    recommended: false,
+    postInstall: playwrightBrowser('firefox'),
+    env: { PLAYWRIGHT_BROWSERS_PATH: '{dir}/browsers' },
+  },
+  'playwright-webkit': {
+    package: 'playwright',
+    bin: 'playwright',
+    description: 'Playwright with WebKit (Safari engine; cross-browser runs)',
+    category: 'browser',
+    recommended: false,
+    postInstall: playwrightBrowser('webkit'),
+    env: { PLAYWRIGHT_BROWSERS_PATH: '{dir}/browsers' },
+  },
+  lighthouse: {
+    package: 'lighthouse',
+    bin: 'lighthouse',
+    description: 'Performance/SEO/accessibility audits of web pages (uses a Playwright Chromium)',
+    category: 'browser',
+    recommended: false,
+  },
+  axe: {
+    package: '@axe-core/cli',
+    bin: 'axe',
+    description: 'Accessibility checks (WCAG) of web pages',
+    category: 'browser',
+    recommended: false,
   },
 } as const satisfies Record<string, ToolSpec>;
 export type ToolName = keyof typeof TOOL_CATALOG;
