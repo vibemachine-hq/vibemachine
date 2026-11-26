@@ -248,3 +248,23 @@ describe('pins (task 298)', () => {
     expect(fake.scripts.at(-1)).toContain(`'github:NixOS/nixpkgs/${REV3}#ripgrep'`);
   });
 });
+
+describe('package versions from store paths (task 296)', () => {
+  it('drops the output name of multi-output packages', async () => {
+    const nix = new NixManager({ storeDir: store, runner: new FakeNix(), arch: 'aarch64' });
+    await nix.ensureBootstrapped();
+    await writeProfile('shared', {
+      jq: '1.8.2-man',
+      sqlite: '3.53.3-bin',
+      imagemagick: '7.1.2-35',
+      shellcheck: '0.11.0-doc',
+    });
+    const [shared] = await nix.list([{ scope: 'shared' }]);
+    expect(Object.fromEntries(shared!.packages.map((p) => [p.attr, p.version]))).toEqual({
+      imagemagick: '7.1.2-35',
+      jq: '1.8.2',
+      shellcheck: '0.11.0',
+      sqlite: '3.53.3',
+    });
+  });
+});

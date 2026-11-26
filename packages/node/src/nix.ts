@@ -405,7 +405,11 @@ function packagesOf(elements: Record<string, ManifestElement>): NixPackage[] {
       const attr = attrOf(e);
       if (!attr) return null;
       const paths = e.storePaths ?? [];
-      const v = /^\/nix\/store\/[a-z0-9]{32}-.+?-(\d[^/]*)$/.exec(paths[0] ?? '');
+      // Multi-output packages list e.g. `jq-1.8.2-man` or `sqlite-3.53.3-bin`: the version is without the output name.
+      const v =
+        /^\/nix\/store\/[a-z0-9]{32}-.+?-(\d[^/]*?)(?:-(?:bin|man|doc|dev|lib|out|info|devdoc|debug|data))?$/.exec(
+          paths[0] ?? '',
+        );
       return { attr, version: v?.[1] ?? null, revision: revisionOf(e), store_paths: paths };
     })
     .filter((p): p is NixPackage => p !== null)
