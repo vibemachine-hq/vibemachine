@@ -444,7 +444,7 @@ packages: { nixpkgs: <40-hex commit of nixos-26.05>, channel: nixos-26.05, share
 tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], custom: {}, exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31)
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [] }
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
-gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval
+gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 context: { dynamic_budget_tokens: 6000 }   # §6.3 dynamic prompt budget
 schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00" }   # timezone: IANA (e.g. "Europe/Lisbon"), null = master host
 inbox: {                                      # §17.24 auto-resolve: minutes until the default applies; null = never

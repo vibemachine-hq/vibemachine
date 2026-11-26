@@ -118,7 +118,14 @@ describe('project prompts', () => {
     expect((await call('GET', '/projects/sync-music/prompts/rules?version=9')).status).toBe(404);
     expect((await call('GET', '/projects/sync-music/prompts/nope')).status).toBe(404);
     const names = (await call<{ items: Prompt[] }>('GET', '/projects/sync-music/prompts')).body.items;
-    expect(names.map((p) => p.name)).toEqual(['rules']);
+    // Effective prompts: the project's own plus the inherited global ones (task 303).
+    expect(names.map((p) => `${p.name}:${p.scope}`)).toEqual([
+      'controller:global',
+      'dev:global',
+      'merge:global',
+      'rules:project',
+      'test:global',
+    ]);
     expect((await call('PUT', '/projects/sync-music/prompts/Bad%20Name', { body: 'x' })).status).toBe(400);
     expect((await call('PUT', '/projects/sync-music/prompts/rules', { body: 'esc \u001b[2J' })).status).toBe(400);
   });

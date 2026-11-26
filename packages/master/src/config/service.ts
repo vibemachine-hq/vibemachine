@@ -38,6 +38,33 @@ function validationError(where: string, errors: { path: string; message: string 
   );
 }
 
+/**
+ * Security policy only the owner changes (task 306): a controller token that patches one of these paths gets 403 —
+ * otherwise a controller could lift the gates, let agents install any package, open the run network or run as root.
+ */
+export const OWNER_ONLY_CONFIG_PATHS = [
+  'gates',
+  'packages.agent_policy',
+  'network',
+  'run_as',
+  'docker_in_run',
+] as const;
+
+/** Who writes a config patch; internal callers (setup, deploy) act as the owner. */
+export interface ConfigWriter {
+  owner: boolean;
+}
+
+function checkOwnerOnly(paths: readonly string[], writer: ConfigWriter): void {
+  if (writer.owner) return;
+  const denied = paths.filter((p) => OWNER_ONLY_CONFIG_PATHS.some((o) => p === o || p.startsWith(`${o}.`)));
+  if (denied.length > 0) {
+    throw new HttpError(403, 'forbidden', `only the owner can change ${denied.join(', ')}`, {
+      paths: denied,
+    });
+  }
+}
+
 export class ConfigService {
   constructor(private readonly opts: ConfigServiceOptions) {}
 
@@ -96,7 +123,13 @@ export class ConfigService {
   }
 
   /** Applies a merge patch to the global layer; `ifMatch` against the config row version (0 = not yet stored). */
-  patchGlobal(patch: JsonObject, actor: string, ifMatch?: number[], view: ConfigView = {}): ConfigDocument {
+  patchGlobal(
+    patch: JsonObject,
+    actor: string,
+    ifMatch?: number[],
+    view: ConfigView = {},
+    writer: ConfigWriter = { owner: true },
+  ): ConfigDocument {
     return this.atomic(() => {
       const stored = this.repos.config.get();
       checkVersion({ version: stored?.version ?? 0 }, ifMatch);
@@ -105,6 +138,7 @@ export class ConfigService {
         global: doc,
       }));
       const paths = changedConfigPaths(before, next);
+      checkOwnerOnly(paths, writer);
       if (paths.length > 0) {
         this.repos.config.put(next);
         this.opts.events?.publish({
@@ -125,6 +159,7 @@ export class ConfigService {
     actor: string,
     ifMatch?: number[],
     view: ConfigView = {},
+    writer: ConfigWriter = { owner: true },
   ): ConfigDocument {
     return this.atomic(() => {
       const current = this.repos.projects.get(project.id) ?? project;
@@ -136,6 +171,7 @@ export class ConfigService {
         project: doc,
       }));
       const paths = changedConfigPaths(before, next);
+      checkOwnerOnly(paths, writer);
       let updated = current;
       if (paths.length > 0) {
         updated = this.repos.projects.update(project.id, { config_overrides: next }) ?? current;

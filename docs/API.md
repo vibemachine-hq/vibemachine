@@ -98,7 +98,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | GET | /projects/:id | O C R | `vibem project show` |
 | PATCH | /projects/:id `{name, description, priority, definition_of_done}` | O C | `vibem project set` |
 | POST | /projects/:id/pause · /resume · /archive · /done | O C | `vibem project pause|resume|archive` |
-| GET / PATCH | /projects/:id/config (`?effective=1&explain=1`) → ConfigDocument | O C, R read | `vibem config get|set` |
+| GET / PATCH | /projects/:id/config (`?effective=1&explain=1`) → ConfigDocument; a controller patch touching the owner-only security keys `gates`, `packages.agent_policy`, `network`, `run_as`, `docker_in_run` → 403 (task 306) | O C, R read | `vibem config get|set` |
 | GET / POST / PATCH / DELETE | /projects/:id/repos[/:repo] (`:repo` = name, case-insensitive, or ULID). `remote`: http(s) or ssh URL (no password), `user@host:path`, or a provider ref `gitea:owner/repo`; local paths, `file://` and `<transport>::` helpers → 400 | O C | `vibem repo ls|add|set|rm` |
 | GET | /projects/:id/prompts (effective: own + inherited global ones it does not override, `scope` tells which; task 303) · /prompts/:name (`?version=&history=1`) | O C R | `vibem prompt ls [-p p]` · `vibem prompt show` |
 | PUT | /projects/:id/prompts/:name `{body, agent_editable?}` | O C, R if agent_editable | `vibem prompt edit` |
@@ -223,7 +223,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | POST | /inbox `{type, title, context, options, default, urgency, blocking, task_ids, auto_resolve_after}` | O C R | `vibem ask "<q>" --opt a="…" --opt b="…" --default a [--blocking] [--urgent\|--low] [--task K]… [--auto-resolve 30m\|2h\|1d\|never] [-c ctx]` |
 | POST | /inbox (type=proposal) | C R | `vibem propose "<title>" -d …` |
 | POST | /inbox (type=approval, gate) | R C | `vibem approve-request <gate> "<what>"` (options approve/reject) |
-| POST | /inbox/:id/answer `{option?, text?}` | O, C(if told) | `vibem inbox answer <id> [option] [-m text]` |
+| POST | /inbox/:id/answer `{option?, text?}`; approvals (gated actions: package_install, deploy, …) only by the owner — 403 for controllers, which may `inbox say` (task 306) | O, C (not approvals) | `vibem inbox answer <id> [option] [-m text]` |
 | POST | /inbox/:id/resolve · /discuss | O C | `vibem inbox resolve\|discuss <id>` |
 
 - Create: runs may create `question|decision|approval|proposal|blocked`, owner/controllers also `owner_task`;
@@ -330,7 +330,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 ## Global
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
-| GET/PATCH | /config (`?effective=1&explain=1`) → ConfigDocument | O, C(global) | `vibem config get|set --global` |
+| GET/PATCH | /config (`?effective=1&explain=1`) → ConfigDocument; owner-only security keys as for project config (task 306) | O, C(global) | `vibem config get|set --global` |
 | GET | /prompts · /prompts/:name (global; `?version=&history=1`) | O C | `vibem prompt … --global` |
 | PUT · POST | /prompts/:name `{body}` · /prompts/:name/revert `{version}` | O C(global) | `vibem prompt edit|revert --global` |
 | POST | /runs/:id/artifacts `?name=&kind=screenshot\|test_report\|coverage\|log\|build\|diff\|other&task=KEY…` — raw body = content, `Content-Type` = its mime → 201 `Artifact {id, project_id, run_id, task_ids, kind, name, mime, size, sha256, created_at, created_by, expires_at}`. Run tokens: own run (403); nodes: runs placed on them (404); linked to the run's tasks + `task`s of its project. Caps: 100 MiB per artifact, 1 GiB per run → 413 `{reason: too_large}`; malformed Content-Type → 415 (task 155) | O C R N | `vibem artifact add <file> [--run id (default $VIBEM_RUN_ID)] [--kind k] [--name n] [--task KEY…] [--mime t]` |

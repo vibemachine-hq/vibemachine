@@ -723,3 +723,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   official cache's signatures replace hand-kept checksums, and arm64/x86 builds come from the same attribute. Agent
   CLIs and Playwright browsers keep their official npm installers (decision 45). A `nix` entry on `tools.preinstall`
   goes into every node's shared Nix profile; the recommended preset is the one of docs/TOOLS-CATALOG.md.
+
+- 2026-11-26 (task 306): **approvals are owner-only** — `POST /inbox/:id/answer` on an `approval` item (every approval
+  carries a gate) answers 403 to controller and run tokens; the package installer also ignores approvals not answered
+  by `owner`. API.md's "C(if told)" delegation is dropped (never implemented). Controllers also cannot change the
+  security policy keys `gates`, `packages.agent_policy`, `network`, `run_as`, `docker_in_run` (403 naming the paths);
+  internal writers (setup, deploy scripts via owner tokens) are unaffected.

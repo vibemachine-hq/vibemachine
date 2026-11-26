@@ -245,6 +245,11 @@ export class InboxService {
       });
     }
     const text = input.text?.trim() ? input.text : null;
+    // Approvals of gated actions (package_install, deploy, …) are the owner's (SPEC §5 gates, task 306): a controller
+    // may discuss them (`inbox say`) but its answer would grant what the gate reserves for the owner.
+    if (item.type === 'approval' && who.kind !== 'owner') {
+      throw new HttpError(403, 'forbidden', `only the owner can answer an approval (gate ${item.gate ?? 'none'})`);
+    }
     const answer = { option: input.option ?? null, text, by: who.actor, at: this.iso() };
     if (item.status === 'expired') return this.atomic(() => this.review(item, answer, who));
     return this.atomic(() => this.apply(item, answer, who, false));

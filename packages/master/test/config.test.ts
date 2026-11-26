@@ -144,7 +144,7 @@ describe('global config', () => {
 
   it('owner and global controllers only', async () => {
     expect((await call('GET', '/config', undefined, globalCtl)).status).toBe(200);
-    expect((await call('PATCH', '/config', { gates: [] }, globalCtl)).status).toBe(200);
+    expect((await call('PATCH', '/config', { stall: { limit: 4 } }, globalCtl)).status).toBe(200);
     expect((await call('GET', '/config', undefined, ctl)).status).toBe(403);
     expect((await call('PATCH', '/config', { gates: [] }, runSecret)).status).toBe(403);
   });

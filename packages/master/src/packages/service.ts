@@ -613,14 +613,15 @@ export class PackageService {
       status?: unknown;
     };
     if (item.gate !== PACKAGE_GATE || item.answer?.option !== 'approve' || typeof item.project_id !== 'string') return;
+    // Only the owner approves (task 306; the inbox refuses other answerers, this is the second line of defence).
+    if (item.answer.by !== 'owner') return;
     const attrs = REQUEST_MARKER.exec(typeof item.context === 'string' ? item.context : '')?.[1]
       ?.split(' ')
       .filter((a) => NIX_ATTR.test(a));
     if (!attrs?.length) return;
     const project = this.opts.repos.projects.get(item.project_id);
     if (!project || project.status === 'archived') return;
-    const by = typeof item.answer.by === 'string' ? item.answer.by : 'owner';
-    this.edit(attrs, project.id, by, (list) => [...new Set([...list, ...attrs])]);
+    this.edit(attrs, project.id, 'owner', (list) => [...new Set([...list, ...attrs])]);
   }
 
   private async knownAttrs(): Promise<Map<string, NixpkgsEntry> | null> {

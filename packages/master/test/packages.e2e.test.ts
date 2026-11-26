@@ -437,9 +437,8 @@ describe('Nix packages over the master API (task 298)', () => {
     });
   });
 
-  // Task 306 (security session 25): gated approvals are owner-only (SPEC §5 gates, §17.32), but a project-controller
-  // token may answer them today and the approval installs the packages. Remove `.fails` when 306 is fixed.
-  it.fails('a project controller cannot approve a package_install request (task 306)', async () => {
+  // Task 306 (security session 25): gated approvals and security policy config are owner-only (SPEC §5 gates, §17.32).
+  it('a project controller cannot approve a package_install request nor lift the policy (task 306)', async () => {
     const t = await setup();
     const project = t.db.repos.projects.create({ slug: 'demo', name: 'Demo' });
     const run = t.db.repos.runs.create({
@@ -460,8 +459,23 @@ describe('Nix packages over the master API (task 298)', () => {
     // The project controller must not be able to approve either.
     const byController = await t.call('POST', `/inbox/${approvalId}/answer`, { option: 'approve' }, controller);
     expect(byController.status).toBe(403);
-    await t.settled();
     expect(((await t.call('GET', '/packages?project=demo')).body as unknown as Overview).wanted).toEqual([]);
+    // Nor can it open the door through config: agent_policy, gates, network, run_as are the owner's.
+    for (const patch of [
+      { packages: { agent_policy: 'allow' } },
+      { gates: [] },
+      { run_as: { dev: 'root' } },
+      { network: { dev: { policy: 'full' } } },
+    ]) {
+      const res = await t.call('PATCH', '/projects/demo/config', patch, controller);
+      expect(res.status, JSON.stringify(patch)).toBe(403);
+    }
+    // Other keys stay the controller's.
+    expect((await t.call('PATCH', '/projects/demo/config', { stall: { limit: 4 } }, controller)).status).toBe(200);
+    // The item is still open: the owner approves and the package is added.
+    expect((await t.call('POST', `/inbox/${approvalId}/answer`, { option: 'approve' })).status).toBe(200);
+    await t.settled();
+    expect(((await t.call('GET', '/packages?project=demo')).body as unknown as Overview).wanted).toEqual(['hello']);
   });
 
   it('the tool catalog: nix entries of tools.preinstall join the shared profile (minus node exclusions); custom entries (task 296)', async () => {
