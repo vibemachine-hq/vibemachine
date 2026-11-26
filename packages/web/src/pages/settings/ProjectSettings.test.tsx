@@ -6,6 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { MCP_KEY, projectMcpKey } from '../mcp/model.js';
+import { packagesKey } from '../packages/model.js';
 import { projectConfigKey } from './ProjectSettings.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -80,6 +81,38 @@ function render(path: string, extra: (c: QueryClient) => void = () => undefined)
 }
 
 describe('project settings (task 70)', () => {
+  it('Packages: project list with per-node status and nodes (task 299)', () => {
+    const html = render('/projects/shop/settings?section=packages', (c) =>
+      c.setQueryData(packagesKey(P), {
+        scope: 'project',
+        project_id: P,
+        nixpkgs: 'b'.repeat(40),
+        channel: 'nixos-25.11',
+        pins: {},
+        agent_policy: 'catalog',
+        wanted: ['ffmpeg'],
+        nodes: [
+          {
+            node_id: 'N1',
+            node_name: 'pi5',
+            state: 'ok',
+            bootstrapped: true,
+            installed: [{ attr: 'ffmpeg', version: '7.1', revision: null }],
+            missing: [],
+            error: null,
+          },
+        ],
+      }),
+    );
+    expect(html).toContain('aria-label="Search nixpkgs"');
+    expect(html).toContain('aria-label="Installed packages"');
+    expect(html).toContain('>ffmpeg</span>');
+    expect(html).toContain('pi5 7.1');
+    expect(html).toContain('Nix installed');
+    expect(html).toContain('nixpkgs bbbbbbbbbb · nixos-25.11');
+    expect(html).not.toContain('Collect garbage'); // cluster-wide actions live on the shared page
+  });
+
   it('MCP: server × mode switch matrix with provenance and context cost per mode (task 138)', () => {
     const html = render('/projects/shop/settings?section=mcp');
     expect(html).toContain('aria-label="MCP servers per mode"');

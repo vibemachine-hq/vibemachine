@@ -18,6 +18,7 @@ import { Card, CardHeader, EmptyState, Note, StatusPill } from '../../ui/kit.js'
 import { Button, Dialog } from '../controls.js';
 import { ProjectMcp } from '../mcp/ProjectMcp.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
+import { PackagesPanel } from '../packages/PackagesPanel.js';
 
 /** `mcp.<mode>` lists (MCP matrix, task 138) and `prompt_builder` (Prompts, task 143) have their own editors. */
 const MATRIX_PREFIXES = ['mcp', 'prompt_builder'];
@@ -36,6 +37,7 @@ const NAV: { key: SectionKey; label: string }[] = [
   ...PROJECT_CONFIG_SECTIONS.map((s) => ({ key: s.key, label: s.label })),
   { key: 'mcp', label: 'MCP' },
   { key: 'prompts', label: 'Prompts' },
+  { key: 'packages', label: 'Packages' },
   ...PLACEHOLDERS.map((p) => ({ key: p.key, label: p.label })),
   { key: 'danger', label: 'Danger zone' },
 ];
@@ -110,6 +112,8 @@ export function ProjectSettings({ project }: { project: Project }) {
           )
         ) : section === 'mcp' ? (
           <ProjectMcp project={project} doc={doc.data} />
+        ) : section === 'packages' ? (
+          <PackagesPanel project={project} />
         ) : section === 'prompts' ? (
           <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
         ) : placeholder ? (

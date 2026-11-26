@@ -1,0 +1,420 @@
+/**
+ * Packages (task 299, SPEC §17.32): the shared Nix package list (Settings › Packages) or a project's list (Project ›
+ * Settings › Packages). Search nixpkgs with descriptions and install; the list with per-node status, pin/unpin and
+ * remove; open agent requests (approve / reject); nodes with their convergence state; Sync now; and on the shared
+ * page the nixpkgs revision with "Check for update" (a preview job with the version diff), Move, and garbage collection.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { InboxItem, Job, PackagesOverview, Project } from '@vibem/shared';
+import { Check, Pin, PinOff, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { api, errorMessage } from '../../lib/api.js';
+import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Button } from '../controls.js';
+import {
+  approvalAttrs,
+  approvalText,
+  NODE_STATE_TONE,
+  packageApprovals,
+  packageSearchKey,
+  packagesKey,
+  packageStatus,
+  shortRev,
+} from './model.js';
+
+const input =
+  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
+
+interface SearchResult {
+  revision: string;
+  items: { attr: string; version: string; description: string }[];
+}
+
+export function PackagesPanel({ project }: { project: Project | null }) {
+  const qc = useQueryClient();
+  const scope = project ? { project: project.id } : {};
+  const overview = useQuery({
+    queryKey: packagesKey(project?.id ?? null),
+    queryFn: () => api.ops.getPackages({ query: scope as never }) as Promise<PackagesOverview>,
+    refetchInterval: 20_000,
+  });
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['packages'] });
+    void qc.invalidateQueries({ queryKey: ['config'] });
+  };
+  const add = useMutation({
+    mutationFn: (attr: string) => api.ops.addPackages({ body: { attrs: [attr], ...scope } }),
+    onSuccess: refresh,
+  });
+  const remove = useMutation({
+    mutationFn: (attr: string) => api.ops.removePackages({ body: { attrs: [attr], ...scope } }),
+    onSuccess: refresh,
+  });
+  const pin = useMutation({
+    mutationFn: (v: { attr: string; revision: string | null }) => api.ops.pinPackage({ body: v }),
+    onSuccess: refresh,
+  });
+  const sync = useMutation({ mutationFn: () => api.ops.syncPackages({ body: {} }), onSuccess: refresh });
+  const o = overview.data;
+  const error = add.error ?? remove.error ?? pin.error ?? sync.error;
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px]">
+        <p className="min-w-0 flex-1 text-tx2 max-md:basis-full">
+          {project
+            ? `Nix packages only ${project.name}'s runs get, on top of the shared list.`
+            : 'Nix packages every project gets, from one nixpkgs revision for the whole cluster.'}
+          {o ? (
+            <>
+              {' '}
+              Agents asking for more: <Pill tone={o.agent_policy === 'allow' ? 'yellow' : 'tx2'}>{o.agent_policy}</Pill>
+            </>
+          ) : null}
+        </p>
+        {o ? (
+          <span className="font-mono text-[12px] text-tx3" title={o.nixpkgs}>
+            {`nixpkgs ${shortRev(o.nixpkgs)} · ${o.channel}`}
+          </span>
+        ) : null}
+        <Button onClick={() => sync.mutate()} disabled={sync.isPending}>
+          <RefreshCw size={14} aria-hidden="true" className={sync.isPending ? 'animate-spin' : ''} />
+          {sync.isSuccess ? 'Sync queued' : 'Sync now'}
+        </Button>
+      </div>
+      {error ? <Note tone="red">{errorMessage(error)}</Note> : null}
+      <SearchCard
+        wanted={o?.wanted ?? []}
+        onInstall={(a) => add.mutate(a)}
+        installing={add.isPending ? add.variables : null}
+      />
+      <Approvals project={project} />
+      <Card>
+        <CardHeader
+          title={project ? 'Project packages' : 'Shared packages'}
+          right={<span className="font-mono">{o?.wanted.length ?? ''}</span>}
+        />
+        {overview.error ? (
+          <p className="px-4 py-3 text-[13px] text-red">{errorMessage(overview.error)}</p>
+        ) : !o ? (
+          <Note>Loading…</Note>
+        ) : o.wanted.length === 0 ? (
+          <Note>No packages yet — search above to add one.</Note>
+        ) : (
+          <ul className="divide-y divide-bd" aria-label="Installed packages">
+            {o.wanted.map((attr) => {
+              const st = packageStatus(attr, o.nodes);
+              const pinned = o.pins[attr];
+              return (
+                <li key={attr} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
+                  <span className="min-w-0 flex-1 font-mono text-[13px] font-semibold [overflow-wrap:anywhere]">
+                    {attr}
+                  </span>
+                  {pinned ? (
+                    <Pill tone="blue" mono title={pinned}>
+                      {`pinned ${shortRev(pinned)}`}
+                    </Pill>
+                  ) : null}
+                  <span className="flex flex-wrap items-center gap-1 text-[12px]" aria-label={`${attr} on nodes`}>
+                    {st.installed.map((n) => (
+                      <Pill key={n.node} tone="green" title={`${n.node}: ${n.version ?? 'installed'}`}>
+                        <Check size={11} aria-hidden="true" />
+                        {`${n.node} ${n.version ?? ''}`.trim()}
+                      </Pill>
+                    ))}
+                    {st.missing.map((n) => (
+                      <Pill key={n} tone="yellow" title={`${n}: not installed yet`}>
+                        {`${n} pending`}
+                      </Pill>
+                    ))}
+                    {st.unknown.map((n) => (
+                      <Pill key={n} tone="tx3">
+                        {`${n} ?`}
+                      </Pill>
+                    ))}
+                    {o.nodes.length === 0 ? <span className="text-tx3">no node</span> : null}
+                  </span>
+                  {!project ? (
+                    pinned ? (
+                      <Button label={`Unpin ${attr}`} onClick={() => pin.mutate({ attr, revision: null })}>
+                        <PinOff size={14} aria-hidden="true" />
+                      </Button>
+                    ) : (
+                      <Button
+                        label={`Pin ${attr} at ${shortRev(o.nixpkgs)}`}
+                        title="Keep this package at the current nixpkgs revision"
+                        onClick={() => pin.mutate({ attr, revision: o.nixpkgs })}
+                      >
+                        <Pin size={14} aria-hidden="true" />
+                      </Button>
+                    )
+                  ) : null}
+                  <Button
+                    kind="danger"
+                    label={`Remove ${attr}`}
+                    onClick={() => remove.mutate(attr)}
+                    disabled={remove.isPending}
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
+      <Card>
+        <CardHeader title="Nodes" />
+        {!o ? (
+          <Note>Loading…</Note>
+        ) : o.nodes.length === 0 ? (
+          <Note>No node has joined yet.</Note>
+        ) : (
+          <ul className="divide-y divide-bd" aria-label="Package state per node">
+            {o.nodes.map((n) => (
+              <li key={n.node_id} className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-2 text-[13px]">
+                <span className="min-w-0 flex-1 font-semibold">{n.node_name}</span>
+                <Pill tone={NODE_STATE_TONE[n.state] ?? 'gray'}>{n.state}</Pill>
+                <span className="text-[12px] text-tx3">
+                  {n.bootstrapped === null ? 'Nix unknown' : n.bootstrapped ? 'Nix installed' : 'Nix not installed yet'}
+                </span>
+                {n.missing.length ? (
+                  <span className="text-[12px] text-yellow">{`missing ${n.missing.join(', ')}`}</span>
+                ) : null}
+                {n.error ? (
+                  <span className="basis-full text-[12px] [overflow-wrap:anywhere] text-red">{n.error}</span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+      {!project ? <NixpkgsCard current={o?.nixpkgs ?? null} channel={o?.channel ?? null} /> : null}
+    </div>
+  );
+}
+
+function SearchCard({
+  wanted,
+  onInstall,
+  installing,
+}: {
+  wanted: readonly string[];
+  onInstall: (attr: string) => void;
+  installing: string | null | undefined;
+}) {
+  const [text, setText] = useState('');
+  const [q, setQ] = useState('');
+  const res = useQuery({
+    queryKey: packageSearchKey(q),
+    queryFn: () => api.ops.searchPackages({ query: { q, limit: 20 } as never }) as Promise<SearchResult>,
+    enabled: q.length > 0,
+    retry: false,
+  });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setQ(text.trim());
+  };
+  return (
+    <Card>
+      <CardHeader title="Add from nixpkgs" />
+      <form className="flex items-center gap-2 px-4 pt-3" onSubmit={submit}>
+        <label className="relative min-w-0 flex-1">
+          <Search size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-tx3" aria-hidden="true" />
+          <input
+            aria-label="Search nixpkgs"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="ripgrep, ffmpeg, postgresql…"
+            className={`${input} pl-8`}
+          />
+        </label>
+        <Button type="submit" disabled={!text.trim()}>
+          Search
+        </Button>
+      </form>
+      <div className="px-4 py-3">
+        {!q ? (
+          <p className="text-[12px] text-tx3">Search by attribute or description.</p>
+        ) : res.error ? (
+          <p className="text-[13px] text-red">{errorMessage(res.error)}</p>
+        ) : !res.data ? (
+          <p className="text-[13px] text-tx3">Searching… (the first search of a revision builds its index)</p>
+        ) : res.data.items.length === 0 ? (
+          <p className="text-[13px] text-tx3">Nothing found.</p>
+        ) : (
+          <ul className="flex flex-col divide-y divide-bd" aria-label="Search results">
+            {res.data.items.map((p) => {
+              const listed = wanted.includes(p.attr);
+              return (
+                <li key={p.attr} className="flex min-w-0 items-center gap-3 py-1.5">
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="flex min-w-0 items-baseline gap-2">
+                      <span className="truncate font-mono text-[13px] font-semibold">{p.attr}</span>
+                      <span className="shrink-0 font-mono text-[11px] text-tx3">{p.version}</span>
+                    </span>
+                    <span className="line-clamp-2 text-[12px] text-tx2">{p.description || 'no description'}</span>
+                  </span>
+                  {listed ? (
+                    <Pill tone="green">listed</Pill>
+                  ) : (
+                    <Button
+                      label={`Install ${p.attr}`}
+                      onClick={() => onInstall(p.attr)}
+                      disabled={installing === p.attr}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      <span className="max-md:hidden">Install</span>
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function Approvals({ project }: { project: Project | null }) {
+  const qc = useQueryClient();
+  const items = useQuery({
+    queryKey: ['inbox', 'packages', 'open'],
+    queryFn: async () =>
+      (await api.ops.listInbox({ query: { status: 'open', limit: 200 } as never })).items as InboxItem[],
+    refetchInterval: 30_000,
+  });
+  const answer = useMutation({
+    mutationFn: (v: { id: string; option: string }) =>
+      api.ops.answerInboxItem({ params: { id: v.id }, body: { option: v.option } }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['inbox'] });
+      void qc.invalidateQueries({ queryKey: ['packages'] });
+    },
+  });
+  const open = packageApprovals(items.data ?? [], project?.id ?? null);
+  if (!open.length) return null;
+  return (
+    <Card>
+      <CardHeader title="Requests from agents" right={<span className="font-mono">{open.length}</span>} />
+      <ul className="divide-y divide-bd" aria-label="Package requests">
+        {open.map((i) => (
+          <li key={i.id} className="flex min-w-0 flex-col gap-1.5 px-4 py-2.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="min-w-0 flex-1 text-[13px] font-semibold">{i.title}</span>
+              <Button
+                kind="primary"
+                disabled={answer.isPending}
+                onClick={() => answer.mutate({ id: i.id, option: 'approve' })}
+              >
+                {`Approve ${approvalAttrs(i).length > 1 ? `(${approvalAttrs(i).length})` : ''}`.trim()}
+              </Button>
+              <Button disabled={answer.isPending} onClick={() => answer.mutate({ id: i.id, option: 'reject' })}>
+                Reject
+              </Button>
+            </div>
+            <p className="text-[12px] whitespace-pre-wrap [overflow-wrap:anywhere] text-tx2">
+              {approvalText(i.context)}
+            </p>
+          </li>
+        ))}
+      </ul>
+      {answer.error ? <p className="px-4 pb-3 text-[13px] text-red">{errorMessage(answer.error)}</p> : null}
+    </Card>
+  );
+}
+
+interface PreviewResult {
+  channel: string;
+  from: string;
+  to: string;
+  changes: { attr: string; from: string | null; to: string | null; scopes: string[] }[];
+  unchanged: number;
+}
+
+function NixpkgsCard({ current, channel }: { current: string | null; channel: string | null }) {
+  const qc = useQueryClient();
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [gcJobs, setGcJobs] = useState<string[]>([]);
+  const preview = useMutation({
+    mutationFn: () => api.ops.previewNixpkgs({ body: {} }) as Promise<{ job_id: string }>,
+    onSuccess: (r) => setJobId(r.job_id),
+  });
+  const job = useQuery({
+    queryKey: ['jobs', 'one', jobId],
+    queryFn: () => api.ops.getJob({ params: { id: jobId! } }) as Promise<Job>,
+    enabled: jobId !== null,
+    refetchInterval: (q) =>
+      q.state.data && ['succeeded', 'failed', 'cancelled'].includes(q.state.data.status) ? false : 2000,
+  });
+  const move = useMutation({
+    mutationFn: (revision: string) => api.ops.setNixpkgs({ body: { revision } }),
+    onSuccess: () => {
+      setJobId(null);
+      void qc.invalidateQueries({ queryKey: ['packages'] });
+    },
+  });
+  const gc = useMutation({
+    mutationFn: () => api.ops.gcPackages({ body: {} }) as Promise<{ job_ids: string[] }>,
+    onSuccess: (r) => setGcJobs(r.job_ids),
+  });
+  const result = job.data?.status === 'succeeded' ? (job.data.result as unknown as PreviewResult | null) : null;
+  return (
+    <Card>
+      <CardHeader title="nixpkgs and store" />
+      <div className="flex flex-col gap-3 px-4 py-3 text-[13px]">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="min-w-0 flex-1 font-mono text-[12px] [overflow-wrap:anywhere] text-tx2">
+            {current ? `${current} (${channel})` : '…'}
+          </span>
+          <Button
+            onClick={() => preview.mutate()}
+            disabled={preview.isPending || (jobId !== null && !result && job.data?.status !== 'failed')}
+          >
+            Check for update
+          </Button>
+          <Button onClick={() => gc.mutate()} disabled={gc.isPending}>
+            Collect garbage
+          </Button>
+        </div>
+        {preview.error ? <p className="text-red">{errorMessage(preview.error)}</p> : null}
+        {jobId && !result ? (
+          <p className="text-tx3">
+            {job.data?.status === 'failed'
+              ? `The update check failed: ${job.data.error ?? 'see Jobs'}`
+              : 'Comparing package versions with the newest revision…'}
+          </p>
+        ) : null}
+        {result ? (
+          result.from === result.to ? (
+            <p className="text-tx3">Already on the newest revision of the channel.</p>
+          ) : (
+            <div className="flex flex-col gap-2" aria-label="nixpkgs update preview">
+              <p>{`${shortRev(result.from)} → ${shortRev(result.to)}: ${result.changes.length} package(s) change, ${result.unchanged} unchanged`}</p>
+              <ul className="flex flex-col gap-0.5 font-mono text-[12px]">
+                {result.changes.map((c) => (
+                  <li key={c.attr} className="[overflow-wrap:anywhere]">
+                    {`${c.attr} `}
+                    <span className="text-red">{c.from ?? '—'}</span>
+                    {' → '}
+                    <span className="text-green">{c.to ?? '—'}</span>
+                  </li>
+                ))}
+              </ul>
+              <span>
+                <Button kind="primary" onClick={() => move.mutate(result.to)} disabled={move.isPending}>
+                  {`Move the cluster to ${shortRev(result.to)}`}
+                </Button>
+              </span>
+              {move.error ? <p className="text-red">{errorMessage(move.error)}</p> : null}
+            </div>
+          )
+        ) : null}
+        {gc.error ? <p className="text-red">{errorMessage(gc.error)}</p> : null}
+        {gcJobs.length ? (
+          <p className="text-tx3">{`Garbage collection queued on ${gcJobs.length} node(s) — results in Jobs.`}</p>
+        ) : null}
+      </div>
+    </Card>
+  );
+}

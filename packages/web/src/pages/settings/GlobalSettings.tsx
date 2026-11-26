@@ -21,6 +21,7 @@ import { Button, Dialog } from '../controls.js';
 import { GitSettings } from './GitSettings.js';
 import { McpSettings } from '../mcp/McpSettings.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
+import { PackagesPanel } from '../packages/PackagesPanel.js';
 
 export const GLOBAL_CONFIG_KEY = ['config', 'global', 'explain'] as const;
 export const SECRETS_KEY = ['secrets', 'list'] as const;
@@ -32,6 +33,7 @@ const NAV: { key: SectionKey; label: string }[] = [
   ...GLOBAL_CONFIG_SECTIONS.map((s) => ({ key: s.key, label: s.label })),
   { key: 'mcp', label: 'MCP' },
   { key: 'prompts', label: 'Prompt builder' },
+  { key: 'packages', label: 'Packages' },
   { key: 'secrets', label: 'Secrets' },
   { key: 'tokens', label: 'API tokens' },
   { key: 'danger', label: 'Danger zone' },
@@ -104,6 +106,8 @@ export function GlobalSettings() {
           )
         ) : section === 'mcp' ? (
           <McpSettings />
+        ) : section === 'packages' ? (
+          <PackagesPanel project={null} />
         ) : section === 'prompts' ? (
           <PromptBuilder project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
         ) : section === 'secrets' ? (
