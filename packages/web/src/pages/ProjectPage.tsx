@@ -19,6 +19,7 @@ import { MemoryPage } from './memory/MemoryPage.js';
 import { ReposPage } from './repos/ReposPage.js';
 import { RunsPage } from './runs/RunsPage.js';
 import { ProjectSettings } from './settings/ProjectSettings.js';
+import { WorkbenchPage } from './workbench/WorkbenchPage.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -94,6 +95,8 @@ export function ProjectPage() {
         <ReposPage project={project} />
       ) : tab.path === 'memory' ? (
         <MemoryPage project={project} />
+      ) : tab.path === 'workbench' ? (
+        <WorkbenchPage project={project} sub={rest.split('/')[1]} />
       ) : tab.path === 'settings' ? (
         <ProjectSettings project={project} />
       ) : tab.path === 'runs' ? (

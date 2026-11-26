@@ -1,0 +1,342 @@
+/**
+ * File viewer of Workbench · Files (task 168, DESIGN `CodeViewer` / `ImageCompare`): one header pattern (path, size,
+ * mime, Copy path, Download) over the body for the file's kind — highlighted code with line numbers, rendered
+ * Markdown (with a Source toggle), images with zoom and a side-by-side compare, SVG (as an image, never inline), PDF in
+ * the browser's viewer, binaries and too-large files as info. `FileView` takes a `FilesRead`, so artifacts can reuse it.
+ */
+import { useQuery } from '@tanstack/react-query';
+import type { FilesRead } from '@vibem/shared';
+import { Columns2, Copy, Download, Minus, Plus, X } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { api, errorMessage } from '../../lib/api.js';
+import { CodeLine, langOf } from '../../transcript/highlight.js';
+import { Markdown } from '../../transcript/markdown.js';
+import { copyText } from '../../ui/clipboard.js';
+import { Card, Note } from '../../ui/kit.js';
+import { Button, Segmented } from '../controls.js';
+import {
+  baseName,
+  contentBytes,
+  filesKey,
+  fileSize,
+  imageSrc,
+  isImagePath,
+  nextZoom,
+  viewerKind,
+  type TreeEntry,
+  type Zoom,
+} from './model.js';
+
+/** Lines rendered before "Show all" (big generated files stay responsive). */
+const CODE_PREVIEW_LINES = 3000;
+
+function useFileRead(projectId: string, source: Record<string, string>, path: string | null) {
+  const q = { ...source, path: path ?? '' };
+  return useQuery({
+    queryKey: filesKey(projectId, 'read', q),
+    queryFn: () => api.ops.getFilesRead({ params: { id: projectId }, query: q as never }) as Promise<FilesRead>,
+    enabled: path !== null,
+    retry: false,
+  });
+}
+
+export function FileViewer({
+  projectId,
+  source,
+  path,
+  compare,
+  images,
+  onCompare,
+}: {
+  projectId: string;
+  source: Record<string, string>;
+  path: string;
+  compare: string | null;
+  /** Tree entries: image files among them are offered for "Compare with". */
+  images: readonly TreeEntry[];
+  onCompare: (path: string | null) => void;
+}) {
+  const file = useFileRead(projectId, source, path);
+  const other = useFileRead(projectId, source, compare);
+  if (file.error) {
+    return (
+      <Card>
+        <ViewerHeader path={path} />
+        <p className="px-4 py-3 text-[13px] text-red">{errorMessage(file.error)}</p>
+      </Card>
+    );
+  }
+  if (!file.data) {
+    return (
+      <Card>
+        <ViewerHeader path={path} />
+        <Note>Loading…</Note>
+      </Card>
+    );
+  }
+  const kind = viewerKind(file.data);
+  const candidates = images.filter((e) => e.type === 'file' && e.path !== path && isImagePath(e.path));
+  return (
+    <FileView
+      file={file.data}
+      compare={
+        kind === 'image' || kind === 'svg'
+          ? {
+              candidates: candidates.map((e) => e.path),
+              path: compare,
+              file: other.data ?? null,
+              error: other.error ? errorMessage(other.error) : null,
+              onChange: onCompare,
+            }
+          : undefined
+      }
+    />
+  );
+}
+
+interface CompareProps {
+  candidates: readonly string[];
+  path: string | null;
+  file: FilesRead | null;
+  error: string | null;
+  onChange: (path: string | null) => void;
+}
+
+/** A read file with its header and the body for its kind. */
+export function FileView({ file, compare }: { file: FilesRead; compare?: CompareProps | undefined }) {
+  const kind = viewerKind(file);
+  const [source, setSource] = useState(false);
+  return (
+    <Card>
+      <ViewerHeader
+        path={file.path}
+        meta={`${fileSize(file.size)} · ${file.mime}`}
+        download={kind === 'too_large' || kind === 'binary' ? null : file}
+        extra={
+          kind === 'markdown' ? (
+            <Segmented
+              label="Markdown view"
+              value={source ? 'source' : 'preview'}
+              options={['preview', 'source'] as const}
+              labels={{ preview: 'Preview', source: 'Source' }}
+              onChange={(v) => setSource(v === 'source')}
+            />
+          ) : null
+        }
+      />
+      {kind === 'code' || (kind === 'markdown' && source) ? (
+        <CodeView text={file.content ?? ''} lang={langOf(file.path)} />
+      ) : kind === 'markdown' ? (
+        <div className="px-5 py-4">
+          <Markdown text={file.content ?? ''} className="max-w-[80ch] text-[14px]" />
+        </div>
+      ) : kind === 'image' || kind === 'svg' ? (
+        <ImageView file={file} compare={compare} />
+      ) : kind === 'pdf' ? (
+        <PdfView file={file} />
+      ) : kind === 'empty' ? (
+        <Note>Empty file.</Note>
+      ) : (
+        <div className="flex flex-col gap-1 px-4 py-4 text-[13px]">
+          <p>{kind === 'too_large' ? 'Too large to show here.' : 'Binary file — no preview.'}</p>
+          {file.hint ? <p className="text-tx3">{file.hint}</p> : null}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function ViewerHeader({
+  path,
+  meta,
+  download,
+  extra,
+}: {
+  path: string;
+  meta?: string;
+  download?: FilesRead | null;
+  extra?: ReactNode;
+}) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <header className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-bd px-4 py-2">
+      <h2 className="min-w-0 flex-1 font-mono text-[12px] font-semibold [overflow-wrap:anywhere]" title={path}>
+        {path}
+      </h2>
+      {meta ? <span className="shrink-0 text-[11px] text-tx3">{meta}</span> : null}
+      <span className="flex shrink-0 items-center gap-1.5">
+        {extra}
+        <Button label="Copy path" title="Copy path" onClick={() => void copyText(path).then(setCopied)}>
+          <Copy size={14} aria-hidden="true" />
+          <span className="max-md:hidden">{copied ? 'Copied' : 'Path'}</span>
+        </Button>
+        {download ? <DownloadButton file={download} /> : null}
+      </span>
+    </header>
+  );
+}
+
+function DownloadButton({ file }: { file: FilesRead }) {
+  return (
+    <Button
+      label={`Download ${baseName(file.path)}`}
+      title="Download"
+      onClick={() => {
+        const bytes = contentBytes(file);
+        if (!bytes) return;
+        const url = URL.createObjectURL(new Blob([bytes], { type: file.mime }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = baseName(file.path);
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }}
+    >
+      <Download size={14} aria-hidden="true" />
+    </Button>
+  );
+}
+
+function CodeView({ text, lang }: { text: string; lang: string }) {
+  const [all, setAll] = useState(false);
+  const lines = useMemo(() => text.replace(/\n$/, '').split('\n'), [text]);
+  const shown = all ? lines : lines.slice(0, CODE_PREVIEW_LINES);
+  const width = String(lines.length).length;
+  return (
+    <div className="max-h-[calc(100vh-240px)] overflow-auto max-lg:max-h-none">
+      <pre className="min-w-max py-2 font-mono text-[12px] leading-[19px]" aria-label="File content">
+        {shown.map((l, k) => (
+          <div key={k} className="flex pr-4 hover:bg-s2">
+            <span
+              className="sticky left-0 shrink-0 bg-s1 pr-3 pl-3 text-right text-tx3 select-none"
+              style={{ minWidth: `${width + 3}ch` }}
+              aria-hidden="true"
+            >
+              {k + 1}
+            </span>
+            <span>
+              <CodeLine line={l} lang={lang} />
+            </span>
+          </div>
+        ))}
+      </pre>
+      {lines.length > CODE_PREVIEW_LINES ? (
+        <button type="button" onClick={() => setAll((a) => !a)} className="m-3 text-[12px] text-blue hover:underline">
+          {all ? 'Show less' : `Show all ${lines.length} lines`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function ImageView({ file, compare }: { file: FilesRead; compare?: CompareProps | undefined }) {
+  const [zoom, setZoom] = useState<Zoom>('fit');
+  const src = imageSrc(file);
+  const pane = (f: FilesRead | null, label: string, error: string | null = null) => {
+    const s = f ? imageSrc(f) : null;
+    return (
+      <figure className="flex min-w-0 flex-1 flex-col gap-1">
+        <figcaption className="truncate font-mono text-[11px] text-tx3" title={f?.path ?? label}>
+          {f?.path ?? label}
+        </figcaption>
+        <div
+          className="flex max-h-[calc(100vh-300px)] min-h-40 items-start justify-center overflow-auto rounded-md border border-bd p-2 max-lg:max-h-[70vh]"
+          style={{
+            backgroundImage:
+              'repeating-conic-gradient(color-mix(in srgb, var(--tx3) 14%, transparent) 0% 25%, transparent 0% 50%)',
+            backgroundSize: '16px 16px',
+          }}
+        >
+          {error ? (
+            <p className="self-center text-[13px] text-red">{error}</p>
+          ) : s ? (
+            <img
+              src={s}
+              alt={f ? baseName(f.path) : ''}
+              className={zoom === 'fit' ? 'h-auto max-w-full' : 'max-w-none'}
+              style={zoom === 'fit' ? undefined : { zoom }}
+            />
+          ) : (
+            <p className="self-center text-[13px] text-tx3">Loading…</p>
+          )}
+        </div>
+      </figure>
+    );
+  };
+  if (!src) return <Note>No preview.</Note>;
+  return (
+    <div className="flex flex-col gap-2 px-3 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button label="Zoom out" onClick={() => setZoom((z) => nextZoom(z, -1))} disabled={zoom === 'fit'}>
+          <Minus size={14} aria-hidden="true" />
+        </Button>
+        <span className="w-12 text-center font-mono text-[12px]" aria-live="polite">
+          {zoom === 'fit' ? 'Fit' : `${zoom * 100}%`}
+        </span>
+        <Button label="Zoom in" onClick={() => setZoom((z) => nextZoom(z, 1))} disabled={zoom === 4}>
+          <Plus size={14} aria-hidden="true" />
+        </Button>
+        <Button onClick={() => setZoom('fit')} disabled={zoom === 'fit'}>
+          Fit
+        </Button>
+        <Button onClick={() => setZoom(1)} disabled={zoom === 1}>
+          100%
+        </Button>
+        {compare && compare.candidates.length > 0 ? (
+          <>
+            <span className="flex-1" />
+            <label className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3">
+              <Columns2 size={14} aria-hidden="true" />
+              <select
+                aria-label="Compare with"
+                value={compare.path ?? ''}
+                onChange={(e) => compare.onChange(e.target.value || null)}
+                className="h-8 max-w-[240px] min-w-0 rounded-md border border-bd bg-bg px-2 text-[12px] text-tx max-md:h-11"
+              >
+                <option value="">Compare with…</option>
+                {compare.candidates.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {compare.path ? (
+              <Button label="Close compare" onClick={() => compare.onChange(null)}>
+                <X size={14} aria-hidden="true" />
+              </Button>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+      {compare?.path ? (
+        <div className="flex min-w-0 gap-3 max-md:flex-col" aria-label="Image compare">
+          {pane(file, file.path)}
+          {pane(compare.file, compare.path, compare.error)}
+        </div>
+      ) : (
+        pane(file, file.path)
+      )}
+    </div>
+  );
+}
+
+function PdfView({ file }: { file: FilesRead }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const bytes = contentBytes(file);
+    if (!bytes) return;
+    const u = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file]);
+  if (!url) return <Note>Loading…</Note>;
+  return (
+    <div className="flex flex-col gap-1 p-2">
+      <iframe title={`PDF ${baseName(file.path)}`} src={url} className="h-[75vh] w-full rounded border border-bd" />
+      <a href={url} target="_blank" rel="noreferrer" className="self-start px-1 text-[12px] text-blue hover:underline">
+        Open in a new tab
+      </a>
+    </div>
+  );
+}

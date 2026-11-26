@@ -1,0 +1,579 @@
+/**
+ * Workbench · Files (task 168, SPEC §14.1, DESIGN `WbFiles`): repo + source selects (default branch, merge target,
+ * live run worktrees with their uncommitted count, any ref), Diff vs the merge target, a `FileTree` with a name filter
+ * and content search, and the file viewer. Read-only: everything comes from `GET /projects/:id/files/*`.
+ */
+import { useQuery } from '@tanstack/react-query';
+import type { FilesDiff, FilesSearch, FilesTree, Project, Repo, Run } from '@vibem/shared';
+import { ArrowLeft, ChevronRight, File, FileDiff, Folder, FolderOpen, Search } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { DiffBlocks } from '../../transcript/Transcript.js';
+import { parseUnified } from '../../transcript/diff.js';
+import { Card, CardHeader, EmptyState, Note, Pill, SCROLL_FADE, type Tone } from '../../ui/kit.js';
+import { Button } from '../controls.js';
+import { reposKey } from '../repos/ReposPage.js';
+import { FileViewer } from './FileViewer.js';
+import {
+  ancestors,
+  baseName,
+  childrenOf,
+  filesKey,
+  filesParams,
+  filterFiles,
+  parseFilesState,
+  sourceQuery,
+  uncommitted,
+  type FilesState,
+  type TreeEntry,
+} from './model.js';
+
+const field =
+  'h-8 min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[12px] text-tx placeholder:text-tx3 max-md:h-11';
+
+const STATUS_TONE: Record<string, Tone> = { A: 'green', M: 'teal', D: 'red', R: 'blue', '?': 'yellow' };
+
+export function FilesPane({ project }: { project: Project }) {
+  const [params, setParams] = useSearchParams();
+  const state = parseFilesState(params);
+  const update = (patch: Partial<FilesState>, push = false) =>
+    setParams(filesParams({ ...state, ...patch }), { replace: !push });
+
+  const repos = useQuery({
+    queryKey: reposKey(project.id),
+    queryFn: async () =>
+      (await api.ops.listRepos({ params: { id: project.id }, query: { limit: 100 } as never })).items as Repo[],
+  });
+  const live = useQuery({
+    queryKey: ['runs', 'live', project.id],
+    queryFn: async () =>
+      (
+        await api.ops.listRuns({
+          query: { project: project.id, limit: 50, filter: { status: 'starting,running' } } as never,
+        })
+      ).items as Run[],
+    refetchInterval: 30_000,
+  });
+  const repo =
+    repos.data?.find((r) => r.name === state.repo) ??
+    repos.data?.find((r) => r.role === 'workspace') ??
+    repos.data?.[0] ??
+    null;
+  const source = sourceQuery({ ...state, repo: state.repo });
+  const tree = useQuery({
+    queryKey: filesKey(project.id, 'tree', source),
+    queryFn: () => api.ops.getFilesTree({ params: { id: project.id }, query: source as never }) as Promise<FilesTree>,
+    retry: false,
+  });
+  const detailOpen = state.diff || state.path !== null;
+  const base = state.base ?? repo?.merge_to ?? null;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <SourceBar
+        state={state}
+        repos={repos.data ?? []}
+        repo={repo}
+        runs={live.data ?? []}
+        tree={tree.data}
+        base={base}
+        onChange={update}
+      />
+      <div className="grid min-w-0 grid-cols-[minmax(240px,320px)_minmax(0,1fr)] items-start gap-3 max-lg:grid-cols-1">
+        <Card className={detailOpen ? 'max-lg:hidden' : ''}>
+          {tree.error ? (
+            <div className="flex flex-col gap-2 px-4 py-3 text-[13px]">
+              <p className="text-red">{errorMessage(tree.error)}</p>
+              <p className="text-tx3">
+                Files come from a node&apos;s copy of the repo: a branch shows after the first run on a node, a run
+                worktree while the run is active.
+              </p>
+            </div>
+          ) : !tree.data ? (
+            <Note>Loading files…</Note>
+          ) : (
+            <TreePanel
+              projectId={project.id}
+              source={source}
+              tree={tree.data}
+              selected={state.path}
+              onOpen={(path) => update({ path, diff: false, compare: null }, true)}
+            />
+          )}
+        </Card>
+        <div className="flex min-w-0 flex-col gap-2">
+          {detailOpen ? (
+            <button
+              type="button"
+              onClick={() => update({ path: null, diff: false, compare: null }, true)}
+              className="inline-flex h-10 items-center gap-1.5 self-start text-[13px] text-blue lg:hidden"
+            >
+              <ArrowLeft size={14} aria-hidden="true" /> Files
+            </button>
+          ) : null}
+          {state.diff ? (
+            <DiffPane
+              projectId={project.id}
+              source={source}
+              base={state.base}
+              baseLabel={base}
+              onOpen={(path) => update({ path, diff: false }, true)}
+            />
+          ) : state.path ? (
+            <FileViewer
+              projectId={project.id}
+              source={source}
+              path={state.path}
+              compare={state.compare}
+              images={tree.data?.entries ?? []}
+              onCompare={(compare) => update({ compare })}
+            />
+          ) : (
+            <EmptyState title="Files">
+              Pick a file in the tree, search the contents, or show the diff against the merge target.
+            </EmptyState>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── source bar ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+function SourceBar({
+  state,
+  repos,
+  repo,
+  runs,
+  tree,
+  base,
+  onChange,
+}: {
+  state: FilesState;
+  repos: readonly Repo[];
+  repo: Repo | null;
+  runs: readonly Run[];
+  tree: FilesTree | undefined;
+  base: string | null;
+  onChange: (patch: Partial<FilesState>, push?: boolean) => void;
+}) {
+  const [otherRef, setOtherRef] = useState(state.ref ?? '');
+  const branches = [...new Set([repo?.default_branch, repo?.merge_to].filter((b): b is string => !!b))];
+  // The select's value: a run, a listed branch, or "other" for a typed ref.
+  const value = state.run
+    ? `run:${state.run}`
+    : state.ref && !branches.includes(state.ref)
+      ? 'other'
+      : (state.ref ?? '');
+  const changes = state.run && tree ? uncommitted(tree.entries) : 0;
+  const applyRef = (e: FormEvent) => {
+    e.preventDefault();
+    onChange({ ref: otherRef.trim() || null, run: null, path: null, compare: null });
+  };
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <select
+        aria-label="Repository"
+        value={repo?.name ?? ''}
+        onChange={(e) => onChange({ repo: e.target.value || null, path: null, compare: null, base: null })}
+        className={`${field} max-w-[220px]`}
+      >
+        {repos.length === 0 ? <option value="">workspace</option> : null}
+        {repos.map((r) => (
+          <option key={r.id} value={r.name}>
+            {`${r.name} (${r.role})`}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label="Source"
+        value={value}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v.startsWith('run:')) onChange({ run: v.slice(4), ref: null, path: null, compare: null });
+          else if (v === 'other') onChange({ run: null, ref: otherRef.trim() || state.ref || null });
+          else onChange({ run: null, ref: v || null, path: null, compare: null });
+        }}
+        className={`${field} max-w-[280px]`}
+      >
+        <option value="">{`${repo?.default_branch ?? 'default branch'} (default)`}</option>
+        {branches
+          .filter((b) => b !== repo?.default_branch)
+          .map((b) => (
+            <option key={b} value={b}>
+              {b}
+            </option>
+          ))}
+        {runs.map((r) => (
+          <option key={r.id} value={`run:${r.id}`}>
+            {`live run ${r.id.slice(-6).toLowerCase()} · ${r.mode}`}
+          </option>
+        ))}
+        <option value="other">Other ref…</option>
+      </select>
+      {value === 'other' ? (
+        <form onSubmit={applyRef} className="flex items-center gap-2">
+          <input
+            aria-label="Ref"
+            value={otherRef}
+            onChange={(e) => setOtherRef(e.target.value)}
+            placeholder="vibem/run-…, tag or commit"
+            className={`${field} w-56 font-mono`}
+          />
+          <Button type="submit">Open</Button>
+        </form>
+      ) : null}
+      {state.run ? <Pill tone={changes ? 'yellow' : 'tx3'}>{`${changes} uncommitted`}</Pill> : null}
+      {tree ? (
+        <span className="font-mono text-[11px] text-tx3" title={tree.commit}>
+          {tree.commit.slice(0, 8)}
+        </span>
+      ) : null}
+      <span className="flex-1" />
+      <Button
+        kind={state.diff ? 'primary' : 'secondary'}
+        onClick={() => onChange({ diff: !state.diff, compare: null }, true)}
+      >
+        <FileDiff size={14} aria-hidden="true" />
+        {`Diff vs ${base ?? 'merge target'}`}
+      </Button>
+    </div>
+  );
+}
+
+// ── tree + search ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+function TreePanel({
+  projectId,
+  source,
+  tree,
+  selected,
+  onOpen,
+}: {
+  projectId: string;
+  source: Record<string, string>;
+  tree: FilesTree;
+  selected: string | null;
+  onOpen: (path: string) => void;
+}) {
+  const [filter, setFilter] = useState('');
+  const [query, setQuery] = useState<string | null>(null);
+  const children = useMemo(() => childrenOf(tree.entries), [tree.entries]);
+  const [open, setOpen] = useState<Set<string>>(() => new Set(selected ? ancestors(selected) : []));
+  // A file opened from the filter, search or diff shows in the tree with its folders open.
+  useEffect(() => {
+    if (selected)
+      setOpen((s) => (ancestors(selected).every((d) => s.has(d)) ? s : new Set([...s, ...ancestors(selected)])));
+  }, [selected]);
+  const toggle = (dir: string) =>
+    setOpen((s) => {
+      const n = new Set(s);
+      if (n.has(dir)) n.delete(dir);
+      else n.add(dir);
+      return n;
+    });
+  const matches = useMemo(() => filterFiles(tree.entries, filter), [tree.entries, filter]);
+  const files = tree.entries.filter((e) => e.type !== 'dir').length;
+  return (
+    <>
+      <CardHeader title="Files" right={<span className="font-mono">{`${files}${tree.truncated ? '+' : ''}`}</span>} />
+      <form
+        className="flex items-center gap-1.5 border-b border-bd px-3 py-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (filter.trim()) setQuery(filter.trim());
+        }}
+      >
+        <label className="relative min-w-0 flex-1">
+          <Search size={13} className="absolute top-1/2 left-2 -translate-y-1/2 text-tx3" aria-hidden="true" />
+          <input
+            aria-label="Filter files"
+            value={filter}
+            onChange={(e) => {
+              setFilter(e.target.value);
+              if (!e.target.value) setQuery(null);
+            }}
+            placeholder="Filter names · Enter searches contents"
+            className={`${field} w-full pl-7`}
+          />
+        </label>
+      </form>
+      {tree.truncated ? <Note>Large repo: the tree shows the first entries only — use search.</Note> : null}
+      <div className="max-h-[calc(100vh-260px)] min-h-40 overflow-auto py-1 max-lg:max-h-none">
+        {query ? (
+          <SearchResults
+            projectId={projectId}
+            source={source}
+            query={query}
+            onOpen={onOpen}
+            onClose={() => setQuery(null)}
+          />
+        ) : filter.trim() ? (
+          matches.length === 0 ? (
+            <Note>No file names match. Press Enter to search contents.</Note>
+          ) : (
+            <ul aria-label="Matching files">
+              {matches.map((e) => (
+                <li key={e.path}>
+                  <FileRow entry={e} label={e.path} depth={0} selected={selected === e.path} onOpen={onOpen} />
+                </li>
+              ))}
+            </ul>
+          )
+        ) : tree.entries.length === 0 ? (
+          <Note>The repo is empty.</Note>
+        ) : (
+          <ul role="tree" aria-label="File tree">
+            <TreeLevel
+              dir=""
+              depth={0}
+              children={children}
+              open={open}
+              selected={selected}
+              onToggle={toggle}
+              onOpen={onOpen}
+            />
+          </ul>
+        )}
+      </div>
+    </>
+  );
+}
+
+function TreeLevel({
+  dir,
+  depth,
+  children,
+  open,
+  selected,
+  onToggle,
+  onOpen,
+}: {
+  dir: string;
+  depth: number;
+  children: Map<string, TreeEntry[]>;
+  open: ReadonlySet<string>;
+  selected: string | null;
+  onToggle: (dir: string) => void;
+  onOpen: (path: string) => void;
+}) {
+  return (
+    <>
+      {(children.get(dir) ?? []).map((e) =>
+        e.type === 'dir' ? (
+          <li key={e.path} role="treeitem" aria-expanded={open.has(e.path)} aria-selected={false}>
+            <button
+              type="button"
+              onClick={() => onToggle(e.path)}
+              className="flex h-7 w-full min-w-0 items-center gap-1.5 pr-3 text-left text-[13px] hover:bg-s2 max-md:h-10"
+              style={{ paddingLeft: 8 + depth * 14 }}
+            >
+              <ChevronRight
+                size={12}
+                aria-hidden="true"
+                className={`shrink-0 text-tx3 transition-transform ${open.has(e.path) ? 'rotate-90' : ''}`}
+              />
+              {open.has(e.path) ? (
+                <FolderOpen size={14} aria-hidden="true" className="shrink-0 text-tx3" />
+              ) : (
+                <Folder size={14} aria-hidden="true" className="shrink-0 text-tx3" />
+              )}
+              <span className="min-w-0 truncate">{baseName(e.path)}</span>
+            </button>
+            {open.has(e.path) ? (
+              <ul role="group">
+                <TreeLevel
+                  dir={e.path}
+                  depth={depth + 1}
+                  children={children}
+                  open={open}
+                  selected={selected}
+                  onToggle={onToggle}
+                  onOpen={onOpen}
+                />
+              </ul>
+            ) : null}
+          </li>
+        ) : (
+          <li key={e.path} role="treeitem" aria-selected={selected === e.path}>
+            <FileRow entry={e} label={baseName(e.path)} depth={depth} selected={selected === e.path} onOpen={onOpen} />
+          </li>
+        ),
+      )}
+    </>
+  );
+}
+
+function FileRow({
+  entry,
+  label,
+  depth,
+  selected,
+  onOpen,
+}: {
+  entry: TreeEntry;
+  label: string;
+  depth: number;
+  selected: boolean;
+  onOpen: (path: string) => void;
+}) {
+  const deleted = entry.status === 'D';
+  return (
+    <button
+      type="button"
+      onClick={() => !deleted && onOpen(entry.path)}
+      disabled={deleted || entry.type === 'submodule'}
+      title={entry.path}
+      className={`flex h-7 w-full min-w-0 items-center gap-1.5 pr-3 text-left text-[13px] max-md:h-10 ${
+        selected ? 'bg-s3 font-semibold' : 'hover:bg-s2'
+      } ${deleted ? 'text-tx3 line-through' : ''}`}
+      style={{ paddingLeft: 8 + depth * 14 + 18 }}
+    >
+      <File size={14} aria-hidden="true" className="shrink-0 text-tx3" />
+      <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{label}</span>
+      {entry.status ? (
+        <Pill tone={STATUS_TONE[entry.status] ?? 'gray'} mono>
+          {entry.status}
+        </Pill>
+      ) : null}
+    </button>
+  );
+}
+
+function SearchResults({
+  projectId,
+  source,
+  query,
+  onOpen,
+  onClose,
+}: {
+  projectId: string;
+  source: Record<string, string>;
+  query: string;
+  onOpen: (path: string) => void;
+  onClose: () => void;
+}) {
+  const q = { ...source, q: query };
+  const res = useQuery({
+    queryKey: filesKey(projectId, 'search', q),
+    queryFn: () => api.ops.getFilesSearch({ params: { id: projectId }, query: q as never }) as Promise<FilesSearch>,
+    retry: false,
+  });
+  return (
+    <div className="flex flex-col gap-1 px-1">
+      <div className="flex items-center gap-2 px-2 py-1 text-[12px] text-tx3">
+        <span className="min-w-0 flex-1 truncate">{`Contents matching “${query}”`}</span>
+        <button type="button" onClick={onClose} className="text-blue hover:underline">
+          Tree
+        </button>
+      </div>
+      {res.error ? (
+        <p className="px-2 text-[13px] text-red">{errorMessage(res.error)}</p>
+      ) : !res.data ? (
+        <Note>Searching…</Note>
+      ) : res.data.names.length + res.data.matches.length === 0 ? (
+        <Note>Nothing found.</Note>
+      ) : (
+        <ul aria-label="Search results" className="flex flex-col">
+          {res.data.names.map((p) => (
+            <li key={`n:${p}`}>
+              <button
+                type="button"
+                onClick={() => onOpen(p)}
+                className="flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left hover:bg-s2"
+              >
+                <File size={13} aria-hidden="true" className="shrink-0 text-tx3" />
+                <span className="min-w-0 truncate font-mono text-[12px]">{p}</span>
+              </button>
+            </li>
+          ))}
+          {res.data.matches.map((m, k) => (
+            <li key={`m:${m.path}:${m.line}:${k}`}>
+              <button
+                type="button"
+                onClick={() => onOpen(m.path)}
+                className="flex w-full min-w-0 flex-col rounded px-2 py-1 text-left hover:bg-s2"
+              >
+                <span className="truncate font-mono text-[11px] text-tx3">{`${m.path}:${m.line}`}</span>
+                <span className="truncate font-mono text-[12px]">{m.text.trim()}</span>
+              </button>
+            </li>
+          ))}
+          {res.data.truncated ? <Note>More results — refine the search.</Note> : null}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// ── diff ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+function DiffPane({
+  projectId,
+  source,
+  base,
+  baseLabel,
+  onOpen,
+}: {
+  projectId: string;
+  source: Record<string, string>;
+  base: string | null;
+  baseLabel: string | null;
+  onOpen: (path: string) => void;
+}) {
+  const q = { ...source, ...(base ? { base } : {}) };
+  const res = useQuery({
+    queryKey: filesKey(projectId, 'diff', q),
+    queryFn: () => api.ops.getFilesDiff({ params: { id: projectId }, query: q as never }) as Promise<FilesDiff>,
+    retry: false,
+  });
+  const files = useMemo(() => (res.data ? parseUnified(res.data.patch) : []), [res.data]);
+  const adds = res.data?.files.reduce((n, f) => n + (f.additions ?? 0), 0) ?? 0;
+  const dels = res.data?.files.reduce((n, f) => n + (f.deletions ?? 0), 0) ?? 0;
+  return (
+    <Card>
+      <CardHeader
+        title={`Diff vs ${baseLabel ?? 'merge target'}`}
+        right={
+          res.data ? (
+            <span className="font-mono" title={`${res.data.base} → ${res.data.head}`}>
+              {`${res.data.files.length} files `}
+              <span className="text-green">{`+${adds}`}</span> <span className="text-red">{`−${dels}`}</span>
+            </span>
+          ) : undefined
+        }
+      />
+      {res.error ? (
+        <p className="px-4 py-3 text-[13px] text-red">{errorMessage(res.error)}</p>
+      ) : !res.data ? (
+        <Note>Loading the diff…</Note>
+      ) : res.data.files.length === 0 ? (
+        <Note>No changes against the base.</Note>
+      ) : (
+        <div className="flex flex-col gap-3 p-3">
+          <ul aria-label="Changed files" className={`flex gap-1.5 overflow-x-auto ${SCROLL_FADE}`}>
+            {res.data.files.map((f) => (
+              <li key={f.path} className="shrink-0">
+                <button
+                  type="button"
+                  onClick={() => f.status !== 'D' && onOpen(f.path)}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-bd px-2 font-mono text-[11px] hover:bg-s2 max-md:h-10"
+                  title={f.status === 'D' ? 'deleted' : `Open ${f.path}`}
+                >
+                  <Pill tone={STATUS_TONE[f.status] ?? 'gray'} mono>
+                    {f.status}
+                  </Pill>
+                  {f.path}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {res.data.truncated ? <Note>The diff is large: only the first part is shown.</Note> : null}
+          <DiffBlocks files={files} />
+        </div>
+      )}
+    </Card>
+  );
+}

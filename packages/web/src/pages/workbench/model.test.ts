@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ancestors,
+  childrenOf,
+  contentBytes,
+  filesParams,
+  filterFiles,
+  fileSize,
+  imageSrc,
+  nextZoom,
+  parseFilesState,
+  sourceQuery,
+  uncommitted,
+  viewerKind,
+  type TreeEntry,
+} from './model.js';
+
+const entries: TreeEntry[] = [
+  { path: 'src', type: 'dir', size: null },
+  { path: 'README.md', type: 'file', size: 10 },
+  { path: 'src/app.ts', type: 'file', size: 20, status: 'M' },
+  { path: 'src/util', type: 'dir', size: null },
+  { path: 'src/util/a.ts', type: 'file', size: 5, status: '?' },
+  { path: 'docs/shot.png', type: 'file', size: 99 }, // no `docs` dir entry (truncated listing)
+];
+
+describe('workbench files model (task 168)', () => {
+  it('round-trips the URL state; a run wins over a ref', () => {
+    const s = parseFilesState(new URLSearchParams('repo=api&run=01R&ref=main&path=src/a.ts&diff=1&compare=b.png'));
+    expect(s).toEqual({
+      repo: 'api',
+      run: '01R',
+      ref: 'main',
+      path: 'src/a.ts',
+      diff: true,
+      base: null,
+      compare: 'b.png',
+    });
+    expect(parseFilesState(filesParams(s))).toEqual(s);
+    expect(sourceQuery(s)).toEqual({ repo: 'api', run: '01R' });
+    expect(sourceQuery({ repo: null, run: null, ref: 'vibem/run-x' })).toEqual({ ref: 'vibem/run-x' });
+    expect(filesParams(parseFilesState(new URLSearchParams(''))).toString()).toBe('');
+  });
+
+  it('builds the tree: directories first, missing directories synthesised', () => {
+    const c = childrenOf(entries);
+    expect(c.get('')!.map((e) => e.path)).toEqual(['docs', 'src', 'README.md']);
+    expect(c.get('src')!.map((e) => e.path)).toEqual(['src/util', 'src/app.ts']);
+    expect(c.get('docs')!.map((e) => e.path)).toEqual(['docs/shot.png']);
+    expect(ancestors('src/util/a.ts')).toEqual(['src', 'src/util']);
+    expect(ancestors('README.md')).toEqual([]);
+  });
+
+  it('filters file names and counts uncommitted entries', () => {
+    expect(filterFiles(entries, '.TS').map((e) => e.path)).toEqual(['src/app.ts', 'src/util/a.ts']);
+    expect(filterFiles(entries, '  ')).toEqual([]);
+    expect(uncommitted(entries)).toBe(2);
+  });
+
+  it('picks the viewer by mime, encoding and size', () => {
+    const r = (o: object) => ({
+      path: 'x',
+      mime: 'text/plain',
+      encoding: 'utf8' as const,
+      too_large: false,
+      size: 3,
+      ...o,
+    });
+    expect(viewerKind(r({ path: 'a.ts' }))).toBe('code');
+    expect(viewerKind(r({ path: 'README.md' }))).toBe('markdown');
+    expect(viewerKind(r({ path: 'logo.svg', mime: 'image/svg+xml' }))).toBe('svg');
+    expect(viewerKind(r({ mime: 'image/png', encoding: 'base64' }))).toBe('image');
+    expect(viewerKind(r({ mime: 'application/pdf', encoding: 'base64' }))).toBe('pdf');
+    expect(viewerKind(r({ mime: 'application/zip', encoding: 'base64' }))).toBe('binary');
+    expect(viewerKind(r({ encoding: null, too_large: true }))).toBe('too_large');
+    expect(viewerKind(r({ encoding: null }))).toBe('binary');
+    expect(viewerKind(r({ size: 0 }))).toBe('empty');
+  });
+
+  it('image sources: base64 data URLs; SVG encoded for <img>, never inline markup', () => {
+    expect(imageSrc({ mime: 'image/png', encoding: 'base64', content: 'iVBO' })).toBe('data:image/png;base64,iVBO');
+    const svg = imageSrc({ mime: 'image/svg+xml', encoding: 'utf8', content: '<svg onload="x()"/>' })!;
+    expect(svg.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true);
+    expect(svg).not.toContain('<');
+    expect(imageSrc({ mime: 'image/png', encoding: null, content: null })).toBeNull();
+  });
+
+  it('decodes content bytes, formats sizes, steps the zoom', () => {
+    expect([...contentBytes({ encoding: 'base64', content: btoa('hi') })!]).toEqual([104, 105]);
+    expect([...contentBytes({ encoding: 'utf8', content: 'é' })!]).toEqual([0xc3, 0xa9]);
+    expect(fileSize(950)).toBe('950 B');
+    expect(fileSize(12_600)).toBe('12.3 KB');
+    expect(fileSize(4_300_000)).toBe('4.1 MB');
+    expect(nextZoom('fit', 1)).toBe(0.5);
+    expect(nextZoom('fit', -1)).toBe('fit');
+    expect(nextZoom(4, 1)).toBe(4);
+  });
+});

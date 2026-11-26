@@ -1,0 +1,168 @@
+// Workbench · Files (task 168): tree, code/markdown/image/svg viewers, diff, live run source.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { FilesDiff, FilesRead, FilesTree, Project, Repo, Run } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { Route, Routes, StaticRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { projectKey, ProjectPage } from '../ProjectPage.js';
+import { reposKey } from '../repos/ReposPage.js';
+import { filesKey } from './model.js';
+
+const P = '01JPROJ0000000000000000001';
+const project = { id: P, slug: 'shop', name: 'Shop', status: 'active', version: 1 } as unknown as Project;
+const repos = [
+  { id: 'R1', name: 'workspace', role: 'workspace', default_branch: 'main', merge_to: 'main' },
+  { id: 'R2', name: 'api', role: 'code', default_branch: 'main', merge_to: 'develop' },
+] as unknown as Repo[];
+const tree: FilesTree = {
+  commit: 'abcdef0123456789',
+  truncated: false,
+  entries: [
+    { path: 'src', type: 'dir', size: null },
+    { path: 'src/app.ts', type: 'file', size: 40, status: 'M' },
+    { path: 'README.md', type: 'file', size: 30 },
+    { path: 'shots', type: 'dir', size: null },
+    { path: 'shots/a.png', type: 'file', size: 70 },
+    { path: 'shots/b.png', type: 'file', size: 70 },
+    { path: 'logo.svg', type: 'file', size: 50 },
+  ],
+};
+const read = (path: string, o: Partial<FilesRead>): FilesRead => ({
+  path,
+  size: 40,
+  mime: 'text/plain',
+  encoding: 'utf8',
+  content: '',
+  too_large: false,
+  hint: null,
+  ...o,
+});
+const PNG = 'iVBORw0KGgo=';
+
+function render(path: string, extra: (c: QueryClient) => void = () => undefined) {
+  const c = new QueryClient();
+  c.setQueryData(projectKey('shop'), project);
+  c.setQueryData(reposKey(P), repos);
+  c.setQueryData(['runs', 'live', P], [{ id: '01RUN00000000000000000LIVE', mode: 'dev' }] as unknown as Run[]);
+  c.setQueryData(filesKey(P, 'tree', {}), tree);
+  extra(c);
+  return renderToString(
+    <QueryClientProvider client={c}>
+      <StaticRouter location={path}>
+        <Routes>
+          <Route path="/projects/:slug/*" element={<ProjectPage />} />
+        </Routes>
+      </StaticRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('workbench files (task 168)', () => {
+  it('shows sub tabs, the source bar with live runs and the file tree', () => {
+    const html = render('/projects/shop/workbench');
+    expect(html).toContain('aria-label="Workbench sections"');
+    expect(html).toContain('>Files</a>');
+    expect(html).toContain('aria-label="Repository"');
+    expect(html).toContain('workspace (workspace)');
+    expect(html).toContain('live run 00live · dev');
+    expect(html).toContain('main (default)');
+    expect(html).toContain('Diff vs main');
+    expect(html).toContain('role="tree"');
+    expect(html).toContain('>README.md<');
+    expect(html).toContain('abcdef01');
+    expect(html).not.toContain('coming with task 168');
+  });
+
+  it('code with line numbers and highlighting', () => {
+    const q = { path: 'src/app.ts' };
+    const html = render('/projects/shop/workbench/files?path=src/app.ts', (c) =>
+      c.setQueryData(filesKey(P, 'read', q), read('src/app.ts', { content: 'const a = 1;\nexport { a };\n' })),
+    );
+    expect(html).toContain('aria-label="File content"');
+    expect(html).toMatch(/>1<\/span>/);
+    expect(html).toContain('const');
+    expect(html).toContain('40 B · text/plain');
+    expect(html).toContain('aria-label="Download app.ts"');
+  });
+
+  it('markdown renders with a Source toggle', () => {
+    const q = { path: 'README.md' };
+    const html = render('/projects/shop/workbench/files?path=README.md', (c) =>
+      c.setQueryData(
+        filesKey(P, 'read', q),
+        read('README.md', { mime: 'text/markdown', content: '# Shop\n\n**bold**' }),
+      ),
+    );
+    expect(html).toContain('<h1');
+    expect(html).toContain('<strong');
+    expect(html).toContain('aria-label="Markdown view"');
+  });
+
+  it('images: zoom controls and a side-by-side compare', () => {
+    const html = render('/projects/shop/workbench/files?path=shots/a.png&compare=shots/b.png', (c) => {
+      c.setQueryData(
+        filesKey(P, 'read', { path: 'shots/a.png' }),
+        read('shots/a.png', { mime: 'image/png', encoding: 'base64', content: PNG }),
+      );
+      c.setQueryData(
+        filesKey(P, 'read', { path: 'shots/b.png' }),
+        read('shots/b.png', { mime: 'image/png', encoding: 'base64', content: PNG }),
+      );
+    });
+    expect(html).toContain('aria-label="Zoom in"');
+    expect(html).toContain('aria-label="Image compare"');
+    expect(html).toContain(`src="data:image/png;base64,${PNG}"`);
+    expect(html).toContain('alt="b.png"');
+  });
+
+  it('SVG shows as an image, never inline', () => {
+    const q = { path: 'logo.svg' };
+    const html = render('/projects/shop/workbench/files?path=logo.svg', (c) =>
+      c.setQueryData(
+        filesKey(P, 'read', q),
+        read('logo.svg', { mime: 'image/svg+xml', content: '<svg onload="alert(1)"></svg>' }),
+      ),
+    );
+    expect(html).toContain('src="data:image/svg+xml;charset=utf-8,');
+    expect(html).not.toContain('<svg onload');
+  });
+
+  it('too large files show the hint', () => {
+    const q = { path: 'README.md' };
+    const html = render('/projects/shop/workbench/files?path=README.md', (c) =>
+      c.setQueryData(
+        filesKey(P, 'read', q),
+        read('README.md', {
+          encoding: null,
+          content: null,
+          too_large: true,
+          size: 3_900_000,
+          hint: 'Clone the repo to get it.',
+        }),
+      ),
+    );
+    expect(html).toContain('Too large to show here.');
+    expect(html).toContain('Clone the repo to get it.');
+    expect(html).not.toContain('aria-label="Download');
+  });
+
+  it('diff against the merge target', () => {
+    const diff: FilesDiff = {
+      base: 'main',
+      head: 'worktree',
+      truncated: false,
+      files: [{ path: 'src/app.ts', status: 'M', additions: 1, deletions: 1 }],
+      patch:
+        'diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-const a = 0;\n+const a = 1;\n',
+    };
+    const html = render('/projects/shop/workbench/files?diff=1', (c) => c.setQueryData(filesKey(P, 'diff', {}), diff));
+    expect(html).toContain('aria-label="Changed files"');
+    expect(html).toContain('+1');
+    expect(html).toContain('−1');
+    expect(html).toContain('src/app.ts');
+  });
+
+  it('other workbench tabs say which task builds them', () => {
+    expect(render('/projects/shop/workbench/terminal')).toContain('coming with task 169');
+  });
+});
