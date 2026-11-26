@@ -1,6 +1,6 @@
 import type { HistoryEntry } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { builderVersions, diffBuilder, draftValue, mergePatch, sourceOf, withValue } from './model.js';
+import { builderVersions, changeCount, diffBuilder, draftValue, mergePatch, sourceOf, withValue } from './model.js';
 
 const entry = (seq: number, version: number, pb: object | undefined, layer: 'global' | 'project' = 'project') =>
   ({
@@ -58,5 +58,13 @@ describe('prompt builder model (task 143)', () => {
     expect(sourceOf(explain, 'dev', 'full_gate', { dev: { full_gate: 'never' } }, {}, 'project')).toBe('project');
     expect(sourceOf(explain, 'dev', 'full_gate', {}, {}, 'project')).toBe('global');
     expect(sourceOf(new Map(), 'dev', 'max_tasks', {}, {}, 'project')).toBe('default');
+  });
+});
+
+describe('changeCount', () => {
+  it('pluralises', () => {
+    expect(changeCount(0)).toBe('0 changes');
+    expect(changeCount(1)).toBe('1 change');
+    expect(changeCount(2)).toBe('2 changes');
   });
 });

@@ -3,7 +3,8 @@
  * (Project › Settings › Prompts): mode sub-tabs dev/test/merge and a provenance legend; left the option groups
  * (Testing, Allowed actions, Session) with provenance per option and "Additional instructions" per layer and mode;
  * right the live preview of the draft (`POST …/harness/preview`) as blocks with tokens, changed blocks marked, the
- * context providers, and the version list (history of the layer) with Diff and Revert. Discard / Save as vN.
+ * context providers, and the version list (history of the layer) with Diff and Revert (confirmed). Discard / Save new
+ * version. Version numbers are the layer's config versions, so other settings changes leave gaps (task 347).
  */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, ConfigLayer, HistoryEntry, Project, PromptPreview } from '@vibem/shared';
@@ -13,10 +14,11 @@ import { rowsOf, type ConfigRow } from '../../ui/config.js';
 import { ProvenanceBadge } from '../../ui/ConfigEditor.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
-import { Button, Segmented, Toggle } from '../controls.js';
+import { Button, Dialog, Segmented, Toggle } from '../controls.js';
 import {
   BUILDER_MODES,
   builderVersions,
+  changeCount,
   clone,
   diffBuilder,
   draftValue,
@@ -264,7 +266,7 @@ export function PromptBuilder({
             {save.error ? (
               <span className="text-red">{errorMessage(save.error)}</span>
             ) : dirty ? (
-              <strong className="font-semibold">{`${diffBuilder(saved, draft).length} unsaved change(s)`}</strong>
+              <strong className="font-semibold">{`${changeCount(diffBuilder(saved, draft).length)} unsaved`}</strong>
             ) : (
               <span className="text-tx3">{`Saved · config v${doc?.version ?? '…'}`}</span>
             )}
@@ -272,8 +274,13 @@ export function PromptBuilder({
           <Button onClick={() => setDraft(saved)} disabled={!dirty || save.isPending}>
             Discard
           </Button>
-          <Button kind="primary" onClick={() => save.mutate(draft)} disabled={!dirty || !doc || save.isPending}>
-            {save.isPending ? 'Saving…' : `Save as v${(doc?.version ?? 0) + 1}`}
+          <Button
+            kind="primary"
+            onClick={() => save.mutate(draft)}
+            disabled={!dirty || !doc || save.isPending}
+            title={doc ? `Saved as config v${doc.version + 1}` : undefined}
+          >
+            {save.isPending ? 'Saving…' : 'Save new version'}
           </Button>
         </div>
       ) : null}
@@ -456,9 +463,15 @@ function Versions({
   reverting: boolean;
 }) {
   const [open, setOpen] = useState<number | null>(null);
+  const [confirm, setConfirm] = useState<BuilderVersion | null>(null);
   return (
     <Card>
       <CardHeader title="Versions" right={<span className="font-mono">{versions.length || ''}</span>} />
+      {versions.length > 0 ? (
+        <p className="px-4 pt-2 text-[11px] text-tx3">
+          Numbered like config versions: saving other settings counts too, so gaps are normal.
+        </p>
+      ) : null}
       {error ? (
         <p className="px-4 py-3 text-[13px] text-red">{error}</p>
       ) : loading ? (
@@ -474,13 +487,13 @@ function Versions({
                 <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12px]">
                   <span className="font-mono font-semibold">{`v${v.version}`}</span>
                   {i === 0 ? <Pill tone="green">current</Pill> : null}
-                  <span className="min-w-0 truncate text-tx3">{`${v.actor} · ${ago(v.at)} · ${v.changes.length} change(s)`}</span>
+                  <span className="min-w-0 truncate text-tx3">{`${v.actor} · ${ago(v.at)} · ${changeCount(v.changes.length)}`}</span>
                   <span className="flex-1" />
                   <Button onClick={() => setOpen(open === v.version ? null : v.version)}>
                     {open === v.version ? 'Hide' : 'Diff'}
                   </Button>
                   {i > 0 ? (
-                    <Button onClick={() => onRevert(v)} disabled={reverting || vsNow.length === 0}>
+                    <Button onClick={() => setConfirm(v)} disabled={reverting || vsNow.length === 0}>
                       Revert
                     </Button>
                   ) : null}
@@ -504,6 +517,31 @@ function Versions({
           })}
         </ul>
       )}
+      {confirm ? (
+        <Dialog
+          title={`Revert to v${confirm.version}?`}
+          onClose={() => setConfirm(null)}
+          actions={
+            <>
+              <Button onClick={() => setConfirm(null)}>Cancel</Button>
+              <Button
+                kind="primary"
+                disabled={reverting}
+                onClick={() => {
+                  onRevert(confirm);
+                  setConfirm(null);
+                }}
+              >
+                Revert
+              </Button>
+            </>
+          }
+        >
+          {`The builder options of v${confirm.version} are saved as a new version (${changeCount(
+            diffBuilder(current, confirm.builder).length,
+          )} to the current options). Unsaved edits are replaced.`}
+        </Dialog>
+      ) : null}
     </Card>
   );
 }

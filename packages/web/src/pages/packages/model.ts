@@ -17,12 +17,15 @@ export const NODE_STATE_TONE: Record<string, Tone> = {
   error: 'red',
 };
 
+/** Display name of a node's package state: `offline` reads `unreachable`, the Nodes page's term (task 347). */
+export const nodeStateLabel = (state: string) => (state === 'offline' ? 'unreachable' : state);
+
 export interface PackageStatus {
   /** Nodes that have it, with the version. */
   installed: { node: string; version: string | null }[];
   /** Nodes that still miss it (pending install or failed). */
   missing: string[];
-  /** Nodes that cannot tell (offline, outdated, error). */
+  /** Nodes that cannot tell (unreachable, outdated, error). */
   unknown: string[];
 }
 

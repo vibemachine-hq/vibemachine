@@ -1,6 +1,6 @@
 import type { InboxItem, PackagesOverview } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { approvalAttrs, approvalText, packageApprovals, packageStatus, shortRev } from './model.js';
+import { approvalAttrs, approvalText, nodeStateLabel, packageApprovals, packageStatus, shortRev } from './model.js';
 
 const node = (o: Partial<PackagesOverview['nodes'][number]>) =>
   ({
@@ -49,5 +49,12 @@ describe('packages model (task 299)', () => {
     expect(approvalText(item({}).context)).toBe('Run X asks…');
     expect(shortRev('a'.repeat(40))).toBe('aaaaaaaaaa');
     expect(shortRev('nixos-25.11')).toBe('nixos-25.11');
+  });
+});
+
+describe('nodeStateLabel', () => {
+  it('uses the Nodes page term for offline nodes', () => {
+    expect(nodeStateLabel('offline')).toBe('unreachable');
+    expect(nodeStateLabel('ok')).toBe('ok');
   });
 });

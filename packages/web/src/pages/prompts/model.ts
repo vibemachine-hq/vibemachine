@@ -232,6 +232,9 @@ export function builderVersions(entries: readonly HistoryEntry[], layer: 'global
   return out.reverse();
 }
 
+/** "1 change" / "2 changes". */
+export const changeCount = (n: number) => `${n} change${n === 1 ? '' : 's'}`;
+
 /** Display of a value in diffs and badges. */
 export function show(v: unknown): string {
   if (v === undefined) return '—';

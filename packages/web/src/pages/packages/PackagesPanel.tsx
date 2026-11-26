@@ -10,11 +10,13 @@ import { Check, Pin, PinOff, Plus, RefreshCw, Search, Trash2 } from 'lucide-reac
 import { useState, type FormEvent } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
-import { Button } from '../controls.js';
+import { Markdown } from '../../transcript/markdown.js';
+import { Button, Dialog } from '../controls.js';
 import {
   approvalAttrs,
   approvalText,
   NODE_STATE_TONE,
+  nodeStateLabel,
   packageApprovals,
   packageSearchKey,
   packagesKey,
@@ -25,13 +27,31 @@ import {
 const input =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
 
-/** The master is building the search index of the cluster's nixpkgs revision (task 304). */
-function indexBuilding(err: unknown): boolean {
-  return (
-    err instanceof ApiError &&
-    err.status === 409 &&
-    (err.details as { reason?: string } | undefined)?.reason === 'index_building'
-  );
+/**
+ * The master is building the search index of the cluster's nixpkgs revision (task 304): the index job to wait for,
+ * else null.
+ */
+function indexJobOf(err: unknown): string | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const d = err.details as { reason?: string; job_id?: string } | undefined;
+  return d?.reason === 'index_building' && d.job_id ? d.job_id : null;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Waits for the index job by polling the job (a 200 response) rather than repeating the search, so the console shows
+ * one 409 per revision instead of one per poll (task 347).
+ */
+async function waitForJob(id: string, signal: AbortSignal): Promise<void> {
+  for (let i = 0; i < 100 && !signal.aborted; i++) {
+    const job = (await api.ops.getJob({ params: { id } })) as Job;
+    if (job.status === 'succeeded') return;
+    if (job.status === 'failed' || job.status === 'cancelled')
+      throw new Error(`Building the package index failed: ${job.error ?? job.status}`);
+    await sleep(3000);
+  }
+  throw new Error('Building the package index takes too long — try again later.');
 }
 
 interface SearchResult {
@@ -64,6 +84,7 @@ export function PackagesPanel({ project }: { project: Project | null }) {
     onSuccess: refresh,
   });
   const sync = useMutation({ mutationFn: () => api.ops.syncPackages({ body: {} }), onSuccess: refresh });
+  const [removing, setRemoving] = useState<string | null>(null);
   const o = overview.data;
   const error = add.error ?? remove.error ?? pin.error ?? sync.error;
   return (
@@ -136,7 +157,7 @@ export function PackagesPanel({ project }: { project: Project | null }) {
                       </Pill>
                     ))}
                     {st.unknown.map((n) => (
-                      <Pill key={n} tone="tx3">
+                      <Pill key={n} tone="tx3" title={`${n}: unknown (unreachable, outdated or failing)`}>
                         {`${n} ?`}
                       </Pill>
                     ))}
@@ -160,7 +181,7 @@ export function PackagesPanel({ project }: { project: Project | null }) {
                   <Button
                     kind="danger"
                     label={`Remove ${attr}`}
-                    onClick={() => remove.mutate(attr)}
+                    onClick={() => setRemoving(attr)}
                     disabled={remove.isPending}
                   >
                     <Trash2 size={14} aria-hidden="true" />
@@ -182,7 +203,7 @@ export function PackagesPanel({ project }: { project: Project | null }) {
             {o.nodes.map((n) => (
               <li key={n.node_id} className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-2 text-[13px]">
                 <span className="min-w-0 flex-1 font-semibold">{n.node_name}</span>
-                <Pill tone={NODE_STATE_TONE[n.state] ?? 'gray'}>{n.state}</Pill>
+                <Pill tone={NODE_STATE_TONE[n.state] ?? 'gray'}>{nodeStateLabel(n.state)}</Pill>
                 <span className="text-[12px] text-tx3">
                   {n.bootstrapped === null ? 'Nix unknown' : n.bootstrapped ? 'Nix installed' : 'Nix not installed yet'}
                 </span>
@@ -198,6 +219,28 @@ export function PackagesPanel({ project }: { project: Project | null }) {
         )}
       </Card>
       {!project ? <NixpkgsCard current={o?.nixpkgs ?? null} channel={o?.channel ?? null} /> : null}
+      {removing !== null ? (
+        <Dialog
+          title={`Remove ${removing}?`}
+          onClose={() => setRemoving(null)}
+          actions={
+            <>
+              <Button onClick={() => setRemoving(null)}>Cancel</Button>
+              <Button
+                kind="danger"
+                disabled={remove.isPending}
+                onClick={() => remove.mutate(removing, { onSettled: () => setRemoving(null) })}
+              >
+                Remove package
+              </Button>
+            </>
+          }
+        >
+          {project
+            ? `${project.name}'s runs no longer get ${removing}; nodes drop it on their next sync.`
+            : `Every project's runs lose ${removing} (unless a project lists it itself); nodes drop it on their next sync.`}
+        </Dialog>
+      ) : null}
     </div>
   );
 }
@@ -213,13 +256,28 @@ function SearchCard({
 }) {
   const [text, setText] = useState('');
   const [q, setQ] = useState('');
+  const [building, setBuilding] = useState(false);
   const res = useQuery({
     queryKey: packageSearchKey(q),
-    queryFn: () => api.ops.searchPackages({ query: { q, limit: 20 } as never }) as Promise<SearchResult>,
+    queryFn: async ({ signal }) => {
+      const run = () => api.ops.searchPackages({ query: { q, limit: 20 } as never }) as Promise<SearchResult>;
+      try {
+        return await run();
+      } catch (err) {
+        // The first search of a revision starts its index job (409 index_building): wait for it instead of failing.
+        const job = indexJobOf(err);
+        if (!job) throw err;
+        setBuilding(true);
+        try {
+          await waitForJob(job, signal);
+        } finally {
+          setBuilding(false);
+        }
+        return run();
+      }
+    },
     enabled: q.length > 0,
-    // The first search of a revision starts its index job (409 index_building): wait for it instead of failing.
-    retry: (count, err) => indexBuilding(err) && count < 40,
-    retryDelay: 5000,
+    retry: false,
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -250,7 +308,7 @@ function SearchCard({
           <p className="text-[13px] text-red">{errorMessage(res.error)}</p>
         ) : !res.data ? (
           <p className="text-[13px] text-tx3">
-            {indexBuilding(res.failureReason)
+            {building
               ? 'Building the package index of this nixpkgs revision (about a minute, once per revision)…'
               : 'Searching…'}
           </p>
@@ -328,9 +386,7 @@ function Approvals({ project }: { project: Project | null }) {
                 Reject
               </Button>
             </div>
-            <p className="text-[12px] whitespace-pre-wrap [overflow-wrap:anywhere] text-tx2">
-              {approvalText(i.context)}
-            </p>
+            <Markdown text={approvalText(i.context)} className="text-[12px] [overflow-wrap:anywhere] text-tx2" />
           </li>
         ))}
       </ul>
