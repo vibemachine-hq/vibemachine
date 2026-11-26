@@ -15,6 +15,7 @@ import { BoardPage } from './board/BoardPage.js';
 import { MilestonesPage } from './milestones/MilestonesPage.js';
 import { RunPage } from './runs/RunPage.js';
 import { RunsPage } from './runs/RunsPage.js';
+import { ProjectSettings } from './settings/ProjectSettings.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -85,6 +86,8 @@ export function ProjectPage() {
         <BoardPage project={project} />
       ) : tab.path === 'milestones' ? (
         <MilestonesPage project={project} />
+      ) : tab.path === 'settings' ? (
+        <ProjectSettings project={project} />
       ) : tab.path === 'runs' ? (
         runId ? (
           <RunPage project={project} runId={runId} />

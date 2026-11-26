@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildPatch,
+  isReadOnly,
+  parseValue,
+  PROJECT_CONFIG_SECTIONS,
+  sectionRows,
+  showValue,
+  type ConfigRow,
+  type PendingEdit,
+} from './config.js';
+
+const row = (path: string, value: unknown, source: ConfigRow['source'] = 'default'): ConfigRow => ({
+  path,
+  value,
+  source,
+  overridden: [],
+});
+
+describe('config editing model (task 70)', () => {
+  it('groups rows into sections; Other takes the unclaimed keys', () => {
+    const rows = [
+      row('modes.dev.model', 'x'),
+      row('budget.daily_usd', null),
+      row('network.policy', 'full'),
+      row('gates', ['deploy']),
+      row('git.poll_minutes', 5),
+      row('limitsX', 1),
+    ];
+    const by = (k: string) =>
+      sectionRows(
+        rows,
+        PROJECT_CONFIG_SECTIONS.find((s) => s.key === k)!,
+        PROJECT_CONFIG_SECTIONS,
+      ).map((r) => r.path);
+    expect(by('models')).toEqual(['modes.dev.model']);
+    expect(by('limits')).toEqual(['budget.daily_usd']);
+    expect(by('placement')).toEqual(['network.policy']);
+    expect(by('gates')).toEqual(['gates']);
+    expect(by('other')).toEqual(['git.poll_minutes', 'limitsX']);
+  });
+
+  it('parses editor text by the current value kind', () => {
+    expect(parseValue('false', true)).toEqual({ ok: true, value: false });
+    expect(parseValue('yes', true).ok).toBe(false);
+    expect(parseValue(' 12 ', 5)).toEqual({ ok: true, value: 12 });
+    expect(parseValue('', 5).ok).toBe(false);
+    expect(parseValue('claude-sonnet-5-5', 'claude-opus-5-5')).toEqual({ ok: true, value: 'claude-sonnet-5-5' });
+    expect(parseValue('null', 'x')).toEqual({ ok: true, value: null });
+    expect(parseValue('2.5', null)).toEqual({ ok: true, value: 2.5 });
+    expect(parseValue('Europe/Lisbon', null)).toEqual({ ok: true, value: 'Europe/Lisbon' });
+    expect(parseValue('["deploy"]', ['a'])).toEqual({ ok: true, value: ['deploy'] });
+    expect(parseValue('{"a":1}', ['a']).ok).toBe(false);
+    expect(parseValue('[1', ['a']).ok).toBe(false);
+  });
+
+  it('builds one merge patch: nested sets and resets as null', () => {
+    const pending = new Map<string, PendingEdit>([
+      ['modes.dev.model', { kind: 'set', value: 'claude-sonnet-5-5' }],
+      ['modes.dev.effort', { kind: 'reset' }],
+      ['budget.daily_usd', { kind: 'set', value: 5 }],
+      ['gates', { kind: 'set', value: ['deploy'] }],
+    ]);
+    expect(buildPatch(pending)).toEqual({
+      modes: { dev: { model: 'claude-sonnet-5-5', effort: null } },
+      budget: { daily_usd: 5 },
+      gates: ['deploy'],
+    });
+  });
+
+  it('danger switch keys are read-only in the table; values show compactly', () => {
+    expect(isReadOnly('controllers.allow_approvals')).toBe(true);
+    expect(isReadOnly('controller.model')).toBe(false);
+    expect(showValue('x')).toBe('x');
+    expect(showValue(null)).toBe('null');
+    expect(showValue(['a', 1])).toBe('["a",1]');
+  });
+});
