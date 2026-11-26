@@ -237,6 +237,15 @@ describe('/secrets API', () => {
     expect((await call('GET', '/secrets')).json().items).toEqual([]);
   });
 
+  it('refuses to replace or delete a project deploy key (system secret, task 345)', async () => {
+    vault.put({ name: 'VIBEM_DEPLOY_KEY_P1', value: VALUE, project_ids: [] });
+    const put = await call('POST', '/secrets', { name: 'VIBEM_DEPLOY_KEY_P1', value: `${VALUE}-x` });
+    expect(put.statusCode).toBe(409);
+    expect(put.body).toContain('vibem git key rotate');
+    expect((await call('DELETE', '/secrets/VIBEM_DEPLOY_KEY_P1')).statusCode).toBe(409);
+    expect(vault.reveal('VIBEM_DEPLOY_KEY_P1')).toBe(VALUE);
+  });
+
   it('validates input without echoing the value', async () => {
     const bad = await call('POST', '/secrets', { name: 'bad name', value: VALUE });
     expect(bad.statusCode).toBe(400);

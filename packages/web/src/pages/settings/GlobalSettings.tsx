@@ -128,6 +128,8 @@ const field =
 
 /** Secret names follow environment variable names (they become run env). */
 const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+/** System secrets managed elsewhere (project deploy keys, `vibem git key`); read-only here (task 345). */
+const DEPLOY_KEY_PREFIX = 'VIBEM_DEPLOY_KEY_';
 
 function Secrets() {
   const qc = useQueryClient();
@@ -163,7 +165,8 @@ function Secrets() {
       void qc.invalidateQueries({ queryKey: ['secrets'] });
     },
   });
-  const validName = SECRET_NAME.test(name);
+  const reserved = name.startsWith(DEPLOY_KEY_PREFIX);
+  const validName = SECRET_NAME.test(name) && !reserved;
   const exists = (q.data ?? []).some((s) => s.name === name);
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -184,7 +187,13 @@ function Secrets() {
             {q.data.map((s) => (
               <li key={s.name} className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-2">
                 <span className="min-w-0 flex-1 truncate font-mono text-[13px]">{s.name}</span>
-                {s.project_ids.length ? (
+                {s.name.startsWith(DEPLOY_KEY_PREFIX) ? (
+                  <span title="SSH deploy key of a project; show or rotate it on the project's Repos tab">
+                    <Pill tone="tx3">
+                      {`system · deploy key of ${bySlug.get(s.name.slice(DEPLOY_KEY_PREFIX.length)) ?? 'a deleted project'}`}
+                    </Pill>
+                  </span>
+                ) : s.project_ids.length ? (
                   s.project_ids.map((id) => (
                     <Pill key={id} tone="blue" mono>
                       {bySlug.get(id) ?? id.slice(-6).toLowerCase()}
@@ -196,9 +205,11 @@ function Secrets() {
                   </span>
                 )}
                 <span className="text-[12px] text-tx3" title={s.updated_at}>{`set ${ago(s.updated_at)}`}</span>
-                <Button kind="danger" label={`Delete ${s.name}`} onClick={() => setRemoving(s.name)}>
-                  <Trash2 size={14} aria-hidden="true" />
-                </Button>
+                {s.name.startsWith(DEPLOY_KEY_PREFIX) ? null : (
+                  <Button kind="danger" label={`Delete ${s.name}`} onClick={() => setRemoving(s.name)}>
+                    <Trash2 size={14} aria-hidden="true" />
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
@@ -246,6 +257,8 @@ function Secrets() {
             <span className="flex-1 text-[12px]">
               {put.error ? (
                 <span className="text-red">{errorMessage(put.error)}</span>
+              ) : reserved ? (
+                <span className="text-red">{DEPLOY_KEY_PREFIX}* names are reserved for project deploy keys.</span>
               ) : name && !validName ? (
                 <span className="text-red">Letters, digits and _ ; not starting with a digit.</span>
               ) : exists ? (

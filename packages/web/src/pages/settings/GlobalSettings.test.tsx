@@ -32,6 +32,7 @@ const doc = {
 const secrets = [
   { name: 'CLAUDE_SETUP_TOKEN', version: 1, project_ids: [], created_at: now, updated_at: now },
   { name: 'SHOP_STRIPE_KEY', version: 1, project_ids: [P], created_at: now, updated_at: now },
+  { name: `VIBEM_DEPLOY_KEY_${P}`, version: 1, project_ids: [], created_at: now, updated_at: now },
 ] as unknown as Secret[];
 const tokens = [
   { id: 'T1', version: 1, name: 'laptop CLI', scope: 'owner', expires_at: null, created_at: now, last_used_at: now },
@@ -164,6 +165,10 @@ describe('global settings (task 326)', () => {
     expect(html).not.toContain('all projects');
     expect(html).toContain('>shop</span>');
     expect(html).toContain('type="password"');
+    // a project deploy key is a read-only system secret (task 345)
+    expect(html).toContain('system · deploy key of shop');
+    expect(html).toContain('aria-label="Delete SHOP_STRIPE_KEY"');
+    expect(html).not.toContain(`aria-label="Delete VIBEM_DEPLOY_KEY_`);
   });
 
   it('git: provider with capability badges, remote test, pinned hosts with a pending key (task 324)', () => {
