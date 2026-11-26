@@ -17,14 +17,14 @@ import { ago } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { ProjectMcp } from '../mcp/ProjectMcp.js';
+import { PromptBuilder } from '../prompts/PromptBuilder.js';
 
-/** `mcp.<mode>` lists are edited in the MCP matrix (task 138), not in Other. */
-const MATRIX_PREFIXES = ['mcp'];
+/** `mcp.<mode>` lists (MCP matrix, task 138) and `prompt_builder` (Prompts, task 143) have their own editors. */
+const MATRIX_PREFIXES = ['mcp', 'prompt_builder'];
 
 export const projectConfigKey = (projectId: string) => ['config', 'project', projectId] as const;
 
 const PLACEHOLDERS = [
-  { key: 'prompts', label: 'Prompts', task: 143, what: 'Prompt builder with versions, diff and revert.' },
   { key: 'secrets', label: 'Secrets', task: 326, what: 'Project-scoped vault secrets (names only).' },
 ] as const;
 
@@ -35,6 +35,7 @@ const NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
   ...PROJECT_CONFIG_SECTIONS.map((s) => ({ key: s.key, label: s.label })),
   { key: 'mcp', label: 'MCP' },
+  { key: 'prompts', label: 'Prompts' },
   ...PLACEHOLDERS.map((p) => ({ key: p.key, label: p.label })),
   { key: 'danger', label: 'Danger zone' },
 ];
@@ -73,6 +74,7 @@ export function ProjectSettings({ project }: { project: Project }) {
     );
   }
   counts.set('mcp', rows.filter((r) => r.path.startsWith('mcp.') && r.source === 'project').length);
+  counts.set('prompts', rows.filter((r) => r.path.startsWith('prompt_builder.') && r.source === 'project').length);
   const cfgSection = PROJECT_CONFIG_SECTIONS.find((s) => s.key === section);
   const placeholder = PLACEHOLDERS.find((p) => p.key === section);
 
@@ -108,6 +110,8 @@ export function ProjectSettings({ project }: { project: Project }) {
           )
         ) : section === 'mcp' ? (
           <ProjectMcp project={project} doc={doc.data} />
+        ) : section === 'prompts' ? (
+          <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
         ) : placeholder ? (
           <EmptyState title={placeholder.label}>
             {placeholder.what} <span className="text-tx3">{`(coming with task ${placeholder.task})`}</span>

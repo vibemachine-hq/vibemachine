@@ -1,0 +1,62 @@
+import type { HistoryEntry } from '@vibem/shared';
+import { describe, expect, it } from 'vitest';
+import { builderVersions, diffBuilder, draftValue, mergePatch, sourceOf, withValue } from './model.js';
+
+const entry = (seq: number, version: number, pb: object | undefined, layer: 'global' | 'project' = 'project') =>
+  ({
+    seq,
+    version,
+    actor: 'owner',
+    at: '2026-11-26T10:00:00Z',
+    data:
+      layer === 'project' ? { config_overrides: pb ? { prompt_builder: pb } : {} } : { data: { prompt_builder: pb } },
+  }) as unknown as HistoryEntry;
+
+describe('prompt builder model (task 143)', () => {
+  it('sets and removes draft values per mode and layer', () => {
+    let d = withValue({}, 'dev', 'full_gate', 'never');
+    d = withValue(d, null, 'extra', 'Be brief.');
+    expect(d).toEqual({ dev: { full_gate: 'never' }, extra: 'Be brief.' });
+    expect(draftValue(d, 'dev', 'full_gate')).toBe('never');
+    expect(withValue(d, 'dev', 'full_gate', undefined)).toEqual({ extra: 'Be brief.' });
+  });
+
+  it('merge patch turns the saved layer into the draft (removed keys → null)', () => {
+    const saved = { dev: { full_gate: 'never', max_tasks: 2 }, extra: 'x' };
+    const draft = { dev: { full_gate: 'always' }, test: { focus: ['checkout'] } };
+    expect(mergePatch(saved, draft)).toEqual({
+      dev: { full_gate: 'always', max_tasks: null },
+      extra: null,
+      test: { focus: ['checkout'] },
+    });
+    expect(mergePatch(saved, saved)).toEqual({});
+  });
+
+  it('diffs and versions: only versions that changed the builder, newest first', () => {
+    expect(diffBuilder({ dev: { a: 1 } }, { dev: { a: 2, b: [1] } })).toEqual([
+      { path: 'dev.a', from: 1, to: 2 },
+      { path: 'dev.b', from: undefined, to: [1] },
+    ]);
+    const versions = builderVersions(
+      [
+        entry(9, 4, { dev: { full_gate: 'never' }, extra: 'y' }),
+        entry(7, 3, { dev: { full_gate: 'never' } }),
+        entry(5, 2, { dev: { full_gate: 'never' } }), // a change elsewhere in the project: not a builder version
+        entry(3, 1, undefined),
+      ],
+      'project',
+    );
+    expect(versions.map((v) => v.version)).toEqual([4, 2]);
+    expect(versions[0]!.changes).toEqual([{ path: 'extra', from: undefined, to: 'y' }]);
+    expect(builderVersions([entry(1, 1, { merge: { ask_owner: 'never' } }, 'global')], 'global')[0]!.builder).toEqual({
+      merge: { ask_owner: 'never' },
+    });
+  });
+
+  it('provenance: the edited layer while set in the draft, else the saved chain', () => {
+    const explain = new Map([['prompt_builder.dev.full_gate', 'global' as const]]);
+    expect(sourceOf(explain, 'dev', 'full_gate', { dev: { full_gate: 'never' } }, {}, 'project')).toBe('project');
+    expect(sourceOf(explain, 'dev', 'full_gate', {}, {}, 'project')).toBe('global');
+    expect(sourceOf(new Map(), 'dev', 'max_tasks', {}, {}, 'project')).toBe('default');
+  });
+});

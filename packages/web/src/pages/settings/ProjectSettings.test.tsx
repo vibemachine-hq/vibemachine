@@ -42,7 +42,7 @@ const doc = {
   ],
 } as unknown as ConfigDocument;
 
-function render(path: string) {
+function render(path: string, extra: (c: QueryClient) => void = () => undefined) {
   const c = new QueryClient();
   c.setQueryData(projectKey('shop'), project);
   c.setQueryData(projectConfigKey(P), doc);
@@ -67,6 +67,7 @@ function render(path: string) {
   c.setQueryData(projectMcpKey(P, 'dev'), { schema_tokens: 9100, unchecked: ['linear'], failing: [] } as never);
   c.setQueryData(projectMcpKey(P, 'test'), { schema_tokens: 2400, unchecked: [], failing: ['playwright'] } as never);
   c.setQueryData(projectMcpKey(P, 'merge'), { schema_tokens: 0, unchecked: [], failing: [] } as never);
+  extra(c);
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location={path}>
@@ -124,7 +125,56 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('Archive…');
   });
 
-  it('placeholders for sections built by other tasks', () => {
-    expect(render('/projects/shop/settings?section=prompts')).toContain('coming with task 143');
+  it('Prompts: option groups with provenance, live preview blocks, versions (task 143)', () => {
+    const block = (id: string, text: string, source = 'default') => ({
+      id,
+      tokens: 10,
+      text,
+      sources: [{ path: `prompt_builder.${id}`, source }],
+    });
+    const html = render('/projects/shop/settings?section=prompts', (c) => {
+      c.setQueryData(['harness', 'saved', P, 'dev'], {
+        blocks: [block('dev.intro', '# Development run'), block('dev.steps', 'Run the gate.')],
+      });
+      c.setQueryData(['harness', 'preview', P, 'dev', '{}'], {
+        mode: 'dev',
+        project_id: P,
+        text: '# Development run\n\nRun the gate always.\n',
+        tokens: 812,
+        base: null,
+        blocks: [block('dev.intro', '# Development run'), block('dev.steps', 'Run the gate always.', 'global')],
+        context: [
+          { name: 'repo_map', budget_tokens: 1500, where: 'node', path: 'context.repo_map_tokens', source: 'default' },
+        ],
+      });
+      c.setQueryData(
+        ['history', 'project', P],
+        [
+          {
+            seq: 5,
+            entity: 'project',
+            entity_id: P,
+            project_id: P,
+            version: 2,
+            op: 'update',
+            data: { config_overrides: { prompt_builder: { dev: { max_tasks: 2 } } } },
+            actor: 'owner',
+            event_seq: null,
+            at: new Date().toISOString(),
+          },
+        ],
+      );
+    });
+    expect(html).toContain('aria-label="Mode"');
+    expect(html).toContain('Full quality gate at session end');
+    expect(html).toContain('Not allowed');
+    expect(html).toContain('812 tokens');
+    expect(html).toContain('aria-label="Block dev.steps (changed)"');
+    expect(html).toContain('aria-label="Block dev.intro"');
+    expect(html).toContain('repo map ≤ 1500 tokens');
+    expect(html).toContain('aria-label="Prompt builder versions"');
+    expect(html).toContain('>v2</span>');
+    expect(html).toContain('Save as v4');
+    expect(html).not.toContain('coming with task 143');
   });
 });

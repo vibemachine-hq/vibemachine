@@ -16,31 +16,22 @@ import { DangerSwitches } from '../../ui/DangerSwitches.js';
 import { copyText } from '../../ui/clipboard.js';
 import { ago } from '../../ui/format.js';
 import { useProjects } from '../../ui/projects.js';
-import { Card, CardHeader, EmptyState, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { GitSettings } from './GitSettings.js';
 import { McpSettings } from '../mcp/McpSettings.js';
+import { PromptBuilder } from '../prompts/PromptBuilder.js';
 
 export const GLOBAL_CONFIG_KEY = ['config', 'global', 'explain'] as const;
 export const SECRETS_KEY = ['secrets', 'list'] as const;
 export const TOKENS_KEY = ['tokens', 'list'] as const;
 
-const PLACEHOLDERS = [
-  { key: 'prompts', label: 'Prompt builder', task: 143, what: 'Global prompt blocks with versions, diff and revert.' },
-] as const;
-
-type SectionKey =
-  | (typeof GLOBAL_CONFIG_SECTIONS)[number]['key']
-  | (typeof PLACEHOLDERS)[number]['key']
-  | 'mcp'
-  | 'secrets'
-  | 'tokens'
-  | 'danger';
+type SectionKey = (typeof GLOBAL_CONFIG_SECTIONS)[number]['key'] | 'mcp' | 'prompts' | 'secrets' | 'tokens' | 'danger';
 
 const NAV: { key: SectionKey; label: string }[] = [
   ...GLOBAL_CONFIG_SECTIONS.map((s) => ({ key: s.key, label: s.label })),
   { key: 'mcp', label: 'MCP' },
-  ...PLACEHOLDERS.map((p) => ({ key: p.key, label: p.label })),
+  { key: 'prompts', label: 'Prompt builder' },
   { key: 'secrets', label: 'Secrets' },
   { key: 'tokens', label: 'API tokens' },
   { key: 'danger', label: 'Danger zone' },
@@ -77,7 +68,6 @@ export function GlobalSettings() {
     setParams(next, { replace: true });
   };
   const cfgSection = GLOBAL_CONFIG_SECTIONS.find((s) => s.key === section);
-  const placeholder = PLACEHOLDERS.find((p) => p.key === section);
   return (
     <div className="mx-auto flex w-full max-w-[1240px] min-w-0 gap-5 max-md:flex-col max-md:gap-3">
       <SettingsSubNav<SectionKey>
@@ -112,12 +102,10 @@ export function GlobalSettings() {
               />
             </>
           )
-        ) : placeholder ? (
-          <EmptyState title={placeholder.label}>
-            {placeholder.what} <span className="text-tx3">{`(coming with task ${placeholder.task})`}</span>
-          </EmptyState>
         ) : section === 'mcp' ? (
           <McpSettings />
+        ) : section === 'prompts' ? (
+          <PromptBuilder project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
         ) : section === 'secrets' ? (
           <Secrets />
         ) : section === 'tokens' ? (
