@@ -70,7 +70,7 @@ describe('NixManager (task 297)', () => {
     const fake = new FakeNix();
     const nix = new NixManager({ storeDir: store, runner: fake, arch: 'aarch64' });
     expect(await nix.bootstrapped()).toBe(false);
-    fake.next.push(async (script) => {
+    fake.next.push(async () => {
       await writeProfile('shared', { ripgrep: '15.1.0', jq: '1.8.1' });
       return 'VIBEM_ADD shared ripgrep\nVIBEM_ADD shared jq';
     });
