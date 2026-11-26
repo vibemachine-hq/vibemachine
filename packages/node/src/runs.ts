@@ -408,7 +408,12 @@ export class RunExecutor {
         ...(command.stdin !== undefined ? { stdin: command.stdin } : {}),
         ...(Object.keys(files).length ? { files } : {}),
         mounts: [...ws.mounts, ...session.mounts],
-        limits: { memoryMb: run.resources.mem_limit_mb, cpus: run.resources.cpus, pids: run.resources.pids },
+        limits: {
+          memoryMb: run.resources.mem_limit_mb,
+          cpus: run.resources.cpus,
+          pids: run.resources.pids,
+          ...(run.resources.disk_gb ? { diskGb: run.resources.disk_gb } : {}),
+        },
         labels: {
           'vibem.run': run.id,
           'vibem.project': run.project_id,

@@ -21,6 +21,12 @@ export interface RuntimeLimits {
   memoryMb?: number;
   cpus?: number;
   pids?: number;
+  /**
+   * Hard quota of the container's writable layer (task 256; Docker `StorageOpt size`). Enforced only where the storage
+   * driver supports it (overlay2 on xfs with `pquota`); elsewhere the master's measured quota (task 132) applies.
+   * Bind-mounted workspaces are not covered.
+   */
+  diskGb?: number;
 }
 
 export interface RuntimeSpec {

@@ -84,7 +84,7 @@ describe('NodeRunDispatcher', () => {
       as_root: true,
       branch: `vibem/run-${run.id}`,
       max_run_minutes: 120,
-      resources: { mem_limit_mb: 3072, cpus: 2, pids: 1024 },
+      resources: { mem_limit_mb: 3072, cpus: 2, pids: 1024, disk_gb: 20 },
       network: { policy: 'full' },
       account: { id: acc.id, node_login: true },
       resume_session: null,

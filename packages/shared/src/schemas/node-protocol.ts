@@ -414,7 +414,13 @@ export const NodeRunStartMessage = z.object({
       .int()
       .min(1)
       .max(24 * 60),
-    resources: z.object({ mem_limit_mb: z.int().min(64), cpus: z.number().positive(), pids: z.int().min(16) }),
+    resources: z.object({
+      mem_limit_mb: z.int().min(64),
+      cpus: z.number().positive(),
+      pids: z.int().min(16),
+      /** Hard quota of the container layer where the storage driver supports it (task 256); older masters send none. */
+      disk_gb: z.number().positive().optional(),
+    }),
     network: z.object({
       policy: z.enum(['full', 'allowlist', 'none']),
       allow: z.array(z.string().max(255)).max(500),

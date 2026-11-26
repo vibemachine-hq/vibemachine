@@ -345,9 +345,14 @@ reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 }               # used to compu
   days), `inactive` (others) or `archived` (archived, or unknown to the master). If the GC cannot get below 90 % the
   owner gets one `node` inbox item per episode. A run's quota is its `resources.limits.disk_gb` (task 212; the node's
   `limits_per_run_max.disk_gb` for runs from before): a `run.disk_warning` event at 90 %, at 100 % the master stops the run
-  (`reason: disk_quota`, `blocked` inbox item, `run.ended`). Still open (task 132 follow-ups): hard quotas with
-  `--storage-opt size=` and the scheduler refusing placement on a node that is not `accepting_runs` (no placement
-  exists before task 42).
+  (`reason: disk_quota`, `blocked` inbox item, `run.ended`) and sends `run.stop` to the node so the container stops
+  at once (task 256; the orphan stop of task 234 is the fallback). Hard quota (task 256): `run.start` carries the
+  run's `disk_gb`; the Docker runtime probes the storage driver once (`GET /info`) and asks for `StorageOpt
+  size=<n>G` (container writable layer only — bind-mounted workspaces stay on the measured quota) only where it is
+  enforced: overlay2 on xfs (a missing `pquota` makes Docker refuse the create; the runtime then remembers it and
+  retries without), btrfs, zfs. The containerd snapshotter (`overlayfs`, e.g. this Pi) accepts the option but ignores
+  it, so it is not sent there. Placement skips nodes that are not
+  `accepting_runs` ("not accepting runs (disk)").
 - **GPU**: see 4.8; runs request `gpu: {count, vendor?, min_vram_mb?}`; GPUs are assigned exclusively by default
   (`share: exclusive`) or time-shared (`share: shared`, max N runs). VRAM can't be hard-limited on most consumer
   GPUs: it is monitored (nvidia-smi / rocm-smi) and a run above its `vram_mb` limit gets a warning, then is stopped

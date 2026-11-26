@@ -221,3 +221,19 @@ describe.skipIf(!enabled)('DockerRuntime against Docker (task 36)', () => {
     }
   }, 60_000);
 });
+
+describe.skipIf(!enabled)('hard disk quota on this Docker (task 256)', () => {
+  it('probes the storage driver; StorageOpt is set only where it is enforced; the run starts either way', async () => {
+    const quotaRt = new DockerRuntime({ defaultLimits: { memoryMb: 64, cpus: 0.5, pids: 64 } });
+    const h = await quotaRt.start(base('Q', ['sh', '-c', 'echo ok'], { limits: { memoryMb: 64, diskGb: 1 } }));
+    const inspect = JSON.parse(execFileSync('docker', ['inspect', h.id], { encoding: 'utf8' }))[0];
+    expect(await collect(h)).toEqual(['ok']);
+    expect((await h.wait()).exitCode).toBe(0);
+    const info = JSON.parse(execFileSync('docker', ['info', '--format', '{{json .}}'], { encoding: 'utf8' }));
+    const { storageQuotaDriver } = await import('../src/docker/runtime.js');
+    const enforced = storageQuotaDriver(info);
+    // overlay2 on xfs without pquota refuses the option at create; then the runtime falls back to none.
+    expect(quotaRt.diskQuotaSupported()).toBe(enforced && inspect.HostConfig.StorageOpt?.size === '1G');
+    if (!quotaRt.diskQuotaSupported()) expect(inspect.HostConfig.StorageOpt ?? null).toBeNull();
+  });
+});

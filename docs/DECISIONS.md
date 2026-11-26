@@ -638,4 +638,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   sha256sum, tar/unzip of the run image) and require integrity (pinned per-arch `sha256` and/or a checksums file); the
   built-in gitea entry pins sha256 for arm64/amd64 instead of trusting a checksums file from the same host. `docker`
   installs stay unsupported on nodes: a containerised MCP server would need Docker inside runs (task 97).
+- 2026-11-26 (task 256): hard disk quotas are only requested where the storage driver enforces them (overlay2 on
+  xfs, btrfs, zfs, probed via `GET /info`): Docker with the containerd snapshotter accepts `--storage-opt size` and
+  silently ignores it (verified on the Pi: 100 MB written into a 50 MB quota), so "accepted" cannot mean "enforced".
+  Elsewhere the measured quota of task 132 stays, now with an immediate `run.stop` on the node.
 

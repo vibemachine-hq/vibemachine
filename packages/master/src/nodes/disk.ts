@@ -4,7 +4,8 @@
  *
  * - warns once per run at {@link RUN_DISK_WARN} of the run's `disk_gb` limit (config `resources.limits.disk_gb`,
  *   task 212; the node's `limits_per_run_max.disk_gb` for runs from before) and stops the run at 100 % with reason `disk_quota`, an inbox
- *   item and `run.ended` — the node's orphan handling then stops its container (task 234);
+ *   item and `run.ended`, and asks the node to stop its session right away (`run.stop`, task 256; the orphan handling
+ *   of task 234 stays the fallback when the node does not answer);
  * - starts a node GC (`disk.gc`, protocol 6) when usage is above {@link DISK_GC_THRESHOLD} of the node budget, at most
  *   every {@link DISK_GC_COOLDOWN_MS}, freeing down to {@link DISK_GC_TARGET}; when the GC cannot get below the
  *   threshold the node stops accepting runs (`effective_resources.disk.accepting_runs`) and a `node` inbox item tells
@@ -37,6 +38,8 @@ export interface DiskMonitorOptions {
   now: () => number;
   /** Sends `disk.gc` to the node (NodeService). */
   gc: (nodeId: string, input: Omit<NodeDiskGcMessage, 'type' | 'request_id'>) => Promise<NodeDiskGcResult>;
+  /** `run.stop` on the run's node (NodeService.stopRun, task 256); best effort. */
+  stopOnNode?: (nodeId: string, runId: string, reason: string) => Promise<unknown>;
   onError?: (err: unknown) => void;
 }
 
@@ -97,6 +100,8 @@ export class NodeDiskMonitor {
       if (mb >= limitMb) {
         this.warned.delete(runId);
         this.stopRun(run.id, run.project_id, mb, limitMb);
+        // The container keeps writing until it is gone: stop it now instead of after the orphan grace (task 256).
+        void this.opts.stopOnNode?.(node.id, run.id, 'disk_quota').catch((err: unknown) => this.opts.onError?.(err));
       } else if (mb >= limitMb * RUN_DISK_WARN && !this.warned.has(runId)) {
         this.warned.add(runId);
         this.opts.events?.publish({

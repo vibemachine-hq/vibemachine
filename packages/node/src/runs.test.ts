@@ -277,6 +277,13 @@ describe('RunExecutor', () => {
     expect(spec.argv).not.toContain('--mcp-config');
   });
 
+  it('passes the run disk limit to the runtime as its hard quota (task 256)', async () => {
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.start(run({ resources: { mem_limit_mb: 1024, cpus: 1, pids: 256, disk_gb: 20 } }));
+    await until(() => exitReport() !== undefined);
+    expect(runtime.started[0]!.limits).toEqual({ memoryMb: 1024, cpus: 1, pids: 256, diskGb: 20 });
+  });
+
   it('without MCP servers: claude gets only --strict-mcp-config and no file', async () => {
     runtime.script({ output: [], exitCode: 0 });
     await executor.start(run({ provider: 'claude', model: 'claude-haiku-5-5' }));

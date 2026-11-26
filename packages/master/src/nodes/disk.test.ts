@@ -31,11 +31,16 @@ function setup(gcAfterMb = 9500) {
     status: 'running',
   } as never);
   const gcs: Parameters<ConstructorParameters<typeof NodeDiskMonitor>[0]['gc']>[1][] = [];
+  const stops: [string, string, string][] = [];
   const monitor = new NodeDiskMonitor({
     repos: mdb.repos,
     events,
     transaction: mdb.transaction,
     now: () => clock,
+    stopOnNode: (nodeId, runId, reason) => {
+      stops.push([nodeId, runId, reason]);
+      return Promise.resolve(true);
+    },
     gc: (nodeId, input) => {
       gcs.push(input);
       const result: NodeDiskGcResult = {
@@ -72,6 +77,7 @@ function setup(gcAfterMb = 9500) {
     idle,
     monitor,
     gcs,
+    stops,
     beat,
     usage,
     tick: (ms: number) => (clock += ms),
@@ -86,8 +92,11 @@ describe('node disk monitor (task 132)', () => {
     await t.beat({ run_disk_mb: { [t.run.id]: 1950 } });
     expect(t.events('run.disk_warning')).toHaveLength(1);
     expect(t.mdb.repos.runs.get(t.run.id)?.status).toBe('running');
+    expect(t.stops).toEqual([]);
     await t.beat({ run_disk_mb: { [t.run.id]: 2048 } });
     expect(t.mdb.repos.runs.get(t.run.id)).toMatchObject({ status: 'stopped', reason: 'disk_quota' });
+    // The node stops the session right away (task 256), not after the orphan grace.
+    expect(t.stops).toEqual([[t.node.id, t.run.id, 'disk_quota']]);
     expect(t.events('run.ended')[0]?.data).toMatchObject({ reason: 'disk_quota', limit_mb: 2048 });
     const [item] = t.mdb.repos.inbox.list({ type: 'blocked' });
     expect(item).toMatchObject({ run_id: t.run.id, project_id: t.shop.id });

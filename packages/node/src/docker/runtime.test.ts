@@ -271,3 +271,78 @@ describe('DockerRuntime exit OOM detection (task 212)', () => {
     expect(windows[0]!.since).toBeLessThan(windows[0]!.until);
   });
 });
+
+describe('DockerRuntime hard disk quota (task 256)', () => {
+  const spec = { runId: 'R1', image: 'img', argv: ['x'], env: {}, cwd: '/w', limits: { diskGb: 20 } };
+  type Body = { HostConfig: { StorageOpt?: Record<string, string> } };
+  const fakeEngine = (info: object, refuse: boolean, bodies: Body[]) => ({
+    json: (method: string, path: string, body?: Body) => {
+      if (method === 'GET' && path === '/info') return Promise.resolve(info);
+      if (method === 'POST' && path.startsWith('/containers/create')) {
+        bodies.push(body!);
+        if (refuse && body!.HostConfig.StorageOpt) {
+          return Promise.reject(
+            new Error("Docker 500: --storage-opt is supported only for overlay over xfs with 'pquota' mount option"),
+          );
+        }
+        return Promise.resolve({ Id: 'C1' });
+      }
+      return Promise.resolve({});
+    },
+    // The session itself is out of scope here: stop right after create.
+    attach: () => Promise.reject(new Error('stop here')),
+  });
+  const xfs = { Driver: 'overlay2', DriverStatus: [['Backing Filesystem', 'xfs']] };
+
+  it('only drivers that enforce it: overlay2 on xfs, btrfs, zfs; not ext4 or the containerd snapshotter', async () => {
+    const { storageQuotaDriver } = await import('./runtime.js');
+    expect(storageQuotaDriver(xfs)).toBe(true);
+    expect(storageQuotaDriver({ Driver: 'overlay2', DriverStatus: [['Backing Filesystem', 'extfs']] })).toBe(false);
+    expect(
+      storageQuotaDriver({ Driver: 'overlayfs', DriverStatus: [['driver-type', 'io.containerd.snapshotter.v1']] }),
+    ).toBe(false);
+    expect(storageQuotaDriver({ Driver: 'btrfs' })).toBe(true);
+  });
+
+  it('asks for StorageOpt size on an enforcing driver', async () => {
+    const bodies: Body[] = [];
+    const rt = new DockerRuntime({ engine: fakeEngine(xfs, false, bodies) as never });
+    expect(rt.diskQuotaSupported()).toBeNull();
+    await expect(rt.start(spec)).rejects.toThrow('stop here');
+    expect(bodies.map((b) => b.HostConfig.StorageOpt ?? null)).toEqual([{ size: '20G' }]);
+    expect(rt.diskQuotaSupported()).toBe(true);
+  });
+
+  it('xfs without pquota refuses: falls back once and remembers; other drivers never ask', async () => {
+    const bodies: Body[] = [];
+    const logs: string[] = [];
+    const rt = new DockerRuntime({ engine: fakeEngine(xfs, true, bodies) as never, log: (m) => logs.push(m) });
+    await expect(rt.start(spec)).rejects.toThrow('stop here');
+    await expect(rt.start(spec)).rejects.toThrow('stop here');
+    expect(bodies.map((b) => b.HostConfig.StorageOpt ?? null)).toEqual([{ size: '20G' }, null, null]);
+    expect(rt.diskQuotaSupported()).toBe(false);
+    expect(logs).toEqual([expect.stringMatching(/no disk quotas/)]);
+    const plain: Body[] = [];
+    const ext4 = new DockerRuntime({
+      engine: fakeEngine({ Driver: 'overlayfs', DriverStatus: [] }, false, plain) as never,
+    });
+    await expect(ext4.start(spec)).rejects.toThrow('stop here');
+    expect(plain[0]!.HostConfig.StorageOpt).toBeUndefined();
+    expect(ext4.diskQuotaSupported()).toBe(false);
+  });
+
+  it('other create errors are not swallowed', async () => {
+    const engine = {
+      json: (method: string, path: string) => {
+        if (path === '/info') return Promise.resolve(xfs);
+        if (method === 'POST' && path.startsWith('/containers/create')) {
+          return Promise.reject(new Error('Docker 404: No such image: img'));
+        }
+        return Promise.resolve({});
+      },
+    };
+    const rt = new DockerRuntime({ engine: engine as never });
+    await expect(rt.start(spec)).rejects.toThrow(/No such image/);
+    expect(rt.diskQuotaSupported()).toBe(true);
+  });
+});

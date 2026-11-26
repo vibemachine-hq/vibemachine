@@ -480,6 +480,7 @@ export async function buildApp({
       ...(bus ? { events: bus } : {}),
       now,
       gc: nodeService.autoDiskGc,
+      stopOnNode: (nodeId, runId, reason) => nodeService.stopRun(nodeId, runId, reason),
       onError: (err) => app.log.warn({ err }, 'disk monitor'),
     });
   }

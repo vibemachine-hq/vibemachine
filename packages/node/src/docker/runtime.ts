@@ -47,6 +47,21 @@ export interface DockerRuntimeOptions {
   egressImage?: string;
   /** How long to wait for the egress sidecar to listen (default 15 s). */
   egressReadyMs?: number;
+  log?: (msg: string) => void;
+}
+
+/** Docker's refusal of `StorageOpt size` on storage drivers without project quotas (overlay2 not on xfs + pquota). */
+const STORAGE_OPT_UNSUPPORTED = /storage-?opt|pquota|storage option/i;
+
+/**
+ * Storage drivers that enforce `StorageOpt size` (task 256): overlay2 on xfs (with `pquota`, else Docker refuses the
+ * create), btrfs and zfs. Others — notably the containerd snapshotter (`overlayfs`) — accept the option and ignore it.
+ */
+export function storageQuotaDriver(info: { Driver?: unknown; DriverStatus?: unknown }): boolean {
+  const status = Array.isArray(info.DriverStatus) ? (info.DriverStatus as unknown[][]) : [];
+  const backing = status.find((r) => r[0] === 'Backing Filesystem')?.[1];
+  if (info.Driver === 'overlay2') return backing === 'xfs';
+  return info.Driver === 'btrfs' || info.Driver === 'zfs';
 }
 
 const MB = 1024 * 1024;
@@ -61,9 +76,19 @@ export class DockerRuntime implements Runtime {
     inspect: true,
   };
   private readonly engine: DockerEngine;
+  /**
+   * Whether runs get `StorageOpt size` (task 256): null = not probed yet, true = the storage driver enforces it, false =
+   * it does not (or refused it once).
+   */
+  private storageQuota: boolean | null = null;
 
   constructor(private readonly opts: DockerRuntimeOptions = {}) {
     this.engine = opts.engine ?? new DockerEngine();
+  }
+
+  /** Hard disk quotas are enforced (true), not available on this storage driver (false) or not probed yet (null). */
+  diskQuotaSupported(): boolean | null {
+    return this.storageQuota;
   }
 
   /** The Engine API body of `POST /containers/create` for a spec (exported for tests). */
@@ -115,6 +140,10 @@ export class DockerRuntime implements Runtime {
         CapDrop: ['ALL'],
         ...(root ? { CapAdd: [...ROOT_RUN_CAPS] } : {}),
         ShmSize: 256 * MB,
+        // Hard quota of the writable layer where the storage driver supports it (task 256).
+        ...(spec.limits?.diskGb && this.storageQuota === true
+          ? { StorageOpt: { size: `${Math.max(1, Math.round(spec.limits.diskGb))}G` } }
+          : {}),
         Mounts: (spec.mounts ?? []).map((m) => ({
           Type: m.type ?? 'bind',
           Source: m.source,
@@ -132,12 +161,32 @@ export class DockerRuntime implements Runtime {
     await this.engine.json('DELETE', `/containers/${name}?force=1`).catch(ignoreNotFound);
     if (spec.egress) await this.startEgress(spec);
     let created: { Id: string };
-    try {
-      created = await this.engine.json<{ Id: string }>(
+    const create = () =>
+      this.engine.json<{ Id: string }>(
         'POST',
         `/containers/create?name=${encodeURIComponent(name)}`,
         this.createBody(spec),
       );
+    try {
+      if (spec.limits?.diskGb && this.storageQuota === null) {
+        const info = await this.engine
+          .json<{ Driver?: unknown; DriverStatus?: unknown }>('GET', '/info')
+          .catch(() => null);
+        this.storageQuota = info ? storageQuotaDriver(info) : false;
+        if (!this.storageQuota) {
+          this.opts.log?.('docker storage driver has no disk quotas (StorageOpt size); runs use the measured quota');
+        }
+      }
+      const quota = !!spec.limits?.diskGb && this.storageQuota === true;
+      try {
+        created = await create();
+      } catch (err) {
+        if (!quota || !STORAGE_OPT_UNSUPPORTED.test(err instanceof Error ? err.message : String(err))) throw err;
+        // overlay2 without xfs project quotas: remember it and fall back to the measured quota (task 132).
+        this.storageQuota = false;
+        this.opts.log?.('docker storage driver has no disk quotas (StorageOpt size); runs use the measured quota');
+        created = await create();
+      }
     } catch (err) {
       if (spec.egress) await this.removeEgress(spec.runId);
       throw err;
