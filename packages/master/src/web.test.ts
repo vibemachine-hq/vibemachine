@@ -1,0 +1,62 @@
+// Web UI serving (task 60): files, SPA fallback, cache headers, no traversal, API paths untouched.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { findWebRoot, registerWebUi } from './web.js';
+
+let dir: string;
+let app: FastifyInstance;
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'vibem-web-'));
+  mkdirSync(join(dir, 'assets'));
+  writeFileSync(join(dir, 'index.html'), '<!doctype html><div id="root"></div>');
+  writeFileSync(join(dir, 'assets', 'app-1a2b.js'), 'console.log(1)');
+  writeFileSync(join(dir, 'favicon.svg'), '<svg/>');
+  writeFileSync(join(tmpdir(), 'vibem-web-secret.txt'), 'nope');
+  app = Fastify();
+  app.get('/api/v1/health', async () => ({ ok: true }));
+  registerWebUi(app, dir, '/api/v1');
+  await app.ready();
+});
+afterEach(async () => {
+  await app.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe('web UI serving (task 60)', () => {
+  it('serves files, hashed assets immutable, and index.html for client routes', async () => {
+    const asset = await app.inject({ url: '/assets/app-1a2b.js' });
+    expect(asset.statusCode).toBe(200);
+    expect(asset.headers['content-type']).toMatch(/^text\/javascript/);
+    expect(asset.headers['cache-control']).toContain('immutable');
+    expect((await app.inject({ url: '/favicon.svg' })).headers['content-type']).toBe('image/svg+xml');
+    for (const url of ['/', '/projects/shop/board?task=SM-1', '/inbox']) {
+      const page = await app.inject({ url });
+      expect(page.statusCode).toBe(200);
+      expect(page.headers['content-type']).toMatch(/^text\/html/);
+      expect(page.headers['cache-control']).toBe('no-cache');
+      expect(page.body).toContain('id="root"');
+    }
+  });
+
+  it('missing assets are 404, traversal never leaves the root, API paths are not the SPA', async () => {
+    expect((await app.inject({ url: '/assets/old-0000.js' })).statusCode).toBe(404);
+    const up = await app.inject({ url: '/..%2Fvibem-web-secret.txt' });
+    expect(up.body).not.toContain('nope');
+    expect((await app.inject({ url: '/api/v1/health' })).json()).toEqual({ ok: true });
+    const unknown = await app.inject({ url: '/api/v1/nope' });
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.headers['content-type']).toMatch(/json/);
+  });
+
+  it('findWebRoot: VIBEM_WEB_DIR first, null without an index.html', () => {
+    expect(findWebRoot({ VIBEM_WEB_DIR: dir })).toBe(dir);
+    const empty = mkdtempSync(join(tmpdir(), 'vibem-web-empty-'));
+    const found = findWebRoot({ VIBEM_WEB_DIR: empty });
+    expect(found === null || found.endsWith(join('web', 'dist')) || found === '/app/web').toBe(true);
+    rmSync(empty, { recursive: true, force: true });
+  });
+});

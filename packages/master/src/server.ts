@@ -12,6 +12,7 @@ import { MasterLock } from './lock.js';
 import { createLogger } from './logger.js';
 import { Redactor } from './redact.js';
 import { loadMasterKey, SecretVault } from './secrets/index.js';
+import { findWebRoot } from './web.js';
 
 export interface RunningMaster {
   app: FastifyInstance;
@@ -77,6 +78,7 @@ export async function startMaster(
       db,
       vault,
       scheduler: env.scheduler !== false,
+      webRoot: findWebRoot(),
       ...(transcripts ? { transcripts } : {}),
     });
     url = await app.listen({ port: env.port, host: env.host });

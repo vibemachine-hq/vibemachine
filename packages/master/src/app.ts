@@ -115,6 +115,7 @@ import { registerMcpRoutes } from './api/mcp.js';
 import { MCP_INSTALL_JOB, McpService, mcpInstallRunner, seedMcpCatalog } from './mcp/index.js';
 import { MemoryTranscriptStore, TranscriptService, type TranscriptStore } from './transcripts/index.js';
 import { Scheduler } from './scheduler/service.js';
+import { registerWebUi } from './web.js';
 import { StallMonitor } from './runs/stall.js';
 import { LimitPolicy } from './accounts/limits.js';
 import { GATE_ACTION_JOB, GateHooks, gateActionRunner } from './gates/service.js';
@@ -150,6 +151,8 @@ export interface AppDeps {
   previewResolver?: DnsResolver;
   /** Start the scheduler (SPEC §7, task 48): `server.ts` from `VIBEM_SCHEDULER`; off when omitted (tests). */
   scheduler?: boolean;
+  /** Directory of the built web UI served outside `/api/` (task 60); `server.ts` finds it, none in tests. */
+  webRoot?: string | null;
 }
 
 declare module 'fastify' {
@@ -202,6 +205,7 @@ export async function buildApp({
   nixpkgsSource,
   previewResolver,
   scheduler: schedulerEnabled = false,
+  webRoot = null,
   redactor = vault?.redactor ?? new Redactor(),
 }: AppDeps): Promise<FastifyInstance> {
   const startedAt = now();
@@ -875,6 +879,7 @@ export async function buildApp({
     { prefix: API_PREFIX },
   );
   app.decorate('inbox', inboxService);
+  if (webRoot) registerWebUi(app, webRoot, API_PREFIX);
 
   return app;
 }
