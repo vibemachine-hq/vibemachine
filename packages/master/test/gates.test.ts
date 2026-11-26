@@ -173,15 +173,42 @@ describe('gated actions (task 53)', () => {
     expect(after.thread.at(-1)?.text).toMatch(/^Gate action deploy failed: gate hook deploy answered HTTP 500/);
   });
 
-  // Task 312 (testing session 26): prompt_builder.<mode>.forbid network/sudo feed the run's network policy and
-  // non-root runs (task 309), so lifting them must be owner-only like network/run_as (task 306). Remove .fails when fixed.
-  it.fails('a project controller cannot lift runtime-mapped prompt_builder forbid values (task 312)', async () => {
+  // Task 312 (testing session 26): prompt_builder.<mode>.forbid network/sudo/system_packages feed the run's network
+  // policy and non-root runs (task 309), so lifting them is owner-only like network/run_as (task 306).
+  it('a project controller cannot lift runtime-mapped prompt_builder forbid values (task 312)', async () => {
     const forbid = { prompt_builder: { dev: { forbid: ['network', 'sudo'] } } };
     expect((await call('PATCH', '/projects/shop/config', forbid)).status).toBe(200);
     expect((await call('PATCH', '/projects/shop/config', { network: { dev: { policy: 'full' } } }, ctl)).status).toBe(
       403,
     );
-    const lifted = await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { forbid: [] } } }, ctl);
+    const lifted = await call<{ message: string }>(
+      'PATCH',
+      '/projects/shop/config',
+      { prompt_builder: { dev: { forbid: [] } } },
+      ctl,
+    );
+    expect(lifted.status).toBe(403);
+    expect(JSON.stringify(lifted.body)).toContain('prompt_builder.dev.forbid[network]');
+    expect(JSON.stringify(lifted.body)).toContain('prompt_builder.dev.forbid[sudo]');
+    // Removing the whole prompt_builder override lifts them as well.
+    expect((await call('PATCH', '/projects/shop/config', { prompt_builder: null }, ctl)).status).toBe(403);
+    // Adding values (narrowing) and changing non-mapped ones stays allowed.
+    const narrowed = { prompt_builder: { dev: { forbid: ['network', 'sudo', 'system_packages', 'ci_config'] } } };
+    expect((await call('PATCH', '/projects/shop/config', narrowed, ctl)).status).toBe(200);
+    const fewer = { prompt_builder: { dev: { forbid: ['network', 'sudo', 'system_packages'] } } };
+    expect((await call('PATCH', '/projects/shop/config', fewer, ctl)).status).toBe(200);
+    expect(
+      (await call('PATCH', '/projects/shop/config', { prompt_builder: { test: { forbid: ['sudo'] } } }, ctl)).status,
+    ).toBe(200);
+    // The owner may lift them.
+    expect((await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { forbid: [] } } })).status).toBe(
+      200,
+    );
+  });
+
+  it('a project override by a controller cannot lift a runtime-mapped forbid set globally (task 312)', async () => {
+    expect((await call('PATCH', '/config', { prompt_builder: { merge: { forbid: ['network'] } } })).status).toBe(200);
+    const lifted = await call('PATCH', '/projects/shop/config', { prompt_builder: { merge: { forbid: [] } } }, ctl);
     expect(lifted.status).toBe(403);
   });
 });

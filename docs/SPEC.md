@@ -551,7 +551,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   /harness?mode=` (`vibem prompt preview [-m mode] [--blocks]`) with tokens and each block's option sources.
   Runtime mapping (task 309): `forbid: network` turns a `full` run network into the `allowlist` policy (registries +
   the hosts the node adds); `forbid: sudo|system_packages` keeps the run non-root whatever `run_as` says. `docker`,
-  `hardware` and `real_provider_calls` are prompt-only until docker-in-run and device exposure exist.
+  `hardware` and `real_provider_calls` are prompt-only until docker-in-run and device exposure exist. Because they feed
+  these runtime guarantees, removing `network`/`sudo`/`system_packages` from the effective forbid list of a mode is
+  owner-only like `network`/`run_as` (a controller patch that does it → 403; adding them stays allowed; task 312).
 
 ### 6.4 Progress, stall and limits
 - Progress = new commits, task status change, or memory/handoff written. `stall.limit` runs without progress →

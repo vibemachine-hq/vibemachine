@@ -9,7 +9,9 @@ import {
   changedConfigPaths,
   ConfigValidationError,
   resolveConfig,
+  RUNTIME_MAPPED_FORBID,
   validateConfigOverrides,
+  WORK_MODES,
   type ConfigDocument,
   type ConfigOverrides,
   type JsonObject,
@@ -56,9 +58,34 @@ export interface ConfigWriter {
   owner: boolean;
 }
 
-function checkOwnerOnly(paths: readonly string[], writer: ConfigWriter): void {
+type Layers = { global: ConfigOverrides; project?: ConfigOverrides };
+
+/**
+ * Runtime-mapped forbid values (`prompt_builder.<mode>.forbid`: network, sudo, system_packages) that the effective
+ * config loses between `before` and `after` — removing them widens the run network or lets `run_as: root` take
+ * effect, so it is owner-only like the keys they map to (task 312). Adding them only narrows and stays allowed.
+ */
+function liftedRuntimeForbids(before: Layers, after: Layers): string[] {
+  const forbids = (layers: Layers) => resolveConfig(layers).config.prompt_builder;
+  const was = forbids(before);
+  const now = forbids(after);
+  const lifted: string[] = [];
+  for (const mode of WORK_MODES) {
+    for (const value of RUNTIME_MAPPED_FORBID) {
+      if (was[mode].forbid.includes(value) && !now[mode].forbid.includes(value)) {
+        lifted.push(`prompt_builder.${mode}.forbid[${value}]`);
+      }
+    }
+  }
+  return lifted;
+}
+
+function checkOwnerOnly(paths: readonly string[], writer: ConfigWriter, layers?: () => [Layers, Layers]): void {
   if (writer.owner) return;
   const denied = paths.filter((p) => OWNER_ONLY_CONFIG_PATHS.some((o) => p === o || p.startsWith(`${o}.`)));
+  if (layers && paths.some((p) => p === 'prompt_builder' || p.startsWith('prompt_builder.'))) {
+    denied.push(...liftedRuntimeForbids(...layers()));
+  }
   if (denied.length > 0) {
     throw new HttpError(403, 'forbidden', `only the owner can change ${denied.join(', ')}`, {
       paths: denied,
@@ -139,7 +166,7 @@ export class ConfigService {
         global: doc,
       }));
       const paths = changedConfigPaths(before, next);
-      checkOwnerOnly(paths, writer);
+      checkOwnerOnly(paths, writer, () => [{ global: before as ConfigOverrides }, { global: next as ConfigOverrides }]);
       if (paths.length > 0) {
         this.repos.config.put(next);
         this.opts.events?.publish({
@@ -172,7 +199,10 @@ export class ConfigService {
         project: doc,
       }));
       const paths = changedConfigPaths(before, next);
-      checkOwnerOnly(paths, writer);
+      checkOwnerOnly(paths, writer, () => [
+        { global: global as ConfigOverrides, project: before as ConfigOverrides },
+        { global: global as ConfigOverrides, project: next as ConfigOverrides },
+      ]);
       let updated = current;
       if (paths.length > 0) {
         updated = this.repos.projects.update(project.id, { config_overrides: next }) ?? current;

@@ -54,6 +54,15 @@ export const PROMPT_FORBIDDABLE = [
   'hardware',
   'real_provider_calls',
 ] as const;
+/**
+ * Forbid values that also change the run's runtime (task 309): `network` narrows full egress to the allowlist,
+ * `sudo`/`system_packages` keep the run non-root. Only the owner may remove them (task 312).
+ */
+export const RUNTIME_MAPPED_FORBID = [
+  'network',
+  'sudo',
+  'system_packages',
+] as const satisfies readonly (typeof PROMPT_FORBIDDABLE)[number][];
 /** Object keyed by work mode (dev, test, merge), every mode required in the effective config. */
 const byMode = <T extends z.ZodType>(value: T) =>
   z.strictObject({ dev: value, test: value, merge: value } satisfies Record<(typeof WORK_MODES)[number], T>);
