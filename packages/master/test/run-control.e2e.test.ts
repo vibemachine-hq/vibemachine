@@ -27,8 +27,8 @@ function recordingControl(calls: string[]): RunControl {
   };
 }
 
-async function runningRun(w: World): Promise<Run> {
-  w.queue = ['stall'];
+async function runningRun(w: World, hang = true): Promise<Run> {
+  if (hang) w.queue = ['stall'];
   const res = await w.api<Run>('POST', '/projects/demo/runs', { mode: 'dev' });
   expect(res.status).toBe(201);
   return until(() => {
@@ -139,4 +139,76 @@ describe('run control (task 184)', () => {
       await w.waitEnded(run.id);
     },
   );
+});
+
+describe('steer (task 316)', () => {
+  it(
+    'a message reaches the running Claude session at its next turn and shows in the transcript as an owner event',
+    { timeout: 60_000 },
+    async () => {
+      world = await createWorld({
+        providers: ['claude'],
+        config: {
+          modes: {
+            dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 2 },
+          },
+        },
+      });
+      const w = world;
+      // A long first turn; the steer message becomes the second turn, which records it in a commit.
+      w.queue = [
+        JSON.stringify({
+          turns: [
+            { steps: ['Working on the task.', { delay: 3000 }, 'First part done.'] },
+            {
+              match: 'skip the e2e',
+              steps: [
+                { write: { path: 'steer.txt', content: '{{prompt}}' } },
+                { commit: 'chore: note the owner message' },
+                'Understood, changing course.',
+              ],
+            },
+          ],
+        }),
+      ];
+      const run = await runningRun(w, false);
+      const steered = await w.api<Run>('POST', `/runs/${run.id}/steer`, { text: 'skip the e2e suite' });
+      expect(steered.status, JSON.stringify(steered.body)).toBe(200);
+      // A control action is an owner event too.
+      expect(
+        (await w.api('POST', `/runs/${run.id}/control`, { action: 'time_limit', max_run_minutes: 2 })).status,
+      ).toBe(200);
+      const ended = await w.waitEnded(run.id);
+      expect(ended, w.diagnose(ended)).toMatchObject({ status: 'succeeded' });
+      expect(ended.commits.map((c) => c.message)).toEqual(['chore: note the owner message']);
+      expect(w.ls(`main`)).toContain('steer.txt');
+      expect(w.show('main', 'steer.txt')).toContain('skip the e2e suite');
+
+      const transcript = await w.api<{ items: { events?: { kind: string; action?: string; text?: string }[] }[] }>(
+        'GET',
+        `/runs/${run.id}/transcript`,
+      );
+      const owner = transcript.body.items.flatMap((i) => i.events ?? []).filter((e) => e.kind === 'owner');
+      expect(owner).toEqual([
+        expect.objectContaining({ action: 'steer', text: 'skip the e2e suite', by: 'owner' }),
+        expect.objectContaining({ action: 'time_limit', text: 'set the time limit to 2 min' }),
+      ]);
+      expect(w.db.repos.events.list({ type: 'run.steer' })).toEqual([
+        expect.objectContaining({ actor: 'owner', data: expect.objectContaining({ text: 'skip the e2e suite' }) }),
+      ]);
+    },
+  );
+
+  it('Codex sessions take no live input: a clear 409; ended runs cannot be steered', { timeout: 60_000 }, async () => {
+    world = await createWorld();
+    const w = world;
+    const run = await runningRun(w);
+    const res = await w.api<{ error: { message: string } }>('POST', `/runs/${run.id}/steer`, { text: 'hello' });
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/codex sessions take no live input; steer needs a Claude run/);
+    expect((await w.api('POST', `/runs/${run.id}/steer`, { text: '   ' })).status).toBe(400);
+    await w.api('POST', `/runs/${run.id}/stop`, { kill: true });
+    await w.waitEnded(run.id);
+    expect((await w.api('POST', `/runs/${run.id}/steer`, { text: 'late' })).status).toBe(409);
+  });
 });

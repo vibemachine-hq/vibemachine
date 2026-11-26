@@ -89,6 +89,37 @@ describe.skipIf(!enabled)('DockerRuntime against Docker (task 36)', () => {
     expect(exit.exitCode).toBe(0);
   }, 60_000);
 
+  it('live input (task 316): stdin stays open behind the entrypoint secrets line; more lines, then EOF ends it', async () => {
+    const h = await rt.start({
+      ...base('L', ['sh', '-c', 'echo "token=$VIBEM_TOKEN"; while read -r l; do echo "got $l"; done; echo eof']),
+      image: 'vibemachine-run:dev',
+      secretEnv: { VIBEM_TOKEN: 'live-secret' },
+      stdin: 'first\n',
+      stdinOpen: true,
+      network: 'none',
+      limits: { memoryMb: 128, cpus: 0.5, pids: 64 },
+    });
+    const lines: string[] = [];
+    const reading = (async () => {
+      for await (const l of h.output()) lines.push(l);
+    })();
+    const seen = async (want: string) => {
+      const end = Date.now() + 10_000;
+      while (!lines.includes(want)) {
+        if (Date.now() > end) throw new Error(`no "${want}" in ${JSON.stringify(lines)}`);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    };
+    await seen('got first');
+    expect(h.write!('steer message\n')).toBe(true);
+    await seen('got steer message');
+    h.endInput!();
+    const exit = await h.wait();
+    await reading;
+    expect(lines).toEqual(['token=live-secret', 'got first', 'got steer message', 'eof']);
+    expect(exit.exitCode).toBe(0);
+  }, 60_000);
+
   it('stop sends SIGINT and waits; a process ignoring it is killed after the grace period', async () => {
     const polite = await rt.start(
       base('B', ['sh', '-c', 'trap "echo bye; exit 0" INT; echo ready; while :; do sleep 0.1; done']),

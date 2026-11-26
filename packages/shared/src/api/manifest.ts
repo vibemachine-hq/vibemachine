@@ -98,6 +98,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   pruneNode: { operationId: 'pruneNode', method: 'POST', path: '/nodes/:id/prune', body: true },
   pruneProject: { operationId: 'pruneProject', method: 'POST', path: '/projects/:id/prune', body: true },
   stopRun: { operationId: 'stopRun', method: 'POST', path: '/runs/:id/stop', body: true },
+  steerRun: { operationId: 'steerRun', method: 'POST', path: '/runs/:id/steer', body: true },
   controlRun: { operationId: 'controlRun', method: 'POST', path: '/runs/:id/control', body: true },
   writeRunSummary: { operationId: 'writeRunSummary', method: 'POST', path: '/runs/:id/summary', body: true },
   getUsage: { operationId: 'getUsage', method: 'GET', path: '/usage', body: false },

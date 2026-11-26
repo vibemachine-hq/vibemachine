@@ -103,7 +103,7 @@ export class DockerRuntime implements Runtime {
     const d = this.opts.defaultLimits ?? { memoryMb: 2048, cpus: 2, pids: 1024 };
     const memory = Math.round((spec.limits?.memoryMb ?? d.memoryMb) * MB);
     const secrets = hasSecrets(spec);
-    const stdin = spec.stdin !== undefined || secrets;
+    const stdin = spec.stdin !== undefined || spec.stdinOpen === true || secrets;
     return {
       Image: spec.image,
       Cmd: [...spec.argv],
@@ -297,7 +297,8 @@ export class DockerRuntime implements Runtime {
         await this.engine.putArchive(id, '/', tarFiles(spec.files, this.opts.filesOwner ?? {}));
       }
       const secrets = hasSecrets(spec);
-      const stream = await this.engine.attach(id, spec.stdin !== undefined || secrets);
+      const withStdin = spec.stdin !== undefined || spec.stdinOpen === true || secrets;
+      const stream = await this.engine.attach(id, withStdin);
       const lines = new PassThrough();
       const decoder = new FrameDecoder((_s, payload) => lines.write(payload));
       stream.on('data', (c: Buffer) => decoder.push(c));
@@ -306,8 +307,23 @@ export class DockerRuntime implements Runtime {
       stream.on('error', () => lines.end());
       await this.engine.json('POST', `/containers/${id}/start`);
       if (secrets) stream.write(secretsLine(spec.secretEnv!));
-      if (spec.stdin !== undefined || secrets) stream.end(spec.stdin ?? '');
-      return this.handle(id, lines, spec.egress ? spec.runId : undefined);
+      // A session with live input (steer, task 316) keeps stdin open until `endInput`.
+      if (spec.stdinOpen) {
+        if (spec.stdin) stream.write(spec.stdin);
+      } else if (withStdin) stream.end(spec.stdin ?? '');
+      const handle = this.handle(id, lines, spec.egress ? spec.runId : undefined);
+      if (!spec.stdinOpen) return handle;
+      let open = true;
+      return {
+        ...handle,
+        write: (data: string) => open && !stream.destroyed && stream.write(data) !== undefined,
+        endInput: () => {
+          if (!open) return;
+          open = false;
+          // Half-close: the CLI sees EOF on stdin while its output keeps streaming.
+          (stream as { end: () => void }).end();
+        },
+      };
     } catch (err) {
       await this.engine.json('DELETE', `/containers/${id}?force=1`).catch(() => undefined);
       if (spec.egress) await this.removeEgress(spec.runId);

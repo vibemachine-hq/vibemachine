@@ -85,6 +85,8 @@ export class FakeRuntime implements Runtime {
     inspect: true,
   };
   readonly started: RuntimeSpec[] = [];
+  /** Live input written to `stdinOpen` sessions (`write`), by instance id; `closed` after `endInput`. */
+  readonly input = new Map<string, { data: string[]; closed: boolean }>();
   private readonly scripts: FakeRunScript[] = [];
   private readonly instances = new Map<string, RuntimeInstance>();
   private counter = 0;
@@ -111,8 +113,18 @@ export class FakeRuntime implements Runtime {
     };
     if (!script.hang) void Promise.resolve().then(() => finish({ exitCode: script.exitCode ?? 0, killed: false }));
     const lines = script.output ?? [];
+    const input = { data: [] as string[], closed: false };
+    if (spec.stdinOpen) this.input.set(id, input);
     return Promise.resolve({
       id,
+      ...(spec.stdinOpen
+        ? {
+            write: (data: string) => !input.closed && input.data.push(data) > 0,
+            endInput: () => {
+              input.closed = true;
+            },
+          }
+        : {}),
       async *output() {
         for (const line of lines) yield line;
       },

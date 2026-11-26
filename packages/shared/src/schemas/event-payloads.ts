@@ -224,6 +224,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   // run.merged with status branch_deleted = a conflicting branch merge_to now contains was deleted (task 300).
   // Manual control of a running run (task 184): the action and the node's control state after it.
   .define(v1('run.control', loose({ action: RunControlAction, state: RunControlState })))
+  // A steer message into the running session (task 316).
+  .define(v1('run.steer', loose({ text: z.string() })))
   .define(v1('run.merged', RepoMerge))
   .define(v1('run.merge_conflict', RepoMerge))
   .define(v1('run.merge_failed', RepoMerge))

@@ -147,6 +147,8 @@ export interface NodeAgentOptions {
     stop(runId: string, reason: string, kill?: boolean): Promise<boolean>;
     /** Manual control (protocol 12, task 184). */
     control?(runId: string, action: RunControlAction): Promise<RunControlState>;
+    /** A steer message into the running session (protocol 12, task 316). */
+    steer?(runId: string, text: string, by: string): Promise<void>;
   };
 }
 
@@ -346,6 +348,17 @@ export class NodeAgent {
         msg.request_id,
         runs && (() => runs.start(run).then(() => ({ accepted: true }))),
         'this node cannot run sessions',
+      );
+      return;
+    }
+    if (msg.type === 'run.steer') {
+      const steer = this.opts.runs?.steer?.bind(this.opts.runs);
+      const { run_id, text, by } = msg;
+      void this.command(
+        ws,
+        msg.request_id,
+        steer && (() => steer(run_id, text, by).then(() => ({ delivered: true }))),
+        'this node cannot steer runs',
       );
       return;
     }

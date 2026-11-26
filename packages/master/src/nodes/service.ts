@@ -599,6 +599,22 @@ export class NodeService {
     return res.ok;
   }
 
+  /** `run.steer` on the run's node (protocol 12, task 316): the message is in the session's input. */
+  async runSteer(nodeId: string, runId: string, text: string, by: string): Promise<void> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      RUN_CONTROL_PROTOCOL,
+      'steer',
+      RUN_START_TIMEOUT_MS,
+      (request_id) => ({ type: 'run.steer', request_id, run_id: runId, text, by }),
+    );
+    if (!res.ok) {
+      throw HttpError.conflict(res.error?.message ?? 'the node could not deliver the message', {
+        reason: res.error?.code === 'unsupported' ? 'node_unsupported' : (res.error?.code ?? 'failed'),
+      });
+    }
+  }
+
   /** `run.control` on the run's node (protocol 12, task 184); the node's new control state of the run. */
   async runControl(nodeId: string, runId: string, control: RunControlAction): Promise<RunControlState> {
     const res = await this.request<NodeCommandResultMessage>(

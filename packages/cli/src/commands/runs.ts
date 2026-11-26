@@ -3,6 +3,7 @@
 import type { Run, RunControlAction, RunMonitor, RunTranscript } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
+import { textArg } from './inbox.js';
 import { detail, line, oneLine } from '../output.js';
 import { taskKeys } from './slugs.js';
 
@@ -299,6 +300,21 @@ export const runCommands: Command[] = [
         body: ctx.flag('kill') ? { kill: true } : {},
       });
       ctx.print(r, () => [stopLine(r)]);
+    },
+  },
+  {
+    path: ['run', 'steer'],
+    summary: 'send a message into a running Claude session (no takeover); the agent sees it at its next turn',
+    args: [
+      { name: 'id', required: true },
+      { name: 'text', required: true },
+    ],
+    write: true,
+    async run(ctx) {
+      const text = ((await textArg(ctx, ctx.arg('text'))) ?? '').trim();
+      if (!text) throw new UsageError('empty message', ctx.command);
+      const r = await ctx.call('steerRun', { params: { id: ctx.arg('id') as string }, body: { text } });
+      ctx.print(r, () => [`${r.id} message delivered (the agent sees it at its next turn)`]);
     },
   },
   // ── Manual control of a running run (SPEC §17.29, task 184) ─────────────

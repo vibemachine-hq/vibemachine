@@ -1,7 +1,7 @@
 /**
  * Claude Code adapter (SPEC §6.1 step 5, §6.4; task 37). Runs `claude -p` with stream-json in and out: the prompt is
- * one `user` message on stdin (closed afterwards, so the CLI exits after the turn), the output is one JSON event per
- * line. Interrupt = the runtime's stop (SIGINT, then kill after the grace period).
+ * one `user` message on stdin, which stays open for steer messages (task 316) — the node closes it once every message
+ * got its `result`, so the CLI exits after the last turn; the output is one JSON event per line. Interrupt = the runtime's stop (SIGINT, then kill after the grace period).
  *
  * Parsing is stateless per line. Usage limits are detected structurally — a `rate_limit_event` with status
  * `rejected`, an assistant message carrying `error: "rate_limit" | "billing_error"` — and by text only in messages
@@ -68,7 +68,14 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     const message = { type: 'user', message: { role: 'user', content: spec.prompt } };
     // As root Claude Code refuses to skip permissions unless told it is in a sandbox; the container is one (task 139).
     const env = { ...spec.env, ...(spec.root ? { IS_SANDBOX: '1' } : {}) };
-    return { argv, env, stdin: `${JSON.stringify(message)}\n` };
+    // stdin stays open for steer messages (task 316); the node closes it when every message got its result.
+    return { argv, env, stdin: `${JSON.stringify(message)}\n`, stdinOpen: true };
+  }
+
+  /** A steer message (task 316): one more stream-json `user` message, marked as the owner's. */
+  steer(text: string): string {
+    const content = `[Message from the owner while you work — take it into account from now on]\n${text}`;
+    return `${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`;
   }
 
   parse(line: string): AgentEvent[] {

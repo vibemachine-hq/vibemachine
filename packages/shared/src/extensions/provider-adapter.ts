@@ -45,8 +45,13 @@ export interface AgentRunSpec {
 export interface AgentCommand {
   argv: readonly string[];
   env: Readonly<Record<string, string>>;
-  /** Written to stdin, then closed (prompts too long for argv). */
+  /** Written to stdin, then closed (prompts too long for argv) — unless `stdinOpen`. */
   stdin?: string;
+  /**
+   * Keep stdin open after `stdin` (task 316): the CLI takes more messages ({@link ProviderAdapter.steer}) and ends
+   * when stdin closes; the node closes it once every message got its result.
+   */
+  stdinOpen?: boolean;
   /** Files the runtime writes before starting (path inside the runtime → content). */
   files?: Readonly<Record<string, string>>;
 }
@@ -75,7 +80,12 @@ export type AgentEvent =
   | { kind: 'limit'; resetAt?: string; message: string; reason?: 'usage' | 'credits' }
   | { kind: 'result'; ok: boolean; summary?: string }
   /** `reason: 'auth'` = the account's login is unusable (expired/rotated token, bad key): re-login needed (task 41). */
-  | { kind: 'error'; message: string; reason?: 'auth' };
+  | { kind: 'error'; message: string; reason?: 'auth' }
+  /**
+   * The owner (or a controller) acted on the running session (task 316): a steer message, or a manual control action
+   * (pause, kill, limits, …). Written by the node into the run's transcript, not parsed from provider output.
+   */
+  | { kind: 'owner'; action: string; text: string; by?: string };
 
 export interface ProviderAdapter extends Extension<ProviderAdapterCapabilities> {
   /** Provider id (`claude`, `codex`, `fake`). */
@@ -83,4 +93,9 @@ export interface ProviderAdapter extends Extension<ProviderAdapterCapabilities> 
   command(spec: AgentRunSpec): AgentCommand;
   /** Parses one output line; unknown lines → `[]` (never guesses from the agent's own prose). */
   parse(line: string): AgentEvent[];
+  /**
+   * A steer message as the stdin line the running CLI reads (task 316; sessions started with `stdinOpen`). Absent =
+   * the provider takes no live input (Codex exec).
+   */
+  steer?(text: string): string;
 }

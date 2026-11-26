@@ -112,6 +112,8 @@ export interface RunExecutorOptions {
   stopGraceMs?: number;
   /** Manual control of running runs (task 184: pause, limits, kill, child containers); without it only time limits. */
   control?: RunControl;
+  /** Live-input sessions: close stdin this long after a result while a steer message is unanswered (default 30 s). */
+  inputQuietMs?: number;
   now?: () => number;
   log?: (msg: string) => void;
 }
@@ -126,6 +128,13 @@ interface ActiveRun {
   timer?: NodeJS.Timeout;
   /** Manual control state (task 184). */
   control: RunControlState;
+  /**
+   * Live input of a session started with `stdinOpen` (task 316): messages written (the prompt counts) and results
+   * seen; stdin is closed once every message got its result.
+   */
+  input?: { written: number; results: number; open: boolean; quiet?: NodeJS.Timeout };
+  /** The provider adapter of the session (formats steer messages). */
+  adapter?: ProviderAdapter;
   /** Tool versions on the session's PATH (kept by tool updates, task 211). */
   tools?: Record<string, string>;
 }
@@ -316,7 +325,51 @@ export class RunExecutor {
         this.arm(entry, action.max_run_minutes);
         break;
     }
+    await this.ownerEvent(runId, { action: action.action, text: describeControl(action) });
     return { ...state };
+  }
+
+  /**
+   * A steer message into the running session (task 316): written to the CLI's stdin at once (the CLI takes it at its
+   * next turn) and recorded in the transcript as an owner event. Sessions without live input (Codex exec) refuse.
+   */
+  async steer(runId: string, text: string, by: string): Promise<void> {
+    const entry = this.active.get(runId);
+    if (!entry?.handle || entry.startedAt === undefined) throw new Error('the run is not running on this node');
+    if (entry.stopReason) throw new Error('the run is stopping');
+    const steer = entry.adapter?.steer?.bind(entry.adapter);
+    if (!steer || !entry.input || !entry.handle.write) {
+      throw new Error(`${entry.adapter?.name ?? 'this'} sessions take no live input; steer needs a Claude run`);
+    }
+    if (!entry.input.open) throw new Error('the session already finished its last turn');
+    if (!entry.handle.write(steer(text))) throw new Error('the session no longer reads its input');
+    entry.input.written++;
+    await this.ownerEvent(runId, { action: 'steer', text, by });
+  }
+
+  /** An owner event in the run's transcript (task 316): steer messages and manual control actions. */
+  private async ownerEvent(runId: string, ev: { action: string; text: string; by?: string }): Promise<void> {
+    const line = JSON.stringify({ type: 'vibem.owner', ...ev });
+    await this.channel?.runEvent(runId, line, [{ kind: 'owner', ...ev }]).catch(() => undefined);
+  }
+
+  /** After a result of a live-input session: close stdin when every message was answered (task 316). */
+  private settleInput(entry: ActiveRun): void {
+    const input = entry.input;
+    if (!input?.open) return;
+    if (input.quiet) clearTimeout(input.quiet);
+    if (input.results >= input.written) {
+      input.open = false;
+      entry.handle?.endInput?.();
+      return;
+    }
+    // A message the CLI folded into the running turn gets no result of its own: do not wait for it forever.
+    input.quiet = setTimeout(() => {
+      if (!input.open) return;
+      input.open = false;
+      entry.handle?.endInput?.();
+    }, this.opts.inputQuietMs ?? 30_000);
+    input.quiet.unref?.();
   }
 
   /** (Re-)arms the time limit: `minutes` after the container started; already past → stop now. */
@@ -489,6 +542,7 @@ export class RunExecutor {
         ),
         cwd: ws.dir,
         ...(command.stdin !== undefined ? { stdin: command.stdin } : {}),
+        ...(command.stdinOpen ? { stdinOpen: true } : {}),
         ...(Object.keys(files).length ? { files } : {}),
         mounts: [...ws.mounts, ...session.mounts],
         limits: {
@@ -519,11 +573,24 @@ export class RunExecutor {
       // A stop that raced the start.
       if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
       entry.startedAt = this.now();
+      entry.adapter = adapter;
+      if (command.stdinOpen && handle.write) entry.input = { written: 1, results: 0, open: true };
       this.arm(entry, run.max_run_minutes);
       for await (const line of handle.output()) {
         const events = adapter.parse(line);
         await channel.runEvent(run.id, line, events);
         for (const ev of events) tallyEvent(tally, ev);
+        if (entry.input?.open) {
+          const results = events.filter((e) => e.kind === 'result').length;
+          if (results > 0) {
+            entry.input.results += results;
+            this.settleInput(entry);
+          } else if (entry.input.quiet) {
+            // Output again: the CLI is working on the unanswered message; wait for its result.
+            clearTimeout(entry.input.quiet);
+            entry.input.quiet = undefined;
+          }
+        }
       }
       const ended = await handle.wait();
       exit = outcomeOf(ended, tally, entry.stopReason);
@@ -537,6 +604,7 @@ export class RunExecutor {
       this.opts.log?.(`run ${run.id}: ${message}`);
     } finally {
       if (entry.timer) clearTimeout(entry.timer);
+      if (entry.input?.quiet) clearTimeout(entry.input.quiet);
       lease?.release();
       if (ws && this.opts.workspace.release) {
         await this.opts.workspace
@@ -654,4 +722,27 @@ export function imageCliVersion(labels: Readonly<Record<string, string>>, provid
     if (eq > 0 && pair.slice(0, eq) === pkg && pair.slice(eq + 1)) return pair.slice(eq + 1);
   }
   return null;
+}
+
+/** The owner event text of a control action (task 316). */
+function describeControl(a: RunControlAction): string {
+  switch (a.action) {
+    case 'pause':
+      return 'paused the run';
+    case 'resume':
+      return 'resumed the run';
+    case 'kill':
+      return `sent ${a.signal ?? 'TERM'} to ${a.group ? 'process group' : 'process'} ${a.pid}`;
+    case 'stop_container':
+      return `stopped child container ${a.container}`;
+    case 'limits':
+      return `changed limits: ${[
+        a.cpus !== undefined ? `${a.cpus} CPUs` : null,
+        a.memory_mb !== undefined ? `${a.memory_mb} MB` : null,
+      ]
+        .filter(Boolean)
+        .join(', ')}`;
+    case 'time_limit':
+      return `set the time limit to ${a.max_run_minutes} min`;
+  }
 }

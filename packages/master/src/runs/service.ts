@@ -51,6 +51,8 @@ export interface RunDispatcher {
   stop(run: Run, reason: string, kill?: boolean): Promise<boolean>;
   /** Manual control on the run's node (task 184); the node's new control state. */
   control?(run: Run, action: RunControlAction): Promise<RunControlState>;
+  /** A steer message into the running session (task 316). */
+  steer?(run: Run, text: string, by: string): Promise<void>;
 }
 
 export interface RunServiceOptions {
@@ -346,6 +348,32 @@ export class RunService {
       });
       return updated;
     });
+  }
+
+  /**
+   * `POST /runs/:id/steer` (SPEC §17.29, task 316): a message into the running session without takeover; the node
+   * writes it to the CLI's input and into the transcript as an owner event; audited as `run.steer`.
+   */
+  async steer(run: Run, text: string, actor: string): Promise<Run> {
+    if (run.status !== 'running') {
+      throw HttpError.conflict(`run ${run.id} is ${run.status}; only running runs can be steered`, {
+        reason: 'not_running',
+      });
+    }
+    if (!this.dispatcher?.steer || !run.node_id) {
+      throw new HttpError(503, 'unavailable', 'this master cannot reach the run on its node');
+    }
+    await this.dispatcher.steer(run, text, actor);
+    this.opts.events?.publish({
+      type: 'run.steer',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `run ${run.id}: message from ${actor}: ${text.replace(/\s+/g, ' ').slice(0, 120)}`,
+      data: { text } as unknown as JsonObject,
+    });
+    return this.opts.repos.runs.get(run.id) as Run;
   }
 
   /** Ends a run with `status` and publishes `run.ended`. */

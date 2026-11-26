@@ -43,6 +43,8 @@ export interface RuntimeSpec {
   secretEnv?: Readonly<Record<string, string>>;
   cwd: string;
   stdin?: string;
+  /** Keep stdin open after `stdin` (task 316); the handle's `write` / `endInput` feed and close it. */
+  stdinOpen?: boolean;
   files?: Readonly<Record<string, string>>;
   /**
    * Host path (`bind`, default) or named volume (`volume`, e.g. a per-project cache) → runtime path, read-only by
@@ -97,6 +99,10 @@ export interface RuntimeHandle {
   wait(): Promise<RuntimeExit>;
   /** Graceful interrupt (SIGINT), then kill after `graceMs` (SPEC §6.1 step 7). */
   stop(graceMs: number): Promise<RuntimeExit>;
+  /** More stdin for a session started with `stdinOpen` (false when stdin is closed or not open). */
+  write?(data: string): boolean;
+  /** Closes stdin of a session started with `stdinOpen` (idempotent). */
+  endInput?(): void;
 }
 
 export interface RuntimeInstance {

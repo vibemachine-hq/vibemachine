@@ -1182,8 +1182,16 @@ The owner can see **everything a run has started right now** and control it by h
   timer (from the start; already past → stop now). The run's `control {paused_at, max_run_minutes, cpus, memory_mb}`
   is stored, every action is event `run.control {action, state}` (audit, activity). `POST /runs/:id/stop {kill: true}`
   kills at once (`run.stop.kill`); a paused run is resumed before any stop. CLI: `vibem run
-  pause|resume|kill|stop-container|limit|time`, `vibem run stop --kill`. Not yet: steer messages into the session and
-  owner events in the transcript (task 316), close a browser session / attached terminal (M4/M5).
+  pause|resume|kill|stop-container|limit|time`, `vibem run stop --kill`.
+- Implemented (task 316, steer): `POST /runs/:id/steer {text}` (owner + controllers) → node protocol 12 `run.steer`.
+  Claude sessions run with stdin kept open (`AgentCommand.stdinOpen`, runtime `write`/`endInput`; the run image's
+  entrypoint still reads the secrets line first): the node writes the message as one more stream-json `user` message
+  at once (the CLI takes it at its next turn) and closes stdin once every message written got its `result` — or 30 s
+  after a result when a message stays unanswered (folded into the running turn), so sessions never hang on open
+  input. Codex exec takes no live input → 409 "codex sessions take no live input". Steer messages and every control
+  action are **owner events** in the run's transcript (`{kind: owner, action, text, by?}`, written by the node in seq
+  order) and audit events `run.steer {text}` / `run.control`. CLI `vibem run steer <id> <text|->`. Not yet: close a
+  browser session / attached terminal (M4/M5).
 
 ### 17.30 Node data directory: tools, accounts, configs (owner 2026-11-25)
 Each node has one **read-write data directory** (`VIBEM_NODE_DATA`, default `/var/lib/vibemachine/node`, a named

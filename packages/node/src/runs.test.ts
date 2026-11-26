@@ -430,6 +430,36 @@ describe('RunExecutor manual control (task 184)', () => {
   });
 });
 
+describe('RunExecutor steer (task 316)', () => {
+  it('claude sessions keep stdin open: a steer message is written as a user message and recorded as an owner event', async () => {
+    runtime.script({ hang: true });
+    await executor.start(run({ provider: 'claude', model: 'claude-haiku-5-5' }));
+    await until(() => reports.some((r) => r.type === 'run.status'));
+    expect(runtime.started.at(-1)!.stdinOpen).toBe(true);
+    await executor.steer(RUN, 'skip the e2e suite', 'owner');
+    const [input] = [...runtime.input.values()];
+    expect(input!.data).toHaveLength(1);
+    expect(JSON.parse(input!.data[0]!)).toMatchObject({ type: 'user', message: { role: 'user' } });
+    expect(input!.data[0]).toContain('skip the e2e suite');
+    expect(events.at(-1)!.events).toEqual([
+      { kind: 'owner', action: 'steer', text: 'skip the e2e suite', by: 'owner' },
+    ]);
+    await executor.stop(RUN, 'done', true);
+    await until(() => exitReport() !== undefined);
+    await expect(executor.steer(RUN, 'late', 'owner')).rejects.toThrow(/not running/);
+  });
+
+  it('codex sessions take no live input', async () => {
+    runtime.script({ hang: true });
+    await executor.start(run());
+    await until(() => reports.some((r) => r.type === 'run.status'));
+    expect(runtime.started.at(-1)!.stdinOpen).toBeUndefined();
+    await expect(executor.steer(RUN, 'hello', 'owner')).rejects.toThrow(/codex sessions take no live input/);
+    await executor.stop(RUN, 'done', true);
+    await until(() => exitReport() !== undefined);
+  });
+});
+
 describe('RunExecutor post-run git (task 269)', () => {
   it('clones with the session git credentials, lists commits, pushes changed repos after exit, releases the session', async () => {
     const calls: string[] = [];

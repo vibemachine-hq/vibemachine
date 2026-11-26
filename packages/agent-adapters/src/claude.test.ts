@@ -64,6 +64,16 @@ describe('ClaudeCodeAdapter.command', () => {
     });
   });
 
+  it('keeps stdin open for steer messages, which are owner-marked user messages (task 316)', () => {
+    const cmd = adapter.command({ runId: 'R', prompt: 'p', model: 'm', effort: 'low', cwd: '/ws' });
+    expect(cmd.stdinOpen).toBe(true);
+    const line = adapter.steer('skip the "e2e" suite');
+    expect(line.endsWith('\n')).toBe(true);
+    const msg = JSON.parse(line) as { type: string; message: { role: string; content: string } };
+    expect(msg).toMatchObject({ type: 'user', message: { role: 'user' } });
+    expect(msg.message.content).toMatch(/^\[Message from the owner while you work[^\]]*\]\nskip the "e2e" suite$/);
+  });
+
   it('resumes by session id; without an MCP config no servers are loaded; unknown effort is refused', () => {
     const cmd = adapter.command({
       runId: 'R',

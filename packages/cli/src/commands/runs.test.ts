@@ -100,6 +100,10 @@ describe('run control commands (task 184)', () => {
     await vibem('run', 'time', 'R1', '90');
     await vibem('run', 'stop-container', 'R1', 'vibem-test-db');
     await vibem('run', 'stop', 'R1', '--kill');
+    expect(await vibem('run', 'steer', 'R1', 'skip the e2e suite')).toMatchObject({
+      code: 0,
+      out: ['R1 message delivered (the agent sees it at its next turn)'],
+    });
     expect(calls.map((c) => [c.method, c.url.replace('http://m/api/v1', ''), c.body])).toEqual([
       ['POST', '/runs/R1/control', { action: 'pause' }],
       ['POST', '/runs/R1/control', { action: 'resume' }],
@@ -108,11 +112,12 @@ describe('run control commands (task 184)', () => {
       ['POST', '/runs/R1/control', { action: 'time_limit', max_run_minutes: 90 }],
       ['POST', '/runs/R1/control', { action: 'stop_container', container: 'vibem-test-db' }],
       ['POST', '/runs/R1/stop', { kill: true }],
+      ['POST', '/runs/R1/steer', { text: 'skip the e2e suite' }],
     ]);
     expect((await vibem('run', 'limit', 'R1')).code).toBe(2);
     expect((await vibem('run', 'kill', 'R1', '1')).code).toBe(2);
     expect((await vibem('run', 'kill', 'R1', '7', '--signal', 'HUP')).code).toBe(2);
     expect((await vibem('run', 'time', 'R1', '0')).code).toBe(2);
-    expect(calls).toHaveLength(7);
+    expect(calls).toHaveLength(8);
   });
 });

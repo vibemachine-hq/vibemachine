@@ -191,6 +191,10 @@ export const RunControlAction = named(
 );
 export type RunControlAction = z.infer<typeof RunControlAction>;
 
+/** `POST /runs/:id/steer` (task 316): a message into the running session, seen by the agent at its next turn. */
+export const RunSteerRequest = named('RunSteerRequest', z.object({ text: z.string().trim().min(1).max(4000) }));
+export type RunSteerRequest = z.infer<typeof RunSteerRequest>;
+
 /** `POST /runs/:id/stop` body (task 184): `kill` = at once instead of interrupt + grace period. */
 export const RunStopRequest = named('RunStopRequest', z.object({ kill: z.boolean().optional() }));
 export type RunStopRequest = z.infer<typeof RunStopRequest>;

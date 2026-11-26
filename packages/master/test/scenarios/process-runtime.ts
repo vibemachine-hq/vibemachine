@@ -91,7 +91,9 @@ export class ProcessRuntime implements Runtime {
       });
     }
     child.stdin!.on('error', () => undefined);
-    if (spec.stdin !== undefined) child.stdin!.end(spec.stdin);
+    if (spec.stdinOpen) {
+      if (spec.stdin) child.stdin!.write(spec.stdin);
+    } else if (spec.stdin !== undefined) child.stdin!.end(spec.stdin);
     else child.stdin!.end();
 
     let killed = false;
@@ -123,6 +125,14 @@ export class ProcessRuntime implements Runtime {
         }
       },
       wait: () => done,
+      ...(spec.stdinOpen
+        ? {
+            write: (data: string) => child.stdin!.writable && child.stdin!.write(data) !== undefined,
+            endInput: () => {
+              if (child.stdin!.writable) child.stdin!.end();
+            },
+          }
+        : {}),
       stop: async (graceMs: number) => {
         if (instance.state === 'exited') return done;
         group('SIGINT');

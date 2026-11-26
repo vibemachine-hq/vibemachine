@@ -77,6 +77,7 @@ import {
   RunStatsQuery,
   RunControlAction,
   RunMonitor,
+  RunSteerRequest,
   RunStopRequest,
   NextModeView,
   RunStart,
@@ -1020,6 +1021,18 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: IdParams,
     body: RunStopRequest,
+    response: Run,
+  },
+  steerRun: {
+    method: 'POST',
+    path: '/runs/:id/steer',
+    summary:
+      'Send a message into a running session without takeover (SPEC §17.29, task 316): the agent sees it at its next ' +
+      'turn; Claude sessions only (Codex exec takes no live input → 409); audited (`run.steer`)',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    body: RunSteerRequest,
     response: Run,
   },
   controlRun: {

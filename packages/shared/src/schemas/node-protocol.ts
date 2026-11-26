@@ -538,6 +538,16 @@ export const NodeRunControlMessage = z.object({
 });
 export type NodeRunControlMessage = z.infer<typeof NodeRunControlMessage>;
 
+/** Master → node (protocol 12, task 316): a steer message into the running session; `by` names who sent it. */
+export const NodeRunSteerMessage = z.object({
+  type: z.literal('run.steer'),
+  request_id: z.string().min(1).max(64),
+  run_id: Ulid,
+  text: z.string().min(1).max(4000),
+  by: z.string().max(200),
+});
+export type NodeRunSteerMessage = z.infer<typeof NodeRunSteerMessage>;
+
 /** Node → master: the run's container is up (`running`). */
 export const NodeRunStatusMessage = z.object({
   type: z.literal('run.status'),
@@ -728,6 +738,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeRunStartMessage,
   NodeRunStopMessage,
   NodeRunControlMessage,
+  NodeRunSteerMessage,
   NodeToolsListMessage,
   NodeToolsUpdateMessage,
   NodeToolsRollbackMessage,

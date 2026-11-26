@@ -41,7 +41,7 @@ export interface NodeRunDispatcherOptions {
   ) => { task: Task | null; answers: InboxItem[] };
   /** Post-run merge into `merge_to` (task 52); without it run branches stay unmerged. */
   merges?: Pick<MergeService, 'afterRun'>;
-  nodes: Pick<NodeService, 'startRun' | 'stopRun'> & Partial<Pick<NodeService, 'runControl'>>;
+  nodes: Pick<NodeService, 'startRun' | 'stopRun'> & Partial<Pick<NodeService, 'runControl' | 'runSteer'>>;
   runs: Pick<RunService, 'end'>;
   tokens: Pick<TokenService, 'create' | 'revokeRunTokens'>;
   events?: EventBus;
@@ -103,6 +103,13 @@ export class NodeRunDispatcher implements RunDispatcher {
   async stop(run: Run, reason: string, kill = false): Promise<boolean> {
     if (!run.node_id) return false;
     return this.opts.nodes.stopRun(run.node_id, run.id, reason, kill).catch(() => false);
+  }
+
+  /** A steer message on the run's node (task 316). */
+  steer(run: Run, text: string, by: string): Promise<void> {
+    if (!run.node_id) throw HttpError.conflict(`run ${run.id} has no node`);
+    if (!this.opts.nodes.runSteer) throw new HttpError(503, 'unavailable', 'this master cannot steer runs');
+    return this.opts.nodes.runSteer(run.node_id, run.id, text, by);
   }
 
   /** Manual control on the run's node (task 184); node errors become 409s with the node's message. */
