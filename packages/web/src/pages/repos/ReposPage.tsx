@@ -1,0 +1,462 @@
+/**
+ * Repos tab (task 339, DESIGN §5 `Repos`): a card per repository of the project — role (workspace / code /
+ * reference), remote, default branch → merge target, path, read-only, credential, push rules and mirrors (with
+ * "Push now") — plus add / edit / remove dialogs (If-Match) and the project's SSH deploy key (copy, rotate).
+ * Credentials, remotes and mirrors are owner-only on the master (tasks 335, 337); this page is the owner's.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { DeployKey, Project, Repo, Secret } from '@vibem/shared';
+import { Copy, KeyRound, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { ApiError, api, errorMessage } from '../../lib/api.js';
+import { ago } from '../../ui/format.js';
+import { Card, CardHeader, EmptyState, Note, Pill } from '../../ui/kit.js';
+import { Button, Dialog, Segmented } from '../controls.js';
+import { SECRETS_KEY } from '../settings/GlobalSettings.js';
+import { repoBody, repoForm, REPO_ROLE_HINT, type RepoForm } from './model.js';
+
+export const reposKey = (projectId: string) => ['repos', 'list', projectId] as const;
+export const deployKeyKey = (projectId: string) => ['repos', 'deploy-key', projectId] as const;
+
+function useRepos(projectId: string) {
+  return useQuery({
+    queryKey: reposKey(projectId),
+    queryFn: async () =>
+      (await api.ops.listRepos({ params: { id: projectId }, query: { limit: 100 } as never })).items as Repo[],
+  });
+}
+
+const ROLE_TONE = { workspace: 'ac', code: 'blue', reference: 'tx2' } as const;
+
+export function ReposPage({ project }: { project: Project }) {
+  const q = useRepos(project.id);
+  const [editing, setEditing] = useState<{ repo: Repo | null } | null>(null);
+  const [removing, setRemoving] = useState<Repo | null>(null);
+  const qc = useQueryClient();
+  const del = useMutation({
+    mutationFn: (r: Repo) => api.ops.deleteRepo({ params: { id: project.id, repo: r.id } }, { ifVersion: r.version }),
+    onSuccess: () => {
+      setRemoving(null);
+      void qc.invalidateQueries({ queryKey: ['repos'] });
+    },
+  });
+  const repos = q.data ?? [];
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="min-w-0 flex-1 text-[13px] text-tx2">
+          Runs clone these repositories into the session workspace; the node pushes the run branch and the master merges
+          it into the merge target.
+        </p>
+        <Button kind="primary" onClick={() => setEditing({ repo: null })}>
+          <Plus size={14} aria-hidden="true" />
+          Add repo
+        </Button>
+      </div>
+      {q.error ? (
+        <Note tone="red">{errorMessage(q.error)}</Note>
+      ) : !q.data ? (
+        <Note>Loading…</Note>
+      ) : repos.length === 0 ? (
+        <EmptyState title="No repositories">Add the project&apos;s workspace repo or code repos to work on.</EmptyState>
+      ) : (
+        <ul className="grid grid-cols-2 gap-3 max-lg:grid-cols-1">
+          {repos.map((r) => (
+            <li key={r.id} className="min-w-0">
+              <RepoCard
+                repo={r}
+                project={project}
+                onEdit={() => setEditing({ repo: r })}
+                onRemove={() => setRemoving(r)}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      <DeployKeyCard project={project} usesSsh={repos.some((r) => isSsh(r.remote))} />
+      {editing ? <RepoDialog project={project} repo={editing.repo} onClose={() => setEditing(null)} /> : null}
+      {removing ? (
+        <Dialog
+          title={`Remove ${removing.name}?`}
+          onClose={() => setRemoving(null)}
+          actions={
+            <>
+              <Button onClick={() => setRemoving(null)}>Cancel</Button>
+              <Button kind="danger" disabled={del.isPending} onClick={() => del.mutate(removing)}>
+                Remove
+              </Button>
+            </>
+          }
+        >
+          <p>Runs stop cloning it. The remote repository itself is not deleted.</p>
+          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+        </Dialog>
+      ) : null}
+    </div>
+  );
+}
+
+function isSsh(remote: string): boolean {
+  return /^ssh:\/\//i.test(remote) || /^[^/@\s]+@[^:\s]+:/.test(remote);
+}
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[110px_minmax(0,1fr)] gap-2 text-[13px]">
+      <dt className="text-tx3">{label}</dt>
+      <dd className="min-w-0 break-words text-tx2">{children}</dd>
+    </div>
+  );
+}
+
+const mono = 'font-mono text-[12px]';
+
+function RepoCard({
+  repo: r,
+  project,
+  onEdit,
+  onRemove,
+}: {
+  repo: Repo;
+  project: Project;
+  onEdit: () => void;
+  onRemove: () => void;
+}) {
+  const push = useMutation({
+    mutationFn: (mirror: string) =>
+      api.ops.pushRepoMirror({ params: { id: project.id, repo: r.id, mirror }, body: {} }),
+  });
+  return (
+    <Card className="flex h-full flex-col">
+      <CardHeader
+        title={
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate">{r.name}</span>
+            <Pill tone={ROLE_TONE[r.role]}>{r.role}</Pill>
+            {r.readonly ? <Pill tone="tx3">read-only</Pill> : null}
+          </span>
+        }
+        right={
+          <>
+            <Button label={`Edit ${r.name}`} onClick={onEdit}>
+              <Pencil size={13} aria-hidden="true" />
+            </Button>
+            <Button kind="danger" label={`Remove ${r.name}`} onClick={onRemove}>
+              <Trash2 size={13} aria-hidden="true" />
+            </Button>
+          </>
+        }
+      />
+      <dl className="flex flex-col gap-1.5 px-4 py-3">
+        <Field label="Remote">
+          {r.remote ? (
+            <span className={`${mono} break-all text-tx`}>{r.remote}</span>
+          ) : (
+            <span className="text-tx3">none (local only)</span>
+          )}
+        </Field>
+        <Field label="Branches">
+          <span className={mono}>{`${r.default_branch} → ${r.merge_to}`}</span>
+        </Field>
+        <Field label="Path">
+          <span className={mono}>{r.path}</span>
+        </Field>
+        <Field label="Run branches">
+          <span className={mono}>{r.agent_branch_pattern}</span>
+        </Field>
+        {r.credential ? (
+          <Field label="Credential">
+            <Pill tone="yellow" mono>
+              {r.credential}
+            </Pill>
+          </Field>
+        ) : null}
+        {r.push_allow.length || r.push_deny.length ? (
+          <Field label="Push">
+            <span className={mono}>
+              {[
+                r.push_allow.length ? `allow ${r.push_allow.join(', ')}` : '',
+                r.push_deny.length ? `deny ${r.push_deny.join(', ')}` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          </Field>
+        ) : null}
+      </dl>
+      {r.mirrors.length ? (
+        <div className="mt-auto border-t border-bd px-4 py-2">
+          <p className="mb-1 text-[12px] text-tx3">Mirrors (push-only)</p>
+          <ul className="flex flex-col gap-1">
+            {r.mirrors.map((m) => (
+              <li key={m.name} className="flex min-w-0 items-center gap-2 text-[12px]">
+                <span className="shrink-0 font-semibold">{m.name}</span>
+                <span className={`min-w-0 flex-1 truncate text-tx3 ${mono}`} title={m.url}>
+                  {m.url}
+                </span>
+                {m.auto ? <Pill tone="teal">auto</Pill> : null}
+                <Button
+                  label={`Push ${r.merge_to} to ${m.name}`}
+                  disabled={push.isPending}
+                  onClick={() => push.mutate(m.name)}
+                >
+                  <Upload size={13} aria-hidden="true" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+          {push.data ? <p className="mt-1 text-[12px] text-green">Push queued.</p> : null}
+          {push.error ? <p className="mt-1 text-[12px] text-red">{errorMessage(push.error)}</p> : null}
+        </div>
+      ) : null}
+    </Card>
+  );
+}
+
+const input =
+  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
+
+function Labeled({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1">
+      <span className="text-[12px] text-tx3">{label}</span>
+      {children}
+      {hint ? <span className="text-[11px] text-tx3">{hint}</span> : null}
+    </label>
+  );
+}
+
+function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo | null; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [form, setForm] = useState<RepoForm>(repoForm(repo));
+  const set = <K extends keyof RepoForm>(k: K, v: RepoForm[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const secrets = useQuery({
+    queryKey: SECRETS_KEY,
+    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } as never })).items as Secret[],
+  });
+  const body = repoBody(form, repo);
+  const save = useMutation({
+    mutationFn: () =>
+      repo
+        ? api.ops.updateRepo(
+            { params: { id: project.id, repo: repo.id }, body: body as never },
+            { ifVersion: repo.version },
+          )
+        : api.ops.createRepo({ params: { id: project.id }, body: body as never }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['repos'] });
+      onClose();
+    },
+  });
+  const ssh = isSsh(form.remote);
+  const error =
+    save.error instanceof ApiError && save.error.code === 'version_conflict'
+      ? 'The repo changed meanwhile — close and open it again.'
+      : save.error
+        ? errorMessage(save.error)
+        : null;
+  return (
+    <Dialog
+      title={repo ? `Edit ${repo.name}` : 'Add a repository'}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            kind="primary"
+            disabled={!form.name.trim() || save.isPending || (repo !== null && Object.keys(body).length === 0)}
+            onClick={() => save.mutate()}
+          >
+            {repo ? 'Save' : 'Add'}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex max-h-[65vh] flex-col gap-3 overflow-y-auto pr-1">
+        {repo ? null : (
+          <>
+            <Labeled label="Name">
+              <input
+                aria-label="Repo name"
+                value={form.name}
+                onChange={(e) => set('name', e.target.value)}
+                className={input}
+              />
+            </Labeled>
+            <Labeled label="Role" hint={REPO_ROLE_HINT[form.role]}>
+              <Segmented
+                label="Role"
+                value={form.role}
+                options={['workspace', 'code', 'reference'] as const}
+                onChange={(v) => set('role', v)}
+              />
+            </Labeled>
+          </>
+        )}
+        <Labeled
+          label="Remote"
+          hint="Empty = a repo hosted by the git provider. http(s) or ssh URL, or gitea:owner/repo."
+        >
+          <input
+            aria-label="Remote"
+            value={form.remote}
+            onChange={(e) => set('remote', e.target.value)}
+            placeholder="https://github.com/me/app.git"
+            className={`${input} font-mono`}
+          />
+        </Labeled>
+        <div className="grid grid-cols-2 gap-3">
+          <Labeled label="Default branch">
+            <input
+              aria-label="Default branch"
+              value={form.default_branch}
+              onChange={(e) => set('default_branch', e.target.value)}
+              placeholder="main"
+              className={`${input} font-mono`}
+            />
+          </Labeled>
+          <Labeled label="Merge target">
+            <input
+              aria-label="Merge target"
+              value={form.merge_to}
+              onChange={(e) => set('merge_to', e.target.value)}
+              placeholder="main"
+              className={`${input} font-mono`}
+            />
+          </Labeled>
+        </div>
+        <Labeled label="Path in the workspace">
+          <input
+            aria-label="Path"
+            value={form.path}
+            onChange={(e) => set('path', e.target.value)}
+            placeholder={form.role === 'workspace' ? '.' : 'repos/<name>'}
+            className={`${input} font-mono`}
+          />
+        </Labeled>
+        <Labeled
+          label="Credential (vault secret)"
+          hint={
+            ssh
+              ? 'SSH remotes use the project deploy key below.'
+              : 'For generic http(s) remotes: user:password or a token.'
+          }
+        >
+          <select
+            aria-label="Credential"
+            value={form.credential}
+            disabled={ssh}
+            onChange={(e) => set('credential', e.target.value)}
+            className={input}
+          >
+            <option value="">none</option>
+            {(secrets.data ?? []).map((s) => (
+              <option key={s.name} value={s.name}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </Labeled>
+        <label className="flex items-center gap-2 text-[13px]">
+          <input type="checkbox" checked={form.readonly} onChange={(e) => set('readonly', e.target.checked)} />
+          Read-only (runs never push it)
+        </label>
+        {error ? <p className="text-red">{error}</p> : null}
+      </div>
+    </Dialog>
+  );
+}
+
+function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolean }) {
+  const qc = useQueryClient();
+  const [show, setShow] = useState(usesSsh);
+  const [rotating, setRotating] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const key = useQuery({
+    queryKey: deployKeyKey(project.id),
+    queryFn: () => api.ops.getDeployKey({ params: { id: project.id } }) as Promise<DeployKey>,
+    enabled: show,
+  });
+  const rotate = useMutation({
+    mutationFn: () => api.ops.rotateDeployKey({ params: { id: project.id } }) as Promise<DeployKey>,
+    onSuccess: (k) => {
+      qc.setQueryData(deployKeyKey(project.id), k);
+      setRotating(false);
+    },
+  });
+  return (
+    <Card>
+      <CardHeader
+        title={
+          <span className="flex items-center gap-2">
+            <KeyRound size={14} aria-hidden="true" />
+            SSH deploy key
+          </span>
+        }
+      />
+      <div className="flex flex-col gap-2 px-4 py-3">
+        {!show ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="min-w-0 flex-1 text-[13px] text-tx2">
+              For ssh remotes: add this project&apos;s public key to the remote (write access for pushes).
+            </p>
+            <Button onClick={() => setShow(true)}>Show key</Button>
+          </div>
+        ) : key.error ? (
+          <p className="text-[13px] text-red">{errorMessage(key.error)}</p>
+        ) : !key.data ? (
+          <p className="text-[13px] text-tx3">Loading…</p>
+        ) : (
+          <>
+            <div className="flex min-w-0 items-center gap-2">
+              <input
+                aria-label="Public key"
+                readOnly
+                value={key.data.public_key}
+                onFocus={(e) => e.currentTarget.select()}
+                className={`${input} font-mono text-[12px]`}
+              />
+              <Button
+                label="Copy public key"
+                onClick={() =>
+                  void navigator.clipboard
+                    ?.writeText(key.data.public_key)
+                    .then(() => setCopied(true))
+                    .catch(() => undefined)
+                }
+              >
+                <Copy size={14} aria-hidden="true" />
+                {copied ? 'Copied' : 'Copy'}
+              </Button>
+            </div>
+            <p className="flex flex-wrap items-center gap-2 text-[12px] text-tx3">
+              <span className={mono}>{key.data.fingerprint}</span>
+              <span>{`created ${ago(key.data.created_at)}`}</span>
+              <span className="flex-1" />
+              <Button kind="danger" onClick={() => setRotating(true)}>
+                Rotate…
+              </Button>
+            </p>
+          </>
+        )}
+      </div>
+      {rotating ? (
+        <Dialog
+          title="Rotate the deploy key?"
+          onClose={() => setRotating(false)}
+          actions={
+            <>
+              <Button onClick={() => setRotating(false)}>Cancel</Button>
+              <Button kind="danger" disabled={rotate.isPending} onClick={() => rotate.mutate()}>
+                Rotate
+              </Button>
+            </>
+          }
+        >
+          <p>The old key stops working at once; runs on ssh remotes fail until you add the new public key.</p>
+          {rotate.error ? <p className="mt-2 text-red">{errorMessage(rotate.error)}</p> : null}
+        </Dialog>
+      ) : null}
+    </Card>
+  );
+}
