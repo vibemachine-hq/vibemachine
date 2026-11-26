@@ -100,16 +100,31 @@ export function isPrimaryOption(item: Pick<InboxItem, 'type' | 'default_option'>
   return item.type === 'approval' ? key === 'approve' : key === item.default_option;
 }
 
+/** Whether the `allow_approvals` danger switch is on for an item's project (or globally). */
+export function controllersMayApprove(
+  state: { active: { switch: string; project_id: string | null }[] } | undefined,
+  projectId: string | null,
+): boolean {
+  return (state?.active ?? []).some(
+    (a) => a.switch === 'allow_approvals' && (a.project_id === null || a.project_id === projectId),
+  );
+}
+
 /** The note under the answer form: where the answer goes and what it does (API.md, inbox). */
 export function answerDestination(
   item: Pick<InboxItem, 'type' | 'gate' | 'blocking' | 'task_ids' | 'default_option' | 'run_id' | 'project_id'>,
+  controllersMayApprove = false,
 ): string {
   const tasks = item.task_ids.length;
   const linked = `${tasks} linked task${tasks === 1 ? '' : 's'}`;
   if (item.type === 'approval') {
+    // The danger switch `controllers.allow_approvals` lets controllers answer too (decision 51, task 327).
+    const who = controllersMayApprove
+      ? 'Controllers can answer approvals too while the danger switch is on.'
+      : 'Only you can answer approvals.';
     return item.gate
-      ? `Only you can answer approvals. Approving runs the "${item.gate}" gate action of this project.`
-      : 'Only you can answer approvals. Approve marks the task done; Reject sends it back to ready with your text as the rejection note.';
+      ? `${who} Approving runs the "${item.gate}" gate action of this project.`
+      : `${who} Approve marks the task done; Reject sends it back to ready with your text as the rejection note.`;
   }
   if (item.blocking && tasks > 0) return `Your answer unblocks the ${linked}; the next run gets it with the task.`;
   if (item.default_option && tasks > 0) {
@@ -557,6 +572,11 @@ function DetailCard({
   mutations: Mutations;
 }) {
   const navigate = useNavigate();
+  const danger = useQuery({
+    queryKey: ['config', 'danger'],
+    queryFn: () => api.ops.getDangerSwitches(),
+    staleTime: 30_000,
+  });
   const [option, setOption] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [reply, setReply] = useState('');
@@ -681,7 +701,8 @@ function DetailCard({
             </button>
           </div>
           <p className="text-[12px] text-tx3">
-            {answerDestination(item)} <span className="md:hidden">Tap an option to answer right away.</span>
+            {answerDestination(item, controllersMayApprove(danger.data, item.project_id))}{' '}
+            <span className="md:hidden">Tap an option to answer right away.</span>
           </p>
         </Section>
       ) : item.status === 'answered' ? (

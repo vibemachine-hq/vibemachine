@@ -154,6 +154,39 @@ export function ResourceMeter({
   );
 }
 
+/**
+ * Meters of a node that stopped reporting (task 327): greyed, with "last seen … ago" so old values do not read as
+ * live ones.
+ */
+export function StaleMeters({
+  stale,
+  lastSeen,
+  children,
+}: {
+  stale: boolean;
+  lastSeen: string | null | undefined;
+  children: ReactNode;
+}) {
+  if (!stale) return <div className="flex flex-col gap-1.5">{children}</div>;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5 opacity-45 grayscale" aria-describedby={undefined}>
+        {children}
+      </div>
+      <span className="text-[11px] text-tx3">{lastSeen ? `last seen ${agoShort(lastSeen)}` : 'no heartbeat yet'}</span>
+    </div>
+  );
+}
+
+function agoShort(iso: string, now = Date.now()): string {
+  const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
+  if (s < 90) return `${s} s ago`;
+  const m = Math.round(s / 60);
+  if (m < 90) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
+}
+
 /** Temperature colour by threshold (°C). */
 export function tempTone(c: number | null | undefined): Tone {
   if (c === null || c === undefined) return 'gray';

@@ -11,6 +11,7 @@ import { Link, NavLink, useNavigate, useParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { EmptyState, Note, StatusPill } from '../ui/kit.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
+import { useDocumentTitle } from '../shell/Shell.js';
 import { BoardPage } from './board/BoardPage.js';
 import { MilestonesPage } from './milestones/MilestonesPage.js';
 import { RunPage } from './runs/RunPage.js';
@@ -50,6 +51,7 @@ export function ProjectPage() {
     queryKey: projectKey(slug),
     queryFn: () => api.ops.getProject({ params: { id: slug } }),
   });
+  useDocumentTitle(q.data ? `${q.data.name} · ${tab.label}` : null);
   if (q.error) {
     return (
       <EmptyState title="Project not found">

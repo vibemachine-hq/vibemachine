@@ -15,7 +15,18 @@ import { Link, Route, Routes, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
 import { ago } from '../ui/format.js';
-import { Card, CardHeader, EmptyState, Note, Pill, ResourceMeter, StatusPill, tempTone, toneVar } from '../ui/kit.js';
+import {
+  Card,
+  CardHeader,
+  EmptyState,
+  Note,
+  Pill,
+  ResourceMeter,
+  StaleMeters,
+  StatusPill,
+  tempTone,
+  toneVar,
+} from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
 import { Button, Dialog, Field, Switch, Tag, TagListEditor } from './controls.js';
 
@@ -327,6 +338,10 @@ function Tags({ node }: { node: Node }) {
 function NodeRow({ node: n }: { node: Node }) {
   const hb = n.last_heartbeat;
   const ram = ramOf(n);
+  // An unreachable node's last values are greyed (task 327); the title says when they were reported.
+  const stale = nodeState(n) === 'unreachable';
+  const dim = stale ? 'opacity-45 grayscale' : '';
+  const dimTitle = stale ? (hb?.at ? `last seen ${ago(hb.at)}` : 'no heartbeat yet') : undefined;
   return (
     <tr className="align-middle hover:bg-s2">
       <td className="px-4 py-2.5">
@@ -338,13 +353,13 @@ function NodeRow({ node: n }: { node: Node }) {
       <td className="px-2 py-2.5">
         <StatusPill status={nodeState(n)} />
       </td>
-      <td className="px-2 py-2.5">
+      <td className={`px-2 py-2.5 ${dim}`} title={dimTitle}>
         <MiniMeter tone="blue" pct={hb?.cpu ?? null} value={hb?.cpu !== undefined ? `${Math.round(hb.cpu)}%` : '–'} />
       </td>
-      <td className="px-2 py-2.5">
+      <td className={`px-2 py-2.5 ${dim}`} title={dimTitle}>
         <MiniMeter tone="teal" pct={ram.pct} value={ram.value} />
       </td>
-      <td className="px-2 py-2.5">
+      <td className={`px-2 py-2.5 ${dim}`} title={dimTitle}>
         <Temp node={n} />
       </td>
       <td className="px-2 py-2.5 text-right font-mono">{activeRuns(n)}</td>
@@ -369,7 +384,7 @@ function NodeCard({ node: n }: { node: Node }) {
           <StatusPill status={nodeState(n)} />
           <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{activeRuns(n)} runs</span>
         </div>
-        <div className="flex flex-col gap-1.5">
+        <StaleMeters stale={nodeState(n) === 'unreachable'} lastSeen={hb?.at}>
           <ResourceMeter
             label="CPU"
             pct={hb?.cpu ?? null}
@@ -382,7 +397,7 @@ function NodeCard({ node: n }: { node: Node }) {
             pct={hb?.temperature ?? null}
             value={<Temp node={n} />}
           />
-        </div>
+        </StaleMeters>
         <div className="mt-2 flex items-center gap-2">
           <div className="min-w-0 flex-1">
             <Tags node={n} />
@@ -661,18 +676,20 @@ function LiveCard({ node: n }: { node: Node }) {
     <Card>
       <CardHeader title="Live" right={<span>{ago(hb?.at)}</span>} />
       <div className="flex flex-col gap-1.5 px-4 py-3">
-        <ResourceMeter
-          label="CPU"
-          pct={hb?.cpu ?? null}
-          value={hb?.cpu !== undefined ? `${Math.round(hb.cpu)}%` : '–'}
-        />
-        <ResourceMeter label="RAM" tone="teal" pct={ram.pct} value={ram.value} />
-        <ResourceMeter
-          label="Temp"
-          tone={tempTone(hb?.temperature)}
-          pct={hb?.temperature ?? null}
-          value={<Temp node={n} />}
-        />
+        <StaleMeters stale={nodeState(n) === 'unreachable'} lastSeen={hb?.at}>
+          <ResourceMeter
+            label="CPU"
+            pct={hb?.cpu ?? null}
+            value={hb?.cpu !== undefined ? `${Math.round(hb.cpu)}%` : '–'}
+          />
+          <ResourceMeter label="RAM" tone="teal" pct={ram.pct} value={ram.value} />
+          <ResourceMeter
+            label="Temp"
+            tone={tempTone(hb?.temperature)}
+            pct={hb?.temperature ?? null}
+            value={<Temp node={n} />}
+          />
+        </StaleMeters>
         {hb?.load && (
           <div className="font-mono text-[12px] text-tx3">load {hb.load.map((l) => l.toFixed(2)).join(' ')}</div>
         )}

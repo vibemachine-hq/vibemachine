@@ -80,6 +80,7 @@ describe('shell (task 60)', () => {
     expect(isActive('/projects', '/projects/shop/board')).toBe(true);
     expect(isActive('/projects', '/projectsx')).toBe(false);
     expect(isDense('/projects/shop/board')).toBe(true);
+    expect(isDense('/projects/shop/milestones')).toBe(true);
     expect(isDense('/projects/shop')).toBe(false);
     expect(isDense('/settings/mcp')).toBe(true);
     expect([badgeText(0), badgeText(undefined), badgeText(7), badgeText(250)]).toEqual([null, null, '7', '99+']);

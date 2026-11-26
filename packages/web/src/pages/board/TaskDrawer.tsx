@@ -8,6 +8,7 @@ import type { InboxItem, MilestoneView, Project, Run, Task, TaskAction } from '@
 import { Check, Pencil, Trash2, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import { Markdown } from '../../transcript/markdown.js';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
 import { ModePill, Note, Pill, StatusPill } from '../../ui/kit.js';
@@ -225,7 +226,7 @@ function DrawerBody({
       </Section>
       <Section title="Description">
         {task.description.trim() ? (
-          <p className="text-[13px] break-words whitespace-pre-wrap text-tx2">{task.description}</p>
+          <Markdown text={task.description} className="text-[13px] text-tx2" />
         ) : (
           <p className="text-[13px] text-tx3">No description.</p>
         )}

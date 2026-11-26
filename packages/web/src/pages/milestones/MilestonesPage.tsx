@@ -277,7 +277,7 @@ function MilestoneCard({
             {m.title}
           </button>
           <div className="flex shrink-0 items-center gap-1.5">
-            {current ? <Pill tone="ac">current</Pill> : null}
+            {current ? <Pill tone="blue">current</Pill> : null}
             <StatusPill status={m.status} />
           </div>
         </div>

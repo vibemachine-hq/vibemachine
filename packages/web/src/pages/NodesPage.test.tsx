@@ -174,6 +174,9 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('slow=true:PreferNoSchedule');
     expect(html).toContain('0.9.1');
     expect(html).toContain('>unreachable<');
+    // The unreachable node's last values are greyed with when they were reported (task 327).
+    expect(html).toContain('opacity-45 grayscale');
+    expect(html).toMatch(/last seen|no heartbeat yet/);
     expect(html).toContain('md:hidden');
   });
 

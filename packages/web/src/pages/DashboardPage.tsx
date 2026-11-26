@@ -22,6 +22,7 @@ import {
   Note,
   Pill,
   ResourceMeter,
+  StaleMeters,
   StatusPill,
   tempTone,
   type Tone,
@@ -135,7 +136,7 @@ export function DashboardPage() {
           sub={active.length > running ? `${active.length - running} starting or queued` : 'running / slots'}
         />
         <Kpi
-          label="Open questions"
+          label="Needs you"
           value={questions}
           sub={urgent ? <span className="text-red">{urgent} urgent</span> : `${openItems.length} open items`}
         />
@@ -256,8 +257,10 @@ function RunCard({
   const monitor = useQuery({
     queryKey: ['runs', 'monitor', run.id],
     queryFn: () => api.ops.getRunMonitor({ params: { id: run.id } }),
-    enabled: run.status === 'running',
-    refetchInterval: 15_000,
+    // Only for running runs on a node that reports (task 327); after an error (409: the node is not connected) the
+    // card stops asking instead of logging a failed request every 15 s.
+    enabled: run.status === 'running' && node?.status !== 'unreachable',
+    refetchInterval: (q) => (q.state.error ? false : 15_000),
     retry: false,
   });
   const prog = runProgress(run, limitMin);
@@ -440,7 +443,7 @@ function NodesCard({ nodes, loading, error }: { nodes: Node[] | undefined; loadi
                       {n.runs_resources?.active_runs ?? hb?.running_runs?.length ?? 0} runs
                     </span>
                   </div>
-                  <div className="flex flex-col gap-1.5">
+                  <StaleMeters stale={stale} lastSeen={hb?.at}>
                     <ResourceMeter
                       label="CPU"
                       pct={hb?.cpu ?? null}
@@ -462,7 +465,7 @@ function NodesCard({ nodes, loading, error }: { nodes: Node[] | undefined; loadi
                           : '–'
                       }
                     />
-                  </div>
+                  </StaleMeters>
                 </li>
               );
             })}

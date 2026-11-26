@@ -8,6 +8,7 @@ import { PROJECTS_KEY } from '../ui/projects.js';
 import {
   InboxPage,
   answerDestination,
+  controllersMayApprove,
   edgeTone,
   inboxItemKey,
   inboxListKey,
@@ -194,6 +195,13 @@ describe('inbox helpers (task 67)', () => {
     expect(isPrimaryOption(question, 'sqlite')).toBe(true);
     expect(answerDestination(approval)).toContain('"deploy" gate action');
     expect(answerDestination({ ...approval, gate: null })).toContain('Approve marks the task done');
+    // While the allow_approvals danger switch is on, the note says controllers can answer too (task 327).
+    expect(answerDestination(approval, true)).toMatch(/^Controllers can answer approvals too/);
+    expect(controllersMayApprove({ active: [{ switch: 'allow_approvals', project_id: null }] }, 'P')).toBe(true);
+    expect(controllersMayApprove({ active: [{ switch: 'allow_approvals', project_id: 'Q' }] }, 'P')).toBe(false);
+    expect(controllersMayApprove({ active: [{ switch: 'allow_security_changes', project_id: null }] }, 'P')).toBe(
+      false,
+    );
     expect(answerDestination({ ...question, blocking: false })).toContain('Revisit assumption');
     expect(answerDestination(proposal)).toBe('Your answer goes to the global controller.');
   });

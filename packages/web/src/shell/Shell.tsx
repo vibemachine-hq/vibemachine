@@ -16,7 +16,7 @@ import {
   Search,
   Sun,
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import { ME_KEY } from '../auth/AuthGate.js';
 import { api, errorMessage } from '../lib/api.js';
@@ -49,6 +49,18 @@ function readRail(): boolean | null {
   return v === '1' ? true : v === '0' ? false : null;
 }
 
+/** Setter of a page-specific document title (task 327: project pages show the project, not "Projects"). */
+const PageTitleContext = createContext<((title: string | null) => void) | null>(null);
+
+/** Sets the document title (`<title> · VibeMachine`) while the calling page is mounted. */
+export function useDocumentTitle(title: string | null): void {
+  const set = useContext(PageTitleContext);
+  useEffect(() => {
+    set?.(title);
+    return () => set?.(null);
+  }, [set, title]);
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const [railPref, setRailPref] = useState<boolean | null>(readRail);
@@ -57,9 +69,11 @@ export function Shell({ children }: { children: ReactNode }) {
   const live = useLiveState();
   const title = titleOf(pathname);
 
+  const [pageTitle, setPageTitle] = useState<string | null>(null);
   useEffect(() => {
-    document.title = title === 'Dashboard' ? 'VibeMachine' : `${title} · VibeMachine`;
-  }, [title]);
+    const t = pageTitle ?? title;
+    document.title = t === 'Dashboard' ? 'VibeMachine' : `${t} · VibeMachine`;
+  }, [title, pageTitle]);
 
   const toggleRail = () => {
     const next = !rail;
@@ -75,7 +89,7 @@ export function Shell({ children }: { children: ReactNode }) {
         {live === 'reconnecting' && <ReconnectBanner />}
         <DangerBanner />
         <main id="main" className="min-h-0 flex-1 overflow-y-auto px-6 py-5 max-md:px-3 max-md:pt-3 max-md:pb-[76px]">
-          {children}
+          <PageTitleContext.Provider value={setPageTitle}>{children}</PageTitleContext.Provider>
         </main>
       </div>
       <BottomTabs inbox={inbox} pathname={pathname} />

@@ -45,7 +45,8 @@ export function isActive(to: string, pathname: string): boolean {
 export function isDense(pathname: string): boolean {
   return (
     /^\/(nodes|accounts|settings)(\/|$)/.test(pathname) ||
-    /^\/projects\/[^/]+\/(board|runs|settings)(\/|$)/.test(pathname)
+    // Every tab of a project page (task 327: board and milestones used to differ), not the project list.
+    /^\/projects\/[^/]+\/[^/]+/.test(pathname)
   );
 }
 

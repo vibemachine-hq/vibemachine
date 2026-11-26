@@ -401,7 +401,10 @@ function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined;
   const fallback = Object.entries(limits.fallback ?? {});
   return (
     <Card>
-      <CardHeader title="When an account hits its limit" right={<span className="font-mono">limits.on_limit</span>} />
+      <CardHeader
+        title={<span className="whitespace-normal">When an account hits its limit</span>}
+        right={<span className="font-mono">limits.on_limit</span>}
+      />
       {error ? (
         <Note tone="red">{errorMessage(error)}</Note>
       ) : loading || !doc ? (
