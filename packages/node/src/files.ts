@@ -1,0 +1,374 @@
+/**
+ * Read-only file browser of a node (SPEC §14.1, task 167): tree, read, search and diff of a project repo at a ref
+ * (the node's bare mirror `<root>/<slug>/mirrors/<repo>.git`) or of a live session worktree
+ * (`<root>/<slug>/sessions/<id>/ws[/<path>]`, uncommitted and untracked files included).
+ *
+ * Git runs with hooks and fsmonitor off and `safe.directory=*` (session repos may belong to the session owner).
+ * Worktree reads resolve symlinks and refuse anything outside the repo, so a run cannot point the browser at node
+ * files. Content above {@link FILES_READ_MAX_BYTES} is not sent (`too_large` + a download hint).
+ */
+import { execFile } from 'node:child_process';
+import { lstat, readFile, realpath, stat } from 'node:fs/promises';
+import { extname, join, sep } from 'node:path';
+import {
+  FILES_DIFF_MAX_FILES,
+  FILES_PATCH_MAX_BYTES,
+  FILES_READ_MAX_BYTES,
+  FILES_SEARCH_MAX,
+  FILES_TREE_MAX,
+  type FilesDiff,
+  type FilesRead,
+  type FilesRequest,
+  type FilesSearch,
+  type FilesTree,
+} from '@vibem/shared';
+
+const GIT_BASE = ['-c', 'safe.directory=*', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+
+/** Runs git and returns stdout as bytes; `okCodes` are exit codes that are not errors (git grep: 1 = no match). */
+export type GitBytes = (args: readonly string[], cwd: string, okCodes?: readonly number[]) => Promise<Buffer>;
+
+export const hostGitBytes: GitBytes = (args, cwd, okCodes = [0]) =>
+  new Promise((resolve, reject) => {
+    execFile(
+      'git',
+      [...GIT_BASE, ...args],
+      {
+        cwd,
+        encoding: 'buffer',
+        maxBuffer: GIT_MAX_BUFFER,
+        timeout: 60_000,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      },
+      (err, stdout, stderr) => {
+        const code = err && typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 0;
+        if (err && !okCodes.includes(code)) {
+          reject(
+            new FilesError(
+              'git_failed',
+              String(stderr || err.message)
+                .trim()
+                .split('\n')[0] ?? 'git failed',
+            ),
+          );
+        } else resolve(stdout);
+      },
+    );
+  });
+
+export class FilesError extends Error {
+  constructor(
+    readonly code: 'not_found' | 'invalid' | 'git_failed' | 'forbidden',
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.pdf': 'application/pdf',
+  '.md': 'text/markdown',
+  '.markdown': 'text/markdown',
+  '.json': 'application/json',
+  '.html': 'text/html',
+  '.css': 'text/css',
+  '.ts': 'text/typescript',
+  '.tsx': 'text/typescript',
+  '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
+  '.py': 'text/x-python',
+  '.yaml': 'text/yaml',
+  '.yml': 'text/yaml',
+};
+/** Binary formats the UI has a viewer for: sent as base64. */
+const VIEWABLE_BINARY = /^(image\/(png|jpeg|gif|webp)|application\/pdf)$/;
+
+/** MIME type and whether the bytes are text (no NUL in the first 8 KiB and valid UTF-8). */
+export function sniff(path: string, bytes: Buffer): { mime: string; text: boolean } {
+  const head = bytes.subarray(0, 8192);
+  const byExt = MIME[extname(path).toLowerCase()];
+  let text = !head.includes(0);
+  if (text) {
+    try {
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      text = false;
+    }
+  }
+  if (byExt) return { mime: byExt, text: text && !VIEWABLE_BINARY.test(byExt) };
+  return { mime: text ? 'text/plain' : 'application/octet-stream', text };
+}
+
+function nulSplit(buf: Buffer): string[] {
+  return buf.toString('utf8').split('\0').filter(Boolean);
+}
+
+interface Located {
+  /** Directory git runs in (bare mirror or worktree). */
+  dir: string;
+  /** Commit to read (ref mode) — null for a live worktree. */
+  commit: string | null;
+  /** Live worktree: the session's base commit of this repo (from the node's session state), if known. */
+  sessionBase: string | null;
+}
+
+export class FileBrowser {
+  constructor(
+    private readonly root: string,
+    private readonly git: GitBytes = hostGitBytes,
+  ) {}
+
+  async handle(req: FilesRequest): Promise<FilesTree | FilesRead | FilesSearch | FilesDiff> {
+    const at = await this.locate(req);
+    switch (req.op) {
+      case 'tree':
+        return this.tree(at, req.path ?? '');
+      case 'read':
+        if (!req.path) throw new FilesError('invalid', 'read needs a path');
+        return this.read(at, req.path);
+      case 'search':
+        if (!req.query) throw new FilesError('invalid', 'search needs a query');
+        return this.search(at, req.query, req.path ?? '');
+      case 'diff':
+        return this.diff(at, req.base ?? null);
+    }
+  }
+
+  private async locate(req: FilesRequest): Promise<Located> {
+    const { project_slug: slug, repo } = req;
+    if (!SAFE_NAME.test(slug) || !SAFE_NAME.test(repo.name))
+      throw new FilesError('invalid', 'invalid project or repo name');
+    const project = join(this.root, slug);
+    if ('ref' in req.source) {
+      const refName = req.source.ref;
+      const dir = join(project, 'mirrors', `${repo.name}.git`);
+      if (!(await stat(dir).catch(() => null))?.isDirectory()) {
+        throw new FilesError(
+          'not_found',
+          `this node has no copy of ${repo.name} yet (it appears after the first run here)`,
+        );
+      }
+      const commit = (
+        await this.git(['rev-parse', '--verify', '--end-of-options', `${refName}^{commit}`], dir).catch(() => {
+          throw new FilesError('not_found', `unknown ref ${refName}`);
+        })
+      )
+        .toString()
+        .trim();
+      return { dir, commit, sessionBase: null };
+    }
+    const session = req.source.session;
+    if (!SAFE_NAME.test(session)) throw new FilesError('invalid', 'invalid session id');
+    const rel = repo.path.split('/').filter((x) => x && x !== '.');
+    if (rel.includes('..')) throw new FilesError('invalid', 'invalid repo path');
+    const sessionDir = join(project, 'sessions', session);
+    const dir = join(sessionDir, 'ws', ...rel);
+    if (!(await stat(join(dir, '.git')).catch(() => null))) {
+      throw new FilesError('not_found', 'the session worktree is gone (the run ended and its workspace was released)');
+    }
+    const state = await readFile(join(sessionDir, 'state.json'), 'utf8')
+      .then((s) => JSON.parse(s) as { repos?: { name: string; base: string }[] })
+      .catch(() => null);
+    return { dir, commit: null, sessionBase: state?.repos?.find((r) => r.name === repo.name)?.base ?? null };
+  }
+
+  private async tree(at: Located, path: string): Promise<FilesTree> {
+    const prefix = path.replace(/\/+$/, '');
+    const under = (p: string) => !prefix || p === prefix || p.startsWith(`${prefix}/`);
+    if (at.commit) {
+      const out = await this.git(['ls-tree', '-r', '-t', '-l', '-z', at.commit], at.dir);
+      const entries: FilesTree['entries'] = [];
+      for (const line of nulSplit(out)) {
+        const m = /^(\d+) (\w+) [0-9a-f]+ +(-|\d+)\t(.*)$/s.exec(line);
+        if (!m || !under(m[4]!) || m[4] === prefix) continue;
+        const [, mode, kind, size, p] = m as unknown as [string, string, string, string, string];
+        entries.push({
+          path: p,
+          type: kind === 'tree' ? 'dir' : kind === 'commit' ? 'submodule' : mode === '120000' ? 'link' : 'file',
+          size: size === '-' ? null : Number(size),
+        });
+      }
+      return { commit: at.commit, ...cap(entries, FILES_TREE_MAX) };
+    }
+    const head = (await this.git(['rev-parse', 'HEAD'], at.dir).catch(() => Buffer.from(''))).toString().trim();
+    const tracked = nulSplit(await this.git(['ls-files', '-z'], at.dir));
+    const untracked = nulSplit(await this.git(['ls-files', '-z', '--others', '--exclude-standard'], at.dir));
+    const status = new Map<string, 'A' | 'M' | 'D' | 'R' | '?'>();
+    const porcelain = nulSplit(await this.git(['status', '--porcelain=v1', '-z', '--untracked-files=all'], at.dir));
+    for (let i = 0; i < porcelain.length; i++) {
+      const rec = porcelain[i]!;
+      const xy = rec.slice(0, 2);
+      const p = rec.slice(3);
+      if (xy[0] === 'R' || xy[0] === 'C') i++; // the source path follows
+      const s = xy === '??' ? '?' : xy.includes('D') ? 'D' : xy.includes('A') ? 'A' : xy.includes('R') ? 'R' : 'M';
+      status.set(p, s);
+    }
+    const files = [...new Set([...tracked, ...untracked])].filter(under).sort();
+    const dirs = new Set<string>();
+    for (const f of files) {
+      const parts = f.split('/');
+      for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join('/'));
+    }
+    const entries: FilesTree['entries'] = [];
+    for (const d of [...dirs].sort()) if (under(d) && d !== prefix) entries.push({ path: d, type: 'dir', size: null });
+    for (const f of files.slice(0, FILES_TREE_MAX)) {
+      const st = await lstat(join(at.dir, f)).catch(() => null);
+      const s = status.get(f);
+      entries.push({
+        path: f,
+        type: st?.isSymbolicLink() ? 'link' : st?.isDirectory() ? 'submodule' : 'file',
+        size: st?.isFile() ? st.size : null,
+        ...(s ? { status: s } : {}),
+      });
+    }
+    entries.sort((a, b) => a.path.localeCompare(b.path));
+    return { commit: head, ...cap(entries, FILES_TREE_MAX) };
+  }
+
+  private async read(at: Located, path: string): Promise<FilesRead> {
+    let size: number;
+    let load: () => Promise<Buffer>;
+    if (at.commit) {
+      const spec = `${at.commit}:${path}`;
+      const type = (await this.git(['cat-file', '-t', spec], at.dir).catch(() => Buffer.from(''))).toString().trim();
+      if (type !== 'blob') throw new FilesError('not_found', `no file ${path}`);
+      size = Number((await this.git(['cat-file', '-s', spec], at.dir)).toString().trim());
+      load = () => this.git(['cat-file', 'blob', spec], at.dir);
+    } else {
+      const base = await realpath(at.dir);
+      const real = await realpath(join(at.dir, path)).catch(() => null);
+      if (!real) throw new FilesError('not_found', `no file ${path}`);
+      if (real !== base && !real.startsWith(base + sep)) {
+        throw new FilesError('forbidden', `${path} points outside the repo`);
+      }
+      const st = await stat(real);
+      if (!st.isFile()) throw new FilesError('not_found', `${path} is not a file`);
+      size = st.size;
+      load = () => readFile(real);
+    }
+    if (size > FILES_READ_MAX_BYTES) {
+      return {
+        path,
+        size,
+        mime: MIME[extname(path).toLowerCase()] ?? 'application/octet-stream',
+        encoding: null,
+        content: null,
+        too_large: true,
+        hint: `${formatBytes(size)} is more than the ${formatBytes(FILES_READ_MAX_BYTES)} the viewer shows: download it instead`,
+      };
+    }
+    const bytes = await load();
+    const { mime, text } = sniff(path, bytes);
+    if (text)
+      return { path, size, mime, encoding: 'utf8', content: bytes.toString('utf8'), too_large: false, hint: null };
+    if (VIEWABLE_BINARY.test(mime)) {
+      return { path, size, mime, encoding: 'base64', content: bytes.toString('base64'), too_large: false, hint: null };
+    }
+    return {
+      path,
+      size,
+      mime,
+      encoding: null,
+      content: null,
+      too_large: false,
+      hint: `binary file (${formatBytes(size)}): download it to open`,
+    };
+  }
+
+  private async search(at: Located, query: string, path: string): Promise<FilesSearch> {
+    const tree = await this.tree(at, path);
+    const q = query.toLowerCase();
+    const names = tree.entries
+      .filter((e) => e.type === 'file' && e.path.toLowerCase().split('/').pop()!.includes(q))
+      .map((e) => e.path);
+    const args = ['grep', '-n', '-I', '-i', '-F', '--no-color', '--full-name', '-e', query];
+    if (at.commit) args.push(at.commit);
+    else args.push('--untracked');
+    args.push('--');
+    if (path) args.push(path);
+    const out = (await this.git(args, at.dir, [0, 1])).toString('utf8');
+    const matches: FilesSearch['matches'] = [];
+    const lead = at.commit ? `${at.commit}:` : '';
+    let truncated = names.length > FILES_SEARCH_MAX;
+    for (const raw of out.split('\n')) {
+      if (!raw) continue;
+      const line = lead && raw.startsWith(lead) ? raw.slice(lead.length) : raw;
+      const m = /^(.+?):(\d+):(.*)$/.exec(line);
+      if (!m) continue;
+      if (matches.length >= FILES_SEARCH_MAX) {
+        truncated = true;
+        break;
+      }
+      const text = m[3]!.trim();
+      matches.push({ path: m[1]!, line: Number(m[2]), text: text.length > 300 ? `${text.slice(0, 300)}…` : text });
+    }
+    return { names: names.slice(0, FILES_SEARCH_MAX), matches, truncated };
+  }
+
+  private async diff(at: Located, baseRef: string | null): Promise<FilesDiff> {
+    let base: string;
+    let range: string[];
+    let head: string;
+    if (at.commit) {
+      const ref = baseRef ?? 'HEAD';
+      const b = await this.git(['merge-base', '--end-of-options', ref, at.commit], at.dir).catch(() => {
+        throw new FilesError('not_found', `unknown base ${ref}`);
+      });
+      base = b.toString().trim();
+      head = at.commit;
+      range = [base, at.commit];
+    } else {
+      const resolved = baseRef
+        ? await this.git(['rev-parse', '--verify', '--end-of-options', `${baseRef}^{commit}`], at.dir).catch(() => null)
+        : null;
+      base =
+        resolved?.toString().trim() ??
+        at.sessionBase ??
+        (await this.git(['rev-parse', 'HEAD'], at.dir)).toString().trim();
+      head = 'worktree';
+      range = [base];
+    }
+    const names = nulSplit(await this.git(['diff', '--name-status', '-z', '--no-renames', ...range, '--'], at.dir));
+    const numstat = nulSplit(await this.git(['diff', '--numstat', '-z', '--no-renames', ...range, '--'], at.dir));
+    const counts = new Map<string, [number | null, number | null]>();
+    for (const rec of numstat) {
+      const m = /^(-|\d+)\t(-|\d+)\t(.*)$/s.exec(rec);
+      if (m) counts.set(m[3]!, [m[1] === '-' ? null : Number(m[1]), m[2] === '-' ? null : Number(m[2])]);
+    }
+    const files: FilesDiff['files'] = [];
+    for (let i = 0; i + 1 < names.length; i += 2) {
+      const s = names[i]!.charAt(0);
+      const p = names[i + 1]!;
+      const [additions, deletions] = counts.get(p) ?? [null, null];
+      files.push({ path: p, status: s === 'A' || s === 'D' ? s : 'M', additions, deletions });
+    }
+    if (!at.commit) {
+      for (const p of nulSplit(await this.git(['ls-files', '-z', '--others', '--exclude-standard'], at.dir))) {
+        files.push({ path: p, status: '?', additions: null, deletions: null });
+      }
+    }
+    let patch = (await this.git(['diff', '--no-color', '--no-renames', ...range, '--'], at.dir)).toString('utf8');
+    let truncated = files.length > FILES_DIFF_MAX_FILES;
+    if (Buffer.byteLength(patch) > FILES_PATCH_MAX_BYTES) {
+      patch = Buffer.from(patch).subarray(0, FILES_PATCH_MAX_BYTES).toString('utf8');
+      truncated = true;
+    }
+    return { base, head, files: files.slice(0, FILES_DIFF_MAX_FILES), patch, truncated };
+  }
+}
+
+function cap<T>(entries: T[], max: number): { entries: T[]; truncated: boolean } {
+  return { entries: entries.slice(0, max), truncated: entries.length > max };
+}
+
+function formatBytes(n: number): string {
+  return n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`;
+}

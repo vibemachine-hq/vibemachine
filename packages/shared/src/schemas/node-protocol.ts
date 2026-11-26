@@ -20,6 +20,7 @@
 import { z } from 'zod';
 import { LINE_CONTROL_CHARS, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
 import { NodeInventory } from './inventory.js';
+import { FilesRequest } from './files.js';
 import { Node, NodeHeartbeat } from './node.js';
 import { named } from './registry.js';
 import { RunControlAction } from './run.js';
@@ -560,6 +561,14 @@ export const NodeRunControlMessage = z.object({
 });
 export type NodeRunControlMessage = z.infer<typeof NodeRunControlMessage>;
 
+/** Master → node (protocol 13, task 167): a read-only file browser request, answered by `command.result`. */
+export const NodeFilesMessage = z.object({
+  type: z.literal('files'),
+  request_id: z.string().min(1).max(64),
+  request: FilesRequest,
+});
+export type NodeFilesMessage = z.infer<typeof NodeFilesMessage>;
+
 /** Master → node (protocol 12, task 316): a steer message into the running session; `by` names who sent it. */
 export const NodeRunSteerMessage = z.object({
   type: z.literal('run.steer'),
@@ -748,6 +757,7 @@ export const NodeErrorMessage = z.object({ type: z.literal('error'), code: z.str
 export const NodeRunAckMessage = z.object({ type: z.literal('run.ack'), run_id: Ulid, seq: z.int().min(0) });
 /** Master → node. */
 export const MasterToNodeMessage = z.discriminatedUnion('type', [
+  NodeFilesMessage,
   NodeWelcomeMessage,
   NodeErrorMessage,
   NodeRunAckMessage,

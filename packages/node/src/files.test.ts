@@ -1,0 +1,146 @@
+// Node file browser (task 167): tree/read/search/diff at a ref of the mirror and in a live worktree.
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { FilesDiff, FilesRead, FilesRequest, FilesSearch, FilesTree } from '@vibem/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { FileBrowser, sniff } from './files.js';
+
+let root: string;
+let src: string;
+let ws: string;
+const SESSION = '01M8000000000000000000RUN1';
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+let mainSha = '';
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' })
+    .toString()
+    .trim();
+
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'vibem-files-'));
+  src = join(root, 'src-repo');
+  mkdirSync(join(src, 'src'), { recursive: true });
+  writeFileSync(join(src, 'README.md'), '# Shop\nCart totals include tax.\n');
+  writeFileSync(join(src, 'src', 'cart.ts'), 'export function computeTotals() {\n  return 1;\n}\n');
+  writeFileSync(join(src, 'logo.png'), PNG);
+  writeFileSync(join(src, 'big.bin'), Buffer.alloc(3 * 1024 * 1024, 1));
+  git(src, 'init', '-q', '-b', 'main');
+  git(src, 'add', '-A');
+  git(src, 'commit', '-q', '-m', 'init');
+  mainSha = git(src, 'rev-parse', 'HEAD');
+  git(src, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(src, 'src', 'cart.ts'), 'export function computeTotals() {\n  return 2; // tax\n}\n');
+  writeFileSync(join(src, 'NEW.md'), 'new file\n');
+  git(src, 'add', '-A');
+  git(src, 'commit', '-q', '-m', 'feature');
+  git(src, 'checkout', '-q', 'main');
+  // Mirror and a session worktree as the workspace manager lays them out.
+  mkdirSync(join(root, 'nodews', 'shop', 'mirrors'), { recursive: true });
+  git(root, 'clone', '-q', '--bare', src, join(root, 'nodews', 'shop', 'mirrors', 'app.git'));
+  const session = join(root, 'nodews', 'shop', 'sessions', SESSION);
+  mkdirSync(session, { recursive: true });
+  ws = join(session, 'ws');
+  git(root, 'clone', '-q', src, ws);
+  writeFileSync(join(session, 'state.json'), JSON.stringify({ branch: 'b', repos: [{ name: 'app', base: mainSha }] }));
+  // Uncommitted changes in the live worktree: a modified file, a new untracked one, a symlink out of the repo.
+  writeFileSync(join(ws, 'README.md'), '# Shop\nCart totals include tax.\nUNCOMMITTED line\n');
+  writeFileSync(join(ws, 'notes.txt'), 'scratch tax notes\n');
+  writeFileSync(join(root, 'secret.txt'), 'node secret');
+  symlinkSync(join(root, 'secret.txt'), join(ws, 'leak.txt'));
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+const browser = () => new FileBrowser(join(root, 'nodews'));
+const ref = (over: Partial<FilesRequest>): FilesRequest => ({
+  op: 'tree',
+  project_slug: 'shop',
+  repo: { name: 'app', path: '.' },
+  source: { ref: 'main' },
+  ...over,
+});
+const live = (over: Partial<FilesRequest>): FilesRequest => ref({ source: { session: SESSION }, ...over });
+
+describe('FileBrowser at a ref (mirror)', () => {
+  it('tree lists files and dirs with sizes; a path narrows it', async () => {
+    const t = (await browser().handle(ref({}))) as FilesTree;
+    expect(t.commit).toBe(mainSha);
+    expect(t.entries).toContainEqual({ path: 'src', type: 'dir', size: null });
+    expect(t.entries).toContainEqual({ path: 'src/cart.ts', type: 'file', size: 48 });
+    const sub = (await browser().handle(ref({ path: 'src' }))) as FilesTree;
+    expect(sub.entries.map((e) => e.path)).toEqual(['src/cart.ts']);
+    const feature = (await browser().handle(ref({ source: { ref: 'feature' } }))) as FilesTree;
+    expect(feature.entries.map((e) => e.path)).toContain('NEW.md');
+  });
+
+  it('read: text as utf8, images as base64 with their mime, big files only a download hint', async () => {
+    const md = (await browser().handle(ref({ op: 'read', path: 'README.md' }))) as FilesRead;
+    expect(md).toMatchObject({ mime: 'text/markdown', encoding: 'utf8', too_large: false });
+    expect(md.content).toContain('Cart totals');
+    const png = (await browser().handle(ref({ op: 'read', path: 'logo.png' }))) as FilesRead;
+    expect(png).toMatchObject({ mime: 'image/png', encoding: 'base64', content: PNG.toString('base64') });
+    const big = (await browser().handle(ref({ op: 'read', path: 'big.bin' }))) as FilesRead;
+    expect(big).toMatchObject({ too_large: true, content: null, encoding: null });
+    expect(big.hint).toMatch(/download it instead/);
+    await expect(browser().handle(ref({ op: 'read', path: 'nope.txt' }))).rejects.toMatchObject({ code: 'not_found' });
+    await expect(browser().handle(ref({ source: { ref: 'no-such-branch' } }))).rejects.toMatchObject({
+      code: 'not_found',
+    });
+  });
+
+  it('search finds names and content; diff vs a base matches git', async () => {
+    const s = (await browser().handle(ref({ op: 'search', query: 'TAX', source: { ref: 'feature' } }))) as FilesSearch;
+    expect(s.matches).toEqual([
+      { path: 'README.md', line: 2, text: 'Cart totals include tax.' },
+      { path: 'src/cart.ts', line: 2, text: 'return 2; // tax' },
+    ]);
+    const names = (await browser().handle(ref({ op: 'search', query: 'cart' }))) as FilesSearch;
+    expect(names.names).toEqual(['src/cart.ts']);
+    const d = (await browser().handle(ref({ op: 'diff', source: { ref: 'feature' }, base: 'main' }))) as FilesDiff;
+    expect(d.base).toBe(mainSha);
+    expect(d.files).toEqual([
+      { path: 'NEW.md', status: 'A', additions: 1, deletions: 0 },
+      { path: 'src/cart.ts', status: 'M', additions: 1, deletions: 1 },
+    ]);
+    expect(d.patch).toContain('+  return 2; // tax');
+  });
+});
+
+describe('FileBrowser in a live worktree', () => {
+  it('shows uncommitted and untracked files with their status; reads the working copy', async () => {
+    const t = (await browser().handle(live({}))) as FilesTree;
+    expect(t.entries.find((e) => e.path === 'README.md')?.status).toBe('M');
+    expect(t.entries.find((e) => e.path === 'notes.txt')?.status).toBe('?');
+    const md = (await browser().handle(live({ op: 'read', path: 'README.md' }))) as FilesRead;
+    expect(md.content).toContain('UNCOMMITTED line');
+    const s = (await browser().handle(live({ op: 'search', query: 'tax notes' }))) as FilesSearch;
+    expect(s.matches).toEqual([{ path: 'notes.txt', line: 1, text: 'scratch tax notes' }]);
+  });
+
+  it('diff vs the session base includes uncommitted and untracked changes', async () => {
+    const d = (await browser().handle(live({ op: 'diff' }))) as FilesDiff;
+    expect(d).toMatchObject({ base: mainSha, head: 'worktree' });
+    expect(d.files).toContainEqual({ path: 'README.md', status: 'M', additions: 1, deletions: 0 });
+    expect(d.files).toContainEqual({ path: 'notes.txt', status: '?', additions: null, deletions: null });
+    expect(d.patch).toContain('+UNCOMMITTED line');
+  });
+
+  it('never reads outside the repo (symlinks), refuses bad names, reports a gone worktree', async () => {
+    await expect(browser().handle(live({ op: 'read', path: 'leak.txt' }))).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(browser().handle(ref({ project_slug: '../x' }))).rejects.toMatchObject({ code: 'invalid' });
+    await expect(browser().handle(ref({ source: { session: '01M8000000000000000000GONE' } }))).rejects.toMatchObject({
+      code: 'not_found',
+    });
+  });
+});
+
+describe('sniff', () => {
+  it('text vs binary by content, mime by extension', () => {
+    expect(sniff('a.ts', Buffer.from('const a = 1;'))).toEqual({ mime: 'text/typescript', text: true });
+    expect(sniff('a', Buffer.from([0, 1, 2]))).toEqual({ mime: 'application/octet-stream', text: false });
+    expect(sniff('x.svg', Buffer.from('<svg/>'))).toEqual({ mime: 'image/svg+xml', text: true });
+    expect(sniff('x.txt', Buffer.from([0xff, 0xfe, 0x41]))).toEqual({ mime: 'application/octet-stream', text: false });
+  });
+});

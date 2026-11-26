@@ -10,6 +10,7 @@ import { DockerRunControl, type RunControl } from './docker/run-control.js';
 import { RunExecutor, type RunExecutorOptions } from './runs.js';
 import { hostGit, WorkspaceManager } from './workspace.js';
 import { WorktreeContext } from './context.js';
+import { FileBrowser } from './files.js';
 import type { NodeAgentOptions } from './agent.js';
 import { containerLogFollower, dockerActions, type DockerActionHandler } from './docker/actions.js';
 import { DockerEngine } from './docker/engine.js';
@@ -64,6 +65,7 @@ export type NodeCapabilityOptions = Required<
     | 'mcpCheck'
     | 'mcpInstall'
     | 'runMonitor'
+    | 'files'
     | 'accountLogin'
     | 'allowInsecureSecrets'
   >
@@ -87,6 +89,7 @@ export const NODE_CAPABILITIES = [
   'mcpCheck',
   'mcpInstall',
   'runMonitor',
+  'files',
   'accountLogin',
   'tools',
   'allowInsecureSecrets',
@@ -134,6 +137,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
   const engine = (timeoutMs: number) => new DockerEngine({ timeoutMs });
   const inventoryEngine = input.inventory ? undefined : engine(10_000);
   const monitor = new RunMonitor(input.monitorEngine ?? engine(15_000));
+  const fileBrowser = new FileBrowser(input.dataDir.path('workspaces'));
   const runControl =
     input.runControl ??
     (input.runtime === undefined || input.runtime instanceof DockerRuntime
@@ -240,6 +244,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         return r;
       }),
     runMonitor: (runId) => monitor.snapshot(runId),
+    files: (request) => fileBrowser.handle(request),
     runs,
     tools,
     packages: {
