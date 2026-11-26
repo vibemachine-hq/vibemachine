@@ -2,7 +2,7 @@
  * Runs of a project (task 66): list filters as URL params, the list query, and small run helpers shared by the runs
  * list and the run page (short label, duration, which actions a run allows).
  */
-import type { Run } from '@vibem/shared';
+import type { Run, RunMonitor } from '@vibem/shared';
 
 /** Status groups of the list's segmented filter; `statuses` is the `filter[status]` any-of value. */
 export const STATUS_GROUPS = [
@@ -82,4 +82,67 @@ export function canStop(run: Pick<Run, 'status'>): boolean {
 /** Steering is a live message into a running Claude session (Codex exec takes no live input, API 409). */
 export function canSteer(run: Pick<Run, 'status' | 'provider'>): boolean {
   return run.status === 'running' && run.provider === 'claude';
+}
+
+// ── Live monitor (task 185, SPEC §17.29) ─────────────────────────────────────
+
+export type MonitorProcess = RunMonitor['processes'][number];
+
+/**
+ * Processes as a tree in display order: each with its depth (children under their parent, by pid). Processes whose
+ * parent is not in the list are roots (the container's init, re-parented background jobs).
+ */
+export function processTree(list: readonly MonitorProcess[]): { p: MonitorProcess; depth: number }[] {
+  const pids = new Set(list.map((p) => p.pid));
+  const kids = new Map<number, MonitorProcess[]>();
+  const roots: MonitorProcess[] = [];
+  for (const p of list) {
+    if (p.ppid !== p.pid && pids.has(p.ppid)) {
+      const k = kids.get(p.ppid) ?? [];
+      k.push(p);
+      kids.set(p.ppid, k);
+    } else roots.push(p);
+  }
+  const out: { p: MonitorProcess; depth: number }[] = [];
+  const seen = new Set<number>();
+  const walk = (p: MonitorProcess, depth: number) => {
+    if (seen.has(p.pid)) return; // a pid cycle in a bad snapshot must not loop
+    seen.add(p.pid);
+    out.push({ p, depth });
+    for (const c of (kids.get(p.pid) ?? []).sort((a, b) => a.pid - b.pid)) walk(c, depth + 1);
+  };
+  for (const r of roots.sort((a, b) => a.pid - b.pid)) walk(r, 0);
+  // Anything left (only reachable through a cycle) is listed flat.
+  for (const p of list) if (!seen.has(p.pid)) out.push({ p, depth: 0 });
+  return out;
+}
+
+/** `1h 05m` / `12m` / `40s` for a process age. */
+export function elapsed(s: number): string {
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+/** The run's time limit in minutes: a manual one (control) first, else the mode's config value. */
+export function timeLimit(run: Pick<Run, 'control'>, configMinutes: number | null | undefined): number | null {
+  return run.control?.max_run_minutes ?? configMinutes ?? null;
+}
+
+/**
+ * Next time limit for "+30 min" / "−30 min": never below the minutes already run + 5 (a shorter limit would stop the
+ * run at once — that is what Stop is for), at least 1.
+ */
+export function nextTimeLimit(current: number | null, delta: number, ranMinutes: number): number {
+  const base = current ?? Math.ceil(ranMinutes) + 30;
+  return Math.max(1, Math.ceil(ranMinutes) + 5, base + delta);
+}
+
+/** Current CPU/memory limits: manual ones first, else the limits the run started with. */
+export function runLimits(run: Pick<Run, 'control' | 'resources'>): { cpus: number | null; memory_mb: number | null } {
+  return {
+    cpus: run.control?.cpus ?? run.resources?.limits.cpus ?? null,
+    memory_mb: run.control?.memory_mb ?? run.resources?.limits.memory_mb ?? null,
+  };
 }

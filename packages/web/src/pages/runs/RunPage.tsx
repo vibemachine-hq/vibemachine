@@ -1,8 +1,8 @@
 /**
  * Run page (tasks 65, 66): `/projects/:slug/runs/:id` — run header (mode, status, provider/model, node · account,
  * times, usage), Stop (graceful) / Kill for live runs, run tabs Transcript · Details (tasks, commits, branches, usage
- * breakdown, version stamps) and a Steer input for running Claude sessions. The live monitor panel (control bar,
- * processes, ports) is task 185.
+ * breakdown, version stamps) and a Steer input for running Claude sessions; tab Live (task 185, `RunLive.tsx`) for
+ * active runs: control bar, processes, ports, child containers.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Project, Run, Task } from '@vibem/shared';
@@ -16,15 +16,17 @@ import { Card, CardHeader, EmptyState, ModePill, Note, StatusPill } from '../../
 import { taskKey } from '../board/model.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { canSteer, canStop, LIVE_STATUSES, runDuration, shortRun } from './model.js';
+import { RunLive } from './RunLive.js';
 import { useRunNames } from './RunsPage.js';
 
 export const runKey = (id: string) => ['runs', 'one', id] as const;
 
-type RunTab = 'transcript' | 'details';
+type RunTab = 'transcript' | 'live' | 'details';
 
 export function RunPage({ project, runId }: { project: Project; runId: string }) {
   const [params, setParams] = useSearchParams();
-  const tab: RunTab = params.get('tab') === 'details' ? 'details' : 'transcript';
+  const raw = params.get('tab');
+  const tab: RunTab = raw === 'details' || raw === 'live' ? raw : 'transcript';
   const q = useQuery({
     queryKey: runKey(runId),
     queryFn: async () => (await api.ops.getRun({ params: { id: runId } })) as Run,
@@ -94,12 +96,14 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
         <Segmented<RunTab>
           label="Run view"
           value={tab}
-          options={['transcript', 'details']}
-          labels={{ transcript: 'Transcript', details: 'Details' }}
+          options={live ? ['transcript', 'live', 'details'] : ['transcript', 'details']}
+          labels={{ transcript: 'Transcript', live: 'Live', details: 'Details' }}
           onChange={setTab}
         />
       </div>
-      {tab === 'transcript' ? (
+      {tab === 'live' ? (
+        <RunLive run={run} project={project} steer={canSteer(run) ? <SteerBox run={run} /> : null} />
+      ) : tab === 'transcript' ? (
         <>
           <RunTranscript key={run.id} runId={run.id} live={live} />
           {canSteer(run) ? <SteerBox run={run} /> : null}
