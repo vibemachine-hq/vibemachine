@@ -5,6 +5,6 @@ turns:
   - steps:
       - text: Filing follow-ups.
       - shell: 'for i in 1 2 3 4 5 6 7 8; do vibem task add "Follow-up $i" || echo "refused $i"; done'
-      - delay: 20000
+      - delay: 3000
       - text: Still here.
     usage: { input: 500, output: 100, cost_usd: 0.01 }
