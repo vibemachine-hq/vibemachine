@@ -205,3 +205,53 @@ export const KnownHost = named(
   }),
 );
 export type KnownHost = z.infer<typeof KnownHost>;
+
+/** The master's git provider (SPEC §17.33, task 324): what hosts new project repos and which features work. */
+export const GitProviderInfo = named(
+  'GitProviderInfo',
+  z.object({
+    /** `builtin`, `gitea`, `none`, or a plugin's name. */
+    kind: z.string(),
+    ok: z.boolean(),
+    url: z.string().nullable(),
+    owner: z.string().nullable(),
+    version: z.string().nullable(),
+    error: z.string().nullable(),
+    capabilities: z.object({
+      /** Creates the repos of new projects. */
+      repos: z.boolean(),
+      /** Repo-scoped tokens per run. */
+      scoped_tokens: z.boolean(),
+      pull_requests: z.boolean(),
+      branch_protection: z.boolean(),
+      /** Server-side merges of run branches. */
+      merge: z.boolean(),
+      /** Push events without polling (webhooks / own hooks). */
+      push_events: z.boolean(),
+    }),
+    /** Generic remotes are polled every this many minutes (0 = off). */
+    poll_minutes: z.number(),
+  }),
+);
+export type GitProviderInfo = z.infer<typeof GitProviderInfo>;
+
+/** `POST /git/test`: can the master reach this remote (with this vault credential)? */
+export const GitRemoteTest = z.object({
+  remote: RepoRemote,
+  credential: SecretRef.nullable().optional(),
+});
+export type GitRemoteTest = z.input<typeof GitRemoteTest>;
+
+export const GitRemoteTestResult = named(
+  'GitRemoteTestResult',
+  z.object({
+    ok: z.boolean(),
+    /** Branch names the remote lists (first 50), on success. */
+    branches: z.array(z.string()),
+    /** Total branch count. */
+    heads: z.int().min(0),
+    /** git's message when it failed (never contains the credential). */
+    error: z.string().nullable(),
+  }),
+);
+export type GitRemoteTestResult = z.infer<typeof GitRemoteTestResult>;

@@ -39,6 +39,7 @@ import {
 import { detectMasterIp, PreviewHost, type DnsResolver } from './preview/host.js';
 import { ArtifactService, LocalArtifactStore } from './artifacts/index.js';
 import { registerRepoRoutes } from './api/repos.js';
+import { registerGitRoutes } from './api/git.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { AccountService } from './accounts/index.js';
@@ -97,6 +98,7 @@ import {
   parseCredential,
   reconcileBranchProtection,
   RemotePoller,
+  type LsRemote,
   remoteCredentialsEnv,
   type GitProvider,
 } from './git/index.js';
@@ -181,6 +183,8 @@ export interface AppDeps {
   scheduler?: boolean;
   /** Directory of the built web UI served outside `/api/` (task 60); `server.ts` finds it, none in tests. */
   webRoot?: string | null;
+  /** `git ls-remote` of generic remotes (poller, `POST /git/test`); a fake in tests (task 324). */
+  lsRemote?: LsRemote;
 }
 
 declare module 'fastify' {
@@ -234,6 +238,7 @@ export async function buildApp({
   previewResolver,
   scheduler: schedulerEnabled = false,
   webRoot = null,
+  lsRemote,
   redactor = vault?.redactor ?? new Redactor(),
 }: AppDeps): Promise<FastifyInstance> {
   const startedAt = now();
@@ -891,6 +896,7 @@ export async function buildApp({
       repos: db.repos,
       vault: secretVault,
       ...(bus ? { events: bus } : {}),
+      ...(lsRemote ? { lsRemote } : {}),
       now,
       log: (msg, data) => app.log.warn(data ?? {}, msg),
     });
@@ -993,6 +999,12 @@ export async function buildApp({
           repos: db.repos,
           ...(deployKeys ? { deployKeys } : {}),
           ...(knownHosts ? { knownHosts } : {}),
+        });
+        registerGitRoutes(api, { repos: db.repos }, {
+          git: gitProvider,
+          repos: db.repos,
+          ...(secretVault ? { vault: secretVault } : {}),
+          ...(lsRemote ? { lsRemote } : {}),
         });
         if (configService) registerConfigRoutes(api, { repos: db.repos }, configService);
       }

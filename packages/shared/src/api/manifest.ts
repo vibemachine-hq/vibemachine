@@ -39,6 +39,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   listKnownHosts: { operationId: 'listKnownHosts', method: 'GET', path: '/known-hosts', body: false },
   acceptKnownHost: { operationId: 'acceptKnownHost', method: 'POST', path: '/known-hosts/:host/accept', body: false },
   deleteKnownHost: { operationId: 'deleteKnownHost', method: 'DELETE', path: '/known-hosts/:host', body: false },
+  getGitProvider: { operationId: 'getGitProvider', method: 'GET', path: '/git/provider', body: false },
+  testGitRemote: { operationId: 'testGitRemote', method: 'POST', path: '/git/test', body: true },
   listTasks: { operationId: 'listTasks', method: 'GET', path: '/projects/:id/tasks', body: false },
   getNextTask: { operationId: 'getNextTask', method: 'GET', path: '/projects/:id/tasks/next', body: false },
   createTask: { operationId: 'createTask', method: 'POST', path: '/projects/:id/tasks', body: true },

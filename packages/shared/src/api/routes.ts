@@ -76,7 +76,16 @@ import {
   ProjectContainers,
 } from '../schemas/inventory.js';
 import { Project, ProjectCreate, ProjectPatch } from '../schemas/project.js';
-import { DeployKey, KnownHost, Repo, RepoCreate, RepoPatch } from '../schemas/repo.js';
+import {
+  DeployKey,
+  GitProviderInfo,
+  GitRemoteTest,
+  GitRemoteTestResult,
+  KnownHost,
+  Repo,
+  RepoCreate,
+  RepoPatch,
+} from '../schemas/repo.js';
 import {
   Run,
   RunListQuery,
@@ -435,6 +444,24 @@ export const routes = defineRoutes({
     scopes: [O],
     params: z.object({ host: described(NonEmptyString, 'known_hosts pattern: host or [host]:port (URL-encoded)') }),
     response: OkResponse,
+  },
+
+  getGitProvider: {
+    method: 'GET',
+    path: '/git/provider',
+    summary: "The master's git provider: kind, reachability and capability flags (task 324)",
+    tags: ['repos'],
+    scopes: [O, C],
+    response: GitProviderInfo,
+  },
+  testGitRemote: {
+    method: 'POST',
+    path: '/git/test',
+    summary: 'Test an http(s) remote from the master: git ls-remote with an optional vault credential (task 324)',
+    tags: ['repos'],
+    scopes: [O],
+    body: GitRemoteTest,
+    response: GitRemoteTestResult,
   },
 
   // ── Tasks ─────────────────────────────────────────────────────────────────
