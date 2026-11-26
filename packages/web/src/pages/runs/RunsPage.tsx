@@ -58,9 +58,12 @@ export function useRunNames(): RunNames {
     new Map((list ?? []).map((x) => [x.id, x.name]));
   const n = byId<Node>(nodes.data);
   const a = byId<Account>(accounts.data);
+  // While a list loads the name is "…"; an id missing from a loaded list (deleted) shows its tail.
+  const name = (map: Map<string, string>, loading: boolean, id: string | null) =>
+    id ? (map.get(id) ?? (loading ? '…' : id.slice(-6).toLowerCase())) : '–';
   return {
-    node: (id) => (id ? (n.get(id) ?? id.slice(-6).toLowerCase()) : '–'),
-    account: (id) => (id ? (a.get(id) ?? id.slice(-6).toLowerCase()) : '–'),
+    node: (id) => name(n, nodes.isPending, id),
+    account: (id) => name(a, accounts.isPending, id),
   };
 }
 
@@ -107,7 +110,9 @@ export function RunsPage({ project }: { project: Project }) {
           ))}
         </select>
         <span className="ml-auto font-mono text-[12px] text-tx3">
-          {q.data ? `${runs.length}${q.hasNextPage ? '+' : ''} runs` : ''}
+          {q.data
+            ? `${runs.length}${q.hasNextPage ? '+' : ''} run${runs.length === 1 && !q.hasNextPage ? '' : 's'}`
+            : ''}
         </span>
       </div>
 
