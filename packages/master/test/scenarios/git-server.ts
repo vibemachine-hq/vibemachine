@@ -23,7 +23,7 @@ export const git = (cwd: string, ...args: string[]): string =>
  * Serves `<root>/<name>.git` at `http://127.0.0.1:<port>/<name>.git` (read + push, no auth) on a free test port
  * (retried when another worker takes it first).
  */
-export async function serveGit(root: string): Promise<{ url: string; close: () => Promise<void> }> {
+export async function serveGit(root: string, host = '127.0.0.1'): Promise<{ url: string; close: () => Promise<void> }> {
   const backend = join(git(root, '--exec-path'), 'git-http-backend');
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
@@ -72,14 +72,14 @@ export async function serveGit(root: string): Promise<{ url: string; close: () =
     (p) =>
       new Promise<void>((resolve, reject) => {
         server.once('error', reject);
-        server.listen(p, '127.0.0.1', () => {
+        server.listen(p, host, () => {
           server.off('error', reject);
           resolve();
         });
       }),
   );
   return {
-    url: `http://127.0.0.1:${port}`,
+    url: `http://${host}:${port}`,
     close: () => new Promise<void>((r) => server.close(() => r())),
   };
 }

@@ -8,8 +8,8 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { NodeDataDir, WorkspaceManager } from '@vibem/node';
-import type { InboxItem, Project, Run, RuntimeSpec, Task } from '@vibem/shared';
+import { DockerRuntime, NodeDataDir, WorkspaceManager } from '@vibem/node';
+import type { InboxItem, Project, Run, Runtime, RuntimeSpec, Task } from '@vibem/shared';
 import { buildApp } from '../../src/app.js';
 import { TokenService } from '../../src/auth/tokens.js';
 import { createMasterDatabase, type MasterDatabase } from '../../src/db/index.js';
@@ -56,6 +56,13 @@ export interface WorldOptions {
   files?: Record<string, string>;
   /** Accounts to create: claude needs the vault secret, codex is a node login on the local node. */
   providers?: ('claude' | 'codex')[];
+  /**
+   * Real provider in real Docker (opt-in e2e, task 56): sessions run in `image` with the provider's real CLI and the
+   * owner's node login, both taken from the host node data dir `hostData` (the tool hard-linked, the login dir
+   * symlinked — never copied: a second copy of a refresh token burns it). Master and git server listen on `host`
+   * (the docker0 gateway, reachable from run containers, not from the LAN).
+   */
+  real?: { provider: 'codex'; model: string; image: string; host: string; hostData: string; account: string };
 }
 
 export interface World {
@@ -64,7 +71,7 @@ export interface World {
   project: Project;
   owner: string;
   node: LocalNode;
-  runtime: ProcessRuntime;
+  runtime: Runtime;
   provider: BareGitProvider;
   bare: string;
   scheduler: Scheduler;
@@ -101,7 +108,8 @@ export interface World {
 }
 
 export async function createWorld(opts: WorldOptions = {}): Promise<World> {
-  const tmp = await mkdtemp(join(tmpdir(), 'vibem-scn-'));
+  // Real mode hard-links the host's tool into the data dir: same filesystem (the NVMe), not the /tmp tmpfs.
+  const tmp = await mkdtemp(join(opts.real ? '/var/tmp' : tmpdir(), 'vibem-scn-'));
   const cleanups: (() => Promise<void> | void)[] = [() => rm(tmp, { recursive: true, force: true })];
   const close = async () => {
     for (const c of cleanups.splice(0).reverse()) await c();
@@ -126,14 +134,26 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     git(seed, 'add', '-A');
     git(seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'seed');
     git(seed, 'push', '--quiet', bare, 'main');
-    const gitServer = await serveGit(remotes);
+    const host = opts.real?.host ?? '127.0.0.1';
+    const gitServer = await serveGit(remotes, host);
     cleanups.push(() => gitServer.close());
     const provider = new BareGitProvider(remotes);
 
     // Node data dir: mock claude + codex as tool version `mock`, the vibem CLI bundle.
     const dataDir = new NodeDataDir(join(tmp, 'node'), { homes: [join(tmp, 'home')] });
     await dataDir.init();
-    for (const tool of ['claude', 'codex']) {
+    const real = opts.real;
+    if (real) {
+      // The real CLI (no secrets: hard links of the host's installed versions) and the owner's login (a symlink).
+      await rm(join(dataDir.path('tools'), real.provider), { recursive: true, force: true });
+      execFileSync('cp', [
+        '-al',
+        join(real.hostData, 'tools', real.provider),
+        join(dataDir.path('tools'), real.provider),
+      ]);
+      await symlink(join(real.hostData, 'accounts', real.account), join(dataDir.root, 'accounts', real.account));
+    }
+    for (const tool of real ? [] : ['claude', 'codex']) {
       const dir = join(dataDir.path('tools'), tool, 'mock');
       await mkdir(dir, { recursive: true });
       execFileSync('node', [KIT, dir, tool]);
@@ -141,7 +161,7 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     }
     // (Fake) node logins `accounts/<name>/<provider>/`: heartbeats keep the accounts' `nodes[]` in sync with these
     // credential files (cached for minutes, so they must exist before the node starts).
-    for (const p of opts.providers ?? ['codex']) {
+    for (const p of real ? [] : (opts.providers ?? ['codex'])) {
       const creds = join(dataDir.root, 'accounts', `${p}-mock`, p);
       mkdirSync(creds, { recursive: true, mode: 0o700 });
       writeFileSync(join(creds, p === 'claude' ? '.credentials.json' : 'auth.json'), '{"mock":true}\n', {
@@ -153,7 +173,7 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     const world = {} as World;
     world.queue = [];
     world.byMode = { dev: 'happy', test: 'happy', merge: 'happy' };
-    const runtime = new ProcessRuntime({
+    const processRuntime = new ProcessRuntime({
       root: join(tmp, 'proc'),
       envFor: async (spec: RuntimeSpec) => {
         world.onSessionStart?.(spec);
@@ -165,13 +185,16 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
         };
       },
     });
-    cleanups.push(() => runtime.killAll());
+    const runtime: Runtime = real
+      ? new DockerRuntime({ defaultLimits: { memoryMb: 1024, cpus: 1, pids: 256 } })
+      : processRuntime;
+    cleanups.push(() => processRuntime.killAll());
 
     // Real clock: run times come from the node's reports, and progress detection compares them with event times.
     const db = createMasterDatabase({ path: ':memory:' });
     const tokens = new TokenService({ repos: db.repos });
     const app = await buildApp({
-      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      env: loadEnv({ VIBEM_ROLE: 'master', ...(real ? { VIBEM_NODE_SECRETS_INSECURE: '1' } : {}) }),
       logger: createLogger({ level: 'silent', redactor: new Redactor() }),
       db,
       tokens,
@@ -184,12 +207,12 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
       db.repos.config.put({ ...data, cluster: { ...data.cluster, scheduler: on ? 'on' : 'off' } } as never);
     };
     schedulerSwitch(false);
-    const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
+    const port = await listenOnTestPort((p) => app.listen({ port: p, host }));
     cleanups.push(async () => {
       await app.close();
       db.close();
     });
-    const url = `http://127.0.0.1:${port}`;
+    const url = `http://${host}:${port}`;
     const nodeLog: string[] = [];
     const node = startLocalNode({
       log: (msg: string) => nodeLog.push(msg),
@@ -197,7 +220,8 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
       url,
       name: 'local',
       dataDir,
-      env: { VIBEM_RUN_IMAGE: 'process' },
+      // Real mode: the master is on the docker0 gateway (host-local, not loopback), so secrets go over plain HTTP there.
+      env: real ? { VIBEM_RUN_IMAGE: real.image, VIBEM_NODE_SECRETS_INSECURE: '1' } : { VIBEM_RUN_IMAGE: 'process' },
       spoolDir: join(tmp, 'spool'),
       runtime,
       workspace: new WorkspaceManager(join(tmp, 'workspaces'), undefined, { protocols: ['http', 'file'] }),
@@ -228,11 +252,13 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
 
     // Sample project: codex dev/test/merge on the mock, small resources, no network restrictions to enforce.
     const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
-    const profile = { provider: 'codex', model: 'mock', effort: 'low', max_run_minutes: 2 };
+    const profile = real
+      ? { provider: real.provider, model: real.model, effort: 'low', max_run_minutes: 8 }
+      : { provider: 'codex', model: 'mock', effort: 'low', max_run_minutes: 2 };
     db.repos.projects.update(project.id, {
       config_overrides: {
         modes: { dev: profile, test: profile, merge: profile },
-        resources: { mem_limit_mb: 512, cpus: 1, pids: 128 },
+        resources: real ? { mem_limit_mb: 1024, cpus: 1, pids: 256 } : { mem_limit_mb: 512, cpus: 1, pids: 128 },
         // No MCP servers: their node installs need Docker.
         mcp: { dev: [], test: [], merge: [] },
         ...opts.config,
@@ -244,8 +270,11 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
       role: 'workspace',
       remote: `${gitServer.url}/demo.git`,
     } as never);
-    for (const p of opts.providers ?? ['codex']) {
-      const acc = db.repos.accounts.create({ provider: p, name: `${p}-mock`, kind: 'subscription' });
+    const accounts = real
+      ? [{ provider: real.provider, name: real.account }]
+      : (opts.providers ?? ['codex']).map((p) => ({ provider: p, name: `${p}-mock` }));
+    for (const a of accounts) {
+      const acc = db.repos.accounts.create({ ...a, kind: 'subscription' });
       db.repos.accounts.update(acc.id, { nodes: [node.node.id] });
     }
     const owner = tokens.create({ scope: 'owner' }).secret;
@@ -262,7 +291,7 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
       const text = await res.text();
       return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
     };
-    const waitEnded = async (id: string, ms = 60_000) => {
+    const waitEnded = async (id: string, ms = real ? 600_000 : 60_000) => {
       await until(
         () => {
           const r = db.repos.runs.get(id) as Run | undefined;
