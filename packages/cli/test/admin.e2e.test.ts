@@ -63,6 +63,14 @@ describe('vibem project', () => {
     const quick = await vibem(['project', 'new', 'Tablet', '--workshop', '--chat', 'debloat it']);
     expect(quick.code, quick.err.join('\n')).toBe(1);
     expect((await vibem(['project', 'show', 'tablet'])).out).toContain('kind: workshop');
+    // Task 444: the failure names the created slug and the retry; running it again does not create `tablet-2`.
+    expect(quick.err[0]).toMatch(/^created tablet {2}/);
+    expect(quick.err[1]).toBe('vibem: its first chat did not start — retry: vibem chat new -p tablet "<text>"');
+    const retry = await vibem(['project', 'new', 'tablet', '--workshop', '--chat', 'debloat it']);
+    expect(retry.code).toBe(1);
+    expect(retry.err[0]).toMatch(/already exists \(tablet\) — open a chat in it: vibem chat new -p tablet/);
+    const slugs = (await vibem(['project', 'ls'])).out.map((l) => l.split('  ')[0] ?? '');
+    expect(slugs.filter((s) => s.startsWith('tablet'))).toEqual(['tablet']);
     const promoted = await vibem(['project', 'promote', 'tcl-tv']);
     expect(promoted.out[0]).toMatch(/^promoted tcl-tv {2}\S+ {2}active {2}P\d {2}TCL TV$/);
     expect((await vibem(['project', 'show', 'tcl-tv'])).out).toContain('kind: product');

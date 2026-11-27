@@ -24,6 +24,16 @@ const projectDetail = (p: Project) =>
     ['definition of done', (p as { definition_of_done?: string }).definition_of_done],
     ['git provider', p.git_provider ?? '—'],
   ]);
+/** A live (not archived) project with this name, compared case-insensitively; undefined when none or not listable. */
+async function sameNameProject(ctx: Context, name: string): Promise<Project | undefined> {
+  const wanted = name.trim().toLowerCase();
+  try {
+    const page = await ctx.call('listProjects', { query: { limit: 500 } as never });
+    return (page.items as Project[]).find((p) => p.status !== 'archived' && p.name.trim().toLowerCase() === wanted);
+  } catch {
+    return undefined; // a scoped token may not list projects; the master still creates a unique slug
+  }
+}
 const providerCaps = (c: Record<string, boolean>) =>
   Object.entries(c)
     .filter(([, on]) => on)
@@ -229,9 +239,19 @@ export const adminCommands: Command[] = [
       const description = await textArg(ctx, ctx.str('description'));
       const message = await textArg(ctx, ctx.str('chat'));
       if (message !== undefined && !message.trim()) throw new UsageError('--chat needs a message', ctx.command);
+      const name = ctx.arg('name') as string;
+      // Quick create is retried after a failed first chat (task 444): reuse the hint instead of piling up `-2` copies.
+      if (message !== undefined) {
+        const twin = await sameNameProject(ctx, name);
+        if (twin) {
+          throw new Error(
+            `project "${twin.name}" already exists (${twin.slug}) — open a chat in it: vibem chat new -p ${twin.slug} "<text>"`,
+          );
+        }
+      }
       const p = await ctx.call('createProject', {
         body: {
-          name: ctx.arg('name') as string,
+          name,
           ...(description !== undefined ? { description } : {}),
           ...(ctx.flag('workshop') ? { kind: 'workshop' as const } : {}),
           ...pick(ctx, { template: 'string', key_prefix: 'string', git_provider: 'string' }),
@@ -241,7 +261,15 @@ export const adminCommands: Command[] = [
         ctx.print(p, () => [`created ${projectLine(p)}`]);
         return;
       }
-      const chat = await ctx.call('startChat', { params: { id: p.id }, body: { text: message } });
+      let chat;
+      try {
+        chat = await ctx.call('startChat', { params: { id: p.id }, body: { text: message } });
+      } catch (err) {
+        // The project stays (API.md): say so, and how to retry the chat without creating it again.
+        ctx.io.err(`created ${projectLine(p)}`);
+        ctx.io.err(`vibem: its first chat did not start — retry: vibem chat new -p ${p.slug} "<text>"`);
+        throw err;
+      }
       ctx.print({ project: p, chat }, () => [
         `created ${projectLine(p)}`,
         `chat ${chat.id} ${chat.status} — vibem run say ${chat.id} <text> · vibem run stop ${chat.id}`,
