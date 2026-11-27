@@ -323,7 +323,17 @@ export function ActivityPage() {
         </label>
       </div>
       <Card className="overflow-hidden">
-        <CardHeader title="Activity" right={<span>newest first</span>} />
+        <CardHeader
+          title="Activity"
+          right={
+            <span className="flex items-center gap-3">
+              <span className="max-md:hidden">newest first</span>
+              <Link to="/history" className="text-blue hover:underline">
+                History &amp; undo
+              </Link>
+            </span>
+          }
+        />
         <ActivityFeed projectId={projectId || undefined} types={types} />
       </Card>
     </div>

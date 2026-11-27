@@ -112,6 +112,9 @@ const STATIC: [string, string][] = [
   ['settings-preview-dns', '/settings?section=preview'],
   ['settings-all-keys', '/settings?section=advanced'],
   ['settings-skills', '/settings?section=skills'],
+  ['history-config', '/history'],
+  ['history-project', '/history?entity=project&project=shop'],
+  ['history-task', '/history?entity=task&project=shop'],
   ['search-cyrillic', '/search?q=%D0%BB%D1%96%D1%87%D0%B8%D0%BB%D1%8C%D0%BD%D0%B8%D0%BA'],
   ['search-empty', '/search?q=zzzz-no-such-thing'],
   ['not-found', '/no-such-page'],
@@ -473,6 +476,45 @@ test('sidebar: All projects link visible at 1280x800 with many projects (task 39
   });
   expect(scroll, 'sidebar list needs scrolling').toBeLessThanOrEqual(1);
   await check(page, w, info, 'sidebar-many-projects');
+});
+
+test('history: revert a global config change and preview an undo (task 381)', async ({ page }, info) => {
+  const w = watch(page);
+  const get = async () => {
+    const r = await page.request.get(`${base()}/api/v1/config`);
+    expect(r.ok()).toBe(true);
+    return (await r.json()) as { version: number; data: { schedule?: { timezone?: string } } };
+  };
+  const patch = async (timezone: string | null) => {
+    const cur = await get();
+    const r = await page.request.patch(`${base()}/api/v1/config`, {
+      data: { schedule: { timezone } },
+      headers: { 'if-match': `"${cur.version}"` },
+    });
+    expect(r.ok(), 'PATCH /config').toBe(true);
+  };
+  const tz = (await get()).data.schedule?.timezone ?? null;
+  // Two versions, so the newest one has a predecessor to revert to (the seed writes config without history).
+  await patch('Asia/Tokyo');
+  await patch('America/Lima');
+  try {
+    await page.goto(`${base()}/history?entity=config`);
+    await settle(page);
+    await expect(page.getByLabel('Changes')).toContainText('+ schedule.timezone: "America/Lima"');
+    await check(page, w, info, 'history-config-change');
+    await page.getByRole('button', { name: /^Revert to v\d+$/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Revert' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect.poll(async () => (await get()).data.schedule?.timezone ?? null).toBe('Asia/Tokyo');
+    // Undo preview for the owner over the last 10 minutes lists something and applies nothing.
+    await page.getByLabel('Range').selectOption('10m');
+    await page.getByRole('button', { name: 'Preview' }).click();
+    await expect(page.getByText(/^Preview · /)).toBeVisible();
+    expect((await get()).data.schedule?.timezone ?? null).toBe('Asia/Tokyo');
+    await check(page, w, info, 'history-undo-preview');
+  } finally {
+    await patch(tz);
+  }
 });
 
 test('interaction: job drawer with log (task 375)', async ({ page }, info) => {

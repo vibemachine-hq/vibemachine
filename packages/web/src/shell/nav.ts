@@ -51,6 +51,7 @@ export function badgeText(n: number | undefined): string | null {
 export function titleOf(pathname: string): string {
   if (pathname === '/more') return 'More';
   if (pathname.startsWith('/search')) return 'Search';
+  if (pathname.startsWith('/history')) return 'History & undo';
   const item = [...NAV].reverse().find((n) => isActive(n.to, pathname));
   if (pathname.startsWith('/projects/')) return 'Projects';
   return item?.label ?? 'Not found';

@@ -131,6 +131,7 @@ export function GlobalSettings() {
       <SettingsSubNav<SectionKey>
         value={section}
         onChange={go}
+        history="/history?entity=config"
         items={SETTINGS_NAV.map((n) => ({
           ...n,
           badge:

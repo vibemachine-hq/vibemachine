@@ -1,0 +1,491 @@
+/**
+ * History & undo (task 381, artboard History; SPEC §17.18, API.md "Global" /history): pick an entity (global config,
+ * project settings, a task or a milestone), see every stored version newest first, the field diff of the selected
+ * version against the one before it, and revert to that earlier version (applied as a new version). Below: undo by
+ * actor and time range — a dry-run preview of `POST /history/undo`, then apply.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ActivityEvent, HistoryEntry, HistoryUndoResult, Milestone, Task } from '@vibem/shared';
+import { useState } from 'react';
+import { useSearchParams } from 'react-router';
+import { api, errorMessage } from '../lib/api.js';
+import { ago, fullTime } from '../ui/format.js';
+import { Card, CardHeader, EmptyState, Note, Pill, type Tone } from '../ui/kit.js';
+import { useProjects } from '../ui/projects.js';
+import { Button, Dialog } from './controls.js';
+
+export type HistoryKind = 'config' | 'project' | 'task' | 'milestone';
+
+export const HISTORY_KINDS: { id: HistoryKind; label: string }[] = [
+  { id: 'config', label: 'Global config' },
+  { id: 'project', label: 'Project settings' },
+  { id: 'task', label: 'Tasks' },
+  { id: 'milestone', label: 'Milestones' },
+];
+
+/** Fields that change on every write and say nothing (the API's diff omits them too). */
+const BOOKKEEPING = new Set(['version', 'updated_at']);
+
+/** `{a: {b: 1}, c: [1]}` → `a.b` = `1`, `c` = `[1]` (arrays stay one value; empty objects add nothing). */
+export function flatten(value: unknown, prefix = '', out = new Map<string, string>()): Map<string, string> {
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    const entries = Object.entries(value as Record<string, unknown>);
+    for (const [k, v] of entries) {
+      if (!prefix && BOOKKEEPING.has(k)) continue;
+      flatten(v, prefix ? `${prefix}.${k}` : k, out);
+    }
+  } else if (prefix) {
+    out.set(prefix, JSON.stringify(value));
+  }
+  return out;
+}
+
+export interface DiffLine {
+  path: string;
+  kind: 'add' | 'del';
+  value: string;
+}
+
+/** Changed leaf paths between two versions' data: removed/old values first, then new ones, sorted by path. */
+export function diffLines(before: unknown, after: unknown): DiffLine[] {
+  const a = flatten(before ?? {});
+  const b = flatten(after ?? {});
+  const paths = [...new Set([...a.keys(), ...b.keys()])].sort();
+  const lines: DiffLine[] = [];
+  for (const path of paths) {
+    const x = a.get(path);
+    const y = b.get(path);
+    if (x === y) continue;
+    if (x !== undefined) lines.push({ path, kind: 'del', value: x });
+    if (y !== undefined) lines.push({ path, kind: 'add', value: y });
+  }
+  return lines;
+}
+
+/** The compared content of a version: the config document itself for config (no `data.` prefix on every path). */
+export function contentOf(entry: HistoryEntry | undefined): unknown {
+  if (!entry) return undefined;
+  return entry.entity === 'config' ? (entry.data as { data?: unknown }).data : entry.data;
+}
+
+/** One-line summary of a version for the list: the changed paths (first three), or the operation. */
+export function versionSummary(entry: HistoryEntry, previous: HistoryEntry | undefined): string {
+  if (entry.op === 'create') return 'created';
+  if (entry.op === 'delete') return 'deleted';
+  const paths = [...new Set(diffLines(contentOf(previous), contentOf(entry)).map((l) => l.path))];
+  if (paths.length === 0) return 'no field changes';
+  return paths.length > 3 ? `${paths.slice(0, 3).join(', ')} +${paths.length - 3}` : paths.join(', ');
+}
+
+/** Undo time ranges (`since` = now − minutes). */
+export const UNDO_RANGES = [
+  { id: '10m', label: 'Last 10 minutes', minutes: 10 },
+  { id: '1h', label: 'Last hour', minutes: 60 },
+  { id: '1d', label: 'Last 24 hours', minutes: 1440 },
+  { id: '7d', label: 'Last 7 days', minutes: 10_080 },
+] as const;
+
+const field = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-11';
+
+export function HistoryPage() {
+  const [params, setParams] = useSearchParams();
+  const kind = (HISTORY_KINDS.find((k) => k.id === params.get('entity'))?.id ?? 'config') as HistoryKind;
+  const projects = useProjects();
+  const projectRef = params.get('project');
+  const project =
+    (projects.data ?? []).find((p) => p.slug === projectRef || p.id === projectRef) ?? projects.data?.[0] ?? null;
+  const itemRef = params.get('id');
+  const set = (patch: Record<string, string | null>) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [k, v] of Object.entries(patch)) {
+          if (v === null || v === '') next.delete(k);
+          else next.set(k, v);
+        }
+        return next;
+      },
+      { replace: true },
+    );
+
+  const tasks = useQuery({
+    queryKey: ['tasks', 'history-picker', project?.id],
+    queryFn: async () =>
+      (await api.ops.listTasks({ params: { id: project!.id }, query: { limit: 200 } as never })).items as Task[],
+    enabled: kind === 'task' && !!project,
+  });
+  const milestones = useQuery({
+    queryKey: ['milestones', 'history-picker', project?.id],
+    queryFn: async () =>
+      (await api.ops.listMilestones({ params: { id: project!.id }, query: { limit: 200 } as never }))
+        .items as Milestone[],
+    enabled: kind === 'milestone' && !!project,
+  });
+  const items: { id: string; label: string }[] =
+    kind === 'task'
+      ? (tasks.data ?? []).map((t) => ({ id: t.key, label: `${t.key} ${t.title}` }))
+      : kind === 'milestone'
+        ? (milestones.data ?? []).map((m) => ({ id: m.id, label: m.title }))
+        : [];
+  const entityId =
+    kind === 'config'
+      ? 'global'
+      : kind === 'project'
+        ? (project?.id ?? null)
+        : (items.find((i) => i.id === itemRef)?.id ?? items[0]?.id ?? null);
+
+  return (
+    <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
+      <header className="flex min-w-0 flex-wrap items-center gap-2.5">
+        {/* The top bar carries the title ("History & undo"). */}
+        <span className="font-mono text-[12px] text-tx3 max-md:w-full">
+          every version is kept · revert creates a new version
+        </span>
+        <span className="flex-1 max-md:hidden" />
+        <select
+          aria-label="Entity type"
+          className={`${field} max-md:flex-1`}
+          value={kind}
+          onChange={(e) => set({ entity: e.target.value, id: null, v: null })}
+        >
+          {HISTORY_KINDS.map((k) => (
+            <option key={k.id} value={k.id}>
+              {k.label}
+            </option>
+          ))}
+        </select>
+        {kind !== 'config' ? (
+          <select
+            aria-label="Project"
+            className={`${field} max-w-[220px] max-md:max-w-none max-md:flex-1`}
+            value={project?.slug ?? ''}
+            onChange={(e) => set({ project: e.target.value, id: null, v: null })}
+          >
+            {(projects.data ?? []).map((p) => (
+              <option key={p.id} value={p.slug}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        ) : null}
+        {kind === 'task' || kind === 'milestone' ? (
+          <select
+            aria-label={kind === 'task' ? 'Task' : 'Milestone'}
+            className={`${field} max-w-[280px] max-md:w-full max-md:max-w-none`}
+            value={entityId ?? ''}
+            onChange={(e) => set({ id: e.target.value, v: null })}
+          >
+            {items.length === 0 ? <option value="">{kind === 'task' ? 'No tasks' : 'No milestones'}</option> : null}
+            {items.map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.label}
+              </option>
+            ))}
+          </select>
+        ) : null}
+      </header>
+      {entityId ? (
+        <Versions
+          kind={kind}
+          entityId={entityId}
+          title={
+            kind === 'config'
+              ? 'config · global layer'
+              : kind === 'project'
+                ? `project · ${project?.name ?? ''}`
+                : `${kind} · ${items.find((i) => i.id === entityId)?.label ?? entityId}`
+          }
+          selected={params.get('v')}
+          onSelect={(v) => set({ v })}
+        />
+      ) : projects.isPending || tasks.isFetching || milestones.isFetching ? (
+        <Note>Loading…</Note>
+      ) : (
+        <EmptyState title="Nothing to show">
+          {kind === 'project' ? 'No project yet.' : `This project has no ${kind}s yet.`}
+        </EmptyState>
+      )}
+      <UndoCard />
+    </div>
+  );
+}
+
+function Versions({
+  kind,
+  entityId,
+  title,
+  selected,
+  onSelect,
+}: {
+  kind: HistoryKind;
+  entityId: string;
+  title: string;
+  selected: string | null;
+  onSelect: (v: string | null) => void;
+}) {
+  const qc = useQueryClient();
+  const history = useQuery({
+    queryKey: ['history', kind, entityId],
+    queryFn: async () =>
+      (await api.ops.listHistory({ query: { entity: kind, id: entityId, limit: 100 } as never }))
+        .items as HistoryEntry[],
+  });
+  const [confirm, setConfirm] = useState(false);
+  const revert = useMutation({
+    mutationFn: (version: number) =>
+      api.ops.revertHistory({ body: { entity: kind, id: entityId, version } }) as Promise<HistoryEntry>,
+    onSuccess: () => {
+      setConfirm(false);
+      onSelect(null);
+      void qc.invalidateQueries({ queryKey: ['history'] });
+      void qc.invalidateQueries({ queryKey: ['config'] });
+      void qc.invalidateQueries({ queryKey: ['projects'] });
+      void qc.invalidateQueries({ queryKey: ['tasks'] });
+    },
+  });
+  if (history.error) return <Note tone="red">{`Could not load the history: ${errorMessage(history.error)}`}</Note>;
+  if (!history.data) return <Note>Loading the history…</Note>;
+  const list = history.data;
+  if (list.length === 0) {
+    return <EmptyState title="No versions yet">Changes appear here once something is saved.</EmptyState>;
+  }
+  const byVersion = new Map(list.map((h) => [h.version, h]));
+  const current = list.find((h) => String(h.version) === selected) ?? list[0]!;
+  const previous = byVersion.get(current.version - 1);
+  const latest = list[0]!;
+  const lines = diffLines(
+    current.op === 'create' ? {} : contentOf(previous),
+    current.op === 'delete' ? {} : contentOf(current),
+  );
+  const canRevert = !!previous && latest.op !== 'delete';
+  return (
+    <div className="flex min-w-0 flex-wrap items-start gap-3.5">
+      <Card className="flex flex-[0_0_260px] flex-col gap-0.5 p-2 max-md:flex-[1_1_100%]">
+        <span className="truncate px-1.5 pt-1 pb-1.5 text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">
+          {title}
+        </span>
+        <ul aria-label="Versions" className="flex max-h-[520px] flex-col gap-0.5 overflow-y-auto">
+          {list.map((h) => {
+            const on = h.version === current.version;
+            return (
+              <li key={h.seq}>
+                <button
+                  type="button"
+                  aria-current={on ? 'true' : undefined}
+                  onClick={() => onSelect(String(h.version))}
+                  className={`flex w-full min-w-0 flex-col gap-0.5 rounded-md border px-2.5 py-2 text-left max-md:min-h-11 ${
+                    on ? 'border-bd bg-s2' : 'border-transparent hover:bg-s2'
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="font-mono text-[12px] font-semibold">{`v${h.version}`}</span>
+                    <span className="min-w-0 flex-1 truncate text-[13px] text-tx2">
+                      {versionSummary(h, byVersion.get(h.version - 1))}
+                    </span>
+                  </span>
+                  <span className="truncate font-mono text-[11px] text-tx3" title={`${h.actor} · ${fullTime(h.at)}`}>
+                    {`${h.actor} · ${ago(h.at)}`}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </Card>
+      <Card className="min-w-0 flex-[999_1_420px] overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2 border-b border-bd px-3 py-2.5">
+          {previous ? <span className="font-mono text-[12px]">{`v${previous.version}`}</span> : null}
+          {previous ? <span className="text-tx3">→</span> : null}
+          <span className="font-mono text-[12px] font-semibold">{`v${current.version}`}</span>
+          <Pill tone="gray" title={fullTime(current.at)}>
+            {`${current.actor} · ${ago(current.at)}${current.event_seq ? ` · event #${current.event_seq}` : ''}`}
+          </Pill>
+          <span className="flex-1" />
+          {canRevert ? (
+            <Button kind="primary" disabled={revert.isPending} onClick={() => setConfirm(true)}>
+              {`Revert to v${previous.version}`}
+            </Button>
+          ) : null}
+        </div>
+        {lines.length === 0 ? (
+          <Note>{current.op === 'create' ? 'Created empty.' : 'No field changes in this version.'}</Note>
+        ) : (
+          <div className="overflow-x-auto py-2 font-mono text-[12px] leading-[1.65]" aria-label="Changes">
+            {lines.map((l, i) => (
+              <div
+                key={`${l.path}-${l.kind}-${i}`}
+                className={`px-3 break-all whitespace-pre-wrap ${
+                  l.kind === 'del'
+                    ? 'bg-[color-mix(in_srgb,var(--red)_10%,transparent)] text-red'
+                    : 'bg-[color-mix(in_srgb,var(--green)_10%,transparent)] text-green'
+                }`}
+              >
+                {`${l.kind === 'del' ? '-' : '+'} ${l.path}: ${l.value}`}
+              </div>
+            ))}
+          </div>
+        )}
+        {latest.op === 'delete' ? (
+          <p className="border-t border-bd px-3 py-2 text-[12px] text-tx3">Deleted — it cannot be reverted here.</p>
+        ) : null}
+        {revert.error ? <p className="px-3 pb-2 text-[12px] text-red">{errorMessage(revert.error)}</p> : null}
+      </Card>
+      {confirm && previous ? (
+        <Dialog
+          title={`Revert to v${previous.version}?`}
+          onClose={() => setConfirm(false)}
+          actions={
+            <>
+              <Button onClick={() => setConfirm(false)}>Cancel</Button>
+              <Button kind="primary" disabled={revert.isPending} onClick={() => revert.mutate(previous.version)}>
+                Revert
+              </Button>
+            </>
+          }
+        >
+          {`The content of v${previous.version} is saved as a new version v${latest.version + 1}`}
+          {latest.version > current.version ? `, which also drops the changes after v${current.version}` : ''}
+          {'. Nothing is lost: every version stays in the history.'}
+        </Dialog>
+      ) : null}
+    </div>
+  );
+}
+
+const ACTION_TONE: Record<string, Tone> = { revert: 'blue', delete: 'red', skip: 'gray' };
+
+function UndoCard() {
+  const qc = useQueryClient();
+  const activity = useQuery({
+    queryKey: ['activity', 'history-actors'],
+    queryFn: async () => (await api.ops.listActivity({ query: { limit: 200 } as never })).items as ActivityEvent[],
+    staleTime: 60_000,
+  });
+  const actors = [...new Set(['owner', ...(activity.data ?? []).map((e) => e.actor).filter(Boolean)])];
+  const [actor, setActor] = useState('owner');
+  const [range, setRange] = useState<(typeof UNDO_RANGES)[number]['id']>('1h');
+  const [plan, setPlan] = useState<HistoryUndoResult | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const since = () => new Date(Date.now() - UNDO_RANGES.find((r) => r.id === range)!.minutes * 60_000).toISOString();
+  const run = useMutation({
+    mutationFn: (dry_run: boolean) =>
+      api.ops.undoHistory({ body: { actor, since: since(), dry_run } }) as Promise<HistoryUndoResult>,
+    onSuccess: (res) => {
+      setPlan(res);
+      setConfirm(false);
+      if (!res.dry_run) {
+        void qc.invalidateQueries({ queryKey: ['history'] });
+        void qc.invalidateQueries({ queryKey: ['config'] });
+        void qc.invalidateQueries({ queryKey: ['tasks'] });
+        void qc.invalidateQueries({ queryKey: ['projects'] });
+      }
+    },
+  });
+  const changes = (plan?.items ?? []).filter((i) => i.action !== 'skip');
+  const reset = () => {
+    setPlan(null);
+    run.reset();
+  };
+  return (
+    <Card>
+      <CardHeader title="Undo by actor / time range" />
+      <div className="flex flex-wrap items-end gap-2.5 px-4 py-3">
+        <label className="flex min-w-0 flex-col gap-1 max-md:w-full">
+          <span className="text-[12px] text-tx3">Actor</span>
+          <select
+            aria-label="Actor"
+            className={`${field} md:w-[240px]`}
+            value={actor}
+            onChange={(e) => {
+              setActor(e.target.value);
+              reset();
+            }}
+          >
+            {actors.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex min-w-0 flex-col gap-1 max-md:w-full">
+          <span className="text-[12px] text-tx3">Range</span>
+          <select
+            aria-label="Range"
+            className={`${field} md:w-[180px]`}
+            value={range}
+            onChange={(e) => {
+              setRange(e.target.value as typeof range);
+              reset();
+            }}
+          >
+            {UNDO_RANGES.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Button disabled={run.isPending} onClick={() => run.mutate(true)}>
+          Preview
+        </Button>
+      </div>
+      {run.error ? <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(run.error)}</p> : null}
+      {plan ? (
+        <div className="border-t border-bd">
+          <p className="px-4 pt-3 pb-1.5 text-[13px] font-semibold">
+            {plan.dry_run
+              ? `Preview · ${changes.length === 1 ? '1 change' : `${changes.length} changes`} will be reverted`
+              : `Done · ${plan.items.filter((i) => i.applied).length} applied`}
+          </p>
+          {plan.items.length === 0 ? (
+            <Note>{`No changes by ${actor} in this range.`}</Note>
+          ) : (
+            <ul className="divide-y divide-bd" aria-label="Undo plan">
+              {plan.items.map((i, n) => (
+                <li
+                  key={`${i.entity}-${i.entity_id}-${n}`}
+                  className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-2"
+                >
+                  <Pill tone={ACTION_TONE[i.action] ?? 'gray'}>{i.action}</Pill>
+                  <span className="font-mono text-[12px] text-tx2">{i.entity}</span>
+                  <span className="min-w-0 truncate font-mono text-[12px]" title={i.entity_id}>
+                    {i.entity_id}
+                  </span>
+                  {i.to_version ? <span className="font-mono text-[12px] text-tx3">{`→ v${i.to_version}`}</span> : null}
+                  {i.reason ? <span className="w-full text-[12px] text-tx3">{i.reason}</span> : null}
+                  {!plan.dry_run && i.applied ? <Pill tone="green">applied</Pill> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          {plan.dry_run && changes.length > 0 ? (
+            <div className="flex justify-end gap-2 border-t border-bd px-4 py-2.5">
+              <Button onClick={reset}>Cancel</Button>
+              <Button kind="primary" disabled={run.isPending} onClick={() => setConfirm(true)}>
+                {`Undo ${changes.length === 1 ? '1 change' : `${changes.length} changes`}`}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {confirm ? (
+        <Dialog
+          title={`Undo ${changes.length === 1 ? '1 change' : `${changes.length} changes`} by ${actor}?`}
+          onClose={() => setConfirm(false)}
+          actions={
+            <>
+              <Button onClick={() => setConfirm(false)}>Cancel</Button>
+              <Button kind="danger" disabled={run.isPending} onClick={() => run.mutate(false)}>
+                Undo
+              </Button>
+            </>
+          }
+        >
+          Every change is reverted as a new version; things the actor created are deleted. Skipped items stay as they
+          are.
+        </Dialog>
+      ) : null}
+    </Card>
+  );
+}

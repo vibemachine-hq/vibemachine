@@ -7,6 +7,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument } from '@vibem/shared';
 import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
 import { ApiError, errorMessage } from '../lib/api.js';
 import { Button } from '../pages/controls.js';
 import {
@@ -51,10 +52,13 @@ export function SettingsSubNav<K extends string>({
   items,
   value,
   onChange,
+  history,
 }: {
   items: readonly { key: K; label: string; badge?: ReactNode }[];
   value: K;
   onChange: (k: K) => void;
+  /** Link to this layer's versions on the History page (task 381). */
+  history?: string;
 }) {
   const ref = useActiveInView<HTMLElement>(value);
   return (
@@ -77,6 +81,14 @@ export function SettingsSubNav<K extends string>({
           {it.badge}
         </button>
       ))}
+      {history ? (
+        <Link
+          to={history}
+          className="flex h-8 items-center rounded-md px-2.5 text-[13px] whitespace-nowrap text-blue hover:bg-s2 max-md:h-10 md:mt-2 md:border-t md:border-bd md:pt-2"
+        >
+          History &amp; undo
+        </Link>
+      ) : null}
     </nav>
   );
 }
