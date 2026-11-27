@@ -309,6 +309,8 @@ export const runCommands: Command[] = [
           ['prompt', r.stamps.prompt_hash],
           ['config', r.stamps.config_hash],
           ['mcp', r.stamps.mcp.map((m) => `${m.name}@${m.version ?? `r${m.revision}`}`)],
+          // Skills delivered to the session (`name@version`, task 145/416).
+          ['skills', r.stamps.skills ?? []],
         ]),
       );
     },

@@ -116,6 +116,8 @@ export function DashboardPage() {
     d.nodes.data && d.config.data
       ? runSlots(d.nodes.data, (n) => nodeState(n) === 'ready', d.config.data.cluster?.max_parallel_runs)
       : undefined;
+  // No ready node = no capacity: "2/0" read like a bug, say it instead (as the Nodes summary, task 416).
+  const noSlots = slots === 0;
   const openItems = d.inbox.data ?? [];
   // Every open inbox item counts — the same number as the Needs you card's "N open" (task 398).
   const questions = openItems.length;
@@ -135,7 +137,15 @@ export function DashboardPage() {
         aria-label="Today at a glance"
       >
         <span>
-          <b className="font-mono text-[14px] text-tx">{`${running}/${slots ?? '–'}`}</b> slots
+          {noSlots ? (
+            <>
+              <b className="font-mono text-[14px] text-tx">{running}</b> running · no node ready
+            </>
+          ) : (
+            <>
+              <b className="font-mono text-[14px] text-tx">{`${running}/${slots ?? '–'}`}</b> slots
+            </>
+          )}
         </span>
         <span>
           <b className="font-mono text-[14px] text-tx">{questions}</b> need you
@@ -154,10 +164,16 @@ export function DashboardPage() {
           value={
             <>
               {running}
-              <span className="text-[16px] text-tx3">/{slots ?? '–'}</span>
+              {noSlots ? null : <span className="text-[16px] text-tx3">/{slots ?? '–'}</span>}
             </>
           }
-          sub={active.length > running ? `${active.length - running} starting or queued` : 'running / slots'}
+          sub={
+            noSlots
+              ? 'running · no run slots while no node is ready'
+              : active.length > running
+                ? `${active.length - running} starting or queued`
+                : 'running / slots'
+          }
         />
         <Kpi
           label="Needs you"

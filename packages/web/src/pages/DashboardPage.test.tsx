@@ -163,6 +163,24 @@ describe('DashboardPage (task 61)', () => {
     expect(html).toContain('aria-label="time used: 30 of 120 min"');
   });
 
+  it('no ready node: the Runs KPI says so instead of "2/0" (task 416)', () => {
+    const html = render((c) => {
+      c.setQueryData(DASH_KEYS.runs, [run({}), run({ id: 'R2' })]);
+      c.setQueryData(DASH_KEYS.config, { cluster: { max_parallel_runs: 2 } });
+      c.setQueryData(DASH_KEYS.nodes, [
+        {
+          id: 'N1',
+          name: 'pi5',
+          status: 'unreachable',
+          last_heartbeat: null,
+          capacity: { max_runs: 3 },
+        } as unknown as Node,
+      ]);
+    });
+    expect(html).toContain('no run slots while no node is ready');
+    expect(html).not.toContain('/0');
+  });
+
   it('empty states say what will appear', () => {
     const html = render((c) => {
       c.setQueryData(DASH_KEYS.runs, []);

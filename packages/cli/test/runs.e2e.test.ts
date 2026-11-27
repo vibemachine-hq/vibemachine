@@ -152,6 +152,7 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
           image: 'vibemachine-run:dev',
           config_hash: 'c0ffee0000000000',
           vibem_cli: 'f23ab410342b17ad',
+          skills: ['vibem-protocol@3', 'probe-skill@1'],
         },
       });
     const a = mk('m-a', '2.1.0');
@@ -161,6 +162,7 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     expect(show.out).toContain('cli: 2.1.0 (tools)');
     expect(show.out).toContain('config: c0ffee0000000000');
     expect(show.out).toContain('vibem cli: node bundle f23ab410'); // task 307
+    expect(show.out.join('\n')).toMatch(/skills: vibem-protocol@3,? probe-skill@1/); // task 416
     const stats = await vibem(['run', 'stats', '--by', 'model,cli_version', '--project', 'stats-cli']);
     expect(stats.code).toBe(0);
     expect(stats.out[0]).toMatch(/^model {2}cli_version {2}runs/);

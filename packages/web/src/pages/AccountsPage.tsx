@@ -287,7 +287,8 @@ export function AccountsPage() {
             <table className="w-full table-fixed text-left text-[13px]">
               <thead className="text-[12px] text-tx3">
                 <tr className="border-b border-bd">
-                  <th className="w-[84px] px-4 py-2 font-normal">#</th>
+                  {/* Rank + two 28 px arrows + padding (task 416: 84 px let the arrows overflow into Account). */}
+                  <th className="w-[112px] py-2 pr-2 pl-4 font-normal">#</th>
                   <th className="px-2 py-2 font-normal">Account</th>
                   <th className="w-[104px] px-2 py-2 font-normal">State</th>
                   {/* Narrower meters leave the Account column room for 'claude · subscription' at 1280 (task 401). */}
@@ -472,7 +473,7 @@ function AccountName({ a }: { a: Account }) {
 function AccountRow({ a, five, week, index, ctx }: RowProps) {
   return (
     <tr className="align-top">
-      <td className="px-4 py-2.5">
+      <td className="py-2.5 pr-2 pl-4">
         <OrderButtons a={a} index={index} ctx={ctx} />
       </td>
       <td className="px-2 py-2.5">

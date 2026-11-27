@@ -22,6 +22,8 @@
   --red: #ff7b72;
   --gray: #8b94a1;
   --scrim: rgba(5, 6, 8, 0.62);
+  /* Off switch track: --s3 nearly vanished on --s1 (task 416). */
+  --sw-off: #3a414d;
 }
 
 .vm-light {
@@ -154,4 +156,7 @@ body {
 /* An off switch's knob is the dark surface colour on a dark track in dark mode: lift it (task 401). */
 .vm-dark .vm-switch-knob[data-off] {
   background: var(--tx3);
+}
+.vm-dark .vm-switch-track[data-off] {
+  box-shadow: inset 0 0 0 1px #5b6371;
 }

@@ -10,7 +10,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { ConfigDocument } from '@vibem/shared';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { GLOBAL_CONFIG_SECTIONS, rowsOf, sectionRows, type ConfigRow } from '../../ui/config.js';
 import {
@@ -106,8 +106,11 @@ export function useGlobalConfigExplain() {
 const NEEDS_CONFIG: readonly SectionKey[] = ['general', 'tools', 'notifications', 'preview', 'git', 'advanced'];
 
 export function GlobalSettings() {
-  const [params, setParams] = useSearchParams();
-  const raw = params.get('section');
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  // `?section=` is canonical; a path deep link (`/settings/secrets`) works too (task 416).
+  const splat = useParams()['*']?.split('/')[0] || null;
+  const raw = params.get('section') ?? splat;
   const section: SectionKey =
     raw && ALIASES[raw] ? ALIASES[raw] : SETTINGS_NAV.some((n) => n.key === raw) ? (raw as SectionKey) : 'general';
   const doc = useGlobalConfigExplain();
@@ -120,7 +123,9 @@ export function GlobalSettings() {
     const next = new URLSearchParams(params);
     if (k === 'general') next.delete('section');
     else next.set('section', k);
-    setParams(next, { replace: true });
+    // Always back to /settings so the path and the section never disagree.
+    const search = next.toString();
+    void navigate({ pathname: '/settings', search: search ? `?${search}` : '' }, { replace: true });
   };
   const later = LATER[section];
   // The page header carries the section's primary action (task 386).
@@ -193,7 +198,7 @@ export function GlobalSettings() {
           <Card>
             <CardHeader title={SETTINGS_NAV.find((n) => n.key === section)!.label} />
             <p className="px-4 py-3 text-[13px] text-tx2">
-              {later.what} <span className="text-tx3">{`(coming in ${later.milestone}, ${later.tasks})`}</span>
+              {later.what} <span className="text-tx3">{`(coming in ${later.milestone})`}</span>
             </p>
           </Card>
         ) : (

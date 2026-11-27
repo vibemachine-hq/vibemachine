@@ -83,7 +83,8 @@ export function Switch({ on, label }: { on: boolean; label: string }) {
       aria-checked={on}
       aria-readonly="true"
       aria-label={label}
-      className="relative inline-block h-5 w-[34px] shrink-0 rounded-full opacity-80"
+      className="vm-switch-track relative inline-block h-5 w-[34px] shrink-0 rounded-full opacity-80"
+      data-off={on ? undefined : ''}
       style={{ background: on ? 'var(--ac)' : 'var(--sw-off, var(--s3))' }}
     >
       <span
@@ -121,7 +122,8 @@ export function Toggle({
       className="relative inline-flex h-8 w-[34px] shrink-0 items-center disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11"
     >
       <span
-        className="relative block h-5 w-[34px] rounded-full"
+        className="vm-switch-track relative block h-5 w-[34px] rounded-full"
+        data-off={on ? undefined : ''}
         style={{
           background: on ? (danger ? 'var(--red)' : 'var(--ac)') : 'var(--sw-off, var(--s3))',
           boxShadow: danger && !on ? 'inset 0 0 0 1px color-mix(in srgb, var(--red) 55%, transparent)' : undefined,

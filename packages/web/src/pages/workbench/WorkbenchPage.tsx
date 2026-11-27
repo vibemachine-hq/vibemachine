@@ -35,7 +35,7 @@ export function WorkbenchPage({ project, sub }: { project: Project; sub: string 
         <FilesPane project={project} />
       ) : (
         <EmptyState title={tab.label}>
-          {tab.what} <span className="text-tx3">{`(coming in M5, task ${tab.task})`}</span>
+          {tab.what} <span className="text-tx3">(coming in M5)</span>
         </EmptyState>
       )}
     </div>

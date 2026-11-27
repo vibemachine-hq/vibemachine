@@ -21,8 +21,7 @@ function Empty({ title, children }: { title: string; children: ReactNode }) {
 export function ControllerPage() {
   return (
     <Empty title="Global controller">
-      Talk to the global controller here to plan and create projects.{' '}
-      <span className="text-tx3">(coming in M5, task 77)</span>
+      Talk to the global controller here to plan and create projects. <span className="text-tx3">(coming in M5)</span>
     </Empty>
   );
 }

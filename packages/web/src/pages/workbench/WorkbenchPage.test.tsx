@@ -195,6 +195,6 @@ describe('workbench files (task 168)', () => {
   });
 
   it('other workbench tabs say which task builds them', () => {
-    expect(render('/projects/shop/workbench/terminal')).toContain('coming in M5, task 169');
+    expect(render('/projects/shop/workbench/terminal')).toContain('coming in M5)');
   });
 });

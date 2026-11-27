@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ApiToken, ConfigDocument, Project, Secret } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
-import { StaticRouter } from 'react-router';
+import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { MCP_KEY, mcpChecksKey } from '../mcp/model.js';
@@ -291,7 +291,9 @@ function render(path: string) {
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location={path}>
-        <GlobalSettings />
+        <Routes>
+          <Route path="/settings/*" element={<GlobalSettings />} />
+        </Routes>
       </StaticRouter>
     </QueryClientProvider>,
   );
@@ -332,6 +334,13 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('manage accounts →');
     expect(html).not.toContain('schedule.timezone'); // the raw key table is under All keys
     expect(html).toContain('API tokens');
+  });
+
+  it('a path deep link opens its section (/settings/secrets, task 416)', () => {
+    const html = render('/settings/secrets');
+    expect(html).toContain('CLAUDE_SETUP_TOKEN');
+    expect(html).not.toContain('Owner timezone');
+    expect(render('/settings')).toContain('Owner timezone');
   });
 
   it('All keys: config rows with provenance; old section links land there', () => {
@@ -382,8 +391,8 @@ describe('global settings (task 326)', () => {
   });
 
   it('Skills and Updates & backups are placeholders naming their tasks', () => {
-    expect(render('/settings?section=skills')).toContain('coming in M5, tasks 145, 148');
-    expect(render('/settings?section=updates')).toContain('coming in M8, tasks 101, 141');
+    expect(render('/settings?section=skills')).toContain('coming in M5)');
+    expect(render('/settings?section=updates')).toContain('coming in M8)');
   });
 
   it('secrets: names and scopes only, a write-only value field (table + dialog, task 386)', () => {
@@ -494,5 +503,16 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('on until turned off');
     expect(html).toMatch(/role="switch" aria-checked="true"/);
     expect(html).toContain('Turn off after');
+  });
+});
+
+describe('providerUrlProblem (task 416)', () => {
+  it('explains why the Add provider button stays disabled', async () => {
+    const { providerUrlProblem } = await import('./GitSettings.js');
+    expect(providerUrlProblem('not a url')).toMatch(/http:\/\/ or https:\/\//);
+    expect(providerUrlProblem('ftp://host')).toMatch(/http:\/\/ or https:\/\//);
+    expect(providerUrlProblem('gitea.lan:3000')).toMatch(/http:\/\/ or https:\/\//);
+    expect(providerUrlProblem('http://u:p@gitea.lan')).toMatch(/vault/);
+    expect(providerUrlProblem('http://gitea.lan:3000')).toBeNull();
   });
 });

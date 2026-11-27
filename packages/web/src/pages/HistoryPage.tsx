@@ -280,11 +280,14 @@ function Versions({
     <div className="flex min-w-0 flex-wrap items-start gap-3.5">
       <Card className="flex flex-[0_0_260px] flex-col gap-0.5 p-2 max-md:flex-[1_1_100%]">
         {/* Two lines before clipping: long task titles stay readable (task 410). */}
-        <span
-          className="line-clamp-2 px-1.5 pt-1 pb-1.5 text-[11px] font-semibold tracking-[.06em] break-words text-tx3 uppercase"
-          title={title}
-        >
-          {title}
+        {/* Padding on a wrapper: inside the clamped box it would show part of a third line (task 416). */}
+        <span className="block px-1.5 pt-1 pb-1.5">
+          <span
+            className="line-clamp-2 text-[11px] font-semibold tracking-[.06em] break-words text-tx3 uppercase"
+            title={title}
+          >
+            {title}
+          </span>
         </span>
         <ul aria-label="Versions" className="flex max-h-[520px] flex-col gap-0.5 overflow-y-auto">
           {list.map((h) => {

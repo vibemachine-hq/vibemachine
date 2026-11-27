@@ -238,6 +238,22 @@ const PROVIDER_GRID =
 
 const PROVIDER_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 
+/** Why a provider URL is refused (the API's rules, task 415), null when it is fine; '' is "not yet". */
+export function providerUrlProblem(url: string): string | null {
+  if (url === '') return 'Enter the URL.';
+  if (!/^https?:\/\//i.test(url)) return 'Start with http:// or https://, e.g. http://gitea.lan:3000';
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return 'Not a valid URL.';
+  }
+  if (!parsed.hostname || /\s/.test(url)) return 'Not a valid URL.';
+  if (parsed.username || parsed.password)
+    return 'No user or password in the URL: the admin token comes from the vault.';
+  return null;
+}
+
 /** Add a Gitea instance, or edit an added one (URL, owner, token secret). */
 function ProviderDialog({
   entry,
@@ -287,7 +303,8 @@ function ProviderDialog({
     },
   });
   const taken = !entry && existing.some((g) => g.name === name);
-  const validUrl = /^https?:\/\/\S+$/.test(url.trim());
+  const urlProblem = providerUrlProblem(url.trim());
+  const validUrl = urlProblem === null;
   const ok = (entry || (PROVIDER_NAME.test(name) && !taken)) && validUrl && secret !== '';
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
@@ -313,13 +330,14 @@ function ProviderDialog({
             <input
               className={`${field} font-mono`}
               value={name}
-              maxLength={40}
               placeholder="gitea-home"
               onChange={(e) => setName(e.target.value.toLowerCase())}
               aria-invalid={name !== '' && (!PROVIDER_NAME.test(name) || taken)}
             />
             {taken ? (
               <span className="text-red">This name is taken.</span>
+            ) : name.length > 40 ? (
+              <span className="text-red">{`At most 40 characters (${name.length} now).`}</span>
             ) : name && !PROVIDER_NAME.test(name) ? (
               <span className="text-red">Lower-case letters, digits and -, starting with a letter.</span>
             ) : null}
@@ -332,7 +350,9 @@ function ProviderDialog({
             value={url}
             placeholder="http://gitea.lan:3000"
             onChange={(e) => setUrl(e.target.value)}
+            aria-invalid={url.trim() !== '' && !validUrl}
           />
+          {url.trim() && urlProblem ? <span className="text-red">{urlProblem}</span> : null}
         </label>
         <label className="flex flex-col gap-1 text-[12px] text-tx2">
           Owner (organisation or user; empty = the token&apos;s user)
@@ -393,16 +413,18 @@ function ProviderCard() {
           <ul className="flex flex-wrap gap-1.5" aria-label="Capabilities">
             {CAPABILITIES.map((c) => {
               const on = p.capabilities[c.key];
+              // Unreachable: what the provider supports, not what works right now — no green checks (task 416).
+              const live = on && p.ok;
               return (
                 <li key={c.key}>
                   <span
-                    title={`${c.hint}${on ? '' : ' (not with this provider)'}`}
+                    title={`${c.hint}${on ? (p.ok ? '' : ' (supported, but the provider is unreachable)') : ' (not with this provider)'}`}
                     className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[12px] ${
                       on ? 'border-bd text-tx' : 'border-dashed border-bd text-tx3'
                     }`}
                   >
                     {on ? (
-                      <Check size={12} aria-hidden="true" className="text-green" />
+                      <Check size={12} aria-hidden="true" className={live ? 'text-green' : 'text-tx3'} />
                     ) : (
                       <X size={12} aria-hidden="true" />
                     )}

@@ -184,11 +184,11 @@ function ProjectView({
           <code className="font-mono text-[12px] whitespace-nowrap text-tx">{`vibem controller say "…" -p ${project.slug}`}</code>{' '}
           and read its replies with{' '}
           <code className="font-mono text-[12px] whitespace-nowrap text-tx">vibem controller show</code>.{' '}
-          <span className="text-tx3">The chat on this tab comes with task 406.</span>
+          <span className="text-tx3">A chat with the controller on this tab is coming.</span>
         </EmptyState>
       ) : (
         <EmptyState title={tab.label}>
-          {tab.what} <span className="text-tx3">{`(coming in M5, task ${tab.task})`}</span>
+          {tab.what} <span className="text-tx3">(coming in M5)</span>
         </EmptyState>
       )}
     </div>
