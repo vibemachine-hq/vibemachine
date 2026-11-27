@@ -17,7 +17,7 @@ import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, Note, StatusPill } from '../../ui/kit.js';
+import { Card, Note, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog, Toggle } from '../controls.js';
 import { envKey } from '../environments/EnvironmentsSection.js';
 
