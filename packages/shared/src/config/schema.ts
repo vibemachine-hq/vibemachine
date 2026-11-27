@@ -587,14 +587,14 @@ export const DEFAULT_CONFIG: Config = {
     controller: ['vibem'],
     chat: ['vibem'],
   },
-  // Lean defaults (~10k schema tokens for controllers instead of ~26k for all 161 tools; task 350).
+  // Lean defaults (~7.8k schema tokens for controllers instead of ~26k for all 161 tools; task 350).
   vibem_mcp: {
     tools: {
       dev: ['tasks', 'memory', 'inbox'],
       test: ['tasks', 'memory', 'inbox'],
       merge: ['tasks', 'memory', 'inbox'],
-      controller: ['projects', 'tasks', 'milestones', 'inbox', 'memory', 'runs', 'search'],
-      chat: ['projects', 'tasks', 'milestones', 'inbox', 'memory', 'runs', 'search'],
+      controller: ['tasks', 'milestones', 'inbox', 'memory', 'search'],
+      chat: ['tasks', 'milestones', 'inbox', 'memory', 'search'],
     },
   },
   preview: { ports: [3000, 4173, 5173, 8000, 8080], host: null },

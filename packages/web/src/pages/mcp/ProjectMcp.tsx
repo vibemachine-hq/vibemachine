@@ -66,7 +66,18 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
                 {MCP_MODES.map((m) => (
                   <th key={m} className="w-24 px-2 py-2 text-center font-normal max-md:w-14 max-md:px-0">
                     <span className="flex flex-col items-center gap-0.5">
-                      <span className="font-semibold text-tx">{m}</span>
+                      <span className="font-semibold text-tx">
+                        {m === 'controller' ? (
+                          <>
+                            <span className="max-md:hidden">controller</span>
+                            <abbr title="controller" className="no-underline md:hidden">
+                              ctrl
+                            </abbr>
+                          </>
+                        ) : (
+                          m
+                        )}
+                      </span>
                       <span className="text-[11px]">{lists[m].own ? 'project' : 'global'}</span>
                     </span>
                   </th>

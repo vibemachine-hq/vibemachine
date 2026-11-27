@@ -74,15 +74,7 @@ describe('defaults', () => {
       controller: ['vibem'],
       chat: ['vibem'],
     });
-    expect(c.vibem_mcp.tools.controller).toEqual([
-      'projects',
-      'tasks',
-      'milestones',
-      'inbox',
-      'memory',
-      'runs',
-      'search',
-    ]);
+    expect(c.vibem_mcp.tools.controller).toEqual(['tasks', 'milestones', 'inbox', 'memory', 'search']);
     expect(c.vibem_mcp.tools.dev).toEqual(['tasks', 'memory', 'inbox']);
     expect(c.gates).toEqual(['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write']);
     expect(c.schedule).toEqual({ timezone: null, work_windows: [], quiet_hours: '23:00-08:00' });

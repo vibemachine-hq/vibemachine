@@ -445,7 +445,7 @@ network:                         # §17.26 run network policy: full | allowlist 
 packages: { nixpkgs: <40-hex commit of nixos-26.05>, channel: nixos-26.05, shared: [], project: [], pins: {}, catalog: [ripgrep, fd, jq, …], agent_policy: catalog }   # §17.32 Nix packages: shared (global) → every node's shared profile, project → the project's profile, pins e.g. { ripgrep: <commit> }
 tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], custom: {}, exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31)
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [], controller: [vibem], chat: [vibem] }   # catalog names per session mode; `vibem` = the built-in vibem-mcp (§13.1)
-vibem_mcp: { tools: { dev|test|merge: [tasks, memory, inbox], controller|chat: [projects, tasks, milestones, inbox, memory, runs, search] } }   # §13.1 VIBEM_MCP_TOOLS per mode: tool groups and/or tool names; [] = every tool the session token may call (task 350)
+vibem_mcp: { tools: { dev|test|merge: [tasks, memory, inbox], controller|chat: [tasks, milestones, inbox, memory, search] } }   # §13.1 VIBEM_MCP_TOOLS per mode: tool groups and/or tool names; [] = every tool the session token may call (task 350)
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
@@ -814,7 +814,7 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   `preinstalled`, env `VIBEM_API`/`VIBEM_TOKEN` = the session's references). Whether a mode gets it is `mcp.<mode>`
   like any server — `mcp` has keys for every session mode (`dev`, `test`, `merge`, `controller`, `chat`); defaults
   `controller: [vibem]`, `chat: [vibem]`, off for work runs. `vibem_mcp.tools.<mode>` is the allowlist the dispatcher
-  passes as `VIBEM_MCP_TOOLS` (default controller/chat `projects, tasks, milestones, inbox, memory, runs, search` ≈ 10k
+  passes as `VIBEM_MCP_TOOLS` (default controller/chat `tasks, milestones, inbox, memory, search` ≈ 7.8k
   tokens; dev/test/merge `tasks, memory, inbox` when enabled; `[]` = every tool of the token's scope). The project MCP
   matrix shows the five modes; the context cost of `vibem` per mode is computed on the master from the allowlist and
   the session's caller kind (run token vs controller), and `POST /mcp/vibem/check` is answered by the master (the
