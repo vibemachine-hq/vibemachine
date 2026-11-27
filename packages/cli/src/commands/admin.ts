@@ -6,7 +6,6 @@ import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
 import { loadProjectSlugs, scopeLabel, scopeProject } from './slugs.js';
 import { basename, resolve } from 'node:path';
-import { commitAndPush, disposePlan, planImport, summaryOf } from '../import-folder.js';
 
 /** `workshop` marks chat-first projects (SPEC §17.34); products print no kind (older masters send none). */
 const kindTag = (p: Project) => (p.kind === 'workshop' ? 'workshop' : '');
@@ -297,6 +296,8 @@ export const adminCommands: Command[] = [
       if (!Number.isFinite(maxFileMb) || maxFileMb <= 0 || maxFileMb > 100) {
         throw new UsageError('--max-file-mb must be a number from 0 to 100', ctx.command);
       }
+      // Loaded on use: git/child_process stay out of every other command's start-up (perf budget cli_cold_ms).
+      const { commitAndPush, disposePlan, planImport, summaryOf } = await import('../import-folder.js');
       const plan = await planImport(folder, { maxFileMb }).catch((err: unknown) => {
         throw new UsageError((err as Error).message, ctx.command);
       });
