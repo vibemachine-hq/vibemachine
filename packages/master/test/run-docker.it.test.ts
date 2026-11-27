@@ -6,7 +6,7 @@
 // Needs vibemachine-run:dev (scripts/run-image-smoke.sh builds it). Containers are memory-capped and removed.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DockerRuntime, NodeDataDir, WorkspaceManager } from '@vibem/node';
@@ -500,13 +500,12 @@ describe.skipIf(!enabled)('an interactive chat in real Docker with the mock Clau
       mode: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 5 },
       nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '4000' },
     });
-    await t.putSecret('CLAUDE_SETUP_TOKEN', 'sk-ant-oat01-mock-not-real');
-    t.db.repos.accounts.create({
-      provider: 'claude',
-      name: 'claude-mock',
-      kind: 'subscription',
-      secret: 'CLAUDE_SETUP_TOKEN',
-    });
+    // A node-login account: Claude (and the mock) keep the session history in its persistent config dir; vault-backed
+    // accounts lose it with the container (task 404).
+    await mkdir(join(dataDir.path('accounts'), 'claude-mock', 'claude'), { recursive: true });
+    await writeFile(join(dataDir.path('accounts'), 'claude-mock', 'claude', '.credentials.json'), '{}');
+    const acc = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-mock', kind: 'subscription' });
+    t.db.repos.accounts.update(acc.id, { nodes: [t.node.id] });
     const project = t.db.repos.projects.getBySlug('demo')!;
     const run = await t.app.runs!.start(project, {}, 'owner', { interactive: { mode: 'chat', message: 'first' } });
     cleanups.push(() => {
@@ -518,9 +517,9 @@ describe.skipIf(!enabled)('an interactive chat in real Docker with the mock Clau
     const answers = () =>
       t.app
         .transcripts!.read(run.id, { limit: 1000 })
-        .items.flatMap((i) => (i as { events: { kind: string; text?: string }[] }).events)
+        .items.flatMap((i) => (i as { events: { kind: string; summary?: string }[] }).events)
         .filter((e) => e.kind === 'result')
-        .map((e) => e.text ?? '');
+        .map((e) => e.summary ?? '');
     const say = async (text: string) => {
       const res = await fetch(`${t.url}/api/v1/runs/${run.id}/input`, {
         method: 'POST',
@@ -533,7 +532,9 @@ describe.skipIf(!enabled)('an interactive chat in real Docker with the mock Clau
     };
     await until(() => answers().length === 1, 120_000).catch((e: Error) => {
       const r = t.db.repos.runs.get(run.id)!;
-      const raw = t.app.transcripts!.read(run.id, { limit: 50, format: 'raw' }).items.map((i) => (i as { line: string }).line);
+      const raw = t.app
+        .transcripts!.read(run.id, { limit: 50, format: 'raw' })
+        .items.map((i) => (i as { line: string }).line);
       throw new Error(`${e.message}: ${r.status} ${r.reason} ${JSON.stringify(raw).slice(0, 1500)}`);
     });
     await say('second');
@@ -544,7 +545,9 @@ describe.skipIf(!enabled)('an interactive chat in real Docker with the mock Clau
     expect((await say('third')).status).toBe('starting');
     await until(() => answers().length === 3, 120_000).catch((e: Error) => {
       const r = t.db.repos.runs.get(run.id)!;
-      const raw = t.app.transcripts!.read(run.id, { limit: 100, format: 'raw' }).items.map((i) => (i as { line: string }).line);
+      const raw = t.app
+        .transcripts!.read(run.id, { limit: 100, format: 'raw' })
+        .items.map((i) => (i as { line: string }).line);
       throw new Error(`${e.message}: ${r.status} ${r.reason} ${JSON.stringify(raw.slice(-8)).slice(0, 2500)}`);
     });
     expect(answers()).toEqual([
