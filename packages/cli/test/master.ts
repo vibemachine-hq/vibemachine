@@ -3,6 +3,7 @@ import type { NixpkgsSource } from '../../master/src/packages/nixpkgs.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ExtensionRegistry } from '@vibem/shared';
 import { buildApp } from '../../master/src/app.js';
 import { TokenService } from '../../master/src/auth/tokens.js';
 import type { MasterDatabase } from '../../master/src/db/index.js';
@@ -26,18 +27,36 @@ export interface TestMaster {
   close(): Promise<void>;
 }
 
-export async function startTestMaster(opts: { nixpkgsSource?: NixpkgsSource } = {}): Promise<TestMaster> {
+export async function startTestMaster(
+  opts: {
+    nixpkgsSource?: NixpkgsSource;
+    /** A provider registry (fake `builtin` as the default) instead of one fixed provider (git providers, task 412). */
+    providers?: boolean;
+  } = {},
+): Promise<TestMaster> {
   const db = memoryDb();
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner', name: 'test owner' }).secret;
   // Files the master writes (artifacts) go to a throwaway data dir, never into the repo.
   const dataDir = await mkdtemp(join(tmpdir(), 'vibem-cli-master-'));
   const app = await buildApp({
-    env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_SETUP_CODE: TEST_SETUP_CODE, VIBEM_DATA_DIR: dataDir }),
+    env: loadEnv({
+      VIBEM_ROLE: 'master',
+      VIBEM_SETUP_CODE: TEST_SETUP_CODE,
+      VIBEM_DATA_DIR: dataDir,
+      ...(opts.providers ? { VIBEM_GIT_PROVIDER: 'builtin' } : {}),
+    }),
     logger: createLogger({ level: 'silent', redactor: new Redactor() }),
     db,
     tokens,
-    git: new FakeGitProvider(),
+    ...(opts.providers
+      ? {
+          extensions: new ExtensionRegistry().registerBuiltin(
+            'git',
+            Object.assign(new FakeGitProvider(), { name: 'builtin' }),
+          ),
+        }
+      : { git: new FakeGitProvider() }),
     // Never the real channels.nixos.org from tests (task 304).
     nixpkgsSource: opts.nixpkgsSource ?? {
       current: () => Promise.reject(new Error('no nixpkgs source in tests')),

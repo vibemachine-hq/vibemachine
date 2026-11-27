@@ -17,7 +17,13 @@ const projectDetail = (p: Project) =>
     ['version', p.version],
     ['description', p.description],
     ['definition of done', (p as { definition_of_done?: string }).definition_of_done],
+    ['git provider', p.git_provider ?? '—'],
   ]);
+const providerCaps = (c: Record<string, boolean>) =>
+  Object.entries(c)
+    .filter(([, on]) => on)
+    .map(([k]) => k.replace(/_/g, '-'))
+    .join(',') || 'remotes only';
 const repoLine = (r: Repo) =>
   line(
     r.name,
@@ -202,6 +208,11 @@ export const adminCommands: Command[] = [
       description: { type: 'string', short: 'd', value: '<text|-|@file>', description: 'description' },
       template: { type: 'string', value: '<name>', description: 'project template' },
       'key-prefix': { type: 'string', value: '<KEY>', description: 'task key prefix (derived from the name)' },
+      'git-provider': {
+        type: 'string',
+        value: '<name>',
+        description: 'git provider hosting its repos (owner; default: the default provider, vibem git provider ls)',
+      },
     },
     async run(ctx) {
       const description = await textArg(ctx, ctx.str('description'));
@@ -209,7 +220,7 @@ export const adminCommands: Command[] = [
         body: {
           name: ctx.arg('name') as string,
           ...(description !== undefined ? { description } : {}),
-          ...pick(ctx, { template: 'string', key_prefix: 'string' }),
+          ...pick(ctx, { template: 'string', key_prefix: 'string', git_provider: 'string' }),
         },
       });
       ctx.print(p, () => [`created ${projectLine(p)}`]);
@@ -418,6 +429,108 @@ export const adminCommands: Command[] = [
     async run(ctx) {
       const res = await ctx.call('deleteKnownHost', { params: { host: ctx.arg('host') as string } });
       ctx.print(res, () => [`forgot ${ctx.arg('host') as string}`]);
+    },
+  },
+  {
+    path: ['git', 'provider', 'ls'],
+    summary: 'configured git providers: kind, URL, default, projects, capabilities (decision 59)',
+    async run(ctx) {
+      const res = await ctx.call('listGitProviders', { query: { limit: 200 } as never });
+      ctx.print(res, () =>
+        res.items.map((g) =>
+          line(
+            `${g.is_default ? '*' : ' '} ${g.name}`,
+            g.kind,
+            g.url ?? '—',
+            `${g.projects} project${g.projects === 1 ? '' : 's'}`,
+            providerCaps(g.capabilities),
+            g.env ? 'env' : '',
+          ),
+        ),
+      );
+    },
+  },
+  {
+    path: ['git', 'provider', 'add'],
+    summary: 'add a Gitea instance as git provider (owner): --url, --token-secret <vault secret>, [--owner org]',
+    args: [{ name: 'name', required: true }],
+    write: true,
+    options: {
+      kind: { type: 'string', value: '<kind>', description: 'gitea (the only kind added at runtime)' },
+      url: { type: 'string', value: '<url>', description: 'base URL, e.g. http://gitea.lan:3000' },
+      owner: { type: 'string', value: '<org>', description: 'organisation/user owning project repos' },
+      'token-secret': { type: 'string', value: '<secret>', description: 'vault secret with an admin token' },
+      default: { type: 'boolean', description: 'make it the default for new projects' },
+    },
+    async run(ctx) {
+      const kind = ctx.str('kind') ?? 'gitea';
+      if (kind !== 'gitea') throw new UsageError('only --kind gitea providers are added at runtime', ctx.command);
+      const url = ctx.str('url');
+      const tokenSecret = ctx.str('token-secret');
+      if (!url || !tokenSecret) throw new UsageError('--url and --token-secret are required', ctx.command);
+      const name = ctx.arg('name') as string;
+      let g = await ctx.call('addGitProvider', {
+        body: { name, kind, url, token_secret: tokenSecret, ...(ctx.str('owner') ? { owner: ctx.str('owner') } : {}) },
+      });
+      if (ctx.flag('default')) g = await ctx.call('setDefaultGitProvider', { params: { name } });
+      ctx.print(g, () => [`added git provider ${g.name} (${g.url ?? ''})${g.is_default ? ', the default' : ''}`]);
+    },
+  },
+  {
+    path: ['git', 'provider', 'set'],
+    summary: 'change an added provider: --url, --owner, --token-secret',
+    args: [{ name: 'name', required: true }],
+    write: true,
+    options: {
+      url: { type: 'string', value: '<url>', description: 'base URL' },
+      owner: { type: 'string', value: '<org>', description: 'organisation/user ("" = the token user)' },
+      'token-secret': { type: 'string', value: '<secret>', description: 'vault secret with an admin token' },
+    },
+    async run(ctx) {
+      const owner = ctx.str('owner');
+      const body = {
+        ...(ctx.str('url') ? { url: ctx.str('url') } : {}),
+        ...(owner !== undefined ? { owner: owner === '' ? null : owner } : {}),
+        ...(ctx.str('token-secret') ? { token_secret: ctx.str('token-secret') } : {}),
+      };
+      if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
+      const g = await ctx.call('patchGitProvider', { params: { name: ctx.arg('name') as string }, body });
+      ctx.print(g, () => [`${g.name}: version ${g.version}`]);
+    },
+  },
+  {
+    path: ['git', 'provider', 'rm'],
+    summary: 'remove an added provider (not the default, not while projects use it)',
+    args: [{ name: 'name', required: true }],
+    write: true,
+    async run(ctx) {
+      const name = ctx.arg('name') as string;
+      const r = await ctx.call('deleteGitProvider', { params: { name } });
+      ctx.print(r, () => [`removed git provider ${name}`]);
+    },
+  },
+  {
+    path: ['git', 'provider', 'test'],
+    summary: 'check a provider now: reachable, version, capabilities',
+    args: [{ name: 'name', required: true }],
+    async run(ctx) {
+      const r = await ctx.call('testGitProvider', { params: { name: ctx.arg('name') as string } });
+      ctx.print(r, () => [
+        `${r.ok ? 'ok' : 'FAILED'} ${r.kind}${r.url ? ` ${r.url}` : ''}${r.version ? ` (version ${r.version})` : ''}`,
+        ...(r.error ? [`error: ${r.error}`] : []),
+        `capabilities: ${providerCaps(r.capabilities)}`,
+      ]);
+      return r.ok ? undefined : 1;
+    },
+  },
+  {
+    path: ['git', 'provider', 'default'],
+    summary: 'make a provider the default for new projects (existing projects keep theirs)',
+    args: [{ name: 'name', required: true }],
+    write: true,
+    async run(ctx) {
+      const g = await ctx.call('setDefaultGitProvider', { params: { name: ctx.arg('name') as string } });
+      ctx.print(g, () => [`${g.name} is the default git provider for new projects`]);
     },
   },
   {
