@@ -99,6 +99,9 @@ describe('shell (task 60)', () => {
     expect(one.total).toBe(3);
     // The open project stays visible even past the limit.
     expect(sidebarProjects([...projects], [], 2, 'd').items.map((p) => p.slug)).toEqual(['b', 'd']);
+    // A paused project whose last run still finishes: paused dot, the run's mode (task 410).
+    const paused = sidebarProjects([...projects], [{ project_id: 'B', status: 'running', mode: 'dev' }] as never);
+    expect(paused.items[0]).toEqual({ slug: 'b', name: 'Beta', dot: 'yellow', meta: 'dev' });
   });
 
   it('sidebar limit fits the list height and keeps a row for All projects (task 397)', () => {

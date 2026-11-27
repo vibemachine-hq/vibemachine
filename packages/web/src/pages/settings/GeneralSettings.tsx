@@ -226,7 +226,11 @@ export function GeneralSettings({ rows, editing }: { rows: readonly ConfigRow[];
         <Link className="text-ac hover:underline" to="/activity">
           Activity
         </Link>{' '}
-        (the History &amp; undo screen follows in task 381). Every key with its provenance:{' '}
+        and{' '}
+        <Link className="text-ac hover:underline" to="/history">
+          History &amp; undo
+        </Link>
+        . Every key with its provenance:{' '}
         <Link className="text-ac hover:underline" to="/settings?section=advanced">
           All keys
         </Link>

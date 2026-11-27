@@ -138,7 +138,8 @@ describe('ProjectPage frame (task 62)', () => {
 
   it('the controller tab is the default; a paused project offers Resume', () => {
     const html = render('/projects/shop', (c) => c.setQueryData(projectKey('shop'), project({ status: 'paused' })));
-    expect(html).toContain('coming in M5, task 76');
+    expect(html).toContain('vibem controller say');
+    expect(html).not.toContain('coming in M5, task 76');
     expect(html).toContain('Resume');
   });
 });

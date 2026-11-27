@@ -188,7 +188,8 @@ export function HistoryPage() {
         {kind === 'task' || kind === 'milestone' ? (
           <select
             aria-label={kind === 'task' ? 'Task' : 'Milestone'}
-            className={`${field} max-w-[280px] max-md:w-full max-md:max-w-none`}
+            className={`${field} max-w-[480px] max-md:w-full max-md:max-w-none md:min-w-[320px]`}
+            title={items.find((i) => i.id === entityId)?.label}
             value={entityId ?? ''}
             onChange={(e) => set({ id: e.target.value, v: null })}
           >
@@ -278,7 +279,11 @@ function Versions({
   return (
     <div className="flex min-w-0 flex-wrap items-start gap-3.5">
       <Card className="flex flex-[0_0_260px] flex-col gap-0.5 p-2 max-md:flex-[1_1_100%]">
-        <span className="truncate px-1.5 pt-1 pb-1.5 text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">
+        {/* Two lines before clipping: long task titles stay readable (task 410). */}
+        <span
+          className="line-clamp-2 px-1.5 pt-1 pb-1.5 text-[11px] font-semibold tracking-[.06em] break-words text-tx3 uppercase"
+          title={title}
+        >
           {title}
         </span>
         <ul aria-label="Versions" className="flex max-h-[520px] flex-col gap-0.5 overflow-y-auto">

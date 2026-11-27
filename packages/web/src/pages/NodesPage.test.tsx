@@ -182,6 +182,14 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('md:hidden');
   });
 
+  it('cluster summary without a ready node shows no 2/0 slot count (task 410)', () => {
+    const html = render('/nodes', (c) =>
+      c.setQueryData(NODES_KEYS.list, [node({ last_heartbeat: { at: iso(600_000) } } as Partial<Node>)]),
+    );
+    expect(html).toContain('no run slots while no node is ready');
+    expect(html).not.toContain('run slots in use');
+  });
+
   it('empty list explains how to join a node', () => {
     const html = render('/nodes', (c) => c.setQueryData(NODES_KEYS.list, []));
     expect(html).toContain('No node has joined yet');

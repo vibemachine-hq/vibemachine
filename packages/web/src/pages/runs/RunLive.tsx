@@ -459,7 +459,7 @@ function ProcessCard({ run, list, unavailable }: { run: Run; list: MonitorProces
       <CardHeader title="Processes" right={<span className="font-mono">{list.length}</span>} />
       {control.error ? <p className="px-4 pt-2 text-[12px] text-red">{errorMessage(control.error)}</p> : null}
       {list.length === 0 ? (
-        <p className="px-4 py-3 text-[13px] text-tx3">
+        <p className="px-4 py-2.5 text-[12px] text-tx3">
           {unavailable ? 'Not available while the node is disconnected.' : 'No processes reported yet.'}
         </p>
       ) : null}

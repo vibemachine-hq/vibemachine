@@ -293,8 +293,8 @@ export function AccountsPage() {
                   {/* Narrower meters leave the Account column room for 'claude · subscription' at 1280 (task 401). */}
                   <th className="w-[16%] px-2 py-2 font-normal">5 h window</th>
                   <th className="w-[16%] px-2 py-2 font-normal">Weekly</th>
-                  <th className="w-[12%] px-2 py-2 font-normal">Nodes</th>
-                  <th className="w-[9%] px-2 py-2 font-normal">Projects</th>
+                  <th className="w-[14%] px-2 py-2 font-normal">Nodes</th>
+                  <th className="w-[7%] px-2 py-2 font-normal">Projects</th>
                   <th className="w-[72px] px-4 py-2 text-right font-normal">Today</th>
                 </tr>
               </thead>
@@ -375,9 +375,12 @@ function WindowBar({ w, max, label, now }: { w: Win; max: number; label: string;
   const pct = (w.tokens / max) * 100;
   return (
     <div className="min-w-0">
-      <div className="flex items-baseline justify-between gap-2 text-[12px]">
+      {/* The reset time wraps under the tokens instead of being cut off in a narrow column (task 410). */}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[12px]">
         <span className="font-mono text-tx2">{tokens(w.tokens)}</span>
-        <span className="truncate text-tx3">{w.resetAt ? `resets ${resetLabel(w.resetAt, now)}` : 'idle'}</span>
+        <span className="whitespace-nowrap text-tx3">
+          {w.resetAt ? `resets ${resetLabel(w.resetAt, now)}` : 'idle'}
+        </span>
       </div>
       <span
         className="mt-1 block h-1.5 overflow-hidden rounded-full bg-s3"
@@ -415,7 +418,15 @@ function AccountState({ a, now }: { a: Account; now: number }) {
 }
 
 function NodeList({ a, ctx }: { a: Account; ctx: RowCtx }) {
-  if (a.secret) return <span className="text-[12px] text-tx3">vault ({a.secret}) · all nodes</span>;
+  if (a.secret)
+    return (
+      <span className="block min-w-0 text-[12px] text-tx3">
+        vault · all nodes
+        <span className="block truncate font-mono text-[11px]" title={a.secret}>
+          {a.secret}
+        </span>
+      </span>
+    );
   if (a.nodes.length === 0) return <span className="text-[12px] text-tx3">not logged in</span>;
   return (
     <span className="flex flex-wrap gap-1">

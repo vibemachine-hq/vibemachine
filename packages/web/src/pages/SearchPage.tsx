@@ -312,20 +312,24 @@ export function SearchPage() {
         <Chip active={inFiles} onClick={() => set({ in: inFiles ? null : 'files' })}>
           Files
         </Chip>
-        <select
-          aria-label="Date"
-          value={sinceId}
-          disabled={inFiles}
-          onChange={(e) => set({ since: e.target.value || null })}
-          className="ml-auto h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx disabled:opacity-50 max-md:ml-0 max-md:h-11 max-md:flex-1"
+        {/* File search has no date filter: hide it there rather than show a squeezed disabled select (task 410). */}
+        {inFiles ? null : (
+          <select
+            aria-label="Date"
+            value={sinceId}
+            onChange={(e) => set({ since: e.target.value || null })}
+            className="ml-auto h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:ml-0 max-md:h-11 max-md:min-w-[8rem] max-md:flex-1"
+          >
+            {SEARCH_SINCE.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        )}
+        <label
+          className={`flex items-center gap-1.5 text-[12px] text-tx2 max-md:w-full max-md:text-[13px] ${inFiles ? 'ml-auto max-md:ml-0' : ''}`}
         >
-          {SEARCH_SINCE.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        <label className="flex items-center gap-1.5 text-[12px] text-tx2 max-md:w-full">
           <span>Project</span>
           <select
             value={project ?? ''}

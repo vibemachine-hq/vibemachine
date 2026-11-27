@@ -260,9 +260,16 @@ function NodeList() {
         <span>
           <b className="font-mono text-tx">{`${ready}/${nodes.length}`}</b> ready
         </span>
-        <span>
-          <b className="font-mono text-tx">{`${running}/${slots ?? '–'}`}</b> run slots in use
-        </span>
+        {ready === 0 ? (
+          // No ready node = no capacity right now; "2/0 slots" read like a bug (task 410).
+          <span>
+            <b className="font-mono text-tx">{running}</b> running · no run slots while no node is ready
+          </span>
+        ) : (
+          <span>
+            <b className="font-mono text-tx">{`${running}/${slots ?? '–'}`}</b> run slots in use
+          </span>
+        )}
         <span>
           {versions.length === 1 ? 'vibem ' : 'versions '}
           <b className="font-mono text-tx">{versions.join(', ')}</b>

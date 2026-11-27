@@ -84,7 +84,7 @@ export function Switch({ on, label }: { on: boolean; label: string }) {
       aria-readonly="true"
       aria-label={label}
       className="relative inline-block h-5 w-[34px] shrink-0 rounded-full opacity-80"
-      style={{ background: on ? 'var(--ac)' : 'var(--s3)' }}
+      style={{ background: on ? 'var(--ac)' : 'var(--sw-off, var(--s3))' }}
     >
       <span
         className="vm-switch-knob absolute top-0.5 size-4 rounded-full bg-s1 shadow"
@@ -123,7 +123,7 @@ export function Toggle({
       <span
         className="relative block h-5 w-[34px] rounded-full"
         style={{
-          background: on ? (danger ? 'var(--red)' : 'var(--ac)') : 'var(--s3)',
+          background: on ? (danger ? 'var(--red)' : 'var(--ac)') : 'var(--sw-off, var(--s3))',
           boxShadow: danger && !on ? 'inset 0 0 0 1px color-mix(in srgb, var(--red) 55%, transparent)' : undefined,
           transition: 'background 120ms',
         }}

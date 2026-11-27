@@ -247,7 +247,7 @@ describe('automations API + outbox (task 159)', () => {
       when: { events: ['task.updated'], if: { 'data.to': 'done' } },
       then: { kind: 'create_task', title: 'Check {{data.task.key}} in production', priority: 1 },
     });
-    expect(created.statusCode).toBe(200);
+    expect(created.statusCode).toBe(201);
     const rule = created.json() as Automation;
     expect(rule).toMatchObject({ project_id: project.id, enabled: true, max_per_hour: 20, version: 1 });
     expect((await api('GET', '/automations')).json().items).toHaveLength(1);
@@ -311,7 +311,7 @@ describe('automations API + outbox (task 159)', () => {
         when: { events: ['task.created'] },
         then: { kind: 'webhook', url: `http://127.0.0.1:${port}/hook` },
       });
-      expect(created.statusCode).toBe(200);
+      expect(created.statusCode).toBe(201);
       const rule = created.json() as Automation;
       const failures = () =>
         db.repos.inbox.list({ status: 'open' }).filter((i) => i.created_by === `automation:${rule.id}`);

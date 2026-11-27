@@ -1481,6 +1481,7 @@ export const routes = defineRoutes({
     scopes: [O],
     body: AutomationCreate,
     response: Automation,
+    status: 201,
   },
   patchAutomation: {
     method: 'PATCH',

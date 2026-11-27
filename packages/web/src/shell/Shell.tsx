@@ -229,9 +229,9 @@ export function sidebarLimit(space: number, fixed: number, total: number, max = 
 export interface SidebarProject {
   slug: string;
   name: string;
-  /** Status dot: a run is active (green), the project is paused (yellow), else idle (gray). */
+  /** Status dot: the project is paused (yellow, even while a run finishes), a run is active (green), else idle (gray). */
   dot: 'green' | 'yellow' | 'gray';
-  /** Mode of the active run, `paused` or `idle`. */
+  /** Mode of the active run, else `paused` or `idle`. */
   meta: string;
 }
 
@@ -264,7 +264,7 @@ export function sidebarProjects(
       return {
         slug: p.slug,
         name: p.name,
-        dot: run ? 'green' : p.status === 'paused' ? 'yellow' : 'gray',
+        dot: p.status === 'paused' ? 'yellow' : run ? 'green' : 'gray',
         meta: run ? run.mode : p.status === 'paused' ? 'paused' : 'idle',
       };
     }),
