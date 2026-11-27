@@ -94,6 +94,7 @@ describe('delete project with trash (task 452)', () => {
       lib: 'keep',
     });
     expect(plan.db.tasks).toBe(1);
+    expect(plan.db.automations).toBe(0);
     expect(plan.secrets).toEqual(['SHOP_ONLY']);
     expect(plan.retention_days).toBe(7);
 

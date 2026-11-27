@@ -1,0 +1,50 @@
+// Delete project UI helpers (task 453).
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Project } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { confirmsDeletion, dbSummary, DeleteProjectCard, TrashList, trashKey } from './DeleteProject.js';
+
+const project = {
+  id: 'P1',
+  slug: 'shop',
+  name: 'Shop',
+  internal: false,
+  status: 'deleted',
+  deleted_at: '2026-11-27T12:00:00.000Z',
+  purge_at: '2026-12-04T12:00:00.000Z',
+} as Project;
+
+describe('delete project UI (task 453)', () => {
+  it('confirms only with the exact slug or name', () => {
+    expect(confirmsDeletion(project, 'shop')).toBe(true);
+    expect(confirmsDeletion(project, ' Shop ')).toBe(true);
+    expect(confirmsDeletion(project, 'shopp')).toBe(false);
+    expect(confirmsDeletion(project, '')).toBe(false);
+  });
+
+  it('summarises database rows without zero counts', () => {
+    expect(dbSummary({ tasks: 12, milestones: 0, inbox_items: 2, automations: 1 })).toBe(
+      '12 tasks, 2 inbox items, 1 automation',
+    );
+    expect(dbSummary({ tasks: 0 })).toBe('no rows besides the project');
+  });
+
+  it('renders the Danger zone card and the trash with Restore / Delete now', () => {
+    const c = new QueryClient();
+    c.setQueryData(trashKey, [project]);
+    const html = renderToString(
+      <MemoryRouter>
+        <QueryClientProvider client={c}>
+          <DeleteProjectCard project={{ ...project, status: 'active' }} />
+          <TrashList />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(html).toContain('Delete project…');
+    expect(html).toContain('Restore');
+    expect(html).toContain('Delete now…');
+    expect(html).toContain('Shop');
+  });
+});

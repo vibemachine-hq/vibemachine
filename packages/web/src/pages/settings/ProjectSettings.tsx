@@ -3,7 +3,7 @@
  * Gates, Other, MCP, Skills, Prompts, Secrets, Danger zone) beside the section. Config sections show the project's effective
  * config with provenance (`GET /projects/:id/config?effective=1&explain=1`), Override/Reset per key as pending edits,
  * the explain panel of the selected key, and a sticky Save that sends one merge patch with If-Match. The Danger zone
- * turns the project's danger switches on (owner password, auto-revert) / off and archives the project.
+ * turns the project's danger switches on (owner password, auto-revert) / off, archives and deletes the project.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, Project } from '@vibem/shared';
@@ -13,6 +13,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { displayValue, PROJECT_CONFIG_SECTIONS, rowsOf, sectionRows, showValue } from '../../ui/config.js';
 import { ConfigSaveBar, ConfigSectionPanel, SettingsSubNav, useConfigEditing } from '../../ui/ConfigEditor.js';
 import { DangerSwitches } from '../../ui/DangerSwitches.js';
+import { DeleteProjectCard } from './DeleteProject.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
@@ -216,6 +217,7 @@ function DangerZone({ project, doc }: { project: Project; doc: ConfigDocument | 
           </Button>
         </div>
       </Card>
+      <DeleteProjectCard project={project} />
       {archiving ? (
         <Dialog
           title={`Archive ${project.name}?`}

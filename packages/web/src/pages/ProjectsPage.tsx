@@ -15,8 +15,9 @@ import { Card, Chip, EmptyState, ModePill, Note, StatusPill } from '../ui/kit.js
 import { PROVIDER_KIND, useGitProviders } from '../ui/git.js';
 import { PROJECTS_KEY, useProjects } from '../ui/projects.js';
 import { startOfToday } from './DashboardPage.js';
+import { TrashList, useTrash } from './settings/DeleteProject.js';
 
-export const PROJECT_FILTERS = ['all', 'active', 'paused', 'done', 'archived'] as const;
+export const PROJECT_FILTERS = ['all', 'active', 'paused', 'done', 'archived', 'trash'] as const;
 export type ProjectFilter = (typeof PROJECT_FILTERS)[number];
 export const PROJECT_SORTS = { priority: 'Priority', name: 'Name', recent: 'Newest' } as const;
 export type ProjectSort = keyof typeof PROJECT_SORTS;
@@ -84,8 +85,13 @@ export function ProjectsPage() {
   const { lastRun, today } = useProjectsPageData();
   const all = projects.data ?? [];
   const list = visibleProjects(all, filter, sort);
+  const trash = useTrash();
   const count = (s: ProjectFilter) =>
-    s === 'all' ? all.filter((p) => p.status !== 'archived').length : all.filter((p) => p.status === s).length;
+    s === 'trash'
+      ? (trash.data?.length ?? 0)
+      : s === 'all'
+        ? all.filter((p) => p.status !== 'archived').length
+        : all.filter((p) => p.status === s).length;
   const set = (key: string, value: string | null) => {
     const next = new URLSearchParams(params);
     if (value === null) next.delete(key);
@@ -128,7 +134,9 @@ export function ProjectsPage() {
           </select>
         </label>
       </div>
-      {projects.error ? (
+      {filter === 'trash' ? (
+        <TrashList />
+      ) : projects.error ? (
         <Note tone="red">{errorMessage(projects.error)}</Note>
       ) : projects.isPending ? (
         <Note>Loading…</Note>

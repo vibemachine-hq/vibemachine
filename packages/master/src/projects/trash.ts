@@ -182,9 +182,10 @@ export class ProjectTrash {
       memory: r.memory.list(projectId).length,
       inbox_items: r.inbox.list({ project_id: projectId }).length,
       artifacts: r.artifacts.list({ project_id: projectId }).length,
-      automations: r.automations.list({ project_id: projectId }).length,
+      // Lists of automations and skills include global ones: count the project's own.
+      automations: r.automations.list({ project_id: projectId }).filter((a) => a.project_id === projectId).length,
       environments: r.environments.list(projectId).length,
-      skills: r.skills.list({ project_id: projectId }).length,
+      skills: r.skills.list({ project_id: projectId }).filter((x) => x.project_id === projectId).length,
     };
   }
 
