@@ -46,7 +46,8 @@ async function check(page: Page, w: Watch, info: TestInfo, name: string): Promis
     return els.some((e) => e.scrollWidth > e.clientWidth + 1);
   });
   expect(overflow, `${name}: horizontal scrolling`).toBe(false);
-  const text = await page.locator('body').innerText();
+  // The built-in UI-check prompt (Prompt builder) itself mentions "raw keys or `undefined`".
+  const text = (await page.locator('body').innerText()).replace(/raw keys or `undefined`/g, '');
   expect(text, `${name}: raw placeholder in the page`).not.toMatch(/\bundefined\b|\bNaN\b|\[object Object\]/);
   const dir = join(SHOTS, info.project.name);
   mkdirSync(dir, { recursive: true });
@@ -78,7 +79,11 @@ const STATIC: [string, string][] = [
   ['inbox', '/inbox'],
   ['activity', '/activity'],
   ['projects', '/projects'],
+  ['project-controller', '/projects/shop/controller'],
   ['project-board', '/projects/shop/board'],
+  ['project-chats', '/projects/shop/chats'],
+  ['project-automations', '/projects/shop/automations'],
+  ['global-controller', '/controller'],
   ['project-milestones', '/projects/shop/milestones'],
   ['project-runs', '/projects/shop/runs'],
   ['project-workbench', '/projects/shop/workbench'],
@@ -96,6 +101,11 @@ const STATIC: [string, string][] = [
   ['settings-git', '/settings?section=git'],
   ['settings-security', '/settings?section=account'],
   ['settings-about', '/settings?section=about'],
+  ['settings-mcp', '/settings?section=mcp'],
+  ['settings-prompts', '/settings?section=prompts'],
+  ['settings-packages', '/settings?section=packages'],
+  ['settings-tokens', '/settings?section=tokens'],
+  ['settings-notifications', '/settings?section=notifications'],
   ['search-cyrillic', '/search?q=%D0%BB%D1%96%D1%87%D0%B8%D0%BB%D1%8C%D0%BD%D0%B8%D0%BA'],
   ['search-empty', '/search?q=zzzz-no-such-thing'],
   ['not-found', '/no-such-page'],
