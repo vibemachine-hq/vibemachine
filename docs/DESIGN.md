@@ -136,6 +136,30 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `SteerEvent` | transcript item: accent 1 px border + 3 px left edge, 8 % accent tint, mono header "owner · steer · time", note text |
 | `ProcessTree` | mono table: pid (tx3), indented command (14 px per level, ellipsis), CPU % (yellow when hot), RSS, runtime, kill (small danger button); root process has no kill |
 | `PortRow` | `:port process (purpose)` + Open preview button (tunnel link) or `internal` tag |
+| `SetupStepper` | horizontal steps: number circle (done = green tint + check, current = accent fill) + label; phone uses 28×4 px progress dashes + "n / 4" |
+| `ToolPick` | catalog row for selection: checkbox, name, ★ recommended pill, description, source tag (npm/nix/mcp), size; grouped by category on s2 header rows; running size total |
+| `SessionsTable` | device + "this device" pill, IP, last activity, expiry, Sign out; "Sign out all others" danger action |
+| `DangerBanner` | global full-width `--red` bar under the top bar: warning icon, bold label, what is on + remaining time, white "Turn off now" |
+| `Switch` (danger) | red when on (`--red` track, white knob); only inside the Danger zone |
+| `RevealOnce` | accent-bordered box "Copy it now — shown once" with the secret value, Copy and dismiss |
+| `CapabilityBadge` | outlined micro badge (repos, scoped tokens, PRs, webhooks); missing = dashed, struck through, tx3 |
+| `KeyBox` | public key / fingerprint in a mono box with Copy and Rotate |
+| `KnownHostRow` | host + pinned/"key changed" pill, fingerprint(s), Accept (when pending, accent row) and Revoke |
+| `RevisionChip` | bordered mono chip "nixpkgs <channel> · <commit> · <date>" next to Update… |
+| `NodeStatusDots` | 9 px dots per node with short node name: green converged, blue installing, red failed |
+| `VersionMatrix` | tool × node versions; outdated yellow, missing "—", policy select per row, pin source |
+| `RunbookCard` | title, Run now (primary), schedule / trigger in mono, policy segmented ask/auto, last run line |
+| `SummaryStrip` | s2 box above a chat: "Where we left off" label + summary of the last session |
+| `LaneBadge` | micro caps badge "lane A" in the lane colour (blue, teal; gray = main stream) |
+| `LaneCard` | 3 px top border in lane colour, badge, name, live run pill, owned-path chips (`PathChip`, mono outlined), justification, Close lane |
+| `LaneLimit` | accent pill "n of max parallel lanes (owner-set)" |
+| `CommandBlock` | dark terminal-surface code block with a Copy button in the corner |
+| `JoinProgress` | checklist rows (✓ green / ● blue running / ○ pending) with timestamps; nested per-tool progress bars |
+| `AccountNodeMatrix` | accounts × nodes; cell = state pill + meta line + optional action (Re-login), accent tint while logging in |
+| `DeviceCode` | verification URL row (Copy/Open), large spaced mono code in a dashed accent box, waiting spinner + expiry countdown |
+| `ChannelCard` | notification channel: name, test state pill, enable switch, fields, Send test |
+| `RoutingTable` | events × channels checkboxes with urgency pill, digest and quiet-hours bypass columns |
+| `DnsCheckResult` | ✓ / ✕ / – rows with explanation and right-aligned detail or fix link |
 
 Icons: inline stroke SVG (1.8 stroke, round caps), 16 px in nav, 14 px in buttons; lucide-react is fine as source.
 No emoji in UI.
@@ -298,22 +322,97 @@ sessions, current tool call + active subagents, resource meters vs requests/limi
 Resume, Stop gracefully, Kill, Time limit (+30 min / −), Limits (CPU/RAM sliders within node max), and a **Steer**
 input ("Send a note to the running agent") — the note appears in the transcript as an owner event (accent border).
 
-## Packages (SPEC §17.32, added 2026-11-26, not drawn yet)
+## Packages (SPEC §17.32, added 2026-11-26, drawn: `Packages`)
+Drawn as global Settings → Packages: header carries the `RevisionChip` (channel · short commit · date) with
+**Update…**, a store `UsageMeter` and **Collect garbage**; "Pending approvals" as accent cards (`ApprovalCard`
+variant: package + version + size, reason, requesting project · run · task, Approve/Reject) above the search; search
+box with result rows and an "Install ▾" scope select; installed table with scope pill (shared teal, project blue),
+pinned pill, installed-by + task link and `NodeStatusDots` (green converged, blue installing, red failed). The
+project-level and node-level variants reuse the same blocks filtered by scope/node.
 Settings → Packages and Project → Settings → Packages: top bar with nixpkgs revision chip (+ "Update…" opening a diff
 preview) and store usage meter; search field with results (name, version, description, size, Install ▾ scope);
 installed table (name, version, scope, size, installed by + task link, node status dots, actions upgrade/pin/remove);
 "Pending approvals" cards from agents (package, version, size, task, Approve/Reject) highlighted with the accent;
 "Collect garbage" button runs a Job. Node page: store usage + convergence state per scope.
 
-## Danger zone switches (decision 51, added 2026-11-26)
+## Danger zone switches (decision 51, added 2026-11-26, drawn: `Security`)
+Drawn on Settings → Security (Tweak `dangerOn` shows the on state): `DangerBanner` full-width `--red` bar above the
+page content (white text, remaining time, white "Turn off now" button) — it is global and appears on every page
+while a switch is on; the Danger zone card follows the spec below, with each switch in its own row (title, config
+key in mono, what it unlocks, remaining time in red when on) and red switches (`Switch` variant `danger`).
 Settings → Security → Danger zone: card with `--red` border/tint, two toggles (Controllers may approve gated actions;
 Controllers may change security settings), warning text in bold red ("Dangerous: a prompt-injected or misbehaving
 agent could approve deploys, open the network or run as root without you"), duration select (1 h default, 8 h,
 until turned off), password prompt on enable. While on: persistent red banner under the top bar on every page with
 the remaining time and a "Turn off" button.
 
-## Settings → Git (SPEC §17.33, added 2026-11-26, not drawn yet)
+## Settings → Git (SPEC §17.33, added 2026-11-26, drawn: `SettingsGit`)
+Drawn with: providers table (name + default pill, type · URL, `CapabilityBadge`s — teal outlined when present,
+dashed + struck through when missing — projects using it, status pill, Test connection / Edit or Fix); deploy keys
+per project (fingerprint, public key in a mono box, Copy public key, Rotate, last use); known_hosts rows with pinned /
+"key changed" (accent row with Accept + Revoke, old → new fingerprint); Add provider drawer (type segmented
+builtin/generic/gitea/github-later, name, base URL, credential: vault token via `SecretPicker` or SSH deploy key,
+poll interval, capability note, Test connection). "owner-only" pill in the header.
 Providers table (name, type builtin/generic/gitea, capability badges: repos · scoped tokens · PRs · webhooks, status,
 Test connection); Add provider drawer with type-dependent fields and vault pickers; Deploy keys section per project
 (public key in mono with Copy, fingerprint, Rotate); known_hosts fingerprints with Accept/Revoke. Repos tab shows
 each repo's provider and greys out features the provider lacks (e.g. PR mode) with a tooltip.
+
+## Fourth batch (added 2026-11-27, drawn)
+Settings sub-nav is now: General · Security · Git · Tools · Packages · MCP · Skills · Prompt builder · Notifications ·
+Preview DNS · Secrets · API tokens · Updates & backups · About. Rows on the canvas: "Setup & system",
+"Git, tools, packages", "Workshops & lanes", "Nodes, accounts, notifications".
+
+- **First-run setup** (`SetupWizard`, `SetupPhone`): centered flow, no app chrome. `SetupStepper` (done = green check,
+  current = accent number) for setup code → owner password → tools to preinstall → git provider. Step 3 (drawn):
+  preset chips (Recommended / Minimal / None / Custom), live size total "≈ 1.3 GB per node", catalog grouped by
+  category with checkbox, name, ★ recommended pill, description, source (npm/nix/mcp) and size; recommended preset
+  pre-checked; Back / Continue. Step 4 (not drawn) = the provider choice with `builtin` pre-selected, Gitea and
+  generic as cards. Phone step 1: progress dashes "1 / 4", the log command that prints the code in a dark mono box,
+  52 px code field (accent border), 50 px Continue pinned at the bottom.
+- **Settings → Security** (`Security`): change-password card (current / new / confirm, rule hint, "other sessions are
+  signed out"), active sessions table (device, IP, last activity, expires, Sign out; "this device" pill; CLI tokens
+  point to API tokens) with **Sign out all others**; Danger zone (see section above) and the global `DangerBanner`.
+- **Settings → About** (`About`): product header (logo, version, MIT, update state, Copy diagnostics); key/value grid
+  with Copy buttons (version, commit, build time UTC + owner timezone, image digest, node protocol range, uptime, data
+  dir size); nodes table (version, protocol, runtimes, uptime, update-available pill + Update); licence card with
+  LICENSE / THIRD_PARTY.md links and licence counts.
+- **Settings → Secrets** (`Secrets`): vault info strip (AES-256-GCM, write-only, redaction, master key reminder); table
+  (name mono, scope pill global gray / project blue, used by, masked value with length, updated, Replace / ✕); **Add
+  secret** drawer (env-var name rule, write-only value, scope: global stays on the master vs selected projects).
+- **Settings → API tokens + Updates & backups** (`ApiTokens`): tokens table (name, scope pill owner accent /
+  controller blue, created, last used, expires, Revoke) with a one-time `RevealOnce` box after creation; Updates card
+  (installed/available, channel stable/edge, policy auto/notify/manual, "DB backed up before migrating", Update
+  master); Backups card (schedule, target, retention, what is included, recent backups with restore…, Back up now /
+  Restore from file).
+- **Settings → Tools** (`SettingsTools`): catalog card with search + filter chips (All, ★ Recommended, Preinstalled,
+  tool/nix/mcp), category groups, rows (name, ★, description, source tag, size, preinstall `Switch`); "Installed on
+  nodes" table (tool × node versions — outdated in yellow, missing as —, policy select per tool, pin source) and a
+  notify-policy update card (Install / Skip); footnote on session version stability and rollback.
+- **New → Workshop** (`NewWorkshop`): "+ New ▾" menu (Product / Workshop / Import folder…) over the Projects list
+  (kind pill product blue / workshop teal, dormant pill); dialog: one-sentence textarea (accent border), derived name
+  line, attached repos rows (URL, target path, ref, ✕, + Add repo), device hint, Create & start chat.
+- **Workshop page** (`Workshop`): header with workshop + dormant pills, last visit/device/node meta, Promote to
+  product; tabs Chat (default) · Files · Runbooks · Memory · Terminal · Settings; `SummaryStrip` "Where we left off"
+  above the chat; wake step shown as a tool row (workspace restored, attached repo fetched); right column:
+  `RunbookCard`s (Run now, schedule/trigger, policy segmented ask|auto, last run), attached repos with fetch state,
+  memory chat summaries.
+- **Board with lanes** (`Lanes`): `LaneLimit` chip "2 of 2 parallel lanes (owner-set)" with Change max lanes… and a
+  disabled "+ Lane (limit reached)"; `LaneCard`s (colour top border, lane badge, name, live run, owned-path chips,
+  independence justification, Close lane); swimlane board (rows = lanes + "main stream", columns ready / in progress /
+  review / done, live cards with accent border); Runs list grouped by lane with the exclusive test session on its own
+  "all" row. Lane colours come from the status-neutral set (blue, teal, then gray for main stream).
+- **Add node** (`AddNode`): dialog over Nodes: join token (one-time, expiry, pins the CA, New token); method segmented
+  docker compose / install.sh with a dark `CommandBlock` + Copy; live `JoinProgress` checklist (connected + TLS,
+  hello with hardware, data dir, tool preinstall job with per-tool bars, account logins still needed with a direct
+  login button); Close / Open node.
+- **Account login + matrix** (`AccountLogin`): accounts × nodes `AccountNodeMatrix` (cells: state pill + meta, Re-login
+  button on invalid, accent tint on the cell being logged in); device-code dialog: verification URL (Copy/Open), big
+  mono code in a dashed accent box, waiting spinner with expiry countdown, Cancel login, note on throwaway container.
+- **Settings → Notifications** (`Notifications`): three channel cards (Web push devices with Test/✕ and "Enable on this
+  device"; ntfy server/topic/token + test state; Telegram bot token + chat id); routing table (event, urgency pill,
+  checkboxes per channel, digest, bypass quiet hours); quiet hours / digest / auto-resolve pause row.
+- **Settings → Preview DNS** (`PreviewDNS`): explanation of `<run>-<port>.<suffix>`; two radio cards (public wildcard
+  IP DNS with sslip.io/nip.io select and example host; own wildcard domain with field + Check DNS); `DnsCheckResult`
+  list (✓/✕/– per check incl. VPN resolution and TLS note); how-to buttons (router/dnsmasq, Pi-hole, AdGuard Home,
+  Umbrel, WireGuard DNS) with a dnsmasq snippet and docs link.

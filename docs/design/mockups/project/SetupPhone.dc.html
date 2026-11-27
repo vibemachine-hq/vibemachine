@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VibeMachine — Setup (phone)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.vm-dark{--bg:#0D0F12;--s1:#14171C;--s2:#1A1E24;--s3:#232831;--bd:#2A303A;--tx:#E7E9EC;--tx2:#A9B1BD;--tx3:#8B94A1;--ac:#FF8C42;--acTx:#1A0F05}
+.vm-light{--bg:#F5F6F8;--s1:#FFFFFF;--s2:#F0F2F5;--s3:#E4E8EE;--bd:#D5DBE3;--tx:#14171C;--tx2:#454D5A;--tx3:#5B6371;--ac:#C2410C;--acTx:#FFFFFF}
+.vm{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:14px;line-height:1.45}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+.btn-pri{display:inline-flex;align-items:center;justify-content:center;height:50px;border-radius:10px;border:0;background:var(--ac);color:var(--acTx);font:inherit;font-size:16px;font-weight:600;width:100%}
+.dot{width:28px;height:4px;border-radius:2px;background:var(--s3)}.dot.on{background:var(--ac)}
+</style>
+</helmet>
+<div class="vm {{themeClass}}" style="width: 390px; height: 844px; box-sizing: border-box; padding: 24px 20px; display: flex; flex-direction: column; gap: 22px">
+  <div style="display: flex; align-items: center; gap: 10px"><svg width="32" height="32" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" fill="var(--ac)"></rect><path d="M7 8l3 8 2-5 2 5 3-8" stroke="var(--acTx)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg><b style="font-size: 18px">Set up VibeMachine</b></div>
+  <div style="display: flex; gap: 6px; align-items: center" aria-label="Step 1 of 4"><span class="dot on"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="mono" style="color: var(--tx3); margin-left: 6px">1 / 4</span></div>
+  <div style="display: flex; flex-direction: column; gap: 8px"><h1 style="margin: 0; font-size: 22px; font-weight: 700">Enter the setup code</h1><span style="color: var(--tx2)">It proves you are the one who installed this master. Find it in the master log:</span></div>
+  <div class="mono" style="background: #0B0D10; color: #D7DBE0; border: 1px solid #2A303A; border-radius: 10px; padding: 10px 12px; white-space: pre-wrap; line-height: 1.6">$ docker logs vibem-master | grep setup
+<span style="color: #FF8C42">WARN</span> setup code: K7QM-2RXV-9TNA-H4PE</div>
+  <label style="display: flex; flex-direction: column; gap: 6px"><span class="lbl">Setup code</span><input class="mono" value="K7QM-2RXV-9TNA-" aria-describedby="sc-hint" autocapitalize="characters" style="height: 52px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--ac); background: var(--s2); color: var(--tx); font-size: 18px; letter-spacing: .08em; box-sizing: border-box"></label>
+  <span id="sc-hint" style="color: var(--tx3); font-size: 12px">16 characters, dashes optional. Wrong guesses are rate limited.</span>
+  <div style="flex-grow: 1"></div>
+  <button class="btn-pri" type="button">Continue</button>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var theme = this.props.theme ?? 'dark';
+    return { themeClass: theme === 'light' ? 'vm-light' : 'vm-dark' };
+  }
+}
+</script>
+</body>
+</html>

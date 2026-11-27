@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VibeMachine — Setup</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.vm-dark{--bg:#0D0F12;--s1:#14171C;--s2:#1A1E24;--s3:#232831;--bd:#2A303A;--tx:#E7E9EC;--tx2:#A9B1BD;--tx3:#8B94A1;--ac:#FF8C42;--acTx:#1A0F05;--ac2:#FFB07A;--blue:#6CB6FF;--red:#FF7B72;--green:#5BD47A;--yellow:#E9C46A;--teal:#4FD1C5;--gray:#8B94A1}
+.vm-light{--bg:#F5F6F8;--s1:#FFFFFF;--s2:#F0F2F5;--s3:#E4E8EE;--bd:#D5DBE3;--tx:#14171C;--tx2:#454D5A;--tx3:#5B6371;--ac:#C2410C;--acTx:#FFFFFF;--ac2:#9A3412;--blue:#0B5FBF;--red:#C22F28;--green:#1A7A35;--yellow:#8A6A00;--teal:#08747D;--gray:#5B6371}
+.vm{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.45}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.card{background:var(--s1);border:1px solid var(--bd);border-radius:10px}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.p-ac{color:var(--ac);background:color-mix(in srgb,var(--ac) 15%,transparent)}.p-gray{color:var(--tx2);background:var(--s3)}.p-green{color:var(--green);background:color-mix(in srgb,var(--green) 15%,transparent)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 14px;border-radius:6px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;font-weight:500;cursor:pointer;text-decoration:none;box-sizing:border-box}
+.btn-pri{background:var(--ac);color:var(--acTx);border-color:transparent;font-weight:600}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+.step{display:flex;align-items:center;gap:8px;color:var(--tx3);font-weight:500}
+.step .n{width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--bd);font-size:12px;font-family:'JetBrains Mono',ui-monospace,monospace}
+.step.done .n{background:color-mix(in srgb,var(--green) 18%,transparent);color:var(--green);border-color:transparent}
+.step.on{color:var(--tx)}.step.on .n{background:var(--ac);color:var(--acTx);border-color:transparent}
+.tl{display:flex;align-items:flex-start;gap:10px;padding:9px 12px;border-bottom:1px solid var(--s3)}
+.chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid var(--bd);background:var(--s1);color:var(--tx2);font:inherit;font-size:12px;cursor:pointer}
+.chip.on{border-color:var(--ac);color:var(--tx);background:color-mix(in srgb,var(--ac) 10%,transparent)}
+</style>
+</helmet>
+<div class="vm {{themeClass}}" style="min-height: 900px; display: flex; flex-direction: column; align-items: center; padding: 28px 24px; box-sizing: border-box; gap: 18px">
+  <div style="display: flex; align-items: center; gap: 10px"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" fill="var(--ac)"></rect><path d="M7 8l3 8 2-5 2 5 3-8" stroke="var(--acTx)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg><span style="font-weight: 700; font-size: 18px">Set up VibeMachine</span></div>
+  <nav aria-label="Setup steps" style="display: flex; flex-wrap: wrap; gap: 22px; justify-content: center">
+    <span class="step done"><span class="n">✓</span>Setup code</span>
+    <span class="step done"><span class="n">✓</span>Owner password</span>
+    <span class="step on"><span class="n">3</span>Tools to preinstall</span>
+    <span class="step"><span class="n">4</span>Git provider</span>
+  </nav>
+  <main class="card" style="width: 860px; max-width: 100%; box-sizing: border-box; padding: 20px 22px; display: flex; flex-direction: column; gap: 14px">
+    <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px"><h1 style="margin: 0; font-size: 18px; font-weight: 650">Which tools should every node install right away?</h1><span style="color: var(--tx3)">Anything else installs on first use. Change later in Settings → Tools.</span></div>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+      <span class="lbl">Preset</span><button class="chip on">Recommended</button><button class="chip">Minimal (agents only)</button><button class="chip">None</button><button class="chip">Custom</button>
+      <span style="flex-grow: 1"></span><span class="mono" style="color: var(--tx2)">selected ≈ <b style="color: var(--tx)">1.3 GB</b> per node</span>
+    </div>
+    <div style="border: 1px solid var(--bd); border-radius: 8px; overflow: hidden">
+      <sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+        <div style="padding: 6px 12px; background: var(--s2); border-bottom: 1px solid var(--s3)"><span class="lbl">{{g.name}}</span></div>
+        <sc-for list="{{g.items}}" as="t" hint-placeholder-count="3">
+          <label class="tl"><input type="checkbox" checked="{{t.on}}" style="margin-top: 3px"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 1px"><span><b style="font-weight: 600">{{t.n}}</b> <sc-if value="{{t.rec}}" hint-placeholder-val="{{ false }}"><span class="pill p-ac" style="height: 18px">★ recommended</span></sc-if></span><span style="color: var(--tx3); font-size: 12px">{{t.d}}</span></span><span class="mono" style="color: var(--tx3); width: 70px; text-align: right">{{t.src}}</span><span class="mono" style="width: 70px; text-align: right">{{t.size}}</span></label>
+        </sc-for>
+      </sc-for>
+    </div>
+    <div style="display: flex; align-items: center; gap: 8px"><button class="btn">Back</button><span style="flex-grow: 1; color: var(--tx3); font-size: 12px; text-align: center">Nodes never ask: they receive this list from the master on join.</span><button class="btn btn-pri">Continue — git provider</button></div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var theme = this.props.theme ?? 'dark';
+    function t(n, d, src, size, on, rec) { return { n: n, d: d, src: src, size: size, on: on, rec: rec }; }
+    return {
+      themeClass: theme === 'light' ? 'vm-light' : 'vm-dark',
+      groups: [
+        { name: 'Coding agents', items: [ t('Claude Code', 'Anthropic coding agent CLI (runs, controllers, chats)', 'npm', '68 MB', true, true), t('Codex', 'OpenAI coding agent CLI', 'npm', '54 MB', true, true) ] },
+        { name: 'Browser testing', items: [ t('Playwright + Chromium', 'Real-browser UI checks and the Workbench browser', 'npm', '480 MB', true, true), t('Firefox + WebKit engines', 'Cross-browser runs for Playwright', 'npm', '310 MB', false, false), t('Lighthouse', 'Performance and accessibility audits', 'npm', '45 MB', false, false) ] },
+        { name: 'Code search & data', items: [ t('ripgrep, fd, jq, yq', 'Fast search and structured data on the command line', 'nix', '38 MB', true, true), t('ast-grep', 'Structural search and refactor', 'nix', '22 MB', false, false), t('sqlite, duckdb', 'Inspect databases and data files', 'nix', '61 MB', false, false) ] },
+        { name: 'MCP servers (no keys)', items: [ t('playwright-mcp', 'Agents drive the shared browser', 'mcp', '12 MB', true, true), t('context7', 'Up-to-date library docs', 'mcp', '8 MB', false, false) ] }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

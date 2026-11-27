@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VibeMachine — Settings · Notifications</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.vm-dark{--bg:#0D0F12;--s1:#14171C;--s2:#1A1E24;--s3:#232831;--bd:#2A303A;--tx:#E7E9EC;--tx2:#A9B1BD;--tx3:#8B94A1;--ac:#FF8C42;--acTx:#1A0F05;--ac2:#FFB07A;--blue:#6CB6FF;--red:#FF7B72;--green:#5BD47A;--yellow:#E9C46A;--teal:#4FD1C5;--gray:#8B94A1}
+.vm-light{--bg:#F5F6F8;--s1:#FFFFFF;--s2:#F0F2F5;--s3:#E4E8EE;--bd:#D5DBE3;--tx:#14171C;--tx2:#454D5A;--tx3:#5B6371;--ac:#C2410C;--acTx:#FFFFFF;--ac2:#9A3412;--blue:#0B5FBF;--red:#C22F28;--green:#1A7A35;--yellow:#8A6A00;--teal:#08747D;--gray:#5B6371}
+.vm{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.45}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.card{background:var(--s1);border:1px solid var(--bd);border-radius:8px}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.p-ac{color:var(--ac);background:color-mix(in srgb,var(--ac) 15%,transparent)}.p-green{color:var(--green);background:color-mix(in srgb,var(--green) 15%,transparent)}.p-red{color:var(--red);background:color-mix(in srgb,var(--red) 15%,transparent)}.p-blue{color:var(--blue);background:color-mix(in srgb,var(--blue) 15%,transparent)}.p-yellow{color:var(--yellow);background:color-mix(in srgb,var(--yellow) 15%,transparent)}.p-gray{color:var(--tx2);background:var(--s3)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:30px;padding:0 10px;border-radius:6px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;font-size:12px;font-weight:500;cursor:pointer;text-decoration:none;box-sizing:border-box}
+.btn-pri{background:var(--ac);color:var(--acTx);border-color:transparent;font-weight:600}
+.ib{min-height:24px;height:24px;padding:0 8px;font-size:11px}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+.rail-i{display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;color:var(--tx2);text-decoration:none;position:relative}
+.rail-i.on{background:var(--s3);color:var(--tx)}
+.rb{position:absolute;top:2px;right:0;font-size:10px;font-weight:700;padding:0 4px;border-radius:8px;color:var(--acTx);background:var(--ac)}
+.sub{display:flex;align-items:center;height:28px;padding:0 10px;border-radius:6px;color:var(--tx2);text-decoration:none}
+.sub.on{background:var(--s3);color:var(--tx);font-weight:500}
+.in{height:30px;padding:0 8px;border-radius:6px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;box-sizing:border-box;width:100%}
+.sw{appearance:none;-webkit-appearance:none;width:34px;height:20px;border-radius:10px;background:var(--s3);border:1px solid var(--bd);position:relative;cursor:pointer;margin:0;vertical-align:middle;flex-shrink:0}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--tx3)}
+.sw:checked{background:var(--ac);border-color:transparent}.sw:checked::after{left:16px;background:var(--acTx)}
+th{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--tx3);text-align:left;padding:7px 10px;border-bottom:1px solid var(--bd);white-space:nowrap}
+td{padding:7px 10px;border-bottom:1px solid var(--s3);vertical-align:middle}
+a{color:var(--blue)}a:hover{color:var(--tx)}
+</style>
+</helmet>
+<div class="vm {{themeClass}}" style="min-height: 1000px; display: flex; align-items: stretch">
+  <aside style="flex: 0 0 56px; box-sizing: border-box; padding: 12px 8px; border-right: 1px solid var(--bd); background: var(--s1); display: flex; flex-direction: column; align-items: center; gap: 6px" aria-label="Navigation">
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="margin-bottom: 10px"><rect x="2" y="2" width="20" height="20" rx="5" fill="var(--ac)"></rect><path d="M7 8l3 8 2-5 2 5 3-8" stroke="var(--acTx)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+    <sc-for list="{{nav}}" as="item" hint-placeholder-count="9"><a class="{{item.cls}}" href="{{item.href}}" aria-label="{{item.label}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{item.d}}"></path></svg><sc-if value="{{item.badge}}" hint-placeholder-val="{{ false }}"><span class="mono rb">{{item.badge}}</span></sc-if></a></sc-for>
+  </aside>
+  <main style="flex: 1 1 auto; min-width: 0; padding: 16px 20px 28px; display: flex; flex-direction: column; gap: 12px">
+    <header style="display: flex; align-items: center; gap: 10px"><h1 style="margin: 0; font-size: 20px; font-weight: 650">Settings</h1><span style="color: var(--tx3)">/</span><span style="font-weight: 600; flex-grow: 1">Notifications</span><button class="btn">Send test to all</button><button class="btn btn-pri">Save</button></header>
+    <div style="display: flex; gap: 14px; align-items: flex-start">
+      <nav style="flex: 0 0 130px; display: flex; flex-direction: column; gap: 1px" aria-label="Settings sections"><sc-for list="{{subs}}" as="s" hint-placeholder-count="14"><a class="{{s.cls}}" href="{{s.href}}">{{s.label}}</a></sc-for></nav>
+      <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+          <section class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+            <div style="display: flex; align-items: center; gap: 8px"><b style="font-weight: 650; flex-grow: 1">Web push</b><input type="checkbox" class="sw" checked aria-label="Web push"></div>
+            <sc-for list="{{devices}}" as="d" hint-placeholder-count="3"><div style="display: flex; align-items: center; gap: 6px"><span style="flex-grow: 1">{{d.n}}<br><span class="mono" style="color: var(--tx3); font-size: 11px">{{d.m}}</span></span><button class="btn ib">Test</button><button class="btn ib" aria-label="Remove {{d.n}}">✕</button></div></sc-for>
+            <button class="btn">Enable on this device</button>
+          </section>
+          <section class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+            <div style="display: flex; align-items: center; gap: 8px"><b style="font-weight: 650; flex-grow: 1">ntfy</b><span class="pill p-green">test ok</span><input type="checkbox" class="sw" checked aria-label="ntfy"></div>
+            <label style="display: flex; flex-direction: column; gap: 3px"><span class="lbl">Server</span><input class="in mono" value="https://ntfy.lan (bundled profile)"></label>
+            <label style="display: flex; flex-direction: column; gap: 3px"><span class="lbl">Topic</span><input class="in mono" value="vibem-7f3k2q"></label>
+            <label style="display: flex; flex-direction: column; gap: 3px"><span class="lbl">Access token</span><select class="in mono"><option>{{secret:NTFY_TOKEN}}</option></select></label>
+            <span style="color: var(--tx3); font-size: 12px">Inbox items arrive with answer buttons.</span>
+            <button class="btn">Send test</button>
+          </section>
+          <section class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+            <div style="display: flex; align-items: center; gap: 8px"><b style="font-weight: 650; flex-grow: 1">Telegram</b><span class="pill p-gray">off</span><input type="checkbox" class="sw" aria-label="Telegram"></div>
+            <label style="display: flex; flex-direction: column; gap: 3px"><span class="lbl">Bot token</span><select class="in mono"><option>pick secret…</option></select></label>
+            <label style="display: flex; flex-direction: column; gap: 3px"><span class="lbl">Chat id</span><input class="in mono" placeholder="send /start to the bot to fill this"></label>
+            <button class="btn">Send test</button>
+          </section>
+        </div>
+        <section class="card" style="overflow-x: auto">
+          <div style="padding: 10px 12px; border-bottom: 1px solid var(--bd)"><span class="lbl">Routing · what goes where</span></div>
+          <table style="width: 100%; border-collapse: collapse; min-width: 640px">
+            <thead><tr><th>Event</th><th>Urgency</th><th>Web push</th><th>ntfy</th><th>Telegram</th><th>Digest</th><th>Bypass quiet hours</th></tr></thead>
+            <tbody>
+              <sc-for list="{{routes}}" as="r" hint-placeholder-count="7"><tr><td>{{r.n}}</td><td><span class="pill {{r.uc}}">{{r.u}}</span></td><td><input type="checkbox" checked="{{r.w}}" aria-label="{{r.n}} web push"></td><td><input type="checkbox" checked="{{r.f}}" aria-label="{{r.n}} ntfy"></td><td><input type="checkbox" checked="{{r.t}}" aria-label="{{r.n}} telegram"></td><td><input type="checkbox" checked="{{r.d}}" aria-label="{{r.n}} digest"></td><td><input type="checkbox" checked="{{r.b}}" aria-label="{{r.n}} bypass"></td></tr></sc-for>
+            </tbody>
+          </table>
+        </section>
+        <section class="card" style="padding: 12px 14px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end">
+          <label style="display: flex; flex-direction: column; gap: 3px"><span class="lbl">Quiet hours (Europe/Lisbon)</span><input class="in mono" value="23:00 – 08:00"></label>
+          <label style="display: flex; flex-direction: column; gap: 3px"><span class="lbl">Morning digest</span><input class="in mono" value="08:30 · non-urgent items + activity summary"></label>
+          <label style="display: flex; align-items: center; gap: 8px; height: 30px"><input type="checkbox" checked>Pause inbox auto-resolve during quiet hours</label>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var theme = this.props.theme ?? 'dark';
+    var I = {
+      grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', inbox: 'M3 13h5l2 3h4l2-3h5M5 5h14l2 8v6H3v-6z', act: 'M3 12h4l3-8 4 16 3-8h4',
+      folder: 'M3 6h6l2 2h10v11H3z', chat: 'M4 5h16v11H8l-4 4z', server: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01',
+      key: 'M15 7a4 4 0 1 1-3.9 5H4v4H2v-6h9.1A4 4 0 0 1 15 7z', jobs: 'M4 6h16M4 12h16M4 18h10',
+      gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2'
+    };
+    var A = 'set';
+    var N = [['dash','Dashboard',I.grid,'Main.dc.html'],['inbox','Inbox',I.inbox,'Inbox.dc.html','4'],['act','Activity',I.act,'Activity.dc.html'],['proj','Projects',I.folder,'Projects.dc.html'],['ctl','Global controller',I.chat,'GlobalController.dc.html'],['nodes','Nodes',I.server,'Nodes.dc.html'],['acc','Accounts',I.key,'Accounts.dc.html'],['jobs','Jobs',I.jobs,'Jobs.dc.html'],['set','Settings',I.gear,'GlobalSettings.dc.html']];
+    var nav = N.map(function (n) { return { label: n[1], d: n[2], href: n[3], badge: n[4] || '', cls: n[0] === A ? 'rail-i on' : 'rail-i' }; });
+    var S = [['General','GlobalSettings.dc.html'],['Security','Security.dc.html'],['Git','SettingsGit.dc.html'],['Tools','SettingsTools.dc.html'],['Packages','Packages.dc.html'],['MCP','MCP.dc.html'],['Skills','Skills.dc.html'],['Prompt builder','PromptBuilder.dc.html'],['Notifications','Notifications.dc.html'],['Preview DNS','PreviewDNS.dc.html'],['Secrets','Secrets.dc.html'],['API tokens','ApiTokens.dc.html'],['Updates & backups','ApiTokens.dc.html'],['About','About.dc.html']];
+    var subs = S.map(function (s) { return { label: s[0], href: s[1], cls: s[0] === 'Notifications' ? 'sub on' : 'sub' }; });
+    function r(n, u, uc, w, f, t, d, b) { return { n: n, u: u, uc: uc, w: w, f: f, t: t, d: d, b: b }; }
+    return {
+      themeClass: theme === 'light' ? 'vm-light' : 'vm-dark',
+      nav: nav, subs: subs,
+      devices: [
+        { n: 'Pixel 8 · PWA', m: 'added Nov 24 · last push 12 min ago' },
+        { n: 'Firefox · desktop', m: 'added Nov 25' }
+      ],
+      routes: [
+        r('Inbox · blocking question', 'urgent', 'p-red', true, true, false, false, true),
+        r('Inbox · approval (gated action)', 'normal', 'p-ac', true, true, false, false, false),
+        r('Inbox · question (non-blocking)', 'low', 'p-gray', false, false, false, true, false),
+        r('Run failed / guard exceeded', 'normal', 'p-ac', true, false, false, true, false),
+        r('Milestone done', 'low', 'p-gray', false, true, false, true, false),
+        r('Limit reached / account invalid', 'urgent', 'p-red', true, true, false, false, true),
+        r('Node offline / disk full', 'urgent', 'p-red', true, true, false, false, true)
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

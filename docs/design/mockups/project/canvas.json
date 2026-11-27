@@ -39,9 +39,25 @@
 "NodeResources.dc.html":{"x":4550,"y":11800,"w":1280,"h":1000,"title":"Node detail · Resources","expand":"fill","is_interactive":true},
 "Containers.dc.html":{"x":0,"y":13200,"w":1280,"h":1000,"title":"Project · Containers (+ prune preview)","expand":"fill","is_interactive":true},
 "RunLive.dc.html":{"x":1360,"y":13200,"w":1280,"h":1000,"title":"Run · Live monitor & control","expand":"fill","is_interactive":true},
-"RunLivePhone.dc.html":{"x":2720,"y":13200,"w":390,"h":844,"title":"Run Live — phone 390"}
+"RunLivePhone.dc.html":{"x":2720,"y":13200,"w":390,"h":844,"title":"Run Live — phone 390"},
+"SetupWizard.dc.html":{"x":0,"y":14600,"w":1280,"h":900,"title":"First-run setup · step 3 tools","expand":"fill","is_interactive":true},
+"SetupPhone.dc.html":{"x":1360,"y":14600,"w":390,"h":844,"title":"Setup step 1 — phone 390"},
+"Security.dc.html":{"x":1830,"y":14600,"w":1280,"h":1000,"title":"Settings · Security (danger zone on)","expand":"fill","is_interactive":true},
+"About.dc.html":{"x":3190,"y":14600,"w":1280,"h":900,"title":"Settings · About","expand":"fill","is_interactive":true},
+"Secrets.dc.html":{"x":4550,"y":14600,"w":1280,"h":900,"title":"Settings · Secrets + drawer","expand":"fill","is_interactive":true},
+"ApiTokens.dc.html":{"x":5910,"y":14600,"w":1280,"h":1000,"title":"Settings · API tokens + Updates & backups","expand":"fill","is_interactive":true},
+"SettingsGit.dc.html":{"x":0,"y":16000,"w":1280,"h":1000,"title":"Settings · Git","expand":"fill","is_interactive":true},
+"SettingsTools.dc.html":{"x":1360,"y":16000,"w":1280,"h":1000,"title":"Settings · Tools","expand":"fill","is_interactive":true},
+"Packages.dc.html":{"x":2720,"y":16000,"w":1280,"h":1000,"title":"Settings · Packages (Nix)","expand":"fill","is_interactive":true},
+"NewWorkshop.dc.html":{"x":0,"y":17400,"w":1280,"h":900,"title":"New → Workshop dialog","expand":"fill","is_interactive":true},
+"Workshop.dc.html":{"x":1360,"y":17400,"w":1280,"h":900,"title":"Workshop project page","expand":"fill","is_interactive":true},
+"Lanes.dc.html":{"x":2720,"y":17400,"w":1280,"h":1000,"title":"Board with lanes + runs by lane","expand":"fill","is_interactive":true},
+"AddNode.dc.html":{"x":0,"y":18800,"w":1280,"h":900,"title":"Add node dialog (joining)","expand":"fill","is_interactive":true},
+"AccountLogin.dc.html":{"x":1360,"y":18800,"w":1280,"h":900,"title":"Account login + account × node matrix","expand":"fill","is_interactive":true},
+"Notifications.dc.html":{"x":2720,"y":18800,"w":1280,"h":1000,"title":"Settings · Notifications","expand":"fill","is_interactive":true},
+"PreviewDNS.dc.html":{"x":4080,"y":18800,"w":1280,"h":900,"title":"Settings · Preview DNS","expand":"fill","is_interactive":true}
 },
-"order":["Main.dc.html","Inbox.dc.html","InboxPhone.dc.html","DashPhone.dc.html","Controller.dc.html","Board.dc.html","Run.dc.html","Nodes.dc.html","Accounts.dc.html","Settings.dc.html","Tokens.dc.html","Projects.dc.html","Milestones.dc.html","Chats.dc.html","ProjectsPhone.dc.html","Memory.dc.html","Repos.dc.html","PRReview.dc.html","RunArtifacts.dc.html","WbBrowser.dc.html","WbFiles.dc.html","WbTerminal.dc.html","TerminalPhone.dc.html","Activity.dc.html","Search.dc.html","GlobalController.dc.html","Login.dc.html","LoginPhone.dc.html","GlobalSettings.dc.html","MCP.dc.html","PromptBuilder.dc.html","Skills.dc.html","Jobs.dc.html","JobsPhone.dc.html","Automations.dc.html","History.dc.html","NodeResources.dc.html","Containers.dc.html","RunLive.dc.html","RunLivePhone.dc.html"],
+"order":["Main.dc.html","Inbox.dc.html","InboxPhone.dc.html","DashPhone.dc.html","Controller.dc.html","Board.dc.html","Run.dc.html","Nodes.dc.html","Accounts.dc.html","Settings.dc.html","Tokens.dc.html","Projects.dc.html","Milestones.dc.html","Chats.dc.html","ProjectsPhone.dc.html","Memory.dc.html","Repos.dc.html","PRReview.dc.html","RunArtifacts.dc.html","WbBrowser.dc.html","WbFiles.dc.html","WbTerminal.dc.html","TerminalPhone.dc.html","Activity.dc.html","Search.dc.html","GlobalController.dc.html","Login.dc.html","LoginPhone.dc.html","GlobalSettings.dc.html","MCP.dc.html","PromptBuilder.dc.html","Skills.dc.html","Jobs.dc.html","JobsPhone.dc.html","Automations.dc.html","History.dc.html","NodeResources.dc.html","Containers.dc.html","RunLive.dc.html","RunLivePhone.dc.html","SetupWizard.dc.html","SetupPhone.dc.html","Security.dc.html","About.dc.html","Secrets.dc.html","ApiTokens.dc.html","SettingsGit.dc.html","SettingsTools.dc.html","Packages.dc.html","NewWorkshop.dc.html","Workshop.dc.html","Lanes.dc.html","AddNode.dc.html","AccountLogin.dc.html","Notifications.dc.html","PreviewDNS.dc.html"],
 "notes":{
 "t1":{"x":0,"y":-300,"text":"Dashboard & inbox","kind":"title1","maxW":3580},
 "t2":{"x":0,"y":1000,"text":"Project: controller, board, runs","kind":"title1","maxW":4000},
@@ -53,6 +69,10 @@
 "t8":{"x":0,"y":8800,"text":"Global: activity, search, controller, login","kind":"title1","maxW":5830},
 "t9":{"x":0,"y":10100,"text":"Settings: general, MCP, prompt builder, skills","kind":"title1","maxW":5360},
 "t10":{"x":0,"y":11500,"text":"Operations: jobs, automations, history, node resources","kind":"title1","maxW":5830},
-"t11":{"x":0,"y":12900,"text":"Control: containers, live run","kind":"title1","maxW":3110}
+"t11":{"x":0,"y":12900,"text":"Control: containers, live run","kind":"title1","maxW":3110},
+"t12":{"x":0,"y":14300,"text":"Setup & system","kind":"title1","maxW":7190},
+"t13":{"x":0,"y":15700,"text":"Git, tools, packages","kind":"title1","maxW":4000},
+"t14":{"x":0,"y":17100,"text":"Workshops & lanes","kind":"title1","maxW":4000},
+"t15":{"x":0,"y":18500,"text":"Nodes, accounts, notifications","kind":"title1","maxW":5360}
 },
 "designSystems":[]}
