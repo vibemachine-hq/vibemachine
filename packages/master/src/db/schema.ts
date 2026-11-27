@@ -23,6 +23,9 @@ import {
 } from 'drizzle-orm/sqlite-core';
 import type {
   AutomationAction,
+  DeployAction,
+  DeploymentStatus,
+  HealthCheck,
   AutomationWhen,
   AccountNodeState,
   RunControlState,
@@ -608,6 +611,54 @@ export const automationExecutions = sqliteTable(
   (t) => [
     uniqueIndex('automation_executions_event_uq').on(t.automation_id, t.event_seq),
     index('automation_executions_started_idx').on(t.automation_id, t.started_at),
+  ],
+);
+
+/** SPEC §17.12 deploy environments of a project (task 160). */
+export const environments = sqliteTable(
+  'environments',
+  {
+    id: text('id').primaryKey(),
+    version: ver(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    url: text('url'),
+    gate: text('gate').$type<'none' | 'approval'>().notNull().default('none'),
+    deploy: json<DeployAction>('deploy').notNull(),
+    health: json<HealthCheck | null>('health'),
+    created_at: text('created_at').notNull(),
+    updated_at: text('updated_at').notNull(),
+  },
+  (t) => [uniqueIndex('environments_project_name_uq').on(t.project_id, t.name)],
+);
+
+/** Deployments of an environment (task 160): status, the commit per repo, the job that ran it. */
+export const deployments = sqliteTable(
+  'deployments',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    environment_id: text('environment_id')
+      .notNull()
+      .references(() => environments.id, { onDelete: 'cascade' }),
+    environment: text('environment').notNull(),
+    status: text('status').$type<DeploymentStatus>().notNull(),
+    commits: json<Record<string, string>>('commits').notNull(),
+    triggered_by: text('triggered_by').notNull(),
+    job_id: text('job_id'),
+    inbox_item_id: text('inbox_item_id'),
+    error: text('error'),
+    created_at: text('created_at').notNull(),
+    started_at: text('started_at'),
+    ended_at: text('ended_at'),
+  },
+  (t) => [
+    index('deployments_project_idx').on(t.project_id, t.created_at),
+    index('deployments_env_idx').on(t.environment_id, t.created_at),
   ],
 );
 

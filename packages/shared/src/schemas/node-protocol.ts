@@ -622,6 +622,8 @@ export const ScriptRunResult = z.object({
   timed_out: z.boolean(),
   oom: z.boolean(),
   duration_ms: z.int().min(0),
+  /** The commit each repo was checked out at (deployments record it, task 160). */
+  commits: z.record(z.string(), z.string()).optional(),
 });
 export type ScriptRunResult = z.infer<typeof ScriptRunResult>;
 

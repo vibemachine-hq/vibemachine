@@ -21,7 +21,8 @@ import type { SecretVault } from '../secrets/vault.js';
 export const GATE_ACTION_JOB = 'gate_action';
 const DEFAULT_TIMEOUT_S = 30;
 
-type Repos = Pick<Repositories, 'inbox' | 'projects' | 'config' | 'tasks'>;
+type Repos = Pick<Repositories, 'inbox' | 'projects' | 'config' | 'tasks'> &
+  Partial<Pick<Repositories, 'environments'>>;
 
 function hookOf(repos: Repos, projectId: string, gate: string) {
   const project = repos.projects.get(projectId);
@@ -70,6 +71,8 @@ export class GateHooks {
     if (item.type !== 'approval' || typeof item.gate !== 'string' || typeof item.project_id !== 'string') return;
     if (item.answer?.option !== 'approve' || item.answer.by !== 'owner' || typeof item.id !== 'string') return;
     if (!hookOf(this.opts.repos, item.project_id, item.gate)) return;
+    // The approval of a gated environment's deployment (task 160): the deployment itself is the action.
+    if (this.opts.repos.environments?.deploymentByItem(item.id)) return;
     this.opts.jobs.enqueue({
       kind: GATE_ACTION_JOB,
       scope: 'project',

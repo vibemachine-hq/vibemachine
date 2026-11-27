@@ -37,6 +37,7 @@ import {
 import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
 import { BrowserOpenRequest, BrowserSession } from '../schemas/browser.js';
 import { Automation, AutomationCreate, AutomationExecution, AutomationPatch } from '../schemas/automation.js';
+import { Deployment, Environment, EnvironmentCreate, EnvironmentPatch } from '../schemas/environment.js';
 import {
   HistoryDiff,
   HistoryDiffQuery,
@@ -1488,6 +1489,77 @@ export const routes = defineRoutes({
     params: z.object({ id: Ulid }),
     query: listQuery({ status: 'enum', event_type: 'string', started_at: 'time' }),
     response: listOf(AutomationExecution),
+  },
+  listEnvironments: {
+    method: 'GET',
+    path: '/projects/:id/environments',
+    summary: "A project's deploy environments (SPEC §17.12, task 160) with their last deployment",
+    tags: ['environments'],
+    scopes: [O, C],
+    params: ProjectParams,
+    query: listQuery({ name: 'string' }),
+    response: listOf(Environment),
+  },
+  createEnvironment: {
+    method: 'POST',
+    path: '/projects/:id/environments',
+    summary: 'Add an environment: deploy action (a shell command run in a fresh checkout on a node), URL, health, gate',
+    tags: ['environments'],
+    scopes: [O],
+    params: ProjectParams,
+    body: EnvironmentCreate,
+    response: Environment,
+    status: 201,
+  },
+  patchEnvironment: {
+    method: 'PATCH',
+    path: '/environments/:id',
+    summary: 'Change an environment (If-Match)',
+    tags: ['environments'],
+    scopes: [O],
+    params: z.object({ id: Ulid }),
+    body: EnvironmentPatch,
+    response: Environment,
+  },
+  deleteEnvironment: {
+    method: 'DELETE',
+    path: '/environments/:id',
+    summary: 'Remove an environment and its deployment history',
+    tags: ['environments'],
+    scopes: [O],
+    params: z.object({ id: Ulid }),
+    response: OkResponse,
+  },
+  deployEnvironment: {
+    method: 'POST',
+    path: '/environments/:id/deploy',
+    summary:
+      "Deploy now: queued as job `deployment` (gate `approval`: waits for the owner's approval item first). 409 while " +
+      'another deployment of the environment is pending, queued or running',
+    tags: ['environments'],
+    scopes: [O, C],
+    params: z.object({ id: Ulid }),
+    response: Deployment,
+    status: 202,
+  },
+  listDeployments: {
+    method: 'GET',
+    path: '/projects/:id/deployments',
+    summary: "A project's deployments, newest first",
+    tags: ['environments'],
+    scopes: [O, C],
+    params: ProjectParams,
+    query: listQuery({ environment: 'string', status: 'enum', created_at: 'time' }),
+    response: listOf(Deployment),
+  },
+  getDeployment: {
+    method: 'GET',
+    path: '/deployments/:id',
+    summary: 'One deployment (its job has the log)',
+    tags: ['environments'],
+    scopes: [O, C],
+    params: z.object({ id: Ulid }),
+    response: Deployment,
   },
   checkMcp: {
     method: 'POST',

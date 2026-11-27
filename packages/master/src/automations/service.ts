@@ -64,6 +64,8 @@ export interface AutomationActions {
     },
     actor: string,
   ): { job_id: string };
+  /** Deploys the project to one of its environments (task 160); a gated one waits for approval. */
+  deploy?(projectId: string, environment: string, actor: string): { deployment_id: string; status: string };
 }
 
 export interface AutomationServiceDeps {
@@ -435,6 +437,10 @@ export class AutomationService {
       }
       case 'webhook':
         return this.webhook(rule, action, row, executionId);
+      case 'deploy': {
+        if (!this.deps.actions.deploy) throw new Error('deployments are not available on this master');
+        return this.deps.actions.deploy(needProject(), action.environment, actor);
+      }
       case 'script': {
         const project = needProject();
         if (!this.deps.actions.runScript) throw new Error('automation scripts are not available on this master');
@@ -553,6 +559,8 @@ function describe(action: AutomationAction, result: Record<string, unknown>): st
       return `started run ${String(result.run_id)}`;
     case 'webhook':
       return `webhook HTTP ${String(result.http_status)}`;
+    case 'deploy':
+      return `deployment ${String(result.deployment_id)} (${String(result.status)})`;
     case 'script':
       return `script exited ${String(result.exit_code ?? 0)} (job ${String(result.job_id)})`;
   }

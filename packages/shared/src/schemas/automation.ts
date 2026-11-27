@@ -101,10 +101,15 @@ export const AutomationAction = named(
       /** Container memory limit, default 1024. */
       memory_mb: z.int().min(128).max(16_384).optional(),
     }),
+    z.object({
+      /** Deploy the rule's project (or the event's) to one of its environments (task 160; gated ones ask first). */
+      kind: z.literal('deploy'),
+      environment: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/),
+    }),
   ]),
 );
 export type AutomationAction = z.infer<typeof AutomationAction>;
-export const AUTOMATION_ACTION_KINDS = ['create_task', 'inbox', 'start_run', 'webhook', 'script'] as const;
+export const AUTOMATION_ACTION_KINDS = ['create_task', 'inbox', 'start_run', 'webhook', 'script', 'deploy'] as const;
 
 export const Automation = named(
   'Automation',

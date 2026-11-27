@@ -81,6 +81,8 @@ import { newId } from './db/ids.js';
 import { registerAutomationRoutes } from './api/automations.js';
 import { AutomationService, automationFailureItems, failureCount } from './automations/index.js';
 import { AUTOMATION_SCRIPT_JOB, AutomationScripts, type ScriptJobParams } from './automations/scripts.js';
+import { DEPLOY_GATE, DEPLOYMENT_JOB, DeploymentService } from './environments/service.js';
+import { registerEnvironmentRoutes } from './api/environments.js';
 import { registerTokenRoutes } from './api/tokens.js';
 import { AuthService, BrowserGuard, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase } from './db/index.js';
@@ -1103,6 +1105,46 @@ export async function buildApp({
           taskService,
         );
         registerTaskRoutes(api, { repos: db.repos }, taskService);
+        // Environments and deployments (SPEC §17.12, task 160): deploy actions run like automation scripts.
+        const deployments = jobs
+          ? new DeploymentService({
+              repos: db.repos,
+              jobs,
+              now,
+              ...(automationScripts ? { executor: automationScripts } : {}),
+              ...(bus ? { events: bus } : {}),
+              askApproval: ({ project_id, title, context }) =>
+                inbox.create(
+                  {
+                    project_id,
+                    type: 'approval',
+                    gate: DEPLOY_GATE,
+                    title,
+                    context,
+                    options: [
+                      { key: 'approve', label: 'Approve (deploy)' },
+                      { key: 'reject', label: 'Reject' },
+                    ],
+                  },
+                  null,
+                  { kind: 'controller', actor: 'system' },
+                ).id,
+              reportFailure: ({ project_id, title, context }) =>
+                void inbox.create(
+                  { type: 'blocked', blocking: false, project_id, title, context, urgency: 'normal' },
+                  null,
+                  { kind: 'owner', actor: 'system' },
+                ),
+            })
+          : undefined;
+        if (deployments && jobs) {
+          jobs.register(DEPLOYMENT_JOB, deployments.runner());
+          registerEnvironmentRoutes(api, { repos: db.repos }, deployments);
+          if (bus) {
+            const off = bus.subscribe((event) => deployments.onEvent(event));
+            app.addHook('onClose', async () => void off());
+          }
+        }
         // Automations (SPEC §17.11, task 159): an outbox consumer acting through the same services as the API.
         const automations = new AutomationService({
           repos: db.repos,
@@ -1157,6 +1199,14 @@ export async function buildApp({
               if (!runService) throw new Error('runs are not available on this master');
               return runService.start(project, input, actor);
             },
+            ...(deployments
+              ? {
+                  deploy: (projectId: string, environment: string, actor: string) => {
+                    const d = deployments.deployByName(projectId, environment, actor);
+                    return { deployment_id: d.id, status: d.status };
+                  },
+                }
+              : {}),
             ...(jobs && automationScripts
               ? {
                   runScript: (projectId: string, input: Omit<ScriptJobParams, 'project_id'>, actor: string) => {

@@ -910,3 +910,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   forgot the run at the idle exit and the master stores each seq once. Starting chats/controllers from the API comes
   with tasks 76/80; `RunService.start(…, {interactive})` is the entry point. Vault-backed accounts keep the CLI
   history in a per-session config dir inside the kept session dir (task 404).
+- **2026-11-27 — Deploy actions are commands in a throwaway checkout; the deploy gate's webhook is skipped for them
+  (task 160).** A minimal environment model for dogfooding: one action kind (`script`) run by the automation-script
+  machinery, so compose and systemd deploys are commands too (they need Docker/host access, tasks 97/140), plus an
+  HTTP health check and an `approval` gate. Approvals use the configured `deploy` gate (inbox items must name a
+  configured gate), and the gate-hook service ignores approvals that belong to a deployment so a `gate_hooks.deploy`
+  webhook does not deploy a second time. One deployment per environment at a time; jobs have one attempt.
+

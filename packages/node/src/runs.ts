@@ -362,6 +362,8 @@ export class RunExecutor {
         timed_out: timedOut,
         oom: exit.oom === true,
         duration_ms: Math.max(0, this.now() - started),
+        // What was checked out (deployments record it, task 160).
+        commits: Object.fromEntries(ws.repos.map((r) => [r.name, r.base])),
       };
     } finally {
       if (timer) clearTimeout(timer);

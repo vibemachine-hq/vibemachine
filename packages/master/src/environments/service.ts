@@ -1,0 +1,317 @@
+/**
+ * Environments and deployments (SPEC §17.12, task 160). An environment is a project's deploy target with a deploy
+ * action, an optional URL and health check, and a gate. `deploy()` records a deployment and queues job `deployment`
+ * — or, for a gated (`approval`) environment, opens an approval inbox item first and queues the job when the owner
+ * approves (a rejection ends it `rejected`). The job runs the action like an automation script (a shell command in a
+ * fresh checkout on a node, task 356), records the commit of every repo, then polls the health check. A failure ends
+ * the deployment `failed` and opens a non-blocking inbox item. One deployment per environment at a time.
+ */
+import type {
+  Deployment,
+  Environment,
+  EnvironmentCreate,
+  EnvironmentPatch,
+  InboxItem,
+  JsonObject,
+} from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import { checkVersion, HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+import type { JobContext, JobRunner, JobService } from '../jobs/index.js';
+
+export const DEPLOYMENT_JOB = 'deployment';
+/**
+ * Inbox `gate` of deployment approvals: the configured `deploy` gate. The gate-hook service skips approvals that
+ * belong to a deployment, so a `gate_hooks.deploy` webhook does not deploy a second time.
+ */
+export const DEPLOY_GATE = 'deploy';
+const DEFAULT_TIMEOUT_MINUTES = 15;
+const DEFAULT_MEMORY_MB = 1024;
+const DEFAULT_HEALTH_TIMEOUT_S = 60;
+const HEALTH_INTERVAL_MS = 2000;
+const ACTIVE: Deployment['status'][] = ['pending_approval', 'queued', 'running'];
+
+/** Runs a deploy command on a node within a job (the automation script runner). */
+export interface DeployExecutor {
+  execute(
+    ctx: JobContext,
+    params: { project_id: string; command: string; timeout_s: number; memory_mb: number },
+  ): Promise<Record<string, unknown> & { commits: Record<string, string> }>;
+}
+
+export interface DeploymentServiceDeps {
+  repos: Pick<Repositories, 'environments' | 'projects'>;
+  jobs: Pick<JobService, 'enqueue'>;
+  executor?: DeployExecutor;
+  events?: EventBus;
+  /** Opens the approval item of a gated deployment; returns its id. */
+  askApproval: (input: { project_id: string; title: string; context: string }) => string;
+  /** Opens a non-blocking inbox item about a failed deployment. */
+  reportFailure: (input: { project_id: string; title: string; context: string }) => void;
+  fetch?: typeof fetch;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+export class DeploymentService {
+  private readonly now: () => number;
+
+  constructor(private readonly deps: DeploymentServiceDeps) {
+    this.now = deps.now ?? Date.now;
+  }
+
+  private iso(): string {
+    return new Date(this.now()).toISOString();
+  }
+
+  private project(ref: string) {
+    const project = this.deps.repos.projects.resolve(ref);
+    if (!project) throw HttpError.notFound(`project ${ref} not found`);
+    return project;
+  }
+
+  // ── environments ─────────────────────────────────────────────────────────────────────────────────────────────
+
+  list(projectRef: string): Environment[] {
+    return this.deps.repos.environments.list(this.project(projectRef).id);
+  }
+
+  get(id: string): Environment {
+    const env = this.deps.repos.environments.get(id);
+    if (!env) throw HttpError.notFound('environment not found');
+    return env;
+  }
+
+  create(projectRef: string, body: EnvironmentCreate, actor: string): Environment {
+    const project = this.project(projectRef);
+    if (this.deps.repos.environments.getByName(project.id, body.name)) {
+      throw HttpError.conflict(`environment ${body.name} already exists in ${project.slug}`, { reason: 'exists' });
+    }
+    const env = this.deps.repos.environments.create({
+      project_id: project.id,
+      name: body.name,
+      deploy: body.deploy,
+      ...(body.url !== undefined ? { url: body.url } : {}),
+      ...(body.gate !== undefined ? { gate: body.gate } : {}),
+      ...(body.health !== undefined ? { health: body.health } : {}),
+    });
+    this.publish('environment.created', env, actor, `environment ${env.name} added`);
+    return env;
+  }
+
+  patch(id: string, body: EnvironmentPatch, ifMatch: number[] | undefined, actor: string): Environment {
+    checkVersion(this.get(id), ifMatch);
+    const env = this.deps.repos.environments.update(id, body)!;
+    this.publish('environment.updated', env, actor, `environment ${env.name} changed`);
+    return env;
+  }
+
+  delete(id: string, actor: string): { ok: true } {
+    const env = this.get(id);
+    this.deps.repos.environments.delete(id);
+    this.publish('environment.deleted', env, actor, `environment ${env.name} removed`);
+    return { ok: true };
+  }
+
+  // ── deployments ──────────────────────────────────────────────────────────────────────────────────────────────
+
+  deployments(projectRef: string): Deployment[] {
+    return this.deps.repos.environments.deployments({ project_id: this.project(projectRef).id });
+  }
+
+  deployment(id: string): Deployment {
+    const d = this.deps.repos.environments.deployment(id);
+    if (!d) throw HttpError.notFound('deployment not found');
+    return d;
+  }
+
+  /** Deploys by environment id, or by project + environment name (automations). */
+  deployByName(projectId: string, name: string, actor: string): Deployment {
+    const env = this.deps.repos.environments.getByName(projectId, name);
+    if (!env) throw HttpError.notFound(`environment ${name} not found`);
+    return this.deploy(env.id, actor);
+  }
+
+  deploy(environmentId: string, actor: string): Deployment {
+    const env = this.get(environmentId);
+    const busy = this.deps.repos.environments.deployments({ environment_id: env.id, status: ACTIVE })[0];
+    if (busy) {
+      throw HttpError.conflict(`environment ${env.name} has a deployment ${busy.status.replace('_', ' ')}`, {
+        reason: 'deployment_active',
+        deployment_id: busy.id,
+      });
+    }
+    const project = this.deps.repos.projects.get(env.project_id)!;
+    let d = this.deps.repos.environments.createDeployment({
+      project_id: env.project_id,
+      environment_id: env.id,
+      environment: env.name,
+      status: env.gate === 'approval' ? 'pending_approval' : 'queued',
+      triggered_by: actor,
+    });
+    if (env.gate === 'approval') {
+      const itemId = this.deps.askApproval({
+        project_id: env.project_id,
+        title: `Deploy ${project.slug} to ${env.name}?`,
+        context:
+          `${actor} asks to deploy ${project.slug} to the gated environment \`${env.name}\`` +
+          `${env.url ? ` (${env.url})` : ''}: \`${env.deploy.command}\` in a fresh checkout of the project's repos. ` +
+          `Approve to deploy what is on the repos' merge branches when you approve; reject to cancel. ` +
+          `(deployment ${d.id})`,
+      });
+      d = this.deps.repos.environments.updateDeployment(d.id, { inbox_item_id: itemId })!;
+      this.publishDeployment('deployment.pending', d, actor, `deployment of ${env.name} waits for approval`);
+      return d;
+    }
+    return this.enqueue(d, actor);
+  }
+
+  private enqueue(d: Deployment, actor: string): Deployment {
+    const { job } = this.deps.jobs.enqueue({
+      kind: DEPLOYMENT_JOB,
+      scope: 'project',
+      project_id: d.project_id,
+      runs_on: 'master',
+      params: { deployment_id: d.id },
+      max_attempts: 1,
+      created_by: actor,
+    });
+    const queued = this.deps.repos.environments.updateDeployment(d.id, { status: 'queued', job_id: job.id })!;
+    this.publishDeployment('deployment.queued', queued, actor, `deployment of ${d.environment} queued`);
+    return queued;
+  }
+
+  /** `inbox.answered` of a deployment approval: the owner's approve queues it, anything else rejects it. */
+  onEvent(event: { type: string; data?: unknown }): void {
+    if (event.type !== 'inbox.answered') return;
+    const item = event.data as Partial<InboxItem> | undefined;
+    if (item?.type !== 'approval' || item.gate !== DEPLOY_GATE || typeof item.project_id !== 'string' || !item.id)
+      return;
+    const d = this.deps.repos.environments
+      .deployments({ project_id: item.project_id, status: ['pending_approval'] })
+      .find((x) => x.inbox_item_id === item.id);
+    if (!d) return;
+    if (item.answer?.option === 'approve' && item.answer.by === 'owner') {
+      this.enqueue(d, 'owner');
+      return;
+    }
+    const ended = this.deps.repos.environments.updateDeployment(d.id, {
+      status: 'rejected',
+      error: `not approved (${item.answer?.option ?? item.status ?? 'answered'} by ${item.answer?.by ?? 'unknown'})`,
+      ended_at: this.iso(),
+    })!;
+    this.publishDeployment(
+      'deployment.rejected',
+      ended,
+      item.answer?.by ?? 'owner',
+      `deployment of ${d.environment} rejected`,
+    );
+  }
+
+  runner(): JobRunner {
+    return async (ctx) => {
+      const id = String((ctx.params as { deployment_id?: unknown }).deployment_id ?? '');
+      const d = this.deps.repos.environments.deployment(id);
+      if (!d || d.status !== 'queued') return { skipped: true };
+      const env = this.deps.repos.environments.get(d.environment_id);
+      const fail = (message: string) => this.fail(d, env, message);
+      if (!env) {
+        fail('the environment was removed');
+        throw new Error('the environment was removed');
+      }
+      this.deps.repos.environments.updateDeployment(d.id, { status: 'running', started_at: this.iso() });
+      try {
+        if (!this.deps.executor) throw new Error('this master cannot run deploy actions (no nodes)');
+        const res = await this.deps.executor.execute(ctx, {
+          project_id: d.project_id,
+          command: env.deploy.command,
+          timeout_s: (env.deploy.timeout_minutes ?? DEFAULT_TIMEOUT_MINUTES) * 60,
+          memory_mb: env.deploy.memory_mb ?? DEFAULT_MEMORY_MB,
+        });
+        this.deps.repos.environments.updateDeployment(d.id, { commits: res.commits });
+        if (env.health) await this.healthCheck(ctx, env.health);
+        const done = this.deps.repos.environments.updateDeployment(d.id, {
+          status: 'succeeded',
+          ended_at: this.iso(),
+        })!;
+        this.publishDeployment('deployment.succeeded', done, 'system', `${env.name} deployed`);
+        return { deployment_id: d.id, commits: res.commits } as JsonObject;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        fail(message);
+        throw err;
+      }
+    };
+  }
+
+  private fail(d: Deployment, env: Environment | undefined, message: string): void {
+    const ended = this.deps.repos.environments.updateDeployment(d.id, {
+      status: 'failed',
+      error: message.slice(0, 2000),
+      ended_at: this.iso(),
+    })!;
+    this.publishDeployment(
+      'deployment.failed',
+      ended,
+      'system',
+      `deployment of ${d.environment} failed: ${message.split('\n')[0]}`,
+    );
+    const project = this.deps.repos.projects.get(d.project_id);
+    try {
+      this.deps.reportFailure({
+        project_id: d.project_id,
+        title: `Deployment of ${project?.slug ?? 'the project'} to ${d.environment} failed`,
+        context:
+          `Deployment ${d.id} (${env ? `\`${env.deploy.command}\`` : 'environment removed'}) failed:\n\n${message}` +
+          `${d.job_id ? `\n\nThe job log has the output (job ${d.job_id}).` : ''}`,
+      });
+    } catch {
+      // the deployment row and the event still carry the failure
+    }
+  }
+
+  /** GETs the health URL until it answers the expected status or the timeout passes. */
+  private async healthCheck(ctx: JobContext, health: NonNullable<Environment['health']>): Promise<void> {
+    const want = health.expect_status ?? 200;
+    const deadline = this.now() + (health.timeout_seconds ?? DEFAULT_HEALTH_TIMEOUT_S) * 1000;
+    const sleep = this.deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+    let last: string;
+    ctx.log(`health check: GET ${health.url} (expect ${want})`);
+    for (;;) {
+      try {
+        const res = await (this.deps.fetch ?? fetch)(health.url, { signal: AbortSignal.timeout(5000) });
+        if (res.status === want) {
+          ctx.log(`health check passed: HTTP ${res.status}`);
+          return;
+        }
+        last = `HTTP ${res.status}`;
+      } catch (err) {
+        last = err instanceof Error ? err.message : String(err);
+      }
+      if (this.now() >= deadline || ctx.signal.aborted) break;
+      await sleep(HEALTH_INTERVAL_MS);
+    }
+    ctx.log(`health check failed: ${last}`);
+    throw new Error(`health check of ${health.url} failed: ${last} (expected HTTP ${want})`);
+  }
+
+  private publish(type: string, env: Environment, actor: string, summary: string): void {
+    this.deps.events?.publish({
+      type,
+      project_id: env.project_id,
+      actor,
+      summary,
+      data: { environment: env } as unknown as JsonObject,
+    });
+  }
+
+  private publishDeployment(type: string, d: Deployment, actor: string, summary: string): void {
+    this.deps.events?.publish({
+      type,
+      project_id: d.project_id,
+      actor,
+      summary,
+      data: { deployment: d } as unknown as JsonObject,
+    });
+  }
+}

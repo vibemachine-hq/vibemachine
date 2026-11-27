@@ -5,7 +5,7 @@ import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line } from '../output.js';
 
-const ACTIONS = ['create_task', 'inbox', 'start_run', 'webhook', 'script'] as const;
+const ACTIONS = ['create_task', 'inbox', 'start_run', 'webhook', 'script', 'deploy'] as const;
 
 function actionText(a: AutomationAction): string {
   switch (a.kind) {
@@ -19,6 +19,8 @@ function actionText(a: AutomationAction): string {
       return `webhook ${a.url}`;
     case 'script':
       return `script \`${a.command}\``;
+    case 'deploy':
+      return `deploy to ${a.environment}`;
   }
 }
 
@@ -62,6 +64,7 @@ const RULE_OPTIONS: Record<string, OptionSpec> = {
     description: 'script: minutes before it is stopped (default 10, max 120)',
   },
   memory: { type: 'string', value: '<MB>', description: 'script: container memory limit (default 1024)' },
+  env: { type: 'string', value: '<name>', description: 'deploy: environment of the project (e.g. dev)' },
   'max-per-hour': { type: 'string', value: '<n>', description: 'executions per rolling hour (default 20)' },
 };
 
@@ -124,6 +127,11 @@ function action(ctx: Context, required: boolean): AutomationAction | undefined {
         throw new UsageError('--mode must be dev, test or merge', ctx.command);
       }
       return { kind, ...(mode ? { mode: mode as 'dev' } : {}) };
+    }
+    case 'deploy': {
+      const environment = ctx.str('env');
+      if (!environment) throw new UsageError('--do deploy needs --env', ctx.command);
+      return { kind, environment };
     }
     case 'script': {
       const command = ctx.str('command');

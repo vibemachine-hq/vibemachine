@@ -397,6 +397,25 @@ WebSocket URLs on the master), e.g. Playwright `chromium.connectOverCDP('<master
 | POST | /projects/:id/browsers `{node?, persistent?, memory_mb? (256–16384, default 1024), idle_minutes? (default 30)}` → `BrowserSession` once CDP answers (may install the node's playwright tool first); 409 `node_unavailable` without a node of protocol ≥ 15 | O | `vibem browser open [--project p] [--node n] [--persistent] [--memory-mb n] [--idle-minutes n]` |
 | DELETE | /browsers/:id | O | `vibem browser close <id>` |
 
+## Environments (SPEC §17.12, task 160)
+Deploy targets of a project. `Environment {id, version, project_id, name ([a-z][a-z0-9-]{0,39}), url, gate (none|approval),
+deploy {kind: script, command, timeout_minutes? (1–120, default 15), memory_mb? (128–16384, default 1024)}, health
+{url, expect_status? (200), timeout_seconds? (60)} | null, created_at, updated_at}`. `Deployment {id, project_id,
+environment_id, environment, status (pending_approval|queued|running|succeeded|failed|rejected), commits {repo: sha},
+triggered_by, job_id, inbox_item_id, error, created_at, started_at, ended_at}`. A deployment runs as job `deployment`
+(log: `GET /jobs/:id/logs`): the command in a fresh checkout of the project's repos on a ready node of protocol ≥ 17,
+then the health check; failure → `failed` + a non-blocking inbox item. Gated: an approval item (gate `deploy`) first;
+the owner's approve queues it, anything else → `rejected`.
+| Method | Path | Scopes | CLI |
+|---|---|---|---|
+| GET | /projects/:id/environments + list conventions (filter `name`) | O C | `vibem env ls`, `vibem env show <name>` |
+| POST | /projects/:id/environments `EnvironmentCreate {name, deploy, url?, gate?, health?}` → 201; 409 `exists` | O | `vibem env add <name> --command <cmd> [--url u] [--health u [--expect-status n]] [--gate approval] [--timeout min] [--memory MB]` |
+| PATCH | /environments/:id `{url?, gate?, deploy?, health?}` (If-Match) | O | `vibem env set <name> [same options]` |
+| DELETE | /environments/:id (with its deployments) | O | `vibem env rm <name>` |
+| POST | /environments/:id/deploy → 202 `Deployment` (`queued`, or `pending_approval` with `inbox_item_id`); 409 `deployment_active` | O C | `vibem deploy <env>` |
+| GET | /projects/:id/deployments + list conventions (filters `environment, status, created_at`), newest first | O C | `vibem deployment ls` |
+| GET | /deployments/:id | O C | — |
+
 ## Automations (SPEC §17.11, task 159)
 Owner-only rules `when <events> [if <conditions>] then <action>`, global (`project_id` null: every project's events)
 or per project, evaluated from the outbox (rules see events committed after they exist, also while the master was
@@ -409,7 +428,8 @@ data}, sent_at}`, `X-VibeMachine-Signature: sha256=<hmac>` with the vault secret
 timeout_minutes? (1–120, default 10), memory_mb? (128–16384, default 1024)}` (task 356: `sh -c` verbatim — no
 placeholders — in a fresh checkout of the project's repos on a node of protocol ≥ 17, as job `automation_script`; the
 execution stays `running` with `{job_id}` until it ends, the output is in the job log, a non-zero exit, timeout or OOM
-fails it; no node able to run it fails at once). Each execution is
+fails it; no node able to run it fails at once), `deploy {environment}` (task 160: deploys the project to that
+environment, see "Environments"; result `{deployment_id, status}`). Each execution is
 logged (`automation.executed` / `automation.failed` events); failures keep one open, non-blocking inbox item per rule
 (`Automation <name> failed (N times)`, the newest error in its context and thread), resolved by the rule's next
 success (task 362). Loop guards: events with
@@ -419,7 +439,7 @@ executions in a rolling hour and reports that once.
 |---|---|---|---|
 | GET | /automations + list conventions (filters `project_id, name, enabled, created_at`) → `Automation {id, project_id, name, enabled, when {events[], if?}, then, max_per_hour, created_at, updated_at, version}` | O | `vibem automation ls` |
 | GET | /automations/:id | O | `vibem automation show <id>` |
-| POST | /automations `{project?, name, enabled?, when, then, max_per_hour?}` | O | `vibem automation add <name> --on <event> [--if path=value] --do <action> [--title --text --priority --urgency --mode --url --secret --command --timeout <min> --memory <MB>] [--project p] [--max-per-hour n]` |
+| POST | /automations `{project?, name, enabled?, when, then, max_per_hour?}` | O | `vibem automation add <name> --on <event> [--if path=value] --do <action> [--title --text --priority --urgency --mode --url --secret --command --timeout <min> --memory <MB> --env <name>] [--project p] [--max-per-hour n]` |
 | PATCH | /automations/:id `{name?, enabled?, when?, then?, max_per_hour?}` (If-Match) | O | `vibem automation set <id> [same options] [--enable\|--disable]` |
 | DELETE | /automations/:id (with its log) | O | `vibem automation rm <id>` |
 | GET | /automations/:id/executions + list conventions, newest first → `{id, automation_id, event_seq, event_type, project_id, status (running\|succeeded\|failed\|skipped), result, error, started_at, ended_at}` | O | `vibem automation log <id>` |

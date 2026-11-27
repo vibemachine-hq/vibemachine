@@ -1,0 +1,53 @@
+// CLI environments and deployments (task 160): env add/ls/show/set/rm, deploy, deployment ls against a test master.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../src/index.js';
+import { fakeIO } from './io.js';
+import { startTestMaster, type TestMaster } from './master.js';
+
+let m: TestMaster;
+beforeAll(async () => {
+  m = await startTestMaster();
+});
+afterAll(async () => {
+  await m.close();
+});
+
+async function vibem(argv: string[]) {
+  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner, VIBEM_PROJECT: 'shop' } });
+  const code = await main(argv, io);
+  return { code, out: io.stdout, err: io.stderr };
+}
+
+describe('vibem env / deploy', () => {
+  it('add, ls, show, set, deploy (gated), deployment ls, rm', async () => {
+    m.db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const add = await vibem([
+      'env',
+      'add',
+      'prod',
+      '--command',
+      'scripts/deploy.sh',
+      '--url',
+      'https://shop.example',
+      '--gate',
+      'approval',
+      '--health',
+      'https://shop.example/health',
+    ]);
+    expect(add.code, add.err.join('\n')).toBe(0);
+    expect((await vibem(['env', 'add', 'dev'])).code).toBe(2); // --command is required
+    expect((await vibem(['env', 'ls'])).out.join('\n')).toMatch(
+      /prod\s+gated\s+https:\/\/shop.example\s+scripts\/deploy.sh/,
+    );
+    const set = await vibem(['env', 'set', 'prod', '--url', '']);
+    expect(set.out).toEqual(['prod: version 2']);
+    const show = (await vibem(['env', 'show', 'prod'])).out.join('\n');
+    expect(show).toMatch(/health:\s+https:\/\/shop.example\/health → 200/);
+    const deploy = await vibem(['deploy', 'prod']);
+    expect(deploy.code, deploy.err.join('\n')).toBe(0);
+    expect(deploy.out[0]).toMatch(/waits for approval/);
+    expect((await vibem(['deployment', 'ls'])).out.join('\n')).toMatch(/prod\s+pending_approval/);
+    expect((await vibem(['deploy', 'nope'])).code).toBe(2);
+    expect((await vibem(['env', 'rm', 'prod'])).out).toEqual(['removed prod']);
+  });
+});

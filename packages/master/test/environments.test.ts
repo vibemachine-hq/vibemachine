@@ -1,0 +1,242 @@
+// Environments and deployments (task 160, SPEC §17.12): an ungated deploy runs the action and records the commit per
+// repo, a health check that never answers fails it with an inbox item, a gated environment waits for the owner's
+// approval (reject ends it), one deployment per environment at a time; the API wires CRUD, deploy and the approval.
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Deployment, Environment, InboxItem, Job } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { DEPLOY_GATE, DeploymentService } from '../src/environments/service.js';
+import { loadEnv } from '../src/env.js';
+import type { JobContext } from '../src/jobs/index.js';
+import { memoryDb } from './db.js';
+
+let db: MasterDatabase;
+beforeEach(() => {
+  db = memoryDb();
+});
+afterEach(() => db.close());
+
+function harness(opts: { fail?: string; health?: number[] } = {}) {
+  const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+  const queued: { deployment_id: string }[] = [];
+  const asked: string[] = [];
+  const failures: string[] = [];
+  const executed: string[] = [];
+  const statuses = [...(opts.health ?? [])];
+  let t = Date.parse('2026-11-27T10:00:00.000Z');
+  const service = new DeploymentService({
+    repos: db.repos,
+    jobs: {
+      enqueue: (input) => {
+        queued.push(input.params as { deployment_id: string });
+        return { job: { id: `01JJOB00000000000000000${queued.length}`.padEnd(26, '0') } as Job, created: true };
+      },
+    },
+    executor: {
+      execute: (_ctx, params) => {
+        executed.push(params.command);
+        return opts.fail
+          ? Promise.reject(new Error(opts.fail))
+          : Promise.resolve({ exit_code: 0, commits: { app: 'abc123' } });
+      },
+    },
+    askApproval: ({ title }) => {
+      asked.push(title);
+      return '01JITEM0000000000000000001';
+    },
+    reportFailure: ({ title, context }) => failures.push(`${title}: ${context.split('\n')[0]}`),
+    fetch: (async () => new Response('', { status: statuses.shift() ?? 503 })) as typeof fetch,
+    now: () => t,
+    sleep: async (ms) => void (t += ms),
+  });
+  const logs: string[] = [];
+  const ctx = (id: string) =>
+    ({
+      job: { id: 'J' } as Job,
+      params: { deployment_id: id },
+      attempt: 1,
+      signal: new AbortController().signal,
+      progress: () => undefined,
+      log: (l: string) => logs.push(l),
+    }) as unknown as JobContext;
+  return { project, service, queued, asked, failures, executed, ctx, logs };
+}
+
+describe('DeploymentService (task 160)', () => {
+  it('an ungated deploy runs the action, records the commit per repo and passes its health check', async () => {
+    const h = harness({ health: [502, 200] });
+    const env = h.service.create(
+      'shop',
+      {
+        name: 'dev',
+        url: 'http://shop.lan',
+        deploy: { kind: 'script', command: 'scripts/deploy-dev.sh' },
+        health: { url: 'http://shop.lan/health' },
+      },
+      'owner',
+    );
+    const d = h.service.deploy(env.id, 'owner');
+    expect(d).toMatchObject({ status: 'queued', environment: 'dev', triggered_by: 'owner' });
+    expect(h.queued).toEqual([{ deployment_id: d.id }]);
+    // One at a time.
+    expect(() => h.service.deploy(env.id, 'owner')).toThrow(/has a deployment queued/);
+    await h.service.runner()(h.ctx(d.id));
+    expect(h.executed).toEqual(['scripts/deploy-dev.sh']);
+    expect(h.service.deployment(d.id)).toMatchObject({ status: 'succeeded', commits: { app: 'abc123' } });
+    expect(h.logs).toContain('health check passed: HTTP 200');
+    // Duplicate names are refused; a deploy by name works for automations.
+    expect(() => h.service.create('shop', { name: 'dev', deploy: { kind: 'script', command: 'x' } }, 'owner')).toThrow(
+      /already exists/,
+    );
+    expect(h.service.deployByName(h.project.id, 'dev', 'automation:A').status).toBe('queued');
+  });
+
+  it('a failing action or health check fails the deployment with an inbox item', async () => {
+    const h = harness({ health: [] });
+    const env = h.service.create(
+      'shop',
+      {
+        name: 'staging',
+        deploy: { kind: 'script', command: 'deploy' },
+        health: { url: 'http://shop.lan/health', timeout_seconds: 5 },
+      },
+      'owner',
+    );
+    const d = h.service.deploy(env.id, 'owner');
+    await expect(h.service.runner()(h.ctx(d.id))).rejects.toThrow(/health check of http:\/\/shop.lan\/health failed/);
+    expect(h.service.deployment(d.id)).toMatchObject({ status: 'failed', commits: { app: 'abc123' } });
+    expect(h.failures).toEqual([
+      expect.stringMatching(/^Deployment of shop to staging failed: Deployment .* failed:$/),
+    ]);
+
+    db.close();
+    db = memoryDb();
+    const broken = harness({ fail: 'the script exited with code 2' });
+    const e2 = broken.service.create('shop', { name: 'dev', deploy: { kind: 'script', command: 'x' } }, 'owner');
+    const d2 = broken.service.deploy(e2.id, 'owner');
+    await expect(broken.service.runner()(broken.ctx(d2.id))).rejects.toThrow('exited with code 2');
+    expect(broken.service.deployment(d2.id)).toMatchObject({
+      status: 'failed',
+      error: 'the script exited with code 2',
+    });
+  });
+
+  it('a gated environment waits for the owner: approve queues it, reject ends it', () => {
+    const h = harness();
+    const env = h.service.create(
+      'shop',
+      { name: 'prod', gate: 'approval', deploy: { kind: 'script', command: 'deploy-prod' } },
+      'owner',
+    );
+    const d = h.service.deploy(env.id, 'controller:shop');
+    expect(d).toMatchObject({ status: 'pending_approval', inbox_item_id: '01JITEM0000000000000000001' });
+    expect(h.asked).toEqual(['Deploy shop to prod?']);
+    expect(h.queued).toEqual([]);
+    const answer = (option: string, by = 'owner') =>
+      h.service.onEvent({
+        type: 'inbox.answered',
+        data: {
+          id: '01JITEM0000000000000000001',
+          type: 'approval',
+          gate: DEPLOY_GATE,
+          project_id: h.project.id,
+          answer: { option, by },
+        } as unknown as InboxItem,
+      });
+    answer('approve', 'controller:shop'); // not the owner: rejected
+    expect(h.service.deployment(d.id)).toMatchObject({ status: 'rejected' });
+    const again = h.service.deploy(env.id, 'owner');
+    answer('approve');
+    expect(h.service.deployment(again.id).status).toBe('queued');
+    expect(h.queued).toEqual([{ deployment_id: again.id }]);
+  });
+});
+
+describe('environments API (task 160)', () => {
+  let app: FastifyInstance;
+  let dir: string;
+  let owner: string;
+  let ctl: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'vibem-envs-'));
+    const tokens = new TokenService({ repos: db.repos });
+    owner = tokens.create({ scope: 'owner' }).secret;
+    const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+    app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_DATA_DIR: dir }),
+      logger: pino({ level: 'silent' }),
+      db,
+      tokens,
+    });
+    await app.ready();
+  });
+  afterEach(async () => {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const api = (method: string, url: string, payload?: unknown, token = owner) =>
+    app.inject({
+      method: method as never,
+      url: `/api/v1${url}`,
+      headers: { authorization: `Bearer ${token}` },
+      ...(payload !== undefined ? { payload: payload as never } : {}),
+    });
+  const until = async (cond: () => boolean) => {
+    const end = Date.now() + 5000;
+    while (!cond()) {
+      if (Date.now() > end) throw new Error('timed out');
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+
+  it('CRUD (owner), deploy (owner or controller), gated approval through the inbox, failure without a node', async () => {
+    const created = await api('POST', '/projects/shop/environments', {
+      name: 'prod',
+      gate: 'approval',
+      url: 'https://shop.example',
+      deploy: { kind: 'script', command: 'scripts/deploy.sh prod', timeout_minutes: 5 },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const env = created.json() as Environment;
+    expect(
+      (await api('POST', '/projects/shop/environments', { name: 'Bad Name', deploy: env.deploy })).statusCode,
+    ).toBe(400);
+    expect((await api('POST', '/projects/shop/environments', { name: 'x', deploy: env.deploy }, ctl)).statusCode).toBe(
+      403,
+    );
+    expect((await api('GET', '/projects/shop/environments', undefined, ctl)).json().items).toHaveLength(1);
+    expect((await api('PATCH', `/environments/${env.id}`, { url: null })).json()).toMatchObject({
+      url: null,
+      version: 2,
+    });
+
+    // A controller asks; the owner approves in the inbox; with no node the deployment fails visibly.
+    const asked = await api('POST', `/environments/${env.id}/deploy`, undefined, ctl);
+    expect(asked.statusCode, asked.body).toBe(202);
+    const d = asked.json() as Deployment;
+    expect(d.status).toBe('pending_approval');
+    expect((await api('POST', `/environments/${env.id}/deploy`)).statusCode).toBe(409);
+    const item = db.repos.inbox.get(d.inbox_item_id!)!;
+    expect(item).toMatchObject({ type: 'approval', gate: DEPLOY_GATE, title: 'Deploy shop to prod?' });
+    const answered = await api('POST', `/inbox/${item.id}/answer`, { option: 'approve' });
+    expect(answered.statusCode, answered.body).toBe(200);
+    await until(() => db.repos.environments.deployment(d.id)!.status === 'failed');
+    expect(db.repos.environments.deployment(d.id)!.error).toMatch(/no connected node can run automation scripts/);
+    expect(db.repos.inbox.list({ status: 'open' }).map((i) => i.title)).toContain('Deployment of shop to prod failed');
+    const list = (await api('GET', '/projects/shop/deployments', undefined, ctl)).json().items as Deployment[];
+    expect(list.map((x) => x.id)).toEqual([d.id]);
+    expect((await api('GET', `/deployments/${d.id}`)).json()).toMatchObject({
+      status: 'failed',
+      triggered_by: expect.stringMatching(/^controller/),
+    });
+    expect((await api('DELETE', `/environments/${env.id}`)).statusCode).toBe(200);
+    expect((await api('GET', `/deployments/${d.id}`)).statusCode).toBe(404);
+  });
+});

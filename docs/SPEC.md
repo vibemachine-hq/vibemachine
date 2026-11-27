@@ -1085,6 +1085,17 @@ Project entity `environment {name (dev|staging|prod|…), target node(s), deploy
 health check, url, gate (none|approval), secrets scope}`; `deployment {env, commit per repo, run/automation, status,
 logs, started/ended}`. Deploys are actions (automation, controller, owner button) — never free-form prompt text;
 gated environments require an approval inbox item. Environment URLs appear on the project page.
+Implemented (task 160, API.md "Environments"): tables `environments {name, url, gate none|approval, deploy {kind
+script, command, timeout_minutes (15), memory_mb (1024)}, health {url, expect_status (200), timeout_seconds (60)}}`
+and `deployments {environment, status pending_approval|queued|running|succeeded|failed|rejected, commits {repo:
+sha}, triggered_by, job_id, inbox_item_id, error}`. A deploy (owner or controller via `POST /environments/:id/deploy`,
+an automation action `deploy {environment}`) queues job `deployment` (one attempt), which runs the command like an
+automation script (§17.11: a fresh checkout on a node, memory-capped, nothing pushed), records the checked-out
+commit of every repo, then polls the health URL. A gated environment first opens an approval item (gate `deploy`;
+the gate-hook webhook of `deploy` is not called for it); the owner's approve queues the job, anything else ends it
+`rejected`. Failures end it `failed` with a non-blocking inbox item. One deployment per environment at a time
+(409). "compose"/"systemd" deploys are commands (`docker compose up -d`, `systemctl restart …`); they need Docker or
+host access in the container (task 97/140). Project-page UI: task 405.
 
 ### 17.13 Integration strategy
 Per repo: `direct` (current: ff/merge into `merge_to`, conflicts → merge run) or `pull_request` (open a PR in the git

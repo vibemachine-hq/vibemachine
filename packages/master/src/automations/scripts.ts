@@ -105,7 +105,7 @@ export class AutomationScripts {
         return { skipped: true };
       }
       try {
-        const result = await this.run(ctx, params);
+        const result = await this.execute(ctx, params);
         this.deps.onEnded?.(params, ctx.job.id, { ok: true, result });
         return result as JsonObject;
       } catch (err) {
@@ -132,7 +132,14 @@ export class AutomationScripts {
     }
   }
 
-  private async run(ctx: JobContext, params: ScriptJobParams): Promise<Record<string, unknown>> {
+  /**
+   * Runs `params.command` in a fresh checkout on a node within the job `ctx` (also used by deployments, task 160);
+   * resolves with the result (exit, duration, node, `commits` per repo), rejects on a failed exit with the tail.
+   */
+  async execute(
+    ctx: JobContext,
+    params: Pick<ScriptJobParams, 'project_id' | 'command' | 'timeout_s' | 'memory_mb'>,
+  ): Promise<Record<string, unknown> & { commits: Record<string, string> }> {
     const project = this.deps.repos.projects.get(params.project_id);
     if (!project) throw new Error(`project ${params.project_id} no longer exists`);
     const repos = this.deps.repos.repos.list(project.id).map(runStartRepo);
@@ -192,6 +199,7 @@ export class AutomationScripts {
       duration_ms: res.duration_ms,
       timed_out: res.timed_out,
       oom: res.oom,
+      commits: res.commits ?? {},
     };
     if (res.exit_code === 0 && !res.timed_out && !res.oom) return result;
     const why = res.timed_out

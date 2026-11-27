@@ -1,0 +1,125 @@
+/**
+ * Environments and deployments (SPEC §17.12, task 160): a project's deploy targets (`dev`, `staging`, `prod`, …) with a
+ * deploy action, an optional health check and URL, and a gate. A deployment runs the action as a job — a shell
+ * command in a fresh checkout of the project's repos on a node, like an automation script (task 356) — records the
+ * commit of each repo, then checks health; an `approval` environment first waits for the owner's approval item.
+ */
+import { z } from 'zod';
+import { Timestamp, Ulid, Version } from './common.js';
+import { named } from './registry.js';
+
+/** Environment names: lower-case, digits and dashes (`dev`, `staging`, `prod-eu`). */
+export const EnvironmentName = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{0,39}$/, 'expected a lower-case name such as dev, staging or prod');
+
+/** How an environment is deployed. `script`: `sh -c <command>` in a fresh checkout on a node (compose/systemd too). */
+export const DeployAction = named(
+  'DeployAction',
+  z.object({
+    kind: z.literal('script'),
+    command: z.string().trim().min(1).max(4000),
+    /** Default 15. */
+    timeout_minutes: z.int().min(1).max(120).optional(),
+    /** Container memory limit, default 1024. */
+    memory_mb: z.int().min(128).max(16_384).optional(),
+  }),
+);
+export type DeployAction = z.infer<typeof DeployAction>;
+
+/** After the deploy action: GET `url` until it answers `expect_status` (default 200) within `timeout_seconds` (60). */
+export const HealthCheck = named(
+  'HealthCheck',
+  z.object({
+    url: z.url({ protocol: /^https?$/ }).max(2000),
+    expect_status: z.int().min(100).max(599).optional(),
+    timeout_seconds: z.int().min(1).max(600).optional(),
+  }),
+);
+export type HealthCheck = z.infer<typeof HealthCheck>;
+
+export const Environment = named(
+  'Environment',
+  z.object({
+    id: Ulid,
+    version: Version,
+    project_id: Ulid,
+    name: EnvironmentName,
+    /** Where the deployed app is reached (shown on the project page). */
+    url: z.string().nullable(),
+    /** `approval`: every deployment waits for the owner's approval inbox item. */
+    gate: z.enum(['none', 'approval']),
+    deploy: DeployAction,
+    health: HealthCheck.nullable(),
+    created_at: Timestamp,
+    updated_at: Timestamp,
+  }),
+);
+export type Environment = z.infer<typeof Environment>;
+
+export const EnvironmentCreate = named(
+  'EnvironmentCreate',
+  z.object({
+    name: EnvironmentName,
+    url: z
+      .url({ protocol: /^https?$/ })
+      .max(2000)
+      .nullable()
+      .optional(),
+    gate: z.enum(['none', 'approval']).optional(),
+    deploy: DeployAction,
+    health: HealthCheck.nullable().optional(),
+  }),
+);
+export type EnvironmentCreate = z.infer<typeof EnvironmentCreate>;
+
+export const EnvironmentPatch = named(
+  'EnvironmentPatch',
+  z.object({
+    url: z
+      .url({ protocol: /^https?$/ })
+      .max(2000)
+      .nullable()
+      .optional(),
+    gate: z.enum(['none', 'approval']).optional(),
+    deploy: DeployAction.optional(),
+    health: HealthCheck.nullable().optional(),
+  }),
+);
+export type EnvironmentPatch = z.infer<typeof EnvironmentPatch>;
+
+export const DEPLOYMENT_STATUSES = [
+  'pending_approval',
+  'queued',
+  'running',
+  'succeeded',
+  'failed',
+  'rejected',
+] as const;
+export const DeploymentStatus = named('DeploymentStatus', z.enum(DEPLOYMENT_STATUSES));
+export type DeploymentStatus = z.infer<typeof DeploymentStatus>;
+
+export const Deployment = named(
+  'Deployment',
+  z.object({
+    id: Ulid,
+    project_id: Ulid,
+    environment_id: Ulid,
+    /** The environment's name when it was deployed. */
+    environment: z.string(),
+    status: DeploymentStatus,
+    /** Commit deployed per repo (the checkout's `merge_to` head). */
+    commits: z.record(z.string(), z.string()),
+    /** Who asked: `owner`, `controller:<project>`, `automation:<id>`. */
+    triggered_by: z.string(),
+    job_id: Ulid.nullable(),
+    /** The approval item of a gated environment. */
+    inbox_item_id: Ulid.nullable(),
+    /** Why it failed or was rejected. */
+    error: z.string().nullable(),
+    created_at: Timestamp,
+    started_at: Timestamp.nullable(),
+    ended_at: Timestamp.nullable(),
+  }),
+);
+export type Deployment = z.infer<typeof Deployment>;
