@@ -240,6 +240,7 @@ export function Chip({
 }
 
 /**
- * Fades the right edge of a horizontally scrolling chip row on phones, a cue that more chips follow (task 342).
+ * Fades the edges of a horizontally scrolling row on phones, a cue that more follows (task 342): the right edge while
+ * there is more to the right, the left edge once scrolled (task 355). Styles: `.vm-scroll-fade` in styles.css.
  */
-export const SCROLL_FADE = 'max-md:[mask-image:linear-gradient(to_right,#000_85%,transparent)]';
+export const SCROLL_FADE = 'vm-scroll-fade';

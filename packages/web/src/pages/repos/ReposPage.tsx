@@ -222,8 +222,9 @@ function RepoCard({
   );
 }
 
+// Same enabled look as the other dialog inputs (task 349/355): surface colour, muted placeholder, hover border.
 const input =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
+  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 disabled:opacity-60 max-md:h-11';
 
 /**
  * A field with its label and hint. `group` renders a plain block for controls that carry their own accessible name
@@ -302,7 +303,8 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
         </>
       }
     >
-      <div className="flex max-h-[65vh] flex-col gap-3 overflow-y-auto pr-1">
+      {/* Phone: the form uses the screen height minus header/footer (task 355), so nothing hides under the footer. */}
+      <div className="flex max-h-[65vh] flex-col gap-3 overflow-y-auto pr-1 max-md:max-h-[calc(100dvh-190px)]">
         {repo ? null : (
           <>
             <Labeled label="Name">
@@ -326,17 +328,21 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
             aria-label="Remote"
             value={form.remote}
             onChange={(e) => set('remote', e.target.value)}
-            placeholder="https://github.com/me/app.git"
+            placeholder="e.g. https://github.com/me/app.git"
             className={`${input} font-mono`}
           />
         </Labeled>
+        <label className="flex items-center gap-2 text-[13px]">
+          <input type="checkbox" checked={form.readonly} onChange={(e) => set('readonly', e.target.checked)} />
+          Read-only (runs never push it)
+        </label>
         <div className="grid grid-cols-2 gap-3">
           <Labeled label="Default branch">
             <input
               aria-label="Default branch"
               value={form.default_branch}
               onChange={(e) => set('default_branch', e.target.value)}
-              placeholder="main"
+              placeholder="default: main"
               className={`${input} font-mono`}
             />
           </Labeled>
@@ -345,7 +351,7 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
               aria-label="Merge target"
               value={form.merge_to}
               onChange={(e) => set('merge_to', e.target.value)}
-              placeholder="main"
+              placeholder={`default: ${form.default_branch.trim() || 'main'}`}
               className={`${input} font-mono`}
             />
           </Labeled>
@@ -355,7 +361,7 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
             aria-label="Path"
             value={form.path}
             onChange={(e) => set('path', e.target.value)}
-            placeholder={form.name || '<name>' /* the master defaults the path to the repo name */}
+            placeholder={`default: ${form.name || 'the repo name'}` /* the master defaults the path to the name */}
             className={`${input} font-mono`}
           />
         </Labeled>
@@ -385,10 +391,6 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
               ))}
           </select>
         </Labeled>
-        <label className="flex items-center gap-2 text-[13px]">
-          <input type="checkbox" checked={form.readonly} onChange={(e) => set('readonly', e.target.checked)} />
-          Read-only (runs never push it)
-        </label>
         {error ? <p className="text-red">{error}</p> : null}
       </div>
     </Dialog>

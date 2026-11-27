@@ -19,7 +19,7 @@ import {
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { useEventListener } from '../lib/events.js';
-import { ago, clock, plural, tokens, usd } from '../ui/format.js';
+import { ago, clock, fullTime, plural, tokens, usd } from '../ui/format.js';
 import { Chip, Pill, SCROLL_FADE } from '../ui/kit.js';
 import { looksLikeDiff, parseUnified, type DiffFile } from './diff.js';
 import { CodeLine, langOf } from './highlight.js';
@@ -278,10 +278,7 @@ function BlockRow({
   switch (block.type) {
     case 'message':
       return (
-        <article
-          title={new Date(block.at).toLocaleString()}
-          className="px-1 text-[13px] leading-[1.45] max-md:text-[14px]"
-        >
+        <article title={fullTime(block.at)} className="px-1 text-[13px] leading-[1.45] max-md:text-[14px]">
           <Markdown text={block.text} className="max-w-[72ch]" />
         </article>
       );
@@ -308,7 +305,7 @@ function BlockRow({
         <div className="flex flex-col gap-1.5 border-t border-bd pt-2">
           <p className="flex items-center gap-2 text-[12px] text-tx2">
             <Pill tone={block.ok ? 'green' : 'red'}>{block.ok ? 'turn finished' : 'turn failed'}</Pill>
-            <span className="font-mono text-tx3" title={new Date(block.at).toLocaleString()}>
+            <span className="font-mono text-tx3" title={fullTime(block.at)}>
               {clock(block.at)}
             </span>
           </p>
@@ -324,7 +321,7 @@ function BlockRow({
         >
           <span className="break-words">{block.message}</span>
           {block.resetAt ? (
-            <span className="font-mono text-tx3" title={new Date(block.resetAt).toLocaleString()}>
+            <span className="font-mono text-tx3" title={fullTime(block.resetAt)}>
               {` · resets ${clock(block.resetAt)}`}
             </span>
           ) : null}
@@ -348,17 +345,14 @@ function BlockRow({
         >
           <p className="font-mono text-[11px] text-ac">
             {`owner · ${block.action}${block.by && block.by !== 'owner' ? ` · ${block.by}` : ''} · `}
-            <span title={new Date(block.at).toLocaleString()}>{clock(block.at)}</span>
+            <span title={fullTime(block.at)}>{clock(block.at)}</span>
           </p>
           {block.text ? <p className="mt-0.5 text-[13px] break-words whitespace-pre-wrap">{block.text}</p> : null}
         </div>
       );
     case 'session':
       return (
-        <p
-          className="px-1 font-mono text-[11px] text-tx3"
-          title={`${block.sessionId} · ${new Date(block.at).toLocaleString()}`}
-        >
+        <p className="px-1 font-mono text-[11px] text-tx3" title={`${block.sessionId} · ${fullTime(block.at)}`}>
           {`session ${block.sessionId.slice(0, 13)} · started ${ago(block.at)}`}
         </p>
       );
@@ -429,7 +423,7 @@ function ToolRow({
         aria-expanded={open}
         aria-controls={open ? panel : undefined}
         onClick={() => onToggle(block.key)}
-        title={new Date(block.at).toLocaleString()}
+        title={fullTime(block.at)}
         className="flex min-h-9 w-full min-w-0 items-center gap-2 px-2.5 py-1.5 text-left hover:bg-s3 max-md:min-h-11"
       >
         <span className="flex w-4 shrink-0 justify-center">{icon}</span>
@@ -633,10 +627,7 @@ function TodoList({ todos, at }: { todos: readonly Todo[]; at: string }) {
     <div className="rounded-md border border-bd bg-s1 px-3 py-2">
       <p className="mb-1 flex items-center gap-2 text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">
         Todos <span className="font-mono tracking-normal normal-case">{`${done}/${todos.length} done`}</span>
-        <span
-          className="ml-auto font-mono font-normal tracking-normal normal-case"
-          title={new Date(at).toLocaleString()}
-        >
+        <span className="ml-auto font-mono font-normal tracking-normal normal-case" title={fullTime(at)}>
           {clock(at)}
         </span>
       </p>

@@ -1,4 +1,12 @@
-import { API_PREFIX, filtersOf, resolveConfig, routes, type ConfigOverrides, type RunMonitor } from '@vibem/shared';
+import {
+  API_PREFIX,
+  filtersOf,
+  resolveConfig,
+  routes,
+  type ConfigOverrides,
+  type RunMonitor,
+  type RunMonitorSnapshot,
+} from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -19,6 +27,18 @@ const ACTIVE = new Set(['starting', 'running']);
  * suffix (task 271) the `preview-open` link (it mints the origin session and redirects), else the sandboxed path
  * (task 294).
  */
+function offlineSnapshot(runId: string, error: string): RunMonitorSnapshot {
+  return {
+    run_id: runId,
+    collected_at: new Date().toISOString(),
+    container: null,
+    processes: [],
+    ports: [],
+    children: [],
+    error,
+  };
+}
+
 export async function runMonitor(
   repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'nodes'>,
   nodes: Pick<NodeService, 'runMonitor'>,
@@ -34,7 +54,14 @@ export async function runMonitor(
     });
   }
   const node = repos.nodes.get(run.node_id);
-  const snapshot = await nodes.runMonitor(run.node_id, run.id);
+  const snapshot = await nodes.runMonitor(run.node_id, run.id).catch((err: unknown) => {
+    // A disconnected node is a normal state, not a failed request (task 355): answer with what the master knows
+    // (the transcript's view of the agent) and say why the live part is missing.
+    if (err instanceof HttpError && (err.details as { reason?: string } | undefined)?.reason === 'node_unavailable') {
+      return offlineSnapshot(run.id, 'The node is not connected; live resources appear when it reconnects.');
+    }
+    throw err;
+  });
   const project = repos.projects.get(run.project_id);
   const allowed = resolveConfig({
     global: (repos.config.get()?.data ?? {}) as ConfigOverrides,

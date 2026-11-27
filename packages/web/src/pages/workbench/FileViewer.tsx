@@ -224,7 +224,15 @@ function CodeView({ text, lang, line }: { text: string; lang: string; line: numb
   useEffect(() => {
     if (line === null) return;
     if (line > CODE_PREVIEW_LINES) setAll(true);
-    pre.current?.querySelector(`[data-line="${line}"]`)?.scrollIntoView({ block: 'center' });
+    const row = pre.current?.querySelector<HTMLElement>(`[data-line="${line}"]`);
+    const box = pre.current?.parentElement;
+    if (!row || !box) return;
+    // Scroll only the code box when it scrolls itself (desktop), so the project header stays in view (task 355);
+    // on a phone the box grows with the page and the page scrolls instead.
+    if (box.scrollHeight > box.clientHeight) {
+      const top = row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+      box.scrollTop = Math.max(0, top - box.clientHeight / 2 + row.clientHeight / 2);
+    } else row.scrollIntoView({ block: 'center' });
   }, [line, lines, all]);
   const shown = all ? lines : lines.slice(0, CODE_PREVIEW_LINES);
   const width = String(lines.length).length;

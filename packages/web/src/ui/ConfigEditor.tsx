@@ -184,7 +184,8 @@ function ConfigRowView({
               <span className="min-w-0 truncate font-mono text-[12px] text-tx" title={showValue(row.value)}>
                 {show(row.value)}
               </span>
-              {own && lower ? (
+              {/* An override equal to the lower value strikes nothing out ("always always", task 355). */}
+              {own && lower && showValue(lower.value) !== showValue(row.value) ? (
                 <span className="min-w-0 shrink-[4] truncate font-mono text-[11px] text-tx3 line-through max-md:hidden">
                   {show(lower.value)}
                 </span>

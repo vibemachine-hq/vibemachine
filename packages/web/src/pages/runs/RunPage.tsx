@@ -188,7 +188,9 @@ function SteerBox({ run }: { run: Run }) {
   };
   return (
     <form
-      className="sticky bottom-0 flex flex-col gap-1 border-t border-bd bg-bg pt-2 pb-1"
+      // Phone: the shell's main keeps 76 px for the bottom nav below the sticky box; a page-coloured shadow fills that
+      // strip so transcript text never shows between the box and the nav (task 355).
+      className="sticky bottom-0 flex flex-col gap-1 border-t border-bd bg-bg pt-2 pb-1 max-md:shadow-[0_28px_0_0_var(--bg)]"
       onSubmit={(e) => {
         e.preventDefault();
         send();

@@ -103,3 +103,48 @@ body {
   text-transform: uppercase;
   color: var(--tx3);
 }
+
+/*
+ * Edge fades of horizontally scrolling rows on phones (tab rows, chip rows; tasks 342, 355): the right edge fades while
+ * more follows, the left edge once the row is scrolled. A scroll-driven animation moves the fade widths; a row that
+ * does not overflow has no active timeline and so no fade. Browsers without scroll timelines show no fade.
+ */
+@property --vm-fade-l {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --vm-fade-r {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes vm-scroll-fade {
+  0% {
+    --vm-fade-l: 0px;
+    --vm-fade-r: 40px;
+  }
+  8% {
+    --vm-fade-l: 28px;
+  }
+  92% {
+    --vm-fade-r: 40px;
+  }
+  100% {
+    --vm-fade-l: 28px;
+    --vm-fade-r: 0px;
+  }
+}
+@media (max-width: 767px) {
+  .vm-scroll-fade {
+    mask-image: linear-gradient(
+      to right,
+      transparent 0,
+      #000 var(--vm-fade-l),
+      #000 calc(100% - var(--vm-fade-r)),
+      transparent 100%
+    );
+    animation: vm-scroll-fade linear both;
+    animation-timeline: scroll(self inline);
+  }
+}

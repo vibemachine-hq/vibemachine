@@ -7,6 +7,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { McpImportResult } from '@vibem/shared';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
+import { plural } from '../../ui/format.js';
 import { Card, CardHeader, Pill } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { Button } from '../controls.js';
@@ -112,7 +113,7 @@ export function McpImport({ onClose }: { onClose: () => void }) {
             {!r.dry_run ? (
               <p className="text-green">{`Imported: ${r.created.join(', ') || 'nothing'}`}</p>
             ) : (
-              <p className="text-tx2">{`${r.format === 'claude' ? 'Claude' : 'Codex'} config · ${r.servers.length} server(s)`}</p>
+              <p className="text-tx2">{`${r.format === 'claude' ? 'Claude' : 'Codex'} config · ${plural(r.servers.length, 'server')}`}</p>
             )}
             <ul className="flex flex-col gap-1">
               {r.servers.map((s) => (

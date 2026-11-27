@@ -9,6 +9,7 @@ import type { InboxItem, Job, PackagesOverview, Project } from '@vibem/shared';
 import { Check, Pin, PinOff, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
+import { plural } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { Button, Dialog } from '../controls.js';
@@ -461,7 +462,7 @@ function NixpkgsCard({ current, channel }: { current: string | null; channel: st
             <p className="text-tx3">Already on the newest revision of the channel.</p>
           ) : (
             <div className="flex flex-col gap-2" aria-label="nixpkgs update preview">
-              <p>{`${shortRev(result.from)} → ${shortRev(result.to)}: ${result.changes.length} package(s) change, ${result.unchanged} unchanged`}</p>
+              <p>{`${shortRev(result.from)} → ${shortRev(result.to)}: ${plural(result.changes.length, 'package')} change, ${result.unchanged} unchanged`}</p>
               <ul className="flex flex-col gap-0.5 font-mono text-[12px]">
                 {result.changes.map((c) => (
                   <li key={c.attr} className="[overflow-wrap:anywhere]">
@@ -485,7 +486,7 @@ function NixpkgsCard({ current, channel }: { current: string | null; channel: st
         {gc.isSuccess ? (
           <p className="text-tx3">
             {gcJobs.length
-              ? `Garbage collection queued on ${gcJobs.length} node(s) — results in Jobs.`
+              ? `Garbage collection queued on ${plural(gcJobs.length, 'node')} — results in Jobs.`
               : 'No connected node with Nix to collect on.'}
           </p>
         ) : null}

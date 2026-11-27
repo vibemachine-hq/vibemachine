@@ -3,6 +3,7 @@ import type { Run, RunMonitorSnapshot } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
+import { HttpError } from '../errors.js';
 import { runMonitor } from './runs.js';
 
 let mdb: MasterDatabase;
@@ -48,5 +49,24 @@ describe('runMonitor previews (task 294)', () => {
   it('uses the sandboxed path without a suffix (preview.host off)', async () => {
     const m = await runMonitor(mdb.repos, nodes, transcripts, run.id, () => null);
     expect(m.previews).toEqual([{ port: 8000, path: `/api/v1/preview/${run.id}/8000/`, mode: 'path' }]);
+  });
+});
+
+describe('runMonitor of a disconnected node (task 355)', () => {
+  it('answers with the transcript part and an error instead of a 409', async () => {
+    const offline = {
+      runMonitor: () => Promise.reject(HttpError.conflict('the node is not connected', { reason: 'node_unavailable' })),
+    };
+    const m = await runMonitor(mdb.repos, offline, transcripts, run.id);
+    expect(m).toMatchObject({ container: null, processes: [], ports: [], children: [], previews: [] });
+    expect(m.error).toMatch(/not connected/);
+    expect(m.agent).toEqual({ last_tool: null, subagent_calls: 0, last_event_at: null });
+  });
+
+  it('still fails on other node errors', async () => {
+    const outdated = {
+      runMonitor: () => Promise.reject(HttpError.conflict('old', { reason: 'node_outdated' })),
+    };
+    await expect(runMonitor(mdb.repos, outdated, transcripts, run.id)).rejects.toThrow('old');
   });
 });

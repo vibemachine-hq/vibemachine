@@ -227,7 +227,9 @@ function EntryRow({ memory: m, active, onOpen }: { memory: Memory; active: boole
         {superseded ? <Pill tone="gray">superseded</Pill> : null}
       </span>
       <span className="flex min-w-0 items-center gap-2 text-[11px] text-tx3">
-        <span className="shrink-0">{ago(m.created_at)}</span>
+        <span className="shrink-0" title={fullTime(m.created_at)}>
+          {ago(m.created_at)}
+        </span>
         {m.tags.length ? (
           <span className="min-w-0 truncate font-mono">{m.tags.map((t) => `#${t}`).join(' ')}</span>
         ) : null}
@@ -547,7 +549,7 @@ function StateView({ project }: { project: Project }) {
         <header className="flex flex-wrap items-center gap-2">
           <Pill tone="yellow">state</Pill>
           <h2 className="flex-1 text-[18px] font-[650]">Project state</h2>
-          <span className="text-[12px] text-tx3">
+          <span className="text-[12px] text-tx3" title={q.data.updated_at ? fullTime(q.data.updated_at) : undefined}>
             {q.data.updated_at ? `updated ${ago(q.data.updated_at)}` : 'never written'}
           </span>
           {draft === null ? (

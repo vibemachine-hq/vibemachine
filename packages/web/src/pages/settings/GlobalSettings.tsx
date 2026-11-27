@@ -61,7 +61,10 @@ export function GlobalSettings() {
   const rows = rowsOf(doc.data);
   const counts = new Map<string, number>();
   for (const s of GLOBAL_CONFIG_SECTIONS) {
-    counts.set(s.key, sectionRows(rows, s, GLOBAL_CONFIG_SECTIONS).filter((r) => r.source === 'global').length);
+    counts.set(
+      s.key,
+      sectionRows(rows, s, GLOBAL_CONFIG_SECTIONS, DEDICATED_PREFIXES).filter((r) => r.source === 'global').length,
+    );
   }
   const go = (k: SectionKey) => {
     const next = new URLSearchParams(params);
@@ -97,7 +100,7 @@ export function GlobalSettings() {
               <ConfigSectionPanel
                 title={cfgSection.label}
                 hint="Global overrides apply to every project"
-                rows={sectionRows(rows, cfgSection, GLOBAL_CONFIG_SECTIONS)}
+                rows={sectionRows(rows, cfgSection, GLOBAL_CONFIG_SECTIONS, DEDICATED_PREFIXES)}
                 allRows={rows}
                 layer="global"
                 editing={editing}
@@ -128,6 +131,9 @@ const field =
 
 /** Secret names follow environment variable names (they become run env). */
 const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+/** Keys with their own settings section (MCP, Prompt builder): not repeated under Other (task 355). */
+const DEDICATED_PREFIXES = ['mcp', 'prompt_builder'] as const;
+
 /** System secrets managed elsewhere (project deploy keys, `vibem git key`); read-only here (task 345). */
 const DEPLOY_KEY_PREFIX = 'VIBEM_DEPLOY_KEY_';
 

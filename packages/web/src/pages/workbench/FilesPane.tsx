@@ -248,7 +248,7 @@ function SourceBar({
       {state.run ? <Pill tone={changes ? 'yellow' : 'tx3'}>{`${changes} uncommitted`}</Pill> : null}
       {tree ? (
         <span className="font-mono text-[11px] text-tx3" title={tree.commit}>
-          {tree.commit.slice(0, 8)}
+          {tree.commit.slice(0, 7)}
         </span>
       ) : null}
       <span className="flex-1" />
