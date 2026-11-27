@@ -50,8 +50,9 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 
 ## 3. Layout and navigation
 - **Shell**: left sidebar 232 px (logo, nav, pinned project list, "Global controller" button at the bottom) + main.
-  On dense screens (Board, Run, Nodes, Accounts, Settings) the sidebar collapses to a 56 px **icon rail**; the user can
-  toggle and the choice is remembered (localStorage). Below 768 px: no sidebar, **bottom tab bar** (Dashboard, Inbox ·N,
+  The sidebar collapses to a 56 px **icon rail** by the user's toggle — one remembered state (localStorage) for every
+  page, default rail below 1100 px window width; pages never switch it themselves (that made the layout jump, owner
+  2026-11-27, task 369). Fixed widths, no width animation, badges absolutely positioned, nav icons 18 px in both states. Below 768 px: no sidebar, **bottom tab bar** (Dashboard, Inbox ·N,
   Projects, Nodes, More) with 52 px targets.
 - **Nav items**: Dashboard, Inbox (badge = open items, orange), Activity, Projects, Nodes, Accounts,
   Settings. Global search in the top bar (Ctrl K opens a command palette).
@@ -161,7 +162,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `RoutingTable` | events × channels checkboxes with urgency pill, digest and quiet-hours bypass columns |
 | `DnsCheckResult` | ✓ / ✕ / – rows with explanation and right-aligned detail or fix link |
 
-Icons: inline stroke SVG (1.8 stroke, round caps), 16 px in nav, 14 px in buttons; lucide-react is fine as source.
+Icons: inline stroke SVG (1.8 stroke, round caps), 18 px in the sidebar and the rail alike (task 369; the mockups mix 16/18), 14 px in buttons; lucide-react is fine as source.
 No emoji in UI.
 
 ## 5. Screens (artboards)
@@ -197,7 +198,7 @@ No emoji in UI.
 
 Navigation added with the second batch (applies to all screens; the first batch's mockups predate it): the global
 rail/sidebar is Dashboard · Inbox · Activity · Projects · Global controller · Nodes · Accounts · Jobs · Settings;
-project tabs gain **Workbench** and **Automations** (`ProjectTabs`). Dense screens use the 56 px rail.
+project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px rail is the user's choice (task 369).
 
 - **Projects** (`Projects`): counters line, Import archive + New project; status chips + sort; table (name + prio/repos,
   status, current task, milestone bar, last run, next mode pill, tokens today, template tag). **New project dialog**

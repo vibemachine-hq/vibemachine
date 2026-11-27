@@ -41,15 +41,6 @@ export function isActive(to: string, pathname: string): boolean {
   return pathname === to || pathname.startsWith(`${to}/`);
 }
 
-/** Dense screens (Board, Run, Nodes, Accounts, Settings) collapse the sidebar to the 56 px rail by default. */
-export function isDense(pathname: string): boolean {
-  return (
-    /^\/(nodes|accounts|settings)(\/|$)/.test(pathname) ||
-    // Every tab of a project page (task 327: board and milestones used to differ), not the project list.
-    /^\/projects\/[^/]+\/[^/]+/.test(pathname)
-  );
-}
-
 /** Badge text: hidden at 0, capped at 99+. */
 export function badgeText(n: number | undefined): string | null {
   if (!n) return null;

@@ -176,3 +176,69 @@ test('interaction: more menu (phone)', async ({ page }, info) => {
   await page.goto(`${base()}/more`);
   await check(page, w, info, 'more');
 });
+
+test('sidebar: same width and icon boxes on every page, both states, no layout shift (task 369)', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name === 'phone', 'the sidebar is desktop only');
+  const w = watch(page);
+  const pages = [
+    '/',
+    '/inbox',
+    '/projects',
+    '/projects/shop/board',
+    '/projects/shop/runs',
+    '/nodes',
+    '/accounts',
+    '/jobs',
+    '/settings',
+  ];
+  const measure = () =>
+    page.evaluate(() => {
+      const nav = document.querySelector('nav[aria-label="Main"]') as HTMLElement;
+      const icons = [...nav.querySelectorAll('svg')].map((s) => {
+        const r = s.getBoundingClientRect();
+        return `${Math.round(r.width)}x${Math.round(r.height)}`;
+      });
+      return { width: nav.getBoundingClientRect().width, icons: [...new Set(icons.slice(1))] };
+    });
+  for (const rail of [false, true]) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((r) => localStorage.setItem('vm-rail', r ? '1' : '0'), rail);
+    let first: { width: number; icons: string[] } | null = null;
+    for (const path of pages) {
+      // Layout shifts while the page loads (CLS of the whole navigation).
+      await page.goto(`${base()}${path}`);
+      await page.evaluate(() => {
+        const g = window as unknown as { __cls: number; __other: string[] };
+        g.__cls = 0;
+        g.__other = [];
+        new PerformanceObserver((l) => {
+          for (const e of l.getEntries() as unknown as {
+            value: number;
+            hadRecentInput: boolean;
+            sources: { node: Node | null }[];
+          }[]) {
+            if (e.hadRecentInput) continue;
+            const inNav = e.sources.some(
+              (x) => x.node instanceof Element && !!x.node.closest('nav[aria-label="Main"]'),
+            );
+            if (inNav) g.__cls += e.value;
+            else g.__other.push(e.sources.map((x) => (x.node as Element | null)?.tagName ?? '?').join(','));
+          }
+        }).observe({ type: 'layout-shift', buffered: true });
+      });
+      await settle(page);
+      const m = await measure();
+      expect(m.width, `${path}: sidebar width`).toBe(rail ? 56 : 232);
+      expect(m.icons, `${path}: nav icon boxes`).toEqual(['18x18']);
+      if (first) expect(m).toEqual(first);
+      first = m;
+      const cls = await page.evaluate(() => (window as unknown as { __cls: number }).__cls);
+      expect(cls, `${path}: sidebar layout shift`).toBe(0);
+    }
+    mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+    await page.screenshot({ path: join(SHOTS, info.project.name, `sidebar-${rail ? 'rail' : 'full'}.png`) });
+  }
+  expect(w.problems).toEqual([]);
+});

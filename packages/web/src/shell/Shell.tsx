@@ -1,6 +1,7 @@
 /**
- * App shell (DESIGN §3): 232 px sidebar (logo, nav, theme, sign out) that collapses to a 56 px icon rail on dense
- * screens or when the user toggles it (remembered); below 768 px a bottom tab bar (Dashboard, Inbox · N, Projects,
+ * App shell (DESIGN §3): 232 px sidebar (logo, nav, theme, sign out) that collapses to a 56 px icon rail when the user
+ * toggles it (one remembered state for every page — no per-page switching, which made the layout jump, task 369;
+ * default: rail below 1100 px); below 768 px a bottom tab bar (Dashboard, Inbox · N, Projects,
  * Nodes, More) with 52 px targets. Top bar 58 px: page title, global search, live state. A dropped event socket shows
  * the reconnecting banner (task 179).
  */
@@ -24,9 +25,11 @@ import { useLiveState, type LiveState } from '../lib/events.js';
 import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
 import { CommandPalette } from './CommandPalette.js';
 import { Logo } from './Logo.js';
-import { NAV, PHONE_TABS, badgeText, isActive, isDense, titleOf, type NavItem } from './nav.js';
+import { NAV, PHONE_TABS, badgeText, isActive, titleOf, type NavItem } from './nav.js';
 
 const RAIL_KEY = 'vm-rail';
+/** One icon size in the sidebar and the rail (task 369, DESIGN §3). */
+const NAV_ICON = 18;
 
 /** Open inbox items (the orange counter); live events invalidate `['inbox', …]`. */
 export function useOpenInboxCount(enabled = true): number | undefined {
@@ -42,6 +45,11 @@ export function useOpenInboxCount(enabled = true): number | undefined {
     staleTime: 30_000,
   });
   return q.data;
+}
+
+/** Without a stored choice: the rail on narrow desktops, the full sidebar otherwise (task 369). */
+export function defaultRail(width = globalThis.innerWidth): boolean {
+  return typeof width === 'number' && width > 0 && width < 1100;
 }
 
 function readRail(): boolean | null {
@@ -63,8 +71,9 @@ export function useDocumentTitle(title: string | null): void {
 
 export function Shell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
+  // Read synchronously in the initializer, so the stored state is there on the first paint (task 369).
   const [railPref, setRailPref] = useState<boolean | null>(readRail);
-  const rail = railPref ?? isDense(pathname);
+  const rail = railPref ?? defaultRail();
   const inbox = useOpenInboxCount();
   const live = useLiveState();
   const title = titleOf(pathname);
@@ -88,7 +97,10 @@ export function Shell({ children }: { children: ReactNode }) {
         <TopBar title={title} live={live} />
         {live === 'reconnecting' && <ReconnectBanner />}
         <DangerBanner />
-        <main id="main" className="min-h-0 flex-1 overflow-y-auto px-6 py-5 max-md:px-3 max-md:pt-3 max-md:pb-[76px]">
+        <main
+          id="main"
+          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-6 py-5 max-md:px-3 max-md:pt-3 max-md:pb-[76px]"
+        >
           <PageTitleContext.Provider value={setPageTitle}>{children}</PageTitleContext.Provider>
         </main>
       </div>
@@ -129,7 +141,9 @@ function Sidebar({
       <Link to="/" className={`flex h-[58px] shrink-0 items-center ${rail ? 'justify-center' : 'px-4'}`}>
         <Logo compact={rail} />
       </Link>
-      <ul className={`flex flex-1 flex-col gap-0.5 overflow-y-auto ${rail ? 'px-2' : 'px-2.5'}`}>
+      <ul
+        className={`flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto [scrollbar-width:none] ${rail ? 'px-2' : 'px-2.5'}`}
+      >
         {NAV.map((item) => (
           <li key={item.to}>
             <NavEntry item={item} rail={rail} active={isActive(item.to, pathname)} inbox={inbox} />
@@ -146,7 +160,11 @@ function Sidebar({
           aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'}
           title={rail ? 'Expand sidebar' : 'Collapse sidebar'}
         >
-          {rail ? <PanelLeftOpen size={16} strokeWidth={1.8} /> : <PanelLeftClose size={16} strokeWidth={1.8} />}
+          {rail ? (
+            <PanelLeftOpen size={NAV_ICON} strokeWidth={1.8} className="shrink-0" />
+          ) : (
+            <PanelLeftClose size={NAV_ICON} strokeWidth={1.8} className="shrink-0" />
+          )}
           {!rail && <span>Collapse</span>}
         </button>
       </div>
@@ -185,17 +203,20 @@ function NavEntry({
       aria-label={rail ? item.label : undefined}
     >
       {active && <span className="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded bg-ac" aria-hidden="true" />}
-      <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
-      {!rail && <span className="flex-1 truncate">{item.label}</span>}
+      <Icon size={NAV_ICON} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+      {!rail && <span className={`flex-1 truncate ${count ? 'pr-8' : ''}`}>{item.label}</span>}
       {rail ? (
         count ? (
           <span className="absolute -top-0.5 -right-0.5">
             <Badge n={count} small />
           </span>
         ) : null
-      ) : (
-        <Badge n={count} />
-      )}
+      ) : count ? (
+        // Absolute, so a badge arriving with the data never moves the label (task 369).
+        <span className="absolute top-1/2 right-2 -translate-y-1/2">
+          <Badge n={count} />
+        </span>
+      ) : null}
     </NavLink>
   );
 }
@@ -216,7 +237,11 @@ export function ThemeButton({ rail = false }: { rail?: boolean }) {
       aria-label={`Switch to ${next} theme`}
       title={`Switch to ${next} theme`}
     >
-      {theme === 'dark' ? <Sun size={16} strokeWidth={1.8} /> : <Moon size={16} strokeWidth={1.8} />}
+      {theme === 'dark' ? (
+        <Sun size={NAV_ICON} strokeWidth={1.8} className="shrink-0" />
+      ) : (
+        <Moon size={NAV_ICON} strokeWidth={1.8} className="shrink-0" />
+      )}
       {!rail && <span>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</span>}
     </button>
   );
@@ -236,7 +261,7 @@ export function SignOutButton({ rail = false }: { rail?: boolean }) {
       aria-label="Sign out"
       title="Sign out"
     >
-      <LogOut size={16} strokeWidth={1.8} />
+      <LogOut size={NAV_ICON} strokeWidth={1.8} className="shrink-0" />
       {!rail && <span>Sign out</span>}
     </button>
   );

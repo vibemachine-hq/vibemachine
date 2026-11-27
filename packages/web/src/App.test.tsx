@@ -7,8 +7,8 @@ import { AppRoutes, makeQueryClient } from './App.js';
 import { LoginPage, SetupPage } from './auth/AuthGate.js';
 import { backoffMs, domainsOf, eventsUrl } from './lib/events.js';
 import { resolveTheme, storedTheme } from './lib/theme.js';
-import { badgeText, isActive, isDense, titleOf } from './shell/nav.js';
-import { remaining } from './shell/Shell.js';
+import { badgeText, isActive, titleOf } from './shell/nav.js';
+import { defaultRail, remaining } from './shell/Shell.js';
 
 const render = (path: string, client = new QueryClient()) =>
   renderToString(
@@ -68,21 +68,22 @@ describe('shell (task 60)', () => {
     expect(remaining(new Date(Date.now() + 65 * 60_000).toISOString())).toBe('1 h 05 min');
   });
 
-  it('dense screens use the 56 px rail; others the 232 px sidebar; unknown paths say so', () => {
-    expect(render('/nodes')).toContain('w-14');
+  it('the sidebar keeps one width on every page (no per-page rail, task 369); unknown paths say so', () => {
+    // Server render: no window width → the full sidebar on every route.
+    expect(render('/nodes')).toContain('w-[232px]');
+    expect(render('/projects/shop/board')).toContain('w-[232px]');
     expect(render('/')).toContain('w-[232px]');
     expect(render('/no/such/page')).toContain('Page not found');
   });
 
-  it('nav helpers: active section, dense routes, badge text, titles', () => {
+  it('nav helpers: active section, default rail, badge text, titles', () => {
     expect(isActive('/', '/')).toBe(true);
     expect(isActive('/', '/inbox')).toBe(false);
     expect(isActive('/projects', '/projects/shop/board')).toBe(true);
     expect(isActive('/projects', '/projectsx')).toBe(false);
-    expect(isDense('/projects/shop/board')).toBe(true);
-    expect(isDense('/projects/shop/milestones')).toBe(true);
-    expect(isDense('/projects/shop')).toBe(false);
-    expect(isDense('/settings/mcp')).toBe(true);
+    // One sidebar state for every page (task 369): only the window width picks the default.
+    expect(defaultRail(1280)).toBe(false);
+    expect(defaultRail(1024)).toBe(true);
     expect([badgeText(0), badgeText(undefined), badgeText(7), badgeText(250)]).toEqual([null, null, '7', '99+']);
     expect(titleOf('/projects/sync-music/board')).toBe('Projects');
     expect(titleOf('/controller')).toBe('Global controller');

@@ -864,3 +864,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   modes) and a small Node forwarder in the container exposes port 9222 on the container address, reachable only by
   the node. The node is the source of truth for sessions (no master table): they die with the node process (reaped
   on restart), and the master rebuilds its id → node map from `browser.list`.
+- **2026-11-27 — Sidebar state is the user's, not the page's (task 369).** DESIGN §3 collapsed the sidebar to the rail
+  on "dense" pages, so navigating between pages switched its width — the "jumping" the owner reported. Now one stored
+  state applies to every page (default rail only below 1100 px), and nav icons are 18 px in both states (the mockups
+  used 16 px in the sidebar and 18 px in the rail). DESIGN.md updated.
