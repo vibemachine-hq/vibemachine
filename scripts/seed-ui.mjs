@@ -186,6 +186,39 @@ controllerSession(internal, 'running', 'I want a small app that tracks my daily 
 controllerSession(shop, 'idle', 'Why does the checkout page reload twice after paying with a saved card?', 'chat');
 controllerSession(shop, 'stopped', 'Rename the CLI flag --dry to --dry-run and keep the old one as an alias', 'chat');
 
+// Environments and deployments (task 405): dev deployed fine, prod gated with a deploy waiting for approval.
+const devEnv = r.environments.create({
+  project_id: shop.id,
+  name: 'dev',
+  url: 'http://10.0.1.140:8080',
+  deploy: { kind: 'script', command: 'docker compose -p shop-dev up -d --build' },
+  health: { url: 'http://10.0.1.140:8080/healthz' },
+});
+const prodEnv = r.environments.create({
+  project_id: shop.id,
+  name: 'prod',
+  url: 'https://shop.example.com',
+  gate: 'approval',
+  deploy: { kind: 'script', command: './deploy/prod.sh --tag "$(git rev-parse --short HEAD)"', timeout_minutes: 30 },
+});
+for (const [env, status, by] of [
+  [devEnv, 'failed', 'owner'],
+  [devEnv, 'succeeded', 'automation:redeploy-dev'],
+  [prodEnv, 'pending_approval', 'controller:shop'],
+]) {
+  const d = r.environments.createDeployment({
+    project_id: shop.id,
+    environment_id: env.id,
+    environment: env.name,
+    status,
+    triggered_by: by,
+  });
+  r.environments.updateDeployment(d.id, {
+    commits: { workspace: 'a3f9c2e81b7d4c0e9f1a2b3c4d5e6f7a8b9c0d1e' },
+    ...(status === 'failed' ? { error: 'health check http://10.0.1.140:8080/healthz answered 502' } : {}),
+  });
+}
+
 const opts = (...labels) => labels.map((label, i) => ({ key: String.fromCharCode(97 + i), label }));
 r.inbox.create({
   project_id: shop.id,

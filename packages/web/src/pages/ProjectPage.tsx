@@ -17,6 +17,7 @@ import { BoardPage, useBoardTasks, useMilestones } from './board/BoardPage.js';
 import { MilestonesPage } from './milestones/MilestonesPage.js';
 import { RunPage } from './runs/RunPage.js';
 import { ChatsPage } from './chats/ChatsPage.js';
+import { EnvironmentsSection } from './environments/EnvironmentsSection.js';
 import { ContainersPanel } from './containers/ContainersPanel.js';
 import { MemoryPage } from './memory/MemoryPage.js';
 import { ReposPage, reposKey } from './repos/ReposPage.js';
@@ -174,6 +175,14 @@ function ProjectView({
         <ContainersPanel project={project} />
       ) : tab.path === 'settings' ? (
         <ProjectSettings project={project} />
+      ) : tab.path === 'automations' ? (
+        <div className="flex min-w-0 flex-col gap-5">
+          <Note>
+            Rules that react to events (redeploy after a session, nightly tests, notifications) get their editor here
+            soon; until then use <span className="font-mono">vibem automation</span>.
+          </Note>
+          <EnvironmentsSection project={project} />
+        </div>
       ) : tab.path === 'chats' ? (
         <ChatsPage project={project} chatId={runId} />
       ) : tab.path === 'runs' ? (
@@ -182,12 +191,8 @@ function ProjectView({
         ) : (
           <RunsPage project={project} />
         )
-      ) : tab.path === 'controller' ? (
-        <ProjectControllerChat project={project} />
       ) : (
-        <EmptyState title={tab.label}>
-          {tab.what} <span className="text-tx3">(coming in M5)</span>
-        </EmptyState>
+        <ProjectControllerChat project={project} />
       )}
     </div>
   );

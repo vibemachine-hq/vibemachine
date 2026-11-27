@@ -1,0 +1,454 @@
+/**
+ * Project › Automations › Environments (SPEC §17.12, task 405; backend task 160): `EnvironmentCard`s — name, state of
+ * the last deployment, approval gate, Deploy / Request deploy, URL, target command, last deploy, Edit / Remove — and the
+ * project's deployments with links to their job log. A gated deploy waits for the owner's approval in the inbox.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { Deployment, Environment, Project } from '@vibem/shared';
+import { ExternalLink, Pencil, Plus, Rocket, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { Link } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { useEventListener } from '../../lib/events.js';
+import { ago, fullTime } from '../../ui/format.js';
+import { Card, CardHeader, Note, Pill, StatusPill, type Tone } from '../../ui/kit.js';
+import { Button, Dialog } from '../controls.js';
+
+export const envKey = (projectId: string) => ['projects', projectId, 'environments'] as const;
+export const deploymentsKey = (projectId: string) => ['projects', projectId, 'deployments'] as const;
+
+const ACTIVE: ReadonlySet<string> = new Set(['pending_approval', 'queued', 'running']);
+
+/** What the last deployment says about an environment (the card's state pill). */
+export function envState(last: Pick<Deployment, 'status'> | undefined): { label: string; tone: Tone } {
+  switch (last?.status) {
+    case undefined:
+      return { label: 'never deployed', tone: 'tx3' };
+    case 'succeeded':
+      return { label: 'healthy', tone: 'green' };
+    case 'failed':
+      return { label: 'failing', tone: 'red' };
+    case 'rejected':
+      return { label: 'deploy rejected', tone: 'tx3' };
+    case 'pending_approval':
+      return { label: 'waits for approval', tone: 'yellow' };
+    default:
+      return { label: 'deploying', tone: 'blue' };
+  }
+}
+
+/** `workspace@1a2b3c4` per repo. */
+export function commitsLine(commits: Deployment['commits']): string {
+  return Object.entries(commits)
+    .map(([repo, sha]) => `${repo}@${sha.slice(0, 7)}`)
+    .join(' ');
+}
+
+function useEnvironments(project: Project) {
+  const qc = useQueryClient();
+  const envs = useQuery({
+    queryKey: envKey(project.id),
+    queryFn: async () =>
+      (await api.ops.listEnvironments({ params: { id: project.id }, query: { limit: 100 } as never }))
+        .items as Environment[],
+  });
+  const deployments = useQuery({
+    queryKey: deploymentsKey(project.id),
+    queryFn: async () =>
+      (await api.ops.listDeployments({ params: { id: project.id }, query: { limit: 50 } as never }))
+        .items as Deployment[],
+    // A running deployment finishes on its own; events refresh it too.
+    refetchInterval: (q) => ((q.state.data ?? []).some((d) => ACTIVE.has(d.status)) ? 5000 : false),
+  });
+  useEventListener((e) => {
+    if (e.project_id && e.project_id !== project.id) return;
+    if (e.type.startsWith('environment.') || e.type.startsWith('deployment.') || e.type.startsWith('job.')) {
+      void qc.invalidateQueries({ queryKey: envKey(project.id) });
+      void qc.invalidateQueries({ queryKey: deploymentsKey(project.id) });
+    }
+  });
+  return { envs, deployments };
+}
+
+export function EnvironmentsSection({ project }: { project: Project }) {
+  const { envs, deployments } = useEnvironments(project);
+  const [editing, setEditing] = useState<Environment | 'new' | null>(null);
+  const list = deployments.data ?? [];
+  const lastOf = (env: Environment) => list.find((d) => d.environment_id === env.id);
+  return (
+    <section className="flex min-w-0 flex-col gap-3" aria-label="Environments">
+      <div className="flex items-center gap-2">
+        <h2 className="text-[15px] font-semibold">Environments</h2>
+        <span className="ml-auto" />
+        <Button onClick={() => setEditing('new')} label="Add environment">
+          <Plus size={14} aria-hidden="true" />
+          <span>Environment</span>
+        </Button>
+      </div>
+      {envs.error ? (
+        <Note tone="red">{errorMessage(envs.error)}</Note>
+      ) : envs.isPending ? (
+        <Note>Loading…</Note>
+      ) : (envs.data ?? []).length === 0 ? (
+        <Card>
+          <p className="px-4 py-5 text-[13px] text-tx2">
+            No environments yet. An environment is a deploy target — a command that deploys a fresh checkout of the
+            project (for example <span className="font-mono text-tx">docker compose up -d --build</span>), its URL and
+            an optional health check.
+          </p>
+        </Card>
+      ) : (
+        <div className="grid min-w-0 grid-cols-2 gap-3 max-lg:grid-cols-1">
+          {(envs.data ?? []).map((env) => (
+            <EnvironmentCard
+              key={env.id}
+              project={project}
+              env={env}
+              last={lastOf(env)}
+              onEdit={() => setEditing(env)}
+            />
+          ))}
+        </div>
+      )}
+      <p className="text-[12px] text-tx3">
+        Deploys are actions (an automation, a controller or the Deploy button), never free-form prompt text. Gated
+        environments ask for your approval in the inbox first.
+      </p>
+      <DeploymentsTable deployments={list} loading={deployments.isPending} />
+      {editing ? (
+        <EnvironmentDialog
+          project={project}
+          env={editing === 'new' ? null : editing}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+function EnvironmentCard({
+  project,
+  env,
+  last,
+  onEdit,
+}: {
+  project: Project;
+  env: Environment;
+  last: Deployment | undefined;
+  onEdit: () => void;
+}) {
+  const qc = useQueryClient();
+  const [removing, setRemoving] = useState(false);
+  const deploy = useMutation({
+    mutationFn: async () => (await api.ops.deployEnvironment({ params: { id: env.id } })) as Deployment,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: deploymentsKey(project.id) }),
+  });
+  const remove = useMutation({
+    mutationFn: () => api.ops.deleteEnvironment({ params: { id: env.id } }),
+    onSuccess: () => {
+      setRemoving(false);
+      void qc.invalidateQueries({ queryKey: envKey(project.id) });
+      void qc.invalidateQueries({ queryKey: deploymentsKey(project.id) });
+    },
+  });
+  const state = envState(last);
+  const busy = last !== undefined && ACTIVE.has(last.status);
+  const gated = env.gate === 'approval';
+  const rows: { k: string; v: React.ReactNode }[] = [
+    {
+      k: 'URL',
+      v: env.url ? (
+        <a
+          href={env.url}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex min-w-0 items-center gap-1 text-blue hover:underline"
+          title={env.url}
+        >
+          <span className="truncate">{env.url}</span>
+          <ExternalLink size={12} aria-hidden="true" className="shrink-0" />
+        </a>
+      ) : (
+        <span className="text-tx3">—</span>
+      ),
+    },
+    {
+      k: 'Target',
+      v: (
+        <span className="block truncate font-mono text-tx" title={env.deploy.command}>
+          {env.deploy.command}
+        </span>
+      ),
+    },
+    {
+      k: 'Last deploy',
+      v: last ? (
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+          <StatusPill status={last.status} />
+          <span className="truncate font-mono text-tx2">{commitsLine(last.commits) || '—'}</span>
+          <span className="text-tx3" title={fullTime(last.created_at)}>
+            {ago(last.created_at)}
+          </span>
+        </span>
+      ) : (
+        <span className="text-tx3">never</span>
+      ),
+    },
+  ];
+  return (
+    <Card className="flex min-w-0 flex-col">
+      <div className="flex flex-wrap items-center gap-2 border-b border-bd px-4 py-2.5">
+        <span className="font-mono text-[14px] font-semibold">{env.name}</span>
+        <Pill tone={state.tone}>{state.label}</Pill>
+        {gated ? <Pill tone="yellow">approval gate</Pill> : null}
+        <span className="ml-auto flex gap-1.5">
+          <Button
+            kind="primary"
+            disabled={deploy.isPending || busy}
+            onClick={() => deploy.mutate()}
+            title={busy ? 'A deployment of this environment is in progress' : undefined}
+          >
+            <Rocket size={13} aria-hidden="true" />
+            {gated ? 'Request deploy' : 'Deploy'}
+          </Button>
+          <Button onClick={onEdit} label={`Edit ${env.name}`} square>
+            <Pencil size={13} aria-hidden="true" />
+          </Button>
+          <Button onClick={() => setRemoving(true)} label={`Remove ${env.name}`} square>
+            <Trash2 size={13} aria-hidden="true" />
+          </Button>
+        </span>
+      </div>
+      <dl className="flex flex-col gap-1.5 px-4 py-3 text-[13px]">
+        {rows.map((r) => (
+          <div
+            key={r.k}
+            className="grid grid-cols-[96px_minmax(0,1fr)] items-baseline gap-2 max-md:grid-cols-1 max-md:gap-0"
+          >
+            <dt className="text-[12px] text-tx3">{r.k}</dt>
+            <dd className="min-w-0">{r.v}</dd>
+          </div>
+        ))}
+      </dl>
+      {last?.status === 'pending_approval' && last.inbox_item_id ? (
+        <p className="border-t border-bd px-4 py-2 text-[12px] text-tx2">
+          The deploy waits for your approval —{' '}
+          <Link className="text-blue hover:underline" to={`/inbox?item=${last.inbox_item_id}`}>
+            open it in the inbox
+          </Link>
+          .
+        </p>
+      ) : last?.status === 'failed' && last.error ? (
+        <p className="border-t border-bd px-4 py-2 text-[12px] break-words text-red">{last.error}</p>
+      ) : null}
+      {deploy.error ? <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(deploy.error)}</p> : null}
+      {removing ? (
+        <Dialog
+          title={`Remove ${env.name}?`}
+          onClose={() => setRemoving(false)}
+          actions={
+            <>
+              <Button onClick={() => setRemoving(false)}>Keep</Button>
+              <Button kind="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
+                Remove
+              </Button>
+            </>
+          }
+        >
+          The environment and its deployment history are removed. What is deployed keeps running.
+          {remove.error ? <p className="mt-2 text-red">{errorMessage(remove.error)}</p> : null}
+        </Dialog>
+      ) : null}
+    </Card>
+  );
+}
+
+function DeploymentsTable({ deployments, loading }: { deployments: readonly Deployment[]; loading: boolean }) {
+  return (
+    <Card className="min-w-0">
+      <CardHeader title="Deployments" />
+      {loading ? (
+        <Note>Loading…</Note>
+      ) : deployments.length === 0 ? (
+        <p className="px-4 py-4 text-[13px] text-tx3">No deployments yet.</p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-bd">
+          {deployments.map((d) => (
+            <li
+              key={d.id}
+              className="grid grid-cols-[minmax(80px,120px)_110px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2 text-[13px] max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-1"
+            >
+              <span className="font-mono font-semibold">{d.environment}</span>
+              <span>
+                <StatusPill status={d.status} />
+              </span>
+              <span className="min-w-0 truncate text-[12px] text-tx2 max-md:col-span-2">
+                <span className="font-mono">{commitsLine(d.commits) || '—'}</span>
+                <span className="text-tx3">{` · by ${d.triggered_by} · `}</span>
+                <span className="text-tx3" title={fullTime(d.created_at)}>
+                  {ago(d.created_at)}
+                </span>
+              </span>
+              <span className="text-[12px] max-md:col-start-2 max-md:row-start-1 max-md:justify-self-end">
+                {d.job_id ? (
+                  <Link className="text-blue hover:underline" to={`/jobs?job=${d.job_id}`}>
+                    Job log
+                  </Link>
+                ) : d.inbox_item_id ? (
+                  <Link className="text-blue hover:underline" to={`/inbox?item=${d.inbox_item_id}`}>
+                    Approval
+                  </Link>
+                ) : null}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+const HTTP_URL = /^https?:\/\/\S+$/;
+
+/** What keeps the environment form from saving, in words (the API's checks, before sending). */
+export function formProblem(f: { name: string; url: string; health: string; timeout: string }): string | null {
+  if (!/^[a-z][a-z0-9-]{0,39}$/.test(f.name.trim())) {
+    return 'Name: lower-case letters, digits and dashes, starting with a letter (dev, staging, prod).';
+  }
+  if (f.url.trim() && !HTTP_URL.test(f.url.trim())) return 'URL must start with http:// or https://.';
+  if (f.health.trim() && !HTTP_URL.test(f.health.trim())) {
+    return 'Health check URL must start with http:// or https://.';
+  }
+  if (f.timeout && (Number(f.timeout) < 1 || Number(f.timeout) > 120)) return 'Timeout: 1–120 minutes.';
+  return null;
+}
+
+const INPUT = 'h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx placeholder:text-tx3';
+
+function EnvironmentDialog({
+  project,
+  env,
+  onClose,
+}: {
+  project: Project;
+  env: Environment | null;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const [name, setName] = useState(env?.name ?? '');
+  const [command, setCommand] = useState(env?.deploy.command ?? '');
+  const [url, setUrl] = useState(env?.url ?? '');
+  const [health, setHealth] = useState(env?.health?.url ?? '');
+  const [gated, setGated] = useState(env?.gate === 'approval');
+  const [timeout, setTimeoutMin] = useState(String(env?.deploy.timeout_minutes ?? ''));
+  const problem = formProblem({ name: env ? env.name : name, url, health, timeout });
+  const save = useMutation({
+    mutationFn: async () => {
+      const deploy = {
+        kind: 'script' as const,
+        command: command.trim(),
+        ...(timeout.trim() ? { timeout_minutes: Number(timeout) } : {}),
+        ...(env?.deploy.memory_mb ? { memory_mb: env.deploy.memory_mb } : {}),
+      };
+      const body = {
+        url: url.trim() || null,
+        gate: gated ? ('approval' as const) : ('none' as const),
+        deploy,
+        health: health.trim() ? { url: health.trim() } : null,
+      };
+      return env
+        ? api.ops.patchEnvironment({ params: { id: env.id }, body }, { ifVersion: env.version })
+        : api.ops.createEnvironment({ params: { id: project.id }, body: { name: name.trim(), ...body } });
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: envKey(project.id) });
+      onClose();
+    },
+  });
+  return (
+    <Dialog
+      title={env ? `Edit ${env.name}` : 'New environment'}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            kind="primary"
+            disabled={save.isPending || !command.trim() || problem !== null}
+            onClick={() => save.mutate()}
+          >
+            {env ? 'Save' : 'Add environment'}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3 text-[12px] text-tx2">
+        {env ? null : (
+          <label className="flex flex-col gap-1">
+            Name
+            <input
+              value={name}
+              maxLength={40}
+              onChange={(e) => setName(e.target.value.toLowerCase())}
+              placeholder="dev, staging, prod"
+              className={`${INPUT} font-mono`}
+            />
+          </label>
+        )}
+        <label className="flex flex-col gap-1">
+          Deploy command
+          <textarea
+            value={command}
+            rows={2}
+            maxLength={4000}
+            onChange={(e) => setCommand(e.target.value)}
+            placeholder="docker compose up -d --build"
+            className="min-h-[56px] w-full resize-y rounded-md border border-bd bg-bg px-3 py-2 font-mono text-[13px] text-tx placeholder:text-tx3"
+          />
+          <span className="text-tx3">Runs in a fresh checkout of the project&apos;s repos on a node.</span>
+        </label>
+        <label className="flex flex-col gap-1">
+          URL
+          <input
+            value={url}
+            maxLength={2000}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://…"
+            className={INPUT}
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          Health check URL
+          <input
+            value={health}
+            maxLength={2000}
+            onChange={(e) => setHealth(e.target.value)}
+            placeholder="optional — must answer 200 after the deploy"
+            className={INPUT}
+          />
+        </label>
+        <div className="grid grid-cols-2 items-end gap-3 max-md:grid-cols-1">
+          <label className="flex flex-col gap-1">
+            Timeout (minutes)
+            <input
+              value={timeout}
+              inputMode="numeric"
+              onChange={(e) => setTimeoutMin(e.target.value.replace(/\D/g, ''))}
+              placeholder="15"
+              className={INPUT}
+            />
+          </label>
+          <label className="flex h-10 items-center gap-2 text-[13px] text-tx">
+            <input type="checkbox" checked={gated} onChange={(e) => setGated(e.target.checked)} className="size-4" />
+            Ask for approval before each deploy
+          </label>
+        </div>
+        {problem && (name || url || health || timeout) ? (
+          <p className="text-yellow">{problem}</p>
+        ) : save.error ? (
+          <p className="text-red">{errorMessage(save.error)}</p>
+        ) : null}
+      </div>
+    </Dialog>
+  );
+}
