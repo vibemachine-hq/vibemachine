@@ -80,6 +80,9 @@ describe('vibem env / deploy', () => {
     expect(chat.code).not.toBe(0);
     expect(chat.err.join('\n')).not.toMatch(/Unknown option|no project|usage/i);
     expect((await run(['chat', 'new', 'hi', '-p', 'cafe', '--effort', 'loud'])).err.join('\n')).toMatch(/effort/);
+    // run takeover|release (task 81) reach the master: an unknown run is a 404, not a usage error.
+    expect((await run(['run', 'takeover', '01M8A0000000000000000000XX'])).err.join('\n')).toMatch(/not found/);
+    expect((await run(['run', 'release', '01M8A0000000000000000000XX'])).err.join('\n')).toMatch(/not found/);
     const help = await run(['env', 'ls', '--help']);
     expect([...help.out, ...help.err].join('\n')).toMatch(/-p, --project <slug>/);
   });

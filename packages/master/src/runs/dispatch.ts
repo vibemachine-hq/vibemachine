@@ -70,6 +70,11 @@ export interface NodeRunDispatcherOptions {
 /** Run modes that are long-lived interactive sessions (task 360). */
 export const INTERACTIVE_MODES: ReadonlySet<string> = new Set(['controller', 'chat']);
 
+/** Controller and chat sessions, and work runs the owner took over (task 81), are interactive. */
+export function isInteractive(run: Pick<Run, 'mode' | 'takeover'>): boolean {
+  return INTERACTIVE_MODES.has(run.mode) || run.takeover === true;
+}
+
 /** Token labels of a project's machine account for runs (task 238): read-only for the container, push for the node. */
 const GIT_READ_TOKEN = 'vibem-runs';
 const GIT_PUSH_TOKEN = 'vibem-runs-push';
@@ -127,6 +132,17 @@ export class NodeRunDispatcher implements RunDispatcher {
   async stop(run: Run, reason: string, kill = false): Promise<boolean> {
     if (!run.node_id) return false;
     return this.opts.nodes.stopRun(run.node_id, run.id, reason, kill).catch(() => false);
+  }
+
+  /**
+   * Takeover (SPEC §6.6, task 81): interrupts the run on its node but keeps the session — the node reports it `idle`
+   * with its worktree kept, and the owner's messages resume the provider session interactively. Rejects (409) when
+   * the node is not reachable or too old.
+   */
+  async takeover(run: Run, reason: string): Promise<void> {
+    if (!run.node_id) throw HttpError.conflict(`run ${run.id} has no node`);
+    const ok = await this.opts.nodes.stopRun(run.node_id, run.id, reason, false, true);
+    if (!ok) throw HttpError.conflict(`run ${run.id} is not active on its node`, { reason: 'not_running' });
   }
 
   /** A user message into the run's running interactive session (task 360). */
@@ -298,7 +314,7 @@ export class NodeRunDispatcher implements RunDispatcher {
         this.opts.tokens.revokeRunTokens(run.id);
         this.endGit(run.id);
         // An interactive session with a provider session id resumes on the next message (task 360).
-        if (INTERACTIVE_MODES.has(run.mode) && run.session_ref && this.opts.runs.idle) {
+        if (isInteractive(run) && run.session_ref && this.opts.runs.idle) {
           this.opts.runs.idle(run, 'the node restarted; the next message resumes the session', 'system');
           continue;
         }
@@ -516,7 +532,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       ...(worktreeContext ? { context: worktreeContext } : {}),
       resume_session: null,
       // Controller and chat sessions stay open across messages and go idle after a quiet spell (tasks 359, 360).
-      ...(INTERACTIVE_MODES.has(run.mode) ? { interactive: { idle_minutes: INTERACTIVE_IDLE_MINUTES } } : {}),
+      ...(isInteractive(run) ? { interactive: { idle_minutes: INTERACTIVE_IDLE_MINUTES } } : {}),
       branch,
       max_run_minutes: config.modes[mode].max_run_minutes,
       // Docker limits of the run (task 212); runs from before carry none and use the current config.

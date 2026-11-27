@@ -1317,6 +1317,27 @@ export const routes = defineRoutes({
     body: RunStopRequest,
     response: Run,
   },
+  takeoverRun: {
+    method: 'POST',
+    path: '/runs/:id/takeover',
+    summary:
+      'Take over a running dev/test/merge run (SPEC §6.6, task 81): the agent is interrupted, the session kept (idle) ' +
+      'and the project loop paused; your messages (`POST /runs/:id/input`) resume the same provider session',
+    tags: ['runs'],
+    scopes: [O],
+    params: IdParams,
+    response: Run,
+  },
+  releaseRun: {
+    method: 'POST',
+    path: '/runs/:id/release',
+    summary:
+      'Release a taken-over run (task 81): the session ends, what it committed merges like a run, the loop resumes',
+    tags: ['runs'],
+    scopes: [O],
+    params: IdParams,
+    response: Run,
+  },
   steerRun: {
     method: 'POST',
     path: '/runs/:id/steer',

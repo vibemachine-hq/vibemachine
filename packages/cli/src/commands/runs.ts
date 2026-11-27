@@ -331,6 +331,27 @@ export const runCommands: Command[] = [
     },
   },
   {
+    path: ['run', 'takeover'],
+    summary:
+      'take over a running dev/test/merge run (task 81): the agent stops, the session is kept and the loop pauses; talk with `vibem run say <id>`',
+    args: [{ name: 'id', required: true }],
+    write: true,
+    async run(ctx) {
+      const r = await ctx.call('takeoverRun', { params: { id: ctx.arg('id') as string } });
+      ctx.print(r, () => [`${r.id} taken over — vibem run say ${r.id} "…" · vibem run release ${r.id} when done`]);
+    },
+  },
+  {
+    path: ['run', 'release'],
+    summary: 'release a taken-over run: the session ends, its commits merge, the loop resumes (task 81)',
+    args: [{ name: 'id', required: true }],
+    write: true,
+    async run(ctx) {
+      const r = await ctx.call('releaseRun', { params: { id: ctx.arg('id') as string } });
+      ctx.print(r, () => [`${r.id} released (${r.status}) — the project loop resumes`]);
+    },
+  },
+  {
     path: ['run', 'steer'],
     summary: 'send a message into a running Claude session (no takeover); the agent sees it at its next turn',
     args: [

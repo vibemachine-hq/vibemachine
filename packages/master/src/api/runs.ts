@@ -139,6 +139,12 @@ export function registerRunRoutes(
     registerRoute(api, routes.stopRun, deps, ({ params, body, principal }) =>
       runs.stop(runs.load(params.id), actorOf(principal), undefined, body.kill === true),
     );
+    registerRoute(api, routes.takeoverRun, deps, ({ params, principal }) =>
+      runs.takeover(runs.load(params.id), actorOf(principal)),
+    );
+    registerRoute(api, routes.releaseRun, deps, ({ params, principal }) =>
+      runs.release(runs.load(params.id), actorOf(principal)),
+    );
     registerRoute(api, routes.steerRun, deps, ({ params, body, principal }) =>
       runs.steer(runs.load(params.id), body.text, actorOf(principal)),
     );

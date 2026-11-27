@@ -58,6 +58,8 @@ export interface RunDispatcher {
   resume?(run: Run, text: string): Promise<void>;
   /** Merges what an ended run pushed into `merge_to` (task 52), in the background; no-op without pushed branches. */
   mergeEnded?(run: Run): void;
+  /** Takeover (task 81): interrupts the run on its node, keeping the session resumable (`idle`). */
+  takeover?(run: Run, reason: string): Promise<void>;
   /** Asks the node to stop the run's session; the node reports the exit. False = the node is not reachable. */
   stop(run: Run, reason: string, kill?: boolean): Promise<boolean>;
   /** Manual control on the run's node (task 184); the node's new control state. */
@@ -451,10 +453,11 @@ export class RunService {
    * or resuming an idle one on its node (`starting` again until the node reports it running). Audited as `run.input`.
    */
   async input(run: Run, text: string, actor: string): Promise<Run> {
-    if (run.mode !== 'controller' && run.mode !== 'chat') {
-      throw HttpError.conflict(`run ${run.id} is a ${run.mode} run; only controller and chat sessions take input`, {
-        reason: 'not_interactive',
-      });
+    if (run.mode !== 'controller' && run.mode !== 'chat' && !run.takeover) {
+      throw HttpError.conflict(
+        `run ${run.id} is a ${run.mode} run; only controller and chat sessions and taken-over runs take input`,
+        { reason: 'not_interactive' },
+      );
     }
     const dispatcher = this.dispatcher;
     if (!dispatcher?.input || !dispatcher.resume || !run.node_id) {
@@ -532,6 +535,74 @@ export class RunService {
       });
     }
     return this.start(project, {}, actor, { interactive: { mode: 'controller', message: text } });
+  }
+
+  /**
+   * `POST /runs/:id/takeover` (SPEC §6.6, task 81): the owner takes over a running dev/test/merge run — its node
+   * interrupts the agent but keeps the session (the run becomes `idle` with `takeover`), the project's loop pauses
+   * (the scheduler starts nothing while the run is taken over) and the owner's messages (`POST /runs/:id/input`)
+   * resume the same provider session interactively in the same worktree. Audited as `run.takeover`.
+   */
+  async takeover(run: Run, actor: string): Promise<Run> {
+    if (!WORK_RUN_MODES.has(run.mode)) {
+      throw HttpError.conflict(`run ${run.id} is a ${run.mode} session; talk to it directly`, {
+        reason: 'not_a_work_run',
+      });
+    }
+    if (run.takeover) return run;
+    if (run.status !== 'running') {
+      throw HttpError.conflict(`run ${run.id} is ${run.status}; only running runs can be taken over`, {
+        reason: 'not_running',
+      });
+    }
+    if (!run.session_ref) {
+      throw HttpError.conflict(`run ${run.id} has no provider session yet; try again in a moment`, {
+        reason: 'no_session',
+      });
+    }
+    if (!this.dispatcher?.takeover) {
+      throw new HttpError(503, 'unavailable', 'this master cannot reach the run on its node');
+    }
+    const reason = `taken over by ${actor}`;
+    const updated = this.opts.repos.runs.update(run.id, { takeover: true, reason }) as Run;
+    try {
+      await this.dispatcher.takeover(updated, reason);
+    } catch (err) {
+      this.opts.repos.runs.update(run.id, { takeover: false, reason: run.reason });
+      throw err;
+    }
+    this.opts.events?.publish({
+      type: 'run.takeover',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `run ${run.id} taken over by ${actor}; the project loop pauses until release`,
+      data: { taken: true },
+    });
+    return this.opts.repos.runs.get(run.id) as Run;
+  }
+
+  /**
+   * `POST /runs/:id/release` (SPEC §6.6, task 81): ends a taken-over run — an idle session ends `stopped` at once, a
+   * running one is stopped by its node — and what it committed merges like any run; the project loop resumes.
+   * Audited as `run.released`.
+   */
+  async release(run: Run, actor: string): Promise<Run> {
+    if (!run.takeover) {
+      throw HttpError.conflict(`run ${run.id} is not taken over`, { reason: 'not_taken_over' });
+    }
+    if (ENDED_RUN_STATUSES.has(run.status)) return run;
+    this.opts.events?.publish({
+      type: 'run.released',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `run ${run.id} released by ${actor}; the project loop resumes`,
+      data: { taken: false },
+    });
+    return this.stop(run, actor, `released by ${actor} after takeover`);
   }
 
   /**

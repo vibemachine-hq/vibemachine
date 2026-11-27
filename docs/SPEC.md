@@ -630,6 +630,11 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
 ### 6.6 Takeover
 `Take over` on a running run: interrupts it, pauses the project loop, opens the same provider session (resume) as an
 interactive chat (or a terminal in the container). `Release` → project loop resumes.
+Implemented (task 81; the terminal is task 169): `POST /runs/:id/takeover` — the node interrupts the agent but keeps
+the session (protocol 19 `run.stop.keep`: exit outcome `idle`, session dir and worktree kept); the run is `idle` with
+`takeover`, the scheduler starts nothing in the project meanwhile, and the owner's messages (`POST /runs/:id/input`,
+the run page's message box, `vibem run say`) resume the same provider session interactively on the same branch.
+`POST /runs/:id/release` ends it like a stopped run: what it committed merges into `merge_to`, the loop resumes.
 
 ## 7. Scheduler
 - Ticks every 15 s and on events. Candidate projects: active, not paused, no cooldown, not blocked-on-everything,

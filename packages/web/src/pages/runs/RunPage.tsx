@@ -19,6 +19,7 @@ import { canSteer, canStop, LIVE_STATUSES, runDuration, shortRun } from './model
 import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
 import { RunLive, useModeTimeLimit } from './RunLive.js';
 import { runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
+import { canTakeover, isTakenOver, ReleaseButton, TakeoverBox, TakeoverButton } from './RunTakeover.js';
 import { useRunNames } from './RunsPage.js';
 
 export { runKey, StopButton } from './RunStop.js';
@@ -72,8 +73,13 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           <ModePill mode={run.mode} />
           <StatusPill status={run.status} />
           {run.takeover ? <StatusPill status="takeover" /> : null}
-          {canStop(run) && tab !== 'live' ? (
+          {isTakenOver(run) ? (
             <span className="ml-auto max-md:ml-0">
+              <ReleaseButton run={run} />
+            </span>
+          ) : canStop(run) && tab !== 'live' ? (
+            <span className="ml-auto flex gap-2 max-md:ml-0">
+              {canTakeover(run) ? <TakeoverButton run={run} /> : null}
               <StopButton run={run} />
             </span>
           ) : null}
@@ -100,7 +106,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
         <RunLive
           run={run}
           project={project}
-          steer={canSteer(run) ? <SteerBox run={run} inline /> : null}
+          steer={canSteer(run) && !run.takeover ? <SteerBox run={run} inline /> : null}
           stop={canStop(run) ? <StopControls run={run} /> : null}
         />
       ) : tab === 'transcript' ? (
@@ -109,7 +115,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
             {live && !run.takeover ? <ReadOnlyBanner /> : null}
             <PromptRow run={run} />
             <RunTranscript key={run.id} runId={run.id} live={live} />
-            {canSteer(run) ? <SteerBox run={run} /> : null}
+            {isTakenOver(run) ? <TakeoverBox run={run} /> : canSteer(run) ? <SteerBox run={run} /> : null}
           </div>
           <RunSide run={run} project={project} />
         </div>
@@ -237,7 +243,7 @@ function ReadOnlyBanner() {
       <Lock size={13} className="mt-0.5 shrink-0 text-tx3" aria-hidden="true" />
       <span>
         <b className="font-semibold text-tx">Read-only:</b> this run is driven by the project loop. Send a note below to
-        steer it; the agent reads it at its next turn.
+        steer it (the agent reads it at its next turn), or Take over to continue its session yourself.
       </span>
     </p>
   );

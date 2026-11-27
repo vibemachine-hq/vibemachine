@@ -642,6 +642,11 @@ export const NodeRunStopMessage = z.object({
   reason: z.string().max(500),
   /** Kill at once instead of interrupt + grace period (protocol 12, task 184). */
   kill: z.boolean().optional(),
+  /**
+   * Takeover (protocol 19, task 81): interrupt the session but keep it — the node reports `run.exit` outcome `idle`
+   * and keeps its session dir, so the provider session resumes interactively in the same worktree.
+   */
+  keep: z.boolean().optional(),
 });
 export type NodeRunStopMessage = z.infer<typeof NodeRunStopMessage>;
 

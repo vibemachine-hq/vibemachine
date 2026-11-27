@@ -162,7 +162,7 @@ export interface NodeAgentOptions {
    */
   runs?: {
     start(run: NodeRunStartMessage['run']): Promise<void>;
-    stop(runId: string, reason: string, kill?: boolean): Promise<boolean>;
+    stop(runId: string, reason: string, kill?: boolean, keep?: boolean): Promise<boolean>;
     /** Manual control (protocol 12, task 184). */
     control?(runId: string, action: RunControlAction): Promise<RunControlState>;
     /** A steer message into the running session (protocol 12, task 316). */
@@ -437,13 +437,13 @@ export class NodeAgent {
     }
     if (msg.type === 'run.stop') {
       const runs = this.opts.runs;
-      const { run_id, reason, kill } = msg;
+      const { run_id, reason, kill, keep } = msg;
       void this.command(
         ws,
         msg.request_id,
         runs &&
           (async () => {
-            if (!(await runs.stop(run_id, reason, kill === true))) {
+            if (!(await runs.stop(run_id, reason, kill === true, keep === true))) {
               throw new Error(`run ${run_id} is not active on this node`);
             }
             return { stopping: true };

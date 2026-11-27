@@ -173,6 +173,8 @@ export const PACKAGES_PROTOCOL = 11;
 export const RUN_CONTROL_PROTOCOL = 12;
 /** First protocol with interactive sessions: `run.start.interactive`, `run.input` (task 359). */
 export const INTERACTIVE_PROTOCOL = 16;
+/** `run.stop.keep`: takeover keeps the interrupted session (task 81). */
+export const TAKEOVER_PROTOCOL = 19;
 /** The file browser (task 167). */
 export const FILES_PROTOCOL = 13;
 /** `git.merge` (task 333): node-side merges of generic remotes. */
@@ -627,14 +629,21 @@ export class NodeService {
   }
 
   /** `run.stop` on the run's node; false when the node is not connected or does not know the run. */
-  async stopRun(nodeId: string, runId: string, reason: string, kill = false): Promise<boolean> {
+  async stopRun(nodeId: string, runId: string, reason: string, kill = false, keep = false): Promise<boolean> {
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,
-      RUNS_PROTOCOL,
-      'runs',
+      keep ? TAKEOVER_PROTOCOL : RUNS_PROTOCOL,
+      keep ? 'takeover' : 'runs',
       RUN_START_TIMEOUT_MS,
       // Nodes before protocol 12 ignore `kill` (they interrupt with their grace period).
-      (request_id) => ({ type: 'run.stop', request_id, run_id: runId, reason, ...(kill ? { kill: true } : {}) }),
+      (request_id) => ({
+        type: 'run.stop',
+        request_id,
+        run_id: runId,
+        reason,
+        ...(kill ? { kill: true } : {}),
+        ...(keep ? { keep: true } : {}),
+      }),
     );
     return res.ok;
   }

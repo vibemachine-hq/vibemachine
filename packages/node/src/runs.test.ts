@@ -466,6 +466,15 @@ describe('RunExecutor', () => {
     expect(exitReport()).toMatchObject({ outcome: 'stopped', reason: 'stopped by owner' });
   });
 
+  it('takeover (task 81): a stop with keep interrupts the session but reports it idle with the stop reason', async () => {
+    runtime.script({ hang: true });
+    await executor.start(run({ provider: 'claude', model: 'claude-haiku-5-5' }));
+    await until(() => reports.some((r) => r.type === 'run.status'));
+    expect(await executor.stop(RUN, 'taken over by owner', false, true)).toBe(true);
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()).toMatchObject({ outcome: 'idle', reason: 'taken over by owner' });
+  });
+
   it('a failure before the container (account busy) ends the run failed without starting anything', async () => {
     const held = await locks.acquire('codex-pi', 'other-run');
     await executor.start(run({ account: { id: 'codex-pi', node_login: true } }));

@@ -611,6 +611,14 @@ describe('interactive sessions (task 360)', () => {
     const dev = mkRun();
     await dispatcher.start(dev);
     expect(sent.at(-1)!.run.interactive).toBeUndefined();
+    // A work run the owner took over resumes interactively (task 81).
+    const taken = mdb.repos.runs.update(mkRun().id, {
+      takeover: true,
+      session_ref: 'S7',
+      status: 'idle',
+    } as never) as Run;
+    await dispatcher.resume(taken, 'Try the other approach');
+    expect(sent.at(-1)!.run).toMatchObject({ interactive: { idle_minutes: 30 }, resume_session: 'S7' });
 
     mdb.repos.runs.update(chat.id, { status: 'running', session_ref: 'S1' } as never);
     tokens.create({ scope: `run:${chat.id}` });

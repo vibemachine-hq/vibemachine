@@ -170,6 +170,8 @@ export class Scheduler {
       return { ...result, skipped: 'full', yielded: this.yielding(active, now) };
     }
     const busy = new Set(active.map((r) => r.project_id));
+    // A run the owner took over (task 81) pauses its project's loop until release, idle or not (no slot counted).
+    for (const r of repos.runs.list({ status: 'idle' })) if (r.takeover) busy.add(r.project_id);
 
     const candidates: Candidate[] = [];
     for (const project of repos.projects.list()) {

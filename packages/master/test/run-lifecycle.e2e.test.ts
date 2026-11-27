@@ -617,6 +617,57 @@ describe('interactive sessions (task 360)', () => {
     expect((await t.call('POST', `/runs/${started.body.id}/stop`)).status).toBe(200);
   }, 30_000);
 
+  it('takeover (task 81): the run is interrupted but kept, messages resume its session, release ends and frees the loop', async () => {
+    const t = await setup();
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: { modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } },
+    } as never);
+    const claude = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' });
+    t.db.repos.accounts.update(claude.id, { nodes: [t.node.id] });
+    await until(() => t.agent.state === 'connected');
+    t.runtime.script({ hang: true, output: [init('W1')] });
+    const started = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
+    const id = started.body.id as string;
+    await until(() => t.db.repos.runs.get(id)!.status === 'running' && t.db.repos.runs.get(id)!.session_ref === 'W1');
+    expect((await t.call('POST', `/runs/${id}/release`)).status).toBe(409);
+    expect((await t.call('POST', `/runs/${id}/input`, { text: 'x' })).status).toBe(409);
+
+    const taken = await t.call('POST', `/runs/${id}/takeover`);
+    expect(taken.status, JSON.stringify(taken.body)).toBe(200);
+    expect(taken.body).toMatchObject({ takeover: true, reason: 'taken over by owner' });
+    // The node interrupts the agent and keeps the session: idle, not ended, no merge.
+    await until(() => t.db.repos.runs.get(id)!.status === 'idle');
+    expect(t.db.repos.runs.get(id)).toMatchObject({ takeover: true, ended_at: null });
+    // The loop is paused: the scheduler sees the project busy (a second start is still the owner's choice).
+    const busy = t.db.repos.runs.list({ status: 'idle' }).filter((r) => r.takeover && r.project_id === t.project.id);
+    expect(busy).toHaveLength(1);
+
+    // The owner's message resumes the same provider session, interactively.
+    t.runtime.script({ hang: true, output: [init('W1'), result('I paused; what now?')], echo });
+    const said = await t.call('POST', `/runs/${id}/input`, { text: 'Use the other approach' });
+    expect(said.status, JSON.stringify(said.body)).toBe(200);
+    await until(() => t.runtime.started.length === 2);
+    const resumed = t.runtime.started[1]!;
+    expect(resumed.argv).toEqual(expect.arrayContaining(['--resume', 'W1']));
+    expect(resumed.stdinOpen).toBe(true);
+    expect(resumed.stdin ?? '').toContain('Use the other approach');
+    await until(() => t.db.repos.runs.get(id)!.status === 'running');
+
+    const released = await t.call('POST', `/runs/${id}/release`);
+    expect(released.status, JSON.stringify(released.body)).toBe(200);
+    await until(() => t.db.repos.runs.get(id)!.status === 'stopped');
+    expect(t.db.repos.runs.get(id)!.reason).toContain('released by owner');
+    const types = t.db.repos.events.list({ order: 'asc' }).map((e) => e.type);
+    expect(types).toEqual(
+      expect.arrayContaining(['run.takeover', 'run.idle', 'run.input', 'run.released', 'run.ended']),
+    );
+    // Controller/chat sessions are not taken over.
+    t.runtime.script({ hang: true, output: [init('C9'), result('ok')], echo });
+    const chat = await t.call('POST', '/projects/demo/chats', { text: 'hi', provider: 'claude' });
+    expect(chat.status, JSON.stringify(chat.body)).toBe(201);
+    expect((await t.call('POST', `/runs/${chat.body.id}/takeover`)).status).toBe(409);
+  }, 30_000);
+
   it('controller refresh (task 78): a summary from the DB, a fresh session that gets it, automatic past refresh_after_tokens', async () => {
     const t = await setup({ nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '400' } });
     t.db.repos.projects.update(t.project.id, {

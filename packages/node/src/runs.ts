@@ -166,6 +166,8 @@ export interface RunExecutorOptions {
 interface ActiveRun {
   handle?: RuntimeHandle;
   stopReason?: string;
+  /** Takeover (task 81): the stop keeps the session — the exit is `idle`, the session dir stays. */
+  keepSession?: boolean;
   abort: AbortController;
   /** When the session's container started (the time limit counts from here). */
   startedAt?: number;
@@ -400,9 +402,10 @@ export class RunExecutor {
    * Stops a run's session: before its container started the run is abandoned, else SIGINT then kill after the grace
    * period — or at once with `kill` (task 184). A paused run is resumed first so it can react.
    */
-  async stop(runId: string, reason: string, kill = false): Promise<boolean> {
+  async stop(runId: string, reason: string, kill = false, keep = false): Promise<boolean> {
     const entry = this.active.get(runId);
     if (!entry) return false;
+    if (keep && !entry.stopReason) entry.keepSession = true;
     entry.stopReason ??= reason;
     entry.abort.abort();
     if (entry.control.paused_at && this.opts.control) {
@@ -831,6 +834,9 @@ export class RunExecutor {
       if (entry.interactive?.wentIdle && !entry.stopReason && exit.outcome !== 'limited') {
         exit = { ...exit, outcome: 'idle', reason: `idle for ${run.interactive!.idle_minutes} min` };
       }
+      // Taken over (task 81): the interrupted session stays resumable in its worktree.
+      if (entry.keepSession && exit.outcome === 'stopped')
+        exit = { ...exit, outcome: 'idle', reason: entry.stopReason! };
       // Post-run git only after the container is gone (task 220: nothing of the run can still write the repos).
       git = await this.postRun(run, ws, credentials, remoteCreds ?? {}, ssh);
     } catch (err) {

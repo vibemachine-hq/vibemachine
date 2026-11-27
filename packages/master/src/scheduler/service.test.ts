@@ -94,6 +94,25 @@ describe('Scheduler (task 48)', () => {
     expect(mdb.repos.events.list({ type: 'run.queued' }).every((e) => e.actor === 'scheduler')).toBe(true);
   });
 
+  it('a run the owner took over pauses its project until release (task 81), without taking a slot', async () => {
+    node('pi', 5);
+    const a = project('a');
+    project('b');
+    const taken = mdb.repos.runs.create({
+      project_id: a.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'idle',
+      takeover: true,
+    } as never);
+    const s = scheduler();
+    expect((await s.tick()).started.map((x) => x.project)).toEqual(['b']);
+    mdb.repos.runs.update(taken.id, { status: 'stopped', ended_at: new Date().toISOString() } as never);
+    expect((await s.tick()).started.map((x) => x.project)).toEqual(['a']);
+  });
+
   it('skips paused projects, projects without work and outside work windows; config cluster.scheduler off stops it', async () => {
     node('pi', 5);
     project('idle', { work: false });

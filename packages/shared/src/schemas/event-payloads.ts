@@ -227,6 +227,9 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   // A steer message into the running session (task 316).
   .define(v1('run.steer', loose({ text: z.string() })))
   // A controller session ended for a fresh one (task 78): why, and its approximate context size then.
+  // The owner took over a run / released it (task 81).
+  .define(v1('run.takeover', loose({ taken: z.boolean() })))
+  .define(v1('run.released', loose({ taken: z.boolean() })))
   .define(v1('run.refreshed', loose({ reason: z.string(), context_tokens: z.number().int() })))
   .define(v1('run.merged', RepoMerge))
   .define(v1('run.merge_conflict', RepoMerge))
