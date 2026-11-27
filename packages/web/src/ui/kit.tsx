@@ -23,6 +23,7 @@ export function toneVar(tone: Tone): string {
 }
 
 /** Small rounded label: text in the tone colour on a 14 % tint. `mono` for modes and keys. */
+/** DESIGN §4 Pill: 20 px, fully rounded (artboards; task 387). Tags and counters keep their 4 px corners. */
 export function Pill({
   tone = 'gray',
   mono = false,
@@ -40,7 +41,7 @@ export function Pill({
   return (
     <span
       title={title}
-      className={`inline-flex items-center gap-1 rounded px-1.5 text-[11px] leading-[18px] font-semibold ${wrap ? 'max-w-full min-w-0 break-words whitespace-normal' : 'shrink-0 whitespace-nowrap'} ${mono ? 'font-mono' : ''}`}
+      className={`inline-flex items-center gap-1 rounded-full px-2 text-[11px] leading-[20px] font-semibold ${wrap ? 'max-w-full min-w-0 break-words whitespace-normal' : 'shrink-0 whitespace-nowrap'} ${mono ? 'font-mono' : ''}`}
       style={{ color: VAR[tone], background: `color-mix(in srgb, ${VAR[tone]} 14%, transparent)` }}
     >
       {children}

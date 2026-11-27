@@ -83,6 +83,7 @@ describe('first-run setup', () => {
       via: null,
       scope: null,
       expires_at: null,
+      client_ip: '127.0.0.1',
     });
 
     const res = await post('/auth/setup', { password: PASSWORD, setup_code: SETUP_CODE });
@@ -195,6 +196,10 @@ describe('login and logout', () => {
     const res = await post('/auth/login', { password: 'wrong password' });
     expect(res.statusCode).toBe(401);
     expect(res.json().error.code).toBe('unauthorized');
+    // The login screen says how many tries are left before the lock-out (task 387).
+    expect(res.json().error.details.remaining_attempts).toBeGreaterThanOrEqual(0);
+    const again = await post('/auth/login', { password: 'wrong password' });
+    expect(again.json().error.details.remaining_attempts).toBe(res.json().error.details.remaining_attempts - 1);
     expect(sessionCookie(res)).toBeUndefined();
   });
 

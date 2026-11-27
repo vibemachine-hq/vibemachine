@@ -38,6 +38,11 @@ export class LoginRateLimiter {
     return { allowed: false, retryAfterS: Math.max(1, Math.ceil((oldest + this.windowMs - this.now()) / 1000)) };
   }
 
+  /** Failures left before `key` is locked out (task 387: shown on the login screen). */
+  remaining(key: string): number {
+    return Math.max(0, this.maxFailures - this.recent(key).length);
+  }
+
   fail(key: string): void {
     const recent = this.recent(key);
     recent.push(this.now());

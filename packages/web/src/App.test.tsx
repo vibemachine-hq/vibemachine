@@ -4,7 +4,8 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { AppRoutes, makeQueryClient } from './App.js';
-import { LoginPage, SetupPage } from './auth/AuthGate.js';
+import { ApiError } from './lib/api.js';
+import { LoginPage, SetupPage, loginError } from './auth/AuthGate.js';
 import { backoffMs, domainsOf, eventsUrl } from './lib/events.js';
 import { resolveTheme, storedTheme } from './lib/theme.js';
 import { badgeText, isActive, titleOf } from './shell/nav.js';
@@ -138,6 +139,23 @@ describe('auth screens (task 60, 225, 239)', () => {
     const setup = wrap(<SetupPage />);
     expect(setup).toContain('Setup code');
     expect(setup).toContain('docker compose logs master');
+  });
+
+  it('login errors say how many attempts are left and how long a lock-out lasts (task 387)', () => {
+    const wrong = (left?: number) =>
+      new ApiError(
+        401,
+        'unauthorized',
+        'wrong password',
+        left === undefined ? undefined : { remaining_attempts: left },
+      );
+    expect(loginError(wrong(3))).toBe('Wrong password. 3 attempts left before a lock-out.');
+    expect(loginError(wrong(1))).toBe('Wrong password. 1 attempt left before a lock-out.');
+    expect(loginError(wrong(0))).toContain('locked');
+    expect(loginError(wrong())).toBe('Wrong password.');
+    expect(loginError(new ApiError(429, 'rate_limited', 'too many', { retry_after_s: 600 }))).toBe(
+      'Too many attempts. Try again in 10 min.',
+    );
   });
 });
 

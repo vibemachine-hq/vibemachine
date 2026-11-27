@@ -6,7 +6,7 @@
 import type { AuthMe } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { api, errorMessage } from '../lib/api.js';
+import { ApiError, api, errorMessage } from '../lib/api.js';
 import { Logo } from '../shell/Logo.js';
 import { SetupWizard } from './SetupWizard.js';
 
@@ -55,6 +55,7 @@ export function CenterCard({ children }: { children: ReactNode }) {
 
 export function LoginPage() {
   const client = useQueryClient();
+  const ip = client.getQueryData<AuthMe>(ME_KEY)?.client_ip ?? null;
   const [password, setPassword] = useState('');
   const login = useMutation({
     mutationFn: () => api.ops.authLogin({ body: { password } }) as Promise<AuthMe>,
@@ -93,12 +94,32 @@ export function LoginPage() {
         <button type="submit" className={`${buttonPrimary} mt-5 w-full`} disabled={login.isPending || !password}>
           {login.isPending ? 'Signing in…' : 'Sign in'}
         </button>
+        {/* Artboard Login (task 387): where the master sees this sign-in coming from. */}
+        {ip ? (
+          <p className="mt-4 border-t border-bd pt-3 text-[12px] text-tx3">
+            Signing in from <span className="font-mono">{ip}</span> · 5 wrong passwords lock this address for 15 min
+          </p>
+        ) : null}
       </form>
     </CenterCard>
   );
 }
 
-function loginError(err: unknown): string {
+/** Login failure text: remaining attempts after a wrong password, the wait after a lock-out (task 387). */
+export function loginError(err: unknown): string {
+  if (err instanceof ApiError) {
+    const d = (err.details ?? {}) as { remaining_attempts?: number; retry_after_s?: number };
+    if (err.status === 429) {
+      const min = d.retry_after_s ? Math.max(1, Math.ceil(d.retry_after_s / 60)) : null;
+      return min ? `Too many attempts. Try again in ${min} min.` : 'Too many attempts. Wait a minute and try again.';
+    }
+    if (err.status === 401) {
+      const left = d.remaining_attempts;
+      if (left === undefined) return 'Wrong password.';
+      if (left === 0) return 'Wrong password. Further attempts from this address are locked for a while.';
+      return `Wrong password. ${left} attempt${left === 1 ? '' : 's'} left before a lock-out.`;
+    }
+  }
   const msg = errorMessage(err);
   if (/rate|429|too many/i.test(msg)) return 'Too many attempts. Wait a minute and try again.';
   if (/unauthori|invalid|wrong|password/i.test(msg)) return 'Wrong password.';

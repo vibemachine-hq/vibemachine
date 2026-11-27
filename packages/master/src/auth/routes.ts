@@ -112,7 +112,7 @@ export async function registerAuth(
     else request.principal = null;
   });
 
-  const me = (principal: Principal | null): AuthMe => ({
+  const me = (principal: Principal | null, ip: string | null = null): AuthMe => ({
     setup_required: auth.setupRequired(),
     authenticated: principal !== null,
     via: principal?.via ?? null,
@@ -123,15 +123,16 @@ export async function registerAuth(
         : principal?.via === 'token'
           ? principal.token.expires_at
           : null,
+    client_ip: ip,
   });
 
   const startSession = (request: FastifyRequest, reply: FastifyReply, { secret, session }: NewSession): AuthMe => {
     setSessionCookie(request, reply, secret, session.expires_at);
     request.principal = { via: 'session', scope: 'owner', grant: OWNER, session };
-    return me(request.principal);
+    return me(request.principal, request.ip);
   };
 
-  api.get('/auth/me', async (request): Promise<AuthMe> => me(request.principal));
+  api.get('/auth/me', async (request): Promise<AuthMe> => me(request.principal, request.ip));
 
   // Public, but only before setup: afterwards the wizard data is nobody's business (Settings › Tools/Git show it).
   api.get('/auth/setup', async (): Promise<AuthSetupInfo> => {

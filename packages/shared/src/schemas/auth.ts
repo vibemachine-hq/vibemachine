@@ -74,6 +74,8 @@ export const AuthMe = named(
     scope: z.string().nullable(),
     /** Expiry of the current owner session (sliding), null otherwise. */
     expires_at: Timestamp.nullable(),
+    /** The caller's own address as the master sees it (login screen footer, task 387). */
+    client_ip: z.string().nullable().optional(),
   }),
   'Current caller (SPEC §12)',
 );

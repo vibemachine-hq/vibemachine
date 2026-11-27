@@ -154,7 +154,9 @@ export class AuthService {
     if (!owner) throw HttpError.conflict('owner password is not set; use /auth/setup', { reason: 'setup_required' });
     if (!(await this.hasher.verify(owner.password_hash, password))) {
       this.limiter.fail(client.ip);
-      throw new HttpError(401, 'unauthorized', 'wrong password');
+      throw new HttpError(401, 'unauthorized', 'wrong password', {
+        remaining_attempts: this.limiter.remaining(client.ip),
+      });
     }
     this.limiter.succeed(client.ip);
     return this.openSession(client);
