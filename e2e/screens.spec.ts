@@ -47,7 +47,7 @@ async function check(page: Page, w: Watch, info: TestInfo, name: string): Promis
   });
   expect(overflow, `${name}: horizontal scrolling`).toBe(false);
   // The built-in UI-check prompt (Prompt builder) itself mentions "raw keys or `undefined`".
-  const text = (await page.locator('body').innerText()).replace(/raw keys or `undefined`/g, '');
+  const text = (await page.locator('body').innerText()).replace(/raw keys\s+or `undefined`/g, '');
   expect(text, `${name}: raw placeholder in the page`).not.toMatch(/\bundefined\b|\bNaN\b|\[object Object\]/);
   const dir = join(SHOTS, info.project.name);
   mkdirSync(dir, { recursive: true });
