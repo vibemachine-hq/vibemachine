@@ -326,8 +326,11 @@ reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 }               # used to compu
   records both at creation (`Run.resources`). Placement refuses a node whose `limits_per_run_max` is below the run's
   limits or whose allocatable minus the requests of its queued/starting/running runs cannot hold the run's requests
   (`409 no_placement` lists the numbers per node; unknown amounts — no heartbeat — are not checked). Docker gets the
-  limits; the disk monitor uses the run's `disk_gb`. OOM: `State.OOMKilled` (main process) or an `oom` event of the
-  container (any process, e.g. a build the agent started) → run `failed`, reason `oom: …`. Still open: the node's
+  limits; the disk monitor uses the run's `disk_gb`. OOM: `State.OOMKilled` (main process), an `oom` event of the
+  container (any process, e.g. a build the agent started), or — because Docker does not always publish that event when
+  the container exits right after the kill — the run image entrypoint's own report (it runs the command as a child,
+  compares the cgroup's `memory.events` `oom_kill` before/after and prints `vibem: oom-kill: …` on stderr; trusted only
+  for a non-zero exit; task 368) → run `failed`, reason `oom: …`. Still open: the node's
   summed requests and live usage per run in the API/heartbeat (task 277).
 - **CPU**: `--cpus` (CFS quota) = limit; optional `cpuset` pinning per node. **Memory**: `--memory` = limit,
   `--memory-swap` = limit (no swap), OOM-kill reported as run failure reason `oom`. **PIDs**: `--pids-limit`.

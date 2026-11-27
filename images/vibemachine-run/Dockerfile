@@ -75,5 +75,6 @@ RUN groupmod -n vibem node \
  && mkdir -p /workspace && chown vibem:vibem /workspace
 USER vibem
 WORKDIR /workspace
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/vibem-run-entrypoint"]
+# -g: signals go to the entrypoint's whole process group (the entrypoint stays the parent of the command, task 368).
+ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/vibem-run-entrypoint"]
 CMD ["bash"]

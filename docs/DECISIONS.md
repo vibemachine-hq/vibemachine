@@ -868,3 +868,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   on "dense" pages, so navigating between pages switched its width — the "jumping" the owner reported. Now one stored
   state applies to every page (default rail only below 1100 px), and nav icons are 18 px in both states (the mockups
   used 16 px in the sidebar and 18 px in the rail). DESIGN.md updated.
+- **2026-11-27 — The run image entrypoint stays the command's parent to report OOM kills (task 368).** Docker sometimes
+  never publishes a container's `oom` event when it exits right after the kill (3/8 under load), so the entrypoint
+  now runs the command as a foreground child instead of `exec`, compares the cgroup's `oom_kill` counter and prints a
+  marker the node trusts for failed exits. tini runs with `-g`, so the node's SIGINT reaches the whole process group
+  (graceful stops unchanged; like Ctrl-C in a terminal, the agent's children get it too). Plain images (no run image
+  entrypoint) still rely on the event.

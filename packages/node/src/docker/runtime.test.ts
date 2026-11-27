@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FrameDecoder, tarFiles } from './engine.js';
-import { DockerRuntime, runContainerName, secretsLine } from './runtime.js';
+import { DockerRuntime, OOM_MARKER, runContainerName, secretsLine } from './runtime.js';
 
 /** The parts of the create body the tests read. */
 interface CreateBody {
@@ -283,6 +283,36 @@ describe('DockerRuntime exit OOM detection (task 212)', () => {
     calls = -10;
     expect((await exit(late(137))).oom).toBeUndefined();
     expect(calls).toBe(-7);
+  });
+
+  it("trusts the run image entrypoint's OOM marker for a failed exit, without any oom event (task 368)", async () => {
+    const engine = (status: number) => ({
+      json: (method: string, path: string) => {
+        if (path.endsWith('/wait')) return Promise.resolve({ StatusCode: status });
+        if (method === 'GET' && path.endsWith('/json')) return Promise.resolve({ State: { OOMKilled: false } });
+        return Promise.resolve({});
+      },
+      events: () => Promise.resolve([]),
+    });
+    const exit = (status: number, reported: boolean) =>
+      (
+        new DockerRuntime({ engine: engine(status) as never, oomRetryMs: [1] }) as unknown as {
+          handle(
+            id: string,
+            lines: unknown,
+            egress: undefined,
+            oomReported: () => boolean,
+          ): { wait(): Promise<{ oom?: boolean; exitCode: number }> };
+        }
+      )
+        .handle('c1', new PassThrough(), undefined, () => reported)
+        .wait();
+    expect(await exit(137, true)).toMatchObject({ exitCode: 137, oom: true });
+    expect(await exit(2, true)).toMatchObject({ exitCode: 2, oom: true });
+    // A successful run cannot be turned into an OOM failure by printing the marker.
+    expect((await exit(0, true)).oom).toBeUndefined();
+    expect((await exit(137, false)).oom).toBeUndefined();
+    expect(OOM_MARKER).toBe('vibem: oom-kill: ');
   });
 
   it('queries past events only: until is not in the future, so the daemon answers at once (task 283)', async () => {

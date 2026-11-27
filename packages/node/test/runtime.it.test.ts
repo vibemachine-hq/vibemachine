@@ -138,11 +138,33 @@ describe.skipIf(!enabled)('DockerRuntime against Docker (task 36)', () => {
     expect(Date.now() - t0).toBeGreaterThanOrEqual(900);
   }, 60_000);
 
-  it('a process above the memory limit is OOM-killed and reported as oom (task 131)', async () => {
-    const h = await rt.start(base('O', ['sh', '-c', 'x=$(head -c 200000000 /dev/zero | tr "\\0" a); echo ${#x}']));
-    const exit = await h.wait();
+  it('a process above the memory limit is OOM-killed and reported as oom (tasks 131, 368)', async () => {
+    // The run image's entrypoint reports the kill from the cgroup's own counter: Docker does not always publish the
+    // oom event when the container exits right after it (task 368: 3/8 under load with a plain image).
+    const h = await rt.start({
+      ...base('O', ['sh', '-c', 'x=$(head -c 200000000 /dev/zero | tr "\\0" a); echo ${#x}']),
+      image: 'vibemachine-run:dev',
+    });
+    const [out, exit] = await Promise.all([collect(h), h.wait()]);
     expect(exit.oom, JSON.stringify(exit)).toBe(true);
     expect(exit.exitCode).not.toBe(0);
+    expect(out.join('\n')).toMatch(/vibem: oom-kill: \d+ process/);
+  }, 60_000);
+
+  it('the run image entrypoint keeps exit codes and graceful SIGINT stops (task 368)', async () => {
+    const run = (n: string, argv: string[]) =>
+      rt.start({ ...base(n, argv), image: 'vibemachine-run:dev', limits: { memoryMb: 128, cpus: 0.5, pids: 64 } });
+    expect((await (await run('X', ['sh', '-c', 'exit 3'])).wait()).exitCode).toBe(3);
+    const h = await run('I', [
+      'node',
+      '-e',
+      "process.on('SIGINT', () => { console.log('graceful'); process.exit(130); }); console.log('up'); setInterval(() => {}, 1000);",
+    ]);
+    const out = collect(h);
+    await new Promise((r) => setTimeout(r, 1500));
+    const exit = await h.stop(10_000);
+    expect(exit).toMatchObject({ exitCode: 130, killed: false });
+    expect(await out).toEqual(['up', 'graceful']);
   }, 60_000);
 
   it('reapOrphans removes managed run containers of inactive runs (node restart)', async () => {

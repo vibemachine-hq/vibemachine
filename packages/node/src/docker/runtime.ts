@@ -305,7 +305,13 @@ export class DockerRuntime implements Runtime {
       const withStdin = spec.stdin !== undefined || spec.stdinOpen === true || secrets;
       const stream = await this.engine.attach(id, withStdin);
       const lines = new PassThrough();
-      const decoder = new FrameDecoder((_s, payload) => lines.write(payload));
+      // The run image's entrypoint reports OOM kills itself (task 368); keep a short stderr tail to spot its marker.
+      let stderrTail = '';
+      const decoder = new FrameDecoder((s, payload) => {
+        if (s === 'stderr') stderrTail = (stderrTail + payload.toString('latin1')).slice(-512);
+        lines.write(payload);
+      });
+      const oomReported = () => stderrTail.includes(OOM_MARKER);
       stream.on('data', (c: Buffer) => decoder.push(c));
       stream.on('end', () => lines.end());
       stream.on('close', () => lines.end());
@@ -316,7 +322,7 @@ export class DockerRuntime implements Runtime {
       if (spec.stdinOpen) {
         if (spec.stdin) stream.write(spec.stdin);
       } else if (withStdin) stream.end(spec.stdin ?? '');
-      const handle = this.handle(id, lines, spec.egress ? spec.runId : undefined);
+      const handle = this.handle(id, lines, spec.egress ? spec.runId : undefined, oomReported);
       if (!spec.stdinOpen) return handle;
       let open = true;
       return {
@@ -336,7 +342,12 @@ export class DockerRuntime implements Runtime {
     }
   }
 
-  private handle(id: string, lines: PassThrough, egressRunId?: string): RuntimeHandle {
+  private handle(
+    id: string,
+    lines: PassThrough,
+    egressRunId?: string,
+    oomReported: () => boolean = () => false,
+  ): RuntimeHandle {
     let killedByUs = false;
     let signal: string | undefined;
     const startedAt = Math.floor(Date.now() / 1000) - 1;
@@ -348,12 +359,17 @@ export class DockerRuntime implements Runtime {
       const state = await this.engine
         .json<{ State?: { OOMKilled?: boolean } }>('GET', `/containers/${id}/json`)
         .catch(() => undefined);
-      let oom = state?.State?.OOMKilled === true || (await this.oomEvent(id, startedAt));
-      // SIGKILL that we did not send: probably the OOM killer, whose event may still be on its way (task 368).
+      // The run image's entrypoint counts the cgroup's `oom_kill` while the container lives and prints OOM_MARKER:
+      // Docker sometimes never publishes the oom event when the container exits right after the kill (task 368).
+      // Trusted only for a failed exit, so printing the marker cannot turn a successful run into a failure.
+      const reported = () => res.StatusCode !== 0 && oomReported();
+      let oom = state?.State?.OOMKilled === true || reported() || (await this.oomEvent(id, startedAt));
+      // SIGKILL that we did not send: probably the OOM killer — its event or the marker's last frame may still be on
+      // the way. (Images without the run image's entrypoint only have the event.)
       if (!oom && res.StatusCode === 137 && !killedByUs) {
         for (const ms of this.opts.oomRetryMs ?? [300, 1000]) {
           await new Promise((r) => setTimeout(r, ms));
-          if ((oom = await this.oomEvent(id, startedAt))) break;
+          if ((oom = reported() || (await this.oomEvent(id, startedAt)))) break;
         }
       }
       const exit: RuntimeExit = {
@@ -441,6 +457,9 @@ function ignoreNotFound(err: unknown): void {
   if (err instanceof DockerApiError && err.status === 404) return;
   throw err;
 }
+
+/** Printed on stderr by the run image's entrypoint when the cgroup OOM killer killed a process (task 368). */
+export const OOM_MARKER = 'vibem: oom-kill: ';
 
 const hasSecrets = (spec: RuntimeSpec) => !!spec.secretEnv && Object.keys(spec.secretEnv).length > 0;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;

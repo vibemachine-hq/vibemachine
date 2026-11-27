@@ -31,4 +31,26 @@ if [ "${VIBEM_SECRETS_STDIN:-}" = 1 ]; then
   fi
   unset vibem_secrets vibem_script
 fi
+# OOM report (task 368): Docker does not always publish the cgroup's oom event when the container exits right after the
+# kill (a build/test child killed, the command exits 137), so the node would report a plain exit 137. While the
+# container still lives, the cgroup's own `oom_kill` counter is exact: the command runs as a foreground child (same
+# stdin, default signal dispositions; tini -g delivers the node's SIGINT to the whole process group, this shell only
+# notes it) and a kill during the run is reported on stderr with the marker the node looks for. Without a readable
+# cgroup v2 `memory.events` the command is exec'd as before.
+events=/sys/fs/cgroup/memory.events
+oom_kills() {
+  while read -r k v; do [ "$k" = oom_kill ] && { echo "$v"; return; }; done <"$events"
+  echo 0
+}
+if [ -r "$events" ]; then
+  oom_before=$(oom_kills)
+  trap : INT TERM HUP
+  "$@"
+  status=$?
+  oom_after=$(oom_kills)
+  if [ "$oom_after" -gt "$oom_before" ]; then
+    echo "vibem: oom-kill: $((oom_after - oom_before)) process(es) killed by the OOM killer (container memory limit)" >&2
+  fi
+  exit "$status"
+fi
 exec "$@"
