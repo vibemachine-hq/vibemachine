@@ -1695,7 +1695,7 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
 "Add node" offers two ways:
 - **Manual** — the existing path: the owner installs Docker/Podman and the node (compose profile `node` or `install.sh
   --role node`) and joins with `vibem-node join --master URL --token T` (§3.4, M7).
-- **Autonomous (recommended)** — the owner runs one line on a clean machine (e.g. fresh Debian, Ubuntu, Arch, SteamOS):
+- **Autonomous (recommended)** — the owner runs one line on a clean machine (full Linux distributions with systemd, server or desktop editions: Debian, Ubuntu, Fedora, Arch, …; immutable/console OSes like SteamOS are not supported):
   `curl -fsSL http://<master>/bootstrap/<one-time-token> | sudo sh`. The script verifies the master's CA fingerprint
   embedded in the token (§ internal TLS, decision 44), installs a minimal **probe** (single static binary, no Docker
   needed) as a systemd unit and connects back over the node channel. The token is single-use, short-lived (1 h) and
