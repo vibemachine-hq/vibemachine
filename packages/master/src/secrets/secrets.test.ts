@@ -311,9 +311,23 @@ describe('startMaster with the vault', () => {
 
   it('generates the data-dir key, reuses it, and starts with a wrong key while reporting unreadable secrets', async () => {
     dir = await mkdtemp(join(tmpdir(), 'vibem-vault-'));
-    const port = await freeTestPort();
-    const vars = { VIBEM_PORT: String(port), VIBEM_HOST: '127.0.0.1', VIBEM_DATA_DIR: dir, VIBEM_LOG_LEVEL: 'silent' };
-    master = await startMaster(loadEnv(vars));
+    const vars = { VIBEM_HOST: '127.0.0.1', VIBEM_DATA_DIR: dir, VIBEM_LOG_LEVEL: 'silent' };
+    let port = 0;
+    /**
+     * Starts the master on a free test port; another worker (or agent) can take the port between the check and the
+     * bind, so EADDRINUSE retries on the next free one (task 425: flaked with EADDRINUSE 3113 in the gate).
+     */
+    const start = async (extra: Record<string, string> = {}, redactor?: Redactor): Promise<RunningMaster> => {
+      for (let attempt = 0; ; attempt++) {
+        port = await freeTestPort();
+        try {
+          return await startMaster(loadEnv({ ...vars, ...extra, VIBEM_PORT: String(port) }), redactor);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || attempt >= 5) throw err;
+        }
+      }
+    };
+    master = await start();
     expect((await stat(join(dir, 'master.key'))).mode & 0o777).toBe(0o600);
     const token = new TokenService({ repos: master.db.repos }).create({ scope: 'owner' }).secret;
     const put = await fetch(`http://127.0.0.1:${port}/api/v1/secrets`, {
@@ -325,11 +339,11 @@ describe('startMaster with the vault', () => {
     await master.close();
 
     const redactor = new Redactor();
-    master = await startMaster(loadEnv(vars), redactor);
+    master = await start({}, redactor);
     expect(redactor.redactString(VALUE)).toBe(REDACTED);
     await master.close();
 
-    master = await startMaster(loadEnv({ ...vars, VIBEM_MASTER_KEY: randomBytes(32).toString('hex') }));
+    master = await start({ VIBEM_MASTER_KEY: randomBytes(32).toString('hex') });
     const res = await fetch(`http://127.0.0.1:${port}/api/v1/secrets`, {
       headers: { authorization: `Bearer ${token}` },
     });

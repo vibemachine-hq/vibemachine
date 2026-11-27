@@ -215,6 +215,9 @@ export class RepoService {
     try {
       let result: RepoPushTokenDelete['merge'] = null;
       if (merge) {
+        if (!git.mergeBranch) {
+          throw new HttpError(409, 'conflict', `the git provider ${git.name} cannot merge branches`);
+        }
         const name = new URL(repo.remote).pathname
           .split('/')
           .pop()!
