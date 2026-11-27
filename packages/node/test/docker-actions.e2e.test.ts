@@ -296,12 +296,12 @@ describe('docker actions over the node channel (task 233)', () => {
     credentials: { username: 'bot', password: 'pw' },
   };
 
-  it('a node of protocol N-1 keeps Docker actions (4) and the file browser (13) but no node-side merges (14)', async () => {
+  it('a node of protocol N-1 keeps Docker actions (4) but no browser sessions (15)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    expect(PROTOCOL_VERSION - 1).toBe(13);
+    expect(PROTOCOL_VERSION - 1).toBe(14);
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);
-    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(13);
-    await expect(t.app.nodes!.gitMerge(t.nodeId, mergeInput)).rejects.toMatchObject({
+    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(14);
+    await expect(t.app.nodes!.browser(t.nodeId, { type: 'browser.list' })).rejects.toMatchObject({
       statusCode: 409,
       details: { reason: 'node_outdated' },
     });

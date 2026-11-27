@@ -869,6 +869,16 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   - Agents attach to **the same browser** (Playwright MCP over its CDP endpoint), so the owner watches what the
     agent does in real time; test sessions can record their browser checks.
   - Quick links: app previews of the run (§17.10), environment URLs (§17.12). Screenshots go to artifacts (§17.5).
+  - Implemented (task 165, API "Browser sessions"): node protocol 15 `browser.open|close|list`; the node runs a
+    container `vibem-run-browser-<id>` (`vibem.kind=browser`, run image + the node's `playwright` tool, memory cap
+    default 1024 MB, 2 CPUs) with headless Chromium on loopback and a forwarder exposing CDP on port 9222 of the
+    container address; `persistent` mounts `<node data>/browser-profiles/<project>` (0700). The owner reaches CDP at
+    `/api/v1/browsers/<id>/cdp/*` (HTTP + WebSocket through the tunnel, `tunnel.open.run_id = browser-<id>`; the
+    `/json/version|list` WebSocket URLs are rewritten to the master), so any CDP client (Playwright
+    `connectOverCDP`, the UI's screencast in task 166) works through it. Sessions close after `idle_minutes` (default
+    30) without CDP traffic and when the node process restarts (reaped like jobs). Agents attaching to the same browser
+    from runs is a follow-up task (CDP endpoint in the run env; restricted networks need the container on the run's
+    network).
 - **File viewer**: browse a project's repos at a ref (branch/commit, via the node mirror) or a run/chat **worktree**
   (live, including uncommitted changes); tree with search (name + content via ripgrep), syntax-highlighted code,
   rendered Markdown, **images** (png, jpg, gif, webp, svg — zoom, fit, side-by-side compare), PDF, binary info +

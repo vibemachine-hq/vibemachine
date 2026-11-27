@@ -382,6 +382,17 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   that is a task key (`sm-12`) returns that task first. Project controllers search only their project (another
   `project` → 403); runs use `vibem task|inbox|memory` instead (403).
 
+## Browser sessions (SPEC §14.1, task 165)
+Headless Chromium per project on a node (node protocol 15), owner only. CDP through the master:
+`/api/v1/browsers/<id>/cdp/*` (HTTP and WebSocket, owner auth like the API; `/json/version` and `/json/list` name
+WebSocket URLs on the master), e.g. Playwright `chromium.connectOverCDP('<master>/api/v1/browsers/<id>/cdp', {headers:
+{authorization: 'Bearer <owner token>'}})`.
+| Method | Path | Scopes | CLI |
+|---|---|---|---|
+| GET | /browsers + list conventions (filters `project_id, node_id`) → `BrowserSession {id, project_id, node_id, node_name, persistent, memory_mb, idle_minutes, started_at, last_used_at, browser, cdp_path}` from the connected nodes | O | `vibem browser ls` |
+| POST | /projects/:id/browsers `{node?, persistent?, memory_mb? (256–16384, default 1024), idle_minutes? (default 30)}` → `BrowserSession` once CDP answers (may install the node's playwright tool first); 409 `node_unavailable` without a node of protocol ≥ 15 | O | `vibem browser open [--project p] [--node n] [--persistent] [--memory-mb n] [--idle-minutes n]` |
+| DELETE | /browsers/:id | O | `vibem browser close <id>` |
+
 ## Automations (SPEC §17.11, task 159)
 Owner-only rules `when <events> [if <conditions>] then <action>`, global (`project_id` null: every project's events)
 or per project, evaluated from the outbox (rules see events committed after they exist, also while the master was

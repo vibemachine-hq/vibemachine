@@ -4,6 +4,7 @@
  * master both build their agent from {@link nodeCapabilities}, so a new capability cannot be wired into one and missed
  * in the other (task 254).
  */
+import { BrowserManager } from './browsers.js';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
 import type { NodeGitMergeMessage, NodeInventory, Runtime } from '@vibem/shared';
 import { DockerRunControl, type RunControl } from './docker/run-control.js';
@@ -67,6 +68,7 @@ export type NodeCapabilityOptions = Required<
     | 'runMonitor'
     | 'files'
     | 'gitMerge'
+    | 'browsers'
     | 'accountLogin'
     | 'allowInsecureSecrets'
   >
@@ -92,6 +94,7 @@ export const NODE_CAPABILITIES = [
   'runMonitor',
   'files',
   'gitMerge',
+  'browsers',
   'accountLogin',
   'tools',
   'allowInsecureSecrets',
@@ -131,6 +134,8 @@ export interface NodeCapabilitiesInput {
   conformanceRunner?: ConformanceRunner;
   /** Nix writes (tests: a fake); default: helper containers of the run image (task 297). */
   nixRunner?: NixRunner;
+  /** Browser sessions (tests); default: the Docker {@link BrowserManager}. */
+  browsers?: NonNullable<NodeAgentOptions['browsers']> & { touch(target: string): void };
   /** Manual run control (task 184); default: the Docker one when the runtime is Docker. */
   runControl?: RunControl;
 }
@@ -220,10 +225,28 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         ...(input.nodeId ? { nodeId: input.nodeId } : {}),
       }),
   });
+  const tunnelResolver = input.tunnel ?? dockerTunnelResolver(engine(10_000));
+  // Built-in browser sessions (task 165): Chromium of the playwright tool in run-image containers.
+  const browsers =
+    input.browsers ??
+    new BrowserManager({
+      runtime: input.runtime ?? new DockerRuntime({ engine: engine(60_000) }),
+      image: runImage,
+      dataDir: input.dataDir,
+      ensureTool: (name) => tools.ensureCurrent(name),
+      resolve: tunnelResolver,
+      ...(nodeUser ? { user: nodeUser } : {}),
+      ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+    });
+  if (browsers instanceof BrowserManager) browsers.startSweeper();
   return {
     inventory: input.inventory ?? (() => collectInventory(inventoryEngine!)),
     dockerActions: input.dockerActions ?? dockerActions(engine(60_000)),
-    tunnel: input.tunnel ?? dockerTunnelResolver(engine(10_000)),
+    // CDP traffic to a browser session keeps it alive (idle timeout, task 165).
+    tunnel: (target, port) => {
+      if (target.startsWith('browser-')) browsers.touch(target);
+      return tunnelResolver(target, port);
+    },
     containerLogs: input.containerLogs ?? containerLogFollower(engine(15_000)),
     wipeAccounts: () => input.dataDir.wipeAccounts(new AccountLocks(input.dataDir.path('locks'))),
     diskGc: (gc) =>
@@ -247,6 +270,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         return r;
       }),
     runMonitor: (runId) => monitor.snapshot(runId),
+    browsers,
     files: (request) => fileBrowser.handle(request),
     // Node-side merges of generic remotes (task 333), in the same mirrors the runs use.
     gitMerge: (msg: NodeGitMergeMessage) =>

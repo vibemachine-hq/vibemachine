@@ -9,6 +9,8 @@ import {
   MasterToNodeMessage,
   type LogsOpenMessage,
   type FilesRequest,
+  type NodeBrowserOpenMessage,
+  type NodeBrowserSession,
   type NodeGitMergeMessage,
   NODE_HEARTBEAT_INTERVAL_MS,
   NODE_INVENTORY_INTERVAL_MS,
@@ -100,6 +102,12 @@ export interface NodeAgentOptions {
   files?: (request: FilesRequest) => Promise<object>;
   /** `git.merge` (protocol 14, task 333): a merge in the node's mirror of a generic remote; without it `unsupported`. */
   gitMerge?: (msg: NodeGitMergeMessage) => Promise<object>;
+  /** `browser.open/close/list` (protocol 15, task 165): built-in browser sessions; without it `unsupported`. */
+  browsers?: {
+    open(session: NodeBrowserOpenMessage['session']): Promise<NodeBrowserSession>;
+    close(id: string): Promise<{ closed: boolean }>;
+    list(): NodeBrowserSession[];
+  };
   /** `run.monitor` (protocol 6, task 183): a snapshot of what a run is doing; without it `unsupported`. */
   runMonitor?: (runId: string) => Promise<RunMonitorSnapshot>;
   /** `mcp.check` (protocol 6, task 137): starts an MCP server and lists its tools; without it `unsupported`. */
@@ -352,6 +360,18 @@ export class NodeAgent {
     if (msg.type === 'git.merge') {
       const merge = this.opts.gitMerge;
       void this.command(ws, msg.request_id, merge && (() => merge(msg)), 'this node cannot merge branches');
+      return;
+    }
+    if (msg.type === 'browser.open' || msg.type === 'browser.close' || msg.type === 'browser.list') {
+      const b = this.opts.browsers;
+      const run =
+        b &&
+        (msg.type === 'browser.open'
+          ? () => b.open(msg.session)
+          : msg.type === 'browser.close'
+            ? () => b.close(msg.id)
+            : () => Promise.resolve({ sessions: b.list() }));
+      void this.command(ws, msg.request_id, run, 'this node has no browser sessions');
       return;
     }
     if (msg.type === 'run.monitor') {

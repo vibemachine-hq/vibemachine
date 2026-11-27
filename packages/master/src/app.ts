@@ -74,6 +74,9 @@ import { gcRunner, JobService } from './jobs/index.js';
 import { registerProjectRoutes } from './api/projects.js';
 import { registerSecretRoutes } from './api/secrets.js';
 import { registerTaskRoutes } from './api/tasks.js';
+import { registerBrowserRoutes } from './api/browsers.js';
+import { BrowserService } from './browsers/service.js';
+import { newId } from './db/ids.js';
 import { registerAutomationRoutes } from './api/automations.js';
 import { AutomationService } from './automations/index.js';
 import { registerTokenRoutes } from './api/tokens.js';
@@ -1102,6 +1105,13 @@ export async function buildApp({
           ...(previewHost ? { hostSuffix: () => previewHost.suffix() } : {}),
           sessions: previewSessions,
         });
+        // Built-in browser sessions on nodes (task 165).
+        await registerBrowserRoutes(
+          api,
+          { repos: db.repos },
+          new BrowserService({ repos: db.repos, nodes: nodeService, newId }),
+          nodeService,
+        );
       }
       if (db && previewHost) registerPreviewSettingsRoutes(api, { repos: db.repos }, previewHost);
       if (db && transcriptService)

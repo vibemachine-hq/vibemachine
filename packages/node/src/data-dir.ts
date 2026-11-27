@@ -56,6 +56,7 @@ export const NODE_DATA_SUBDIRS = [
   'workspaces',
   'cli',
   'nix',
+  'browser-profiles',
 ] as const;
 
 /** Where a session sees the parts of the data directory. */
@@ -177,7 +178,7 @@ export class NodeDataDir {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     for (const d of NODE_DATA_SUBDIRS) {
       const p = join(this.root, d);
-      const private_ = d === 'accounts' || d === 'locks' || d === 'workspaces';
+      const private_ = d === 'accounts' || d === 'locks' || d === 'workspaces' || d === 'browser-profiles';
       await mkdir(p, { recursive: true, mode: private_ ? 0o700 : 0o755 });
       if (private_) await chmod(p, 0o700);
     }

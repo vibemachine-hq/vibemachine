@@ -421,6 +421,36 @@ export const NodeRunMonitorMessage = z.object({
 });
 export type NodeRunMonitorMessage = z.infer<typeof NodeRunMonitorMessage>;
 
+/** Master → node (protocol 15, task 165): start (or return) a browser session of a project. */
+export const NodeBrowserOpenMessage = z.object({
+  type: z.literal('browser.open'),
+  request_id: z.string().min(1).max(64),
+  session: z.object({
+    id: Ulid,
+    project_id: Ulid,
+    persistent: z.boolean(),
+    memory_mb: z.int().min(256).max(16_384),
+    idle_minutes: z
+      .int()
+      .min(1)
+      .max(24 * 60),
+  }),
+});
+export type NodeBrowserOpenMessage = z.infer<typeof NodeBrowserOpenMessage>;
+/** Master → node (protocol 15): stop a browser session (result `{closed}`). */
+export const NodeBrowserCloseMessage = z.object({
+  type: z.literal('browser.close'),
+  request_id: z.string().min(1).max(64),
+  id: Ulid,
+});
+export type NodeBrowserCloseMessage = z.infer<typeof NodeBrowserCloseMessage>;
+/** Master → node (protocol 15): the node's browser sessions (result `{sessions: NodeBrowserSession[]}`). */
+export const NodeBrowserListMessage = z.object({
+  type: z.literal('browser.list'),
+  request_id: z.string().min(1).max(64),
+});
+export type NodeBrowserListMessage = z.infer<typeof NodeBrowserListMessage>;
+
 // ── Runs (protocol 7, task 268) ───────────────────────────────────────────────
 
 /** A repo of the run's workspace as the node clones it (no credentials: those come with the session secrets). */
@@ -674,7 +704,8 @@ const HeaderList = z.array(z.tuple([z.string().max(256), z.string().max(8192)]))
 export const TunnelOpenMessage = z.object({
   type: z.literal('tunnel.open'),
   stream_id: StreamId,
-  run_id: Ulid,
+  /** The run, or a browser session as `browser-<id>` (protocol 15, task 165). */
+  run_id: z.union([Ulid, z.string().regex(/^browser-[0-9A-HJKMNP-TV-Z]{26}$/)]),
   port: z.int().min(1).max(65_535),
   kind: z.enum(['http', 'ws']),
   method: z.string().regex(/^[A-Z]{1,16}$/),
@@ -794,6 +825,9 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeMcpCheckMessage,
   NodeMcpInstallMessage,
   NodeRunMonitorMessage,
+  NodeBrowserOpenMessage,
+  NodeBrowserCloseMessage,
+  NodeBrowserListMessage,
   NodeRunStartMessage,
   NodeRunStopMessage,
   NodeRunControlMessage,

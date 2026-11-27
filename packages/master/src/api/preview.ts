@@ -53,7 +53,7 @@ const HOP = new Set([
 export const PREVIEW_CSP =
   'sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads allow-popups-to-escape-sandbox';
 
-interface PreviewTarget {
+export interface PreviewTarget {
   runId: string;
   port: number;
   prefix: string;
@@ -170,7 +170,7 @@ export function parsePreviewHost(
 }
 
 /** The proxy half shared by path previews and preview origins: target per request, HTTP and WebSocket relays. */
-function previewProxy() {
+export function previewProxy() {
   const targets = new WeakMap<FastifyRequest, PreviewTarget>();
   const http = async (request: FastifyRequest, reply: FastifyReply) => {
     const t = targets.get(request)!;

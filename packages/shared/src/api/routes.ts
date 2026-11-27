@@ -26,6 +26,7 @@ import {
   NixpkgsRevisionRequest,
 } from '../schemas/packages.js';
 import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
+import { BrowserOpenRequest, BrowserSession } from '../schemas/browser.js';
 import { Automation, AutomationCreate, AutomationExecution, AutomationPatch } from '../schemas/automation.js';
 import {
   HistoryDiff,
@@ -1331,6 +1332,35 @@ export const routes = defineRoutes({
     tags: ['mcp'],
     scopes: [O],
     params: z.object({ name: NonEmptyString }),
+    response: OkResponse,
+  },
+  listBrowsers: {
+    method: 'GET',
+    path: '/browsers',
+    summary: 'Built-in browser sessions on the connected nodes (SPEC §14.1)',
+    tags: ['browsers'],
+    scopes: [O],
+    query: listQuery({ project_id: 'string', node_id: 'string' }),
+    response: listOf(BrowserSession),
+  },
+  openBrowser: {
+    method: 'POST',
+    path: '/projects/:id/browsers',
+    summary:
+      "Start a headless Chromium session of the project on a node (CDP through the master at the session's cdp_path)",
+    tags: ['browsers'],
+    scopes: [O],
+    params: z.object({ id: NonEmptyString }),
+    body: BrowserOpenRequest,
+    response: BrowserSession,
+  },
+  closeBrowser: {
+    method: 'DELETE',
+    path: '/browsers/:id',
+    summary: 'Close a browser session',
+    tags: ['browsers'],
+    scopes: [O],
+    params: z.object({ id: Ulid }),
     response: OkResponse,
   },
   listAutomations: {

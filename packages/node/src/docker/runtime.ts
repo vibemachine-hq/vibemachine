@@ -403,7 +403,9 @@ export class DockerRuntime implements Runtime {
     const orphans = (await this.list()).filter(
       (c) =>
         (c.labels[RUN_LABELS.kind] === 'run' && mine(c.labels) && (!c.runId || !activeRunIds.has(c.runId))) ||
-        (c.labels[RUN_LABELS.kind] === 'job' && nodeId !== undefined && c.labels[RUN_LABELS.node] === nodeId),
+        (c.labels[RUN_LABELS.kind] === 'job' && nodeId !== undefined && c.labels[RUN_LABELS.node] === nodeId) ||
+        // Browser sessions (task 165) live as long as the node process that started them.
+        (c.labels[RUN_LABELS.kind] === 'browser' && nodeId !== undefined && c.labels[RUN_LABELS.node] === nodeId),
     );
     for (const c of orphans) await this.engine.json('DELETE', `/containers/${c.id}?force=1`).catch(ignoreNotFound);
     // Internal networks of restricted-egress runs (their sidecars are removed above).

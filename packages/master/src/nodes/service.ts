@@ -11,6 +11,7 @@ import type {
   NodeCommandResultMessage,
   FilesRequest,
   MergeBranchResult,
+  NodeBrowserOpenMessage,
   NodeGitMergeMessage,
   NodePackageProfileSpec,
   NodeDiskGcMessage,
@@ -169,6 +170,10 @@ export const FILES_PROTOCOL = 13;
 /** `git.merge` (task 333): node-side merges of generic remotes. */
 export const GIT_MERGE_PROTOCOL = 14;
 export const GIT_MERGE_TIMEOUT_MS = 5 * 60_000;
+/** Built-in browser sessions (task 165) and their CDP target in `tunnel.open`. */
+export const BROWSER_PROTOCOL = 15;
+/** Opening may install the playwright tool (Chromium) first. */
+export const BROWSER_OPEN_TIMEOUT_MS = 10 * 60_000;
 export const FILES_TIMEOUT_MS = 60_000;
 /** A kill waits up to its grace period (≤ 120 s) inside the node. */
 export const RUN_CONTROL_TIMEOUT_MS = 150_000;
@@ -690,6 +695,29 @@ export class NodeService {
       throw new HttpError(502, 'unavailable', 'the node sent an invalid merge result');
     }
     return r;
+  }
+
+  /** `browser.open` / `browser.close` / `browser.list` (protocol 15, task 165). */
+  async browser(
+    nodeId: string,
+    msg:
+      | { type: 'browser.open'; session: NodeBrowserOpenMessage['session'] }
+      | { type: 'browser.close'; id: string }
+      | { type: 'browser.list' },
+  ): Promise<Record<string, unknown>> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      BROWSER_PROTOCOL,
+      'browser sessions',
+      msg.type === 'browser.open' ? BROWSER_OPEN_TIMEOUT_MS : 30_000,
+      (request_id) => ({ ...msg, request_id }) as MasterToNodeMessage,
+    );
+    if (!res.ok) {
+      throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not handle the browser', {
+        reason: res.error?.code ?? 'failed',
+      });
+    }
+    return res.result ?? {};
   }
 
   /** `run.monitor` on the run's node (protocol 6, task 183). */

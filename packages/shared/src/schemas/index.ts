@@ -28,3 +28,4 @@ export * from './artifact.js';
 export * from './packages.js';
 export * from './files.js';
 export * from './automation.js';
+export * from './browser.js';

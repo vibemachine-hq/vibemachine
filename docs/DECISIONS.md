@@ -849,3 +849,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   loops impossible. Conditions are plain path → value(s) equality on the event context instead of an expression
   language. Delivery is at-least-once from the outbox; an execution row unique per (rule, event seq) makes each
   action run once.
+- 2026-11-27 (task 165): browser sessions run as `runtime.start` containers named `vibem-run-browser-<id>` and the
+  tunnel addresses them with `run_id = browser-<id>` (protocol 15) — the run resolver and preview proxy are reused
+  unchanged. Chromium keeps DevTools on loopback (its `--remote-debugging-address` is not reliable across headless
+  modes) and a small Node forwarder in the container exposes port 9222 on the container address, reachable only by
+  the node. The node is the source of truth for sessions (no master table): they die with the node process (reaped
+  on restart), and the master rebuilds its id → node map from `browser.list`.
