@@ -179,8 +179,7 @@ export function completionScript(shell: string, commands: readonly Command[]): s
 export const opsCommands: Command[] = [
   {
     path: ['preview', 'host'],
-    summary:
-      'where per-run preview origins live (<run>-<port>.<suffix>); --check-dns resolves a random name',
+    summary: 'where per-run preview origins live (<run>-<port>.<suffix>); --check-dns resolves a random name',
     options: { 'check-dns': { type: 'boolean', description: 'check that the wildcard name points at the master' } },
     async run(ctx) {
       if (ctx.flag('check-dns')) {
