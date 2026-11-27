@@ -1,0 +1,178 @@
+// Scenario library part 2 (SPEC §17.31, task 315): takeover and controller chat on the real platform — master,
+// in-process node, mock Claude CLI as local processes (no Docker, no subscription). Steer is covered by
+// run-control.e2e.test.ts (task 316). The controller acts through the `vibem` CLI with its session token
+// (`controller:<project>`), the same API and scope checks the built-in vibem MCP server uses.
+import type { Run, Task } from '@vibem/shared';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createWorld, until, type World } from './scenarios/world.js';
+
+let world: World | undefined;
+afterEach(async () => {
+  await world?.close();
+  world = undefined;
+});
+
+const CLAUDE = { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 2 };
+
+async function status(w: World, id: string, wanted: string[]): Promise<Run> {
+  return until(
+    () => {
+      const r = w.db.repos.runs.get(id) as Run | undefined;
+      return r && wanted.includes(r.status) ? r : null;
+    },
+    30_000,
+    `run ${id} to be ${wanted.join('|')}`,
+  );
+}
+
+/** Polls an async condition (world's `until` is synchronous). */
+async function eventually(probe: () => Promise<boolean>, ms: number, what: string): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await probe())) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+/** Text events of a run's transcript (normalised). */
+async function texts(w: World, id: string): Promise<string[]> {
+  const t = await w.api<{ items: { events?: { kind: string; text?: string }[] }[] }>('GET', `/runs/${id}/transcript`);
+  return t.body.items.flatMap((i) => i.events ?? []).flatMap((e) => (e.text ? [`${e.kind}: ${e.text}`] : []));
+}
+
+describe('M5 scenarios (task 315)', () => {
+  it(
+    'takeover: the agent stops but its session stays, the loop pauses, the owner talks to the session, release merges and frees the loop',
+    { timeout: 120_000 },
+    async () => {
+      world = await createWorld({ providers: ['claude'], config: { modes: { dev: CLAUDE, test: CLAUDE } } });
+      const w = world;
+      await w.addTask('Something the owner wants to steer by hand');
+      // The same scenario for the start and the resumed session (a resume is a new CLI process).
+      w.byMode.dev = JSON.stringify({
+        turns: [
+          {
+            steps: [
+              { write: { path: 'src/agent.txt', content: 'agent part\n' } },
+              { commit: 'feat: agent part' },
+              'Agent part committed, continuing.',
+              { delay: 20_000 },
+              'Still working.',
+            ],
+          },
+          {
+            match: 'other approach',
+            steps: [
+              { write: { path: 'src/owner.txt', content: '{{prompt}}\n' } },
+              { commit: 'feat: the owner approach' },
+              'Done it your way.',
+            ],
+          },
+        ],
+      });
+      const started = await w.api<Run>('POST', '/projects/demo/runs', { mode: 'dev' });
+      expect(started.status, JSON.stringify(started.body)).toBe(201);
+      const id = started.body.id;
+      await status(w, id, ['running']);
+      // The first commit is on the worktree before the takeover.
+      await eventually(
+        async () => (await texts(w, id)).some((t) => t.includes('Agent part committed')),
+        30_000,
+        'turn 1',
+      );
+
+      const taken = await w.api<Run>('POST', `/runs/${id}/takeover`);
+      expect(taken.status, JSON.stringify(taken.body)).toBe(200);
+      const idle = await status(w, id, ['idle']);
+      expect(idle, w.diagnose(idle)).toMatchObject({ takeover: true, ended_at: null });
+      // The loop starts nothing in the project while it is taken over.
+      await w.addTask('Second task');
+      expect(await w.tick()).toEqual([]);
+
+      const said = await w.api<Run>('POST', `/runs/${id}/input`, { text: 'Use the other approach' });
+      expect(said.status, JSON.stringify(said.body)).toBe(200);
+      await eventually(
+        async () => (await texts(w, id)).some((t) => t.includes('Done it your way')),
+        30_000,
+        'answer',
+      ).catch(async (e) => {
+        throw new Error(`${e}\n${(await texts(w, id)).join('\n')}\n${w.diagnose(w.db.repos.runs.get(id) as Run)}`);
+      });
+      await status(w, id, ['running', 'idle']);
+
+      const released = await w.api<Run>('POST', `/runs/${id}/release`);
+      expect(released.status, JSON.stringify(released.body)).toBe(200);
+      const ended = await w.waitEnded(id);
+      expect(ended.reason, w.diagnose(ended)).toContain('released by owner');
+      expect(ended.commits.map((c) => c.message).sort()).toEqual(['feat: agent part', 'feat: the owner approach']);
+      await expect
+        .poll(() => w.ls('main'), { timeout: 15_000 })
+        .toEqual(expect.arrayContaining(['src/agent.txt', 'src/owner.txt']));
+      expect(w.show('main', 'src/owner.txt')).toContain('Use the other approach');
+      expect(w.db.repos.events.list({ type: 'run.takeover' })).toHaveLength(1);
+      expect(w.db.repos.events.list({ type: 'run.released' })).toHaveLength(1);
+
+      // Released: the loop works on the project again.
+      w.byMode = { dev: 'happy', test: 'happy', merge: 'happy' };
+      const next = await w.tick();
+      expect(next.map((r) => r.mode)).toEqual(['dev']);
+    },
+  );
+
+  it(
+    "controller chat: the owner's message makes the controller create a task and change config in its project — and nothing in another",
+    { timeout: 120_000 },
+    async () => {
+      world = await createWorld({ providers: ['claude'], config: { modes: { dev: CLAUDE } } });
+      const w = world;
+      w.db.repos.projects.create({ slug: 'other', name: 'Other' });
+      w.queue = [
+        JSON.stringify({
+          turns: [
+            {
+              steps: [
+                {
+                  shell:
+                    'vibem task add "Login page" -d "Asked for in the controller chat" --acc "a user can sign in" --priority 1',
+                },
+                { shell: 'vibem config set modes.dev.effort medium' },
+                { shell: 'vibem task add "Sneaky" -p other 2>&1 || echo "other project: refused"' },
+                'Created the task and raised the dev effort.',
+              ],
+            },
+          ],
+        }),
+      ];
+      const said = await w.api<Run>('POST', '/projects/demo/controller', { text: 'Plan the login page, please.' });
+      expect(said.status, JSON.stringify(said.body)).toBe(200);
+      const id = said.body.id;
+      expect(said.body).toMatchObject({ mode: 'controller' });
+      await eventually(
+        async () => (await texts(w, id)).some((t) => t.includes('Created the task')),
+        30_000,
+        'controller answer',
+      );
+
+      const tasks = await w.api<{ items: Task[] }>('GET', '/projects/demo/tasks');
+      const login = tasks.body.items.find((t) => t.title === 'Login page');
+      expect(login, w.diagnose(w.db.repos.runs.get(id) as Run)).toMatchObject({
+        acceptance: ['a user can sign in'],
+        priority: 1,
+      });
+      expect(login!.source).not.toBe('owner');
+      const cfg = await w.api<{ data: { modes?: { dev?: { effort?: string } } } }>('GET', '/projects/demo/config');
+      expect(cfg.body.data.modes?.dev?.effort).toBe('medium');
+      // Scope: the project controller's token cannot touch another project.
+      const other = await w.api<{ items: Task[] }>('GET', '/projects/other/tasks');
+      expect(other.body.items).toEqual([]);
+      // The refusal is in the tool output (raw provider lines): the CLI exited non-zero.
+      const raw = JSON.stringify((await w.api('GET', `/runs/${id}/transcript?format=raw&limit=500`)).body);
+      expect(raw).toMatch(/error: (forbidden|not_found)/);
+      expect(raw).toMatch(/[^"]other project: refused/);
+
+      const stopped = await w.api<Run>('POST', `/runs/${id}/stop`, {});
+      expect(stopped.status).toBe(200);
+      await w.waitEnded(id);
+    },
+  );
+});
