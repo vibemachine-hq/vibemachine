@@ -119,6 +119,17 @@ export function sessionContextTokens(run: Pick<Run, 'usage'>): number {
 /** Runs that count toward run caps (SPEC §7: controllers and chats do not). */
 const WORK_RUN_MODES = new Set(['dev', 'test', 'merge']);
 
+/**
+ * How activity summaries name a run (task 435): its kind and the short id the UI shows (`dev run 4X9964`,
+ * `chat F4NB0F`, `controller session DK96M0`); the event's `run_id` carries the full id for links.
+ */
+export function runLabel(run: Pick<Run, 'id' | 'mode'>): string {
+  const short = run.id.slice(-6).toUpperCase();
+  if (run.mode === 'chat') return `chat ${short}`;
+  if (run.mode === 'controller') return `controller session ${short}`;
+  return `${run.mode} run ${short}`;
+}
+
 export class RunService {
   private dispatcher: RunDispatcher | undefined;
   private readonly now: () => number;
@@ -336,8 +347,8 @@ export class RunService {
           project_id: project.id,
           run_id: created.id,
           node_id: node.id,
-          summary: `run ${created.id}: started by ${actor}: ${interactive.message.replace(/\s+/g, ' ').slice(0, 120)}`,
-          data: { text: interactive.message, started: true } as unknown as JsonObject,
+          summary: `${runLabel(created)}: started by ${actor}: ${interactive.message.replace(/\s+/g, ' ').slice(0, 120)}`,
+          data: { text: interactive.message, started: true, mode: created.mode } as unknown as JsonObject,
         });
       }
       return created;
@@ -418,8 +429,8 @@ export class RunService {
         project_id: run.project_id,
         run_id: run.id,
         ...(run.node_id ? { node_id: run.node_id } : {}),
-        summary: `run ${run.id}: ${describeControl(action)} by ${actor}`,
-        data: { action, state } as unknown as JsonObject,
+        summary: `${runLabel(run)}: ${describeControl(action)} by ${actor}`,
+        data: { action, state, mode: run.mode } as unknown as JsonObject,
       });
       return updated;
     });
@@ -445,7 +456,7 @@ export class RunService {
       project_id: run.project_id,
       run_id: run.id,
       ...(run.node_id ? { node_id: run.node_id } : {}),
-      summary: `run ${run.id}: message from ${actor}: ${text.replace(/\s+/g, ' ').slice(0, 120)}`,
+      summary: `${runLabel(run)}: message from ${actor}: ${text.replace(/\s+/g, ' ').slice(0, 120)}`,
       data: { text } as unknown as JsonObject,
     });
     return this.opts.repos.runs.get(run.id) as Run;
@@ -498,10 +509,10 @@ export class RunService {
       project_id: run.project_id,
       run_id: run.id,
       node_id: run.node_id,
-      summary: `run ${run.id}: ${run.status === 'idle' ? 'resumed by' : 'message from'} ${actor}: ${text
+      summary: `${runLabel(run)}: ${run.status === 'idle' ? 'resumed by' : 'message from'} ${actor}: ${text
         .replace(/\s+/g, ' ')
         .slice(0, 120)}`,
-      data: { text, resumed: run.status === 'idle' } as unknown as JsonObject,
+      data: { text, resumed: run.status === 'idle', mode: run.mode } as unknown as JsonObject,
     });
     return this.opts.repos.runs.get(run.id) as Run;
   }
@@ -580,8 +591,8 @@ export class RunService {
       project_id: run.project_id,
       run_id: run.id,
       ...(run.node_id ? { node_id: run.node_id } : {}),
-      summary: `run ${run.id} taken over by ${actor}; the project loop pauses until release`,
-      data: { taken: true },
+      summary: `${runLabel(run)} taken over by ${actor}; the project loop pauses until release`,
+      data: { taken: true, mode: run.mode },
     });
     return this.opts.repos.runs.get(run.id) as Run;
   }
@@ -602,8 +613,8 @@ export class RunService {
       project_id: run.project_id,
       run_id: run.id,
       ...(run.node_id ? { node_id: run.node_id } : {}),
-      summary: `run ${run.id} released by ${actor}; the project loop resumes`,
-      data: { taken: false },
+      summary: `${runLabel(run)} released by ${actor}; the project loop resumes`,
+      data: { taken: false, mode: run.mode },
     });
     return this.stop(run, actor, `released by ${actor} after takeover`);
   }
@@ -655,8 +666,8 @@ export class RunService {
       project_id: run.project_id,
       run_id: run.id,
       ...(run.node_id ? { node_id: run.node_id } : {}),
-      summary: `controller session ${run.id} refreshed (${why})`,
-      data: { reason: why, context_tokens: sessionContextTokens(run) },
+      summary: `${runLabel(run)} refreshed (${why})`,
+      data: { reason: why, context_tokens: sessionContextTokens(run), mode: run.mode },
     });
     return this.stop(run, actor, `refreshed (${why})`);
   }

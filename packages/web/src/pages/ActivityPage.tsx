@@ -106,13 +106,26 @@ export function activityLink(
     const id = str(ev.data['id']) ?? str(ev.data['item_id']);
     return id ? { href: `/inbox?item=${encodeURIComponent(id)}`, label: 'open' } : null;
   }
-  if (internal && ev.run_id) return { href: '/controller', label: 'chat' };
+  if (internal && ev.run_id) return { href: '/controller', label: 'controller' };
   if (!slug || internal) return null;
   const base = `/projects/${encodeURIComponent(slug)}`;
-  if (ev.run_id) return { href: `${base}/runs/${encodeURIComponent(ev.run_id)}`, label: 'run' };
+  if (ev.run_id) {
+    // Controller sessions and chats open where they are talked to (task 435); other runs on their run page.
+    const mode = runMode(ev.data);
+    if (mode === 'controller') return { href: `${base}/controller`, label: 'controller' };
+    if (mode === 'chat') return { href: `${base}/chats/${encodeURIComponent(ev.run_id)}`, label: 'chat' };
+    return { href: `${base}/runs/${encodeURIComponent(ev.run_id)}`, label: 'run' };
+  }
   const taskId = ev.task_id ?? (domain === 'task' ? str(ev.data['task_id']) : undefined);
   if (taskId) return { href: `${base}/board?task=${encodeURIComponent(taskId)}`, label: 'task' };
   return null;
+}
+
+/** The run mode an event's data names (`data.run.mode` or `data.mode`), if any. */
+function runMode(data: Record<string, unknown>): string | undefined {
+  const run = data['run'];
+  const fromRun = run && typeof run === 'object' ? str((run as Record<string, unknown>)['mode']) : undefined;
+  return fromRun ?? str(data['mode']);
 }
 
 /** Consecutive events (newest first) grouped under their day label. */

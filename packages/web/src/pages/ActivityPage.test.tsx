@@ -160,6 +160,15 @@ describe('activity screen (task 68)', () => {
     // The global controller's runs live in the internal project and open on /controller (task 419).
     expect(activityLink({ type: 'run.ended', data: {}, run_id: 'R1' }, 'global-controller', true)).toEqual({
       href: '/controller',
+      label: 'controller',
+    });
+    // Project controller sessions and chats open where they are talked to (task 435).
+    expect(activityLink({ type: 'run.input', data: { run: { mode: 'controller' } }, run_id: 'R2' }, 'shop')).toEqual({
+      href: '/projects/shop/controller',
+      label: 'controller',
+    });
+    expect(activityLink({ type: 'run.input', data: { mode: 'chat' }, run_id: 'R3' }, 'shop')).toEqual({
+      href: '/projects/shop/chats/R3',
       label: 'chat',
     });
 

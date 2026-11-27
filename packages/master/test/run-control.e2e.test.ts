@@ -95,7 +95,9 @@ describe('run control (task 184)', () => {
         'stopChild db',
       ]);
       const audit = w.db.repos.events.list({ type: 'run.control' });
-      expect(audit.map((e) => [e.actor, e.summary.replace(`run ${run.id}: `, '')])).toEqual(
+      expect(
+        audit.map((e) => [e.actor, e.summary.replace(`${run.mode} run ${run.id.slice(-6).toUpperCase()}: `, '')]),
+      ).toEqual(
         expect.arrayContaining([
           ['owner', 'paused by owner'],
           [expect.stringMatching(/^controller/), expect.stringMatching(/^resumed by controller/)],

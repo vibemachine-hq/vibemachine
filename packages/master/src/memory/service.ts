@@ -114,7 +114,13 @@ export class MemoryService {
         if (p.id !== created.id && p.superseded_by === null)
           this.repos.memory.update(p.id, { superseded_by: created.id });
       }
-      this.publish('memory.created', created, who.actor, `${created.kind}: ${created.title}`, created);
+      this.publish(
+        'memory.created',
+        created,
+        who.actor,
+        `${created.kind.replace(/_/g, ' ')}: ${created.title}`,
+        created,
+      );
       return created;
     });
   }
@@ -162,7 +168,7 @@ export class MemoryService {
     this.atomic(() => {
       // Entries it superseded become current again only if they pointed at it: FK `set null` does that.
       this.repos.memory.delete(memory.id);
-      this.publish('memory.deleted', memory, who.actor, `${memory.kind} deleted: ${memory.title}`, {
+      this.publish('memory.deleted', memory, who.actor, `${memory.kind.replace(/_/g, ' ')} deleted: ${memory.title}`, {
         id: memory.id,
         kind: memory.kind,
       });
