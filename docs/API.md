@@ -373,6 +373,9 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | GET | /metrics (Prometheus text 0.0.4: HTTP requests/latency by route template, tasks and runs by status, usage tokens/cost by provider+model, outbox last seq + lag per consumer, process uptime/RSS) | O C(global) | — |
 | GET | /auth/me → `{setup_required, authenticated, via, scope, expires_at}` | any | `vibem status` |
 | POST | /auth/setup `{password, setup_code, tools?}` (`tools`: `recommended` \| `none` \| catalog names — stored as global config `tools.preinstall`, default `VIBEM_SETUP_TOOLS` else `recommended`; an unknown tool → 400 before the password is set; task 266) (first run only, 409 afterwards; the one-time code from the master log or `VIBEM_SETUP_CODE`, wrong code → 403 `forbidden` `{reason: setup_code}`, rate limited → 429) · /auth/login `{password}` (rate limited, 429) · /auth/logout — set/clear the `vibem_session` cookie | any | `vibem login` |
+| POST | /auth/password `{current_password, new_password}` → `{ok, sessions_signed_out}` — change the owner password (current password checked with the login rate limit: 401 wrong, 429 locked out; 400 too short or unchanged); every other session is signed out; audited `auth.password_changed` (task 370) | O | — (UI: Settings › Security) |
+| GET | /auth/sessions → `{items: AuthSession[{id, created_at, last_seen_at, expires_at, ip, user_agent, current}]}` (most recent first) | O | — |
+| DELETE / POST | /auth/sessions/:id · /auth/sessions/sign-out-others → `{ok}` / `{ok, signed_out}` — sign out one session (404 unknown; the own one also clears the cookie) or all but the current one; audited `auth.session_revoked` / `auth.sessions_revoked` | O | — |
 | POST | /push/subscribe | O | — |
 
 - Search (task 28): FTS5 over tasks (key, title, description, acceptance, labels), inbox items (title, context,

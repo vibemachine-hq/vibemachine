@@ -698,6 +698,12 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   (a schema that does not match the binary is refused) and are recorded in the activity log as actor `admin:local`
   (`auth.password_reset`, `token.created`). On the dev host, `scripts/install-host-vibem.sh` uses this to install a
   `vibem` wrapper for the owner's terminal (`docker exec` into the master container with a saved owner token; task 265).
+  **Password change and sessions in the UI** (task 370, Settings › Security): `POST /auth/password {current_password,
+  new_password}` (owner; the current password is checked under the login rate limit — 401 wrong, 429 locked out; the
+  new one must differ) signs out every other session and is audited as `auth.password_changed`; `GET /auth/sessions`
+  lists the owner's browser sessions (id, IP, user agent, created/last seen/expiry, `current`), `DELETE
+  /auth/sessions/:id` and `POST /auth/sessions/sign-out-others` sign them out (`auth.session_revoked`,
+  `auth.sessions_revoked`). API tokens are listed and revoked under API tokens, not here.
 - **Trusted addresses** (optional, off by default): an automatic owner session without password exists only for
   explicitly listed **individual addresses** in `VIBEM_TRUSTED_CIDRS` (plain addresses, `/32` or `/128`; a subnet is
   rejected at startup with a clear error), e.g. the owner's own workstation over VPN. A trusted client is the owner on

@@ -26,6 +26,7 @@ async function make(limiter?: LoginRateLimiter): Promise<FastifyInstance> {
   const now = () => clock;
   const auth = new AuthService({
     repos: mdb.repos,
+    transaction: mdb.transaction,
     hasher: fakeHasher,
     now,
     setupCode: SETUP_CODE,
@@ -269,6 +270,100 @@ describe('login and logout', () => {
     expect(sessionCookie(last!)?.maxAge).toBe((login + SESSION_MAX_AGE_MS - clock) / 1000);
     clock = login + SESSION_MAX_AGE_MS + 1;
     expect((await me(c)).json().authenticated).toBe(false);
+  });
+});
+
+describe('password change and sessions (task 370)', () => {
+  let a: string;
+  let b: string;
+  const req = (method: 'GET' | 'POST' | 'DELETE', url: string, cookie?: string, payload?: object, ip = '10.0.0.5') =>
+    app!.inject({
+      method,
+      url: `/api/v1${url}`,
+      remoteAddress: ip,
+      ...(payload ? { payload } : {}),
+      ...(cookie !== undefined ? { cookies: { [SESSION_COOKIE]: cookie } } : {}),
+    });
+  beforeEach(async () => {
+    await make(new LoginRateLimiter({ maxFailures: 3, windowMs: 60_000, now: () => clock }));
+    a = sessionCookie(await post('/auth/setup', { password: PASSWORD, setup_code: SETUP_CODE }))!.value;
+    clock += 61_000;
+    b = sessionCookie(
+      await app!.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        remoteAddress: '10.0.0.7',
+        headers: { 'user-agent': 'Firefox/140' },
+        payload: { password: PASSWORD },
+      }),
+    )!.value;
+  });
+
+  it('lists the sessions with the current one marked; anonymous callers get 401', async () => {
+    const res = await req('GET', '/auth/sessions', a);
+    expect(res.statusCode).toBe(200);
+    const items = res.json().items as { current: boolean; ip: string; user_agent: string | null }[];
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ current: false, ip: '10.0.0.7', user_agent: 'Firefox/140' });
+    expect(items[1]).toMatchObject({ current: true, ip: '10.0.0.5' });
+    expect(JSON.stringify(items)).not.toMatch(/hash/);
+    expect((await req('GET', '/auth/sessions')).statusCode).toBe(401);
+    expect(
+      (await req('POST', '/auth/password', undefined, { current_password: PASSWORD, new_password: 'x'.repeat(9) }))
+        .statusCode,
+    ).toBe(401);
+  });
+
+  it('a wrong current password is 401 and rate limited; the right one changes it and signs out the others', async () => {
+    const wrong = await req('POST', '/auth/password', a, {
+      current_password: 'nope-nope',
+      new_password: 'new password 1',
+    });
+    expect(wrong.statusCode).toBe(401);
+    expect((await me(b)).json().authenticated).toBe(true);
+    const same = await req('POST', '/auth/password', a, { current_password: PASSWORD, new_password: PASSWORD });
+    expect(same.statusCode).toBe(400);
+    const short = await req('POST', '/auth/password', a, { current_password: PASSWORD, new_password: 'short' });
+    expect(short.statusCode).toBe(400);
+
+    const ok = await req('POST', '/auth/password', a, { current_password: PASSWORD, new_password: 'new password 1' });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toEqual({ ok: true, sessions_signed_out: 1 });
+    expect((await me(a)).json().authenticated).toBe(true);
+    expect((await me(b)).json().authenticated).toBe(false);
+    expect((await post('/auth/login', { password: PASSWORD }, undefined, '10.0.0.8')).statusCode).toBe(401);
+    expect((await post('/auth/login', { password: 'new password 1' }, undefined, '10.0.0.8')).statusCode).toBe(200);
+    const events = mdb.repos.events.list();
+    expect(events.find((e) => e.type === 'auth.password_changed')).toMatchObject({ actor: 'owner' });
+
+    // Repeated wrong current passwords lock the client out like logins.
+    for (let i = 0; i < 3; i++) {
+      await req('POST', '/auth/password', a, { current_password: `bad-${i}-xxxx`, new_password: 'another one 2' });
+    }
+    const locked = await req('POST', '/auth/password', a, {
+      current_password: 'new password 1',
+      new_password: 'another one 2',
+    });
+    expect(locked.statusCode).toBe(429);
+  });
+
+  it('signs out one session or all others', async () => {
+    const list = (await req('GET', '/auth/sessions', a)).json().items as { id: string; current: boolean }[];
+    const other = list.find((x) => !x.current)!;
+    expect((await req('DELETE', `/auth/sessions/${other.id}`, a)).statusCode).toBe(200);
+    expect((await me(b)).json().authenticated).toBe(false);
+    expect((await req('DELETE', `/auth/sessions/${other.id}`, a)).statusCode).toBe(404);
+
+    const c = sessionCookie(await post('/auth/login', { password: PASSWORD }, undefined, '10.0.0.9'))!.value;
+    const res = await req('POST', '/auth/sessions/sign-out-others', a);
+    expect(res.json()).toEqual({ ok: true, signed_out: 1 });
+    expect((await me(c)).json().authenticated).toBe(false);
+    expect((await me(a)).json().authenticated).toBe(true);
+    // Signing out the own session clears the cookie.
+    const own = list.find((x) => x.current)!;
+    const self = await req('DELETE', `/auth/sessions/${own.id}`, a);
+    expect(sessionCookie(self)?.value).toBe('');
+    expect((await me(a)).json().authenticated).toBe(false);
   });
 });
 

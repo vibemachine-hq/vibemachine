@@ -8,6 +8,7 @@ import { PROJECTS_KEY } from '../../ui/projects.js';
 import { MCP_KEY, mcpChecksKey } from '../mcp/model.js';
 import { GIT_PROVIDER_KEY, KNOWN_HOSTS_KEY } from './GitSettings.js';
 import { GLOBAL_CONFIG_KEY, GlobalSettings, SECRETS_KEY, TOKENS_KEY } from './GlobalSettings.js';
+import { AUTH_SESSIONS_KEY, deviceOf, passwordStrength } from './SecuritySettings.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();
@@ -63,6 +64,26 @@ function render(path: string) {
   c.setQueryData(TOKENS_KEY, tokens);
   c.setQueryData(PROJECTS_KEY, [{ id: P, slug: 'shop', name: 'Shop' } as Project]);
   c.setQueryData(['config', 'danger'], { active: [], warning: 'Dangerous: careful.' });
+  c.setQueryData(AUTH_SESSIONS_KEY, [
+    {
+      id: 'S1',
+      created_at: now,
+      last_seen_at: now,
+      expires_at: now,
+      ip: '10.0.0.5',
+      current: true,
+      user_agent: 'Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/140.0',
+    },
+    {
+      id: 'S2',
+      created_at: now,
+      last_seen_at: now,
+      expires_at: now,
+      ip: '10.0.0.9',
+      current: false,
+      user_agent: 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/146.0 Mobile Safari/537.36',
+    },
+  ]);
   c.setQueryData(MCP_KEY, [
     {
       name: 'context7',
@@ -208,8 +229,30 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('global controller');
   });
 
+  it('security: password change, sessions and the danger zone (old ?section=danger links land here; task 370)', () => {
+    const html = render('/settings?section=account');
+    expect(html).toContain('Change password');
+    expect(html).toContain('Confirm new password');
+    expect(html).toContain('Firefox · Linux');
+    expect(html).toContain('this device');
+    expect(html).toContain('aria-label="Sign out Chrome · Android (10.0.0.9)"');
+    expect(html).toContain('Sign out all others');
+    expect(render('/settings?section=danger')).toContain('Change password');
+  });
+
+  it('password strength hint and device names', () => {
+    expect(passwordStrength('')).toBeNull();
+    expect(passwordStrength('short')?.tone).toBe('red');
+    expect(passwordStrength('abcdefgh')?.tone).toBe('yellow');
+    expect(passwordStrength('Correct-Horse-42-battery')?.tone).toBe('green');
+    expect(deviceOf(null)).toBe('Unknown device');
+    expect(deviceOf('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605 Version/18 Safari/605')).toBe(
+      'Safari · macOS',
+    );
+  });
+
   it('danger zone: global switches with their state', () => {
-    const html = render('/settings?section=danger');
+    const html = render('/settings?section=account');
     expect(html).toContain('Danger switches (all projects)');
     expect(html).toContain('On until turned off');
     expect(html).toContain('Turn off');

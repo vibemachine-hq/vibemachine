@@ -1,9 +1,19 @@
 import cookie from '@fastify/cookie';
 import type { ZodType } from 'zod';
-import { AuthPasswordBody, AuthSetupBody, type AuthMe, type OkResponse } from '@vibem/shared';
+import {
+  AuthChangePasswordBody,
+  AuthPasswordBody,
+  AuthSetupBody,
+  type AuthMe,
+  type AuthPasswordChanged,
+  type AuthSessionList,
+  type AuthSessionsSignedOut,
+  type OkResponse,
+} from '@vibem/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiToken } from '@vibem/shared';
 import type { SessionRecord } from '../db/index.js';
+import { actorOf } from '../api/actor.js';
 import { HttpError } from '../errors.js';
 import { BrowserGuard } from './browser.js';
 import type { AuthService, NewSession } from './service.js';
@@ -146,6 +156,52 @@ export async function registerAuth(
       retryAfter(reply, err);
       throw err;
     }
+  });
+
+  // ── Owner password and sessions (task 370) ───────────────────────────────────────────────────────────────────────
+  const owner = (request: FastifyRequest): Principal => {
+    const p = request.principal;
+    if (!p) throw new HttpError(401, 'unauthorized', 'authentication required');
+    if (p.scope !== 'owner') throw new HttpError(403, 'forbidden', 'owner only');
+    return p;
+  };
+  const sessionId = (p: Principal) => (p.via === 'session' ? p.session.id : null);
+
+  api.post('/auth/password', async (request, reply): Promise<AuthPasswordChanged> => {
+    const p = owner(request);
+    const body = parseBody(request.body, AuthChangePasswordBody);
+    try {
+      const n = await auth.changePassword(
+        body.current_password,
+        body.new_password,
+        sessionId(p),
+        client(request),
+        actorOf(p),
+      );
+      return { ok: true, sessions_signed_out: n };
+    } catch (err) {
+      retryAfter(reply, err);
+      throw err;
+    }
+  });
+
+  api.get('/auth/sessions', async (request): Promise<AuthSessionList> => {
+    const current = sessionId(owner(request));
+    return { items: auth.listSessions().map((s) => ({ ...s, current: s.id === current })) };
+  });
+
+  api.post('/auth/sessions/sign-out-others', async (request): Promise<AuthSessionsSignedOut> => {
+    const p = owner(request);
+    return { ok: true, signed_out: auth.revokeOtherSessions(sessionId(p), actorOf(p)) };
+  });
+
+  api.delete('/auth/sessions/:id', async (request, reply): Promise<OkResponse> => {
+    const p = owner(request);
+    const { id } = request.params as { id: string };
+    auth.revokeSession(id, actorOf(p));
+    // Signing out the own session also clears its cookie.
+    if (id === sessionId(p)) reply.clearCookie(SESSION_COOKIE, { path: '/' });
+    return { ok: true };
   });
 
   api.post('/auth/logout', async (request, reply): Promise<OkResponse> => {

@@ -1,6 +1,14 @@
 import { z } from 'zod';
 import { Account, AccountCreate, AccountLoginPrompt, AccountLoginRequest, AccountPatch } from '../schemas/account.js';
-import { AuthMe, AuthPasswordBody, AuthSetupBody } from '../schemas/auth.js';
+import {
+  AuthChangePasswordBody,
+  AuthMe,
+  AuthPasswordBody,
+  AuthPasswordChanged,
+  AuthSessionList,
+  AuthSessionsSignedOut,
+  AuthSetupBody,
+} from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, Ulid } from '../schemas/common.js';
 import { Artifact, ArtifactListQuery, ArtifactUploadQuery } from '../schemas/artifact.js';
 import { FilesDiff, FilesQuery, FilesRead, FilesSearch, FilesTree } from '../schemas/files.js';
@@ -241,6 +249,43 @@ export const routes = defineRoutes({
     tags: ['auth'],
     scopes: [PUBLIC],
     response: OkResponse,
+  },
+
+  // Owner only (task 370): password change and the owner's browser sessions. Not offered to agents (auth tag).
+  authChangePassword: {
+    method: 'POST',
+    path: '/auth/password',
+    summary:
+      'Change the owner password (current password required, rate limited like logins); signs out every other session',
+    tags: ['auth'],
+    scopes: [O],
+    body: AuthChangePasswordBody,
+    response: AuthPasswordChanged,
+  },
+  getAuthSessions: {
+    method: 'GET',
+    path: '/auth/sessions',
+    summary: 'Owner browser sessions (device, IP, last activity, expiry); `current` marks this one',
+    tags: ['auth'],
+    scopes: [O],
+    response: AuthSessionList,
+  },
+  deleteAuthSession: {
+    method: 'DELETE',
+    path: '/auth/sessions/:id',
+    summary: 'Sign out one owner browser session',
+    tags: ['auth'],
+    scopes: [O],
+    params: IdParams,
+    response: OkResponse,
+  },
+  signOutOtherSessions: {
+    method: 'POST',
+    path: '/auth/sessions/sign-out-others',
+    summary: 'Sign out every owner browser session except the current one',
+    tags: ['auth'],
+    scopes: [O],
+    response: AuthSessionsSignedOut,
   },
 
   // ── Projects ──────────────────────────────────────────────────────────────

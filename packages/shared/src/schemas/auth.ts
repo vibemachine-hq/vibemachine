@@ -60,3 +60,44 @@ export const AuthMe = named(
   'Current caller (SPEC §12)',
 );
 export type AuthMe = z.infer<typeof AuthMe>;
+
+/** `POST /auth/password` (task 370): change the owner password with the current one; other sessions are signed out. */
+export const AuthChangePasswordBody = named(
+  'AuthChangePasswordBody',
+  z.object({
+    current_password: z.string().min(1).max(PASSWORD_MAX_LENGTH),
+    new_password: z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH),
+  }),
+  'Current and new owner password',
+);
+export type AuthChangePasswordBody = z.input<typeof AuthChangePasswordBody>;
+
+export const AuthPasswordChanged = named(
+  'AuthPasswordChanged',
+  z.object({ ok: z.literal(true), sessions_signed_out: z.int().min(0) }),
+);
+export type AuthPasswordChanged = z.infer<typeof AuthPasswordChanged>;
+
+/** An owner browser session (task 370): never its secret. `current` = the session of this request. */
+export const AuthSession = named(
+  'AuthSession',
+  z.object({
+    id: z.string(),
+    created_at: Timestamp,
+    last_seen_at: Timestamp,
+    expires_at: Timestamp,
+    ip: z.string().nullable(),
+    user_agent: z.string().nullable(),
+    current: z.boolean(),
+  }),
+);
+export type AuthSession = z.infer<typeof AuthSession>;
+
+export const AuthSessionList = named('AuthSessionList', z.object({ items: z.array(AuthSession) }));
+export type AuthSessionList = z.infer<typeof AuthSessionList>;
+
+export const AuthSessionsSignedOut = named(
+  'AuthSessionsSignedOut',
+  z.object({ ok: z.literal(true), signed_out: z.int().min(0) }),
+);
+export type AuthSessionsSignedOut = z.infer<typeof AuthSessionsSignedOut>;

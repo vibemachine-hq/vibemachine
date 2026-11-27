@@ -304,6 +304,7 @@ export async function buildApp({
     (db
       ? new AuthService({
           repos: db.repos,
+          transaction: db.transaction,
           now,
           trustedCidrs: env.trustedCidrs,
           ...(env.setupCode ? { setupCode: env.setupCode } : {}),

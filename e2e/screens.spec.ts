@@ -94,6 +94,7 @@ const STATIC: [string, string][] = [
   ['settings-general', '/settings'],
   ['settings-secrets', '/settings?section=secrets'],
   ['settings-git', '/settings?section=git'],
+  ['settings-security', '/settings?section=account'],
   ['search-cyrillic', '/search?q=%D0%BB%D1%96%D1%87%D0%B8%D0%BB%D1%8C%D0%BD%D0%B8%D0%BA'],
   ['search-empty', '/search?q=zzzz-no-such-thing'],
   ['not-found', '/no-such-page'],

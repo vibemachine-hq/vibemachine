@@ -1,5 +1,5 @@
 /** SPEC §12 owner credentials and login sessions. Hashing happens in the auth service; this layer stores hashes. */
-import { eq, lte } from 'drizzle-orm';
+import { desc, eq, lte, ne } from 'drizzle-orm';
 import { owner, sessions } from '../schema.js';
 import type { RepoContext } from './context.js';
 
@@ -102,6 +102,17 @@ export function sessionRepository({ db, newId, now }: RepoContext) {
 
     delete(id: string): boolean {
       return db.delete(sessions).where(eq(sessions.id, id)).run().changes > 0;
+    },
+
+    /** Every session, most recently active first (task 370). */
+    list(): SessionRecord[] {
+      return db.select(sessionCols).from(sessions).orderBy(desc(sessions.last_seen_at)).all();
+    },
+
+    /** Logs out every session but `keepId` (password change, "sign out all others"; task 370). */
+    deleteAllExcept(keepId: string | null): number {
+      if (keepId === null) return db.delete(sessions).run().changes;
+      return db.delete(sessions).where(ne(sessions.id, keepId)).run().changes;
     },
 
     /** Logs out everywhere (password change). Returns the number of sessions removed. */

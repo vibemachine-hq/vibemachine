@@ -13,7 +13,10 @@ export const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
 export const SESSION_TOUCH_INTERVAL_MS = 60_000;
 
 export interface AuthServiceOptions {
-  repos: Pick<Repositories, 'owner' | 'sessions'>;
+  /** `events` audits password changes and sign-outs (task 370); absent in tests that do not care. */
+  repos: Pick<Repositories, 'owner' | 'sessions'> & Partial<Pick<Repositories, 'events'>>;
+  /** Commits a password change and its audit entry together (the database transaction). */
+  transaction?: <T>(fn: () => T) => T;
   hasher?: PasswordHasher;
   limiter?: LoginRateLimiter;
   /** Clock in ms (tests). */
@@ -62,6 +65,7 @@ export function hashSecret(secret: string): string {
 /** Owner password and cookie sessions (SPEC §12). Throws HttpError for API-visible failures. */
 export class AuthService {
   private readonly repos: AuthServiceOptions['repos'];
+  private readonly transaction: <T>(fn: () => T) => T;
   private readonly hasher: PasswordHasher;
   private readonly limiter: LoginRateLimiter;
   private readonly now: () => number;
@@ -76,6 +80,7 @@ export class AuthService {
 
   constructor(opts: AuthServiceOptions) {
     this.repos = opts.repos;
+    this.transaction = opts.transaction ?? ((fn) => fn());
     this.hasher = opts.hasher ?? argon2idHasher;
     this.now = opts.now ?? Date.now;
     this.limiter = opts.limiter ?? new LoginRateLimiter({ now: this.now });
@@ -175,6 +180,74 @@ export class AuthService {
     });
     this.queue = run.catch(() => undefined);
     return run;
+  }
+
+  /**
+   * Changes the owner password (task 370): the current one is checked like a login (rate limited per client, 401 when
+   * wrong); every session except `keepSessionId` (the caller's) is signed out; audited as `auth.password_changed`.
+   */
+  async changePassword(
+    current: string,
+    next: string,
+    keepSessionId: string | null,
+    client: ClientInfo,
+    actor = 'owner',
+  ): Promise<number> {
+    if (!(await this.verifyPassword(current, client.ip))) {
+      throw new HttpError(401, 'unauthorized', 'wrong current password');
+    }
+    if (current === next) {
+      throw new HttpError(400, 'validation_failed', 'the new password must differ from the current one', [
+        { path: 'body.new_password', message: 'same as the current password' },
+      ]);
+    }
+    const hash = await this.hasher.hash(next);
+    return this.transaction(() => {
+      this.repos.owner.setPassword(hash);
+      const n = this.repos.sessions.deleteAllExcept(keepSessionId);
+      this.repos.events?.append({
+        type: 'auth.password_changed',
+        actor,
+        summary: `owner password changed${n > 0 ? ` (${n} other session${n === 1 ? '' : 's'} signed out)` : ''}`,
+        data: { sessions_signed_out: n, ip: client.ip },
+      });
+      return n;
+    });
+  }
+
+  /** Live sessions, most recently active first (expired ones are dropped first). */
+  listSessions(): SessionRecord[] {
+    this.repos.sessions.deleteExpired(new Date(this.now()).toISOString());
+    return this.repos.sessions.list();
+  }
+
+  /** Signs out one session (404 when unknown); audited as `auth.session_revoked`. */
+  revokeSession(id: string, actor = 'owner'): void {
+    this.transaction(() => {
+      if (!this.repos.sessions.delete(id)) throw HttpError.notFound('session not found');
+      this.repos.events?.append({
+        type: 'auth.session_revoked',
+        actor,
+        summary: 'owner session signed out',
+        data: { session_id: id },
+      });
+    });
+  }
+
+  /** Signs out every session but `keepId`; audited as `auth.sessions_revoked`. */
+  revokeOtherSessions(keepId: string | null, actor = 'owner'): number {
+    return this.transaction(() => {
+      const n = this.repos.sessions.deleteAllExcept(keepId);
+      if (n > 0) {
+        this.repos.events?.append({
+          type: 'auth.sessions_revoked',
+          actor,
+          summary: `${n} other owner session${n === 1 ? '' : 's'} signed out`,
+          data: { signed_out: n },
+        });
+      }
+      return n;
+    });
   }
 
   /** Resolves a cookie secret to a live session (refreshing it), or undefined. */

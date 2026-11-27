@@ -2,7 +2,8 @@
  * Settings (task 326, DESIGN §5 `GlobalSettings`): `SettingsSubNav` with the global config sections (General, Models
  * & policy, Limits & budgets, Notifications, Network & security, Git (provider, remote test, SSH host keys), Other — table with provenance,
  * Override/Reset, explain, sticky Save), MCP and Prompt builder (their own tasks), Secrets (names only; values are
- * write-only, set from a password field), API tokens (create shows the secret once, revoke) and the Danger zone.
+ * write-only, set from a password field), API tokens (create shows the secret once, revoke) and Security (password,
+ * sessions and the Danger zone, task 370).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ApiToken, ApiTokenCreated, ConfigDocument, Secret } from '@vibem/shared';
@@ -12,13 +13,13 @@ import { useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { GLOBAL_CONFIG_SECTIONS, rowsOf, sectionRows } from '../../ui/config.js';
 import { ConfigSaveBar, ConfigSectionPanel, SettingsSubNav, useConfigEditing } from '../../ui/ConfigEditor.js';
-import { DangerSwitches } from '../../ui/DangerSwitches.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { useProjects } from '../../ui/projects.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { GitSettings } from './GitSettings.js';
+import { SecuritySettings } from './SecuritySettings.js';
 import { McpSettings } from '../mcp/McpSettings.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
 import { PackagesPanel } from '../packages/PackagesPanel.js';
@@ -27,17 +28,21 @@ export const GLOBAL_CONFIG_KEY = ['config', 'global', 'explain'] as const;
 export const SECRETS_KEY = ['secrets', 'list'] as const;
 export const TOKENS_KEY = ['tokens', 'list'] as const;
 
-type SectionKey = (typeof GLOBAL_CONFIG_SECTIONS)[number]['key'] | 'mcp' | 'prompts' | 'secrets' | 'tokens' | 'danger';
+type SectionKey = (typeof GLOBAL_CONFIG_SECTIONS)[number]['key'] | 'account' | 'mcp' | 'prompts' | 'secrets' | 'tokens';
 
+// "Security" (password, sessions, Danger zone; task 370) follows General like the mockup's sub-nav.
 const NAV: { key: SectionKey; label: string }[] = [
-  ...GLOBAL_CONFIG_SECTIONS.map((s) => ({ key: s.key, label: s.label })),
+  ...GLOBAL_CONFIG_SECTIONS.slice(0, 1).map((s) => ({ key: s.key, label: s.label })),
+  { key: 'account', label: 'Security' },
+  ...GLOBAL_CONFIG_SECTIONS.slice(1).map((s) => ({ key: s.key, label: s.label })),
   { key: 'mcp', label: 'MCP' },
   { key: 'prompts', label: 'Prompt builder' },
   { key: 'packages', label: 'Packages' },
   { key: 'secrets', label: 'Secrets' },
   { key: 'tokens', label: 'API tokens' },
-  { key: 'danger', label: 'Danger zone' },
 ];
+/** Old links: the Danger zone now lives in Security. */
+const ALIASES: Record<string, SectionKey> = { danger: 'account' };
 
 const HINTS: Partial<Record<SectionKey, string>> = {
   security: 'Trusted networks and proxies are set on the master (VIBEM_TRUSTED_CIDRS / VIBEM_TRUSTED_PROXIES).',
@@ -53,7 +58,8 @@ export function useGlobalConfigExplain() {
 export function GlobalSettings() {
   const [params, setParams] = useSearchParams();
   const raw = params.get('section');
-  const section: SectionKey = NAV.some((n) => n.key === raw) ? (raw as SectionKey) : 'general';
+  const section: SectionKey =
+    raw && ALIASES[raw] ? ALIASES[raw] : NAV.some((n) => n.key === raw) ? (raw as SectionKey) : 'general';
   const doc = useGlobalConfigExplain();
   const editing = useConfigEditing(doc.data, (body, version) =>
     api.ops.patchConfig({ body: body as never }, { ifVersion: version }),
@@ -118,7 +124,7 @@ export function GlobalSettings() {
         ) : section === 'tokens' ? (
           <Tokens />
         ) : (
-          <DangerSwitches doc={doc.data} />
+          <SecuritySettings doc={doc.data} />
         )}
         <ConfigSaveBar editing={editing} />
       </div>
