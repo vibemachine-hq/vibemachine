@@ -76,6 +76,17 @@ describe('BrowserManager', () => {
     expect((await stat(join(data.path('browser-profiles'), P))).mode & 0o777).toBe(0o700);
   });
 
+  // Task 361 (security session 35): the DevTools forwarder listens unauthenticated on 0.0.0.0:9222 of the default
+  // bridge, so any run container of another project drives the browser; with the project cache mounted read-write
+  // it reads and writes that cache (downloads to /vibem/cache) — a browser needs neither the cache nor the account.
+  it.fails('does not mount the project cache read-write into a browser session (task 361)', async () => {
+    const runtime = new FakeRuntime().script({ hang: true });
+    const { m } = manager(runtime);
+    await m.open(spec({ persistent: true }));
+    const s = runtime.started[0]!;
+    expect(s.mounts?.filter((x) => !x.readonly && x.target !== '/vibem/profile')).toEqual([]);
+  });
+
   it('closes idle sessions; CDP traffic (touch) keeps them; close and exit forget them', async () => {
     const runtime = new FakeRuntime().script({ hang: true });
     const { m } = manager(runtime);
