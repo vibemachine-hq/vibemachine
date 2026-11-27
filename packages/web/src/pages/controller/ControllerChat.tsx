@@ -6,7 +6,7 @@
  * starts a fresh one that gets the summary.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ActivityEvent, Run } from '@vibem/shared';
+import type { ActivityEvent, Node, Run } from '@vibem/shared';
 import { RotateCcw, Send, Square } from 'lucide-react';
 import { useMemo, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
@@ -46,9 +46,12 @@ export interface ControllerChatProps {
   placeholder: string;
 }
 
-/** What the session's state means for the next message. */
-export function sessionHint(run: Run | null): string {
+/** What the session's state means for the next message; `nodeDown` = its node is not connected (task 430). */
+export function sessionHint(run: Run | null, nodeDown?: string | null): string {
   if (!run) return 'Your first message starts the session.';
+  if (nodeDown && (run.status === 'running' || run.status === 'idle')) {
+    return `Node ${nodeDown} is not connected — messages reach the session once it is back.`;
+  }
   switch (run.status) {
     case 'queued':
     case 'starting':
@@ -91,7 +94,20 @@ export function ControllerChat({
     refetchInterval: (q) => (q.state.data && ['queued', 'starting'].includes(q.state.data.status) ? 2000 : 30_000),
   });
   const run = session.data ?? null;
+  // The session's node (task 430): a running session on an unreachable node takes no message.
+  const sessionOpen = run?.status === 'running' || run?.status === 'idle';
+  const node = useQuery({
+    queryKey: ['nodes', 'detail', run?.node_id ?? ''],
+    queryFn: () => api.ops.getNode({ params: { id: run!.node_id! } }) as Promise<Node>,
+    enabled: Boolean(run?.node_id) && sessionOpen,
+    staleTime: 15_000,
+  });
+  const nodeDown = node.data?.status === 'unreachable' ? node.data.name : null;
   useEventListener((e) => {
+    if (e.type === 'node.status' && run?.node_id) {
+      void qc.invalidateQueries({ queryKey: ['nodes', 'detail', run.node_id] });
+      return;
+    }
     if (!e.type.startsWith('run.') || e.type === 'run.event') return;
     if (projectId && e.project_id !== projectId) return;
     void qc.invalidateQueries({ queryKey });
@@ -148,6 +164,7 @@ export function ControllerChat({
         {run ? (
           <>
             <StatusPill status={run.status} />
+            {nodeDown ? <Pill tone="red">node offline</Pill> : null}
             <span className="font-mono text-tx3">{`${run.provider} ${run.model}`}</span>
             {headerExtra?.(run)}
             {contextLimit && open ? (
@@ -165,7 +182,7 @@ export function ControllerChat({
             ? 'Fresh context — your next message starts a new session with a summary.'
             : closed
               ? 'This chat ended — what it committed merges like a run. Start a new chat to go on.'
-              : sessionHint(run)}
+              : sessionHint(run, nodeDown)}
         </span>
         {canRefresh ? (
           <Button
@@ -333,11 +350,6 @@ function ChatTranscript({ run }: { run: Run }) {
           error={snap.error ? errorMessage(snap.error) : null}
         />
       )}
-      {run.status === 'idle' ? (
-        <p className="px-2 pt-1 text-[12px] text-tx3">
-          <Pill tone="tx3">idle</Pill> The session sleeps; your next message resumes it with its history.
-        </p>
-      ) : null}
     </div>
   );
 }

@@ -8,7 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { InboxItem, InboxStatus, InboxType, Urgency } from '@vibem/shared';
 import { ArrowLeft, Check, MessageSquare, Send, SlidersHorizontal, X } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, clock } from '../ui/format.js';
@@ -712,7 +712,9 @@ function DetailCard({
     else setOption((cur) => (cur === key ? null : key));
   };
   const controllerPath = slug ? `/projects/${slug}/controller` : '/controller';
-  const error = [answer, resolve, discuss, message].find((m) => m.isError)?.error;
+  // Action errors show right under the buttons (on a phone the card bottom is below the fold, task 430).
+  const actionError = [answer, resolve, discuss].find((m) => m.isError)?.error;
+  const error = message.isError ? message.error : open || item.status === 'answered' ? null : actionError;
 
   return (
     <Card className="max-md:rounded-xl">
@@ -812,6 +814,7 @@ function DetailCard({
               <X size={14} aria-hidden /> Dismiss
             </button>
           </div>
+          {actionError ? <ActionError error={actionError} /> : null}
           <p className="text-[12px] text-tx3">
             {answerDestination(item, controllersMayApprove(danger.data, item.project_id))}{' '}
             <span className="md:hidden">Tap an option to answer right away.</span>
@@ -832,6 +835,7 @@ function DetailCard({
               Open the controller
             </Link>
           </div>
+          {actionError ? <ActionError error={actionError} /> : null}
         </Section>
       ) : null}
 
@@ -882,5 +886,18 @@ function DetailCard({
         </form>
       </Section>
     </Card>
+  );
+}
+
+/** An action's error next to its buttons, scrolled into view when it appears (task 430). */
+function ActionError({ error }: { error: unknown }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [error]);
+  return (
+    <p ref={ref} role="alert" className="text-[13px] break-words text-red">
+      {errorMessage(error)}
+    </p>
   );
 }

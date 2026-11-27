@@ -205,12 +205,15 @@ describe('items', () => {
       expect.objectContaining({ by: `controller:${project.id}`, text: 'Why not both?' }),
     ]);
     // A controller notes the request; the owner's also goes to the project controller (task 79), which cannot start
-    // here (no node): the request is still noted, the owner gets the reason.
+    // here (no node): the thread records the failure, not a request (task 430), and the owner gets the reason.
     const byCtl = await call('POST', `/inbox/${q.id}/discuss`, undefined, ctl);
     expect(byCtl.body).toEqual({ ok: true, run_id: null });
     const byOwner = await call('POST', `/inbox/${q.id}/discuss`);
     expect(byOwner.status).toBe(409);
-    expect(mdb.repos.events.list({ types: ['inbox.discuss'], limit: 5 })).toHaveLength(2);
+    expect(mdb.repos.events.list({ types: ['inbox.discuss'], limit: 5 })).toHaveLength(1);
+    const thread = mdb.repos.inbox.get(q.id)!.thread.map((m) => `${m.by}: ${m.text}`);
+    expect(thread.slice(1, 2)).toEqual([`controller:${project.id}: Discussion requested with the project controller.`]);
+    expect(thread[2]).toMatch(/^owner: Discussion request failed: /);
     expect((await call('POST', `/inbox/${q.id}/answer`, { option: 'zzz' })).status).toBe(400);
     expect((await call('POST', `/inbox/${q.id}/answer`, { option: 'a' }, owner, { 'if-match': '"99"' })).status).toBe(
       409,

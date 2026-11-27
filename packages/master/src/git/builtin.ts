@@ -125,6 +125,11 @@ export class BuiltinGitProvider implements GitProvider {
     return join(this.reposDir, `${name}.git`);
   }
 
+  /** `<master>/git/` — what `check()` reports, also for the providers list (task 430). */
+  get url(): string {
+    return `${this.opts.baseUrl}/git/`;
+  }
+
   cloneUrl(name: string): string {
     return `${this.opts.baseUrl.replace(/\/+$/, '')}/git/${name}.git`;
   }
@@ -133,7 +138,7 @@ export class BuiltinGitProvider implements GitProvider {
     try {
       const version = (await git(['--version'])).trim().replace(/^git version /, '');
       await mkdir(this.reposDir, { recursive: true });
-      return { kind: 'builtin', ok: true, url: `${this.opts.baseUrl}/git/`, owner: BUILTIN_OWNER, version };
+      return { kind: 'builtin', ok: true, url: this.url, owner: BUILTIN_OWNER, version };
     } catch (err) {
       return { kind: 'builtin', ok: false, error: err instanceof Error ? err.message : String(err) };
     }

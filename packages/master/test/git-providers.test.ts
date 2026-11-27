@@ -65,6 +65,10 @@ describe('GitProviderService (task 411)', () => {
       ['builtin', 'builtin', true, true],
     ]);
     expect(db.repos.projects.get(old.id)?.git_provider).toBe('builtin');
+    // A provider that knows its URL without a check (the built-in one) lists it (task 430).
+    Object.defineProperty(builtin, 'url', { value: 'http://master:3100/git/' });
+    expect(providers.list().find((p) => p.name === 'builtin')?.url).toBe('http://master:3100/git/');
+    expect(providers.list().find((p) => p.name === 'none')?.url).toBeNull();
     // A restart with another env keeps the stored default (the env only seeds it).
     setup({ ...ENV, gitProvider: 'none' });
     expect(providers.defaultName()).toBe('builtin');

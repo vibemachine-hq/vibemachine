@@ -135,7 +135,7 @@ function fixedEntry(git: GitProvider): GitProviderEntry {
     name: git.name,
     version: 1,
     kind,
-    url: null,
+    url: git.url ?? null,
     owner: null,
     token_secret: null,
     is_default: true,

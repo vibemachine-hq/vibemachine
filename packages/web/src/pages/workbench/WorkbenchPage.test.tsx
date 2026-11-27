@@ -70,7 +70,7 @@ describe('workbench files (task 168)', () => {
     expect(html).toContain('role="tree"');
     expect(html).toContain('>README.md<');
     expect(html).toContain('abcdef01');
-    expect(html).not.toContain('coming in');
+    expect(html).not.toContain('coming soon');
   });
 
   it('code with line numbers and highlighting', () => {
@@ -195,6 +195,6 @@ describe('workbench files (task 168)', () => {
   });
 
   it('other workbench tabs say which task builds them', () => {
-    expect(render('/projects/shop/workbench/terminal')).toContain('coming in M5)');
+    expect(render('/projects/shop/workbench/terminal')).toContain('(coming soon)');
   });
 });

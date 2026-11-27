@@ -773,6 +773,15 @@ describe('interactive sessions (task 360)', () => {
     expect(third.body.id).not.toBe(fresh.body.id);
     expect(t.db.repos.runs.get(fresh.body.id)).toMatchObject({ status: 'stopped' });
     expect(t.db.repos.runs.get(fresh.body.id)!.reason).toContain('automatic: ~900 context tokens ≥ 800');
+
+    // An idle session without a provider session cannot be resumed: the message starts a fresh one (task 430).
+    await until(() => t.db.repos.runs.get(third.body.id)!.status === 'idle');
+    t.db.repos.runs.update(third.body.id, { session_ref: null } as never);
+    t.runtime.script({ hang: true, output: [init('R4'), result('new session')], echo });
+    const fourth = await t.call('POST', '/projects/demo/controller', { text: 'Still there?' });
+    expect(fourth.status, JSON.stringify(fourth.body)).toBe(200);
+    expect(fourth.body.id).not.toBe(third.body.id);
+    expect(t.db.repos.runs.get(third.body.id)!.reason).toContain('could not be resumed');
   }, 30_000);
 
   it('the global controller (task 77): internal project, controller:global scope, global tool set and harness', async () => {

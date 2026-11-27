@@ -395,7 +395,7 @@ describe('global settings (task 326)', () => {
     const skills = render('/settings?section=skills');
     expect(skills).not.toContain('coming in M5)');
     expect(skills).toContain('New skill');
-    expect(render('/settings?section=updates')).toContain('coming in M8)');
+    expect(render('/settings?section=updates')).toContain('(coming soon)');
   });
 
   it('secrets: names and scopes only, a write-only value field (table + dialog, task 386)', () => {
@@ -451,7 +451,7 @@ describe('global settings (task 326)', () => {
     expect(html).toMatch(/aria-checked="false"[^>]*aria-label="Enable linear"/);
     expect(html).toContain('Add server');
     expect(html).toContain('Check all');
-    expect(html).not.toContain('coming in');
+    expect(html).not.toContain('coming soon');
   });
 
   it('API tokens: owner and controller tokens, system tokens hidden', () => {

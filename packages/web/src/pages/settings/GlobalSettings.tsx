@@ -85,13 +85,9 @@ const ALIASES: Record<string, SectionKey> = {
   other: 'advanced',
 };
 
-/** Sections of later milestones: a placeholder naming the task. */
-const LATER: Partial<Record<SectionKey, { what: string; milestone: string; tasks: string }>> = {
-  updates: {
-    what: 'Self-update of the master and nodes, backups and restore',
-    milestone: 'M8',
-    tasks: 'tasks 101, 141',
-  },
+/** Sections that are not built yet: a 'Coming soon' placeholder (no roadmap jargon in the UI, task 430). */
+const LATER: Partial<Record<SectionKey, { what: string }>> = {
+  updates: { what: 'Self-update of the master and nodes, backups and restore' },
 };
 
 export function useGlobalConfigExplain() {
@@ -107,7 +103,7 @@ const NEEDS_CONFIG: readonly SectionKey[] = ['general', 'tools', 'notifications'
 export function GlobalSettings() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  // `?section=` is canonical; a path deep link (`/settings/secrets`) works too (task 416).
+  // `/settings/<section>` (task 430); `?section=` links work too (task 416).
   const splat = useParams()['*']?.split('/')[0] || null;
   const raw = params.get('section') ?? splat;
   const section: SectionKey =
@@ -119,12 +115,12 @@ export function GlobalSettings() {
   const rows = rowsOf(doc.data);
   const overrides = rows.filter((r) => r.source === 'global').length;
   const go = (k: SectionKey) => {
+    // The section lives in the path (`/settings/git`) and is pushed, so Back returns to the previous section
+    // (task 430); `?section=` links keep working but are dropped here so path and section never disagree.
     const next = new URLSearchParams(params);
-    if (k === 'general') next.delete('section');
-    else next.set('section', k);
-    // Always back to /settings so the path and the section never disagree.
+    next.delete('section');
     const search = next.toString();
-    void navigate({ pathname: '/settings', search: search ? `?${search}` : '' }, { replace: true });
+    void navigate({ pathname: k === 'general' ? '/settings' : `/settings/${k}`, search: search ? `?${search}` : '' });
   };
   const later = LATER[section];
   // The page header carries the section's primary action (task 386).
@@ -156,7 +152,7 @@ export function GlobalSettings() {
                 {overrides}
               </span>
             ) : LATER[n.key] ? (
-              <span className="text-[11px] text-tx3">{LATER[n.key]!.milestone}</span>
+              <span className="text-[11px] text-tx3">soon</span>
             ) : undefined,
         }))}
       />
@@ -201,7 +197,7 @@ export function GlobalSettings() {
           <Card>
             <CardHeader title={SETTINGS_NAV.find((n) => n.key === section)!.label} />
             <p className="px-4 py-3 text-[13px] text-tx2">
-              {later.what} <span className="text-tx3">{`(coming in ${later.milestone})`}</span>
+              {later.what} <span className="text-tx3">(coming soon)</span>
             </p>
           </Card>
         ) : (

@@ -125,7 +125,7 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('Secrets of this project');
     expect(html).toContain('SHOP_STRIPE_KEY');
     expect(html).not.toContain('OTHER_TOKEN');
-    expect(html).not.toContain('coming in');
+    expect(html).not.toContain('coming soon');
   });
 
   it('MCP: server × mode switch matrix with provenance and context cost per mode (task 138)', () => {
@@ -139,12 +139,12 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('1 unchecked');
     expect(html).toContain('1 failing');
     expect(html).toContain('>Reset</button>'); // dev is a project override
-    expect(html).not.toContain('coming in');
+    expect(html).not.toContain('coming soon');
   });
 
   it('General: project facts, the override list and the sub-nav with override counts', () => {
     const html = render('/projects/shop/settings');
-    expect(html).not.toContain('coming in');
+    expect(html).not.toContain('coming soon');
     expect(html).toContain('aria-label="Settings sections"');
     expect(html).toContain('Modes &amp; models');
     expect(html).toContain('Danger zone');
@@ -225,6 +225,6 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('aria-label="Prompt builder versions"');
     expect(html).toContain('>v2</span>');
     expect(html).not.toContain('Save new version'); // the save bar shows only with pending changes
-    expect(html).not.toContain('coming in');
+    expect(html).not.toContain('coming soon');
   });
 });

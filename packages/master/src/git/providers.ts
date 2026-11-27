@@ -134,7 +134,7 @@ export class GitProviderService implements ProjectGit {
       name: row.name,
       version: row.version,
       kind: row.kind,
-      url: row.url,
+      url: row.url ?? git?.url ?? null,
       owner: row.owner,
       token_secret: row.token_secret,
       is_default: row.is_default,

@@ -29,7 +29,7 @@ const MATRIX_PREFIXES = ['mcp', 'prompt_builder', 'skills'];
 export const projectConfigKey = (projectId: string) => ['config', 'project', projectId] as const;
 
 /** Sections still to be built (none right now; Secrets came with task 373). */
-const PLACEHOLDERS: readonly { key: string; label: string; task: number; ms: string; what: string }[] = [];
+const PLACEHOLDERS: readonly { key: string; label: string; what: string }[] = [];
 
 type SectionKey = 'general' | (typeof PROJECT_CONFIG_SECTIONS)[number]['key'] | 'mcp' | 'skills' | 'secrets' | 'danger';
 
@@ -68,7 +68,7 @@ export function ProjectSettings({ project }: { project: Project }) {
     const next = new URLSearchParams(params);
     if (k === 'general') next.delete('section');
     else next.set('section', k);
-    setParams(next, { replace: true });
+    setParams(next); // pushed, so Back returns to the previous section (task 430)
   };
   const rows = rowsOf(doc.data);
   const counts = new Map<string, number>();
@@ -126,8 +126,7 @@ export function ProjectSettings({ project }: { project: Project }) {
           <Secrets project={project} />
         ) : placeholder ? (
           <EmptyState title={placeholder.label}>
-            {placeholder.what}{' '}
-            <span className="text-tx3">{`(coming in ${placeholder.ms}, task ${placeholder.task})`}</span>
+            {placeholder.what} <span className="text-tx3">(coming soon)</span>
           </EmptyState>
         ) : section === 'danger' ? (
           <DangerZone project={project} doc={doc.data} />

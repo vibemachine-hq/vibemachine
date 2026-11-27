@@ -176,6 +176,8 @@ export class GitProviderError extends Error {
 
 export interface GitProvider extends Extension<GitProviderCapabilities> {
   readonly name: GitProviderKind;
+  /** Base URL when the provider knows it without a check (the built-in provider: `<master>/git/`). */
+  readonly url?: string;
   /** Reachability + credentials check (never throws). */
   check(): Promise<GitProviderStatus>;
   /** Creates a repo under the provider owner; `exists` error when the name is taken. */

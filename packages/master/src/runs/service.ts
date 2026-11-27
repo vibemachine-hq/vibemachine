@@ -481,7 +481,9 @@ export class RunService {
       await dispatcher.input(run, text);
     } else if (run.status === 'idle') {
       if (!run.session_ref) {
-        throw HttpError.conflict(`run ${run.id} has no provider session to resume`, { reason: 'no_session' });
+        throw HttpError.conflict("this session can't be resumed (the provider recorded no session); start a new one", {
+          reason: 'no_session',
+        });
       }
       this.opts.repos.runs.update(run.id, { status: 'starting', reason: null });
       try {
@@ -538,6 +540,11 @@ export class RunService {
       const used = sessionContextTokens(current);
       if (used >= limit) {
         await this.refreshSession(current, 'system', `automatic: ~${used} context tokens ≥ ${limit}`);
+        current = null;
+      } else if (!current.session_ref) {
+        // Nothing to resume (the provider never reported a session): carry on in a fresh session with a summary
+        // instead of refusing the message (task 430).
+        await this.refreshSession(current, 'system', 'the idle session could not be resumed');
         current = null;
       }
     }

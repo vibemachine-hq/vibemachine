@@ -420,7 +420,7 @@ function ProviderCard() {
                   <span
                     title={`${c.hint}${on ? (p.ok ? '' : ' (supported, but the provider is unreachable)') : ' (not with this provider)'}`}
                     className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[12px] ${
-                      on ? 'border-bd text-tx' : 'border-dashed border-bd text-tx3'
+                      live ? 'border-bd text-tx' : on ? 'border-bd text-tx3' : 'border-dashed border-bd text-tx3'
                     }`}
                   >
                     {on ? (

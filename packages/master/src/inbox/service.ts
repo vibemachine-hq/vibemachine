@@ -509,13 +509,31 @@ export class InboxService {
    */
   async discuss(item: InboxItem, actor: string): Promise<{ run_id: string | null }> {
     const target = item.project_id ? 'the project controller' : 'the global controller';
-    this.atomic(() => {
-      const msg = { by: actor, text: `Discussion requested with ${target}.`, at: this.iso() };
-      const updated = this.repos.inbox.update(item.id, { thread: [...item.thread, msg] }) ?? item;
-      this.publish('inbox.discuss', updated, actor, `discuss: ${item.title}`, { id: item.id });
-    });
-    if (actor !== 'owner' || !this.opts.discussWith) return { run_id: null };
-    const { run_id } = await this.opts.discussWith(item, discussMessage(item), actor);
+    const record = (text: string, announce: boolean) =>
+      this.atomic(() => {
+        const msg = { by: actor, text, at: this.iso() };
+        const updated = this.repos.inbox.update(item.id, { thread: [...item.thread, msg] }) ?? item;
+        if (announce) this.publish('inbox.discuss', updated, actor, `discuss: ${item.title}`, { id: item.id });
+        else
+          this.publish('inbox.message', updated, actor, `${item.title}: ${text.slice(0, 200)}`, {
+            id: item.id,
+            message: msg,
+          });
+      });
+    if (actor !== 'owner' || !this.opts.discussWith) {
+      record(`Discussion requested with ${target}.`, true);
+      return { run_id: null };
+    }
+    // Recorded only once the controller got it; a refusal is recorded as such (task 430).
+    let run_id: string | null;
+    try {
+      ({ run_id } = await this.opts.discussWith(item, discussMessage(item), actor));
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      record(`Discussion request failed: ${why.slice(0, 300)}`, false);
+      throw err;
+    }
+    record(`Discussion requested with ${target}.`, true);
     return { run_id };
   }
 
@@ -552,7 +570,9 @@ export function discussMessage(item: InboxItem): string {
     for (const o of item.options)
       lines.push(`- ${o.key}: ${o.label}${o.key === item.default_option ? ' (default)' : ''}`);
   }
-  const thread = item.thread.filter((m) => !m.text.startsWith('Discussion requested with'));
+  const thread = item.thread.filter(
+    (m) => !m.text.startsWith('Discussion requested with') && !m.text.startsWith('Discussion request failed'),
+  );
   if (thread.length) {
     lines.push('', 'Thread so far:');
     for (const m of thread.slice(-10)) lines.push(`- ${m.by}: ${m.text.replace(/\s+/g, ' ').slice(0, 500)}`);

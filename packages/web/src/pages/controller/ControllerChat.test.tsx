@@ -19,6 +19,11 @@ describe('controller chat (task 406)', () => {
     expect(sessionHint(run({ status: 'running' }))).toMatch(/straight into the session/);
     expect(sessionHint(run({ status: 'idle' }))).toMatch(/resumes on your next message/);
     expect(sessionHint(run({ status: 'stopped' }))).toMatch(/starts a new one/);
+    // Its node is unreachable (task 430): say so instead of promising delivery.
+    expect(sessionHint(run({ status: 'running' }), 'pi')).toBe(
+      'Node pi is not connected — messages reach the session once it is back.',
+    );
+    expect(sessionHint(run({ status: 'stopped' }), 'pi')).toMatch(/starts a new one/);
   });
 
   it("places the owner's messages before the replies that came after them", () => {

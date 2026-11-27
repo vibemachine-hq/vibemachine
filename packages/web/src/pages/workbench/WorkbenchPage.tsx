@@ -38,7 +38,7 @@ export function WorkbenchPage({ project, sub }: { project: Project; sub: string 
         <BrowserPane project={project} />
       ) : (
         <EmptyState title={tab.label}>
-          {tab.what} <span className="text-tx3">(coming in M5)</span>
+          {tab.what} <span className="text-tx3">(coming soon)</span>
         </EmptyState>
       )}
     </div>
