@@ -217,7 +217,9 @@ function SidebarProjects({ pathname }: { pathname: string }) {
     queryFn: async () => (await api.ops.listRuns({ query: { status: 'running', limit: 50 } as never })).items as Run[],
     refetchInterval: 30_000,
   });
-  const list = sidebarProjects(projects.data ?? [], runs.data ?? []);
+  // Both answers first: a meta flipping from `idle` to the run's mode would move things (task 369's zero shift).
+  if (!projects.data || !runs.data) return null;
+  const list = sidebarProjects(projects.data, runs.data);
   if (list.length === 0) return null;
   return (
     <>
@@ -244,7 +246,7 @@ function SidebarProjects({ pathname }: { pathname: string }) {
                 aria-label={p.dot === 'green' ? 'run active' : p.meta}
               />
               <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              <span className="shrink-0 font-mono text-[11px] text-tx3">{p.meta}</span>
+              <span className="w-11 shrink-0 truncate text-right font-mono text-[11px] text-tx3">{p.meta}</span>
             </Link>
           </li>
         );
