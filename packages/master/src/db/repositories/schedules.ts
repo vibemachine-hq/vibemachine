@@ -1,6 +1,5 @@
 /** SPEC §4.11 `schedules` and `mcp_catalog`. */
 import type {
-  JsonObject,
   McpInstall,
   McpServer,
   McpTransport,
