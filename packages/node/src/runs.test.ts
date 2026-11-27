@@ -1026,3 +1026,69 @@ describe('automation scripts (task 356)', () => {
     expect(tail.truncated).toBe(true);
   });
 });
+
+describe('RunExecutor cleanup (task 403)', () => {
+  it('stops the container when its output stream fails, and releases a workspace whose checkout failed', async () => {
+    const stopped: string[] = [];
+    const released: string[] = [];
+    const broken = {
+      ...runtime,
+      capabilities: runtime.capabilities,
+      start: async () => ({
+        id: 'c1',
+        output: async function* () {
+          yield '{}';
+          throw new Error('stream broke');
+        },
+        wait: () => new Promise<never>(() => undefined),
+        stop: async () => {
+          stopped.push('c1');
+          return { exitCode: null, killed: true };
+        },
+      }),
+    } as unknown as RunExecutorOptions['runtime'];
+    const mk = (prepare: RunExecutorOptions['workspace']['prepare']) => {
+      const ex = new RunExecutor({
+        runtime: broken,
+        workspace: {
+          prepare,
+          release: (_slug, id) => {
+            released.push(id);
+            return Promise.resolve();
+          },
+        },
+        dataDir: data,
+        locks,
+        adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
+        image: 'vibemachine-run:dev',
+        masterUrl: 'http://master:3100',
+        stopGraceMs: 10,
+      });
+      ex.attach(channel);
+      return ex;
+    };
+    const ok = mk((input) =>
+      Promise.resolve({
+        sessionId: input.sessionId,
+        dir: '/w',
+        metaDir: '/m',
+        mounts: [],
+        user: '1000:1000',
+        repos: [],
+        env: {},
+      }),
+    );
+    await ok.start(run());
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()).toMatchObject({ outcome: 'failed', reason: 'stream broke' });
+    expect(stopped).toEqual(['c1']);
+    expect(released).toEqual([RUN]);
+
+    reports.length = 0;
+    const failing = mk(() => Promise.reject(new Error('git fetch failed')));
+    await failing.start(run({ id: '01M8A0000000000000000000R3' }));
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()).toMatchObject({ outcome: 'failed', reason: 'git fetch failed' });
+    expect(released).toEqual([RUN, '01M8A0000000000000000000R3']);
+  });
+});

@@ -573,6 +573,7 @@ export class RunExecutor {
     let prompt = run.prompt;
     let contextSections: WorktreeContextSection[] | undefined;
     let browser: BrowserAttachment | null | undefined;
+    let exited = false;
     try {
       // A resumed interactive run (task 360): its transcript continues after what the master stores.
       if (run.transcript_after) await channel.continueTranscript?.(run.id, run.transcript_after);
@@ -819,6 +820,7 @@ export class RunExecutor {
         }
       }
       const ended = await handle.wait();
+      exited = true;
       exit = outcomeOf(ended, tally, entry.stopReason);
       if (entry.interactive?.wentIdle && !entry.stopReason && exit.outcome !== 'limited') {
         exit = { ...exit, outcome: 'idle', reason: `idle for ${run.interactive!.idle_minutes} min` };
@@ -835,10 +837,15 @@ export class RunExecutor {
       if (entry.timer) clearTimeout(entry.timer);
       if (entry.input?.quiet) clearTimeout(entry.input.quiet);
       if (entry.interactive?.idle) clearTimeout(entry.interactive.idle);
+      // A failed output stream or wait must not leave the container running on a released workspace (task 403).
+      if (entry.handle && !exited) {
+        await entry.handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+      }
       lease?.release();
       browser?.release();
       // An idle interactive session keeps its session dir: the resume continues in the same worktree (task 359).
-      if (ws && this.opts.workspace.release && exit.outcome !== 'idle') {
+      // Released also after a checkout that failed half-way (session dir, SSH key dir; task 403).
+      if (this.opts.workspace.release && exit.outcome !== 'idle') {
         await this.opts.workspace
           .release(run.project_slug, run.id, run.repos)
           .catch((err: Error) => this.opts.log?.(`run ${run.id}: releasing the workspace failed: ${err.message}`));
