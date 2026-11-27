@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -272,6 +272,19 @@ describe('vibem CLI bundle for sessions (task 302)', () => {
     expect(s.env.VIBEM_CLI_BUNDLE).toBe(hash);
     const out = execFileSync(join(data.path('cli'), hash!, 'vibem'), ['summary', 'x']).toString();
     expect(out.trim()).toBe('cli v1 summary x');
+    // A bundle without vibem-mcp (older builds) has no server link: sessions keep the image's.
+    expect(await lstat(join(data.path('cli'), hash!, 'vibem-mcp')).catch(() => null)).toBeNull();
+  });
+
+  it('ships vibem-mcp with the bundle so runs get the server of this master (task 350)', async () => {
+    const src = await bundle(join(tmp, 'm1'), 'cli v1');
+    await writeFile(join(src, 'vibem-mcp.mjs'), "#!/usr/bin/env node\nconsole.log('mcp v1');\n");
+    const plain = await data.installCli(await bundle(join(tmp, 'm0'), 'cli v1'));
+    const hash = await data.installCli(src);
+    expect(hash).not.toBe(plain); // the server is part of the bundle's identity
+    const out = execFileSync(join(data.path('cli'), hash!, 'vibem-mcp')).toString();
+    expect(out.trim()).toBe('mcp v1');
+    expect((await stat(join(data.path('cli'), hash!, 'vibem-mcp.mjs'))).mode & 0o777).toBe(0o755);
   });
 
   it('a new bundle replaces the session CLI; only the newest 3 are kept; a missing source keeps the image CLI', async () => {

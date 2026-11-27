@@ -8,7 +8,7 @@
  * <data>/accounts/<id>/claude|codex provider credentials of one account (0700), owned by VibeMachine
  * <data>/config/ skills/ mcp/       shared defaults, delivered skills, rendered MCP bundles (read-only in sessions)
  * <data>/cache/                     package caches (read-write)
- * <data>/cli/<hash>/                the node's own vibem CLI bundle (read-only at /vibem/cli, first on PATH; task 302)
+ * <data>/cli/<hash>/                the node's own vibem CLI bundle + vibem-mcp (read-only at /vibem/cli, first on PATH; tasks 302, 350)
  * <data>/nix/                       Nix store + package profiles (read-only at /nix in sessions; SPEC §17.32, nix.ts)
  * <data>/locks/<account>.lock       single-writer lock of an account
  * ```
@@ -35,6 +35,7 @@ import {
   stat,
   symlink,
   utimes,
+  writeFile,
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
@@ -151,7 +152,7 @@ export interface SessionData {
 }
 
 /**
- * Directory with the node's own vibem CLI bundle (`vibem.mjs` + `main.mjs`, task 302): `$VIBEM_CLI_BUNDLE`, else the
+ * Directory with the node's own vibem CLI bundle (`vibem.mjs` + `main.mjs`, task 302; `vibem-mcp.mjs`, task 350): `$VIBEM_CLI_BUNDLE`, else the
  * workspace build next to this package (`packages/cli/dist/bundle`) when it exists.
  */
 export function cliBundleSource(env: Readonly<Record<string, string | undefined>> = process.env): string | undefined {
@@ -241,7 +242,14 @@ export class NodeDataDir {
     const main = await readFile(join(source, 'main.mjs')).catch(() => null);
     const bin = await readFile(join(source, 'vibem.mjs')).catch(() => null);
     if (!main || !bin) return undefined;
-    const hash = createHash('sha256').update(bin).update(main).digest('hex').slice(0, 16);
+    // The stdio MCP server (task 350): a separate bundle, so sessions run the server matching this master too.
+    const mcp = await readFile(join(source, 'vibem-mcp.mjs')).catch(() => null);
+    const hash = createHash('sha256')
+      .update(bin)
+      .update(main)
+      .update(mcp ?? '')
+      .digest('hex')
+      .slice(0, 16);
     const root = this.path('cli');
     await mkdir(root, { recursive: true });
     const dir = join(root, hash);
@@ -255,6 +263,11 @@ export class NodeDataDir {
       await chmod(join(tmp, 'vibem.mjs'), 0o755);
       await chmod(tmp, 0o755);
       await symlink('vibem.mjs', join(tmp, 'vibem'));
+      if (mcp) {
+        await writeFile(join(tmp, 'vibem-mcp.mjs'), mcp, { mode: 0o755 });
+        await chmod(join(tmp, 'vibem-mcp.mjs'), 0o755);
+        await symlink('vibem-mcp.mjs', join(tmp, 'vibem-mcp'));
+      }
       await rm(dir, { recursive: true, force: true });
       await rename(tmp, dir);
     }
