@@ -267,7 +267,7 @@ describe('master-level tool preinstall list (task 266)', () => {
     expect(info.status).toBe(200);
     expect(info.body.tools).toContainEqual(expect.objectContaining({ name: 'playwright', recommended: true }));
     expect(info.body.default_tools).toEqual(expect.arrayContaining(['claude', 'codex', 'playwright']));
-    expect(typeof info.body.git.provider).toBe('string');
+    expect(info.body).toMatchObject({ git: { provider: expect.any(String) } });
     const bad = await call(
       'POST',
       '/auth/setup',

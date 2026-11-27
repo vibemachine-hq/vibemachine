@@ -171,6 +171,13 @@ test('screen accounts: logins per node and the device-login dialog (task 380)', 
   const w = watch(page);
   const accounts = (await api<{ items: (Item & { name: string })[] }>(page, '/accounts')).items;
   const codex = accounts.find((a) => a.name === 'codex-pi')!;
+  // The seeded node's heartbeat goes stale during a long suite (the master then marks it offline, which disables
+  // logins there); this test is about the dialog, so the node list reports it ready.
+  await page.route('**/api/v1/nodes?*', async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: { status: string }[] };
+    await r.fulfill({ response: res, json: { ...body, items: body.items.map((n) => ({ ...n, status: 'ready' })) } });
+  });
   await page.goto(`${base()}/accounts?view=logins`);
   await settle(page);
   await expect(page.getByText('one credential, valid on every node').filter({ visible: true })).toBeVisible();
