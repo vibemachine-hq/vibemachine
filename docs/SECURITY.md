@@ -473,6 +473,19 @@ session). Ordered by priority.
   again on the node, written only inside the run container). A project controller may override the built-in
   `vibem-protocol` skill for its own project — equivalent to editing the project's prompts, which controllers may do
   (decision 61). Verified in security session 40.
+- **G23 Controller provider-remote pre-check is http(s)-only (low, task 455).** Task 426 normalises every http(s)
+  spelling of a provider-hosted repo (verified in security session 45: case, `//`, dot segments, `[::1]`, `127.0.0.2`,
+  `2130706433`, `0x7f000001`, `0.0.0.0`, `127.1`, `localhost.`, `sub.localhost`, query, `%2D`, fragment → 403), but
+  `ssh://git@<provider host>/<other project repo>` is linked for a controller (201, `provider_access` false). Today SSH
+  remotes authenticate only with the project's own deploy key, so the other repo should refuse it.
+- **Destructive controller calls (task 147, accepted).** Verified in security session 45: 409 `confirmation_required`
+  raises one owner-only `confirm` item per call (repeats reuse it); controllers get 403 answering it and 400 creating a
+  `confirm` item; the approval is bound to the controller, the operation and the exact params (another repo, another
+  controller, the project id instead of the slug → 409 `confirmation_invalid`), single use, audited in Activity.
+- **Delete project (task 452, accepted).** Owner-only (controllers 403 on plan/delete/restore/purge); a trashed project
+  is frozen (409 `project_deleted` for owner and controller writes); slugs are not reused while a project is in the
+  trash (a new "Shop" becomes `shop-2`); external remotes and kept repos survive the purge. Leftover node data after a
+  purge without a connected node → task 454 (hygiene, not access).
 
 ## 8. Maintenance
 
