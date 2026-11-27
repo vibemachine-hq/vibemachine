@@ -116,7 +116,7 @@ export function ProjectPage() {
         )
       ) : (
         <EmptyState title={tab.label}>
-          {tab.what} <span className="text-tx3">{`(coming with task ${tab.task})`}</span>
+          {tab.what} <span className="text-tx3">{`(coming in M5, task ${tab.task})`}</span>
         </EmptyState>
       )}
     </div>

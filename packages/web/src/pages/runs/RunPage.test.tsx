@@ -113,7 +113,7 @@ describe('run view (tasks 65, 66)', () => {
 
   it('the Runs tab lists runs with links, filters and Load more', () => {
     const html = render('/projects/shop/runs');
-    expect(html).not.toContain('coming with task 66');
+    expect(html).not.toContain('coming in');
     expect(html).toContain(`href="/projects/shop/runs/${R}"`);
     expect(html).toContain(`href="/projects/shop/runs/${ended.id}"`);
     expect(html).toContain('run 00abcdef');

@@ -6,7 +6,7 @@
  * sessions and the Danger zone, task 370).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ApiToken, ApiTokenCreated, ConfigDocument, Secret } from '@vibem/shared';
+import type { ApiToken, ApiTokenCreated, ConfigDocument, Project, Secret } from '@vibem/shared';
 import { Copy, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router';
@@ -157,7 +157,11 @@ const DEDICATED_PREFIXES = ['mcp', 'prompt_builder'] as const;
 /** System secrets managed elsewhere (project deploy keys, `vibem git key`); read-only here (task 345). */
 const DEPLOY_KEY_PREFIX = 'VIBEM_DEPLOY_KEY_';
 
-function Secrets() {
+/**
+ * Vault secrets: every secret (global Settings), or with `project` only the secrets scoped to that project — new and
+ * replaced secrets are then scoped to it, keeping their other projects (Project Settings › Secrets, task 373).
+ */
+export function Secrets({ project }: { project?: Pick<Project, 'id' | 'slug'> } = {}) {
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: SECRETS_KEY,
@@ -171,10 +175,13 @@ function Secrets() {
   const [removing, setRemoving] = useState<string | null>(null);
   const put = useMutation({
     mutationFn: () => {
-      const project_ids = scope
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
+      const existing = (q.data ?? []).find((s) => s.name === name);
+      const project_ids = project
+        ? [...new Set([...(existing?.project_ids ?? []), project.id])]
+        : scope
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
       return api.ops.putSecret({ body: { name, value, ...(project_ids.length ? { project_ids } : {}) } });
     },
     onSuccess: () => {
@@ -194,6 +201,7 @@ function Secrets() {
   const reserved = name.toUpperCase().startsWith(DEPLOY_KEY_PREFIX);
   const validName = SECRET_NAME.test(name) && !reserved;
   const exists = (q.data ?? []).some((s) => s.name === name);
+  const list = project ? (q.data ?? []).filter((s) => s.project_ids.includes(project.id)) : q.data;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (validName && value) put.mutate();
@@ -201,18 +209,23 @@ function Secrets() {
   return (
     <div className="flex flex-col gap-3">
       <Card>
-        <CardHeader title="Secrets" right={<span className="font-mono">{q.data?.length ?? ''}</span>} />
+        <CardHeader
+          title={project ? 'Secrets of this project' : 'Secrets'}
+          right={<span className="font-mono">{list?.length ?? ''}</span>}
+        />
         {q.error ? (
           <p className="px-4 py-3 text-[13px] text-red">{errorMessage(q.error)}</p>
-        ) : !q.data ? (
+        ) : !list ? (
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
-        ) : q.data.length === 0 ? (
+        ) : list.length === 0 ? (
           <p className="px-4 py-3 text-[13px] text-tx3">
-            No secrets yet. Secrets you add here are encrypted; repos, accounts and MCP servers refer to them by name.
+            {project
+              ? 'No secrets scoped to this project. Secrets set here become environment variables of its runs.'
+              : 'No secrets yet. Secrets you add here are encrypted; repos, accounts and MCP servers refer to them by name.'}
           </p>
         ) : (
           <ul className="divide-y divide-bd">
-            {q.data.map((s) => (
+            {list.map((s) => (
               <li key={s.name} className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-2">
                 <span className="min-w-0 flex-1 truncate font-mono text-[13px]">{s.name}</span>
                 {s.name.startsWith(DEPLOY_KEY_PREFIX) ? (
@@ -271,7 +284,7 @@ function Secrets() {
               autoComplete="new-password"
             />
           </label>
-          <label className="col-span-2 flex flex-col gap-1 max-md:col-span-1">
+          <label className={`col-span-2 flex flex-col gap-1 max-md:col-span-1 ${project ? 'hidden' : ''}`}>
             <span className="text-[12px] text-tx3">
               Projects (slugs, comma-separated) — scoped secrets become run env of those projects; empty = usable as a
               credential by name only

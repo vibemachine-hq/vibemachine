@@ -74,7 +74,7 @@ describe('repos tab (task 339)', () => {
 
   it('cards with role, remote, branches, credential, read-only and mirrors', () => {
     const html = render('/projects/shop/repos');
-    expect(html).not.toContain('coming with task 339');
+    expect(html).not.toContain('coming in');
     expect(html).toContain('>workspace</span>');
     expect(html).toContain('>reference</span>');
     expect(html).toContain('read-only');

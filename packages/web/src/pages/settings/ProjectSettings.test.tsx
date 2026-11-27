@@ -4,6 +4,7 @@ import type { ConfigDocument, Project } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { SECRETS_KEY } from './GlobalSettings.js';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { MCP_KEY, projectMcpKey } from '../mcp/model.js';
 import { packagesKey } from '../packages/model.js';
@@ -113,6 +114,20 @@ describe('project settings (task 70)', () => {
     expect(html).not.toContain('Collect garbage'); // cluster-wide actions live on the shared page
   });
 
+  it('Secrets: only the secrets scoped to this project, set form without a project field (task 373)', () => {
+    const at = '2026-11-27T10:00:00.000Z';
+    const html = render('/projects/shop/settings?section=secrets', (c) => {
+      c.setQueryData(SECRETS_KEY, [
+        { name: 'SHOP_STRIPE_KEY', project_ids: [P], created_at: at, updated_at: at },
+        { name: 'OTHER_TOKEN', project_ids: ['01JPROJ0000000000000000OTHER'], created_at: at, updated_at: at },
+      ]);
+    });
+    expect(html).toContain('Secrets of this project');
+    expect(html).toContain('SHOP_STRIPE_KEY');
+    expect(html).not.toContain('OTHER_TOKEN');
+    expect(html).not.toContain('coming in');
+  });
+
   it('MCP: server × mode switch matrix with provenance and context cost per mode (task 138)', () => {
     const html = render('/projects/shop/settings?section=mcp');
     expect(html).toContain('aria-label="MCP servers per mode"');
@@ -124,12 +139,12 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('1 unchecked');
     expect(html).toContain('1 failing');
     expect(html).toContain('>Reset</button>'); // dev is a project override
-    expect(html).not.toContain('coming with task 138');
+    expect(html).not.toContain('coming in');
   });
 
   it('General: project facts, the override list and the sub-nav with override counts', () => {
     const html = render('/projects/shop/settings');
-    expect(html).not.toContain('coming with task 70');
+    expect(html).not.toContain('coming in');
     expect(html).toContain('aria-label="Settings sections"');
     expect(html).toContain('Modes &amp; models');
     expect(html).toContain('Danger zone');
@@ -208,6 +223,6 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('aria-label="Prompt builder versions"');
     expect(html).toContain('>v2</span>');
     expect(html).not.toContain('Save new version'); // the save bar shows only with pending changes
-    expect(html).not.toContain('coming with task 143');
+    expect(html).not.toContain('coming in');
   });
 });

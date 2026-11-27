@@ -18,7 +18,7 @@ const base = () => process.env.VIBEM_E2E_BASE!;
 
 /** Labels never clicked: they act immediately on shared state (or end the session). */
 const SKIP =
-  /sign out|log ?out|delete|remove|revoke|^stop|kill|prune|cancel run|turn off|wipe|reset|^restart|start again|discard|archive|dismiss|resolve|approve|reject|send$|^answer/i;
+  /collapse sidebar|expand sidebar|theme$|run now|sign out|log ?out|delete|remove|revoke|^stop|kill|prune|cancel run|turn off|wipe|reset|^restart|start again|discard|archive|dismiss|resolve|approve|reject|send$|^answer/i;
 
 interface Result {
   screen: string;

@@ -18,6 +18,7 @@ import { Card, CardHeader, EmptyState, Note, StatusPill } from '../../ui/kit.js'
 import { Button, Dialog } from '../controls.js';
 import { ProjectMcp } from '../mcp/ProjectMcp.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
+import { Secrets } from './GlobalSettings.js';
 import { PackagesPanel } from '../packages/PackagesPanel.js';
 
 /** `mcp.<mode>` lists (MCP matrix, task 138) and `prompt_builder` (Prompts, task 143) have their own editors. */
@@ -25,12 +26,10 @@ const MATRIX_PREFIXES = ['mcp', 'prompt_builder'];
 
 export const projectConfigKey = (projectId: string) => ['config', 'project', projectId] as const;
 
-const PLACEHOLDERS = [
-  { key: 'secrets', label: 'Secrets', task: 326, what: 'Project-scoped vault secrets (names only).' },
-] as const;
+/** Sections still to be built (none right now; Secrets came with task 373). */
+const PLACEHOLDERS: readonly { key: string; label: string; task: number; ms: string; what: string }[] = [];
 
-type SectionKey =
-  'general' | (typeof PROJECT_CONFIG_SECTIONS)[number]['key'] | 'mcp' | (typeof PLACEHOLDERS)[number]['key'] | 'danger';
+type SectionKey = 'general' | (typeof PROJECT_CONFIG_SECTIONS)[number]['key'] | 'mcp' | 'secrets' | 'danger';
 
 const NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
@@ -38,6 +37,7 @@ const NAV: { key: SectionKey; label: string }[] = [
   { key: 'mcp', label: 'MCP' },
   { key: 'prompts', label: 'Prompts' },
   { key: 'packages', label: 'Packages' },
+  { key: 'secrets', label: 'Secrets' },
   ...PLACEHOLDERS.map((p) => ({ key: p.key, label: p.label })),
   { key: 'danger', label: 'Danger zone' },
 ];
@@ -116,9 +116,12 @@ export function ProjectSettings({ project }: { project: Project }) {
           <PackagesPanel project={project} />
         ) : section === 'prompts' ? (
           <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
+        ) : section === 'secrets' ? (
+          <Secrets project={project} />
         ) : placeholder ? (
           <EmptyState title={placeholder.label}>
-            {placeholder.what} <span className="text-tx3">{`(coming with task ${placeholder.task})`}</span>
+            {placeholder.what}{' '}
+            <span className="text-tx3">{`(coming in ${placeholder.ms}, task ${placeholder.task})`}</span>
           </EmptyState>
         ) : section === 'danger' ? (
           <DangerZone project={project} doc={doc.data} />

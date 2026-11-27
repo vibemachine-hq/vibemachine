@@ -241,7 +241,7 @@ describe('global settings (task 326)', () => {
     expect(html).toMatch(/aria-checked="false"[^>]*aria-label="Enable linear"/);
     expect(html).toContain('Add server');
     expect(html).toContain('Check all');
-    expect(html).not.toContain('coming with task 138');
+    expect(html).not.toContain('coming in');
   });
 
   it('API tokens: owner and controller tokens, system tokens hidden', () => {

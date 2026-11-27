@@ -62,7 +62,7 @@ function render(path: string) {
 describe('memory tab (task 69)', () => {
   it('lists entries with kind pills, the pinned state and superseded ones greyed', () => {
     const html = render('/projects/shop/memory');
-    expect(html).not.toContain('coming with task 69');
+    expect(html).not.toContain('coming in');
     expect(html).toContain('aria-label="Search memory"');
     expect(html).toContain('Project state');
     expect(html).toContain('Use SQLite with WAL');
