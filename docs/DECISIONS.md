@@ -991,3 +991,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   rules apply) and pushes to a `vibem/import-*` branch that the master merges into the protected `merge_to` — so big
   folders (debloatTV 158 MB, LenovoTabTweaks 185 MB) never pass the 5 MB API body limit and every provider works the
   same way. The folder's own git history is not imported.
+- 2026-11-27 (task 147): **"ask the owner in chat" for destructive controller calls is enforced by the master**, not
+  left to the prompt: a `destructive` flag on registry routes, 409 `confirmation_required` + an owner-only approval
+  inbox item (gate `confirm`, stored with a fingerprint of the exact call in `confirmations`, migration 0037), and a
+  one-use `X-Vibem-Confirm` retry within 24 h. The owner answers it from cards above the controller chat (or the
+  Inbox) instead of typing "yes" in chat, because a chat message cannot be told apart from the controller answering its
+  own approval. The `allow_approvals` danger switch does not let controllers answer these. Deleting tasks, milestones,
+  memory and skills is routine planning and stays unconfirmed (entity history keeps them); secrets stay owner-only
+  instead of "confirmed".

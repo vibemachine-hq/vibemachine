@@ -38,6 +38,7 @@ export function ControllerPage() {
         refresh={async () => (await api.ops.refreshGlobalController({})) as Run}
         contextLimit={refreshAfter(config.data)}
         scope="controller:global"
+        confirmActor="controller:global"
         placeholder="Describe a project to build, or ask about any project (Ctrl+Enter sends)"
         intro={
           <>

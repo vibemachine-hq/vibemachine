@@ -398,6 +398,7 @@ function ProjectControllerChat({ project }: { project: Project }) {
       refresh={async () => (await api.ops.refreshProjectController({ params: { id: project.id } })) as Run}
       contextLimit={refreshAfter(config.data)}
       scope={`controller:${project.slug}`}
+      confirmActor={`controller:${project.id}`}
       projectId={project.id}
       placeholder={`Message the controller of ${project.name} (Ctrl+Enter sends)`}
       intro={

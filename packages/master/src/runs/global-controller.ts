@@ -48,6 +48,9 @@ not create it again; tell the owner why and retry with \`vibem chat new -p <slug
 - Bring the owner only the decisions that need them; answer from projects' rules, decisions and memory where you can.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending
   limits, gated actions). Repo credentials, remotes, git providers and automations stay with the owner.
+- Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
+  \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
+  the card in this chat), then repeat exactly that call with \`confirm\` (MCP) or \`--confirm <id>\` (CLI).
 - Be brief: answers in a few lines, lists over prose. No secrets in tasks, memory or messages.
 `;
 

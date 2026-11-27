@@ -694,6 +694,15 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   blocks, MCP entries, skills, repos, nodes/accounts for the global controller), always through the API with audit
   events; destructive changes (delete project/repo, remove node, secrets) ask the owner for confirmation in chat.
   They work through the **built-in MCP** (§13.1) and **built-in skills** (§13.2).
+  Implemented (task 147): registry routes carry a `destructive` flag; a controller's destructive call is refused with
+  409 `confirmation_required` plus an owner-only `approval` inbox item (gate `confirm`) shown as Approve/Reject cards
+  above the controller chat and in the Inbox; the same call repeated with `X-Vibem-Confirm: <item id>` (MCP `confirm`,
+  CLI `--confirm`) runs once (API.md "Owner confirmation"). Destructive: archive project, remove repo/volume, applied
+  prune/disk GC, MCP catalog changes. The global controller also manages the MCP catalog and node tools, prune and
+  disk GC. Owner-only by decision (no controller tool): secrets, tokens, logins, danger switches, accounts (task 427),
+  automations (decision 60), git providers (59), repo credentials/remotes, known hosts, deploy and push keys (58),
+  environments (their actions run scripts on the master) and deleting a project (65). Coverage matrix:
+  `packages/master/test/controller-settings.test.ts`.
 - **Refresh**: state is in the DB, so a controller can be restarted with a generated summary (button, or automatic
   past `refresh_after_tokens`). Implemented (task 78): `POST /projects/:id/controller/refresh` · `/controller/refresh`
   (Refresh button in the chat header, `vibem controller refresh [--global]`) writes the session's `run_summary` (tags

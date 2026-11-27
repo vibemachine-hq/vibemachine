@@ -199,7 +199,8 @@ description: Inspect VibeMachine nodes and provider accounts - node health, reso
   per-run max, work windows, protocol version).
 - Tools and packages: \`vibem tool ls --node <node>\` (claude, codex versions), \`vibem pkg ls\` (what every node has
   of the shared list), \`vibem job ls\` for failed tool/package jobs.
-- Disk: \`vibem node gc <node>\` previews what it would free (\`--apply\` to do it - confirm with the owner first).
+- Disk: \`vibem node gc <node>\` previews what it would free (\`--apply\` asks the owner
+  to confirm; once they approved the inbox item, repeat it with \`--confirm <id>\`).
 - Runs waiting for placement: \`vibem run show <id>\` names the reason (no node with the labels, devices or free
   slots, node cordoned, outside its work window).
 

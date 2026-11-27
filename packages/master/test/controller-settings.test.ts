@@ -195,6 +195,7 @@ describe('owner confirmation of destructive controller calls (task 147)', () => 
     });
     expect(item(id).title).toMatch(/^Confirm: Remove a repo from a project \(shop \/ lib\)/);
     expect(item(id).context).toContain('DELETE /projects/:id/repos/:repo');
+    expect(item(id).context).toMatch(/^The controller of Shop /);
     expect(repoNames()).toContain('lib');
 
     // Asking again reuses the open item; the controller cannot approve it; pending → 409.
@@ -273,6 +274,8 @@ describe('owner confirmation of destructive controller calls (task 147)', () => 
     expect(res.body.error.code).toBe('confirmation_required');
     const id = res.body.error.details!.inbox_item_id!;
     expect(item(id)).toMatchObject({ project_id: null, created_by: 'controller:global' });
+    expect(item(id).title).toBe('Confirm: Add an owner-defined MCP server (probe)');
+    expect(item(id).context).toMatch(/^The global controller \(`controller:global`\) wants to/);
     await call('POST', `/inbox/${id}/answer`, { option: 'approve' }, owner);
     const ok = await call(
       'POST',

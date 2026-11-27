@@ -155,8 +155,8 @@ export class ConfirmationService {
       this.opts.inbox.raiseConfirmation(
         {
           projectId: projectId && repos.projects.get(projectId) ? projectId : null,
-          title: `Confirm: ${route.summary.split(/[.;(]/)[0]!.trim()}${this.subject(raw.params)}`,
-          context: this.context(route, raw, actor),
+          title: `Confirm: ${route.summary.split(/[.;(]/)[0]!.trim()}${this.subject(raw)}`,
+          context: this.context(route, raw, actor, projectId ? repos.projects.get(projectId)?.name : undefined),
           actor,
         },
         (created) =>
@@ -178,15 +178,24 @@ export class ConfirmationService {
     );
   }
 
-  private subject(params: unknown): string {
-    if (!params || typeof params !== 'object') return '';
-    const vals = Object.values(params as Record<string, unknown>).filter((v) => typeof v === 'string');
+  /** Path params (`shop / lib`), else the body's `name` (`probe` of a new MCP server). */
+  private subject(raw: { params: unknown; body: unknown }): string {
+    const params = raw.params && typeof raw.params === 'object' ? Object.values(raw.params) : [];
+    const name = (raw.body as { name?: unknown } | null | undefined)?.name;
+    const vals = (params.length ? params : [name]).filter((v): v is string => typeof v === 'string');
     return vals.length ? ` (${vals.join(' / ').slice(0, 80)})` : '';
   }
 
-  private context(route: RouteDef, raw: { params: unknown; query: unknown; body: unknown }, actor: string): string {
+  private context(
+    route: RouteDef,
+    raw: { params: unknown; query: unknown; body: unknown },
+    actor: string,
+    projectName: string | undefined,
+  ): string {
+    const who =
+      actor === 'controller:global' ? 'The global controller' : `The controller of ${projectName ?? 'the project'}`;
     const lines = [
-      `\`${actor}\` wants to: **${route.summary}**.`,
+      `${who} (\`${actor}\`) wants to: **${route.summary}**.`,
       '',
       `- Call: \`${route.method} ${route.path}\` (\`${route.operationId}\`)`,
     ];

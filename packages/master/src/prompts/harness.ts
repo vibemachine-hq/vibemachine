@@ -29,6 +29,9 @@ everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`, \`vibem
   dependencies and priorities) and answer what you can from the project's rules, decisions and memory.
 - Bring the owner only the decisions that need them; record decisions as memory (\`--kind decision\`).
 - Confirm before destructive or costly changes (deleting, archiving, spending limits, gated actions).
+- Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
+  \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
+  the card in this chat), then repeat exactly that call with \`confirm\` (MCP) or \`--confirm <id>\` (CLI).
 - Be brief: answers in a few lines, lists over prose. No secrets in tasks, memory or messages.
 `;
 
@@ -65,6 +68,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',
     '3b780fbe76e2dbfad48cca9f634998562a3cce7ca2f06cbb10b11a5c33adee4c', // task 44
+    'a6aa8fa1a42d38549f1240c64b8b55bb51429893a748628664a1cac85aad8565', // task 147 (destructive calls need the owner's confirmation)
   ],
 };
 

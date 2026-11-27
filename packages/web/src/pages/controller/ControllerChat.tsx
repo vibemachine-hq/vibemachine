@@ -16,6 +16,7 @@ import { TranscriptView, useRunTranscript } from '../../transcript/Transcript.js
 import { Card, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
+import { Confirmations } from './Confirmations.js';
 
 export interface ControllerChatProps {
   /** Query key of the session (`GET …/controller`). */
@@ -33,6 +34,11 @@ export interface ControllerChatProps {
   headerExtra?: ((run: Run) => ReactNode) | undefined;
   /** Token scope of the session, shown in the header (`controller:<slug>`, `controller:global`). */
   scope: string;
+  /**
+   * Actor of the controller (`controller:<project id>` / `controller:global`): its open confirmations of destructive
+   * calls are answered above the transcript (task 147).
+   */
+  confirmActor?: string | undefined;
   /** Project whose `run.*` events refresh the chat (the session's project). */
   projectId?: string | undefined;
   /** Shown while there is no session yet. */
@@ -65,6 +71,7 @@ export function ControllerChat({
   end,
   headerExtra,
   scope,
+  confirmActor,
   projectId,
   intro,
   placeholder,
@@ -213,6 +220,7 @@ export function ControllerChat({
           {doRefresh.error ? <p className="mt-2 text-red">{errorMessage(doRefresh.error)}</p> : null}
         </Dialog>
       ) : null}
+      {confirmActor ? <Confirmations actor={confirmActor} /> : null}
       {session.error ? (
         <Note tone="red">{errorMessage(session.error)}</Note>
       ) : session.isPending ? (
