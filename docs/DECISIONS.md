@@ -982,3 +982,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   gets them on top of `skills.controller` unless the internal project sets its own `skills.controller` (no new config
   key). A unit test checks every `vibem …` command and option the skills teach against the CLI, so renames break the
   build instead of agents' sessions.
+- 2026-11-27 (task 330): **folder import is client-side git + a short-lived owner push token**, not an upload: the CLI
+  commits the folder through a temporary git dir (the folder is only read; `.gitignore`, size cap and secret-name
+  rules apply) and pushes to a `vibem/import-*` branch that the master merges into the protected `merge_to` — so big
+  folders (debloatTV 158 MB, LenovoTabTweaks 185 MB) never pass the 5 MB API body limit and every provider works the
+  same way. The folder's own git history is not imported.

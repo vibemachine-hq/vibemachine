@@ -228,3 +228,34 @@ describe('scopes', () => {
     expect((await call('DELETE', '/projects/sync-music/repos/c2', undefined, otherCtl)).status).toBe(403);
   });
 });
+
+describe('push token (task 330)', () => {
+  it("issues a write token of the project's machine account for a provider repo, owner only; DELETE revokes it", async () => {
+    const t = await call<{ remote: string; username: string; token: string; branch: string }>(
+      'POST',
+      '/projects/sync-music/repos/internal/push-token',
+    );
+    expect(t.status, JSON.stringify(t.body)).toBe(201);
+    expect(t.body).toMatchObject({
+      remote: 'http://git.fake/vibem/sync-music-internal.git',
+      branch: 'main',
+      push_branch: expect.stringMatching(/^vibem\/import-\d{8}T\d{6}$/),
+      username: expect.any(String),
+    });
+    expect(t.body.token).toBeTruthy();
+    const account = git.principals.get(t.body.username) ?? [...git.principals.values()][0];
+    expect([...account!.tokens.keys()]).toContain('vibem-owner-push');
+    expect((await call('POST', '/projects/sync-music/repos/internal/push-token', undefined, ctl)).status).toBe(403);
+    const gone = await call('DELETE', '/projects/sync-music/repos/internal/push-token');
+    expect(gone.body).toEqual({ revoked: true, merge: null });
+    expect((await call('DELETE', '/projects/sync-music/repos/internal/push-token?merge=main')).status).toBe(400);
+    expect([...account!.tokens.keys()]).not.toContain('vibem-owner-push');
+    // Not for repos outside the provider.
+    await call('POST', '/projects/sync-music/repos', {
+      name: 'up',
+      role: 'reference',
+      remote: 'https://example.org/up.git',
+    });
+    expect((await call('POST', '/projects/sync-music/repos/up/push-token')).status).toBe(409);
+  });
+});

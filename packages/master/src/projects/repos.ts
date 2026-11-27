@@ -3,7 +3,10 @@
  * creation — exactly one workspace repo at ".", unique names, non-overlapping paths, reference repos need a remote.
  * A code repo added without a remote is created in the git provider; removing a repo never deletes the remote.
  */
-import type { Project, Repo, RepoCreate, RepoPatch } from '@vibem/shared';
+import type { Project, Repo, RepoCreate, RepoPatch, RepoPushToken, RepoPushTokenDelete } from '@vibem/shared';
+
+/** Token label of the owner's push token (task 330); distinct from the run tokens of the same machine account. */
+const PUSH_TOKEN_NAME = 'vibem-owner-push';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
@@ -163,6 +166,72 @@ export class RepoService {
       );
     }
     return result;
+  }
+
+  /**
+   * A write token of the project's machine account (principal = slug) for one repo on its provider, for the owner's
+   * own push (folder import, task 330). Only repos the provider hosts for the project (`provider_access`); the token is
+   * replaced on every call and revoked with {@link revokePushToken}.
+   */
+  async pushToken(project: Project, repo: Repo): Promise<RepoPushToken> {
+    if (!repo.provider_access || repo.credential || repo.role === 'reference') {
+      throw new HttpError(409, 'conflict', `${repo.name} is not a repo the git provider hosts for this project`);
+    }
+    let url: URL;
+    try {
+      url = new URL(repo.remote);
+    } catch {
+      throw new HttpError(409, 'conflict', `${repo.name} has no HTTP remote`);
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      throw new HttpError(409, 'conflict', `${repo.name} has no HTTP remote`);
+    }
+    const name = url.pathname
+      .split('/')
+      .pop()!
+      .replace(/\.git$/, '');
+    try {
+      const t = await this.git(project.id).issueScopedToken({
+        principal: project.slug,
+        repos: [{ name, access: 'write' }],
+        tokenName: PUSH_TOKEN_NAME,
+        scope: 'write',
+      });
+      return {
+        remote: repo.remote,
+        username: t.username,
+        token: t.token,
+        branch: repo.merge_to,
+        push_branch: `vibem/import-${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '')}`,
+      };
+    } catch (err) {
+      throw providerHttpError(err);
+    }
+  }
+
+  /** Revokes the owner push token; with `merge`, first merges that pushed branch into `merge_to` and deletes it. */
+  async revokePushToken(project: Project, repo: Repo, merge?: string): Promise<RepoPushTokenDelete> {
+    const git = this.git(project.id);
+    try {
+      let result: RepoPushTokenDelete['merge'] = null;
+      if (merge) {
+        const name = new URL(repo.remote).pathname
+          .split('/')
+          .pop()!
+          .replace(/\.git$/, '');
+        result = await git.mergeBranch({
+          repo: name,
+          head: merge,
+          base: repo.merge_to,
+          title: `Merge ${merge}`,
+          deleteHead: true,
+        });
+      }
+      await git.revokeScopedTokens(project.slug, [PUSH_TOKEN_NAME]);
+      return { revoked: true, merge: result };
+    } catch (err) {
+      throw providerHttpError(err);
+    }
   }
 
   delete(project: Project, repo: Repo, actor: string): void {

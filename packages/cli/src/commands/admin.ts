@@ -5,6 +5,8 @@ import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
 import { loadProjectSlugs, scopeLabel, scopeProject } from './slugs.js';
+import { basename, resolve } from 'node:path';
+import { commitAndPush, disposePlan, planImport, summaryOf } from '../import-folder.js';
 
 /** `workshop` marks chat-first projects (SPEC §17.34); products print no kind (older masters send none). */
 const kindTag = (p: Project) => (p.kind === 'workshop' ? 'workshop' : '');
@@ -274,6 +276,100 @@ export const adminCommands: Command[] = [
         `created ${projectLine(p)}`,
         `chat ${chat.id} ${chat.status} — vibem run say ${chat.id} <text> · vibem run stop ${chat.id}`,
       ]);
+    },
+  },
+  {
+    path: ['project', 'import-folder'],
+    summary:
+      'import a plain folder as a new workshop (SPEC §17.34): .gitignore applies, big and secret-looking files are skipped, the folder is never changed; --dry-run lists what would be imported',
+    args: [{ name: 'folder', required: true }],
+    options: {
+      name: { type: 'string', value: '<name>', description: 'workshop name (default: the folder name)' },
+      description: { type: 'string', short: 'd', value: '<text|-|@file>', description: 'description' },
+      'max-file-mb': { type: 'string', value: '<n>', description: 'skip files larger than this (default 10)' },
+      'dry-run': { type: 'boolean', description: 'only list what would be imported and skipped' },
+      'git-provider': { type: 'string', value: '<name>', description: 'git provider hosting its repos (owner)' },
+    },
+    async run(ctx) {
+      const folder = resolve(ctx.arg('folder') as string);
+      const maxRaw = ctx.str('max-file-mb') ?? '10';
+      const maxFileMb = Number(maxRaw);
+      if (!Number.isFinite(maxFileMb) || maxFileMb <= 0 || maxFileMb > 100) {
+        throw new UsageError('--max-file-mb must be a number from 0 to 100', ctx.command);
+      }
+      const plan = await planImport(folder, { maxFileMb }).catch((err: unknown) => {
+        throw new UsageError((err as Error).message, ctx.command);
+      });
+      try {
+        const report = () => [
+          `${plan.included.length} files, ${(plan.bytes / 1048576).toFixed(1)} MB to import from ${folder}`,
+          ...(plan.skipped.length ? [`skipped ${plan.skipped.length}:`] : []),
+          ...plan.skipped.map((x) => `  ${x.path}  ${x.reason}`),
+        ];
+        if (ctx.flag('dry-run')) {
+          ctx.print(
+            { folder, files: plan.included.length, bytes: plan.bytes, included: plan.included, skipped: plan.skipped },
+            report,
+          );
+          return;
+        }
+        if (plan.included.length === 0) throw new Error(`nothing to import in ${folder}`);
+        const description = await textArg(ctx, ctx.str('description'));
+        const name = ctx.str('name') ?? (basename(folder) || 'Imported folder');
+        const p = await ctx.call('createProject', {
+          body: {
+            name,
+            kind: 'workshop',
+            description: description ?? `Imported from the folder ${basename(folder)}.`,
+            ...pick(ctx, { git_provider: 'string' }),
+          },
+        });
+        const workspace = (await ctx.call('listRepos', { params: { id: p.id } })).items.find(
+          (r) => r.role === 'workspace',
+        );
+        if (!workspace) throw new Error(`workshop ${p.slug} has no workspace repo`);
+        const params = { id: p.id, repo: workspace.name };
+        const token = await ctx.call('createRepoPushToken', { params });
+        let merged;
+        try {
+          await commitAndPush(
+            plan,
+            {
+              remote: token.remote,
+              username: token.username,
+              token: token.token,
+              base: token.branch,
+              branch: token.push_branch,
+            },
+            `Import ${basename(folder)} (${plan.included.length} files)`,
+          );
+          merged = await ctx.call('deleteRepoPushToken', { params, query: { merge: token.push_branch } });
+        } catch (err) {
+          await ctx.call('deleteRepoPushToken', { params }).catch(() => undefined);
+          ctx.io.err(`created ${projectLine(p)}`);
+          throw err;
+        }
+        const status = merged.merge?.status ?? 'unknown';
+        if (!['fast_forward', 'merged'].includes(status)) {
+          throw new Error(`created ${p.slug}, but merging ${token.push_branch} into ${token.branch} said: ${status}`);
+        }
+        await ctx.call('createMemory', {
+          params: { id: p.id },
+          body: {
+            kind: 'state',
+            title: `Imported folder ${basename(folder)}`,
+            body: await summaryOf(plan),
+            tags: ['import'],
+          },
+        });
+        ctx.print({ project: p, files: plan.included.length, bytes: plan.bytes, skipped: plan.skipped }, () => [
+          `created ${projectLine(p)}`,
+          ...report(),
+          `next: vibem chat new -p ${p.slug} "<what to do>"`,
+        ]);
+      } finally {
+        await disposePlan(plan);
+      }
     },
   },
   {

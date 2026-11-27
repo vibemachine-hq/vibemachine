@@ -55,6 +55,14 @@ export function registerRepoRoutes(
     const p = project(params.id);
     return service.update(p, expectVersion(service.load(p, params.repo)), body, actorOf(principal));
   });
+  registerRoute(api, routes.createRepoPushToken, deps, ({ params }) => {
+    const p = project(params.id);
+    return service.pushToken(p, service.load(p, params.repo));
+  });
+  registerRoute(api, routes.deleteRepoPushToken, deps, ({ params, query }) => {
+    const p = project(params.id);
+    return service.revokePushToken(p, service.load(p, params.repo), query.merge);
+  });
   registerRoute(api, routes.pushRepoMirror, deps, ({ params, body }) => {
     if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
     const repo = service.load(project(params.id), params.repo);

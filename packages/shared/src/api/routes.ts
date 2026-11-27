@@ -108,6 +108,8 @@ import {
   Repo,
   RepoCreate,
   RepoPatch,
+  RepoPushToken,
+  RepoPushTokenDelete,
 } from '../schemas/repo.js';
 import {
   Run,
@@ -488,6 +490,34 @@ export const routes = defineRoutes({
     body: z.object({ branch: z.string().min(1).max(255).optional() }),
     response: JobAccepted,
     status: 202,
+  },
+
+  createRepoPushToken: {
+    method: 'POST',
+    path: '/projects/:id/repos/:repo/push-token',
+    summary:
+      "A short-lived write token for a repo on the project's git provider, for the owner's own push (folder import, task 330); revoke it with DELETE",
+    tags: ['repos'],
+    scopes: [O],
+    params: RepoParams,
+    response: RepoPushToken,
+    status: 201,
+  },
+  deleteRepoPushToken: {
+    method: 'DELETE',
+    path: '/projects/:id/repos/:repo/push-token',
+    summary:
+      'Revoke the owner push token (task 330); `?merge=vibem/import-…` first merges that branch into merge_to and deletes it',
+    tags: ['repos'],
+    scopes: [O],
+    params: RepoParams,
+    query: z.strictObject({
+      merge: z
+        .string()
+        .regex(/^vibem\/import-[\w.-]{1,80}$/)
+        .optional(),
+    }),
+    response: RepoPushTokenDelete,
   },
 
   getDeployKey: {

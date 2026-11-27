@@ -40,6 +40,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   updateRepo: { operationId: 'updateRepo', method: 'PATCH', path: '/projects/:id/repos/:repo', body: true },
   deleteRepo: { operationId: 'deleteRepo', method: 'DELETE', path: '/projects/:id/repos/:repo', body: false },
   pushRepoMirror: { operationId: 'pushRepoMirror', method: 'POST', path: '/projects/:id/repos/:repo/mirrors/:mirror/push', body: true },
+  createRepoPushToken: { operationId: 'createRepoPushToken', method: 'POST', path: '/projects/:id/repos/:repo/push-token', body: false },
+  deleteRepoPushToken: { operationId: 'deleteRepoPushToken', method: 'DELETE', path: '/projects/:id/repos/:repo/push-token', body: false },
   getDeployKey: { operationId: 'getDeployKey', method: 'GET', path: '/projects/:id/deploy-key', body: false },
   rotateDeployKey: { operationId: 'rotateDeployKey', method: 'POST', path: '/projects/:id/deploy-key/rotate', body: false },
   listKnownHosts: { operationId: 'listKnownHosts', method: 'GET', path: '/known-hosts', body: false },

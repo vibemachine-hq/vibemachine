@@ -339,3 +339,36 @@ export const GitRemoteTestResult = named(
   }),
 );
 export type GitRemoteTestResult = z.infer<typeof GitRemoteTestResult>;
+
+/**
+ * A write token for one repo on the project's git provider, for the owner's own push (folder import, task 330).
+ * Use it as HTTP basic auth (`username:token`) for `remote`; revoke it with `DELETE …/push-token` when done.
+ */
+export const RepoPushToken = named(
+  'RepoPushToken',
+  z.object({
+    /** The repo's remote URL (no credentials in it). */
+    remote: z.string(),
+    /** Machine account of the project on the provider. */
+    username: z.string(),
+    /** Token secret: never log or store it. */
+    token: z.string(),
+    /** The repo's `merge_to` (protected): push to `push_branch`; `DELETE …/push-token?merge=<push_branch>` merges it. */
+    branch: z.string(),
+    /** A fresh branch for this push (`vibem/import-<time>`). */
+    push_branch: z.string(),
+  }),
+);
+export type RepoPushToken = z.infer<typeof RepoPushToken>;
+
+export const RepoPushTokenDelete = named(
+  'RepoPushTokenDelete',
+  z.object({
+    revoked: z.boolean(),
+    /** With `?merge=`: the merge of that branch into `merge_to` (status fast_forward|merged|up_to_date|conflict|missing). */
+    merge: z
+      .object({ status: z.string(), sha: z.string().nullable().optional(), files: z.array(z.string()).optional() })
+      .nullable(),
+  }),
+);
+export type RepoPushTokenDelete = z.infer<typeof RepoPushTokenDelete>;

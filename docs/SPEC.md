@@ -1724,7 +1724,16 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   chat sees current code (a resumed idle chat keeps its worktree). Upstream tools are attached as `reference` repos —
   read-only, fresh every chat, local changes not kept; repos the owner can push to are `code` repos whose changes go on
   the chat branch and merge like any work. Workshop prompts say so (tweaks belong in the auto-committed workspace).
-  Import follows in task 330.
+- *Import (task 330):* `vibem project import-folder <folder> [--name] [--max-file-mb 10] [--dry-run]` builds the first
+  commit from the folder with a temporary git dir (`--work-tree` = the folder, which is never written): the folder's
+  `.gitignore` applies, its own `.git` and nested repositories are not imported, symlinks, files over the cap and
+  secret-looking files (keystores, private keys, `.env` but not `.env.example`, `*credentials*.json`, …) are skipped
+  with a reason. It creates the workshop, gets an owner push token for the workspace repo
+  (`POST /projects/:id/repos/:repo/push-token`), pushes the commit (parent = the seeded `merge_to`) to a fresh
+  `vibem/import-<time>` branch — `merge_to` is protected — and `DELETE …/push-token?merge=<branch>` merges it and
+  revokes the token. A `state` memory entry (tag `import`) records the README/notes start, the layout, file types,
+  tool/device hints and what was skipped. The git history of an imported repo is not kept (it is a folder import);
+  real repos are added as `code`/`reference` repos instead.
 
 ### 17.35 Parallel lanes within a project (owner 2026-11-26)
 Default: **one stream** per project (one dev run at a time). The **project controller may split work into lanes**

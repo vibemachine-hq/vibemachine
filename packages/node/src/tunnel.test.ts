@@ -177,7 +177,7 @@ describe('TunnelHandler WebSocket close codes (task 166)', () => {
   /** Throws like undici's WHATWG WebSocket for codes a client may not send. */
   function strictWs(closed: number[]) {
     return {
-      binaryType: 'blob' as BinaryType,
+      binaryType: 'blob' as string,
       onopen: null as (() => void) | null,
       onmessage: null,
       onerror: null,
