@@ -24,6 +24,7 @@ import {
   type NodePackageProfileSpec,
   type NodeRunExitMessage,
   type NodeRunStartMessage,
+  type NodeScriptRunMessage,
   type RunControlAction,
   type RunControlState,
   type NodeRunStatusMessage,
@@ -168,6 +169,8 @@ export interface NodeAgentOptions {
     steer?(runId: string, text: string, by: string): Promise<void>;
     /** A user message into an interactive session (protocol 16, task 359). */
     input?(runId: string, text: string): Promise<void>;
+    /** An automation script (protocol 17, task 356): resolves with its exit and output tail. */
+    script?(spec: NodeScriptRunMessage['script']): Promise<object>;
   };
 }
 
@@ -391,6 +394,12 @@ export class NodeAgent {
         runs && (() => runs.start(run).then(() => ({ accepted: true }))),
         'this node cannot run sessions',
       );
+      return;
+    }
+    if (msg.type === 'script.run') {
+      const script = this.opts.runs?.script?.bind(this.opts.runs);
+      const spec = msg.script;
+      void this.command(ws, msg.request_id, script && (() => script(spec)), 'this node cannot run automation scripts');
       return;
     }
     if (msg.type === 'run.input') {

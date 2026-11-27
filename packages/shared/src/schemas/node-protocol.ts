@@ -580,6 +580,46 @@ export const NodeRunStartMessage = z.object({
 });
 export type NodeRunStartMessage = z.infer<typeof NodeRunStartMessage>;
 
+/** Output a `script.run` result carries at most (the tail; task 356). */
+export const SCRIPT_OUTPUT_MAX_BYTES = 64 * 1024;
+
+/**
+ * Master → node (protocol 17, task 356): run an automation's shell command in a fresh checkout of the project's repos
+ * inside a run-image container (memory-capped, no provider credentials; nothing is pushed). The node fetches the git
+ * credentials with `secrets.request` (`run_id` = the script id) like a run. Answered by `command.result` once the
+ * command ended: `{exit_code, output, truncated, timed_out, oom, duration_ms}` (`output` = stdout+stderr tail).
+ */
+export const NodeScriptRunMessage = z.object({
+  type: z.literal('script.run'),
+  request_id: z.string().min(1).max(64),
+  script: z.object({
+    id: Ulid,
+    project_id: Ulid,
+    project_slug: z.string().min(1).max(64),
+    command: z.string().min(1).max(4000),
+    /** Session branch of the throwaway checkout (`vibem/script-<id>`). */
+    branch: z.string().min(1).max(255),
+    timeout_s: z
+      .int()
+      .min(1)
+      .max(2 * 3600),
+    resources: z.object({ mem_limit_mb: z.int().min(64), cpus: z.number().positive(), pids: z.int().min(16) }),
+    repos: z.array(RunStartRepo).max(50),
+  }),
+});
+export type NodeScriptRunMessage = z.infer<typeof NodeScriptRunMessage>;
+
+/** `command.result.result` of a `script.run`. */
+export const ScriptRunResult = z.object({
+  exit_code: z.int().nullable(),
+  output: z.string(),
+  truncated: z.boolean(),
+  timed_out: z.boolean(),
+  oom: z.boolean(),
+  duration_ms: z.int().min(0),
+});
+export type ScriptRunResult = z.infer<typeof ScriptRunResult>;
+
 /** Master → node: stop the run's session (SIGINT, then kill after the grace period); answered by `command.result`. */
 export const NodeRunStopMessage = z.object({
   type: z.literal('run.stop'),
@@ -856,6 +896,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeRunStopMessage,
   NodeRunControlMessage,
   NodeRunSteerMessage,
+  NodeScriptRunMessage,
   NodeToolsListMessage,
   NodeToolsUpdateMessage,
   NodeToolsRollbackMessage,

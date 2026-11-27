@@ -20,6 +20,7 @@ export const JOB_KINDS = [
   'restore',
   'node_update',
   'prune',
+  'automation_script',
 ] as const;
 export const JobKind = named(
   'JobKind',

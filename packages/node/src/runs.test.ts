@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AccountLocks, NodeDataDir } from './data-dir.js';
 import {
   imageCliVersion,
+  OutputTail,
   outcomeOf,
   RunExecutor,
   type RunChannel,
@@ -872,5 +873,61 @@ describe('splitSecretEnv (task 252)', () => {
       secretEnv: { S: 'secret' },
     });
     expect(splitSecretEnv({ A: '1' }, {}, {})).toEqual({ env: { A: '1' } });
+  });
+});
+
+describe('automation scripts (task 356)', () => {
+  const SCRIPT = '01M8A0000000000000000000S1';
+  const spec = (extra: Record<string, unknown> = {}) => ({
+    id: SCRIPT,
+    project_id: PROJECT,
+    project_slug: 'alpha',
+    command: 'scripts/deploy-dev.sh --fast',
+    branch: `vibem/script-${SCRIPT}`,
+    timeout_s: 60,
+    resources: { mem_limit_mb: 512, cpus: 1, pids: 256 },
+    repos: [],
+    ...extra,
+  });
+
+  it('checks the repos out, runs sh -c in the run image as a job container and returns the exit and output', async () => {
+    runtime.script({ output: ['building…', 'deployed'], exitCode: 0 });
+    const res = await executor.script(spec());
+    expect(secretsAsked).toEqual([SCRIPT]);
+    expect(prepared[0]).toMatchObject({ projectSlug: 'alpha', sessionId: SCRIPT, branch: `vibem/script-${SCRIPT}` });
+    const started = runtime.started[0]!;
+    expect(started.argv).toEqual(['sh', '-c', 'scripts/deploy-dev.sh --fast']);
+    expect(started.image).toBe('vibemachine-run:dev');
+    expect(started.cwd).toBe(`/work/${SCRIPT}`);
+    expect(started.user).toBe('1000:1000');
+    expect(started.limits).toEqual({ memoryMb: 512, cpus: 1, pids: 256 });
+    expect(started.labels).toMatchObject({
+      'vibem.managed': 'true',
+      'vibem.kind': 'job',
+      'vibem.created_by': 'automation',
+      'vibem.job': SCRIPT,
+      'vibem.node': 'NODE1',
+    });
+    // The project's secrets travel apart from Env; no run token is minted for scripts by the node.
+    expect(started.env).toMatchObject({ GIT_CONFIG_GLOBAL: '/meta/gitconfig', VIBEM_SCRIPT_ID: SCRIPT });
+    expect(JSON.stringify(started.env)).not.toContain('vbm_run_token');
+    expect(res).toMatchObject({ exit_code: 0, output: 'building…\ndeployed', truncated: false, timed_out: false });
+  });
+
+  it('reports a failing exit and stops the container after its timeout', async () => {
+    runtime.script({ output: ['boom'], exitCode: 3 });
+    expect(await executor.script(spec())).toMatchObject({ exit_code: 3, output: 'boom', timed_out: false });
+    runtime.script({ hang: true });
+    const res = await executor.script(spec({ timeout_s: 1 }));
+    expect(res.timed_out).toBe(true);
+  });
+
+  it('refuses without a channel and keeps only the output tail', async () => {
+    const bare = new RunExecutor({ ...({} as RunExecutorOptions), runtime, image: 'x' } as RunExecutorOptions);
+    await expect(bare.script(spec())).rejects.toThrow('channel');
+    const tail = new OutputTail(10);
+    for (const l of ['aaaa', 'bbbb', 'cccc']) tail.push(l);
+    expect(tail.text()).toBe('bbbb\ncccc');
+    expect(tail.truncated).toBe(true);
   });
 });

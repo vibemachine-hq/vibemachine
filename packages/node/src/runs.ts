@@ -7,18 +7,22 @@
  */
 import { renderMcpConfig, type RenderedMcpConfig } from '@vibem/agent-adapters';
 import {
+  managedLabels,
   planRunNetwork,
+  SCRIPT_OUTPUT_MAX_BYTES,
   VIBEM_LABELS,
   type AgentEvent,
   type NodeMcpInstallSpec,
   type NodeRunExitMessage,
   type NodeRunStartMessage,
   type NodeRunStatusMessage,
+  type NodeScriptRunMessage,
   type ProviderAdapter,
   type RunControlAction,
   type RunControlState,
   type Runtime,
   type RuntimeHandle,
+  type ScriptRunResult,
 } from '@vibem/shared';
 import { stat } from 'node:fs/promises';
 import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
@@ -27,6 +31,7 @@ import type { WorktreeContext, WorktreeContextSection } from './context.js';
 import type { GitCredentials, PreparedWorkspace, PrepareInput, SshCredentials, WorkspaceRepo } from './workspace.js';
 
 export type RunStart = NodeRunStartMessage['run'];
+export type ScriptStart = NodeScriptRunMessage['script'];
 
 /** Where Claude's rendered `.mcp.json` is written in the run container (task 292; references only, no secrets). */
 export const RUN_MCP_CONFIG_PATH = '/tmp/vibem-mcp.json';
@@ -161,6 +166,8 @@ interface Tally {
 export class RunExecutor {
   private channel: RunChannel | undefined;
   private readonly active = new Map<string, ActiveRun>();
+  /** Automation scripts in progress (task 356): their session dirs survive a reap like those of runs. */
+  private readonly scripts = new Set<string>();
   private readonly now: () => number;
 
   constructor(private readonly opts: RunExecutorOptions) {
@@ -181,7 +188,7 @@ export class RunExecutor {
     const runtime = this.opts.runtime as Runtime & {
       reapOrphans?: (active: ReadonlySet<string>, nodeId?: string) => Promise<{ runId: string | null }[]>;
     };
-    const active = new Set(this.active.keys());
+    const active = new Set([...this.active.keys(), ...this.scripts]);
     const reaped = runtime.reapOrphans ? await runtime.reapOrphans(active, this.opts.nodeId) : [];
     for (const r of reaped) this.opts.log?.(`removed orphan run container of ${r.runId ?? '?'}`);
     // Then the workspaces of runs that died with the previous node process (task 274). A session whose run still has a
@@ -254,6 +261,82 @@ export class RunExecutor {
       for (const [name, version] of Object.entries(run.tools ?? {})) (out[name] ??= []).push(version);
     }
     return out;
+  }
+
+  /**
+   * An automation script (protocol 17, task 356): a fresh checkout of the project's repos (git credentials from
+   * `secrets.request` with the script id, like a run), `sh -c <command>` in the run image as the session user with the
+   * workspace as working directory, memory-capped and labelled `vibem.kind=job` (a node restart reaps leftovers);
+   * stopped after `timeout_s`. Nothing is pushed and the checkout is removed afterwards. Resolves with the exit and the
+   * tail of the combined output; rejects when the checkout or the container could not start.
+   */
+  async script(spec: ScriptStart): Promise<ScriptRunResult> {
+    const channel = this.channel;
+    if (!channel) throw new Error('the node channel is not ready');
+    if (this.scripts.has(spec.id) || this.active.has(spec.id)) throw new Error(`script ${spec.id} is already running`);
+    this.scripts.add(spec.id);
+    const started = this.now();
+    let ws: PreparedWorkspace | undefined;
+    let handle: RuntimeHandle | undefined;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const secrets = await channel.requestSecrets(spec.id);
+      const credentials = gitCredentials(secrets);
+      const remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`script ${spec.id}: ${msg}`));
+      const ssh = sshCredentials(secrets);
+      ws = await this.opts.workspace.prepare({
+        projectSlug: spec.project_slug,
+        sessionId: spec.id,
+        branch: spec.branch,
+        repos: spec.repos,
+        ...(credentials ? { credentials } : {}),
+        ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
+        ...(ssh ? { ssh } : {}),
+      });
+      handle = await this.opts.runtime.start({
+        runId: spec.id,
+        image: this.opts.image,
+        argv: ['sh', '-c', spec.command],
+        // The container sees the project's vault secrets and the read-only git token, never node-only credentials.
+        ...splitSecretEnv(ws.env, containerSecrets(secrets), { VIBEM_SCRIPT_ID: spec.id }),
+        cwd: ws.dir,
+        mounts: ws.mounts,
+        limits: { memoryMb: spec.resources.mem_limit_mb, cpus: spec.resources.cpus, pids: spec.resources.pids },
+        labels: managedLabels({
+          kind: 'job',
+          createdBy: 'automation',
+          project: spec.project_id,
+          job: spec.id,
+          ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
+        }),
+        user: ws.user,
+      });
+      let timedOut = false;
+      const running = handle;
+      timer = setTimeout(() => {
+        timedOut = true;
+        void running.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+      }, spec.timeout_s * 1000);
+      const tail = new OutputTail(SCRIPT_OUTPUT_MAX_BYTES);
+      for await (const line of handle.output()) tail.push(line);
+      const exit = await handle.wait();
+      return {
+        exit_code: exit.exitCode,
+        output: tail.text(),
+        truncated: tail.truncated,
+        timed_out: timedOut,
+        oom: exit.oom === true,
+        duration_ms: Math.max(0, this.now() - started),
+      };
+    } finally {
+      if (timer) clearTimeout(timer);
+      this.scripts.delete(spec.id);
+      if (ws && this.opts.workspace.release) {
+        await this.opts.workspace
+          .release(spec.project_slug, spec.id, spec.repos)
+          .catch((err: Error) => this.opts.log?.(`script ${spec.id}: releasing the workspace failed: ${err.message}`));
+      }
+    }
   }
 
   /** Accepts a run (validation only); the session runs in the background. */
@@ -888,5 +971,29 @@ function describeControl(a: RunControlAction): string {
         .join(', ')}`;
     case 'time_limit':
       return `set the time limit to ${a.max_run_minutes} min`;
+  }
+}
+
+/** The last `maxBytes` of a line stream (whole lines; task 356). */
+export class OutputTail {
+  private readonly lines: string[] = [];
+  private bytes = 0;
+  truncated = false;
+
+  constructor(private readonly maxBytes: number) {}
+
+  push(line: string): void {
+    const cut = line.length > this.maxBytes ? line.slice(-this.maxBytes) : line;
+    this.lines.push(cut);
+    this.bytes += Buffer.byteLength(cut) + 1;
+    while (this.bytes > this.maxBytes && this.lines.length > 1) {
+      this.bytes -= Buffer.byteLength(this.lines.shift()!) + 1;
+      this.truncated = true;
+    }
+    if (cut !== line) this.truncated = true;
+  }
+
+  text(): string {
+    return this.lines.join('\n');
   }
 }

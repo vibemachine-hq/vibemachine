@@ -86,10 +86,23 @@ export const AutomationAction = named(
         .optional(),
       timeout_seconds: z.int().min(1).max(120).optional(),
     }),
+    z.object({
+      /**
+       * A shell command (`sh -c`) in a fresh checkout of the project's repos inside a run-image container on a node
+       * (task 356): memory-capped, no provider credentials, nothing pushed. Runs as job `automation_script` (output in
+       * the job log); a non-zero exit fails the execution.
+       */
+      kind: z.literal('script'),
+      command: z.string().trim().min(1).max(4000),
+      /** Default 10; the container is stopped after it. */
+      timeout_minutes: z.int().min(1).max(120).optional(),
+      /** Container memory limit, default 1024. */
+      memory_mb: z.int().min(128).max(16_384).optional(),
+    }),
   ]),
 );
 export type AutomationAction = z.infer<typeof AutomationAction>;
-export const AUTOMATION_ACTION_KINDS = ['create_task', 'inbox', 'start_run', 'webhook'] as const;
+export const AUTOMATION_ACTION_KINDS = ['create_task', 'inbox', 'start_run', 'webhook', 'script'] as const;
 
 export const Automation = named(
   'Automation',
@@ -148,7 +161,7 @@ export const AutomationExecution = named(
     event_type: z.string(),
     project_id: Ulid.nullable(),
     status: z.enum(AUTOMATION_EXECUTION_STATUSES),
-    /** What the action produced (`task_id`, `item_id`, `run_id`, `http_status`) or why it was skipped. */
+    /** What the action produced (`task_id`, `item_id`, `run_id`, `http_status`, `job_id`) or why it was skipped. */
     result: z.record(z.string(), z.unknown()).nullable(),
     error: z.string().nullable(),
     started_at: Timestamp,
