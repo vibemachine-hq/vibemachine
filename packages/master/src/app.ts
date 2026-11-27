@@ -13,7 +13,6 @@ import {
   type Repo,
   type Run,
   type VersionInfo,
-  type WorkMode,
 } from '@vibem/shared';
 import { join } from 'node:path';
 import websocket from '@fastify/websocket';
@@ -707,7 +706,7 @@ export async function buildApp({
         ...(nodeService ? { connectedNodes: () => nodeService.connectedNodes() } : {}),
         ...(mcpService
           ? {
-              mcpStamps: (project: Project, mode: WorkMode, provider: Provider) =>
+              mcpStamps: (project: Project, mode: Run['mode'], provider: Provider) =>
                 mcpService
                   .forProject(project, mode, provider)
                   .servers.filter((e) => usableWithGit(e, gitProvider.name))

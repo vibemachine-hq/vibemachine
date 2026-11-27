@@ -87,10 +87,16 @@ export class TokenService {
     return this.repos.apiTokens.delete(id);
   }
 
-  /** Deletes the tokens of a run (called when the run ends). Returns how many were removed. */
+  /**
+   * Deletes the tokens of a run (called when the run ends or goes idle): its `run:<id>` tokens and the
+   * `controller:<project>` session token of a controller run (named `run <id>`, task 76). Returns how many were removed.
+   */
   revokeRunTokens(runId: string): number {
     let n = 0;
     for (const t of this.repos.apiTokens.list({ scope: `run:${runId}` })) if (this.repos.apiTokens.delete(t.id)) n++;
+    for (const t of this.repos.apiTokens.list()) {
+      if (t.scope.startsWith('controller:') && t.name === `run ${runId}` && this.repos.apiTokens.delete(t.id)) n++;
+    }
     return n;
   }
 

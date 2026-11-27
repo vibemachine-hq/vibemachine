@@ -71,7 +71,7 @@ export interface RunServiceOptions {
   connectedNodes?: () => Node[];
   dispatcher?: RunDispatcher;
   /** MCP servers a run of the project/mode/provider gets (stamped on the run; task 156). */
-  mcpStamps?: (project: Project, mode: WorkMode, provider: Provider) => RunMcpStamp[];
+  mcpStamps?: (project: Project, mode: Run['mode'], provider: Provider) => RunMcpStamp[];
   /** Mode choice of SPEC §6.2 (task 47) for starts without a mode; without it they run `dev`. */
   selectMode?: (project: Project, config: Config) => ModeChoice;
   /** Fallback beyond `on_limit: fallback` (task 50, LimitPolicy.fallbackAllowed). */
@@ -271,7 +271,7 @@ export class RunService {
           node_version: node.vibem_version || null,
           config_hash: stampHash(config),
           model_reason: profile.reason,
-          mcp: this.opts.mcpStamps?.(project, mode, profile.provider) ?? [],
+          mcp: this.opts.mcpStamps?.(project, runMode, profile.provider) ?? [],
           skills: [],
         },
       }) as Run;
@@ -446,6 +446,30 @@ export class RunService {
       data: { text, resumed: run.status === 'idle' } as unknown as JsonObject,
     });
     return this.opts.repos.runs.get(run.id) as Run;
+  }
+
+  /** The project's pinned controller session (task 76): its newest controller run that is not over, or null. */
+  controllerOf(project: Project): Run | null {
+    const runs = this.opts.repos.runs
+      .list({ project_id: project.id })
+      .filter((r) => r.mode === 'controller' && !ENDED_RUN_STATUSES.has(r.status)) as Run[];
+    return runs.sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null;
+  }
+
+  /**
+   * `POST /projects/:id/controller` (SPEC §10, task 76): a message to the project's pinned controller — delivered to
+   * its running session, resuming an idle one, or starting a new interactive controller session with it.
+   */
+  async controllerSay(project: Project, text: string, actor: string): Promise<Run> {
+    const current = this.controllerOf(project);
+    if (current?.status === 'running' || current?.status === 'idle') return this.input(current, text, actor);
+    if (current) {
+      throw HttpError.conflict(`the controller session is ${current.status}; send the message once it runs`, {
+        reason: 'controller_starting',
+        run_id: current.id,
+      });
+    }
+    return this.start(project, {}, actor, { interactive: { mode: 'controller', message: text } });
   }
 
   /**

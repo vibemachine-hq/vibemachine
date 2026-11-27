@@ -665,6 +665,10 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   (or a configured node) in the project workspace (read-mostly; may edit rules/prompts/docs, not product code unless
   the owner asks). Built-in role = LegacyAgent skill phases: proposal → setup; roadmap, milestones, tasks, config,
   prompts, priority, pause/resume, answering inbox items with the owner. Token scope `controller:<project>`.
+  Implemented (task 76, API.md `/projects/:id/controller`): one pinned controller session per project — a message
+  starts an interactive `controller` run (or goes into the running one / resumes an idle one); its session token has
+  the scope `controller:<project>` (revoked when it idles or ends) and it gets the MCP servers of `mcp.controller`
+  with the `vibem` tool set `vibem_mcp.tools.controller`. The chat tab of the project page is task 406.
 - **Global controller**: same tools, scope all projects + nodes + accounts + global config; creates projects.
 - **Controllers can change every setting** the UI can (config at every layer, prompt builder options and free-text
   blocks, MCP entries, skills, repos, nodes/accounts for the global controller), always through the API with audit

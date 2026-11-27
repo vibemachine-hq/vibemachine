@@ -1252,6 +1252,27 @@ export const routes = defineRoutes({
     body: RunSteerRequest,
     response: Run,
   },
+  getProjectController: {
+    method: 'GET',
+    path: '/projects/:id/controller',
+    summary: "The project's pinned controller session (task 76): its current controller run (404 when there is none)",
+    tags: ['runs'],
+    scopes: [O],
+    params: ProjectParams,
+    response: Run,
+  },
+  sayProjectController: {
+    method: 'POST',
+    path: '/projects/:id/controller',
+    summary:
+      'A message to the project controller (task 76): delivered to its session, resuming an idle one, or starting ' +
+      'a new interactive controller run (scope `controller:<project>`) with it',
+    tags: ['runs'],
+    scopes: [O],
+    params: ProjectParams,
+    body: RunInputRequest,
+    response: Run,
+  },
   inputRun: {
     method: 'POST',
     path: '/runs/:id/input',

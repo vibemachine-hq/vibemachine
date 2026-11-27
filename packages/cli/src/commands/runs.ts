@@ -343,6 +343,28 @@ export const runCommands: Command[] = [
     },
   },
   {
+    path: ['controller', 'say'],
+    summary: "message the project's pinned controller (starts or resumes its session; task 76)",
+    args: [{ name: 'text', required: true }],
+    write: true,
+    async run(ctx) {
+      const text = ((await textArg(ctx, ctx.arg('text'))) ?? '').trim();
+      if (!text) throw new UsageError('empty message', ctx.command);
+      const r = await ctx.call('sayProjectController', { params: { id: ctx.project() }, body: { text } });
+      ctx.print(r, () => [
+        `${r.id} ${r.status === 'running' ? 'message delivered' : 'controller session starting'} (vibem run log ${r.id})`,
+      ]);
+    },
+  },
+  {
+    path: ['controller', 'show'],
+    summary: "the project's controller session",
+    async run(ctx) {
+      const r = await ctx.call('getProjectController', { params: { id: ctx.project() } });
+      ctx.print(r, () => [`${r.id} ${r.status} ${r.provider} ${r.model}${r.reason ? ` — ${r.reason}` : ''}`]);
+    },
+  },
+  {
     path: ['run', 'say'],
     summary: 'send a message to a controller/chat session; an idle session is resumed with it (task 360)',
     args: [

@@ -294,7 +294,10 @@ export class NodeRunDispatcher implements RunDispatcher {
    */
   sessionEnv(run: { id: string; project_id: string; node_id: string }): Record<string, string> {
     this.opts.tokens.revokeRunTokens(run.id);
-    const { secret } = this.opts.tokens.create({ scope: `run:${run.id}`, name: `run ${run.id}` });
+    // A project controller acts with the controller scope of its project (SPEC §10, task 76); other runs are run-scoped.
+    const mode = this.opts.repos.runs.get(run.id)?.mode;
+    const scope = mode === 'controller' ? `controller:${run.project_id}` : `run:${run.id}`;
+    const { secret } = this.opts.tokens.create({ scope, name: `run ${run.id}` });
     this.opts.redactor?.addSecret(secret);
     const project = this.opts.repos.projects.get(run.project_id);
     return {
@@ -491,23 +494,24 @@ export class NodeRunDispatcher implements RunDispatcher {
       // Tool versions the project pins (task 280).
       ...(Object.keys(config.tools.pins).length ? { tools: { ...config.tools.pins } } : {}),
       ...((needs) => (needs.length ? { needs } : {}))(
-        this.needs(run, project.id, config.tools.require, config.mcp[mode]),
+        this.needs(run, project.id, config.tools.require, config.mcp[run.mode]),
       ),
       // MCP servers a node installs (task 257): installed when missing, on the session PATH at their pinned version.
       ...((installs) => (installs.length ? { mcp_installs: installs } : {}))(
-        this.mcpServers(run, project.id, config.mcp[mode])
+        this.mcpServers(run, project.id, config.mcp[run.mode])
           .filter(nodeInstallable)
           .map((e) => ({ name: e.name, command: e.command, install: e.install })),
       ),
       // What the provider CLI is told (task 292): the node resolves the references and renders the config.
       ...((servers) => (servers.length ? { mcp_servers: servers } : {}))(
-        this.mcpServers(run, project.id, config.mcp[mode]).map((e) => ({
+        this.mcpServers(run, project.id, config.mcp[run.mode]).map((e) => ({
           name: e.name,
           transport: e.transport,
           command: e.command,
           args: [...e.args],
           url: e.url,
-          env: sessionMcpEnv(e, config, mode),
+          // A run's own mode's servers and vibem tool set (controller/chat: `mcp.controller`, task 76).
+          env: sessionMcpEnv(e, config, run.mode),
           headers: { ...e.headers },
           tool_allowlist: [...e.tool_allowlist],
         })),

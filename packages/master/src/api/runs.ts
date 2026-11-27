@@ -140,6 +140,19 @@ export function registerRunRoutes(
     registerRoute(api, routes.steerRun, deps, ({ params, body, principal }) =>
       runs.steer(runs.load(params.id), body.text, actorOf(principal)),
     );
+    const loadProject = (ref: string) => {
+      const project = deps.repos.projects.resolve(ref);
+      if (!project) throw HttpError.notFound('project not found');
+      return project;
+    };
+    registerRoute(api, routes.getProjectController, deps, ({ params }) => {
+      const run = runs.controllerOf(loadProject(params.id));
+      if (!run) throw HttpError.notFound('the project has no controller session');
+      return run;
+    });
+    registerRoute(api, routes.sayProjectController, deps, ({ params, body, principal }) =>
+      runs.controllerSay(loadProject(params.id), body.text, actorOf(principal)),
+    );
     registerRoute(api, routes.inputRun, deps, ({ params, body, principal }) =>
       runs.input(runs.load(params.id), body.text, actorOf(principal)),
     );

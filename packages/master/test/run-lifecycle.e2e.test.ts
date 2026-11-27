@@ -504,10 +504,11 @@ describe('account device login on a node (task 281)', () => {
   });
 });
 
+const init = (sid: string) => JSON.stringify({ type: 'system', subtype: 'init', session_id: sid });
+const result = (text: string) =>
+  JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: 'S1' });
+
 describe('interactive sessions (task 360)', () => {
-  const init = (sid: string) => JSON.stringify({ type: 'system', subtype: 'init', session_id: sid });
-  const result = (text: string) =>
-    JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: 'S1' });
   const echo = (line: string) => [
     result(`echo ${(JSON.parse(line) as { message: { content: string } }).message.content}`),
   ];
@@ -569,5 +570,50 @@ describe('interactive sessions (task 360)', () => {
     expect((await t.call('POST', `/runs/${run.id}/input`, { text: 'x' })).status).toBe(409);
     const types = t.db.repos.events.list({ order: 'asc' }).map((e) => e.type);
     expect(types).toEqual(expect.arrayContaining(['run.idle', 'run.input', 'run.ended']));
+  }, 30_000);
+
+  it('the project controller (task 76): started by a message, controller-scoped token, vibem MCP with its tools', async () => {
+    const t = await setup();
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: { modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } },
+    } as never);
+    const claude = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' });
+    t.db.repos.accounts.update(claude.id, { nodes: [t.node.id] });
+    await until(() => t.agent.state === 'connected');
+    expect((await t.call('GET', '/projects/demo/controller')).status).toBe(404);
+    t.runtime.script({ hang: true, output: [init('C1'), result('ready')], echo });
+    const started = await t.call('POST', '/projects/demo/controller', { text: 'Plan the first milestone' });
+    expect(started.status, JSON.stringify(started.body)).toBe(200);
+    expect(started.body).toMatchObject({ mode: 'controller' });
+    await until(() => t.db.repos.runs.get(started.body.id)!.status === 'running');
+    const spec = t.runtime.started[0]!;
+    const env = { ...spec.env, ...spec.secretEnv };
+    // The session acts with the controller scope of its project.
+    const token = env.VIBEM_TOKEN!;
+    const scopes = t.db.repos.apiTokens
+      .list()
+      .filter((x) => x.name === `run ${started.body.id}`)
+      .map((x) => x.scope);
+    expect(scopes).toEqual([`controller:${t.project.id}`]);
+    // Its built-in vibem MCP server carries the controller tool set (task 350, decision 61).
+    expect(env.VIBEM_MCP_TOOLS).toBe('tasks,milestones,inbox,memory,search,config,runs,prompts');
+    // What a controller does through vibem: milestones, tasks, config.
+    const asController = async (method: string, path: string, body: object) => {
+      return t.app.inject({
+        method: method as never,
+        url: `/api/v1${path}`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: body as never,
+      });
+    };
+    expect((await asController('POST', '/projects/demo/milestones', { title: 'MVP' })).statusCode).toBe(201);
+    expect((await asController('POST', '/projects/demo/tasks', { title: 'Login page' })).statusCode).toBe(201);
+    const cfg = await asController('PATCH', '/projects/demo/config', { modes: { dev: { effort: 'medium' } } });
+    expect(cfg.statusCode, cfg.body).toBe(200);
+    // The next message goes into the same session; GET shows it.
+    const again = await t.call('POST', '/projects/demo/controller', { text: 'Now prioritise' });
+    expect(again.body.id).toBe(started.body.id);
+    expect((await t.call('GET', '/projects/demo/controller')).body.id).toBe(started.body.id);
+    expect((await t.call('POST', `/runs/${started.body.id}/stop`)).status).toBe(200);
   }, 30_000);
 });
