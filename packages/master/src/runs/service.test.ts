@@ -175,6 +175,13 @@ describe('manual chats (task 80)', () => {
     expect(fitted.model).not.toMatch(/^claude/);
   });
 
+  it('a chat that cannot be placed leaves a dormant workshop dormant (task 445)', async () => {
+    const ws = mdb.repos.projects.update(project.id, { kind: 'workshop', dormant_since: '2026-11-01T00:00:00.000Z' })!;
+    await expect(svc.startChat(ws, { text: 'wake up' }, 'owner')).rejects.toThrow();
+    expect(mdb.repos.projects.get(project.id)!.dormant_since).toBe('2026-11-01T00:00:00.000Z');
+    expect(mdb.repos.events.list({ type: 'project.woke' })).toHaveLength(0);
+  });
+
   it('a chat in a dormant workshop wakes it (task 441)', async () => {
     connected.add(node('pi').id);
     accounts.create({ provider: 'claude', name: 'c', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'o');

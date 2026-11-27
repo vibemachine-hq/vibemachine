@@ -288,13 +288,19 @@ export class ProjectService {
           kind: project.kind,
         });
       }
-      const updated = this.opts.db.repos.projects.update(project.id, { kind: 'product' }) ?? project;
+      // A product is never put to sleep: a dormant workshop wakes when promoted (task 445).
+      const updated =
+        this.opts.db.repos.projects.update(project.id, { kind: 'product', dormant_since: null }) ?? project;
       this.opts.events?.publish({
         type: 'project.promoted',
         project_id: project.id,
         actor,
         summary: `project ${project.name}: workshop → product`,
-        data: { from: 'workshop', to: 'product' },
+        data: {
+          from: 'workshop',
+          to: 'product',
+          ...(project.dormant_since ? { dormant_since: project.dormant_since } : {}),
+        },
       });
       return updated;
     });

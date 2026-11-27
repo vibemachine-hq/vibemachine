@@ -528,9 +528,11 @@ describe('projects API (task 15)', () => {
     const ctl = tokens.create({ scope: `controller:${ws.id}` }).secret;
     expect((await call('POST', '/projects/tcl-tv/promote', undefined, ctl)).status).toBe(403);
     const global = tokens.create({ scope: 'controller:global' }).secret;
+    // Dormant (task 441): promoting wakes it — products are never swept (task 445).
+    mdb.repos.projects.update(ws.id, { dormant_since: '2026-11-01T00:00:00.000Z' });
     const promoted = await call('POST', '/projects/tcl-tv/promote', undefined, global);
     expect(promoted.status).toBe(200);
-    expect(promoted.body).toMatchObject({ kind: 'product', version: ws.version + 1 });
+    expect(promoted.body).toMatchObject({ kind: 'product', dormant_since: null });
     expect(activity().at(-1)).toMatchObject({
       type: 'project.promoted',
       actor: 'controller:global',

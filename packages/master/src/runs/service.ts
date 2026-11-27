@@ -226,8 +226,6 @@ export class RunService {
     }
     const hold = this.opts.budgetHold?.(project) ?? null;
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
-    // A dormant workshop wakes with its next run or chat (task 441).
-    project = wakeWorkshop(this.opts.repos, this.opts.events, project, actor);
     const config = resolveConfig({
       global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,
@@ -295,6 +293,8 @@ export class RunService {
       config.run_as[mode] === 'root' &&
       !config.prompt_builder[mode].forbid.some((f) => f === 'sudo' || f === 'system_packages');
     const runMode: Run['mode'] = interactive?.mode ?? mode;
+    // A dormant workshop wakes with its next run or chat (task 441) — once one is placed, not on a refused start (445).
+    project = wakeWorkshop(this.opts.repos, this.opts.events, project, actor);
     const run = this.atomic(() => {
       const created = this.opts.repos.runs.create({
         project_id: project.id,
