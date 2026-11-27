@@ -1,0 +1,401 @@
+/**
+ * Automations (SPEC §17.11, task 159): owner-defined rules `when <events> [if <conditions>] then <action>`, global or
+ * per project, evaluated from the outbox (a durable consumer: rules see every committed event once, also those written
+ * while the master was down). Each matched event runs the action at most once per rule (the execution row is unique
+ * per rule and event `seq`), is logged as an execution plus an `automation.executed` / `automation.failed` event, and
+ * a failure opens one inbox item. Events caused by automations (actor `automation:<id>`) and `automation.*` events
+ * never trigger rules, and `max_per_hour` skips executions beyond a rolling hour — no rule can loop.
+ */
+import { createHmac } from 'node:crypto';
+import type {
+  ActivityEvent,
+  Automation,
+  AutomationAction,
+  AutomationCreate,
+  AutomationExecution,
+  AutomationPatch,
+  AutomationWhen,
+  JsonObject,
+} from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import { checkVersion, HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+import type { OutboxConsumer } from '../events/outbox.js';
+
+/** What actions do, wired to the real services in app.ts (fakes in tests). */
+export interface AutomationActions {
+  createTask(
+    projectId: string,
+    input: { title: string; description?: string; priority?: number },
+    actor: string,
+  ): { id: string; key: string };
+  createInbox(
+    projectId: string | null,
+    input: { title: string; context?: string; urgency?: 'low' | 'normal' | 'urgent' },
+    actor: string,
+  ): { id: string };
+  startRun(projectId: string, input: { mode?: 'dev' | 'test' | 'merge' }, actor: string): Promise<{ id: string }>;
+}
+
+export interface AutomationServiceDeps {
+  repos: Pick<Repositories, 'automations' | 'projects'>;
+  actions: AutomationActions;
+  events?: EventBus;
+  /** Signs webhook bodies with a vault secret. */
+  vault?: { reveal(name: string): string };
+  fetch?: typeof fetch;
+  now?: () => number;
+}
+
+/** The outbox cursor name of the automation consumer. */
+export const AUTOMATION_CONSUMER = 'automations';
+const DEFAULT_WEBHOOK_TIMEOUT_S = 10;
+const HOUR_MS = 3_600_000;
+
+/** What conditions and placeholders can address. */
+export interface AutomationContext {
+  type: string;
+  actor: string;
+  project_id: string | null;
+  run_id: string | null;
+  task_id: string | null;
+  node_id: string | null;
+  data: unknown;
+}
+
+export function contextOf(row: ActivityEvent): AutomationContext {
+  return {
+    type: row.type,
+    actor: row.actor,
+    project_id: row.project_id ?? null,
+    run_id: row.run_id ?? null,
+    task_id: row.task_id ?? null,
+    node_id: row.node_id ?? null,
+    data: row.data,
+  };
+}
+
+function lookup(ctx: AutomationContext, path: string): unknown {
+  let cur: unknown = ctx;
+  for (const key of path.split('.')) {
+    if (cur === null || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, key)) return undefined;
+    cur = (cur as Record<string, unknown>)[key];
+  }
+  return cur;
+}
+
+/** `when.events` (types or prefixes) and every `when.if` condition hold for the event. */
+export function whenMatches(when: AutomationWhen, ctx: AutomationContext): boolean {
+  if (!when.events.some((t) => ctx.type === t || ctx.type.startsWith(`${t}.`))) return false;
+  for (const [path, want] of Object.entries(when.if ?? {})) {
+    const have = lookup(ctx, path) ?? null;
+    const allowed = Array.isArray(want) ? want : [want];
+    if (!allowed.some((v) => v === have)) return false;
+  }
+  return true;
+}
+
+/** Replaces `{{path}}` with the context value (objects as JSON, missing as empty). */
+export function fillTemplate(text: string, ctx: AutomationContext): string {
+  return text.replace(/\{\{\s*([A-Za-z0-9_.]+)\s*\}\}/g, (_m, path: string) => {
+    const v = lookup(ctx, path);
+    if (v === undefined || v === null) return '';
+    return typeof v === 'object' ? JSON.stringify(v) : String(v);
+  });
+}
+
+/** Events that never trigger rules: those caused by automations and the automations' own log. */
+export function automationCaused(row: Pick<ActivityEvent, 'type' | 'actor'>): boolean {
+  return row.actor.startsWith('automation:') || row.type.startsWith('automation.');
+}
+
+export class AutomationService {
+  private readonly now: () => number;
+
+  constructor(private readonly deps: AutomationServiceDeps) {
+    this.now = deps.now ?? Date.now;
+  }
+
+  private iso(): string {
+    return new Date(this.now()).toISOString();
+  }
+
+  // ── CRUD ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  list(): Automation[] {
+    return this.deps.repos.automations.list();
+  }
+
+  get(id: string): Automation {
+    const rule = this.deps.repos.automations.get(id);
+    if (!rule) throw HttpError.notFound('automation not found');
+    return rule;
+  }
+
+  create(body: AutomationCreate, actor: string): Automation {
+    let projectId: string | null = null;
+    if (body.project !== undefined) {
+      const project = this.deps.repos.projects.resolve(body.project);
+      if (!project) throw HttpError.notFound(`project ${body.project} not found`);
+      projectId = project.id;
+    }
+    const rule = this.deps.repos.automations.create({
+      project_id: projectId,
+      name: body.name,
+      when: body.when,
+      then: body.then,
+      ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+      ...(body.max_per_hour !== undefined ? { max_per_hour: body.max_per_hour } : {}),
+    });
+    this.publish('automation.created', rule, actor, `automation ${rule.name} created`);
+    return rule;
+  }
+
+  patch(id: string, body: AutomationPatch, ifMatch: number[] | undefined, actor: string): Automation {
+    checkVersion(this.get(id), ifMatch);
+    const rule = this.deps.repos.automations.update(id, body)!;
+    this.publish('automation.updated', rule, actor, `automation ${rule.name} changed`);
+    return rule;
+  }
+
+  delete(id: string, actor: string): { ok: true } {
+    const rule = this.get(id);
+    this.deps.repos.automations.delete(id);
+    this.publish('automation.deleted', rule, actor, `automation ${rule.name} removed`);
+    return { ok: true };
+  }
+
+  executions(id: string): AutomationExecution[] {
+    this.get(id);
+    return this.deps.repos.automations.executions(id);
+  }
+
+  // ── evaluation ───────────────────────────────────────────────────────────────────────────────────────────────
+
+  /** The durable outbox consumer (starts at the newest event: rules never replay history). */
+  consumer(): OutboxConsumer {
+    return { name: AUTOMATION_CONSUMER, from: 'now', handle: (_event, row) => this.onEvent(row) };
+  }
+
+  /** Runs every enabled rule the event matches. Never throws: a failing rule must not stall the others. */
+  async onEvent(row: ActivityEvent): Promise<void> {
+    if (automationCaused(row)) return;
+    const ctx = contextOf(row);
+    for (const rule of this.deps.repos.automations.list({ enabled: true })) {
+      if (rule.project_id !== null && rule.project_id !== row.project_id) continue;
+      if (!whenMatches(rule.when, ctx)) continue;
+      try {
+        await this.execute(rule, row, ctx);
+      } catch {
+        // execute() records its own failures; anything left (a DB error) must not block the outbox
+      }
+    }
+  }
+
+  private async execute(rule: Automation, row: ActivityEvent, ctx: AutomationContext): Promise<void> {
+    const repo = this.deps.repos.automations;
+    const projectId = rule.project_id ?? row.project_id ?? null;
+    const since = new Date(this.now() - HOUR_MS).toISOString();
+    const recent = repo.countSince(rule.id, since);
+    if (recent >= rule.max_per_hour) {
+      const previous = repo.executions(rule.id, 1)[0];
+      const claimed = repo.claim({
+        automation_id: rule.id,
+        event_seq: row.seq,
+        event_type: row.type,
+        project_id: projectId,
+        status: 'skipped',
+        result: { reason: 'max_per_hour', limit: rule.max_per_hour },
+        at: this.iso(),
+      });
+      // One inbox item when a rule starts hitting its limit, not one per skipped event.
+      if (claimed && previous?.status !== 'skipped') {
+        this.report(
+          rule,
+          projectId,
+          `Automation ${rule.name} paused by its limit`,
+          `It ran ${recent} times in the last hour (max_per_hour ${rule.max_per_hour}); further events are skipped ` +
+            `until the hour has passed. Raise the limit or narrow the rule if this is expected.`,
+        );
+      }
+      return;
+    }
+    const execution = repo.claim({
+      automation_id: rule.id,
+      event_seq: row.seq,
+      event_type: row.type,
+      project_id: projectId,
+      at: this.iso(),
+    });
+    if (!execution) return; // already handled (redelivery)
+    try {
+      const result = await this.act(rule, rule.then, ctx, projectId, row, execution.id);
+      repo.finish(execution.id, 'succeeded', { result, at: this.iso() });
+      this.publish(
+        'automation.executed',
+        rule,
+        `automation:${rule.id}`,
+        `automation ${rule.name}: ${describe(rule.then, result)}`,
+        {
+          execution_id: execution.id,
+          event_seq: row.seq,
+          event_type: row.type,
+          result: result as JsonObject,
+        },
+        projectId,
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      repo.finish(execution.id, 'failed', { error: message.slice(0, 2000), at: this.iso() });
+      this.publish(
+        'automation.failed',
+        rule,
+        `automation:${rule.id}`,
+        `automation ${rule.name} failed: ${message}`,
+        {
+          execution_id: execution.id,
+          event_seq: row.seq,
+          event_type: row.type,
+          error: message.slice(0, 2000),
+        },
+        projectId,
+      );
+      this.report(
+        rule,
+        projectId,
+        `Automation ${rule.name} failed`,
+        `On ${row.type} (event ${row.seq}: ${row.summary}) the ${rule.then.kind} action failed:\n\n${message}`,
+      );
+    }
+  }
+
+  private async act(
+    rule: Automation,
+    action: AutomationAction,
+    ctx: AutomationContext,
+    projectId: string | null,
+    row: ActivityEvent,
+    executionId: string,
+  ): Promise<Record<string, unknown>> {
+    const actor = `automation:${rule.id}`;
+    const fill = (s: string) => fillTemplate(s, ctx);
+    const needProject = () => {
+      if (!projectId) throw new Error(`${action.kind} needs a project: the rule is global and the event has none`);
+      return projectId;
+    };
+    switch (action.kind) {
+      case 'create_task': {
+        const task = this.deps.actions.createTask(
+          needProject(),
+          {
+            title: fill(action.title),
+            ...(action.description !== undefined ? { description: fill(action.description) } : {}),
+            ...(action.priority !== undefined ? { priority: action.priority } : {}),
+          },
+          actor,
+        );
+        return { task_id: task.id, task_key: task.key };
+      }
+      case 'inbox': {
+        const item = this.deps.actions.createInbox(
+          projectId,
+          {
+            title: fill(action.title),
+            ...(action.context !== undefined ? { context: fill(action.context) } : {}),
+            ...(action.urgency ? { urgency: action.urgency } : {}),
+          },
+          actor,
+        );
+        return { item_id: item.id };
+      }
+      case 'start_run': {
+        const run = await this.deps.actions.startRun(needProject(), action.mode ? { mode: action.mode } : {}, actor);
+        return { run_id: run.id };
+      }
+      case 'webhook':
+        return this.webhook(rule, action, row, executionId);
+    }
+  }
+
+  private async webhook(
+    rule: Automation,
+    action: Extract<AutomationAction, { kind: 'webhook' }>,
+    row: ActivityEvent,
+    executionId: string,
+  ): Promise<Record<string, unknown>> {
+    const body = JSON.stringify({
+      automation: { id: rule.id, name: rule.name, project_id: rule.project_id },
+      delivery: executionId,
+      event: {
+        seq: row.seq,
+        ts: row.ts,
+        type: row.type,
+        project_id: row.project_id,
+        actor: row.actor,
+        summary: row.summary,
+        run_id: row.run_id ?? null,
+        task_id: row.task_id ?? null,
+        data: row.data,
+      },
+      sent_at: new Date(this.now()).toISOString(),
+    });
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+      'user-agent': 'VibeMachine-automation',
+      'x-vibemachine-automation': rule.id,
+      'x-vibemachine-delivery': executionId,
+    };
+    if (action.secret) {
+      if (!this.deps.vault) throw new Error('the secrets vault is not available to sign the webhook');
+      const key = this.deps.vault.reveal(action.secret);
+      headers['x-vibemachine-signature'] = `sha256=${createHmac('sha256', key).update(body).digest('hex')}`;
+    }
+    const res = await (this.deps.fetch ?? fetch)(action.url, {
+      method: 'POST',
+      headers,
+      body,
+      signal: AbortSignal.timeout((action.timeout_seconds ?? DEFAULT_WEBHOOK_TIMEOUT_S) * 1000),
+    });
+    const text = (await res.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!res.ok) throw new Error(`webhook answered HTTP ${res.status}${text ? `: ${text}` : ''}`);
+    return { http_status: res.status };
+  }
+
+  private report(rule: Automation, projectId: string | null, title: string, context: string): void {
+    try {
+      this.deps.actions.createInbox(projectId, { title, context, urgency: 'normal' }, `automation:${rule.id}`);
+    } catch {
+      // the execution row and the automation.failed event still carry the outcome
+    }
+  }
+
+  private publish(
+    type: string,
+    rule: Automation,
+    actor: string,
+    summary: string,
+    extra: JsonObject = {},
+    projectId: string | null = rule.project_id,
+  ): void {
+    this.deps.events?.publish({
+      type,
+      project_id: projectId,
+      actor,
+      summary,
+      data: { automation: { id: rule.id, name: rule.name, project_id: rule.project_id }, ...extra } as JsonObject,
+    });
+  }
+}
+
+function describe(action: AutomationAction, result: Record<string, unknown>): string {
+  switch (action.kind) {
+    case 'create_task':
+      return `created task ${String(result.task_key ?? result.task_id)}`;
+    case 'inbox':
+      return 'opened an inbox item';
+    case 'start_run':
+      return `started run ${String(result.run_id)}`;
+    case 'webhook':
+      return `webhook HTTP ${String(result.http_status)}`;
+  }
+}

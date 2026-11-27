@@ -1,0 +1,287 @@
+// Automations (task 159, SPEC §17.11): rule matching and templates, the four actions, once per event, failures in the
+// inbox, the loop guards (automation-caused events, max_per_hour), signed webhooks, and the API + outbox wiring.
+import { createHmac } from 'node:crypto';
+import { createServer, type Server } from 'node:http';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ActivityEvent, Automation, AutomationExecution } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import { AutomationService, fillTemplate, whenMatches, contextOf } from '../src/automations/index.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { memoryDb } from './db.js';
+import { freeTestPort } from './ports.js';
+
+let db: MasterDatabase;
+let t: number;
+
+const row = (over: Partial<ActivityEvent> = {}): ActivityEvent =>
+  ({
+    id: '01JEVENT00000000000000000' + String(over.seq ?? 1).padStart(1, '0'),
+    seq: 1,
+    ts: new Date(t).toISOString(),
+    type: 'task.updated',
+    project_id: null,
+    actor: 'owner',
+    summary: 'T-1: review → done (approve)',
+    data: { task: { id: 'x', key: 'T-1', title: 'Login' }, action: 'approve', from: 'review', to: 'done' },
+    ...over,
+  }) as ActivityEvent;
+
+function fakeActions() {
+  const calls: string[] = [];
+  let fail: string | null = null;
+  return {
+    calls,
+    failWith: (m: string | null) => (fail = m),
+    actions: {
+      createTask: (projectId: string, input: { title: string }, actor: string) => {
+        if (fail) throw new Error(fail);
+        calls.push(`task ${projectId} ${input.title} by ${actor}`);
+        return { id: 'task1', key: 'T-9' };
+      },
+      createInbox: (projectId: string | null, input: { title: string }, actor: string) => {
+        calls.push(`inbox ${projectId ?? 'global'} ${input.title} by ${actor}`);
+        return { id: 'item1' };
+      },
+      startRun: (projectId: string, input: { mode?: string }) => {
+        calls.push(`run ${projectId} ${input.mode ?? 'auto'}`);
+        return Promise.resolve({ id: 'run1' });
+      },
+    },
+  };
+}
+
+beforeEach(() => {
+  t = Date.parse('2026-11-27T10:00:00.000Z');
+  db = memoryDb();
+});
+afterEach(() => db.close());
+
+describe('rule matching and templates', () => {
+  it('matches event types/prefixes and every condition (scalar or any-of)', () => {
+    const ctx = contextOf(row());
+    expect(whenMatches({ events: ['task'] }, ctx)).toBe(true);
+    expect(whenMatches({ events: ['task.updated'], if: { 'data.to': 'done' } }, ctx)).toBe(true);
+    expect(whenMatches({ events: ['task.updated'], if: { 'data.to': ['ready', 'done'], actor: 'owner' } }, ctx)).toBe(
+      true,
+    );
+    expect(whenMatches({ events: ['task.updated'], if: { 'data.to': 'ready' } }, ctx)).toBe(false);
+    expect(whenMatches({ events: ['run.ended'] }, ctx)).toBe(false);
+    expect(whenMatches({ events: ['tas'] }, ctx)).toBe(false); // a prefix is a whole segment
+    // A missing path equals null.
+    expect(whenMatches({ events: ['task'], if: { 'data.nope': null } }, ctx)).toBe(true);
+  });
+
+  it('fills {{path}} placeholders from the event', () => {
+    const ctx = contextOf(row());
+    expect(fillTemplate('Follow up {{data.task.key}} ({{ data.to }}) {{data.missing}}by {{actor}}', ctx)).toBe(
+      'Follow up T-1 (done) by owner',
+    );
+  });
+});
+
+describe('AutomationService', () => {
+  const setup = () => {
+    const fake = fakeActions();
+    const service = new AutomationService({ repos: db.repos, actions: fake.actions, now: () => t });
+    const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    return { fake, service, project };
+  };
+  const rule = (service: AutomationService, over: Partial<Parameters<AutomationService['create']>[0]> = {}) =>
+    service.create(
+      {
+        name: 'follow up',
+        when: { events: ['task.updated'], if: { 'data.to': 'done' } },
+        then: { kind: 'create_task', title: 'Follow up {{data.task.key}}' },
+        ...over,
+      },
+      'owner',
+    );
+  const executions = (a: Automation): AutomationExecution[] => db.repos.automations.executions(a.id);
+
+  it('runs the action once per event, logs it, and only for its project', async () => {
+    const { fake, service, project } = setup();
+    const a = rule(service, { project: 'shop' });
+    await service.onEvent(row({ seq: 5, project_id: project.id }));
+    await service.onEvent(row({ seq: 5, project_id: project.id })); // redelivery
+    await service.onEvent(row({ seq: 6, project_id: null })); // not the rule's project
+    await service.onEvent(row({ seq: 7, project_id: project.id, data: { to: 'ready' } as never }));
+    expect(fake.calls).toEqual([`task ${project.id} Follow up T-1 by automation:${a.id}`]);
+    expect(executions(a)).toEqual([
+      expect.objectContaining({ event_seq: 5, status: 'succeeded', result: { task_id: 'task1', task_key: 'T-9' } }),
+    ]);
+  });
+
+  it('global rules act in the event project; project-less actions fail into the inbox', async () => {
+    const { fake, service, project } = setup();
+    const a = rule(service);
+    await service.onEvent(row({ seq: 1, project_id: project.id }));
+    await service.onEvent(row({ seq: 2, project_id: null }));
+    expect(fake.calls[0]).toBe(`task ${project.id} Follow up T-1 by automation:${a.id}`);
+    expect(fake.calls[1]).toBe(`inbox global Automation follow up failed by automation:${a.id}`);
+    expect(executions(a)[0]).toMatchObject({
+      event_seq: 2,
+      status: 'failed',
+      error: expect.stringMatching(/needs a project/),
+    });
+  });
+
+  it('a failing action is logged and reported; disabled rules do nothing', async () => {
+    const { fake, service, project } = setup();
+    const a = rule(service, { project: project.id });
+    fake.failWith('boom');
+    await service.onEvent(row({ seq: 3, project_id: project.id }));
+    expect(executions(a)[0]).toMatchObject({ status: 'failed', error: 'boom' });
+    expect(fake.calls).toEqual([`inbox ${project.id} Automation follow up failed by automation:${a.id}`]);
+    service.patch(a.id, { enabled: false }, undefined, 'owner');
+    fake.failWith(null);
+    await service.onEvent(row({ seq: 4, project_id: project.id }));
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it('never reacts to events caused by automations; max_per_hour skips and reports once', async () => {
+    const { fake, service, project } = setup();
+    const a = rule(service, { project: project.id, max_per_hour: 2, then: { kind: 'start_run', mode: 'test' } });
+    await service.onEvent(row({ seq: 1, project_id: project.id, actor: `automation:${a.id}` }));
+    await service.onEvent(row({ seq: 2, project_id: project.id, type: 'automation.executed' }));
+    expect(fake.calls).toEqual([]);
+    for (let seq = 10; seq < 15; seq++) await service.onEvent(row({ seq, project_id: project.id }));
+    expect(fake.calls.filter((c) => c.startsWith('run'))).toHaveLength(2);
+    expect(fake.calls.filter((c) => c.includes('paused by its limit'))).toHaveLength(1);
+    expect(executions(a).map((e) => e.status)).toEqual(['skipped', 'skipped', 'skipped', 'succeeded', 'succeeded']);
+    // An hour later the rule runs again.
+    t += 3_600_001;
+    await service.onEvent(row({ seq: 20, project_id: project.id }));
+    expect(fake.calls.filter((c) => c.startsWith('run'))).toHaveLength(3);
+  });
+
+  it('webhooks POST the event signed with a vault secret; non-2xx fails', async () => {
+    const got: { body: string; headers: Record<string, string | string[] | undefined> }[] = [];
+    let status = 204;
+    const server: Server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (c: Buffer) => (body += c.toString()));
+      req.on('end', () => {
+        got.push({ body, headers: req.headers });
+        res.statusCode = status;
+        res.end(status === 204 ? '' : 'nope');
+      });
+    });
+    const port = await freeTestPort();
+    await new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
+    try {
+      const fake = fakeActions();
+      const service = new AutomationService({
+        repos: db.repos,
+        actions: fake.actions,
+        vault: { reveal: (n) => (n === 'HOOK_KEY' ? 'k3y' : '') },
+        now: () => t,
+      });
+      const a = service.create(
+        {
+          name: 'notify ci',
+          when: { events: ['run.ended'] },
+          then: { kind: 'webhook', url: `http://127.0.0.1:${port}/hook`, secret: 'HOOK_KEY' },
+        },
+        'owner',
+      );
+      await service.onEvent(row({ seq: 30, type: 'run.ended', data: { run: { id: 'r1' } } as never }));
+      expect(got).toHaveLength(1);
+      const sig = createHmac('sha256', 'k3y').update(got[0]!.body).digest('hex');
+      expect(got[0]!.headers['x-vibemachine-signature']).toBe(`sha256=${sig}`);
+      expect(JSON.parse(got[0]!.body)).toMatchObject({
+        automation: { id: a.id, name: 'notify ci' },
+        event: { seq: 30, type: 'run.ended', data: { run: { id: 'r1' } } },
+      });
+      status = 500;
+      await service.onEvent(row({ seq: 31, type: 'run.ended' }));
+      expect(db.repos.automations.executions(a.id)[0]).toMatchObject({
+        status: 'failed',
+        error: 'webhook answered HTTP 500: nope',
+      });
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+  });
+});
+
+describe('automations API + outbox (task 159)', () => {
+  let app: FastifyInstance;
+  let dir: string;
+  let owner: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'vibem-automations-'));
+    const tokens = new TokenService({ repos: db.repos });
+    owner = tokens.create({ scope: 'owner' }).secret;
+    app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_DATA_DIR: dir }),
+      logger: pino({ level: 'silent' }),
+      db,
+      tokens,
+    });
+    await app.ready();
+  });
+  afterEach(async () => {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const api = (method: string, url: string, payload?: unknown, token = owner) =>
+    app.inject({
+      method: method as never,
+      url: `/api/v1${url}`,
+      headers: { authorization: `Bearer ${token}` },
+      ...(payload !== undefined ? { payload: payload as never } : {}),
+    });
+
+  it('owner CRUD; a task approved to done creates the follow-up task through the outbox', async () => {
+    const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const created = await api('POST', '/automations', {
+      project: 'shop',
+      name: 'follow up',
+      when: { events: ['task.updated'], if: { 'data.to': 'done' } },
+      then: { kind: 'create_task', title: 'Check {{data.task.key}} in production', priority: 1 },
+    });
+    expect(created.statusCode).toBe(200);
+    const rule = created.json() as Automation;
+    expect(rule).toMatchObject({ project_id: project.id, enabled: true, max_per_hour: 20, version: 1 });
+    expect((await api('GET', '/automations')).json().items).toHaveLength(1);
+    // Validation: unknown action kinds and bad paths are 400.
+    expect((await api('POST', '/automations', { ...rule, then: { kind: 'shell' } })).statusCode).toBe(400);
+    expect(
+      (
+        await api('POST', '/automations', {
+          name: 'x',
+          when: { events: ['task'], if: { 'data..x': 1 } },
+          then: { kind: 'inbox', title: 'x' },
+        })
+      ).statusCode,
+    ).toBe(400);
+    // A controller token may not manage automations.
+    const ctl = new TokenService({ repos: db.repos }).create({ scope: `controller:${project.id}` }).secret;
+    expect((await api('GET', '/automations', undefined, ctl)).statusCode).toBe(403);
+
+    const task = (await api('POST', '/projects/shop/tasks', { title: 'Login page' })).json() as {
+      id: string;
+      key: string;
+    };
+    db.repos.tasks.update(task.id, { status: 'review' } as never);
+    const approved = await api('POST', `/tasks/${task.id}/done`, {});
+    expect(approved.statusCode, approved.body).toBe(200);
+    await app.outbox!.idle();
+    const titles = ((await api('GET', '/projects/shop/tasks')).json().items as { title: string }[]).map((x) => x.title);
+    expect(titles).toContain(`Check ${task.key} in production`);
+    const log = (await api('GET', `/automations/${rule.id}/executions`)).json().items as AutomationExecution[];
+    expect(log).toEqual([expect.objectContaining({ status: 'succeeded', event_type: 'task.updated' })]);
+
+    const patched = await api('PATCH', `/automations/${rule.id}`, { enabled: false });
+    expect(patched.json()).toMatchObject({ enabled: false, version: 2 });
+    expect((await api('DELETE', `/automations/${rule.id}`)).statusCode).toBe(200);
+    expect((await api('GET', `/automations/${rule.id}`)).statusCode).toBe(404);
+  });
+});

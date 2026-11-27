@@ -20,7 +20,8 @@ export interface OutboxConsumer {
    * down; events that cannot be converted are reported via `onError` and skipped. Unlisted types arrive as stored.
    */
   versions?: Readonly<Record<string, number>>;
-  handle(event: EventEnvelope): void | Promise<void>;
+  /** `row` is the stored event (actor and entity ids, which the envelope leaves out). */
+  handle(event: EventEnvelope, row: ActivityEvent): void | Promise<void>;
 }
 
 export interface OutboxDispatcherOptions {
@@ -145,7 +146,7 @@ export class OutboxDispatcher {
         }
         if (!consumer.filter || matches(event, consumer.filter)) {
           try {
-            await consumer.handle(event);
+            await consumer.handle(event, row);
           } catch (err) {
             // At-least-once: the cursor stays before the failed event; retry later.
             this.opts.onError?.(consumer.name, event, err);

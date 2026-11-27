@@ -26,6 +26,7 @@ import {
   NixpkgsRevisionRequest,
 } from '../schemas/packages.js';
 import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
+import { Automation, AutomationCreate, AutomationExecution, AutomationPatch } from '../schemas/automation.js';
 import {
   HistoryDiff,
   HistoryDiffQuery,
@@ -1331,6 +1332,63 @@ export const routes = defineRoutes({
     scopes: [O],
     params: z.object({ name: NonEmptyString }),
     response: OkResponse,
+  },
+  listAutomations: {
+    method: 'GET',
+    path: '/automations',
+    summary: 'Automation rules (SPEC §17.11): global ones and those of every project',
+    tags: ['automations'],
+    scopes: [O],
+    query: listQuery({ project_id: 'string', name: 'string', enabled: 'boolean', created_at: 'time' }),
+    response: listOf(Automation),
+  },
+  getAutomation: {
+    method: 'GET',
+    path: '/automations/:id',
+    summary: 'One automation rule',
+    tags: ['automations'],
+    scopes: [O],
+    params: z.object({ id: Ulid }),
+    response: Automation,
+  },
+  createAutomation: {
+    method: 'POST',
+    path: '/automations',
+    summary:
+      'Add an automation rule `when <events> [if <conditions>] then <action>` (global, or a project with `project`)',
+    tags: ['automations'],
+    scopes: [O],
+    body: AutomationCreate,
+    response: Automation,
+  },
+  patchAutomation: {
+    method: 'PATCH',
+    path: '/automations/:id',
+    summary: 'Change an automation rule (If-Match)',
+    tags: ['automations'],
+    scopes: [O],
+    params: z.object({ id: Ulid }),
+    body: AutomationPatch,
+    response: Automation,
+  },
+  deleteAutomation: {
+    method: 'DELETE',
+    path: '/automations/:id',
+    summary: 'Remove an automation rule and its execution log',
+    tags: ['automations'],
+    scopes: [O],
+    params: z.object({ id: Ulid }),
+    response: OkResponse,
+  },
+  listAutomationExecutions: {
+    method: 'GET',
+    path: '/automations/:id/executions',
+    summary: 'Execution log of an automation rule, newest first',
+    tags: ['automations'],
+    scopes: [O],
+    params: z.object({ id: Ulid }),
+    query: listQuery({ status: 'enum', event_type: 'string', started_at: 'time' }),
+    response: listOf(AutomationExecution),
   },
   checkMcp: {
     method: 'POST',

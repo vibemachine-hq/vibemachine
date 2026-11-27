@@ -27,3 +27,4 @@ export * from './inventory.js';
 export * from './artifact.js';
 export * from './packages.js';
 export * from './files.js';
+export * from './automation.js';

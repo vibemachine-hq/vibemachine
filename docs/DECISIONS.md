@@ -842,3 +842,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   schemas would still cost context). Its context cost and check are computed on the master (the tools are generated
   from its own routes) instead of starting the server on a node, which would need a session token. Nodes ship
   `vibem-mcp.mjs` in the session CLI bundle so runs never use an older image's server.
+- 2026-11-27 (task 159): automations are **owner-only** for now (controllers get 403) — actions start runs and call
+  webhooks; delegation can come with task 147 (controllers changing config). Rules only see events committed after
+  the consumer started (`from: now`), and **events caused by automations never trigger automations** (actor
+  `automation:<id>`), plus a per-rule `max_per_hour` (default 20) — simpler than cycle detection and enough to make
+  loops impossible. Conditions are plain path → value(s) equality on the event context instead of an expression
+  language. Delivery is at-least-once from the outbox; an execution row unique per (rule, event seq) makes each
+  action run once.

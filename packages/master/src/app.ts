@@ -74,6 +74,8 @@ import { gcRunner, JobService } from './jobs/index.js';
 import { registerProjectRoutes } from './api/projects.js';
 import { registerSecretRoutes } from './api/secrets.js';
 import { registerTaskRoutes } from './api/tasks.js';
+import { registerAutomationRoutes } from './api/automations.js';
+import { AutomationService } from './automations/index.js';
 import { registerTokenRoutes } from './api/tokens.js';
 import { AuthService, BrowserGuard, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase } from './db/index.js';
@@ -1049,6 +1051,29 @@ export async function buildApp({
           taskService,
         );
         registerTaskRoutes(api, { repos: db.repos }, taskService);
+        // Automations (SPEC §17.11, task 159): an outbox consumer acting through the same services as the API.
+        const automations = new AutomationService({
+          repos: db.repos,
+          now,
+          ...(bus ? { events: bus } : {}),
+          ...(secretVault ? { vault: secretVault } : {}),
+          actions: {
+            createTask: (projectId, input, actor) => taskService.create(projectId, input, { kind: 'owner', actor }),
+            createInbox: (projectId, input, actor) =>
+              inbox.create({ type: 'blocked', ...(projectId ? { project_id: projectId } : {}), ...input }, null, {
+                kind: 'owner',
+                actor,
+              }),
+            startRun: async (projectId, input, actor) => {
+              const project = db.repos.projects.get(projectId);
+              if (!project) throw new Error('the project no longer exists');
+              if (!runService) throw new Error('runs are not available on this master');
+              return runService.start(project, input, actor);
+            },
+          },
+        });
+        registerAutomationRoutes(api, { repos: db.repos }, automations);
+        outbox?.register(automations.consumer());
         const history = new HistoryService({ db, tasks: taskService, ...(bus ? { events: bus } : {}) });
         registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
       }

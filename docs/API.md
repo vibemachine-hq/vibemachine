@@ -382,6 +382,27 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   that is a task key (`sm-12`) returns that task first. Project controllers search only their project (another
   `project` → 403); runs use `vibem task|inbox|memory` instead (403).
 
+## Automations (SPEC §17.11, task 159)
+Owner-only rules `when <events> [if <conditions>] then <action>`, global (`project_id` null: every project's events)
+or per project, evaluated from the outbox (rules see events committed after they exist, also while the master was
+down, once each). Conditions are `{path: value | [values]}` over the event context `type, actor, project_id, run_id,
+task_id, node_id, data.…` (all must hold; a missing path equals null). Action text fields take `{{path}}`
+placeholders. Actions: `create_task {title, description?, priority?}` and `start_run {mode?}` (the rule's project, or
+the event's for global rules), `inbox {title, context?, urgency?}` (a `blocked` item), `webhook {url, secret?,
+timeout_seconds?}` (POST `{automation, delivery, event {seq, ts, type, project_id, actor, summary, run_id, task_id,
+data}, sent_at}`, `X-VibeMachine-Signature: sha256=<hmac>` with the vault secret; non-2xx fails). Each execution is
+logged (`automation.executed` / `automation.failed` events); a failure opens an inbox item. Loop guards: events with
+actor `automation:<id>` and `automation.*` events never trigger rules; `max_per_hour` (default 20) skips further
+executions in a rolling hour and reports that once.
+| Method | Path | Scopes | CLI |
+|---|---|---|---|
+| GET | /automations + list conventions (filters `project_id, name, enabled, created_at`) → `Automation {id, project_id, name, enabled, when {events[], if?}, then, max_per_hour, created_at, updated_at, version}` | O | `vibem automation ls` |
+| GET | /automations/:id | O | `vibem automation show <id>` |
+| POST | /automations `{project?, name, enabled?, when, then, max_per_hour?}` | O | `vibem automation add <name> --on <event> [--if path=value] --do <action> [--title --text --priority --urgency --mode --url --secret] [--project p] [--max-per-hour n]` |
+| PATCH | /automations/:id `{name?, enabled?, when?, then?, max_per_hour?}` (If-Match) | O | `vibem automation set <id> [same options] [--enable\|--disable]` |
+| DELETE | /automations/:id (with its log) | O | `vibem automation rm <id>` |
+| GET | /automations/:id/executions + list conventions, newest first → `{id, automation_id, event_seq, event_type, project_id, status (running\|succeeded\|failed\|skipped), result, error, started_at, ended_at}` | O | `vibem automation log <id>` |
+
 ## Jobs (SPEC §17.20)
 Operations that outlast a request return **202** `{job_id, job}`; follow the job with `GET /jobs/:id`, its logs and
 `job.*` events.

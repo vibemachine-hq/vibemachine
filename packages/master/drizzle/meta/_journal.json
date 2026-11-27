@@ -204,6 +204,13 @@
       "when": 1795700836124,
       "tag": "0028_known_hosts",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1795740148819,
+      "tag": "0029_automations",
+      "breakpoints": true
     }
   ]
 }

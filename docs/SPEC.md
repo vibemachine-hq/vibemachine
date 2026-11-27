@@ -1020,6 +1020,15 @@ schedule tick, git push to a branch, node up/down. Actions: run a script in a ru
 `scripts/deploy-dev.sh`), deploy to an environment (§17.12), create task/inbox item, start a run (mode), notify,
 call a webhook. Every execution is logged as an event (+ artifacts); failures create inbox items. The owner's
 "redeploy the dev instance after every session" becomes a built-in automation template.
+Implemented (task 159, API.md "Automations"): owner-only rules in the `automations` table, evaluated by a durable
+outbox consumer (`automations`, starts at the newest event — rules never replay history). `when.events` are event
+types or prefixes; `when.if` holds conditions on the event context (`data.run.mode: dev`, `data.to: [done]`); text
+fields of actions take `{{path}}` placeholders. Actions so far: create task, inbox item, start run (mode or the
+scheduler's choice), signed webhook. Each rule runs at most once per event (`automation_executions` is unique per
+rule and event seq), logs `automation.executed` / `automation.failed`, and a failure opens an inbox item. No rule can
+loop: events caused by automations (actor `automation:<id>`) and `automation.*` events never trigger rules, and
+`max_per_hour` (default 20) skips executions beyond a rolling hour (reported once). The script action in a run
+environment with the deploy-dev template, the deploy action (§17.12) and the settings UI are follow-up tasks.
 
 ### 17.12 Environments and deployments
 Project entity `environment {name (dev|staging|prod|…), target node(s), deploy action (script/compose/systemd),

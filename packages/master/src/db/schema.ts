@@ -22,6 +22,8 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 import type {
+  AutomationAction,
+  AutomationWhen,
   AccountNodeState,
   RunControlState,
   RunResources,
@@ -567,6 +569,47 @@ export const knownHosts = sqliteTable('known_hosts', {
   pinned_at: text('pinned_at').notNull(),
   changed_at: text('changed_at'),
 });
+
+/** SPEC §17.11 automation rules (task 159): `when` events `if` conditions `then` one action; null project = global. */
+export const automations = sqliteTable(
+  'automations',
+  {
+    id: text('id').primaryKey(),
+    version: ver(),
+    project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    when: json<AutomationWhen>('when').notNull(),
+    then: json<AutomationAction>('then').notNull(),
+    max_per_hour: integer('max_per_hour').notNull().default(20),
+    created_at: text('created_at').notNull(),
+    updated_at: text('updated_at').notNull(),
+  },
+  (t) => [index('automations_project_idx').on(t.project_id)],
+);
+
+/** One execution per rule and triggering event (`event_seq` unique per rule: at-least-once delivery runs it once). */
+export const automationExecutions = sqliteTable(
+  'automation_executions',
+  {
+    id: text('id').primaryKey(),
+    automation_id: text('automation_id')
+      .notNull()
+      .references(() => automations.id, { onDelete: 'cascade' }),
+    event_seq: integer('event_seq').notNull(),
+    event_type: text('event_type').notNull(),
+    project_id: text('project_id'),
+    status: text('status').$type<'running' | 'succeeded' | 'failed' | 'skipped'>().notNull(),
+    result: json<Record<string, unknown> | null>('result'),
+    error: text('error'),
+    started_at: text('started_at').notNull(),
+    ended_at: text('ended_at'),
+  },
+  (t) => [
+    uniqueIndex('automation_executions_event_uq').on(t.automation_id, t.event_seq),
+    index('automation_executions_started_idx').on(t.automation_id, t.started_at),
+  ],
+);
 
 /** SPEC §17.3 outbox consumers: the last event `seq` each durable consumer has handled (survives restarts). */
 export const outboxCursors = sqliteTable('outbox_cursors', {

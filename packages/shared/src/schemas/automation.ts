@@ -1,0 +1,144 @@
+/**
+ * Automations (SPEC §17.11, task 159): rules `when <events> [if <conditions>] then <action>` per project or global,
+ * evaluated by the master from the outbox. Every matched event runs the action once (idempotent per event `seq`), is
+ * logged as an execution and an `automation.executed` / `automation.failed` event; failures open an inbox item.
+ */
+import { z } from 'zod';
+import { BodyText, NameText, Timestamp, TitleText, Ulid, Version } from './common.js';
+import { named } from './registry.js';
+import { Urgency } from './inbox.js';
+
+/** Event types or prefixes (`run.ended`, `task`, `repo.pushed`), like the WebSocket topics. */
+const EventTopic = z
+  .string()
+  .regex(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/, 'expected an event type or prefix such as run.ended');
+
+/** A dotted path into the event context: `type`, `actor`, `project_id`, `run_id`, `task_id`, `data.…`. */
+const ContextPath = z
+  .string()
+  .regex(
+    /^(type|actor|project_id|run_id|task_id|node_id|data(\.[A-Za-z0-9_]+)*)$/,
+    'expected a path such as data.run.mode',
+  );
+
+const Scalar = z.union([z.string().max(500), z.number(), z.boolean(), z.null()]);
+
+export const AutomationWhen = named(
+  'AutomationWhen',
+  z.object({
+    /** Event types or prefixes that trigger the rule (any of them). */
+    events: z.array(EventTopic).min(1).max(20),
+    /**
+     * Conditions on the event (all must hold): path → value, or a list of allowed values. Paths address the event
+     * context, e.g. `{"data.run.mode": "dev", "data.run.status": ["succeeded", "stopped"]}`.
+     */
+    if: z.record(ContextPath, z.union([Scalar, z.array(Scalar).min(1).max(50)])).optional(),
+  }),
+);
+export type AutomationWhen = z.infer<typeof AutomationWhen>;
+
+/**
+ * What a rule does. Text fields may hold `{{path}}` placeholders of the event context (`{{data.run.id}}`).
+ * `create_task`/`start_run` act in the rule's project (or, for global rules, the event's project).
+ */
+export const AutomationAction = named(
+  'AutomationAction',
+  z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('create_task'),
+      title: TitleText,
+      description: BodyText.optional(),
+      priority: z.int().min(0).max(3).optional(),
+    }),
+    z.object({
+      kind: z.literal('inbox'),
+      title: TitleText,
+      context: BodyText.optional(),
+      urgency: Urgency.optional(),
+    }),
+    z.object({
+      kind: z.literal('start_run'),
+      /** Omitted = the scheduler's choice (merge → due test → dev). */
+      mode: z.enum(['dev', 'test', 'merge']).optional(),
+    }),
+    z.object({
+      kind: z.literal('webhook'),
+      url: z.url({ protocol: /^https?$/ }).max(2000),
+      /** Vault secret signing the body (`X-VibeMachine-Signature: sha256=<hmac>`). */
+      secret: z
+        .string()
+        .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+        .max(200)
+        .optional(),
+      timeout_seconds: z.int().min(1).max(120).optional(),
+    }),
+  ]),
+);
+export type AutomationAction = z.infer<typeof AutomationAction>;
+export const AUTOMATION_ACTION_KINDS = ['create_task', 'inbox', 'start_run', 'webhook'] as const;
+
+export const Automation = named(
+  'Automation',
+  z.object({
+    id: Ulid,
+    /** null = global rule (every project's events, and events without a project). */
+    project_id: Ulid.nullable(),
+    name: NameText,
+    enabled: z.boolean(),
+    when: AutomationWhen,
+    then: AutomationAction,
+    /** Executions allowed per rolling hour; more are skipped (loop guard) and reported once in the inbox. */
+    max_per_hour: z.int().min(1).max(1000),
+    created_at: Timestamp,
+    updated_at: Timestamp,
+    version: Version,
+  }),
+);
+export type Automation = z.infer<typeof Automation>;
+
+export const AutomationCreate = named(
+  'AutomationCreate',
+  z.object({
+    /** Project id or slug; omitted = global. */
+    project: z.string().min(1).max(200).optional(),
+    name: NameText,
+    enabled: z.boolean().optional(),
+    when: AutomationWhen,
+    then: AutomationAction,
+    max_per_hour: z.int().min(1).max(1000).optional(),
+  }),
+);
+export type AutomationCreate = z.infer<typeof AutomationCreate>;
+
+export const AutomationPatch = named(
+  'AutomationPatch',
+  z.object({
+    name: NameText.optional(),
+    enabled: z.boolean().optional(),
+    when: AutomationWhen.optional(),
+    then: AutomationAction.optional(),
+    max_per_hour: z.int().min(1).max(1000).optional(),
+  }),
+);
+export type AutomationPatch = z.infer<typeof AutomationPatch>;
+
+export const AUTOMATION_EXECUTION_STATUSES = ['running', 'succeeded', 'failed', 'skipped'] as const;
+
+export const AutomationExecution = named(
+  'AutomationExecution',
+  z.object({
+    id: Ulid,
+    automation_id: Ulid,
+    /** The triggering event (`seq` of the outbox) and its type. */
+    event_seq: z.int().min(0),
+    event_type: z.string(),
+    project_id: Ulid.nullable(),
+    status: z.enum(AUTOMATION_EXECUTION_STATUSES),
+    /** What the action produced (`task_id`, `item_id`, `run_id`, `http_status`) or why it was skipped. */
+    result: z.record(z.string(), z.unknown()).nullable(),
+    error: z.string().nullable(),
+    started_at: Timestamp,
+    ended_at: Timestamp.nullable(),
+  }),
+);
+export type AutomationExecution = z.infer<typeof AutomationExecution>;
