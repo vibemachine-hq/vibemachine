@@ -172,6 +172,15 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   // Workshop sleep (task 441).
   .define(v1('project.dormant', loose({ since: z.string(), idle_days: z.number(), last_activity: z.string() })))
   .define(v1('project.woke', loose({ dormant_since: z.string() })))
+  // Delete project with a trash (decision 65, task 452).
+  .define(v1('project.deleted', loose({ from: z.string(), purge_at: z.string(), keep_repos: z.array(z.string()) })))
+  .define(v1('project.restored', loose({ to: z.string() })))
+  .define(
+    v1(
+      'project.purged',
+      loose({ slug: z.string(), repos_deleted: z.array(z.string()), removed: z.record(z.string(), z.number()) }),
+    ),
+  )
   // Stall detection (task 49): cooldown end, the blocked inbox item and the runs without progress.
   .define(v1('project.stalled', loose({ until: z.string(), item_id: Ulid.nullable(), runs: z.array(Ulid) })))
   // Budget limits (task 55): a run stopped at budget.per_run_usd, or a daily budget (project / global cap) reached.

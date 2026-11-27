@@ -3,8 +3,8 @@ import { JsonObject, KeyPrefix, NonEmptyString, Slug, Timestamp, Ulid, BodyText,
 import { named } from './registry.js';
 import { RepoCreate } from './repo.js';
 
-/** SPEC §4.1 */
-export const PROJECT_STATUSES = ['active', 'paused', 'archived', 'done'] as const;
+/** SPEC §4.1; `deleted` = in the trash (decision 65, task 452): hidden, restorable until `purge_at`. */
+export const PROJECT_STATUSES = ['active', 'paused', 'archived', 'done', 'deleted'] as const;
 export const ProjectStatus = named('ProjectStatus', z.enum(PROJECT_STATUSES));
 export type ProjectStatus = z.infer<typeof ProjectStatus>;
 
@@ -49,6 +49,10 @@ export const Project = named(
      * `GET /projects`.
      */
     internal: z.boolean(),
+    /** Read-only (task 452): when the project went to the trash; null otherwise. */
+    deleted_at: Timestamp.nullable(),
+    /** Read-only (task 452): when the trashed project is purged for good (`trash.retention_days` after deletion). */
+    purge_at: Timestamp.nullable(),
   }),
   'A project (SPEC §4.1)',
 );
@@ -94,3 +98,53 @@ export type ProjectPatch = z.input<typeof ProjectPatch>;
 /** Status actions: `POST /projects/:id/<action>`. */
 export const PROJECT_ACTIONS = ['pause', 'resume', 'archive', 'done'] as const;
 export type ProjectAction = (typeof PROJECT_ACTIONS)[number];
+
+/** What deleting a project removes (decision 65, task 452): `GET /projects/:id/deletion-plan`, stored on delete. */
+export const DeletionPlanRepo = named(
+  'DeletionPlanRepo',
+  z.object({
+    id: Ulid,
+    name: z.string(),
+    remote: z.string(),
+    /**
+     * `delete`: a repo VibeMachine created on its git provider, removed at purge (unless kept); `keep`: such a repo
+     * the owner keeps; `unlink`: an external remote (generic URL, owner-set remote, reference) — never deleted.
+     */
+    action: z.enum(['delete', 'keep', 'unlink']),
+    /** Provider repo name for `delete`/`keep`. */
+    provider_repo: z.string().nullable(),
+  }),
+);
+export type DeletionPlanRepo = z.infer<typeof DeletionPlanRepo>;
+
+export const DeletionPlan = named(
+  'DeletionPlan',
+  z.object({
+    project_id: Ulid,
+    slug: z.string(),
+    name: z.string(),
+    repos: z.array(DeletionPlanRepo),
+    /** Rows removed from the master database, by kind. */
+    db: z.record(z.string(), z.int().nonnegative()),
+    /** Secrets used only by this project (removed) — names only. */
+    secrets: z.array(z.string()),
+    /** Node data removed on every node: workspaces, mirrors, caches, browser profiles, Nix profile, containers. */
+    node_data: z.array(z.string()),
+    retention_days: z.int().positive(),
+    /** Live runs that block the deletion until they end. */
+    live_runs: z.int().nonnegative(),
+  }),
+  'What deleting a project removes (decision 65)',
+);
+export type DeletionPlan = z.infer<typeof DeletionPlan>;
+
+/** `DELETE /projects/:id` — `confirm` must be the project's slug or name (typed by the owner). */
+export const ProjectDelete = named(
+  'ProjectDelete',
+  z.object({
+    confirm: z.string().min(1).max(200),
+    /** Names of VibeMachine-created repos to keep on the git provider (default: all are deleted at purge). */
+    keep_repos: z.array(z.string().min(1).max(100)).max(100).optional(),
+  }),
+);
+export type ProjectDelete = z.input<typeof ProjectDelete>;

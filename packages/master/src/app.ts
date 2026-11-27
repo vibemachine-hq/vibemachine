@@ -117,6 +117,7 @@ import {
   type GitProvider,
 } from './git/index.js';
 import { GuardService } from './guards/index.js';
+import { PROJECT_PURGE_JOB, ProjectTrash } from './projects/trash.js';
 import { ConfirmationService } from './confirmations/service.js';
 import { HistoryService } from './history/index.js';
 import { ProjectService, RepoService } from './projects/index.js';
@@ -1042,6 +1043,38 @@ export async function buildApp({
         ...(secretVault ? { secrets: secretVault } : {}),
       })
     : undefined;
+  // Delete project with a trash (decision 65, task 452): owner routes, the purge job and an hourly retention sweep.
+  const projectTrash = db
+    ? new ProjectTrash({
+        db,
+        git: gitProvider,
+        gitFor: projectGit,
+        ...(bus ? { events: bus } : {}),
+        ...(jobs ? { jobs } : {}),
+        dataDir: env.dataDir,
+        ...(artifactService ? { artifacts: artifactService } : {}),
+        ...(transcripts ? { transcripts } : {}),
+        ...(nodeService ? { nodePurge: (project) => nodeService.purgeProject(project) } : {}),
+        now,
+      })
+    : undefined;
+  if (projectTrash && jobs) {
+    jobs.register(PROJECT_PURGE_JOB, projectTrash.runner());
+    let trashTimer: NodeJS.Timeout | undefined;
+    const trashSweep = () => {
+      try {
+        projectTrash.sweep();
+      } catch (err) {
+        app.log.warn({ err }, 'trash sweep failed');
+      }
+    };
+    app.addHook('onReady', async () => {
+      trashSweep();
+      trashTimer = setInterval(trashSweep, WORKSHOP_SWEEP_MS);
+      trashTimer.unref();
+    });
+    app.addHook('onClose', async () => clearInterval(trashTimer));
+  }
   // Workshop sleep (task 441): hourly sweep — idle workshops go dormant, long-dormant ones are archived.
   if (db && runService && projectService) {
     const sleep = new WorkshopSleep({
@@ -1117,7 +1150,7 @@ export async function buildApp({
       }
       if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService, bus);
       if (db) registerActivityRoutes(api, { repos: db.repos });
-      if (db && projectService) registerProjectRoutes(api, { repos: db.repos }, projectService);
+      if (db && projectService) registerProjectRoutes(api, { repos: db.repos }, projectService, projectTrash);
       if (db) {
         const repoService = new RepoService({
           db,

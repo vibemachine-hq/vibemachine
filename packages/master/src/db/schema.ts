@@ -102,7 +102,21 @@ export const projects = sqliteTable('projects', {
    * owner's projects. At most one.
    */
   internal: bool('internal').notNull().default(false),
+  /** In the trash since (decision 65, task 452); null = not deleted. */
+  deleted_at: text('deleted_at'),
+  /** When the trashed project is purged. */
+  purge_at: text('purge_at'),
+  /** Internal: the deletion record (status before, plan, who); not part of the API shape. */
+  deletion: json<ProjectDeletionRecord>('deletion'),
 });
+
+/** Stored with a trashed project (task 452). */
+export interface ProjectDeletionRecord {
+  previous_status: ProjectStatus;
+  by: string;
+  /** Ids of VibeMachine-created repos the owner keeps on the provider. */
+  keep_repo_ids: string[];
+}
 
 /** SPEC §4.2 */
 export const repos = sqliteTable(

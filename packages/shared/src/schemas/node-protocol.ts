@@ -252,6 +252,19 @@ export const NodeDiskGcMessage = z.object({
 export type NodeDiskGcMessage = z.infer<typeof NodeDiskGcMessage>;
 
 /**
+ * Master → node (protocol 20, decision 65, task 452): remove everything of a purged project on this node (containers,
+ * images and volumes labelled with it, workspace, cache, browser profile, Nix profile). Answered by `command.result`
+ * with `{containers, images, volumes, dirs, errors}`.
+ */
+export const NodeProjectPurgeMessage = z.object({
+  type: z.literal('project.purge'),
+  request_id: z.string().min(1).max(64),
+  project_id: Ulid,
+  slug: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/),
+});
+export type NodeProjectPurgeMessage = z.infer<typeof NodeProjectPurgeMessage>;
+
+/**
  * Master → node (protocol 10, task 262): report the inventory now. The node sends `inventory` and then answers
  * `command.result {}` on the same socket, so the master holds the fresh inventory when the result arrives.
  */
@@ -908,6 +921,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeSecretsResultMessage,
   NodeAccountsWipeMessage,
   NodeDiskGcMessage,
+  NodeProjectPurgeMessage,
   NodeInventoryRequestMessage,
   NodeMcpCheckMessage,
   NodeMcpInstallMessage,

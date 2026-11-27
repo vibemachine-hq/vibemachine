@@ -112,6 +112,11 @@ export function historyRepository({ db, now, actor }: RepoContext & { actor?: ()
         .run();
     },
 
+    /** Removes every record of a purged project (task 452); returns how many. */
+    purgeProject(projectId: string): number {
+      return db.delete(entityHistory).where(eq(entityHistory.project_id, projectId)).run().changes;
+    },
+
     /** Retention: removes an entity type's records older than `before`; returns how many. */
     purge(entity: HistoryEntity, before: string): number {
       return db

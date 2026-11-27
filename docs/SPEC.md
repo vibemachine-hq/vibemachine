@@ -186,8 +186,8 @@ through the repository layer in `packages/master/src/db/` (no SQL in routes).
 
 ### 4.1 Project
 `id, slug (immutable, = folder name), key_prefix (immutable), name (display, renameable), description, status
-(active|paused|archived|done), priority (int, lower = earlier), created_at, config_overrides (json),
-definition_of_done (text)`.
+(active|paused|archived|done|deleted), priority (int, lower = earlier), created_at, config_overrides (json),
+definition_of_done (text), deleted_at, purge_at`.
 **Task keys**: `key_prefix` is derived from the slug when the project is created (or given explicitly): initials of a
 multi-word slug (`sync-music` → `SM`), else initials of a multi-word / camelCase name (`syncmusic` + "SyncMusic" →
 `SM`), else the first 3 letters (`legacyagent` → `AUT`); it must start with a letter (`P` is prepended otherwise) and
@@ -208,6 +208,12 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
 - **Status actions**: `pause` (active → paused), `resume` (paused|archived|done → active), `archive`
   (active|paused|done → archived), `done` (active|paused → done); repeating the current status is a no-op, other
   moves → 409 `invalid_transition`. Create, update and status changes are activity entries (`project.*`).
+- **Delete** (decision 65, task 452; owner only, API.md "Projects"): the owner types the slug or name and sees a plan
+  first (repos VibeMachine created → deleted on the provider unless kept; external remotes → unlinked, never deleted;
+  DB rows, project-only secrets, node data). The project goes to the **trash** (`deleted`: hidden, frozen, no runs)
+  and can be restored to its previous status until `purge_at` (`trash.retention_days`, default 7); then the
+  `project_purge` job removes provider repos, node data (`project.purge`, protocol 20), master files, secrets and DB
+  rows. Archive stays the non-destructive option; the internal project cannot be deleted.
 
 ### 4.2 Repo (N per project)
 `id, project_id, name, role (workspace|code|reference), remote (provider ref or URL), path (relative mount path in

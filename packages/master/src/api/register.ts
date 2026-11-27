@@ -49,6 +49,8 @@ export interface RegisterDeps {
  */
 // `uploadArtifact`: the body is a stream (not fingerprinted, not replayable).
 const NOT_IDEMPOTENT = new Set<string>(['createToken', 'createNodeJoinToken', 'joinNode', 'uploadArtifact']);
+/** Operations allowed on a trashed project (task 452). */
+const TRASH_OPS = new Set<string>(['restoreProject', 'purgeProject', 'deleteProject']);
 const IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,255}$/;
 /** Keys being executed right now (per repository instance): a concurrent duplicate gets 409. */
 const inflight = new WeakMap<object, Set<string>>();
@@ -144,8 +146,14 @@ export function registerRoute<R extends RouteDef>(
           if (isVersioned(idem.replay.response)) reply.header('etag', etagOf(idem.replay.response.version));
           return idem.replay.response;
         }
-        // Destructive controller calls need the owner's approval (task 147); a replay above was confirmed already.
         const t = lazyTarget();
+        // A project in the trash (task 452) is frozen: only reads, restore and purge.
+        if (t.kind === 'project' && route.method !== 'GET' && !TRASH_OPS.has(route.operationId)) {
+          if (deps.repos.projects.get(t.id)?.status === 'deleted') {
+            throw HttpError.conflict('the project is in the trash; restore it first', { reason: 'project_deleted' });
+          }
+        }
+        // Destructive controller calls need the owner's approval (task 147); a replay above was confirmed already.
         const confirmation = request.server.confirmations?.check(
           request.principal?.grant,
           route,

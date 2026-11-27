@@ -43,6 +43,7 @@ import {
   type ToolRegistry,
 } from './tools.js';
 import { stat } from 'node:fs/promises';
+import { enginePurgeDocker, hostPurgeFs, purgeProject } from './purge.js';
 import { RunStatsCollector, type RunStat } from './run-stats.js';
 import { AccountLogin, LOGIN_TIMEOUT_MS } from './login.js';
 import {
@@ -63,6 +64,7 @@ export type NodeCapabilityOptions = Required<
     | 'containerLogs'
     | 'wipeAccounts'
     | 'diskGc'
+    | 'purgeProject'
     | 'mcpCheck'
     | 'mcpInstall'
     | 'runMonitor'
@@ -89,6 +91,7 @@ export const NODE_CAPABILITIES = [
   'containerLogs',
   'wipeAccounts',
   'diskGc',
+  'purgeProject',
   'mcpCheck',
   'mcpInstall',
   'runMonitor',
@@ -265,6 +268,18 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     },
     containerLogs: input.containerLogs ?? containerLogFollower(engine(15_000)),
     wipeAccounts: () => input.dataDir.wipeAccounts(new AccountLocks(input.dataDir.path('locks'))),
+    purgeProject: (p) =>
+      purgeProject(
+        {
+          workspaces: input.dataDir.path('workspaces'),
+          cache: input.dataDir.path('cache'),
+          browserProfiles: input.dataDir.path('browser-profiles'),
+          nix: input.dataDir.path('nix'),
+        },
+        hostPurgeFs(),
+        enginePurgeDocker(engine(120_000)),
+        p,
+      ),
     diskGc: (gc) =>
       runDiskGc(
         nodeDiskLayout(input.dataDir, nix),

@@ -19,6 +19,8 @@ export interface TranscriptStore {
   read(runId: string, afterSeq: number, limit: number): TranscriptEntry[];
   /** Compresses a finished run's transcript (no more appends expected; a late append reopens it). */
   finalize(runId: string): void;
+  /** Removes a run's transcript (project purge, task 452). */
+  remove(runId: string): void;
   /** Reference stored on the run (`transcript_ref`). */
   ref(runId: string): string;
 }
@@ -41,6 +43,10 @@ export class MemoryTranscriptStore implements TranscriptStore {
   }
   finalize(runId: string): void {
     this.finalized.add(runId);
+  }
+  remove(runId: string): void {
+    this.runs.delete(runId);
+    this.finalized.delete(runId);
   }
   ref(runId: string): string {
     return `memory:${runId}`;
@@ -99,6 +105,13 @@ export class FileTranscriptStore implements TranscriptStore {
     writeFileSync(tmp, gzipSync(readFileSync(plain)), { mode: 0o600 });
     renameSync(tmp, this.gz(runId));
     rmSync(plain);
+  }
+
+  /** Removes a run's transcript (plain and compressed; project purge, task 452). */
+  remove(runId: string): void {
+    rmSync(this.plain(runId), { force: true });
+    rmSync(this.gz(runId), { force: true });
+    this.last.delete(runId);
   }
 
   ref(runId: string): string {

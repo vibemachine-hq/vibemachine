@@ -36,6 +36,7 @@ import { nodeChannelUrl } from './join.js';
 import type { TranscriptSpool } from './spool.js';
 import type { Readable } from 'node:stream';
 import { TunnelHandler, type TunnelResolver } from './tunnel.js';
+import type { PurgeInput, PurgeResult } from './purge.js';
 import type { GcInput, GcResult } from './disk.js';
 import type { RunMonitorSnapshot } from '@vibem/shared';
 import type { McpCheckResult, McpCheckTarget } from './mcp-check.js';
@@ -117,6 +118,8 @@ export interface NodeAgentOptions {
   mcpInstall?: (server: NodeMcpInstallSpec) => Promise<{ tool: string; version: string; installed: boolean }>;
   /** `disk.gc` (protocol 6, task 132): frees disk in the SPEC §4.7.1 order; without it answered `unsupported`. */
   diskGc?: (input: GcInput) => Promise<GcResult>;
+  /** `project.purge` (protocol 20, task 452): removes a purged project's data on this node. */
+  purgeProject?: (input: PurgeInput) => Promise<PurgeResult>;
   /**
    * `account.login` (protocol 8, task 281): starts a device login and resolves with URL + code; the outcome is
    * reported as `account.login_done`. Without it `unsupported`.
@@ -506,6 +509,12 @@ export class NodeAgent {
     if (msg.type === 'inventory.request') {
       const handler = this.opts.inventory && (() => this.reportInventory(ws).then(() => ({})));
       void this.command(ws, msg.request_id, handler, 'this node reports no inventory');
+      return;
+    }
+    if (msg.type === 'project.purge') {
+      const purge = this.opts.purgeProject;
+      const input = { project_id: msg.project_id, slug: msg.slug };
+      void this.command(ws, msg.request_id, purge && (() => purge(input)), 'this node cannot purge projects');
       return;
     }
     if (msg.type === 'disk.gc') {

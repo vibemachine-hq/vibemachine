@@ -422,6 +422,11 @@ function build() {
       /** Days a workshop stays dormant before it is archived; null = never. */
       archive_after_days: z.number().int().positive().nullable(),
     }),
+    /** Deleted projects (decision 65, task 452). */
+    trash: obj({
+      /** Days a deleted project stays restorable before it is purged. */
+      retention_days: z.number().int().min(1).max(365),
+    }),
     cluster: obj({
       max_parallel_runs: z.number().int().positive(),
       slice_hours: z.number().positive(),
@@ -682,6 +687,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   git: { poll_minutes: 5 },
   workshop: { sleep_after_days: 14, archive_after_days: null },
+  trash: { retention_days: 7 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' },
   guards: {
     run: {

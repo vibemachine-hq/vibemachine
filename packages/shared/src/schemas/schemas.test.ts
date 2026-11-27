@@ -51,6 +51,8 @@ const project = {
   definition_of_done: '',
   git_provider: 'builtin',
   internal: false,
+  deleted_at: null,
+  purge_at: null,
 };
 
 const repo = {
@@ -291,7 +293,7 @@ describe('entity schemas accept valid samples', () => {
 
 describe('entity schemas reject invalid samples', () => {
   it.each([
-    ['bad project status', Project, { ...project, status: 'deleted' }],
+    ['bad project status', Project, { ...project, status: 'removed' }],
     ['bad slug', Project, { ...project, slug: 'Sync Music' }],
     ['lower-case key prefix', Project, { ...project, key_prefix: 'sm' }],
     ['key prefix starting with a digit', Project, { ...project, key_prefix: '3D' }],

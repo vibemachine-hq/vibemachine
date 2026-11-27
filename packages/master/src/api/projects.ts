@@ -3,12 +3,18 @@ import type { FastifyInstance } from 'fastify';
 import { projectRestriction } from '../auth/authorize.js';
 import { HttpError } from '../errors.js';
 import type { ProjectService } from '../projects/index.js';
+import type { ProjectTrash } from '../projects/trash.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps, type RouteCall } from './register.js';
 
 /** Projects API (API.md "Projects"): list, create by name, show, update, status actions. */
-export function registerProjectRoutes(api: FastifyInstance, deps: RegisterDeps, service: ProjectService): void {
+export function registerProjectRoutes(
+  api: FastifyInstance,
+  deps: RegisterDeps,
+  service: ProjectService,
+  trash?: ProjectTrash,
+): void {
   const load = (ref: string): Project => {
     const project = deps.repos.projects.resolve(ref);
     if (!project) throw HttpError.notFound('project not found');
@@ -20,7 +26,9 @@ export function registerProjectRoutes(api: FastifyInstance, deps: RegisterDeps, 
     // The internal project (global controller, task 77) is not one of the owner's projects; `internal=true` lists it
     // too, for screens that name project ids (task 419).
     const all = deps.repos.projects.list();
-    const items = query.internal === 'true' ? all : all.filter((p) => !p.internal);
+    // Trashed projects (task 452) only when the status filter asks for them (`filter[status]=deleted`).
+    const trashed = JSON.stringify([query.filter?.status]).includes('deleted');
+    const items = all.filter((p) => (query.internal === 'true' || !p.internal) && (trashed || p.status !== 'deleted'));
     return pageList(own === null ? items : items.filter((p) => p.id === own), query, principal, {
       filters: filtersOf(routes.listProjects),
       sort: (p) => [p.created_at, p.id],
@@ -61,4 +69,28 @@ export function registerProjectRoutes(api: FastifyInstance, deps: RegisterDeps, 
   registerRoute(api, routes.resumeProject, deps, action('resume'));
   registerRoute(api, routes.archiveProject, deps, action('archive'));
   registerRoute(api, routes.completeProject, deps, action('done'));
+
+  if (trash) {
+    registerRoute(api, routes.getDeletionPlan, deps, ({ params, query }) =>
+      trash.plan(
+        load(params.id),
+        (query.keep_repos ?? '')
+          .split(',')
+          .map((n) => n.trim())
+          .filter(Boolean),
+      ),
+    );
+    registerRoute(api, routes.deleteProject, deps, ({ params, body, principal, expectVersion }) =>
+      trash.delete(expectVersion(load(params.id)), body, actorOf(principal)),
+    );
+    registerRoute(api, routes.restoreProject, deps, ({ params, principal, expectVersion }) =>
+      trash.restore(expectVersion(load(params.id)), actorOf(principal)),
+    );
+    registerRoute(api, routes.purgeProject, deps, ({ params, principal }) => {
+      const res = trash.purge(load(params.id), actorOf(principal));
+      const job = deps.repos.jobs?.get(res.job_id);
+      if (!job) throw new HttpError(503, 'unavailable', 'jobs are not available');
+      return { job_id: res.job_id, job };
+    });
+  }
 }

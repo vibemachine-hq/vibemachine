@@ -147,6 +147,8 @@ export const RUN_MONITOR_TIMEOUT_MS = 20_000;
 export const MCP_CHECK_TIMEOUT_MS = 90_000;
 /** `du` and image removal on a big node take a while. */
 export const DISK_GC_TIMEOUT_MS = 10 * 60_000;
+/** `project.purge` (task 452). */
+export const PROJECT_PURGE_PROTOCOL = 20;
 /** First protocol with `tools.*` (task 211). */
 export const TOOLS_PROTOCOL = 8;
 /** First protocol with `mcp.install` and installed-version checks (task 257). */
@@ -801,6 +803,48 @@ export class NodeService {
   /** Nodes connected right now. */
   connectedNodes(): Node[] {
     return this.repos.nodes.list().filter((n) => this.connected(n.id));
+  }
+
+  /**
+   * Removes a purged project's data on every node (protocol 20, task 452): one line per node. Offline or older nodes
+   * are reported; what they keep is removed later by their disk GC and orphan cleanup (the project is unknown then).
+   */
+  async purgeProject(project: { id: string; slug: string }): Promise<string[]> {
+    const lines: string[] = [];
+    for (const node of this.repos.nodes.list()) {
+      const proto = this.protocolOf(node.id);
+      if (proto === null) {
+        lines.push(`node ${node.name}: offline — its data is left to disk GC`);
+        continue;
+      }
+      if (proto < PROJECT_PURGE_PROTOCOL) {
+        lines.push(`node ${node.name}: protocol ${proto} < ${PROJECT_PURGE_PROTOCOL} — its data is left to disk GC`);
+        continue;
+      }
+      try {
+        const res = await this.request<NodeCommandResultMessage>(
+          node.id,
+          PROJECT_PURGE_PROTOCOL,
+          'project purge',
+          DISK_GC_TIMEOUT_MS,
+          (request_id) => ({ type: 'project.purge', request_id, project_id: project.id, slug: project.slug }),
+        );
+        if (!res.ok) throw new Error(res.error?.message ?? 'failed');
+        const r = (res.result ?? {}) as {
+          containers?: number;
+          images?: number;
+          volumes?: number;
+          dirs?: string[];
+          errors?: string[];
+        };
+        lines.push(
+          `node ${node.name}: removed ${r.containers ?? 0} containers, ${r.images ?? 0} images, ${r.volumes ?? 0} volumes, ${(r.dirs ?? []).join(', ') || 'no directories'}${r.errors?.length ? `; errors: ${r.errors.join('; ')}` : ''}`,
+        );
+      } catch (err) {
+        lines.push(`node ${node.name}: purge failed: ${(err as Error).message}`);
+      }
+    }
+    return lines;
   }
 
   /** For the disk monitor: an automatic GC of a connected node. */

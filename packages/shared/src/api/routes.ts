@@ -101,7 +101,15 @@ import {
   NodeInventoryView,
   ProjectContainers,
 } from '../schemas/inventory.js';
-import { PROJECT_KINDS, PROJECT_STATUSES, Project, ProjectCreate, ProjectPatch } from '../schemas/project.js';
+import {
+  DeletionPlan,
+  PROJECT_KINDS,
+  PROJECT_STATUSES,
+  Project,
+  ProjectCreate,
+  ProjectDelete,
+  ProjectPatch,
+} from '../schemas/project.js';
 import {
   DeployKey,
   GitProviderInfo,
@@ -402,6 +410,47 @@ export const routes = defineRoutes({
     destructive: true,
     params: ProjectParams,
     response: Project,
+  },
+  getDeletionPlan: {
+    method: 'GET',
+    path: '/projects/:id/deletion-plan',
+    summary:
+      'What deleting the project removes (decision 65): repos VibeMachine created (deleted unless kept) vs external remotes (unlinked), DB rows, secrets, node data',
+    tags: ['projects'],
+    scopes: [O],
+    params: ProjectParams,
+    query: z.object({ keep_repos: z.string().max(2000).optional() }),
+    response: DeletionPlan,
+  },
+  deleteProject: {
+    method: 'DELETE',
+    path: '/projects/:id',
+    summary:
+      'Move a project to the trash (owner only; `confirm` = its slug or name): hidden and frozen, restorable for trash.retention_days, then purged',
+    tags: ['projects'],
+    scopes: [O],
+    params: ProjectParams,
+    body: ProjectDelete,
+    response: Project,
+  },
+  restoreProject: {
+    method: 'POST',
+    path: '/projects/:id/restore',
+    summary: 'Restore a project from the trash to its status before the deletion',
+    tags: ['projects'],
+    scopes: [O],
+    params: ProjectParams,
+    response: Project,
+  },
+  purgeProject: {
+    method: 'POST',
+    path: '/projects/:id/purge',
+    summary: 'Purge a project in the trash now (job `project_purge`; no restore afterwards)',
+    tags: ['projects'],
+    scopes: [O],
+    params: ProjectParams,
+    response: JobAccepted,
+    status: 202,
   },
   promoteProject: {
     method: 'POST',

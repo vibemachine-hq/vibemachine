@@ -1,7 +1,7 @@
 import type { JsonObject, Project, ProjectKind, ProjectStatus } from '@vibem/shared';
 import { asc, eq, or, sql } from 'drizzle-orm';
 import { deriveKeyPrefix, KEY_PREFIX_PATTERN, uniqueKeyPrefix } from '../keys.js';
-import { projects } from '../schema.js';
+import { projects, type ProjectDeletionRecord } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 /** Project as stored (= the API shape, including the immutable task key prefix). */
@@ -37,15 +37,17 @@ export type ProjectUpdate = Partial<
     | 'priority'
     | 'config_overrides'
     | 'definition_of_done'
+    | 'deleted_at'
+    | 'purge_at'
   >
->;
+> & { deletion?: ProjectDeletionRecord | null };
 
 export interface ProjectListFilter {
   status?: ProjectStatus;
 }
 
 function toRecord(row: typeof projects.$inferSelect): ProjectRecord {
-  const { task_counter: _counter, ...rest } = row;
+  const { task_counter: _counter, deletion: _deletion, ...rest } = row;
   return rest;
 }
 
@@ -145,6 +147,11 @@ export function projectRepository({ db, newId, now, history }: RepoContext) {
       const project = toRecord(row);
       record(project, 'update');
       return project;
+    },
+
+    /** The deletion record of a trashed project (task 452). */
+    deletion(id: string): ProjectDeletionRecord | null {
+      return db.select({ d: projects.deletion }).from(projects).where(eq(projects.id, id)).get()?.d ?? null;
     },
 
     /** Deletes the project and (FK cascade) its repos, milestones, tasks, runs, inbox items, memory, prompts. */

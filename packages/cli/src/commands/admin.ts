@@ -126,6 +126,88 @@ const projectActions = (['pause', 'resume', 'archive', 'done'] as const).map((ac
   },
 }));
 
+/** Delete project with a trash (decision 65, task 452). */
+const projectTrash: Command[] = [
+  {
+    path: ['project', 'rm'],
+    summary:
+      'move a project to the trash (restorable for trash.retention_days, then purged); without --confirm-name only shows the deletion plan',
+    args: [{ name: 'project' }],
+    options: {
+      project: projectOpt,
+      'confirm-name': {
+        type: 'string',
+        value: '<slug|name>',
+        description: 'type the project slug or name to delete it',
+      },
+      'keep-repo': {
+        type: 'string',
+        multiple: true,
+        value: '<repo>',
+        description: 'keep this VibeMachine-created repo on the git provider (repeatable)',
+      },
+    },
+    write: true,
+    async run(ctx) {
+      const id = ctx.arg('project') ?? ctx.project();
+      const keep = ctx.strs('keep-repo');
+      const typed = ctx.str('confirm-name');
+      if (!typed) {
+        const plan = await ctx.call('getDeletionPlan', {
+          params: { id },
+          query: keep.length ? { keep_repos: keep.join(',') } : {},
+        });
+        ctx.print(plan, () => [
+          `Deleting ${plan.name} (${plan.slug}) moves it to the trash for ${plan.retention_days} days, then removes:`,
+          ...plan.repos.map((r) =>
+            line(
+              `  repo ${r.name}`,
+              r.action === 'delete'
+                ? `deleted on the git provider (${r.provider_repo})`
+                : r.action === 'keep'
+                  ? `kept on the git provider (${r.provider_repo})`
+                  : 'external remote — unlinked, not deleted',
+            ),
+          ),
+          `  database: ${Object.entries(plan.db)
+            .map(([k, v]) => `${v} ${k}`)
+            .join(', ')}`,
+          ...(plan.secrets.length ? [`  secrets: ${plan.secrets.join(', ')}`] : []),
+          `  node data: ${plan.node_data.join(', ')}`,
+          ...(plan.live_runs ? [`  ${plan.live_runs} live run(s) must end first`] : []),
+          `Confirm with: vibem project rm ${plan.slug} --confirm-name ${plan.slug}${keep.map((k) => ` --keep-repo ${k}`).join('')}`,
+        ]);
+        return;
+      }
+      const p = await ctx.call('deleteProject', {
+        params: { id },
+        body: { confirm: typed, ...(keep.length ? { keep_repos: keep } : {}) },
+      });
+      ctx.print(p, () => [`${p.slug} is in the trash until ${p.purge_at ?? '?'} (vibem project restore ${p.slug})`]);
+    },
+  },
+  {
+    path: ['project', 'restore'],
+    summary: 'restore a project from the trash',
+    args: [{ name: 'project', required: true }],
+    write: true,
+    async run(ctx) {
+      const p = await ctx.call('restoreProject', { params: { id: ctx.arg('project')! } });
+      ctx.print(p, () => [projectLine(p)]);
+    },
+  },
+  {
+    path: ['project', 'purge'],
+    summary: 'purge a project in the trash now (no restore afterwards)',
+    args: [{ name: 'project', required: true }],
+    write: true,
+    async run(ctx) {
+      const res = await ctx.call('purgeProject', { params: { id: ctx.arg('project')! } });
+      ctx.print(res, () => [`purge job ${res.job_id} queued (vibem job show ${res.job_id})`]);
+    },
+  },
+];
+
 function configLines(doc: ConfigDocument, ctx: Context): string[] {
   if (ctx.flag('explain') && doc.explain) {
     return doc.explain.map((e) =>
@@ -397,6 +479,7 @@ export const adminCommands: Command[] = [
     },
   },
   ...projectActions,
+  ...projectTrash,
   {
     path: ['project', 'promote'],
     summary: 'turn a workshop into a product (the autonomous loop starts working on it)',
