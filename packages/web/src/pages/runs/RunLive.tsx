@@ -542,9 +542,8 @@ function ChildrenCard({ run, project, m }: { run: Run; project: Project; m: RunM
       <CardHeader
         title="Child containers"
         right={
-          <Link to={`/projects/${encodeURIComponent(project.slug)}/containers`} className="hover:underline">
-            Containers
-          </Link>
+          // A count like the other cards; the Containers tab link moves under the list (task 401).
+          <span className="font-mono">{m.children.length}</span>
         }
       />
       {control.error ? <p className="px-4 pt-2 text-[12px] text-red">{errorMessage(control.error)}</p> : null}
@@ -574,6 +573,11 @@ function ChildrenCard({ run, project, m }: { run: Run; project: Project; m: RunM
           );
         })}
       </ul>
+      <p className="border-t border-bd px-4 py-1.5 text-[12px]">
+        <Link to={`/projects/${encodeURIComponent(project.slug)}/containers`} className="text-blue hover:underline">
+          All containers of {project.name}
+        </Link>
+      </p>
       {removing ? (
         <Dialog
           title={removingRunning ? `Stop and remove ${removing.name}?` : `Remove ${removing.name}?`}

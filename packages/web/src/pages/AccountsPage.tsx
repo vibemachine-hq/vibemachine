@@ -290,9 +290,10 @@ export function AccountsPage() {
                   <th className="w-[84px] px-4 py-2 font-normal">#</th>
                   <th className="px-2 py-2 font-normal">Account</th>
                   <th className="w-[104px] px-2 py-2 font-normal">State</th>
-                  <th className="w-[18%] px-2 py-2 font-normal">5 h window</th>
-                  <th className="w-[18%] px-2 py-2 font-normal">Weekly</th>
-                  <th className="w-[13%] px-2 py-2 font-normal">Nodes</th>
+                  {/* Narrower meters leave the Account column room for 'claude · subscription' at 1280 (task 401). */}
+                  <th className="w-[16%] px-2 py-2 font-normal">5 h window</th>
+                  <th className="w-[16%] px-2 py-2 font-normal">Weekly</th>
+                  <th className="w-[12%] px-2 py-2 font-normal">Nodes</th>
                   <th className="w-[9%] px-2 py-2 font-normal">Projects</th>
                   <th className="w-[72px] px-4 py-2 text-right font-normal">Today</th>
                 </tr>
@@ -447,7 +448,9 @@ function ProjectList({ a, ctx }: { a: Account; ctx: RowCtx }) {
 function AccountName({ a }: { a: Account }) {
   return (
     <div className="min-w-0">
-      <div className="truncate font-[650]">{a.name}</div>
+      <div className="truncate font-[650]" title={a.name}>
+        {a.name}
+      </div>
       <div className="truncate font-mono text-[11px] text-tx3">
         {a.provider} · {a.kind === 'api_key' ? 'API key' : 'subscription'}
       </div>

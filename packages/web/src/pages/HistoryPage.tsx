@@ -5,7 +5,7 @@
  * actor and time range — a dry-run preview of `POST /history/undo`, then apply.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ActivityEvent, HistoryEntry, HistoryUndoResult, Milestone, Task } from '@vibem/shared';
+import type { ActivityEvent, Automation, HistoryEntry, HistoryUndoResult, Milestone, Task } from '@vibem/shared';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
@@ -70,11 +70,28 @@ export function contentOf(entry: HistoryEntry | undefined): unknown {
 
 /** One-line summary of a version for the list: the changed paths (first three), or the operation. */
 export function versionSummary(entry: HistoryEntry, previous: HistoryEntry | undefined): string {
-  if (entry.op === 'create') return 'created';
+  const list = (paths: readonly string[]) =>
+    paths.length > 3 ? `${paths.slice(0, 3).join(', ')} +${paths.length - 3}` : paths.join(', ');
+  if (entry.op === 'create') {
+    // A config document's first version: name the sections it set (task 401).
+    const content = contentOf(entry);
+    const keys =
+      entry.entity === 'config' && content && typeof content === 'object' && !Array.isArray(content)
+        ? Object.keys(content)
+        : [];
+    return keys.length ? `created · ${list(keys)}` : 'created';
+  }
   if (entry.op === 'delete') return 'deleted';
   const paths = [...new Set(diffLines(contentOf(previous), contentOf(entry)).map((l) => l.path))];
   if (paths.length === 0) return 'no field changes';
-  return paths.length > 3 ? `${paths.slice(0, 3).join(', ')} +${paths.length - 3}` : paths.join(', ');
+  return list(paths);
+}
+
+/** Display name of an actor: `automation:<id>` reads `automation · <name>` when the rule is known (task 401). */
+export function actorLabel(actor: string, automations: readonly Pick<Automation, 'id' | 'name'>[]): string {
+  if (!actor.startsWith('automation:')) return actor;
+  const a = automations.find((x) => x.id === actor.slice('automation:'.length));
+  return a ? `automation · ${a.name}` : actor;
 }
 
 /** Undo time ranges (`since` = now − minutes). */
@@ -352,6 +369,27 @@ function Versions({
   );
 }
 
+/** The undone item by name: task key + title, project name, config scope (task 401); the raw id as its title. */
+function UndoTarget({ entity, id }: { entity: string; id: string }) {
+  const projects = useProjects();
+  const task = useQuery({
+    queryKey: ['tasks', 'one', id],
+    queryFn: () => api.ops.getTask({ params: { id } }) as Promise<Task>,
+    enabled: entity === 'task',
+    retry: false,
+    staleTime: 60_000,
+  });
+  const project = (projects.data ?? []).find((p) => p.id === id);
+  let text = id;
+  if (entity === 'task' && task.data) text = `${task.data.key} · ${task.data.title}`;
+  else if ((entity === 'project' || entity === 'config') && project) text = project.name;
+  return (
+    <span className={`min-w-0 truncate text-[12px] ${text === id ? 'font-mono' : ''}`} title={id}>
+      {text}
+    </span>
+  );
+}
+
 const ACTION_TONE: Record<string, Tone> = { revert: 'blue', delete: 'red', skip: 'gray' };
 
 function UndoCard() {
@@ -362,6 +400,13 @@ function UndoCard() {
     staleTime: 60_000,
   });
   const actors = [...new Set(['owner', ...(activity.data ?? []).map((e) => e.actor).filter(Boolean)])];
+  const automations = useQuery({
+    queryKey: ['automations', 'list', 'history'],
+    queryFn: async () => (await api.ops.listAutomations({ query: { limit: 200 } as never })).items as Automation[],
+    staleTime: 60_000,
+    enabled: actors.some((a) => a.startsWith('automation:')),
+  });
+  const actorName = (a: string) => actorLabel(a, automations.data ?? []);
   const [actor, setActor] = useState('owner');
   const [range, setRange] = useState<(typeof UNDO_RANGES)[number]['id']>('1h');
   const [plan, setPlan] = useState<HistoryUndoResult | null>(null);
@@ -403,7 +448,7 @@ function UndoCard() {
           >
             {actors.map((a) => (
               <option key={a} value={a}>
-                {a}
+                {actorName(a)}
               </option>
             ))}
           </select>
@@ -439,7 +484,7 @@ function UndoCard() {
               : `Done · ${plan.items.filter((i) => i.applied).length} applied`}
           </p>
           {plan.items.length === 0 ? (
-            <Note>{`No changes by ${actor} in this range.`}</Note>
+            <Note>{`No changes by ${actorName(actor)} in this range.`}</Note>
           ) : (
             <ul className="divide-y divide-bd" aria-label="Undo plan">
               {plan.items.map((i, n) => (
@@ -449,9 +494,7 @@ function UndoCard() {
                 >
                   <Pill tone={ACTION_TONE[i.action] ?? 'gray'}>{i.action}</Pill>
                   <span className="font-mono text-[12px] text-tx2">{i.entity}</span>
-                  <span className="min-w-0 truncate font-mono text-[12px]" title={i.entity_id}>
-                    {i.entity_id}
-                  </span>
+                  <UndoTarget entity={i.entity} id={i.entity_id} />
                   {i.to_version ? <span className="font-mono text-[12px] text-tx3">{`→ v${i.to_version}`}</span> : null}
                   {i.reason ? <span className="w-full text-[12px] text-tx3">{i.reason}</span> : null}
                   {!plan.dry_run && i.applied ? <Pill tone="green">applied</Pill> : null}
@@ -471,7 +514,7 @@ function UndoCard() {
       ) : null}
       {confirm ? (
         <Dialog
-          title={`Undo ${changes.length === 1 ? '1 change' : `${changes.length} changes`} by ${actor}?`}
+          title={`Undo ${changes.length === 1 ? '1 change' : `${changes.length} changes`} by ${actorName(actor)}?`}
           onClose={() => setConfirm(false)}
           actions={
             <>

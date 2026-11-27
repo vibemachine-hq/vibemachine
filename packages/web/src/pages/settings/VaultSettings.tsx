@@ -376,8 +376,10 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
   const [copied, copy, resetCopied] = useCopied();
   const revoke = useMutation({
     mutationFn: (id: string) => api.ops.deleteToken({ params: { id } }),
-    onSuccess: () => {
+    onSuccess: (_r, id) => {
       setRevoking(null);
+      // A revoked token's shown-once value is useless now: drop its banner (task 401).
+      setCreated((c) => (c?.token.id === id ? null : c));
       void qc.invalidateQueries({ queryKey: ['tokens'] });
     },
   });

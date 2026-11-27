@@ -334,7 +334,20 @@ export function InboxPage() {
         role="group"
         aria-label="Filters"
       >
-        <Chip active={type === null} onClick={() => set('type', null)}>
+        {/* "All" means no filter at all: inactive while a focus chip (urgent, …) filters too; it clears both (task 401). */}
+        <Chip
+          active={type === null && !focus}
+          onClick={() =>
+            setParams(
+              (prev) => {
+                const next = new URLSearchParams(prev);
+                for (const k of ['type', 'focus', 'item']) next.delete(k);
+                return next;
+              },
+              { replace: true },
+            )
+          }
+        >
           All types
         </Chip>
         {focus ? (

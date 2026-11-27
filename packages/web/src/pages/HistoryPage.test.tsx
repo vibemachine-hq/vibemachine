@@ -1,7 +1,7 @@
 // History & undo (task 381): flattened field diff and the version list summary.
 import type { HistoryEntry } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { diffLines, flatten, versionSummary } from './HistoryPage.js';
+import { actorLabel, diffLines, flatten, versionSummary } from './HistoryPage.js';
 
 const entry = (version: number, data: Record<string, unknown>, op: HistoryEntry['op'] = 'update') =>
   ({
@@ -44,5 +44,18 @@ describe('history diff (task 381)', () => {
     expect(versionSummary(v2, v1)).toBe('schedule.timezone');
     expect(versionSummary(v3, v2)).toBe('a, b, c +1');
     expect(versionSummary(entry(4, v3.data), v3)).toBe('no field changes');
+  });
+
+  it('names the sections of a config document’s first version and automation actors (task 401)', () => {
+    expect(versionSummary(entry(1, { data: { schedule: {}, modes: {} } }, 'create'), undefined)).toBe(
+      'created · schedule, modes',
+    );
+    expect(versionSummary(entry(1, { data: { a: 1, b: 2, c: 3, d: 4 } }, 'create'), undefined)).toBe(
+      'created · a, b, c +1',
+    );
+    const autos = [{ id: '01AUTO', name: 'Deploy dev' }];
+    expect(actorLabel('automation:01AUTO', autos)).toBe('automation · Deploy dev');
+    expect(actorLabel('automation:01GONE', autos)).toBe('automation:01GONE');
+    expect(actorLabel('owner', autos)).toBe('owner');
   });
 });

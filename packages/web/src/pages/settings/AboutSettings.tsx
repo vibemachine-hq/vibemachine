@@ -9,7 +9,7 @@ import { Copy } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, NodeStatePill, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { nodeState, useNodeList } from '../NodesPage.js';
 
@@ -155,9 +155,7 @@ export function AboutSettings() {
                       </td>
                       <td className="px-4 py-2 max-md:p-0">
                         <span className="flex flex-wrap gap-1">
-                          <Pill tone={state === 'ready' ? 'green' : state === 'unreachable' ? 'red' : 'tx2'}>
-                            {state}
-                          </Pill>
+                          <NodeStatePill state={state} />
                           {n.vibem_version === info.version ? (
                             <Pill tone="tx3">current</Pill>
                           ) : (

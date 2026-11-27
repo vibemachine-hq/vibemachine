@@ -148,3 +148,8 @@ body {
     animation-timeline: scroll(self inline);
   }
 }
+
+/* An off switch's knob is the dark surface colour on a dark track in dark mode: lift it (task 401). */
+.vm-dark .vm-switch-knob[data-off] {
+  background: var(--tx3);
+}

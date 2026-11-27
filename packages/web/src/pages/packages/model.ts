@@ -12,7 +12,8 @@ export const packageSearchKey = (q: string) => ['packages', 'search', q] as cons
 export const NODE_STATE_TONE: Record<string, Tone> = {
   ok: 'green',
   pending: 'yellow',
-  offline: 'tx3',
+  // `offline` reads `unreachable`: red like the node pill everywhere else (task 401).
+  offline: 'red',
   outdated: 'tx3',
   error: 'red',
 };

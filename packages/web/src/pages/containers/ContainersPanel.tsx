@@ -7,7 +7,7 @@
  */
 import type { Job, JobAccepted, NodeInventoryView, Project, ProjectContainers } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileText, RotateCw, Square, Trash2 } from 'lucide-react';
+import { FileText, MoreHorizontal, RotateCw, Square, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -231,10 +231,9 @@ function ContainerTable({
   const [wrapRef, compact] = useNarrow<HTMLDivElement>(COMPACT_TABLE_PX);
   const cols = scope.project ? 7 : 6;
   // The Actions column fits the widest row's buttons (32 px squares, 4 px gaps, 24 px cell padding); a compact table
-  // wraps them two per line so the Name column keeps its width (task 396).
-  const most = Math.max(1, ...data.containers.map(actionCount));
-  const perLine = compact ? Math.min(most, 2) : most;
-  const actionsPx = perLine * 36 - 4 + 24;
+  // shows Logs + a "More actions" menu (stop, restart, remove) so rows stay one line high (tasks 396, 401).
+  const most = Math.max(1, ...data.containers.map((c) => actionCount(c, compact)));
+  const actionsPx = most * 36 - 4 + 24;
   return (
     <Card>
       <CardHeader title="Containers" right={<span className="font-mono">{data.containers.length}</span>} />
@@ -248,7 +247,7 @@ function ContainerTable({
               <colgroup>
                 <col />
                 {scope.project ? <col className="w-[110px]" /> : null}
-                <col className={compact ? 'w-[24%]' : 'w-[18%]'} />
+                <col className={compact ? 'w-[30%]' : 'w-[18%]'} />
                 <col className="w-[110px]" />
                 {compact ? null : <col className="w-[11%]" />}
                 {compact ? null : <col className="w-[90px]" />}
@@ -364,9 +363,14 @@ function MiddleTruncate({ text, className }: { text: string; className: string }
   );
 }
 
-/** Number of row action buttons: logs for every container; stop (running), restart and remove for managed ones. */
-function actionCount(c: CContainer): number {
-  return c.managed ? (c.state === 'running' ? 4 : 3) : 1;
+/**
+ * Number of row action buttons: logs for every container; stop (running), restart and remove for managed ones — in a
+ * compact table those three sit in one "More actions" menu button.
+ */
+function actionCount(c: CContainer, compact = false): number {
+  if (!c.managed) return 1;
+  if (compact) return 2;
+  return c.state === 'running' ? 4 : 3;
 }
 
 function rowTint(c: CContainer): string {
@@ -434,7 +438,7 @@ function ContainerRow({
         </td>
       )}
       <td className={`${td} pr-4`}>
-        <ContainerActions c={c} scope={scope} onLogs={onLogs} />
+        <ContainerActions c={c} scope={scope} onLogs={onLogs} menu={compact} />
       </td>
     </tr>
   );
@@ -468,18 +472,42 @@ function ContainerCard({ c, scope, onLogs }: { c: CContainer; scope: Scope; onLo
   );
 }
 
-function ContainerActions({ c, scope, onLogs }: { c: CContainer; scope: Scope; onLogs: (c: CContainer) => void }) {
+function ContainerActions({
+  c,
+  scope,
+  onLogs,
+  menu = false,
+}: {
+  c: CContainer;
+  scope: Scope;
+  onLogs: (c: CContainer) => void;
+  /** Stop / restart / remove in a "More actions" menu instead of three buttons (compact table, task 401). */
+  menu?: boolean;
+}) {
   const act = useContainerAction(scope, c);
   const [confirming, setConfirming] = useState<ContainerAct | null>(null);
   const running = c.state === 'running';
   const confirm = confirming ? confirmText(confirming, c, running) : null;
+  const restartLabel = running ? 'Restart' : 'Start again';
+  // Starting a stopped container again is harmless; restarting a running one interrupts it.
+  const restart = () => (running ? setConfirming('restart') : act.mutate('restart'));
   return (
     <div className="flex flex-col items-end gap-1 max-md:items-start">
       <div className="flex flex-wrap justify-end gap-1 max-md:justify-start">
         <Button square label={`Logs of ${c.name}`} title="Logs" onClick={() => onLogs(c)}>
           <FileText size={14} aria-hidden="true" />
         </Button>
-        {c.managed ? (
+        {c.managed && menu ? (
+          <MoreMenu
+            label={`More actions for ${c.name}`}
+            disabled={act.isPending}
+            items={[
+              ...(running ? [{ label: 'Stop', icon: Square, onSelect: () => setConfirming('stop') }] : []),
+              { label: restartLabel, icon: RotateCw, onSelect: restart },
+              { label: 'Remove', icon: Trash2, danger: true, onSelect: () => setConfirming('remove') },
+            ]}
+          />
+        ) : c.managed ? (
           <>
             {running ? (
               <Button
@@ -494,11 +522,10 @@ function ContainerActions({ c, scope, onLogs }: { c: CContainer; scope: Scope; o
             ) : null}
             <Button
               square
-              label={`${running ? 'Restart' : 'Start again'} ${c.name || c.id.slice(0, 12)}`}
-              title={running ? 'Restart' : 'Start again'}
+              label={`${restartLabel} ${c.name || c.id.slice(0, 12)}`}
+              title={restartLabel}
               disabled={act.isPending}
-              // Starting a stopped container again is harmless; restarting a running one interrupts it.
-              onClick={() => (running ? setConfirming('restart') : act.mutate('restart'))}
+              onClick={restart}
             >
               <RotateCw size={14} aria-hidden="true" />
             </Button>
@@ -542,6 +569,73 @@ function ContainerActions({ c, scope, onLogs }: { c: CContainer; scope: Scope; o
 }
 
 type ContainerAct = 'stop' | 'restart' | 'remove';
+
+interface MoreItem {
+  label: string;
+  icon: typeof Square;
+  danger?: boolean;
+  onSelect: () => void;
+}
+
+/** Square "⋯" button with a small menu of less common row actions; closes on outside click and Escape. */
+function MoreMenu({ label, items, disabled }: { label: string; items: MoreItem[]; disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (!box.current?.contains(e.target as globalThis.Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  return (
+    <div ref={box} className="relative">
+      <button
+        type="button"
+        aria-label={label}
+        title="More actions"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-bd bg-s2 text-tx hover:bg-s3 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <MoreHorizontal size={14} aria-hidden="true" />
+      </button>
+      {open ? (
+        <div
+          role="menu"
+          aria-label={label}
+          className="absolute right-0 z-30 mt-1 w-40 rounded-lg border border-bd bg-s1 py-1 text-left shadow-xl"
+        >
+          {items.map((it) => (
+            <button
+              key={it.label}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                it.onSelect();
+              }}
+              className={`flex w-full items-center gap-2 px-3 py-1.5 text-[13px] hover:bg-s2 ${it.danger ? 'text-red' : 'text-tx'}`}
+            >
+              <it.icon size={14} aria-hidden="true" />
+              {it.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 /** Confirmation copy for the destructive container actions (DESIGN.md: name the object). */
 function confirmText(

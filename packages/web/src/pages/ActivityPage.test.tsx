@@ -109,6 +109,11 @@ describe('activity screen (task 68)', () => {
     const empty = new QueryClient();
     empty.setQueryData(activityKey({ limit: 100, types: [] }), pages([]));
     expect(render(<ActivityPage />, empty)).toContain('No activity yet');
+    // A filter that matches nothing says so and offers to clear it (task 401).
+    const filtered = render(<ActivityFeed limit={100} types={[]} onClearFilters={() => {}} />, empty);
+    expect(filtered).toContain('No activity matches these filters');
+    expect(filtered).toContain('Clear filters');
+    expect(filtered).not.toContain('No activity yet');
 
     const compact = new QueryClient();
     compact.setQueryData(

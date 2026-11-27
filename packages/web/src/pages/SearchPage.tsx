@@ -7,13 +7,14 @@
  * workspace through `GET /projects/:id/files/search` and links into Workbench · Files.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { FilesSearch, SearchHit, SearchType } from '@vibem/shared';
+import type { FilesSearch, Repo, SearchHit, SearchType } from '@vibem/shared';
 import { Search } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { Card, Chip, EmptyState, Note, Pill, StatusPill, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
+import { reposKey } from './repos/ReposPage.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
 
@@ -417,13 +418,32 @@ function countOf(items: readonly SearchHit[], t: SearchType): number {
 
 /** Workbench file search of one project (Files tab, task 385): matching names, then matching lines. */
 function FileResults({ q, project }: { q: string; project: { id: string; slug: string; name: string } }) {
+  // A project without repos has no files: say so instead of asking for a search that can only 404 (task 401).
+  const repos = useQuery({
+    queryKey: reposKey(project.id),
+    queryFn: async () =>
+      (await api.ops.listRepos({ params: { id: project.id }, query: { limit: 100 } as never })).items as Repo[],
+  });
   const files = useQuery({
     queryKey: ['search', 'files', project.id, q],
     queryFn: () =>
       api.ops.getFilesSearch({ params: { id: project.id }, query: { q } as never }) as Promise<FilesSearch>,
+    enabled: (repos.data?.length ?? 0) > 0,
     staleTime: 15_000,
     retry: false,
   });
+  if (repos.data && repos.data.length === 0) {
+    return (
+      <Card>
+        <Note>
+          {`${project.name} has no repos yet, so there are no files to search. `}
+          <Link to={`/projects/${encodeURIComponent(project.slug)}/repos`} className="text-blue hover:underline">
+            Add a repo
+          </Link>
+        </Note>
+      </Card>
+    );
+  }
   const href = (path: string) =>
     `/projects/${encodeURIComponent(project.slug)}/workbench/files?path=${encodeURIComponent(path)}`;
   if (files.isPending) {

@@ -87,7 +87,8 @@ export function Switch({ on, label }: { on: boolean; label: string }) {
       style={{ background: on ? 'var(--ac)' : 'var(--s3)' }}
     >
       <span
-        className="absolute top-0.5 size-4 rounded-full bg-s1 shadow"
+        className="vm-switch-knob absolute top-0.5 size-4 rounded-full bg-s1 shadow"
+        data-off={on ? undefined : ''}
         style={{ left: on ? 16 : 2, transition: 'left 120ms' }}
       />
     </span>
@@ -128,7 +129,8 @@ export function Toggle({
         }}
       >
         <span
-          className="absolute top-0.5 size-4 rounded-full bg-s1 shadow"
+          className="vm-switch-knob absolute top-0.5 size-4 rounded-full bg-s1 shadow"
+          data-off={on ? undefined : ''}
           style={{ left: on ? 16 : 2, transition: 'left 120ms' }}
         />
       </span>

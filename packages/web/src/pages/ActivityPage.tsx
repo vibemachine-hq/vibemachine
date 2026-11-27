@@ -280,10 +280,20 @@ export interface ActivityFeedProps {
   types?: readonly string[] | undefined;
   actor?: string | undefined;
   since?: string | undefined;
+  /** Set when a filter is active: an empty result then says so and offers this "Clear filters" action (task 401). */
+  onClearFilters?: (() => void) | undefined;
 }
 
 /** Day-grouped activity rows for a filter; "Load older" follows the cursor unless `compact`. */
-export function ActivityFeed({ projectId, limit, compact = false, types, actor, since }: ActivityFeedProps) {
+export function ActivityFeed({
+  projectId,
+  limit,
+  compact = false,
+  types,
+  actor,
+  since,
+  onClearFilters,
+}: ActivityFeedProps) {
   const filter: ActivityFilter = { projectId, types, actor, since, limit: limit ?? (compact ? 8 : 100) };
   const q = useActivity(filter, !compact);
   const projects = useProjectMap();
@@ -295,9 +305,19 @@ export function ActivityFeed({ projectId, limit, compact = false, types, actor, 
     return compact ? (
       <Note>No activity yet.</Note>
     ) : (
-      <EmptyState title="No activity yet">
-        Task changes, runs, inbox items, config edits and node events appear here as they happen.
-      </EmptyState>
+      <div className="px-4 pb-6">
+        {onClearFilters ? (
+          <EmptyState title="No activity matches these filters">
+            <button type="button" className="text-blue hover:underline" onClick={onClearFilters}>
+              Clear filters
+            </button>
+          </EmptyState>
+        ) : (
+          <EmptyState title="No activity yet">
+            Task changes, runs, inbox items, config edits and node events appear here as they happen.
+          </EmptyState>
+        )}
+      </div>
     );
   }
   return (
@@ -344,6 +364,12 @@ export function ActivityPage() {
   const types = ACTIVITY_GROUPS.find((g) => g.id === group)?.types ?? [];
   const since = useMemo(() => rangeSince(range), [range]);
   const filtered = Boolean(projectId || actor || range || group !== 'all');
+  const clearFilters = () => {
+    setGroup('all');
+    setProjectId('');
+    setActor('');
+    setRange('');
+  };
   const select = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-11 max-md:flex-1';
 
   return (
@@ -394,12 +420,7 @@ export function ActivityPage() {
           <button
             type="button"
             className="h-8 rounded-md px-2 text-[12px] text-blue hover:underline max-md:h-11"
-            onClick={() => {
-              setGroup('all');
-              setProjectId('');
-              setActor('');
-              setRange('');
-            }}
+            onClick={clearFilters}
           >
             Clear filters
           </button>
@@ -417,7 +438,13 @@ export function ActivityPage() {
             </span>
           }
         />
-        <ActivityFeed projectId={projectId || undefined} types={types} actor={actor || undefined} since={since} />
+        <ActivityFeed
+          projectId={projectId || undefined}
+          types={types}
+          actor={actor || undefined}
+          since={since}
+          onClearFilters={filtered ? clearFilters : undefined}
+        />
       </Card>
     </div>
   );
