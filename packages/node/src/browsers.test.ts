@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BROWSER_FORWARDER, BrowserManager } from './browsers.js';
+import { BROWSER_FORWARDER, BROWSER_TOKEN_HEADER, BrowserManager } from './browsers.js';
 import { NodeDataDir } from './data-dir.js';
 
 const ID = '01M8B0000000000000000000BR';
@@ -79,12 +79,47 @@ describe('BrowserManager', () => {
   // Task 361 (security session 35): the DevTools forwarder listens unauthenticated on 0.0.0.0:9222 of the default
   // bridge, so any run container of another project drives the browser; with the project cache mounted read-write
   // it reads and writes that cache (downloads to /vibem/cache) — a browser needs neither the cache nor the account.
-  it.fails('does not mount the project cache read-write into a browser session (task 361)', async () => {
+  it('does not mount the project cache read-write into a browser session (task 361)', async () => {
     const runtime = new FakeRuntime().script({ hang: true });
     const { m } = manager(runtime);
     await m.open(spec({ persistent: true }));
     const s = runtime.started[0]!;
     expect(s.mounts?.filter((x) => !x.readonly && x.target !== '/vibem/profile')).toEqual([]);
+  });
+
+  it('mounts only the tools and nix read-only into a browser session (task 361)', async () => {
+    const runtime = new FakeRuntime().script({ hang: true });
+    const { m } = manager(runtime);
+    await m.open(spec());
+    expect(runtime.started[0]!.mounts?.map((x) => [x.target, x.readonly])).toEqual([
+      ['/vibem/tools', true],
+      ['/nix', true],
+    ]);
+  });
+
+  it('gives each session a token the forwarder requires; only the node resolver adds it (task 361)', async () => {
+    const runtime = new FakeRuntime().script({ hang: true });
+    const seen: (Record<string, string> | undefined)[] = [];
+    const fetchSpy = (async (_url: string, init?: RequestInit) => {
+      seen.push(init?.headers as Record<string, string> | undefined);
+      return okFetch(_url);
+    }) as typeof fetch;
+    const { m } = manager(runtime, { fetch: fetchSpy });
+    await m.open(spec());
+    const token = runtime.started[0]!.env?.VIBEM_BROWSER_TOKEN;
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect(seen[0]).toEqual({ [BROWSER_TOKEN_HEADER]: token });
+    expect(await m.resolveTarget(`browser-${ID}`, 9222)).toEqual({
+      host: '172.17.0.9',
+      port: 9222,
+      headers: { [BROWSER_TOKEN_HEADER]: token },
+    });
+    await expect(m.resolveTarget('browser-01M8B0000000000000000000ZZ', 9222)).rejects.toThrow(/no browser session/);
+    // A second session gets its own token; a closed one is no longer resolvable.
+    await m.open(spec({ id: '01M8B0000000000000000000B2' }));
+    expect(runtime.started[1]!.env?.VIBEM_BROWSER_TOKEN).not.toBe(token);
+    await m.close(ID);
+    await expect(m.resolveTarget(`browser-${ID}`, 9222)).rejects.toThrow(/no browser session/);
   });
 
   it('closes idle sessions; CDP traffic (touch) keeps them; close and exit forget them', async () => {

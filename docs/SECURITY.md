@@ -422,7 +422,7 @@ session). Ordered by priority.
   *Fixed (task 338):* the import refuses a session repo whose config or `config.worktree` has an `include`/`includeIf`
   section (security session 35: `extensions.worktreeConfig` + `[include] path=/etc/passwd` in `config.worktree` →
   'config.worktree has an include/includeIf section', nothing imported).
-- **G18 Browser sessions expose unauthenticated CDP on the default bridge (high, task 361).** The DevTools forwarder
+- **G18 Browser sessions exposed unauthenticated CDP on the default bridge — fixed (task 361).** The DevTools forwarder
   of a browser session (task 165) listens on `0.0.0.0:9222` of the container on Docker's default bridge without any
   secret, and the container gets the project's session mounts (cache read-write). Any container on the bridge — a run
   of another project included — attaches, reads files (`file:///vibem/cache/…`), writes into the project cache via
@@ -430,6 +430,13 @@ session). Ordered by priority.
   (script `/var/tmp/vs36/probe/cdp.mjs` from a plain container and from a beta run against alpha's browser); cache
   part pinned as `it.fails` in `node/src/browsers.test.ts` › 'does not mount the project cache read-write into a
   browser session (task 361)'.
+  *Fixed (task 361):* each session gets a random 256-bit token (`VIBEM_BROWSER_TOKEN`, removed from the environment
+  before Chromium starts); the forwarder refuses (403, connection closed) every connection whose first request lacks
+  `x-vibem-browser-token: <token>`, and only the node adds it (`BrowserManager.resolveTarget` → tunnel target headers,
+  overriding any client-sent value). The container mounts only the tools and nix read-only (no cache, config, account;
+  a persistent profile stays the only writable mount). Tests: `node/src/browser-forwarder.test.ts` (real forwarder,
+  fake Chromium), `browsers.test.ts`, `tunnel.test.ts` › target headers, and `node/test/browsers.it.test.ts` (a
+  container on the default bridge gets 403). Still on the shared bridge for egress (G19, task 364).
 - **G19 Runs of different projects share the default bridge (medium, task 364).** Policy `full` puts every run on
   Docker's default bridge with inter-container traffic on, so a run reaches other projects' dev servers, previews,
   browsers (G18) and the owner's other containers on that bridge by IP. Only `allowlist`/`none` runs get their own

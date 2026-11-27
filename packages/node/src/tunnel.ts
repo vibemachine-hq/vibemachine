@@ -24,6 +24,8 @@ import {
 export interface TunnelTarget {
   host: string;
   port: number;
+  /** Headers the node adds to every request/upgrade (e.g. a browser session's forwarder token, task 361). */
+  headers?: Record<string, string>;
 }
 
 /** Where `port` of a run is reachable from the node (throws when the run has no session here). */
@@ -226,7 +228,7 @@ export class TunnelHandler {
       port: target.port,
       method: msg.method,
       path: msg.path,
-      headers: { ...headers, host: `${target.host}:${target.port}` },
+      headers: { ...headers, ...target.headers, host: `${target.host}:${target.port}` },
     });
     stream.req = req;
     req.on('error', (err) => this.fail(id, 'refused', err.message));
@@ -268,11 +270,10 @@ export class TunnelHandler {
     delete headers['sec-websocket-protocol'];
     let ws: WsLike;
     try {
-      ws = (this.opts.webSocket ?? defaultWebSocket)(
-        `ws://${target.host}:${target.port}${msg.path}`,
-        protocols,
-        headers,
-      );
+      ws = (this.opts.webSocket ?? defaultWebSocket)(`ws://${target.host}:${target.port}${msg.path}`, protocols, {
+        ...headers,
+        ...target.headers,
+      });
     } catch (err) {
       return this.fail(id, 'refused', (err as Error).message);
     }

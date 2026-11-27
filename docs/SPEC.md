@@ -873,7 +873,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   - Implemented (task 165, API "Browser sessions"): node protocol 15 `browser.open|close|list`; the node runs a
     container `vibem-run-browser-<id>` (`vibem.kind=browser`, run image + the node's `playwright` tool, memory cap
     default 1024 MB, 2 CPUs) with headless Chromium on loopback and a forwarder exposing CDP on port 9222 of the
-    container address; `persistent` mounts `<node data>/browser-profiles/<project>` (0700). The owner reaches CDP at
+    container address — only to requests carrying the session's random token header (`x-vibem-browser-token`), which
+    only the node adds on the tunnel (task 361); the container mounts only tools + nix read-only; `persistent` mounts `<node data>/browser-profiles/<project>` (0700). The owner reaches CDP at
     `/api/v1/browsers/<id>/cdp/*` (HTTP + WebSocket through the tunnel, `tunnel.open.run_id = browser-<id>`; the
     `/json/version|list` WebSocket URLs are rewritten to the master), so any CDP client (Playwright
     `connectOverCDP`, the UI's screencast in task 166) works through it. Sessions close after `idle_minutes` (default

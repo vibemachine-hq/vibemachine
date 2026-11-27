@@ -55,8 +55,9 @@ afterAll(async () => {
 });
 
 /** One CDP command over a WebSocket. */
-function cdp(url: string) {
-  const ws = new WebSocket(url);
+function cdp(url: string, headers: Record<string, string>) {
+  // Node's WebSocket (undici) takes headers as a non-standard init option.
+  const ws = new WebSocket(url, { headers } as unknown as string[]);
   let next = 0;
   const waiting = new Map<number, (v: unknown) => void>();
   ws.onmessage = (e) => {
@@ -87,13 +88,38 @@ describe.skipIf(!enabled)('browser sessions in Docker (task 165)', () => {
     const inspect = JSON.parse(execFileSync('docker', ['inspect', name], { encoding: 'utf8' }))[0];
     expect(inspect.HostConfig.Memory).toBe(768 * 1024 * 1024);
     expect(inspect.Config.Labels).toMatchObject({ 'vibem.kind': 'browser', 'vibem.project': P });
-    const { host, port } = await dockerTunnelResolver(new DockerEngine({ timeoutMs: 5000 }))(`browser-${ID}`, 9222);
-    const targets = (await (await fetch(`http://${host}:${port}/json/list`)).json()) as {
+    // Only the node's resolver knows the forwarder token (task 361).
+    const { host, port, headers } = await browsers.resolveTarget(`browser-${ID}`, 9222);
+    // (No host-side fetch without the token here: undici would reuse the readiness probe's authorised keep-alive
+    // connection of this same process.)
+    // Another container on the default bridge (e.g. a run of another project) is refused too.
+    const probe = execFileSync(
+      'docker',
+      [
+        'run',
+        '--rm',
+        '--network',
+        'bridge',
+        '--memory',
+        '128m',
+        '--name',
+        `vibem-test-browser-probe-${ID.toLowerCase()}`,
+        image,
+        'node',
+        '-e',
+        `fetch('http://${host}:${port}/json/version').then((r) => console.log(r.status), (e) => console.log('ERR', e.message))`,
+      ],
+      { encoding: 'utf8' },
+    ).trim();
+    expect(probe).toBe('403');
+    // No project cache or other writable mount besides a persistent profile.
+    expect(inspect.Mounts.filter((m: { RW: boolean }) => m.RW)).toEqual([]);
+    const targets = (await (await fetch(`http://${host}:${port}/json/list`, { headers })).json()) as {
       type: string;
       webSocketDebuggerUrl: string;
     }[];
     const page = targets.find((x) => x.type === 'page')!;
-    const c = cdp(page.webSocketDebuggerUrl);
+    const c = cdp(page.webSocketDebuggerUrl, headers ?? {});
     await c.send('Page.enable');
     await c.send('Page.navigate', {
       url: 'data:text/html,<title>vibem</title><button onclick="document.title=\'clicked\'">go</button>',

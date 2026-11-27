@@ -1,5 +1,6 @@
 // Node tunnel handler (task 158): stream limit, unknown targets, idle timeout, abort on disconnect; followed container
 // logs (task 258).
+import { createServer } from 'node:http';
 import { PassThrough } from 'node:stream';
 import {
   TUNNEL_CHUNK,
@@ -10,6 +11,7 @@ import {
   type TunnelOpenMessage,
 } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
+import { freeTestPort } from '../../master/test/ports.js';
 import { TunnelHandler } from './tunnel.js';
 
 const open = (id: string): TunnelOpenMessage => ({
@@ -62,6 +64,40 @@ const logsOpen = (id: string, container = 'c1'): LogsOpenMessage => ({
   tail: 10,
 });
 const tick = () => new Promise((r) => setImmediate(r));
+
+describe('TunnelHandler target headers (task 361)', () => {
+  it('adds the resolver headers to HTTP requests and WebSocket upgrades, over the client headers', async () => {
+    const port = await freeTestPort();
+    const got: Record<string, string | string[] | undefined>[] = [];
+    const server = createServer((req, res) => {
+      got.push(req.headers);
+      res.end('ok');
+    });
+    await new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
+    try {
+      const sent: NodeToMasterMessage[] = [];
+      const wsHeaders: Record<string, string>[] = [];
+      const h = new TunnelHandler({
+        resolve: async () => ({ host: '127.0.0.1', port, headers: { 'x-vibem-browser-token': 'secret' } }),
+        send: (m) => sent.push(m),
+        webSocket: (_url, _protocols, headers) => {
+          wsHeaders.push(headers);
+          throw new Error('no ws in this test');
+        },
+      });
+      h.handle({ ...open('A'), headers: [['x-vibem-browser-token', 'forged']] });
+      h.handle({ type: 'tunnel.end', stream_id: 'A' });
+      for (let i = 0; i < 50 && !sent.some((m) => m.type === 'tunnel.end'); i++)
+        await new Promise((r) => setTimeout(r, 10));
+      expect(got[0]?.['x-vibem-browser-token']).toBe('secret');
+      h.handle({ ...open('B'), kind: 'ws', headers: [['x-vibem-browser-token', 'forged']] });
+      await tick();
+      expect(wsHeaders[0]?.['x-vibem-browser-token']).toBe('secret');
+    } finally {
+      server.close();
+    }
+  });
+});
 
 describe('TunnelHandler log follow (task 258)', () => {
   it('relays a followed log under the credit window and ends with the container', async () => {

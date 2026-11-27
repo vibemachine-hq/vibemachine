@@ -135,7 +135,11 @@ export interface NodeCapabilitiesInput {
   /** Nix writes (tests: a fake); default: helper containers of the run image (task 297). */
   nixRunner?: NixRunner;
   /** Browser sessions (tests); default: the Docker {@link BrowserManager}. */
-  browsers?: NonNullable<NodeAgentOptions['browsers']> & { touch(target: string): void };
+  browsers?: NonNullable<NodeAgentOptions['browsers']> & {
+    touch(target: string): void;
+    /** Where a browser session's CDP is reached, with its forwarder token (task 361). */
+    resolveTarget?: TunnelResolver;
+  };
   /** Manual run control (task 184); default: the Docker one when the runtime is Docker. */
   runControl?: RunControl;
 }
@@ -244,7 +248,11 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     dockerActions: input.dockerActions ?? dockerActions(engine(60_000)),
     // CDP traffic to a browser session keeps it alive (idle timeout, task 165).
     tunnel: (target, port) => {
-      if (target.startsWith('browser-')) browsers.touch(target);
+      if (target.startsWith('browser-')) {
+        browsers.touch(target);
+        // The forwarder only answers requests carrying the session token, which only the node adds (task 361).
+        if (browsers.resolveTarget) return browsers.resolveTarget(target, port);
+      }
       return tunnelResolver(target, port);
     },
     containerLogs: input.containerLogs ?? containerLogFollower(engine(15_000)),

@@ -2,10 +2,11 @@
  * Built-in browser sessions (SPEC §14.1, task 165): one headless Chromium container per session, from the run image
  * with the node's `playwright` tool (its Chromium) on PATH, labelled `vibem.kind=browser`, memory-capped and closed
  * after `idle_minutes` without CDP traffic. Chromium listens on loopback only; a small forwarder in the container
- * exposes the DevTools protocol on {@link BROWSER_CDP_PORT} of the container address, which only the node reaches —
- * the owner uses it through the master → node tunnel (`tunnel.open.run_id` = `browser-<id>`). A persistent session
+ * exposes the DevTools protocol on {@link BROWSER_CDP_PORT} of the container address and only answers requests carrying
+ * the session's token, which only the node adds (task 361) — the owner uses it through the master → node tunnel (`tunnel.open.run_id` = `browser-<id>`). A persistent session
  * keeps its profile in `<data>/browser-profiles/<project>`; others start from an empty profile every time.
  */
+import { randomBytes } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -17,29 +18,78 @@ import {
   type Runtime,
   type RuntimeHandle,
 } from '@vibem/shared';
-import type { NodeDataDir } from './data-dir.js';
-import type { TunnelResolver } from './tunnel.js';
+import { SESSION_PATHS, type NodeDataDir } from './data-dir.js';
+import { NIX_MOUNT } from './nix.js';
+import type { TunnelResolver, TunnelTarget } from './tunnel.js';
 
 /** Chromium's own (loopback) DevTools port inside the container. */
 const INNER_CDP_PORT = 9223;
 const FORWARDER_PATH = '/tmp/vibem-browser.mjs';
 const PROFILE_PATH = '/vibem/profile';
 
-/** Starts Chromium and forwards 0.0.0.0:9222 → 127.0.0.1:9223 (Chromium's DevTools stays on loopback). */
+/** Header carrying a browser session's forwarder token; only the node adds it (task 361). */
+export const BROWSER_TOKEN_HEADER = 'x-vibem-browser-token';
+
+/**
+ * Starts Chromium and forwards 0.0.0.0:9222 → 127.0.0.1:9223 (Chromium's DevTools stays on loopback). Every
+ * connection must open with an HTTP request carrying {@link BROWSER_TOKEN_HEADER} = `VIBEM_BROWSER_TOKEN` (task 361):
+ * the container sits on a shared Docker bridge, so without it any other container (a run of another project) could
+ * drive the browser. The token is removed from the environment before Chromium starts. `VIBEM_BROWSER_PORTS`
+ * (`<listen>:<inner>`) overrides the ports for tests.
+ */
 export const BROWSER_FORWARDER = `import { spawn } from 'node:child_process';
+import { timingSafeEqual } from 'node:crypto';
 import net from 'node:net';
-const chrome = spawn('chromium', [...process.argv.slice(2), '--remote-debugging-port=${INNER_CDP_PORT}'], { stdio: 'inherit' });
+const token = Buffer.from(process.env.VIBEM_BROWSER_TOKEN ?? '');
+delete process.env.VIBEM_BROWSER_TOKEN;
+if (token.length < 32) {
+  console.error('vibem-browser: VIBEM_BROWSER_TOKEN missing');
+  process.exit(2);
+}
+const [listen, inner] = (process.env.VIBEM_BROWSER_PORTS ?? '${BROWSER_CDP_PORT}:${INNER_CDP_PORT}').split(':').map(Number);
+delete process.env.VIBEM_BROWSER_PORTS;
+const chrome = spawn('chromium', [...process.argv.slice(2), '--remote-debugging-port=' + inner], { stdio: 'inherit' });
 chrome.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => chrome.kill('SIGTERM'));
+const authorized = (head) => {
+  for (const line of head.split('\\r\\n').slice(1)) {
+    const i = line.indexOf(':');
+    if (i > 0 && line.slice(0, i).trim().toLowerCase() === '${BROWSER_TOKEN_HEADER}') {
+      const v = Buffer.from(line.slice(i + 1).trim());
+      return v.length === token.length && timingSafeEqual(v, token);
+    }
+  }
+  return false;
+};
 net
   .createServer((c) => {
-    const u = net.connect(${INNER_CDP_PORT}, '127.0.0.1');
-    c.pipe(u);
-    u.pipe(c);
-    c.on('error', () => u.destroy());
-    u.on('error', () => c.destroy());
+    let buf = Buffer.alloc(0);
+    const timer = setTimeout(() => c.destroy(), 10000);
+    c.on('error', () => c.destroy());
+    c.on('close', () => clearTimeout(timer));
+    const onData = (d) => {
+      buf = Buffer.concat([buf, d]);
+      const end = buf.indexOf('\\r\\n\\r\\n');
+      if (end < 0) {
+        if (buf.length > 32768) c.destroy();
+        return;
+      }
+      c.off('data', onData);
+      clearTimeout(timer);
+      if (!authorized(buf.subarray(0, end).toString('latin1'))) {
+        c.end('HTTP/1.1 403 Forbidden\\r\\ncontent-length: 0\\r\\nconnection: close\\r\\n\\r\\n');
+        return;
+      }
+      const u = net.connect(inner, '127.0.0.1');
+      u.on('error', () => c.destroy());
+      c.on('error', () => u.destroy());
+      u.write(buf);
+      c.pipe(u);
+      u.pipe(c);
+    };
+    c.on('data', onData);
   })
-  .listen(${BROWSER_CDP_PORT}, '0.0.0.0');
+  .listen(listen, '0.0.0.0');
 `;
 
 export function chromiumArgs(profileDir: string): string[] {
@@ -87,6 +137,8 @@ interface Entry {
 export class BrowserManager {
   private readonly sessions = new Map<string, Entry>();
   private readonly starting = new Map<string, Promise<NodeBrowserSession>>();
+  /** Forwarder token per session id (task 361), set while starting and dropped on close/exit. */
+  private readonly tokens = new Map<string, string>();
   private readonly now: () => number;
   private sweeper: NodeJS.Timeout | undefined;
 
@@ -114,9 +166,18 @@ export class BrowserManager {
     const entry = this.sessions.get(id);
     if (!entry) return { closed: false };
     this.sessions.delete(id);
+    this.tokens.delete(id);
     await entry.handle.stop(5000).catch(() => undefined);
     return { closed: true };
   }
+
+  /** Where a session's CDP is reached from the node, with the token header its forwarder requires (task 361). */
+  resolveTarget = async (target: string, port: number): Promise<TunnelTarget> => {
+    const id = [...this.tokens.keys()].find((k) => browserTarget(k) === target);
+    if (id === undefined) throw new Error(`no browser session ${target} on this node`);
+    const t = await this.opts.resolve(target, port);
+    return { ...t, headers: { ...t.headers, [BROWSER_TOKEN_HEADER]: this.tokens.get(id)! } };
+  };
 
   /** CDP traffic through the tunnel keeps a session alive. */
   touch(target: string): void {
@@ -155,8 +216,12 @@ export class BrowserManager {
 
   private async start(spec: NodeBrowserOpenMessage['session']): Promise<NodeBrowserSession> {
     await this.opts.ensureTool('playwright');
-    const session = await this.opts.dataDir.sessionData({ projectId: spec.project_id });
-    const mounts = [...session.mounts];
+    // No project cache, account or config (task 361): the browser only needs the tools (its Chromium) and nix.
+    const session = await this.opts.dataDir.sessionData({});
+    const mounts = session.mounts.filter(
+      (m) => m.readonly && (m.target === SESSION_PATHS.tools || m.target === NIX_MOUNT),
+    );
+    const token = randomBytes(32).toString('hex');
     if (spec.persistent) {
       const dir = join(this.opts.dataDir.path('browser-profiles'), spec.project_id);
       await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -166,7 +231,7 @@ export class BrowserManager {
       runId: browserTarget(spec.id),
       image: this.opts.image,
       argv: ['node', FORWARDER_PATH, ...chromiumArgs(spec.persistent ? PROFILE_PATH : '/tmp/vibem-profile')],
-      env: { ...session.env, HOME: '/tmp' },
+      env: { ...session.env, HOME: '/tmp', VIBEM_BROWSER_TOKEN: token },
       cwd: '/tmp',
       files: { [FORWARDER_PATH]: BROWSER_FORWARDER },
       mounts,
@@ -187,9 +252,11 @@ export class BrowserManager {
       }
     })().catch(() => undefined);
     let browser: string | null;
+    this.tokens.set(spec.id, token);
     try {
       browser = await this.waitReady(spec.id, handle);
     } catch (err) {
+      this.tokens.delete(spec.id);
       await handle.stop(2000).catch(() => undefined);
       const tail = output.slice(-5).join(' | ');
       throw new Error(`${(err as Error).message}${tail ? ` (${tail.slice(0, 600)})` : ''}`, { cause: err });
@@ -213,6 +280,7 @@ export class BrowserManager {
     void handle.wait().then(() => {
       if (this.sessions.get(spec.id) === entry) {
         this.sessions.delete(spec.id);
+        this.tokens.delete(spec.id);
         this.opts.log?.(`browser ${spec.id}: exited`);
       }
     });
@@ -227,9 +295,10 @@ export class BrowserManager {
     let last = 'no answer';
     while (this.now() < deadline && !exited) {
       try {
-        const { host, port } = await this.opts.resolve(browserTarget(id), BROWSER_CDP_PORT);
+        const { host, port, headers } = await this.resolveTarget(browserTarget(id), BROWSER_CDP_PORT);
         const res = await (this.opts.fetch ?? fetch)(`http://${host}:${port}/json/version`, {
           signal: AbortSignal.timeout(2000),
+          ...(headers ? { headers } : {}),
         });
         if (res.ok) return ((await res.json()) as { Browser?: string }).Browser ?? null;
         last = `HTTP ${res.status}`;
