@@ -1690,3 +1690,40 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
 - Scheduler: lanes count toward cluster/node caps and account limits (parallel lanes spend limits faster — the
   dashboard shows lane usage); lanes are closed automatically when their task set is done.
 - UI: Board shows lane columns/badges; Runs group shows runs per lane; controller and owner can open/close lanes.
+
+### 17.36 Adding nodes: manual or autonomous via a bootstrap line (owner 2026-11-27)
+"Add node" offers two ways:
+- **Manual** — the existing path: the owner installs Docker/Podman and the node (compose profile `node` or `install.sh
+  --role node`) and joins with `vibem-node join --master URL --token T` (§3.4, M7).
+- **Autonomous (recommended)** — the owner runs one line on a clean machine (e.g. fresh Debian, Ubuntu, Arch, SteamOS):
+  `curl -fsSL http://<master>/bootstrap/<one-time-token> | sudo sh`. The script verifies the master's CA fingerprint
+  embedded in the token (§ internal TLS, decision 44), installs a minimal **probe** (single static binary, no Docker
+  needed) as a systemd unit and connects back over the node channel. The token is single-use, short-lived (1 h) and
+  bound to "provisioning".
+- **Provisioning session**: the master starts an agent session (type `provision`, global-controller scope for that node
+  only, root on the machine through the probe) that: (1) inspects OS, arch, CPU/RAM, disks, GPU, KVM, network, existing
+  software, free space; (2) presents a **plan** in the UI (each step with why/what changes: container runtime, `vibem`
+  user, data disk mount, NVIDIA driver + container toolkit, Nix, time sync, swap, sleep off, internal TLS, node service,
+  preinstall tools from the master list); (3) after the owner's OK executes it with a live transcript; (4) joins the node,
+  runs the node smoke test (mock-provider run, GPU/KVM checks) and reports.
+- **Safety rules** (hard, enforced by the probe where possible, plus the skill): never cut remote access (SSH, VPN,
+  the master link) — firewall/network/SSH changes and anything that can lock the owner out need explicit approval and
+  keep a rollback; disk formatting/partitioning, kernel/bootloader/driver changes need explicit approval per step;
+  everything is audited; one-time credentials are deleted after provisioning.
+- **Node recipe**: the executed plan is saved as a runbook (§17.34) — re-apply to a similar machine, or periodic
+  "re-check & update" of the node (drivers, runtime, OS updates) with ask-first.
+- Owner-only steps stay owner steps (BIOS virtualisation, Secure Boot keys) — the session tells the owner exactly what to do.
+
+### 17.37 Self-test and agent-assisted diagnostics (owner 2026-11-27)
+- **Self-test** (`vibem doctor`, Settings → About/Diagnostics, node pages): checks of master and every node — DB health
+  and migrations, disk space/budgets, backups, container runtime, node connectivity/protocol/clock skew, internal TLS
+  certs expiry, accounts (state, logins per node), git providers (Test connection), preview DNS, tools/packages
+  convergence, scheduler/outbox lag, automation failures, permissions of data dirs. Each check: ok/warn/fail + detail +
+  suggested fix. Runs on demand, daily (configurable) and after upgrades; failures create inbox items.
+- **"Diagnose with controller"** button on any failing check, node, run or job: starts a diagnostic session of the
+  **global controller** (or a node-scoped session) with read access to master/node logs, journal, container logs, run
+  transcripts and the self-test results. It explains the cause and proposes a **fix plan**; applying fixes is an
+  approval (owner) — commands run through the node probe/host terminal with audit, never touching remote access
+  (SSH/VPN/network) or the bootloader without explicit per-step approval. After fixes, the self-test re-runs and the
+  result is attached to the session. The master's own failures that prevent sessions (e.g. DB unavailable) fall back to a
+  local `vibem-master doctor --fix` CLI with the same checks.

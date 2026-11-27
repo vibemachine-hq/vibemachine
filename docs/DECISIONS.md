@@ -163,6 +163,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 62. **Fonts: OFL-1.1 allowed for font assets only** (owner 2026-11-27): Inter and JetBrains Mono are bundled with the
     web app (self-hosted, no Google Fonts requests) and listed in `THIRD_PARTY.md`; code dependencies stay
     MIT/Apache/BSD/ISC/0BSD. Workshop UI (task 331) moved to M5.
+63. **Adding nodes: manual or autonomous** (owner 2026-11-27): the recommended way is a one-time **bootstrap line**
+    (`curl … | sudo sh`) that installs a probe; a provisioning agent inspects the machine, proposes a plan, executes it
+    after the owner's OK (dangerous steps approved individually, never cutting remote access), joins the node and saves
+    a reusable node recipe. Manual join stays. SPEC §17.36. Tasks 420–422.
+64. **Self-test + "Diagnose with controller"** (owner 2026-11-27): `vibem doctor` checks master and nodes; any failure
+    can be handed to the global controller, which reads logs, explains, proposes fixes and applies them after owner
+    approval; local `vibem-master doctor --fix` fallback. SPEC §17.37. Tasks 423, 424.
 
 ## Agent decisions
 
