@@ -52,7 +52,8 @@ export function runKpi(active: readonly Pick<Run, 'mode' | 'status'>[]): {
   };
 }
 
-const sessionsNote = (n: number) => (n ? ` · ${n} chat/controller session${n === 1 ? '' : 's'}` : '');
+/** Short enough for the KPI sub line at 1280 px (test session 43); the full meaning is in the title. */
+export const sessionsNote = (n: number) => (n ? ` · ${n} session${n === 1 ? '' : 's'}` : '');
 
 export const DASH_KEYS = {
   runs: ['runs', 'dashboard'],
@@ -158,6 +159,7 @@ export function DashboardPage() {
           {noSlots ? (
             <>
               <b className="font-mono text-[14px] text-tx">{running}</b> running · no node ready
+              {sessions ? ` · ${sessions} sess.` : ''}
             </>
           ) : (
             <>
@@ -187,11 +189,16 @@ export function DashboardPage() {
             </>
           }
           sub={
-            (noSlots
-              ? 'running · no run slots while no node is ready'
-              : waiting
-                ? `${waiting} starting or queued`
-                : 'running / slots') + sessionsNote(sessions)
+            <span
+              title={
+                sessions
+                  ? `${sessions} chat/controller session${sessions === 1 ? '' : 's'} running (they take no run slot)`
+                  : undefined
+              }
+            >
+              {(noSlots ? 'running · no node ready' : waiting ? `${waiting} starting or queued` : 'running / slots') +
+                sessionsNote(sessions)}
+            </span>
           }
         />
         <Kpi

@@ -6,6 +6,7 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import {
+  sessionsNote,
   DASH_KEYS,
   DashboardPage,
   inboxTone,
@@ -178,7 +179,7 @@ describe('DashboardPage (task 61)', () => {
         } as unknown as Node,
       ]);
     });
-    expect(html).toContain('no run slots while no node is ready');
+    expect(html).toContain('<span>running · no node ready</span>');
     expect(html).not.toContain('/0');
   });
 
@@ -208,5 +209,14 @@ describe('Runs KPI (task 432)', () => {
       ]),
     ).toEqual({ running: 1, waiting: 1, sessions: 2 });
     expect(runKpi([])).toEqual({ running: 0, waiting: 0, sessions: 0 });
+  });
+});
+
+describe('Runs KPI copy (task 432)', () => {
+  it('names live sessions briefly enough for the 1280 px KPI line', () => {
+    expect(sessionsNote(0)).toBe('');
+    expect(sessionsNote(1)).toBe(' · 1 session');
+    expect(sessionsNote(3)).toBe(' · 3 sessions');
+    expect(`running / slots${sessionsNote(1)}`.length).toBeLessThanOrEqual(28);
   });
 });
