@@ -7,7 +7,7 @@
  * An override offers Diff vs built-in and Reset to built-in; every save is a version (History, revert there).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ConfigDocument, Project, Skill } from '@vibem/shared';
+import { GLOBAL_CONTROLLER_SKILLS, type ConfigDocument, type Project, type Skill } from '@vibem/shared';
 import { Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
@@ -56,9 +56,11 @@ function useSkills(project: Project | null) {
 }
 
 /** The global view lists what resolves: a global override hides the built-in of its name (like the project view). */
-function winners(rows: SkillRow[]): SkillRow[] {
-  const custom = new Set(rows.filter((r) => r.scope !== 'builtin').map((r) => r.name));
-  return rows.filter((r) => r.scope !== 'builtin' || !custom.has(r.name));
+export function winners(rows: SkillRow[]): SkillRow[] {
+  // `GET /skills` also returns projects' own skills for the owner: they belong to their project's view (task 451).
+  const own = rows.filter((r) => r.scope !== 'project');
+  const custom = new Set(own.filter((r) => r.scope !== 'builtin').map((r) => r.name));
+  return own.filter((r) => r.scope !== 'builtin' || !custom.has(r.name));
 }
 
 export function SkillsPanel({
@@ -156,7 +158,11 @@ export function SkillsPanel({
                       <span className="truncate font-mono text-[11px] text-tx3">
                         {[
                           s.scope === 'builtin' ? null : `v${s.version}`,
-                          modes.length ? modes.join(', ') : 'not enabled',
+                          modes.length
+                            ? modes.join(', ')
+                            : GLOBAL_CONTROLLER_SKILLS.includes(s.name)
+                              ? 'global controller'
+                              : 'not enabled',
                           `~${tokens} tok`,
                         ]
                           .filter(Boolean)
@@ -184,6 +190,7 @@ export function SkillsPanel({
           <SkillEditor
             key={`${current.id}@${current.version}`}
             skill={current}
+            overridesGlobal={current.scope === 'project' && (current.shadows ?? []).includes('global')}
             project={project}
             scopeLabel={scopeLabel}
             enabled={enabled}
@@ -231,6 +238,7 @@ function SkillEditor({
   onModes,
   modesBusy,
   onSelect,
+  overridesGlobal = false,
 }: {
   skill: SkillRow | null;
   project: Project | null;
@@ -239,6 +247,8 @@ function SkillEditor({
   onModes: (mode: SkillMode, names: string[]) => void;
   modesBusy: boolean;
   onSelect: (id: string | 'new' | null) => void;
+  /** A project skill whose name a global skill has too (task 451): it overrides that one. */
+  overridesGlobal?: boolean;
 }) {
   const qc = useQueryClient();
   const kind = skill ? skillKind(skill) : 'custom';
@@ -288,7 +298,11 @@ function SkillEditor({
   const meta = skill
     ? [
         skill.scope === 'builtin' ? 'shipped with VibeMachine' : skill.scope === 'project' ? scopeLabel : 'global',
-        skill.overrides_builtin ? `overrides built-in ${skill.name}` : null,
+        overridesGlobal
+          ? `overrides global ${skill.name}`
+          : skill.overrides_builtin
+            ? `overrides built-in ${skill.name}`
+            : null,
         skill.scope === 'builtin' ? null : `v${skill.version}`,
         `~${tokens.always} tok always · ~${tokens.onUse} used`,
       ]
@@ -432,6 +446,7 @@ function SkillEditor({
             </Note>
           ) : (
             <DiffBlocks
+              wrap
               files={[
                 (() => {
                   const lines = lineDiff(builtin.data.content, content);

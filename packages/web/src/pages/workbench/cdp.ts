@@ -130,6 +130,17 @@ export function pageTargets(list: readonly CdpTarget[]): CdpTarget[] {
   return list.filter((t) => t.type === 'page');
 }
 
+/**
+ * Tabs in a stable left-to-right order (task 451): Chrome lists the most recently active target first, so a new tab
+ * would jump to the left. Known ids keep their place (`order`, updated in place), new ones are appended oldest first.
+ */
+export function stableTabs(order: string[], pages: readonly CdpTarget[]): CdpTarget[] {
+  const live = new Set(pages.map((p) => p.id));
+  for (let i = order.length - 1; i >= 0; i--) if (!live.has(order[i]!)) order.splice(i, 1);
+  for (const p of [...pages].reverse()) if (!order.includes(p.id)) order.push(p.id);
+  return [...pages].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+}
+
 /** What the owner typed in the URL bar → a URL to navigate to (scheme added; plain words search nothing). */
 export function normalizeUrl(input: string): string | null {
   const v = input.trim();

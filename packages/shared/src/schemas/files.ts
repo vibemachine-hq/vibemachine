@@ -81,6 +81,11 @@ export const FilesTree = named(
      * checked (worktrees, shas, ssh remotes, unreachable remote).
      */
     remote_head: z.object({ branch: z.string(), sha: z.string(), checked_at: z.string() }).optional(),
+    /**
+     * No node has a copy of the repo yet (task 451): an empty tree instead of a 404 — a branch shows after the
+     * project's first run on a node.
+     */
+    no_copy: z.boolean().optional(),
   }),
 );
 export type FilesTree = z.infer<typeof FilesTree>;

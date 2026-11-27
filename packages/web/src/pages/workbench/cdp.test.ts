@@ -6,8 +6,10 @@ import {
   modifiers,
   normalizeUrl,
   pageTargets,
+  stableTabs,
   targetSocketUrl,
   toPagePoint,
+  type CdpTarget,
   type SocketLike,
 } from './cdp.js';
 
@@ -150,5 +152,16 @@ describe('cdp helpers', () => {
     });
     expect(keyEventParams('keyUp', k('a', 'KeyA'))).toMatchObject({ type: 'keyUp' });
     expect(modifiers({ altKey: true, ctrlKey: false, metaKey: true, shiftKey: true })).toBe(13);
+  });
+});
+
+describe('stable tab order (task 451)', () => {
+  const t = (id: string) => ({ id, type: 'page', title: id, url: `https://${id}` }) as CdpTarget;
+  it('appends new tabs at the right although Chrome lists the newest first', () => {
+    const order: string[] = [];
+    expect(stableTabs(order, [t('b'), t('a')]).map((x) => x.id)).toEqual(['a', 'b']);
+    expect(stableTabs(order, [t('c'), t('a'), t('b')]).map((x) => x.id)).toEqual(['a', 'b', 'c']);
+    // A closed tab leaves; the others keep their places.
+    expect(stableTabs(order, [t('c'), t('b')]).map((x) => x.id)).toEqual(['b', 'c']);
   });
 });

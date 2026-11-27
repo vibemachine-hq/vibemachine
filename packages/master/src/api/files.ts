@@ -172,6 +172,8 @@ export async function browseFiles(
       throw err;
     }
   }
+  // An empty tree, not a 404 (task 451): the Files pane has nothing to show yet, which is not an error.
+  if (op === 'tree') return { commit: '', entries: [], truncated: false, no_copy: true };
   throw missing ?? HttpError.notFound('no node has a copy of the repo');
 }
 

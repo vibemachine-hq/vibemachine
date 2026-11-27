@@ -23,6 +23,7 @@ import {
   modifiers,
   normalizeUrl,
   pageTargets,
+  stableTabs,
   targetSocketUrl,
   toPagePoint,
   type CdpTarget,
@@ -150,10 +151,11 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
   });
   const links = (envs.data ?? []).filter((e) => e.url).map((e) => ({ label: `env ${e.name}`, url: e.url! }));
 
+  const tabOrder = useRef<string[]>([]);
   const loadTargets = useCallback(async () => {
     const res = await fetch(cdpHttp(session.cdp_path, '/json/list'), { credentials: 'same-origin' });
     if (!res.ok) throw new Error(`the browser did not answer (${res.status})`);
-    const pages = pageTargets((await res.json()) as CdpTarget[]);
+    const pages = stableTabs(tabOrder.current, pageTargets((await res.json()) as CdpTarget[]));
     setTargets(pages);
     return pages;
   }, [session.cdp_path]);
@@ -480,7 +482,9 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
           onKeyDown={(e) => key('keyDown', e)}
           onKeyUp={(e) => key('keyUp', e)}
           onMouseDown={(e) => {
-            e.currentTarget.focus();
+            // No scroll on focus (task 451): the view is taller than the window, and a scroll here moved the page
+            // under the pointer, so the first click landed elsewhere.
+            e.currentTarget.focus({ preventScroll: true });
             mouse('mousePressed', e);
           }}
           onMouseUp={(e) => mouse('mouseReleased', e)}

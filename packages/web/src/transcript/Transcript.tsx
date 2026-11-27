@@ -538,11 +538,12 @@ function ResultImage({ image }: { image: ToolImage }) {
 /** Lines of one file shown before "Show all". */
 const DIFF_PREVIEW = 300;
 
-export function DiffBlocks({ files }: { files: readonly DiffFile[] }) {
+/** `wrap`: long lines wrap instead of scrolling sideways (prose such as skills, task 451). */
+export function DiffBlocks({ files, wrap = false }: { files: readonly DiffFile[]; wrap?: boolean }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {files.map((f, k) => (
-        <DiffFileView key={`${f.path}-${k}`} file={f} />
+        <DiffFileView key={`${f.path}-${k}`} file={f} wrap={wrap} />
       ))}
     </div>
   );
@@ -550,7 +551,7 @@ export function DiffBlocks({ files }: { files: readonly DiffFile[] }) {
 
 const STATUS_TONE = { A: 'green', M: 'teal', D: 'red' } as const;
 
-function DiffFileView({ file }: { file: DiffFile }) {
+function DiffFileView({ file, wrap }: { file: DiffFile; wrap: boolean }) {
   const [open, setOpen] = useState(true);
   const [all, setAll] = useState(false);
   const lang = langOf(file.path);
@@ -583,7 +584,9 @@ function DiffFileView({ file }: { file: DiffFile }) {
           <p className="px-2.5 py-1.5 text-[12px] text-tx3">No line changes recorded.</p>
         ) : (
           <div className="max-h-[520px] overflow-auto">
-            <pre className="min-w-max py-1 font-mono text-[12px] leading-[18px]">
+            <pre
+              className={`py-1 font-mono text-[12px] leading-[18px] ${wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'min-w-max'}`}
+            >
               {lines.map((l, k) => (
                 <div
                   key={k}

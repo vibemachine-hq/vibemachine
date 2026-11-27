@@ -31,3 +31,9 @@ export const MCP_COMMAND_TOOLS: Readonly<Record<string, readonly string[]>> = {
 /** Prefix of a task assumption the owner has answered (task 313); every other assumption is still open. */
 export const ANSWERED_ASSUMPTION_PREFIX = 'Answered: ';
 export const isOpenAssumption = (text: string): boolean => !text.startsWith(ANSWERED_ASSUMPTION_PREFIX);
+
+/**
+ * Built-in skills a global controller session gets on top of `skills.controller` (SPEC §13.2: global-only skills,
+ * task 146); the UI names them instead of "not enabled" (task 451).
+ */
+export const GLOBAL_CONTROLLER_SKILLS: readonly string[] = ['project-setup', 'node-and-accounts'];

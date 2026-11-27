@@ -14,7 +14,7 @@ import {
   toggledName,
   type SkillRow,
 } from './model.js';
-import { SkillsPanel } from './SkillsPanel.js';
+import { SkillsPanel, winners } from './SkillsPanel.js';
 
 const md = (name: string, description = `What ${name} does. Use when testing.`) =>
   `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n\n- step one\n`;
@@ -126,5 +126,17 @@ describe('SkillsPanel', () => {
     expect(html).toContain('viewports.md');
     expect(html).toContain('Enabled for · shop');
     expect(html).toContain('/history?entity=skill&amp;id=01IDui-testing');
+  });
+});
+
+describe('skills polish (task 451)', () => {
+  it("the global view lists neither shadowed built-ins nor projects' own skills", () => {
+    const rows = [
+      row({ name: 'inbox-triage', scope: 'builtin' }),
+      row({ name: 'inbox-triage', scope: 'global' }),
+      row({ name: 'inbox-triage', scope: 'project' }),
+      row({ name: 'ui-testing', scope: 'builtin' }),
+    ];
+    expect(winners(rows).map((r) => `${r.scope}:${r.name}`)).toEqual(['global:inbox-triage', 'builtin:ui-testing']);
   });
 });

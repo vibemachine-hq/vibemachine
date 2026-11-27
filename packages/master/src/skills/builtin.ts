@@ -342,7 +342,7 @@ description: Run a VibeMachine test session well - full suites, black-box verifi
 `;
 
 /** Skills a global controller session gets on top of `skills.controller` (SPEC §13.2: global-only skills). */
-export const GLOBAL_CONTROLLER_SKILLS: readonly string[] = ['project-setup', 'node-and-accounts'];
+export { GLOBAL_CONTROLLER_SKILLS } from '@vibem/shared';
 
 export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [
   { name: 'vibem-protocol', content: VIBEM_PROTOCOL },

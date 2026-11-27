@@ -111,6 +111,11 @@ export function FilesPane({ project }: { project: Project }) {
             </div>
           ) : !tree.data ? (
             <Note>Loading files…</Note>
+          ) : tree.data.no_copy ? (
+            <p className="px-4 py-3 text-[13px] text-tx3">
+              No node has a copy of this repo yet: a branch shows after the project&apos;s first run on a node, a run
+              worktree while the run is active.
+            </p>
           ) : (
             <TreePanel
               projectId={project.id}

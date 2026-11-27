@@ -152,6 +152,21 @@ describe('file browser API (task 167)', () => {
     expect((await get('/projects/shop/files/read?path=../etc/passwd')).status).toBe(400);
     expect((await get('/projects/shop/files/tree?ref=--upload-pack=x')).status).toBe(400);
     expect((await get('/projects/shop/files/tree?repo=nope')).status).toBe(404);
+    // A repo no node has a copy of yet: an empty tree, not a 404 (task 451); reading a file of it is still a 404.
+    const project = db.repos.projects.resolve('shop')!;
+    if (!db.repos.repos.list(project.id).some((r) => r.name === 'lib')) {
+      db.repos.repos.create({
+        provider_access: true,
+        project_id: project.id,
+        name: 'lib',
+        role: 'code',
+        path: 'lib',
+        remote: 'http://git/lib.git',
+      } as never);
+    }
+    const empty = await get('/projects/shop/files/tree?repo=lib');
+    expect([empty.status, empty.body]).toEqual([200, { commit: '', entries: [], truncated: false, no_copy: true }]);
+    expect((await get('/projects/shop/files/read?repo=lib&path=README.md')).status).toBe(404);
     expect((await get('/projects/shop/files/tree', ctlOther)).status).toBe(403);
     const ended = db.repos.runs.create({
       project_id: project.id,
