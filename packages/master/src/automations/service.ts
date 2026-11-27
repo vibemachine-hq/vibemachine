@@ -24,6 +24,7 @@ import type { Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { OutboxConsumer } from '../events/outbox.js';
+import { withCorrelation } from '../observability/context.js';
 
 /** What actions do, wired to the real services in app.ts (fakes in tests). */
 export interface AutomationActions {
@@ -392,7 +393,24 @@ export class AutomationService {
     this.reportFailure(rule, projectId, `On ${event.type} (${on}) the ${rule.then.kind} action failed:\n\n${message}`);
   }
 
-  private async act(
+  /**
+   * Runs the action as `automation:<id>` (task 409): entity history and audit read the actor from the correlation
+   * context, which otherwise still holds the caller of the triggering request (e.g. `owner`).
+   */
+  private act(
+    rule: Automation,
+    action: AutomationAction,
+    ctx: AutomationContext,
+    projectId: string | null,
+    row: ActivityEvent,
+    executionId: string,
+  ): Promise<Record<string, unknown>> {
+    return withCorrelation({ actor: `automation:${rule.id}` }, () =>
+      this.perform(rule, action, ctx, projectId, row, executionId),
+    );
+  }
+
+  private async perform(
     rule: Automation,
     action: AutomationAction,
     ctx: AutomationContext,

@@ -276,6 +276,24 @@ describe('automations API + outbox (task 159)', () => {
     await app.outbox!.idle();
     const titles = ((await api('GET', '/projects/shop/tasks')).json().items as { title: string }[]).map((x) => x.title);
     expect(titles).toContain(`Check ${task.key} in production`);
+    // The follow-up's history is written as the automation, not as the owner who approved (task 409).
+    const followUp = ((await api('GET', '/projects/shop/tasks')).json().items as { id: string; title: string }[]).find(
+      (x) => x.title.startsWith('Check '),
+    )!;
+    const versions = (await api('GET', `/history?entity=task&id=${followUp.id}`)).json().items as {
+      version: number;
+      actor: string;
+    }[];
+    expect(versions.find((v) => v.version === 1)?.actor).toBe(`automation:${rule.id}`);
+    const since = '2000-01-01T00:00:00.000Z';
+    const undoOwner = (await api('POST', '/history/undo', { actor: 'owner', since, dry_run: true })).json() as {
+      items: { entity_id: string }[];
+    };
+    expect(undoOwner.items.map((i) => i.entity_id)).not.toContain(followUp.id);
+    const undoRule = (
+      await api('POST', '/history/undo', { actor: `automation:${rule.id}`, since, dry_run: true })
+    ).json() as { items: { entity_id: string; action: string }[] };
+    expect(undoRule.items).toEqual([expect.objectContaining({ entity_id: followUp.id, action: 'delete' })]);
     const log = (await api('GET', `/automations/${rule.id}/executions`)).json().items as AutomationExecution[];
     expect(log).toEqual([expect.objectContaining({ status: 'succeeded', event_type: 'task.updated' })]);
 
