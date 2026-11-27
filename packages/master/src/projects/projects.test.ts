@@ -312,6 +312,43 @@ describe('projects API (task 15)', () => {
     expect((await call('POST', `/projects/${b.id}/repos`, { name: 'fresh' })).body.provider_access).toBe(true);
   });
 
+  it('the controller pre-check matches equivalent spellings of a provider-hosted remote (task 426)', async () => {
+    const a = (await call('POST', '/projects', { name: 'Victim' })).body as unknown as Project;
+    const b = (await call('POST', '/projects', { name: 'Thief' })).body as unknown as Project;
+    const remote = mdb.repos.repos.list(a.id).find((r) => r.name === 'workspace')!.remote;
+    const u = new URL(remote);
+    const name = u.pathname
+      .split('/')
+      .at(-1)!
+      .replace(/\.git$/, '');
+    const dir = u.pathname.slice(0, u.pathname.lastIndexOf('/'));
+    const ctlB = tokens.create({ scope: `controller:${b.id}` }).secret;
+    const variants = [
+      `${remote}/`,
+      `${u.protocol}//${u.host}${dir}/${name.toUpperCase()}.git`,
+      `${u.protocol}//${u.host}/${dir}/${name}.git`,
+      `${u.protocol}//x@${u.host}${dir}/${name}.git`,
+      `${u.protocol}//${u.host}${dir}/./${name}.git`,
+      `${u.protocol}//${u.host}${dir}/other/../${name}.git`,
+      `${u.protocol}//${u.host}${dir}/${name}.git?x=1`,
+      `${u.protocol}//${u.host}${dir}/${name.replace('-', '%2D')}.git`,
+      `${u.protocol}//localhost${u.port ? `:${u.port}` : ''}${dir}/${name}.git`,
+    ];
+    for (const [i, v] of variants.entries()) {
+      const res = await call('POST', `/projects/${b.id}/repos`, { name: `v${i}`, remote: v }, ctlB);
+      expect(res.status, v).toBe(403);
+    }
+    // A malformed provider-looking path is a client error, not 503.
+    const odd = await call(
+      'POST',
+      `/projects/${b.id}/repos`,
+      { name: 'odd', remote: `${u.protocol}//${u.host}${dir}/%E0%A4%A.git` },
+      ctlB,
+    );
+    expect(odd.status).toBe(201);
+    expect(odd.body.provider_access).toBe(false);
+  });
+
   it('mirror remotes: owner only, credentials checked, push as a job (task 335)', async () => {
     const created = await call('POST', '/projects', { name: 'Mir' });
     const project = created.body as unknown as Project;

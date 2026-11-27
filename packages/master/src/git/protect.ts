@@ -9,17 +9,75 @@ import type { GitProvider } from './provider.js';
 
 type Git = Pick<GitProvider, 'capabilities' | 'getRepo' | 'protectBranches'>;
 
-/** The provider repo name of a row whose remote the provider hosts (`…/<owner>/<name>.git`), else null. */
-export async function providerRepoName(git: Pick<GitProvider, 'getRepo'>, remote: string): Promise<string | null> {
-  const m = /\/([^/]+?)(?:\.git)?\/?$/.exec(remote.trim());
-  if (!m) return null;
-  const found = await git.getRepo(m[1]!);
-  const norm = (u: string) =>
-    u
-      .replace(/\.git$/, '')
-      .replace(/\/$/, '')
-      .toLowerCase();
-  return found && norm(found.cloneUrl) === norm(remote) ? found.name : null;
+/** Loopback names of the master: equivalent spellings of the same host (task 426). */
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0']);
+/** Names a provider repo can have; anything else is not looked up (no provider error for odd paths). */
+const REPO_NAME = /^[a-z0-9][a-z0-9._-]{0,99}$/;
+
+export interface NormalizedRemote {
+  host: string;
+  port: string;
+  /** Lower-case path without dot segments, empty segments, percent-encoding, trailing slash and `.git`. */
+  path: string;
+}
+
+/**
+ * Normalises an http(s) remote for comparison (task 426): WHATWG parsing resolves dot segments and drops userinfo,
+ * query and fragment are ignored, `//` collapses, percent-encoding is decoded, case is folded, the trailing slash and
+ * `.git` go. Null for anything that is not an http(s) URL.
+ */
+export function normalizeRemote(remote: string): NormalizedRemote | null {
+  let u: URL;
+  try {
+    u = new URL(remote.trim());
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  const segments = u.pathname
+    .split('/')
+    .filter(Boolean)
+    .map((seg) => {
+      try {
+        return decodeURIComponent(seg);
+      } catch {
+        return seg;
+      }
+    });
+  const path = segments.join('/').toLowerCase().replace(/\.git$/, '');
+  return {
+    host: u.hostname.toLowerCase().replace(/^\[|\]$/g, ''),
+    port: u.port || (u.protocol === 'https:' ? '443' : '80'),
+    path,
+  };
+}
+
+function sameHost(a: NormalizedRemote, b: NormalizedRemote, anyLoopback: boolean): boolean {
+  if (a.port !== b.port) return false;
+  if (a.host === b.host) return true;
+  if (LOOPBACK.has(a.host) && LOOPBACK.has(b.host)) return true;
+  // A loopback spelling reaches the master itself, whatever name the provider uses for it.
+  return anyLoopback && (LOOPBACK.has(a.host) || LOOPBACK.has(b.host));
+}
+
+/**
+ * The provider repo name of a row whose remote the provider hosts (`…/<owner>/<name>.git`), else null. Equivalent
+ * spellings match (see {@link normalizeRemote}); `anyLoopback` also treats a loopback host as the provider's host
+ * (the strict check for controllers, task 426).
+ */
+export async function providerRepoName(
+  git: Pick<GitProvider, 'getRepo'>,
+  remote: string,
+  opts: { anyLoopback?: boolean } = {},
+): Promise<string | null> {
+  const want = normalizeRemote(remote);
+  if (!want) return null;
+  const name = want.path.split('/').at(-1) ?? '';
+  if (!REPO_NAME.test(name)) return null;
+  const found = await git.getRepo(name);
+  const have = found ? normalizeRemote(found.cloneUrl) : null;
+  if (!found || !have) return null;
+  return have.path === want.path && sameHost(want, have, opts.anyLoopback ?? false) ? found.name : null;
 }
 
 /** Protects the row's default branch and `merge_to`; false when the provider cannot or does not host the repo. */

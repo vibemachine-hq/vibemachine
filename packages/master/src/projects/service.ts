@@ -7,6 +7,7 @@ import {
   createProjectRemote,
   GitProviderError,
   protectRepoBranches,
+  normalizeRemote,
   providerRepoName,
   RESERVED_REPO_SUFFIX,
   type GitProvider,
@@ -88,9 +89,10 @@ export async function refuseProviderRemote(
     );
   if (/^(?:gitea|github|gitlab):/i.test(remote)) throw forbidden();
   if (!git.capabilities.repos || !/^https?:\/\//i.test(remote)) return;
+  if (!normalizeRemote(remote)) throw new HttpError(400, 'validation_failed', 'the remote is not a valid http(s) URL');
   let hosted: string | null;
   try {
-    hosted = await providerRepoName(git, remote);
+    hosted = await providerRepoName(git, remote, { anyLoopback: true });
   } catch (err) {
     throw providerHttpError(err);
   }
