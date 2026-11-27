@@ -238,7 +238,12 @@ for (const [rule, seq, status, result, error] of [
   [redeploy, 9002, 'succeeded', { deployment_id: '01M8AAAAAAAAAAAAAAAAAAAAAA', status: 'queued' }, null],
   [failedRuns, 9003, 'skipped', { reason: 'max_per_hour', limit: 20 }, null],
 ]) {
-  const x = r.automations.claim({ automation_id: rule.id, event_seq: seq, event_type: 'run.ended', project_id: shop.id });
+  const x = r.automations.claim({
+    automation_id: rule.id,
+    event_seq: seq,
+    event_type: 'run.ended',
+    project_id: shop.id,
+  });
   r.automations.finish(x.id, status, { result, error });
 }
 
