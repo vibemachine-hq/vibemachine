@@ -62,6 +62,39 @@ describe('vibem automation', () => {
     ]);
     expect(global.code, global.err.join('\n')).toBe(0);
     expect((await vibem(['automation', 'ls'])).out[1]).toContain('  global  run.ended → webhook https://ci.lan/h');
+    // A script action (task 356).
+    const script = await vibem([
+      'automation',
+      'add',
+      'deploy',
+      '--project',
+      'shop',
+      '--on',
+      'run.ended',
+      '--if',
+      'data.run.mode=dev',
+      '--do',
+      'script',
+      '--command',
+      'scripts/deploy-dev.sh',
+      '--timeout',
+      '20',
+      '--memory',
+      '2048',
+    ]);
+    expect(script.code, script.err.join('\n')).toBe(0);
+    const scriptRule = m.db.repos.automations.list().find((a) => a.name === 'deploy')!;
+    expect(scriptRule.then).toEqual({
+      kind: 'script',
+      command: 'scripts/deploy-dev.sh',
+      timeout_minutes: 20,
+      memory_mb: 2048,
+    });
+    expect((await vibem(['automation', 'show', scriptRule.id])).out.join('\n')).toContain(
+      'script `scripts/deploy-dev.sh`',
+    );
+    expect((await vibem(['automation', 'add', 'x', '--on', 'run.ended', '--do', 'script'])).code).toBe(2);
+    await vibem(['automation', 'rm', scriptRule.id]);
     const set = await vibem(['automation', 'set', id, '--disable', '--do', 'start_run', '--mode', 'test']);
     expect(set.out).toEqual(['follow up: version 2 (disabled)']);
     expect(m.db.repos.automations.get(id)!.then).toEqual({ kind: 'start_run', mode: 'test' });

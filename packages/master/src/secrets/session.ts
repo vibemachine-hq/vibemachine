@@ -28,6 +28,11 @@ export interface SessionSecretsOptions {
   /** Owner opt-in: deliver over plain ws:// to non-loopback nodes (trusted LAN/VPN). */
   allowInsecure?: boolean;
   sources?: SessionSecretSource[];
+  /**
+   * Automation scripts (task 356): a script id the node may ask for while the script runs on it. Its env is built
+   * like a run's (project vault secrets + sources); sources tell scripts from runs by the missing run row.
+   */
+  scripts?: () => { sessionTarget(id: string): { id: string; project_id: string; node_id: string } | null } | undefined;
 }
 
 export class SessionSecrets {
@@ -43,7 +48,8 @@ export class SessionSecrets {
           'VIBEM_NODE_SECRETS_INSECURE=1 on the master for a trusted network',
       );
     }
-    const run = this.opts.repos.runs.get(runId);
+    const script = this.opts.repos.runs.get(runId) ? null : (this.opts.scripts?.()?.sessionTarget(runId) ?? null);
+    const run = script ? { ...script, status: 'running' } : this.opts.repos.runs.get(runId);
     if (!run || run.node_id !== nodeId) throw HttpError.notFound(`run ${runId} is not assigned to this node`);
     if (!DELIVERABLE.has(run.status)) {
       throw new HttpError(403, 'forbidden', `run ${runId} is ${run.status}; secrets are only delivered to active runs`);
@@ -57,10 +63,10 @@ export class SessionSecrets {
       type: 'secrets.delivered',
       actor: 'system',
       project_id: run.project_id,
-      run_id: run.id,
+      ...(script ? {} : { run_id: run.id }),
       node_id: nodeId,
-      summary: `${Object.keys(env).length} secrets delivered to run ${run.id}`,
-      data: { run_id: run.id, names: Object.keys(env).sort(), unreadable },
+      summary: `${Object.keys(env).length} secrets delivered to ${script ? 'automation script' : 'run'} ${run.id}`,
+      data: { run_id: run.id, names: Object.keys(env).sort(), unreadable, ...(script ? { script: true } : {}) },
     });
     return env;
   }

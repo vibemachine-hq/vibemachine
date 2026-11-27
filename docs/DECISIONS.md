@@ -882,3 +882,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   signed in. `GET /auth/setup` returns them without authentication only while no owner password exists and answers 409
   afterwards; it exposes nothing secret (the public catalog, the default preinstall list, the provider kind). The setup
   code is still checked once, by `POST /auth/setup`, so a wrong code sends the owner back to step 1.
+- **2026-11-27 — Automation scripts run in a throwaway checkout as a master job, with their own git identity (task
+  356).** The `script` action enqueues job `automation_script`; the master sends `script.run` (protocol 17) to a
+  connected ready node, which checks the repos out like a run (credentials via `secrets.request` with the script id)
+  and runs `sh -c <command>` in the run image (memory-capped, `vibem.kind=job`, nothing pushed). Git tokens come from a
+  separate machine account `<slug>-scripts` with one token per script: issuing read-only tokens for the run account
+  would downgrade a concurrent run's write access. The command is used verbatim — `{{path}}` placeholders would put
+  agent-written event text into a shell command. Live log streaming is left out: the node returns the 64 KiB output
+  tail at the end. The deploy-dev template moved to task 402 because it needs Docker inside the container (task 97).

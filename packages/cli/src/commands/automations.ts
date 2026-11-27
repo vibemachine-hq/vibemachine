@@ -5,7 +5,7 @@ import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line } from '../output.js';
 
-const ACTIONS = ['create_task', 'inbox', 'start_run', 'webhook'] as const;
+const ACTIONS = ['create_task', 'inbox', 'start_run', 'webhook', 'script'] as const;
 
 function actionText(a: AutomationAction): string {
   switch (a.kind) {
@@ -17,6 +17,8 @@ function actionText(a: AutomationAction): string {
       return `start ${a.mode ?? 'a'} run`;
     case 'webhook':
       return `webhook ${a.url}`;
+    case 'script':
+      return `script \`${a.command}\``;
   }
 }
 
@@ -49,6 +51,17 @@ const RULE_OPTIONS: Record<string, OptionSpec> = {
   mode: { type: 'string', value: '<mode>', description: 'start_run: dev|test|merge (default: the scheduler choice)' },
   url: { type: 'string', value: '<url>', description: 'webhook: http(s) URL' },
   secret: { type: 'string', value: '<NAME>', description: 'webhook: vault secret signing the body (HMAC-SHA256)' },
+  command: {
+    type: 'string',
+    value: '<cmd>',
+    description: 'script: shell command run in a fresh checkout on a node (verbatim, no placeholders)',
+  },
+  timeout: {
+    type: 'string',
+    value: '<min>',
+    description: 'script: minutes before it is stopped (default 10, max 120)',
+  },
+  memory: { type: 'string', value: '<MB>', description: 'script: container memory limit (default 1024)' },
   'max-per-hour': { type: 'string', value: '<n>', description: 'executions per rolling hour (default 20)' },
 };
 
@@ -111,6 +124,16 @@ function action(ctx: Context, required: boolean): AutomationAction | undefined {
         throw new UsageError('--mode must be dev, test or merge', ctx.command);
       }
       return { kind, ...(mode ? { mode: mode as 'dev' } : {}) };
+    }
+    case 'script': {
+      const command = ctx.str('command');
+      if (!command?.trim()) throw new UsageError('--do script needs --command', ctx.command);
+      return {
+        kind,
+        command,
+        ...(ctx.str('timeout') !== undefined ? { timeout_minutes: ctx.int('timeout', { min: 1, max: 120 }) } : {}),
+        ...(ctx.str('memory') !== undefined ? { memory_mb: ctx.int('memory', { min: 128, max: 16_384 }) } : {}),
+      };
     }
     default: {
       const url = ctx.str('url');

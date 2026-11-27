@@ -122,6 +122,16 @@ export function automationRepository({ db, newId, now }: RepoContext) {
         .get();
     },
 
+    /** One execution by id. */
+    execution(id: string): AutomationExecution | undefined {
+      return db.select().from(automationExecutions).where(eq(automationExecutions.id, id)).get();
+    },
+
+    /** Sets the result of a still running execution (an async action's job id, task 356). */
+    setResult(id: string, result: Record<string, unknown>): void {
+      db.update(automationExecutions).set({ result }).where(eq(automationExecutions.id, id)).run();
+    },
+
     executions(automationId: string, limit = 500): AutomationExecution[] {
       return db
         .select()

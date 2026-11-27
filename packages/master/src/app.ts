@@ -80,6 +80,7 @@ import { BrowserService } from './browsers/service.js';
 import { newId } from './db/ids.js';
 import { registerAutomationRoutes } from './api/automations.js';
 import { AutomationService, automationFailureItems, failureCount } from './automations/index.js';
+import { AUTOMATION_SCRIPT_JOB, AutomationScripts, type ScriptJobParams } from './automations/scripts.js';
 import { registerTokenRoutes } from './api/tokens.js';
 import { AuthService, BrowserGuard, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase } from './db/index.js';
@@ -579,6 +580,10 @@ export async function buildApp({
         ...(bus ? { events: bus } : {}),
       })
     : undefined;
+  // Automation scripts (task 356): built once the node service exists; the session secrets and the automation service
+  // reach them lazily.
+  let automationScripts: AutomationScripts | undefined;
+  let automationsRef: AutomationService | undefined;
   const nodeService =
     db && tokenService
       ? new NodeService({
@@ -594,6 +599,7 @@ export async function buildApp({
                   const sessions = new SessionSecrets({
                     repos: db.repos,
                     vault: secretVault,
+                    scripts: () => automationScripts,
                     ...(bus ? { events: bus } : {}),
                     allowInsecure: env.nodeSecretsInsecure === true,
                     // Vault secrets referenced by the run's MCP servers (`{{secret:NAME}}`, task 136).
@@ -607,8 +613,13 @@ export async function buildApp({
                           ]
                         : []),
                       // Run token and identity (task 268); `runDispatcher` exists by the time a node asks.
+                      // An automation script (no run row, task 356) gets only its git credentials, no run token.
                       (run: { id: string; project_id: string; node_id: string }): Record<string, string> =>
-                        runDispatcher ? runDispatcher.sessionEnv(run) : {},
+                        !db.repos.runs.get(run.id)
+                          ? (automationScripts?.sessionEnv(run.id) ?? {})
+                          : runDispatcher
+                            ? runDispatcher.sessionEnv(run)
+                            : {},
                       // Deploy key + pinned host keys of SSH remotes (node-only, task 323).
                       (run: { id: string; project_id: string }): Record<string, string> => {
                         const remotes = db.repos.repos
@@ -847,6 +858,16 @@ export async function buildApp({
   if (nodeService && db && jobs) {
     // `docker.prune` (task 247): removals go through the same authorised, audited path as manual actions.
     jobs.register('docker.prune', pruneRunner(nodeService, new DockerActionService(nodeService, bus), db.repos));
+    // Automation scripts (task 356): `script.run` on a node; the end goes back to the automation.
+    automationScripts = new AutomationScripts({
+      repos: db.repos,
+      nodes: nodeService,
+      ...(gitProvider ? { git: gitProvider } : {}),
+      redactor,
+      onEnded: (params, jobId, outcome) => automationsRef?.scriptEnded(params, jobId, outcome),
+      log: (msg, data) => app.log.warn(data ?? {}, msg),
+    });
+    jobs.register(AUTOMATION_SCRIPT_JOB, automationScripts.runner());
     // Scheduled tool updates on nodes (task 279): policy auto|notify|manual per tool, `tools.check_interval_hours`.
     jobs.register(
       TOOL_UPDATE_JOB,
@@ -1115,8 +1136,27 @@ export async function buildApp({
               if (!runService) throw new Error('runs are not available on this master');
               return runService.start(project, input, actor);
             },
+            ...(jobs && automationScripts
+              ? {
+                  runScript: (projectId: string, input: Omit<ScriptJobParams, 'project_id'>, actor: string) => {
+                    // Fails at once without a node that can run it, instead of a queued job that fails later.
+                    automationScripts!.pickNode();
+                    const { job } = jobs.enqueue({
+                      kind: AUTOMATION_SCRIPT_JOB,
+                      scope: 'project',
+                      project_id: projectId,
+                      runs_on: 'master',
+                      params: { ...input, project_id: projectId },
+                      max_attempts: 1,
+                      created_by: actor,
+                    });
+                    return { job_id: job.id };
+                  },
+                }
+              : {}),
           },
         });
+        automationsRef = automations;
         registerAutomationRoutes(api, { repos: db.repos }, automations);
         outbox?.register(automations.consumer());
         const history = new HistoryService({ db, tasks: taskService, ...(bus ? { events: bus } : {}) });

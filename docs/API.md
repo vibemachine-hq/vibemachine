@@ -405,7 +405,11 @@ task_id, node_id, data.…` (all must hold; a missing path equals null). Action 
 placeholders. Actions: `create_task {title, description?, priority?}` and `start_run {mode?}` (the rule's project, or
 the event's for global rules), `inbox {title, context?, urgency?}` (a `blocked` item), `webhook {url (no `user:password@`, 400; task 362), secret?,
 timeout_seconds?}` (POST `{automation, delivery, event {seq, ts, type, project_id, actor, summary, run_id, task_id,
-data}, sent_at}`, `X-VibeMachine-Signature: sha256=<hmac>` with the vault secret; non-2xx fails). Each execution is
+data}, sent_at}`, `X-VibeMachine-Signature: sha256=<hmac>` with the vault secret; non-2xx fails), `script {command,
+timeout_minutes? (1–120, default 10), memory_mb? (128–16384, default 1024)}` (task 356: `sh -c` verbatim — no
+placeholders — in a fresh checkout of the project's repos on a node of protocol ≥ 17, as job `automation_script`; the
+execution stays `running` with `{job_id}` until it ends, the output is in the job log, a non-zero exit, timeout or OOM
+fails it; no node able to run it fails at once). Each execution is
 logged (`automation.executed` / `automation.failed` events); failures keep one open, non-blocking inbox item per rule
 (`Automation <name> failed (N times)`, the newest error in its context and thread), resolved by the rule's next
 success (task 362). Loop guards: events with
@@ -415,7 +419,7 @@ executions in a rolling hour and reports that once.
 |---|---|---|---|
 | GET | /automations + list conventions (filters `project_id, name, enabled, created_at`) → `Automation {id, project_id, name, enabled, when {events[], if?}, then, max_per_hour, created_at, updated_at, version}` | O | `vibem automation ls` |
 | GET | /automations/:id | O | `vibem automation show <id>` |
-| POST | /automations `{project?, name, enabled?, when, then, max_per_hour?}` | O | `vibem automation add <name> --on <event> [--if path=value] --do <action> [--title --text --priority --urgency --mode --url --secret] [--project p] [--max-per-hour n]` |
+| POST | /automations `{project?, name, enabled?, when, then, max_per_hour?}` | O | `vibem automation add <name> --on <event> [--if path=value] --do <action> [--title --text --priority --urgency --mode --url --secret --command --timeout <min> --memory <MB>] [--project p] [--max-per-hour n]` |
 | PATCH | /automations/:id `{name?, enabled?, when?, then?, max_per_hour?}` (If-Match) | O | `vibem automation set <id> [same options] [--enable\|--disable]` |
 | DELETE | /automations/:id (with its log) | O | `vibem automation rm <id>` |
 | GET | /automations/:id/executions + list conventions, newest first → `{id, automation_id, event_seq, event_type, project_id, status (running\|succeeded\|failed\|skipped), result, error, started_at, ended_at}` | O | `vibem automation log <id>` |

@@ -49,6 +49,21 @@ export interface AutomationActions {
   /** Resolves the rule's open failure item after a success; returns how many were resolved. */
   resolveFailure?(actor: string): number;
   startRun(projectId: string, input: { mode?: 'dev' | 'test' | 'merge' }, actor: string): Promise<{ id: string }>;
+  /**
+   * Queues the `automation_script` job of a `script` action (task 356); its end comes back through
+   * {@link AutomationService.scriptEnded}. Without it the action fails.
+   */
+  runScript?(
+    projectId: string,
+    input: {
+      automation_id: string;
+      execution_id: string;
+      command: string;
+      timeout_s: number;
+      memory_mb: number;
+    },
+    actor: string,
+  ): { job_id: string };
 }
 
 export interface AutomationServiceDeps {
@@ -64,6 +79,9 @@ export interface AutomationServiceDeps {
 /** The outbox cursor name of the automation consumer. */
 export const AUTOMATION_CONSUMER = 'automations';
 const DEFAULT_WEBHOOK_TIMEOUT_S = 10;
+/** `script` action defaults (task 356). */
+export const SCRIPT_DEFAULT_TIMEOUT_MINUTES = 10;
+export const SCRIPT_DEFAULT_MEMORY_MB = 1024;
 const HOUR_MS = 3_600_000;
 
 /** What conditions and placeholders can address. */
@@ -259,49 +277,98 @@ export class AutomationService {
       at: this.iso(),
     });
     if (!execution) return; // already handled (redelivery)
+    const event = { seq: row.seq, type: row.type, summary: row.summary };
     try {
       const result = await this.act(rule, rule.then, ctx, projectId, row, execution.id);
-      repo.finish(execution.id, 'succeeded', { result, at: this.iso() });
-      try {
-        this.deps.actions.resolveFailure?.(`automation:${rule.id}`);
-      } catch {
-        // the failure item stays open; the next success tries again
+      // A script ends later (its job): the execution stays `running` with the job id until `scriptEnded`.
+      if (rule.then.kind === 'script') {
+        repo.setResult(execution.id, result);
+        return;
       }
-      this.publish(
-        'automation.executed',
-        rule,
-        `automation:${rule.id}`,
-        `automation ${rule.name}: ${describe(rule.then, result)}`,
-        {
-          execution_id: execution.id,
-          event_seq: row.seq,
-          event_type: row.type,
-          result: result as JsonObject,
-        },
-        projectId,
-      );
+      this.succeeded(rule, execution.id, event, result, projectId);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      repo.finish(execution.id, 'failed', { error: message.slice(0, 2000), at: this.iso() });
-      this.publish(
-        'automation.failed',
-        rule,
-        `automation:${rule.id}`,
-        `automation ${rule.name} failed: ${message}`,
-        {
-          execution_id: execution.id,
-          event_seq: row.seq,
-          event_type: row.type,
-          error: message.slice(0, 2000),
-        },
-        projectId,
-      );
-      this.reportFailure(
-        rule,
-        projectId,
-        `On ${row.type} (event ${row.seq}: ${row.summary}) the ${rule.then.kind} action failed:\n\n${message}`,
-      );
+      this.failed(rule, execution.id, event, err instanceof Error ? err.message : String(err), projectId);
     }
+  }
+
+  /**
+   * The end of a `script` action's job (task 356): finishes the execution, logs `automation.executed|failed` and
+   * resolves or updates the rule's failure item. Ignored when the rule or the execution is gone or already ended.
+   */
+  scriptEnded(
+    input: { automation_id: string; execution_id: string },
+    jobId: string,
+    outcome: { ok: true; result: Record<string, unknown> } | { ok: false; error: string },
+  ): void {
+    const repo = this.deps.repos.automations;
+    const rule = repo.get(input.automation_id);
+    const execution = repo.execution(input.execution_id);
+    if (!rule || !execution || execution.status !== 'running') return;
+    const event = { seq: execution.event_seq, type: execution.event_type, summary: null };
+    if (outcome.ok) {
+      this.succeeded(rule, execution.id, event, { job_id: jobId, ...outcome.result }, execution.project_id);
+    } else {
+      this.failed(rule, execution.id, event, outcome.error, execution.project_id, { job_id: jobId });
+    }
+  }
+
+  private succeeded(
+    rule: Automation,
+    executionId: string,
+    event: { seq: number; type: string },
+    result: Record<string, unknown>,
+    projectId: string | null,
+  ): void {
+    this.deps.repos.automations.finish(executionId, 'succeeded', { result, at: this.iso() });
+    try {
+      this.deps.actions.resolveFailure?.(`automation:${rule.id}`);
+    } catch {
+      // the failure item stays open; the next success tries again
+    }
+    this.publish(
+      'automation.executed',
+      rule,
+      `automation:${rule.id}`,
+      `automation ${rule.name}: ${describe(rule.then, result)}`,
+      {
+        execution_id: executionId,
+        event_seq: event.seq,
+        event_type: event.type,
+        result: result as JsonObject,
+      },
+      projectId,
+    );
+  }
+
+  private failed(
+    rule: Automation,
+    executionId: string,
+    event: { seq: number; type: string; summary: string | null },
+    message: string,
+    projectId: string | null,
+    result: Record<string, unknown> | null = null,
+  ): void {
+    this.deps.repos.automations.finish(executionId, 'failed', {
+      result,
+      error: message.slice(0, 2000),
+      at: this.iso(),
+    });
+    this.publish(
+      'automation.failed',
+      rule,
+      `automation:${rule.id}`,
+      `automation ${rule.name} failed: ${message.split('\n')[0]}`,
+      {
+        execution_id: executionId,
+        event_seq: event.seq,
+        event_type: event.type,
+        error: message.slice(0, 2000),
+        ...(result ? { result: result as JsonObject } : {}),
+      },
+      projectId,
+    );
+    const on = event.summary ? `event ${event.seq}: ${event.summary}` : `event ${event.seq}`;
+    this.reportFailure(rule, projectId, `On ${event.type} (${on}) the ${rule.then.kind} action failed:\n\n${message}`);
   }
 
   private async act(
@@ -349,6 +416,23 @@ export class AutomationService {
       }
       case 'webhook':
         return this.webhook(rule, action, row, executionId);
+      case 'script': {
+        const project = needProject();
+        if (!this.deps.actions.runScript) throw new Error('automation scripts are not available on this master');
+        return this.deps.actions.runScript(
+          project,
+          {
+            automation_id: rule.id,
+            execution_id: executionId,
+            // Verbatim: `{{…}}` placeholders are not filled into a shell command (event text such as a task title is
+            // written by agents and would be shell injection).
+            command: action.command,
+            timeout_s: (action.timeout_minutes ?? SCRIPT_DEFAULT_TIMEOUT_MINUTES) * 60,
+            memory_mb: action.memory_mb ?? SCRIPT_DEFAULT_MEMORY_MB,
+          },
+          actor,
+        );
+      }
     }
   }
 
@@ -450,5 +534,7 @@ function describe(action: AutomationAction, result: Record<string, unknown>): st
       return `started run ${String(result.run_id)}`;
     case 'webhook':
       return `webhook HTTP ${String(result.http_status)}`;
+    case 'script':
+      return `script exited ${String(result.exit_code ?? 0)} (job ${String(result.job_id)})`;
   }
 }

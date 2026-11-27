@@ -38,7 +38,8 @@ export const AutomationWhen = named(
 export type AutomationWhen = z.infer<typeof AutomationWhen>;
 
 /**
- * What a rule does. Text fields may hold `{{path}}` placeholders of the event context (`{{data.run.id}}`).
+ * What a rule does. Text fields (not a script's command) may hold `{{path}}` placeholders of the event context
+ * (`{{data.run.id}}`).
  * `create_task`/`start_run` act in the rule's project (or, for global rules, the event's project).
  */
 export const AutomationAction = named(
@@ -90,7 +91,8 @@ export const AutomationAction = named(
       /**
        * A shell command (`sh -c`) in a fresh checkout of the project's repos inside a run-image container on a node
        * (task 356): memory-capped, no provider credentials, nothing pushed. Runs as job `automation_script` (output in
-       * the job log); a non-zero exit fails the execution.
+       * the job log); a non-zero exit fails the execution. The command is used verbatim: `{{path}}` placeholders are
+       * not filled in (event text is agent-written and would be shell injection).
        */
       kind: z.literal('script'),
       command: z.string().trim().min(1).max(4000),

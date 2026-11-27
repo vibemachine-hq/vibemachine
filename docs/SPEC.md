@@ -1049,8 +1049,17 @@ scheduler's choice), signed webhook. Each rule runs at most once per event (`aut
 rule and event seq), logs `automation.executed` / `automation.failed`, and failures keep one open, non-blocking inbox
 item per rule (later failures update its count, error and thread; the rule's next success resolves it; task 362). No rule can
 loop: events caused by automations (actor `automation:<id>`) and `automation.*` events never trigger rules, and
-`max_per_hour` (default 20) skips executions beyond a rolling hour (reported once). The script action in a run
-environment with the deploy-dev template, the deploy action (§17.12) and the settings UI are follow-up tasks.
+`max_per_hour` (default 20) skips executions beyond a rolling hour (reported once). The **script** action (task 356)
+runs a shell command (`sh -c`, verbatim — no placeholders, event text is agent-written) as master job
+`automation_script`: a connected ready node of protocol ≥ 17 gets `script.run`, checks the project's repos out into a
+throwaway session (git credentials via `secrets.request` with the script id: a read-only token of the machine account
+`<slug>-scripts`, one token per script, revoked afterwards; plus the project's vault secrets — never a run token),
+runs the command in the run image as a `vibem.kind=job` container (memory `memory_mb`, default 1024; 1 CPU; stopped
+after `timeout_minutes`, default 10), pushes nothing and removes the checkout. The output tail (64 KiB) goes into
+the job log; exit 0 succeeds, anything else (exit code, timeout, OOM) fails the execution with the tail in the error.
+The execution stays `running` with `{job_id}` until the job ends. Master jobs run one at a time, so a long script
+delays other master jobs. The deploy-dev template needs Docker in the script container (task 402, after docker-in-run
+task 97); the deploy action (§17.12) and the settings UI are follow-up tasks.
 
 ### 17.12 Environments and deployments
 Project entity `environment {name (dev|staging|prod|…), target node(s), deploy action (script/compose/systemd),

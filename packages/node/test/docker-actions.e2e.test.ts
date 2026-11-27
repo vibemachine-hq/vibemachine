@@ -296,13 +296,26 @@ describe('docker actions over the node channel (task 233)', () => {
     credentials: { username: 'bot', password: 'pw' },
   };
 
-  it('a node of protocol N-1 keeps Docker actions (4) and browser sessions (15)', async () => {
+  it('a node of protocol N-1 keeps Docker actions (4) and browser sessions (15); script.run needs 17', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    expect(PROTOCOL_VERSION - 1).toBe(15);
+    expect(PROTOCOL_VERSION - 1).toBe(16);
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);
-    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(15);
+    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(16);
     // Browser commands reach it (this fake node answers them `unsupported`: 502, not 409 node_outdated).
     await expect(t.app.nodes!.browser(t.nodeId, { type: 'browser.list' })).rejects.toMatchObject({ statusCode: 502 });
+    // Automation scripts (task 356) need protocol 17: refused before anything is sent.
+    await expect(
+      t.app.nodes!.runScript(t.nodeId, {
+        id: '01M8A0000000000000000000S1',
+        project_id: '01M8A0000000000000000000P1',
+        project_slug: 'alpha',
+        command: 'true',
+        branch: 'vibem/script-x',
+        timeout_s: 10,
+        resources: { mem_limit_mb: 256, cpus: 1, pids: 64 },
+        repos: [],
+      }),
+    ).rejects.toMatchObject({ statusCode: 409, details: { reason: 'node_outdated' } });
   });
 
   it('git.merge (task 333): the node answers with its merge result; failures and bad results are 502', async () => {

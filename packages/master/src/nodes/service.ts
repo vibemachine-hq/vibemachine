@@ -22,11 +22,13 @@ import type {
   NodeDockerResultMessage,
   NodeRunExitMessage,
   NodeRunStartMessage,
+  NodeScriptRunMessage,
   NodeRunStatusMessage,
 } from '@vibem/shared';
 import { randomUUID } from 'node:crypto';
 import {
   NODE_HEARTBEAT_INTERVAL_MS,
+  ScriptRunResult,
   NODE_HELLO_TIMEOUT_MS,
   NODE_JOIN_TOKEN_TTL_S,
   NODE_UNREACHABLE_AFTER_MS,
@@ -131,6 +133,10 @@ export const DOCKER_ACTIONS_PROTOCOL = 4;
 export const SECRETS_PROTOCOL = 5;
 /** First protocol with `run.start` / `run.stop` (task 268). */
 export const RUNS_PROTOCOL = 7;
+/** First protocol with `script.run` (automation scripts, task 356). */
+export const SCRIPT_PROTOCOL = 17;
+/** Time a node gets beyond a script's own timeout: checkout before, the stop grace after. */
+export const SCRIPT_SLACK_MS = 5 * 60_000;
 /** The node accepts a run once it validated it (the session itself reports later). */
 export const RUN_START_TIMEOUT_MS = 30_000;
 /** How long the master waits for a `docker.result` (stop/restart wait up to 10 s for the container). */
@@ -598,6 +604,24 @@ export class NodeService {
       (request_id) => ({ type: 'run.start', request_id, run }),
     );
     if (!res.ok) throw new Error(res.error?.message ?? 'the node refused the run');
+  }
+
+  /**
+   * `script.run` (protocol 17, task 356): an automation script in a fresh checkout on the node; resolves when it
+   * ended (any exit code) with its output tail, rejects when the node could not start it.
+   */
+  async runScript(nodeId: string, script: NodeScriptRunMessage['script']): Promise<ScriptRunResult> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      SCRIPT_PROTOCOL,
+      'automation scripts',
+      script.timeout_s * 1000 + SCRIPT_SLACK_MS,
+      (request_id) => ({ type: 'script.run', request_id, script }),
+    );
+    if (!res.ok) throw new Error(res.error?.message ?? 'the node could not run the script');
+    const parsed = ScriptRunResult.safeParse(res.result ?? {});
+    if (!parsed.success) throw new Error('the node sent an invalid script result');
+    return parsed.data;
   }
 
   /** `run.stop` on the run's node; false when the node is not connected or does not know the run. */
