@@ -171,6 +171,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 64. **Self-test + "Diagnose with controller"** (owner 2026-11-27): `vibem doctor` checks master and nodes; any failure
     can be handed to the global controller, which reads logs, explains, proposes fixes and applies them after owner
     approval; local `vibem-master doctor --fix` fallback. SPEC §17.37. Tasks 423, 424.
+65. **Delete project** (owner 2026-11-27): owner-only, confirm by typing the name, plan preview; repos VibeMachine
+    created are deleted by default (per-repo keep), external remotes are never deleted (only unlinked), node data and DB
+    data are removed, export offered first; 7-day trash with restore, then purge job. Archive stays as the non-destructive
+    option. Workshop attached-repo forks: not needed (owner). Tasks 452, 453.
 
 ## Agent decisions
 
