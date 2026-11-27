@@ -8,7 +8,9 @@ import {
   GitProviderError,
   protectRepoBranches,
   normalizeRemote,
+  isSshRemote,
   providerRepoName,
+  providerRepoNameSsh,
   RESERVED_REPO_SUFFIX,
   type GitProvider,
   type RemoteRepo,
@@ -88,7 +90,19 @@ export async function refuseProviderRemote(
       'only the owner adds a repo hosted on the git provider (it may belong to another project)',
     );
   if (/^(?:gitea|github|gitlab):/i.test(remote)) throw forbidden();
-  if (!git.capabilities.repos || !/^https?:\/\//i.test(remote)) return;
+  if (!git.capabilities.repos) return;
+  if (isSshRemote(remote)) {
+    // SSH spellings of a provider repo (task 455): `ssh://git@host:port/owner/name.git`, `git@host:owner/name.git`.
+    let hosted: string | null;
+    try {
+      hosted = await providerRepoNameSsh(git, remote, { anyLoopback: true });
+    } catch (err) {
+      throw providerHttpError(err);
+    }
+    if (hosted) throw forbidden();
+    return;
+  }
+  if (!/^https?:\/\//i.test(remote)) return;
   if (!normalizeRemote(remote)) throw new HttpError(400, 'validation_failed', 'the remote is not a valid http(s) URL');
   let hosted: string | null;
   try {

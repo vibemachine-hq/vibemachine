@@ -83,6 +83,96 @@ export async function providerRepoName(
   return have.path === want.path && sameHost(want, have, opts.anyLoopback ?? false) ? found.name : null;
 }
 
+/**
+ * Normalises an SSH remote (task 455): `ssh://[user@]host[:port]/path` (also `git+ssh://`, `ssh+git://`) and the
+ * scp-like `[user@]host:path`. Same folding as {@link normalizeRemote}; the port is kept but SSH matching ignores it.
+ * Null for anything else.
+ */
+export function normalizeSshRemote(remote: string): NormalizedRemote | null {
+  const r = remote.trim();
+  let host: string;
+  let port = '22';
+  let rawPath: string;
+  if (/^(?:ssh|git\+ssh|ssh\+git):\/\//i.test(r)) {
+    let u: URL;
+    try {
+      u = new URL(r.replace(/^[^:]+:/, 'ssh:'));
+    } catch {
+      return null;
+    }
+    host = u.hostname;
+    port = u.port || '22';
+    rawPath = u.pathname;
+  } else {
+    // scp-like: no scheme, `host:path` where the host part has no slash (a local path like `./a:b` is not a remote).
+    const m = /^(?:[^@/\s]+@)?(\[[^\]]+\]|[^:/\s]+):(?!\/\/)(.*)$/.exec(r);
+    if (!m) return null;
+    host = m[1]!;
+    rawPath = m[2]!;
+  }
+  const segments = rawPath
+    .split('/')
+    .filter((seg) => seg && seg !== '.')
+    .map((seg) => {
+      try {
+        return decodeURIComponent(seg);
+      } catch {
+        return seg;
+      }
+    })
+    .reduce<string[]>((acc, seg) => (seg === '..' ? acc.slice(0, -1) : [...acc, seg]), []);
+  const path = segments
+    .join('/')
+    .toLowerCase()
+    .replace(/\.git$/, '');
+  if (!path) return null;
+  return {
+    host: host
+      .toLowerCase()
+      .replace(/^\[|\]$/g, '')
+      .replace(/\.$/, ''),
+    port,
+    path,
+  };
+}
+
+/** Is `remote` an SSH remote (URL or scp-like)? */
+export function isSshRemote(remote: string): boolean {
+  return normalizeSshRemote(remote) !== null;
+}
+
+/**
+ * The provider repo name an SSH remote points at, else null (task 455). It matches when the host is the provider's
+ * SSH host or its HTTP host (any port; `anyLoopback` also takes loopback spellings) and the path ends in the repo's
+ * `owner/name` — or is its SSH/HTTP clone path.
+ */
+export async function providerRepoNameSsh(
+  git: Pick<GitProvider, 'getRepo'>,
+  remote: string,
+  opts: { anyLoopback?: boolean } = {},
+): Promise<string | null> {
+  const want = normalizeSshRemote(remote);
+  if (!want) return null;
+  const name = want.path.split('/').at(-1) ?? '';
+  if (!REPO_NAME.test(name)) return null;
+  const found = await git.getRepo(name);
+  if (!found) return null;
+  const known = [normalizeRemote(found.cloneUrl), found.sshUrl ? normalizeSshRemote(found.sshUrl) : null].filter(
+    (x): x is NormalizedRemote => x !== null,
+  );
+  const anyLoopback = opts.anyLoopback ?? false;
+  const hostMatch = known.some(
+    (k) =>
+      k.host === want.host ||
+      (LOOPBACK.has(k.host) && LOOPBACK.has(want.host)) ||
+      (anyLoopback && (LOOPBACK.has(k.host) || LOOPBACK.has(want.host))),
+  );
+  if (!hostMatch) return null;
+  const full = found.fullName.toLowerCase();
+  const pathMatch = want.path === full || want.path.endsWith(`/${full}`) || known.some((k) => k.path === want.path);
+  return pathMatch ? found.name : null;
+}
+
 /** Protects the row's default branch and `merge_to`; false when the provider cannot or does not host the repo. */
 export async function protectRepoBranches(
   git: Git,

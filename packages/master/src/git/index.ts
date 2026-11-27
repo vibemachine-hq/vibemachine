@@ -3,7 +3,15 @@ export * from './naming.js';
 export { GiteaProvider, type GiteaProviderOptions, type FetchLike } from './gitea.js';
 export { FakeGitProvider } from './fake.js';
 export { createGitProvider, type GitProviderEnv } from './factory.js';
-export { normalizeRemote, protectRepoBranches, providerRepoName, reconcileBranchProtection } from './protect.js';
+export {
+  isSshRemote,
+  normalizeRemote,
+  normalizeSshRemote,
+  protectRepoBranches,
+  providerRepoName,
+  providerRepoNameSsh,
+  reconcileBranchProtection,
+} from './protect.js';
 export {
   parseCredential,
   remoteCredentialsEnv,

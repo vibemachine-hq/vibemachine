@@ -478,6 +478,9 @@ session). Ordered by priority.
   `2130706433`, `0x7f000001`, `0.0.0.0`, `127.1`, `localhost.`, `sub.localhost`, query, `%2D`, fragment → 403), but
   `ssh://git@<provider host>/<other project repo>` is linked for a controller (201, `provider_access` false). Today SSH
   remotes authenticate only with the project's own deploy key, so the other repo should refuse it.
+  *Fixed (dev session 47):* `ssh://`, `git+ssh://` and scp-like (`git@host:owner/name.git`) remotes are matched against
+  the provider's SSH and HTTP hosts (any port, loopback spellings) and the repo's `owner/name` path → 403 for
+  controllers (`projects.test.ts` › task 455).
 - **Destructive controller calls (task 147, accepted).** Verified in security session 45: 409 `confirmation_required`
   raises one owner-only `confirm` item per call (repeats reuse it); controllers get 403 answering it and 400 creating a
   `confirm` item; the approval is bound to the controller, the operation and the exact params (another repo, another
@@ -485,7 +488,7 @@ session). Ordered by priority.
 - **Delete project (task 452, accepted).** Owner-only (controllers 403 on plan/delete/restore/purge); a trashed project
   is frozen (409 `project_deleted` for owner and controller writes); slugs are not reused while a project is in the
   trash (a new "Shop" becomes `shop-2`); external remotes and kept repos survive the purge. Leftover node data after a
-  purge without a connected node → task 454 (hygiene, not access).
+  purge without a connected node → task 454 (fixed: pending purges are re-sent on the node's next hello).
 
 ## 8. Maintenance
 

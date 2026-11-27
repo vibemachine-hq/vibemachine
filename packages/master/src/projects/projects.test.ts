@@ -349,6 +349,38 @@ describe('projects API (task 15)', () => {
     expect(odd.body.provider_access).toBe(false);
   });
 
+  it('the controller pre-check covers ssh:// and scp-like spellings of a provider-hosted repo (task 455)', async () => {
+    const a = (await call('POST', '/projects', { name: 'Victim' })).body as unknown as Project;
+    const b = (await call('POST', '/projects', { name: 'Thief' })).body as unknown as Project;
+    const remote = mdb.repos.repos.list(a.id).find((r) => r.name === 'workspace')!.remote;
+    const u = new URL(remote);
+    const full = u.pathname.replace(/^\//, '').replace(/\.git$/, '');
+    const ctlB = tokens.create({ scope: `controller:${b.id}` }).secret;
+    const variants = [
+      `ssh://git@git.fake:2222/${full}.git`,
+      `ssh://git@git.fake/${full}`,
+      `git+ssh://git@GIT.FAKE:22/${full.toUpperCase()}.git/`,
+      `git@git.fake:${full}.git`,
+      `ssh://git@127.0.0.1:${u.port || '80'}/${full}.git`,
+      `ssh://git@[::1]/${full}.git`,
+      `git@localhost:x/../${full}.git`,
+    ];
+    for (const [i, v] of variants.entries()) {
+      const res = await call('POST', `/projects/${b.id}/repos`, { name: `s${i}`, remote: v }, ctlB);
+      expect(res.status, v).toBe(403);
+    }
+    // Elsewhere, or a repo the provider does not host: allowed without provider access.
+    for (const [i, v] of [`git@github.com:${full}.git`, 'ssh://git@git.fake:2222/o/not-hosted.git'].entries()) {
+      const res = await call('POST', `/projects/${b.id}/repos`, { name: `ok${i}`, remote: v }, ctlB);
+      expect(res.status, v).toBe(201);
+      expect(res.body.provider_access).toBe(false);
+    }
+    // The owner may add the ssh spelling.
+    expect(
+      (await call('POST', `/projects/${b.id}/repos`, { name: 'own', remote: `git@git.fake:${full}.git` })).status,
+    ).toBe(201);
+  });
+
   it('mirror remotes: owner only, credentials checked, push as a job (task 335)', async () => {
     const created = await call('POST', '/projects', { name: 'Mir' });
     const project = created.body as unknown as Project;
