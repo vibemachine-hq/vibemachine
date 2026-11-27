@@ -896,6 +896,10 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   (`run.start.skills`); runs record `stamps.skills = [name@hash]`.
 - Enabled per project/mode like MCP (config `skills.<mode>`), with token cost shown (skill metadata is loaded per
   session). A name resolves project > global > built-in. API: API.md "Skills".
+- Defaults (task 146): dev `vibem-protocol`, `ui-testing`; test `vibem-protocol`, `ui-testing`, `test-session`; merge
+  `vibem-protocol`, `merge-resolution`; controller `roadmap-planning`, `project-config`, `inbox-triage`,
+  `troubleshoot-runs`; chat none. The global controller additionally gets `project-setup` and `node-and-accounts`
+  (unless its internal project overrides `skills.controller`). Claude Code reports ≈ 100 tokens always-on per skill.
 
 ## 14. Web UI (screens)
 The UI must work over **plain HTTP on a LAN address** (`http://10.0.1.x:3100`), which browsers treat as an

@@ -607,12 +607,13 @@ export const DEFAULT_CONFIG: Config = {
     controller: ['vibem'],
     chat: ['vibem'],
   },
-  // Built-in skills per mode (task 145; the controller and run skills of task 146 join these lists).
+  // Built-in skills per mode (tasks 145, 146); a global controller session also gets project-setup and
+  // node-and-accounts (GLOBAL_CONTROLLER_SKILLS in packages/master/src/skills/builtin.ts).
   skills: {
-    dev: ['vibem-protocol'],
-    test: ['vibem-protocol'],
-    merge: ['vibem-protocol'],
-    controller: [],
+    dev: ['vibem-protocol', 'ui-testing'],
+    test: ['vibem-protocol', 'ui-testing', 'test-session'],
+    merge: ['vibem-protocol', 'merge-resolution'],
+    controller: ['roadmap-planning', 'project-config', 'inbox-triage', 'troubleshoot-runs'],
     chat: [],
   },
   // Lean defaults instead of all ~160 tools (task 350); controllers also see config, runs and prompts (decision 61).

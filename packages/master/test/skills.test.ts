@@ -11,6 +11,7 @@ import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
+import { BUILTIN_SKILLS } from '../src/skills/builtin.js';
 import { SkillService } from '../src/skills/service.js';
 import { memoryDb } from './db.js';
 
@@ -58,6 +59,26 @@ describe('SkillService (task 145)', () => {
     expect(run.skills[0]!.files).toEqual({ 'ref/steps.md': '1. build' });
     expect(run.missing).toEqual(['nope']);
     expect(svc.forRun(shop, 'test').skills.map((s) => s.name)).toEqual(['vibem-protocol']);
+  });
+
+  it('a global controller session also gets the global-only skills unless its project lists its own (task 146)', () => {
+    const all = new SkillService({
+      repos: db.repos,
+      builtins: ['roadmap-planning', 'project-setup', 'node-and-accounts'].map((n) => ({ name: n, content: md(n) })),
+    });
+    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const internal = { ...db.repos.projects.create({ slug: 'global-controller', name: 'Global controller' }) };
+    const names = (p: Parameters<SkillService['forRun']>[0], mode: 'controller' | 'chat') =>
+      all.forRun(p, mode).skills.map((s) => s.name);
+    expect(names(shop, 'controller')).toEqual(['roadmap-planning']);
+    expect(names({ ...internal, internal: true }, 'controller')).toEqual([
+      'roadmap-planning',
+      'project-setup',
+      'node-and-accounts',
+    ]);
+    expect(names({ ...internal, internal: true }, 'chat')).toEqual([]);
+    const own = { ...internal, internal: true, config_overrides: { skills: { controller: ['project-setup'] } } };
+    expect(names(own, 'controller')).toEqual(['project-setup']);
   });
 
   it('validates the SKILL.md frontmatter, names per scope and the rename rule', () => {
@@ -128,10 +149,9 @@ describe('skills API (task 145)', () => {
     const created = await api('POST', '/skills', 'owner', { content: md('notes') });
     expect(created.statusCode, created.body).toBe(201);
     const skill = created.json() as Skill;
-    expect((await api('GET', '/skills', 'owner')).json().items.map((s: Skill) => s.name)).toEqual([
-      'notes',
-      'vibem-protocol',
-    ]);
+    expect((await api('GET', '/skills', 'owner')).json().items.map((s: Skill) => s.name)).toEqual(
+      ['notes', ...BUILTIN_SKILLS.map((b) => b.name)].sort(),
+    );
     expect((await api('GET', '/skills/builtin:vibem-protocol', 'owner')).json().scope).toBe('builtin');
     expect((await api('DELETE', '/skills/builtin:vibem-protocol', 'owner')).statusCode).toBe(403);
     const patched = await api('PATCH', `/skills/${skill.id}`, 'owner', { content: md('notes', 'Better.') });
@@ -153,7 +173,9 @@ describe('skills API (task 145)', () => {
     expect((await api('POST', '/skills', 'shop', { project: 'cafe', content: md('x') })).statusCode).toBe(403);
     expect((await api('GET', `/skills/${id}`, 'cafe')).statusCode).toBe(403);
     expect((await api('PATCH', `/skills/${id}`, 'cafe', { content: md('shop-notes') })).statusCode).toBe(403);
-    expect((await api('GET', '/skills', 'cafe')).json().items.map((s: Skill) => s.name)).toEqual(['vibem-protocol']);
+    expect((await api('GET', '/skills', 'cafe')).json().items.map((s: Skill) => s.name)).toEqual(
+      BUILTIN_SKILLS.map((b) => b.name).sort(),
+    );
     const global = await api('POST', '/skills', 'global', { content: md('global-notes') });
     expect(global.statusCode, global.body).toBe(201);
     // Project controllers read global skills but cannot change them.

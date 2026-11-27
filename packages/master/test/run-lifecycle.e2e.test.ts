@@ -258,7 +258,10 @@ describe('version stamping (task 156)', () => {
       prompt_hash: expect.stringMatching(/^[0-9a-f]{16}$/),
       config_hash: expect.stringMatching(/^[0-9a-f]{16}$/),
       prompt_blocks: [],
-      skills: [expect.stringMatching(/^vibem-protocol@[0-9a-f]{16}$/)],
+      skills: [
+        expect.stringMatching(/^vibem-protocol@[0-9a-f]{16}$/),
+        expect.stringMatching(/^ui-testing@[0-9a-f]{16}$/),
+      ],
     });
     // Without a CLI bundle on the node the run used the image's own vibem (task 302).
     expect(first.stamps.vibem_cli).toBeNull();

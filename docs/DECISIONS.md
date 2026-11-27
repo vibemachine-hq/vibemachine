@@ -975,3 +975,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   instead of a `first_message` on create, so the project exists even when no node can start the chat. The global
   controller may open chats **in workshops only** (products stay owner-only); promote is owner + global controller and
   one way. The rest of §17.34 is split into tasks 439–442 (and 330).
+- 2026-11-27 (task 146): **built-in skills are short and enabled lean by default** — dev `vibem-protocol, ui-testing`,
+  test `+ test-session`, merge `vibem-protocol, merge-resolution`, project controllers `roadmap-planning,
+  project-config, inbox-triage, troubleshoot-runs`, chats none (each skill costs ≈ 100 tokens of metadata per session,
+  its body ≈ 0.5–1k only when used). `project-setup` and `node-and-accounts` are global: a global controller session
+  gets them on top of `skills.controller` unless the internal project sets its own `skills.controller` (no new config
+  key). A unit test checks every `vibem …` command and option the skills teach against the CLI, so renames break the
+  build instead of agents' sessions.

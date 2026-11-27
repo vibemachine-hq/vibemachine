@@ -1,6 +1,9 @@
 /**
- * Built-in skills shipped with VibeMachine (SPEC §13.2). Task 145 ships the library and `vibem-protocol`; the
- * controller and run skills of task 146 are added here. Versioned with the release: their hash changes with the text.
+ * Built-in skills shipped with VibeMachine (SPEC §13.2). Task 145 ships the library and `vibem-protocol`; task 146
+ * adds the controller skills (project-setup, roadmap-planning, project-config, inbox-triage, node-and-accounts,
+ * troubleshoot-runs) and the run skills (ui-testing, merge-resolution, test-session), ported from LegacyAgent's skill
+ * and session harness. Versioned with the release: their hash changes with the text. Bodies stay short: the
+ * description is always in context, the body only when the agent opens the skill.
  */
 export interface BuiltinSkill {
   name: string;
@@ -42,4 +45,313 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
   forbidden for this run's token, conflict: re-read the object and retry once). Do not loop on a failing command.
 `;
 
-export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [{ name: 'vibem-protocol', content: VIBEM_PROTOCOL }];
+const PROJECT_SETUP = `---
+name: project-setup
+description: Turn the owner's idea for a new project into a proposal, wait for their OK, then create the project with milestones, tasks and decisions in VibeMachine. Use when the owner says they want to build, start or migrate something ("I want to build...", "new project", "set up a project for...").
+---
+
+# From an idea to a running project
+
+Talk to the owner in their language; everything you create (descriptions, tasks, memory) is in English.
+
+## 1. Proposal - create nothing yet
+1. Gather facts quickly: \`vibem project ls\` (does it exist already? similar projects?), \`vibem node ls\` (hardware,
+   arch), \`vibem account ls\` (which providers can run it), \`vibem memory search <words>\` in related projects.
+   If the idea depends on external tools, formats or prior art, do a bounded check of official docs and licences.
+2. Reply with one compact proposal (headings + bullets):
+   - **Understanding** - 1-3 sentences: the concrete end result.
+   - **Project** - name, product or workshop (one-off hands-on work = workshop, no proposal needed), repos (a
+     workspace repo always exists; add code repos only when useful).
+   - **Feasibility and risks** - scale (days/weeks of agent time), hard parts, licences, node limits (arm64, RAM,
+     no display), hardware or external dependencies.
+   - **Strategy** - the recommended approach (at most one alternative, with why not).
+   - **Milestones** - M0...Mn, each with one acceptance criterion a test run can check. M0 = toolchain/intake;
+     early milestones deliver something visible.
+   - **How it runs** - dev + test runs, gates (deploy/publish), owner review, definition of done.
+   - **Questions** - only those that change the plan, each with your recommended default, so "ok" accepts all.
+3. Stop and wait. Iterate until the owner agrees (here, or on a proposal filed with
+   \`vibem propose --global "<title>" -d @proposal.md\`).
+
+## 2. Setup - after the owner's OK
+1. \`vibem project new "<name>" -d "<description>"\` (add \`--workshop\` for chat-first work). Note the slug.
+2. \`vibem project set <slug> --dod "<definition of done>"\`.
+3. Milestones: \`vibem milestone add "<title>" -p <slug> --acc "<criterion>"\` (one per milestone, in order).
+4. First tasks (the first milestone fully, later ones roughly): \`vibem task add "<title>" -p <slug> --milestone M0
+   -d "<details>" --acc "<criterion>" --dep <KEY>\`; many at once with \`vibem task bulk -p <slug> -f ops.json\`.
+   Sized for one session each; split anything bigger.
+5. Decisions agreed in the proposal: \`vibem memory add "<title>" -p <slug> --kind decision -b "<why>"\`.
+6. Settings that differ from the defaults (gates, model, schedule): see the project-config skill.
+7. Tell the owner what exists now (slug, milestones, first tasks); the project's controller and runs take over.
+
+## Rules
+- Never create before the OK (workshops excepted). Never invent requirements the owner did not state: ask or
+  propose a default.
+- Repo credentials, remotes, git providers and automations are owner-only: tell the owner what to set up.
+`;
+
+const ROADMAP_PLANNING = `---
+name: roadmap-planning
+description: Plan and maintain a project's milestones and backlog in VibeMachine - acceptance criteria, task sizing, dependencies, priorities, splitting and reordering. Use when the owner asks to plan, re-plan, groom or reprioritise work, when a milestone is finished or stuck, or when the backlog has gaps.
+---
+
+# Roadmap and backlog
+
+## Look first
+- \`vibem milestone ls\` (progress per milestone), \`vibem task ls --status ready\`, \`--status blocked\`,
+  \`--status review\`, \`vibem task ls --milestone M2\`.
+- \`vibem memory search <topic>\` and \`vibem memory search --kind decision\`: owner decisions are not reversed.
+- Recent runs: \`vibem run ls -n 20\` - what moved, what failed repeatedly.
+
+## Good tasks
+- One session of work (about 1-3 hours of agent time); bigger ones become a parent with subtasks
+  (\`vibem task add "<title>" --parent <KEY>\`).
+- Title says the outcome ("Paging for /tasks"), the description the context and files, \`--acc\` criteria a test
+  run can check from outside (commands, pages, expected output) - not "works well".
+- Dependencies only where order really matters (\`--dep <KEY>\`); keep chains short so runs can proceed.
+- Priority 0 urgent (broken main flow, data loss, security) ... 3 nice to have. Bugs from test runs keep theirs
+  unless the owner says otherwise.
+- \`--mode test\` for verification-only work, \`--owner-review\` when the owner must approve the result.
+
+## Milestones
+- Each has acceptance criteria a test run checks end to end (\`vibem milestone set M2 --acc ...\` replaces them).
+- Do not start a later milestone's tasks while an earlier one has ready work, unless the owner reorders
+  (\`vibem milestone set M3 --order 2\`).
+- When every task of a milestone is done, ask a test run (or check yourself) and record
+  \`vibem milestone check M2 --passed -m "<evidence>"\`.
+
+## Changing the plan
+- Re-scoping, cancelling or reordering what the owner asked for: propose first (\`vibem propose\`), then apply.
+- A task rejected twice or blocked for days: read its handoff and runs, split it, clarify the acceptance, or ask.
+- Keep a short summary of the plan in the project state (\`vibem state --set -\`).
+`;
+
+const PROJECT_CONFIG = `---
+name: project-config
+description: Read and change VibeMachine settings for a project - config layers and their sources, models and effort, gates, schedules, MCP servers, skills and the prompts runs get (prompt builder). Use when the owner asks to change how runs behave or wonders why a run used some model, prompt, tool or limit.
+---
+
+# Settings: config, prompts, MCP and skills
+
+## Where a value comes from
+- Layers: built-in defaults < global < project. \`vibem config get --explain\` shows every effective value and its
+  layer; \`vibem config get <path> --effective\` one value; \`vibem config get\` only the project's overrides.
+- Change: \`vibem config set <dotted.path> <value>\` (JSON values: \`true\`, \`5\`, \`["a","b"]\`; else a string);
+  \`vibem config unset <path>\` returns to the lower layer. \`--global\` targets the global layer (owner or global
+  controller only). Send \`--if-version <n>\` on read-modify-write.
+- Every change is versioned: \`vibem history config\`, \`vibem history revert\`.
+
+## Common changes
+- Model/effort per mode: \`model_policy.*\`; check \`vibem run mode\` and the effective \`model_policy\` first.
+- Gates (deploy, publish, ...): \`gates.*\`; schedule/work windows: \`schedule.*\`.
+- Prompts: \`vibem prompt preview -m dev --blocks\` shows the harness blocks, their tokens and the options that
+  shaped them; adjust with \`prompt_builder.<mode>.*\` (forbidden actions, subagents, test focus, extra
+  instructions). Replacing a whole mode prompt (\`vibem prompt edit\`) drops future default improvements - prefer
+  options and additional instructions.
+- MCP servers per mode: \`vibem mcp ls --mode dev\`; \`mcp.<mode>\` lists the servers. Every server costs context
+  tokens in every session (\`vibem mcp check\` measures them): enable only what the mode uses.
+- Skills per mode: \`vibem skill ls -p <slug>\` (modes and token cost), \`vibem skill enable <name> --mode dev,test\`,
+  \`vibem skill disable\`. A project skill with a built-in's name overrides it for this project.
+
+## Rules
+- Explain the effect before changing anything costly (more expensive models, wider schedules, more parallel runs).
+- Security settings (danger switches, credentials, remotes, git providers, automations) are owner-only unless
+  \`vibem config danger\` shows \`allow_security_changes\` on; do not ask the owner to turn it on casually.
+`;
+
+const INBOX_TRIAGE = `---
+name: inbox-triage
+description: Work through the VibeMachine inbox for the owner - answer what the project's rules, decisions and memory already settle, group the rest, and bring the owner only real decisions with a recommendation. Use when the owner asks what needs attention, to clean up the inbox, or when an item is handed to you with inbox discuss.
+---
+
+# Inbox triage
+
+1. List: \`vibem inbox ls -s open\` (add \`-p <slug>\` or \`-p global\`); \`vibem inbox show <id>\` for options,
+   linked tasks and the thread.
+2. For each item decide:
+   - **Answerable from what exists** (project rules, \`vibem memory search\`, decisions, the task's acceptance, an
+     earlier answer to the same question): answer it - \`vibem inbox answer <id> <option> -m "<why, with the
+     source>"\` - and tell the owner afterwards in one line.
+   - **Needs the owner** (product direction, money, security, irreversible steps, approvals of gated actions):
+     keep it for them with your recommendation and the reason.
+   - **Stale or duplicate** (task already done, run ended, same question twice): \`vibem inbox resolve <id>\` with a
+     note via \`vibem inbox say <id> "<why>"\`.
+3. Report to the owner briefly, grouped: "decided for you" (one line each), "needs you" (question, options, your
+   recommendation), "cleaned up" (count).
+
+## Rules
+- Approvals (\`approval\` items for gates) are the owner's unless \`vibem config danger\` shows
+  \`allow_approvals\` on.
+- Never answer with a guess: no source, no answer - ask instead.
+- A decision the owner makes becomes memory: \`vibem memory add "<title>" --kind decision -b "<what and why>"\`.
+- Blocked tasks: read the block note and the run's handoff; often a missing detail you can supply
+  (\`vibem task set\`, then \`vibem task reopen <KEY>\`).
+`;
+
+const NODE_AND_ACCOUNTS = `---
+name: node-and-accounts
+description: Inspect VibeMachine nodes and provider accounts - node health, resources, tools and packages, account states, limits and usage - and explain why runs are not starting or are slow. Use when the owner asks about machines, capacity, limits, usage or costs, or runs wait for a node or an account.
+---
+
+# Nodes and accounts
+
+## Nodes
+- \`vibem node ls\` (status, last heartbeat), \`vibem node show <node>\` (resources, labels, taints, allocatable,
+  per-run max, work windows, protocol version).
+- Tools and packages: \`vibem tool ls --node <node>\` (claude, codex versions), \`vibem pkg ls\` (what every node has
+  of the shared list), \`vibem job ls\` for failed tool/package jobs.
+- Disk: \`vibem node gc <node>\` previews what it would free (\`--apply\` to do it - confirm with the owner first).
+- Runs waiting for placement: \`vibem run show <id>\` names the reason (no node with the labels, devices or free
+  slots, node cordoned, outside its work window).
+
+## Accounts
+- \`vibem account ls\` - pool order, state (ok, limited until a reset time, auth invalid), projects it may serve.
+- Usage: \`vibem usage --since 7d --by day\`, \`--account <name>\`, \`-p <slug>\`; \`vibem run stats --by model\`.
+- A limited account resets by itself; runs use the next account in the pool or wait. \`auth invalid\` needs the
+  owner to log in again (Claude setup-token as a secret, Codex device login with \`vibem account login\`).
+
+## Rules
+- Read freely; changing nodes (tokens, settings, wipe, gc) or accounts (add, edit, log in, delete) is the owner's:
+  tell them the exact command and why.
+- Never print or store credentials; account secrets live in the vault and node data dirs only.
+`;
+
+const TROUBLESHOOT_RUNS = `---
+name: troubleshoot-runs
+description: Diagnose VibeMachine runs that failed, stalled, looped, hit usage limits or produced nothing, from their transcript, stamps and task history, and propose a fix. Use when the owner asks why a run failed or a task does not move, or when several runs of a project fail in a row.
+---
+
+# Troubleshooting runs
+
+## Gather
+- \`vibem run ls -p <slug> -n 20\` - pattern over recent runs (same task, same node, same model, same time?).
+- \`vibem run show <id>\` - status, reason, task, node, account, model, stamps (CLI version, prompt hash, skills).
+- \`vibem run log <id>\` - the transcript; read the end first, then search back for the first error. \`--raw\` shows
+  provider output lines when the normalised log is unclear.
+- \`vibem task show <KEY>\` - attempts, handoffs and rejections; \`vibem history task <KEY>\` for state changes.
+- Live runs: \`vibem run top <id>\` (processes, ports, child containers).
+
+## Typical causes
+- **Usage limit** - reason names the limit and reset time; the scheduler waits or falls back. Nothing to fix.
+- **Auth invalid** - the account needs a new login (owner).
+- **Stall / time limit** - the transcript ends in a long wait: a background loop without timeout, a server in the
+  foreground, an interactive prompt. Fix the task's instructions or the project rules.
+- **Same task fails repeatedly** - unclear acceptance, too big, missing dependency or tool: split, clarify, add the
+  package (\`vibem pkg install\`) or block with a question.
+- **Test rejects** - read the rejection notes; a dev/test disagreement on acceptance needs a clearer criterion.
+- **Merge conflicts** - a merge run handles them; repeated ones point at two tasks editing the same files at once.
+- **Placement** - no node fits (labels, devices, memory): see node-and-accounts.
+
+## Then
+- Tell the owner the cause in one or two lines with evidence (run id, transcript line) and the fix you propose.
+- Apply small fixes in scope (task text, acceptance, priority, a new task); config or prompt changes after a
+  short confirmation. Record recurring lessons in memory (\`--kind fact\`).
+`;
+
+const UI_TESTING = `---
+name: ui-testing
+description: Test a web UI in a real browser with Playwright MCP - every page and state at desktop and phone width, screenshots you actually look at, console and network errors, bugs with evidence. Use whenever you verify, explore or change a web interface; checking the API or unit tests is not testing the UI.
+---
+
+# Testing a web UI
+
+## Setup
+- Start the app the way the project documents (a dev server or a built preview) on a free port, in the
+  foreground of a background job you will stop at the end; note the URL.
+- Use the Playwright MCP tools (or the session's browser, if one is attached) - not curl.
+
+## For every page and relevant state
+- States: empty, loading, filled, long and non-Latin text (Cyrillic, emoji), error (server down, 4xx/5xx),
+  dialogs and menus open, logged out where it applies.
+- Widths: 1280 px and 390 px (\`browser_resize\`). Take a screenshot of each state at each width.
+- Look at every screenshot like a demanding user: overlapping or cut-off text, broken or misaligned layout,
+  unreadable contrast, wrong or missing icons, raw keys, \`undefined\`, \`NaN\`, placeholders, inconsistent
+  styles, horizontal scrolling on the phone, controls too small to tap.
+- Use the controls: click every button and link of the flow, submit forms with valid and invalid input, use the
+  keyboard (Tab, Enter, Escape).
+- Read the browser console and failed network requests after each flow.
+
+## Report
+- Keep screenshots out of git; attach the ones that show a problem or prove acceptance:
+  \`vibem artifact add <file> --task <KEY>\`.
+- Every problem becomes a task: \`vibem task add "<what is wrong, where>" --type bug --priority <n> -d "<steps,
+  expected, actual, width, screenshot artifact>"\` (high: broken main flow or data loss; low: cosmetics).
+- Close the browser and stop the servers you started.
+`;
+
+const MERGE_RESOLUTION = `---
+name: merge-resolution
+description: Resolve a merge conflict between a run branch and its target branch in VibeMachine while keeping the intent of both sides, verify it with tests and hand it back. Use in merge runs or whenever git reports conflicts you must resolve.
+---
+
+# Resolving a merge
+
+1. Read the merge task: repo, source branch, target branch, conflicting files (\`vibem task show <KEY>\`).
+2. \`git fetch\` and merge the target into your branch (\`git merge origin/<target>\`); list conflicts with
+   \`git status\` / \`git diff --name-only --diff-filter=U\`.
+3. Understand both sides before editing: \`git log --oneline -n 10 origin/<target> -- <file>\` and the same for
+   your branch; the commit messages name the tasks - \`vibem task show <KEY>\` gives their intent.
+4. Resolve:
+   - Both sides add different things: keep both, in a sensible order.
+   - Both change the same logic: combine so that both tasks' acceptance still holds; prefer the target's
+     structure and re-apply the branch's intent on top.
+   - Generated files and lock files: regenerate them (install, codegen), do not hand-merge.
+   - Deleted on one side, changed on the other: follow the deletion if the change moved elsewhere; otherwise ask.
+5. No conflict markers left (\`git grep -n '^<<<<<<<\\|^>>>>>>>'\`); build, run the tests of the touched code and the
+   quality gate.
+6. Commit the merge naming the merge task; write the handoff (what conflicted, how you resolved it, what to watch);
+   \`vibem task review <KEY>\`.
+
+A conflict that needs a product decision: \`vibem ask\` with the options and a default, then
+\`vibem task block <KEY> -m "<why>"\`. Never resolve by dropping one side's work silently.
+`;
+
+const TEST_SESSION = `---
+name: test-session
+description: Run a VibeMachine test session well - full suites, black-box verification of every task in review against its acceptance criteria, real-browser UI checks, evidence, verify or reject with notes, and bugs with priorities. Use in test runs and whenever you are asked to verify someone else's work.
+---
+
+# Test session
+
+## Order
+1. Full suites and the quality gate first (unit, integration, e2e); note failures with their output. A failing
+   suite is a bug task unless a task in review explains it.
+2. Tasks in review, oldest first: \`vibem task ls --status review\`, then \`vibem task show <KEY>\` (acceptance,
+   handoff, linked runs).
+3. Milestone acceptance when all its tasks are done: \`vibem milestone check <M> --passed -m "<evidence>"\`
+   (or \`--failed\`).
+
+## Verifying one task
+- Check each acceptance criterion yourself from outside: run the command, call the endpoint, use the page (see
+  the ui-testing skill), try edge cases, wrong input, empty and large data, restarts. Reading the diff or the
+  tests is not enough; a passing unit test proves only what it asserts.
+- Passed: \`vibem task verify <KEY> -m "<what you checked, how>"\`.
+- Failed: \`vibem task reject <KEY> -m "<criterion, steps to reproduce, expected vs actual, evidence>"\`.
+- Attach evidence that is hard to describe: \`vibem artifact add <file> --task <KEY>\`.
+
+## Bugs found on the way
+- One task per problem: \`vibem task add "<symptom, where>" --type bug --priority <n> -d "<steps, expected,
+  actual, environment, evidence>"\`. Priority 0-1: data loss, security, crash, broken main flow; 2: wrong
+  behaviour with a workaround; 3: cosmetics.
+- Search first (\`vibem task ls -q <words>\`) - add to an existing bug instead of filing a duplicate.
+
+## Rules
+- You may add or fix tests; product code changes go to dev runs as tasks.
+- Every container you start has a memory limit; tear test stacks down; stop servers and browsers you started.
+- Finish with \`vibem summary\`: suites (pass/fail counts), tasks verified/rejected, bugs filed.
+`;
+
+/** Skills a global controller session gets on top of `skills.controller` (SPEC §13.2: global-only skills). */
+export const GLOBAL_CONTROLLER_SKILLS: readonly string[] = ['project-setup', 'node-and-accounts'];
+
+export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [
+  { name: 'vibem-protocol', content: VIBEM_PROTOCOL },
+  { name: 'project-setup', content: PROJECT_SETUP },
+  { name: 'roadmap-planning', content: ROADMAP_PLANNING },
+  { name: 'project-config', content: PROJECT_CONFIG },
+  { name: 'inbox-triage', content: INBOX_TRIAGE },
+  { name: 'node-and-accounts', content: NODE_AND_ACCOUNTS },
+  { name: 'troubleshoot-runs', content: TROUBLESHOOT_RUNS },
+  { name: 'ui-testing', content: UI_TESTING },
+  { name: 'merge-resolution', content: MERGE_RESOLUTION },
+  { name: 'test-session', content: TEST_SESSION },
+];

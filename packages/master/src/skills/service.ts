@@ -27,7 +27,7 @@ import type { Repositories } from '../db/index.js';
 import type { SkillRow } from '../db/repositories/skills.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
-import { BUILTIN_SKILLS, type BuiltinSkill } from './builtin.js';
+import { BUILTIN_SKILLS, GLOBAL_CONTROLLER_SKILLS, type BuiltinSkill } from './builtin.js';
 
 export interface SkillServiceDeps {
   repos: Pick<Repositories, 'skills' | 'projects' | 'config'>;
@@ -269,16 +269,20 @@ export class SkillService {
 
   /**
    * The skills a run of `mode` gets (config `skills.<mode>`, unknown names skipped) and their stamps
-   * (`name@hash`, SPEC §17.7).
+   * (`name@hash`, SPEC §17.7). A global controller session (the internal project, task 77) also gets
+   * {@link GLOBAL_CONTROLLER_SKILLS} unless that project sets its own `skills.controller` (task 146).
    */
   forRun(
-    project: Pick<Project, 'id' | 'config_overrides'>,
+    project: Pick<Project, 'id' | 'config_overrides'> & { internal?: boolean },
     mode: RunMode,
   ): { skills: RunSkill[]; stamps: string[]; missing: string[] } {
     const resolved = this.resolved(project.id);
     const skills: RunSkill[] = [];
     const missing: string[] = [];
-    for (const name of new Set(this.config(project).skills[mode])) {
+    const names = [...this.config(project).skills[mode]];
+    const ownList = (project.config_overrides as { skills?: { controller?: unknown } } | null)?.skills?.controller;
+    if (project.internal && mode === 'controller' && ownList === undefined) names.push(...GLOBAL_CONTROLLER_SKILLS);
+    for (const name of new Set(names)) {
       const hit = resolved.get(name);
       if (!hit) missing.push(name);
       else skills.push({ name, content: hit.skill.content, files: { ...hit.skill.files } });

@@ -211,7 +211,7 @@ describe('NodeRunDispatcher', () => {
       skills: new SkillService({ repos: mdb.repos }),
     });
     await withSkills.start(mkRun());
-    expect(sent[0]!.run.skills?.map((s) => s.name)).toEqual(['vibem-protocol']);
+    expect(sent[0]!.run.skills?.map((s) => s.name)).toEqual(['vibem-protocol', 'ui-testing']);
     expect(sent[0]!.run.skills?.[0]!.content).toMatch(/^---\nname: vibem-protocol/);
     mdb.repos.projects.update(project.id, { config_overrides: { skills: { dev: [] } } } as never);
     await withSkills.start(mkRun());
