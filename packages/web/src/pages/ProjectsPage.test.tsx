@@ -5,10 +5,12 @@ import { slugify } from '@vibem/shared/light';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { GIT_PROVIDERS_KEY } from '../ui/git.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { PROJECT_TABS, ProjectPage, projectKey } from './ProjectPage.js';
 import {
   PROJECTS_PAGE_KEYS,
+  NewProjectDialog,
   ProjectsPage,
   currentMilestone,
   currentTaskKey,
@@ -141,5 +143,31 @@ describe('ProjectPage frame (task 62)', () => {
     expect(html).toContain('vibem controller say');
     expect(html).not.toContain('coming in M5, task 76');
     expect(html).toContain('Resume');
+  });
+});
+
+describe('new project dialog (task 413)', () => {
+  const entry = (name: string, kind: string, is_default = false) => ({ name, kind, is_default });
+  it('offers the git providers when there is a choice, the default preselected; none only when it is the default', () => {
+    const html = render(
+      '/projects',
+      (c) =>
+        c.setQueryData(GIT_PROVIDERS_KEY, [
+          entry('none', 'none'),
+          entry('builtin', 'builtin', true),
+          entry('gitea-home', 'gitea'),
+        ]),
+      <NewProjectDialog onClose={() => undefined} />,
+    );
+    expect(html).toContain('Git provider');
+    expect(html).toMatch(/<option value="builtin"[^>]*selected[^>]*>builtin · Built-in \(default\)/);
+    expect(html).toContain('gitea-home · Gitea');
+    expect(html).not.toContain('value="none"');
+    const single = render(
+      '/projects',
+      (c) => c.setQueryData(GIT_PROVIDERS_KEY, [entry('none', 'none'), entry('builtin', 'builtin', true)]),
+      <NewProjectDialog onClose={() => undefined} />,
+    );
+    expect(single).not.toContain('Git provider');
   });
 });

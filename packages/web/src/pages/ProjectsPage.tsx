@@ -12,6 +12,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, tokens } from '../ui/format.js';
 import { Card, Chip, EmptyState, ModePill, Note, StatusPill } from '../ui/kit.js';
+import { PROVIDER_KIND, useGitProviders } from '../ui/git.js';
 import { PROJECTS_KEY, useProjects } from '../ui/projects.js';
 import { startOfToday } from './DashboardPage.js';
 
@@ -251,6 +252,10 @@ function MilestoneBar({ m }: { m: MilestoneView }) {
 
 export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('');
+  // Git provider (decision 59, task 413): offered when there is a choice; the default is preselected.
+  const providers = useGitProviders();
+  const choices = (providers.data ?? []).filter((g) => g.kind !== 'none' || g.is_default);
+  const [provider, setProvider] = useState('');
   const navigate = useNavigate();
   const client = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
@@ -261,7 +266,8 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   const create = useMutation({
-    mutationFn: (n: string) => api.ops.createProject({ body: { name: n } }),
+    mutationFn: (n: string) =>
+      api.ops.createProject({ body: { name: n, ...(provider ? { git_provider: provider } : {}) } }),
     onSuccess: (p) => {
       void client.invalidateQueries({ queryKey: PROJECTS_KEY });
       onClose();
@@ -320,6 +326,22 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
             'Folder and repos are created automatically; rename any time.'
           )}
         </p>
+        {choices.length > 1 ? (
+          <label className="mt-3 flex flex-col gap-1 text-[12px] text-tx2">
+            Git provider
+            <select
+              value={provider || (choices.find((g) => g.is_default)?.name ?? '')}
+              onChange={(e) => setProvider(e.target.value)}
+              className="h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx"
+            >
+              {choices.map((g) => (
+                <option key={g.name} value={g.name}>
+                  {`${g.name} · ${PROVIDER_KIND[g.kind] ?? g.kind}${g.is_default ? ' (default)' : ''}`}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <p className="mt-3 text-[12px] text-tx3">
           Or describe what you want to the{' '}
           <Link to="/controller" onClick={onClose} className="text-blue hover:underline">

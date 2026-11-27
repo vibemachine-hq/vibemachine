@@ -6,7 +6,7 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { MCP_KEY, mcpChecksKey } from '../mcp/model.js';
-import { GIT_PROVIDER_KEY, KNOWN_HOSTS_KEY } from './GitSettings.js';
+import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, KNOWN_HOSTS_KEY } from './GitSettings.js';
 import { GLOBAL_CONFIG_KEY, GlobalSettings, SECRETS_KEY, SETTINGS_NAV, TOKENS_KEY } from './GlobalSettings.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { guideText, PREVIEW_SETTINGS_KEY, previewMode } from './PreviewDnsSettings.js';
@@ -224,6 +224,59 @@ function render(path: string) {
     },
     poll_minutes: 5,
   });
+  const caps = {
+    repos: true,
+    scoped_tokens: true,
+    pull_requests: false,
+    branch_protection: true,
+    merge: true,
+    push_events: true,
+  };
+  const at = new Date().toISOString();
+  c.setQueryData(GIT_PROVIDERS_KEY, [
+    {
+      name: 'none',
+      version: 1,
+      kind: 'none',
+      url: null,
+      owner: null,
+      token_secret: null,
+      is_default: false,
+      env: true,
+      projects: 0,
+      capabilities: { ...caps, repos: false, scoped_tokens: false },
+      created_at: at,
+      updated_at: at,
+    },
+    {
+      name: 'builtin',
+      version: 2,
+      kind: 'builtin',
+      url: null,
+      owner: null,
+      token_secret: null,
+      is_default: true,
+      env: true,
+      projects: 3,
+      capabilities: caps,
+      created_at: at,
+      updated_at: at,
+    },
+    {
+      name: 'gitea-home',
+      version: 1,
+      kind: 'gitea',
+      url: 'http://gitea.lan:3000',
+      owner: 'team',
+      token_secret: 'GITEA_HOME',
+      is_default: false,
+      env: false,
+      projects: 0,
+      capabilities: caps,
+      created_at: at,
+      updated_at: at,
+    },
+  ]);
   c.setQueryData(KNOWN_HOSTS_KEY, [
     {
       host: 'gitea.example.com:2222',
@@ -352,6 +405,17 @@ describe('global settings (task 326)', () => {
   it('git: provider with capability badges, remote test, pinned hosts with a pending key (task 324)', () => {
     const html = render('/settings?section=git');
     expect(html).toContain('Built-in git (hosted by the master)');
+    // Providers (task 413): the default and env badges, actions only where they apply.
+    expect(html).toContain('Git providers');
+    expect(html).toContain('gitea-home');
+    expect(html).toContain('http://gitea.lan:3000');
+    expect(html).toMatch(/builtin<\/span><span[^>]*>default</);
+    expect(html).toContain('aria-label="Test gitea-home"');
+    expect(html).toContain('aria-label="Make gitea-home the default"');
+    expect(html).not.toContain('aria-label="Make builtin the default"');
+    expect(html).toContain('aria-label="Edit gitea-home"');
+    expect(html).not.toContain('aria-label="Edit builtin"');
+    expect(html).not.toContain('aria-label="Test none"');
     expect(html).toContain('aria-label="Capabilities"');
     expect(html).toContain('Pull requests<span class="sr-only">(no)</span>');
     expect(html).toContain('Scoped tokens<span class="sr-only">(yes)</span>');

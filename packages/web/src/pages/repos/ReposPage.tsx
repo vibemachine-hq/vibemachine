@@ -15,7 +15,7 @@ import { ago } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
-import { useGitProvider } from '../settings/GitSettings.js';
+import { useGitProvider, useGitProviders } from '../../ui/git.js';
 import { repoBody, repoForm, repoHosting, REPO_ROLE_HINT, type RepoForm } from './model.js';
 
 export const reposKey = (projectId: string) => ['repos', 'list', projectId] as const;
@@ -33,19 +33,44 @@ const ROLE_TONE = { workspace: 'ac', code: 'blue', reference: 'tx2' } as const;
 
 const GIT_KIND_LABEL: Record<string, string> = { builtin: 'Built-in git server', gitea: 'Gitea', none: 'No provider' };
 
-/** Where the project's repos live (task 383): the master's git provider, its URL and owner, reachability. */
-function ProviderLine() {
-  const g = useGitProvider().data;
+/**
+ * The git provider of a project (tasks 383, 413): the provider it was created with (`Project.git_provider`), else the
+ * default. Reachability is known for the default provider only (others: Settings › Git › Test).
+ */
+export function useProjectGitProvider(project: Pick<Project, 'git_provider'>) {
+  const def = useGitProvider().data;
+  const list = useGitProviders().data;
+  const entry = list?.find((g) => g.name === project.git_provider);
+  if (!def) return undefined;
+  if (!entry || entry.is_default) return { ...def, name: entry?.name ?? null, checked: true };
+  return {
+    kind: entry.kind,
+    url: entry.url,
+    owner: entry.owner,
+    ok: true,
+    error: null,
+    poll_minutes: def.poll_minutes,
+    name: entry.name,
+    checked: false,
+  };
+}
+
+/** Where the project's repos live (task 383): its git provider, URL and owner, reachability. */
+function ProviderLine({ project }: { project: Project }) {
+  const g = useProjectGitProvider(project);
   if (!g) return null;
   return (
     <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx2" aria-label="Git provider">
       <span className="text-tx3">provider</span>
       <span className="font-semibold text-tx">{GIT_KIND_LABEL[g.kind] ?? g.kind}</span>
+      {g.name && g.name !== g.kind ? <span className="font-mono text-tx3">{g.name}</span> : null}
       {g.url ? <span className="min-w-0 truncate font-mono">{g.url}</span> : null}
       {g.owner ? <span className="font-mono text-tx3">{`owner ${g.owner}`}</span> : null}
-      <Pill tone={g.ok ? 'green' : 'red'} title={g.error ?? undefined}>
-        {g.ok ? 'reachable' : 'unreachable'}
-      </Pill>
+      {g.checked ? (
+        <Pill tone={g.ok ? 'green' : 'red'} title={g.error ?? undefined}>
+          {g.ok ? 'reachable' : 'unreachable'}
+        </Pill>
+      ) : null}
       <Link to="/settings?section=git" className="text-blue hover:underline">
         Settings › Git
       </Link>
@@ -78,7 +103,7 @@ export function ReposPage({ project }: { project: Project }) {
           Add repo
         </Button>
       </div>
-      <ProviderLine />
+      <ProviderLine project={project} />
       {q.error ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !q.data ? (
@@ -150,8 +175,8 @@ function RepoCard({
   onEdit: () => void;
   onRemove: () => void;
 }) {
-  const provider = useGitProvider();
-  const hosting = repoHosting(r, provider.data);
+  const provider = useProjectGitProvider(project);
+  const hosting = repoHosting(r, provider);
   const push = useMutation({
     mutationFn: (mirror: string) =>
       api.ops.pushRepoMirror({ params: { id: project.id, repo: r.id, mirror }, body: {} }),

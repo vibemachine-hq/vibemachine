@@ -1,20 +1,22 @@
 /**
- * Settings › Git (task 324, SPEC §17.33): the master's git provider with its capability badges, a connection test for
- * generic http(s) remotes with a vault credential picker, and the pinned SSH host keys (accept a changed key, forget a
- * host). The provider itself is chosen when the master is deployed (env); per-project SSH deploy keys live on each
- * project's Repos tab.
+ * Settings › Git (tasks 324, 413; SPEC §17.33, decision 59): the configured git providers (several at once, one default
+ * for new projects; Gitea instances can be added, tested, made default and removed), the default's capability badges,
+ * a connection test for generic http(s) remotes with a vault credential picker, and the pinned SSH host keys. Per-project
+ * SSH deploy keys live on each project's Repos tab.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { GitProviderInfo, GitRemoteTestResult, KnownHost, Secret } from '@vibem/shared';
-import { Check, PlugZap, ShieldAlert, Trash2, X } from 'lucide-react';
+import type { GitProviderEntry, GitProviderInfo, GitRemoteTestResult, KnownHost, Secret } from '@vibem/shared';
+import { Check, Pencil, PlugZap, Plus, ShieldAlert, Star, Trash2, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { SECRETS_KEY } from './GlobalSettings.js';
+import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders } from '../../ui/git.js';
 
-export const GIT_PROVIDER_KEY = ['git', 'provider'] as const;
+export { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders };
+
 export const KNOWN_HOSTS_KEY = ['git', 'known-hosts'] as const;
 
 const field =
@@ -34,23 +36,321 @@ export const PROVIDER_LABEL: Record<string, string> = {
   builtin: 'Built-in git (hosted by the master)',
   gitea: 'Gitea',
   none: 'No git provider',
+  plugin: 'Plugin',
 };
-
-export function useGitProvider() {
-  return useQuery({
-    queryKey: GIT_PROVIDER_KEY,
-    queryFn: () => api.ops.getGitProvider({}) as Promise<GitProviderInfo>,
-    staleTime: 60_000,
-  });
-}
 
 export function GitSettings() {
   return (
     <div className="flex flex-col gap-3">
+      <ProvidersCard />
       <ProviderCard />
       <TestRemote />
       <KnownHosts />
     </div>
+  );
+}
+
+/** Every configured provider with its actions; env providers are read-only here (task 413). */
+function ProvidersCard() {
+  const qc = useQueryClient();
+  const q = useGitProviders();
+  const [editing, setEditing] = useState<{ entry: GitProviderEntry | null } | null>(null);
+  const [removing, setRemoving] = useState<GitProviderEntry | null>(null);
+  const [tested, setTested] = useState<Record<string, GitProviderInfo | string>>({});
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY });
+    void qc.invalidateQueries({ queryKey: GIT_PROVIDER_KEY });
+  };
+  const makeDefault = useMutation({
+    mutationFn: (name: string) => api.ops.setDefaultGitProvider({ params: { name } }),
+    onSuccess: refresh,
+  });
+  const test = useMutation({
+    mutationFn: (name: string) => api.ops.testGitProvider({ params: { name } }) as Promise<GitProviderInfo>,
+    onSuccess: (r, name) => setTested((t) => ({ ...t, [name]: r })),
+    onError: (err, name) => setTested((t) => ({ ...t, [name]: errorMessage(err) })),
+  });
+  const del = useMutation({
+    mutationFn: (name: string) => api.ops.deleteGitProvider({ params: { name } }),
+    onSuccess: () => {
+      setRemoving(null);
+      refresh();
+    },
+  });
+  const list = q.data;
+  return (
+    <Card>
+      <CardHeader
+        title="Git providers"
+        right={
+          <span className="flex items-center gap-1.5">
+            <Pill tone="tx3">owner-only</Pill>
+            <Button kind="primary" onClick={() => setEditing({ entry: null })}>
+              <Plus size={14} aria-hidden="true" /> Provider
+            </Button>
+          </span>
+        }
+      />
+      {q.error ? (
+        <p className="px-4 py-3 text-[13px] text-red">{errorMessage(q.error)}</p>
+      ) : !list ? (
+        <Note>Loading…</Note>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-[13px] max-md:min-w-0">
+            <thead className="text-[12px] text-tx3 max-md:hidden">
+              <tr className="border-b border-bd">
+                <th className="px-4 py-2 font-normal">Name</th>
+                <th className="px-2 py-2 font-normal">Kind</th>
+                <th className="px-2 py-2 font-normal">URL</th>
+                <th className="px-2 py-2 font-normal">Projects</th>
+                <th className="px-4 py-2 font-normal">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-bd">
+              {list.map((g) => {
+                const t = tested[g.name];
+                return (
+                  <tr key={g.name} className="align-middle max-md:flex max-md:flex-wrap max-md:items-center">
+                    <td className="px-4 py-2 max-md:basis-full max-md:pb-0">
+                      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span className="font-mono font-semibold">{g.name}</span>
+                        {g.is_default ? <Pill tone="ac">default</Pill> : null}
+                        {g.env ? (
+                          <span title="Configured by the master's environment (VIBEM_GIT_PROVIDER, VIBEM_GITEA_*)">
+                            <Pill tone="tx3">env</Pill>
+                          </span>
+                        ) : null}
+                      </span>
+                      {t ? (
+                        <span
+                          role="status"
+                          className={`mt-0.5 block text-[12px] [overflow-wrap:anywhere] ${typeof t === 'string' || !t.ok ? 'text-red' : 'text-green'}`}
+                        >
+                          {typeof t === 'string'
+                            ? t
+                            : t.ok
+                              ? `reachable${t.version ? ` · v${t.version}` : ''}`
+                              : (t.error ?? 'unreachable')}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="px-2 py-2 whitespace-nowrap text-tx2 max-md:pl-4">
+                      {PROVIDER_KIND[g.kind] ?? g.kind}
+                    </td>
+                    <td className="max-w-[280px] truncate px-2 py-2 font-mono text-[12px] text-tx2 max-md:max-w-[60%]">
+                      <span title={g.url ?? undefined}>{g.url ?? '—'}</span>
+                    </td>
+                    <td className="px-2 py-2 font-mono text-[12px] text-tx2 max-md:hidden">{g.projects}</td>
+                    <td className="px-4 py-2 max-md:ml-auto">
+                      <span className="flex justify-end gap-1">
+                        {g.kind !== 'none' ? (
+                          <Button
+                            label={`Test ${g.name}`}
+                            disabled={test.isPending && test.variables === g.name}
+                            onClick={() => test.mutate(g.name)}
+                          >
+                            <PlugZap size={14} aria-hidden="true" /> Test
+                          </Button>
+                        ) : null}
+                        {g.is_default ? null : (
+                          <Button
+                            square
+                            label={`Make ${g.name} the default`}
+                            title="Make it the default for new projects"
+                            disabled={makeDefault.isPending}
+                            onClick={() => makeDefault.mutate(g.name)}
+                          >
+                            <Star size={14} aria-hidden="true" />
+                          </Button>
+                        )}
+                        {g.env ? null : (
+                          <>
+                            <Button square label={`Edit ${g.name}`} onClick={() => setEditing({ entry: g })}>
+                              <Pencil size={14} aria-hidden="true" />
+                            </Button>
+                            <Button
+                              square
+                              kind="danger"
+                              label={`Remove ${g.name}`}
+                              disabled={g.is_default || g.projects > 0}
+                              title={
+                                g.is_default
+                                  ? 'The default provider cannot be removed'
+                                  : g.projects > 0
+                                    ? `${g.projects} project(s) use it`
+                                    : undefined
+                              }
+                              onClick={() => setRemoving(g)}
+                            >
+                              <Trash2 size={14} aria-hidden="true" />
+                            </Button>
+                          </>
+                        )}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {makeDefault.error ? (
+            <p className="px-4 pb-3 text-[13px] text-red">{errorMessage(makeDefault.error)}</p>
+          ) : null}
+        </div>
+      )}
+      <p className="border-t border-bd px-4 py-2.5 text-[12px] text-tx3">
+        New projects are hosted by the default provider (or the one picked when creating it); a project keeps its
+        provider when the default changes.
+      </p>
+      {editing ? <ProviderDialog entry={editing.entry} existing={list ?? []} onClose={() => setEditing(null)} /> : null}
+      {removing ? (
+        <Dialog
+          title={`Remove ${removing.name}?`}
+          onClose={() => setRemoving(null)}
+          actions={
+            <>
+              <Button onClick={() => setRemoving(null)}>Cancel</Button>
+              <Button kind="danger" disabled={del.isPending} onClick={() => del.mutate(removing.name)}>
+                Remove
+              </Button>
+            </>
+          }
+        >
+          <p>No project uses it. Its repos on the Gitea server are not touched.</p>
+          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+        </Dialog>
+      ) : null}
+    </Card>
+  );
+}
+
+const PROVIDER_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+
+/** Add a Gitea instance, or edit an added one (URL, owner, token secret). */
+function ProviderDialog({
+  entry,
+  existing,
+  onClose,
+}: {
+  entry: GitProviderEntry | null;
+  existing: readonly GitProviderEntry[];
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const secrets = useQuery({
+    queryKey: SECRETS_KEY,
+    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } as never })).items as Secret[],
+  });
+  const [name, setName] = useState(entry?.name ?? '');
+  const [url, setUrl] = useState(entry?.url ?? '');
+  const [owner, setOwner] = useState(entry?.owner ?? '');
+  const [secret, setSecret] = useState(entry?.token_secret ?? '');
+  const [makeDefault, setMakeDefault] = useState(false);
+  const save = useMutation({
+    mutationFn: async () => {
+      if (entry) {
+        return api.ops.patchGitProvider(
+          {
+            params: { name: entry.name },
+            body: { url: url.trim(), owner: owner.trim() || null, token_secret: secret },
+          },
+          { ifVersion: entry.version },
+        );
+      }
+      const created = await api.ops.addGitProvider({
+        body: {
+          name,
+          kind: 'gitea',
+          url: url.trim(),
+          token_secret: secret,
+          ...(owner.trim() ? { owner: owner.trim() } : {}),
+        },
+      });
+      return makeDefault ? api.ops.setDefaultGitProvider({ params: { name } }) : created;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY });
+      void qc.invalidateQueries({ queryKey: GIT_PROVIDER_KEY });
+      onClose();
+    },
+  });
+  const taken = !entry && existing.some((g) => g.name === name);
+  const validUrl = /^https?:\/\/\S+$/.test(url.trim());
+  const ok = (entry || (PROVIDER_NAME.test(name) && !taken)) && validUrl && secret !== '';
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (ok && !save.isPending) save.mutate();
+  };
+  return (
+    <Dialog
+      title={entry ? `Edit ${entry.name}` : 'Add a Gitea provider'}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" disabled={!ok || save.isPending} onClick={() => submit()}>
+            {entry ? 'Save' : 'Add provider'}
+          </Button>
+        </>
+      }
+    >
+      <form className="flex flex-col gap-3" onSubmit={submit}>
+        {entry ? null : (
+          <label className="flex flex-col gap-1 text-[12px] text-tx2">
+            Name
+            <input
+              className={`${field} font-mono`}
+              value={name}
+              maxLength={40}
+              placeholder="gitea-home"
+              onChange={(e) => setName(e.target.value.toLowerCase())}
+              aria-invalid={name !== '' && (!PROVIDER_NAME.test(name) || taken)}
+            />
+            {taken ? (
+              <span className="text-red">This name is taken.</span>
+            ) : name && !PROVIDER_NAME.test(name) ? (
+              <span className="text-red">Lower-case letters, digits and -, starting with a letter.</span>
+            ) : null}
+          </label>
+        )}
+        <label className="flex flex-col gap-1 text-[12px] text-tx2">
+          URL
+          <input
+            className={`${field} font-mono`}
+            value={url}
+            placeholder="http://gitea.lan:3000"
+            onChange={(e) => setUrl(e.target.value)}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-[12px] text-tx2">
+          Owner (organisation or user; empty = the token&apos;s user)
+          <input className={field} value={owner} maxLength={100} onChange={(e) => setOwner(e.target.value)} />
+        </label>
+        <label className="flex flex-col gap-1 text-[12px] text-tx2">
+          Admin token (vault secret)
+          <select className={field} value={secret} onChange={(e) => setSecret(e.target.value)}>
+            <option value="">Pick a secret…</option>
+            {(secrets.data ?? []).map((s) => (
+              <option key={s.name} value={s.name}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <span className="text-tx3">Add the token under Settings › Secrets first; only its name is stored here.</span>
+        </label>
+        {entry ? null : (
+          <label className="flex items-center gap-2 text-[13px]">
+            <input type="checkbox" checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} />
+            Make it the default for new projects
+          </label>
+        )}
+        {save.error ? <p className="text-[13px] text-red">{errorMessage(save.error)}</p> : null}
+        <button type="submit" hidden />
+      </form>
+    </Dialog>
   );
 }
 
@@ -60,7 +360,7 @@ function ProviderCard() {
   return (
     <Card>
       <CardHeader
-        title="Git provider"
+        title="Default provider"
         right={
           <span className="flex items-center gap-1.5">
             <Pill tone="tx3">owner-only</Pill>
@@ -110,8 +410,8 @@ function ProviderCard() {
             {p.poll_minutes > 0
               ? `polled for external pushes every ${p.poll_minutes} min`
               : 'not polled (git.poll_minutes is 0)'}{' '}
-            and merged by the node. The provider is chosen when the master is deployed (VIBEM_GIT_PROVIDER,
-            VIBEM_GITEA_URL).
+            and merged by the node. New projects are hosted by the default provider; each project keeps the provider it
+            was created with.
           </p>
         </div>
       )}
