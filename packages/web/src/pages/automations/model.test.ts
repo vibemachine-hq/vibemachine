@@ -29,6 +29,9 @@ describe('automations UI (task 357)', () => {
     expect(parseConditions('')).toEqual({ value: undefined, error: null });
     expect(parseConditions('mode dev').error).toMatch(/Line 1: write path = value/);
     expect(parseConditions('run.mode = dev').error).toMatch(/not an event path/);
+    // An empty value is an error, not a match on '' (task 436).
+    expect(parseConditions('data.run.mode =').error).toMatch(/Line 1: data.run.mode needs a value/);
+    expect(parseConditions('data.run.mode = dev,').error).toMatch(/needs a value/);
   });
 
   it('summarises actions and execution results', () => {
@@ -45,7 +48,7 @@ describe('automations UI (task 357)', () => {
         error: null,
         project_id: null,
       }).text,
-    ).toBe('skipped: over 20 per hour');
+    ).toBe('over 20 per hour');
     expect(
       executionResult({ status: 'succeeded', result: { run_id: 'R1' }, error: null, project_id: 'P1' }).link,
     ).toEqual({ to: '/projects/P1/runs/R1', label: 'Run' });

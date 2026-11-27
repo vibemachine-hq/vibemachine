@@ -4,7 +4,7 @@
  * last execution — with "From template" / "+ Rule", an editor dialog for every action kind, and the execution log.
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Automation, AutomationAction, AutomationExecution, Project } from '@vibem/shared';
+import type { Automation, AutomationAction, AutomationExecution, Environment, Project } from '@vibem/shared';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -12,7 +12,8 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, StatusPill } from '../../ui/kit.js';
-import { Button, Dialog } from '../controls.js';
+import { Button, Dialog, Toggle } from '../controls.js';
+import { envKey } from '../environments/EnvironmentsSection.js';
 import {
   ACTION_LABELS,
   actionSummary,
@@ -131,7 +132,14 @@ function RuleCard({
   });
   const remove = useMutation({
     mutationFn: () => api.ops.deleteAutomation({ params: { id: rule.id } }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: AUTOMATIONS_KEY }),
+    onSuccess: () => {
+      // Drop the deleted rule's executions first: invalidating the prefix would refetch them → 404 (task 436).
+      qc.removeQueries({ queryKey: execKey(rule.id) });
+      void qc.invalidateQueries({
+        queryKey: AUTOMATIONS_KEY,
+        predicate: (q) => !(q.queryKey[1] === rule.id),
+      });
+    },
   });
   const cond = formatConditions(rule.when.if);
   const row = (k: string, v: React.ReactNode) => (
@@ -146,17 +154,16 @@ function RuleCard({
         <span className="min-w-0 flex-1 truncate text-[14px] font-semibold" title={rule.name}>
           {rule.name}
         </span>
-        <label className="flex items-center gap-1.5 text-[12px] text-tx2">
-          <input
-            type="checkbox"
-            checked={rule.enabled}
+        {/* DESIGN RuleCard: the 34×20 switch (task 436). */}
+        <span className="flex items-center gap-1.5 text-[12px] text-tx2">
+          <Toggle
+            on={rule.enabled}
             disabled={toggle.isPending}
             onChange={() => toggle.mutate()}
-            className="size-4"
-            aria-label={`${rule.name} enabled`}
+            label={`${rule.name} enabled`}
           />
           {rule.enabled ? 'on' : 'off'}
-        </label>
+        </span>
         <Button onClick={onEdit} label={`Edit ${rule.name}`} square>
           <Pencil size={13} aria-hidden="true" />
         </Button>
@@ -175,7 +182,22 @@ function RuleCard({
             ))}
           </span>,
         )}
-        {cond ? row('IF', <span className="font-mono text-[12px] whitespace-pre-wrap text-tx2">{cond}</span>) : null}
+        {cond
+          ? row(
+              'IF',
+              // One bordered chip per condition (DESIGN RuleCard, task 436).
+              <span className="flex flex-wrap gap-1">
+                {cond.split('\n').map((c) => (
+                  <span
+                    key={c}
+                    className="inline-flex max-w-full items-center rounded-md border border-bd px-1.5 py-0.5 font-mono text-[12px] break-all text-tx2"
+                  >
+                    {c}
+                  </span>
+                ))}
+              </span>,
+            )
+          : null}
         {row('THEN', <span>{actionSummary(rule.then)}</span>)}
       </div>
       <p className="mt-auto border-t border-bd px-4 py-2 text-[12px] text-tx3">
@@ -381,7 +403,7 @@ export function actionOf(
       };
     case 'deploy':
       if (!/^[a-z][a-z0-9-]{0,39}$/.test(f.environment.trim())) {
-        return { action: null, problem: 'Name the environment to deploy (dev, prod, …).' };
+        return { action: null, problem: 'Pick the environment to deploy.' };
       }
       return { action: { kind, environment: f.environment.trim() }, problem: null };
   }
@@ -412,20 +434,42 @@ function RuleDialog({
     .filter(Boolean);
   const cond = parseConditions(conditions);
   const act = actionOf(kind, fields);
+  // Deploy picks one of the project's environments; a global rule cannot deploy (task 436).
+  const envs = useQuery({
+    queryKey: envKey(project?.id ?? ''),
+    queryFn: async () =>
+      (await api.ops.listEnvironments({ params: { id: project!.id }, query: { limit: 100 } as never }))
+        .items as Environment[],
+    enabled: Boolean(project) && kind === 'deploy',
+  });
+  const envNames = project ? (envs.data?.map((e) => e.name) ?? null) : [];
+  const perHourN = Number(perHour);
+  const perHourProblem =
+    !perHour || !Number.isInteger(perHourN) || perHourN < 1 || perHourN > 1000
+      ? 'At most per hour: a whole number from 1 to 1000.'
+      : null;
+  const deployProblem =
+    kind !== 'deploy'
+      ? null
+      : !project
+        ? 'Deploy rules belong to a project: add it in the project’s Automations.'
+        : envNames && envNames.length === 0
+          ? 'This project has no environments yet: add one under Environments first.'
+          : null;
   const problem = !name.trim()
     ? 'Give the rule a name.'
     : eventList.length === 0
       ? 'Name at least one event (run.ended, task.updated, …).'
       : eventList.find((e) => !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/.test(e))
         ? `“${eventList.find((e) => !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/.test(e))}” is not an event type.`
-        : (cond.error ?? act.problem);
+        : (cond.error ?? deployProblem ?? act.problem ?? perHourProblem);
   const save = useMutation({
     mutationFn: async () => {
       const body = {
         name: name.trim(),
         when: { events: eventList, ...(cond.value ? { if: cond.value } : {}) },
         then: act.action!,
-        max_per_hour: Math.max(1, Math.min(1000, Number(perHour) || 20)),
+        max_per_hour: perHourN,
       };
       return rule
         ? api.ops.patchAutomation({ params: { id: rule.id }, body }, { ifVersion: rule.version })
@@ -487,7 +531,7 @@ function RuleDialog({
             ))}
           </select>
         </label>
-        <ActionEditor kind={kind} fields={fields} set={set} />
+        <ActionEditor kind={kind} fields={fields} set={set} environments={envNames} />
         {placeholders ? (
           <p className="text-tx3">
             Text fields take placeholders from the event: <span className="font-mono">{'{{run_id}}'}</span>,{' '}
@@ -517,10 +561,13 @@ function ActionEditor({
   kind,
   fields: f,
   set,
+  environments,
 }: {
   kind: ActionKind;
   fields: ActionFields;
   set: (k: keyof ActionFields) => (v: string) => void;
+  /** The project's environment names (null while loading). */
+  environments: readonly string[] | null;
 }) {
   const text = (label: string, k: keyof ActionFields, placeholder = '', mono = false) => (
     <label className="flex flex-col gap-1">
@@ -605,6 +652,24 @@ function ActionEditor({
         </>
       );
     case 'deploy':
-      return text('Environment', 'environment', 'dev', true);
+      return (
+        <label className="flex max-w-[320px] flex-col gap-1">
+          Environment
+          <select
+            value={f.environment}
+            disabled={!environments?.length}
+            onChange={(e) => set('environment')(e.target.value)}
+            className={`${INPUT} font-mono`}
+          >
+            <option value="">{environments === null ? 'Loading…' : 'Pick an environment'}</option>
+            {(environments ?? []).map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+            {f.environment && environments && !environments.includes(f.environment) ? (
+              <option value={f.environment}>{`${f.environment} (missing)`}</option>
+            ) : null}
+          </select>
+        </label>
+      );
   }
 }

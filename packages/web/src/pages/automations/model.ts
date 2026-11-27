@@ -44,7 +44,11 @@ export function parseConditions(text: string): { value: Conditions | undefined; 
     if (!/^(type|actor|project_id|run_id|task_id|node_id|data(\.[A-Za-z0-9_]+)*)$/.test(path)) {
       return { value: undefined, error: `Line ${i + 1}: ${path} is not an event path (type, actor, data.…)` };
     }
-    const values = m[2]!.split(',').map(scalar);
+    const raw = m[2]!.split(',').map((v) => v.trim());
+    if (raw.some((v) => v === '')) {
+      return { value: undefined, error: `Line ${i + 1}: ${path} needs a value (e.g. ${path} = dev)` };
+    }
+    const values = raw.map(scalar);
     out[path] = values.length > 1 ? values : values[0]!;
   }
   return { value: lines.length ? out : undefined, error: null };
@@ -84,7 +88,8 @@ export function executionResult(e: Pick<AutomationExecution, 'status' | 'result'
   if (e.status === 'failed') return { text: e.error ?? 'failed', link: str('job_id') ? jobLink(str('job_id')!) : null };
   if (e.status === 'skipped') {
     const why = str('reason') === 'max_per_hour' ? `over ${String(r.limit)} per hour` : str('reason');
-    return { text: why ? `skipped: ${why}` : 'skipped', link: null };
+    // The status pill already says 'skipped' (task 436).
+    return { text: why ?? '', link: null };
   }
   if (str('job_id')) return { text: e.status === 'running' ? 'running' : 'done', link: jobLink(str('job_id')!) };
   if (str('run_id')) {
@@ -113,7 +118,7 @@ export const TEMPLATES: readonly RuleTemplate[] = [
     key: 'redeploy-dev',
     label: 'Redeploy dev after a successful dev run',
     rule: {
-      name: 'Redeploy dev after a session',
+      name: 'Redeploy dev after a successful dev run',
       when: { events: ['run.ended'], if: { 'data.run.mode': 'dev', 'data.run.status': 'succeeded' } },
       then: { kind: 'deploy', environment: 'dev' },
     },

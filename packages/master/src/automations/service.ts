@@ -70,7 +70,7 @@ export interface AutomationActions {
 }
 
 export interface AutomationServiceDeps {
-  repos: Pick<Repositories, 'automations' | 'projects'>;
+  repos: Pick<Repositories, 'automations' | 'projects' | 'environments'>;
   actions: AutomationActions;
   events?: EventBus;
   /** Signs webhook bodies with a vault secret. */
@@ -191,6 +191,7 @@ export class AutomationService {
       if (!project) throw HttpError.notFound(`project ${body.project} not found`);
       projectId = project.id;
     }
+    this.checkAction(projectId, body.then);
     const rule = this.deps.repos.automations.create({
       project_id: projectId,
       name: body.name,
@@ -204,10 +205,31 @@ export class AutomationService {
   }
 
   patch(id: string, body: AutomationPatch, ifMatch: number[] | undefined, actor: string): Automation {
-    checkVersion(this.get(id), ifMatch);
+    const current = this.get(id);
+    checkVersion(current, ifMatch);
+    if (body.then) this.checkAction(current.project_id, body.then);
     const rule = this.deps.repos.automations.update(id, body)!;
     this.publish('automation.updated', rule, actor, `automation ${rule.name} changed`);
     return rule;
+  }
+
+  /** A deploy action belongs to a project rule and names one of its environments (task 436). */
+  private checkAction(projectId: string | null, then: AutomationAction): void {
+    if (then.kind !== 'deploy') return;
+    if (!projectId) {
+      throw new HttpError(400, 'validation_failed', 'a deploy rule belongs to a project (its environments)', [
+        { path: 'body.then.environment', message: 'deploy needs a project rule' },
+      ]);
+    }
+    const names = this.deps.repos.environments.list(projectId).map((e) => e.name);
+    if (!names.includes(then.environment)) {
+      throw new HttpError(400, 'validation_failed', `the project has no environment ${then.environment}`, [
+        {
+          path: 'body.then.environment',
+          message: names.length ? `one of: ${names.join(', ')}` : 'the project has no environments yet',
+        },
+      ]);
+    }
   }
 
   delete(id: string, actor: string): { ok: true } {

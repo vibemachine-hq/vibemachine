@@ -365,7 +365,12 @@ function JobDrawer({ job, where, onClose }: { job: Job; where: string; onClose: 
           <Download size={14} aria-hidden="true" />
           Download log
         </Button>
-        <span className="text-[11px] text-tx3">{`Retries use backoff (max ${job.max_attempts} attempts).`}</span>
+        <span className="text-[11px] text-tx3">
+          {/* One attempt means no automatic retry (task 436). */}
+          {job.max_attempts > 1
+            ? `Retries use backoff (at most ${job.max_attempts} attempts).`
+            : 'No automatic retries.'}
+        </span>
       </footer>
     </aside>
   );

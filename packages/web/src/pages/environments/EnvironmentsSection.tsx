@@ -198,10 +198,17 @@ function EnvironmentCard({
   return (
     <Card className="flex min-w-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-bd px-4 py-2.5">
-        <span className="font-mono text-[14px] font-semibold">{env.name}</span>
+        <span className="min-w-0 truncate font-mono text-[14px] font-semibold" title={env.name}>
+          {env.name}
+        </span>
         <Pill tone={state.tone}>{state.label}</Pill>
-        {gated ? <Pill tone="yellow">approval gate</Pill> : null}
-        <span className="ml-auto flex gap-1.5">
+        {/* Short pill so a gated card keeps its buttons on the header row at 1280 (task 436). */}
+        {gated ? (
+          <span title="Every deploy asks for your approval in the inbox first">
+            <Pill tone="yellow">gated</Pill>
+          </span>
+        ) : null}
+        <span className="ml-auto flex shrink-0 gap-1.5">
           <Button
             kind="primary"
             disabled={deploy.isPending || busy}
@@ -300,6 +307,12 @@ function DeploymentsTable({ deployments, loading }: { deployments: readonly Depl
                   </Link>
                 ) : null}
               </span>
+              {d.status === 'failed' && d.error ? (
+                // The reason of a failed deployment (task 436), under its row.
+                <span className="col-span-4 min-w-0 text-[12px] break-words text-red max-md:col-span-2" title={d.error}>
+                  {d.error.length > 300 ? `${d.error.slice(0, 300)}…` : d.error}
+                </span>
+              ) : null}
             </li>
           ))}
         </ul>

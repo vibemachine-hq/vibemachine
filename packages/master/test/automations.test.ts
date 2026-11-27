@@ -262,6 +262,20 @@ describe('automations API + outbox (task 159)', () => {
         })
       ).statusCode,
     ).toBe(400);
+    // Deploy rules (task 436): only on a project rule, naming one of its environments.
+    const deploy = { name: 'redeploy', when: { events: ['run.ended'] }, then: { kind: 'deploy', environment: 'dev' } };
+    expect((await api('POST', '/automations', deploy)).statusCode).toBe(400);
+    const noEnv = await api('POST', '/automations', { ...deploy, project: 'shop' });
+    expect(noEnv.statusCode).toBe(400);
+    expect(noEnv.body).toContain('no environment dev');
+    db.repos.environments.create({ project_id: project.id, name: 'dev', deploy: { kind: 'script', command: 'true' } });
+    const okDeploy = await api('POST', '/automations', { ...deploy, project: 'shop' });
+    expect(okDeploy.statusCode).toBe(201);
+    const bad = await api('PATCH', `/automations/${(okDeploy.json() as Automation).id}`, {
+      then: { kind: 'deploy', environment: 'prod' },
+    });
+    expect(bad.statusCode).toBe(400);
+    expect((await api('DELETE', `/automations/${(okDeploy.json() as Automation).id}`)).statusCode).toBe(200);
     // A controller token may not manage automations.
     const ctl = new TokenService({ repos: db.repos }).create({ scope: `controller:${project.id}` }).secret;
     expect((await api('GET', '/automations', undefined, ctl)).statusCode).toBe(403);

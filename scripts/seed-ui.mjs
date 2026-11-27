@@ -131,6 +131,8 @@ function run(project, mode, status, minAgo, task, usage) {
   return created;
 }
 const shopRun = run(shop, 'dev', 'running', 34, t1, 48_000);
+// A provider session, so the running run offers Take over (task 436).
+r.runs.update(shopRun.id, { session_ref: '7c1e2a90-4b6d-4f1e-9a3c-5d8e0f2b6a14' });
 const longRun = run(long, 'test', 'running', 101, t3, 22_000);
 const musicRun = run(music, 'dev', 'succeeded', 240, null, 90_000);
 
@@ -201,6 +203,7 @@ const prodEnv = r.environments.create({
   gate: 'approval',
   deploy: { kind: 'script', command: './deploy/prod.sh --tag "$(git rev-parse --short HEAD)"', timeout_minutes: 30 },
 });
+let pendingDeploy = null;
 for (const [env, status, by] of [
   [devEnv, 'failed', 'owner'],
   [devEnv, 'succeeded', 'automation:redeploy-dev'],
@@ -213,10 +216,28 @@ for (const [env, status, by] of [
     status,
     triggered_by: by,
   });
+  // Ran deployments have a job (Job log link), the gated one waits on an approval item (task 436).
+  const ran = status !== 'pending_approval';
+  const dj = ran
+    ? job(
+        {
+          kind: 'deployment',
+          scope: 'project',
+          project_id: shop.id,
+          runs_on: 'node',
+          created_by: by,
+          params: { deployment_id: d.id },
+        },
+        { status, attempts: 1, started_at: iso(status === 'failed' ? 90 : 30) },
+        ['$ docker compose -p shop-dev up -d --build', status === 'failed' ? 'health check: 502' : 'health check: 200'],
+      )
+    : null;
   r.environments.updateDeployment(d.id, {
     commits: { workspace: 'a3f9c2e81b7d4c0e9f1a2b3c4d5e6f7a8b9c0d1e' },
+    ...(dj ? { job_id: dj.id } : {}),
     ...(status === 'failed' ? { error: 'health check http://10.0.1.140:8080/healthz answered 502' } : {}),
   });
+  if (!ran) pendingDeploy = d;
 }
 
 // Automations (task 357): a project rule with a success and a failure, an off global rule, a skipped execution.
@@ -248,7 +269,7 @@ for (const [rule, seq, status, result, error] of [
 }
 
 const opts = (...labels) => labels.map((label, i) => ({ key: String.fromCharCode(97 + i), label }));
-r.inbox.create({
+const deployApproval = r.inbox.create({
   project_id: shop.id,
   type: 'approval',
   gate: 'deploy',
@@ -265,6 +286,7 @@ r.inbox.create({
   run_id: null,
   created_by: 'run:demo',
 });
+if (pendingDeploy) r.environments.updateDeployment(pendingDeploy.id, { inbox_item_id: deployApproval.id });
 r.inbox.create({
   project_id: long.id,
   type: 'question',
