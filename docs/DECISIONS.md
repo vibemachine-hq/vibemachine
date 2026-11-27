@@ -970,3 +970,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   open items, recent decisions from the DB) and ends the session; the next message starts the fresh session (no
   provider turn is spent on the refresh itself). The automatic refresh checks an idle session's approximate context
   (`usage.input + cache_write + output`) against `controller.refresh_after_tokens` when the next message arrives.
+- 2026-11-27 (task 328): **workshops are a project `kind`, not a separate entity**; their folder of files is the usual
+  `workspace` repo. Quick create is two calls (`POST /projects {kind: workshop}` then `POST /projects/:id/chats`)
+  instead of a `first_message` on create, so the project exists even when no node can start the chat. The global
+  controller may open chats **in workshops only** (products stay owner-only); promote is owner + global controller and
+  one way. The rest of §17.34 is split into tasks 439–442 (and 330).

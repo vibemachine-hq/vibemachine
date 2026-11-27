@@ -43,6 +43,7 @@ const project = {
   name: 'SyncMusic',
   description: '',
   status: 'active',
+  kind: 'product',
   priority: 10,
   created_at: TS,
   config_overrides: {},

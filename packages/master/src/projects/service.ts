@@ -166,6 +166,7 @@ export class ProjectService {
         ...(input.description !== undefined ? { description: input.description } : {}),
         ...(input.key_prefix ? { key_prefix: input.key_prefix } : {}),
         git_provider: provider.name,
+        ...(input.kind ? { kind: input.kind } : {}),
         ...(opts.internal ? { internal: true } : {}),
       });
       for (const r of planned) {
@@ -228,13 +229,14 @@ export class ProjectService {
         type: 'project.created',
         project_id: project.id,
         actor,
-        summary: `project ${project.name} created (${project.slug})${skipped ? '; no git provider, repos not provisioned' : ''}`,
+        summary: `${project.kind === 'workshop' ? 'workshop' : 'project'} ${project.name} created (${project.slug})${skipped ? '; no git provider, repos not provisioned' : ''}`,
         data: {
           slug: project.slug,
           key_prefix: project.key_prefix,
           repos: planned.map((r) => r.name),
           provisioned,
           template,
+          kind: project.kind,
           ...(unprotected.length ? { unprotected } : {}),
         },
       }),
@@ -275,6 +277,29 @@ export class ProjectService {
   }
 
   /** Applies a status action; the same status again is a no-op, other invalid moves are 409. */
+  /**
+   * `POST /projects/:id/promote` (SPEC §17.34, task 328): a workshop becomes a product — the scheduler starts runs for
+   * it from now on (backlog and repos are added the usual way). Already a product → 409.
+   */
+  promote(project: Project, actor: string): Project {
+    return this.atomic(() => {
+      if (project.kind !== 'workshop') {
+        throw new HttpError(409, 'invalid_transition', 'only a workshop can be promoted to a product', {
+          kind: project.kind,
+        });
+      }
+      const updated = this.opts.db.repos.projects.update(project.id, { kind: 'product' }) ?? project;
+      this.opts.events?.publish({
+        type: 'project.promoted',
+        project_id: project.id,
+        actor,
+        summary: `project ${project.name}: workshop → product`,
+        data: { from: 'workshop', to: 'product' },
+      });
+      return updated;
+    });
+  }
+
   act(project: Project, action: ProjectAction, actor: string): Project {
     return this.atomic(() => this.doAct(project, action, actor));
   }

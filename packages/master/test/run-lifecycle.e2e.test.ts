@@ -133,15 +133,28 @@ async function setup(
   // A Codex node login on this node (task 41): the heartbeat reports it, the master lists the node.
   const acc = db.repos.accounts.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' });
   db.repos.accounts.update(acc.id, { nodes: [local.node.id] });
-  const call = async <T = Run>(method: 'GET' | 'POST', path: string, body?: object) => {
+  const call = async <T = Run>(method: 'GET' | 'POST', path: string, body?: object, bearer = owner) => {
     const res = await fetch(`${url}/api/v1${path}`, {
       method,
-      headers: { authorization: `Bearer ${owner}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+      headers: { authorization: `Bearer ${bearer}`, ...(body ? { 'content-type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     return { status: res.status, body: (await res.json()) as T };
   };
-  return { db, app, call, runtime, node: local.node, agent: local.agent, account: acc, dataDir, project, installs };
+  const token = (scope: string) => tokens.create({ scope }).secret;
+  return {
+    db,
+    app,
+    call,
+    token,
+    runtime,
+    node: local.node,
+    agent: local.agent,
+    account: acc,
+    dataDir,
+    project,
+    installs,
+  };
 }
 
 /**
@@ -666,6 +679,14 @@ describe('interactive sessions (task 360)', () => {
     const chat = await t.call('POST', '/projects/demo/chats', { text: 'hi', provider: 'claude' });
     expect(chat.status, JSON.stringify(chat.body)).toBe(201);
     expect((await t.call('POST', `/runs/${chat.body.id}/takeover`)).status).toBe(409);
+    // The global controller opens chats in workshops only (quick create, task 328).
+    const global = t.token('controller:global');
+    const refused = await t.call('POST', '/projects/demo/chats', { text: 'hi', provider: 'claude' }, global);
+    expect(refused.status).toBe(403);
+    t.db.repos.projects.update(t.project.id, { kind: 'workshop' });
+    const opened = await t.call('POST', '/projects/demo/chats', { text: 'hi', provider: 'claude' }, global);
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    expect(t.db.repos.runs.get(opened.body.id)).toMatchObject({ mode: 'chat', project_id: t.project.id });
   }, 30_000);
 
   it('controller refresh (task 78): a summary from the DB, a fresh session that gets it, automatic past refresh_after_tokens', async () => {

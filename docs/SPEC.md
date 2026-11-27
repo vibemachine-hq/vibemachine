@@ -1693,6 +1693,13 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   run starts**, so the agent always works with current code; local changes in them are kept on a workshop branch.
 - **Promote** a workshop to a product (adds repos, backlog, loop) with one action; **import** a plain folder (e.g.
   `debloatTV`, `LenovoTabTweaks`) as a workshop — files copied/linked, memory summary generated from README/notes.
+- *Implementation (task 328):* `Project.kind` (`product` default | `workshop`, set at `POST /projects`); the folder of
+  files is the project's ordinary `workspace` repo (on the project's git provider, `builtin` on a fresh install). The
+  scheduler skips workshops; owner "Run now" and chats work as for products. Quick create = `POST /projects
+  {kind: workshop}` + `POST /projects/:id/chats` (the global controller may open chats in workshops only; CLI `vibem
+  project new <name> --workshop --chat <text>`). `POST /projects/:id/promote` (owner, global controller) turns a
+  workshop into a product, one way. Auto-commit after each turn, chat summaries, sleep, attached repos and import
+  follow in tasks 439–442 and 330.
 
 ### 17.35 Parallel lanes within a project (owner 2026-11-26)
 Default: **one stream** per project (one dev run at a time). The **project controller may split work into lanes**

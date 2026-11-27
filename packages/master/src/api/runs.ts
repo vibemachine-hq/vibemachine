@@ -161,9 +161,14 @@ export function registerRunRoutes(
     registerRoute(api, routes.sayProjectController, deps, ({ params, body, principal }) =>
       runs.controllerSay(loadProject(params.id), body.text, actorOf(principal)),
     );
-    registerRoute(api, routes.startChat, deps, ({ params, body, principal }) =>
-      runs.startChat(loadProject(params.id), body, actorOf(principal)),
-    );
+    registerRoute(api, routes.startChat, deps, ({ params, body, principal }) => {
+      const project = loadProject(params.id);
+      // The global controller opens chats only in workshops (quick create, SPEC §17.34, task 328).
+      if (principal && principal.grant.kind !== 'owner' && project.kind !== 'workshop') {
+        throw new HttpError(403, 'forbidden', 'only the owner opens chats in products; controllers may in workshops');
+      }
+      return runs.startChat(project, body, actorOf(principal));
+    });
     registerRoute(api, routes.refreshProjectController, deps, ({ params, principal }) =>
       runs.controllerRefresh(loadProject(params.id), actorOf(principal)),
     );

@@ -8,6 +8,11 @@ export const PROJECT_STATUSES = ['active', 'paused', 'archived', 'done'] as cons
 export const ProjectStatus = named('ProjectStatus', z.enum(PROJECT_STATUSES));
 export type ProjectStatus = z.infer<typeof ProjectStatus>;
 
+/** SPEC §17.34: `product` = backlog + autonomous loop; `workshop` = chat-first ad-hoc work, no loop (task 328). */
+export const PROJECT_KINDS = ['product', 'workshop'] as const;
+export const ProjectKind = named('ProjectKind', z.enum(PROJECT_KINDS));
+export type ProjectKind = z.infer<typeof ProjectKind>;
+
 export const Project = named(
   'Project',
   z.object({
@@ -19,6 +24,11 @@ export const Project = named(
     name: NonEmptyString,
     description: z.string(),
     status: ProjectStatus,
+    /**
+     * `workshop` (SPEC §17.34, task 328): the scheduler never starts runs for it (chats and manual runs only); its
+     * workspace repo is the folder of files. `POST /projects/:id/promote` turns it into a `product` (one way).
+     */
+    kind: ProjectKind,
     /** Lower = earlier. */
     priority: z.int(),
     created_at: Timestamp,
@@ -51,6 +61,8 @@ export const ProjectCreate = named(
     key_prefix: KeyPrefix.optional(),
     /** Git provider name (owner only; default: the default provider, decision 59). */
     git_provider: z.string().min(1).max(40).optional(),
+    /** Default `product`; `workshop` = chat-first project without the autonomous loop (SPEC §17.34, task 328). */
+    kind: ProjectKind.optional(),
   }),
 );
 export type ProjectCreate = z.input<typeof ProjectCreate>;

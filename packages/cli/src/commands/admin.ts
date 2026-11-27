@@ -6,12 +6,16 @@ import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
 import { loadProjectSlugs, scopeLabel, scopeProject } from './slugs.js';
 
-const projectLine = (p: Project) => line(p.slug, p.key_prefix, p.status, `P${p.priority}`, oneLine(p.name, 60));
+/** `workshop` marks chat-first projects (SPEC §17.34); products print no kind (older masters send none). */
+const kindTag = (p: Project) => (p.kind === 'workshop' ? 'workshop' : '');
+const projectLine = (p: Project) =>
+  line(p.slug, p.key_prefix, p.status, `P${p.priority}`, kindTag(p), oneLine(p.name, 60));
 const projectDetail = (p: Project) =>
   detail([
     ['project', `${p.name} (${p.slug})`],
     ['id', p.id],
     ['status', p.status],
+    ['kind', p.kind ?? 'product'],
     ['key prefix', p.key_prefix],
     ['priority', p.priority],
     ['version', p.version],
@@ -213,17 +217,34 @@ export const adminCommands: Command[] = [
         value: '<name>',
         description: 'git provider hosting its repos (owner; default: the default provider, vibem git provider ls)',
       },
+      workshop: { type: 'boolean', description: 'a chat-first workshop without the autonomous loop (SPEC §17.34)' },
+      chat: {
+        type: 'string',
+        value: '<text|-|@file>',
+        description: 'open the first chat with this message right after creating it (quick create)',
+      },
     },
     async run(ctx) {
       const description = await textArg(ctx, ctx.str('description'));
+      const message = await textArg(ctx, ctx.str('chat'));
+      if (message !== undefined && !message.trim()) throw new UsageError('--chat needs a message', ctx.command);
       const p = await ctx.call('createProject', {
         body: {
           name: ctx.arg('name') as string,
           ...(description !== undefined ? { description } : {}),
+          ...(ctx.flag('workshop') ? { kind: 'workshop' as const } : {}),
           ...pick(ctx, { template: 'string', key_prefix: 'string', git_provider: 'string' }),
         },
       });
-      ctx.print(p, () => [`created ${projectLine(p)}`]);
+      if (message === undefined) {
+        ctx.print(p, () => [`created ${projectLine(p)}`]);
+        return;
+      }
+      const chat = await ctx.call('startChat', { params: { id: p.id }, body: { text: message } });
+      ctx.print({ project: p, chat }, () => [
+        `created ${projectLine(p)}`,
+        `chat ${chat.id} ${chat.status} — vibem run say ${chat.id} <text> · vibem run stop ${chat.id}`,
+      ]);
     },
   },
   {
@@ -250,6 +271,17 @@ export const adminCommands: Command[] = [
     },
   },
   ...projectActions,
+  {
+    path: ['project', 'promote'],
+    summary: 'turn a workshop into a product (the autonomous loop starts working on it)',
+    args: [{ name: 'project' }],
+    options: { project: projectOpt },
+    write: true,
+    async run(ctx) {
+      const p = await ctx.call('promoteProject', { params: { id: ctx.arg('project') ?? ctx.project() } });
+      ctx.print(p, () => [`promoted ${projectLine(p)}`]);
+    },
+  },
 
   // ── Repos ───────────────────────────────────────────────────────────────
   {

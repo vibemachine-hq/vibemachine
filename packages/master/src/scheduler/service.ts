@@ -175,7 +175,8 @@ export class Scheduler {
 
     const candidates: Candidate[] = [];
     for (const project of repos.projects.list()) {
-      if (project.status !== 'active' || busy.has(project.id)) continue;
+      // Workshops are chat-first: the loop never starts runs for them (SPEC §17.34, task 328).
+      if (project.status !== 'active' || project.kind === 'workshop' || busy.has(project.id)) continue;
       const config = this.projectConfig(project);
       const cooldown = this.opts.cooldownUntil?.(project) ?? null;
       if (cooldown !== null && cooldown > now) continue;

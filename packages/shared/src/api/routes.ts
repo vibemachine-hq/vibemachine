@@ -325,7 +325,7 @@ export const routes = defineRoutes({
     tags: ['projects'],
     scopes: [O, C],
     query: listQuery(
-      { slug: 'string', name: 'string', status: 'enum', priority: 'number', created_at: 'time' },
+      { slug: 'string', name: 'string', status: 'enum', kind: 'enum', priority: 'number', created_at: 'time' },
       // `internal=true` also lists the master's internal project (global controller; task 419: id → name maps).
       { internal: z.enum(['true', 'false']).optional() },
     ),
@@ -384,6 +384,15 @@ export const routes = defineRoutes({
     summary: 'Archive a project',
     tags: ['projects'],
     scopes: [O, C],
+    params: ProjectParams,
+    response: Project,
+  },
+  promoteProject: {
+    method: 'POST',
+    path: '/projects/:id/promote',
+    summary: 'Promote a workshop to a product (SPEC §17.34): the scheduler starts runs for it from now on',
+    tags: ['projects'],
+    scopes: [O, CG],
     params: ProjectParams,
     response: Project,
   },
@@ -1399,9 +1408,10 @@ export const routes = defineRoutes({
     path: '/projects/:id/chats',
     summary:
       'Start a manual chat (task 80): a free interactive session in the project (claude or codex) on its own ' +
-      '`vibem/chat-<id>` branch, opened with the first message; list chats with `GET /runs?mode=chat`',
+      '`vibem/chat-<id>` branch, opened with the first message; list chats with `GET /runs?mode=chat`. The global ' +
+      'controller may open chats in workshops only (quick create, SPEC §17.34)',
     tags: ['runs'],
-    scopes: [O],
+    scopes: [O, CG],
     params: ProjectParams,
     body: ChatStart,
     response: Run,

@@ -113,11 +113,14 @@ describe('Scheduler (task 48)', () => {
     expect((await s.tick()).started.map((x) => x.project)).toEqual(['a']);
   });
 
-  it('skips paused projects, projects without work and outside work windows; config cluster.scheduler off stops it', async () => {
+  it('skips paused projects, workshops, projects without work and outside work windows; config cluster.scheduler off stops it', async () => {
     node('pi', 5);
     project('idle', { work: false });
     const paused = project('paused');
     mdb.repos.projects.update(paused.id, { status: 'paused' } as never);
+    // Workshops are chat-first: never started by the loop, work or not (task 328).
+    const workshop = project('workshop');
+    mdb.repos.projects.update(workshop.id, { kind: 'workshop' });
     const night = project('night');
     // A work window that excludes now (owner time zone UTC).
     const hh = new Date(now + 3 * HOUR).toISOString().slice(11, 13);

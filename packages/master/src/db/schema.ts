@@ -53,6 +53,7 @@ import type {
   NodeResourceSettings,
   NodeHeartbeat,
   NodeStatus,
+  ProjectKind,
   ProjectStatus,
   PromptScope,
   Provider,
@@ -86,6 +87,8 @@ export const projects = sqliteTable('projects', {
   name: text('name').notNull(),
   description: text('description').notNull().default(''),
   status: text('status').$type<ProjectStatus>().notNull().default('active'),
+  /** `product` | `workshop` (SPEC §17.34, task 328). */
+  kind: text('kind').$type<ProjectKind>().notNull().default('product'),
   priority: integer('priority').notNull().default(0),
   created_at: text('created_at').notNull(),
   config_overrides: json<JsonObject>('config_overrides').notNull(),

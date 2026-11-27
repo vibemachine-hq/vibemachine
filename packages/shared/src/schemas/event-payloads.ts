@@ -148,6 +148,7 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
         repos: z.array(z.string()),
         provisioned: z.array(z.string()),
         template: z.string().nullable().optional(),
+        kind: z.string().optional(),
       }),
     ),
   )
@@ -166,6 +167,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('project.resumed', ProjectStatusChange))
   .define(v1('project.archived', ProjectStatusChange))
   .define(v1('project.done', ProjectStatusChange))
+  // Workshop → product (SPEC §17.34, task 328).
+  .define(v1('project.promoted', ProjectStatusChange))
   // Stall detection (task 49): cooldown end, the blocked inbox item and the runs without progress.
   .define(v1('project.stalled', loose({ until: z.string(), item_id: Ulid.nullable(), runs: z.array(Ulid) })))
   // Budget limits (task 55): a run stopped at budget.per_run_usd, or a daily budget (project / global cap) reached.

@@ -502,6 +502,40 @@ describe('projects API (task 15)', () => {
     expect((await call('POST', '/projects/flow/pause')).body).toMatchObject({ error: { code: 'invalid_transition' } });
   });
 
+  it('workshops (task 328): kind on create, listed by kind, promoted once to a product; global controller only', async () => {
+    const shop = (await call('POST', '/projects', { name: 'Shop' })).body as unknown as Project;
+    expect(shop.kind).toBe('product');
+    const res = await call('POST', '/projects', { name: 'TCL TV', kind: 'workshop' });
+    expect(res.status).toBe(201);
+    const ws = res.body as unknown as Project;
+    expect(ws).toMatchObject({ kind: 'workshop', slug: 'tcl-tv' });
+    // Same workspace repo as a product: it is the workshop's folder of files.
+    expect(mdb.repos.repos.list(ws.id).map((r) => r.name)).toEqual(['workspace']);
+    expect(activity().find((e) => e.type === 'project.created' && e.project_id === ws.id)).toMatchObject({
+      summary: expect.stringMatching(/^workshop TCL TV created/),
+      data: { kind: 'workshop' },
+    });
+    const listed = await call('GET', '/projects?filter[kind]=workshop');
+    expect((listed.body.items as Project[]).map((p) => p.slug)).toEqual(['tcl-tv']);
+    expect((await call('POST', '/projects', { name: 'X', kind: 'hobby' })).status).toBe(400);
+
+    const ctl = tokens.create({ scope: `controller:${ws.id}` }).secret;
+    expect((await call('POST', '/projects/tcl-tv/promote', undefined, ctl)).status).toBe(403);
+    const global = tokens.create({ scope: 'controller:global' }).secret;
+    const promoted = await call('POST', '/projects/tcl-tv/promote', undefined, global);
+    expect(promoted.status).toBe(200);
+    expect(promoted.body).toMatchObject({ kind: 'product', version: ws.version + 1 });
+    expect(activity().at(-1)).toMatchObject({
+      type: 'project.promoted',
+      actor: 'controller:global',
+      data: { from: 'workshop', to: 'product' },
+    });
+    const again = await call('POST', '/projects/tcl-tv/promote');
+    expect(again.status).toBe(409);
+    expect(again.body).toMatchObject({ error: { code: 'invalid_transition' } });
+    expect((await call('POST', '/projects/shop/promote')).status).toBe(409);
+  });
+
   it('enforces scopes: project controllers see and change only their project, runs read their own', async () => {
     const a = (await call('POST', '/projects', { name: 'Alpha' })).body as unknown as Project;
     const b = (await call('POST', '/projects', { name: 'Beta' })).body as unknown as Project;

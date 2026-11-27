@@ -30,6 +30,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   pauseProject: { operationId: 'pauseProject', method: 'POST', path: '/projects/:id/pause', body: false },
   resumeProject: { operationId: 'resumeProject', method: 'POST', path: '/projects/:id/resume', body: false },
   archiveProject: { operationId: 'archiveProject', method: 'POST', path: '/projects/:id/archive', body: false },
+  promoteProject: { operationId: 'promoteProject', method: 'POST', path: '/projects/:id/promote', body: false },
   completeProject: { operationId: 'completeProject', method: 'POST', path: '/projects/:id/done', body: false },
   getProjectConfig: { operationId: 'getProjectConfig', method: 'GET', path: '/projects/:id/config', body: false },
   patchProjectConfig: { operationId: 'patchProjectConfig', method: 'PATCH', path: '/projects/:id/config', body: true },

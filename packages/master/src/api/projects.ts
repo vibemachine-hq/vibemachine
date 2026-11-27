@@ -54,6 +54,9 @@ export function registerProjectRoutes(api: FastifyInstance, deps: RegisterDeps, 
       expectVersion,
     }: Pick<RouteCall<typeof routes.pauseProject>, 'params' | 'principal' | 'expectVersion'>) =>
       service.act(expectVersion(load(params.id)), name, actorOf(principal));
+  registerRoute(api, routes.promoteProject, deps, ({ params, principal, expectVersion }) =>
+    service.promote(expectVersion(load(params.id)), actorOf(principal)),
+  );
   registerRoute(api, routes.pauseProject, deps, action('pause'));
   registerRoute(api, routes.resumeProject, deps, action('resume'));
   registerRoute(api, routes.archiveProject, deps, action('archive'));

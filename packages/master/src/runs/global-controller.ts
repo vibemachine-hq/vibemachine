@@ -36,6 +36,12 @@ reads and changes everything: projects (\`vibem project ls|show|new|set\`), task
    dependencies), record the agreed decisions as memory of the project (\`vibem memory add -p <slug> --kind decision\`)
    and tell the owner what exists now. The project's own controller and runs take over from there.
 
+## Workshops (quick create)
+For one-off or rarely revisited hands-on work ("clean up the TCL TV", "tweak the tablet") create a **workshop** at once,
+no proposal: \`vibem project new "<short name>" --workshop --chat "<the owner's request>"\`. A workshop is chat-first:
+no backlog needed and the autonomous loop never runs it; its workspace repo is its folder of files. Tell the owner the
+chat is open in the workshop. If it grows into something to build, \`vibem project promote <slug>\` makes it a product.
+
 ## Rules
 - Bring the owner only the decisions that need them; answer from projects' rules, decisions and memory where you can.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending

@@ -1,4 +1,4 @@
-import type { JsonObject, Project, ProjectStatus } from '@vibem/shared';
+import type { JsonObject, Project, ProjectKind, ProjectStatus } from '@vibem/shared';
 import { asc, eq, or, sql } from 'drizzle-orm';
 import { deriveKeyPrefix, KEY_PREFIX_PATTERN, uniqueKeyPrefix } from '../keys.js';
 import { projects } from '../schema.js';
@@ -12,6 +12,8 @@ export interface ProjectInput {
   name: string;
   description?: string;
   status?: ProjectStatus;
+  /** Default `product` (task 328). */
+  kind?: ProjectKind;
   priority?: number;
   config_overrides?: JsonObject;
   definition_of_done?: string;
@@ -25,7 +27,7 @@ export interface ProjectInput {
 
 /** The slug and key prefix are immutable. */
 export type ProjectUpdate = Partial<
-  Pick<Project, 'name' | 'description' | 'status' | 'priority' | 'config_overrides' | 'definition_of_done'>
+  Pick<Project, 'name' | 'description' | 'status' | 'kind' | 'priority' | 'config_overrides' | 'definition_of_done'>
 >;
 
 export interface ProjectListFilter {
@@ -77,6 +79,7 @@ export function projectRepository({ db, newId, now, history }: RepoContext) {
             name: input.name,
             description: input.description ?? '',
             status: input.status ?? 'active',
+            kind: input.kind ?? 'product',
             priority: input.priority ?? 0,
             created_at: now(),
             config_overrides: input.config_overrides ?? {},

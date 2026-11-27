@@ -52,6 +52,24 @@ describe('vibem project', () => {
     expect((await vibem(['project', 'set', 'sync-music'])).code).toBe(2);
     expect((await vibem(['project', 'show'])).code).toBe(2);
   });
+
+  it('workshops (task 328): new --workshop [--chat], kind in ls/show, promote once', async () => {
+    const created = await vibem(['project', 'new', 'TCL TV', '--workshop']);
+    expect(created.code).toBe(0);
+    expect(created.out[0]).toMatch(/^created tcl-tv {2}\S+ {2}active {2}P\d {2}workshop {2}TCL TV$/);
+    expect((await vibem(['project', 'show', 'tcl-tv'])).out).toContain('kind: workshop');
+    expect((await vibem(['project', 'new', 'Empty', '--workshop', '--chat', ' '])).code).toBe(2);
+    // Quick create: the project exists even when its first chat cannot start (no node in this test master).
+    const quick = await vibem(['project', 'new', 'Tablet', '--workshop', '--chat', 'debloat it']);
+    expect(quick.code, quick.err.join('\n')).toBe(1);
+    expect((await vibem(['project', 'show', 'tablet'])).out).toContain('kind: workshop');
+    const promoted = await vibem(['project', 'promote', 'tcl-tv']);
+    expect(promoted.out[0]).toMatch(/^promoted tcl-tv {2}\S+ {2}active {2}P\d {2}TCL TV$/);
+    expect((await vibem(['project', 'show', 'tcl-tv'])).out).toContain('kind: product');
+    const again = await vibem(['project', 'promote', 'tcl-tv']);
+    expect(again.code).toBe(1);
+    expect(again.err.join('\n')).toMatch(/invalid_transition/);
+  });
 });
 
 describe('vibem repo', () => {
