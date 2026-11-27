@@ -240,6 +240,49 @@ for (const [env, status, by] of [
   if (!ran) pendingDeploy = d;
 }
 
+// Schedules (task 104): a nightly test run that ran fine, a weekly task that failed last time, a global review.
+for (const [project, name, cron, action, status, error, enabled] of [
+  [shop, 'Nightly full test', '0 3 * * *', { kind: 'start_run', mode: 'test' }, 'succeeded', null, true],
+  [
+    shop,
+    'Update dependencies',
+    '0 6 * * 1',
+    { kind: 'create_task', title: 'Update dependencies and check the changelogs', priority: 2 },
+    'failed',
+    'the project is paused: start it again to create tasks',
+    true,
+  ],
+  [
+    long,
+    'Щомісячне зняття показників',
+    '0 9 25 * *',
+    { kind: 'inbox', title: 'Зняти показники лічильників' },
+    null,
+    null,
+    false,
+  ],
+  [
+    null,
+    'Weekly review',
+    '0 9 * * 1',
+    { kind: 'inbox', title: 'Weekly review: what moved, what is stuck' },
+    'succeeded',
+    null,
+    true,
+  ],
+]) {
+  const sch = r.schedules.create({
+    project_id: project?.id ?? null,
+    name,
+    cron,
+    action,
+    enabled,
+    next_run_at: enabled ? iso(-60 * 9) : null,
+    created_by: project === long ? `controller:${long.id}` : 'owner',
+  });
+  if (status) r.schedules.update(sch.id, { last_run_at: iso(60 * 20), last_status: status, last_error: error });
+}
+
 // Automations (task 357): a project rule with a success and a failure, an off global rule, a skipped execution.
 const redeploy = r.automations.create({
   project_id: shop.id,

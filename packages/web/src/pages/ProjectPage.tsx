@@ -19,6 +19,7 @@ import { RunPage } from './runs/RunPage.js';
 import { ChatsPage } from './chats/ChatsPage.js';
 import { EnvironmentsSection } from './environments/EnvironmentsSection.js';
 import { AutomationsPanel } from './automations/AutomationsPanel.js';
+import { SchedulesSection } from './automations/SchedulesSection.js';
 import { ContainersPanel } from './containers/ContainersPanel.js';
 import { MemoryPage } from './memory/MemoryPage.js';
 import { ReposPage, reposKey } from './repos/ReposPage.js';
@@ -179,6 +180,7 @@ function ProjectView({
       ) : tab.path === 'automations' ? (
         <div className="flex min-w-0 flex-col gap-6">
           <AutomationsPanel project={project} />
+          <SchedulesSection project={project} />
           <EnvironmentsSection project={project} />
         </div>
       ) : tab.path === 'chats' ? (

@@ -31,6 +31,7 @@ import { SecuritySettings } from './SecuritySettings.js';
 import { ToolsSettings } from './ToolsSettings.js';
 import { McpSettings } from '../mcp/McpSettings.js';
 import { AutomationsPanel } from '../automations/AutomationsPanel.js';
+import { SchedulesSection } from '../automations/SchedulesSection.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
 import { PackagesPanel } from '../packages/PackagesPanel.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
@@ -180,7 +181,10 @@ export function GlobalSettings() {
         ) : section === 'mcp' ? (
           <McpSettings />
         ) : section === 'automations' ? (
-          <AutomationsPanel project={null} />
+          <div className="flex min-w-0 flex-col gap-6">
+            <AutomationsPanel project={null} />
+            <SchedulesSection project={null} />
+          </div>
         ) : section === 'packages' ? (
           <PackagesPanel project={null} />
         ) : section === 'skills' ? (
