@@ -137,18 +137,24 @@ export function ResourceMeter({
   pct,
   value,
   tone = 'blue',
+  tick = null,
+  tickTitle,
 }: {
   label: string;
   pct: number | null;
   value: ReactNode;
   tone?: Tone;
+  /** A marker on the bar (e.g. a run's resource request between used and limit, task 394), in percent. */
+  tick?: number | null;
+  tickTitle?: string;
 }) {
   const p = pct === null || !Number.isFinite(pct) ? 0 : Math.max(0, Math.min(100, pct));
+  const t = tick === null || !Number.isFinite(tick) ? null : Math.max(0, Math.min(100, tick));
   return (
     <div className="grid grid-cols-[44px_1fr_auto] items-center gap-2 text-[12px]">
       <span className="text-tx2">{label}</span>
       <span
-        className="h-1.5 overflow-hidden rounded-full bg-s3"
+        className="relative h-1.5 overflow-hidden rounded-full bg-s3"
         role="meter"
         aria-label={label}
         aria-valuenow={Math.round(p)}
@@ -156,6 +162,14 @@ export function ResourceMeter({
         aria-valuemax={100}
       >
         <span className="block h-full rounded-full" style={{ width: `${p}%`, background: VAR[tone] }} />
+        {t !== null ? (
+          <span
+            className="absolute top-0 h-full w-0.5 bg-tx"
+            style={{ left: `calc(${t}% - 1px)` }}
+            title={tickTitle}
+            data-tick=""
+          />
+        ) : null}
       </span>
       <span className="font-mono text-tx2">{value}</span>
     </div>

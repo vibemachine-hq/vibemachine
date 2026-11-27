@@ -6,7 +6,8 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { elapsed, nextTimeLimit, processTree, runLimits, timeLimit } from './model.js';
-import { monitorKey, RunLive } from './RunLive.js';
+import type { Block } from '../../transcript/model.js';
+import { lastSteer, latestTodos, monitorKey, RunLive } from './RunLive.js';
 
 const P = '01JPROJ0000000000000000001';
 const R = '01JRUN00000000000000ABCDEF';
@@ -122,5 +123,41 @@ describe('RunLive (task 185)', () => {
       </QueryClientProvider>,
     );
     expect(html).toContain('The run has ended (succeeded)');
+  });
+});
+
+describe('Run Live transcript facts (task 394)', () => {
+  const base = { at: now };
+  const tool = (seq: number, name: string, input: unknown) =>
+    ({ type: 'tool', key: `t${seq}`, seq, ...base, name, label: name, args: '', input, vibem: false }) as Block;
+  it('takes the newest todo list from TodoWrite or a Codex plan', () => {
+    const blocks: Block[] = [
+      tool(1, 'TodoWrite', { todos: [{ content: 'old', status: 'pending' }] }),
+      tool(2, 'Bash', { command: 'ls' }),
+      tool(3, 'TodoWrite', {
+        todos: [
+          { content: 'Read the spec', status: 'completed', activeForm: 'Reading' },
+          { content: 'Write tests', status: 'in_progress' },
+          { content: 'Ship', status: 'weird' },
+        ],
+      }),
+    ];
+    expect(latestTodos(blocks)).toEqual([
+      { text: 'Read the spec', status: 'completed' },
+      { text: 'Write tests', status: 'in_progress' },
+      { text: 'Ship', status: 'pending' },
+    ]);
+    const codex: Block = { type: 'todos', key: 'p', seq: 4, ...base, todos: [{ text: 'plan', status: 'pending' }] };
+    expect(latestTodos([...blocks, codex])).toEqual([{ text: 'plan', status: 'pending' }]);
+    expect(latestTodos([tool(1, 'Bash', {})])).toBeNull();
+  });
+
+  it('finds the last steer message, not other owner actions', () => {
+    const owner = (seq: number, action: string, text: string) =>
+      ({ type: 'owner', key: `o${seq}`, seq, ...base, action, text, by: 'owner' }) as Block;
+    expect(lastSteer([owner(1, 'steer', 'focus on SM-312'), owner(2, 'pause', 'paused')])?.text).toBe(
+      'focus on SM-312',
+    );
+    expect(lastSteer([owner(1, 'kill', 'killed 12')])).toBeNull();
   });
 });

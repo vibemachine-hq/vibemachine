@@ -4,14 +4,19 @@
  * vs limits, the process tree with Kill per row, background jobs, listening ports with Open preview, child containers
  * with Stop (link to Containers) and "Now" (last tool call, subagent calls). Data: `GET /runs/:id/monitor` every 5 s,
  * actions `POST /runs/:id/control` (audited `run.control`).
+ *
+ * Task 394: the meters mark the run's resource request (used / request / limit); background jobs, ports, child
+ * containers and the project's browser session are four small cards (2×2 where there is room); the agent's latest todo
+ * list (TodoWrite / Codex plan) sits in the monitor column; phones pin the last steer message under the control bar.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Node, Project, Run, RunControlAction, RunMonitor } from '@vibem/shared';
-import { ExternalLink, Pause, Play, Square, Trash2, X } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import type { BrowserSession, Node, Project, Run, RunControlAction, RunMonitor } from '@vibem/shared';
+import { Check, Circle, CircleDot, ExternalLink, Pause, Play, Square, Trash2, X } from 'lucide-react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { RunTranscript } from '../../transcript/Transcript.js';
+import { buildBlocks, type Block, type Todo } from '../../transcript/model.js';
+import { TranscriptView, useRunTranscript } from '../../transcript/Transcript.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, ResourceMeter } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
@@ -26,6 +31,39 @@ import {
 } from './model.js';
 
 export const monitorKey = (id: string) => ['runs', 'monitor', id] as const;
+
+/** The agent's latest todo list: Claude `TodoWrite` input or a Codex plan block (newest wins). */
+export function latestTodos(blocks: readonly Block[]): Todo[] | null {
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i]!;
+    if (b.type === 'todos') return b.todos;
+    if (b.type === 'tool' && b.name === 'TodoWrite') {
+      const raw = (b.input as { todos?: unknown } | null)?.todos;
+      if (!Array.isArray(raw)) continue;
+      return raw.flatMap((t: { content?: unknown; status?: unknown }) =>
+        typeof t?.content === 'string'
+          ? [
+              {
+                text: t.content,
+                status:
+                  t.status === 'completed' || t.status === 'in_progress' ? (t.status as Todo['status']) : 'pending',
+              },
+            ]
+          : [],
+      );
+    }
+  }
+  return null;
+}
+
+/** The newest steer message in the transcript (owner event `steer`). */
+export function lastSteer(blocks: readonly Block[]): Extract<Block, { type: 'owner' }> | null {
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i]!;
+    if (b.type === 'owner' && b.action === 'steer') return b;
+  }
+  return null;
+}
 
 /** Run control (`POST /runs/:id/control`): updates the run in the cache and refreshes the monitor. */
 function useControl(run: Run) {
@@ -53,6 +91,25 @@ export function RunLive({
   /** Stop gracefully · Kill (owned by the run page; task 382). */
   stop?: React.ReactNode;
 }) {
+  if (!LIVE_STATUSES.has(run.status)) {
+    return (
+      <Note>{`The run has ended (${run.status}). The Live view shows active runs only — see the transcript.`}</Note>
+    );
+  }
+  return <LiveBody key={run.id} run={run} project={project} steer={steer} stop={stop} />;
+}
+
+function LiveBody({
+  run,
+  project,
+  steer,
+  stop,
+}: {
+  run: Run;
+  project: Project;
+  steer: React.ReactNode;
+  stop: React.ReactNode;
+}) {
   const running = run.status === 'running';
   const monitor = useQuery({
     queryKey: monitorKey(run.id),
@@ -61,17 +118,29 @@ export function RunLive({
     refetchInterval: (q) => (q.state.error ? false : 5000),
     retry: false,
   });
-  if (!LIVE_STATUSES.has(run.status)) {
-    return (
-      <Note>{`The run has ended (${run.status}). The Live view shows active runs only — see the transcript.`}</Note>
-    );
-  }
+  const snap = useRunTranscript(run.id, true);
+  // `facts` is mutated in place; the snapshot object changes with every update.
+  const blocks = useMemo(() => buildBlocks(snap.items, snap.facts), [snap]);
+  const todos = latestTodos(blocks);
+  const steered = lastSteer(blocks);
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <ControlBar run={run} project={project} stop={stop} />
+      {steered ? (
+        <Card className="px-3 py-2 md:hidden">
+          <p className="font-mono text-[11px] text-tx3">{`${steered.by ?? 'owner'} · steer · ${ago(steered.at)}`}</p>
+          <p className="line-clamp-3 text-[13px] break-words">{steered.text}</p>
+        </Card>
+      ) : null}
       <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-w-0 flex-col gap-3 max-lg:order-2">
-          <RunTranscript key={run.id} runId={run.id} live boxed />
+          <TranscriptView
+            blocks={blocks}
+            live
+            boxed
+            loading={snap.loading}
+            error={snap.error ? errorMessage(snap.error) : null}
+          />
           {steer}
         </div>
         <div className="flex min-w-0 flex-col gap-3 max-lg:order-1" aria-label="Run monitor">
@@ -84,6 +153,7 @@ export function RunLive({
           ) : (
             <MonitorColumn run={run} project={project} m={monitor.data} />
           )}
+          {todos && todos.length ? <TodoCard todos={todos} /> : null}
         </div>
       </div>
     </div>
@@ -268,6 +338,10 @@ function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: Run
   const nodeRam = memLimit ? null : (node.data?.last_heartbeat?.ram?.total_mb ?? null);
   const memMax = memLimit ?? (nodeRam ? Math.round(nodeRam) : null);
   const background = m.processes.filter((p) => p.background);
+  // The placement request (task 394): a tick between used and limit, only when it is below the bar's maximum.
+  const req = run.resources?.requests;
+  const cpuTick = req && cpuMax && req.cpus * 100 < cpuMax ? ((req.cpus * 100) / cpuMax) * 100 : null;
+  const memTick = req && memMax && req.memory_mb < memMax ? (req.memory_mb / memMax) * 100 : null;
   return (
     <>
       {m.error ? <Note tone="red">{m.error}</Note> : null}
@@ -282,12 +356,16 @@ function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: Run
             label="CPU"
             pct={cpuMax ? (cpu / cpuMax) * 100 : null}
             value={`${Math.round(cpu)}%${lim.cpus ? ` / ${lim.cpus} CPU` : nodeCpus ? ` / ${nodeCpus} CPU (node)` : ''}`}
+            tick={cpuTick}
+            tickTitle={req ? `request ${req.cpus} CPU` : undefined}
           />
           <ResourceMeter
             label="RAM"
             tone="teal"
             pct={m.container?.memory_mb != null && memMax ? (m.container.memory_mb / memMax) * 100 : null}
             value={`${m.container?.memory_mb != null ? Math.round(m.container.memory_mb) : '–'} / ${memMax ?? '–'} MB${memLimit ? '' : memMax ? ' (node)' : ''}`}
+            tick={memTick}
+            tickTitle={req ? `request ${req.memory_mb} MB` : undefined}
           />
           <p className="text-[12px] text-tx3">
             {`${plural(m.processes.length, 'process', 'processes')}${m.container?.pids != null ? ` · ${m.container.pids} pids` : ''} · ${m.node_name}`}
@@ -295,55 +373,64 @@ function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: Run
         </div>
       </Card>
       <ProcessCard run={run} list={m.processes} unavailable={Boolean(m.error)} />
-      {background.length ? (
+      {/* Four small cards (task 394): 2×2 when the column is wide (phones, tablets, very wide screens). */}
+      <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2">
         <Card>
           <CardHeader title="Background jobs" right={<span className="font-mono">{background.length}</span>} />
-          <ul className="divide-y divide-bd">
-            {background.map((p) => (
-              <li key={p.pid} className="flex min-w-0 items-center gap-2 px-4 py-1.5 text-[12px]">
-                <span className="w-12 shrink-0 font-mono text-tx3">{p.pid}</span>
-                <span className="min-w-0 flex-1 truncate font-mono" title={p.cmd}>
-                  {p.cmd}
-                </span>
-                <span className="shrink-0 text-tx3">{elapsed(p.elapsed_s)}</span>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      ) : null}
-      <Card>
-        <CardHeader title="Ports" right={<span className="font-mono">{m.ports.length}</span>} />
-        {m.ports.length === 0 ? (
-          <p className="px-4 py-2.5 text-[12px] text-tx3">Nothing listening.</p>
-        ) : (
-          <ul className="divide-y divide-bd">
-            {m.ports.map((p) => {
-              const preview = m.previews.find((x) => x.port === p.port);
-              return (
-                <li key={`${p.address}:${p.port}`} className="flex min-w-0 items-center gap-2 px-4 py-1.5 text-[12px]">
-                  <span className="font-mono text-tx">{p.port}</span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-tx3">{`${p.address}${p.pid ? ` · pid ${p.pid}` : ''}`}</span>
-                  {preview ? (
-                    <a
-                      href={preview.path}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex shrink-0 items-center gap-1 font-semibold text-blue hover:underline max-md:h-11"
-                    >
-                      Open preview <ExternalLink size={12} aria-hidden="true" />
-                    </a>
-                  ) : (
-                    <span className="shrink-0 text-tx3" title="Not in the project's preview.ports">
-                      no preview
-                    </span>
-                  )}
+          {background.length === 0 ? (
+            <p className="px-4 py-2.5 text-[12px] text-tx3">None left running.</p>
+          ) : (
+            <ul className="divide-y divide-bd">
+              {background.map((p) => (
+                <li key={p.pid} className="flex min-w-0 items-center gap-2 px-4 py-1.5 text-[12px]">
+                  <span className="w-12 shrink-0 font-mono text-tx3">{p.pid}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono" title={p.cmd}>
+                    {p.cmd}
+                  </span>
+                  <span className="shrink-0 text-tx3">{elapsed(p.elapsed_s)}</span>
                 </li>
-              );
-            })}
-          </ul>
-        )}
-      </Card>
-      {m.children.length ? <ChildrenCard run={run} project={project} m={m} /> : null}
+              ))}
+            </ul>
+          )}
+        </Card>
+        <Card>
+          <CardHeader title="Ports" right={<span className="font-mono">{m.ports.length}</span>} />
+          {m.ports.length === 0 ? (
+            <p className="px-4 py-2.5 text-[12px] text-tx3">Nothing listening.</p>
+          ) : (
+            <ul className="divide-y divide-bd">
+              {m.ports.map((p) => {
+                const preview = m.previews.find((x) => x.port === p.port);
+                return (
+                  <li
+                    key={`${p.address}:${p.port}`}
+                    className="flex min-w-0 items-center gap-2 px-4 py-1.5 text-[12px]"
+                  >
+                    <span className="font-mono text-tx">{p.port}</span>
+                    <span className="min-w-0 flex-1 truncate font-mono text-tx3">{`${p.address}${p.pid ? ` · pid ${p.pid}` : ''}`}</span>
+                    {preview ? (
+                      <a
+                        href={preview.path}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex shrink-0 items-center gap-1 font-semibold text-blue hover:underline max-md:h-11"
+                      >
+                        Open preview <ExternalLink size={12} aria-hidden="true" />
+                      </a>
+                    ) : (
+                      <span className="shrink-0 text-tx3" title="Not in the project's preview.ports">
+                        no preview
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
+        <ChildrenCard run={run} project={project} m={m} />
+        <BrowserCard project={project} />
+      </div>
       <Card>
         <CardHeader title="Now" />
         <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1 px-4 py-2.5 text-[12px]">
@@ -461,6 +548,7 @@ function ChildrenCard({ run, project, m }: { run: Run; project: Project; m: RunM
         }
       />
       {control.error ? <p className="px-4 pt-2 text-[12px] text-red">{errorMessage(control.error)}</p> : null}
+      {m.children.length === 0 ? <p className="px-4 py-2.5 text-[12px] text-tx3">None started by this run.</p> : null}
       <ul className="divide-y divide-bd">
         {m.children.map((c) => {
           const running = c.state === 'running';
@@ -513,6 +601,88 @@ function ChildrenCard({ run, project, m }: { run: Run; project: Project; m: RunM
             : 'The exited child container and its logs are removed. The action is audited.'}
         </Dialog>
       ) : null}
+    </Card>
+  );
+}
+
+/** The project's built-in browser sessions (SPEC §14.1, task 165): view in the Workbench, close. */
+function BrowserCard({ project }: { project: Project }) {
+  const qc = useQueryClient();
+  const sessions = useQuery({
+    queryKey: ['browsers', 'project', project.id],
+    queryFn: async () =>
+      (await api.ops.listBrowsers({ query: { project_id: project.id, limit: 20 } as never })).items as BrowserSession[],
+    refetchInterval: 30_000,
+    retry: false,
+  });
+  const close = useMutation({
+    mutationFn: (id: string) => api.ops.closeBrowser({ params: { id } }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['browsers'] }),
+  });
+  const list = sessions.data ?? [];
+  return (
+    <Card>
+      <CardHeader title="Browser session" right={<span className="font-mono">{list.length}</span>} />
+      {sessions.error ? (
+        <p className="px-4 py-2.5 text-[12px] text-tx3">{`Unavailable: ${errorMessage(sessions.error)}`}</p>
+      ) : list.length === 0 ? (
+        <p className="px-4 py-2.5 text-[12px] text-tx3">{sessions.data ? 'No browser open.' : 'Loading…'}</p>
+      ) : (
+        <ul className="divide-y divide-bd">
+          {list.map((b) => (
+            <li key={b.id} className="flex min-w-0 items-center gap-2 px-4 py-1.5 text-[12px]">
+              <span className="min-w-0 flex-1 truncate font-mono" title={b.browser ?? undefined}>
+                {`${b.node_name} · ${b.memory_mb} MB${b.idle_minutes ? ` · idle ${b.idle_minutes} min` : ''}`}
+              </span>
+              <Link
+                to={`/projects/${encodeURIComponent(project.slug)}/workbench/browser`}
+                className="shrink-0 font-semibold text-blue hover:underline max-md:inline-flex max-md:h-11 max-md:items-center"
+              >
+                view
+              </Link>
+              <Button
+                square
+                label={`Close the browser on ${b.node_name}`}
+                title="Close"
+                disabled={close.isPending}
+                onClick={() => close.mutate(b.id)}
+              >
+                <X size={14} aria-hidden="true" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {close.error ? <p className="px-4 pb-2 text-[12px] text-red">{errorMessage(close.error)}</p> : null}
+    </Card>
+  );
+}
+
+const TODO_ICON = {
+  completed: <Check size={13} className="text-green" aria-hidden="true" />,
+  in_progress: <CircleDot size={13} className="text-blue" aria-hidden="true" />,
+  pending: <Circle size={13} className="text-tx3" aria-hidden="true" />,
+} as const;
+
+/** The agent's latest todo list (TodoWrite / Codex plan). */
+function TodoCard({ todos }: { todos: readonly Todo[] }) {
+  const done = todos.filter((t) => t.status === 'completed').length;
+  return (
+    <Card>
+      <CardHeader title="Agent's plan" right={<span className="font-mono">{`${done}/${todos.length}`}</span>} />
+      <ul aria-label="Agent todo list" className="flex flex-col gap-1 px-4 py-2.5 text-[12px]">
+        {todos.map((t, i) => (
+          <li key={`${i}-${t.text}`} className="flex min-w-0 items-start gap-2">
+            <span className="mt-0.5 shrink-0">{TODO_ICON[t.status]}</span>
+            <span className="sr-only">{`(${t.status.replace('_', ' ')})`}</span>
+            <span
+              className={`min-w-0 break-words ${t.status === 'completed' ? 'text-tx3 line-through' : t.status === 'in_progress' ? 'font-semibold' : 'text-tx2'}`}
+            >
+              {t.text}
+            </span>
+          </li>
+        ))}
+      </ul>
     </Card>
   );
 }
