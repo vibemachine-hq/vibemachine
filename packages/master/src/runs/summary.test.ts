@@ -111,6 +111,72 @@ describe('RunSummaries (task 54)', () => {
   });
 });
 
+describe('workshop chat summaries (task 440)', () => {
+  const chatRun = (commits: Run['commits']) =>
+    mkRun({ mode: 'chat', started_at: at, status: 'stopped', reason: 'stopped by owner', commits } as never);
+  const say = (run: Run, text: string) =>
+    mdb.repos.events.append({
+      type: 'run.input',
+      actor: 'owner',
+      project_id: projectId,
+      run_id: run.id,
+      data: { text },
+    });
+
+  it('summarises what was asked, answered and committed; product chats keep the generic summary', () => {
+    transcript = [
+      {
+        seq: 1,
+        at,
+        line: '{}',
+        events: [{ kind: 'result', ok: true, summary: 'Disabled 12 bloat packages over adb.' }],
+      },
+      {
+        seq: 2,
+        at,
+        line: '{}',
+        events: [{ kind: 'result', ok: true, summary: 'Ads off; the launcher still phones home.' }],
+      },
+    ];
+    const product = chatRun([]);
+    expect(summaries.afterRun(product).summary!.tags).toEqual([runTag(product.id), 'chat', 'generated']);
+
+    mdb.repos.projects.update(projectId, { kind: 'workshop' });
+    const chat = chatRun([
+      { repo: 'workspace', sha: 'c1', message: 'Workshop chat turn 1' },
+      { repo: 'workspace', sha: 'c2', message: 'Workshop chat turn 2' },
+    ]);
+    say(chat, 'Clean up the TCL TV');
+    say(chat, 'Also disable the launcher ads');
+    const { summary } = summaries.afterRun(chat);
+    expect(summary).toMatchObject({ kind: 'run_summary', source: 'system' });
+    expect(summary!.tags).toEqual([runTag(chat.id), 'chat', 'workshop', 'generated']);
+    expect(summary!.title).toMatch(/^chat \w{6}: Clean up the TCL TV$/);
+    expect(summary!.body).toBe(
+      [
+        `_Workshop chat ${chat.id}, stopped (stopped by owner); summary by VibeMachine._`,
+        '',
+        '### Asked',
+        '- Clean up the TCL TV',
+        '- Also disable the launcher ads',
+        '',
+        '### Done (answers)',
+        '- Disabled 12 bloat packages over adb.',
+        '',
+        '### Where it stopped (last answer)',
+        'Ads off; the launcher still phones home.',
+        '',
+        '### Commits',
+        `2 on \`vibem/chat-${chat.id}\``,
+        '- Workshop chat turn 1',
+        '- Workshop chat turn 2',
+      ].join('\n'),
+    );
+    // A chat that wrote its own summary keeps it.
+    expect(summaries.afterRun(chat).summary).toBeNull();
+  });
+});
+
 describe('runs record the tasks they take (task 301)', () => {
   it('a task the run starts joins run.task_ids; the generated summary lists it, links it and says source system', () => {
     const task = mdb.repos.tasks.create({ project_id: projectId, key: 'P-1', title: 'T', status: 'ready' } as never);

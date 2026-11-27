@@ -47,6 +47,11 @@ export interface ContextInput {
   /** Candidate memory (decisions, facts, notes), any order; relevance and order are decided here. */
   memory: readonly Memory[];
   lastSummary: Memory | null;
+  /**
+   * Workshop chats (task 440): the last few chat summaries (newest first) instead of `lastSummary`, so a visit months
+   * later starts with what happened before.
+   */
+  recentSummaries?: readonly Memory[];
   budgetTokens: number;
   stateCapTokens?: number;
 }
@@ -168,7 +173,14 @@ export function assembleContext(input: ContextInput): AssembledContext {
       .sort((a, b) => (a.answer?.at ?? '').localeCompare(b.answer?.at ?? '') || a.id.localeCompare(b.id))
       .map((i) => ({ id: i.id, line: answerLine(i) })),
   );
-  if (input.lastSummary?.body.trim()) {
+  const recent = (input.recentSummaries ?? []).filter((m) => m.body.trim());
+  if (recent.length) {
+    group(
+      'summary',
+      '## Earlier chats in this workshop (newest first; more: `vibem memory ls --kind run_summary`)',
+      recent.map((m) => ({ id: m.id, line: `#### ${m.title} (${m.created_at.slice(0, 10)})\n${m.body.trim()}` })),
+    );
+  } else if (input.lastSummary?.body.trim()) {
     const s = input.lastSummary;
     group('summary', `## Last ${input.run.mode} run summary`, [{ id: s.id, line: s.body.trim() }]);
   }

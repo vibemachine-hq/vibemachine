@@ -1702,7 +1702,10 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   after every answered turn the node runs `git add -A` + commit (subject `Workshop chat turn <n>`, body = changed
   paths, author VibeMachine, hooks off, the session's other repos excluded) **inside the run's container** — the
   worktree is the run's, so its git config/hooks/filters never run on the node — and post-run git pushes the chat
-  branch as usual. Chat summaries, sleep, attached repos and import follow in tasks 440–442 and 330.
+  branch as usual. **Chat summaries** (task 440): when a workshop chat ends without a summary of its own, VibeMachine
+  writes one from the DB and transcript (no model call): what the owner asked, the answers, where it stopped (the last
+  answer) and its commits — `run_summary` memory tagged `chat`, `workshop`; workshop chat prompts carry the last 3
+  ("Earlier chats in this workshop"). Sleep, attached repos and import follow in tasks 441, 442 and 330.
 
 ### 17.35 Parallel lanes within a project (owner 2026-11-26)
 Default: **one stream** per project (one dev run at a time). The **project controller may split work into lanes**

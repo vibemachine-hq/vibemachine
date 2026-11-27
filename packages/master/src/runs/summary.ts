@@ -64,6 +64,9 @@ export class RunSummaries {
     const output = this.lastOutput(run.id);
     const handoffs = this.enforceHandoffs(run, output);
     if (this.find(run)) return { summary: null, handoffs };
+    if (run.mode === 'chat' && this.opts.repos.projects.get(run.project_id)?.kind === 'workshop') {
+      return { summary: this.workshopChat(run), handoffs };
+    }
     const keys = run.task_ids.map((id) => this.opts.repos.tasks.get(id)?.key).filter(Boolean);
     const repos = [...new Set((run.commits ?? []).map((c) => c.repo))];
     const body = [
@@ -154,6 +157,58 @@ export class RunSummaries {
     );
   }
 
+  /**
+   * Workshop chats (SPEC §17.34, task 440): a summary for a visit months later — what the owner asked, what the agent
+   * answered (the last answer = where it stopped), what it committed. From the DB and transcript, no model call;
+   * workshop chat prompts carry the last few of them.
+   */
+  private workshopChat(run: Run): Memory {
+    const asked = this.opts.repos.events
+      .list({ project_id: run.project_id, type: 'run.input', run_id: run.id, limit: CHAT_MESSAGES })
+      .map((e) => (e.data as { text?: unknown }).text)
+      .filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+      .reverse();
+    const answers = this.lastResults(run.id);
+    const commits = run.commits ?? [];
+    const lines = [
+      `_Workshop chat ${run.id}, ${run.status}${run.reason ? ` (${run.reason})` : ''}; summary by VibeMachine._`,
+    ];
+    const section = (title: string, items: string[]) => {
+      if (items.length) lines.push('', `### ${title}`, ...items);
+    };
+    section(
+      'Asked',
+      asked.map((t) => `- ${oneLine(t, 300)}`),
+    );
+    section(
+      'Done (answers)',
+      answers.slice(0, -1).map((t) => `- ${oneLine(t, 400)}`),
+    );
+    section('Where it stopped (last answer)', answers.length ? [clip(answers.at(-1)!)] : []);
+    section(
+      'Commits',
+      commits.length
+        ? [
+            `${commits.length} on \`vibem/chat-${run.id}\``,
+            ...[...new Set(commits.map((c) => c.message ?? c.sha.slice(0, 10)))]
+              .slice(0, 10)
+              .map((m) => `- ${oneLine(m, 160)}`),
+          ]
+        : ['none'],
+    );
+    return this.opts.memory.create(
+      this.project(run),
+      {
+        kind: 'run_summary',
+        title: `chat ${run.id.slice(-6)}: ${asked[0] ? oneLine(asked[0], 80) : 'workshop chat'}`,
+        body: lines.join('\n'),
+        tags: [runTag(run.id), run.mode, 'workshop', 'generated'],
+        task_ids: run.task_ids,
+      },
+      SYSTEM,
+    );
+  }
+
   /** The run's last result texts (oldest first). */
   private lastResults(runId: string): string[] {
     const events = (this.opts.transcriptTail?.(runId, 400) ?? []).flatMap((e) => e.events);
@@ -220,6 +275,8 @@ export class RunSummaries {
 const REFRESH_MESSAGES = 6;
 const REFRESH_ANSWERS = 3;
 const REFRESH_ITEMS = 15;
+/** Owner messages a workshop chat summary lists. */
+const CHAT_MESSAGES = 10;
 const TASK_ORDER: readonly string[] = ['in_progress', 'blocked', 'review', 'ready'];
 
 function oneLine(text: string, max: number): string {

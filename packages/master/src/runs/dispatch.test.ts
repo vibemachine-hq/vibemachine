@@ -614,8 +614,19 @@ describe('interactive sessions (task 360)', () => {
     expect(sent.at(-1)!.run.interactive).toBeUndefined();
     // Workshop chats auto-commit after every turn (task 439); its other runs do not.
     mdb.repos.projects.update(project.id, { kind: 'workshop' });
+    // …and start with the earlier chats' summaries (task 440).
+    mdb.repos.memory.create({
+      project_id: project.id,
+      kind: 'run_summary',
+      title: 'chat X1Y2Z3: Root the tablet',
+      body: 'Bootloader stays locked.',
+      tags: ['run:01m8old', 'chat', 'workshop', 'generated'],
+      source: 'system',
+    } as never);
     await dispatcher.start(mkRun({ mode: 'chat' } as never), { message: 'Clean up the TV' });
     expect(sent.at(-1)!.run.autocommit).toBe(true);
+    expect(sent.at(-1)!.run.prompt).toContain('## Earlier chats in this workshop');
+    expect(sent.at(-1)!.run.prompt).toContain('Bootloader stays locked.');
     await dispatcher.start(mkRun());
     expect(sent.at(-1)!.run.autocommit).toBeUndefined();
     mdb.repos.projects.update(project.id, { kind: 'product' });

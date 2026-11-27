@@ -82,6 +82,28 @@ describe('assembleContext (task 46)', () => {
     expect(b.prompt).toBe(a.prompt);
   });
 
+  it('workshop chats get the earlier chats summaries instead of the last run summary (task 440)', () => {
+    const ctx = assembleContext(
+      input({
+        run: { id: 'RUN1', mode: 'chat' },
+        task: null,
+        answers: [],
+        recentSummaries: [
+          mem(8, { kind: 'run_summary', title: 'chat AAAAAA: Clean up the TV', body: 'Ads off.' }),
+          mem(7, { kind: 'run_summary', title: 'chat BBBBBB: Root it', body: 'Bootloader locked.' }),
+        ],
+      }),
+    );
+    const summary = ctx.sections.find((x) => x.name === 'summary')!;
+    expect(summary.ids).toEqual([id(108), id(107)]);
+    expect(ctx.prompt).toContain(
+      '## Earlier chats in this workshop (newest first; more: `vibem memory ls --kind run_summary`)\n' +
+        '#### chat AAAAAA: Clean up the TV (2026-11-26)\nAds off.\n' +
+        '#### chat BBBBBB: Root it (2026-11-26)\nBootloader locked.',
+    );
+    expect(ctx.prompt).not.toContain('Previous dev run added the cart model.');
+  });
+
   it('lists only open assumptions; answered ones are left to the owner answers (task 313)', () => {
     const a = assembleContext(
       input({

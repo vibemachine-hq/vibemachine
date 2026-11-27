@@ -642,11 +642,22 @@ export class NodeRunDispatcher implements RunDispatcher {
       lastSummary:
         memory.find((m) => m.kind === 'run_summary' && m.tags.includes(run.mode) && !m.tags.includes(runTag(run.id))) ??
         null,
+      // Workshop chats start with the last few chats' summaries (task 440).
+      ...(run.mode === 'chat' && project.kind === 'workshop'
+        ? {
+            recentSummaries: memory
+              .filter((m) => m.kind === 'run_summary' && m.tags.includes('chat') && !m.tags.includes(runTag(run.id)))
+              .slice(0, WORKSHOP_CHAT_SUMMARIES),
+          }
+        : {}),
       budgetTokens: budget,
     });
     return { ...assembled, task };
   }
 }
+
+/** Earlier chat summaries a workshop chat's prompt carries (task 440). */
+const WORKSHOP_CHAT_SUMMARIES = 3;
 
 function parseUrl(remote: string): URL | null {
   if (!/^https?:\/\//.test(remote)) return null;
