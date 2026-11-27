@@ -57,6 +57,16 @@ describe('ClaudeCodeAdapter.command', () => {
       allowedTools: ['mcp__s__a', 'mcp__s__b'],
     });
     expect(allowed.argv.slice(-3)).toEqual(['--strict-mcp-config', '--allowedTools', 'mcp__s__a,mcp__s__b']);
+    // Skills arrive as a session-only plugin (task 145).
+    const skills = adapter.command({
+      runId: 'R1',
+      prompt: 'p',
+      model: 'opus',
+      effort: 'low',
+      cwd: '/ws',
+      pluginDirs: ['/tmp/vibem-skills/vibem'],
+    });
+    expect(skills.argv.slice(-3)).toEqual(['--strict-mcp-config', '--plugin-dir', '/tmp/vibem-skills/vibem']);
     expect(cmd.stdin!.endsWith('\n')).toBe(true);
     expect(JSON.parse(cmd.stdin!)).toEqual({
       type: 'user',

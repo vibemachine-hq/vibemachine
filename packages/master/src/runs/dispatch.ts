@@ -15,7 +15,7 @@ import {
   type Repo,
   type Task,
 } from '@vibem/shared';
-import type { GitProvider, RunControlAction, RunControlState } from '@vibem/shared';
+import type { GitProvider, RunControlAction, RunControlState, RunSkill } from '@vibem/shared';
 import { HttpError } from '../errors.js';
 import type { TokenService } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
@@ -29,6 +29,7 @@ import { runTag } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
 import { sessionMcpEnv } from '../mcp/catalog.js';
 import { nodeInstallable, usableWithGit } from '../mcp/service.js';
+import type { SkillService } from '../skills/service.js';
 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
@@ -56,6 +57,8 @@ export interface NodeRunDispatcherOptions {
   git?: Pick<GitProvider, 'capabilities' | 'issueScopedToken' | 'revokeScopedTokens'> & { readonly name?: string };
   /** Pins the SSH host keys of the run's SSH remotes before the node connects (task 323). */
   knownHosts?: { ensure(remotes: readonly string[]): Promise<void> };
+  /** Skills of the run's mode (task 145): delivered by the node to the provider CLI. */
+  skills?: Pick<SkillService, 'forRun'>;
   log?: (msg: string, data?: Record<string, unknown>) => void;
   now?: () => number;
 }
@@ -516,9 +519,18 @@ export class NodeRunDispatcher implements RunDispatcher {
           tool_allowlist: [...e.tool_allowlist],
         })),
       ),
+      // Skills of the mode (task 145): project > global > built-in; unknown names are skipped.
+      ...((skills) => (skills.length ? { skills } : {}))(this.runSkills(project, run.mode)),
       repos: projectRepos.map(runStartRepo),
     };
     return { payload, context };
+  }
+
+  private runSkills(project: Project, mode: Run['mode']): RunSkill[] {
+    if (!this.opts.skills) return [];
+    const { skills, missing } = this.opts.skills.forRun(project, mode);
+    if (missing.length) this.opts.log?.(`skills not found for ${mode} runs of ${project.slug}: ${missing.join(', ')}`);
+    return skills;
   }
 
   /**

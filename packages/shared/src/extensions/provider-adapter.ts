@@ -34,6 +34,8 @@ export interface AgentRunSpec {
   mcpConfigPath?: string;
   /** Claude: `mcp__<server>__<tool>` of MCP servers with a tool allowlist (`--allowedTools`). */
   allowedTools?: readonly string[];
+  /** Claude: session-only plugin directories (`--plugin-dir`; the run's skills, task 145). */
+  pluginDirs?: readonly string[];
   /** Codex: `-c key=value` config overrides (the run's `mcp_servers.<name>={…}`, task 292). */
   configOverrides?: readonly string[];
   /** Extra environment for the CLI (never secrets in logs). */

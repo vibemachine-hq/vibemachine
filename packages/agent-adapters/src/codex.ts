@@ -38,7 +38,7 @@ export class CodexAdapter implements ProviderAdapter {
     structuredOutput: true,
     usage: true,
     mcp: true,
-    skills: false,
+    skills: true, // $HOME/.agents/skills (verified with codex 0.172 `debug prompt-input`, task 145)
     effortLevels: CODEX_EFFORT_LEVELS,
   };
   private readonly bin: string;

@@ -39,7 +39,7 @@ function taskStatusAction(from: string, to: unknown): TaskAction | undefined {
   }
 }
 
-type Repos = Pick<Repositories, 'history' | 'tasks' | 'projects' | 'milestones' | 'config'>;
+type Repos = Pick<Repositories, 'history' | 'tasks' | 'projects' | 'milestones' | 'config' | 'skills'>;
 
 export interface HistoryServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Repos };
@@ -75,6 +75,7 @@ const RESTORED: Record<HistoryEntity, readonly string[]> = {
   // A milestone's status is derived from its tasks and acceptance check (task 21): never restored.
   milestone: ['title', 'acceptance', 'order'],
   config: ['data'],
+  skill: ['description', 'content', 'files'],
 };
 const BOOKKEEPING = new Set(['version', 'updated_at']);
 
@@ -119,6 +120,11 @@ export class HistoryService {
         if (ref !== 'global') throw HttpError.notFound('config history id is "global"');
         found = { id: 'global', project_id: null };
         break;
+      case 'skill': {
+        const s = this.repos.skills.get(ref);
+        found = s ? { id: s.id, project_id: s.project_id } : undefined;
+        break;
+      }
     }
     if (!found) {
       const last = this.repos.history.list(entity, ref, 1)[0];
@@ -181,6 +187,8 @@ export class HistoryService {
         return this.repos.milestones.get(id);
       case 'config':
         return this.repos.config.get();
+      case 'skill':
+        return this.repos.skills.get(id);
     }
   }
 
@@ -257,6 +265,20 @@ export class HistoryService {
           data: { reverted: true },
         });
         if (ev) this.repos.history.linkEvent('config', 'global', ev.seq);
+        return;
+      }
+      case 'skill': {
+        const skill = this.repos.skills.get(id);
+        if (!skill) throw new HttpError(409, 'conflict', 'the skill was deleted; it cannot be reverted');
+        this.repos.skills.update(id, values);
+        const ev = events?.publish({
+          type: 'skill.updated',
+          ...(skill.project_id ? { project_id: skill.project_id } : {}),
+          actor: who.actor,
+          summary: `skill ${skill.name} ${why}`,
+          data: { id, name: skill.name, reverted: true },
+        });
+        if (ev) this.repos.history.linkEvent('skill', id, ev.seq);
         return;
       }
     }

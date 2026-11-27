@@ -60,8 +60,12 @@ type InputBody<R> = R extends { body: infer B extends z.ZodType }
     : { body: z.input<B> }
   : { body?: never };
 
-/** What a caller passes for route `R`: path params, query and body, typed from the route's schemas. */
-export type RouteInput<R> = RouteParamsInput<R> & InputQuery<R> & InputBody<R>;
+/**
+ * What a caller passes for route `R`: path params, query and body, typed from the route's schemas. Distributive over
+ * `R`, so a union of routes (a generic operation id's constraint) gives one intersection per route instead of the
+ * cross product of their params, queries and bodies (TS2590 "union type too complex" once the registry grew).
+ */
+export type RouteInput<R> = R extends unknown ? RouteParamsInput<R> & InputQuery<R> & InputBody<R> : never;
 
 /** Parsed success response of route `R`. */
 export type RouteOutput<R> = R extends { response: infer S extends z.ZodType } ? z.output<S> : never;

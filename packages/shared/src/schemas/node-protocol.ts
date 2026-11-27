@@ -24,6 +24,7 @@ import { FilesRequest } from './files.js';
 import { Node, NodeHeartbeat } from './node.js';
 import { named } from './registry.js';
 import { RunControlAction } from './run.js';
+import { RunSkill } from './skill.js';
 
 /** Heartbeat interval the master asks for (SPEC §3.3: every 10 s). */
 export const NODE_HEARTBEAT_INTERVAL_MS = 10_000;
@@ -576,6 +577,12 @@ export const NodeRunStartMessage = z.object({
      * Older masters send none (the run gets no MCP servers).
      */
     mcp_servers: z.array(RunMcpServer).max(100).optional(),
+    /**
+     * Skills of the run (protocol 18, task 145): its mode's effective `skills.<mode>` (project > global > built-in).
+     * The node writes them into the session: Claude gets a session-only plugin (`--plugin-dir`), Codex
+     * `$HOME/.agents/skills/<name>/`. Older masters send none.
+     */
+    skills: z.array(RunSkill).max(100).optional(),
     /**
      * Worktree context providers (task 164, SPEC §17.17): after checkout the node appends a repo map and `git grep`
      * hits for `terms` to `prompt`, each within its token budget (0 = off). Older masters send none.

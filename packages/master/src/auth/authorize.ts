@@ -18,7 +18,7 @@ export interface RequestParts {
 }
 
 type TargetRepos = Pick<Repositories, 'projects' | 'tasks' | 'runs' | 'memory' | 'inbox'> &
-  Partial<Pick<Repositories, 'jobs' | 'artifacts' | 'environments'>>;
+  Partial<Pick<Repositories, 'jobs' | 'artifacts' | 'environments' | 'skills'>>;
 
 const str = (o: unknown, key: string): string | undefined => {
   const v = o && typeof o === 'object' ? (o as Record<string, unknown>)[key] : undefined;
@@ -31,7 +31,7 @@ const ofProject = (id: string | null | undefined): AccessTarget =>
 /**
  * Resolves the project a request targets from its path (`/projects/:id…`, `/tasks/:id…`, `/runs/:id…`,
  * `/memory/:id`, `/inbox/:id…`, `/jobs/:id…`, `/artifacts/:id…`, `/environments/:id…`,
- * `/deployments/:id`), else from `?project=` or a body `project_id`/`project`.
+ * `/deployments/:id`, project `/skills/:id`), else from `?project=` or a body `project_id`/`project`.
  */
 export function resolveTarget(route: Pick<RouteDef, 'path'>, parts: RequestParts, repos: TargetRepos): AccessTarget {
   const id = str(parts.params, 'id');
@@ -56,6 +56,16 @@ export function resolveTarget(route: Pick<RouteDef, 'path'>, parts: RequestParts
         return ofProject(repos.environments?.get(id)?.project_id);
       case 'deployments':
         return ofProject(repos.environments?.deployment(id)?.project_id);
+      case 'skills': {
+        // Built-in and global skills belong to no project: readable by every controller; the service decides writes.
+        if (id.startsWith('builtin:')) return { kind: 'none' };
+        const skill = repos.skills?.get(id);
+        return skill
+          ? skill.project_id
+            ? { kind: 'project', id: skill.project_id }
+            : { kind: 'none' }
+          : ofProject(undefined);
+      }
     }
   }
   const ref = str(parts.query, 'project') ?? str(parts.body, 'project_id') ?? str(parts.body, 'project');

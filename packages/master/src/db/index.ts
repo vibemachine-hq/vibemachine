@@ -1,4 +1,5 @@
 import { automationRepository } from './repositories/automations.js';
+import { skillRepository } from './repositories/skills.js';
 import { environmentRepository } from './repositories/environments.js';
 import { openDatabase, type DatabaseHandle, type OpenDatabaseOptions } from './database.js';
 import { createIdGenerator, type IdGenerator } from './ids.js';
@@ -81,6 +82,7 @@ export function createRepositories(base: RepoContext) {
     mcpChecks: mcpCheckRepository(ctx),
     automations: automationRepository(ctx),
     environments: environmentRepository(ctx),
+    skills: skillRepository(ctx),
     owner: ownerRepository(ctx),
     sessions: sessionRepository(ctx),
     idempotency: idempotencyRepository(ctx),

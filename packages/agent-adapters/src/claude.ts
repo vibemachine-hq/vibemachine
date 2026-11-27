@@ -63,6 +63,8 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       ...(spec.mcpConfigPath ? ['--mcp-config', spec.mcpConfigPath] : []),
       '--strict-mcp-config',
       ...(spec.allowedTools?.length ? ['--allowedTools', spec.allowedTools.join(',')] : []),
+      // The run's skills as a session-only plugin (task 145): nothing is written into the account dir or the repo.
+      ...(spec.pluginDirs ?? []).flatMap((dir) => ['--plugin-dir', dir]),
       ...(spec.resumeSessionId ? ['--resume', spec.resumeSessionId] : []),
     ];
     const message = { type: 'user', message: { role: 'user', content: spec.prompt } };

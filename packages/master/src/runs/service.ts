@@ -72,6 +72,8 @@ export interface RunServiceOptions {
   dispatcher?: RunDispatcher;
   /** MCP servers a run of the project/mode/provider gets (stamped on the run; task 156). */
   mcpStamps?: (project: Project, mode: Run['mode'], provider: Provider) => RunMcpStamp[];
+  /** Skills a run of the project/mode gets as `name@hash` (stamped on the run; task 145). */
+  skillStamps?: (project: Project, mode: Run['mode']) => string[];
   /** Mode choice of SPEC §6.2 (task 47) for starts without a mode; without it they run `dev`. */
   selectMode?: (project: Project, config: Config) => ModeChoice;
   /** Fallback beyond `on_limit: fallback` (task 50, LimitPolicy.fallbackAllowed). */
@@ -272,7 +274,7 @@ export class RunService {
           config_hash: stampHash(config),
           model_reason: profile.reason,
           mcp: this.opts.mcpStamps?.(project, runMode, profile.provider) ?? [],
-          skills: [],
+          skills: this.opts.skillStamps?.(project, runMode) ?? [],
         },
       }) as Run;
       this.opts.events?.publish({

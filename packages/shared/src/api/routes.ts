@@ -38,6 +38,7 @@ import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
 import { BrowserOpenRequest, BrowserSession } from '../schemas/browser.js';
 import { Automation, AutomationCreate, AutomationExecution, AutomationPatch } from '../schemas/automation.js';
 import { Deployment, Environment, EnvironmentCreate, EnvironmentPatch } from '../schemas/environment.js';
+import { ProjectSkill, Skill, SkillCreate, SkillPatch } from '../schemas/skill.js';
 import {
   HistoryDiff,
   HistoryDiffQuery,
@@ -170,6 +171,10 @@ const MilestoneParams = z.object({
 });
 const TaskParams = z.object({ id: described(NonEmptyString, 'Task ULID or key') });
 const IdParams = z.object({ id: Ulid });
+/** A custom skill's ULID or `builtin:<name>`. */
+const SkillIdParams = z.object({
+  id: z.string().regex(/^(builtin:[a-z0-9-]{1,64}|[0-9A-HJKMNP-TV-Z]{26})$/, 'expected a skill id'),
+});
 const ProjectPromptParams = z.object({ id: described(NonEmptyString, 'Project ULID or slug'), name: PromptName });
 const PromptParams = z.object({ name: PromptName });
 const SecretParams = z.object({ name: SecretName });
@@ -1582,6 +1587,69 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: z.object({ id: Ulid }),
     response: Deployment,
+  },
+  listSkills: {
+    method: 'GET',
+    path: '/skills',
+    summary:
+      'Skills library (SPEC §13.2, task 145): built-ins, global skills and project skills (`?project=` adds one ' +
+      "project's own; confined tokens see their project's)",
+    tags: ['skills'],
+    scopes: [O, C],
+    query: listQuery({ name: 'string', scope: 'enum' }, { project: NonEmptyString.optional() }),
+    response: listOf(Skill),
+  },
+  getSkill: {
+    method: 'GET',
+    path: '/skills/:id',
+    summary: 'One skill with its SKILL.md and files (built-ins: `builtin:<name>`)',
+    tags: ['skills'],
+    scopes: [O, C],
+    params: SkillIdParams,
+    response: Skill,
+  },
+  createSkill: {
+    method: 'POST',
+    path: '/skills',
+    summary:
+      'Add a custom skill (global, or a project with `project`); its frontmatter name may be a built-in to override ' +
+      'it in that scope. 409 `exists` when the scope has the name already. Global skills: owner and global controller',
+    tags: ['skills'],
+    scopes: [O, C],
+    body: SkillCreate,
+    response: Skill,
+    status: 201,
+  },
+  patchSkill: {
+    method: 'PATCH',
+    path: '/skills/:id',
+    summary: 'Change a custom skill (If-Match; a new version in its history). Built-ins are read-only',
+    tags: ['skills'],
+    scopes: [O, C],
+    params: SkillIdParams,
+    body: SkillPatch,
+    response: Skill,
+  },
+  deleteSkill: {
+    method: 'DELETE',
+    path: '/skills/:id',
+    summary: 'Remove a custom skill (an overridden built-in applies again)',
+    tags: ['skills'],
+    scopes: [O, C],
+    params: SkillIdParams,
+    response: OkResponse,
+  },
+  listProjectSkills: {
+    method: 'GET',
+    path: '/projects/:id/skills',
+    summary:
+      'The skills a project resolves (project > global > built-in) with the session modes enabling them ' +
+      '(config `skills.<mode>`) and their estimated context cost',
+    tags: ['skills'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: listQuery({ name: 'string', scope: 'enum' }),
+    response: listOf(ProjectSkill),
   },
   checkMcp: {
     method: 'POST',

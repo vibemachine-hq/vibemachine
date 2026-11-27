@@ -38,6 +38,7 @@ const VALUES = [
   '--settings',
   '--setting-sources',
   '--add-dir',
+  '--plugin-dir',
   '--agents',
   '--max-budget-usd',
   '--json-schema',

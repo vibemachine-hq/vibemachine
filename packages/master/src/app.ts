@@ -82,6 +82,8 @@ import { AutomationService, automationFailureItems, failureCount } from './autom
 import { AUTOMATION_SCRIPT_JOB, AutomationScripts, type ScriptJobParams } from './automations/scripts.js';
 import { DEPLOY_GATE, DEPLOYMENT_JOB, DeploymentService } from './environments/service.js';
 import { registerEnvironmentRoutes } from './api/environments.js';
+import { registerSkillRoutes } from './api/skills.js';
+import { SkillService } from './skills/service.js';
 import { registerTokenRoutes } from './api/tokens.js';
 import { AuthService, BrowserGuard, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase } from './db/index.js';
@@ -574,6 +576,8 @@ export async function buildApp({
   app.decorate('transcripts', transcriptService);
   // Built-in MCP servers of the run image (SPEC §13): inserted when missing, owner edits kept.
   if (db) seedMcpCatalog(db.repos);
+  // Skills library (SPEC §13.2, task 145): stamped on runs, delivered through run.start.
+  const skillService = db ? new SkillService({ repos: db.repos, ...(bus ? { events: bus } : {}) }) : undefined;
   const mcpService = db
     ? new McpService({
         repos: db.repos,
@@ -704,6 +708,9 @@ export async function buildApp({
         ...(accountService ? { accounts: accountService } : {}),
         ...(bus ? { events: bus } : {}),
         ...(nodeService ? { connectedNodes: () => nodeService.connectedNodes() } : {}),
+        ...(skillService
+          ? { skillStamps: (project: Project, mode: Run['mode']) => skillService.forRun(project, mode).stamps }
+          : {}),
         ...(mcpService
           ? {
               mcpStamps: (project: Project, mode: Run['mode'], provider: Provider) =>
@@ -786,6 +793,7 @@ export async function buildApp({
           redactor,
           now,
           git: gitProvider,
+          ...(skillService ? { skills: skillService } : {}),
           // A resumed interactive session continues its transcript (task 360).
           ...(transcriptService ? { transcriptSeq: (runId: string) => transcriptService.lastSeq(runId) } : {}),
           log: (msg, data) => app.log.warn(data ?? {}, msg),
@@ -1228,6 +1236,7 @@ export async function buildApp({
         });
         automationsRef = automations;
         registerAutomationRoutes(api, { repos: db.repos }, automations);
+        if (skillService) registerSkillRoutes(api, { repos: db.repos }, skillService);
         outbox?.register(automations.consumer());
         const history = new HistoryService({ db, tasks: taskService, ...(bus ? { events: bus } : {}) });
         registerHistoryRoutes(api, { repos: db.repos }, history, taskService);

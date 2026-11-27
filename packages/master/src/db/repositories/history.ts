@@ -4,7 +4,7 @@ import { entityHistory } from '../schema.js';
 import type { RepoContext } from './context.js';
 
 /** Entities with history (SPEC §17.18); more join as their APIs land (prompts, skills, MCP, automations, …). */
-export type HistoryEntity = 'task' | 'project' | 'milestone' | 'config';
+export type HistoryEntity = 'task' | 'project' | 'milestone' | 'config' | 'skill';
 export type HistoryOp = 'create' | 'update' | 'delete';
 
 export interface HistoryRecord {

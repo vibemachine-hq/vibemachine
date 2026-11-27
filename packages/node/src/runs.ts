@@ -29,6 +29,7 @@ import { dirname, join } from 'node:path';
 import type { BrowserAttachment } from './browsers.js';
 import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
 import type { RunControl } from './docker/run-control.js';
+import { skillDelivery } from './skills.js';
 import type { WorktreeContext, WorktreeContextSection } from './context.js';
 import type { GitCredentials, PreparedWorkspace, PrepareInput, SshCredentials, WorkspaceRepo } from './workspace.js';
 
@@ -727,6 +728,8 @@ export class RunExecutor {
         this.opts.log?.(`run ${run.id}: MCP server ${skipped.name} skipped: ${skipped.reason}`);
       }
       const withMcp = mcp && mcp.servers.length > 0 ? mcp : null;
+      // Skills of the run (task 145): files in the container, a session plugin for Claude.
+      const skills = skillDelivery(run.provider, run.skills);
       const command = adapter.command({
         runId: run.id,
         prompt,
@@ -738,8 +741,10 @@ export class RunExecutor {
         ...(withMcp?.format === 'json' ? { mcpConfigPath: RUN_MCP_CONFIG_PATH } : {}),
         ...(withMcp?.allowed_tools.length ? { allowedTools: withMcp.allowed_tools } : {}),
         ...(withMcp?.overrides.length ? { configOverrides: withMcp.overrides } : {}),
+        ...(skills.pluginDirs.length ? { pluginDirs: skills.pluginDirs } : {}),
       });
       const files = {
+        ...skills.files,
         ...command.files,
         ...(withMcp?.format === 'json' ? { [RUN_MCP_CONFIG_PATH]: withMcp.content } : {}),
       };
@@ -758,7 +763,7 @@ export class RunExecutor {
         ...splitSecretEnv(
           { ...ws.env, ...session.env, VIBEM_API: this.opts.masterUrl },
           { ...visibleSecrets, ...withMcp?.env },
-          { ...plan.env, ...command.env },
+          { ...plan.env, ...skills.env, ...command.env },
         ),
         cwd: ws.dir,
         ...(command.stdin !== undefined ? { stdin: command.stdin } : {}),

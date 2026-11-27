@@ -218,6 +218,13 @@
       "when": 1795773368399,
       "tag": "0030_environments",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1795777600867,
+      "tag": "0031_skills",
+      "breakpoints": true
     }
   ]
 }

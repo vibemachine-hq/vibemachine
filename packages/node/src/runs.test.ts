@@ -279,6 +279,43 @@ describe('RunExecutor', () => {
     expect(spec.argv).not.toContain('--mcp-config');
   });
 
+  it('skills (task 145): Claude gets a session plugin via --plugin-dir, Codex $HOME/.agents/skills; no account dir', async () => {
+    const skills = [
+      {
+        name: 'ui-testing',
+        content: '---\nname: ui-testing\ndescription: d\n---\nbody',
+        files: { 'scripts/shot.sh': 'echo', '../escape': 'x' },
+      },
+    ];
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.start(run({ provider: 'claude', model: 'claude-haiku-5-5', skills }));
+    await until(() => exitReport() !== undefined);
+    const claude = runtime.started[0]!;
+    expect(claude.argv).toEqual(expect.arrayContaining(['--plugin-dir', '/tmp/vibem-skills/vibem']));
+    expect(Object.keys(claude.files ?? {}).sort()).toEqual([
+      '/tmp/vibem-skills/vibem/.claude-plugin/plugin.json',
+      '/tmp/vibem-skills/vibem/skills/ui-testing/SKILL.md',
+      '/tmp/vibem-skills/vibem/skills/ui-testing/scripts/shot.sh',
+    ]);
+    expect(JSON.parse(claude.files!['/tmp/vibem-skills/vibem/.claude-plugin/plugin.json']!).name).toBe('vibem');
+    expect(claude.files!['/tmp/vibem-skills/vibem/skills/ui-testing/SKILL.md']).toContain('name: ui-testing');
+  });
+
+  it('skills (task 145): Codex reads them from $HOME/.agents/skills with HOME set to the run home', async () => {
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.start(
+      run({
+        skills: [{ name: 'vibem-protocol', content: '---\nname: vibem-protocol\ndescription: d\n---\n', files: {} }],
+      }),
+    );
+    await until(() => exitReport() !== undefined);
+    const codex = runtime.started[0]!;
+    expect(Object.keys(codex.files ?? {})).toEqual(['/home/vibem/.agents/skills/vibem-protocol/SKILL.md']);
+    expect(codex.env?.HOME).toBe('/home/vibem');
+    expect(codex.argv).not.toContain('--plugin-dir');
+    expect(JSON.stringify(Object.keys(codex.files ?? {}))).not.toMatch(/vibem\/account|CODEX_HOME/);
+  });
+
   it('attaches the project’s open browser session (task 358): CDP env, secret header, Playwright MCP over CDP', async () => {
     const released: string[] = [];
     const asked: string[] = [];

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { WORK_MODES, type RUN_MODES } from '../schemas/common.js';
 import { PROVIDERS } from '../schemas/common.js';
+import { SKILL_NAME } from '../schemas/skill.js';
 import { isValidTimeZone } from './schedule.js';
 
 /**
@@ -271,6 +272,11 @@ function build() {
     }),
     /** MCP catalog names enabled per session mode (controller/chat sessions too, task 350). */
     mcp: byRunMode(z.array(z.string().min(1))),
+    /**
+     * Skills enabled per session mode (SPEC §13.2, task 145): names of built-in or custom skills; a custom skill named
+     * like a built-in replaces it (project > global > built-in). Unknown names are skipped.
+     */
+    skills: byRunMode(z.array(z.string().regex(SKILL_NAME, 'expected a skill name such as ui-testing')).max(100)),
     /**
      * The built-in `vibem` MCP server (SPEC §13.1, task 350): per session mode the tool groups (`tasks`, `inbox`, …)
      * and/or tool names it offers (`VIBEM_MCP_TOOLS`); `[]` = every tool the session's token may call. Whether a mode
@@ -593,6 +599,14 @@ export const DEFAULT_CONFIG: Config = {
     merge: [],
     controller: ['vibem'],
     chat: ['vibem'],
+  },
+  // Built-in skills per mode (task 145; the controller and run skills of task 146 join these lists).
+  skills: {
+    dev: ['vibem-protocol'],
+    test: ['vibem-protocol'],
+    merge: ['vibem-protocol'],
+    controller: [],
+    chat: [],
   },
   // Lean defaults instead of all ~160 tools (task 350); controllers also see config, runs and prompts (decision 61).
   vibem_mcp: {

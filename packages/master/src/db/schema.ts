@@ -826,3 +826,23 @@ export const mcpChecks = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.name, t.node_id] })],
 );
+
+/**
+ * SPEC §13.2 custom skills (task 145): global (null project) or per project; built-ins live in code. One name per
+ * scope (the global uniqueness is enforced by the service: SQLite treats NULLs as distinct).
+ */
+export const skills = sqliteTable(
+  'skills',
+  {
+    id: text('id').primaryKey(),
+    version: ver(),
+    project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull(),
+    content: text('content').notNull(),
+    files: json<Record<string, string>>('files').notNull(),
+    created_at: text('created_at').notNull(),
+    updated_at: text('updated_at').notNull(),
+  },
+  (t) => [uniqueIndex('skills_project_name_uq').on(t.project_id, t.name)],
+);

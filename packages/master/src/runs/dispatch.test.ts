@@ -8,6 +8,7 @@ import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { FakeGitProvider } from '../git/index.js';
 import { seedMcpCatalog } from '../mcp/catalog.js';
+import { SkillService } from '../skills/service.js';
 import { NodeRunDispatcher } from './dispatch.js';
 import { RunService } from './service.js';
 
@@ -193,6 +194,27 @@ describe('NodeRunDispatcher', () => {
     mdb.repos.projects.update(project.id, { config_overrides: { mcp: { dev: [] } } } as never);
     await dispatcher.start(mkRun());
     expect(sent[2]!.run.mcp_servers).toBeUndefined();
+  });
+
+  it("skills: the mode's effective skills travel in run.start (task 145)", async () => {
+    const withSkills = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: {
+        startRun: (node, run) => (sent.push({ node, run }), Promise.resolve()),
+        stopRun: () => Promise.resolve(true),
+      },
+      runs,
+      tokens,
+      events,
+      redactor,
+      skills: new SkillService({ repos: mdb.repos }),
+    });
+    await withSkills.start(mkRun());
+    expect(sent[0]!.run.skills?.map((s) => s.name)).toEqual(['vibem-protocol']);
+    expect(sent[0]!.run.skills?.[0]!.content).toMatch(/^---\nname: vibem-protocol/);
+    mdb.repos.projects.update(project.id, { config_overrides: { skills: { dev: [] } } } as never);
+    await withSkills.start(mkRun());
+    expect(sent[1]!.run.skills).toBeUndefined();
   });
 
   it('vibem-mcp: off for work runs by default, with the mode allowlist when enabled (task 350)', async () => {

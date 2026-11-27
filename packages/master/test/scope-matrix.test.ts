@@ -53,6 +53,13 @@ beforeAll(async () => {
     created_by: 'owner',
     expires_at: '2099-01-01T00:00:00.000Z',
   }).id;
+  ids.skill = r.skills.create({
+    project_id: a.id,
+    name: 'probe',
+    description: 'd',
+    content: '---\nname: probe\ndescription: d\n---\n',
+    files: {},
+  }).id;
   const env = r.environments.create({ project_id: a.id, name: 'dev', deploy: { kind: 'script', command: 'true' } });
   ids.environment = env.id;
   ids.deployment = r.environments.createDeployment({
@@ -104,6 +111,7 @@ const PARAM_BY_HEAD: Record<string, string> = {
   jobs: 'job',
   artifacts: 'artifact',
   environments: 'environment',
+  skills: 'skill',
   deployments: 'deployment',
   nodes: 'node',
   tokens: 'token',
@@ -125,9 +133,18 @@ function namesProject(route: RouteDef): boolean {
   const [, head, param] = route.path.split('/');
   return (
     param === ':id' &&
-    ['projects', 'tasks', 'runs', 'memory', 'inbox', 'jobs', 'artifacts', 'environments', 'deployments'].includes(
-      head ?? '',
-    )
+    [
+      'projects',
+      'tasks',
+      'runs',
+      'memory',
+      'inbox',
+      'jobs',
+      'artifacts',
+      'environments',
+      'deployments',
+      'skills',
+    ].includes(head ?? '')
   );
 }
 
