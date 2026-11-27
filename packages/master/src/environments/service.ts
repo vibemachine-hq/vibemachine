@@ -46,6 +46,11 @@ export interface DeploymentServiceDeps {
   events?: EventBus;
   /** Opens the approval item of a gated deployment; returns its id. */
   askApproval: (input: { project_id: string; title: string; context: string }) => string;
+  /**
+   * Closes the approval item of a deployment that can no longer happen (task 434: its environment was removed) with a
+   * note why, so it cannot be approved afterwards.
+   */
+  closeApproval?: (itemId: string, why: string, actor: string) => void;
   /** Opens a non-blocking inbox item about a failed deployment. */
   reportFailure: (input: { project_id: string; title: string; context: string }) => void;
   fetch?: typeof fetch;
@@ -106,11 +111,31 @@ export class DeploymentService {
     return env;
   }
 
+  /**
+   * Removes an environment with its deployments. One still waiting for approval is rejected first and its inbox item
+   * closed (task 434), so the approval cannot be granted afterwards; queued/running ones fail ("the environment was
+   * removed").
+   */
   delete(id: string, actor: string): { ok: true } {
     const env = this.get(id);
+    // Before the delete: an environment's deployments go with it.
+    for (const d of this.deps.repos.environments.deployments({ environment_id: id, status: ['pending_approval'] })) {
+      this.rejectOrphan(d, actor, `the environment ${env.name} was removed by ${actor}`);
+    }
     this.deps.repos.environments.delete(id);
     this.publish('environment.deleted', env, actor, `environment ${env.name} removed`);
     return { ok: true };
+  }
+
+  /** A pending deployment whose environment is gone: rejected, its approval item closed. */
+  private rejectOrphan(d: Deployment, actor: string, why: string): void {
+    const ended = this.deps.repos.environments.updateDeployment(d.id, {
+      status: 'rejected',
+      error: why,
+      ended_at: this.iso(),
+    })!;
+    this.publishDeployment('deployment.rejected', ended, actor, `deployment of ${d.environment} rejected: ${why}`);
+    if (d.inbox_item_id) this.deps.closeApproval?.(d.inbox_item_id, why, actor);
   }
 
   // ── deployments ──────────────────────────────────────────────────────────────────────────────────────────────

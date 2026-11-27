@@ -1191,6 +1191,12 @@ export async function buildApp({
                   null,
                   { kind: 'controller', actor: 'system' },
                 ).id,
+              closeApproval: (itemId, why, actor) => {
+                const item = db.repos.inbox.get(itemId);
+                if (!item || (item.status !== 'open' && item.status !== 'expired')) return;
+                inbox.message(item, `Closed: ${why}.`, 'system');
+                inbox.resolve(db.repos.inbox.get(itemId) ?? item, { kind: 'owner', actor });
+              },
               reportFailure: ({ project_id, title, context }) =>
                 void inbox.create(
                   { type: 'blocked', blocking: false, project_id, title, context, urgency: 'normal' },

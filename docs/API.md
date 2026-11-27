@@ -423,7 +423,7 @@ the owner's approve queues it, anything else → `rejected`.
 | GET | /projects/:id/environments + list conventions (filter `name`) | O C | `vibem env ls [-p p]`, `vibem env show <name> [-p p]` |
 | POST | /projects/:id/environments `EnvironmentCreate {name, deploy, url?, gate?, health?}` → 201; 409 `exists` | O | `vibem env add <name> --command <cmd> [--url u] [--health u [--expect-status n]] [--gate approval] [--timeout min] [--memory MB] [-p p]` |
 | PATCH | /environments/:id `{url?, gate?, deploy?, health?}` (If-Match) | O | `vibem env set <name> [same options] [-p p]` |
-| DELETE | /environments/:id (with its deployments) | O | `vibem env rm <name> [-p p]` |
+| DELETE | /environments/:id (with its deployments; one waiting for approval is rejected first and its inbox item resolved with a note, so it cannot be approved afterwards — task 434) | O | `vibem env rm <name> [-p p]` |
 | POST | /environments/:id/deploy → 202 `Deployment` (`queued`, or `pending_approval` with `inbox_item_id`); 409 `deployment_active` | O C | `vibem deploy <env> [-p p]` |
 | GET | /projects/:id/deployments + list conventions (filters `environment, status, created_at`), newest first | O C | `vibem deployment ls [-p p]` |
 | GET | /deployments/:id | O C | — |

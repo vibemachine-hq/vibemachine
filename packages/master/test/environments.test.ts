@@ -239,4 +239,26 @@ describe('environments API (task 160)', () => {
     expect((await api('DELETE', `/environments/${env.id}`)).statusCode).toBe(200);
     expect((await api('GET', `/deployments/${d.id}`)).statusCode).toBe(404);
   });
+
+  it('removing an environment closes its pending approval; approving it afterwards is 409 (task 434)', async () => {
+    const env = (
+      await api('POST', '/projects/shop/environments', {
+        name: 'staging',
+        gate: 'approval',
+        deploy: { kind: 'script', command: 'scripts/deploy.sh staging', timeout_minutes: 5 },
+      })
+    ).json() as Environment;
+    const d = (await api('POST', `/environments/${env.id}/deploy`)).json() as Deployment;
+    expect(d.status).toBe('pending_approval');
+    expect((await api('DELETE', `/environments/${env.id}`)).statusCode).toBe(200);
+    const item = db.repos.inbox.get(d.inbox_item_id!)!;
+    expect(item.status).toBe('resolved');
+    expect(item.thread.at(-1)?.text).toMatch(/environment staging was removed by owner/);
+    const approve = await api('POST', `/inbox/${item.id}/answer`, { option: 'approve' });
+    expect(approve.statusCode).toBe(409);
+    expect(approve.json()).toMatchObject({ error: { code: 'invalid_transition' } });
+    const types = db.repos.events.list({ order: 'asc' }).map((e) => e.type);
+    expect(types).toEqual(expect.arrayContaining(['deployment.rejected', 'inbox.resolved', 'environment.deleted']));
+    expect(db.repos.jobs.list({}).filter((j) => j.kind === 'deployment')).toEqual([]);
+  });
 });
