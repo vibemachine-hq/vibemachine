@@ -43,6 +43,7 @@ import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { AccountService } from './accounts/index.js';
 import {
+  GlobalController,
   MergeService,
   mcpStamp,
   NodeRunDispatcher,
@@ -1317,6 +1318,9 @@ export async function buildApp({
           runService,
           previewHost ? () => previewHost.suffix() : undefined,
           runSummaries,
+          runService && projectService
+            ? new GlobalController({ repos: db.repos, projects: projectService, runs: runService })
+            : undefined,
         );
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);
       if (db && nodeService) {

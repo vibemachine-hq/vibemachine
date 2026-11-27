@@ -616,4 +616,51 @@ describe('interactive sessions (task 360)', () => {
     expect((await t.call('GET', '/projects/demo/controller')).body.id).toBe(started.body.id);
     expect((await t.call('POST', `/runs/${started.body.id}/stop`)).status).toBe(200);
   }, 30_000);
+
+  it('the global controller (task 77): internal project, controller:global scope, global tool set and harness', async () => {
+    const t = await setup();
+    t.db.repos.config.put({ modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } });
+    const claude = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' });
+    t.db.repos.accounts.update(claude.id, { nodes: [t.node.id] });
+    await until(() => t.agent.state === 'connected');
+    expect((await t.call('GET', '/controller')).status).toBe(404);
+    t.runtime.script({ hang: true, output: [init('G1'), result('ready')], echo });
+    const started = await t.call('POST', '/controller', { text: 'I want a habit tracker' });
+    expect(started.status, JSON.stringify(started.body)).toBe(200);
+    expect(started.body).toMatchObject({ mode: 'controller' });
+    const internal = t.db.repos.projects.list().find((p) => p.internal)!;
+    expect(internal).toMatchObject({ name: 'Global controller' });
+    // No git provider here: the internal project keeps no repo without a remote (it needs none).
+    expect(t.db.repos.repos.list(internal.id)).toEqual([]);
+    expect(started.body.project_id).toBe(internal.id);
+    // Not one of the owner's projects.
+    const listed = (await t.call<{ items: { id: string }[] }>('GET', '/projects')).body.items;
+    expect(listed.map((p) => p.id)).not.toContain(internal.id);
+    await until(() => t.db.repos.runs.get(started.body.id)!.status === 'running');
+    const spec = t.runtime.started[0]!;
+    const env = { ...spec.env, ...spec.secretEnv };
+    const scopes = t.db.repos.apiTokens
+      .list()
+      .filter((x) => x.name === `run ${started.body.id}`)
+      .map((x) => x.scope);
+    expect(scopes).toEqual(['controller:global']);
+    expect(env.VIBEM_PROJECT).toBeUndefined();
+    expect(env.VIBEM_MCP_TOOLS).toBe('tasks,milestones,inbox,memory,search,config,runs,prompts,projects,nodes');
+    // The global harness: proposal → owner OK → setup.
+    expect(JSON.stringify([spec.stdin, spec.argv, spec.files])).toContain('# Global controller');
+    // With its token it creates projects (after the owner's OK) and works in any of them.
+    const created = await t.app.inject({
+      method: 'POST',
+      url: '/api/v1/projects',
+      headers: { authorization: `Bearer ${env.VIBEM_TOKEN!}` },
+      payload: { name: 'Habit Tracker' },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    // One session: the next message goes into it; the internal project is not created twice.
+    const again = await t.call('POST', '/controller', { text: 'Yes, go ahead' });
+    expect(again.body.id).toBe(started.body.id);
+    expect((await t.call('GET', '/controller')).body.id).toBe(started.body.id);
+    expect(t.db.repos.projects.list().filter((p) => p.internal)).toHaveLength(1);
+    expect((await t.call('POST', `/runs/${started.body.id}/stop`)).status).toBe(200);
+  }, 30_000);
 });

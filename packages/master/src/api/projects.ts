@@ -17,7 +17,8 @@ export function registerProjectRoutes(api: FastifyInstance, deps: RegisterDeps, 
 
   registerRoute(api, routes.listProjects, deps, ({ principal, query }) => {
     const own = principal ? projectRestriction(principal.grant) : null;
-    const items = deps.repos.projects.list();
+    // The internal project (global controller, task 77) is not one of the owner's projects.
+    const items = deps.repos.projects.list().filter((p) => !p.internal);
     return pageList(own === null ? items : items.filter((p) => p.id === own), query, principal, {
       filters: filtersOf(routes.listProjects),
       sort: (p) => [p.created_at, p.id],

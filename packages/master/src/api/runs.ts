@@ -14,7 +14,7 @@ import type { NodeService } from '../nodes/index.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { UsageService } from '../usage/index.js';
 import { projectRestriction } from '../auth/authorize.js';
-import type { RunService, RunSummaries } from '../runs/index.js';
+import type { GlobalController, RunService, RunSummaries } from '../runs/index.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -94,6 +94,8 @@ export function registerRunRoutes(
   previewSuffix?: () => string | null,
   /** `POST /runs/:id/summary` (task 54). */
   summaries?: RunSummaries,
+  /** `GET|POST /controller` (task 77). */
+  globalController?: GlobalController,
 ): void {
   if (runs && summaries) {
     registerRoute(api, routes.writeRunSummary, deps, ({ params, body, principal }) => {
@@ -153,6 +155,16 @@ export function registerRunRoutes(
     registerRoute(api, routes.sayProjectController, deps, ({ params, body, principal }) =>
       runs.controllerSay(loadProject(params.id), body.text, actorOf(principal)),
     );
+    if (globalController) {
+      registerRoute(api, routes.getGlobalController, deps, () => {
+        const run = globalController.current();
+        if (!run) throw HttpError.notFound('the global controller has no session');
+        return run;
+      });
+      registerRoute(api, routes.sayGlobalController, deps, ({ body, principal }) =>
+        globalController.say(body.text, actorOf(principal)),
+      );
+    }
     registerRoute(api, routes.inputRun, deps, ({ params, body, principal }) =>
       runs.input(runs.load(params.id), body.text, actorOf(principal)),
     );

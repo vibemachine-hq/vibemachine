@@ -19,6 +19,8 @@ export interface ProjectInput {
   key_prefix?: string;
   /** Git provider name (task 411). */
   git_provider?: string | null;
+  /** The master's internal project (task 77). */
+  internal?: boolean;
 }
 
 /** The slug and key prefix are immutable. */
@@ -80,6 +82,7 @@ export function projectRepository({ db, newId, now, history }: RepoContext) {
             config_overrides: input.config_overrides ?? {},
             definition_of_done: input.definition_of_done ?? '',
             git_provider: input.git_provider ?? null,
+            internal: input.internal ?? false,
           })
           .returning()
           .get();

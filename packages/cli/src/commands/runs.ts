@@ -7,6 +7,7 @@ import { projectOpt, textArg } from './inbox.js';
 import { detail, line, oneLine } from '../output.js';
 import { taskKeys } from './slugs.js';
 
+const globalControllerOpt = { type: 'boolean', description: 'the global controller (task 77)' } as const;
 const MODES = ['dev', 'test', 'merge'];
 
 /** `queued`, `running 3m05s`, `failed: reason`. */
@@ -346,14 +347,17 @@ export const runCommands: Command[] = [
   },
   {
     path: ['controller', 'say'],
-    options: { project: projectOpt },
-    summary: "message the project's pinned controller (starts or resumes its session; task 76)",
+    options: { project: projectOpt, global: globalControllerOpt },
+    summary:
+      "message the project's pinned controller, or the global controller with --global (starts or resumes its session; tasks 76, 77)",
     args: [{ name: 'text', required: true }],
     write: true,
     async run(ctx) {
       const text = ((await textArg(ctx, ctx.arg('text'))) ?? '').trim();
       if (!text) throw new UsageError('empty message', ctx.command);
-      const r = await ctx.call('sayProjectController', { params: { id: ctx.project() }, body: { text } });
+      const r = ctx.flag('global')
+        ? await ctx.call('sayGlobalController', { body: { text } })
+        : await ctx.call('sayProjectController', { params: { id: ctx.project() }, body: { text } });
       ctx.print(r, () => [
         `${r.id} ${r.status === 'running' ? 'message delivered' : 'controller session starting'} (vibem run log ${r.id})`,
       ]);
@@ -361,10 +365,12 @@ export const runCommands: Command[] = [
   },
   {
     path: ['controller', 'show'],
-    options: { project: projectOpt },
-    summary: "the project's controller session",
+    options: { project: projectOpt, global: globalControllerOpt },
+    summary: "the project's controller session, or the global controller's with --global",
     async run(ctx) {
-      const r = await ctx.call('getProjectController', { params: { id: ctx.project() } });
+      const r = ctx.flag('global')
+        ? await ctx.call('getGlobalController', {})
+        : await ctx.call('getProjectController', { params: { id: ctx.project() } });
       ctx.print(r, () => [`${r.id} ${r.status} ${r.provider} ${r.model}${r.reason ? ` — ${r.reason}` : ''}`]);
     },
   },

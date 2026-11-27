@@ -69,6 +69,10 @@ describe('vibem env / deploy', () => {
     // controller show: the option parses (no controller yet → API error, not a usage error).
     const show = await run(['controller', 'show', '-p', 'cafe']);
     expect(show.err.join('\n')).not.toMatch(/Unknown option|no project/);
+    // --global needs no project (task 77): the master answers that there is no session yet.
+    const global = await run(['controller', 'show', '--global']);
+    expect(global.code).not.toBe(0);
+    expect(global.err.join('\n')).toMatch(/global controller has no session/);
     const help = await run(['env', 'ls', '--help']);
     expect([...help.out, ...help.err].join('\n')).toMatch(/-p, --project <slug>/);
   });

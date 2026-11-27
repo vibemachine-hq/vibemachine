@@ -92,6 +92,11 @@ export const projects = sqliteTable('projects', {
   definition_of_done: text('definition_of_done').notNull().default(''),
   /** Name of the git provider hosting the project (decision 59, task 411); recorded at creation. */
   git_provider: text('git_provider'),
+  /**
+   * Internal project of the master (task 77): holds the global controller's session and workspace; not listed with the
+   * owner's projects. At most one.
+   */
+  internal: bool('internal').notNull().default(false),
 });
 
 /** SPEC §4.2 */

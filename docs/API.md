@@ -229,7 +229,8 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 ## Chats and controllers
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
-| GET | /controllers/global · /projects/:id/controller | O | — |
+| GET | /controller → `Run`: the **global controller**'s session (task 77; replaces the planned `/controllers/global`); 404 when there is none | O | `vibem controller show --global` |
+| POST | /controller `RunInputRequest {text}` → `Run`: a message to the global controller — like `POST /projects/:id/controller`, in the master's **internal project** (`Project.internal`, created on first use as "Global controller", hidden from `GET /projects`; without a repo-hosting git provider it has no repos): session token scope `controller:global`, no `VIBEM_PROJECT`, the vibem MCP tool set `vibem_mcp.tools.global_controller`, harness = the internal project's `controller` prompt, else the built-in global harness (proposal → owner OK → setup of new projects) | O | `vibem controller say <text\|-> --global` |
 | POST | /controllers/:id/message `{text, attachments?}` | O | — |
 | POST | /controllers/:id/refresh | O | — |
 | GET/POST | /projects/:id/chats `{provider, model?}` | O | — |

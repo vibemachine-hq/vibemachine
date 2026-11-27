@@ -126,6 +126,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   steerRun: { operationId: 'steerRun', method: 'POST', path: '/runs/:id/steer', body: true },
   getProjectController: { operationId: 'getProjectController', method: 'GET', path: '/projects/:id/controller', body: false },
   sayProjectController: { operationId: 'sayProjectController', method: 'POST', path: '/projects/:id/controller', body: true },
+  getGlobalController: { operationId: 'getGlobalController', method: 'GET', path: '/controller', body: false },
+  sayGlobalController: { operationId: 'sayGlobalController', method: 'POST', path: '/controller', body: true },
   inputRun: { operationId: 'inputRun', method: 'POST', path: '/runs/:id/input', body: true },
   controlRun: { operationId: 'controlRun', method: 'POST', path: '/runs/:id/control', body: true },
   writeRunSummary: { operationId: 'writeRunSummary', method: 'POST', path: '/runs/:id/summary', body: true },

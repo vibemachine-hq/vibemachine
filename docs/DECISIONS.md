@@ -940,3 +940,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   provider merges and branch protection require it. Controllers adding a remote the project's provider hosts (checked
   with `getRepo` + clone URL) or a provider ref get 403 as defence in depth. Migration 0033 grants existing repos
   except those whose `repo.created` event names a controller.
+- 2026-11-27 (task 77): **the global controller lives in an internal project** (`projects.internal`, one per master,
+  hidden from `GET /projects`) instead of making runs project-less: it reuses the controller session machinery
+  (interactive runs, idle/resume, transcripts, workspace, account selection) unchanged; only its token scope
+  (`controller:global`), MCP tool set and harness differ. Routes `GET|POST /controller` instead of the planned
+  `/controllers/global`. Without a repo-hosting provider the internal project keeps no repos (it needs none).
+

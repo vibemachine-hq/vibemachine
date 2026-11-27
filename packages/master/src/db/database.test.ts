@@ -21,6 +21,19 @@ function appliedMigrations(sqlite: Database.Database): number {
   return (sqlite.prepare('SELECT count(*) AS n FROM __drizzle_migrations').get() as { n: number }).n;
 }
 
+/**
+ * A project row written with raw SQL: databases of an older release lack newer columns, so the current repository
+ * cannot insert into them.
+ */
+function rawProject(sqlite: Database.Database, id: string, slug: string): { id: string; slug: string } {
+  sqlite
+    .prepare(
+      "INSERT INTO projects (id, slug, key_prefix, name, created_at, config_overrides) VALUES (?, ?, ?, ?, '2026-11-25T10:00:00Z', '{}')",
+    )
+    .run(id, slug, slug.toUpperCase().slice(0, 4), slug);
+  return { id, slug };
+}
+
 const tables: SQLiteTable[] = Object.values(schema as Record<string, unknown>).filter((v): v is SQLiteTable =>
   is(v, SQLiteTable),
 );
@@ -123,8 +136,9 @@ describe('openDatabase', () => {
     expect(at).toBeGreaterThan(0);
     writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, at) }));
     const path = join(dir, 'vibemachine.db');
-    const old = createMasterDatabase({ path, migrationsDir: migrations });
-    const project = old.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    // An old release's database: migrations only (the current repositories prepare statements for newer columns).
+    const old = openDatabase({ path, migrationsDir: migrations });
+    const project = rawProject(old.sqlite, '01PROJECT0000000000000000A', 'alpha');
     const insert = old.sqlite.prepare(
       `INSERT INTO repos (id, project_id, name, role, remote, path, default_branch, push_allow, push_deny,
          agent_branch_pattern, merge_to) VALUES (?, ?, ?, 'code', 'http://git/x.git', ?, 'main', '[]', '[]', 'vibem/run-{run}', 'main')`,
@@ -166,8 +180,14 @@ describe('openDatabase', () => {
         now: () => now,
         onBackup: (file, info) => seen.push({ file, ...info }),
       });
-    const old = open(Date.parse('2026-11-25T10:00:00Z'));
-    const project = old.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    const old = openDatabase({
+      path,
+      migrationsDir: migrations,
+      backupDir,
+      now: () => Date.parse('2026-11-25T10:00:00Z'),
+      onBackup: (file, info) => seen.push({ file, ...info }),
+    });
+    const project = rawProject(old.sqlite, '01PROJECT0000000000000000A', 'alpha');
     old.close();
     // A brand-new database got no backup (nothing to lose).
     expect(seen).toEqual([]);
@@ -176,7 +196,7 @@ describe('openDatabase', () => {
     writeFileSync(journalPath, JSON.stringify(journal));
     const upgraded = open(Date.parse('2026-11-25T11:00:00Z'));
     expect(appliedMigrations(upgraded.sqlite)).toBe(full);
-    expect(upgraded.repos.projects.get(project.id)).toEqual(project);
+    expect(upgraded.repos.projects.get(project.id)).toMatchObject(project);
     upgraded.close();
     expect(seen).toEqual([
       { file: join(backupDir, `vibemachine-20261125T110000Z-m${full - 1}.db`), applied: full - 1, pending: 1 },

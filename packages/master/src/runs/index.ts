@@ -5,3 +5,4 @@ export { canonicalJson, groupRuns, mcpStamp, stampHash } from './stamps.js';
 export { requestedBy, resourceRefusal, runResources } from './resources.js';
 export { MERGE_RULES_DEFAULT, MERGE_RULES_PROMPT, MergeService, type RepoMerge } from './merge.js';
 export { RunSummaries, runTag, type RunSummaryOptions } from './summary.js';
+export { GLOBAL_CONTROLLER_HARNESS, GLOBAL_CONTROLLER_PROJECT, GlobalController } from './global-controller.js';

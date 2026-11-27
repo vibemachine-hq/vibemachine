@@ -48,6 +48,7 @@ const project = {
   config_overrides: {},
   definition_of_done: '',
   git_provider: 'builtin',
+  internal: false,
 };
 
 const repo = {

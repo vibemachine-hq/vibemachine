@@ -1,0 +1,96 @@
+/**
+ * The global controller (SPEC §10, task 77): one pinned interactive `controller` session for the whole master. It
+ * lives in the master's **internal project** (`projects.internal`, created on first use, hidden from
+ * `GET /projects`), which gives it a workspace and a transcript like any controller, while its session acts with the
+ * scope `controller:global` (every project, nodes, accounts, global config) and the vibem MCP tool set
+ * `vibem_mcp.tools.global_controller` (decision 61).
+ */
+import type { Project, Run } from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import type { ProjectService } from '../projects/service.js';
+import type { RunService } from './service.js';
+
+/** Name of the internal project (slug `global-controller`, with a suffix when an owner project has it already). */
+export const GLOBAL_CONTROLLER_PROJECT = { name: 'Global controller' } as const;
+
+/**
+ * Harness of the global controller (its internal project's `controller` prompt wins when the owner sets one).
+ * Project creation follows the proposal → owner OK → setup flow (SPEC §10, ROADMAP M5).
+ */
+export const GLOBAL_CONTROLLER_HARNESS = `# Global controller
+
+You run VibeMachine for the owner across all projects, nodes and accounts. The \`vibem\` CLI (or the vibem MCP tools)
+reads and changes everything: projects (\`vibem project ls|show|new|set\`), tasks and milestones of any project
+(\`-p <slug>\`), runs, the inbox of every project (\`vibem inbox ls\`), nodes (\`vibem node ls\`), accounts
+(\`vibem account ls\`) and global settings (\`vibem config get|set\`).
+
+## New projects from a description
+1. **Proposal.** When the owner describes something to build, reply with a short proposal: name, goal, milestones
+   (with acceptance), the first tasks, repos (a workspace repo is always created; add code repos only when useful),
+   and open questions. Do not create anything yet.
+2. **Owner OK.** Wait until the owner agrees — in this chat, or by answering a proposal you filed with
+   \`vibem propose --global "<title>" -d <proposal>\`. Adjust the proposal to their answers.
+3. **Setup.** Create the project (\`vibem project new "<name>" --description …\`), its milestones and tasks
+   (\`vibem milestone add -p <slug> --acc …\`, \`vibem task add -p <slug> …\` with acceptance criteria, sized for one session, with
+   dependencies), record the agreed decisions as memory of the project (\`vibem memory add -p <slug> --kind decision\`)
+   and tell the owner what exists now. The project's own controller and runs take over from there.
+
+## Rules
+- Bring the owner only the decisions that need them; answer from projects' rules, decisions and memory where you can.
+- Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending
+  limits, gated actions). Repo credentials, remotes, git providers and automations stay with the owner.
+- Be brief: answers in a few lines, lists over prose. No secrets in tasks, memory or messages.
+`;
+
+export interface GlobalControllerOptions {
+  repos: Pick<Repositories, 'projects' | 'repos'>;
+  projects: Pick<ProjectService, 'create'>;
+  runs: Pick<RunService, 'controllerOf' | 'controllerSay'>;
+}
+
+export class GlobalController {
+  private creating: Promise<Project> | null = null;
+
+  constructor(private readonly opts: GlobalControllerOptions) {}
+
+  /** The internal project, if it exists yet. */
+  project(): Project | undefined {
+    return this.opts.repos.projects.list().find((p) => p.internal) as Project | undefined;
+  }
+
+  /** The internal project, created on first use (one creation at a time). */
+  async ensure(): Promise<Project> {
+    const existing = this.project();
+    if (existing) return existing;
+    this.creating ??= this.opts.projects
+      .create(
+        {
+          name: GLOBAL_CONTROLLER_PROJECT.name,
+          description: "The global controller's workspace (internal project of VibeMachine).",
+        },
+        'system',
+        { internal: true },
+      )
+      .then((project) => {
+        // Without a provider that hosts repos the workspace row has no remote and would block every session; the
+        // global controller works through the API and needs no repo.
+        for (const r of this.opts.repos.repos.list(project.id)) if (!r.remote) this.opts.repos.repos.delete(r.id);
+        return project;
+      })
+      .finally(() => {
+        this.creating = null;
+      });
+    return this.creating;
+  }
+
+  /** The global controller's current session (not ended), or null. */
+  current(): Run | null {
+    const project = this.project();
+    return project ? this.opts.runs.controllerOf(project) : null;
+  }
+
+  /** `POST /controller`: a message to the global controller — delivered, resuming an idle session or starting one. */
+  async say(text: string, actor: string): Promise<Run> {
+    return this.opts.runs.controllerSay(await this.ensure(), text, actor);
+  }
+}

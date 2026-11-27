@@ -29,6 +29,11 @@ export const Project = named(
      * default then) and kept when the default changes (decision 59, task 411).
      */
     git_provider: z.string().nullable(),
+    /**
+     * Read-only. The master's internal project holding the global controller session (task 77); hidden from
+     * `GET /projects`.
+     */
+    internal: z.boolean(),
   }),
   'A project (SPEC §4.1)',
 );

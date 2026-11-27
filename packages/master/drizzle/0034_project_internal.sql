@@ -1,0 +1,1 @@
+ALTER TABLE `projects` ADD `internal` integer DEFAULT false NOT NULL;

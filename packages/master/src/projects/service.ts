@@ -133,7 +133,7 @@ interface PlannedRepo extends RepoCreate {
 export class ProjectService {
   constructor(private readonly opts: ProjectServiceOptions) {}
 
-  async create(input: ProjectCreateInput, actor: string): Promise<Project> {
+  async create(input: ProjectCreateInput, actor: string, opts: { internal?: boolean } = {}): Promise<Project> {
     const template = input.template ?? 'default';
     if (!isProjectTemplate(template)) {
       throw new HttpError(400, 'validation_failed', `unknown template "${template.slice(0, 64)}"`, {
@@ -166,6 +166,7 @@ export class ProjectService {
         ...(input.description !== undefined ? { description: input.description } : {}),
         ...(input.key_prefix ? { key_prefix: input.key_prefix } : {}),
         git_provider: provider.name,
+        ...(opts.internal ? { internal: true } : {}),
       });
       for (const r of planned) {
         const { provision: _provision, ...rest } = r;

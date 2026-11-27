@@ -27,6 +27,7 @@ import { assembleContext, taskTerms, type AssembledContext } from './context.js'
 import { stampHash } from './stamps.js';
 import { runTag } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
+import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
 import { sessionMcpEnv } from '../mcp/catalog.js';
 import { nodeInstallable, usableWithGit } from '../mcp/service.js';
 import type { SkillService } from '../skills/service.js';
@@ -304,18 +305,25 @@ export class NodeRunDispatcher implements RunDispatcher {
    */
   sessionEnv(run: { id: string; project_id: string; node_id: string }): Record<string, string> {
     this.opts.tokens.revokeRunTokens(run.id);
-    // A project controller acts with the controller scope of its project (SPEC §10, task 76); other runs are run-scoped.
+    // A project controller acts with the controller scope of its project (SPEC §10, task 76), the global controller
+    // (the internal project's controller, task 77) with `controller:global`; other runs are run-scoped.
     const mode = this.opts.repos.runs.get(run.id)?.mode;
-    const scope = mode === 'controller' ? `controller:${run.project_id}` : `run:${run.id}`;
+    const project = this.opts.repos.projects.get(run.project_id);
+    const global = mode === 'controller' && project?.internal === true;
+    const scope = global
+      ? 'controller:global'
+      : mode === 'controller'
+        ? `controller:${run.project_id}`
+        : `run:${run.id}`;
     const { secret } = this.opts.tokens.create({ scope, name: `run ${run.id}` });
     this.opts.redactor?.addSecret(secret);
-    const project = this.opts.repos.projects.get(run.project_id);
     return {
       ...this.gitEnv.get(run.id),
       VIBEM_TOKEN: secret,
       VIBEM_RUN_ID: run.id,
       VIBEM_NODE: run.node_id,
-      ...(project ? { VIBEM_PROJECT: project.slug } : {}),
+      // The global controller has no default project: it names one per command (`-p <slug>`).
+      ...(project && !global ? { VIBEM_PROJECT: project.slug } : {}),
     };
   }
 
@@ -525,7 +533,7 @@ export class NodeRunDispatcher implements RunDispatcher {
           args: [...e.args],
           url: e.url,
           // A run's own mode's servers and vibem tool set (controller/chat: `mcp.controller`, task 76).
-          env: sessionMcpEnv(e, config, run.mode),
+          env: sessionMcpEnv(e, config, run.mode, { global: project.internal }),
           headers: { ...e.headers },
           tool_allowlist: [...e.tool_allowlist],
         })),
@@ -575,12 +583,15 @@ export class NodeRunDispatcher implements RunDispatcher {
     const work = run.mode === 'test' || run.mode === 'merge' || run.mode === 'dev' ? run.mode : null;
     // The harness: work modes are assembled by the prompt builder (options, additional instructions, an owner-edited
     // mode prompt; task 142); other modes use their stored prompt (project, else global; task 44).
+    // The global controller (internal project, task 77): its project's prompt, else the built-in global harness.
     const harness = work
       ? effectiveHarness(repos, project, work).text
       : ((
           repos.prompts?.list(project.id).find((p) => p.name === run.mode) ??
-          repos.prompts?.list(null).find((p) => p.name === run.mode)
-        )?.body ?? null);
+          (project.internal && run.mode === 'controller'
+            ? undefined
+            : repos.prompts?.list(null).find((p) => p.name === run.mode))
+        )?.body ?? (project.internal && run.mode === 'controller' ? GLOBAL_CONTROLLER_HARNESS : null));
     // Merge runs follow the project's agent-editable merge rules (task 52).
     const mergeRules =
       run.mode === 'merge' ? repos.prompts?.list(project.id).find((p) => p.name === MERGE_RULES_PROMPT)?.body : null;

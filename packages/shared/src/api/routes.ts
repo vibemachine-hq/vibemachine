@@ -1340,6 +1340,25 @@ export const routes = defineRoutes({
     body: RunInputRequest,
     response: Run,
   },
+  getGlobalController: {
+    method: 'GET',
+    path: '/controller',
+    summary: "The global controller's session (task 77): its current controller run (404 when there is none)",
+    tags: ['runs'],
+    scopes: [O],
+    response: Run,
+  },
+  sayGlobalController: {
+    method: 'POST',
+    path: '/controller',
+    summary:
+      'A message to the global controller (task 77): delivered to its session, resuming an idle one, or starting a new ' +
+      'interactive controller run (scope `controller:global`) in the internal project',
+    tags: ['runs'],
+    scopes: [O],
+    body: RunInputRequest,
+    response: Run,
+  },
   inputRun: {
     method: 'POST',
     path: '/runs/:id/input',
