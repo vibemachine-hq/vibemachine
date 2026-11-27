@@ -165,6 +165,30 @@ describe('palette actions (task 385)', () => {
     expect(paletteActions(projects, 'hist', null).map((a) => a.href)).toEqual(['/history']);
   });
 
+  it('matches actions by their verb (task 400)', async () => {
+    const { paletteActions } = await import('./CommandPalette.js');
+    const labels = (q: string, slug: string | null) => paletteActions(projects, q, slug).map((a) => a.label);
+    // On the Shop board: the verb alone acts on the open project.
+    expect(labels('pause', 'shop')).toEqual(['Pause · Shop']);
+    expect(labels('Run now', 'shop')).toEqual(['Run now · Shop']);
+    expect(labels('create task', 'shop')).toEqual(['Create task in Shop…']);
+    expect(labels('task', 'shop')).toEqual(['Create task in Shop…']);
+    expect(labels('pau', 'shop')).toEqual(['Pause · Shop']);
+    // No open project: the first projects that offer the action.
+    expect(labels('pause', null)).toEqual(['Pause · Shop']);
+    expect(labels('resume', null)).toEqual(['Resume · Sync Music']);
+    expect(labels('create task', null)).toEqual(['Create task in Shop…', 'Create task in Sync Music…']);
+    // The open project lacks it (Shop is active): fall back to projects that have it.
+    expect(labels('resume', 'shop')).toEqual(['Resume · Sync Music']);
+    // Verb + project.
+    expect(labels('create task sync', 'shop')).toEqual(['Create task in Sync Music…']);
+    expect(labels('pause sh', null)).toEqual(['Pause · Shop']);
+    expect(labels('pause old', null)).toEqual([]);
+    // Global actions by their label.
+    expect(labels('new project', 'shop')).toEqual(['New project…']);
+    expect(labels('history', 'shop')).toEqual(['History & undo']);
+  });
+
   it('Tab jumps to the first option of the next group, wrapping', async () => {
     const { nextGroupStart } = await import('./CommandPalette.js');
     const opts = [{ kind: 'jump' }, { kind: 'jump' }, { kind: 'action' }, { kind: 'hit' }, { kind: 'all' }] as const;

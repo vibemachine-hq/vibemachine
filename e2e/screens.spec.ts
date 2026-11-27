@@ -389,6 +389,29 @@ test('command palette: actions of the open project; Create task opens the form (
   await expect(page).not.toHaveURL(/new=1/);
 });
 
+test('command palette: actions are matched by their verb (task 400)', async ({ page }, info) => {
+  test.skip(info.project.name === 'phone', 'keyboard shortcut is desktop only');
+  const w = watch(page);
+  await page.goto(`${base()}/projects/shop/board`);
+  await settle(page);
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  const actions = palette.getByRole('group', { name: 'Actions' });
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('pause');
+  await expect(actions.getByRole('option', { name: /Pause · Shop/ })).toBeVisible();
+  await check(page, w, info, 'command-palette-verb');
+  await actions.getByRole('option', { name: /Pause · Shop/ }).click();
+  await expect(palette).toBeHidden();
+  // Put it back: 'resume' now offers Resume · Shop.
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('resume');
+  await actions.getByRole('option', { name: /Resume · Shop/ }).click();
+  await expect(palette).toBeHidden();
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('run now');
+  await expect(actions.getByRole('option', { name: /Run now · Shop/ })).toBeVisible();
+});
+
 test('activity: actor and time filters (task 385)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/activity`);

@@ -94,26 +94,45 @@ const GLOBAL_ACTIONS: PaletteAction[] = [
   { id: 'action:new-project', label: 'New project…', hint: 'page', href: '/projects?new=1' },
 ];
 
-/**
- * Actions for the query: the open project's (no query) or those of the first projects the query matches, then global
- * actions whose label matches. Run now and Pause need an active project, Resume a paused one.
- */
-export function paletteActions(
-  projects: readonly Pick<Project, 'id' | 'slug' | 'name' | 'status'>[],
-  q: string,
-  currentSlug: string | null,
+type ProjectVerb = 'run' | 'pause' | 'resume' | 'task';
+
+/** Phrases a query can start with to ask for a project action (task 400); the first one is the label's verb. */
+const VERB_PHRASES: Record<ProjectVerb, readonly string[]> = {
+  run: ['run now', 'start run'],
+  pause: ['pause'],
+  resume: ['resume', 'unpause'],
+  task: ['create task', 'new task', 'add task'],
+};
+
+/** Verbs whose phrase the whole needle is a prefix of (or a word of which it starts), e.g. `pau`, `task`. */
+function verbsMatching(needle: string): ProjectVerb[] {
+  if (needle.length < 2) return [];
+  return (Object.keys(VERB_PHRASES) as ProjectVerb[]).filter((v) =>
+    VERB_PHRASES[v].some(
+      (ph) => ph.startsWith(needle) || (!needle.includes(' ') && ph.split(' ').some((w) => w.startsWith(needle))),
+    ),
+  );
+}
+
+/** `{verb, rest}` when the needle starts with a full verb phrase followed by a space (`pause shop`). */
+function verbPrefix(needle: string): { verb: ProjectVerb; rest: string } | null {
+  for (const v of Object.keys(VERB_PHRASES) as ProjectVerb[]) {
+    for (const ph of VERB_PHRASES[v]) {
+      if (needle.startsWith(`${ph} `)) return { verb: v, rest: needle.slice(ph.length + 1).trim() };
+    }
+  }
+  return null;
+}
+
+function projectActions(
+  p: Pick<Project, 'id' | 'slug' | 'name' | 'status'>,
+  verbs: readonly ProjectVerb[],
 ): PaletteAction[] {
-  const needle = q.trim().toLowerCase();
-  const targets = needle
-    ? rankJumps(jumpTargets(projects), needle, 50)
-        .filter((t) => t.kind === 'project')
-        .slice(0, ACTION_PROJECTS)
-        .map((t) => projects.find((p) => `project:${p.id}` === t.id)!)
-    : projects.filter((p) => p.slug === currentSlug);
+  const base = `/projects/${encodeURIComponent(p.slug)}`;
   const out: PaletteAction[] = [];
-  for (const p of targets) {
-    const base = `/projects/${encodeURIComponent(p.slug)}`;
-    if (p.status === 'active') {
+  const want = (v: ProjectVerb) => verbs.includes(v);
+  if (p.status === 'active') {
+    if (want('run'))
       out.push({
         id: `action:run:${p.id}`,
         label: `Run now · ${p.name}`,
@@ -121,6 +140,7 @@ export function paletteActions(
         href: `${base}/runs`,
         do: { op: 'run', project: p },
       });
+    if (want('pause'))
       out.push({
         id: `action:pause:${p.id}`,
         label: `Pause · ${p.name}`,
@@ -128,25 +148,79 @@ export function paletteActions(
         href: base,
         do: { op: 'pause', project: p },
       });
-    } else if (p.status === 'paused') {
-      out.push({
-        id: `action:resume:${p.id}`,
-        label: `Resume · ${p.name}`,
-        hint: p.slug,
-        href: base,
-        do: { op: 'resume', project: p },
-      });
-    }
-    if (p.status === 'active' || p.status === 'paused') {
-      out.push({
-        id: `action:task:${p.id}`,
-        label: `Create task in ${p.name}…`,
-        hint: p.slug,
-        href: `${base}/board?new=1`,
-      });
-    }
+  } else if (p.status === 'paused' && want('resume')) {
+    out.push({
+      id: `action:resume:${p.id}`,
+      label: `Resume · ${p.name}`,
+      hint: p.slug,
+      href: base,
+      do: { op: 'resume', project: p },
+    });
   }
-  if (needle) out.push(...GLOBAL_ACTIONS.filter((a) => a.label.toLowerCase().includes(needle)));
+  if ((p.status === 'active' || p.status === 'paused') && want('task')) {
+    out.push({
+      id: `action:task:${p.id}`,
+      label: `Create task in ${p.name}…`,
+      hint: p.slug,
+      href: `${base}/board?new=1`,
+    });
+  }
+  return out;
+}
+
+const ALL_VERBS: readonly ProjectVerb[] = ['run', 'pause', 'resume', 'task'];
+
+/**
+ * Actions for the query: the open project's (no query); all actions of the first projects the query matches; actions
+ * whose verb the query names (`pause`, `run now`, `create task` → for the open project, else the first projects that
+ * have them; `pause shop` → for the projects matching `shop`); then global actions whose label matches. Run now and
+ * Pause need an active project, Resume a paused one.
+ */
+export function paletteActions(
+  projects: readonly Pick<Project, 'id' | 'slug' | 'name' | 'status'>[],
+  q: string,
+  currentSlug: string | null,
+): PaletteAction[] {
+  const needle = q.trim().toLowerCase().replace(/\s+/g, ' ');
+  const matchProjects = (query: string) =>
+    rankJumps(jumpTargets(projects), query, 50)
+      .filter((t) => t.kind === 'project')
+      .slice(0, ACTION_PROJECTS)
+      .map((t) => projects.find((p) => `project:${p.id}` === t.id)!);
+  const current = projects.filter((p) => p.slug === currentSlug);
+  if (!needle) return current.flatMap((p) => projectActions(p, ALL_VERBS));
+
+  const out: PaletteAction[] = [];
+  const seen = new Set<string>();
+  const add = (list: PaletteAction[]) => {
+    for (const a of list) {
+      if (seen.has(a.id)) continue;
+      seen.add(a.id);
+      out.push(a);
+    }
+  };
+  const prefixed = verbPrefix(needle);
+  if (prefixed && prefixed.rest) {
+    for (const p of matchProjects(prefixed.rest)) add(projectActions(p, [prefixed.verb]));
+  } else {
+    const verbs = prefixed ? [prefixed.verb] : verbsMatching(needle);
+    if (verbs.length) {
+      const own = current.flatMap((p) => projectActions(p, verbs));
+      if (own.length) add(own);
+      else {
+        // No open project (or it has none of them): the first projects that offer these actions.
+        add(
+          projects
+            .map((p) => projectActions(p, verbs))
+            .filter((l) => l.length)
+            .slice(0, ACTION_PROJECTS)
+            .flat(),
+        );
+      }
+    }
+    for (const p of matchProjects(needle)) add(projectActions(p, ALL_VERBS));
+  }
+  add(GLOBAL_ACTIONS.filter((a) => a.label.toLowerCase().includes(needle)));
   return out;
 }
 
