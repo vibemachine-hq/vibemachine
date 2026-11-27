@@ -896,7 +896,7 @@ function ActionError({ error }: { error: unknown }) {
     ref.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
   }, [error]);
   return (
-    <p ref={ref} role="alert" className="text-[13px] break-words text-red">
+    <p ref={ref} role="alert" className="scroll-mb-4 text-[13px] break-words text-red max-md:scroll-mb-24">
       {errorMessage(error)}
     </p>
   );
