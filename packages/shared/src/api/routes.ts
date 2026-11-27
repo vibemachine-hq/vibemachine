@@ -324,7 +324,11 @@ export const routes = defineRoutes({
     summary: 'List projects',
     tags: ['projects'],
     scopes: [O, C],
-    query: listQuery({ slug: 'string', name: 'string', status: 'enum', priority: 'number', created_at: 'time' }),
+    query: listQuery(
+      { slug: 'string', name: 'string', status: 'enum', priority: 'number', created_at: 'time' },
+      // `internal=true` also lists the master's internal project (global controller; task 419: id → name maps).
+      { internal: z.enum(['true', 'false']).optional() },
+    ),
     response: listOf(Project),
   },
   createProject: {

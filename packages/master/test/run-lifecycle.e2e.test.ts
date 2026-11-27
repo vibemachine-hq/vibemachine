@@ -769,6 +769,11 @@ describe('interactive sessions (task 360)', () => {
     // Not one of the owner's projects.
     const listed = (await t.call<{ items: { id: string }[] }>('GET', '/projects')).body.items;
     expect(listed.map((p) => p.id)).not.toContain(internal.id);
+    // …but `internal=true` names it for id → name lookups (task 419).
+    const all = (
+      await t.call<{ items: { id: string; name: string; internal: boolean }[] }>('GET', '/projects?internal=true')
+    ).body.items;
+    expect(all.find((p) => p.id === internal.id)).toMatchObject({ name: 'Global controller', internal: true });
     await until(() => t.db.repos.runs.get(started.body.id)!.status === 'running');
     const spec = t.runtime.started[0]!;
     const env = { ...spec.env, ...spec.secretEnv };

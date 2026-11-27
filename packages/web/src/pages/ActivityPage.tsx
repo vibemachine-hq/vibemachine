@@ -98,13 +98,16 @@ export function activityTone(ev: Pick<ActivityEvent, 'type' | 'summary' | 'data'
 export function activityLink(
   ev: Pick<ActivityEvent, 'type' | 'data' | 'run_id' | 'task_id'>,
   slug?: string,
+  /** The project is the master's internal one: its runs are the global controller's (task 419). */
+  internal = false,
 ): { href: string; label: string } | null {
   const domain = activityDomain(ev.type);
   if (domain === 'inbox') {
     const id = str(ev.data['id']) ?? str(ev.data['item_id']);
     return id ? { href: `/inbox?item=${encodeURIComponent(id)}`, label: 'open' } : null;
   }
-  if (!slug) return null;
+  if (internal && ev.run_id) return { href: '/controller', label: 'chat' };
+  if (!slug || internal) return null;
   const base = `/projects/${encodeURIComponent(slug)}`;
   if (ev.run_id) return { href: `${base}/runs/${encodeURIComponent(ev.run_id)}`, label: 'run' };
   const taskId = ev.task_id ?? (domain === 'task' ? str(ev.data['task_id']) : undefined);
@@ -205,7 +208,7 @@ function useActivity(f: ActivityFilter, paged: boolean) {
 
 // ── Components ──────────────────────────────────────────────────────────────
 
-type ProjectRef = Pick<Project, 'id' | 'slug' | 'name'>;
+type ProjectRef = Pick<Project, 'id' | 'slug' | 'name'> & { internal?: boolean };
 
 export function ActivityRow({
   ev,
@@ -218,7 +221,7 @@ export function ActivityRow({
 }) {
   const tone = activityTone(ev);
   const danger = isDanger(ev);
-  const link = activityLink(ev, project?.slug);
+  const link = activityLink(ev, project?.slug, project?.internal === true);
   return (
     <li
       className="flex min-w-0 flex-col gap-1 border-b border-bd px-4 py-2 text-[13px] last:border-b-0 @3xl:flex-row @3xl:items-center @3xl:gap-3"
@@ -238,7 +241,7 @@ export function ActivityRow({
         {showProject ? (
           project ? (
             <Link
-              to={`/projects/${encodeURIComponent(project.slug)}`}
+              to={project.internal ? '/controller' : `/projects/${encodeURIComponent(project.slug)}`}
               title={project.name}
               className="min-w-0 truncate text-[12px] text-tx2 hover:underline @3xl:w-28 @3xl:shrink-0"
             >

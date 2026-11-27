@@ -29,7 +29,7 @@ import {
   tempTone,
   toneVar,
 } from '../ui/kit.js';
-import { useProjectMap } from '../ui/projects.js';
+import { runHref, useProjectMap } from '../ui/projects.js';
 import { runSlots, useGlobalEffectiveConfig } from '../ui/slots.js';
 import { Button, Dialog, Field, Switch, Tag, TagListEditor } from './controls.js';
 
@@ -669,7 +669,7 @@ function RunsCard({ node }: { node: Node }) {
         <ul className="divide-y divide-bd">
           {runs.map((r) => {
             const p = projects.get(r.project_id);
-            const href = p ? `/projects/${p.slug}/runs/${r.run_id}` : undefined;
+            const href = runHref(p, r.run_id) ?? undefined;
             const name = p?.name ?? 'Project';
             return (
               <li key={r.run_id} className="px-4 py-2.5 text-[13px]">

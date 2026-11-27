@@ -28,7 +28,7 @@ import {
   tempTone,
   type Tone,
 } from '../ui/kit.js';
-import { useProjectMap } from '../ui/projects.js';
+import { runHref, useProjectMap } from '../ui/projects.js';
 import { GLOBAL_EFFECTIVE_KEY, runSlots, useGlobalEffectiveConfig, type EffectiveConfig } from '../ui/slots.js';
 import { NodeDockerLine } from './containers/ContainersPanel.js';
 import { nodeState } from './NodesPage.js';
@@ -283,7 +283,7 @@ function RunCard({
   limitMin,
 }: {
   run: Run;
-  project: { slug: string; name: string } | undefined;
+  project: { slug: string; name: string; internal?: boolean } | undefined;
   node: Node | undefined;
   account: Account | undefined;
   limitMin: number | null;
@@ -306,7 +306,7 @@ function RunCard({
   const prog = runProgress(run, limitMin);
   const tok = run.usage.input + run.usage.output;
   const lastTool = monitor.data?.agent?.last_tool;
-  const href = project ? `/projects/${project.slug}/runs/${run.id}` : `/activity`;
+  const href = runHref(project, run.id) ?? '/activity';
   return (
     <li className="px-4 py-3">
       <Link to={href} className="group block min-w-0">

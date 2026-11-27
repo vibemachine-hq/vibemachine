@@ -93,7 +93,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 ## Projects
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
-| GET | /projects | O C | `vibem project ls` |
+| GET | /projects — the master's internal "Global controller" project (task 77) is hidden; `?internal=true` lists it too (for id → name lookups, task 419) | O C | `vibem project ls` |
 | POST | /projects `{name, description?, repos?, template?, key_prefix?, git_provider?}` (`git_provider`: owner only, default = the default provider; `Project.git_provider` records it, task 411) | O C(global) | `vibem project new <name> [--git-provider p]` |
 | GET | /projects/:id | O C R | `vibem project show` |
 | PATCH | /projects/:id `{name, description, priority, definition_of_done}` (`git_provider` → 400: a project keeps its provider, task 415) | O C | `vibem project set` |

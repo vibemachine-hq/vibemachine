@@ -157,6 +157,11 @@ describe('activity screen (task 68)', () => {
       '/projects/shop/board?task=T1',
     );
     expect(activityLink({ type: 'config.changed', data: {} }, 'shop')).toBeNull();
+    // The global controller's runs live in the internal project and open on /controller (task 419).
+    expect(activityLink({ type: 'run.ended', data: {}, run_id: 'R1' }, 'global-controller', true)).toEqual({
+      href: '/controller',
+      label: 'chat',
+    });
 
     const g = groupByDay([{ ts: iso(now) }, { ts: iso(now - 10) }, { ts: iso(now - 2 * DAY) }], now);
     expect(g.map((x) => [x.day, x.items.length])).toEqual([
