@@ -228,7 +228,7 @@ describe('environments API (task 160)', () => {
     const answered = await api('POST', `/inbox/${item.id}/answer`, { option: 'approve' });
     expect(answered.statusCode, answered.body).toBe(200);
     await until(() => db.repos.environments.deployment(d.id)!.status === 'failed');
-    expect(db.repos.environments.deployment(d.id)!.error).toMatch(/no connected node can run automation scripts/);
+    expect(db.repos.environments.deployment(d.id)!.error).toMatch(/no connected node can run deployments/);
     expect(db.repos.inbox.list({ status: 'open' }).map((i) => i.title)).toContain('Deployment of shop to prod failed');
     const list = (await api('GET', '/projects/shop/deployments', undefined, ctl)).json().items as Deployment[];
     expect(list.map((x) => x.id)).toEqual([d.id]);

@@ -85,13 +85,13 @@ export class AutomationScripts {
   }
 
   /** The node a script runs on: a connected, ready node that speaks `script.run` (first by name). */
-  pickNode(): Node {
+  pickNode(what = 'automation scripts'): Node {
     const nodes = this.deps.nodes
       .connectedNodes()
       .filter((n) => n.status === 'ready' && (this.deps.nodes.protocolOf(n.id) ?? 0) >= 17)
       .sort((a, b) => a.name.localeCompare(b.name));
     const node = nodes[0];
-    if (!node) throw new Error('no connected node can run automation scripts (needs a ready node of protocol 17)');
+    if (!node) throw new Error(`no connected node can run ${what} (needs a ready node of protocol 17)`);
     return node;
   }
 
@@ -139,11 +139,13 @@ export class AutomationScripts {
   async execute(
     ctx: JobContext,
     params: Pick<ScriptJobParams, 'project_id' | 'command' | 'timeout_s' | 'memory_mb'>,
+    /** What runs, for messages (`deployments` for deploy actions, task 431). */
+    what = 'automation scripts',
   ): Promise<Record<string, unknown> & { commits: Record<string, string> }> {
     const project = this.deps.repos.projects.get(params.project_id);
     if (!project) throw new Error(`project ${params.project_id} no longer exists`);
     const repos = this.deps.repos.repos.list(project.id).map(runStartRepo);
-    const node = this.pickNode();
+    const node = this.pickNode(what);
     const id = ctx.job.id;
     const tokenName = scriptGitToken(id);
     ctx.log(`$ ${params.command}`);

@@ -36,6 +36,8 @@ export interface DeployExecutor {
   execute(
     ctx: JobContext,
     params: { project_id: string; command: string; timeout_s: number; memory_mb: number },
+    /** What runs, for error messages (task 431). */
+    what?: string,
   ): Promise<Record<string, unknown> & { commits: Record<string, string> }>;
 }
 
@@ -247,12 +249,16 @@ export class DeploymentService {
       this.deps.repos.environments.updateDeployment(d.id, { status: 'running', started_at: this.iso() });
       try {
         if (!this.deps.executor) throw new Error('this master cannot run deploy actions (no nodes)');
-        const res = await this.deps.executor.execute(ctx, {
-          project_id: d.project_id,
-          command: env.deploy.command,
-          timeout_s: (env.deploy.timeout_minutes ?? DEFAULT_TIMEOUT_MINUTES) * 60,
-          memory_mb: env.deploy.memory_mb ?? DEFAULT_MEMORY_MB,
-        });
+        const res = await this.deps.executor.execute(
+          ctx,
+          {
+            project_id: d.project_id,
+            command: env.deploy.command,
+            timeout_s: (env.deploy.timeout_minutes ?? DEFAULT_TIMEOUT_MINUTES) * 60,
+            memory_mb: env.deploy.memory_mb ?? DEFAULT_MEMORY_MB,
+          },
+          'deployments',
+        );
         this.deps.repos.environments.updateDeployment(d.id, { commits: res.commits });
         if (env.health) await this.healthCheck(ctx, env.health);
         const done = this.deps.repos.environments.updateDeployment(d.id, {
