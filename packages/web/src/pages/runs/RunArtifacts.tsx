@@ -202,7 +202,8 @@ export function TestReport({ report: r }: { report: JunitReport }) {
         <tbody>
           {r.suites.map((s, i) => (
             <tr key={`${s.name}-${i}`} className="border-b border-bd last:border-0">
-              <td className="truncate py-1.5 pr-2 font-mono text-[12px]" title={s.name}>
+              {/* Wraps instead of truncating: suite names are what tells the rows apart (task 398). */}
+              <td className="py-1.5 pr-2 font-mono text-[12px] [overflow-wrap:anywhere]" title={s.name}>
                 {s.name}
               </td>
               <td className="px-1 text-right font-mono text-[12px]">{s.passed}</td>

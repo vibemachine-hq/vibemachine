@@ -122,6 +122,7 @@ describe('DashboardPage (task 61)', () => {
           status: 'ready',
           last_heartbeat: { at: iso(5000), cpu: 41, ram: { total_mb: 8192, free_mb: 4096 }, temperature: 62 },
           runs_resources: { active_runs: 1 },
+          capacity: { max_runs: 3 },
         } as unknown as Node,
       ]);
       c.setQueryData(DASH_KEYS.accounts, [
@@ -147,6 +148,7 @@ describe('DashboardPage (task 61)', () => {
       ]);
     });
     expect(html).toContain('Tasks done today');
+    // Slots = min(cluster cap 2, ready nodes' max_runs 3) — the same number as the Nodes summary (task 398).
     expect(html).toMatch(/1(<!-- -->)?<span[^>]*>\/(<!-- -->)?2<\/span>/);
     expect(html).toContain('120k');
     expect(html).toContain('Shop');

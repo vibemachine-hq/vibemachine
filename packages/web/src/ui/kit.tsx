@@ -226,15 +226,19 @@ export function Chip({
   onClick,
   children,
   count,
+  label,
 }: {
   active: boolean;
   onClick: () => void;
   children: ReactNode;
   count?: number | undefined;
+  /** Accessible name when the visible text is not enough (e.g. "urgent ✕", task 398). */
+  label?: string;
 }) {
   return (
     <button
       type="button"
+      aria-label={label}
       aria-pressed={active}
       onClick={onClick}
       className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12px] ${

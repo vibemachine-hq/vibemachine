@@ -194,25 +194,29 @@ function Stepper({ step }: { step: number }) {
     <>
       <ol className="flex flex-wrap items-center gap-x-5 gap-y-2 max-md:hidden" aria-label="Setup steps">
         {STEPS.map((s, i) => (
+          // The code is only checked by the server at Finish, so step 1 gets no ✓ before that (task 398).
           <li
             key={s}
+            title={i === 0 && i < step ? 'The code is checked when you finish' : undefined}
             aria-current={i === step ? 'step' : undefined}
             className={`flex items-center gap-2 text-[13px] ${i === step ? 'font-semibold text-tx' : i < step ? 'text-tx2' : 'text-tx3'}`}
           >
             <span
               className={`inline-flex size-6 items-center justify-center rounded-full font-mono text-[12px] ${
-                i < step
-                  ? 'bg-[color-mix(in_srgb,var(--green)_18%,transparent)] text-green'
-                  : i === step
-                    ? 'bg-ac text-ac-tx'
-                    : 'border border-bd'
+                i === 0 && i < step
+                  ? 'border border-bd text-tx2'
+                  : i < step
+                    ? 'bg-[color-mix(in_srgb,var(--green)_18%,transparent)] text-green'
+                    : i === step
+                      ? 'bg-ac text-ac-tx'
+                      : 'border border-bd'
               }`}
               aria-hidden="true"
             >
-              {i < step ? <Check size={13} /> : i + 1}
+              {i > 0 && i < step ? <Check size={13} /> : i + 1}
             </span>
             {s}
-            {i < step ? <span className="sr-only">(done)</span> : null}
+            {i < step ? <span className="sr-only">{i === 0 ? '(entered)' : '(done)'}</span> : null}
           </li>
         ))}
       </ol>
@@ -237,7 +241,7 @@ function CodeStep({ code, setCode, error }: { code: string; setCode: (v: string)
     <>
       <h2 className="text-[16px] font-[650]">Enter the setup code</h2>
       <p className="text-tx2">It proves you are the one who installed this master. Find it in the master log:</p>
-      <pre className="overflow-x-auto rounded-md bg-[#14171C] px-3 py-2.5 font-mono text-[12px] leading-5 text-[#E7E9EC]">
+      <pre className="rounded-md break-all whitespace-pre-wrap bg-[#14171C] px-3 py-2.5 font-mono text-[12px] leading-5 text-[#E7E9EC]">
         <span className="text-[#8B94A1]">$ </span>
         {'docker compose logs master | grep "setup code"'}
       </pre>
@@ -246,6 +250,7 @@ function CodeStep({ code, setCode, error }: { code: string; setCode: (v: string)
       </label>
       <input
         id="setup-code"
+        aria-label="Setup code"
         autoFocus
         autoComplete="one-time-code"
         spellCheck={false}

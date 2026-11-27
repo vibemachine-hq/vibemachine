@@ -338,7 +338,7 @@ export function InboxPage() {
           All types
         </Chip>
         {focus ? (
-          <Chip active onClick={() => set('focus', null)}>
+          <Chip active label={`Clear the ${focus} filter`} onClick={() => set('focus', null)}>
             {`${focus} ✕`}
           </Chip>
         ) : null}
@@ -347,8 +347,8 @@ export function InboxPage() {
             {typeLabel(t)}
           </Chip>
         ))}
-        <label className="ml-auto flex items-center gap-1.5 text-[12px] text-tx2 max-md:ml-0 max-md:w-full">
-          <span>Project</span>
+        <label className="ml-auto flex h-8 items-center gap-1.5 text-[12px] leading-none text-tx2 max-md:ml-0 max-md:h-11 max-md:w-full">
+          <span className="leading-none">Project</span>
           <select
             value={project ?? ''}
             onChange={(e) => set('project', e.target.value || null)}

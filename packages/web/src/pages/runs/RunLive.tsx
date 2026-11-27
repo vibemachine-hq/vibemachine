@@ -142,8 +142,9 @@ function ControlBar({ run, project, stop }: { run: Run; project: Project; stop: 
           </Pill>
         ) : null}
         <span className="mx-1 h-6 w-px bg-bd max-md:hidden" aria-hidden="true" />
-        <span className="flex items-center gap-1 text-[12px] text-tx2">
-          <span>Time limit</span>
+        {/* Phone (task 398): Pause and "ran" share the first line, then one full line per group. */}
+        <span className="flex items-center gap-1 text-[12px] text-tx2 max-md:order-1 max-md:w-full">
+          <span className="max-md:flex-1">Time limit</span>
           <Button
             label="Time limit minus 30 minutes"
             disabled={!running || control.isPending}
@@ -163,8 +164,8 @@ function ControlBar({ run, project, stop }: { run: Run; project: Project; stop: 
           </Button>
         </span>
         <span className="mx-1 h-6 w-px bg-bd max-md:hidden" aria-hidden="true" />
-        <span className="flex items-center gap-2 text-[12px] text-tx2">
-          <span className="font-mono whitespace-nowrap">
+        <span className="flex items-center gap-2 text-[12px] text-tx2 max-md:order-1 max-md:w-full">
+          <span className="font-mono whitespace-nowrap max-md:flex-1">
             {lim.cpus || lim.memory_mb
               ? `${lim.cpus ?? '–'} CPU · ${lim.memory_mb ? `${lim.memory_mb} MB` : '–'}`
               : 'node default limits'}
@@ -173,8 +174,8 @@ function ControlBar({ run, project, stop }: { run: Run; project: Project; stop: 
             Limits…
           </Button>
         </span>
-        <span className="ml-auto text-[12px] text-tx3 max-md:ml-0">{`ran ${Math.floor(ran)} min`}</span>
-        {stop ? <span className="flex items-center gap-2 max-md:w-full">{stop}</span> : null}
+        <span className="ml-auto text-[12px] text-tx3">{`ran ${Math.floor(ran)} min`}</span>
+        {stop ? <span className="flex items-center gap-2 max-md:order-1 max-md:w-full">{stop}</span> : null}
       </div>
       {control.error ? <p className="mt-1 text-[12px] text-red">{errorMessage(control.error)}</p> : null}
       {limitsOpen ? <LimitsDialog run={run} onClose={() => setLimitsOpen(false)} /> : null}
@@ -271,7 +272,11 @@ function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: Run
     <>
       {m.error ? <Note tone="red">{m.error}</Note> : null}
       <Card>
-        <CardHeader title="Resources" right={<span title={fullTime(m.collected_at)}>{ago(m.collected_at)}</span>} />
+        <CardHeader
+          title="Resources"
+          // A disconnected node sends no samples: no "just now" beside the error (task 398).
+          right={m.error ? null : <span title={fullTime(m.collected_at)}>{ago(m.collected_at)}</span>}
+        />
         <div className="flex flex-col gap-1.5 px-4 py-3">
           <ResourceMeter
             label="CPU"
@@ -289,7 +294,7 @@ function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: Run
           </p>
         </div>
       </Card>
-      <ProcessCard run={run} list={m.processes} />
+      <ProcessCard run={run} list={m.processes} unavailable={Boolean(m.error)} />
       {background.length ? (
         <Card>
           <CardHeader title="Background jobs" right={<span className="font-mono">{background.length}</span>} />
@@ -358,7 +363,7 @@ function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: Run
   );
 }
 
-function ProcessCard({ run, list }: { run: Run; list: MonitorProcess[] }) {
+function ProcessCard({ run, list, unavailable }: { run: Run; list: MonitorProcess[]; unavailable: boolean }) {
   const control = useControl(run);
   const [killing, setKilling] = useState<MonitorProcess | null>(null);
   const tree = processTree(list);
@@ -366,6 +371,11 @@ function ProcessCard({ run, list }: { run: Run; list: MonitorProcess[] }) {
     <Card>
       <CardHeader title="Processes" right={<span className="font-mono">{list.length}</span>} />
       {control.error ? <p className="px-4 pt-2 text-[12px] text-red">{errorMessage(control.error)}</p> : null}
+      {list.length === 0 ? (
+        <p className="px-4 py-3 text-[13px] text-tx3">
+          {unavailable ? 'Not available while the node is disconnected.' : 'No processes reported yet.'}
+        </p>
+      ) : null}
       <ul aria-label="Process tree" className="max-h-[360px] divide-y divide-bd overflow-y-auto">
         {tree.map(({ p, depth }) => (
           <li key={p.pid} className="flex min-w-0 items-center gap-2 px-3 py-1 text-[12px]">

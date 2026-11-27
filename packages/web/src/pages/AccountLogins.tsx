@@ -159,7 +159,13 @@ export function LoginsMatrix({ accounts, nodes }: { accounts: readonly Account[]
                   <ul className="flex flex-col gap-2">
                     {nodes.map((n) => (
                       <li key={n.id} className="flex min-w-0 items-start gap-3">
-                        <span className="w-24 shrink-0 truncate pt-0.5 font-mono text-[12px] text-tx2">{n.name}</span>
+                        <span className="flex w-24 shrink-0 flex-col pt-0.5">
+                          <span className="truncate font-mono text-[12px] text-tx2">{n.name}</span>
+                          {/* Why Log in / Re-login is disabled (the desktop header says it, task 398). */}
+                          {n.status !== 'ready' ? (
+                            <span className="text-[11px] text-tx3">{`(${n.status})`}</span>
+                          ) : null}
+                        </span>
                         <div className="min-w-0 flex-1">{cellView(a, n)}</div>
                       </li>
                     ))}

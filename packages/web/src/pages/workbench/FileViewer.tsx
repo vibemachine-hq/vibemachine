@@ -370,8 +370,13 @@ export function ImageCompare({
         <Button label="Zoom out" onClick={() => setZoom((z) => nextZoom(z, -1))} disabled={zoom === 'fit'}>
           <Minus size={14} aria-hidden="true" />
         </Button>
-        <span className="w-12 text-center font-mono text-[12px]" aria-live="polite">
-          {zoom === 'fit' ? 'Fit' : `${zoom * 100}%`}
+        {/* "auto" while fitted: the Fit button beside it already says "Fit" (task 398). */}
+        <span
+          className="w-12 text-center font-mono text-[12px]"
+          aria-live="polite"
+          title={zoom === 'fit' ? 'Fitted to the pane' : undefined}
+        >
+          {zoom === 'fit' ? 'auto' : `${zoom * 100}%`}
         </span>
         <Button label="Zoom in" onClick={() => setZoom((z) => nextZoom(z, 1))} disabled={zoom === 4}>
           <Plus size={14} aria-hidden="true" />

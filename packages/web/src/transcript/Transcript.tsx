@@ -214,10 +214,11 @@ export function TranscriptView({
           ) : null}
           {/* Same counts as the filter chips, so "Messages 2" never sits beside "1 msg" (task 342). */}
           <span>{`${counts.messages} msg · ${plural(counts.tools, 'tool')}`}</span>
+          {/* The groups wrap separately; a separator keeps "0 tools · 0 in" readable on one line (task 398). */}
           <span title="input / output tokens (cache read + write)">
-            {`${tokens(stats.input)} in · ${tokens(stats.output)} out · ${tokens(stats.cache)} cache`}
+            {`· ${tokens(stats.input)} in · ${tokens(stats.output)} out · ${tokens(stats.cache)} cache`}
           </span>
-          {stats.cost !== null ? <span>{usd(stats.cost)}</span> : null}
+          {stats.cost !== null ? <span>{`· ${usd(stats.cost)}`}</span> : null}
         </p>
       </div>
       {error ? (

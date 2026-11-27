@@ -30,6 +30,7 @@ import {
   toneVar,
 } from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
+import { runSlots, useGlobalEffectiveConfig } from '../ui/slots.js';
 import { Button, Dialog, Field, Switch, Tag, TagListEditor } from './controls.js';
 
 export const NODES_KEYS = {
@@ -234,6 +235,7 @@ export function NodesPage() {
 
 function NodeList() {
   const q = useNodeList();
+  const config = useGlobalEffectiveConfig();
   if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
   if (q.isPending) return <Note>Loading…</Note>;
   const nodes = [...q.data].sort((a, b) => a.name.localeCompare(b.name));
@@ -246,7 +248,9 @@ function NodeList() {
     );
   }
   const ready = nodes.filter((n) => nodeState(n) === 'ready').length;
-  const slots = nodes.reduce((sum, n) => sum + (n.capacity.max_runs ?? 0), 0);
+  const slots = config.data
+    ? runSlots(nodes, (n) => nodeState(n) === 'ready', config.data.cluster?.max_parallel_runs)
+    : null;
   const running = nodes.reduce((sum, n) => sum + (n.runs_resources?.active_runs ?? 0), 0);
   const versions = [...new Set(nodes.map((n) => n.vibem_version))];
   return (
@@ -257,7 +261,7 @@ function NodeList() {
           <b className="font-mono text-tx">{`${ready}/${nodes.length}`}</b> ready
         </span>
         <span>
-          <b className="font-mono text-tx">{`${running}/${slots || '–'}`}</b> run slots in use
+          <b className="font-mono text-tx">{`${running}/${slots ?? '–'}`}</b> run slots in use
         </span>
         <span>
           {versions.length === 1 ? 'vibem ' : 'versions '}

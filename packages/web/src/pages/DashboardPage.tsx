@@ -29,7 +29,9 @@ import {
   type Tone,
 } from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
+import { GLOBAL_EFFECTIVE_KEY, runSlots, useGlobalEffectiveConfig, type EffectiveConfig } from '../ui/slots.js';
 import { NodeDockerLine } from './containers/ContainersPanel.js';
+import { nodeState } from './NodesPage.js';
 
 const ACTIVE_RUN = new Set(['queued', 'starting', 'running']);
 
@@ -40,7 +42,7 @@ export const DASH_KEYS = {
   accounts: ['accounts', 'dashboard'],
   usage: ['usage', 'today'],
   doneToday: ['tasks', 'done-today'],
-  config: ['config', 'global-effective'],
+  config: GLOBAL_EFFECTIVE_KEY,
 } as const;
 
 /** Local midnight as ISO (the "today" of KPIs). */
@@ -62,11 +64,6 @@ export function runProgress(run: Pick<Run, 'started_at' | 'created_at'>, limitMi
   const minutes = Math.max(0, Math.round((now - start) / 60_000));
   return { minutes, pct: limitMin ? Math.min(100, (minutes / limitMin) * 100) : null };
 }
-
-type EffectiveConfig = {
-  cluster?: { max_parallel_runs?: number };
-  modes?: Record<string, { max_run_minutes?: number }>;
-};
 
 function useDashboard() {
   const runs = useQuery({
@@ -105,12 +102,7 @@ function useDashboard() {
       (await api.ops.listActivity({ query: { type: 'task.done', since: startOfToday(), limit: 200 } as never })).items
         .length,
   });
-  const config = useQuery({
-    queryKey: DASH_KEYS.config,
-    queryFn: async () =>
-      (await api.ops.getConfig({ query: { effective: true } as never })).effective as EffectiveConfig,
-    staleTime: 60_000,
-  });
+  const config = useGlobalEffectiveConfig();
   return { runs, inbox, nodes, accounts, usage, doneToday, config };
 }
 
@@ -119,9 +111,14 @@ export function DashboardPage() {
   const projects = useProjectMap();
   const active = (d.runs.data ?? []).filter((r) => ACTIVE_RUN.has(r.status));
   const running = active.filter((r) => r.status === 'running').length;
-  const slots = d.config.data?.cluster?.max_parallel_runs;
+  // Same slots as the Nodes summary; before nodes and config load: '–' (task 398).
+  const slots =
+    d.nodes.data && d.config.data
+      ? runSlots(d.nodes.data, (n) => nodeState(n) === 'ready', d.config.data.cluster?.max_parallel_runs)
+      : undefined;
   const openItems = d.inbox.data ?? [];
-  const questions = openItems.filter((i) => i.type !== 'limit' && i.type !== 'node').length;
+  // Every open inbox item counts — the same number as the Needs you card's "N open" (task 398).
+  const questions = openItems.length;
   const urgent = openItems.filter((i) => i.urgency === 'urgent').length;
   const t = d.usage.data?.totals;
   const tokTotal = t ? t.input + t.output + t.cache_read + t.cache_write : undefined;
@@ -134,7 +131,7 @@ export function DashboardPage() {
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
       {/* Phone (task 384): the KPIs collapse to one line, so the owner-action card is the first card. */}
       <p
-        className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[12px] text-tx2 md:hidden"
+        className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[12px] whitespace-nowrap text-tx2 md:hidden"
         aria-label="Today at a glance"
       >
         <span>
@@ -145,7 +142,7 @@ export function DashboardPage() {
           {urgent ? <span className="text-red">{` · ${urgent} urgent`}</span> : null}
         </span>
         <span>
-          <b className="font-mono text-[14px] text-tx">{d.doneToday.data ?? '–'}</b> done today
+          <b className="font-mono text-[14px] text-tx">{d.doneToday.data ?? '–'}</b> done
         </span>
         <span>
           <b className="font-mono text-[14px] text-tx">{tokens(tokTotal)}</b> tok
@@ -165,7 +162,7 @@ export function DashboardPage() {
         <Kpi
           label="Needs you"
           value={questions}
-          sub={urgent ? <span className="text-red">{urgent} urgent</span> : `${openItems.length} open items`}
+          sub={urgent ? <span className="text-red">{urgent} urgent</span> : 'open inbox items'}
         />
         <Kpi label="Tasks done today" value={d.doneToday.data ?? '–'} sub="since midnight" />
         <Kpi
