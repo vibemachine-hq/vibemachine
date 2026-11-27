@@ -511,8 +511,10 @@ export class GiteaProvider implements GitProvider {
         redirect: 'error',
       });
     } catch (err) {
-      const reason = err instanceof Error ? err.name : 'error';
-      throw new GitProviderError('unavailable', `Gitea unreachable (${method} ${stripQuery(path)}: ${reason})`);
+      throw new GitProviderError(
+        'unavailable',
+        `Gitea unreachable (${method} ${stripQuery(path)}: ${fetchFailure(err, this.timeoutMs)})`,
+      );
     }
     const text = await res.text();
     let body: T | undefined;
@@ -566,4 +568,37 @@ function giteaMessage(body: unknown): string {
     return `: ${body.message.slice(0, 200)}`;
   }
   return '';
+}
+
+/**
+ * Readable cause of a failed fetch (task 415): undici throws `TypeError: fetch failed` with the socket error as
+ * `cause`, a timeout is a `TimeoutError`. Never the URL or the raw message (they may carry secrets).
+ */
+export function fetchFailure(err: unknown, timeoutMs: number): string {
+  if (!(err instanceof Error)) return 'request failed';
+  if (err.name === 'TimeoutError' || err.name === 'AbortError')
+    return `timed out after ${Math.round(timeoutMs / 1000)} s`;
+  const cause = (err as Error & { cause?: unknown }).cause as { code?: unknown; message?: unknown } | undefined;
+  const code = typeof cause?.code === 'string' ? cause.code : '';
+  switch (code) {
+    case 'ECONNREFUSED':
+      return 'connection refused';
+    case 'ENOTFOUND':
+    case 'EAI_AGAIN':
+      return 'host not found (DNS)';
+    case 'ECONNRESET':
+    case 'UND_ERR_SOCKET':
+      return 'connection reset';
+    case 'EHOSTUNREACH':
+    case 'ENETUNREACH':
+      return 'host unreachable';
+    case 'ETIMEDOUT':
+    case 'UND_ERR_CONNECT_TIMEOUT':
+      return 'connection timed out';
+  }
+  if (/CERT|SSL|TLS|SELF_SIGNED/i.test(code)) return `TLS certificate error (${code})`;
+  if (code) return code;
+  if (typeof cause?.message === 'string' && /redirect/i.test(cause.message)) return 'redirect refused';
+  // Not the message itself: it may echo request details (headers, the token).
+  return 'request failed';
 }

@@ -266,6 +266,8 @@ export const GitProviderEntry = named(
     /** Projects hosted with it. */
     projects: z.int().min(0),
     capabilities: GitProviderInfo.shape.capabilities,
+    /** Why the provider cannot be used on this master (a stored row it cannot build, task 415); null = fine. */
+    error: z.string().nullable(),
     created_at: z.string(),
     updated_at: z.string(),
   }),
@@ -276,13 +278,30 @@ const ProviderName = z
   .string()
   .regex(/^[a-z][a-z0-9-]{0,39}$/, 'expected a provider name such as gitea-home (a-z, 0-9, -)');
 
+/** A provider's base URL (task 415): http(s) only, no user/password in it (the admin token lives in the vault). */
+const ProviderUrl = z
+  .url()
+  .max(500)
+  .refine((u) => /^https?:\/\//i.test(u), { message: 'expected an http(s) URL' })
+  .refine(
+    (u) => {
+      try {
+        const parsed = new URL(u);
+        return !parsed.username && !parsed.password;
+      } catch {
+        return false;
+      }
+    },
+    { message: 'put credentials in the vault (token_secret), not in the URL' },
+  );
+
 export const GitProviderCreate = named(
   'GitProviderCreate',
   z.object({
     name: ProviderName,
     /** Only Gitea instances are added at runtime; `builtin` and `none` always exist. */
     kind: z.literal('gitea'),
-    url: z.url().max(500),
+    url: ProviderUrl,
     /** Organisation/user that owns project repos (default: the token's user). */
     owner: z.string().max(100).nullable().optional(),
     token_secret: SecretRef,
@@ -293,7 +312,7 @@ export type GitProviderCreate = z.infer<typeof GitProviderCreate>;
 export const GitProviderPatch = named(
   'GitProviderPatch',
   z.object({
-    url: z.url().max(500).optional(),
+    url: ProviderUrl.optional(),
     owner: z.string().max(100).nullable().optional(),
     token_secret: SecretRef.optional(),
   }),

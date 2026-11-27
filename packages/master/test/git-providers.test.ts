@@ -186,4 +186,34 @@ describe('git providers API (task 411)', () => {
     expect((await api('DELETE', '/git/providers/gitea-home', 'owner')).statusCode).toBe(200);
     expect((await api('DELETE', '/git/providers/builtin', 'owner')).statusCode).toBe(409);
   });
+
+  it('only http(s) URLs without credentials; a corrupt stored row is listed with an error; git_provider is not patchable (task 415)', async () => {
+    const base = { kind: 'gitea', token_secret: 'GITEA_HOME_TOKEN' };
+    for (const [name, url] of [
+      ['p1', 'file:///etc/passwd'],
+      ['p2', 'javascript:alert(1)'],
+      ['p3', 'ftp://x.invalid'],
+      ['p4', 'http://u:pw@gitea.lan:3000'],
+    ] as const) {
+      const res = await api('POST', '/git/providers', 'owner', { ...base, name, url });
+      expect(res.statusCode, `${url}: ${res.body}`).toBe(400);
+      expect(res.json().error.code).toBe('validation_failed');
+      expect(db.repos.gitProviders.get(name)).toBeUndefined();
+    }
+    expect(
+      (await api('POST', '/git/providers', 'owner', { ...base, name: 'ok', url: 'https://g.lan' })).statusCode,
+    ).toBe(201);
+    expect((await api('PATCH', '/git/providers/ok', 'owner', { url: 'file:///x' })).statusCode).toBe(400);
+    // A row stored before validation existed: listing still works and names the problem.
+    db.repos.gitProviders.create({ name: 'bad', kind: 'gitea', url: 'file:///etc/passwd', token_secret: 'X' });
+    const list = await api('GET', '/git/providers', 'owner');
+    expect(list.statusCode, list.body).toBe(200);
+    const bad = (list.json().items as GitProviderEntry[]).find((p) => p.name === 'bad');
+    expect(bad?.error).toMatch(/http/);
+    expect((list.json().items as GitProviderEntry[]).find((p) => p.name === 'ok')?.error).toBeNull();
+    const project = (await api('POST', '/projects', 'owner', { name: 'Keep' })).json() as { id: string };
+    const patched = await api('PATCH', `/projects/${project.id}`, 'owner', { git_provider: 'ok' });
+    expect(patched.statusCode).toBe(400);
+    expect(patched.body).toContain('keeps the git provider');
+  });
 });

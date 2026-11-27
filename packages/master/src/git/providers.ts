@@ -86,8 +86,24 @@ export class GitProviderService implements ProjectGit {
     return git;
   }
 
+  /** Builds an added provider; a row it cannot build (e.g. stored before URLs were validated) is unavailable. */
   private instance(row: GitProviderRow): GitProvider | undefined {
-    return this.deps.createGitea?.({ url: row.url ?? '', owner: row.owner, tokenSecret: row.token_secret });
+    try {
+      return this.deps.createGitea?.({ url: row.url ?? '', owner: row.owner, tokenSecret: row.token_secret });
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Why an added row cannot be built (task 415), null when it can (or is built in). */
+  private rowError(row: GitProviderRow): string | null {
+    if (row.env || !this.deps.createGitea) return null;
+    try {
+      this.deps.createGitea({ url: row.url ?? '', owner: row.owner, tokenSecret: row.token_secret });
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
   }
 
   defaultName(): string {
@@ -112,7 +128,8 @@ export class GitProviderService implements ProjectGit {
   }
 
   private entry(row: GitProviderRow, usage: Map<string, number>): GitProviderEntry {
-    const caps = this.get(row.name)?.capabilities;
+    const git = this.get(row.name);
+    const caps = git?.capabilities;
     return {
       name: row.name,
       version: row.version,
@@ -131,6 +148,7 @@ export class GitProviderService implements ProjectGit {
         merge: caps?.merge ?? false,
         push_events: row.kind === 'builtin' || row.kind === 'gitea',
       },
+      error: git ? null : this.rowError(row),
       created_at: row.created_at,
       updated_at: row.updated_at,
     };

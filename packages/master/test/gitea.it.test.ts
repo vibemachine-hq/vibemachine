@@ -328,7 +328,7 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
       tokens,
       git,
     });
-    const call = (url: string, payload: unknown, bearer: string) =>
+    const call = (url: string, payload: Record<string, unknown>, bearer: string) =>
       app.inject({ method: 'POST', url: `/api/v1${url}`, headers: { authorization: `Bearer ${bearer}` }, payload });
     try {
       const a = (await call('/projects', { name: 'G Victim' }, ownerToken)).json() as { id: string };

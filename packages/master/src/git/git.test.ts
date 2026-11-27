@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createGitProvider } from './factory.js';
 import { FakeGitProvider } from './fake.js';
-import { GiteaProvider, type FetchLike } from './gitea.js';
+import { fetchFailure, GiteaProvider, type FetchLike } from './gitea.js';
 import {
   createProjectRemote,
   machineUsername,
@@ -361,5 +361,26 @@ describe('FakeGitProvider (task 14)', () => {
     git.failWith = new GitProviderError('unavailable', 'down');
     await expect(git.getRepo('a')).rejects.toMatchObject({ code: 'unavailable' });
     expect((await git.check()).ok).toBe(false);
+  });
+});
+
+describe('fetchFailure (task 415)', () => {
+  const failed = (code: string) => Object.assign(new TypeError('fetch failed'), { cause: { code } });
+  it('names the socket cause instead of the error class', () => {
+    expect(fetchFailure(failed('ECONNREFUSED'), 10_000)).toBe('connection refused');
+    expect(fetchFailure(failed('ENOTFOUND'), 10_000)).toBe('host not found (DNS)');
+    expect(fetchFailure(failed('DEPTH_ZERO_SELF_SIGNED_CERT'), 10_000)).toMatch(/^TLS certificate error/);
+    expect(fetchFailure(Object.assign(new Error('x'), { name: 'TimeoutError' }), 10_000)).toBe('timed out after 10 s');
+    expect(fetchFailure(new TypeError('fetch failed'), 10_000)).toBe('request failed');
+  });
+
+  it('GiteaProvider reports it in the unavailable error', async () => {
+    const git = new GiteaProvider({
+      url: 'http://g.invalid',
+      owner: 'o',
+      token: () => 't',
+      fetch: () => Promise.reject(failed('ECONNREFUSED')),
+    });
+    await expect(git.getRepo('x')).rejects.toThrow(/^Gitea unreachable \(GET \/\S+: connection refused\)$/);
   });
 });

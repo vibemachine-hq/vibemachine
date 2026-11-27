@@ -149,6 +149,7 @@ function fixedEntry(git: GitProvider): GitProviderEntry {
       merge: caps.merge ?? false,
       push_events: kind !== 'none',
     },
+    error: null,
     created_at: at,
     updated_at: at,
   };

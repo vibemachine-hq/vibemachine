@@ -59,6 +59,11 @@ export const ProjectPatch = named(
       description: BodyText,
       priority: z.int(),
       definition_of_done: BodyText,
+      /** Not patchable (task 415): a project keeps the provider it was created with (decision 59). */
+      git_provider: z.never({
+        error:
+          'a project keeps the git provider it was created with (moving projects between providers is not supported)',
+      }),
     })
     .partial(),
 );
