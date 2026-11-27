@@ -568,6 +568,25 @@ test('accounts: Today column, 14-day token bars and the + Account dialog (task 3
   await expect(dialog).toHaveCount(0);
 });
 
+test('settings: add a secret in the dialog, see it in the table, delete it (task 386)', async ({ page }, info) => {
+  const w = watch(page);
+  const name = `E2E_${info.project.name.toUpperCase()}_TOKEN`;
+  await page.goto(`${base()}/settings?section=secrets`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Add secret' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Secret name').fill(name);
+  await dialog.getByLabel('Secret value').fill('not-a-real-secret');
+  await dialog.getByLabel('Add a project').selectOption({ label: 'shop' });
+  await dialog.getByRole('button', { name: 'Save secret' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('cell', { name, exact: true })).toBeVisible();
+  await check(page, w, info, 'settings-secrets-filled');
+  await page.getByRole('button', { name: `Delete ${name}` }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByRole('cell', { name, exact: true })).toHaveCount(0);
+});
+
 test('interaction: job drawer with log (task 375)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/jobs`);

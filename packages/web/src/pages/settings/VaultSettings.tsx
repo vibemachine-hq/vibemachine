@@ -394,7 +394,7 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
       <Card>
         <CardHeader
           title="API tokens"
-          right={<span>run and node tokens are issued automatically and not listed</span>}
+          right={<span className="max-md:hidden">run and node tokens are issued automatically and not listed</span>}
         />
         {created ? (
           <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-bd bg-[color-mix(in_srgb,var(--ac)_8%,transparent)] px-4 py-2.5">

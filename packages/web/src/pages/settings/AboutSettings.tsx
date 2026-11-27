@@ -123,25 +123,56 @@ export function AboutSettings() {
         ) : list.length === 0 ? (
           <p className="px-4 py-3 text-[13px] text-tx3">{nodes.data ? 'No nodes.' : 'Loading…'}</p>
         ) : (
-          <ul className="divide-y divide-bd">
-            {list.map((n) => {
-              const state = nodeState(n);
-              return (
-                <li key={n.id} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px]">
-                  <span className="min-w-0 flex-1 truncate font-semibold max-md:basis-full" title={n.name}>
-                    {n.name}
-                  </span>
-                  <span className="font-mono text-[12px]">{n.vibem_version}</span>
-                  {n.vibem_version !== info.version ? <Pill tone="yellow">differs from master</Pill> : null}
-                  <span className="text-[12px] text-tx3">{n.arch}</span>
-                  <span className="text-[12px] text-tx3">
-                    {n.last_heartbeat?.at ? `seen ${ago(n.last_heartbeat.at)}` : 'never seen'}
-                  </span>
-                  <Pill tone={state === 'ready' ? 'green' : state === 'unreachable' ? 'red' : 'tx2'}>{state}</Pill>
-                </li>
-              );
-            })}
-          </ul>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[13px]" aria-label="Node versions">
+              <thead className="text-[12px] text-tx3 max-md:hidden">
+                <tr className="border-b border-bd">
+                  <th className="px-4 py-2 font-normal">Node</th>
+                  <th className="px-2 py-2 font-normal">Version</th>
+                  <th className="px-2 py-2 font-normal">Arch</th>
+                  <th className="px-2 py-2 font-normal">Last seen</th>
+                  <th className="px-4 py-2 font-normal">State</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-bd">
+                {list.map((n) => {
+                  const state = nodeState(n);
+                  return (
+                    <tr
+                      key={n.id}
+                      className="align-middle max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-3 max-md:px-4 max-md:py-2"
+                    >
+                      <td
+                        className="max-w-[260px] truncate px-4 py-2 font-semibold max-md:max-w-none max-md:basis-full max-md:p-0"
+                        title={n.name}
+                      >
+                        {n.name}
+                      </td>
+                      <td className="px-2 py-2 font-mono text-[12px] max-md:p-0">{n.vibem_version}</td>
+                      <td className="px-2 py-2 font-mono text-[12px] text-tx3 max-md:p-0">{n.arch}</td>
+                      <td className="px-2 py-2 text-[12px] text-tx3 max-md:p-0">
+                        {n.last_heartbeat?.at ? ago(n.last_heartbeat.at) : 'never'}
+                      </td>
+                      <td className="px-4 py-2 max-md:p-0">
+                        <span className="flex flex-wrap gap-1">
+                          <Pill tone={state === 'ready' ? 'green' : state === 'unreachable' ? 'red' : 'tx2'}>
+                            {state}
+                          </Pill>
+                          {n.vibem_version === info.version ? (
+                            <Pill tone="tx3">current</Pill>
+                          ) : (
+                            <Pill tone="yellow" title={`The master runs ${info.version}`}>
+                              differs from master
+                            </Pill>
+                          )}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
       </Card>
       <Card>

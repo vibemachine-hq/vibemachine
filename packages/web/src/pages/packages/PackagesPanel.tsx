@@ -13,6 +13,7 @@ import { plural } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { Button, Dialog } from '../controls.js';
+import { useNodeList } from '../NodesPage.js';
 import {
   approvalAttrs,
   approvalText,
@@ -113,12 +114,14 @@ export function PackagesPanel({ project }: { project: Project | null }) {
         </Button>
       </div>
       {error ? <Note tone="red">{errorMessage(error)}</Note> : null}
+      {/* Artboard Packages (task 386): nixpkgs, Update… and the store first, approvals above the search. */}
+      {!project ? <NixpkgsCard current={o?.nixpkgs ?? null} channel={o?.channel ?? null} /> : null}
+      <Approvals project={project} />
       <SearchCard
         wanted={o?.wanted ?? []}
         onInstall={(a) => add.mutate(a)}
         installing={add.isPending ? add.variables : null}
       />
-      <Approvals project={project} />
       <Card>
         <CardHeader
           title={project ? 'Project packages' : 'Shared packages'}
@@ -219,7 +222,6 @@ export function PackagesPanel({ project }: { project: Project | null }) {
           </ul>
         )}
       </Card>
-      {!project ? <NixpkgsCard current={o?.nixpkgs ?? null} channel={o?.channel ?? null} /> : null}
       {removing !== null ? (
         <Dialog
           title={`Remove ${removing}?`}
@@ -431,9 +433,28 @@ function NixpkgsCard({ current, channel }: { current: string | null; channel: st
     onSuccess: (r) => setGcJobs(r.job_ids),
   });
   const result = job.data?.status === 'succeeded' ? (job.data.result as unknown as PreviewResult | null) : null;
+  // The Nix stores of the nodes (heartbeat disk usage, task 297): the size every node keeps for packages.
+  const nodes = useNodeList();
+  const stores = (nodes.data ?? []).flatMap((n) => {
+    const mb = n.last_heartbeat?.disk_usage?.nix_mb;
+    return mb === undefined ? [] : [{ node: n.name, mb }];
+  });
+  const storeMb = stores.reduce((sum, x) => sum + x.mb, 0);
   return (
     <Card>
-      <CardHeader title="nixpkgs and store" />
+      <CardHeader
+        title="nixpkgs and store"
+        right={
+          stores.length ? (
+            <span
+              className="font-mono"
+              title={stores.map((x) => `${x.node}: ${(x.mb / 1024).toFixed(1)} GB`).join('\n')}
+            >
+              {`store ${(storeMb / 1024).toFixed(1)} GB${stores.length > 1 ? ` on ${stores.length} nodes` : ''}`}
+            </span>
+          ) : undefined
+        }
+      />
       <div className="flex flex-col gap-3 px-4 py-3 text-[13px]">
         <div className="flex flex-wrap items-center gap-2">
           <span className="min-w-0 flex-1 font-mono text-[12px] [overflow-wrap:anywhere] text-tx2 max-md:basis-full">
@@ -443,7 +464,7 @@ function NixpkgsCard({ current, channel }: { current: string | null; channel: st
             onClick={() => preview.mutate()}
             disabled={preview.isPending || (jobId !== null && !result && job.data?.status !== 'failed')}
           >
-            Check for update
+            Update…
           </Button>
           <Button onClick={() => gc.mutate()} disabled={gc.isPending}>
             Collect garbage
