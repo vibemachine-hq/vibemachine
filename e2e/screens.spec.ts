@@ -166,6 +166,65 @@ test('screen run artifacts: test report, table, screenshot compare (task 377)', 
   await check(page, w, info, 'run-artifacts-compare');
 });
 
+test('screen accounts: logins per node and the device-login dialog (task 380)', async ({ page }, info) => {
+  const w = watch(page);
+  const accounts = (await api<{ items: (Item & { name: string })[] }>(page, '/accounts')).items;
+  const codex = accounts.find((a) => a.name === 'codex-pi')!;
+  await page.goto(`${base()}/accounts?view=logins`);
+  await settle(page);
+  await expect(page.getByText('one credential, valid on every node').filter({ visible: true })).toBeVisible();
+  await expect(page.getByText('refresh token was already used (401)').filter({ visible: true }).first()).toBeVisible();
+  await check(page, w, info, 'accounts-logins');
+  // The node's device flow is mocked: the prompt, then the account reports the login on the next poll.
+  const expires = new Date(Date.now() + 14 * 60_000).toISOString();
+  await page.route(`**/api/v1/accounts/${codex.id}/login`, (r) =>
+    r.fulfill({
+      status: 200,
+      json: {
+        account_id: codex.id,
+        node_id: 'n',
+        node_name: 'pi5-master',
+        url: 'https://auth.openai.com/codex/device',
+        code: 'WQ7K-4PZD',
+        expires_at: expires,
+      },
+    }),
+  );
+  await page
+    .getByRole('button', { name: /Re-login codex-pi on pi5-master/ })
+    .filter({ visible: true })
+    .first()
+    .click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('Login code')).toHaveValue('WQ7K-4PZD');
+  await expect(dialog.getByText(/code expires in 1[34]:\d\d/)).toBeVisible();
+  await check(page, w, info, 'accounts-device-login');
+  const real = await api<Record<string, unknown> & { node_states: Record<string, object> }>(
+    page,
+    `/accounts/${codex.id}`,
+  );
+  const nodeId = Object.keys(real.node_states)[0]!;
+  await page.route(`**/api/v1/accounts/${codex.id}`, (r) =>
+    r.fulfill({
+      json: {
+        ...real,
+        node_states: {
+          [nodeId]: {
+            state: 'ok',
+            reason: null,
+            invalid_at: null,
+            last_ok_at: null,
+            last_login_at: new Date(Date.now() + 60_000).toISOString(),
+          },
+        },
+      },
+    }),
+  );
+  await expect(dialog.getByText('Logged in on pi5-master.')).toBeVisible({ timeout: 10_000 });
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
 test('screen node detail', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');

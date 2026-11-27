@@ -63,6 +63,20 @@ const win = (start, input, runs) => ({
   cost_usd: input / 40_000,
   runs,
 });
+// Logins per node (task 380): Claude through a vault setup-token, Codex logged in on the node but refused there.
+r.accounts.update(claude.id, { secret: 'CLAUDE_SETUP_TOKEN' });
+r.accounts.update(codex.id, {
+  nodes: [node.id],
+  node_states: {
+    [node.id]: {
+      state: 'invalid',
+      reason: 'refresh token was already used (401)',
+      invalid_at: iso(90),
+      last_ok_at: iso(400),
+      last_login_at: iso(2000),
+    },
+  },
+});
 r.accounts.update(claude.id, { usage_windows: { five_hour: win(120, 160_000, 3), weekly: win(3000, 900_000, 21) } });
 r.accounts.update(codex.id, {
   limited_until: new Date(now + 70 * 60_000).toISOString(),

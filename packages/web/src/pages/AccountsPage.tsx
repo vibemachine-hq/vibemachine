@@ -12,10 +12,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, ConfigDocument, Node, UsageWindow } from '@vibem/shared';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { tokens, usd } from '../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
+import { LoginsMatrix } from './AccountLogins.js';
 import { Segmented } from './controls.js';
 import { useNodeList } from './NodesPage.js';
 
@@ -130,7 +132,11 @@ function patchError(err: unknown): string {
 
 // ── Page ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+type View = 'limits' | 'logins';
+
 export function AccountsPage() {
+  const [params, setParams] = useSearchParams();
+  const view: View = params.get('view') === 'logins' ? 'logins' : 'limits';
   const accounts = useAccounts();
   const config = useGlobalConfig();
   const nodes = useNodeList();
@@ -166,40 +172,68 @@ export function AccountsPage() {
   };
   const ctx: RowCtx = { max5, maxW, nodeNames, projects, canMove, move, last: rows.length - 1, now };
 
+  const providers = new Set(accounts.data.map((a) => a.provider)).size;
+  const setView = (v: View) => {
+    const next = new URLSearchParams(params);
+    if (v === 'limits') next.delete('view');
+    else next.set('view', v);
+    setParams(next, { replace: true });
+  };
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
-      <Card>
-        <CardHeader title="Account pool" right={<span>in selection order</span>} />
-        {patch.error ? <Note tone="red">{patchError(patch.error)}</Note> : null}
-        <div className="max-md:hidden">
-          <table className="w-full table-fixed text-left text-[13px]">
-            <thead className="text-[12px] text-tx3">
-              <tr className="border-b border-bd">
-                <th className="w-[84px] px-4 py-2 font-normal">#</th>
-                <th className="px-2 py-2 font-normal">Account</th>
-                <th className="w-[120px] px-2 py-2 font-normal">State</th>
-                <th className="w-[20%] px-2 py-2 font-normal">5 h window</th>
-                <th className="w-[20%] px-2 py-2 font-normal">Weekly</th>
-                <th className="w-[14%] px-2 py-2 font-normal">Nodes</th>
-                <th className="w-[14%] px-4 py-2 font-normal">Projects</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-bd">
-              {rows.map((r, i) => (
-                <AccountRow key={r.a.id} {...r} index={i} ctx={ctx} />
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <ul className="divide-y divide-bd md:hidden">
-          {rows.map((r, i) => (
-            <AccountCard key={r.a.id} {...r} index={i} ctx={ctx} />
-          ))}
-        </ul>
-      </Card>
-      <OnLimitCard doc={config.data} loading={config.isPending} error={config.error} />
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="text-[13px] text-tx2">
+          {`pool: ${accounts.data.length} account${accounts.data.length === 1 ? '' : 's'} · ${providers} provider${providers === 1 ? '' : 's'}`}
+        </p>
+        <span className="flex-1" />
+        <Segmented<View>
+          label="Accounts view"
+          value={view}
+          options={['limits', 'logins']}
+          labels={{ limits: 'Limits view', logins: 'Logins per node' }}
+          onChange={setView}
+        />
+      </div>
+      {view === 'logins' ? <LoginsMatrix accounts={pool} nodes={nodes.data ?? []} /> : limitsView()}
     </div>
   );
+
+  function limitsView() {
+    return (
+      <>
+        <Card>
+          <CardHeader title="Account pool" right={<span>in selection order</span>} />
+          {patch.error ? <Note tone="red">{patchError(patch.error)}</Note> : null}
+          <div className="max-md:hidden">
+            <table className="w-full table-fixed text-left text-[13px]">
+              <thead className="text-[12px] text-tx3">
+                <tr className="border-b border-bd">
+                  <th className="w-[84px] px-4 py-2 font-normal">#</th>
+                  <th className="px-2 py-2 font-normal">Account</th>
+                  <th className="w-[120px] px-2 py-2 font-normal">State</th>
+                  <th className="w-[20%] px-2 py-2 font-normal">5 h window</th>
+                  <th className="w-[20%] px-2 py-2 font-normal">Weekly</th>
+                  <th className="w-[14%] px-2 py-2 font-normal">Nodes</th>
+                  <th className="w-[14%] px-4 py-2 font-normal">Projects</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-bd">
+                {rows.map((r, i) => (
+                  <AccountRow key={r.a.id} {...r} index={i} ctx={ctx} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <ul className="divide-y divide-bd md:hidden">
+            {rows.map((r, i) => (
+              <AccountCard key={r.a.id} {...r} index={i} ctx={ctx} />
+            ))}
+          </ul>
+        </Card>
+        <OnLimitCard doc={config.data} loading={config.isPending} error={config.error} />
+      </>
+    );
+  }
 }
 
 type Win = ReturnType<typeof windowUsage>;
