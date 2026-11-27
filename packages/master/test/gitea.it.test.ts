@@ -317,6 +317,38 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     }
   });
 
+  it("a project controller cannot add another project's Gitea repo; its own remotes carry no provider access (task 414)", async () => {
+    const mdb = memoryDb();
+    const tokens = new TokenService({ repos: mdb.repos });
+    const ownerToken = tokens.create({ scope: 'owner' }).secret;
+    const app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      logger: pino({ level: 'silent' }),
+      db: mdb,
+      tokens,
+      git,
+    });
+    const call = (url: string, payload: unknown, bearer: string) =>
+      app.inject({ method: 'POST', url: `/api/v1${url}`, headers: { authorization: `Bearer ${bearer}` }, payload });
+    try {
+      const a = (await call('/projects', { name: 'G Victim' }, ownerToken)).json() as { id: string };
+      const b = (await call('/projects', { name: 'G Thief' }, ownerToken)).json() as { id: string };
+      const victim = mdb.repos.repos.list(a.id).find((r) => r.role === 'workspace')!;
+      expect(victim.provider_access).toBe(true);
+      const ctlB = tokens.create({ scope: `controller:${b.id}` }).secret;
+      const res = await call(`/projects/${b.id}/repos`, { name: 'loot', remote: victim.remote }, ctlB);
+      expect(res.statusCode).toBe(403);
+      // A remote Gitea does not host: allowed, without provider access.
+      const other = await call(`/projects/${b.id}/repos`, { name: 'lib', remote: `${url}/${owner}/nope.git` }, ctlB);
+      expect(other.statusCode).toBe(201);
+      expect(other.json()).toMatchObject({ provider_access: false });
+    } finally {
+      await app.close();
+      mdb.close();
+      for (const name of ['g-victim-workspace', 'g-thief-workspace']) await git.deleteRepo(name).catch(() => false);
+    }
+  });
+
   it('rejects a wrong admin token', async () => {
     const bad = new GiteaProvider({ url: baseUrl, owner, token: () => 'not-a-token' });
     await expect(bad.getRepo('x')).rejects.toMatchObject({ code: 'unauthorized' });
