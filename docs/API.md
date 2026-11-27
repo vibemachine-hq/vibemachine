@@ -34,7 +34,9 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
     `?label=`, `?q=`, …) keep working and combine with `filter`. The activity log pages in the database and takes
     only its shorthands. A query parameter the list does not know (neither a shorthand nor `limit`/`cursor`/`fields`/
     `filter`) → 400 `validation_failed` (task 438) — e.g. `GET /runs?project_id=` (use `?project=` or
-    `filter[project_id]=`).
+    `filter[project_id]=`). Enum filters with a fixed set of values (projects `status`/`kind`, tasks
+    `status`/`type`/`mode`, milestones `status`) also reject a value outside the set with 400 naming the allowed ones
+    (task 446).
   - `?fields=a,b,c` projects every item to the listed top-level fields (unknown field → 400) — compact output for
     agents. The typed client skips response validation for projected lists.
 - Creates return **201** with the object; deletes and fire-and-forget actions return

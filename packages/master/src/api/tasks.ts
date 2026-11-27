@@ -1,4 +1,4 @@
-import { routes, TASK_FILTERS, type TaskAction } from '@vibem/shared';
+import { filterKinds, routes, TASK_FILTERS, type TaskAction } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors.js';
 import type { TaskService } from '../tasks/index.js';
@@ -48,7 +48,7 @@ export function registerTaskRoutes(api: FastifyInstance, deps: RegisterDeps, ser
       };
     }
     return pageList(service.list(projectId, query), query, principal, {
-      filters: TASK_FILTERS,
+      filters: filterKinds(TASK_FILTERS),
       sort: (t) => [keyNumber(t.key), t.id],
     });
   });

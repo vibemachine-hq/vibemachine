@@ -36,9 +36,24 @@ export const filterOpsOf = (kind: FilterKind): readonly FilterOp[] => OPS_BY_KIN
 
 const FilterText = z.string().max(500);
 
-function filterValue(kind: FilterKind) {
-  const ops = Object.fromEntries(OPS_BY_KIND[kind].map((op) => [op, FilterText.optional()]));
-  return z.union([FilterText, z.strictObject(ops)]);
+/**
+ * A filter field: its kind, or the allowed values of an enum (task 446) — then every value (comma-separated, or
+ * `null`) must be one of them, so a typo is a 400 naming the values instead of an empty list.
+ */
+export type FilterSpec = FilterKind | readonly string[];
+
+const kindOf = (spec: FilterSpec): FilterKind => (typeof spec === 'string' ? spec : 'enum');
+
+function filterValue(spec: FilterSpec) {
+  const text =
+    typeof spec === 'string'
+      ? FilterText
+      : FilterText.refine(
+          (v) => v.split(',').every((x) => x === 'null' || spec.includes(x.trim())),
+          `expected one of ${spec.join(', ')} (comma-separated for any of them)`,
+        );
+  const ops = Object.fromEntries(OPS_BY_KIND[kindOf(spec)].map((op) => [op, text.optional()]));
+  return z.union([text, z.strictObject(ops)]);
 }
 
 /** Field names in `?fields=` (comma list); unknown names are rejected by the master with 400. */
@@ -72,7 +87,7 @@ export const ListParams = {
  * Query schema of a list endpoint: the shared list parameters, `filter` restricted to `filters` (unknown field or
  * operator → 400), plus endpoint-specific shorthands in `extra`.
  */
-export function listQuery<F extends Record<string, FilterKind>, E extends z.ZodRawShape = Record<never, never>>(
+export function listQuery<F extends Record<string, FilterSpec>, E extends z.ZodRawShape = Record<never, never>>(
   filters: F,
   extra?: E,
 ) {
@@ -84,11 +99,16 @@ export function listQuery<F extends Record<string, FilterKind>, E extends z.ZodR
     ...ListParams,
     filter: z.strictObject(filterShape as { [K in keyof F]: z.ZodOptional<ReturnType<typeof filterValue>> }).optional(),
   });
-  listFilters.set(schema, filters);
+  listFilters.set(schema, filterKinds(filters));
   return schema;
 }
 
 const listFilters = new WeakMap<object, Readonly<Record<string, FilterKind>>>();
+
+/** The kinds of filter specs (allowed-value lists are `enum`). */
+export function filterKinds(filters: Readonly<Record<string, FilterSpec>>): Record<string, FilterKind> {
+  return Object.fromEntries(Object.entries(filters).map(([f, spec]) => [f, kindOf(spec)]));
+}
 
 /** The filterable fields of a list route (from its `listQuery` schema); undefined for other routes. */
 export function filtersOf(route: object): Readonly<Record<string, FilterKind>> | undefined {

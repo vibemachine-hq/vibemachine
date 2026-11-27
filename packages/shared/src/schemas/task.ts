@@ -15,7 +15,7 @@ import {
   WorkMode,
   Version,
 } from './common.js';
-import { listQuery, type FilterKind } from '../api/list.js';
+import { listQuery, type FilterSpec } from '../api/list.js';
 import { InboxItem } from './inbox.js';
 import { named } from './registry.js';
 import { TASK_ACTIONS } from './task-actions.js';
@@ -193,15 +193,15 @@ export type TextBody = z.input<typeof TextBody>;
 export const TASK_FILTERS = {
   key: 'string',
   title: 'string',
-  type: 'enum',
-  status: 'enum',
+  type: TASK_TYPES,
+  status: TASK_STATUSES,
   source: 'string',
   priority: 'number',
   milestone_id: 'string',
   parent_id: 'string',
   labels: 'array',
   depends_on: 'array',
-  mode: 'enum',
+  mode: TASK_MODES,
   owner_review: 'boolean',
   attempts: 'number',
   created_by: 'string',
@@ -209,7 +209,7 @@ export const TASK_FILTERS = {
   updated_at: 'time',
   started_at: 'time',
   done_at: 'time',
-} as const satisfies Record<string, FilterKind>;
+} as const satisfies Record<string, FilterSpec>;
 
 /** `GET /projects/:id/tasks`: list conventions + shorthands (`status`, `label`, `q`, …). Sorted by key number. */
 export const TaskListQuery = listQuery(TASK_FILTERS, {

@@ -524,6 +524,14 @@ describe('projects API (task 15)', () => {
     expect(JSON.stringify(unknown.body)).toMatch(/project_id/);
     expect((await call('GET', '/runs?project=tcl-tv&mode=chat')).status).toBe(200);
     expect((await call('GET', '/projects?kind=workshop')).status).toBe(400);
+    // Enum filter values are validated too (task 446): a typo is a 400 naming the values, not an empty list.
+    const bogus = await call('GET', '/projects?filter[kind]=bogus');
+    expect(bogus.status).toBe(400);
+    expect(JSON.stringify(bogus.body)).toContain('expected one of product, workshop');
+    expect((await call('GET', '/projects?filter[status]=bogus')).status).toBe(400);
+    expect((await call('GET', '/projects/tcl-tv/tasks?filter[status]=bogus')).status).toBe(400);
+    expect((await call('GET', '/projects?filter[kind]=workshop')).status).toBe(200);
+    expect((await call('GET', '/projects/tcl-tv/tasks?filter[status]=ready,done')).status).toBe(200);
 
     const ctl = tokens.create({ scope: `controller:${ws.id}` }).secret;
     expect((await call('POST', '/projects/tcl-tv/promote', undefined, ctl)).status).toBe(403);

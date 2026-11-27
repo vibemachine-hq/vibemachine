@@ -56,3 +56,18 @@ describe('listQuery', () => {
     for (const r of lists) expect(filtersOf(r), r.operationId).toBeDefined();
   });
 });
+
+describe('enum filters with allowed values (task 446)', () => {
+  it('accepts listed values (comma lists, null, operators) and rejects typos with the allowed values', () => {
+    const q = listQuery({ status: ['active', 'paused'], name: 'string' });
+    expect(q.safeParse({ filter: { status: 'active' } }).success).toBe(true);
+    expect(q.safeParse({ filter: { status: 'active,paused' } }).success).toBe(true);
+    expect(q.safeParse({ filter: { status: { ne: 'null' } } }).success).toBe(true);
+    const bad = q.safeParse({ filter: { status: 'actve' } });
+    expect(bad.success).toBe(false);
+    expect(JSON.stringify(bad.error?.issues)).toContain('expected one of active, paused');
+    expect(q.safeParse({ filter: { status: { ne: 'bogus' } } }).success).toBe(false);
+    expect(q.safeParse({ filter: { status: { contains: 'act' } } }).success).toBe(false);
+    expect(filtersOf({ query: q })).toEqual({ status: 'enum', name: 'string' });
+  });
+});

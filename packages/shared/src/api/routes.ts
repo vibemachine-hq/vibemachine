@@ -73,7 +73,13 @@ import {
   DangerSwitchRequest,
 } from '../schemas/config-doc.js';
 import { GcRequest, Job, JobAccepted, JobListQuery, JobLogLine, JobLogQuery, PruneRequest } from '../schemas/job.js';
-import { MilestoneCheck, MilestoneCreate, MilestonePatch, MilestoneView } from '../schemas/milestone.js';
+import {
+  MILESTONE_STATUSES,
+  MilestoneCheck,
+  MilestoneCreate,
+  MilestonePatch,
+  MilestoneView,
+} from '../schemas/milestone.js';
 import {
   Node,
   NodeDiskGcRequest,
@@ -95,7 +101,7 @@ import {
   NodeInventoryView,
   ProjectContainers,
 } from '../schemas/inventory.js';
-import { Project, ProjectCreate, ProjectPatch } from '../schemas/project.js';
+import { PROJECT_KINDS, PROJECT_STATUSES, Project, ProjectCreate, ProjectPatch } from '../schemas/project.js';
 import {
   DeployKey,
   GitProviderInfo,
@@ -327,7 +333,14 @@ export const routes = defineRoutes({
     tags: ['projects'],
     scopes: [O, C],
     query: listQuery(
-      { slug: 'string', name: 'string', status: 'enum', kind: 'enum', priority: 'number', created_at: 'time' },
+      {
+        slug: 'string',
+        name: 'string',
+        status: PROJECT_STATUSES,
+        kind: PROJECT_KINDS,
+        priority: 'number',
+        created_at: 'time',
+      },
       // `internal=true` also lists the master's internal project (global controller; task 419: id → name maps).
       { internal: z.enum(['true', 'false']).optional() },
     ),
@@ -831,7 +844,7 @@ export const routes = defineRoutes({
     tags: ['milestones'],
     scopes: [O, C, R],
     params: ProjectParams,
-    query: listQuery({ key: 'string', title: 'string', status: 'enum', order: 'number' }),
+    query: listQuery({ key: 'string', title: 'string', status: MILESTONE_STATUSES, order: 'number' }),
     response: listOf(MilestoneView),
   },
   createMilestone: {
