@@ -44,7 +44,10 @@ export function normalizeRemote(remote: string): NormalizedRemote | null {
         return seg;
       }
     });
-  const path = segments.join('/').toLowerCase().replace(/\.git$/, '');
+  const path = segments
+    .join('/')
+    .toLowerCase()
+    .replace(/\.git$/, '');
   return {
     host: u.hostname.toLowerCase().replace(/^\[|\]$/g, ''),
     port: u.port || (u.protocol === 'https:' ? '443' : '80'),
