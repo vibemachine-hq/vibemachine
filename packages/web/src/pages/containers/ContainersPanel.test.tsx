@@ -154,6 +154,21 @@ describe('containers panel (task 182)', () => {
     expect(html).toContain('reported');
   });
 
+  it('capped lists read as lower bounds; a stopped container offers "Start again" by name (task 365)', () => {
+    const volumes = Array.from({ length: 500 }, (_, i) => ({ ...data.volumes[0]!, name: `v${i}` }));
+    const exited = { ...data.containers[0]!, id: 'c9', name: 'vibem-run-old', state: 'exited', status: 'Exited (0)' };
+    const html = render(<ContainersPanel nodeId="N1" />, containersKey({ nodeId: 'N1' }), {
+      containers: [exited],
+      images: [],
+      volumes,
+      receivedAt: at,
+      truncated: true,
+      error: null,
+    });
+    expect(html).toContain('500+ volumes');
+    expect(html).toContain('aria-label="Start again vibem-run-old"');
+  });
+
   it('empty project', () => {
     const html = render(<ContainersPanel project={project} />, containersKey({ project }), {
       containers: [],

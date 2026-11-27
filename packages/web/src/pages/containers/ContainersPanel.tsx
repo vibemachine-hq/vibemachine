@@ -80,13 +80,17 @@ export function ContainersPanel(props: { project: Project } | { nodeId: string }
   const d = onNode(all, scope.project ? node : null);
   const s = summary(d);
   const empty = d.containers.length + d.images.length + d.volumes.length === 0;
+  // A list at the node's cap is a lower bound: `500+ volumes` (task 365).
+  const truncated = 'truncated' in all && all.truncated === true;
+  const capped = (n: number, word: string) =>
+    truncated && n >= INVENTORY_MAX_ITEMS ? `${n}+ ${word}s` : plural(n, word);
   // A project prune needs a node when its objects live on several (the API picks the only one otherwise).
   const pruneNode = scope.project ? (node ?? (nodes.length === 1 ? nodes[0]!.id : null)) : scope.nodeId;
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-[13px] text-tx2" aria-label="Containers summary">
-          {`${s.running} running · ${plural(s.containers, 'container')} · ${plural(s.images, 'image')} (${bytes(s.imageBytes)}) · ${plural(s.volumes, 'volume')}`}
+          {`${s.running} running · ${capped(s.containers, 'container')} · ${capped(s.images, 'image')} (${bytes(s.imageBytes)}) · ${capped(s.volumes, 'volume')}`}
           {s.orphans ? <span className="text-ac">{` · ${s.orphans} orphaned`}</span> : null}
           {'truncated' in all && all.truncated ? (
             <span
@@ -213,9 +217,9 @@ function ContainerTable({
             <colgroup>
               <col />
               {scope.project ? <col className="w-[110px]" /> : null}
-              <col className="w-[22%]" />
+              <col className="w-[18%]" />
               <col className="w-[110px]" />
-              <col className="w-[13%]" />
+              <col className="w-[11%]" />
               <col className="w-[90px]" />
               <col className="w-[160px]" />
             </colgroup>
@@ -284,12 +288,13 @@ function ContainerName({ c, scope }: { c: CContainer; scope: Scope }) {
   const orphan = orphanLabel(c);
   return (
     <span className="flex min-w-0 flex-col gap-0.5">
-      <span className="truncate font-mono text-[12px]" title={c.name}>
+      {/* Two lines, broken anywhere: generated names differ at the end (task 365). */}
+      <span className="line-clamp-2 font-mono text-[12px] break-all" title={c.name}>
         {c.name}
       </span>
-      <span className="flex flex-wrap items-center gap-1">
+      <span className="flex min-w-0 flex-wrap items-center gap-1">
         {orphan ? (
-          <Pill tone="ac" title={`${orphanReason(c)} since ${fullTime(c.orphan!.since)}`}>
+          <Pill tone="ac" wrap title={`${orphanReason(c)} since ${fullTime(c.orphan!.since)}`}>
             {orphan}
           </Pill>
         ) : null}
@@ -394,7 +399,7 @@ function ContainerActions({ c, scope, onLogs }: { c: CContainer; scope: Scope; o
               </Button>
             ) : null}
             <Button
-              label={`Restart ${c.name}`}
+              label={`${running ? 'Restart' : 'Start again'} ${c.name || c.id.slice(0, 12)}`}
               title={running ? 'Restart' : 'Start again'}
               disabled={act.isPending}
               // Starting a stopped container again is harmless; restarting a running one interrupts it.

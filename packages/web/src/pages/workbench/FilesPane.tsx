@@ -149,7 +149,7 @@ export function FilesPane({ project }: { project: Project }) {
             />
           ) : (
             <div className="max-lg:hidden">
-              <EmptyState title="Files">
+              <EmptyState title="No file open">
                 Pick a file in the tree, search the contents, or show the diff against the merge target.
               </EmptyState>
             </div>

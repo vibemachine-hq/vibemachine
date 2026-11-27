@@ -102,7 +102,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
         />
       </div>
       {tab === 'live' ? (
-        <RunLive run={run} project={project} steer={canSteer(run) ? <SteerBox run={run} /> : null} />
+        <RunLive run={run} project={project} steer={canSteer(run) ? <SteerBox run={run} inline /> : null} />
       ) : tab === 'transcript' ? (
         <>
           <RunTranscript key={run.id} runId={run.id} live={live} />
@@ -178,7 +178,8 @@ export function StopButton({ run }: { run: Run }) {
 }
 
 /** "Send a note to the running agent" (`POST /runs/:id/steer`; shown as an owner event in the transcript). */
-function SteerBox({ run }: { run: Run }) {
+/** `inline`: below the Live tab's own scrolling transcript box — not sticky, so it never covers the box (task 365). */
+function SteerBox({ run, inline = false }: { run: Run; inline?: boolean }) {
   const [text, setText] = useState('');
   const steer = useRunAction<{ text: string }>(run, (body) => api.ops.steerRun({ params: { id: run.id }, body }));
   const send = () => {
@@ -190,7 +191,11 @@ function SteerBox({ run }: { run: Run }) {
     <form
       // Phone: the shell's main keeps 76 px for the bottom nav below the sticky box; a page-coloured shadow fills that
       // strip so transcript text never shows between the box and the nav (task 355).
-      className="sticky bottom-0 flex flex-col gap-1 border-t border-bd bg-bg pt-2 pb-1 max-md:shadow-[0_28px_0_0_var(--bg)]"
+      className={
+        inline
+          ? 'flex flex-col gap-1 border-t border-bd bg-bg pt-2 pb-1'
+          : 'sticky bottom-0 z-10 flex flex-col gap-1 border-t border-bd bg-bg pt-2 pb-1 max-md:shadow-[0_28px_0_0_var(--bg)]'
+      }
       onSubmit={(e) => {
         e.preventDefault();
         send();

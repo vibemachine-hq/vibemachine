@@ -28,16 +28,19 @@ export function Pill({
   mono = false,
   children,
   title,
+  wrap = false,
 }: {
   tone?: Tone;
   mono?: boolean;
   children: ReactNode;
   title?: string;
+  /** Long text wraps inside a narrow cell instead of running past it (task 365). */
+  wrap?: boolean;
 }) {
   return (
     <span
       title={title}
-      className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 text-[11px] leading-[18px] font-semibold whitespace-nowrap ${mono ? 'font-mono' : ''}`}
+      className={`inline-flex items-center gap-1 rounded px-1.5 text-[11px] leading-[18px] font-semibold ${wrap ? 'max-w-full min-w-0 break-words whitespace-normal' : 'shrink-0 whitespace-nowrap'} ${mono ? 'font-mono' : ''}`}
       style={{ color: VAR[tone], background: `color-mix(in srgb, ${VAR[tone]} 14%, transparent)` }}
     >
       {children}

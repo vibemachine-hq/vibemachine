@@ -243,17 +243,20 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
 function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: RunMonitor }) {
   const lim = runLimits(run);
   // No per-run CPU limit: scale against the node's cores (task 354), so the bar is never empty beside "150%".
+  const memLimit = m.container?.memory_limit_mb ?? lim.memory_mb;
   const node = useQuery({
     queryKey: ['nodes', 'detail', m.node_id],
     queryFn: () => api.ops.getNode({ params: { id: m.node_id } }) as Promise<Node>,
-    enabled: !lim.cpus,
+    enabled: !lim.cpus || !memLimit,
     staleTime: 60_000,
   });
   const nodeCpus = node.data?.last_heartbeat?.cpus ?? null;
   const cpus = lim.cpus ?? nodeCpus;
   const cpu = m.processes.reduce((s, p) => s + p.cpu_pct, 0);
   const cpuMax = (cpus ?? 0) * 100;
-  const memLimit = m.container?.memory_limit_mb ?? lim.memory_mb;
+  // No memory limit either: scale RAM against the node's memory like CPU (task 365).
+  const nodeRam = memLimit ? null : (node.data?.last_heartbeat?.ram?.total_mb ?? null);
+  const memMax = memLimit ?? (nodeRam ? Math.round(nodeRam) : null);
   const background = m.processes.filter((p) => p.background);
   return (
     <>
@@ -269,8 +272,8 @@ function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: Run
           <ResourceMeter
             label="RAM"
             tone="teal"
-            pct={m.container?.memory_mb != null && memLimit ? (m.container.memory_mb / memLimit) * 100 : null}
-            value={`${m.container?.memory_mb != null ? Math.round(m.container.memory_mb) : '–'} / ${memLimit ?? '–'} MB`}
+            pct={m.container?.memory_mb != null && memMax ? (m.container.memory_mb / memMax) * 100 : null}
+            value={`${m.container?.memory_mb != null ? Math.round(m.container.memory_mb) : '–'} / ${memMax ?? '–'} MB${memLimit ? '' : memMax ? ' (node)' : ''}`}
           />
           <p className="text-[12px] text-tx3">
             {`${plural(m.processes.length, 'process', 'processes')}${m.container?.pids != null ? ` · ${m.container.pids} pids` : ''} · ${m.node_name}`}
