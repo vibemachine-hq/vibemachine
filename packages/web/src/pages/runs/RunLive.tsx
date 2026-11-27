@@ -615,7 +615,8 @@ function BrowserCard({ project }: { project: Project }) {
   const sessions = useQuery({
     queryKey: ['browsers', 'project', project.id],
     queryFn: async () =>
-      (await api.ops.listBrowsers({ query: { project_id: project.id, limit: 20 } as never })).items as BrowserSession[],
+      (await api.ops.listBrowsers({ query: { filter: { project_id: project.id }, limit: 20 } }))
+        .items as BrowserSession[],
     refetchInterval: 30_000,
     retry: false,
   });

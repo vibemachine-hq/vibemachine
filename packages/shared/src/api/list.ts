@@ -77,7 +77,9 @@ export function listQuery<F extends Record<string, FilterKind>, E extends z.ZodR
   extra?: E,
 ) {
   const filterShape = Object.fromEntries(Object.entries(filters).map(([f, k]) => [f, filterValue(k).optional()]));
-  const schema = z.object({
+  // Strict (task 438): an unknown key is a 400, not silently ignored (`project_id` instead of `project` listed every
+  // project's runs, task 433).
+  const schema = z.strictObject({
     ...(extra ?? ({} as E)),
     ...ListParams,
     filter: z.strictObject(filterShape as { [K in keyof F]: z.ZodOptional<ReturnType<typeof filterValue>> }).optional(),

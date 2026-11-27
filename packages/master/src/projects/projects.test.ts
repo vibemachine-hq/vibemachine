@@ -518,6 +518,12 @@ describe('projects API (task 15)', () => {
     const listed = await call('GET', '/projects?filter[kind]=workshop');
     expect((listed.body.items as Project[]).map((p) => p.slug)).toEqual(['tcl-tv']);
     expect((await call('POST', '/projects', { name: 'X', kind: 'hobby' })).status).toBe(400);
+    // List queries are strict (task 438): an unknown key is a 400, not ignored (task 433 sent project_id to /runs).
+    const unknown = await call('GET', '/runs?project_id=tcl-tv&mode=chat');
+    expect(unknown.status).toBe(400);
+    expect(JSON.stringify(unknown.body)).toMatch(/project_id/);
+    expect((await call('GET', '/runs?project=tcl-tv&mode=chat')).status).toBe(200);
+    expect((await call('GET', '/projects?kind=workshop')).status).toBe(400);
 
     const ctl = tokens.create({ scope: `controller:${ws.id}` }).secret;
     expect((await call('POST', '/projects/tcl-tv/promote', undefined, ctl)).status).toBe(403);

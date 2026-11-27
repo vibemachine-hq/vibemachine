@@ -47,7 +47,7 @@ export function ToolsSettings({ rows, editing }: { rows: readonly ConfigRow[]; e
   });
   const nodes = useQuery({
     queryKey: NODES_KEYS.list,
-    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } as never })).items as Node[],
+    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
   });
   const ready = (nodes.data ?? []).filter((n) => n.status === 'ready');
   const [filter, setFilter] = useState<Filter>('all');

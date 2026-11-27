@@ -356,8 +356,7 @@ function Approvals({ project }: { project: Project | null }) {
   const qc = useQueryClient();
   const items = useQuery({
     queryKey: ['inbox', 'packages', 'open'],
-    queryFn: async () =>
-      (await api.ops.listInbox({ query: { status: 'open', limit: 200 } as never })).items as InboxItem[],
+    queryFn: async () => (await api.ops.listInbox({ query: { status: 'open', limit: 200 } })).items as InboxItem[],
     refetchInterval: 30_000,
   });
   const answer = useMutation({

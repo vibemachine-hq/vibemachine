@@ -48,7 +48,7 @@ export function useOpenInboxCount(enabled = true): number | undefined {
   const q = useQuery({
     queryKey: ['inbox', 'open-count'],
     queryFn: async () => {
-      const res = (await api.ops.listInbox({ query: { status: 'open', limit: 200, fields: 'id' } as never })) as {
+      const res = (await api.ops.listInbox({ query: { status: 'open', limit: 200, fields: 'id' } })) as {
         items: unknown[];
       };
       return res.items.length;
@@ -275,7 +275,7 @@ function SidebarProjects({ pathname, space }: { pathname: string; space: number 
   const projects = useProjects();
   const runs = useQuery({
     queryKey: ['runs', 'sidebar'],
-    queryFn: async () => (await api.ops.listRuns({ query: { status: 'running', limit: 50 } as never })).items as Run[],
+    queryFn: async () => (await api.ops.listRuns({ query: { status: 'running', limit: 50 } })).items as Run[],
     refetchInterval: 30_000,
   });
   // Both answers first: a meta flipping from `idle` to the run's mode would move things (task 369's zero shift).

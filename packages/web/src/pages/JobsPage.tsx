@@ -72,7 +72,7 @@ export function sortJobs<J extends Pick<Job, 'status' | 'created_at' | 'started_
 export function useJobs() {
   return useQuery({
     queryKey: JOBS_KEY,
-    queryFn: async () => (await api.ops.listJobs({ query: { limit: 200 } as never })).items as Job[],
+    queryFn: async () => (await api.ops.listJobs({ query: { limit: 200 } })).items as Job[],
     // Live enough without a job event subscription: every 5 s while something is queued or running.
     refetchInterval: (q) =>
       (q.state.data as Job[] | undefined)?.some((j) => !JOB_TERMINAL.includes(j.status)) ? 5000 : 30_000,

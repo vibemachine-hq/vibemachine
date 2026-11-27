@@ -68,13 +68,13 @@ export function runProgress(run: Pick<Run, 'started_at' | 'created_at'>, limitMi
 function useDashboard() {
   const runs = useQuery({
     queryKey: DASH_KEYS.runs,
-    queryFn: async () => (await api.ops.listRuns({ query: { limit: 50 } as never })).items as Run[],
+    queryFn: async () => (await api.ops.listRuns({ query: { limit: 50 } })).items as Run[],
     refetchInterval: 30_000,
   });
   const inbox = useQuery({
     queryKey: DASH_KEYS.inbox,
     queryFn: async () => {
-      const res = (await api.ops.listInbox({ query: { status: 'open', limit: 200 } as never })) as {
+      const res = (await api.ops.listInbox({ query: { status: 'open', limit: 200 } })) as {
         items: InboxItem[];
       };
       return res.items;
@@ -82,12 +82,12 @@ function useDashboard() {
   });
   const nodes = useQuery({
     queryKey: DASH_KEYS.nodes,
-    queryFn: async () => (await api.ops.listNodes({ query: { limit: 50 } as never })).items as Node[],
+    queryFn: async () => (await api.ops.listNodes({ query: { limit: 50 } })).items as Node[],
     refetchInterval: 30_000,
   });
   const accounts = useQuery({
     queryKey: DASH_KEYS.accounts,
-    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 50 } as never })).items as Account[],
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 50 } })).items as Account[],
     refetchInterval: 60_000,
   });
   const usage = useQuery({
@@ -99,8 +99,7 @@ function useDashboard() {
   const doneToday = useQuery({
     queryKey: DASH_KEYS.doneToday,
     queryFn: async () =>
-      (await api.ops.listActivity({ query: { type: 'task.done', since: startOfToday(), limit: 200 } as never })).items
-        .length,
+      (await api.ops.listActivity({ query: { type: 'task.done', since: startOfToday(), limit: 200 } })).items.length,
   });
   const config = useGlobalEffectiveConfig();
   return { runs, inbox, nodes, accounts, usage, doneToday, config };

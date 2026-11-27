@@ -25,8 +25,7 @@ export const artifactTextKey = (id: string) => ['artifacts', 'text', id] as cons
 export function useRunArtifacts(runId: string) {
   return useQuery({
     queryKey: runArtifactsKey(runId),
-    queryFn: async () =>
-      (await api.ops.listArtifacts({ query: { run: runId, limit: 500 } as never })).items as Artifact[],
+    queryFn: async () => (await api.ops.listArtifacts({ query: { run: runId, limit: 500 } })).items as Artifact[],
   });
 }
 

@@ -131,7 +131,7 @@ export function dailyStacks(series: UsageReport['series'], days = 14, now = Date
 function useAccounts() {
   return useQuery({
     queryKey: ACCOUNTS_KEYS.list,
-    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } as never })).items as Account[],
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
     refetchInterval: 60_000,
   });
 }

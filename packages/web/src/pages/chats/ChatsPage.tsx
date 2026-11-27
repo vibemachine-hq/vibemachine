@@ -58,7 +58,7 @@ function useChats(project: Project) {
   const inputs = useQuery({
     queryKey: [...chatsKey(project.id), 'inputs'],
     queryFn: async () =>
-      (await api.ops.listActivity({ query: { project: project.id, type: 'run.input', limit: 500 } as never }))
+      (await api.ops.listActivity({ query: { project: project.id, type: 'run.input', limit: 500 } }))
         .items as ActivityEvent[],
   });
   useEventListener((e) => {
@@ -192,7 +192,7 @@ function NewChatDialog({ project, onClose, base }: { project: Project; onClose: 
   const [text, setText] = useState('');
   const nodes = useQuery({
     queryKey: ['nodes', 'list'],
-    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } as never })).items as Node[],
+    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
     staleTime: 30_000,
   });
   const liveRun = useQuery({

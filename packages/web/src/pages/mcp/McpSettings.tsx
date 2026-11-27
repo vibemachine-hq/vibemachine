@@ -18,7 +18,7 @@ import { checkSummary, MCP_KEY, mcpChecksKey, mcpKind, tokensShort, tokenTone } 
 export function useMcpCatalog() {
   return useQuery({
     queryKey: MCP_KEY,
-    queryFn: async () => (await api.ops.listMcp({ query: { limit: 200 } as never })).items as McpServer[],
+    queryFn: async () => (await api.ops.listMcp({ query: { limit: 200 } })).items as McpServer[],
   });
 }
 

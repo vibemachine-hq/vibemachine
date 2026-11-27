@@ -215,7 +215,7 @@ function DeviceLoginDialog({ account, node, onClose }: Target & { onClose: () =>
       const at = a.node_states[node.id]?.last_login_at;
       if (at && at >= startedAt) return { ok: true };
       const failed = (
-        await api.ops.listActivity({ query: { type: 'account.login_failed', since: startedAt, limit: 20 } as never })
+        await api.ops.listActivity({ query: { type: 'account.login_failed', since: startedAt, limit: 20 } })
       ).items as ActivityEvent[];
       const mine = failed.find((e) => {
         const d = e.data as { account_id?: string; node_id?: string; error?: string | null };

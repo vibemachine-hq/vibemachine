@@ -272,7 +272,7 @@ function NumberKey({
 function AccountOrder({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   const q = useQuery({
     queryKey: ACCOUNTS_KEYS.list,
-    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } as never })).items as Account[],
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
   });
   const order = (configValue(rows, editing, 'limits.account_order') as string[] | undefined) ?? [];
   const accounts = poolOrder(q.data ?? [], order);

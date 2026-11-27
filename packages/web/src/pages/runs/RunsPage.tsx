@@ -41,7 +41,7 @@ export function useRunsList(projectId: string, f: RunFilter) {
 export function useAccountList() {
   return useQuery({
     queryKey: ACCOUNTS_KEYS.list,
-    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } as never })).items as Account[],
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
     refetchInterval: 60_000,
   });
 }

@@ -33,7 +33,7 @@ export function AutomationsPanel({ project }: { project: Project | null }) {
   const qc = useQueryClient();
   const all = useQuery({
     queryKey: AUTOMATIONS_KEY,
-    queryFn: async () => (await api.ops.listAutomations({ query: { limit: 200 } as never })).items as Automation[],
+    queryFn: async () => (await api.ops.listAutomations({ query: { limit: 200 } })).items as Automation[],
   });
   const rules = (all.data ?? []).filter((a) => a.project_id === (project?.id ?? null));
   const executions = useQueries({

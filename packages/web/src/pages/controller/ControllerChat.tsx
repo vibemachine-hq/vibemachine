@@ -305,8 +305,7 @@ function ChatTranscript({ run }: { run: Run }) {
   const inputs = useQuery({
     queryKey: inputsKey(run.id),
     queryFn: async () =>
-      (await api.ops.listActivity({ query: { run: run.id, type: 'run.input', limit: 200 } as never }))
-        .items as ActivityEvent[],
+      (await api.ops.listActivity({ query: { run: run.id, type: 'run.input', limit: 200 } })).items as ActivityEvent[],
   });
   const blocks = useMemo(
     () => mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [])),

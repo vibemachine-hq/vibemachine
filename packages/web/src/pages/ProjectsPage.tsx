@@ -47,7 +47,7 @@ export function currentMilestone(ms: MilestoneView[]): MilestoneView | undefined
 function useProjectsPageData() {
   const runs = useQuery({
     queryKey: PROJECTS_PAGE_KEYS.runs,
-    queryFn: async () => (await api.ops.listRuns({ query: { limit: 200 } as never })).items as Run[],
+    queryFn: async () => (await api.ops.listRuns({ query: { limit: 200 } })).items as Run[],
   });
   const stats = useQuery({
     queryKey: PROJECTS_PAGE_KEYS.stats,

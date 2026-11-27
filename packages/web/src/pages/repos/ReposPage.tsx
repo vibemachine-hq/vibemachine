@@ -312,7 +312,7 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
   const set = <K extends keyof RepoForm>(k: K, v: RepoForm[K]) => setForm((f) => ({ ...f, [k]: v }));
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } as never })).items as Secret[],
+    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
   });
   const body = repoBody(form, repo);
   const save = useMutation({

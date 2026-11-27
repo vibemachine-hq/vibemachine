@@ -26,8 +26,7 @@ export function useGitProvider() {
 export function useGitProviders() {
   return useQuery({
     queryKey: GIT_PROVIDERS_KEY,
-    queryFn: async () =>
-      (await api.ops.listGitProviders({ query: { limit: 200 } as never })).items as GitProviderEntry[],
+    queryFn: async () => (await api.ops.listGitProviders({ query: { limit: 200 } })).items as GitProviderEntry[],
     staleTime: 60_000,
   });
 }

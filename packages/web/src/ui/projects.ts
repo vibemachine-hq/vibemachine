@@ -8,7 +8,7 @@ export const PROJECTS_KEY = ['projects', 'all'] as const;
 export function useProjects() {
   return useQuery({
     queryKey: PROJECTS_KEY,
-    queryFn: async () => (await api.ops.listProjects({ query: { limit: 200 } as never })).items as Project[],
+    queryFn: async () => (await api.ops.listProjects({ query: { limit: 200 } })).items as Project[],
     staleTime: 60_000,
   });
 }
@@ -17,8 +17,7 @@ export function useProjects() {
 export function useAllProjects() {
   return useQuery({
     queryKey: [...PROJECTS_KEY, 'with-internal'],
-    queryFn: async () =>
-      (await api.ops.listProjects({ query: { limit: 200, internal: 'true' } as never })).items as Project[],
+    queryFn: async () => (await api.ops.listProjects({ query: { limit: 200, internal: 'true' } })).items as Project[],
     staleTime: 60_000,
   });
 }

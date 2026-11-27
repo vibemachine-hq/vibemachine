@@ -354,7 +354,7 @@ function RunsAndCommits({ task, project }: { task: Task; project: Project }) {
     queryKey: taskRunsKey(task.id),
     queryFn: async () =>
       (
-        (await api.ops.listRuns({ query: { filter: { task_ids: task.id }, limit: 50 } as never })) as {
+        (await api.ops.listRuns({ query: { filter: { task_ids: task.id }, limit: 50 } })) as {
           items: Run[];
         }
       ).items,
@@ -414,7 +414,7 @@ function InboxLinks({ task }: { task: Task }) {
     queryKey: taskInboxKey(task.id),
     queryFn: async () =>
       (
-        (await api.ops.listInbox({ query: { filter: { task_ids: task.id }, limit: 50 } as never })) as {
+        (await api.ops.listInbox({ query: { filter: { task_ids: task.id }, limit: 50 } })) as {
           items: InboxItem[];
         }
       ).items,

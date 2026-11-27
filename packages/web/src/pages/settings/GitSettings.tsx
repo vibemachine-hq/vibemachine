@@ -267,7 +267,7 @@ function ProviderDialog({
   const qc = useQueryClient();
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } as never })).items as Secret[],
+    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
   });
   const [name, setName] = useState(entry?.name ?? '');
   const [url, setUrl] = useState(entry?.url ?? '');
@@ -455,7 +455,7 @@ function TestRemote() {
   const [credential, setCredential] = useState('');
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } as never })).items as Secret[],
+    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
   });
   const test = useMutation({
     mutationFn: () =>
@@ -556,7 +556,7 @@ function KnownHosts() {
   const [forget, setForget] = useState<string | null>(null);
   const q = useQuery({
     queryKey: KNOWN_HOSTS_KEY,
-    queryFn: async () => (await api.ops.listKnownHosts({ query: { limit: 200 } as never })).items as KnownHost[],
+    queryFn: async () => (await api.ops.listKnownHosts({ query: { limit: 200 } })).items as KnownHost[],
   });
   const done = () => void qc.invalidateQueries({ queryKey: KNOWN_HOSTS_KEY });
   const accept = useMutation({

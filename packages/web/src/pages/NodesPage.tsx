@@ -206,7 +206,7 @@ export async function nodeAction(id: string, action: 'cordon' | 'uncordon' | 'dr
 export function useNodeList() {
   return useQuery({
     queryKey: NODES_KEYS.list,
-    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } as never })).items as Node[],
+    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
     refetchInterval: 30_000,
   });
 }

@@ -67,7 +67,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
   const projects = useProjects();
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } as never })).items as Secret[],
+    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
   });
   const checks = useQuery({
     queryKey: mcpChecksKey(server?.name ?? ''),

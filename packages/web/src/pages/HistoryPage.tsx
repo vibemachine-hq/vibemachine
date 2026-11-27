@@ -245,8 +245,7 @@ function Versions({
   const history = useQuery({
     queryKey: ['history', kind, entityId],
     queryFn: async () =>
-      (await api.ops.listHistory({ query: { entity: kind, id: entityId, limit: 100 } as never }))
-        .items as HistoryEntry[],
+      (await api.ops.listHistory({ query: { entity: kind, id: entityId, limit: 100 } })).items as HistoryEntry[],
   });
   const [confirm, setConfirm] = useState(false);
   const revert = useMutation({
@@ -404,13 +403,13 @@ function UndoCard() {
   const qc = useQueryClient();
   const activity = useQuery({
     queryKey: ['activity', 'history-actors'],
-    queryFn: async () => (await api.ops.listActivity({ query: { limit: 200 } as never })).items as ActivityEvent[],
+    queryFn: async () => (await api.ops.listActivity({ query: { limit: 200 } })).items as ActivityEvent[],
     staleTime: 60_000,
   });
   const actors = [...new Set(['owner', ...(activity.data ?? []).map((e) => e.actor).filter(Boolean)])];
   const automations = useQuery({
     queryKey: ['automations', 'list', 'history'],
-    queryFn: async () => (await api.ops.listAutomations({ query: { limit: 200 } as never })).items as Automation[],
+    queryFn: async () => (await api.ops.listAutomations({ query: { limit: 200 } })).items as Automation[],
     staleTime: 60_000,
     enabled: actors.some((a) => a.startsWith('automation:')),
   });

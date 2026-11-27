@@ -37,7 +37,7 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
   const [secret, setSecret] = useState('');
   const secrets = useQuery({
     queryKey: ['secrets', 'account-picker'],
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } as never })).items as { name: string }[],
+    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as { name: string }[],
     enabled: cred === 'secret',
   });
   const names = (secrets.data ?? []).map((s) => s.name).filter((n) => !n.startsWith('VIBEM_DEPLOY_KEY_'));

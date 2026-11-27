@@ -32,7 +32,9 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
     element). A comma-separated `eq`/`ne` value means any of the values; `null` matches null. Unknown field,
     unsupported operator or a value of the wrong type → 400 `validation_failed`. Endpoint shorthands (`?status=`,
     `?label=`, `?q=`, …) keep working and combine with `filter`. The activity log pages in the database and takes
-    only its shorthands.
+    only its shorthands. A query parameter the list does not know (neither a shorthand nor `limit`/`cursor`/`fields`/
+    `filter`) → 400 `validation_failed` (task 438) — e.g. `GET /runs?project_id=` (use `?project=` or
+    `filter[project_id]=`).
   - `?fields=a,b,c` projects every item to the listed top-level fields (unknown field → 400) — compact output for
     agents. The typed client skips response validation for projected lists.
 - Creates return **201** with the object; deletes and fire-and-forget actions return

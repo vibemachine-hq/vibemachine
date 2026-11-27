@@ -63,11 +63,11 @@ export function Secrets({
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } as never })).items as Secret[],
+    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
   });
   const accounts = useQuery({
     queryKey: ['accounts', 'secrets-used-by'],
-    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } as never })).items as Account[],
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
     staleTime: 60_000,
   });
   const projects = useProjects();
@@ -368,7 +368,7 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: TOKENS_KEY,
-    queryFn: async () => (await api.ops.listTokens({ query: { limit: 200 } as never })).items as ApiToken[],
+    queryFn: async () => (await api.ops.listTokens({ query: { limit: 200 } })).items as ApiToken[],
   });
   const projects = useProjects();
   const [created, setCreated] = useState<ApiTokenCreated | null>(null);
