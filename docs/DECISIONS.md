@@ -874,3 +874,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   marker the node trusts for failed exits. tini runs with `-g`, so the node's SIGINT reaches the whole process group
   (graceful stops unchanged; like Ctrl-C in a terminal, the agent's children get it too). Plain images (no run image
   entrypoint) still rely on the event.
+- **2026-11-27 — The setup wizard reads a public `GET /auth/setup` before setup only (task 379).** The 4-step wizard
+  (code → password → tools → git provider) needs the tool catalog and the deploy-time git provider before anyone is
+  signed in. `GET /auth/setup` returns them without authentication only while no owner password exists and answers 409
+  afterwards; it exposes nothing secret (the public catalog, the default preinstall list, the provider kind). The setup
+  code is still checked once, by `POST /auth/setup`, so a wrong code sends the owner back to step 1.
