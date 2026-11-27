@@ -34,6 +34,25 @@ import { NodeDockerLine } from './containers/ContainersPanel.js';
 import { nodeState } from './NodesPage.js';
 
 const ACTIVE_RUN = new Set(['queued', 'starting', 'running']);
+/** Run modes that take a run slot (SPEC §7): controller and chat sessions do not (task 432). */
+const WORK_MODES = new Set(['dev', 'test', 'merge']);
+
+/** The Runs KPI (task 432): work runs running / waiting against the slots, plus live controller/chat sessions. */
+export function runKpi(active: readonly Pick<Run, 'mode' | 'status'>[]): {
+  running: number;
+  waiting: number;
+  sessions: number;
+} {
+  const work = active.filter((r) => WORK_MODES.has(r.mode));
+  const running = work.filter((r) => r.status === 'running').length;
+  return {
+    running,
+    waiting: work.length - running,
+    sessions: active.filter((r) => !WORK_MODES.has(r.mode) && r.status === 'running').length,
+  };
+}
+
+const sessionsNote = (n: number) => (n ? ` · ${n} chat/controller session${n === 1 ? '' : 's'}` : '');
 
 export const DASH_KEYS = {
   runs: ['runs', 'dashboard'],
@@ -109,7 +128,7 @@ export function DashboardPage() {
   const d = useDashboard();
   const projects = useProjectMap();
   const active = (d.runs.data ?? []).filter((r) => ACTIVE_RUN.has(r.status));
-  const running = active.filter((r) => r.status === 'running').length;
+  const { running, waiting, sessions } = runKpi(active);
   // Same slots as the Nodes summary; before nodes and config load: '–' (task 398).
   const slots =
     d.nodes.data && d.config.data
@@ -143,6 +162,7 @@ export function DashboardPage() {
           ) : (
             <>
               <b className="font-mono text-[14px] text-tx">{`${running}/${slots ?? '–'}`}</b> slots
+              {sessions ? ` · ${sessions} sess.` : ''}
             </>
           )}
         </span>
@@ -167,11 +187,11 @@ export function DashboardPage() {
             </>
           }
           sub={
-            noSlots
+            (noSlots
               ? 'running · no run slots while no node is ready'
-              : active.length > running
-                ? `${active.length - running} starting or queued`
-                : 'running / slots'
+              : waiting
+                ? `${waiting} starting or queued`
+                : 'running / slots') + sessionsNote(sessions)
           }
         />
         <Kpi

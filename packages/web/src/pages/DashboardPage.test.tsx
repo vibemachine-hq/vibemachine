@@ -10,6 +10,7 @@ import {
   DashboardPage,
   inboxTone,
   liveWindow,
+  runKpi,
   nodeReports,
   runProgress,
   topItems,
@@ -192,5 +193,20 @@ describe('DashboardPage (task 61)', () => {
     expect(html).toContain('Nothing waits for you.');
     expect(html).toContain('No node has joined yet.');
     expect(html).toContain('No provider account yet.');
+  });
+});
+
+describe('Runs KPI (task 432)', () => {
+  it('counts work runs against the slots; controller and chat sessions are listed apart', () => {
+    expect(
+      runKpi([
+        { mode: 'dev', status: 'running' },
+        { mode: 'test', status: 'queued' },
+        { mode: 'controller', status: 'running' },
+        { mode: 'chat', status: 'running' },
+        { mode: 'chat', status: 'starting' },
+      ]),
+    ).toEqual({ running: 1, waiting: 1, sessions: 2 });
+    expect(runKpi([])).toEqual({ running: 0, waiting: 0, sessions: 0 });
   });
 });
