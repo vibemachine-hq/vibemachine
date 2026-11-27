@@ -125,7 +125,13 @@ describe.skipIf(!enabled)('deployments in real Docker (task 160)', () => {
     await until(() => db.repos.nodes.get(local.node.id)?.last_heartbeat !== null, 10_000);
 
     const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
-    db.repos.repos.create({ project_id: project.id, name: 'workspace', role: 'workspace', remote: bare } as never);
+    db.repos.repos.create({
+      project_id: project.id,
+      name: 'workspace',
+      role: 'workspace',
+      remote: bare,
+      provider_access: true,
+    } as never);
     const owner = tokens.create({ scope: 'owner' }).secret;
     const api = async (method: string, path: string, body?: unknown) => {
       const res = await fetch(`${url}/api/v1${path}`, {

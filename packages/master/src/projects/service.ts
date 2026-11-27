@@ -7,6 +7,7 @@ import {
   createProjectRemote,
   GitProviderError,
   protectRepoBranches,
+  providerRepoName,
   RESERVED_REPO_SUFFIX,
   type GitProvider,
   type RemoteRepo,
@@ -63,6 +64,39 @@ export function checkRepoCredential(
   if (secrets && !secrets.get(credential)) throw HttpError.notFound(`secret ${credential} not found`);
 }
 
+/** Actors whose repo remotes are trusted with git-provider access (task 414): the owner and internal calls. */
+export function trustedRepoActor(actor: string): boolean {
+  return actor === 'owner' || actor === 'system';
+}
+
+/**
+ * Defence in depth for task 414: a controller may not add a repo whose remote the project's git provider hosts (it
+ * may be another project's repo) or a provider ref (`gitea:owner/repo`); the owner adds those. Run grants and provider
+ * merges skip controller-added repos anyway (`provider_access`).
+ */
+export async function refuseProviderRemote(
+  remote: string | undefined,
+  actor: string,
+  git: Pick<GitProvider, 'capabilities' | 'getRepo'>,
+): Promise<void> {
+  if (!remote || trustedRepoActor(actor)) return;
+  const forbidden = () =>
+    new HttpError(
+      403,
+      'forbidden',
+      'only the owner adds a repo hosted on the git provider (it may belong to another project)',
+    );
+  if (/^(?:gitea|github|gitlab):/i.test(remote)) throw forbidden();
+  if (!git.capabilities.repos || !/^https?:\/\//i.test(remote)) return;
+  let hosted: string | null;
+  try {
+    hosted = await providerRepoName(git, remote);
+  } catch (err) {
+    throw providerHttpError(err);
+  }
+  if (hosted) throw forbidden();
+}
+
 /** A deploy key is an SSH private key: sending it as an http credential would leak it to the remote (task 344). */
 function refuseDeployKey(name: string): void {
   if (isDeployKeySecret(name)) {
@@ -107,16 +141,18 @@ export class ProjectService {
       });
     }
     const planned = planRepos(input.repos ?? []);
+    const { projects, repos } = this.opts.db.repos;
     for (const r of planned) {
       checkRepoCredential(r.credential, r.remote, this.opts.secrets);
       checkMirrorCredentials(r.mirrors, this.opts.secrets);
     }
-    const { projects, repos } = this.opts.db.repos;
+    const trusted = trustedRepoActor(actor);
     // The provider is chosen (and validated) before anything is reserved.
     const provider = this.opts.gitFor?.forNewProject(input.git_provider) ?? {
       name: input.git_provider ?? this.opts.git.name,
       git: this.opts.git,
     };
+    for (const r of planned) await refuseProviderRemote(r.remote, actor, provider.git);
     if (input.key_prefix && projects.list().some((p) => p.key_prefix === input.key_prefix)) {
       throw HttpError.conflict(`key prefix ${input.key_prefix} is already used by another project`);
     }
@@ -133,7 +169,8 @@ export class ProjectService {
       });
       for (const r of planned) {
         const { provision: _provision, ...rest } = r;
-        repos.create({ ...stripUndefined(rest), project_id: p.id });
+        // Owner-given remotes keep provider access; provisioned repos get it below (task 414).
+        repos.create({ ...stripUndefined(rest), project_id: p.id, provider_access: trusted && Boolean(rest.remote) });
       }
       return p;
     });
@@ -154,7 +191,7 @@ export class ProjectService {
           const remoteName = remote.name;
           provisioned.push(remoteName);
           const row = repos.getByName(project.id, r.name);
-          if (row) repos.update(row.id, { remote: remote.cloneUrl });
+          if (row) repos.update(row.id, { remote: remote.cloneUrl, provider_access: true });
           if (r.role === 'workspace') {
             await git.seedFiles({
               repo: remoteName,

@@ -212,7 +212,12 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
 ### 4.2 Repo (N per project)
 `id, project_id, name, role (workspace|code|reference), remote (provider ref or URL), path (relative mount path in
 the workspace; workspace repo = "."), default_branch, readonly (bool), push_allow[] (remote names), push_deny[],
-agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_branch)`.
+agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_branch), provider_access (bool, read-only)`.
+- `provider_access` (task 414): the project's runs get git-provider access to the repo (scoped-token grants, provider
+  merges with the master's identity, branch protection) only when the provider provisioned it for the project or the
+  owner set its remote. A repo a controller adds never has it, and controllers cannot add a repo whose remote the
+  project's provider hosts (or a provider ref) — 403; it may be another project's repo. Repos from before the fix keep
+  access unless their `repo.created` event was a controller's.
 - `remote` (task 235): http(s)/ssh URL without a password, `user@host:path` or a provider ref; never a local path,
   `file://` or a git remote helper (`ext::` would run commands on the node). Nodes use only http(s) for remotes and
   give the git credentials only to the provider origin (`GitCredentials.origin`).

@@ -117,6 +117,11 @@ export const repos = sqliteTable(
     credential: text('credential'),
     /** Push-only mirror remotes (task 335). */
     mirrors: json<RepoMirror[]>('mirrors').notNull().default([]),
+    /**
+     * The project may get git-provider access to this repo (run tokens, provider merges, branch protection, task 414):
+     * set when the provider provisioned it for the project or the owner set its remote; never by controllers.
+     */
+    provider_access: bool('provider_access').notNull().default(false),
   },
   (t) => [
     uniqueIndex('repos_project_name_uq').on(t.project_id, t.name),

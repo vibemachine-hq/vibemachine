@@ -268,6 +268,7 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
       },
     } as never);
     db.repos.repos.create({
+      provider_access: true,
       project_id: project.id,
       name: 'workspace',
       role: 'workspace',

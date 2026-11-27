@@ -1038,7 +1038,9 @@ export async function buildApp({
       for (const p of db.repos.projects.list().filter((p) => p.status !== 'archived')) {
         const provider = projectGit.forProject(p.id);
         if (!provider.capabilities.branchProtection) continue;
-        byProvider.set(provider, [...(byProvider.get(provider) ?? []), ...db.repos.repos.list(p.id)]);
+        // Only repos the project may reach on the provider (task 414).
+        const rows = db.repos.repos.list(p.id).filter((r) => r.provider_access);
+        byProvider.set(provider, [...(byProvider.get(provider) ?? []), ...rows]);
       }
       for (const [provider, rows] of byProvider) {
         void reconcileBranchProtection(provider, rows, (msg) => app.log.warn(msg)).then(

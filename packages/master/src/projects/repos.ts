@@ -13,9 +13,11 @@ import {
   checkMirrorCredentials,
   checkRepoCredential,
   providerHttpError,
+  refuseProviderRemote,
   REPO_NAME_PATTERN,
   repoPathProblem,
   type SecretLookup,
+  trustedRepoActor,
 } from './service.js';
 
 export interface RepoServiceOptions {
@@ -77,9 +79,15 @@ export class RepoService {
     checkRepoCredential(input.credential, input.remote, this.opts.secrets);
     checkMirrorCredentials(input.mirrors, this.opts.secrets);
     const git = this.git(project.id);
+    await refuseProviderRemote(input.remote, actor, git);
     const provision = !input.remote && git.capabilities.repos;
-    // Row first (name/path reserved), then the provider; a provider failure removes the row again.
-    const repo = this.repos.create({ ...stripUndefined({ ...input, role, path }), project_id: project.id });
+    // Row first (name/path reserved), then the provider; a provider failure removes the row again. Provider access
+    // (run tokens, provider merges) only for repos the provider provisions or the owner points at (task 414).
+    const repo = this.repos.create({
+      ...stripUndefined({ ...input, role, path }),
+      project_id: project.id,
+      provider_access: provision || (Boolean(input.remote) && trustedRepoActor(actor)),
+    });
     let remote = input.remote ?? '';
     if (provision) {
       try {
@@ -97,7 +105,8 @@ export class RepoService {
       }
     }
     return this.atomic(() => {
-      const saved = (remote !== repo.remote ? this.repos.update(repo.id, { remote }) : repo) ?? repo;
+      const saved =
+        (remote !== repo.remote ? this.repos.update(repo.id, { remote, provider_access: true }) : repo) ?? repo;
       this.opts.events?.publish({
         type: 'repo.created',
         project_id: project.id,
@@ -134,8 +143,10 @@ export class RepoService {
       (k) => JSON.stringify(values[k as keyof typeof values]) !== JSON.stringify(repo[k as keyof Repo]),
     );
     if (fields.length === 0) return repo;
+    // A new remote is the owner's (controllers cannot change it, task 337): it carries provider access (task 414).
+    const access = fields.includes('remote') ? { provider_access: trustedRepoActor(actor) } : {};
     const result = this.atomic(() => {
-      const updated = this.repos.update(repo.id, values) ?? repo;
+      const updated = this.repos.update(repo.id, { ...values, ...access }) ?? repo;
       this.opts.events?.publish({
         type: 'repo.updated',
         project_id: project.id,
@@ -146,7 +157,7 @@ export class RepoService {
       return updated;
     });
     // New branches (or a new hosted remote) get the protection too (task 287), in the background.
-    if (fields.some((f) => f === 'default_branch' || f === 'merge_to' || f === 'remote')) {
+    if (result.provider_access && fields.some((f) => f === 'default_branch' || f === 'merge_to' || f === 'remote')) {
       void protectRepoBranches(this.git(result.project_id), result).catch((err: unknown) =>
         this.opts.log?.(`branch protection of ${result.name} failed: ${(err as Error).message}`),
       );

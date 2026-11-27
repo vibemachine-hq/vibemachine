@@ -232,6 +232,13 @@
       "when": 1795780007946,
       "tag": "0032_skills",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1795784340019,
+      "tag": "0033_repo_provider_access",
+      "breakpoints": true
     }
   ]
 }

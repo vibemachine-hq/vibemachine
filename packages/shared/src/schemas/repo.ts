@@ -130,6 +130,12 @@ export const Repo = named(
     credential: z.string().nullable(),
     /** Push-only mirror remotes (task 335). */
     mirrors: z.array(RepoMirror),
+    /**
+     * Read-only. Whether the project's runs get git-provider access to this repo (scoped tokens, provider merges,
+     * branch protection, task 414): true when the provider provisioned the repo for the project or the owner set its
+     * remote; repos a controller added never get it.
+     */
+    provider_access: z.boolean(),
   }),
   'A git repository of a project (SPEC §4.2)',
 );

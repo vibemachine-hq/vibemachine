@@ -60,6 +60,7 @@ beforeAll(async () => {
   const other = db.repos.projects.create({ slug: 'other', name: 'Other' });
   ctlOther = tokens.create({ scope: `controller:${other.id}` }).secret;
   db.repos.repos.create({
+    provider_access: true,
     project_id: project.id,
     name: 'app',
     role: 'workspace',

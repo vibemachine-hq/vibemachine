@@ -461,8 +461,10 @@ session). Ordered by priority.
   write on it (Gitea: added as collaborator), B's next run clones A's code and its `vibem/run-<id>` branch is merged
   into A's `main` by the master. Found in security session 40 (black-box on the built-in provider and on a real Gitea
   added at runtime); pinned as `it.fails` in `master/src/projects/projects.test.ts` › 'a project controller cannot add
-  a repo whose remote is another project's provider-hosted repo (task 414)'. Fix: grant only repos provisioned for the
-  project; refuse foreign provider remotes for controllers.
+  a repo whose remote is another project's provider-hosted repo (task 414)'. **Fixed (task 414):** repos carry
+  `provider_access` (set only by provisioning or an owner-set remote); dispatch grants, provider merges and branch
+  protection skip repos without it (`dispatch.test.ts`, `merge.test.ts` › task 414), and controllers get 403 when they
+  add a remote the project's provider hosts or a provider ref (`projects.test.ts` › task 414).
 - **G22 Git provider URLs (medium, task 415).** `POST /git/providers` (owner-only) stores any `z.url()` value: a
   non-http(s) URL gives 500 and the stored row breaks `GET /git/providers`; `http://user:pw@…` is stored and listed to
   controllers (`GET /git/providers` is O C). Repo remotes and webhooks already refuse userinfo.

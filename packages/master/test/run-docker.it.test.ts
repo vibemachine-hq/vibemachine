@@ -128,7 +128,13 @@ describe.skipIf(!enabled)('a dev run in real Docker with the mock Codex CLI (tas
         resources: { mem_limit_mb: 1024, cpus: 1, pids: 256 },
       },
     } as never);
-    db.repos.repos.create({ project_id: project.id, name: 'workspace', role: 'workspace', remote: bare } as never);
+    db.repos.repos.create({
+      project_id: project.id,
+      name: 'workspace',
+      role: 'workspace',
+      remote: bare,
+      provider_access: true,
+    } as never);
     const acc = db.repos.accounts.create({ provider: 'codex', name: 'codex-mock', kind: 'subscription' });
     db.repos.accounts.update(acc.id, { nodes: [local.node.id] });
     const owner = tokens.create({ scope: 'owner' }).secret;
@@ -255,7 +261,13 @@ async function stack(opts: {
       ...opts.config,
     },
   } as never);
-  db.repos.repos.create({ project_id: project.id, name: 'workspace', role: 'workspace', remote: bare } as never);
+  db.repos.repos.create({
+    project_id: project.id,
+    name: 'workspace',
+    role: 'workspace',
+    remote: bare,
+    provider_access: true,
+  } as never);
   const task = db.repos.tasks.create({
     project_id: project.id,
     title: 'Add a greeting file',

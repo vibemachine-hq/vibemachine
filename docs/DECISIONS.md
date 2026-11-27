@@ -934,3 +934,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   run; node start GCs idle ones) — Docker's default address pools allow only ~30 bridge networks, so idle projects
   must not hold one. A node inside a container attaches its own container to each project network (`/.dockerenv` +
   host name = container id) so tunnels reach run ports.
+- 2026-11-27 (task 414): **provider access is an explicit per-repo flag** (`repos.provider_access`) instead of being
+  derived from remotes: set when the provider provisions the repo for the project or the owner sets its remote (an
+  owner may deliberately share a provider repo between projects), never for controller-added repos. Run tokens,
+  provider merges and branch protection require it. Controllers adding a remote the project's provider hosts (checked
+  with `getRepo` + clone URL) or a provider ref get 403 as defence in depth. Migration 0033 grants existing repos
+  except those whose `repo.created` event names a controller.

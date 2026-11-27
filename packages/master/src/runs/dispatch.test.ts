@@ -29,6 +29,7 @@ beforeEach(() => {
   tokens = new TokenService({ repos: mdb.repos });
   project = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
   mdb.repos.repos.create({
+    provider_access: true,
     project_id: project.id,
     name: 'workspace',
     role: 'workspace',
@@ -470,6 +471,7 @@ describe('NodeRunDispatcher git (task 269)', () => {
     mdb.repos.repos.update(ws.id, { remote: git.repos.get('alpha-workspace')!.cloneUrl });
     // A generic remote listed first would otherwise decide the provider origin.
     mdb.repos.repos.create({
+      provider_access: true,
       project_id: project.id,
       name: 'aaa',
       remote: 'https://github.com/o/aaa.git',
@@ -488,6 +490,33 @@ describe('NodeRunDispatcher git (task 269)', () => {
     await d.start(run);
     const env = d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId });
     expect(env.VIBEM_GIT_ORIGIN).toBe(new URL(git.repos.get('alpha-workspace')!.cloneUrl).origin);
+    const principal = git.principals.get(env.VIBEM_GIT_USER!)!;
+    expect([...principal.access.keys()]).toEqual(['alpha-workspace']);
+  });
+
+  it("a repo a controller added (no provider_access) gets no grant, even when it is another project's repo (task 414)", async () => {
+    const git = new FakeGitProvider();
+    await git.createRepo({ name: 'alpha-workspace' } as never);
+    await git.createRepo({ name: 'beta-workspace' } as never);
+    const ws = mdb.repos.repos.list(project.id)[0]!;
+    mdb.repos.repos.update(ws.id, { remote: git.repos.get('alpha-workspace')!.cloneUrl });
+    mdb.repos.repos.create({
+      project_id: project.id,
+      name: 'loot',
+      remote: git.repos.get('beta-workspace')!.cloneUrl,
+    });
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      runs,
+      tokens,
+      events,
+      redactor,
+      git,
+    });
+    const run = mkRun();
+    await d.start(run);
+    const env = d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId });
     const principal = git.principals.get(env.VIBEM_GIT_USER!)!;
     expect([...principal.access.keys()]).toEqual(['alpha-workspace']);
   });

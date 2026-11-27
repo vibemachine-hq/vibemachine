@@ -66,6 +66,7 @@ const repo = {
   merge_to: 'main',
   credential: null,
   mirrors: [],
+  provider_access: true,
 };
 
 const task = {

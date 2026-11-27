@@ -114,6 +114,39 @@ describe('openDatabase', () => {
     }
   });
 
+  it('migration 0033 grants provider access to existing repos except controller-added ones (task 414)', () => {
+    const migrations = join(dir, 'migrations');
+    cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+    const journalPath = join(migrations, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
+    const at = journal.entries.findIndex((e) => e.tag === '0033_repo_provider_access');
+    expect(at).toBeGreaterThan(0);
+    writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, at) }));
+    const path = join(dir, 'vibemachine.db');
+    const old = createMasterDatabase({ path, migrationsDir: migrations });
+    const project = old.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    const insert = old.sqlite.prepare(
+      `INSERT INTO repos (id, project_id, name, role, remote, path, default_branch, push_allow, push_deny,
+         agent_branch_pattern, merge_to) VALUES (?, ?, ?, 'code', 'http://git/x.git', ?, 'main', '[]', '[]', 'vibem/run-{run}', 'main')`,
+    );
+    insert.run('R1', project.id, 'mine', 'mine');
+    insert.run('R2', project.id, 'loot', 'loot');
+    const event = old.sqlite.prepare(
+      "INSERT INTO events (id, ts, type, project_id, actor, data) VALUES (?, '2026-11-27T00:00:00Z', 'repo.created', ?, ?, ?)",
+    );
+    event.run('E1', project.id, 'owner', JSON.stringify({ repo: { id: 'R1' } }));
+    event.run('E2', project.id, `controller:${project.id}`, JSON.stringify({ repo: { id: 'R2' } }));
+    old.close();
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const fresh = createMasterDatabase({ path, migrationsDir: migrations });
+    try {
+      expect(fresh.repos.repos.get('R1')?.provider_access).toBe(true);
+      expect(fresh.repos.repos.get('R2')?.provider_access).toBe(false);
+    } finally {
+      fresh.close();
+    }
+  });
+
   it('backs the database up before pending migrations (on a copy of real data), keeps the newest 5 (task 179)', () => {
     const migrations = join(dir, 'migrations');
     cpSync(MIGRATIONS_DIR, migrations, { recursive: true });

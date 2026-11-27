@@ -380,14 +380,16 @@ export class NodeRunDispatcher implements RunDispatcher {
     const git = this.git(projectId);
     if (!git?.capabilities.scopedTokens) return null;
     // Repos with their own credential are generic remotes (task 332): the provider has nothing to issue for them.
-    const generic = new Set(
+    // Only repos the provider provisioned for this project or the owner bound carry provider access: a remote a
+    // controller added may be another project's repo (task 414).
+    const granted = new Set(
       this.opts.repos.repos
         .list(projectId)
-        .filter((r) => r.credential)
+        .filter((r) => !r.credential && r.provider_access)
         .map((r) => r.name),
     );
     const onProvider = repos
-      .filter((r) => !generic.has(r.name))
+      .filter((r) => granted.has(r.name))
       .map((r) => ({ r, url: parseUrl(r.remote) }))
       .filter((x): x is { r: (typeof repos)[number]; url: URL } => x.url !== null);
     const origin = onProvider[0]?.url.origin;

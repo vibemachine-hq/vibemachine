@@ -98,7 +98,8 @@ export class MergeService {
       // Generic remotes (own credential, task 332) merge on the run's node (task 333), the others on the provider.
       // SSH remotes (deploy key, task 323) are never on the provider's http API either.
       const generic = Boolean(repo.credential) || isSshRemote(repo.remote);
-      const remote = generic ? null : remoteName(repo);
+      // A provider merge runs with the master's admin identity: only on repos the project may reach (task 414).
+      const remote = generic || !repo.provider_access ? null : remoteName(repo);
       if (generic ? !nodeMerge : !remote || !mergeBranch) continue;
       const keys = fresh.task_ids.map((id) => repos.tasks.get(id)?.key).filter(Boolean);
       const title = `Merge ${branch} into ${repo.merge_to}${keys.length ? ` (${keys.join(', ')})` : ''}`;

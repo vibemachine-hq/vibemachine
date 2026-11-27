@@ -161,6 +161,7 @@ describe('AutomationScripts runner (task 356)', () => {
   ) {
     const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     db.repos.repos.create({
+      provider_access: true,
       project_id: project.id,
       name: 'app',
       role: 'workspace',

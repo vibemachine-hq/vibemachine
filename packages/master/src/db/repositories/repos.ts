@@ -21,6 +21,8 @@ export interface RepoInput {
   /** Vault secret of a generic remote's credential (task 332). */
   credential?: string | null;
   mirrors?: RepoMirrorInput[];
+  /** Git-provider access for the project's runs (task 414); default false. */
+  provider_access?: boolean;
 }
 
 /** A mirror as given (defaults not applied yet). */
@@ -57,6 +59,7 @@ export function repoRepository({ db, newId }: RepoContext) {
           merge_to: input.merge_to ?? defaultBranch,
           credential: input.credential ?? null,
           mirrors: normalizeMirrors(input.mirrors ?? []),
+          provider_access: input.provider_access ?? false,
         })
         .returning()
         .get();

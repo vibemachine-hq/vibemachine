@@ -30,6 +30,7 @@ beforeEach(async () => {
     ['docs', 'reference', {}],
   ] as const) {
     mdb.repos.repos.create({
+      provider_access: true,
       project_id: projectId,
       name,
       role,
@@ -164,9 +165,25 @@ describe('MergeService (task 52)', () => {
   });
 });
 
+describe('MergeService provider access (task 414)', () => {
+  it("never merges on the provider for a repo without provider_access (another project's repo a controller added)", async () => {
+    await git.createRepo({ name: 'victim-workspace' });
+    mdb.repos.repos.create({
+      project_id: projectId,
+      name: 'loot',
+      remote: 'http://git.fake/vibem/victim-workspace.git',
+    });
+    const run = endedRun('succeeded', ['workspace', 'loot']);
+    const res = await merges.afterRun(run);
+    expect(res.map((m) => m.repo)).toEqual(['workspace']);
+    expect(git.merges.map((m) => m.repo)).toEqual(['p-workspace']);
+  });
+});
+
 describe('MergeService node-side merges of generic remotes (task 333)', () => {
   it('repos with their own credential merge on the run node; conflicts file a merge task; no node merger → skipped', async () => {
     const gen = mdb.repos.repos.create({
+      provider_access: true,
       project_id: projectId,
       name: 'gen',
       remote: 'https://github.com/o/gen.git',
