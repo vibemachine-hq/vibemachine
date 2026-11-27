@@ -47,6 +47,11 @@ export const GLOBAL_OPTIONS: Record<string, OptionSpec> = {
   json: { type: 'boolean', description: 'machine-readable JSON output' },
   api: { type: 'string', value: '<url>', description: 'master URL (default $VIBEM_API, config file, localhost:3100)' },
   help: { type: 'boolean', short: 'h', description: 'show help' },
+  confirm: {
+    type: 'string',
+    value: '<inbox-id>',
+    description: "controllers: the owner's approval of a destructive call (default $VIBEM_CONFIRM)",
+  },
 };
 
 export const LIST_OPTIONS: Record<string, OptionSpec> = {

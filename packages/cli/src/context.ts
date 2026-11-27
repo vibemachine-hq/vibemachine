@@ -15,6 +15,12 @@ import type { Settings } from './settings.js';
 type Values = Record<string, string | boolean | string[] | undefined>;
 type UntypedRequest = (operationId: string, input: unknown, options: RequestOptions) => Promise<unknown>;
 
+/** `X-Vibem-Confirm` (task 147) when a confirmation id is given. */
+function confirmHeader(id: string | undefined): Record<string, string> {
+  const v = id?.trim();
+  return v ? { 'x-vibem-confirm': v } : {};
+}
+
 /** Statuses worth one more try with the same Idempotency-Key (no response, gateway errors). */
 const RETRY_STATUSES = new Set([0, 502, 503, 504]);
 const RETRIES = 2;
@@ -42,6 +48,8 @@ export class Context {
         'x-request-id': this.invocation,
         traceparent: `00-${this.traceId}-${randomBytes(8).toString('hex')}-01`,
         'user-agent': 'vibem-cli',
+        // Task 147: a controller repeats a destructive call with the owner's approval (inbox item id).
+        ...confirmHeader(typeof values.confirm === 'string' ? values.confirm : io.env.VIBEM_CONFIRM),
       },
     });
   }

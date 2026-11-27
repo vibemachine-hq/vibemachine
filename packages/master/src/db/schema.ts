@@ -578,6 +578,26 @@ export const idempotencyKeys = sqliteTable(
 );
 
 /**
+ * Owner confirmations of destructive controller calls (SPEC §10, task 147): one row per approval inbox item the master
+ * raised; `fingerprint` = hash of the operation and its params, query and body, so an approval covers exactly that
+ * call by that controller (`actor`). `consumed_at` is set when the confirmed call succeeded (one use).
+ */
+export const confirmations = sqliteTable(
+  'confirmations',
+  {
+    inbox_item_id: text('inbox_item_id')
+      .primaryKey()
+      .references(() => inboxItems.id, { onDelete: 'cascade' }),
+    actor: text('actor').notNull(),
+    operation_id: text('operation_id').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    created_at: text('created_at').notNull(),
+    consumed_at: text('consumed_at'),
+  },
+  (t) => [index('confirmations_actor_idx').on(t.actor, t.fingerprint)],
+);
+
+/**
  * Pinned SSH host keys of git remotes (SPEC §17.33, task 323), one row per known_hosts host pattern (`host` or
  * `[host]:port`). `keys` = `type base64` lines pinned at the first connect; a different key the remote offers later is
  * kept in `pending_keys` until the owner accepts it (pushes fail meanwhile).

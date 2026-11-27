@@ -117,6 +117,7 @@ import {
   type GitProvider,
 } from './git/index.js';
 import { GuardService } from './guards/index.js';
+import { ConfirmationService } from './confirmations/service.js';
 import { HistoryService } from './history/index.js';
 import { ProjectService, RepoService } from './projects/index.js';
 import {
@@ -221,6 +222,8 @@ declare module 'fastify' {
     jobs: JobService | undefined;
     /** Inbox service (auto-resolve sweep, SPEC §17.24); undefined without a database. */
     inbox: InboxService | undefined;
+    /** Owner confirmations of destructive controller calls (task 147); undefined until the inbox exists. */
+    confirmations?: ConfirmationService | undefined;
     /** Node registry and node channel (SPEC §3.3); undefined without a database. */
     nodes: NodeService | undefined;
     /** Orphaned-container tracker (task 234). */
@@ -1178,6 +1181,7 @@ export async function buildApp({
             : {}),
         });
         inboxService = inbox;
+        app.decorate('confirmations', new ConfirmationService({ repos: db.repos, inbox, now }));
         registerInboxRoutes(api, { repos: db.repos }, inbox, taskService);
         const promptService = new PromptService({ db, ...(bus ? { events: bus } : {}) });
         promptService.seedHarness();

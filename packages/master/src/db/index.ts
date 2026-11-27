@@ -9,6 +9,7 @@ import { currentCorrelation } from '../observability/context.js';
 import type { RepoContext } from './repositories/context.js';
 import { historyRepository } from './repositories/history.js';
 import { idempotencyRepository } from './repositories/idempotency.js';
+import { confirmationRepository } from './repositories/confirmations.js';
 import { jobRepository } from './repositories/jobs.js';
 import { inboxRepository } from './repositories/inbox.js';
 import { memoryRepository } from './repositories/memory.js';
@@ -42,6 +43,7 @@ export type * from './repositories/accounts.js';
 export type * from './repositories/auth.js';
 export type * from './repositories/history.js';
 export type * from './repositories/idempotency.js';
+export type * from './repositories/confirmations.js';
 export type * from './repositories/inbox.js';
 export type * from './repositories/memory.js';
 export type * from './repositories/milestones.js';
@@ -88,6 +90,7 @@ export function createRepositories(base: RepoContext) {
     owner: ownerRepository(ctx),
     sessions: sessionRepository(ctx),
     idempotency: idempotencyRepository(ctx),
+    confirmations: confirmationRepository(ctx),
     outboxCursors: outboxCursorRepository(ctx),
     knownHosts: knownHostRepository(ctx),
     jobs: jobRepository(ctx),

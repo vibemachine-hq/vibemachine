@@ -26,7 +26,22 @@ export interface RouteDef {
   response: z.ZodType;
   /** Success status code (default 200). */
   status?: number;
+  /**
+   * Destructive for controllers (SPEC §10, task 147): a controller token's call needs the owner's confirmation (an
+   * approval inbox item answered by the owner, then the call repeated with `X-Vibem-Confirm: <item id>`). `true` =
+   * always; a function decides from the request (e.g. only when a prune is not a dry run). Owners never confirm.
+   */
+  destructive?: true | ((input: { body: unknown; query: unknown }) => boolean);
 }
+
+/** Whether a call of `route` with this input needs the owner's confirmation when a controller makes it. */
+export function isDestructive(route: Pick<RouteDef, 'destructive'>, input: { body: unknown; query: unknown }): boolean {
+  const d = route.destructive;
+  return d === true || (typeof d === 'function' && d(input));
+}
+
+/** Header carrying the approved confirmation (inbox item id) of a destructive controller call. */
+export const CONFIRM_HEADER = 'x-vibem-confirm';
 
 type RouteSpec = Omit<RouteDef, 'operationId'>;
 

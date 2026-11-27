@@ -1,4 +1,4 @@
-import { API_PREFIX, type RouteDef } from '@vibem/shared';
+import { API_PREFIX, CONFIRM_HEADER, type RouteDef } from '@vibem/shared';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -144,6 +144,15 @@ export function registerRoute<R extends RouteDef>(
           if (isVersioned(idem.replay.response)) reply.header('etag', etagOf(idem.replay.response.version));
           return idem.replay.response;
         }
+        // Destructive controller calls need the owner's approval (task 147); a replay above was confirmed already.
+        const t = lazyTarget();
+        const confirmation = request.server.confirmations?.check(
+          request.principal?.grant,
+          route,
+          raw,
+          request.headers[CONFIRM_HEADER],
+          t.kind === 'project' ? t.id : null,
+        );
         const ifMatch = parseIfMatch(request.headers['if-match']);
         // Parsing runs inside the try: a validation error must release the idempotency slot (bug 187).
         const call = {
@@ -159,6 +168,7 @@ export function registerRoute<R extends RouteDef>(
         } as RouteCall<R>;
         fields = (call.query as { fields?: string[] } | undefined)?.fields;
         result = await handler(call);
+        confirmation?.commit();
         // Only successes are stored: a failed request may be retried with the same key and run again.
         idem?.store(route.status ?? 200, result);
       } finally {

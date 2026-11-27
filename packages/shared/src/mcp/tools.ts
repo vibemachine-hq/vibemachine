@@ -18,7 +18,13 @@ export interface McpTool {
   group: string;
   /** The route's scopes (who may call it), for listing only the tools the caller can use. */
   scopes: readonly RouteScope[];
+  /** Destructive for controllers (task 147): takes a `confirm` argument (the owner's approval inbox item id). */
+  destructive: boolean;
 }
+
+/** Description of the `confirm` argument of destructive tools (task 147). */
+export const CONFIRM_ARG_DESCRIPTION =
+  "Controllers only: id of the owner's approval inbox item (returned by an earlier 409 confirmation_required) once the owner approved it";
 
 /** The kind of token a session holds; `global_controller` = `controller:global`. */
 export type McpCaller = 'owner' | 'controller' | 'global_controller' | 'run';
@@ -69,6 +75,14 @@ export function terse(summary: string): string {
   return s.length > 160 ? `${s.slice(0, 157)}…` : s;
 }
 
+const CONFIRM_NOTE = ' (controllers: owner confirms)';
+
+/** A destructive tool's description says that controllers need the owner's confirmation (still ≤ 160 characters). */
+function confirmNote(description: string): string {
+  const room = 160 - CONFIRM_NOTE.length;
+  return `${description.length > room ? `${description.slice(0, room - 1)}…` : description}${CONFIRM_NOTE}`;
+}
+
 function jsonSchema(schema: z.ZodType): Record<string, unknown> {
   const out = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>;
   delete out.$schema;
@@ -76,6 +90,14 @@ function jsonSchema(schema: z.ZodType): Record<string, unknown> {
 }
 
 function inputSchema(def: RouteDef): Record<string, unknown> {
+  const out = baseInputSchema(def);
+  if (!def.destructive) return out;
+  const properties = out.properties as Record<string, unknown>;
+  properties.confirm = { type: 'string', description: CONFIRM_ARG_DESCRIPTION };
+  return out;
+}
+
+function baseInputSchema(def: RouteDef): Record<string, unknown> {
   const properties: Record<string, unknown> = {};
   const required: string[] = [];
   if (def.params) {
@@ -116,11 +138,12 @@ export function allMcpTools(): McpTool[] {
       continue;
     out.push({
       name: snakeName(id),
-      description: terse(def.summary),
+      description: def.destructive ? confirmNote(terse(def.summary)) : terse(def.summary),
       inputSchema: inputSchema(def),
       operationId: id,
       group,
       scopes: def.scopes,
+      destructive: def.destructive !== undefined,
     });
   }
   cache = out;

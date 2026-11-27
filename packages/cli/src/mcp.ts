@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import {
+  CONFIRM_HEADER,
   MCP_PARSE_ERROR,
   mcpCallerFromScope,
   McpHandler,
@@ -21,11 +22,14 @@ import type { CliIO } from './io.js';
 /** The handler for one stdio session (exported for tests: `execute` against a fake client). */
 export function mcpHandlerFor(client: VibemClient, env: CliIO['env']): McpHandler {
   const ops = client.ops as unknown as Record<string, (input: unknown, opts?: unknown) => Promise<unknown>>;
-  const execute: McpExecute = (operationId, input) => {
+  const execute: McpExecute = (operationId, input, extra) => {
     const call = ops[operationId];
     if (!call) return Promise.reject(new Error(`unknown operation ${operationId}`));
     // One idempotency key per tool call: the client's own retries never duplicate a POST.
-    return call(input, { idempotencyKey: randomUUID() });
+    return call(input, {
+      idempotencyKey: randomUUID(),
+      ...(extra?.confirm ? { headers: { [CONFIRM_HEADER]: extra.confirm } } : {}),
+    });
   };
   return new McpHandler({
     execute,

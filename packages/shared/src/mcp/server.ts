@@ -12,6 +12,8 @@ const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 export type McpExecute = (
   operationId: McpTool['operationId'],
   input: ReturnType<typeof toCallInput>,
+  /** `confirm` of a destructive tool (task 147): sent as the `X-Vibem-Confirm` header. */
+  extra?: { confirm?: string },
 ) => Promise<unknown>;
 
 interface JsonRpcRequest {
@@ -131,7 +133,11 @@ export class McpHandler {
         if (!tool) return fail(-32602, `unknown tool: ${String(name).slice(0, 100)}`);
         const args = (msg.params?.arguments ?? {}) as Record<string, unknown>;
         try {
-          const result = await this.opts.execute(tool.operationId, toCallInput(tool, args));
+          const confirm = tool.destructive && typeof args.confirm === 'string' ? args.confirm : undefined;
+          const input = toCallInput(tool, args);
+          const result = await (confirm
+            ? this.opts.execute(tool.operationId, input, { confirm })
+            : this.opts.execute(tool.operationId, input));
           const text = result === undefined ? 'ok' : JSON.stringify(result);
           return ok({
             content: [{ type: 'text', text }],

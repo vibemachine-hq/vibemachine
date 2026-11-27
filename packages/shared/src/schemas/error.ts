@@ -19,6 +19,15 @@ export const ERROR_CODES = [
   'guard_exceeded',
   'internal',
   'unavailable',
+  /**
+   * A controller's destructive call needs the owner's confirmation (409, SPEC §10, task 147): `details.inbox_item_id`
+   * is the approval item; repeat the call with `X-Vibem-Confirm: <id>` once the owner approved it.
+   */
+  'confirmation_required',
+  /** The confirmation is still open (409), was rejected (403), used or expired (409), or names another call (409). */
+  'confirmation_pending',
+  'confirmation_rejected',
+  'confirmation_invalid',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

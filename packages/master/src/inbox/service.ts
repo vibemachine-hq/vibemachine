@@ -43,8 +43,11 @@ export interface InboxServiceOptions {
   discussWith?: (item: InboxItem, message: string, actor: string) => Promise<{ run_id: string }>;
 }
 
+/** Gate of the master's confirmations of destructive controller calls (task 147): answered by the owner only. */
+export const CONFIRM_GATE = 'confirm';
+
 /** Gates whose approvals only VibeMachine creates (task 53): approving them has side effects (package install). */
-const INTERNAL_GATES = new Set(['package_install']);
+const INTERNAL_GATES = new Set(['package_install', CONFIRM_GATE]);
 
 /** Actor of answers applied by auto-resolve (SPEC §17.24). */
 export const AUTO_ACTOR = 'auto';
@@ -268,6 +271,45 @@ export class InboxService {
     });
   }
 
+  /**
+   * The approval item of a destructive controller call (task 147; gate `confirm`, options approve/reject, owner only).
+   * Created by the master itself, so it skips the configured-gates check; `extra` runs in the same transaction.
+   */
+  raiseConfirmation(
+    input: { projectId: string | null; title: string; context: string; actor: string },
+    extra?: (item: InboxItem) => void,
+  ): InboxItem {
+    return this.atomic(() => {
+      const item = this.repos.inbox.create({
+        project_id: input.projectId,
+        type: 'approval',
+        title: input.title.slice(0, 200),
+        context: input.context.slice(0, TEXT_MAX),
+        options: [
+          { key: 'approve', label: 'Approve' },
+          { key: 'reject', label: 'Reject' },
+        ],
+        default_option: null,
+        urgency: 'normal',
+        blocking: false,
+        task_ids: [],
+        run_id: null,
+        gate: CONFIRM_GATE,
+        auto_resolve_after: null,
+        auto_resolve_at: null,
+        created_by: input.actor,
+      });
+      extra?.(item);
+      this.publish('inbox.created', item, input.actor, item.title);
+      return item;
+    });
+  }
+
+  /** Resolves a used confirmation (task 147) without further side effects. */
+  closeConfirmation(item: InboxItem, actor: string): void {
+    if (item.status !== 'resolved') this.atomic(() => this.resolveSilently(item, actor, 'confirmed call done'));
+  }
+
   answer(item: InboxItem, input: InboxAnswerRequest, who: TaskActor): InboxItem {
     if (item.status !== 'open' && item.status !== 'expired') {
       throw new HttpError(409, 'invalid_transition', `cannot answer an item that is ${item.status}`, {
@@ -283,10 +325,12 @@ export class InboxService {
     // Approvals of gated actions (package_install, deploy, …) are the owner's (SPEC §5 gates, task 306): a controller
     // may discuss them (`inbox say`) but its answer would grant what the gate reserves for the owner.
     // The owner's danger switch `controllers.allow_approvals` (decision 51) lets controllers answer them too.
+    // A confirmation of a destructive controller call (task 147) is never answered by a controller, danger switch or not.
     if (
       item.type === 'approval' &&
       who.kind !== 'owner' &&
-      !(who.kind === 'controller' && dangerActive(this.config(item.project_id), 'allow_approvals', this.now()))
+      (item.gate === CONFIRM_GATE ||
+        !(who.kind === 'controller' && dangerActive(this.config(item.project_id), 'allow_approvals', this.now())))
     ) {
       throw new HttpError(403, 'forbidden', `only the owner can answer an approval (gate ${item.gate ?? 'none'})`);
     }

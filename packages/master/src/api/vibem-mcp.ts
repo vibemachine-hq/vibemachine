@@ -7,6 +7,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import {
+  CONFIRM_HEADER,
   createClient,
   MCP_PARSE_ERROR,
   mcpCallerFromScope,
@@ -81,9 +82,12 @@ function registerIn(api: FastifyInstance, filter: ReturnType<typeof parseToolFil
     const handler = new McpHandler({
       filter: { ...filter, caller },
       version: VERSION,
-      execute: (operationId, input) => {
+      execute: (operationId, input, extra) => {
         if (!(operationId in routes)) return Promise.reject(new Error(`unknown operation ${operationId}`));
-        return ops[operationId]!(input, { idempotencyKey: randomUUID() });
+        return ops[operationId]!(input, {
+          idempotencyKey: randomUUID(),
+          ...(extra?.confirm ? { headers: { [CONFIRM_HEADER]: extra.confirm } } : {}),
+        });
       },
     });
     if (request.body === UNPARSABLE) return reply.header('content-type', 'application/json').send(MCP_PARSE_ERROR);
