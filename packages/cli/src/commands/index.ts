@@ -4,6 +4,7 @@ import { adminCommands } from './admin.js';
 import { artifactCommands } from './artifacts.js';
 import { automationCommands } from './automations.js';
 import { environmentCommands } from './environments.js';
+import { skillCommands } from './skills.js';
 import { browserCommands } from './browsers.js';
 import { containerActionCommands, containerCommands } from './containers.js';
 import { coreCommands } from './core.js';
@@ -36,6 +37,7 @@ export const COMMANDS: readonly Command[] = [
   ...artifactCommands,
   ...automationCommands,
   ...environmentCommands,
+  ...skillCommands,
   ...browserCommands,
   ...usageCommands,
   ...accountCommands,

@@ -418,6 +418,27 @@ the owner's approve queues it, anything else → `rejected`.
 | GET | /projects/:id/deployments + list conventions (filters `environment, status, created_at`), newest first | O C | `vibem deployment ls [-p p]` |
 | GET | /deployments/:id | O C | — |
 
+## Skills (SPEC §13.2, task 145)
+Claude Code `SKILL.md` skills (frontmatter `name` = the skill name `[a-z0-9-]{1,64}`, `description` ≤ 1024 characters;
+SKILL.md ≤ 64 KB, ≤ 20 extra text files ≤ 64 KB each, ≤ 256 KB per skill). `Skill {id (ULID, built-ins
+\`builtin:<name>\`), version, name, scope (builtin|global|project), project_id, description, content (the whole
+SKILL.md), files {path: text}, overrides_builtin, hash (16 hex, run stamps \`name@hash\`), created_at, updated_at}`.
+A name resolves **project > global > built-in**: a custom skill named like a built-in or a global skill overrides it
+in its scope. Config `skills.<mode>` (dev, test, merge, controller, chat) lists the enabled names (default
+\`vibem-protocol\` for dev/test/merge); unknown names are skipped. Every change is a version in the entity history
+(`GET /history?entity=skill&id=`, revert). Global skills: owner and global controller; project controllers and runs
+see built-ins, global skills and their own project's; built-ins are read-only. Delivery (protocol 18): Claude gets a
+session-only plugin `vibem` (`--plugin-dir /tmp/vibem-skills/vibem`, skills shown as \`vibem:<name>\`), Codex
+`$HOME/.agents/skills/<name>/` with `HOME=/home/vibem` — never the account dir or the repo.
+| Method | Path | Scopes | CLI |
+|---|---|---|---|
+| GET | /skills + list conventions (filters `name`, `scope`; `?project=` adds that project's own) | O C | `vibem skill ls [--scope s]` |
+| GET | /skills/:id (`builtin:<name>` for built-ins) | O C | `vibem skill show <name\|id> [-p p]` |
+| POST | /skills `SkillCreate {project?, content, files?}` → 201; 409 `exists` (name taken in that scope) | O C | `vibem skill add <SKILL.md\|-> [-p p] [--file path=@local]…` |
+| PATCH | /skills/:id `{content?, files?}` (If-Match; the frontmatter name cannot change; built-ins 403) | O C | `vibem skill edit <name\|id> <SKILL.md> [-p p] [--file …]` |
+| DELETE | /skills/:id (an overridden built-in applies again) | O C | `vibem skill rm <name\|id> [-p p]` |
+| GET | /projects/:id/skills + list conventions → `ProjectSkill` = `Skill` + `{modes[], tokens_always, tokens_on_use, shadows[]}` | O C R | `vibem skill ls -p p`; `vibem skill enable\|disable <name> --mode dev,test [-p p \| --global]` (edits config `skills.<mode>`) |
+
 ## Automations (SPEC §17.11, task 159)
 Owner-only rules `when <events> [if <conditions>] then <action>`, global (`project_id` null: every project's events)
 or per project, evaluated from the outbox (rules see events committed after they exist, also while the master was

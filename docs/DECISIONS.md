@@ -916,4 +916,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   HTTP health check and an `approval` gate. Approvals use the configured `deploy` gate (inbox items must name a
   configured gate), and the gate-hook service ignores approvals that belong to a deployment so a `gate_hooks.deploy`
   webhook does not deploy a second time. One deployment per environment at a time; jobs have one attempt.
-
+- 2026-11-27 (task 145): **skills are delivered as a session plugin (Claude) and `$HOME/.agents/skills` (Codex)**
+  instead of `~/.claude/skills`: `CLAUDE_CONFIG_DIR`/`CODEX_HOME` are the account dirs, which runs must not write
+  (decision on task 209/292), and the repo's `.claude/`/`.agents/` would be committed by agents. Both mechanisms were
+  checked locally without model calls. Claude shows them namespaced (`vibem:<name>`). Built-ins live in code
+  (`master/src/skills/builtin.ts`, versioned by their hash); custom skills in the `skills` table with entity history.
+  Node protocol 18 (N-1 nodes ignore `run.start.skills`; their runs get no skills although stamped).

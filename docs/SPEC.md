@@ -854,9 +854,13 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   run skills — `vibem-protocol`, `ui-testing` (Playwright rules from §16), `merge-resolution`, `test-session`.
 - **Custom skills**: global or per project, created/edited in UI or by controllers (Claude Code `SKILL.md` format with
   frontmatter + optional files), versioned; built-ins can be overridden per project (override shown as such).
-- Delivered into runs/controllers as `~/.claude/skills/*` for Claude; for Codex the equivalent mechanism of the
-  installed CLI version (or referenced from `AGENTS.md`) — verified by the adapter task.
-- Enabled per project/mode like MCP, with token cost shown (skill metadata is loaded per session).
+- Delivered into runs/controllers in the run container only (task 145; never the account dir or the repo): Claude
+  gets a session-only plugin `vibem` (`--plugin-dir /tmp/vibem-skills/vibem`; skills appear as `vibem:<name>`), Codex
+  reads `$HOME/.agents/skills/<name>/` (`HOME=/home/vibem`). Verified without model calls: Claude Code 2.1
+  `claude --plugin-dir … plugin details vibem`, Codex 0.172 `codex debug prompt-input`. Node protocol 18
+  (`run.start.skills`); runs record `stamps.skills = [name@hash]`.
+- Enabled per project/mode like MCP (config `skills.<mode>`), with token cost shown (skill metadata is loaded per
+  session). A name resolves project > global > built-in. API: API.md "Skills".
 
 ## 14. Web UI (screens)
 The UI must work over **plain HTTP on a LAN address** (`http://10.0.1.x:3100`), which browsers treat as an
