@@ -98,4 +98,6 @@ export interface ProviderAdapter extends Extension<ProviderAdapterCapabilities> 
    * the provider takes no live input (Codex exec).
    */
   steer?(text: string): string;
+  /** A user message of an interactive session (task 359) as the stdin line the CLI reads; absent = no live input. */
+  userMessage?(text: string): string;
 }

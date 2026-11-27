@@ -72,6 +72,11 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     return { argv, env, stdin: `${JSON.stringify(message)}\n`, stdinOpen: true };
   }
 
+  /** A user message of an interactive session (task 359): a plain stream-json `user` message. */
+  userMessage(text: string): string {
+    return `${JSON.stringify({ type: 'user', message: { role: 'user', content: text } })}\n`;
+  }
+
   /** A steer message (task 316): one more stream-json `user` message, marked as the owner's. */
   steer(text: string): string {
     const content = `[Message from the owner while you work — take it into account from now on]\n${text}`;

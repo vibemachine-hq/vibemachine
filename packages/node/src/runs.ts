@@ -118,6 +118,8 @@ export interface RunExecutorOptions {
   worktreeContext?: Pick<WorktreeContext, 'gather'>;
   /** Live-input sessions: close stdin this long after a result while a steer message is unanswered (default 30 s). */
   inputQuietMs?: number;
+  /** Idle time of interactive sessions in ms instead of `run.interactive.idle_minutes` (tests). */
+  interactiveIdleMs?: number;
   now?: () => number;
   log?: (msg: string) => void;
 }
@@ -137,6 +139,11 @@ interface ActiveRun {
    * seen; stdin is closed once every message got its result.
    */
   input?: { written: number; results: number; open: boolean; quiet?: NodeJS.Timeout };
+  /**
+   * Interactive session (task 359): stdin stays open across turns; `idle` fires `idleMs` after the last answered
+   * message and lets the CLI go (outcome `idle`, the session dir is kept).
+   */
+  interactive?: { idleMs: number; idle?: NodeJS.Timeout; wentIdle: boolean };
   /** The provider adapter of the session (formats steer messages). */
   adapter?: ProviderAdapter;
   /** Tool versions on the session's PATH (kept by tool updates, task 211). */
@@ -357,11 +364,46 @@ export class RunExecutor {
     await this.channel?.runEvent(runId, line, [{ kind: 'owner', ...ev }]).catch(() => undefined);
   }
 
+  /**
+   * A user message into an interactive session (task 359): written to the CLI's stdin as the next turn; the idle
+   * timer waits until it is answered.
+   */
+  async input(runId: string, text: string): Promise<void> {
+    const entry = this.active.get(runId);
+    if (!entry?.handle || entry.startedAt === undefined) throw new Error('the run is not running on this node');
+    if (entry.stopReason) throw new Error('the run is stopping');
+    if (!entry.interactive) throw new Error('the run is not an interactive session');
+    const message = entry.adapter?.userMessage?.bind(entry.adapter);
+    if (!message || !entry.input || !entry.handle.write) {
+      throw new Error(`${entry.adapter?.name ?? 'this'} sessions take no live input`);
+    }
+    if (!entry.input.open || entry.interactive.wentIdle) throw new Error('the session went idle; resume it');
+    if (entry.interactive.idle) clearTimeout(entry.interactive.idle);
+    entry.interactive.idle = undefined;
+    if (!entry.handle.write(message(text))) throw new Error('the session no longer reads its input');
+    entry.input.written++;
+  }
+
   /** After a result of a live-input session: close stdin when every message was answered (task 316). */
   private settleInput(entry: ActiveRun): void {
     const input = entry.input;
     if (!input?.open) return;
     if (input.quiet) clearTimeout(input.quiet);
+    const interactive = entry.interactive;
+    if (interactive) {
+      // Interactive sessions keep stdin open; once every message is answered the idle timer runs.
+      if (interactive.idle) clearTimeout(interactive.idle);
+      interactive.idle = undefined;
+      if (input.results < input.written) return;
+      interactive.idle = setTimeout(() => {
+        if (!input.open || input.results < input.written) return;
+        interactive.wentIdle = true;
+        input.open = false;
+        entry.handle?.endInput?.();
+      }, interactive.idleMs);
+      interactive.idle.unref?.();
+      return;
+    }
     if (input.results >= input.written) {
       input.open = false;
       entry.handle?.endInput?.();
@@ -603,6 +645,12 @@ export class RunExecutor {
       entry.startedAt = this.now();
       entry.adapter = adapter;
       if (command.stdinOpen && handle.write) entry.input = { written: 1, results: 0, open: true };
+      if (run.interactive && entry.input) {
+        entry.interactive = {
+          idleMs: this.opts.interactiveIdleMs ?? run.interactive.idle_minutes * 60_000,
+          wentIdle: false,
+        };
+      }
       this.arm(entry, run.max_run_minutes);
       for await (const line of handle.output()) {
         const events = adapter.parse(line);
@@ -622,6 +670,9 @@ export class RunExecutor {
       }
       const ended = await handle.wait();
       exit = outcomeOf(ended, tally, entry.stopReason);
+      if (entry.interactive?.wentIdle && !entry.stopReason && exit.outcome !== 'limited') {
+        exit = { ...exit, outcome: 'idle', reason: `idle for ${run.interactive!.idle_minutes} min` };
+      }
       // Post-run git only after the container is gone (task 220: nothing of the run can still write the repos).
       git = await this.postRun(run, ws, credentials, remoteCreds ?? {}, ssh);
     } catch (err) {
@@ -633,8 +684,10 @@ export class RunExecutor {
     } finally {
       if (entry.timer) clearTimeout(entry.timer);
       if (entry.input?.quiet) clearTimeout(entry.input.quiet);
+      if (entry.interactive?.idle) clearTimeout(entry.interactive.idle);
       lease?.release();
-      if (ws && this.opts.workspace.release) {
+      // An idle interactive session keeps its session dir: the resume continues in the same worktree (task 359).
+      if (ws && this.opts.workspace.release && exit.outcome !== 'idle') {
         await this.opts.workspace
           .release(run.project_slug, run.id, run.repos)
           .catch((err: Error) => this.opts.log?.(`run ${run.id}: releasing the workspace failed: ${err.message}`));

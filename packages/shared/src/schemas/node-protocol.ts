@@ -516,6 +516,19 @@ export const NodeRunStartMessage = z.object({
     as_root: z.boolean(),
     prompt: z.string().max(200_000),
     resume_session: z.string().max(200).nullable(),
+    /**
+     * A long-lived controller/chat session (protocol 16, task 359): stdin stays open across turns, user messages come
+     * as `run.input`, and after `idle_minutes` without input the CLI is let go — outcome `idle`, the session dir and
+     * worktree are kept for a resume (`resume_session`).
+     */
+    interactive: z
+      .object({
+        idle_minutes: z
+          .int()
+          .min(1)
+          .max(7 * 24 * 60),
+      })
+      .optional(),
     branch: z.string().min(1).max(255),
     max_run_minutes: z
       .int()
@@ -633,6 +646,15 @@ export const NodeRunSteerMessage = z.object({
 });
 export type NodeRunSteerMessage = z.infer<typeof NodeRunSteerMessage>;
 
+/** Master → node (protocol 16, task 359): a user message into an interactive session (result `{delivered}`). */
+export const NodeRunInputMessage = z.object({
+  type: z.literal('run.input'),
+  request_id: z.string().min(1).max(64),
+  run_id: Ulid,
+  text: z.string().min(1).max(100_000),
+});
+export type NodeRunInputMessage = z.infer<typeof NodeRunInputMessage>;
+
 /** Node → master: the run's container is up (`running`). */
 export const NodeRunStatusMessage = z.object({
   type: z.literal('run.status'),
@@ -656,7 +678,8 @@ export type NodeRunStatusMessage = z.infer<typeof NodeRunStatusMessage>;
 export const NodeRunExitMessage = z.object({
   type: z.literal('run.exit'),
   run_id: Ulid,
-  outcome: z.enum(['succeeded', 'failed', 'stopped', 'limited']),
+  /** `idle` (protocol 16): an interactive session let go after its idle time; resumable. */
+  outcome: z.enum(['succeeded', 'failed', 'stopped', 'limited', 'idle']),
   reason: z.string().max(2000),
   exit_code: z.int().nullable(),
   oom: z.boolean(),
@@ -829,6 +852,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeBrowserCloseMessage,
   NodeBrowserListMessage,
   NodeRunStartMessage,
+  NodeRunInputMessage,
   NodeRunStopMessage,
   NodeRunControlMessage,
   NodeRunSteerMessage,

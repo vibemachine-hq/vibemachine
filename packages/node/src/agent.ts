@@ -166,6 +166,8 @@ export interface NodeAgentOptions {
     control?(runId: string, action: RunControlAction): Promise<RunControlState>;
     /** A steer message into the running session (protocol 12, task 316). */
     steer?(runId: string, text: string, by: string): Promise<void>;
+    /** A user message into an interactive session (protocol 16, task 359). */
+    input?(runId: string, text: string): Promise<void>;
   };
 }
 
@@ -388,6 +390,17 @@ export class NodeAgent {
         msg.request_id,
         runs && (() => runs.start(run).then(() => ({ accepted: true }))),
         'this node cannot run sessions',
+      );
+      return;
+    }
+    if (msg.type === 'run.input') {
+      const input = this.opts.runs?.input?.bind(this.opts.runs);
+      const { run_id, text } = msg;
+      void this.command(
+        ws,
+        msg.request_id,
+        input && (() => input(run_id, text).then(() => ({ delivered: true }))),
+        'this node has no interactive sessions',
       );
       return;
     }

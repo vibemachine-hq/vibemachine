@@ -186,7 +186,10 @@ export class NodeRunDispatcher implements RunDispatcher {
       });
     }
     const why = msg.git_errors?.length ? `${reason || msg.outcome}; git: ${msg.git_errors.join('; ')}` : reason;
-    const ended = this.opts.runs.end(run, msg.outcome, why || msg.outcome, `node:${nodeId}`);
+    // `idle` (interactive sessions, task 359) is resumable; until the master knows that status (task 360) it ends the
+    // run like a stop — the master never starts interactive sessions yet.
+    const status = msg.outcome === 'idle' ? 'stopped' : msg.outcome;
+    const ended = this.opts.runs.end(run, status, why || msg.outcome, `node:${nodeId}`);
     this.opts.tokens.revokeRunTokens(run.id);
     this.endGit(run.id);
     // Merge what the node pushed into merge_to (task 52); conflicts become merge tasks.

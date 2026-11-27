@@ -296,15 +296,13 @@ describe('docker actions over the node channel (task 233)', () => {
     credentials: { username: 'bot', password: 'pw' },
   };
 
-  it('a node of protocol N-1 keeps Docker actions (4) but no browser sessions (15)', async () => {
+  it('a node of protocol N-1 keeps Docker actions (4) and browser sessions (15)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    expect(PROTOCOL_VERSION - 1).toBe(14);
+    expect(PROTOCOL_VERSION - 1).toBe(15);
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);
-    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(14);
-    await expect(t.app.nodes!.browser(t.nodeId, { type: 'browser.list' })).rejects.toMatchObject({
-      statusCode: 409,
-      details: { reason: 'node_outdated' },
-    });
+    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(15);
+    // Browser commands reach it (this fake node answers them `unsupported`: 502, not 409 node_outdated).
+    await expect(t.app.nodes!.browser(t.nodeId, { type: 'browser.list' })).rejects.toMatchObject({ statusCode: 502 });
   });
 
   it('git.merge (task 333): the node answers with its merge result; failures and bad results are 502', async () => {

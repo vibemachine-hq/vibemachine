@@ -482,6 +482,84 @@ describe('RunExecutor steer (task 316)', () => {
   });
 });
 
+describe('RunExecutor interactive sessions (task 359)', () => {
+  const result = (text: string) =>
+    JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: 'S1' });
+  const make = (released: string[]) => {
+    const ex = new RunExecutor({
+      runtime,
+      workspace: {
+        prepare: (input) =>
+          Promise.resolve({
+            sessionId: input.sessionId,
+            dir: '/w',
+            metaDir: '/m',
+            mounts: [],
+            user: '1000:1000',
+            repos: [],
+            env: {},
+          }),
+        release: (_slug, id) => {
+          released.push(id);
+          return Promise.resolve();
+        },
+      },
+      dataDir: data,
+      locks,
+      adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
+      image: 'vibemachine-run:dev',
+      masterUrl: 'http://master:3100',
+      stopGraceMs: 10,
+      inputQuietMs: 20,
+      interactiveIdleMs: 80,
+    });
+    ex.attach(channel);
+    return ex;
+  };
+  const claude = (extra: Partial<RunStart> = {}) =>
+    run({ provider: 'claude', model: 'claude-haiku-5-5', mode: 'chat', ...extra });
+  const results = () => events.flatMap((e) => e.events).filter((e) => e.kind === 'result').length;
+
+  it('keeps stdin open across turns, takes user messages, goes idle and keeps the session dir', async () => {
+    const released: string[] = [];
+    const ex = make(released);
+    runtime.script({
+      hang: true,
+      output: [result('hello')],
+      echo: (line) => [result(`echo ${(JSON.parse(line) as { message: { content: string } }).message.content}`)],
+    });
+    await ex.start(claude({ interactive: { idle_minutes: 5 } }));
+    await until(() => results() === 1);
+    await new Promise((r) => setTimeout(r, 40)); // longer than inputQuietMs: one-shot runs would have closed stdin
+    await ex.input(RUN, 'second question');
+    await until(() => results() === 2);
+    const [input] = [...runtime.input.values()];
+    expect(JSON.parse(input!.data[0]!)).toEqual({
+      type: 'user',
+      message: { role: 'user', content: 'second question' },
+    });
+    expect(events.some((e) => e.line.includes('echo second question'))).toBe(true);
+    // No input for the idle time: stdin closes, the CLI exits, outcome idle, the session dir stays.
+    await until(() => exitReport() !== undefined, 2000);
+    expect(exitReport()).toMatchObject({ outcome: 'idle', reason: 'idle for 5 min' });
+    expect(released).toEqual([]);
+    await expect(ex.input(RUN, 'too late')).rejects.toThrow(/not running/);
+  });
+
+  it('one-shot runs refuse input and end after their last answer; their session dir is released', async () => {
+    const released: string[] = [];
+    const ex = make(released);
+    runtime.script({ hang: true, echo: () => [] });
+    await ex.start(claude());
+    await until(() => reports.some((r) => r.type === 'run.status'));
+    await expect(ex.input(RUN, 'x')).rejects.toThrow(/not an interactive session/);
+    await ex.stop(RUN, 'done');
+    await until(() => exitReport() !== undefined, 2000);
+    expect(exitReport()).toMatchObject({ outcome: 'stopped' });
+    expect(released).toEqual([RUN]);
+  });
+});
+
 describe('RunExecutor post-run git (task 269)', () => {
   it('clones with the session git credentials, lists commits, pushes changed repos after exit, releases the session', async () => {
     const calls: string[] = [];

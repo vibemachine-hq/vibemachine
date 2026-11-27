@@ -73,6 +73,11 @@ export interface FakeRunScript {
   exitCode?: number;
   /** Keep running until `stop()` (long runs, takeover). */
   hang?: boolean;
+  /**
+   * Multi-turn sessions (task 359): lines printed for each stdin write of a `stdinOpen` session; with it the process
+   * also exits (code `exitCode`) when its stdin is closed, like a stream-json CLI.
+   */
+  echo?: (data: string) => readonly string[];
 }
 
 /** Fake runtime: every `start` plays the next script (or a default one) without starting anything. */
@@ -115,21 +120,49 @@ export class FakeRuntime implements Runtime {
     const lines = script.output ?? [];
     const input = { data: [] as string[], closed: false };
     if (spec.stdinOpen) this.input.set(id, input);
+    const echoed: string[] = [];
+    let wake: (() => void) | undefined;
+    const notify = () => {
+      wake?.();
+      wake = undefined;
+    };
     return Promise.resolve({
       id,
       ...(spec.stdinOpen
         ? {
-            write: (data: string) => !input.closed && input.data.push(data) > 0,
+            write: (data: string) => {
+              if (input.closed) return false;
+              input.data.push(data);
+              if (script.echo) {
+                echoed.push(...script.echo(data));
+                notify();
+              }
+              return true;
+            },
             endInput: () => {
               input.closed = true;
+              if (script.echo) {
+                notify();
+                void finish({ exitCode: script.exitCode ?? 0, killed: false });
+              }
             },
           }
         : {}),
       async *output() {
         for (const line of lines) yield line;
+        if (!script.echo) return;
+        for (;;) {
+          while (echoed.length) yield echoed.shift()!;
+          if (input.closed || instance.state === 'exited') return;
+          await new Promise<void>((r) => (wake = r));
+        }
       },
       wait: () => done,
-      stop: () => (instance.state === 'exited' ? done : finish({ exitCode: null, signal: 'SIGINT', killed: false })),
+      stop: () => {
+        const exited = instance.state === 'exited' ? done : finish({ exitCode: null, signal: 'SIGINT', killed: false });
+        notify();
+        return exited;
+      },
     });
   }
 
