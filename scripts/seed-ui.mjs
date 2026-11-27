@@ -11,7 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { ClaudeCodeAdapter } from '../packages/agent-adapters/dist/claude.js';
 import { CodexAdapter } from '../packages/agent-adapters/dist/codex.js';
 import { createMasterDatabase } from '../packages/master/dist/db/index.js';
+import { ArtifactService, LocalArtifactStore } from '../packages/master/dist/artifacts/index.js';
 import { FileTranscriptStore } from '../packages/master/dist/transcripts/store.js';
+import { deflateSync } from 'node:zlib';
 
 const dir = process.argv[2];
 if (!dir) {
@@ -324,6 +326,106 @@ job(
   },
   ['exporting sync-music', 'cancelled by owner'],
 );
+
+// Artifacts (task 377): a finished test run of Sync Music with a JUnit report (one failing test), a log and four
+// Playwright-like screenshots, plus an earlier test run with the same-named screenshots for "Compare with run".
+const crcTable = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc32 = (buf) => {
+  let c = 0xffffffff;
+  for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+/** A small RGB PNG of a fake page: header bar, sidebar, cards (`accent` [r,g,b], `cards` count). */
+function png(w, h, accent, cards) {
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    raw[y * (w * 3 + 1)] = 0;
+    for (let x = 0; x < w; x++) {
+      let px = [246, 246, 244];
+      if (y < 36) px = [255, 255, 255];
+      else if (w > 400 && x < 120) px = [250, 250, 248];
+      const cx = w > 400 ? 140 : 12;
+      const cw = w - cx - 12;
+      const ch = 70;
+      for (let i = 0; i < cards; i++) {
+        const top = 52 + i * (ch + 14);
+        if (x >= cx && x < cx + cw && y >= top && y < top + ch) px = i === 0 ? accent : [255, 255, 255];
+      }
+      if (y === 36 || (w > 400 && x === 120)) px = [222, 222, 218];
+      raw.set(px, y * (w * 3 + 1) + 1 + x * 3);
+    }
+  }
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(td));
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+const artifacts = new ArtifactService({
+  repos: r,
+  store: new LocalArtifactStore(join(resolve(dir), 'artifacts'), { maxBytes: 100 * 1024 * 1024 }),
+});
+const put = (runId, name, kind, mime, data) =>
+  artifacts.upload({
+    runId,
+    name,
+    kind,
+    mime,
+    tasks: [],
+    data: (async function* () {
+      yield new Uint8Array(data);
+    })(),
+    grant: { kind: 'owner' },
+    actor: `run:${runId}`,
+  });
+const shots = async (runId, accent, cards) => {
+  await put(runId, 'devices-page-1280.png', 'screenshot', 'image/png', png(640, 400, accent, cards));
+  await put(runId, 'devices-page-390.png', 'screenshot', 'image/png', png(195, 422, accent, cards + 1));
+  await put(runId, 'library-1280.png', 'screenshot', 'image/png', png(640, 400, [214, 228, 250], 2));
+  await put(runId, 'library-390.png', 'screenshot', 'image/png', png(195, 422, [214, 228, 250], 3));
+};
+const olderTest = run(music, 'test', 'succeeded', 300, null, 31_000);
+await shots(olderTest.id, [230, 236, 230], 2);
+const musicTest = run(music, 'test', 'failed', 150, null, 64_000);
+const suite = (name, n, time, extra = '') =>
+  `  <testsuite name="${name}" tests="${n}" time="${time}">\n${Array.from(
+    { length: n },
+    (_, i) => `    <testcase classname="${name}" name="test_${name.replace(/-/g, '_')}_${i + 1}" time="0.2"/>`,
+  ).join('\n')}\n${extra}  </testsuite>\n`;
+const junit = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+${suite('unit', 412, 108.4)}${suite('integration-vsftpd', 38, 182.1)}${suite(
+  'hardware-emulated',
+  41,
+  400.2,
+  `    <testcase classname="tests.hardware" name="test_rockbox_db_rebuild_after_eject" file="tests/hardware/test_rockbox.py" line="212" time="3.1">
+      <failure message="AssertionError: database_idx.tcd size 0 (expected &gt; 0)" type="AssertionError"><![CDATA[    def test_rockbox_db_rebuild_after_eject(device):
+>       assert db_size(device) > 0
+E       AssertionError: database_idx.tcd size 0 (expected > 0)]]></failure>
+    </testcase>
+`,
+)}${suite('e2e-browser', 12, 135.5, '    <testcase classname="e2e" name="offline mode banner"><skipped message="flaky on CI"/></testcase>\n')}</testsuites>
+`;
+await put(musicTest.id, 'junit.xml', 'test_report', 'application/xml', Buffer.from(junit));
+await put(musicTest.id, 'pytest.log', 'log', 'text/plain', Buffer.from('collected 505 items\n'.repeat(400)));
+await shots(musicTest.id, [252, 228, 214], 3);
 
 db.close();
 console.log(`seeded ${join(resolve(dir), 'vibemachine.db')}`);

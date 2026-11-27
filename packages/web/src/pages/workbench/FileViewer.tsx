@@ -270,61 +270,23 @@ function CodeView({ text, lang, line }: { text: string; lang: string; line: numb
 }
 
 function ImageView({ file, compare }: { file: FilesRead; compare?: CompareProps | undefined }) {
-  const [zoom, setZoom] = useState<Zoom>('fit');
   const src = imageSrc(file);
-  const pane = (f: FilesRead | null, label: string, error: string | null = null) => {
-    const s = f ? imageSrc(f) : null;
-    return (
-      <figure className="flex min-w-0 flex-1 flex-col gap-1">
-        <figcaption className="truncate font-mono text-[11px] text-tx3" title={f?.path ?? label}>
-          {f?.path ?? label}
-        </figcaption>
-        <div
-          className="flex max-h-[calc(100vh-300px)] min-h-40 items-start justify-center-safe overflow-auto rounded-md border border-bd p-2 max-lg:max-h-[70vh]"
-          style={{
-            backgroundImage:
-              'repeating-conic-gradient(color-mix(in srgb, var(--tx3) 14%, transparent) 0% 25%, transparent 0% 50%)',
-            backgroundSize: '16px 16px',
-          }}
-        >
-          {error ? (
-            <p className="self-center text-[13px] text-red">{error}</p>
-          ) : s ? (
-            <img
-              src={s}
-              alt={f ? baseName(f.path) : ''}
-              className={zoom === 'fit' ? 'h-auto max-w-full' : 'max-w-none'}
-              style={zoom === 'fit' ? undefined : { zoom }}
-            />
-          ) : (
-            <p className="self-center text-[13px] text-tx3">Loading…</p>
-          )}
-        </div>
-      </figure>
-    );
-  };
   if (!src) return <Note>No preview.</Note>;
+  const other =
+    compare?.path != null
+      ? {
+          src: compare.file ? imageSrc(compare.file) : null,
+          label: compare.file?.path ?? compare.path,
+          error: compare.error,
+        }
+      : null;
   return (
-    <div className="flex flex-col gap-2 px-3 py-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Button label="Zoom out" onClick={() => setZoom((z) => nextZoom(z, -1))} disabled={zoom === 'fit'}>
-          <Minus size={14} aria-hidden="true" />
-        </Button>
-        <span className="w-12 text-center font-mono text-[12px]" aria-live="polite">
-          {zoom === 'fit' ? 'Fit' : `${zoom * 100}%`}
-        </span>
-        <Button label="Zoom in" onClick={() => setZoom((z) => nextZoom(z, 1))} disabled={zoom === 4}>
-          <Plus size={14} aria-hidden="true" />
-        </Button>
-        <Button onClick={() => setZoom('fit')} disabled={zoom === 'fit'}>
-          Fit
-        </Button>
-        <Button onClick={() => setZoom(1)} disabled={zoom === 1}>
-          100%
-        </Button>
-        {compare && compare.candidates.length > 0 ? (
+    <ImageCompare
+      main={{ src, label: file.path }}
+      other={other}
+      controls={
+        compare && compare.candidates.length > 0 ? (
           <>
-            <span className="flex-1" />
             <label className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3">
               <Columns2 size={14} aria-hidden="true" />
               <select
@@ -347,15 +309,93 @@ function ImageView({ file, compare }: { file: FilesRead; compare?: CompareProps 
               </Button>
             ) : null}
           </>
+        ) : null
+      }
+    />
+  );
+}
+
+export interface ImagePaneSource {
+  /** Image URL (data: or same-origin), null while loading. */
+  src: string | null;
+  label: string;
+  error?: string | null;
+}
+
+/**
+ * DESIGN `ImageCompare`: zoom (Fit, 100 %, steps) over one image or two side by side (stacked on phones). Used by the
+ * Workbench file viewer and the run's screenshot gallery (task 377); `controls` sit at the toolbar's right end.
+ */
+export function ImageCompare({
+  main,
+  other = null,
+  controls = null,
+}: {
+  main: ImagePaneSource;
+  other?: ImagePaneSource | null;
+  controls?: ReactNode;
+}) {
+  const [zoom, setZoom] = useState<Zoom>('fit');
+  const pane = (p: ImagePaneSource) => (
+    <figure className="flex min-w-0 flex-1 flex-col gap-1">
+      <figcaption className="truncate font-mono text-[11px] text-tx3" title={p.label}>
+        {p.label}
+      </figcaption>
+      <div
+        className="flex max-h-[calc(100vh-300px)] min-h-40 items-start justify-center-safe overflow-auto rounded-md border border-bd p-2 max-lg:max-h-[70vh]"
+        style={{
+          backgroundImage:
+            'repeating-conic-gradient(color-mix(in srgb, var(--tx3) 14%, transparent) 0% 25%, transparent 0% 50%)',
+          backgroundSize: '16px 16px',
+        }}
+      >
+        {p.error ? (
+          <p className="self-center text-[13px] text-red">{p.error}</p>
+        ) : p.src ? (
+          <img
+            src={p.src}
+            alt={baseName(p.label)}
+            className={zoom === 'fit' ? 'h-auto max-w-full' : 'max-w-none'}
+            style={zoom === 'fit' ? undefined : { zoom }}
+          />
+        ) : (
+          <p className="self-center text-[13px] text-tx3">Loading…</p>
+        )}
+      </div>
+    </figure>
+  );
+  return (
+    <div className="flex flex-col gap-2 px-3 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button label="Zoom out" onClick={() => setZoom((z) => nextZoom(z, -1))} disabled={zoom === 'fit'}>
+          <Minus size={14} aria-hidden="true" />
+        </Button>
+        <span className="w-12 text-center font-mono text-[12px]" aria-live="polite">
+          {zoom === 'fit' ? 'Fit' : `${zoom * 100}%`}
+        </span>
+        <Button label="Zoom in" onClick={() => setZoom((z) => nextZoom(z, 1))} disabled={zoom === 4}>
+          <Plus size={14} aria-hidden="true" />
+        </Button>
+        <Button onClick={() => setZoom('fit')} disabled={zoom === 'fit'}>
+          Fit
+        </Button>
+        <Button onClick={() => setZoom(1)} disabled={zoom === 1}>
+          100%
+        </Button>
+        {controls ? (
+          <>
+            <span className="flex-1" />
+            {controls}
+          </>
         ) : null}
       </div>
-      {compare?.path ? (
+      {other ? (
         <div className="flex min-w-0 gap-3 max-md:flex-col" aria-label="Image compare">
-          {pane(file, file.path)}
-          {pane(compare.file, compare.path, compare.error)}
+          {pane(main)}
+          {pane(other)}
         </div>
       ) : (
-        pane(file, file.path)
+        pane(main)
       )}
     </div>
   );

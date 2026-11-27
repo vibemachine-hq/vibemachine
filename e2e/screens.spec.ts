@@ -139,6 +139,33 @@ test('screen run page: transcript, live, details', async ({ page }, info) => {
   await check(page, w, info, 'run-details');
 });
 
+test('screen run artifacts: test report, table, screenshot compare (task 377)', async ({ page }, info) => {
+  const w = watch(page);
+  const music = await api<Item>(page, '/projects/sync-music');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${music.id}&limit=50`)).items;
+  const failed = runs.find((r) => r.mode === 'test' && r.status === 'failed')!;
+  await page.goto(`${base()}/projects/sync-music/runs/${failed.id}?tab=artifacts`);
+  await settle(page);
+  await expect(page.getByRole('radio', { name: 'Artifacts · 6' })).toBeVisible();
+  await expect(page.getByText('junit.xml · 4 suites')).toBeVisible();
+  await expect(page.getByText('✕ test_rockbox_db_rebuild_after_eject')).toBeVisible();
+  await expect(page.getByRole('img', { name: '503 passed, 1 failed, 1 skipped' })).toBeVisible();
+  // Screenshots load (real PNG content from the artifact store).
+  const natural = await page
+    .locator('figure img')
+    .first()
+    .evaluate(async (img: HTMLImageElement) => {
+      await img.decode().catch(() => undefined);
+      return img.naturalWidth;
+    });
+  expect(natural, 'screenshot decoded').toBeGreaterThan(0);
+  await check(page, w, info, 'run-artifacts');
+  await page.getByRole('button', { name: 'Show library-1280.png' }).click();
+  await page.getByLabel('Compare with run').selectOption({ index: 1 });
+  await expect(page.getByLabel('Image compare').locator('img')).toHaveCount(2);
+  await check(page, w, info, 'run-artifacts-compare');
+});
+
 test('screen node detail', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');

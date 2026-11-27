@@ -2,7 +2,7 @@
  * Run page (tasks 65, 66): `/projects/:slug/runs/:id` — run header (mode, status, provider/model, node · account,
  * times, usage), Stop (graceful) / Kill for live runs, run tabs Transcript · Details (tasks, commits, branches, usage
  * breakdown, version stamps) and a Steer input for running Claude sessions; tab Live (task 185, `RunLive.tsx`) for
- * active runs: control bar, processes, ports, child containers.
+ * active runs: control bar, processes, ports, child containers; tab Artifacts (task 377, `RunArtifacts.tsx`).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Project, Run, Task } from '@vibem/shared';
@@ -16,22 +16,24 @@ import { Card, CardHeader, EmptyState, ModePill, Note, StatusPill } from '../../
 import { taskKey } from '../board/model.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { canSteer, canStop, LIVE_STATUSES, runDuration, shortRun } from './model.js';
+import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
 import { RunLive } from './RunLive.js';
 import { useRunNames } from './RunsPage.js';
 
 export const runKey = (id: string) => ['runs', 'one', id] as const;
 
-type RunTab = 'transcript' | 'live' | 'details';
+type RunTab = 'transcript' | 'live' | 'artifacts' | 'details';
 
 export function RunPage({ project, runId }: { project: Project; runId: string }) {
   const [params, setParams] = useSearchParams();
   const raw = params.get('tab');
-  const tab: RunTab = raw === 'details' || raw === 'live' ? raw : 'transcript';
+  const tab: RunTab = raw === 'details' || raw === 'live' || raw === 'artifacts' ? raw : 'transcript';
   const q = useQuery({
     queryKey: runKey(runId),
     queryFn: async () => (await api.ops.getRun({ params: { id: runId } })) as Run,
   });
   const names = useRunNames();
+  const artifacts = useRunArtifacts(runId);
   const back = `/projects/${encodeURIComponent(project.slug)}/runs`;
   if (q.error) {
     return (
@@ -96,8 +98,13 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
         <Segmented<RunTab>
           label="Run view"
           value={tab}
-          options={live ? ['transcript', 'live', 'details'] : ['transcript', 'details']}
-          labels={{ transcript: 'Transcript', live: 'Live', details: 'Details' }}
+          options={live ? ['transcript', 'live', 'artifacts', 'details'] : ['transcript', 'artifacts', 'details']}
+          labels={{
+            transcript: 'Transcript',
+            live: 'Live',
+            artifacts: artifacts.data?.length ? `Artifacts · ${artifacts.data.length}` : 'Artifacts',
+            details: 'Details',
+          }}
           onChange={setTab}
         />
       </div>
@@ -108,6 +115,8 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           <RunTranscript key={run.id} runId={run.id} live={live} />
           {canSteer(run) ? <SteerBox run={run} /> : null}
         </>
+      ) : tab === 'artifacts' ? (
+        <RunArtifacts run={run} project={project} />
       ) : (
         <RunDetails run={run} project={project} />
       )}
