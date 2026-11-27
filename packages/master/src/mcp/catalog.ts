@@ -127,7 +127,11 @@ export function sessionMcpEnv(
   entry: Pick<McpServer, 'name' | 'builtin' | 'env'>,
   config: Pick<Config, 'vibem_mcp'>,
   mode: RunMode,
+  /** A global controller session gets `vibem_mcp.tools.global_controller` instead (decision 61, task 77). */
+  opts: { global?: boolean } = {},
 ): Record<string, string> {
   if (entry.name !== VIBEM_MCP || !entry.builtin) return { ...entry.env };
-  return { ...entry.env, VIBEM_MCP_TOOLS: config.vibem_mcp.tools[mode].join(',') };
+  const tools =
+    opts.global && mode === 'controller' ? config.vibem_mcp.tools.global_controller : config.vibem_mcp.tools[mode];
+  return { ...entry.env, VIBEM_MCP_TOOLS: tools.join(',') };
 }

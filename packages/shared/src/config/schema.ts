@@ -67,6 +67,10 @@ export const RUNTIME_MAPPED_FORBID = [
 const byMode = <T extends z.ZodType>(value: T) =>
   z.strictObject({ dev: value, test: value, merge: value } satisfies Record<(typeof WORK_MODES)[number], T>);
 /** Every session mode, the work modes plus `controller` and `chat` (keys that also apply to interactive sessions). */
+const VIBEM_MCP_TOOL_LIST = z
+  .array(z.string().regex(/^[a-z][a-z0-9_]*$/, 'expected a tool group or tool name'))
+  .max(200);
+
 const byRunMode = <T extends z.ZodType>(value: T) =>
   z.strictObject({
     dev: value,
@@ -273,7 +277,10 @@ function build() {
      * gets the server at all is `mcp.<mode>` (default: controller and chat).
      */
     vibem_mcp: obj({
-      tools: byRunMode(z.array(z.string().regex(/^[a-z][a-z0-9_]*$/, 'expected a tool group or tool name')).max(200)),
+      tools: byRunMode(VIBEM_MCP_TOOL_LIST).extend({
+        /** The global controller's allowlist (decision 61: the project set plus `projects`, `nodes`). */
+        global_controller: VIBEM_MCP_TOOL_LIST,
+      }),
     }),
     /** Ports inside a run the owner may open through the tunnel (`/preview/<run>/<port>/`, SPEC §17.10, task 158). */
     preview: obj({
@@ -587,14 +594,26 @@ export const DEFAULT_CONFIG: Config = {
     controller: ['vibem'],
     chat: ['vibem'],
   },
-  // Lean defaults (~7.8k schema tokens for controllers instead of ~26k for all 161 tools; task 350).
+  // Lean defaults instead of all ~160 tools (task 350); controllers also see config, runs and prompts (decision 61).
   vibem_mcp: {
     tools: {
       dev: ['tasks', 'memory', 'inbox'],
       test: ['tasks', 'memory', 'inbox'],
       merge: ['tasks', 'memory', 'inbox'],
-      controller: ['tasks', 'milestones', 'inbox', 'memory', 'search'],
-      chat: ['tasks', 'milestones', 'inbox', 'memory', 'search'],
+      controller: ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts'],
+      chat: ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts'],
+      global_controller: [
+        'tasks',
+        'milestones',
+        'inbox',
+        'memory',
+        'search',
+        'config',
+        'runs',
+        'prompts',
+        'projects',
+        'nodes',
+      ],
     },
   },
   preview: { ports: [3000, 4173, 5173, 8000, 8080], host: null },
