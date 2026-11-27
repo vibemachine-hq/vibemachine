@@ -1,6 +1,19 @@
 /** Remaining SPEC §4.11 entities: secrets, push subscriptions, schedules, MCP catalog, global config. */
 import { z } from 'zod';
-import { JsonObject, NonEmptyString, Provider, RUN_MODES, Timestamp, Ulid, WorkMode, Version } from './common.js';
+import {
+  BodyText,
+  JsonObject,
+  NameText,
+  NonEmptyString,
+  Provider,
+  RUN_MODES,
+  Timestamp,
+  TitleText,
+  Ulid,
+  WorkMode,
+  Version,
+} from './common.js';
+import { cronProblem } from '../config/cron.js';
 import { named } from './registry.js';
 import { ConfigOverridesSchema, type ConfigOverrides } from '../config/schema.js';
 
@@ -57,6 +70,44 @@ export const PushSubscription = named(
 );
 export type PushSubscription = z.infer<typeof PushSubscription>;
 
+/**
+ * What a schedule does when it fires (task 104). Every fire also publishes a `schedule.fired` event, so automation
+ * rules (`when: {events: ["schedule.fired"], if: {"data.schedule.name": "nightly"}}`) can add scripts or webhooks;
+ * `event` does nothing else. Project actions need a project schedule; a global one may only ask in the inbox or fire.
+ */
+export const ScheduleAction = named(
+  'ScheduleAction',
+  z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('create_task'),
+      title: TitleText,
+      description: BodyText.optional(),
+      priority: z.int().min(0).max(3).optional(),
+    }),
+    z.object({ kind: z.literal('inbox'), title: TitleText, context: BodyText.optional() }),
+    z.object({
+      kind: z.literal('start_run'),
+      /** Omitted = the scheduler's choice (merge → due test → dev). */
+      mode: z.enum(['dev', 'test', 'merge']).optional(),
+    }),
+    z.object({ kind: z.literal('deploy'), environment: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/) }),
+    z.object({ kind: z.literal('event') }),
+  ]),
+);
+export type ScheduleAction = z.infer<typeof ScheduleAction>;
+export const SCHEDULE_ACTION_KINDS = ['create_task', 'inbox', 'start_run', 'deploy', 'event'] as const;
+
+/** Five-field cron (`0 3 * * *`) or a shortcut (`@daily`), evaluated in the owner's timezone (`schedule.timezone`). */
+export const CronText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .superRefine((v, ctx) => {
+    const problem = cronProblem(v);
+    if (problem) ctx.addIssue({ code: 'custom', message: problem });
+  });
+
 export const Schedule = named(
   'Schedule',
   z.object({
@@ -64,18 +115,47 @@ export const Schedule = named(
     version: Version,
     /** null = global schedule. */
     project_id: Ulid.nullable(),
-    name: NonEmptyString,
-    /** Cron expression (5 fields). */
+    name: NameText,
     cron: z.string(),
-    /** What to do when it fires (e.g. a task template). */
-    action: JsonObject,
+    action: ScheduleAction,
     enabled: z.boolean(),
     last_run_at: Timestamp.nullable(),
+    /** Outcome of the last fire: `succeeded`, `failed` (see `last_error`) or `skipped` (project paused/deleted). */
+    last_status: z.enum(['succeeded', 'failed', 'skipped']).nullable(),
+    last_error: z.string().nullable(),
+    /** Next fire in UTC (null while disabled or when the expression never fires). */
     next_run_at: Timestamp.nullable(),
+    /** Who created it (`owner`, `controller:<project>`). */
+    created_by: z.string(),
+    created_at: Timestamp,
   }),
-  'Cron-like recurring job (SPEC §15)',
+  'Cron-like recurring action (SPEC §17.38, task 104)',
 );
 export type Schedule = z.infer<typeof Schedule>;
+
+export const ScheduleCreate = named(
+  'ScheduleCreate',
+  z.object({
+    /** Project id or slug; omitted = global. */
+    project: z.string().min(1).max(200).optional(),
+    name: NameText,
+    cron: CronText,
+    action: ScheduleAction,
+    enabled: z.boolean().optional(),
+  }),
+);
+export type ScheduleCreate = z.infer<typeof ScheduleCreate>;
+
+export const SchedulePatch = named(
+  'SchedulePatch',
+  z.object({
+    name: NameText.optional(),
+    cron: CronText.optional(),
+    action: ScheduleAction.optional(),
+    enabled: z.boolean().optional(),
+  }),
+);
+export type SchedulePatch = z.infer<typeof SchedulePatch>;
 
 export const MCP_TRANSPORTS = ['stdio', 'http', 'sse'] as const;
 export const McpTransport = named('McpTransport', z.enum(MCP_TRANSPORTS));

@@ -44,6 +44,7 @@ import type {
   InboxStatus,
   InboxType,
   JsonObject,
+  ScheduleAction,
   McpTransport,
   MemoryKind,
   MemorySource,
@@ -502,10 +503,15 @@ export const schedules = sqliteTable('schedules', {
   project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
   cron: text('cron').notNull(),
-  action: json<JsonObject>('action').notNull(),
+  action: json<ScheduleAction>('action').notNull(),
   enabled: bool('enabled').notNull().default(true),
   last_run_at: text('last_run_at'),
   next_run_at: text('next_run_at'),
+  // Task 104: outcome of the last fire and who created it.
+  last_status: text('last_status').$type<'succeeded' | 'failed' | 'skipped'>(),
+  last_error: text('last_error'),
+  created_by: text('created_by').notNull().default('owner'),
+  created_at: text('created_at').notNull().default(''),
 });
 
 export const mcpCatalog = sqliteTable('mcp_catalog', {

@@ -1,0 +1,318 @@
+/**
+ * Schedules (SPEC §17.38, task 104): cron-like recurring actions, global or per project — "every night at 3 start a
+ * test run", "every Monday create a task to update dependencies". The expression is evaluated in the owner's timezone
+ * (`schedule.timezone`). A tick (every 30 s) fires every enabled schedule whose `next_run_at` passed, once — fires
+ * missed while the master was down collapse into one catch-up fire — and moves `next_run_at` to the next time after now.
+ *
+ * A fire runs the schedule's action through the same services as automations (as actor `schedule:<id>`) and publishes
+ * `schedule.fired` (or `schedule.failed`), so automation rules can react with scripts or webhooks. A failure keeps one
+ * open, non-blocking inbox item per schedule ("Schedule x failed (n times)"), resolved by its next success. A project in
+ * the trash or archived is skipped. Controllers manage their own project's schedules; global ones are owner-only.
+ */
+import {
+  DEFAULT_CONFIG,
+  nextCronTime,
+  ownerTimeZone,
+  resolveConfig,
+  type ConfigOverrides,
+  type Project,
+  type Schedule,
+  type ScheduleAction,
+  type ScheduleCreate,
+  type SchedulePatch,
+} from '@vibem/shared';
+import type { AutomationActions } from '../automations/service.js';
+import type { Repositories } from '../db/index.js';
+import type { ScheduleUpdate } from '../db/repositories/schedules.js';
+import { checkVersion, HttpError } from '../errors.js';
+import type { EventBus } from '../events/bus.js';
+import { withCorrelation } from '../observability/context.js';
+
+export const SCHEDULE_TICK_MS = 30_000;
+
+export interface ScheduleServiceDeps {
+  repos: Pick<Repositories, 'schedules' | 'projects' | 'config' | 'environments'>;
+  actions: Pick<
+    AutomationActions,
+    'createTask' | 'createInbox' | 'startRun' | 'deploy' | 'reportFailure' | 'resolveFailure'
+  >;
+  events?: EventBus;
+  now?: () => number;
+}
+
+/** Who is asking: the actor and, for a project-confined token, its project. */
+export interface ScheduleCaller {
+  actor: string;
+  /** Project a controller token is confined to; null = owner or global controller. */
+  project: string | null;
+}
+
+const PROJECT_ACTIONS = new Set<ScheduleAction['kind']>(['create_task', 'start_run', 'deploy']);
+
+export class ScheduleService {
+  private readonly now: () => number;
+
+  constructor(private readonly deps: ScheduleServiceDeps) {
+    this.now = deps.now ?? Date.now;
+  }
+
+  private get repos() {
+    return this.deps.repos;
+  }
+
+  private timeZone(): string {
+    try {
+      const global = this.repos.config.get()?.data as ConfigOverrides | undefined;
+      return ownerTimeZone(resolveConfig(global ? { global } : {}).config.schedule.timezone);
+    } catch {
+      return ownerTimeZone(DEFAULT_CONFIG.schedule.timezone);
+    }
+  }
+
+  /** The next fire after `after` (ISO), null when the schedule is disabled or the expression never fires. */
+  private nextRun(cron: string, enabled: boolean, after = this.now()): string | null {
+    if (!enabled) return null;
+    const next = nextCronTime(cron, after, this.timeZone());
+    return next === null ? null : new Date(next).toISOString();
+  }
+
+  get(id: string, caller?: ScheduleCaller): Schedule {
+    const s = this.repos.schedules.get(id);
+    if (!s) throw HttpError.notFound('schedule not found');
+    if (caller?.project && s.project_id !== caller.project) throw HttpError.notFound('schedule not found');
+    return s;
+  }
+
+  /** Schedules, all or of one project (id or slug); a confined controller sees only its project's. */
+  list(project: string | undefined, caller: ScheduleCaller): Schedule[] {
+    let projectId: string | undefined;
+    if (project) {
+      const p = this.repos.projects.resolve(project);
+      if (!p) throw HttpError.notFound(`project ${project} not found`);
+      projectId = p.id;
+    }
+    if (caller.project) {
+      if (projectId && projectId !== caller.project) throw new HttpError(403, 'forbidden', 'another project');
+      projectId = caller.project;
+    }
+    return this.repos.schedules.list(projectId);
+  }
+
+  private checkAction(project: Project | null, action: ScheduleAction): void {
+    if (!project) {
+      if (PROJECT_ACTIONS.has(action.kind)) {
+        throw new HttpError(400, 'validation_failed', `a ${action.kind} schedule belongs to a project`, [
+          { path: 'body.project', message: 'name the project' },
+        ]);
+      }
+      return;
+    }
+    if (action.kind === 'deploy') {
+      const names = this.repos.environments.list(project.id).map((e) => e.name);
+      if (!names.includes(action.environment)) {
+        throw new HttpError(400, 'validation_failed', `the project has no environment ${action.environment}`, [
+          { path: 'body.action.environment', message: names.length ? `one of: ${names.join(', ')}` : 'none yet' },
+        ]);
+      }
+    }
+  }
+
+  create(body: ScheduleCreate, caller: ScheduleCaller): Schedule {
+    let project: Project | null = null;
+    if (body.project !== undefined) {
+      project = this.repos.projects.resolve(body.project) ?? null;
+      if (!project) throw HttpError.notFound(`project ${body.project} not found`);
+    }
+    if (caller.project && project?.id !== caller.project) {
+      throw new HttpError(403, 'forbidden', "controllers add schedules to their own project ('project')");
+    }
+    if (!project && caller.actor !== 'owner') {
+      throw new HttpError(403, 'forbidden', 'global schedules are owner-only');
+    }
+    if (project?.status === 'deleted') throw HttpError.conflict('the project is in the trash');
+    this.checkAction(project, body.action);
+    const enabled = body.enabled ?? true;
+    const created = this.repos.schedules.create({
+      project_id: project?.id ?? null,
+      name: body.name,
+      cron: body.cron,
+      action: body.action,
+      enabled,
+      next_run_at: this.nextRun(body.cron, enabled),
+      created_by: caller.actor,
+    });
+    this.publish('schedule.created', created, caller.actor, `schedule ${created.name} (${created.cron}) added`);
+    return created;
+  }
+
+  patch(id: string, body: SchedulePatch, ifMatch: number[] | undefined, caller: ScheduleCaller): Schedule {
+    const current = this.get(id, caller);
+    checkVersion(current, ifMatch);
+    const project = current.project_id ? (this.repos.projects.get(current.project_id) ?? null) : null;
+    if (body.action) this.checkAction(project, body.action);
+    const cron = body.cron ?? current.cron;
+    const enabled = body.enabled ?? current.enabled;
+    const patch: ScheduleUpdate = {
+      ...(body.name !== undefined ? { name: body.name } : {}),
+      ...(body.action !== undefined ? { action: body.action } : {}),
+      ...(body.cron !== undefined ? { cron } : {}),
+      ...(body.enabled !== undefined ? { enabled } : {}),
+    };
+    // A new expression or (re-)enabling moves the next fire; disabling clears it.
+    if (body.cron !== undefined || body.enabled !== undefined) patch.next_run_at = this.nextRun(cron, enabled);
+    const updated = this.repos.schedules.update(id, patch) ?? current;
+    this.publish('schedule.updated', updated, caller.actor, `schedule ${updated.name} changed`);
+    return updated;
+  }
+
+  delete(id: string, caller: ScheduleCaller): { ok: true } {
+    const s = this.get(id, caller);
+    this.repos.schedules.delete(id);
+    this.publish('schedule.deleted', s, caller.actor, `schedule ${s.name} removed`);
+    return { ok: true };
+  }
+
+  /** `POST /schedules/:id/run`: fires now; the regular next fire stays. */
+  async runNow(id: string, caller: ScheduleCaller): Promise<Schedule> {
+    const s = this.get(id, caller);
+    await this.fire(s, caller.actor);
+    return this.get(id);
+  }
+
+  /** Fires every due schedule once and moves it to its next time after now. Never throws. */
+  async tick(): Promise<number> {
+    const nowIso = new Date(this.now()).toISOString();
+    let fired = 0;
+    for (const s of this.repos.schedules.due(nowIso)) {
+      // Claim first: the next fire moves before the action runs, so a slow action is never fired twice.
+      this.repos.schedules.update(s.id, { next_run_at: this.nextRun(s.cron, true) });
+      try {
+        await this.fire(s, 'system');
+        fired++;
+      } catch {
+        // fire() records its own failures
+      }
+    }
+    return fired;
+  }
+
+  /** Schedules that lost their next fire (e.g. an expression that never fires got a new timezone) get one again. */
+  recompute(): void {
+    for (const s of this.repos.schedules.list()) {
+      const next = this.nextRun(s.cron, s.enabled);
+      if (next !== s.next_run_at) this.repos.schedules.update(s.id, { next_run_at: next });
+    }
+  }
+
+  private async fire(s: Schedule, by: string): Promise<void> {
+    const actor = `schedule:${s.id}`;
+    const at = new Date(this.now()).toISOString();
+    const project = s.project_id ? this.repos.projects.get(s.project_id) : null;
+    if (s.project_id && (!project || project.status === 'deleted' || project.status === 'archived')) {
+      this.repos.schedules.update(s.id, {
+        last_run_at: at,
+        last_status: 'skipped',
+        last_error: `the project is ${project ? project.status : 'gone'}`,
+      });
+      return;
+    }
+    try {
+      const result = await withCorrelation({ actor }, () => this.act(s, actor));
+      this.repos.schedules.update(s.id, { last_run_at: at, last_status: 'succeeded', last_error: null });
+      try {
+        this.deps.actions.resolveFailure?.(actor);
+      } catch {
+        // the failure item stays; the next success tries again
+      }
+      this.publish('schedule.fired', s, actor, `schedule ${s.name}: ${describe(s.action, result)}`, {
+        by,
+        result,
+      });
+    } catch (err) {
+      const message = (err instanceof Error ? err.message : String(err)).slice(0, 2000);
+      this.repos.schedules.update(s.id, { last_run_at: at, last_status: 'failed', last_error: message });
+      this.publish('schedule.failed', s, actor, `schedule ${s.name} failed: ${message.split('\n')[0]}`, {
+        by,
+        error: message,
+      });
+      const context = `The ${s.action.kind} action of schedule ${s.name} (${s.cron}) failed at ${at}:\n\n${message}`;
+      try {
+        if (this.deps.actions.reportFailure) {
+          this.deps.actions.reportFailure(s.project_id, { name: s.name, context, label: 'Schedule' }, actor);
+        } else {
+          this.deps.actions.createInbox(s.project_id, { title: `Schedule ${s.name} failed`, context }, actor);
+        }
+      } catch {
+        // reporting must not hide the failure itself (already recorded on the schedule and as an event)
+      }
+    }
+  }
+
+  private async act(s: Schedule, actor: string): Promise<Record<string, unknown>> {
+    const a = s.action;
+    const project = () => {
+      if (!s.project_id) throw new Error(`${a.kind} needs a project`);
+      return s.project_id;
+    };
+    switch (a.kind) {
+      case 'create_task': {
+        const t = this.deps.actions.createTask(
+          project(),
+          {
+            title: a.title,
+            ...(a.description !== undefined ? { description: a.description } : {}),
+            ...(a.priority !== undefined ? { priority: a.priority } : {}),
+          },
+          actor,
+        );
+        return { task_id: t.id, task_key: t.key };
+      }
+      case 'inbox': {
+        const item = this.deps.actions.createInbox(
+          s.project_id,
+          { title: a.title, ...(a.context !== undefined ? { context: a.context } : {}) },
+          actor,
+        );
+        return { item_id: item.id };
+      }
+      case 'start_run': {
+        const run = await this.deps.actions.startRun(project(), a.mode ? { mode: a.mode } : {}, actor);
+        return { run_id: run.id };
+      }
+      case 'deploy': {
+        if (!this.deps.actions.deploy) throw new Error('deployments are not available on this master');
+        return this.deps.actions.deploy(project(), a.environment, actor);
+      }
+      case 'event':
+        return {};
+    }
+  }
+
+  private publish(type: string, s: Schedule, actor: string, summary: string, extra: Record<string, unknown> = {}) {
+    this.deps.events?.publish({
+      type,
+      actor,
+      ...(s.project_id ? { project_id: s.project_id } : {}),
+      summary,
+      data: {
+        schedule: { id: s.id, name: s.name, cron: s.cron, action: s.action.kind },
+        ...extra,
+      } as never,
+    });
+  }
+}
+
+function describe(action: ScheduleAction, result: Record<string, unknown>): string {
+  switch (action.kind) {
+    case 'create_task':
+      return `task ${String(result.task_key ?? '')} created`;
+    case 'inbox':
+      return 'inbox item created';
+    case 'start_run':
+      return `run ${String(result.run_id ?? '').slice(-6)} started`;
+    case 'deploy':
+      return `deployment ${String(result.status ?? '')}`.trim();
+    case 'event':
+      return 'fired';
+  }
+}

@@ -62,6 +62,7 @@ beforeAll(async () => {
   }).id;
   const env = r.environments.create({ project_id: a.id, name: 'dev', deploy: { kind: 'script', command: 'true' } });
   ids.environment = env.id;
+  ids.schedule = r.schedules.create({ project_id: a.id, name: 'n', cron: '@daily', action: { kind: 'event' } }).id;
   ids.deployment = r.environments.createDeployment({
     project_id: a.id,
     environment_id: env.id,
@@ -113,6 +114,7 @@ const PARAM_BY_HEAD: Record<string, string> = {
   environments: 'environment',
   skills: 'skill',
   deployments: 'deployment',
+  schedules: 'schedule',
   nodes: 'node',
   tokens: 'token',
 };
@@ -144,6 +146,7 @@ function namesProject(route: RouteDef): boolean {
       'environments',
       'deployments',
       'skills',
+      'schedules',
     ].includes(head ?? '')
   );
 }

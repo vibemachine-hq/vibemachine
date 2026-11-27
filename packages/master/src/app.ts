@@ -81,7 +81,14 @@ import { registerBrowserRoutes } from './api/browsers.js';
 import { BrowserService } from './browsers/service.js';
 import { newId } from './db/ids.js';
 import { registerAutomationRoutes } from './api/automations.js';
-import { AutomationService, automationFailureItems, failureCount } from './automations/index.js';
+import {
+  AutomationService,
+  automationFailureItems,
+  failureCount,
+  type AutomationActions,
+} from './automations/index.js';
+import { registerScheduleRoutes } from './api/schedules.js';
+import { SCHEDULE_TICK_MS, ScheduleService } from './schedules/service.js';
 import { AUTOMATION_SCRIPT_JOB, AutomationScripts, type ScriptJobParams } from './automations/scripts.js';
 import { DEPLOY_GATE, DEPLOYMENT_JOB, DeploymentService } from './environments/service.js';
 import { registerEnvironmentRoutes } from './api/environments.js';
@@ -1274,88 +1281,116 @@ export async function buildApp({
           }
         }
         // Automations (SPEC §17.11, task 159): an outbox consumer acting through the same services as the API.
+        const automationActions: AutomationActions = {
+          createTask: (projectId, input, actor) => taskService.create(projectId, input, { kind: 'owner', actor }),
+          createInbox: (projectId, input, actor) =>
+            inbox.create({ type: 'blocked', ...(projectId ? { project_id: projectId } : {}), ...input }, null, {
+              kind: 'owner',
+              actor,
+            }),
+          // One open failure item per rule, updated by later failures, resolved by the next success (task 362).
+          reportFailure: (projectId, input, actor) => {
+            const open = automationFailureItems(db.repos, actor)[0];
+            if (!open) {
+              const item = inbox.create(
+                {
+                  type: 'blocked',
+                  blocking: false,
+                  ...(projectId ? { project_id: projectId } : {}),
+                  title: `${input.label ?? 'Automation'} ${input.name} failed`,
+                  context: input.context,
+                  urgency: 'normal',
+                },
+                null,
+                { kind: 'owner', actor },
+              );
+              return { id: item.id, count: 1 };
+            }
+            const count = failureCount(open.title) + 1;
+            db.repos.inbox.update(open.id, {
+              title: `${input.label ?? 'Automation'} ${input.name} failed (${count} times)`,
+              context: input.context,
+            });
+            const fresh = db.repos.inbox.get(open.id) ?? open;
+            inbox.message(fresh, `Failed again (${count} times):\n\n${input.context}`, actor);
+            return { id: open.id, count };
+          },
+          resolveFailure: (actor) => {
+            let n = 0;
+            for (const item of automationFailureItems(db.repos, actor)) {
+              inbox.resolve(item, { kind: 'owner', actor });
+              n++;
+            }
+            return n;
+          },
+          startRun: async (projectId, input, actor) => {
+            const project = db.repos.projects.get(projectId);
+            if (!project) throw new Error('the project no longer exists');
+            if (!runService) throw new Error('runs are not available on this master');
+            return runService.start(project, input, actor);
+          },
+          ...(deployments
+            ? {
+                deploy: (projectId: string, environment: string, actor: string) => {
+                  const d = deployments.deployByName(projectId, environment, actor);
+                  return { deployment_id: d.id, status: d.status };
+                },
+              }
+            : {}),
+          ...(jobs && automationScripts
+            ? {
+                runScript: (projectId: string, input: Omit<ScriptJobParams, 'project_id'>, actor: string) => {
+                  // Fails at once without a node that can run it, instead of a queued job that fails later.
+                  automationScripts!.pickNode();
+                  const { job } = jobs.enqueue({
+                    kind: AUTOMATION_SCRIPT_JOB,
+                    scope: 'project',
+                    project_id: projectId,
+                    runs_on: 'master',
+                    params: { ...input, project_id: projectId },
+                    max_attempts: 1,
+                    created_by: actor,
+                  });
+                  return { job_id: job.id };
+                },
+              }
+            : {}),
+        };
         const automations = new AutomationService({
           repos: db.repos,
           now,
           ...(bus ? { events: bus } : {}),
           ...(secretVault ? { vault: secretVault } : {}),
-          actions: {
-            createTask: (projectId, input, actor) => taskService.create(projectId, input, { kind: 'owner', actor }),
-            createInbox: (projectId, input, actor) =>
-              inbox.create({ type: 'blocked', ...(projectId ? { project_id: projectId } : {}), ...input }, null, {
-                kind: 'owner',
-                actor,
-              }),
-            // One open failure item per rule, updated by later failures, resolved by the next success (task 362).
-            reportFailure: (projectId, input, actor) => {
-              const open = automationFailureItems(db.repos, actor)[0];
-              if (!open) {
-                const item = inbox.create(
-                  {
-                    type: 'blocked',
-                    blocking: false,
-                    ...(projectId ? { project_id: projectId } : {}),
-                    title: `Automation ${input.name} failed`,
-                    context: input.context,
-                    urgency: 'normal',
-                  },
-                  null,
-                  { kind: 'owner', actor },
-                );
-                return { id: item.id, count: 1 };
-              }
-              const count = failureCount(open.title) + 1;
-              db.repos.inbox.update(open.id, {
-                title: `Automation ${input.name} failed (${count} times)`,
-                context: input.context,
-              });
-              const fresh = db.repos.inbox.get(open.id) ?? open;
-              inbox.message(fresh, `Failed again (${count} times):\n\n${input.context}`, actor);
-              return { id: open.id, count };
-            },
-            resolveFailure: (actor) => {
-              let n = 0;
-              for (const item of automationFailureItems(db.repos, actor)) {
-                inbox.resolve(item, { kind: 'owner', actor });
-                n++;
-              }
-              return n;
-            },
-            startRun: async (projectId, input, actor) => {
-              const project = db.repos.projects.get(projectId);
-              if (!project) throw new Error('the project no longer exists');
-              if (!runService) throw new Error('runs are not available on this master');
-              return runService.start(project, input, actor);
-            },
-            ...(deployments
-              ? {
-                  deploy: (projectId: string, environment: string, actor: string) => {
-                    const d = deployments.deployByName(projectId, environment, actor);
-                    return { deployment_id: d.id, status: d.status };
-                  },
-                }
-              : {}),
-            ...(jobs && automationScripts
-              ? {
-                  runScript: (projectId: string, input: Omit<ScriptJobParams, 'project_id'>, actor: string) => {
-                    // Fails at once without a node that can run it, instead of a queued job that fails later.
-                    automationScripts!.pickNode();
-                    const { job } = jobs.enqueue({
-                      kind: AUTOMATION_SCRIPT_JOB,
-                      scope: 'project',
-                      project_id: projectId,
-                      runs_on: 'master',
-                      params: { ...input, project_id: projectId },
-                      max_attempts: 1,
-                      created_by: actor,
-                    });
-                    return { job_id: job.id };
-                  },
-                }
-              : {}),
-          },
+          actions: automationActions,
         });
         automationsRef = automations;
+        // Schedules (task 104): cron-like recurring actions through the same services, ticked every 30 s.
+        const schedules = new ScheduleService({
+          repos: db.repos,
+          actions: automationActions,
+          now,
+          ...(bus ? { events: bus } : {}),
+        });
+        registerScheduleRoutes(api, { repos: db.repos }, schedules);
+        {
+          let scheduleTimer: NodeJS.Timeout | undefined;
+          const scheduleTick = () =>
+            void schedules.tick().catch((err: unknown) => app.log.warn({ err }, 'schedule tick failed'));
+          app.addHook('onReady', async () => {
+            schedules.recompute();
+            scheduleTick();
+            scheduleTimer = setInterval(scheduleTick, SCHEDULE_TICK_MS);
+            scheduleTimer.unref();
+          });
+          app.addHook('onClose', async () => clearInterval(scheduleTimer));
+          // The owner's timezone drives every expression: a config change recomputes the next fires.
+          if (bus) {
+            const off = bus.subscribe((event) => {
+              if (event.type === 'config.changed') schedules.recompute();
+            });
+            app.addHook('onClose', async () => void off());
+          }
+        }
         registerAutomationRoutes(api, { repos: db.repos }, automations);
         if (skillService) registerSkillRoutes(api, { repos: db.repos }, skillService);
         outbox?.register(automations.consumer());

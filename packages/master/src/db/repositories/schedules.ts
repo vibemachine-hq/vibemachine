@@ -1,6 +1,15 @@
 /** SPEC §4.11 `schedules` and `mcp_catalog`. */
-import type { JsonObject, McpInstall, McpServer, McpTransport, Provider, Schedule, WorkMode } from '@vibem/shared';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import type {
+  JsonObject,
+  McpInstall,
+  McpServer,
+  McpTransport,
+  Provider,
+  Schedule,
+  ScheduleAction,
+  WorkMode,
+} from '@vibem/shared';
+import { and, asc, eq, isNotNull, isNull, lte } from 'drizzle-orm';
 import { mcpCatalog, mcpChecks, schedules } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
@@ -8,14 +17,15 @@ export interface ScheduleInput {
   project_id?: string | null;
   name: string;
   cron: string;
-  action: JsonObject;
+  action: ScheduleAction;
   enabled?: boolean;
   next_run_at?: string | null;
+  created_by?: string;
 }
 
-export type ScheduleUpdate = Partial<Omit<Schedule, 'id' | 'project_id'>>;
+export type ScheduleUpdate = Partial<Omit<Schedule, 'id' | 'project_id' | 'created_by' | 'created_at'>>;
 
-export function scheduleRepository({ db, newId }: RepoContext) {
+export function scheduleRepository({ db, newId, now }: RepoContext) {
   return {
     create(input: ScheduleInput): Schedule {
       return db
@@ -29,9 +39,21 @@ export function scheduleRepository({ db, newId }: RepoContext) {
           enabled: input.enabled ?? true,
           last_run_at: null,
           next_run_at: input.next_run_at ?? null,
+          created_by: input.created_by ?? 'owner',
+          created_at: now(),
         })
         .returning()
         .get();
+    },
+
+    /** Enabled schedules whose `next_run_at` is at or before `at` (task 104). */
+    due(at: string): Schedule[] {
+      return db
+        .select()
+        .from(schedules)
+        .where(and(eq(schedules.enabled, true), isNotNull(schedules.next_run_at), lte(schedules.next_run_at, at)))
+        .orderBy(asc(schedules.next_run_at), asc(schedules.id))
+        .all();
     },
 
     get(id: string): Schedule | undefined {

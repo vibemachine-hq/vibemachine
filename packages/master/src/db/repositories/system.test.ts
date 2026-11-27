@@ -158,17 +158,21 @@ describe('schedules', () => {
       project_id: project.id,
       name: 'nightly',
       cron: '0 3 * * *',
-      action: { task: { title: 'Full test', mode: 'test' } },
+      action: { kind: 'start_run', mode: 'test' },
     });
     expect(Schedule.parse(s)).toEqual(s);
     expect(s.enabled).toBe(true);
-    const g = schedules.create({ name: 'backup', cron: '0 2 * * *', action: { kind: 'backup' }, enabled: false });
+    const g = schedules.create({ name: 'backup', cron: '0 2 * * *', action: { kind: 'event' }, enabled: false });
     expect(schedules.list().map((x) => x.name)).toEqual(['backup', 'nightly']);
     expect(schedules.list(null).map((x) => x.id)).toEqual([g.id]);
     expect(schedules.list(project.id).map((x) => x.id)).toEqual([s.id]);
     expect(
-      schedules.update(s.id, { enabled: false, last_run_at: '2026-11-24T03:00:00.000Z', action: { a: [1, 2] } }),
-    ).toMatchObject({ enabled: false, last_run_at: '2026-11-24T03:00:00.000Z', action: { a: [1, 2] } });
+      schedules.update(s.id, {
+        enabled: false,
+        last_run_at: '2026-11-24T03:00:00.000Z',
+        action: { kind: 'inbox', title: 'x' },
+      }),
+    ).toMatchObject({ enabled: false, last_run_at: '2026-11-24T03:00:00.000Z', action: { kind: 'inbox', title: 'x' } });
     expect(schedules.delete(g.id)).toBe(true);
     expect(schedules.get(g.id)).toBeUndefined();
   });

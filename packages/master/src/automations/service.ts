@@ -44,7 +44,8 @@ export interface AutomationActions {
    */
   reportFailure?(
     projectId: string | null,
-    input: { name: string; context: string },
+    /** `label` starts the item title (default `Automation`; schedules say `Schedule`, task 104). */
+    input: { name: string; context: string; label?: 'Automation' | 'Schedule' },
     actor: string,
   ): { id: string; count: number };
   /** Resolves the rule's open failure item after a success; returns how many were resolved. */
@@ -140,7 +141,8 @@ export function fillTemplate(text: string, ctx: AutomationContext): string {
 }
 
 /** Title of a rule's failure item: `Automation <name> failed`, later `… failed (N times)` (task 362). */
-const FAILURE_TITLE = /^Automation .+ failed(?: \((\d+) times\))?$/;
+/** Failure items of automation rules and schedules (task 104): `Automation x failed (3 times)`. */
+const FAILURE_TITLE = /^(?:Automation|Schedule) .+ failed(?: \((\d+) times\))?$/;
 
 /** The open failure items a rule (`automation:<id>`) reported. */
 export function automationFailureItems(
