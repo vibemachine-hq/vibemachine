@@ -241,7 +241,15 @@ export const mcpCommands: Command[] = [
         params: { name: ctx.arg('name') as string },
         body: node ? { node } : {},
       });
-      ctx.print(res, () => res.checks.map(checkLine));
+      ctx.print(res, () => [
+        ...res.checks.map(checkLine),
+        // The check starts the built-in server without a session token, so it lists every tool (task 363).
+        ...(ctx.arg('name') === 'vibem'
+          ? [
+              'note: vibem is checked without a session token (owner view, no per-mode allowlist); sessions get vibem_mcp.tools.<mode> — see `vibem mcp ls --mode controller`',
+            ]
+          : []),
+      ]);
       // Exit 1 when a check of this call failed (scripts and agents can rely on it).
       if (res.checks.some((c) => !c.ok && (!node || c.node_name === node || c.node_id === node))) return 1;
     },

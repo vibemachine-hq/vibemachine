@@ -2,10 +2,12 @@
 import type { BrowserSession } from '@vibem/shared';
 import type { Command } from '../command.js';
 import { line } from '../output.js';
+import { loadProjectSlugs } from './slugs.js';
 
-const sessionLine = (b: BrowserSession, url: string) =>
+const sessionLine = (b: BrowserSession, url: string, project?: string) =>
   line(
     b.id,
+    project ?? b.project_id,
     b.node_name,
     b.browser ?? '',
     `${b.memory_mb} MB`,
@@ -20,9 +22,11 @@ export const browserCommands: Command[] = [
     summary: 'list built-in browser sessions on the connected nodes',
     list: true,
     async run(ctx) {
+      // The project slug tells sessions of several projects apart (task 363).
+      const slugs = await loadProjectSlugs(ctx, true);
       await ctx.list(
         (query) => ctx.call('listBrowsers', { query: query as never }),
-        (b: BrowserSession) => sessionLine(b, ctx.settings.api.replace(/\/+$/, '')),
+        (b: BrowserSession) => sessionLine(b, ctx.settings.api.replace(/\/+$/, ''), slugs.get(b.project_id)),
       );
     },
   },

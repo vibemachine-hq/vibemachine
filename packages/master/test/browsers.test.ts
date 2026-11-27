@@ -2,7 +2,7 @@
 // rewrite to the master's proxy.
 import type { Node, NodeBrowserSession } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { rewriteCdpJson } from '../src/api/browsers.js';
+import { CDP_JSON, rewriteCdpJson } from '../src/api/browsers.js';
 import { BrowserService } from '../src/browsers/service.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { memoryDb } from './db.js';
@@ -91,5 +91,12 @@ describe('BrowserService (task 165)', () => {
     expect(out.devtoolsFrontendUrl).toBe(
       '/devtools/inspector.html?ws=vm.lan:3100/api/v1/browsers/B1/cdp/devtools/page/P1',
     );
+  });
+
+  it('rewrites every CDP JSON endpoint that names WebSocket URLs, including /json/new and /json/activate (task 363)', () => {
+    for (const p of ['/json', '/json/', '/json/version', '/json/list', '/json/new?about:blank', '/json/activate/P1']) {
+      expect(CDP_JSON.test(p), p).toBe(true);
+    }
+    for (const p of ['/json/close/P1', '/devtools/page/P1', '/json/protocol']) expect(CDP_JSON.test(p), p).toBe(false);
   });
 });

@@ -63,3 +63,17 @@ describe('completion scripts', () => {
     expect(complete(script, ['vibem', 'nope', ''])).toEqual([]);
   });
 });
+
+describe('-p means --project everywhere (task 363)', () => {
+  it('every command with a --project option accepts -p unless -p means something else there', () => {
+    const missing = COMMANDS.filter((c) => {
+      const opts = optionsOf(c);
+      return opts.project && opts.project.short !== 'p' && !Object.values(opts).some((o) => o.short === 'p');
+    }).map((c) => c.path.join(' '));
+    expect(missing).toEqual([]);
+    for (const path of ['browser open', 'mcp ls', 'project rm']) {
+      const c = COMMANDS.find((x) => x.path.join(' ') === path)!;
+      expect(optionsOf(c).project?.short, path).toBe('p');
+    }
+  });
+});

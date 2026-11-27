@@ -46,14 +46,17 @@ export async function registerBrowserRoutes(
       sandbox: false,
     });
   };
-  /** `/json/version` and `/json/list` name the container's WebSocket address: point them at the master instead. */
+  /**
+   * `/json/version`, `/json/list`, `/json/new` (GET or PUT) and `/json/activate/<id>` answers name the container's
+   * WebSocket address: point them at the master instead (task 363).
+   */
   const httpOrJson = async (request: FastifyRequest, reply: FastifyReply) => {
     const t = targets.get(request)!;
-    if (request.method !== 'GET' || !/^\/json(\/version|\/list)?\/?(\?.*)?$/.test(t.path)) return http(request, reply);
+    if ((request.method !== 'GET' && request.method !== 'PUT') || !CDP_JSON.test(t.path)) return http(request, reply);
     const res = await t.tunnel.http({
       runId: t.runId,
       port: t.port,
-      method: 'GET',
+      method: request.method,
       path: t.path,
       headers: forwardHeaders(request, t.prefix),
     });
@@ -67,10 +70,14 @@ export async function registerBrowserRoutes(
     scope.addContentTypeParser('*', (_request, payload, done) => done(null, payload));
     for (const url of ['/browsers/:id/cdp', '/browsers/:id/cdp/*']) {
       scope.route({ method: 'GET', url, preValidation: check, handler: httpOrJson, wsHandler: ws });
-      scope.route({ method: ['POST', 'PUT', 'DELETE'], url, preValidation: check, handler: http });
+      scope.route({ method: 'PUT', url, preValidation: check, handler: httpOrJson });
+      scope.route({ method: ['POST', 'DELETE'], url, preValidation: check, handler: http });
     }
   });
 }
+
+/** CDP HTTP endpoints whose JSON names WebSocket URLs (`/json`, `/json/version|list|new`, `/json/activate/<id>`). */
+export const CDP_JSON = /^\/json(\/version|\/list|\/new|\/activate\/[^/?]+)?\/?(\?.*)?$/;
 
 /**
  * Points the WebSocket URLs of CDP `/json/version` / `/json/list` (`ws://172.17.0.9:9222/devtools/…`, and the

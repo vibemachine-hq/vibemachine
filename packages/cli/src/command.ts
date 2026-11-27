@@ -72,12 +72,18 @@ export const WRITE_OPTIONS: Record<string, OptionSpec> = {
 };
 
 export function optionsOf(cmd: Command): Record<string, OptionSpec> {
-  return {
+  const all: Record<string, OptionSpec> = {
     ...GLOBAL_OPTIONS,
     ...(cmd.list ? LIST_OPTIONS : {}),
     ...(cmd.write ? WRITE_OPTIONS : {}),
     ...cmd.options,
   };
+  // `-p` is `--project` wherever a command has one (task 363: agents use it everywhere).
+  const project = all.project;
+  if (project && !project.short && !Object.values(all).some((o) => o.short === 'p')) {
+    all.project = { ...project, short: 'p' };
+  }
+  return all;
 }
 
 export interface Parsed {
