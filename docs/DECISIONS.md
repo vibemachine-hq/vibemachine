@@ -151,6 +151,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 58. **Repo credentials and remotes are owner-only** (owner 2026-11-26): confirms the agent's restriction (task 337);
     controllers cannot bind credentials to repos or change remotes, no "git-use" secret delegation. Can only be
     relaxed together with the danger switch `controllers.allow_security_changes` (decision 51).
+59. **Git providers configurable at runtime** (owner 2026-11-27): several providers at once (builtin, Gitea, generic,
+    later GitHub/GitLab) managed in Settings → Git (owner-only), one default for new projects, per-project choice at
+    creation; existing projects keep their repos. Moving a project between providers is a later wizard (M9); until
+    then mirror → push → change remote by hand. Tasks 366, 367.
 
 ## Agent decisions
 
