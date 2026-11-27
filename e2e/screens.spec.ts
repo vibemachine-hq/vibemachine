@@ -517,6 +517,28 @@ test('history: revert a global config change and preview an undo (task 381)', as
   }
 });
 
+test('accounts: Today column, 14-day token bars and the + Account dialog (task 393)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/accounts`);
+  await settle(page);
+  await expect(page.getByRole('img', { name: /^Daily tokens for / })).toBeVisible();
+  if (info.project.name === 'desktop') await expect(page.getByRole('columnheader', { name: 'Today' })).toBeVisible();
+  await check(page, w, info, 'accounts-usage');
+  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  // A Codex subscription logs in per node: no vault-secret option (the API refuses one).
+  await dialog.getByLabel('Provider').selectOption('codex');
+  await expect(dialog.getByRole('radio')).toHaveCount(1);
+  await dialog.getByLabel('Provider').selectOption('claude');
+  await expect(dialog.getByRole('radio')).toHaveCount(2);
+  await dialog.getByLabel('Name').fill('claude-alt');
+  await expect(dialog.getByRole('button', { name: 'Add account' })).toBeDisabled();
+  await check(page, w, info, 'accounts-add-dialog');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
 test('interaction: job drawer with log (task 375)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/jobs`);

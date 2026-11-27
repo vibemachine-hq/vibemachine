@@ -8,17 +8,19 @@
  * on-limit segmented writes `limits.on_limit` the same way. Keys: `['accounts', …]` for accounts, `['config', …]`
  * for the global config document (so `account.*` / `config.*` live events refresh them).
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Account, ConfigDocument, Node, UsageWindow } from '@vibem/shared';
-import { ArrowDown, ArrowUp } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { Account, ConfigDocument, Node, UsageReport, UsageWindow } from '@vibem/shared';
+import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { tokens, usd } from '../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
+import { AddAccountDialog } from './AccountAdd.js';
 import { LoginsMatrix } from './AccountLogins.js';
-import { Segmented } from './controls.js';
+import { Button, Segmented } from './controls.js';
+import { startOfToday } from './DashboardPage.js';
 import { useNodeList } from './NodesPage.js';
 
 export const ACCOUNTS_KEYS = {
@@ -90,6 +92,40 @@ export function stateTone(state: Account['state']): Tone {
   return state === 'ok' ? 'green' : 'red';
 }
 
+/** Tokens of a usage counter set (input + output + cache read/write, like the dashboard). */
+export function counterTokens(c: Pick<UsageReport['totals'], 'input' | 'output' | 'cache_read' | 'cache_write'>) {
+  return c.input + c.output + c.cache_read + c.cache_write;
+}
+
+export interface DayStack {
+  /** `YYYY-MM-DD` (UTC, like the API's day buckets). */
+  day: string;
+  byProvider: Record<string, number>;
+  total: number;
+}
+
+/** The last `days` UTC days (oldest first, empty days included) with tokens per provider from a `by=day` series. */
+export function dailyStacks(series: UsageReport['series'], days = 14, now = Date.now()): DayStack[] {
+  const out: DayStack[] = [];
+  const today = new Date(now);
+  today.setUTCHours(0, 0, 0, 0);
+  const index = new Map<string, DayStack>();
+  for (let i = days - 1; i >= 0; i--) {
+    const day = new Date(today.getTime() - i * 86_400_000).toISOString().slice(0, 10);
+    const d: DayStack = { day, byProvider: {}, total: 0 };
+    out.push(d);
+    index.set(day, d);
+  }
+  for (const s of series) {
+    const d = index.get(s.bucket.slice(0, 10));
+    if (!d) continue;
+    const n = counterTokens(s);
+    d.byProvider[s.provider] = (d.byProvider[s.provider] ?? 0) + n;
+    d.total += n;
+  }
+  return out;
+}
+
 // ── Data ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 function useAccounts() {
@@ -97,6 +133,33 @@ function useAccounts() {
     queryKey: ACCOUNTS_KEYS.list,
     queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } as never })).items as Account[],
     refetchInterval: 60_000,
+  });
+}
+
+/** Tokens each account used today (one `GET /usage?account=&since=today` per account; usually a handful). */
+function useTodayTokens(accounts: Account[] | undefined): Map<string, number | undefined> {
+  const since = startOfToday();
+  const results = useQueries({
+    queries: (accounts ?? []).map((a) => ({
+      queryKey: ['usage', 'today', 'account', a.id],
+      queryFn: async () =>
+        (await api.ops.getUsage({ query: { account: a.id, since, by: 'day' } as never })) as UsageReport,
+      refetchInterval: 60_000,
+    })),
+  });
+  return new Map(
+    (accounts ?? []).map((a, i) => {
+      const t = results[i]?.data?.totals;
+      return [a.id, t ? counterTokens(t) : undefined];
+    }),
+  );
+}
+
+function useDailyUsage() {
+  return useQuery({
+    queryKey: ['usage', 'daily-14'],
+    queryFn: async () => (await api.ops.getUsage({ query: { since: '14d', by: 'day' } as never })) as UsageReport,
+    refetchInterval: 300_000,
   });
 }
 
@@ -142,14 +205,28 @@ export function AccountsPage() {
   const nodes = useNodeList();
   const projects = useProjectMap();
   const patch = useConfigPatch();
+  const today = useTodayTokens(accounts.data);
+  const [adding, setAdding] = useState(false);
+  const addDialog = adding ? <AddAccountDialog onClose={() => setAdding(false)} /> : null;
+  const addButton = (
+    <Button kind="primary" onClick={() => setAdding(true)}>
+      <Plus size={14} aria-hidden="true" /> Account
+    </Button>
+  );
 
   if (accounts.error) return <Note tone="red">{errorMessage(accounts.error)}</Note>;
   if (accounts.isPending) return <Note>Loading…</Note>;
   if (accounts.data.length === 0) {
     return (
-      <EmptyState title="No provider account yet">
-        Add one with <span className="font-mono text-[12px]">vibem account add &lt;name&gt; --provider claude</span>.
-      </EmptyState>
+      <>
+        <EmptyState title="No provider account yet">
+          <span className="flex flex-col items-center gap-3">
+            <span>Add a Claude or Codex account: a vault secret (setup-token, API key) or a login on each node.</span>
+            {addButton}
+          </span>
+        </EmptyState>
+        {addDialog}
+      </>
     );
   }
   const limits = limitsOf(config.data);
@@ -170,7 +247,7 @@ export function AccountsPage() {
     const next = moveName(names, name, dir);
     if (next !== names) patch.mutate({ limits: { account_order: next }, version: config.data.version });
   };
-  const ctx: RowCtx = { max5, maxW, nodeNames, projects, canMove, move, last: rows.length - 1, now };
+  const ctx: RowCtx = { max5, maxW, nodeNames, projects, canMove, move, last: rows.length - 1, now, today };
 
   const providers = new Set(accounts.data.map((a) => a.provider)).size;
   const setView = (v: View) => {
@@ -193,8 +270,10 @@ export function AccountsPage() {
           labels={{ limits: 'Limits view', logins: 'Logins per node' }}
           onChange={setView}
         />
+        {addButton}
       </div>
       {view === 'logins' ? <LoginsMatrix accounts={pool} nodes={nodes.data ?? []} /> : limitsView()}
+      {addDialog}
     </div>
   );
 
@@ -210,11 +289,12 @@ export function AccountsPage() {
                 <tr className="border-b border-bd">
                   <th className="w-[84px] px-4 py-2 font-normal">#</th>
                   <th className="px-2 py-2 font-normal">Account</th>
-                  <th className="w-[120px] px-2 py-2 font-normal">State</th>
-                  <th className="w-[20%] px-2 py-2 font-normal">5 h window</th>
-                  <th className="w-[20%] px-2 py-2 font-normal">Weekly</th>
-                  <th className="w-[14%] px-2 py-2 font-normal">Nodes</th>
-                  <th className="w-[14%] px-4 py-2 font-normal">Projects</th>
+                  <th className="w-[104px] px-2 py-2 font-normal">State</th>
+                  <th className="w-[18%] px-2 py-2 font-normal">5 h window</th>
+                  <th className="w-[18%] px-2 py-2 font-normal">Weekly</th>
+                  <th className="w-[13%] px-2 py-2 font-normal">Nodes</th>
+                  <th className="w-[9%] px-2 py-2 font-normal">Projects</th>
+                  <th className="w-[72px] px-4 py-2 text-right font-normal">Today</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-bd">
@@ -230,7 +310,14 @@ export function AccountsPage() {
             ))}
           </ul>
         </Card>
-        <OnLimitCard doc={config.data} loading={config.isPending} error={config.error} />
+        <div className="flex flex-wrap items-start gap-4">
+          <div className="min-w-0 flex-[1_1_360px]">
+            <OnLimitCard doc={config.data} loading={config.isPending} error={config.error} />
+          </div>
+          <div className="min-w-0 flex-[2_1_520px]">
+            <DailyTokens />
+          </div>
+        </div>
       </>
     );
   }
@@ -246,6 +333,7 @@ type RowCtx = {
   move: (name: string, dir: -1 | 1) => void;
   last: number;
   now: number;
+  today: Map<string, number | undefined>;
 };
 type RowProps = { a: Account; five: Win; week: Win; index: number; ctx: RowCtx };
 
@@ -388,8 +476,11 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
       <td className="px-2 py-2.5">
         <NodeList a={a} ctx={ctx} />
       </td>
-      <td className="px-4 py-2.5">
+      <td className="px-2 py-2.5">
         <ProjectList a={a} ctx={ctx} />
+      </td>
+      <td className="px-4 py-2.5 text-right font-mono text-[12px]" title="Tokens used today">
+        {tokens(ctx.today.get(a.id))}
       </td>
     </tr>
   );
@@ -427,7 +518,80 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
       </div>
       {line('Nodes', <NodeList a={a} ctx={ctx} />)}
       {line('Projects', <ProjectList a={a} ctx={ctx} />)}
+      {line('Today', <span className="font-mono">{`${tokens(ctx.today.get(a.id))} tok`}</span>)}
     </li>
+  );
+}
+
+const PROVIDER_TONE: Record<string, Tone> = { claude: 'blue', codex: 'ac' };
+
+/** "Tokens per day · 14 days", stacked by provider (artboard Accounts). */
+function DailyTokens() {
+  const usage = useDailyUsage();
+  const stacks = usage.data ? dailyStacks(usage.data.series) : [];
+  const providers = [...new Set(stacks.flatMap((d) => Object.keys(d.byProvider)))].sort();
+  const max = Math.max(1, ...stacks.map((d) => d.total));
+  const total = stacks.reduce((s, d) => s + d.total, 0);
+  const label = (day: string) =>
+    new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'short', day: 'numeric' });
+  return (
+    <Card>
+      <CardHeader
+        title="Tokens per day · 14 days"
+        right={
+          <span className="flex items-center gap-3">
+            {providers.map((p) => (
+              <span key={p} className="inline-flex items-center gap-1.5">
+                <span className="size-2.5 rounded-[2px]" style={{ background: toneVar(PROVIDER_TONE[p] ?? 'gray') }} />
+                {p}
+              </span>
+            ))}
+          </span>
+        }
+      />
+      {usage.error ? (
+        <Note tone="red">{errorMessage(usage.error)}</Note>
+      ) : !usage.data ? (
+        <Note>Loading…</Note>
+      ) : total === 0 ? (
+        <Note>No token usage in the last 14 days.</Note>
+      ) : (
+        <div className="flex flex-col gap-1.5 px-4 py-3">
+          <div
+            className="flex h-[150px] items-end gap-1.5 max-md:gap-1"
+            role="img"
+            aria-label={`Daily tokens for ${providers.join(' and ')}, last 14 days: ${tokens(total)} in total`}
+          >
+            {stacks.map((d) => (
+              <div
+                key={d.day}
+                className="flex h-full min-w-0 flex-1 flex-col justify-end gap-px"
+                title={`${label(d.day)}: ${tokens(d.total)}${providers.map((p) => ` · ${p} ${tokens(d.byProvider[p] ?? 0)}`).join('')}`}
+              >
+                {[...providers].reverse().map((p) =>
+                  d.byProvider[p] ? (
+                    <span
+                      key={p}
+                      className="block first:rounded-t-[2px]"
+                      style={{
+                        height: `${(d.byProvider[p]! / max) * 100}%`,
+                        minHeight: 2,
+                        background: toneVar(PROVIDER_TONE[p] ?? 'gray'),
+                      }}
+                    />
+                  ) : null,
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="flex justify-between font-mono text-[11px] text-tx3">
+            <span>{label(stacks[0]!.day)}</span>
+            <span>{label(stacks[Math.floor(stacks.length / 2)]!.day)}</span>
+            <span>{label(stacks.at(-1)!.day)}</span>
+          </div>
+        </div>
+      )}
+    </Card>
   );
 }
 

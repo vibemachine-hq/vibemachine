@@ -5,7 +5,16 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
-import { ACCOUNTS_KEYS, AccountsPage, WINDOW_MS, moveName, poolOrder, windowUsage } from './AccountsPage.js';
+import { credentialOptions } from './AccountAdd.js';
+import {
+  ACCOUNTS_KEYS,
+  AccountsPage,
+  WINDOW_MS,
+  dailyStacks,
+  moveName,
+  poolOrder,
+  windowUsage,
+} from './AccountsPage.js';
 import { NODES_KEYS } from './NodesPage.js';
 
 const NOW = Date.now();
@@ -141,5 +150,47 @@ describe('AccountsPage (task 71)', () => {
   it('empty pool says how to add an account', () => {
     const html = render((c) => c.setQueryData(ACCOUNTS_KEYS.list, []));
     expect(html).toContain('No provider account yet');
+  });
+});
+
+describe('accounts usage and add dialog (task 393)', () => {
+  const row = (bucket: string, provider: 'claude' | 'codex', input: number) => ({
+    bucket,
+    provider,
+    model: 'm',
+    input,
+    output: 0,
+    cache_read: 0,
+    cache_write: 0,
+    reasoning: 0,
+    requests: 1,
+    cost_usd: 0,
+    unpriced: 0,
+  });
+
+  it('stacks daily tokens per provider over the last 14 UTC days, empty days included', () => {
+    const now = Date.parse('2026-11-27T10:00:00Z');
+    const days = dailyStacks(
+      [
+        row('2026-11-27T00:00:00.000Z', 'claude', 100),
+        row('2026-11-27T00:00:00.000Z', 'codex', 50),
+        row('2026-11-20T00:00:00.000Z', 'claude', 7),
+        row('2026-11-01T00:00:00.000Z', 'claude', 999),
+      ],
+      14,
+      now,
+    );
+    expect(days).toHaveLength(14);
+    expect(days[0]!.day).toBe('2026-11-14');
+    expect(days.at(-1)).toEqual({ day: '2026-11-27', byProvider: { claude: 100, codex: 50 }, total: 150 });
+    expect(days.find((d) => d.day === '2026-11-20')!.total).toBe(7);
+    expect(days.reduce((s, d) => s + d.total, 0)).toBe(157);
+  });
+
+  it('offers only the credentials the API accepts', () => {
+    expect(credentialOptions('claude', 'subscription')).toEqual(['secret', 'node']);
+    expect(credentialOptions('codex', 'subscription')).toEqual(['node']);
+    expect(credentialOptions('codex', 'api_key')).toEqual(['secret']);
+    expect(credentialOptions('claude', 'api_key')).toEqual(['secret']);
   });
 });
