@@ -91,6 +91,11 @@ export function StatusPill({ status }: { status: string }) {
   return <Pill tone={statusTone(status)}>{status.replace(/_/g, ' ')}</Pill>;
 }
 
+/** Node state (task 383): `ready` is green here — a task's `ready` stays neutral in `StatusPill`. */
+export function NodeStatePill({ state }: { state: string }) {
+  return <Pill tone={state === 'ready' ? 'green' : state === 'unreachable' ? 'red' : statusTone(state)}>{state}</Pill>;
+}
+
 /** Run mode in mono: dev blue, test yellow, merge teal, controller/chat gray. */
 export function ModePill({ mode }: { mode: string }) {
   const tone: Tone = mode === 'dev' ? 'blue' : mode === 'test' ? 'yellow' : mode === 'merge' ? 'teal' : 'gray';

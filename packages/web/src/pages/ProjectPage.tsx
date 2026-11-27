@@ -4,7 +4,7 @@
  * task (Board: task 63, Milestones: task 64); until then the tab says what will be there.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Project } from '@vibem/shared';
+import type { Project, Repo, Run } from '@vibem/shared';
 import { ChevronDown, Pause, Pencil, Play } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router';
@@ -13,12 +13,12 @@ import { EmptyState, Note, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { useActiveInView } from '../ui/scroll.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { useDocumentTitle } from '../shell/Shell.js';
-import { BoardPage } from './board/BoardPage.js';
+import { BoardPage, useBoardTasks, useMilestones } from './board/BoardPage.js';
 import { MilestonesPage } from './milestones/MilestonesPage.js';
 import { RunPage } from './runs/RunPage.js';
 import { ContainersPanel } from './containers/ContainersPanel.js';
 import { MemoryPage } from './memory/MemoryPage.js';
-import { ReposPage } from './repos/ReposPage.js';
+import { ReposPage, reposKey } from './repos/ReposPage.js';
 import { RunsPage } from './runs/RunsPage.js';
 import { ProjectSettings } from './settings/ProjectSettings.js';
 import { WorkbenchPage } from './workbench/WorkbenchPage.js';
@@ -47,6 +47,39 @@ export const RUN_MODES = [
 
 export const projectKey = (slug: string) => ['projects', 'one', slug] as const;
 
+const CLOSED_TASK = new Set(['done', 'cancelled']);
+
+/**
+ * Header meta and tab counts (task 383): open tasks (Board), live runs (Runs), repos and the current milestone (the
+ * first open one by order). Queries share the keys of the pages that show the same data.
+ */
+export function useProjectStats(project: Project) {
+  const tasks = useBoardTasks(project.id);
+  const milestones = useMilestones(project.id);
+  const repos = useQuery({
+    queryKey: reposKey(project.id),
+    queryFn: async () =>
+      (await api.ops.listRepos({ params: { id: project.id }, query: { limit: 100 } as never })).items as Repo[],
+  });
+  const live = useQuery({
+    queryKey: ['runs', 'live', project.id],
+    queryFn: async () =>
+      (
+        await api.ops.listRuns({
+          query: { project: project.id, limit: 50, filter: { status: 'starting,running' } } as never,
+        })
+      ).items as Run[],
+    refetchInterval: 30_000,
+  });
+  const current = [...(milestones.data ?? [])].sort((a, b) => a.order - b.order).find((m) => m.status === 'open');
+  return {
+    openTasks: tasks.data ? tasks.data.filter((t) => !CLOSED_TASK.has(t.status)).length : null,
+    liveRuns: live.data ? live.data.length : null,
+    repos: repos.data ? repos.data.length : null,
+    milestone: current ? `${current.key} ${current.title}` : null,
+  };
+}
+
 export function ProjectPage() {
   const { slug = '', '*': rest = '' } = useParams();
   const tab = PROJECT_TABS.find((t) => rest.split('/')[0] === t.path) ?? PROJECT_TABS[0];
@@ -72,9 +105,32 @@ export function ProjectPage() {
   }
   if (!q.data) return <Note>Loading…</Note>;
   const project = q.data;
+  return <ProjectView project={project} tab={tab} rest={rest} runId={runId} navRef={navRef} />;
+}
+
+function ProjectView({
+  project,
+  tab,
+  rest,
+  runId,
+  navRef,
+}: {
+  project: Project;
+  tab: (typeof PROJECT_TABS)[number];
+  rest: string;
+  runId: string | undefined;
+  navRef: React.Ref<HTMLElement>;
+}) {
+  const stats = useProjectStats(project);
+  const count = (path: string): string | null =>
+    path === 'board' && stats.openTasks
+      ? String(stats.openTasks)
+      : path === 'runs' && stats.liveRuns
+        ? `${stats.liveRuns} live`
+        : null;
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
-      <ProjectHeader project={project} />
+      <ProjectHeader project={project} stats={stats} />
       <nav
         ref={navRef}
         aria-label="Project sections"
@@ -90,6 +146,14 @@ export function ProjectPage() {
             }`}
           >
             {t.label}
+            {count(t.path) ? (
+              <span
+                className={`ml-1.5 font-mono text-[11px] ${t.path === 'runs' ? 'text-green' : 'text-tx3'}`}
+                aria-label={t.path === 'runs' ? `(${count(t.path)})` : `(${count(t.path)} open)`}
+              >
+                {count(t.path)}
+              </span>
+            ) : null}
             {t === tab && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded bg-ac" aria-hidden="true" />}
           </NavLink>
         ))}
@@ -123,7 +187,7 @@ export function ProjectPage() {
   );
 }
 
-function ProjectHeader({ project }: { project: Project }) {
+function ProjectHeader({ project, stats }: { project: Project; stats: ReturnType<typeof useProjectStats> }) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
@@ -169,7 +233,16 @@ function ProjectHeader({ project }: { project: Project }) {
             </div>
           )}
           <StatusPill status={project.status} />
-          <span className="min-w-0 truncate font-mono text-[12px] text-tx3">{project.slug}</span>
+          <span className="min-w-0 truncate font-mono text-[12px] text-tx3">
+            {[
+              project.slug,
+              `prio ${project.priority}`,
+              stats.milestone,
+              stats.repos === null ? null : `${stats.repos} repo${stats.repos === 1 ? '' : 's'}`,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
         </div>
         <div className="flex shrink-0 items-center gap-2 max-md:w-full">
           {(project.status === 'active' || project.status === 'paused') && (

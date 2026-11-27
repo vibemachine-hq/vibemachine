@@ -19,6 +19,7 @@ import {
   CardHeader,
   Kpi,
   ModePill,
+  NodeStatePill,
   Note,
   Pill,
   ResourceMeter,
@@ -464,7 +465,7 @@ function NodesCard({ nodes, loading, error }: { nodes: Node[] | undefined; loadi
                     <Link to={`/nodes/${n.id}`} className="truncate font-[650] hover:underline">
                       {n.name}
                     </Link>
-                    <StatusPill status={stale && n.status === 'ready' ? 'unreachable' : n.status} />
+                    <NodeStatePill state={stale && n.status === 'ready' ? 'unreachable' : n.status} />
                     <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">
                       {n.runs_resources?.active_runs ?? hb?.running_runs?.length ?? 0} runs
                     </span>

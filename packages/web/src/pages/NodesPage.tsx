@@ -24,6 +24,7 @@ import {
   Pill,
   ResourceMeter,
   StaleMeters,
+  NodeStatePill,
   StatusPill,
   tempTone,
   toneVar,
@@ -244,8 +245,25 @@ function NodeList() {
       </EmptyState>
     );
   }
+  const ready = nodes.filter((n) => nodeState(n) === 'ready').length;
+  const slots = nodes.reduce((sum, n) => sum + (n.capacity.max_runs ?? 0), 0);
+  const running = nodes.reduce((sum, n) => sum + (n.runs_resources?.active_runs ?? 0), 0);
+  const versions = [...new Set(nodes.map((n) => n.vibem_version))];
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+      {/* Cluster summary (task 383): ready nodes, run slots in use, versions. */}
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-tx2" aria-label="Cluster summary">
+        <span>
+          <b className="font-mono text-tx">{`${ready}/${nodes.length}`}</b> ready
+        </span>
+        <span>
+          <b className="font-mono text-tx">{`${running}/${slots || '–'}`}</b> run slots in use
+        </span>
+        <span>
+          {versions.length === 1 ? 'vibem ' : 'versions '}
+          <b className="font-mono text-tx">{versions.join(', ')}</b>
+        </span>
+      </p>
       <Card className="max-md:hidden">
         <CardHeader title="Nodes" right={<span className="font-mono">{nodes.length}</span>} />
         <div className="overflow-x-auto">
@@ -357,7 +375,7 @@ function NodeRow({ node: n }: { node: Node }) {
         <div className="font-mono text-[11px] text-tx3">{role(n)}</div>
       </td>
       <td className="px-2 py-2.5">
-        <StatusPill status={nodeState(n)} />
+        <NodeStatePill state={nodeState(n)} />
       </td>
       <td className={`px-2 py-2.5 ${dim}`} title={dimTitle}>
         <MiniMeter tone="blue" pct={hb?.cpu ?? null} value={hb?.cpu !== undefined ? `${Math.round(hb.cpu)}%` : '–'} />
@@ -387,7 +405,7 @@ function NodeCard({ node: n }: { node: Node }) {
           <Link to={`/nodes/${n.id}`} className="min-w-0 truncate font-[650] hover:underline">
             {n.name}
           </Link>
-          <StatusPill status={nodeState(n)} />
+          <NodeStatePill state={nodeState(n)} />
           <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{activeRuns(n)} runs</span>
         </div>
         <StaleMeters stale={nodeState(n) === 'unreachable'} lastSeen={hb?.at}>
@@ -488,7 +506,7 @@ function NodeHeader({ node: n }: { node: Node }) {
     <Card className="px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 className="min-w-0 truncate text-[18px] font-[650]">{n.name}</h1>
-        <StatusPill status={nodeState(n)} />
+        <NodeStatePill state={nodeState(n)} />
         <div className="flex flex-wrap gap-1">
           <Tag>{n.arch}</Tag>
           {cores !== null && <Tag>{cores} cores</Tag>}

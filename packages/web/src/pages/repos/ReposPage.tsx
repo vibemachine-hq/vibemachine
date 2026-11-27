@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DeployKey, Project, Repo, Secret } from '@vibem/shared';
 import { Copy, KeyRound, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago } from '../../ui/format.js';
@@ -29,6 +30,28 @@ function useRepos(projectId: string) {
 }
 
 const ROLE_TONE = { workspace: 'ac', code: 'blue', reference: 'tx2' } as const;
+
+const GIT_KIND_LABEL: Record<string, string> = { builtin: 'Built-in git server', gitea: 'Gitea', none: 'No provider' };
+
+/** Where the project's repos live (task 383): the master's git provider, its URL and owner, reachability. */
+function ProviderLine() {
+  const g = useGitProvider().data;
+  if (!g) return null;
+  return (
+    <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx2" aria-label="Git provider">
+      <span className="text-tx3">provider</span>
+      <span className="font-semibold text-tx">{GIT_KIND_LABEL[g.kind] ?? g.kind}</span>
+      {g.url ? <span className="min-w-0 truncate font-mono">{g.url}</span> : null}
+      {g.owner ? <span className="font-mono text-tx3">{`owner ${g.owner}`}</span> : null}
+      <Pill tone={g.ok ? 'green' : 'red'} title={g.error ?? undefined}>
+        {g.ok ? 'reachable' : 'unreachable'}
+      </Pill>
+      <Link to="/settings?section=git" className="text-blue hover:underline">
+        Settings › Git
+      </Link>
+    </p>
+  );
+}
 
 export function ReposPage({ project }: { project: Project }) {
   const q = useRepos(project.id);
@@ -55,6 +78,7 @@ export function ReposPage({ project }: { project: Project }) {
           Add repo
         </Button>
       </div>
+      <ProviderLine />
       {q.error ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !q.data ? (
