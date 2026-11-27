@@ -39,6 +39,29 @@ beforeAll(async () => {
   ids.memory = r.memory.create({ project_id: a.id, kind: 'note', title: 'm', source: 'owner' }).id;
   ids.inbox = r.inbox.create({ project_id: a.id, type: 'question', title: 'q' }).id;
   ids.node = node.id;
+  ids.job = r.jobs.create({ kind: 'repo_sync', scope: 'project', project_id: a.id, created_by: 'owner' }).id;
+  ids.artifact = r.artifacts.create({
+    project_id: a.id,
+    run_id: null,
+    task_ids: [],
+    kind: 'other',
+    name: 'a.txt',
+    mime: 'text/plain',
+    size: 1,
+    sha256: '0'.repeat(64),
+    store_ref: 'x',
+    created_by: 'owner',
+    expires_at: '2099-01-01T00:00:00.000Z',
+  }).id;
+  const env = r.environments.create({ project_id: a.id, name: 'dev', deploy: { kind: 'script', command: 'true' } });
+  ids.environment = env.id;
+  ids.deployment = r.environments.createDeployment({
+    project_id: a.id,
+    environment_id: env.id,
+    environment: env.name,
+    status: 'succeeded',
+    triggered_by: 'owner',
+  }).id;
 
   const tokens = new TokenService({ repos: r });
   const mk = (scope: string) => tokens.create({ scope }).secret;
@@ -78,6 +101,10 @@ const PARAM_BY_HEAD: Record<string, string> = {
   runs: 'run',
   memory: 'memory',
   inbox: 'inbox',
+  jobs: 'job',
+  artifacts: 'artifact',
+  environments: 'environment',
+  deployments: 'deployment',
   nodes: 'node',
   tokens: 'token',
 };
@@ -96,7 +123,12 @@ function url(route: RouteDef): string {
 /** Whether the route names a project-A object in its path (all path targets are in project A). */
 function namesProject(route: RouteDef): boolean {
   const [, head, param] = route.path.split('/');
-  return param === ':id' && ['projects', 'tasks', 'runs', 'memory', 'inbox'].includes(head ?? '');
+  return (
+    param === ':id' &&
+    ['projects', 'tasks', 'runs', 'memory', 'inbox', 'jobs', 'artifacts', 'environments', 'deployments'].includes(
+      head ?? '',
+    )
+  );
 }
 
 /** Expected outcome, written from the API.md rules independently of `authorize`. */
@@ -118,7 +150,19 @@ function expected(who: Who, route: RouteDef): 'allow' | 401 | 403 {
   return ok ? 'allow' : 403;
 }
 
+/** `/:head/:id` routes open to confined tokens that are not project objects (Docker actions check labels, task 296). */
+const NOT_PROJECT_HEADS = ['nodes'];
+
 describe('route × scope matrix', () => {
+  it('every :id route open to controller/run tokens resolves its project (task 407)', () => {
+    const unresolved = routeList.filter((route) => {
+      const [, head, param] = route.path.split('/');
+      const confined = route.scopes.includes('controller') || route.scopes.includes('run');
+      return confined && param === ':id' && !namesProject(route) && !NOT_PROJECT_HEADS.includes(head ?? '');
+    });
+    expect(unresolved.map((r) => `${r.method} ${r.path}`)).toEqual([]);
+  });
+
   const cases = routeList.flatMap((route) => WHO.map((who) => ({ route, who })));
 
   it('covers every registry route', () => {
