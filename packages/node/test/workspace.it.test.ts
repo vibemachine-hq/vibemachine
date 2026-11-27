@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DockerRuntime } from '../src/docker/runtime.js';
+import { AccountLocks, NodeDataDir } from '../src/data-dir.js';
+import { RunExecutor } from '../src/runs.js';
 import { WorkspaceManager, type WorkspaceRepo } from '../src/workspace.js';
 
 const enabled = process.env.VIBEM_IT_DOCKER === '1';
@@ -97,4 +99,73 @@ describe.skipIf(!enabled)('session repos in the run image (tasks 206, 207)', () 
     expect(git(origin, 'log', '--format=%s', '-1', 'vibem/run-RUNA')).toBe('run work');
     await wm.release('demo', 'RUNA', [repo], { branch: 'vibem/run-RUNA' });
   }, 120_000);
+});
+
+describe.skipIf(!enabled)('automation scripts in the run image (task 356)', () => {
+  it('runs sh -c in a fresh checkout as a job container; exit code, output tail and the timeout', async () => {
+    const origin = bareRemote('scripts');
+    const repo: WorkspaceRepo = {
+      name: 'workspace',
+      role: 'workspace',
+      remote: origin,
+      path: '.',
+      default_branch: 'main',
+      merge_to: 'main',
+      readonly: false,
+      push_allow: [],
+      push_deny: [],
+    };
+    const wm = new WorkspaceManager(join(tmp, 'script-nodes'), undefined, { protocols: ['file'] });
+    const data = new NodeDataDir(join(tmp, 'script-data'), { homes: [join(tmp, 'home')] });
+    await data.init();
+    const executor = new RunExecutor({
+      runtime: rt,
+      workspace: wm,
+      dataDir: data,
+      locks: new AccountLocks(data.path('locks')),
+      adapters: {},
+      image: 'vibemachine-run:dev',
+      masterUrl: 'http://127.0.0.1:1',
+      nodeId: `NODEIT${tag}`,
+      stopGraceMs: 1000,
+    });
+    executor.attach({
+      requestSecrets: () => Promise.resolve({ PROJECT_SECRET: 's3cr3t' }),
+      runEvent: () => Promise.resolve(),
+      closeRun: () => Promise.resolve(),
+      reportRun: () => undefined,
+    });
+    const id = `01SCIT${tag}0000000000000000`.slice(0, 26);
+    const spec = {
+      id,
+      project_id: '01M8A0000000000000000000P1',
+      project_slug: 'demo',
+      command: 'cat README.md; echo "secret=$PROJECT_SECRET"; id -u; exit 3',
+      branch: `vibem/script-${id.toLowerCase()}`,
+      timeout_s: 60,
+      resources: { mem_limit_mb: 256, cpus: 1, pids: 128 },
+      repos: [repo],
+    };
+    const res = await executor.script(spec);
+    expect(res.exit_code, res.output).toBe(3);
+    expect(res.output).toContain('hi');
+    expect(res.output).toContain('secret=s3cr3t');
+    expect(res.output).toContain(String(process.getuid!()));
+    expect(res.timed_out).toBe(false);
+    // The checkout is gone and nothing was pushed.
+    expect(git(origin, 'branch', '--list', 'vibem/script-*')).toBe('');
+    const slow = await executor.script({
+      ...spec,
+      id: `${id.slice(0, 25)}T`,
+      command: 'echo begin; sleep 60',
+      timeout_s: 2,
+    });
+    expect(slow.timed_out).toBe(true);
+    expect(slow.output).toContain('begin');
+    // No container of the scripts is left (`vibem.kind=job`, this node).
+    const left = execFileSync('docker', ['ps', '-aq', '--filter', `label=vibem.node=NODEIT${tag}`], {
+      encoding: 'utf8',
+    });
+    expect(left.trim()).toBe('');
+  }, 180_000);
 });
