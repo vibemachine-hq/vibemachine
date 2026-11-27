@@ -189,25 +189,40 @@ export interface SidebarProject {
   meta: string;
 }
 
-/** Active and paused projects by priority (lower first), with the mode of their active run. */
+/**
+ * Active and paused projects for the sidebar (tasks 378, 391): projects with a live run first, then by priority (lower
+ * first) and name; at most `limit`, but the open project (`current` slug) always stays in the list. `total` counts all
+ * active and paused projects, so the sidebar can link to the rest.
+ */
 export function sidebarProjects(
   projects: Pick<Project, 'id' | 'slug' | 'name' | 'status' | 'priority'>[],
   runs: Pick<Run, 'project_id' | 'status' | 'mode'>[],
   limit = SIDEBAR_PROJECTS,
-): SidebarProject[] {
-  return projects
+  current: string | null = null,
+): { items: SidebarProject[]; total: number } {
+  const liveRun = (id: string) =>
+    runs.find((r) => r.project_id === id && (r.status === 'running' || r.status === 'starting'));
+  const open = projects
     .filter((p) => p.status === 'active' || p.status === 'paused')
-    .sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name))
-    .slice(0, limit)
-    .map((p) => {
-      const run = runs.find((r) => r.project_id === p.id && (r.status === 'running' || r.status === 'starting'));
+    .sort(
+      (a, b) =>
+        Number(!liveRun(a.id)) - Number(!liveRun(b.id)) || a.priority - b.priority || a.name.localeCompare(b.name),
+    );
+  let shown = open.slice(0, limit);
+  const cur = current ? open.find((p) => p.slug === current) : undefined;
+  if (cur && !shown.includes(cur)) shown = [...shown.slice(0, Math.max(0, limit - 1)), cur];
+  return {
+    total: open.length,
+    items: shown.map((p) => {
+      const run = liveRun(p.id);
       return {
         slug: p.slug,
         name: p.name,
         dot: run ? 'green' : p.status === 'paused' ? 'yellow' : 'gray',
         meta: run ? run.mode : p.status === 'paused' ? 'paused' : 'idle',
       };
-    });
+    }),
+  };
 }
 
 function SidebarProjects({ pathname }: { pathname: string }) {
@@ -219,7 +234,13 @@ function SidebarProjects({ pathname }: { pathname: string }) {
   });
   // Both answers first: a meta flipping from `idle` to the run's mode would move things (task 369's zero shift).
   if (!projects.data || !runs.data) return null;
-  const list = sidebarProjects(projects.data, runs.data);
+  const current = /^\/projects\/([^/]+)/.exec(pathname)?.[1];
+  const { items: list, total } = sidebarProjects(
+    projects.data,
+    runs.data,
+    SIDEBAR_PROJECTS,
+    current ? decodeURIComponent(current) : null,
+  );
   if (list.length === 0) return null;
   return (
     <>
@@ -251,6 +272,14 @@ function SidebarProjects({ pathname }: { pathname: string }) {
           </li>
         );
       })}
+      {total > list.length ? (
+        <li>
+          <Link to="/projects" className={navClass(false, false)}>
+            <span className="mx-[5px] size-2 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate text-tx3">{`All projects (${total})`}</span>
+          </Link>
+        </li>
+      ) : null}
     </>
   );
 }

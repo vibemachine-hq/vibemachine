@@ -76,20 +76,28 @@ describe('shell (task 60)', () => {
     expect(render('/no/such/page')).toContain('Page not found');
   });
 
-  it('sidebar projects: active and paused by priority, dot and meta from the running run (task 378)', () => {
+  it('sidebar projects: live first, then priority; truncation keeps the open project (tasks 378, 391)', () => {
     const projects = [
       { id: 'A', slug: 'a', name: 'Alpha', status: 'active', priority: 2 },
       { id: 'B', slug: 'b', name: 'Beta', status: 'paused', priority: 1 },
       { id: 'C', slug: 'c', name: 'Gamma', status: 'archived', priority: 0 },
       { id: 'D', slug: 'd', name: 'Delta', status: 'active', priority: 3 },
     ] as const;
-    const list = sidebarProjects([...projects], [{ project_id: 'A', status: 'running', mode: 'dev' }] as never);
+    const { items: list, total } = sidebarProjects([...projects], [
+      { project_id: 'A', status: 'running', mode: 'dev' },
+    ] as never);
+    // A live run comes first (task 391), then priority.
     expect(list).toEqual([
-      { slug: 'b', name: 'Beta', dot: 'yellow', meta: 'paused' },
       { slug: 'a', name: 'Alpha', dot: 'green', meta: 'dev' },
+      { slug: 'b', name: 'Beta', dot: 'yellow', meta: 'paused' },
       { slug: 'd', name: 'Delta', dot: 'gray', meta: 'idle' },
     ]);
-    expect(sidebarProjects([...projects], [], 1)).toHaveLength(1);
+    expect(total).toBe(3);
+    const one = sidebarProjects([...projects], [], 1);
+    expect(one.items.map((p) => p.slug)).toEqual(['b']);
+    expect(one.total).toBe(3);
+    // The open project stays visible even past the limit.
+    expect(sidebarProjects([...projects], [], 2, 'd').items.map((p) => p.slug)).toEqual(['b', 'd']);
   });
 
   it('nav helpers: active section, default rail, badge text, titles', () => {
