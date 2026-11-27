@@ -441,6 +441,40 @@ test('sidebar: same width and icon boxes on every page, both states, no layout s
   expect(w.problems).toEqual([]);
 });
 
+test('sidebar: All projects link visible at 1280x800 with many projects (task 397)', async ({ page }, info) => {
+  test.skip(info.project.name === 'phone', 'the sidebar is desktop only');
+  const w = watch(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // Seven extra idle projects on top of the seeded ones (list answer only; nothing is created on the master).
+  await page.route(/\/api\/v1\/projects\?/, async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const tpl = body.items[0]!;
+    const extra = Array.from({ length: 7 }, (_, i) => ({
+      ...tpl,
+      id: `01JIDLE00000000000000000${i}X`,
+      slug: `idle-${i + 1}`,
+      name: `Idle ${i + 1}`,
+      status: 'active',
+      priority: 50 + i,
+    }));
+    await r.fulfill({ response: res, json: { ...body, items: [...body.items, ...extra] } });
+  });
+  await page.goto(`${base()}/`);
+  await settle(page);
+  const link = page.locator('nav[aria-label="Main"]').getByRole('link', { name: /^All projects \(\d+\)$/ });
+  await expect(link).toBeVisible();
+  const box = (await link.boundingBox())!;
+  const footer = (await page.locator('nav[aria-label="Main"] > div').last().boundingBox())!;
+  expect(box.y + box.height, 'All projects link below the list area').toBeLessThanOrEqual(footer.y + 1);
+  const scroll = await page.evaluate(() => {
+    const ul = document.querySelector('nav[aria-label="Main"] ul') as HTMLElement;
+    return ul.scrollHeight - ul.clientHeight;
+  });
+  expect(scroll, 'sidebar list needs scrolling').toBeLessThanOrEqual(1);
+  await check(page, w, info, 'sidebar-many-projects');
+});
+
 test('interaction: job drawer with log (task 375)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/jobs`);

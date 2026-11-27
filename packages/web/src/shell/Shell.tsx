@@ -18,7 +18,16 @@ import {
   Search,
   Sun,
 } from 'lucide-react';
-import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import type { Project, Run } from '@vibem/shared';
 import { ME_KEY } from '../auth/AuthGate.js';
@@ -140,6 +149,7 @@ function Sidebar({
   inbox: number | undefined;
   pathname: string;
 }) {
+  const [listRef, listHeight] = useHeight<HTMLUListElement>();
   return (
     <nav
       aria-label="Main"
@@ -149,6 +159,7 @@ function Sidebar({
         <Logo compact={rail} />
       </Link>
       <ul
+        ref={listRef}
         className={`flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto [scrollbar-width:none] ${rail ? 'px-2' : 'px-2.5'}`}
       >
         {NAV.map((item) => (
@@ -156,7 +167,7 @@ function Sidebar({
             <NavEntry item={item} rail={rail} active={isActive(item.to, pathname)} inbox={inbox} />
           </li>
         ))}
-        {rail ? null : <SidebarProjects pathname={pathname} />}
+        {rail ? null : <SidebarProjects pathname={pathname} space={listHeight} />}
       </ul>
       <div className={`flex shrink-0 flex-col gap-0.5 border-t border-bd py-2 ${rail ? 'px-2' : 'px-2.5'}`}>
         <AboutLink rail={rail} />
@@ -183,6 +194,37 @@ function Sidebar({
 
 /** Sidebar projects (DESIGN §3 Shell, task 378): at most this many, by priority. */
 const SIDEBAR_PROJECTS = 6;
+/** Height of one sidebar row (34 px + 2 px gap) and of the "Projects" heading (with its gap). */
+const ROW_PX = 36;
+const HEADING_PX = 40;
+
+/** Height of an element, tracked with a ResizeObserver (0 until measured). */
+function useHeight<T extends HTMLElement>(): [(el: T | null) => void, number] {
+  const [h, setH] = useState(0);
+  const ro = useRef<ResizeObserver | null>(null);
+  const ref = useCallback((el: T | null) => {
+    ro.current?.disconnect();
+    ro.current = null;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => setH(el.clientHeight);
+    update();
+    ro.current = new ResizeObserver(update);
+    ro.current.observe(el);
+  }, []);
+  return [ref, h];
+}
+
+/**
+ * How many projects fit the sidebar list (task 397): `space` is the list's height (0 = not measured yet → the
+ * default), `fixed` the nav entries above the projects; when not every project fits, one row is kept for the
+ * "All projects (N)" link so it stays visible without scrolling. Never fewer than one, never more than the default.
+ */
+export function sidebarLimit(space: number, fixed: number, total: number, max = SIDEBAR_PROJECTS): number {
+  if (space <= 0) return max;
+  const rows = Math.floor((space - fixed * ROW_PX - HEADING_PX) / ROW_PX);
+  if (total <= Math.min(rows, max)) return max;
+  return Math.max(1, Math.min(max, rows - 1));
+}
 
 export interface SidebarProject {
   slug: string;
@@ -229,7 +271,7 @@ export function sidebarProjects(
   };
 }
 
-function SidebarProjects({ pathname }: { pathname: string }) {
+function SidebarProjects({ pathname, space }: { pathname: string; space: number }) {
   const projects = useProjects();
   const runs = useQuery({
     queryKey: ['runs', 'sidebar'],
@@ -239,12 +281,9 @@ function SidebarProjects({ pathname }: { pathname: string }) {
   // Both answers first: a meta flipping from `idle` to the run's mode would move things (task 369's zero shift).
   if (!projects.data || !runs.data) return null;
   const current = /^\/projects\/([^/]+)/.exec(pathname)?.[1];
-  const { items: list, total } = sidebarProjects(
-    projects.data,
-    runs.data,
-    SIDEBAR_PROJECTS,
-    current ? decodeURIComponent(current) : null,
-  );
+  const open = current ? decodeURIComponent(current) : null;
+  const all = sidebarProjects(projects.data, runs.data, SIDEBAR_PROJECTS, open).total;
+  const { items: list, total } = sidebarProjects(projects.data, runs.data, sidebarLimit(space, NAV.length, all), open);
   if (list.length === 0) return null;
   return (
     <>

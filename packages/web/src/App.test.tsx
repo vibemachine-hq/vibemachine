@@ -8,7 +8,7 @@ import { LoginPage, SetupPage } from './auth/AuthGate.js';
 import { backoffMs, domainsOf, eventsUrl } from './lib/events.js';
 import { resolveTheme, storedTheme } from './lib/theme.js';
 import { badgeText, isActive, titleOf } from './shell/nav.js';
-import { defaultRail, remaining, sidebarProjects } from './shell/Shell.js';
+import { defaultRail, remaining, sidebarLimit, sidebarProjects } from './shell/Shell.js';
 
 const render = (path: string, client = new QueryClient()) =>
   renderToString(
@@ -98,6 +98,17 @@ describe('shell (task 60)', () => {
     expect(one.total).toBe(3);
     // The open project stays visible even past the limit.
     expect(sidebarProjects([...projects], [], 2, 'd').items.map((p) => p.slug)).toEqual(['b', 'd']);
+  });
+
+  it('sidebar limit fits the list height and keeps a row for All projects (task 397)', () => {
+    // Not measured yet → the default.
+    expect(sidebarLimit(0, 9, 10)).toBe(6);
+    // 9 nav rows (324) + heading (40) + 6 rows (216) = 580: six projects fit, but the link needs a seventh row.
+    expect(sidebarLimit(583, 9, 10)).toBe(5);
+    expect(sidebarLimit(583, 9, 6)).toBe(6);
+    // Plenty of room: the default cap; tiny: at least one.
+    expect(sidebarLimit(2000, 9, 10)).toBe(6);
+    expect(sidebarLimit(300, 9, 10)).toBe(1);
   });
 
   it('nav helpers: active section, default rail, badge text, titles', () => {
