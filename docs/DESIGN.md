@@ -230,6 +230,13 @@ project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px r
   browser), node + memory line, "Pop out beside run"; `BrowserFrame` with the agent-activity banner and **Take
   control** (becomes **Hand back** while the owner drives); the agent's target element is outlined in orange with an
   "agent" tag in the live view.
+  *Implemented (task 166):* session line (node · browser · memory · profile · idle timeout), Open / Another / Close
+  browser; banner "Agent activity" (live runs of the project that may use the browser) or "You are driving" with Take
+  control / Hand back; tabs (titles refresh every 5 s, close, + new tab), back / forward / reload, URL bar, Quick links
+  (environment URLs), Screenshot (an artifact of the project's running run, else a download); CDP screencast through
+  the master's proxy, view-only until the owner takes control (clicks, wheel, keys, paste forwarded). Deviations: no
+  outline of the agent's target element (CDP does not say which element an agent acts on), no "Pop out beside run",
+  run preview links are not in Quick links yet (environments only).
 - **Workbench · Files** (`WbFiles`): repo + ref selects (worktree of a live run with "n uncommitted" pill, branches,
   commits), Diff vs main; `FileTree` with search; `CodeViewer`; below it the image state: `ImageCompare` of two
   screenshots side by side (before/after). Markdown, PDF and binary files use the same header pattern.

@@ -955,6 +955,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
     (`http://vibem-egress-<run>:9222`). Chromium answers only an IP or `localhost` Host, so for a request by name the
     forwarder hands Chromium a placeholder Host and rewrites the URLs in its `/json` answers back to the name. An
     attached session does not idle out while the run lasts.
+  - UI (task 166): Workbench › Browser — the owner's view connects with the session cookie to
+    `/api/v1/browsers/<id>/cdp/devtools/page/<target>` (CDP `Page.startScreencast`, `Input.dispatch*` only while the
+    owner has taken control); screenshots become `screenshot` artifacts of the project's running run.
 - **File viewer**: browse a project's repos at a ref (branch/commit, via the node mirror) or a run/chat **worktree**
   (live, including uncommitted changes); tree with search (name + content via ripgrep), syntax-highlighted code,
   rendered Markdown, **images** (png, jpg, gif, webp, svg — zoom, fit, side-by-side compare), PDF, binary info +
