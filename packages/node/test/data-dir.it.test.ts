@@ -120,6 +120,8 @@ describe.skipIf(!enabled)("the node's vibem CLI in the run image (task 302)", ()
       join(src, 'main.mjs'),
       'export const main = (a) => { console.log("node cli", ...a); return 0; };\n',
     );
+    // vibem-mcp travels with the bundle (task 350): runs use this master's server, not the image's.
+    await writeFile(join(src, 'vibem-mcp.mjs'), '#!/usr/bin/env node\nconsole.log("node mcp");\n');
     const hash = await data.installCli(src);
     const s = await data.sessionData();
     const h = await rt.start({
@@ -128,7 +130,7 @@ describe.skipIf(!enabled)("the node's vibem CLI in the run image (task 302)", ()
       argv: [
         'sh',
         '-c',
-        'command -v vibem; vibem brand-new-command; echo "$VIBEM_CLI_BUNDLE"; ' +
+        'command -v vibem; vibem brand-new-command; command -v vibem-mcp; vibem-mcp; echo "$VIBEM_CLI_BUNDLE"; ' +
           'touch /vibem/cli/x 2>/dev/null && echo cli-writable || echo cli-ro',
       ],
       env: s.env,
@@ -144,6 +146,8 @@ describe.skipIf(!enabled)("the node's vibem CLI in the run image (task 302)", ()
     expect(out.filter((l) => !l.startsWith('vibem-run'))).toEqual([
       '/vibem/cli/vibem',
       'node cli brand-new-command',
+      '/vibem/cli/vibem-mcp',
+      'node mcp',
       hash,
       'cli-ro',
     ]);
