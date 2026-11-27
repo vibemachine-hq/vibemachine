@@ -1,5 +1,6 @@
 // Node channel e2e (task 30, SPEC §3.3): join token → node token, hello/heartbeat over the real WS to a real master,
 // visible in GET /nodes; master restart → the node reconnects; protocol mismatch → cordoned; join token single use.
+import { VERSION } from '@vibem/shared';
 import {
   managedLabels,
   PROTOCOL_VERSION,
@@ -117,7 +118,7 @@ describe('node join and channel (task 30)', () => {
       name: 'pi-1',
       hello: nodeHello({ arch: 'arm64' }),
     });
-    expect(joined.node).toMatchObject({ name: 'pi-1', arch: 'arm64', status: 'ready', vibem_version: '0.0.0' });
+    expect(joined.node).toMatchObject({ name: 'pi-1', arch: 'arm64', status: 'ready', vibem_version: VERSION });
     expect(joined.heartbeat_interval_ms).toBe(10_000);
     // Single use.
     await expect(
