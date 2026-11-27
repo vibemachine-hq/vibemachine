@@ -3,8 +3,10 @@ import type { Deployment, Environment, EnvironmentCreate, EnvironmentPatch } fro
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line } from '../output.js';
+import { projectOpt } from './inbox.js';
 
 const ENV_OPTIONS: Record<string, OptionSpec> = {
+  project: projectOpt,
   command: { type: 'string', value: '<cmd>', description: 'deploy command, run in a fresh checkout on a node' },
   url: { type: 'string', value: '<url>', description: 'where the deployed app is reached ("" clears it)' },
   health: { type: 'string', value: '<url>', description: 'health check URL, polled after the deploy ("" clears it)' },
@@ -84,6 +86,7 @@ function fields(ctx: Context, create: boolean): EnvironmentPatch {
 export const environmentCommands: Command[] = [
   {
     path: ['env', 'ls'],
+    options: { project: projectOpt },
     summary: "list the project's deploy environments",
     list: true,
     async run(ctx) {
@@ -95,6 +98,7 @@ export const environmentCommands: Command[] = [
   },
   {
     path: ['env', 'show'],
+    options: { project: projectOpt },
     summary: 'show an environment and its last deployment',
     args: [{ name: 'name', required: true }],
     async run(ctx) {
@@ -146,6 +150,7 @@ export const environmentCommands: Command[] = [
   },
   {
     path: ['env', 'rm'],
+    options: { project: projectOpt },
     summary: 'remove an environment and its deployment history',
     args: [{ name: 'name', required: true }],
     write: true,
@@ -157,6 +162,7 @@ export const environmentCommands: Command[] = [
   },
   {
     path: ['deploy'],
+    options: { project: projectOpt },
     summary: 'deploy the project to an environment (a gated one waits for your approval in the inbox)',
     args: [{ name: 'env', required: true }],
     write: true,
@@ -172,6 +178,7 @@ export const environmentCommands: Command[] = [
   },
   {
     path: ['deployment', 'ls'],
+    options: { project: projectOpt },
     summary: "list the project's deployments, newest first",
     list: true,
     async run(ctx) {

@@ -12,8 +12,10 @@ afterAll(async () => {
   await m.close();
 });
 
-async function vibem(argv: string[]) {
-  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner, VIBEM_PROJECT: 'shop' } });
+async function vibem(argv: string[], project: string | null = 'shop') {
+  const io = fakeIO({
+    env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner, ...(project ? { VIBEM_PROJECT: project } : {}) },
+  });
   const code = await main(argv, io);
   return { code, out: io.stdout, err: io.stderr };
 }
@@ -49,5 +51,25 @@ describe('vibem env / deploy', () => {
     expect((await vibem(['deployment', 'ls'])).out.join('\n')).toMatch(/prod\s+pending_approval/);
     expect((await vibem(['deploy', 'nope'])).code).toBe(2);
     expect((await vibem(['env', 'rm', 'prod'])).out).toEqual(['removed prod']);
+  });
+
+  it('every env/deploy/controller command takes -p/--project without $VIBEM_PROJECT (task 408)', async () => {
+    m.db.repos.projects.create({ slug: 'cafe', name: 'Cafe' });
+    const run = (argv: string[]) => vibem(argv, null);
+    expect((await run(['env', 'ls'])).err.join('\n')).toMatch(/no project: pass --project/);
+    const add = await run(['env', 'add', 'dev', '--command', 'true', '--project', 'cafe']);
+    expect(add.code, add.err.join('\n')).toBe(0);
+    expect((await run(['env', 'ls', '-p', 'cafe'])).out.join('\n')).toMatch(/dev\s/);
+    expect((await run(['env', 'show', 'dev', '-p', 'cafe'])).out.join('\n')).toMatch(/name:\s+dev/);
+    expect((await run(['env', 'set', 'dev', '--url', 'http://cafe.test', '-p', 'cafe'])).code).toBe(0);
+    const deploy = await run(['deploy', 'dev', '--project', 'cafe']);
+    expect(deploy.code, deploy.err.join('\n')).toBe(0);
+    expect((await run(['deployment', 'ls', '-p', 'cafe'])).out.join('\n')).toMatch(/dev\s/);
+    expect((await run(['env', 'rm', 'dev', '-p', 'cafe'])).out).toEqual(['removed dev']);
+    // controller show: the option parses (no controller yet → API error, not a usage error).
+    const show = await run(['controller', 'show', '-p', 'cafe']);
+    expect(show.err.join('\n')).not.toMatch(/Unknown option|no project/);
+    const help = await run(['env', 'ls', '--help']);
+    expect([...help.out, ...help.err].join('\n')).toMatch(/-p, --project <slug>/);
   });
 });

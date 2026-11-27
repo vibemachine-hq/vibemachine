@@ -89,6 +89,10 @@ export class Context {
 
   /** `--project`, else `$VIBEM_PROJECT` / config default; usage error when none. */
   project(): string {
+    // Every command that needs a project must also accept -p/--project (task 408): fail loudly in tests, not for users.
+    if (!this.command.options?.project) {
+      throw new Error(`internal: \`vibem ${this.command.path.join(' ')}\` needs a project but has no --project option`);
+    }
     const p = this.str('project') ?? this.settings.project;
     if (!p) throw new UsageError('no project: pass --project <slug> or set VIBEM_PROJECT', this.command);
     return p;

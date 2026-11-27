@@ -3,7 +3,7 @@
 import type { Run, RunControlAction, RunMonitor, RunTranscript } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
-import { textArg } from './inbox.js';
+import { projectOpt, textArg } from './inbox.js';
 import { detail, line, oneLine } from '../output.js';
 import { taskKeys } from './slugs.js';
 
@@ -344,6 +344,7 @@ export const runCommands: Command[] = [
   },
   {
     path: ['controller', 'say'],
+    options: { project: projectOpt },
     summary: "message the project's pinned controller (starts or resumes its session; task 76)",
     args: [{ name: 'text', required: true }],
     write: true,
@@ -358,6 +359,7 @@ export const runCommands: Command[] = [
   },
   {
     path: ['controller', 'show'],
+    options: { project: projectOpt },
     summary: "the project's controller session",
     async run(ctx) {
       const r = await ctx.call('getProjectController', { params: { id: ctx.project() } });
