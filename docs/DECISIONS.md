@@ -153,8 +153,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     relaxed together with the danger switch `controllers.allow_security_changes` (decision 51).
 59. **Git providers configurable at runtime** (owner 2026-11-27): several providers at once (builtin, Gitea, generic,
     later GitHub/GitLab) managed in Settings → Git (owner-only), one default for new projects, per-project choice at
-    creation; existing projects keep their repos. Moving a project between providers is a later wizard (M9); until
-    then mirror → push → change remote by hand. Tasks 366, 367.
+    creation; existing projects keep their repos. Moving a project between providers: not planned (task 367 cancelled);
+    by hand via mirror → push → change remote. Task 366.
+60. **Automations stay owner-only** (owner 2026-11-27; confirms task 159): controllers may only propose an automation
+    via the inbox (owner approves → created). Relaxed only with `controllers.allow_security_changes` (decision 51).
+61. **Controller MCP tool set** (owner 2026-11-27): the built-in `vibem` MCP for project controllers adds `config`,
+    `runs` and `prompts` (project scope) to the lean set (tasks, milestones, inbox, memory, search); the global
+    controller additionally gets `projects` and `nodes`. Owner-only keys stay refused.
 
 ## Agent decisions
 
