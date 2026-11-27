@@ -1052,13 +1052,14 @@ loop: events caused by automations (actor `automation:<id>`) and `automation.*` 
 `max_per_hour` (default 20) skips executions beyond a rolling hour (reported once). The **script** action (task 356)
 runs a shell command (`sh -c`, verbatim — no placeholders, event text is agent-written) as master job
 `automation_script`: a connected ready node of protocol ≥ 17 gets `script.run`, checks the project's repos out into a
-throwaway session (git credentials via `secrets.request` with the script id: a read-only token of the machine account
-`<slug>-scripts`, one token per script, revoked afterwards; plus the project's vault secrets — never a run token),
+throwaway session (git credentials via `secrets.request` with the script id: a read-scoped token of the project's
+machine account under a per-script label, revoked afterwards; plus the project's vault secrets — never a run token),
 runs the command in the run image as a `vibem.kind=job` container (memory `memory_mb`, default 1024; 1 CPU; stopped
 after `timeout_minutes`, default 10), pushes nothing and removes the checkout. The output tail (64 KiB) goes into
 the job log; exit 0 succeeds, anything else (exit code, timeout, OOM) fails the execution with the tail in the error.
-The execution stays `running` with `{job_id}` until the job ends. Master jobs run one at a time, so a long script
-delays other master jobs. The deploy-dev template needs Docker in the script container (task 402, after docker-in-run
+The execution stays `running` with `{job_id}` until the job ends; the job has one attempt (cancel or a master
+shutdown fail the execution — the node stops the container at its timeout — and a restart fails executions whose job
+it ended). Master jobs run one at a time, so a long script delays other master jobs. The deploy-dev template needs Docker in the script container (task 402, after docker-in-run
 task 97); the deploy action (§17.12) and the settings UI are follow-up tasks.
 
 ### 17.12 Environments and deployments

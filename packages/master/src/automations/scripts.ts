@@ -1,15 +1,18 @@
 /**
  * Automation scripts (task 356): the `script` action of an automation runs a shell command in a fresh checkout of the
- * project's repos inside a run-image container on a node. The action enqueues a master job `automation_script`; its
- * runner picks a connected node (protocol ≥ 17), issues a **read-only** git token for the project's provider repos
- * (machine account `<slug>-scripts`, so it never replaces or downgrades the tokens of a run of the same project),
- * sends `script.run` and waits for the exit. The node fetches the session env with `secrets.request` (the script id
- * = the job id): {@link AutomationScripts.sessionTarget} admits it for the node it was sent to while it runs, and
+ * project's repos inside a run-image container on a node. The action enqueues a master job `automation_script`
+ * (one attempt); its runner picks a connected node (protocol ≥ 17), gets a **read-scoped** git token of the project's
+ * machine account under its own label (through the run dispatcher: same principal, same repo access as a run and the
+ * same per-principal queue, so a script never downgrades or races a run's tokens), sends `script.run` and waits for
+ * the exit. The node fetches the session env with `secrets.request` (the script id = the job id):
+ * {@link AutomationScripts.sessionTarget} admits it for the node it was sent to while it runs, and
  * {@link AutomationScripts.sessionEnv} adds the git credentials. The output tail goes into the job log; a non-zero
  * exit, a timeout or an OOM kill fails the job. Every outcome is reported back to the automation (execution row,
- * `automation.executed|failed`, the rule's failure item).
+ * `automation.executed|failed`, the rule's failure item) exactly once: a job aborted by cancel or shutdown reports a
+ * failure, a requeued attempt whose execution already ended does nothing, and {@link AutomationScripts.recover} fails
+ * executions whose job a master restart ended.
  */
-import type { GitProvider, JsonObject, Node, Repo, ScriptRunResult } from '@vibem/shared';
+import { JOB_TERMINAL, type JsonObject, type Node, type ScriptRunResult } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { JobContext, JobRunner } from '../jobs/index.js';
 import type { NodeService } from '../nodes/service.js';
@@ -17,7 +20,7 @@ import { runStartRepo } from '../runs/dispatch.js';
 
 export const AUTOMATION_SCRIPT_JOB = 'automation_script';
 /** Token label of a script's git token at the provider: one per script, so parallel scripts never revoke each other's. */
-const scriptGitToken = (id: string) => `vibem-script-${id.toLowerCase()}`;
+export const scriptGitToken = (id: string) => `vibem-script-${id.toLowerCase()}`;
 /** CPU and PID limits of a script container (memory comes from the action). */
 const SCRIPT_CPUS = 1;
 const SCRIPT_PIDS = 512;
@@ -36,13 +39,23 @@ export interface ScriptJobParams {
 
 export type ScriptOutcome = { ok: true; result: Record<string, unknown> } | { ok: false; error: string };
 
+/** Git tokens of scripts (the run dispatcher in app.ts). */
+export interface ScriptGit {
+  issue(
+    projectId: string,
+    slug: string,
+    repos: ReturnType<typeof runStartRepo>[],
+    tokenName: string,
+  ): Promise<Record<string, string> | null>;
+  revoke(slug: string, tokenName: string): Promise<void>;
+}
+
 export interface AutomationScriptsDeps {
-  repos: Pick<Repositories, 'projects' | 'repos'>;
+  repos: Pick<Repositories, 'projects' | 'repos' | 'jobs'>;
   nodes: Pick<NodeService, 'runScript' | 'connectedNodes' | 'protocolOf'>;
-  /** Issues the read-only git token (providers with scoped tokens only). */
-  git?: Pick<GitProvider, 'capabilities' | 'issueScopedToken' | 'revokeScopedTokens' | 'name'>;
-  /** Registers issued tokens for redaction. */
-  redactor?: { addSecret(secret: string): void };
+  git?: ScriptGit;
+  /** Whether the execution still waits for its script (a requeued attempt after it ended must not run again). */
+  pending?: (params: ScriptJobParams) => boolean;
   /** Reports the script's end to the automation (wired to `AutomationService.scriptEnded`). */
   onEnded?: (params: ScriptJobParams, jobId: string, outcome: ScriptOutcome) => void;
   log?: (msg: string, data?: Record<string, unknown>) => void;
@@ -54,9 +67,6 @@ interface ActiveScript {
   node_id: string;
   env: Record<string, string>;
 }
-
-/** Principal (machine account) of a project's script tokens. */
-export const scriptPrincipal = (slug: string) => `${slug}-scripts`;
 
 export class AutomationScripts {
   private readonly active = new Map<string, ActiveScript>();
@@ -85,10 +95,15 @@ export class AutomationScripts {
     return node;
   }
 
-  /** The job runner; reports every end (also a throw) to `onEnded`. */
+  /** The job runner; reports every end (also a throw or an abort) to `onEnded` once. */
   runner(): JobRunner {
     return async (ctx) => {
       const params = ctx.params as unknown as ScriptJobParams;
+      // A shutdown requeues a running job; its first attempt already reported (the node may even have run it).
+      if (this.deps.pending && !this.deps.pending(params)) {
+        ctx.log('the automation execution already ended; not running the script again');
+        return { skipped: true };
+      }
       try {
         const result = await this.run(ctx, params);
         this.deps.onEnded?.(params, ctx.job.id, { ok: true, result });
@@ -101,32 +116,68 @@ export class AutomationScripts {
     };
   }
 
+  /**
+   * After a master restart: executions still `running` whose job ended (a restart fails a running one-attempt job
+   * without calling its runner) or is gone are reported as failed, and their git tokens revoked.
+   */
+  recover(executions: readonly { params: ScriptJobParams; jobId: string }[]): void {
+    for (const { params, jobId } of executions) {
+      const job = this.deps.repos.jobs.get(jobId);
+      if (job && !JOB_TERMINAL.includes(job.status)) continue;
+      const why = job?.error ?? 'the job is gone';
+      this.deps.onEnded?.(params, jobId, { ok: false, error: `the script did not report its end: ${why}` });
+      const project = this.deps.repos.projects.get(params.project_id);
+      if (project && this.deps.git)
+        void this.deps.git.revoke(project.slug, scriptGitToken(jobId)).catch(() => undefined);
+    }
+  }
+
   private async run(ctx: JobContext, params: ScriptJobParams): Promise<Record<string, unknown>> {
     const project = this.deps.repos.projects.get(params.project_id);
     if (!project) throw new Error(`project ${params.project_id} no longer exists`);
-    const repos = this.deps.repos.repos.list(project.id);
+    const repos = this.deps.repos.repos.list(project.id).map(runStartRepo);
     const node = this.pickNode();
     const id = ctx.job.id;
+    const tokenName = scriptGitToken(id);
     ctx.log(`$ ${params.command}`);
     ctx.log(`node ${node.name} · ${repos.length} repo(s) · ${params.memory_mb} MB · timeout ${params.timeout_s} s`);
     ctx.progress(5, `checking out on ${node.name}`);
-    const env = await this.issueGit(project.slug, repos, id);
+    let env: Record<string, string> = {};
+    try {
+      env = (await this.deps.git?.issue(project.id, project.slug, repos, tokenName)) ?? {};
+    } catch (err) {
+      // Best effort like runs: public repos still clone; a private one fails visibly on the node.
+      this.deps.log?.('script git credentials could not be issued', {
+        job_id: id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     this.active.set(id, { id, project_id: project.id, node_id: node.id, env });
     let res: ScriptRunResult;
     try {
-      res = await this.deps.nodes.runScript(node.id, {
-        id,
-        project_id: project.id,
-        project_slug: project.slug,
-        command: params.command,
-        branch: `vibem/script-${id.toLowerCase()}`,
-        timeout_s: params.timeout_s,
-        resources: { mem_limit_mb: params.memory_mb, cpus: SCRIPT_CPUS, pids: SCRIPT_PIDS },
-        repos: repos.map(runStartRepo),
-      });
+      res = await abortable(
+        this.deps.nodes.runScript(node.id, {
+          id,
+          project_id: project.id,
+          project_slug: project.slug,
+          command: params.command,
+          branch: `vibem/script-${id.toLowerCase()}`,
+          timeout_s: params.timeout_s,
+          resources: { mem_limit_mb: params.memory_mb, cpus: SCRIPT_CPUS, pids: SCRIPT_PIDS },
+          repos,
+        }),
+        ctx.signal,
+      );
     } finally {
       this.active.delete(id);
-      if (Object.keys(env).length) this.revokeGit(project.slug, id);
+      if (Object.keys(env).length && this.deps.git) {
+        void this.deps.git.revoke(project.slug, tokenName).catch((err: unknown) =>
+          this.deps.log?.('script git token could not be revoked', {
+            job_id: id,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        );
+      }
     }
     const lines = res.output ? res.output.split('\n') : [];
     if (res.truncated) ctx.log('… (earlier output cut)');
@@ -151,66 +202,31 @@ export class AutomationScripts {
     const tail = lines.slice(-FAILURE_TAIL_LINES).join('\n');
     throw new Error(`the script ${why}${tail ? `:\n${tail}` : ''}`);
   }
-
-  /** A read-only token of the script principal for the project's repos on the provider (best effort). */
-  private async issueGit(slug: string, repos: readonly Repo[], id: string): Promise<Record<string, string>> {
-    const git = this.deps.git;
-    if (!git?.capabilities.scopedTokens) return {};
-    const onProvider = repos
-      .filter((r) => !r.credential)
-      .map((r) => ({ r, url: parseUrl(r.remote) }))
-      .filter((x): x is { r: Repo; url: URL } => x.url !== null);
-    const origin = onProvider[0]?.url.origin;
-    if (!origin) return {};
-    const names = onProvider
-      .filter((x) => x.url.origin === origin)
-      .map((x) => ({
-        name: x.url.pathname
-          .split('/')
-          .pop()!
-          .replace(/\.git$/, ''),
-        access: 'read' as const,
-      }));
-    try {
-      const read = await git.issueScopedToken({
-        principal: scriptPrincipal(slug),
-        repos: names,
-        tokenName: scriptGitToken(id),
-        scope: 'read',
-      });
-      this.deps.redactor?.addSecret(read.token);
-      return {
-        VIBEM_GIT_USER: read.username,
-        VIBEM_GIT_TOKEN: read.token,
-        VIBEM_GIT_ORIGIN: origin,
-        ...(git.name === 'gitea' ? { VIBEM_GITEA_URL: origin } : {}),
-      };
-    } catch (err) {
-      this.deps.log?.('script git credentials could not be issued', {
-        job_id: id,
-        error: err instanceof Error ? err.message : String(err),
-      });
-      return {};
-    }
-  }
-
-  private revokeGit(slug: string, id: string): void {
-    const git = this.deps.git;
-    if (!git) return;
-    void git.revokeScopedTokens(scriptPrincipal(slug), [scriptGitToken(id)]).catch((err: unknown) =>
-      this.deps.log?.('script git token could not be revoked', {
-        job_id: id,
-        error: err instanceof Error ? err.message : String(err),
-      }),
-    );
-  }
 }
 
-function parseUrl(remote: string): URL | null {
-  try {
-    const u = new URL(remote);
-    return u.protocol === 'http:' || u.protocol === 'https:' ? u : null;
-  } catch {
-    return null;
-  }
+/**
+ * Rejects when the job is cancelled or the master shuts down. The node is not told: its container ends at the
+ * script's own timeout (there is no `script.stop` message yet).
+ */
+function abortable<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError(signal));
+    signal.addEventListener('abort', onAbort, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(v);
+      },
+      (e: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      },
+    );
+  });
+}
+
+function abortError(signal: AbortSignal): Error {
+  const reason = signal.reason === 'shutdown' ? 'the master shut down' : 'the job was cancelled';
+  return new Error(`${reason} while the script ran (the node stops it at its timeout)`);
 }

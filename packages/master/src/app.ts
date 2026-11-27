@@ -862,12 +862,28 @@ export async function buildApp({
     automationScripts = new AutomationScripts({
       repos: db.repos,
       nodes: nodeService,
-      ...(gitProvider ? { git: gitProvider } : {}),
-      redactor,
+      // Tokens of the project's machine account through the run dispatcher's per-principal queue.
+      git: {
+        issue: (projectId, slug, repos, tokenName) =>
+          runDispatcher ? runDispatcher.scriptGitEnv(projectId, slug, repos, tokenName) : Promise.resolve(null),
+        revoke: (slug, tokenName) => runDispatcher?.revokeScriptGit(slug, tokenName) ?? Promise.resolve(),
+      },
+      pending: (params) => automationsRef?.scriptPending(params) ?? false,
       onEnded: (params, jobId, outcome) => automationsRef?.scriptEnded(params, jobId, outcome),
       log: (msg, data) => app.log.warn(data ?? {}, msg),
     });
     jobs.register(AUTOMATION_SCRIPT_JOB, automationScripts.runner());
+    // After `jobs.start()` (registered earlier) failed the jobs a restart interrupted: their executions end too.
+    app.addHook('onReady', async () => {
+      if (automationsRef && automationScripts) {
+        automationScripts.recover(
+          automationsRef.runningScripts().map((s) => ({
+            jobId: s.jobId,
+            params: { ...s.params, command: '', timeout_s: 0, memory_mb: 0 },
+          })),
+        );
+      }
+    });
     // Scheduled tool updates on nodes (task 279): policy auto|notify|manual per tool, `tools.check_interval_hours`.
     jobs.register(
       TOOL_UPDATE_JOB,

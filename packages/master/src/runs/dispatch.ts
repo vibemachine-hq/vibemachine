@@ -273,22 +273,71 @@ export class NodeRunDispatcher implements RunDispatcher {
    * them the node clones anonymously and cannot push.
    */
   private async issueGitCredentials(run: Run, payload: NodeRunStartMessage['run']): Promise<void> {
+    try {
+      const issued = await this.issueRepoTokens(run.project_id, payload.project_slug, payload.repos, {
+        read: GIT_READ_TOKEN,
+        push: GIT_PUSH_TOKEN,
+      });
+      if (!issued) return;
+      this.gitEnv.set(run.id, issued);
+      this.gitPrincipal.set(run.id, payload.project_slug);
+    } catch (err) {
+      this.opts.log?.('run git credentials could not be issued', {
+        run_id: run.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  /**
+   * Git env of an automation script (task 356): a **read-scoped** token of the project's machine account under its own
+   * label. The account's repo access is granted exactly like for a run (write where a run may push), so a script
+   * never downgrades a concurrent run's access, and the calls go through the same per-principal queue. Null without a
+   * provider with scoped tokens or provider repos; rejects when the provider fails.
+   */
+  async scriptGitEnv(
+    projectId: string,
+    slug: string,
+    repos: NodeRunStartMessage['run']['repos'],
+    tokenName: string,
+  ): Promise<Record<string, string> | null> {
+    return this.issueRepoTokens(projectId, slug, repos, { read: tokenName });
+  }
+
+  /** Revokes a script's token (best effort, queued behind the principal's other token calls). */
+  revokeScriptGit(slug: string, tokenName: string): Promise<void> {
     const git = this.opts.git;
-    if (!git?.capabilities.scopedTokens) return;
+    if (!git) return Promise.resolve();
+    return this.gitCall(slug, () => git.revokeScopedTokens(slug, [tokenName]));
+  }
+
+  /**
+   * Repo-scoped tokens of the project's machine account (principal = slug) for its repos on the provider's origin:
+   * a read token, plus a write token when `names.push` is set and a repo may be changed. Null when there is nothing to
+   * issue.
+   */
+  private async issueRepoTokens(
+    projectId: string,
+    principal: string,
+    repos: NodeRunStartMessage['run']['repos'],
+    names: { read: string; push?: string },
+  ): Promise<Record<string, string> | null> {
+    const git = this.opts.git;
+    if (!git?.capabilities.scopedTokens) return null;
     // Repos with their own credential are generic remotes (task 332): the provider has nothing to issue for them.
     const generic = new Set(
       this.opts.repos.repos
-        .list(run.project_id)
+        .list(projectId)
         .filter((r) => r.credential)
         .map((r) => r.name),
     );
-    const onProvider = payload.repos
+    const onProvider = repos
       .filter((r) => !generic.has(r.name))
       .map((r) => ({ r, url: parseUrl(r.remote) }))
-      .filter((x): x is { r: (typeof payload.repos)[number]; url: URL } => x.url !== null);
+      .filter((x): x is { r: (typeof repos)[number]; url: URL } => x.url !== null);
     const origin = onProvider[0]?.url.origin;
-    if (!origin) return;
-    const repos = onProvider
+    if (!origin) return null;
+    const access = onProvider
       .filter((x) => x.url.origin === origin)
       .map((x) => ({
         name: x.url.pathname
@@ -297,32 +346,23 @@ export class NodeRunDispatcher implements RunDispatcher {
           .replace(/\.git$/, ''),
         access: (x.r.readonly || x.r.role === 'reference' ? 'read' : 'write') as 'read' | 'write',
       }));
-    const principal = payload.project_slug;
-    try {
-      const env = await this.gitCall(principal, async () => {
-        const read = await git.issueScopedToken({ principal, repos, tokenName: GIT_READ_TOKEN, scope: 'read' });
-        this.opts.redactor?.addSecret(read.token);
-        const push = repos.some((r) => r.access === 'write')
-          ? await git.issueScopedToken({ principal, repos, tokenName: GIT_PUSH_TOKEN, scope: 'write' })
+    return this.gitCall(principal, async () => {
+      const read = await git.issueScopedToken({ principal, repos: access, tokenName: names.read, scope: 'read' });
+      this.opts.redactor?.addSecret(read.token);
+      const push =
+        names.push && access.some((r) => r.access === 'write')
+          ? await git.issueScopedToken({ principal, repos: access, tokenName: names.push, scope: 'write' })
           : undefined;
-        if (push) this.opts.redactor?.addSecret(push.token);
-        return {
-          VIBEM_GIT_USER: read.username,
-          VIBEM_GIT_TOKEN: read.token,
-          ...(push ? { VIBEM_GIT_PUSH_TOKEN: push.token } : {}),
-          VIBEM_GIT_ORIGIN: origin,
-          // The gitea MCP server's host (catalog `GITEA_HOST: ${VIBEM_GITEA_URL}`, task 292).
-          ...(git.name === 'gitea' ? { VIBEM_GITEA_URL: origin } : {}),
-        };
-      });
-      this.gitEnv.set(run.id, env);
-      this.gitPrincipal.set(run.id, principal);
-    } catch (err) {
-      this.opts.log?.('run git credentials could not be issued', {
-        run_id: run.id,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+      if (push) this.opts.redactor?.addSecret(push.token);
+      return {
+        VIBEM_GIT_USER: read.username,
+        VIBEM_GIT_TOKEN: read.token,
+        ...(push ? { VIBEM_GIT_PUSH_TOKEN: push.token } : {}),
+        VIBEM_GIT_ORIGIN: origin,
+        // The gitea MCP server's host (catalog `GITEA_HOST: ${VIBEM_GITEA_URL}`, task 292).
+        ...(git.name === 'gitea' ? { VIBEM_GITEA_URL: origin } : {}),
+      };
+    });
   }
 
   /** The run ended: forget its git credentials and revoke its tokens at the provider (best effort, task 238). */

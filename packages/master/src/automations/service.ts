@@ -312,6 +312,25 @@ export class AutomationService {
     }
   }
 
+  /** Whether a script execution still waits for its job's end (task 356: a requeued attempt must not run again). */
+  scriptPending(input: { execution_id: string }): boolean {
+    return this.deps.repos.automations.execution(input.execution_id)?.status === 'running';
+  }
+
+  /** Script executions still `running`, with their job (for the restart recovery, task 356). */
+  runningScripts(): { params: { automation_id: string; execution_id: string; project_id: string }; jobId: string }[] {
+    const out: { params: { automation_id: string; execution_id: string; project_id: string }; jobId: string }[] = [];
+    for (const rule of this.deps.repos.automations.list()) {
+      if (rule.then.kind !== 'script') continue;
+      for (const e of this.deps.repos.automations.executions(rule.id, 100)) {
+        const jobId = e.result?.job_id;
+        if (e.status !== 'running' || typeof jobId !== 'string' || !e.project_id) continue;
+        out.push({ params: { automation_id: rule.id, execution_id: e.id, project_id: e.project_id }, jobId });
+      }
+    }
+    return out;
+  }
+
   private succeeded(
     rule: Automation,
     executionId: string,

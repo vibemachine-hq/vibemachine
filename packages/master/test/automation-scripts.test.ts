@@ -5,9 +5,8 @@ import { randomBytes } from 'node:crypto';
 import type { ActivityEvent, Job, Node, NodeScriptRunMessage, ScriptRunResult } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AutomationService } from '../src/automations/index.js';
-import { AutomationScripts, scriptPrincipal, type ScriptJobParams } from '../src/automations/scripts.js';
+import { AutomationScripts, type ScriptJobParams } from '../src/automations/scripts.js';
 import type { MasterDatabase } from '../src/db/index.js';
-import { FakeGitProvider } from '../src/git/fake.js';
 import type { JobContext } from '../src/jobs/index.js';
 import { SessionSecrets } from '../src/secrets/session.js';
 import { SecretVault } from '../src/secrets/vault.js';
@@ -91,6 +90,17 @@ describe('script action (task 356)', () => {
     ]);
     const [ex] = db.repos.automations.executions(rule.id);
     expect(ex).toMatchObject({ status: 'running', result: { job_id: '01JJOB0000000000000000000A' } });
+    // What the runner and the restart recovery see (task 356).
+    expect(service.scriptPending({ execution_id: ex!.id })).toBe(true);
+    expect(service.runningScripts()).toEqual([
+      {
+        params: { automation_id: rule.id, execution_id: ex!.id, project_id: project.id },
+        jobId: '01JJOB0000000000000000000A',
+      },
+    ]);
+    service.scriptEnded(queued[0]!, '01JJOB0000000000000000000A', { ok: false, error: 'x' });
+    expect(service.scriptPending({ execution_id: ex!.id })).toBe(false);
+    expect(service.runningScripts()).toEqual([]);
   });
 
   it('a successful job finishes the execution and resolves the failure item; a failing one reports it', async () => {
@@ -143,8 +153,12 @@ describe('script action (task 356)', () => {
 
 describe('AutomationScripts runner (task 356)', () => {
   const node = (over: Partial<Node> = {}): Node => ({ id: 'N1', name: 'pi', status: 'ready', ...over }) as Node;
+  const JOB = '01JJOB0000000000000000000B';
 
-  function harness(result: ScriptRunResult | Error, nodes: Node[] = [node()], proto = 17) {
+  function harness(
+    result: ScriptRunResult | Error | 'hang',
+    opts: { nodes?: Node[]; proto?: number; pending?: boolean; signal?: AbortSignal } = {},
+  ) {
     const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     db.repos.repos.create({
       project_id: project.id,
@@ -152,30 +166,40 @@ describe('AutomationScripts runner (task 356)', () => {
       role: 'workspace',
       remote: 'http://git:3000/vibem/shop-app.git',
     });
-    const git = new FakeGitProvider();
-    void git.createRepo({ name: 'shop-app' } as never);
     const sent: { nodeId: string; script: NodeScriptRunMessage['script'] }[] = [];
     const ended: { ok: boolean; error?: string; result?: unknown }[] = [];
+    const gitCalls: string[] = [];
     let during: ReturnType<AutomationScripts['sessionTarget']> = null;
     let envDuring: Record<string, string> = {};
     const scripts: AutomationScripts = new AutomationScripts({
       repos: db.repos,
-      git,
+      git: {
+        issue: (_projectId, slug, repos, tokenName) => {
+          gitCalls.push(`issue ${slug} ${repos.map((r) => r.name).join(',')} ${tokenName}`);
+          return Promise.resolve({ VIBEM_GIT_TOKEN: 'read-token', VIBEM_GIT_ORIGIN: 'http://git:3000' });
+        },
+        revoke: (slug, tokenName) => {
+          gitCalls.push(`revoke ${slug} ${tokenName}`);
+          return Promise.resolve();
+        },
+      },
       nodes: {
-        connectedNodes: () => nodes,
-        protocolOf: () => proto,
+        connectedNodes: () => opts.nodes ?? [node()],
+        protocolOf: () => opts.proto ?? 17,
         runScript: (nodeId, script) => {
           sent.push({ nodeId, script });
           during = scripts.sessionTarget(script.id);
           envDuring = scripts.sessionEnv(script.id);
+          if (result === 'hang') return new Promise(() => undefined);
           return result instanceof Error ? Promise.reject(result) : Promise.resolve(result);
         },
       },
+      pending: () => opts.pending ?? true,
       onEnded: (_p, _id, outcome) => ended.push(outcome),
     });
     const logs: string[] = [];
     const ctx = {
-      job: { id: '01JJOB0000000000000000000B' } as Job,
+      job: { id: JOB } as Job,
       params: {
         automation_id: 'A',
         execution_id: 'E',
@@ -185,11 +209,11 @@ describe('AutomationScripts runner (task 356)', () => {
         memory_mb: 512,
       },
       attempt: 1,
-      signal: new AbortController().signal,
+      signal: opts.signal ?? new AbortController().signal,
       progress: () => undefined,
       log: (l: string) => logs.push(l),
     } as unknown as JobContext;
-    return { project, git, sent, ended, logs, ctx, scripts, during: () => during, envDuring: () => envDuring };
+    return { project, sent, ended, logs, ctx, scripts, gitCalls, during: () => during, envDuring: () => envDuring };
   }
 
   const ok: ScriptRunResult = {
@@ -200,14 +224,18 @@ describe('AutomationScripts runner (task 356)', () => {
     oom: false,
     duration_ms: 4200,
   };
+  const fresh = () => {
+    db.close();
+    db = memoryDb();
+  };
 
-  it('sends script.run with the repos and a read-only token of the script principal, logs the output', async () => {
+  it('sends script.run with the repos and its own git token, logs the output, revokes the token', async () => {
     const h = harness(ok);
     const result = await h.scripts.runner()(h.ctx);
     expect(h.sent[0]).toMatchObject({
       nodeId: 'N1',
       script: {
-        id: '01JJOB0000000000000000000B',
+        id: JOB,
         project_slug: 'shop',
         command: 'make deploy',
         branch: 'vibem/script-01jjob0000000000000000000b',
@@ -216,16 +244,14 @@ describe('AutomationScripts runner (task 356)', () => {
         repos: [expect.objectContaining({ name: 'app', remote: 'http://git:3000/vibem/shop-app.git' })],
       },
     });
-    // While it runs the node may fetch its env: git credentials only, read access.
-    expect(h.during()).toEqual({ id: '01JJOB0000000000000000000B', project_id: h.project.id, node_id: 'N1' });
-    expect(h.envDuring()).toMatchObject({ VIBEM_GIT_ORIGIN: 'http://git:3000', VIBEM_GIT_TOKEN: expect.any(String) });
-    expect(h.envDuring()).not.toHaveProperty('VIBEM_GIT_PUSH_TOKEN');
-    const principal = [...h.git.principals.entries()].find(([u]) => u.includes(scriptPrincipal('shop')));
-    expect(principal?.[1].access.get('shop-app')).toBe('read');
-    // Afterwards: no session, token revoked.
-    expect(h.scripts.sessionTarget('01JJOB0000000000000000000B')).toBeNull();
-    await new Promise((r) => setTimeout(r, 0));
-    expect(principal?.[1].tokens.size).toBe(0);
+    // While it runs the node may fetch its env (git credentials).
+    expect(h.during()).toEqual({ id: JOB, project_id: h.project.id, node_id: 'N1' });
+    expect(h.envDuring()).toEqual({ VIBEM_GIT_TOKEN: 'read-token', VIBEM_GIT_ORIGIN: 'http://git:3000' });
+    expect(h.scripts.sessionTarget(JOB)).toBeNull();
+    expect(h.gitCalls).toEqual([
+      `issue shop app vibem-script-${JOB.toLowerCase()}`,
+      `revoke shop vibem-script-${JOB.toLowerCase()}`,
+    ]);
     expect(h.logs).toEqual(expect.arrayContaining(['$ make deploy', 'built', 'deployed', 'exit 0 after 4.2 s']));
     expect(result).toMatchObject({ exit_code: 0, node_id: 'N1' });
     expect(h.ended).toEqual([{ ok: true, result: expect.objectContaining({ exit_code: 0 }) }]);
@@ -237,23 +263,66 @@ describe('AutomationScripts runner (task 356)', () => {
       'the script exited with code 2:\nstep 1\nerror: no space left',
     );
     expect(failing.ended[0]).toMatchObject({ ok: false });
-    db.close();
-    db = memoryDb();
+    fresh();
     const slow = harness({ ...ok, exit_code: null, timed_out: true, output: '' });
     await expect(slow.scripts.runner()(slow.ctx)).rejects.toThrow('the script timed out after 60 s');
-    db.close();
-    db = memoryDb();
+    fresh();
     const broken = harness(new Error('the node could not run the script'));
     await expect(broken.scripts.runner()(broken.ctx)).rejects.toThrow('the node could not run the script');
-    expect(broken.scripts.sessionTarget('01JJOB0000000000000000000B')).toBeNull();
+    expect(broken.scripts.sessionTarget(JOB)).toBeNull();
+    expect(broken.gitCalls.at(-1)).toMatch(/^revoke shop /);
+  });
+
+  it('cancel or shutdown ends a waiting script as failed once; a requeued attempt after it ended does not run', async () => {
+    const abort = new AbortController();
+    const h = harness('hang', { signal: abort.signal });
+    const running = h.scripts.runner()(h.ctx);
+    await new Promise((r) => setTimeout(r, 0));
+    abort.abort('shutdown');
+    await expect(running).rejects.toThrow('the master shut down while the script ran');
+    expect(h.ended).toEqual([{ ok: false, error: expect.stringContaining('master shut down') }]);
+    expect(h.scripts.sessionTarget(JOB)).toBeNull();
+    fresh();
+    const again = harness(ok, { pending: false });
+    expect(await again.scripts.runner()(again.ctx)).toEqual({ skipped: true });
+    expect(again.sent).toEqual([]);
+    expect(again.ended).toEqual([]);
+  });
+
+  it('recover: executions whose job a restart ended fail and their token is revoked; live jobs are left', async () => {
+    const h = harness(ok);
+    const failedJob = db.repos.jobs.create({ kind: 'automation_script', scope: 'project', created_by: 'x' });
+    db.repos.jobs.update(failedJob.id, { status: 'failed', error: 'interrupted by a master restart' });
+    const liveJob = db.repos.jobs.create({ kind: 'automation_script', scope: 'project', created_by: 'x' });
+    const params = (execution_id: string) => ({
+      automation_id: 'A',
+      execution_id,
+      project_id: h.project.id,
+      command: '',
+      timeout_s: 0,
+      memory_mb: 0,
+    });
+    h.scripts.recover([
+      { params: params('E1'), jobId: failedJob.id },
+      { params: params('E2'), jobId: liveJob.id },
+      { params: params('E3'), jobId: '01JGONE000000000000000000Z' },
+    ]);
+    expect(h.ended).toEqual([
+      { ok: false, error: 'the script did not report its end: interrupted by a master restart' },
+      { ok: false, error: 'the script did not report its end: the job is gone' },
+    ]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(h.gitCalls).toEqual([
+      `revoke shop vibem-script-${failedJob.id.toLowerCase()}`,
+      'revoke shop vibem-script-01jgone000000000000000000z',
+    ]);
   });
 
   it('needs a ready node of protocol 17', async () => {
-    const old = harness(ok, [node()], 16);
+    const old = harness(ok, { proto: 16 });
     await expect(old.scripts.runner()(old.ctx)).rejects.toThrow('no connected node can run automation scripts');
-    db.close();
-    db = memoryDb();
-    const cordoned = harness(ok, [node({ status: 'cordoned' } as never)]);
+    fresh();
+    const cordoned = harness(ok, { nodes: [node({ status: 'cordoned' } as never)] });
     expect(() => cordoned.scripts.pickNode()).toThrow('needs a ready node');
   });
 });

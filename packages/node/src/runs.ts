@@ -279,6 +279,7 @@ export class RunExecutor {
     let ws: PreparedWorkspace | undefined;
     let handle: RuntimeHandle | undefined;
     let timer: NodeJS.Timeout | undefined;
+    let ended = false;
     try {
       const secrets = await channel.requestSecrets(spec.id);
       const credentials = gitCredentials(secrets);
@@ -320,6 +321,7 @@ export class RunExecutor {
       const tail = new OutputTail(SCRIPT_OUTPUT_MAX_BYTES);
       for await (const line of handle.output()) tail.push(line);
       const exit = await handle.wait();
+      ended = true;
       return {
         exit_code: exit.exitCode,
         output: tail.text(),
@@ -330,8 +332,11 @@ export class RunExecutor {
       };
     } finally {
       if (timer) clearTimeout(timer);
+      // A failed output stream or wait must not leave the container running on a removed checkout.
+      if (handle && !ended) await handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
       this.scripts.delete(spec.id);
-      if (ws && this.opts.workspace.release) {
+      // Also after a checkout that failed half-way (session dir, SSH key dir).
+      if (this.opts.workspace.release) {
         await this.opts.workspace
           .release(spec.project_slug, spec.id, spec.repos)
           .catch((err: Error) => this.opts.log?.(`script ${spec.id}: releasing the workspace failed: ${err.message}`));

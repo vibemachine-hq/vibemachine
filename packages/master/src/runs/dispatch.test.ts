@@ -490,6 +490,37 @@ describe('NodeRunDispatcher git (task 269)', () => {
     expect(env.VIBEM_GIT_TOKEN).toEqual(expect.any(String));
     expect(env.VIBEM_GIT_PUSH_TOKEN).toBeUndefined();
   });
+
+  it('automation scripts get a read-scoped token of the same account without changing a run’s access (task 356)', async () => {
+    const git = new FakeGitProvider();
+    await git.createRepo({ name: 'alpha-workspace' } as never);
+    const ws = mdb.repos.repos.list(project.id)[0]!;
+    mdb.repos.repos.update(ws.id, { remote: git.repos.get('alpha-workspace')!.cloneUrl });
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      runs,
+      tokens,
+      events,
+      redactor,
+      git,
+    });
+    const run = mkRun();
+    await d.start(run);
+    const repos = mdb.repos.repos.list(project.id).map((r) => ({ ...r }) as never);
+    const env = (await d.scriptGitEnv(project.id, project.slug, repos, 'vibem-script-x'))!;
+    expect(env).toMatchObject({ VIBEM_GIT_TOKEN: expect.any(String), VIBEM_GIT_ORIGIN: expect.any(String) });
+    expect(env.VIBEM_GIT_PUSH_TOKEN).toBeUndefined();
+    const account = [...git.principals.values()][0]!;
+    // Same account as the run: its write access stays, the script's token is read-scoped and has its own label.
+    expect(git.principals.size).toBe(1);
+    expect(account.access.get('alpha-workspace')).toBe('write');
+    expect(account.scopes?.get('vibem-script-x')).toBe('read');
+    expect(account.tokens.has('vibem-runs-push')).toBe(true);
+    await d.revokeScriptGit(project.slug, 'vibem-script-x');
+    expect(account.tokens.has('vibem-script-x')).toBe(false);
+    expect(account.tokens.has('vibem-runs-push')).toBe(true);
+  });
 });
 
 describe('NodeRunDispatcher.onNodeSessions (task 269)', () => {
