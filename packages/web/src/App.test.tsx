@@ -8,7 +8,7 @@ import { LoginPage, SetupPage } from './auth/AuthGate.js';
 import { backoffMs, domainsOf, eventsUrl } from './lib/events.js';
 import { resolveTheme, storedTheme } from './lib/theme.js';
 import { badgeText, isActive, titleOf } from './shell/nav.js';
-import { defaultRail, remaining } from './shell/Shell.js';
+import { defaultRail, remaining, sidebarProjects } from './shell/Shell.js';
 
 const render = (path: string, client = new QueryClient()) =>
   renderToString(
@@ -74,6 +74,22 @@ describe('shell (task 60)', () => {
     expect(render('/projects/shop/board')).toContain('w-[232px]');
     expect(render('/')).toContain('w-[232px]');
     expect(render('/no/such/page')).toContain('Page not found');
+  });
+
+  it('sidebar projects: active and paused by priority, dot and meta from the running run (task 378)', () => {
+    const projects = [
+      { id: 'A', slug: 'a', name: 'Alpha', status: 'active', priority: 2 },
+      { id: 'B', slug: 'b', name: 'Beta', status: 'paused', priority: 1 },
+      { id: 'C', slug: 'c', name: 'Gamma', status: 'archived', priority: 0 },
+      { id: 'D', slug: 'd', name: 'Delta', status: 'active', priority: 3 },
+    ] as const;
+    const list = sidebarProjects([...projects], [{ project_id: 'A', status: 'running', mode: 'dev' }] as never);
+    expect(list).toEqual([
+      { slug: 'b', name: 'Beta', dot: 'yellow', meta: 'paused' },
+      { slug: 'a', name: 'Alpha', dot: 'green', meta: 'dev' },
+      { slug: 'd', name: 'Delta', dot: 'gray', meta: 'idle' },
+    ]);
+    expect(sidebarProjects([...projects], [], 1)).toHaveLength(1);
   });
 
   it('nav helpers: active section, default rail, badge text, titles', () => {

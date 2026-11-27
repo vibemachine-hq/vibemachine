@@ -20,10 +20,12 @@ import {
 } from 'lucide-react';
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
+import type { Project, Run } from '@vibem/shared';
 import { ME_KEY } from '../auth/AuthGate.js';
 import { api, errorMessage } from '../lib/api.js';
 import { useLiveState, type LiveState } from '../lib/events.js';
 import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
+import { useProjects } from '../ui/projects.js';
 import { CommandPalette } from './CommandPalette.js';
 import { Logo } from './Logo.js';
 import { NAV, PHONE_TABS, badgeText, isActive, titleOf, type NavItem } from './nav.js';
@@ -150,6 +152,7 @@ function Sidebar({
             <NavEntry item={item} rail={rail} active={isActive(item.to, pathname)} inbox={inbox} />
           </li>
         ))}
+        {rail ? null : <SidebarProjects pathname={pathname} />}
       </ul>
       <div className={`flex shrink-0 flex-col gap-0.5 border-t border-bd py-2 ${rail ? 'px-2' : 'px-2.5'}`}>
         <AboutLink rail={rail} />
@@ -171,6 +174,82 @@ function Sidebar({
         </button>
       </div>
     </nav>
+  );
+}
+
+/** Sidebar projects (DESIGN §3 Shell, task 378): at most this many, by priority. */
+const SIDEBAR_PROJECTS = 6;
+
+export interface SidebarProject {
+  slug: string;
+  name: string;
+  /** Status dot: a run is active (green), the project is paused (yellow), else idle (gray). */
+  dot: 'green' | 'yellow' | 'gray';
+  /** Mode of the active run, `paused` or `idle`. */
+  meta: string;
+}
+
+/** Active and paused projects by priority (lower first), with the mode of their active run. */
+export function sidebarProjects(
+  projects: Pick<Project, 'id' | 'slug' | 'name' | 'status' | 'priority'>[],
+  runs: Pick<Run, 'project_id' | 'status' | 'mode'>[],
+  limit = SIDEBAR_PROJECTS,
+): SidebarProject[] {
+  return projects
+    .filter((p) => p.status === 'active' || p.status === 'paused')
+    .sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name))
+    .slice(0, limit)
+    .map((p) => {
+      const run = runs.find((r) => r.project_id === p.id && (r.status === 'running' || r.status === 'starting'));
+      return {
+        slug: p.slug,
+        name: p.name,
+        dot: run ? 'green' : p.status === 'paused' ? 'yellow' : 'gray',
+        meta: run ? run.mode : p.status === 'paused' ? 'paused' : 'idle',
+      };
+    });
+}
+
+function SidebarProjects({ pathname }: { pathname: string }) {
+  const projects = useProjects();
+  const runs = useQuery({
+    queryKey: ['runs', 'sidebar'],
+    queryFn: async () => (await api.ops.listRuns({ query: { status: 'running', limit: 50 } as never })).items as Run[],
+    refetchInterval: 30_000,
+  });
+  const list = sidebarProjects(projects.data ?? [], runs.data ?? []);
+  if (list.length === 0) return null;
+  return (
+    <>
+      <li
+        className="px-2.5 pt-4 pb-1.5 text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase"
+        aria-hidden="true"
+      >
+        Projects
+      </li>
+      {list.map((p) => {
+        const to = `/projects/${encodeURIComponent(p.slug)}`;
+        const active = pathname === to || pathname.startsWith(`${to}/`);
+        return (
+          <li key={p.slug}>
+            <Link
+              to={`${to}/board`}
+              className={navClass(active, false)}
+              aria-current={active ? 'page' : undefined}
+              title={p.name}
+            >
+              <span
+                className="mx-[5px] size-2 shrink-0 rounded-full"
+                style={{ background: `var(--${p.dot})` }}
+                aria-label={p.dot === 'green' ? 'run active' : p.meta}
+              />
+              <span className="min-w-0 flex-1 truncate">{p.name}</span>
+              <span className="shrink-0 font-mono text-[11px] text-tx3">{p.meta}</span>
+            </Link>
+          </li>
+        );
+      })}
+    </>
   );
 }
 
