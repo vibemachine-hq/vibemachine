@@ -42,6 +42,7 @@ describe('MCP catalog (task 40)', () => {
       'fetch',
       'gitea',
       'playwright',
+      'vibem',
     ]);
     expect(list.body.items.every((m) => m.builtin)).toBe(true);
     const gitea = await get<McpServer>('/mcp/gitea');
