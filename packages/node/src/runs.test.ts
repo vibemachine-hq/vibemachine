@@ -1,6 +1,6 @@
 // Node run sessions (task 268): workspace → account lease → session env → container → transcript → exit report.
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
@@ -582,7 +582,7 @@ describe('RunExecutor interactive sessions (task 359)', () => {
           Promise.resolve({
             sessionId: input.sessionId,
             dir: '/w',
-            metaDir: '/m',
+            metaDir: join(tmp, 'sessions', input.sessionId, 'meta'),
             mounts: [],
             user: '1000:1000',
             repos: [],
@@ -633,6 +633,13 @@ describe('RunExecutor interactive sessions (task 359)', () => {
     expect(exitReport()).toMatchObject({ outcome: 'idle', reason: 'idle for 5 min' });
     expect(released).toEqual([]);
     await expect(ex.input(RUN, 'too late')).rejects.toThrow(/not running/);
+    // Without a node login the CLI's history lives in the kept session dir, not the container (task 404).
+    const configDir = join(tmp, 'sessions', RUN, 'claude-config');
+    expect(runtime.started[0]!.env.CLAUDE_CONFIG_DIR).toBe(configDir);
+    expect(runtime.started[0]!.mounts).toEqual(
+      expect.arrayContaining([{ source: configDir, target: configDir, readonly: false }]),
+    );
+    expect((await stat(configDir)).isDirectory()).toBe(true);
   });
 
   it('one-shot runs refuse input and end after their last answer; their session dir is released', async () => {

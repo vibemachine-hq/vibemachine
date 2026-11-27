@@ -24,7 +24,8 @@ import {
   type RuntimeHandle,
   type ScriptRunResult,
 } from '@vibem/shared';
-import { stat } from 'node:fs/promises';
+import { mkdir, stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import type { BrowserAttachment } from './browsers.js';
 import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
 import type { RunControl } from './docker/run-control.js';
@@ -685,6 +686,15 @@ export class RunExecutor {
         ...(Object.keys(pins).length ? { pins } : {}),
       });
       entry.tools = session.tools;
+      // An interactive session without a node login (vault token/API key, task 404): the CLI keeps its conversation
+      // history in its config dir, which would die with the container — give it one in the kept session dir, so a
+      // resume after idle finds it (removed with the session).
+      if (run.interactive && !session.env.CLAUDE_CONFIG_DIR && !session.env.CODEX_HOME) {
+        const dir = join(dirname(ws.metaDir), `${run.provider}-config`);
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        session.mounts.push({ source: dir, target: dir, readonly: false });
+        session.env[run.provider === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'] = dir;
+      }
       // The project's open browser session (task 358): the run's Playwright MCP attaches to it over CDP.
       browser = await this.opts.browsers?.attach(run.project_id).catch((err: Error) => {
         this.opts.log?.(`run ${run.id}: the browser session cannot be attached: ${err.message}`);

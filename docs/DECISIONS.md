@@ -908,5 +908,5 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `resume_session` and `transcript_after`, so one chat stays one run with one transcript and branch. A new protocol
   field (`run.start.transcript_after`, protocol 17) lets the node continue transcript numbering, because its spool
   forgot the run at the idle exit and the master stores each seq once. Starting chats/controllers from the API comes
-  with tasks 76/80; `RunService.start(…, {interactive})` is the entry point. Vault-backed Claude accounts lose the
-  session history with the container (task 404).
+  with tasks 76/80; `RunService.start(…, {interactive})` is the entry point. Vault-backed accounts keep the CLI
+  history in a per-session config dir inside the kept session dir (task 404).

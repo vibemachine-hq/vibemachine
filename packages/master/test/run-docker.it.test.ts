@@ -480,98 +480,112 @@ describe.skipIf(!enabled)('run MCP servers reach the provider CLI in real Docker
 });
 
 describe.skipIf(!enabled)('an interactive chat in real Docker with the mock Claude CLI (tasks 359, 360)', () => {
-  it('answers two messages, goes idle keeping its worktree, and resumes there', { timeout: 300_000 }, async () => {
-    const dataDir = new NodeDataDir(join(tmp, 'chat-node'), { homes: [join(tmp, 'home')] });
-    await dataDir.init();
-    const scenario = JSON.stringify({
-      turns: [
-        { steps: [{ shell: 'echo one > turn1.txt' }, 'answer one'] },
-        { steps: ['answer two'] },
-        { steps: [{ shell: 'test -f turn1.txt && echo kept > turn3.txt' }, 'answer three'] },
-      ],
-    });
-    const kit = join(import.meta.dirname, '..', '..', 'agent-adapters', 'testkit', 'install.mjs');
-    const toolDir = join(dataDir.path('tools'), 'claude', 'mock');
-    await mkdir(toolDir, { recursive: true });
-    execFileSync('node', [kit, toolDir, 'claude', '--scenario', scenario]);
-    await symlink('mock', join(dataDir.path('tools'), 'claude', 'current'));
-    const t = await stack({
-      dataDir,
-      mode: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 5 },
-      nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '4000' },
-    });
-    // A node-login account: Claude (and the mock) keep the session history in its persistent config dir; vault-backed
-    // accounts lose it with the container (task 404).
-    await mkdir(join(dataDir.path('accounts'), 'claude-mock', 'claude'), { recursive: true });
-    await writeFile(join(dataDir.path('accounts'), 'claude-mock', 'claude', '.credentials.json'), '{}');
-    const acc = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-mock', kind: 'subscription' });
-    t.db.repos.accounts.update(acc.id, { nodes: [t.node.id] });
-    const project = t.db.repos.projects.getBySlug('demo')!;
-    const run = await t.app.runs!.start(project, {}, 'owner', { interactive: { mode: 'chat', message: 'first' } });
-    cleanups.push(() => {
-      const ids = execFileSync('docker', ['ps', '-aq', '--filter', `label=vibem.run=${run.id}`], { encoding: 'utf8' })
-        .split('\n')
-        .filter(Boolean);
-      if (ids.length) execFileSync('docker', ['rm', '-f', ...ids]);
-    });
-    const answers = () =>
-      t.app
-        .transcripts!.read(run.id, { limit: 1000 })
-        .items.flatMap((i) => (i as { events: { kind: string; summary?: string }[] }).events)
-        .filter((e) => e.kind === 'result')
-        .map((e) => e.summary ?? '');
-    const say = async (text: string) => {
-      const res = await fetch(`${t.url}/api/v1/runs/${run.id}/input`, {
+  it.each(['node-login', 'vault'] as const)(
+    '%s account: answers two messages, goes idle keeping its worktree, and resumes there',
+    { timeout: 300_000 },
+    async (kind) => {
+      const dataDir = new NodeDataDir(join(tmp, `chat-node-${kind}`), { homes: [join(tmp, 'home')] });
+      await dataDir.init();
+      const scenario = JSON.stringify({
+        turns: [
+          { steps: [{ shell: 'echo one > turn1.txt' }, 'answer one'] },
+          { steps: ['answer two'] },
+          { steps: [{ shell: 'test -f turn1.txt && echo kept > turn3.txt' }, 'answer three'] },
+        ],
+      });
+      const kit = join(import.meta.dirname, '..', '..', 'agent-adapters', 'testkit', 'install.mjs');
+      const toolDir = join(dataDir.path('tools'), 'claude', 'mock');
+      await mkdir(toolDir, { recursive: true });
+      execFileSync('node', [kit, toolDir, 'claude', '--scenario', scenario]);
+      await symlink('mock', join(dataDir.path('tools'), 'claude', 'current'));
+      const t = await stack({
+        dataDir,
+        mode: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 5 },
+        nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '4000' },
+      });
+      // Claude (and the mock) keep the session history in their config dir: a node login's is persistent, a vault
+      // account gets one in the kept session dir for interactive sessions (task 404).
+      if (kind === 'node-login') {
+        await mkdir(join(dataDir.path('accounts'), 'claude-mock', 'claude'), { recursive: true });
+        await writeFile(join(dataDir.path('accounts'), 'claude-mock', 'claude', '.credentials.json'), '{}');
+        const acc = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-mock', kind: 'subscription' });
+        t.db.repos.accounts.update(acc.id, { nodes: [t.node.id] });
+      } else {
+        await t.putSecret('CLAUDE_SETUP_TOKEN', 'sk-ant-oat01-mock-not-real');
+        t.db.repos.accounts.create({
+          provider: 'claude',
+          name: 'claude-vault',
+          kind: 'subscription',
+          secret: 'CLAUDE_SETUP_TOKEN',
+        });
+      }
+      const project = t.db.repos.projects.getBySlug('demo')!;
+      const run = await t.app.runs!.start(project, {}, 'owner', { interactive: { mode: 'chat', message: 'first' } });
+      cleanups.push(() => {
+        const ids = execFileSync('docker', ['ps', '-aq', '--filter', `label=vibem.run=${run.id}`], { encoding: 'utf8' })
+          .split('\n')
+          .filter(Boolean);
+        if (ids.length) execFileSync('docker', ['rm', '-f', ...ids]);
+      });
+      const answers = () =>
+        t.app
+          .transcripts!.read(run.id, { limit: 1000 })
+          .items.flatMap((i) => (i as { events: { kind: string; summary?: string }[] }).events)
+          .filter((e) => e.kind === 'result')
+          .map((e) => e.summary ?? '');
+      const say = async (text: string) => {
+        const res = await fetch(`${t.url}/api/v1/runs/${run.id}/input`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${t.owner}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ text }),
+        });
+        const body = (await res.json()) as { status: string };
+        expect(res.status, JSON.stringify(body)).toBe(200);
+        return body;
+      };
+      await until(() => answers().length === 1, 120_000).catch((e: Error) => {
+        const r = t.db.repos.runs.get(run.id)!;
+        const raw = t.app
+          .transcripts!.read(run.id, { limit: 50, format: 'raw' })
+          .items.map((i) => (i as { line: string }).line);
+        throw new Error(`${e.message}: ${r.status} ${r.reason} ${JSON.stringify(raw).slice(0, 1500)}`);
+      });
+      await say('second');
+      await until(() => answers().length === 2, 60_000);
+      await until(() => t.db.repos.runs.get(run.id)!.status === 'idle', 60_000);
+      const session = t.db.repos.runs.get(run.id)!.session_ref;
+      expect(session).toBeTruthy();
+      expect((await say('third')).status).toBe('starting');
+      await until(() => answers().length === 3, 120_000).catch((e: Error) => {
+        const r = t.db.repos.runs.get(run.id)!;
+        const raw = t.app
+          .transcripts!.read(run.id, { limit: 100, format: 'raw' })
+          .items.map((i) => (i as { line: string }).line);
+        throw new Error(`${e.message}: ${r.status} ${r.reason} ${JSON.stringify(raw.slice(-8)).slice(0, 2500)}`);
+      });
+      expect(answers()).toEqual([
+        expect.stringContaining('answer one'),
+        expect.stringContaining('answer two'),
+        expect.stringContaining('answer three'),
+      ]);
+      // Same provider session, and the third turn saw the first turn's file: the worktree was kept while idle.
+      expect(t.db.repos.runs.get(run.id)!.session_ref).toBe(session);
+      const shell = t.app
+        .transcripts!.read(run.id, { limit: 1000, format: 'raw' })
+        .items.map((i) => (i as { line: string }).line)
+        .join('\n');
+      expect(shell).not.toMatch(/No conversation found/);
+      const kept = execFileSync('sh', ['-c', `cat ${tmp}/workspaces-*/demo/sessions/${run.id}/ws/turn3.txt`], {
+        encoding: 'utf8',
+      }).trim();
+      expect(kept).toBe('kept');
+      await until(() => t.db.repos.runs.get(run.id)!.status === 'idle', 60_000);
+      const stop = await fetch(`${t.url}/api/v1/runs/${run.id}/stop`, {
         method: 'POST',
         headers: { authorization: `Bearer ${t.owner}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ text }),
+        body: '{}',
       });
-      const body = (await res.json()) as { status: string };
-      expect(res.status, JSON.stringify(body)).toBe(200);
-      return body;
-    };
-    await until(() => answers().length === 1, 120_000).catch((e: Error) => {
-      const r = t.db.repos.runs.get(run.id)!;
-      const raw = t.app
-        .transcripts!.read(run.id, { limit: 50, format: 'raw' })
-        .items.map((i) => (i as { line: string }).line);
-      throw new Error(`${e.message}: ${r.status} ${r.reason} ${JSON.stringify(raw).slice(0, 1500)}`);
-    });
-    await say('second');
-    await until(() => answers().length === 2, 60_000);
-    await until(() => t.db.repos.runs.get(run.id)!.status === 'idle', 60_000);
-    const session = t.db.repos.runs.get(run.id)!.session_ref;
-    expect(session).toBeTruthy();
-    expect((await say('third')).status).toBe('starting');
-    await until(() => answers().length === 3, 120_000).catch((e: Error) => {
-      const r = t.db.repos.runs.get(run.id)!;
-      const raw = t.app
-        .transcripts!.read(run.id, { limit: 100, format: 'raw' })
-        .items.map((i) => (i as { line: string }).line);
-      throw new Error(`${e.message}: ${r.status} ${r.reason} ${JSON.stringify(raw.slice(-8)).slice(0, 2500)}`);
-    });
-    expect(answers()).toEqual([
-      expect.stringContaining('answer one'),
-      expect.stringContaining('answer two'),
-      expect.stringContaining('answer three'),
-    ]);
-    // Same provider session, and the third turn saw the first turn's file: the worktree was kept while idle.
-    expect(t.db.repos.runs.get(run.id)!.session_ref).toBe(session);
-    const shell = t.app
-      .transcripts!.read(run.id, { limit: 1000, format: 'raw' })
-      .items.map((i) => (i as { line: string }).line)
-      .join('\n');
-    expect(shell).not.toMatch(/No conversation found/);
-    const kept = execFileSync('sh', ['-c', `cat ${tmp}/workspaces-*/demo/sessions/${run.id}/ws/turn3.txt`], {
-      encoding: 'utf8',
-    }).trim();
-    expect(kept).toBe('kept');
-    await until(() => t.db.repos.runs.get(run.id)!.status === 'idle', 60_000);
-    const stop = await fetch(`${t.url}/api/v1/runs/${run.id}/stop`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${t.owner}`, 'content-type': 'application/json' },
-      body: '{}',
-    });
-    expect(((await stop.json()) as { status: string }).status).toBe('stopped');
-  });
+      expect(((await stop.json()) as { status: string }).status).toBe('stopped');
+    },
+  );
 });

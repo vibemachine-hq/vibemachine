@@ -679,6 +679,9 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   provider session id from the transcript, the message as prompt, the transcript continuing after its last seq).
   A node process restart leaves such sessions `idle` instead of `lost` when their provider session id is known.
   Stopping an idle run ends it `stopped`. Codex sessions take no live input (their messages resume per message).
+  The CLI keeps the conversation in its config dir: a node login's is persistent; for vault tokens/API keys an
+  interactive session gets `CLAUDE_CONFIG_DIR`/`CODEX_HOME` in its kept session dir (`sessions/<id>/<provider>-config`,
+  removed with the session), so a resume finds the history (task 404).
 - **Runs group**: read-only transcripts under each project (live stream for running ones).
 - **Manual chats**: free sessions in the project (claude or codex), on a `vibem/chat-<id>` branch if a run is active.
 - Chat UI renders normalised transcripts: messages, tool calls (collapsible), diffs, todo lists, images, usage.
