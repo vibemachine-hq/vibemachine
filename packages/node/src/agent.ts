@@ -668,6 +668,12 @@ export class NodeAgent {
     this.flush(runId);
   }
 
+  /** A resumed run continues its transcript after the seq the master already stores (task 360). */
+  async continueTranscript(runId: string, seq: number): Promise<void> {
+    await this.requireSpool().continueFrom(runId, seq);
+    if (seq > (this.sent.get(runId) ?? 0)) this.sent.set(runId, seq);
+  }
+
   /** The run produced its last line; the spool forgets it once the master acknowledged everything. */
   async closeRun(runId: string): Promise<void> {
     await this.requireSpool().close(runId);

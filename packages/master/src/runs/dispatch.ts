@@ -1,4 +1,5 @@
 import {
+  INTERACTIVE_IDLE_MINUTES,
   MCP_COMMAND_TOOLS,
   resolveConfig,
   type ConfigOverrides,
@@ -43,8 +44,10 @@ export interface NodeRunDispatcherOptions {
   ) => { task: Task | null; answers: InboxItem[] };
   /** Post-run merge into `merge_to` (task 52); without it run branches stay unmerged. */
   merges?: Pick<MergeService, 'afterRun'>;
-  nodes: Pick<NodeService, 'startRun' | 'stopRun'> & Partial<Pick<NodeService, 'runControl' | 'runSteer'>>;
-  runs: Pick<RunService, 'end'>;
+  nodes: Pick<NodeService, 'startRun' | 'stopRun'> & Partial<Pick<NodeService, 'runControl' | 'runSteer' | 'runInput'>>;
+  /** The highest transcript seq stored for a run (a resumed session continues after it; task 360). */
+  transcriptSeq?: (runId: string) => number;
+  runs: Pick<RunService, 'end'> & Partial<Pick<RunService, 'idle'>>;
   tokens: Pick<TokenService, 'create' | 'revokeRunTokens'>;
   events?: EventBus;
   /** Run tokens handed to sessions are redacted from logs and transcripts. */
@@ -56,6 +59,9 @@ export interface NodeRunDispatcherOptions {
   log?: (msg: string, data?: Record<string, unknown>) => void;
   now?: () => number;
 }
+
+/** Run modes that are long-lived interactive sessions (task 360). */
+export const INTERACTIVE_MODES: ReadonlySet<string> = new Set(['controller', 'chat']);
 
 /** Token labels of a project's machine account for runs (task 238): read-only for the container, push for the node. */
 const GIT_READ_TOKEN = 'vibem-runs';
@@ -79,9 +85,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     this.now = opts.now ?? Date.now;
   }
 
-  async start(run: Run): Promise<void> {
+  async start(run: Run, opts: { message?: string } = {}): Promise<void> {
     if (!run.node_id) throw new Error('the run has no node');
     const { payload, context } = this.payload(run);
+    // An interactive session's first user message follows the assembled context (task 360).
+    if (opts.message) payload.prompt = `${payload.prompt.trimEnd()}\n\n${opts.message}\n`;
     // The prompt as sent, with the run's own id masked so runs of one prompt share the hash (SPEC §17.7);
     // prompt-builder blocks and options join with task 142.
     const promptHash = stampHash(payload.prompt.replaceAll(run.id, '{run}'));
@@ -108,6 +116,31 @@ export class NodeRunDispatcher implements RunDispatcher {
   async stop(run: Run, reason: string, kill = false): Promise<boolean> {
     if (!run.node_id) return false;
     return this.opts.nodes.stopRun(run.node_id, run.id, reason, kill).catch(() => false);
+  }
+
+  /** A user message into the run's running interactive session (task 360). */
+  input(run: Run, text: string): Promise<void> {
+    if (!run.node_id) throw HttpError.conflict(`run ${run.id} has no node`);
+    if (!this.opts.nodes.runInput) throw new HttpError(503, 'unavailable', 'this master cannot reach sessions');
+    return this.opts.nodes.runInput(run.node_id, run.id, text);
+  }
+
+  /**
+   * Resumes an idle interactive run on its node (task 360): `run.start` with the provider session id, the message as
+   * the prompt and the transcript seq to continue after; the node reuses the kept session dir and branch.
+   */
+  async resume(run: Run, text: string): Promise<void> {
+    if (!run.node_id) throw HttpError.conflict(`run ${run.id} has no node`);
+    if (!run.session_ref) throw HttpError.conflict(`run ${run.id} has no provider session to resume`);
+    const { payload } = this.payload(run);
+    payload.prompt = text;
+    payload.resume_session = run.session_ref;
+    delete payload.context;
+    const after = this.opts.transcriptSeq?.(run.id) ?? 0;
+    if (after > 0) payload.transcript_after = after;
+    await this.issueGitCredentials(run, payload);
+    await this.opts.knownHosts?.ensure(payload.repos.map((r) => r.remote)).catch(() => undefined);
+    await this.opts.nodes.startRun(run.node_id, payload);
   }
 
   /** A steer message on the run's node (task 316). */
@@ -186,12 +219,15 @@ export class NodeRunDispatcher implements RunDispatcher {
       });
     }
     const why = msg.git_errors?.length ? `${reason || msg.outcome}; git: ${msg.git_errors.join('; ')}` : reason;
-    // `idle` (interactive sessions, task 359) is resumable; until the master knows that status (task 360) it ends the
-    // run like a stop — the master never starts interactive sessions yet.
-    const status = msg.outcome === 'idle' ? 'stopped' : msg.outcome;
-    const ended = this.opts.runs.end(run, status, why || msg.outcome, `node:${nodeId}`);
     this.opts.tokens.revokeRunTokens(run.id);
     this.endGit(run.id);
+    // An interactive session let go after its idle time (task 360): resumable, not ended (no merge yet).
+    if (msg.outcome === 'idle' && this.opts.runs.idle) {
+      this.opts.runs.idle(run, why || 'idle', `node:${nodeId}`);
+      return;
+    }
+    const status = msg.outcome === 'idle' ? 'stopped' : msg.outcome;
+    const ended = this.opts.runs.end(run, status, why || msg.outcome, `node:${nodeId}`);
     // Merge what the node pushed into merge_to (task 52); conflicts become merge tasks.
     if (this.opts.merges && msg.branches && Object.keys(msg.branches).length > 0) {
       void this.opts.merges.afterRun(ended).catch((err: unknown) =>
@@ -240,9 +276,14 @@ export class NodeRunDispatcher implements RunDispatcher {
     for (const status of ['starting', 'running'] as const) {
       for (const run of this.opts.repos.runs.list({ node_id: nodeId, status }) as Run[]) {
         if (live.has(run.id)) continue;
-        this.opts.runs.end(run, 'lost', 'the node restarted; the session is gone', 'system');
         this.opts.tokens.revokeRunTokens(run.id);
         this.endGit(run.id);
+        // An interactive session with a provider session id resumes on the next message (task 360).
+        if (INTERACTIVE_MODES.has(run.mode) && run.session_ref && this.opts.runs.idle) {
+          this.opts.runs.idle(run, 'the node restarted; the next message resumes the session', 'system');
+          continue;
+        }
+        this.opts.runs.end(run, 'lost', 'the node restarted; the session is gone', 'system');
       }
     }
   }
@@ -437,6 +478,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       prompt: context.prompt,
       ...(worktreeContext ? { context: worktreeContext } : {}),
       resume_session: null,
+      // Controller and chat sessions stay open across messages and go idle after a quiet spell (tasks 359, 360).
+      ...(INTERACTIVE_MODES.has(run.mode) ? { interactive: { idle_minutes: INTERACTIVE_IDLE_MINUTES } } : {}),
       branch,
       max_run_minutes: config.modes[mode].max_run_minutes,
       // Docker limits of the run (task 212); runs from before carry none and use the current config.

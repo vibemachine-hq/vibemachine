@@ -87,6 +87,8 @@ export interface RunChannel {
   runEvent(runId: string, line: string, events: readonly AgentEvent[]): Promise<void>;
   closeRun(runId: string): Promise<void>;
   reportRun(msg: NodeRunStatusMessage | NodeRunExitMessage): void;
+  /** A resumed run continues its transcript after `seq` (task 360). */
+  continueTranscript?(runId: string, seq: number): Promise<void>;
 }
 
 export interface RunExecutorOptions {
@@ -569,6 +571,8 @@ export class RunExecutor {
     let contextSections: WorktreeContextSection[] | undefined;
     let browser: BrowserAttachment | null | undefined;
     try {
+      // A resumed interactive run (task 360): its transcript continues after what the master stores.
+      if (run.transcript_after) await channel.continueTranscript?.(run.id, run.transcript_after);
       // The session env first: it carries the run's git credentials for cloning (task 269).
       const secrets = await channel.requestSecrets(run.id);
       credentials = gitCredentials(secrets);

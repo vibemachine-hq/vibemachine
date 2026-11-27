@@ -132,4 +132,20 @@ describe('session secrets in the spool (task 214)', () => {
     await spool.append(runId, secret, []);
     expect(await readFile(join(dir, `${runId}.jsonl`), 'utf8')).toContain(secret);
   });
+
+  it('a resumed run continues after the seq the master stores and is open again (task 360)', async () => {
+    const spool = new TranscriptSpool(dir);
+    await spool.append(RUN, 'one', []);
+    await spool.ack(RUN, 1);
+    await spool.close(RUN);
+    expect(await readdir(dir)).toEqual([]);
+    await spool.continueFrom(RUN, 7);
+    const entry = await spool.append(RUN, 'resumed', []);
+    expect(entry.seq).toBe(8);
+    expect(spool.pendingRuns()).toEqual([{ runId: RUN, entries: [entry] }]);
+    // After a node restart the spool reads the continued numbering back.
+    const again = new TranscriptSpool(dir);
+    await again.load();
+    expect(again.lastSeq(RUN)).toBe(8);
+  });
 });

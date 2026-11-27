@@ -138,6 +138,20 @@ export class TranscriptSpool {
       .map(([runId, r]) => ({ runId, entries: [...r.pending] }));
   }
 
+  /**
+   * A resumed interactive run (task 360): the master already stores its transcript up to `seq`, so numbering continues
+   * after it (the spool forgot the run when its previous session ended) and the run is open again.
+   */
+  async continueFrom(runId: string, seq: number): Promise<void> {
+    await this.load();
+    const run = this.run(runId);
+    run.closed = false;
+    run.last = Math.max(run.last, seq);
+    run.acked = Math.max(run.acked, Math.min(seq, run.last));
+    run.pending = run.pending.filter((e) => e.seq > run.acked);
+    await this.enqueue(runId, () => rm(join(this.dir, `${runId}.closed`), { force: true }));
+  }
+
   /** Last seq assigned for a run (0 = none). */
   lastSeq(runId: string): number {
     return this.runs.get(runId)?.last ?? 0;

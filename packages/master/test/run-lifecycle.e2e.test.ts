@@ -44,6 +44,7 @@ async function setup(
     imageInfo?: Parameters<typeof startLocalNode>[0]['imageInfo'];
     toolInstaller?: Parameters<typeof startLocalNode>[0]['toolInstaller'];
     toolRegistry?: Parameters<typeof startLocalNode>[0]['toolRegistry'];
+    nodeEnv?: Record<string, string>;
   } = {},
 ) {
   const tmp = await mkdtemp(join(tmpdir(), 'vibem-run-e2e-'));
@@ -72,7 +73,7 @@ async function setup(
     url,
     name: 'pi',
     dataDir,
-    env: {},
+    env: opts.nodeEnv ?? {},
     spoolDir: join(tmp, 'spool'),
     runtime,
     workspace: {
@@ -501,4 +502,72 @@ describe('account device login on a node (task 281)', () => {
     await until(() => t.db.repos.events.list({ limit: 50 }).some((e) => e.type === 'account.login_failed'));
     expect(t.db.repos.accounts.get(t.account.id)!.node_states[t.node.id]?.state).toBe('ok');
   });
+});
+
+describe('interactive sessions (task 360)', () => {
+  const init = (sid: string) => JSON.stringify({ type: 'system', subtype: 'init', session_id: sid });
+  const result = (text: string) =>
+    JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: 'S1' });
+  const echo = (line: string) => [
+    result(`echo ${(JSON.parse(line) as { message: { content: string } }).message.content}`),
+  ];
+
+  it('a chat answers messages, goes idle, and the next message resumes it in the same run', async () => {
+    const t = await setup({ nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '400' } });
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: { modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } },
+    } as never);
+    const claude = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' });
+    t.db.repos.accounts.update(claude.id, { nodes: [t.node.id] });
+    await until(() => t.agent.state === 'connected');
+    t.runtime.script({ hang: true, output: [init('S1'), result('hello')], echo });
+    const project = t.db.repos.projects.get(t.project.id)!;
+    const run = await t.app.runs!.start(project, {}, 'owner', { interactive: { mode: 'chat', message: 'hi there' } });
+    expect(run).toMatchObject({ mode: 'chat', provider: 'claude' });
+    const results = () =>
+      t.app
+        .transcripts!.read(run.id, { limit: 1000 })
+        .items.flatMap((i) => (i as { events: { kind: string }[] }).events)
+        .filter((e) => e.kind === 'result').length;
+    await until(() => t.db.repos.runs.get(run.id)!.session_ref === 'S1' && results() === 1).catch((e: Error) => {
+      const r = t.db.repos.runs.get(run.id)!;
+      throw new Error(
+        `${e.message}: ${r.status} ${r.reason} ${r.session_ref} results=${results()} started=${t.runtime.started.length}`,
+      );
+    });
+    const first = t.runtime.started[0]!;
+    // The session was started interactive with the first message after the assembled context.
+    expect(first.stdinOpen).toBe(true);
+    expect(first.stdin ?? '').toContain('hi there');
+
+    const sent = await t.call('POST', `/runs/${run.id}/input`, { text: 'second question' });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    await until(() => results() === 2);
+
+    // No input for the idle time: the node lets the session go; the run is idle (not ended), tokens revoked.
+    await until(() => t.db.repos.runs.get(run.id)!.status === 'idle');
+    expect(t.db.repos.runs.get(run.id)!.ended_at).toBeNull();
+    expect(t.db.repos.apiTokens.list({ scope: `run:${run.id}` })).toHaveLength(0);
+    const seqBefore = t.app.transcripts!.lastSeq(run.id);
+
+    // The next message resumes it on its node with the provider session; the transcript continues.
+    t.runtime.script({ hang: true, output: [init('S1'), result('welcome back')], echo });
+    const resumed = await t.call('POST', `/runs/${run.id}/input`, { text: 'third, after a pause' });
+    expect(resumed.status, JSON.stringify(resumed.body)).toBe(200);
+    expect(resumed.body.status).toBe('starting');
+    await until(() => t.runtime.started.length === 2);
+    const second = t.runtime.started[1]!;
+    expect(second.argv).toEqual(expect.arrayContaining(['--resume', 'S1']));
+    expect(second.stdin ?? '').toContain('third, after a pause');
+    await until(() => results() === 3);
+    expect(t.app.transcripts!.lastSeq(run.id)).toBeGreaterThan(seqBefore);
+    expect(t.db.repos.runs.get(run.id)!.status).toBe('running');
+
+    // Other modes and states are refused; stopping an idle session ends it.
+    await until(() => t.db.repos.runs.get(run.id)!.status === 'idle');
+    expect((await t.call('POST', `/runs/${run.id}/stop`)).body.status).toBe('stopped');
+    expect((await t.call('POST', `/runs/${run.id}/input`, { text: 'x' })).status).toBe(409);
+    const types = t.db.repos.events.list({ order: 'asc' }).map((e) => e.type);
+    expect(types).toEqual(expect.arrayContaining(['run.idle', 'run.input', 'run.ended']));
+  }, 30_000);
 });

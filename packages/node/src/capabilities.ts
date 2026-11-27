@@ -162,6 +162,10 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     locks: new AccountLocks(input.dataDir.path('locks')),
     adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
     image: input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE,
+    // Test knob (task 360 e2e): interactive sessions go idle after this many ms instead of their idle_minutes.
+    ...(Number(input.env.VIBEM_INTERACTIVE_IDLE_MS) > 0
+      ? { interactiveIdleMs: Number(input.env.VIBEM_INTERACTIVE_IDLE_MS) }
+      : {}),
     masterUrl: input.env.VIBEM_RUN_MASTER_URL?.trim() || input.masterUrl || 'http://127.0.0.1:3100',
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
     imageInfo: input.imageInfo ?? engineImageInfo(engine(15_000)),

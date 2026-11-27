@@ -124,6 +124,11 @@ export class TranscriptService {
     return last;
   }
 
+  /** The highest stored seq of a run (0 = none). */
+  lastSeq(runId: string): number {
+    return this.opts.store.lastSeq(runId);
+  }
+
   /** Compresses the transcript of a finished run. */
   finalize(runId: string): void {
     this.activities.delete(runId);

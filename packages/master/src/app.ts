@@ -219,6 +219,8 @@ declare module 'fastify' {
     transcripts: TranscriptService | undefined;
     /** Scheduler (SPEC §7, task 48); undefined unless enabled (`scheduler` dep) with a database and nodes. */
     scheduler: Scheduler | undefined;
+    /** Runs (start, stop, interactive sessions; task 360); undefined without a database. */
+    runs: RunService | undefined;
   }
 }
 
@@ -783,6 +785,8 @@ export async function buildApp({
           redactor,
           now,
           git: gitProvider,
+          // A resumed interactive session continues its transcript (task 360).
+          ...(transcriptService ? { transcriptSeq: (runId: string) => transcriptService.lastSeq(runId) } : {}),
           log: (msg, data) => app.log.warn(data ?? {}, msg),
           ...(bus ? { events: bus } : {}),
           ...(knownHosts ? { knownHosts } : {}),
@@ -848,6 +852,7 @@ export async function buildApp({
     app.addHook('preClose', async () => sched.stop());
   }
   app.decorate('scheduler', scheduler);
+  app.decorate('runs', runService);
   if (nodeService && mcpService) mcpService.nodes = nodeService;
   // MCP installs on nodes run as jobs (task 257).
   if (jobs && mcpService) jobs.register(MCP_INSTALL_JOB, mcpInstallRunner(mcpService));

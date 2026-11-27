@@ -171,6 +171,8 @@ export const INVENTORY_REQUEST_PROTOCOL = 10;
 export const PACKAGES_PROTOCOL = 11;
 /** First protocol with `run.control` and `run.stop.kill` (task 184). */
 export const RUN_CONTROL_PROTOCOL = 12;
+/** First protocol with interactive sessions: `run.start.interactive`, `run.input` (task 359). */
+export const INTERACTIVE_PROTOCOL = 16;
 /** The file browser (task 167). */
 export const FILES_PROTOCOL = 13;
 /** `git.merge` (task 333): node-side merges of generic remotes. */
@@ -645,6 +647,22 @@ export class NodeService {
       'steer',
       RUN_START_TIMEOUT_MS,
       (request_id) => ({ type: 'run.steer', request_id, run_id: runId, text, by }),
+    );
+    if (!res.ok) {
+      throw HttpError.conflict(res.error?.message ?? 'the node could not deliver the message', {
+        reason: res.error?.code === 'unsupported' ? 'node_unsupported' : (res.error?.code ?? 'failed'),
+      });
+    }
+  }
+
+  /** `run.input` (protocol 16, task 359): a user message into the run's interactive session. */
+  async runInput(nodeId: string, runId: string, text: string): Promise<void> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      INTERACTIVE_PROTOCOL,
+      'interactive sessions',
+      RUN_START_TIMEOUT_MS,
+      (request_id) => ({ type: 'run.input', request_id, run_id: runId, text }),
     );
     if (!res.ok) {
       throw HttpError.conflict(res.error?.message ?? 'the node could not deliver the message', {

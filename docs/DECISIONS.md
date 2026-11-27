@@ -901,3 +901,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   rather than connecting the browser container to the run's internal network (no network changes to undo at run
   end). Chromium's DevTools refuses non-IP Host headers, so the session's forwarder presents a placeholder Host and
   rewrites the URLs in `/json` answers to the name the run used.
+- **2026-11-27 — Interactive sessions go `idle`, not ended; a resume reuses the run (task 360).** Controller and chat
+  runs are started interactive (idle after 30 min, a constant for now). An idle exit — or a node process restart
+  when the provider session id is known — sets the new non-terminal status `idle` (run tokens revoked, no merge, the
+  node keeps the session dir) instead of ending the run; `POST /runs/:id/input` resumes it on the same node with
+  `resume_session` and `transcript_after`, so one chat stays one run with one transcript and branch. A new protocol
+  field (`run.start.transcript_after`, protocol 17) lets the node continue transcript numbering, because its spool
+  forgot the run at the idle exit and the master stores each seq once. Starting chats/controllers from the API comes
+  with tasks 76/80; `RunService.start(…, {interactive})` is the entry point. Vault-backed Claude accounts lose the
+  session history with the container (task 404).

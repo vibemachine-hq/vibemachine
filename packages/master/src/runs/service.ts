@@ -45,8 +45,15 @@ export const ENDED_RUN_STATUSES: ReadonlySet<Run['status']> = new Set([
  * `queued` with their node and account assigned.
  */
 export interface RunDispatcher {
-  /** Sends the run to its node; a rejection marks the run `failed` with the message as reason. */
-  start(run: Run): Promise<void>;
+  /**
+   * Sends the run to its node; a rejection marks the run `failed` with the message as reason. `message`: the first
+   * user message of an interactive session (task 360).
+   */
+  start(run: Run, opts?: { message?: string }): Promise<void>;
+  /** A user message into a running interactive session (task 360). */
+  input?(run: Run, text: string): Promise<void>;
+  /** Resumes an idle interactive session with a user message (task 360). */
+  resume?(run: Run, text: string): Promise<void>;
   /** Asks the node to stop the run's session; the node reports the exit. False = the node is not reachable. */
   stop(run: Run, reason: string, kill?: boolean): Promise<boolean>;
   /** Manual control on the run's node (task 184); the node's new control state. */
@@ -175,9 +182,16 @@ export class RunService {
     opts: {
       /** Scheduler starts respect each node's `capacity.max_runs` (SPEC §7); manual starts do not (task 48). */
       nodeCaps?: boolean;
+      /**
+       * An interactive controller/chat session (task 360) instead of a work run: dev config (model, resources,
+       * network), no task, and the first user message after the assembled context.
+       */
+      interactive?: { mode: 'controller' | 'chat'; message?: string };
     } = {},
   ): Promise<Run> {
     const nodeCaps = opts.nodeCaps === true;
+    const interactive = opts.interactive;
+    if (interactive) body = { ...(body.node ? { node: body.node } : {}), mode: 'dev' };
     if (project.status !== 'active') {
       throw HttpError.conflict(`project ${project.slug} is ${project.status}; resume it before starting runs`);
     }
@@ -238,10 +252,11 @@ export class RunService {
     const asRoot =
       config.run_as[mode] === 'root' &&
       !config.prompt_builder[mode].forbid.some((f) => f === 'sudo' || f === 'system_packages');
+    const runMode: Run['mode'] = interactive?.mode ?? mode;
     const run = this.atomic(() => {
       const created = this.opts.repos.runs.create({
         project_id: project.id,
-        mode,
+        mode: runMode,
         node_id: node.id,
         account_id: account?.id ?? null,
         provider: profile.provider,
@@ -267,7 +282,7 @@ export class RunService {
         run_id: created.id,
         node_id: node.id,
         summary:
-          `${mode} run queued on ${node.name} (${profile.provider} ${profile.model}` +
+          `${runMode} run queued on ${node.name} (${profile.provider} ${profile.model}` +
           `${account ? `, account ${account.name}` : ''}${asRoot ? ', as root' : ''}; ${choice.reason})`,
         data: { run: created, mode_reason: choice.reason } as unknown as JsonObject,
       });
@@ -275,7 +290,7 @@ export class RunService {
     });
     if (this.dispatcher) {
       try {
-        await this.dispatcher.start(run);
+        await this.dispatcher.start(run, interactive?.message ? { message: interactive.message } : {});
       } catch (err) {
         return this.end(
           run,
@@ -296,7 +311,10 @@ export class RunService {
   async stop(run: Run, actor: string, why?: string, kill = false): Promise<Run> {
     if (ENDED_RUN_STATUSES.has(run.status)) throw HttpError.conflict(`run ${run.id} already ended (${run.status})`);
     const reason = why ?? `${kill ? 'killed' : 'stopped'} by ${actor}`;
-    if (run.status === 'queued' || !this.dispatcher) return this.end(run, 'stopped', reason, actor);
+    // An idle session has no container (task 360): it just ends.
+    if (run.status === 'queued' || run.status === 'idle' || !this.dispatcher) {
+      return this.end(run, 'stopped', reason, actor);
+    }
     const delivered = await this.dispatcher.stop(run, reason, kill).catch(() => false);
     if (!delivered) return this.end(run, 'stopped', `${reason} (node unreachable)`, actor);
     return this.opts.repos.runs.update(run.id, { reason }) as Run;
@@ -374,6 +392,80 @@ export class RunService {
       data: { text } as unknown as JsonObject,
     });
     return this.opts.repos.runs.get(run.id) as Run;
+  }
+
+  /**
+   * `POST /runs/:id/input` (task 360): a user message to a controller/chat session — delivered to a running one,
+   * or resuming an idle one on its node (`starting` again until the node reports it running). Audited as `run.input`.
+   */
+  async input(run: Run, text: string, actor: string): Promise<Run> {
+    if (run.mode !== 'controller' && run.mode !== 'chat') {
+      throw HttpError.conflict(`run ${run.id} is a ${run.mode} run; only controller and chat sessions take input`, {
+        reason: 'not_interactive',
+      });
+    }
+    const dispatcher = this.dispatcher;
+    if (!dispatcher?.input || !dispatcher.resume || !run.node_id) {
+      throw new HttpError(503, 'unavailable', 'this master cannot reach the session on its node');
+    }
+    if (run.status === 'running') {
+      await dispatcher.input(run, text);
+    } else if (run.status === 'idle') {
+      if (!run.session_ref) {
+        throw HttpError.conflict(`run ${run.id} has no provider session to resume`, { reason: 'no_session' });
+      }
+      this.opts.repos.runs.update(run.id, { status: 'starting', reason: null });
+      try {
+        await dispatcher.resume(run, text);
+      } catch (err) {
+        // The node was not reachable: the session stays resumable.
+        this.opts.repos.runs.update(run.id, { status: 'idle', reason: run.reason });
+        throw err instanceof HttpError
+          ? err
+          : HttpError.conflict(
+              `the session could not be resumed: ${err instanceof Error ? err.message : String(err)}`,
+              {
+                reason: 'resume_failed',
+              },
+            );
+      }
+    } else {
+      throw HttpError.conflict(`run ${run.id} is ${run.status}; only running or idle sessions take input`, {
+        reason: 'not_running',
+      });
+    }
+    this.opts.events?.publish({
+      type: 'run.input',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      node_id: run.node_id,
+      summary: `run ${run.id}: ${run.status === 'idle' ? 'resumed by' : 'message from'} ${actor}: ${text
+        .replace(/\s+/g, ' ')
+        .slice(0, 120)}`,
+      data: { text, resumed: run.status === 'idle' } as unknown as JsonObject,
+    });
+    return this.opts.repos.runs.get(run.id) as Run;
+  }
+
+  /**
+   * An interactive session was let go after its idle time or lost its node process (task 360): `idle` keeps it
+   * resumable (no end, no merge); published as `run.idle`.
+   */
+  idle(run: Run, reason: string, actor: string): Run {
+    return this.atomic(() => {
+      const updated = this.opts.repos.runs.update(run.id, { status: 'idle', reason }) as Run;
+      this.opts.events?.publish({
+        type: 'run.idle',
+        actor,
+        project_id: run.project_id,
+        run_id: run.id,
+        ...(run.node_id ? { node_id: run.node_id } : {}),
+        summary: `run idle: ${reason}`,
+        data: { run: updated, reason } as unknown as JsonObject,
+      });
+      return updated;
+    });
   }
 
   /** Ends a run with `status` and publishes `run.ended`. */

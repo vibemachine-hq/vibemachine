@@ -17,6 +17,8 @@ export const RUN_STATUSES = [
   'lost',
   'yielded',
   'limited',
+  /** An interactive (controller/chat) session let go after its idle time; resumable with `POST /runs/:id/input`. */
+  'idle',
 ] as const;
 export const RunStatus = named('RunStatus', z.enum(RUN_STATUSES));
 export type RunStatus = z.infer<typeof RunStatus>;
@@ -194,6 +196,13 @@ export type RunControlAction = z.infer<typeof RunControlAction>;
 /** `POST /runs/:id/steer` (task 316): a message into the running session, seen by the agent at its next turn. */
 export const RunSteerRequest = named('RunSteerRequest', z.object({ text: z.string().trim().min(1).max(4000) }));
 export type RunSteerRequest = z.infer<typeof RunSteerRequest>;
+
+/** `POST /runs/:id/input` body (task 360): a user message to a controller/chat session (resumes an idle one). */
+export const RunInputRequest = named('RunInputRequest', z.object({ text: z.string().trim().min(1).max(20_000) }));
+export type RunInputRequest = z.infer<typeof RunInputRequest>;
+
+/** Minutes without input after which an interactive session is let go (`idle`, resumable; task 360). */
+export const INTERACTIVE_IDLE_MINUTES = 30;
 
 /** `POST /runs/:id/stop` body (task 184): `kill` = at once instead of interrupt + grace period. */
 export const RunStopRequest = named('RunStopRequest', z.object({ kill: z.boolean().optional() }));

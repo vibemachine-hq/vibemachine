@@ -104,6 +104,7 @@ import {
   RunStatsQuery,
   RunControlAction,
   RunMonitor,
+  RunInputRequest,
   RunSteerRequest,
   RunStopRequest,
   NextModeView,
@@ -1248,6 +1249,19 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: IdParams,
     body: RunSteerRequest,
+    response: Run,
+  },
+  inputRun: {
+    method: 'POST',
+    path: '/runs/:id/input',
+    summary:
+      'A user message to a controller/chat session (task 360): delivered to a running session, or resumes an idle ' +
+      'one on its node with the provider session id (same run, branch and worktree; transcript continues). 409 for ' +
+      'other modes or states',
+    tags: ['runs'],
+    scopes: [O],
+    params: IdParams,
+    body: RunInputRequest,
     response: Run,
   },
   controlRun: {

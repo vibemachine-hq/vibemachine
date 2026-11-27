@@ -13,7 +13,7 @@ describe('runs list model (task 66)', () => {
     expect(runListQuery('P', { group: 'active', mode: 'dev' }, 'c1')).toEqual({
       project: 'P',
       limit: 50,
-      filter: { status: 'queued,starting,running', mode: 'dev' },
+      filter: { status: 'queued,starting,running,idle', mode: 'dev' },
       cursor: 'c1',
     });
     expect(runListQuery('P', { group: 'stopped', mode: null }).filter).toEqual({ status: 'stopped,yielded,limited' });

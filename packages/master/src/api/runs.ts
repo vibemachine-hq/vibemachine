@@ -140,6 +140,9 @@ export function registerRunRoutes(
     registerRoute(api, routes.steerRun, deps, ({ params, body, principal }) =>
       runs.steer(runs.load(params.id), body.text, actorOf(principal)),
     );
+    registerRoute(api, routes.inputRun, deps, ({ params, body, principal }) =>
+      runs.input(runs.load(params.id), body.text, actorOf(principal)),
+    );
     registerRoute(api, routes.controlRun, deps, ({ params, body, principal }) =>
       runs.control(runs.load(params.id), body, actorOf(principal)),
     );

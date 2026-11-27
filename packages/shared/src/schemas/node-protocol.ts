@@ -517,6 +517,11 @@ export const NodeRunStartMessage = z.object({
     prompt: z.string().max(200_000),
     resume_session: z.string().max(200).nullable(),
     /**
+     * A resumed interactive run (task 360): the master already stores its transcript up to this seq, so the node
+     * continues numbering after it (its spool forgot the run when the previous session ended).
+     */
+    transcript_after: z.int().min(0).optional(),
+    /**
      * A long-lived controller/chat session (protocol 16, task 359): stdin stays open across turns, user messages come
      * as `run.input`, and after `idle_minutes` without input the CLI is let go — outcome `idle`, the session dir and
      * worktree are kept for a resume (`resume_session`).

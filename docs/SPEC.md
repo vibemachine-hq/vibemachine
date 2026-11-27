@@ -287,7 +287,7 @@ thread (messages), created_by, created_at
 ### 4.6 Run
 ```
 id, project_id, mode (dev|test|merge|controller|chat), node_id, account_id, provider, model, effort, image_digest,
-status (queued|starting|running|succeeded|failed|stopped|lost|yielded|limited), reason, task_ids[], started_at,
+status (queued|starting|running|succeeded|failed|stopped|lost|yielded|limited|idle — a resumable controller/chat session, task 360), reason, task_ids[], started_at,
 created_at (queue order), ended_at, usage {input,output,cache_read,cache_write,cost_usd}, branches {repo: branch}, commits[], progress (bool),
 transcript_ref, session_ref (provider session id, for resume), takeover (bool)
 ```
@@ -672,6 +672,13 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   They work through the **built-in MCP** (§13.1) and **built-in skills** (§13.2).
 - **Refresh**: state is in the DB, so a controller can be restarted with a generated summary (button, or automatic
   past `refresh_after_tokens`).
+- **Session lifecycle** (tasks 359, 360): controller and chat runs are interactive — the node keeps the CLI's input
+  open across messages (`POST /runs/:id/input` → `run.input`) and lets the session go after
+  `INTERACTIVE_IDLE_MINUTES` (30) without input: the run becomes **`idle`** (not ended, no merge, run tokens revoked)
+  and the node keeps its session dir and worktree. The next message resumes it on the same node (`run.start` with the
+  provider session id from the transcript, the message as prompt, the transcript continuing after its last seq).
+  A node process restart leaves such sessions `idle` instead of `lost` when their provider session id is known.
+  Stopping an idle run ends it `stopped`. Codex sessions take no live input (their messages resume per message).
 - **Runs group**: read-only transcripts under each project (live stream for running ones).
 - **Manual chats**: free sessions in the project (claude or codex), on a `vibem/chat-<id>` branch if a run is active.
 - Chat UI renders normalised transcripts: messages, tool calls (collapsible), diffs, todo lists, images, usage.

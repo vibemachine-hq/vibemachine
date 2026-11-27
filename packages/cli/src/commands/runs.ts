@@ -342,6 +342,23 @@ export const runCommands: Command[] = [
       ctx.print(r, () => [`${r.id} message delivered (the agent sees it at its next turn)`]);
     },
   },
+  {
+    path: ['run', 'say'],
+    summary: 'send a message to a controller/chat session; an idle session is resumed with it (task 360)',
+    args: [
+      { name: 'id', required: true },
+      { name: 'text', required: true },
+    ],
+    write: true,
+    async run(ctx) {
+      const text = ((await textArg(ctx, ctx.arg('text'))) ?? '').trim();
+      if (!text) throw new UsageError('empty message', ctx.command);
+      const r = await ctx.call('inputRun', { params: { id: ctx.arg('id') as string }, body: { text } });
+      ctx.print(r, () => [
+        r.status === 'starting' ? `${r.id} resuming the session with your message` : `${r.id} message delivered`,
+      ]);
+    },
+  },
   // ── Manual control of a running run (SPEC §17.29, task 184) ─────────────
   controlCommand(
     ['run', 'pause'],

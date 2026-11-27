@@ -7,7 +7,8 @@ import type { Run, RunMonitor } from '@vibem/shared';
 /** Status groups of the list's segmented filter; `statuses` is the `filter[status]` any-of value. */
 export const STATUS_GROUPS = [
   { key: 'all', label: 'All', statuses: null },
-  { key: 'active', label: 'Active', statuses: ['queued', 'starting', 'running'] },
+  // An idle controller/chat session (task 360) is still open: the next message resumes it.
+  { key: 'active', label: 'Active', statuses: ['queued', 'starting', 'running', 'idle'] },
   { key: 'succeeded', label: 'Succeeded', statuses: ['succeeded'] },
   { key: 'failed', label: 'Failed', statuses: ['failed', 'lost'] },
   { key: 'stopped', label: 'Stopped', statuses: ['stopped', 'yielded', 'limited'] },

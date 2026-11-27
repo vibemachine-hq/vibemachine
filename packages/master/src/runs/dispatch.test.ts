@@ -545,3 +545,82 @@ describe('NodeRunDispatcher.onNodeSessions (task 269)', () => {
     expect(mdb.repos.apiTokens.list({ scope: `run:${gone.id}` })).toHaveLength(0);
   });
 });
+
+describe('interactive sessions (task 360)', () => {
+  const withRef = (extra: Partial<Run>, ref: string) => {
+    const r = mkRun(extra);
+    return mdb.repos.runs.update(r.id, { session_ref: ref } as never) as Run;
+  };
+  it('controller/chat runs start interactive; an idle exit keeps the run resumable; resume sends the session', async () => {
+    const chat = mkRun({ mode: 'chat' } as never);
+    await dispatcher.start(chat, { message: 'Hello agent' });
+    const payload = sent.at(-1)!.run;
+    expect(payload.interactive).toEqual({ idle_minutes: 30 });
+    expect(payload.prompt.trimEnd().endsWith('Hello agent')).toBe(true);
+    const dev = mkRun();
+    await dispatcher.start(dev);
+    expect(sent.at(-1)!.run.interactive).toBeUndefined();
+
+    mdb.repos.runs.update(chat.id, { status: 'running', session_ref: 'S1' } as never);
+    tokens.create({ scope: `run:${chat.id}` });
+    const at = '2026-11-27T10:00:00.000Z';
+    dispatcher.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: chat.id,
+      outcome: 'idle',
+      reason: 'idle for 30 min',
+      exit_code: 0,
+      oom: false,
+      killed: false,
+      at,
+    });
+    expect(mdb.repos.runs.get(chat.id)).toMatchObject({ status: 'idle', reason: 'idle for 30 min', ended_at: null });
+    expect(mdb.repos.apiTokens.list({ scope: `run:${chat.id}` })).toHaveLength(0);
+    expect(mdb.repos.events.list({ order: 'asc' }).map((e) => e.type)).toContain('run.idle');
+
+    await dispatcher.resume(mdb.repos.runs.get(chat.id)!, 'And now?');
+    const again = sent.at(-1)!.run;
+    expect(again).toMatchObject({ id: chat.id, prompt: 'And now?', resume_session: 'S1' });
+    expect(again.context).toBeUndefined();
+  });
+
+  it('a node restart leaves interactive sessions with a provider session idle, others lost', () => {
+    const withSession = withRef({ mode: 'controller', status: 'running' } as never, 'S2');
+    const noSession = mkRun({ mode: 'chat', status: 'running' } as never);
+    const work = mkRun({ status: 'running' } as never);
+    dispatcher.onNodeSessions(nodeId, []);
+    const status = (r: Run) => mdb.repos.runs.get(r.id)?.status;
+    expect([withSession, noSession, work].map(status)).toEqual(['idle', 'lost', 'lost']);
+  });
+
+  it('RunService.input: running → delivered, idle → resumed (starting), other modes/states 409', async () => {
+    const inputs: string[] = [];
+    const d = dispatcher as unknown as { input: (r: Run, t: string) => Promise<void> };
+    const real = d.input.bind(dispatcher);
+    d.input = (r, t) => {
+      inputs.push(`${r.id}:${t}`);
+      return Promise.resolve();
+    };
+    try {
+      runs.setDispatcher(dispatcher);
+      const chat = withRef({ mode: 'chat', status: 'running' } as never, 'S3');
+      await runs.input(chat, 'hi', 'owner');
+      expect(inputs).toEqual([`${chat.id}:hi`]);
+      mdb.repos.runs.update(chat.id, { status: 'idle' } as never);
+      const resumed = await runs.input(mdb.repos.runs.get(chat.id)!, 'back', 'owner');
+      expect(resumed.status).toBe('starting');
+      expect(sent.at(-1)!.run).toMatchObject({ prompt: 'back', resume_session: 'S3' });
+      const dev = mkRun({ status: 'running' } as never);
+      await expect(runs.input(dev, 'x', 'owner')).rejects.toMatchObject({ details: { reason: 'not_interactive' } });
+      const noSession = mkRun({ mode: 'chat', status: 'idle' } as never);
+      await expect(runs.input(noSession, 'x', 'owner')).rejects.toMatchObject({ details: { reason: 'no_session' } });
+      const ended = mkRun({ mode: 'chat', status: 'stopped' } as never);
+      await expect(runs.input(ended, 'x', 'owner')).rejects.toMatchObject({ details: { reason: 'not_running' } });
+      // Stopping an idle session ends it without the node.
+      const idle = withRef({ mode: 'chat', status: 'idle' } as never, 'S4');
+      expect((await runs.stop(idle, 'owner')).status).toBe('stopped');
+    } finally {
+      d.input = real;
+    }
+  });
+});
