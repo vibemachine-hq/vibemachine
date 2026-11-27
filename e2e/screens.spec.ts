@@ -117,6 +117,8 @@ const STATIC: [string, string][] = [
   ['history-task', '/history?entity=task&project=shop'],
   ['search-cyrillic', '/search?q=%D0%BB%D1%96%D1%87%D0%B8%D0%BB%D1%8C%D0%BD%D0%B8%D0%BA'],
   ['search-empty', '/search?q=zzzz-no-such-thing'],
+  ['search-files-no-project', '/search?q=readme&in=files'],
+  ['search-date', '/search?q=checkout&since=7d'],
   ['not-found', '/no-such-page'],
   ['project-not-found', '/projects/no-such-project/board'],
 ];
@@ -369,6 +371,33 @@ test('interaction: command palette (desktop)', async ({ page }, info) => {
   await page.keyboard.type('cart');
   await page.waitForTimeout(600);
   await check(page, w, info, 'command-palette');
+});
+
+test('command palette: actions of the open project; Create task opens the form (task 385)', async ({ page }, info) => {
+  test.skip(info.project.name === 'phone', 'keyboard shortcut is desktop only');
+  const w = watch(page);
+  await page.goto(`${base()}/projects/shop/board`);
+  await settle(page);
+  await page.keyboard.press('Control+k');
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  const actions = palette.getByRole('group', { name: 'Actions' });
+  await expect(actions.getByRole('option', { name: /Run now · Shop/ })).toBeVisible();
+  await expect(actions.getByRole('option', { name: /Create task in Shop/ })).toBeVisible();
+  await check(page, w, info, 'command-palette-actions');
+  await actions.getByRole('option', { name: /Create task in Shop/ }).click();
+  await expect(page.getByRole('dialog', { name: 'New task' })).toBeVisible();
+  await expect(page).not.toHaveURL(/new=1/);
+});
+
+test('activity: actor and time filters (task 385)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/activity`);
+  await settle(page);
+  await page.getByLabel('Actor').selectOption('owner');
+  await page.getByLabel('Time range').selectOption('7d');
+  await settle(page);
+  await expect(page.getByRole('button', { name: 'Clear filters' })).toBeVisible();
+  await check(page, w, info, 'activity-filtered');
 });
 
 test('interaction: more menu (phone)', async ({ page }, info) => {

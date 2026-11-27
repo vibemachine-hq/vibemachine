@@ -98,6 +98,9 @@ describe('GET /search', () => {
     );
     expect((await search('q=conflict&project=other')).map((i) => i.title)).toEqual(['Conflict in other project']);
     expect(await search('q=conflict&limit=2')).toHaveLength(2);
+    // Date filter (task 385): nothing changed in the future, everything since 2000.
+    expect(await search('q=conflict&since=2999-01-01T00:00:00.000Z')).toEqual([]);
+    expect((await search('q=conflict&since=2000-01-01T00:00:00.000Z')).length).toBeGreaterThan(2);
     expect((await search('q=write%20wins')).map((i) => i.type).sort()).toEqual(['inbox', 'memory']);
     expect((await search('q=sync&types=task')).map((i) => i.title)).toEqual(['Conflict resolution for playlists']);
     expect((await call('GET', '/search?q=x&types=transcript')).status).toBe(400);

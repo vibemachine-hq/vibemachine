@@ -163,7 +163,17 @@ describe('activity screen (task 68)', () => {
     expect(activityKey({ projectId: P, types: ['task', 'run'], limit: 8 })).toEqual([
       'activity',
       'feed',
-      { project: P, type: 'task,run', limit: 8 },
+      { project: P, type: 'task,run', actor: '', since: '', limit: 8 },
     ]);
+  });
+});
+
+describe('activity filters (task 385)', () => {
+  it('turns a range into a minute-rounded since', async () => {
+    const { rangeSince } = await import('./ActivityPage.js');
+    const now = Date.parse('2026-11-27T10:30:42.000Z');
+    expect(rangeSince('', now)).toBeUndefined();
+    expect(rangeSince('1h', now)).toBe('2026-11-27T09:30:00.000Z');
+    expect(rangeSince('7d', now)).toBe('2026-11-20T10:30:00.000Z');
   });
 });

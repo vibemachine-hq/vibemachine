@@ -143,3 +143,35 @@ describe('command palette (task 72)', () => {
     expect(html).toContain('All results for');
   });
 });
+
+describe('palette actions (task 385)', () => {
+  const projects = [
+    { id: 'P1', slug: 'shop', name: 'Shop', status: 'active' as const },
+    { id: 'P2', slug: 'sync-music', name: 'Sync Music', status: 'paused' as const },
+    { id: 'P3', slug: 'old', name: 'Old', status: 'archived' as const },
+  ];
+  it('offers the open project’s actions without a query, matched projects’ with one', async () => {
+    const { paletteActions } = await import('./CommandPalette.js');
+    expect(paletteActions(projects, '', 'shop').map((a) => a.label)).toEqual([
+      'Run now · Shop',
+      'Pause · Shop',
+      'Create task in Shop…',
+    ]);
+    expect(paletteActions(projects, '', null)).toEqual([]);
+    const sync = paletteActions(projects, 'sync', null);
+    expect(sync.map((a) => a.label)).toEqual(['Resume · Sync Music', 'Create task in Sync Music…']);
+    expect(sync[1]!.href).toBe('/projects/sync-music/board?new=1');
+    expect(paletteActions(projects, 'old', null)).toEqual([]);
+    expect(paletteActions(projects, 'hist', null).map((a) => a.href)).toEqual(['/history']);
+  });
+
+  it('Tab jumps to the first option of the next group, wrapping', async () => {
+    const { nextGroupStart } = await import('./CommandPalette.js');
+    const opts = [{ kind: 'jump' }, { kind: 'jump' }, { kind: 'action' }, { kind: 'hit' }, { kind: 'all' }] as const;
+    expect(nextGroupStart(opts, 0, 1)).toBe(2);
+    expect(nextGroupStart(opts, 2, 1)).toBe(3);
+    expect(nextGroupStart(opts, 4, 1)).toBe(0);
+    expect(nextGroupStart(opts, 0, -1)).toBe(3);
+    expect(nextGroupStart([], 0, 1)).toBe(-1);
+  });
+});

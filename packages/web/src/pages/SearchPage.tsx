@@ -3,9 +3,11 @@
  * A large query field (count + latency), type chips, a project select and the typed hits of `GET /search` (best
  * first) with the matched words highlighted. Each hit links to where the entity lives: tasks on their project board,
  * inbox items in the inbox, memory entries in the project's memory tab. The top bar's search navigates here.
+ * Task 385: a date filter (`since=24h|7d|30d`) and a Files tab (`in=files`) that greps the selected project's
+ * workspace through `GET /projects/:id/files/search` and links into Workbench · Files.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { SearchHit, SearchType } from '@vibem/shared';
+import type { FilesSearch, SearchHit, SearchType } from '@vibem/shared';
 import { Search } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -29,9 +31,38 @@ export interface SearchData {
   ms: number;
 }
 
+/** Date filter of the search page (task 385): hours back from now. */
+export const SEARCH_SINCE = [
+  { id: '', label: 'Any time', hours: 0 },
+  { id: '24h', label: 'Last 24 hours', hours: 24 },
+  { id: '7d', label: 'Last 7 days', hours: 168 },
+  { id: '30d', label: 'Last 30 days', hours: 720 },
+] as const;
+
+/** `since` ISO time of a date filter id, to the minute (stable query keys); undefined = any time / unknown id. */
+export function sinceOf(id: string | null, now = Date.now()): string | undefined {
+  const hours = SEARCH_SINCE.find((s) => s.id === id)?.hours ?? 0;
+  if (!hours) return undefined;
+  return new Date(Math.floor((now - hours * 3_600_000) / 60_000) * 60_000).toISOString();
+}
+
 /** Query keys (all under `['search', …]`). */
-export const searchKey = (q: string, types: readonly SearchType[], project: string | null, limit: number) =>
-  ['search', 'list', q, types.length ? [...types].sort().join(',') : 'all', project ?? 'all', limit] as const;
+export const searchKey = (
+  q: string,
+  types: readonly SearchType[],
+  project: string | null,
+  limit: number,
+  since: string | null = null,
+) =>
+  [
+    'search',
+    'list',
+    q,
+    types.length ? [...types].sort().join(',') : 'all',
+    project ?? 'all',
+    limit,
+    since ?? 'any',
+  ] as const;
 
 /** `types=task,memory` → known types in chip order, duplicates and unknown values dropped. */
 export function parseTypes(v: string | null): SearchType[] {
@@ -107,6 +138,7 @@ export async function fetchSearch(
   types: readonly SearchType[],
   project: string | null,
   limit: number,
+  since?: string,
 ): Promise<SearchData> {
   const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const res = await api.ops.search({
@@ -115,6 +147,7 @@ export async function fetchSearch(
       limit,
       ...(types.length ? { types: types.join(',') } : {}),
       ...(project ? { project } : {}),
+      ...(since ? { since } : {}),
     } as never,
   });
   const ended = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -188,6 +221,9 @@ export function SearchPage() {
   const q = (params.get('q') ?? '').trim();
   const types = parseTypes(params.get('types'));
   const project = params.get('project') || null;
+  const sinceId = params.get('since') || '';
+  const since = sinceOf(sinceId);
+  const inFiles = params.get('in') === 'files';
 
   const set = (patch: Record<string, string | null>) =>
     setParams(
@@ -219,9 +255,9 @@ export function SearchPage() {
   };
 
   const search = useQuery({
-    queryKey: searchKey(q, types, project, SEARCH_PAGE_LIMIT),
-    queryFn: () => fetchSearch(q, types, project, SEARCH_PAGE_LIMIT),
-    enabled: q.length > 0,
+    queryKey: searchKey(q, types, project, SEARCH_PAGE_LIMIT, sinceId || null),
+    queryFn: () => fetchSearch(q, types, project, SEARCH_PAGE_LIMIT, since),
+    enabled: q.length > 0 && !inFiles,
     staleTime: 15_000,
   });
   const projects = useProjects();
@@ -230,7 +266,8 @@ export function SearchPage() {
   const slugOf = (id: string) => projectMap.get(id)?.slug;
 
   const items = search.data?.items ?? [];
-  const filtered = types.length > 0 || project !== null;
+  const filtered = types.length > 0 || project !== null || sinceId !== '';
+  const fileProject = project ? projectMap.get(project) : undefined;
 
   return (
     <div className="mx-auto flex max-w-[960px] min-w-0 flex-col gap-3">
@@ -248,7 +285,7 @@ export function SearchPage() {
             className="h-12 w-full min-w-0 rounded-lg border border-bd bg-s1 pr-4 pl-11 text-[16px] text-tx placeholder:text-tx3"
           />
         </div>
-        {q && search.data ? (
+        {q && search.data && !inFiles ? (
           <p className="text-[12px] text-tx2" aria-live="polite">
             <span className="font-mono">{items.length}</span>
             {` result${items.length === 1 ? '' : 's'}${items.length >= SEARCH_PAGE_LIMIT ? ' (top)' : ''} · `}
@@ -258,20 +295,36 @@ export function SearchPage() {
       </form>
 
       <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filters">
-        <Chip active={types.length === 0} onClick={() => set({ types: null })}>
+        <Chip active={!inFiles && types.length === 0} onClick={() => set({ types: null, in: null })}>
           All
         </Chip>
         {SEARCH_TYPE_CHIPS.map((t) => (
           <Chip
             key={t}
-            active={types.includes(t)}
-            onClick={() => set({ types: toggleType(types, t).join(',') || null })}
+            active={!inFiles && types.includes(t)}
+            onClick={() => set({ types: toggleType(types, t).join(',') || null, in: null })}
             count={q && search.data && (types.length === 0 || types.includes(t)) ? countOf(items, t) : undefined}
           >
             {SEARCH_TYPE_LABEL[t]}
           </Chip>
         ))}
-        <label className="ml-auto flex items-center gap-1.5 text-[12px] text-tx2 max-md:ml-0 max-md:w-full">
+        <Chip active={inFiles} onClick={() => set({ in: inFiles ? null : 'files' })}>
+          Files
+        </Chip>
+        <select
+          aria-label="Date"
+          value={sinceId}
+          disabled={inFiles}
+          onChange={(e) => set({ since: e.target.value || null })}
+          className="ml-auto h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx disabled:opacity-50 max-md:ml-0 max-md:h-11 max-md:flex-1"
+        >
+          {SEARCH_SINCE.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        <label className="flex items-center gap-1.5 text-[12px] text-tx2 max-md:w-full">
           <span>Project</span>
           <select
             value={project ?? ''}
@@ -288,7 +341,19 @@ export function SearchPage() {
         </label>
       </div>
 
-      {!q ? (
+      {inFiles ? (
+        !q ? (
+          <EmptyState title="Search the files of a project">
+            Pick a project and type a file name or text; the project&apos;s workspace is searched on its node.
+          </EmptyState>
+        ) : !fileProject ? (
+          <Card>
+            <Note>Choose a project to search its files.</Note>
+          </Card>
+        ) : (
+          <FileResults q={q} project={fileProject} />
+        )
+      ) : !q ? (
         <EmptyState title="Search tasks, inbox and memory">
           Words are prefix-matched and all must occur. A task key like <span className="font-mono">SM-12</span> finds
           that task first.
@@ -320,7 +385,7 @@ export function SearchPage() {
                 <button
                   type="button"
                   className="font-semibold text-ac hover:underline"
-                  onClick={() => set({ types: null, project: null })}
+                  onClick={() => set({ types: null, project: null, since: null })}
                 >
                   Clear filters
                 </button>
@@ -348,4 +413,68 @@ export function SearchPage() {
 
 function countOf(items: readonly SearchHit[], t: SearchType): number {
   return items.filter((h) => h.type === t).length;
+}
+
+/** Workbench file search of one project (Files tab, task 385): matching names, then matching lines. */
+function FileResults({ q, project }: { q: string; project: { id: string; slug: string; name: string } }) {
+  const files = useQuery({
+    queryKey: ['search', 'files', project.id, q],
+    queryFn: () =>
+      api.ops.getFilesSearch({ params: { id: project.id }, query: { q } as never }) as Promise<FilesSearch>,
+    staleTime: 15_000,
+    retry: false,
+  });
+  const href = (path: string) =>
+    `/projects/${encodeURIComponent(project.slug)}/workbench/files?path=${encodeURIComponent(path)}`;
+  if (files.isPending) {
+    return (
+      <Card>
+        <Note>{`Searching the files of ${project.name}…`}</Note>
+      </Card>
+    );
+  }
+  if (files.isError) {
+    return (
+      <Card>
+        <Note tone="red">{`File search failed: ${errorMessage(files.error)}`}</Note>
+      </Card>
+    );
+  }
+  const { names, matches, truncated } = files.data;
+  if (names.length === 0 && matches.length === 0) {
+    return (
+      <Card>
+        <Note>{`No file name or line in ${project.name} matches “${q}”.`}</Note>
+      </Card>
+    );
+  }
+  return (
+    <Card>
+      <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2" aria-live="polite">
+        {`${names.length} file name${names.length === 1 ? '' : 's'} · ${matches.length} line${matches.length === 1 ? '' : 's'}${truncated ? ' (truncated)' : ''} in ${project.name}`}
+      </p>
+      <ul aria-label="File results">
+        {names.map((path) => (
+          <li key={`n:${path}`} className="border-b border-bd last:border-b-0">
+            <Link to={href(path)} className="flex min-w-0 items-center gap-2 px-4 py-2 hover:bg-s2 max-md:min-h-12">
+              <Pill tone="gray">file</Pill>
+              <span className="min-w-0 truncate font-mono text-[13px]" title={path}>
+                {path}
+              </span>
+            </Link>
+          </li>
+        ))}
+        {matches.map((m, i) => (
+          <li key={`m:${m.path}:${m.line}:${i}`} className="border-b border-bd last:border-b-0">
+            <Link to={href(m.path)} className="flex min-w-0 flex-col gap-0.5 px-4 py-2 hover:bg-s2 max-md:min-h-12">
+              <span className="min-w-0 truncate font-mono text-[12px] text-tx2" title={m.path}>
+                {`${m.path}:${m.line}`}
+              </span>
+              <span className="min-w-0 truncate font-mono text-[12px] text-tx3">{m.text}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
 }

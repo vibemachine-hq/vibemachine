@@ -99,9 +99,17 @@ describe('search helpers (task 72)', () => {
   });
 
   it('query keys start with search and normalise the type order; hrefs and tones', () => {
-    expect(searchKey('x', ['memory', 'task'], null, 50)).toEqual(['search', 'list', 'x', 'memory,task', 'all', 50]);
+    expect(searchKey('x', ['memory', 'task'], null, 50)).toEqual([
+      'search',
+      'list',
+      'x',
+      'memory,task',
+      'all',
+      50,
+      'any',
+    ]);
     expect(searchKey('x', ['task', 'memory'], P1, 5)[3]).toBe('memory,task');
-    expect(searchKey('x', [], P1, 5)).toEqual(['search', 'list', 'x', 'all', P1, 5]);
+    expect(searchKey('x', [], P1, 5)).toEqual(['search', 'list', 'x', 'all', P1, 5, 'any']);
     expect(searchHref(' a b ')).toBe('/search?q=a+b');
     expect(searchHref('', ['task'], P1)).toBe(`/search?types=task&project=${P1}`);
     expect(searchHref('')).toBe('/search');
@@ -180,5 +188,15 @@ describe('search screen (task 72)', () => {
     );
     expect(html).toContain('Search failed: Master down.');
     expect(html).toContain('Retry');
+  });
+});
+
+describe('search date filter (task 385)', () => {
+  it('maps the date filter to since', async () => {
+    const { sinceOf } = await import('./SearchPage.js');
+    const now = Date.parse('2026-11-27T10:30:42.000Z');
+    expect(sinceOf(null, now)).toBeUndefined();
+    expect(sinceOf('nonsense', now)).toBeUndefined();
+    expect(sinceOf('24h', now)).toBe('2026-11-26T10:30:00.000Z');
   });
 });

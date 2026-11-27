@@ -30,12 +30,21 @@ export function registerSearchRoutes(
     const limit = query.limit ?? 20;
     const match = ftsQuery(query.q);
     let items: SearchHit[] = match
-      ? deps.repos.search.search(match, { types, limit, ...(projectId ? { project_id: projectId } : {}) })
+      ? deps.repos.search.search(match, {
+          types,
+          limit,
+          ...(projectId ? { project_id: projectId } : {}),
+          ...(query.since ? { since: query.since } : {}),
+        })
       : [];
     // A task key finds that task first (keys are not words the tokenizer keeps together).
     if (types.includes('task') && TASK_KEY.test(query.q.trim())) {
       const t = deps.repos.tasks.resolve(query.q.trim().toUpperCase());
-      if (t && (projectId === undefined || t.project_id === projectId)) {
+      if (
+        t &&
+        (projectId === undefined || t.project_id === projectId) &&
+        (!query.since || t.updated_at >= query.since)
+      ) {
         const best = Math.min(0, ...items.map((i) => i.rank)) - 1;
         items = [
           {

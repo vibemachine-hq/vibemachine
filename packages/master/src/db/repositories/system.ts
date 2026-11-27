@@ -148,6 +148,10 @@ export interface EventListFilter {
   before_seq?: number;
   /** `ts >= since` */
   since?: string;
+  /** `ts < until` */
+  until?: string;
+  /** Exact actor, or a kind prefix: `controller` matches `controller` and `controller:*`. */
+  actor?: string;
   /** `seq > after_seq` (WS resume cursor). */
   after_seq?: number;
   limit?: number;
@@ -201,6 +205,10 @@ export function eventRepository({ db, newId, now }: RepoContext) {
               : undefined,
             filter.before_seq !== undefined ? lt(events.seq, filter.before_seq) : undefined,
             filter.since ? gte(events.ts, filter.since) : undefined,
+            filter.until ? lt(events.ts, filter.until) : undefined,
+            filter.actor
+              ? sql`(${events.actor} = ${filter.actor} OR substr(${events.actor}, 1, ${filter.actor.length + 1}) = ${`${filter.actor}:`})`
+              : undefined,
             filter.after_seq !== undefined ? gt(events.seq, filter.after_seq) : undefined,
           ),
         )

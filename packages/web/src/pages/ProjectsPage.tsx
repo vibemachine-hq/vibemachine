@@ -70,7 +70,15 @@ export function ProjectsPage() {
     ? (params.get('status') as ProjectFilter)
     : 'all';
   const sort = (params.get('sort') ?? 'priority') in PROJECT_SORTS ? (params.get('sort') as ProjectSort) : 'priority';
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(() => params.get('new') === '1');
+  // `?new=1` (command palette "New project…", task 385) opens the dialog once; drop the flag from the URL.
+  useEffect(() => {
+    if (params.get('new') !== '1') return;
+    setCreating(true);
+    const next = new URLSearchParams(params);
+    next.delete('new');
+    setParams(next, { replace: true });
+  }, [params, setParams]);
   const projects = useProjects();
   const { lastRun, today } = useProjectsPageData();
   const all = projects.data ?? [];

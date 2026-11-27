@@ -5,7 +5,7 @@
  */
 import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
 import type { ActivityEvent, Project } from '@vibem/shared';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { actorLabel, clock, dayLabel, fullTime, readableSummary } from '../ui/format.js';
@@ -48,6 +48,9 @@ export const ACTIVITY_GROUPS = [
   { id: 'node', label: 'Nodes', types: ['node', 'tools', 'packages', 'docker'] },
   { id: 'config', label: 'Config & prompts', types: ['config', 'prompt', 'secret'] },
   { id: 'job', label: 'Jobs', types: ['job'] },
+  // Task 385: test reports/steps and gate approvals; automation rules and their executions.
+  { id: 'tests', label: 'Tests', types: ['test', 'artifact', 'gate'] },
+  { id: 'automation', label: 'Automations', types: ['automation'] },
 ] as const satisfies readonly { id: string; label: string; types: readonly string[] }[];
 export type ActivityGroupId = (typeof ACTIVITY_GROUPS)[number]['id'];
 
@@ -130,7 +133,39 @@ export interface ActivityFilter {
   projectId?: string | undefined;
   /** Type prefixes (`task`, `run`, …); empty = every type. */
   types?: readonly string[] | undefined;
+  /** Actor or actor kind (`owner`, `controller`, `run:<id>`, …; task 385). */
+  actor?: string | undefined;
+  /** Only events at or after this time (ISO). */
+  since?: string | undefined;
   limit: number;
+}
+
+/** Actor kinds of the Activity filter (task 385): `controller` matches every `controller:*`. */
+export const ACTIVITY_ACTORS = [
+  { id: '', label: 'Any actor' },
+  { id: 'owner', label: 'Owner' },
+  { id: 'controller', label: 'Controllers' },
+  { id: 'run', label: 'Runs (agents)' },
+  { id: 'automation', label: 'Automations' },
+  { id: 'node', label: 'Nodes' },
+  { id: 'system', label: 'System' },
+] as const;
+
+/** Time ranges of the Activity filter: hours back from now (0 = any time). */
+export const ACTIVITY_RANGES = [
+  { id: '', label: 'Any time', hours: 0 },
+  { id: '1h', label: 'Last hour', hours: 1 },
+  { id: '24h', label: 'Last 24 hours', hours: 24 },
+  { id: '7d', label: 'Last 7 days', hours: 168 },
+  { id: '30d', label: 'Last 30 days', hours: 720 },
+] as const;
+export type ActivityRangeId = (typeof ACTIVITY_RANGES)[number]['id'];
+
+/** `since` of a range, rounded down to the minute so the query key stays stable while the page is open. */
+export function rangeSince(id: ActivityRangeId, now = Date.now()): string | undefined {
+  const hours = ACTIVITY_RANGES.find((r) => r.id === id)?.hours ?? 0;
+  if (!hours) return undefined;
+  return new Date(Math.floor((now - hours * 3_600_000) / 60_000) * 60_000).toISOString();
 }
 
 /** Query key of a feed; every key starts with `'activity'` so live events refresh it. */
@@ -138,7 +173,13 @@ export function activityKey(f: ActivityFilter) {
   return [
     'activity',
     'feed',
-    { project: f.projectId ?? null, type: f.types?.join(',') ?? '', limit: f.limit },
+    {
+      project: f.projectId ?? null,
+      type: f.types?.join(',') ?? '',
+      actor: f.actor ?? '',
+      since: f.since ?? '',
+      limit: f.limit,
+    },
   ] as const;
 }
 
@@ -153,6 +194,8 @@ function useActivity(f: ActivityFilter, paged: boolean) {
       const query: Record<string, string | number> = { limit: f.limit };
       if (f.projectId) query['project'] = f.projectId;
       if (f.types?.length) query['type'] = f.types.join(',');
+      if (f.actor) query['actor'] = f.actor;
+      if (f.since) query['since'] = f.since;
       if (pageParam) query['cursor'] = pageParam;
       return (await api.ops.listActivity({ query: query as never })) as ActivityPage;
     },
@@ -235,11 +278,13 @@ export interface ActivityFeedProps {
   compact?: boolean | undefined;
   /** Type prefixes to keep (`task`, `run`, …). */
   types?: readonly string[] | undefined;
+  actor?: string | undefined;
+  since?: string | undefined;
 }
 
 /** Day-grouped activity rows for a filter; "Load older" follows the cursor unless `compact`. */
-export function ActivityFeed({ projectId, limit, compact = false, types }: ActivityFeedProps) {
-  const filter: ActivityFilter = { projectId, types, limit: limit ?? (compact ? 8 : 100) };
+export function ActivityFeed({ projectId, limit, compact = false, types, actor, since }: ActivityFeedProps) {
+  const filter: ActivityFilter = { projectId, types, actor, since, limit: limit ?? (compact ? 8 : 100) };
   const q = useActivity(filter, !compact);
   const projects = useProjectMap();
 
@@ -293,8 +338,13 @@ export function ActivityFeed({ projectId, limit, compact = false, types }: Activ
 export function ActivityPage() {
   const [group, setGroup] = useState<ActivityGroupId>('all');
   const [projectId, setProjectId] = useState('');
+  const [actor, setActor] = useState('');
+  const [range, setRange] = useState<ActivityRangeId>('');
   const projects = useProjects();
   const types = ACTIVITY_GROUPS.find((g) => g.id === group)?.types ?? [];
+  const since = useMemo(() => rangeSince(range), [range]);
+  const filtered = Boolean(projectId || actor || range || group !== 'all');
+  const select = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-11 max-md:flex-1';
 
   return (
     <div className="mx-auto flex max-w-[1100px] min-w-0 flex-col gap-3">
@@ -306,21 +356,54 @@ export function ActivityPage() {
             </Chip>
           ))}
         </div>
-        <label className="flex shrink-0 items-center gap-2 text-[12px] text-tx2">
-          Project
-          <select
-            value={projectId}
-            onChange={(e) => setProjectId(e.target.value)}
-            className="h-8 max-w-[220px] min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx"
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Filters">
+        <select
+          aria-label="Project"
+          value={projectId}
+          onChange={(e) => setProjectId(e.target.value)}
+          className={`${select} max-md:basis-full md:max-w-[220px]`}
+        >
+          <option value="">All projects</option>
+          {(projects.data ?? []).map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        <select aria-label="Actor" value={actor} onChange={(e) => setActor(e.target.value)} className={select}>
+          {ACTIVITY_ACTORS.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.label}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Time range"
+          value={range}
+          onChange={(e) => setRange(e.target.value as ActivityRangeId)}
+          className={select}
+        >
+          {ACTIVITY_RANGES.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.label}
+            </option>
+          ))}
+        </select>
+        {filtered ? (
+          <button
+            type="button"
+            className="h-8 rounded-md px-2 text-[12px] text-blue hover:underline max-md:h-11"
+            onClick={() => {
+              setGroup('all');
+              setProjectId('');
+              setActor('');
+              setRange('');
+            }}
           >
-            <option value="">All projects</option>
-            {(projects.data ?? []).map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
+            Clear filters
+          </button>
+        ) : null}
       </div>
       <Card className="overflow-hidden">
         <CardHeader
@@ -334,7 +417,7 @@ export function ActivityPage() {
             </span>
           }
         />
-        <ActivityFeed projectId={projectId || undefined} types={types} />
+        <ActivityFeed projectId={projectId || undefined} types={types} actor={actor || undefined} since={since} />
       </Card>
     </div>
   );

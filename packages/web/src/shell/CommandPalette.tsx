@@ -3,13 +3,16 @@
  * two groups — "Jump to" (nav sections and projects by name) and "Search results" (top 5 of `GET /search`, debounced
  * 200 ms, plus "All results" → `/search?q=`). ↑↓ move, ↵ opens, Esc closes. The shell opens it (Ctrl K) with
  * `open`/`onClose`; on phones it is full-width near the top.
+ *
+ * Task 385: an "Actions" group between them — Run now / Pause / Resume / Create task… for the project you are in (or
+ * the projects the query names) and "History & undo"; Tab moves to the next group.
  */
-import { useQuery } from '@tanstack/react-query';
-import type { SearchHit } from '@vibem/shared';
-import { CornerDownLeft, FolderKanban, Search, type LucideIcon } from 'lucide-react';
+import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
+import type { Project, Run, SearchHit } from '@vibem/shared';
+import { CornerDownLeft, FolderKanban, History, Pause, Play, Plus, Search, type LucideIcon } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { useNavigate } from 'react-router';
-import { errorMessage } from '../lib/api.js';
+import { useLocation, useNavigate } from 'react-router';
+import { api, errorMessage } from '../lib/api.js';
 import { Highlighted, fetchSearch, hitHref, searchHref, searchTypeTone, useDebounced } from '../pages/SearchPage.js';
 import { Pill } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
@@ -73,8 +76,83 @@ export function rankJumps(targets: readonly JumpTarget[], q: string, max = PALET
     .map((x) => x.t);
 }
 
+/** Palette actions (task 385). `run`/`pause`/`resume` call the API; the others navigate to `href`. */
+export interface PaletteAction {
+  id: string;
+  label: string;
+  /** Right-hand hint (project slug or "page"). */
+  hint: string;
+  href: string;
+  do?: { op: 'run' | 'pause' | 'resume'; project: Pick<Project, 'id' | 'slug'> };
+}
+
+/** At most this many projects get actions for one query. */
+const ACTION_PROJECTS = 2;
+
+const GLOBAL_ACTIONS: PaletteAction[] = [
+  { id: 'action:history', label: 'History & undo', hint: 'page', href: '/history' },
+  { id: 'action:new-project', label: 'New project…', hint: 'page', href: '/projects?new=1' },
+];
+
+/**
+ * Actions for the query: the open project's (no query) or those of the first projects the query matches, then global
+ * actions whose label matches. Run now and Pause need an active project, Resume a paused one.
+ */
+export function paletteActions(
+  projects: readonly Pick<Project, 'id' | 'slug' | 'name' | 'status'>[],
+  q: string,
+  currentSlug: string | null,
+): PaletteAction[] {
+  const needle = q.trim().toLowerCase();
+  const targets = needle
+    ? rankJumps(jumpTargets(projects), needle, 50)
+        .filter((t) => t.kind === 'project')
+        .slice(0, ACTION_PROJECTS)
+        .map((t) => projects.find((p) => `project:${p.id}` === t.id)!)
+    : projects.filter((p) => p.slug === currentSlug);
+  const out: PaletteAction[] = [];
+  for (const p of targets) {
+    const base = `/projects/${encodeURIComponent(p.slug)}`;
+    if (p.status === 'active') {
+      out.push({
+        id: `action:run:${p.id}`,
+        label: `Run now · ${p.name}`,
+        hint: p.slug,
+        href: `${base}/runs`,
+        do: { op: 'run', project: p },
+      });
+      out.push({
+        id: `action:pause:${p.id}`,
+        label: `Pause · ${p.name}`,
+        hint: p.slug,
+        href: base,
+        do: { op: 'pause', project: p },
+      });
+    } else if (p.status === 'paused') {
+      out.push({
+        id: `action:resume:${p.id}`,
+        label: `Resume · ${p.name}`,
+        hint: p.slug,
+        href: base,
+        do: { op: 'resume', project: p },
+      });
+    }
+    if (p.status === 'active' || p.status === 'paused') {
+      out.push({
+        id: `action:task:${p.id}`,
+        label: `Create task in ${p.name}…`,
+        hint: p.slug,
+        href: `${base}/board?new=1`,
+      });
+    }
+  }
+  if (needle) out.push(...GLOBAL_ACTIONS.filter((a) => a.label.toLowerCase().includes(needle)));
+  return out;
+}
+
 export type PaletteOption =
   | { kind: 'jump'; id: string; href: string; target: JumpTarget }
+  | { kind: 'action'; id: string; href: string; action: PaletteAction }
   | { kind: 'hit'; id: string; href: string; hit: SearchHit }
   | { kind: 'all'; id: string; href: string; q: string };
 
@@ -84,15 +162,26 @@ export function paletteOptions(
   hits: readonly SearchHit[],
   q: string,
   slugOf: (id: string) => string | undefined,
+  actions: readonly PaletteAction[] = [],
 ): PaletteOption[] {
   const query = q.trim();
   return [
     ...jumps.map((t) => ({ kind: 'jump' as const, id: t.id, href: t.href, target: t })),
+    ...actions.map((a) => ({ kind: 'action' as const, id: a.id, href: a.href, action: a })),
     ...hits
       .slice(0, PALETTE_HITS)
       .map((h) => ({ kind: 'hit' as const, id: `hit:${h.type}:${h.id}`, href: hitHref(h, slugOf), hit: h })),
     ...(query ? [{ kind: 'all' as const, id: 'all', href: searchHref(query), q: query }] : []),
   ];
+}
+
+/** First option of the next (or previous) group after `active`, wrapping (Tab / Shift+Tab). */
+export function nextGroupStart(options: readonly Pick<PaletteOption, 'kind'>[], active: number, dir: 1 | -1): number {
+  const group = (k: PaletteOption['kind']) => (k === 'jump' ? 0 : k === 'action' ? 1 : 2);
+  const starts = options.flatMap((o, i) => (i === 0 || group(options[i - 1]!.kind) !== group(o.kind) ? [i] : []));
+  if (starts.length === 0) return -1;
+  const at = starts.reduce((acc, s, i) => (s <= Math.max(0, active) ? i : acc), 0);
+  return starts[(at + dir + starts.length) % starts.length]!;
 }
 
 /** Next active index for ↑/↓ (wraps; -1 when there are no options). */
@@ -140,8 +229,11 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   });
   const hits = search.data ?? [];
 
+  const { pathname } = useLocation();
+  const currentSlug = /^\/projects\/([^/]+)/.exec(pathname)?.[1];
   const jumps = rankJumps(jumpTargets(projects.data ?? []), text);
-  const options = paletteOptions(jumps, debounced && text.trim() ? hits : [], text, slugOf);
+  const actions = paletteActions(projects.data ?? [], text, currentSlug ? decodeURIComponent(currentSlug) : null);
+  const options = paletteOptions(jumps, debounced && text.trim() ? hits : [], text, slugOf, actions);
   const current = active >= 0 && active < options.length ? active : options.length ? 0 : -1;
 
   useEffect(() => {
@@ -149,8 +241,30 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
     // `optId` only depends on the stable `useId` value.
   }, [current]);
 
+  const qc = useQueryClient();
+  const act = useMutation({
+    mutationFn: async (a: NonNullable<PaletteAction['do']>) => {
+      const params = { id: a.project.id };
+      if (a.op === 'run') return (await api.ops.startRun({ params, body: {} })) as Run;
+      if (a.op === 'pause') await api.ops.pauseProject({ params });
+      else await api.ops.resumeProject({ params });
+      return null;
+    },
+    onSuccess: (run, a) => {
+      void qc.invalidateQueries({ queryKey: ['projects'] });
+      void qc.invalidateQueries({ queryKey: ['runs'] });
+      onClose();
+      const base = `/projects/${encodeURIComponent(a.project.slug)}`;
+      if (run) navigate(`${base}/runs/${run.id}`);
+    },
+  });
+
   const go = (o: PaletteOption | undefined) => {
     if (!o) return;
+    if (o.kind === 'action' && o.action.do) {
+      if (!act.isPending) act.mutate(o.action.do);
+      return;
+    }
     onClose();
     navigate(o.href);
   };
@@ -159,6 +273,10 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       setActive(moveActive(current, e.key === 'ArrowDown' ? 1 : -1, options.length));
+    } else if (e.key === 'Tab' && options.length) {
+      // Tab: first option of the next group (Jump to → Actions → Search results), wrapping.
+      e.preventDefault();
+      setActive(nextGroupStart(options, current, e.shiftKey ? -1 : 1));
     } else if (e.key === 'Enter') {
       e.preventDefault();
       go(options[current]);
@@ -170,7 +288,8 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   };
 
   const jumpCount = jumps.length;
-  const hitOptions = options.filter((o) => o.kind !== 'jump');
+  const actionCount = actions.length;
+  const hitOptions = options.filter((o) => o.kind !== 'jump' && o.kind !== 'action');
   const searching = debounced.length > 0 && (search.isFetching || debounced !== text.trim());
 
   const renderOption = (o: PaletteOption, i: number) => {
@@ -189,6 +308,7 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
         }`}
       >
         {o.kind === 'jump' ? <JumpRow target={o.target} /> : null}
+        {o.kind === 'action' ? <ActionRow action={o.action} /> : null}
         {o.kind === 'hit' ? <HitRow hit={o.hit} /> : null}
         {o.kind === 'all' ? (
           <>
@@ -251,14 +371,22 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
               </ul>
             </li>
           ) : null}
-          {text.trim() ? (
+          {actionCount ? (
             <li role="presentation" className={jumpCount ? 'mt-2' : ''}>
+              <GroupLabel>Actions</GroupLabel>
+              <ul role="group" aria-label="Actions">
+                {options.slice(jumpCount, jumpCount + actionCount).map((o, i) => renderOption(o, jumpCount + i))}
+              </ul>
+            </li>
+          ) : null}
+          {text.trim() ? (
+            <li role="presentation" className={jumpCount || actionCount ? 'mt-2' : ''}>
               <GroupLabel>
                 Search results
                 {searching ? <span className="ml-2 font-normal tracking-normal normal-case">searching…</span> : null}
               </GroupLabel>
               <ul role="group" aria-label="Search results">
-                {hitOptions.map((o, i) => renderOption(o, jumpCount + i))}
+                {hitOptions.map((o, i) => renderOption(o, jumpCount + actionCount + i))}
               </ul>
               {search.isError ? (
                 <p className="px-3 py-1.5 text-[12px] text-red">{`Search failed: ${errorMessage(search.error)}`}</p>
@@ -282,8 +410,12 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
             <Kbd>↵</Kbd> open
           </span>
           <span>
+            <Kbd>Tab</Kbd> next group
+          </span>
+          <span>
             <Kbd>Esc</Kbd> close
           </span>
+          {act.error ? <span className="text-red">{errorMessage(act.error)}</span> : null}
         </footer>
       </div>
     </div>
@@ -300,6 +432,23 @@ function GroupLabel({ children }: { children: ReactNode }) {
 
 function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="rounded border border-bd px-1 font-mono text-[10px] text-tx2">{children}</kbd>;
+}
+
+const ACTION_ICON: Record<string, LucideIcon> = { run: Play, pause: Pause, resume: Play };
+
+function ActionRow({ action }: { action: PaletteAction }) {
+  const Icon: LucideIcon = action.do
+    ? (ACTION_ICON[action.do.op] ?? Play)
+    : action.id === 'action:history'
+      ? History
+      : Plus;
+  return (
+    <>
+      <Icon size={14} aria-hidden className="shrink-0 text-ac" />
+      <span className="min-w-0 flex-1 truncate text-tx">{action.label}</span>
+      <span className="shrink-0 truncate font-mono text-[11px] text-tx3 max-md:hidden">{action.hint}</span>
+    </>
+  );
 }
 
 function JumpRow({ target }: { target: JumpTarget }) {

@@ -34,6 +34,8 @@ export const SearchQuery = z.object({
     .optional(),
   /** Restrict to a project (slug or ULID); project controllers are always restricted to theirs. */
   project: z.string().optional(),
+  /** Only items changed (tasks) or created (inbox, memory) at or after this time (task 385). */
+  since: z.iso.datetime().optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
 });
 export type SearchQuery = z.input<typeof SearchQuery>;

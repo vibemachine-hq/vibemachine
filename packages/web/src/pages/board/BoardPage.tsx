@@ -97,6 +97,14 @@ export function BoardPage({ project }: { project: Project }) {
     else next.set(key, value);
     setParams(next, { replace: key !== 'task' });
   };
+  // `?new=1` (command palette "Create task in …", task 385) opens the new-task form once.
+  const wantsNew = params.get('new') === '1';
+  useEffect(() => {
+    if (!wantsNew) return;
+    setForm({ task: null });
+    set('new', null);
+    // `set` is recreated every render; the effect only reacts to the flag.
+  }, [wantsNew]);
   const all = tasks.data ?? [];
   const shown = all.filter((t) => matchesFilter(t, filter));
   const open = openKey ? all.find((t) => t.key === openKey || t.id === openKey) : undefined;

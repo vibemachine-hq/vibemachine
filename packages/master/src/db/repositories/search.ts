@@ -6,6 +6,8 @@ export interface SearchFilter {
   types: readonly SearchType[];
   /** Only this project (null = only global items; undefined = everywhere). */
   project_id?: string | null;
+  /** Tasks updated / inbox items and memory created at or after this time. */
+  since?: string;
   limit: number;
 }
 
@@ -19,6 +21,8 @@ export function searchRepository({ db }: RepoContext) {
   const projectCond = (column: SQL, projectId: string | null | undefined): SQL =>
     projectId === undefined ? sql`1` : projectId === null ? sql`${column} IS NULL` : sql`${column} = ${projectId}`;
 
+  const sinceCond = (column: SQL, since: string | undefined): SQL => (since ? sql`${column} >= ${since}` : sql`1`);
+
   return {
     search(match: string, filter: SearchFilter): SearchHit[] {
       const hits: SearchHit[] = [];
@@ -29,6 +33,7 @@ export function searchRepository({ db }: RepoContext) {
                  bm25(tasks_fts, 0.0, 10.0, 10.0, 1.0, 2.0, 5.0) AS rank
           FROM tasks_fts JOIN tasks t ON t.id = tasks_fts.id
           WHERE tasks_fts MATCH ${match} AND ${projectCond(sql`t.project_id`, filter.project_id)}
+            AND ${sinceCond(sql`t.updated_at`, filter.since)}
           ORDER BY rank LIMIT ${filter.limit}`);
         hits.push(...rows.map((r) => ({ ...r, type: 'task' as const })));
       }
@@ -38,6 +43,7 @@ export function searchRepository({ db }: RepoContext) {
                  bm25(inbox_fts, 0.0, 10.0, 1.0, 2.0) AS rank
           FROM inbox_fts JOIN inbox_items i ON i.id = inbox_fts.id
           WHERE inbox_fts MATCH ${match} AND ${projectCond(sql`i.project_id`, filter.project_id)}
+            AND ${sinceCond(sql`i.created_at`, filter.since)}
           ORDER BY rank LIMIT ${filter.limit}`);
         hits.push(...rows.map((r) => ({ ...r, type: 'inbox' as const })));
       }
@@ -48,6 +54,7 @@ export function searchRepository({ db }: RepoContext) {
           FROM memories_fts JOIN memories m ON m.id = memories_fts.id
           WHERE memories_fts MATCH ${match} AND m.superseded_by IS NULL
             AND ${projectCond(sql`m.project_id`, filter.project_id)}
+            AND ${sinceCond(sql`m.created_at`, filter.since)}
           ORDER BY rank LIMIT ${filter.limit}`);
         hits.push(...rows.map((r) => ({ ...r, type: 'memory' as const })));
       }

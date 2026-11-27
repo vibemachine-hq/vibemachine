@@ -76,6 +76,13 @@ describe('GET /activity (task 27)', () => {
       'node.status',
       'run.failed',
     ]);
+    expect(types((await get('?until=2026-11-25T10:02:00.000Z')).items)).toEqual(['milestone.done', 'task.done']);
+    // Actor: exact, or a kind (`controller` matches `controller:x`, `run` does not match `runner`) (task 385).
+    expect(types((await get('?actor=owner')).items)).toEqual(['tasks.imported']);
+    expect(types((await get('?actor=controller')).items)).toEqual(['milestone.done']);
+    expect(types((await get('?actor=run:1')).items)).toEqual(['task.done']);
+    expect(types((await get('?actor=node')).items)).toEqual(['node.status']);
+    expect(types((await get('?actor=sys')).items)).toEqual([]);
     expect((await get('?project=alpha')).items[0]).toMatchObject({
       project_id: a.id,
       actor: 'controller:x',

@@ -260,7 +260,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   a "Revisit assumption" task; `resolve` dismisses it.
 - Answer: option must be one of the item's options (400); only `open` items (else 409); `If-Match` on answer and
   resolve. Events `inbox.created|answered|resolved|message|discuss`.
-| GET | /activity `?project&type&since&limit&cursor` (`before_seq` = older spelling of the cursor) | O C | `vibem activity` |
+| GET | /activity `?project&type&since&until&actor&limit&cursor` (`before_seq` = older spelling of the cursor; `actor` = an exact actor or its kind — `controller` matches `controller:*`; task 385) | O C | `vibem activity` |
 
 - `/activity`: newest first; `type` = comma list of types or prefixes (`task` = `task` + `task.*`); `since` = ISO
   timestamp (`ts >= since`); `limit` 1–500 (default 100, 25 for controllers); `next_cursor` pages backwards. Project controllers see only
@@ -363,7 +363,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | GET/POST/DELETE | /tokens | O | `vibem token …` |
 | GET/POST/PATCH/DELETE | /schedules | O C | `vibem schedule …` |
 | POST | /backup | O | `vibem backup` |
-| GET | /search `?q&types=task,inbox,memory&project&limit` (≤ 100, default 20) → `{items: SearchHit[]}` | O C | `vibem search "<q>" [--type task,inbox] [--project P] [-n N]` |
+| GET | /search `?q&types=task,inbox,memory&project&since&limit` (≤ 100, default 20; `since` = tasks updated / inbox items and memory created at or after it, task 385) → `{items: SearchHit[]}` | O C | `vibem search "<q>" [--type task,inbox] [--project P] [-n N]` |
 | GET | /health · /version (`{version, protocol, api, commit, dirty, built_at, image, uptime_s}` — `version` is the root `package.json` version (0.<milestone>.x); commit/dirty/built_at come from the build stamp `dist/build-info.json` written by `scripts/build-info.mjs` at `pnpm build` (image builds: build args `VIBEM_BUILD_COMMIT/DIRTY/TIME`, set by `deploy-dev.sh`/`compose-smoke.sh`), null when the master runs from sources; `image` = `VIBEM_IMAGE` (compose sets the tag); task 371) | any | `vibem status` (adds a commit/build/image line) · UI: Settings › About |
 | GET | /openapi.json (OpenAPI 3.1 of this API) | any | — |
 | GET | /history?entity=task\|project\|milestone\|config&id= (versions newest first: `{seq, entity, entity_id, project_id, version, op, data, actor, event_seq, at}`) | O C | `vibem history <entity> <id>` |

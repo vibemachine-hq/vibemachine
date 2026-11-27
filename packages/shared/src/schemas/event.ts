@@ -104,6 +104,10 @@ export const ActivityListQuery = listQuery(
       .pipe(z.array(z.string().regex(ACTIVITY_TYPE_PATTERN, 'invalid activity type')).max(20))
       .optional(),
     since: z.iso.datetime().optional(),
+    /** `ts < until` (task 385: time-range filter of the Activity page). */
+    until: z.iso.datetime().optional(),
+    /** Exact actor, or an actor kind: `controller` matches `controller` and `controller:*` (task 385). */
+    actor: z.string().trim().min(1).max(200).optional(),
     before_seq: z.coerce.number().int().min(1).optional(),
   },
 );
