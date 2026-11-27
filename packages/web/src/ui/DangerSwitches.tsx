@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument } from '@vibem/shared';
 import { useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
-import { Button, Dialog, Segmented } from '../pages/controls.js';
+import { Button, Dialog, Toggle } from '../pages/controls.js';
 import { Card, CardHeader } from './kit.js';
 
 const SWITCHES = [
@@ -25,7 +25,14 @@ const SWITCHES = [
 export type SwitchKey = (typeof SWITCHES)[number]['key'];
 
 const DURATIONS = ['60', '480', 'off'] as const;
-const DURATION_LABELS = { '60': '1 h', '480': '8 h', off: 'Until turned off' } as const;
+const DURATION_LABELS = { '60': '1 hour', '480': '8 hours', off: 'Until turned off' } as const;
+
+/** "on · 52 min left" / "on · 3 h 10 min left" / "on until turned off". */
+export function onLabel(until: string | null, now = Date.now()): string {
+  if (!until) return 'on until turned off';
+  const min = Math.max(0, Math.round((Date.parse(until) - now) / 60_000));
+  return min >= 60 ? `on · ${Math.floor(min / 60)} h ${min % 60} min left` : `on · ${min} min left`;
+}
 
 /** Whether a switch is on in a config document's effective config (an expired auto-revert counts as off). */
 export function switchState(
@@ -42,6 +49,7 @@ export function switchState(
 export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undefined; projectId?: string }) {
   const qc = useQueryClient();
   const [turningOn, setTurningOn] = useState<SwitchKey | null>(null);
+  const [dur, setDur] = useState<(typeof DURATIONS)[number]>('60');
   const danger = useQuery({ queryKey: ['config', 'danger'], queryFn: () => api.ops.getDangerSwitches() });
   const toggle = useMutation({
     mutationFn: (b: { switch: SwitchKey; on: boolean; password?: string; revert_after_minutes?: number | null }) =>
@@ -66,40 +74,60 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
         {SWITCHES.map((s) => {
           const st = switchState(doc, s.key);
           return (
-            <li key={s.key} className="flex flex-wrap items-center gap-3 px-4 py-3">
+            <li key={s.key} className="flex items-center gap-3 px-4 py-3">
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="text-[13px] font-semibold">{s.label}</span>
                 <span className="font-mono text-[11px] text-tx3">{`controllers.${s.key}`}</span>
                 <span className="text-[12px] text-tx3">{s.hint}</span>
-                {st.on ? (
-                  <span className="text-[12px] text-red">
-                    {st.until ? `On — turns off ${new Date(st.until).toLocaleString()}` : 'On until turned off'}
-                  </span>
-                ) : null}
               </span>
               {st.on ? (
-                <Button
-                  kind="danger"
-                  disabled={toggle.isPending}
-                  onClick={() => toggle.mutate({ switch: s.key, on: false })}
+                <span
+                  className="shrink-0 font-mono text-[12px] text-red"
+                  title={st.until ? new Date(st.until).toLocaleString() : undefined}
                 >
-                  Turn off
-                </Button>
-              ) : (
-                <Button kind="danger" onClick={() => setTurningOn(s.key)}>
-                  Turn on…
-                </Button>
-              )}
+                  {onLabel(st.until)}
+                </span>
+              ) : null}
+              {/* Off → on asks for the password (dialog); on → off is immediate. */}
+              <Toggle
+                danger
+                on={st.on}
+                label={s.label}
+                disabled={toggle.isPending}
+                onChange={(on) => (on ? setTurningOn(s.key) : toggle.mutate({ switch: s.key, on: false }))}
+              />
             </li>
           );
         })}
       </ul>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-bd px-4 py-3">
+        <label className="flex items-center gap-2 text-[12px] text-tx3">
+          Turn off after
+          <select
+            aria-label="Turn off after"
+            value={dur}
+            onChange={(e) => setDur(e.target.value as (typeof DURATIONS)[number])}
+            className="h-8 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-11"
+          >
+            {DURATIONS.map((d) => (
+              <option key={d} value={d}>
+                {DURATION_LABELS[d]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="min-w-0 flex-1 text-[12px] text-tx3">
+          Turning a switch on asks for your password · every change is audited · a red banner shows on every page while
+          one is on.
+        </span>
+      </div>
       {toggle.error && !turningOn ? (
         <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(toggle.error)}</p>
       ) : null}
       {turningOn ? (
         <TurnOnDialog
           label={SWITCHES.find((s) => s.key === turningOn)!.label}
+          duration={DURATION_LABELS[dur]}
           warning={danger.data?.warning ?? ''}
           pending={toggle.isPending}
           error={toggle.error ? errorMessage(toggle.error) : null}
@@ -107,8 +135,13 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
             toggle.reset();
             setTurningOn(null);
           }}
-          onConfirm={(password, minutes) =>
-            toggle.mutate({ switch: turningOn, on: true, password, revert_after_minutes: minutes })
+          onConfirm={(password) =>
+            toggle.mutate({
+              switch: turningOn,
+              on: true,
+              password,
+              revert_after_minutes: dur === 'off' ? null : Number(dur),
+            })
           }
         />
       ) : null}
@@ -118,6 +151,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
 
 function TurnOnDialog({
   label,
+  duration,
   warning,
   pending,
   error,
@@ -125,14 +159,15 @@ function TurnOnDialog({
   onConfirm,
 }: {
   label: string;
+  /** The "Turn off after" choice of the card. */
+  duration: string;
   warning: string;
   pending: boolean;
   error: string | null;
   onClose: () => void;
-  onConfirm: (password: string, minutes: number | null) => void;
+  onConfirm: (password: string) => void;
 }) {
   const [password, setPassword] = useState('');
-  const [dur, setDur] = useState<(typeof DURATIONS)[number]>('60');
   return (
     <Dialog
       title={`Turn on: ${label}`}
@@ -140,11 +175,7 @@ function TurnOnDialog({
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button
-            kind="danger"
-            disabled={!password || pending}
-            onClick={() => onConfirm(password, dur === 'off' ? null : Number(dur))}
-          >
+          <Button kind="danger" disabled={!password || pending} onClick={() => onConfirm(password)}>
             Turn on
           </Button>
         </>
@@ -155,20 +186,15 @@ function TurnOnDialog({
         className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (password && !pending) onConfirm(password, dur === 'off' ? null : Number(dur));
+          if (password && !pending) onConfirm(password);
         }}
       >
         <p className="text-red">{warning}</p>
-        <div className="flex flex-col gap-1">
-          <span className="text-[12px] text-tx3">Turn off automatically after</span>
-          <Segmented
-            label="Duration"
-            value={dur}
-            options={DURATIONS}
-            labels={DURATION_LABELS}
-            onChange={(v) => setDur(v)}
-          />
-        </div>
+        <p className="text-[12px] text-tx2">
+          {duration === DURATION_LABELS.off
+            ? 'Stays on until you turn it off (change "Turn off after" on the card).'
+            : `Turns off automatically after ${duration} (change "Turn off after" on the card).`}
+        </p>
         <label className="flex flex-col gap-1">
           <span className="text-[12px] text-tx3">Owner password</span>
           <input

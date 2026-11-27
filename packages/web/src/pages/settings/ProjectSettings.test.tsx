@@ -169,7 +169,9 @@ describe('project settings (task 70)', () => {
     const html = render('/projects/shop/settings?section=danger');
     expect(html).toContain('Controllers may approve gated actions');
     expect(html).toContain('Dangerous: be careful.');
-    expect(html).toContain('Turn on…');
+    // Red switches with an inline "Turn off after" (task 386).
+    expect(html).toMatch(/role="switch" aria-checked="false" aria-label="Controllers may approve gated actions"/);
+    expect(html).toContain('Turn off after');
     expect(html).toContain('Archive…');
   });
 

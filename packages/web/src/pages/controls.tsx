@@ -100,11 +100,14 @@ export function Toggle({
   label,
   onChange,
   disabled = false,
+  danger = false,
 }: {
   on: boolean;
   label: string;
   onChange: (on: boolean) => void;
   disabled?: boolean;
+  /** Red when on (Danger zone switches, task 386). */
+  danger?: boolean;
 }) {
   return (
     <button
@@ -118,7 +121,11 @@ export function Toggle({
     >
       <span
         className="relative block h-5 w-[34px] rounded-full"
-        style={{ background: on ? 'var(--ac)' : 'var(--s3)', transition: 'background 120ms' }}
+        style={{
+          background: on ? (danger ? 'var(--red)' : 'var(--ac)') : 'var(--s3)',
+          boxShadow: danger && !on ? 'inset 0 0 0 1px color-mix(in srgb, var(--red) 55%, transparent)' : undefined,
+          transition: 'background 120ms',
+        }}
       >
         <span
           className="absolute top-0.5 size-4 rounded-full bg-s1 shadow"

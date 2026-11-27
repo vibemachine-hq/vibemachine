@@ -333,13 +333,16 @@ describe('global settings (task 326)', () => {
     expect(render('/settings?section=updates')).toContain('coming in M8, tasks 101, 141');
   });
 
-  it('secrets: names and scopes only, a write-only value field', () => {
+  it('secrets: names and scopes only, a write-only value field (table + dialog, task 386)', () => {
     const html = render('/settings?section=secrets');
     expect(html).toContain('CLAUDE_SETUP_TOKEN');
     expect(html).toContain('by name only'); // an unscoped secret is not run env (task 341)
     expect(html).not.toContain('all projects');
     expect(html).toContain('>shop</span>');
-    expect(html).toContain('type="password"');
+    // The value is entered in the Add secret dialog of the page header (task 386); the table only masks it.
+    expect(html).toContain('Add secret');
+    expect(html).toContain('Vault: AES-256-GCM');
+    expect(html).not.toContain('type="password"');
     // a project deploy key is a read-only system secret (task 345)
     expect(html).toContain('system · deploy key of shop');
     expect(html).toContain('aria-label="Delete SHOP_STRIPE_KEY"');
@@ -380,7 +383,9 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('laptop CLI');
     expect(html).toContain('controller · shop');
     expect(html).not.toContain('run-token');
-    expect(html).toContain('global controller');
+    // Table columns and the header action (task 386); the scope picker lives in the Create token dialog.
+    expect(html).toContain('Last used');
+    expect(html).toContain('Create token');
   });
 
   it('security: password change, sessions and the danger zone (old ?section=danger links land here; task 370)', () => {
@@ -422,7 +427,8 @@ describe('global settings (task 326)', () => {
   it('danger zone: global switches with their state', () => {
     const html = render('/settings?section=security');
     expect(html).toContain('Danger zone (all projects)');
-    expect(html).toContain('On until turned off');
-    expect(html).toContain('Turn off');
+    expect(html).toContain('on until turned off');
+    expect(html).toMatch(/role="switch" aria-checked="true"/);
+    expect(html).toContain('Turn off after');
   });
 });

@@ -187,36 +187,65 @@ function Sessions() {
           No browser sessions — you are signed in through a trusted network or an API token.
         </p>
       ) : (
-        <ul className="divide-y divide-bd" aria-label="Sessions">
-          {list.map((s) => (
-            <li key={s.id} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px]">
-              <span className="min-w-0 flex-1 truncate font-semibold max-md:basis-full" title={s.user_agent ?? ''}>
-                {deviceOf(s.user_agent)}
-                {s.current ? (
-                  <span className="ml-2 align-middle">
-                    <Pill tone="green">this device</Pill>
-                  </span>
-                ) : null}
-              </span>
-              <span className="font-mono text-[12px] text-tx2">{s.ip ?? '—'}</span>
-              <span className="text-[12px] text-tx3" title={fullTime(s.last_seen_at)}>
-                {`active ${ago(s.last_seen_at)}`}
-              </span>
-              <span className="text-[12px] text-tx3" title={fullTime(s.expires_at)}>
-                {`expires ${new Date(s.expires_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`}
-              </span>
-              {s.current ? null : (
-                <Button
-                  label={`Sign out ${deviceOf(s.user_agent)} (${s.ip ?? 'unknown IP'})`}
-                  disabled={one.isPending}
-                  onClick={() => one.mutate(s.id)}
+        // A table with a header row on desktop (artboard Security, task 386); stacked rows on phones.
+        <table className="w-full text-left text-[13px]" aria-label="Sessions">
+          <thead className="text-[12px] text-tx3 max-md:hidden">
+            <tr className="border-b border-bd">
+              <th className="px-4 py-2 font-normal">Device</th>
+              <th className="px-2 py-2 font-normal">IP</th>
+              <th className="px-2 py-2 font-normal">Last activity</th>
+              <th className="px-2 py-2 font-normal">Expires</th>
+              <th className="px-4 py-2 font-normal">
+                <span className="sr-only">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-bd">
+            {list.map((s) => (
+              <tr
+                key={s.id}
+                className="align-middle max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-3 max-md:px-4 max-md:py-2"
+              >
+                <td
+                  className="max-w-[320px] truncate px-4 py-2 font-semibold max-md:max-w-none max-md:basis-full max-md:p-0"
+                  title={s.user_agent ?? ''}
                 >
-                  Sign out
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
+                  {deviceOf(s.user_agent)}
+                  {s.current ? (
+                    <span className="ml-2 align-middle">
+                      <Pill tone="green">this device</Pill>
+                    </span>
+                  ) : null}
+                </td>
+                <td className="px-2 py-2 font-mono text-[12px] text-tx2 max-md:p-0">{s.ip ?? '—'}</td>
+                <td className="px-2 py-2 text-[12px] text-tx3 max-md:p-0" title={fullTime(s.last_seen_at)}>
+                  <span className="md:hidden">active </span>
+                  {ago(s.last_seen_at)}
+                </td>
+                <td className="px-2 py-2 text-[12px] text-tx3 max-md:p-0" title={fullTime(s.expires_at)}>
+                  <span className="md:hidden">expires </span>
+                  {new Date(s.expires_at).toLocaleString(undefined, {
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </td>
+                <td className="px-4 py-2 text-right max-md:ml-auto max-md:p-0">
+                  {s.current ? null : (
+                    <Button
+                      label={`Sign out ${deviceOf(s.user_agent)} (${s.ip ?? 'unknown IP'})`}
+                      disabled={one.isPending}
+                      onClick={() => one.mutate(s.id)}
+                    >
+                      Sign out
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
       {one.error || others.error ? (
         <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(one.error ?? others.error)}</p>
