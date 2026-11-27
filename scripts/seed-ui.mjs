@@ -169,8 +169,8 @@ function controllerSession(project, status, text, mode = 'controller') {
     project_id: project.id,
     actor: 'owner',
     run_id: session.id,
-    summary: `run ${session.id}: started by owner: ${text}`,
-    data: { text, started: true },
+    summary: `${mode === 'chat' ? 'chat' : 'controller session'} ${session.id.slice(-6).toUpperCase()}: started by owner: ${text}`,
+    data: { text, started: true, mode },
   });
   const reply = lines('claude/tool-call.jsonl');
   const at = (i) => new Date(Date.now() + (i + 1) * 1000).toISOString();
