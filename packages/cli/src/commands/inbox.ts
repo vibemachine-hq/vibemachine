@@ -280,7 +280,7 @@ export const inboxCommands: Command[] = [
   },
   {
     path: ['inbox', 'discuss'],
-    summary: 'hand the item to its controller (project, or global for global items) as a chat message (task 79)',
+    summary: 'hand the item to its controller (project, or global for global items) as a chat message',
     args: [{ name: 'id', required: true }],
     async run(ctx) {
       const res = await ctx.call('discussInboxItem', { params: { id: ctx.arg('id') as string } });

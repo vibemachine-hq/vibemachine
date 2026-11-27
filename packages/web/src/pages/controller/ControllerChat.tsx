@@ -91,7 +91,9 @@ export function ControllerChat({
       }
     },
     // A starting session turns `running` on the node's report; poll until then (events refresh it too).
-    refetchInterval: (q) => (q.state.data && ['queued', 'starting'].includes(q.state.data.status) ? 2000 : 30_000),
+    // No session (a 404, the normal empty state): no polling — `run.*` events refresh it (task 437).
+    refetchInterval: (q) =>
+      q.state.data ? (['queued', 'starting'].includes(q.state.data.status) ? 2000 : 30_000) : false,
   });
   const run = session.data ?? null;
   // The session's node (task 430): a running session on an unreachable node takes no message.
@@ -159,47 +161,51 @@ export function ControllerChat({
 
   return (
     <Card className="flex min-w-0 flex-col">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-bd px-4 py-2.5 text-[12px]">
-        <span className="font-mono text-tx2">{scope}</span>
-        {run ? (
-          <>
-            <StatusPill status={run.status} />
-            {nodeDown ? <Pill tone="red">node offline</Pill> : null}
-            <span className="font-mono text-tx3">{`${run.provider} ${run.model}`}</span>
-            {headerExtra?.(run)}
-            {contextLimit && open ? (
-              <span
-                className={`font-mono ${used >= contextLimit * 0.8 ? 'text-yellow' : 'text-tx3'}`}
-                title="Approximate context of this session; a fresh session starts past the limit"
-              >
-                {`context ${kTokens(used)} / ${kTokens(contextLimit)}`}
-              </span>
-            ) : null}
-          </>
-        ) : null}
-        <span className="ml-auto text-tx3" aria-live="polite">
+      <div className="border-b border-bd px-4 py-2.5">
+        {/* Meta and actions on one row, what the next message does below it (task 437). */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
+          <span className="font-mono text-tx2">{scope}</span>
+          {run ? (
+            <>
+              <StatusPill status={run.status} />
+              {nodeDown ? <Pill tone="red">node offline</Pill> : null}
+              <span className="font-mono text-tx3">{`${run.provider} ${run.model}`}</span>
+              {headerExtra?.(run)}
+              {contextLimit && open ? (
+                <span
+                  className={`font-mono ${used >= contextLimit * 0.8 ? 'text-yellow' : 'text-tx3'}`}
+                  title="Approximate context of this session; a fresh session starts past the limit"
+                >
+                  {`context ${kTokens(used)} / ${kTokens(contextLimit)}`}
+                </span>
+              ) : null}
+            </>
+          ) : null}
+          <span className="ml-auto" />
+          {canRefresh ? (
+            <Button
+              onClick={() => setConfirmRefresh(true)}
+              title="End this session and start the next one from a summary"
+              label="Fresh context"
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              <span>Fresh context</span>
+            </Button>
+          ) : null}
+          {end && open ? (
+            <Button onClick={() => setConfirmEnd(true)} title="End the chat; its commits merge" label="End chat">
+              <Square size={12} aria-hidden="true" />
+              <span>End chat</span>
+            </Button>
+          ) : null}
+        </div>
+        <p className="mt-1 text-[12px] text-tx3" aria-live="polite">
           {refreshed && !run
             ? 'Fresh context — your next message starts a new session with a summary.'
             : closed
               ? 'This chat ended — what it committed merges like a run. Start a new chat to go on.'
               : sessionHint(run, nodeDown)}
-        </span>
-        {canRefresh ? (
-          <Button
-            onClick={() => setConfirmRefresh(true)}
-            title="End this session and start the next one from a summary"
-            label="Fresh context"
-          >
-            <RotateCcw size={13} aria-hidden="true" />
-            <span>Fresh context</span>
-          </Button>
-        ) : null}
-        {end && open ? (
-          <Button onClick={() => setConfirmEnd(true)} title="End the chat; its commits merge" label="End chat">
-            <Square size={12} aria-hidden="true" />
-            <span>End chat</span>
-          </Button>
-        ) : null}
+        </p>
       </div>
       {confirmEnd ? (
         <Dialog
@@ -255,7 +261,7 @@ export function ControllerChat({
           maxLength={20_000}
           disabled={closed}
           value={text}
-          placeholder={placeholder}
+          placeholder={closed ? 'This chat ended — start a new chat to go on.' : placeholder}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKey}
         />

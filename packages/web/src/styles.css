@@ -86,6 +86,8 @@ body {
   font-size: 13px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
+  /* Inter's contextual alternates turn the x of ids like 'zs4x9964' into a multiplication sign (task 437). */
+  font-feature-settings: 'calt' 0;
 }
 
 @media (max-width: 767px) {

@@ -7,7 +7,7 @@ import { projectOpt, textArg } from './inbox.js';
 import { detail, line, oneLine } from '../output.js';
 import { taskKeys } from './slugs.js';
 
-const globalControllerOpt = { type: 'boolean', description: 'the global controller (task 77)' } as const;
+const globalControllerOpt = { type: 'boolean', description: 'the global controller' } as const;
 const MODES = ['dev', 'test', 'merge'];
 
 /** `queued`, `running 3m05s`, `failed: reason`. */
@@ -333,7 +333,7 @@ export const runCommands: Command[] = [
   {
     path: ['run', 'takeover'],
     summary:
-      'take over a running dev/test/merge run (task 81): the agent stops, the session is kept and the loop pauses; talk with `vibem run say <id>`',
+      'take over a running dev/test/merge run: the agent stops, the session is kept and the loop pauses; talk with `vibem run say <id>`',
     args: [{ name: 'id', required: true }],
     write: true,
     async run(ctx) {
@@ -343,7 +343,7 @@ export const runCommands: Command[] = [
   },
   {
     path: ['run', 'release'],
-    summary: 'release a taken-over run: the session ends, its commits merge, the loop resumes (task 81)',
+    summary: 'release a taken-over run: the session ends, its commits merge, the loop resumes',
     args: [{ name: 'id', required: true }],
     write: true,
     async run(ctx) {
@@ -370,7 +370,7 @@ export const runCommands: Command[] = [
     path: ['controller', 'say'],
     options: { project: projectOpt, global: globalControllerOpt },
     summary:
-      "message the project's pinned controller, or the global controller with --global (starts or resumes its session; tasks 76, 77)",
+      "message the project's pinned controller, or the global controller with --global (starts or resumes its session)",
     args: [{ name: 'text', required: true }],
     write: true,
     async run(ctx) {
@@ -405,7 +405,7 @@ export const runCommands: Command[] = [
       node: { type: 'string', value: '<node>', description: 'run on this node' },
     },
     summary:
-      'start a manual chat in the project on its own vibem/chat-<id> branch, merged when it ends (task 80); then `vibem run say|log|stop <id>`, list with `vibem run ls --mode chat`',
+      'start a manual chat in the project on its own vibem/chat-<id> branch, merged when it ends; then `vibem run say|log|stop <id>`, list with `vibem run ls --mode chat`',
     args: [{ name: 'text', required: true }],
     write: true,
     async run(ctx) {
@@ -426,7 +426,7 @@ export const runCommands: Command[] = [
     path: ['controller', 'refresh'],
     options: { project: projectOpt, global: globalControllerOpt },
     summary:
-      "end the controller's session after a summary (open items, decisions, last messages); the next message starts a fresh one (task 78)",
+      "end the controller's session after a summary (open items, decisions, last messages); the next message starts a fresh one",
     write: true,
     async run(ctx) {
       const r = ctx.flag('global')
@@ -437,7 +437,7 @@ export const runCommands: Command[] = [
   },
   {
     path: ['run', 'say'],
-    summary: 'send a message to a controller/chat session; an idle session is resumed with it (task 360)',
+    summary: 'send a message to a controller/chat session; an idle session is resumed with it',
     args: [
       { name: 'id', required: true },
       { name: 'text', required: true },

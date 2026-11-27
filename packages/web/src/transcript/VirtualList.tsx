@@ -108,7 +108,9 @@ export function VirtualList({ count, keyOf, estimate, render, follow, gap = 8, j
     const start = Math.max(0, findIndex(o, Math.max(0, top)));
     const end = Math.min(n, findIndex(o, Math.max(0, bottom)) + 1);
     setRange((r) => (r[0] === start && r[1] === end ? r : [start, end]));
-    const end2 = m.top + m.height >= m.scrollHeight - NEAR_END;
+    // At the end when the scroller is, or when the list's last row is in view (a page scroller on phones has the
+    // composer below the list, so its end is never reached while reading the last turn — task 437).
+    const end2 = m.top + m.height >= m.scrollHeight - NEAR_END || listTop + o[n]! <= m.top + m.height + NEAR_END;
     setAtEnd(end2);
     return end2;
   }, []);

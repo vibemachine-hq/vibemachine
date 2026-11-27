@@ -30,7 +30,7 @@ export function ControllerPage() {
     staleTime: 30_000,
   });
   return (
-    <div className="mx-auto flex max-w-[960px] flex-col gap-3">
+    <div className="flex flex-col gap-3">
       <ControllerChat
         queryKey={['controller', 'global']}
         load={async () => (await api.ops.getGlobalController({})) as Run}

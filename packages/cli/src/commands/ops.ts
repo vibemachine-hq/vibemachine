@@ -180,7 +180,7 @@ export const opsCommands: Command[] = [
   {
     path: ['preview', 'host'],
     summary:
-      'where per-run preview origins live (<run>-<port>.<suffix>); --check-dns resolves a random name (task 271)',
+      'where per-run preview origins live (<run>-<port>.<suffix>); --check-dns resolves a random name',
     options: { 'check-dns': { type: 'boolean', description: 'check that the wildcard name points at the master' } },
     async run(ctx) {
       if (ctx.flag('check-dns')) {

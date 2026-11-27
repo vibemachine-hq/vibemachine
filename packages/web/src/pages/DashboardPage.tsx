@@ -351,6 +351,11 @@ function RunCard({
             </>
           ) : run.task_ids.length ? (
             '…'
+          ) : run.mode === 'controller' ? (
+            // Sessions work without a task (task 437).
+            project?.internal ? 'global controller session' : 'controller session'
+          ) : run.mode === 'chat' ? (
+            'manual chat'
           ) : (
             'no task picked yet'
           )}
