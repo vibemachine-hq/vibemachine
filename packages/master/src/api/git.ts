@@ -9,7 +9,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { gitLsRemote, type LsRemote } from '../git/poll.js';
 import { parseCredential } from '../git/remote-creds.js';
-import { DEPLOY_KEY_SECRET_PREFIX } from '../git/ssh.js';
+import { isDeployKeySecret } from '../git/ssh.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
 /** Branch names a test answer lists. */
@@ -63,7 +63,7 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
     }
     let credential = { username: '', password: '' };
     if (body.credential) {
-      if (body.credential.startsWith(DEPLOY_KEY_SECRET_PREFIX)) {
+      if (isDeployKeySecret(body.credential)) {
         throw new HttpError(400, 'validation_failed', `${body.credential} is a deploy key, not an http credential`);
       }
       if (!git.vault?.get(body.credential)) throw HttpError.notFound(`secret ${body.credential} not found`);

@@ -99,7 +99,8 @@ export class JobService {
       type,
       project_id: job.project_id,
       actor,
-      summary: `job ${job.kind} ${change ?? job.status}`,
+      // A dry run (e.g. the prune preview) must not read like the real action in Activity (task 355).
+      summary: `job ${job.kind}${job.params?.['dry_run'] === true ? ' (preview)' : ''} ${change ?? job.status}`,
       ...(job.node_id ? { node_id: job.node_id } : {}),
       data: { job, ...(change ? { change } : {}) } as unknown as JsonObject,
     });

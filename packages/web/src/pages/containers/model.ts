@@ -132,6 +132,14 @@ export function currentImageIds(images: readonly CImage[]): Set<string> {
   return new Set([...newest.values()].map((i) => `${i.node_id}|${i.id}`));
 }
 
+/** `INVENTORY_MAX_ITEMS` of `@vibem/shared` (not in the light entry): the node caps each list at this many. */
+export const INVENTORY_MAX_ITEMS = 500;
+
+/** Human label of an object kind (`project_image` → `project image`; task 355). */
+export function kindLabel(kind: string): string {
+  return kind.replace(/_/g, ' ');
+}
+
 /** Header summary: running/total containers, image disk, volume count. */
 export function summary(d: ContainersData): {
   running: number;

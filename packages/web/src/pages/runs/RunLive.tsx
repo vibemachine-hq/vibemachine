@@ -180,7 +180,13 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
   const [mem, setMem] = useState(lim.memory_mb?.toString() ?? '');
   const c = Number(cpus);
   const m = Number(mem);
-  const valid = (cpus === '' || (c > 0 && c <= 256)) && (mem === '' || (Number.isInteger(m) && m >= 64));
+  // Apply needs a change (task 355): an empty dialog (no per-run limits yet) cannot be applied as is.
+  const changed = cpus !== (lim.cpus?.toString() ?? '') || mem !== (lim.memory_mb?.toString() ?? '');
+  const valid =
+    (cpus !== '' || mem !== '') &&
+    changed &&
+    (cpus === '' || (c > 0 && c <= 256)) &&
+    (mem === '' || (Number.isInteger(m) && m >= 64));
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (!valid) return;
@@ -211,6 +217,7 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
             aria-label="CPUs"
             inputMode="decimal"
             value={cpus}
+            placeholder={lim.cpus ? undefined : 'node default'}
             onChange={(e) => setCpus(e.target.value)}
             className={field}
           />
@@ -221,6 +228,7 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
             aria-label="Memory MB"
             inputMode="numeric"
             value={mem}
+            placeholder={lim.memory_mb ? undefined : 'node default'}
             onChange={(e) => setMem(e.target.value)}
             className={field}
           />

@@ -23,6 +23,8 @@ export const KNOWN_HOSTS_ENV = 'VIBEM_GIT_KNOWN_HOSTS';
 /** Vault name prefix of the projects' SSH deploy keys (system secrets, never a repo/mirror credential; task 344). */
 export const DEPLOY_KEY_SECRET_PREFIX = 'VIBEM_DEPLOY_KEY_';
 export const deployKeySecret = (projectId: string) => `${DEPLOY_KEY_SECRET_PREFIX}${projectId}`;
+/** A name in the deploy-key namespace, any case (task 355: `vibem_deploy_key_x` must not slip past the guards). */
+export const isDeployKeySecret = (name: string) => name.toUpperCase().startsWith(DEPLOY_KEY_SECRET_PREFIX);
 
 export interface SshRemote {
   user: string | null;

@@ -165,7 +165,7 @@ function Secrets() {
       void qc.invalidateQueries({ queryKey: ['secrets'] });
     },
   });
-  const reserved = name.startsWith(DEPLOY_KEY_PREFIX);
+  const reserved = name.toUpperCase().startsWith(DEPLOY_KEY_PREFIX);
   const validName = SECRET_NAME.test(name) && !reserved;
   const exists = (q.data ?? []).some((s) => s.name === name);
   const submit = (e: FormEvent) => {

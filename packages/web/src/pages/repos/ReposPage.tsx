@@ -377,7 +377,7 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
             <option value="">none</option>
             {(secrets.data ?? [])
               // deploy keys are SSH keys, not http credentials (task 344)
-              .filter((s) => !s.name.startsWith('VIBEM_DEPLOY_KEY_'))
+              .filter((s) => !s.name.toUpperCase().startsWith('VIBEM_DEPLOY_KEY_'))
               .map((s) => (
                 <option key={s.name} value={s.name}>
                   {s.name}

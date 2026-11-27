@@ -2,7 +2,7 @@ import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { EventBus } from '../events/bus.js';
 import { HttpError } from '../errors.js';
-import { DEPLOY_KEY_SECRET_PREFIX } from '../git/ssh.js';
+import { isDeployKeySecret } from '../git/ssh.js';
 import type { SecretVault } from '../secrets/vault.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
@@ -13,7 +13,7 @@ import { checkVersion, registerRoute, type RegisterDeps } from './register.js';
  * deleting one here would silently break the project's SSH remotes (task 345).
  */
 function refuseSystemSecret(name: string): void {
-  if (name.startsWith(DEPLOY_KEY_SECRET_PREFIX)) {
+  if (isDeployKeySecret(name)) {
     throw HttpError.conflict(`${name} is a project deploy key; manage it with \`vibem git key rotate\``);
   }
 }

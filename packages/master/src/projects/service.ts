@@ -1,7 +1,7 @@
 import type { Project, ProjectAction, ProjectCreate, ProjectPatch, ProjectStatus, RepoCreate } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
-import { DEPLOY_KEY_SECRET_PREFIX } from '../git/ssh.js';
+import { isDeployKeySecret } from '../git/ssh.js';
 import type { EventBus } from '../events/bus.js';
 import {
   createProjectRemote,
@@ -62,7 +62,7 @@ export function checkRepoCredential(
 
 /** A deploy key is an SSH private key: sending it as an http credential would leak it to the remote (task 344). */
 function refuseDeployKey(name: string): void {
-  if (name.startsWith(DEPLOY_KEY_SECRET_PREFIX)) {
+  if (isDeployKeySecret(name)) {
     throw new HttpError(400, 'validation_failed', `${name} is a deploy key, not an http credential`);
   }
 }

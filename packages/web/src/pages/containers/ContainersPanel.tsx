@@ -20,6 +20,8 @@ import {
   fromNodeInventory,
   groupContainers,
   imageName,
+  INVENTORY_MAX_ITEMS,
+  kindLabel,
   nodesOf,
   onNode,
   orphanLabel,
@@ -46,12 +48,19 @@ type Scope = { project: Project; nodeId?: undefined } | { project?: undefined; n
 function useContainers(scope: Scope) {
   return useQuery({
     queryKey: containersKey(scope),
-    queryFn: async (): Promise<ContainersData & { receivedAt?: string | null; error?: string | null }> => {
+    queryFn: async (): Promise<
+      ContainersData & { receivedAt?: string | null; error?: string | null; truncated?: boolean }
+    > => {
       if (scope.project) {
         return (await api.ops.getProjectContainers({ params: { id: scope.project.id } })) as ProjectContainers;
       }
       const v = (await api.ops.getNodeInventory({ params: { id: scope.nodeId } })) as NodeInventoryView;
-      return { ...fromNodeInventory(v), receivedAt: v.received_at, error: v.inventory?.error ?? null };
+      return {
+        ...fromNodeInventory(v),
+        receivedAt: v.received_at,
+        error: v.inventory?.error ?? null,
+        truncated: v.inventory?.truncated ?? false,
+      };
     },
     // Nodes report every 60 s and after every Docker action.
     refetchInterval: 20_000,
@@ -79,6 +88,14 @@ export function ContainersPanel(props: { project: Project } | { nodeId: string }
         <p className="min-w-0 flex-1 text-[13px] text-tx2" aria-label="Containers summary">
           {`${s.running} running · ${plural(s.containers, 'container')} · ${plural(s.images, 'image')} (${bytes(s.imageBytes)}) · ${plural(s.volumes, 'volume')}`}
           {s.orphans ? <span className="text-ac">{` · ${s.orphans} orphaned`}</span> : null}
+          {'truncated' in all && all.truncated ? (
+            <span
+              className="text-ac"
+              title={`The node reports at most ${INVENTORY_MAX_ITEMS} containers, images and volumes each; counts at that number are lower bounds.`}
+            >
+              {` · lists capped at ${INVENTORY_MAX_ITEMS}`}
+            </span>
+          ) : null}
           {'receivedAt' in all && all.receivedAt ? (
             <span className="text-tx3" title={fullTime(all.receivedAt)}>{` · reported ${ago(all.receivedAt)}`}</span>
           ) : null}
@@ -142,7 +159,9 @@ export function NodeDockerLine({ nodeId }: { nodeId: string }) {
   const s = summary(q.data);
   return (
     <p className="mt-2 truncate text-[12px] text-tx3" aria-label="Docker usage">
-      {`Docker ${s.running} running · images ${bytes(s.imageBytes)} · ${plural(s.volumes, 'volume')}`}
+      {`Docker ${s.running} running · images ${bytes(s.imageBytes)} · ${
+        q.data.truncated && s.volumes >= INVENTORY_MAX_ITEMS ? `${s.volumes}+ volumes` : plural(s.volumes, 'volume')
+      }`}
     </p>
   );
 }
@@ -578,7 +597,7 @@ function ImageRow({ i, scope, current }: { i: CImage; scope: Scope; current: boo
             current
           </Pill>
         ) : null}
-        {!i.managed ? <Pill tone="gray">unmanaged</Pill> : i.kind ? <Pill tone="tx3">{i.kind}</Pill> : null}
+        {!i.managed ? <Pill tone="gray">unmanaged</Pill> : i.kind ? <Pill tone="tx3">{kindLabel(i.kind)}</Pill> : null}
       </span>
       {scope.project ? (
         <span className="w-[90px] truncate text-[12px] text-tx2 max-md:w-auto">{i.node_name}</span>
@@ -645,7 +664,7 @@ function VolumeRow({ v, scope }: { v: CVolume; scope: Scope }) {
       <span className="min-w-0 flex-1 basis-[240px] truncate font-mono text-[12px]" title={v.name}>
         {v.name}
       </span>
-      {!v.managed ? <Pill tone="gray">unmanaged</Pill> : v.kind ? <Pill tone="tx3">{v.kind}</Pill> : null}
+      {!v.managed ? <Pill tone="gray">unmanaged</Pill> : v.kind ? <Pill tone="tx3">{kindLabel(v.kind)}</Pill> : null}
       {scope.project ? <span className="text-[12px] text-tx2">{v.node_name}</span> : null}
       <span className="text-[12px] text-tx3">{v.driver}</span>
       {v.created_at ? (

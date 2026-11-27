@@ -268,3 +268,22 @@ describe('worker timers', () => {
     await svc.stop();
   });
 });
+
+describe('activity summaries', () => {
+  it('mark a dry-run job as a preview (task 355)', async () => {
+    jobs.register('fake', async () => ({}));
+    const preview = enqueue('fake', { params: { dry_run: true } });
+    const real = enqueue('fake', { params: { dry_run: false } });
+    for (let i = 0; i < 2; i++) {
+      jobs.tick();
+      await jobs.idle();
+    }
+    const summaries = (id: string) =>
+      db.repos.events
+        .list({ types: ['job'], limit: 500 })
+        .filter((e) => (e.data as { job?: { id: string } }).job?.id === id && e.type === 'job.finished')
+        .map((e) => e.summary);
+    expect(summaries(preview.id)).toEqual(['job fake (preview) succeeded']);
+    expect(summaries(real.id)).toEqual(['job fake succeeded']);
+  });
+});

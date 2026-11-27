@@ -244,6 +244,9 @@ describe('/secrets API', () => {
     expect(put.body).toContain('vibem git key rotate');
     expect((await call('DELETE', '/secrets/VIBEM_DEPLOY_KEY_P1')).statusCode).toBe(409);
     expect(vault.reveal('VIBEM_DEPLOY_KEY_P1')).toBe(VALUE);
+    // Any case of the reserved prefix is refused (task 355).
+    expect((await call('POST', '/secrets', { name: 'vibem_deploy_key_x', value: VALUE })).statusCode).toBe(409);
+    expect(mdb.repos.secrets.get('vibem_deploy_key_x')).toBeUndefined();
   });
 
   it('validates input without echoing the value', async () => {

@@ -166,7 +166,7 @@ function TestRemote() {
           >
             <option value="">none (public)</option>
             {(secrets.data ?? [])
-              .filter((s) => !s.name.startsWith('VIBEM_DEPLOY_KEY_'))
+              .filter((s) => !s.name.toUpperCase().startsWith('VIBEM_DEPLOY_KEY_'))
               .map((s) => (
                 <option key={s.name} value={s.name}>
                   {s.name}
