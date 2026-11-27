@@ -91,7 +91,11 @@ export function ToolsSettings({ rows, editing }: { rows: readonly ConfigRow[]; e
         <CardHeader
           title="Tools"
           right={
-            <span className="text-[12px] text-tx3">{`preinstall: ${preinstall.length} tool${preinstall.length === 1 ? '' : 's'} ≈ ${sizeLabel(total)} per node`}</span>
+            <span className="text-[12px] text-tx3">
+              {preinstall.length
+                ? `preinstall: ${preinstall.length} tool${preinstall.length === 1 ? '' : 's'} ≈ ${sizeLabel(total)} per node`
+                : 'nothing preinstalled — tools install on first use'}
+            </span>
           }
         />
         <div className="flex flex-wrap items-center gap-2 border-b border-bd px-4 py-2">

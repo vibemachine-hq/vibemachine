@@ -41,7 +41,7 @@ export const TOKENS_KEY = ['tokens', 'list'] as const;
 
 type SectionKey =
   | 'general'
-  | 'account'
+  | 'security'
   | 'git'
   | 'tools'
   | 'packages'
@@ -59,7 +59,7 @@ type SectionKey =
 /** The mockups' 14 sections (task 376), then "All keys" for every config key (DESIGN.md § Settings deviations). */
 export const SETTINGS_NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
-  { key: 'account', label: 'Security' },
+  { key: 'security', label: 'Security' },
   { key: 'git', label: 'Git' },
   { key: 'tools', label: 'Tools' },
   { key: 'packages', label: 'Packages' },
@@ -76,10 +76,11 @@ export const SETTINGS_NAV: { key: SectionKey; label: string }[] = [
 ];
 /** Old links: the Danger zone lives in Security; the former config-only sections are groups of All keys. */
 const ALIASES: Record<string, SectionKey> = {
-  danger: 'account',
+  // `account` was the Security section's key until task 392.
+  account: 'security',
+  danger: 'security',
   models: 'advanced',
   limits: 'advanced',
-  security: 'advanced',
   other: 'advanced',
 };
 

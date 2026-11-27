@@ -51,6 +51,9 @@ export function PreviewDnsSettings({ rows, editing }: { rows: readonly ConfigRow
   });
   const set = (v: string | null) => stageValue(rows, editing, 'preview.host', v);
   const pickMode = (m: Mode) => {
+    // A check result belongs to the mode it was made for (task 392).
+    setResult(null);
+    check.reset();
     setPicked(m);
     if (m === 'off') set('off');
     else if (m === 'public') set(null);
@@ -143,7 +146,7 @@ export function PreviewDnsSettings({ rows, editing }: { rows: readonly ConfigRow
             </span>
           </div>
           {check.error ? <p className="text-[12px] text-red">{errorMessage(check.error)}</p> : null}
-          {result ? <CheckResult r={result} /> : null}
+          {result && !pendingChange && mode !== 'off' ? <CheckResult r={result} /> : null}
           <p className="text-[12px] text-tx3">TLS: previews are plain HTTP until public HTTPS is set up (M9).</p>
         </div>
       </Card>

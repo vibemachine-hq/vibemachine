@@ -97,7 +97,11 @@ export function Shell({ children }: { children: ReactNode }) {
     <div className="flex h-full min-h-0 bg-bg text-tx">
       <Sidebar rail={rail} onToggle={toggleRail} inbox={inbox} pathname={pathname} />
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar title={title} live={live} />
+        {/* Project pages: the project's name instead of "Projects" (task 392). */}
+        <TopBar
+          title={pathname.startsWith('/projects/') && pageTitle ? (pageTitle.split(' · ')[0] ?? title) : title}
+          live={live}
+        />
         {live === 'reconnecting' && <ReconnectBanner />}
         <DangerBanner />
         <main
@@ -360,7 +364,10 @@ function AboutLink({ rail }: { rail: boolean }) {
   );
 }
 
-export function ThemeButton({ rail = false }: { rail?: boolean }) {
+/** Row look of the phone More page (task 392): same height, padding, icon size and colour as its links. */
+export const MORE_ROW = 'flex h-12 w-full items-center gap-3 px-4 text-left text-tx';
+
+export function ThemeButton({ rail = false, row = false }: { rail?: boolean; row?: boolean }) {
   const [theme, setTheme] = useState<'dark' | 'light'>(() =>
     typeof document === 'undefined' ? 'dark' : applyTheme(storedTheme()),
   );
@@ -368,7 +375,7 @@ export function ThemeButton({ rail = false }: { rail?: boolean }) {
   return (
     <button
       type="button"
-      className={navClass(false, rail)}
+      className={row ? MORE_ROW : navClass(false, rail)}
       onClick={() => {
         saveTheme(next);
         setTheme(next);
@@ -377,16 +384,16 @@ export function ThemeButton({ rail = false }: { rail?: boolean }) {
       title={`Switch to ${next} theme`}
     >
       {theme === 'dark' ? (
-        <Sun size={NAV_ICON} strokeWidth={1.8} className="shrink-0" />
+        <Sun size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
       ) : (
-        <Moon size={NAV_ICON} strokeWidth={1.8} className="shrink-0" />
+        <Moon size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
       )}
       {!rail && <span>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</span>}
     </button>
   );
 }
 
-export function SignOutButton({ rail = false }: { rail?: boolean }) {
+export function SignOutButton({ rail = false, row = false }: { rail?: boolean; row?: boolean }) {
   const client = useQueryClient();
   const logout = useMutation({
     mutationFn: () => api.ops.authLogout(),
@@ -395,12 +402,12 @@ export function SignOutButton({ rail = false }: { rail?: boolean }) {
   return (
     <button
       type="button"
-      className={navClass(false, rail)}
+      className={row ? MORE_ROW : navClass(false, rail)}
       onClick={() => logout.mutate()}
       aria-label="Sign out"
       title="Sign out"
     >
-      <LogOut size={NAV_ICON} strokeWidth={1.8} className="shrink-0" />
+      <LogOut size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
       {!rail && <span>Sign out</span>}
     </button>
   );

@@ -3,9 +3,10 @@
  * Projects 62, Inbox 67, Activity 68, Nodes/Accounts/Settings 71, Search 72); until then a page says what will appear.
  */
 import type { ReactNode } from 'react';
+import { Info } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 import { NAV } from '../shell/nav.js';
-import { SignOutButton, ThemeButton } from '../shell/Shell.js';
+import { MORE_ROW, SignOutButton, ThemeButton } from '../shell/Shell.js';
 import { GlobalSettings } from './settings/GlobalSettings.js';
 
 function Empty({ title, children }: { title: string; children: ReactNode }) {
@@ -50,8 +51,12 @@ export function MorePage() {
         })}
       </ul>
       <div className="mt-4 flex flex-col divide-y divide-bd overflow-hidden rounded-xl border border-bd bg-s1">
-        <ThemeButton />
-        <SignOutButton />
+        <Link to="/settings?section=about" className={MORE_ROW}>
+          <Info size={18} strokeWidth={1.8} className="text-tx2" aria-hidden="true" />
+          About
+        </Link>
+        <ThemeButton row />
+        <SignOutButton row />
       </div>
     </div>
   );

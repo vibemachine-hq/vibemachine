@@ -384,7 +384,7 @@ describe('global settings (task 326)', () => {
   });
 
   it('security: password change, sessions and the danger zone (old ?section=danger links land here; task 370)', () => {
-    const html = render('/settings?section=account');
+    const html = render('/settings?section=security');
     expect(html).toContain('Change password');
     expect(html).toContain('Confirm new password');
     expect(html).toContain('Firefox · Linux');
@@ -420,7 +420,7 @@ describe('global settings (task 326)', () => {
   });
 
   it('danger zone: global switches with their state', () => {
-    const html = render('/settings?section=account');
+    const html = render('/settings?section=security');
     expect(html).toContain('Danger zone (all projects)');
     expect(html).toContain('On until turned off');
     expect(html).toContain('Turn off');

@@ -49,7 +49,7 @@ export function diagnostics(v: VersionInfo, nodes: Node[]): string {
     `VibeMachine ${v.version}`,
     `commit: ${v.commit ?? 'unknown'}${v.dirty ? ' (dirty)' : ''}`,
     `built: ${v.built_at ?? 'unknown'}`,
-    `image: ${v.image ?? 'unknown'}`,
+    `image: ${v.image ?? 'not in an image'}`,
     `api: ${v.api} · node protocol: ${v.protocol}`,
     `master uptime: ${uptime(v.uptime_s)}`,
     ...nodes.map((n) => `node ${n.name}: ${n.vibem_version} · ${n.arch} · ${nodeState(n)}`),

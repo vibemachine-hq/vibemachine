@@ -5,7 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
-import { JOBS_KEY, JobsPage, jobDuration, jobLogsKey, jobsSummary, matchesStatus } from './JobsPage.js';
+import { JOBS_KEY, JobsPage, jobDuration, jobLogsKey, jobsSummary, matchesStatus, sortJobs } from './JobsPage.js';
 import { NODES_KEYS } from './NodesPage.js';
 
 const now = new Date().toISOString();
@@ -111,5 +111,20 @@ describe('jobs page (task 375)', () => {
     expect(jobDuration({ started_at: '2026-11-27T09:56:19Z', ended_at: null }, t)).toBe('3m 41s');
     expect(jobDuration({ started_at: null, ended_at: null }, t)).toBeNull();
     expect(jobsSummary([{ status: 'queued', ended_at: null }])).toBe('0 running · 1 queued · 0 failed today');
+  });
+});
+
+describe('jobs order (task 392)', () => {
+  it('running, then queued, then the rest; newest first within a group', () => {
+    const j = (id: string, status: string, created: string, started: string | null = null) =>
+      ({ id, status, created_at: created, started_at: started }) as unknown as Job;
+    const jobs = [
+      j('old-done', 'succeeded', '2026-11-27T01:00:00Z', '2026-11-27T01:00:05Z'),
+      j('q-old', 'queued', '2026-11-27T05:00:00Z'),
+      j('new-failed', 'failed', '2026-11-27T04:00:00Z', '2026-11-27T04:00:01Z'),
+      j('run', 'running', '2026-11-27T03:00:00Z', '2026-11-27T03:00:01Z'),
+      j('q-new', 'queued', '2026-11-27T05:05:00Z'),
+    ];
+    expect(sortJobs(jobs).map((x) => x.id)).toEqual(['run', 'q-new', 'q-old', 'new-failed', 'old-done']);
   });
 });

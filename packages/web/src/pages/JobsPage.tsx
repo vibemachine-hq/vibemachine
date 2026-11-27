@@ -62,6 +62,13 @@ function target(job: Job, projects: Project[], nodes: Node[]): string {
   return parts.length ? parts.join(' · ') : 'global';
 }
 
+/** Running first, then queued, then the rest; newest first within each group (task 392). */
+export function sortJobs<J extends Pick<Job, 'status' | 'created_at' | 'started_at'>>(jobs: readonly J[]): J[] {
+  const rank = (j: J) => (j.status === 'running' ? 0 : j.status === 'queued' ? 1 : 2);
+  const at = (j: J) => j.started_at ?? j.created_at;
+  return [...jobs].sort((a, b) => rank(a) - rank(b) || (at(a) < at(b) ? 1 : at(a) > at(b) ? -1 : 0));
+}
+
 export function useJobs() {
   return useQuery({
     queryKey: JOBS_KEY,
@@ -92,7 +99,7 @@ export function JobsPage() {
   if (!q.data) return <Note>Loading…</Note>;
   const jobs = q.data;
   const kinds = [...new Set(jobs.map((j) => j.kind))].sort();
-  const shown = jobs.filter((j) => matchesStatus(j, status) && (!kind || j.kind === kind));
+  const shown = sortJobs(jobs.filter((j) => matchesStatus(j, status) && (!kind || j.kind === kind)));
   const selected = open ? (jobs.find((j) => j.id === open) ?? null) : null;
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
@@ -178,7 +185,7 @@ export function JobsPage() {
                   </td>
                   <td className="px-2 py-2 font-mono text-[12px] text-tx2">{`${j.attempts}/${j.max_attempts}`}</td>
                   <td
-                    className="px-4 py-2 text-right text-[12px] text-tx3"
+                    className="px-4 py-2 text-right text-[12px] whitespace-nowrap text-tx3"
                     title={fullTime(j.started_at ?? j.created_at)}
                   >
                     {j.started_at ? ago(j.started_at) : `queued ${ago(j.created_at)}`}

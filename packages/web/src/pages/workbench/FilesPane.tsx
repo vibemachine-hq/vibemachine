@@ -67,6 +67,8 @@ export function FilesPane({ project }: { project: Project }) {
     queryKey: filesKey(project.id, 'tree', source),
     queryFn: () => api.ops.getFilesTree({ params: { id: project.id }, query: source as never }) as Promise<FilesTree>,
     retry: false,
+    // No repo, no tree: skip the request instead of logging a 404 on every visit (task 392).
+    enabled: !!repos.data && repos.data.length > 0,
   });
   const detailOpen = state.diff || state.path !== null;
   const base = state.base ?? repo?.merge_to ?? null;
