@@ -7,6 +7,9 @@ import { History, Info } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 import { NAV } from '../shell/nav.js';
 import { MORE_ROW, SignOutButton, ThemeButton } from '../shell/Shell.js';
+import type { Run } from '@vibem/shared';
+import { api } from '../lib/api.js';
+import { ControllerChat } from './controller/ControllerChat.js';
 import { GlobalSettings } from './settings/GlobalSettings.js';
 
 function Empty({ title, children }: { title: string; children: ReactNode }) {
@@ -18,11 +21,27 @@ function Empty({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+/** The global controller (tasks 77, 418): one chat across all projects, nodes and accounts. */
 export function ControllerPage() {
   return (
-    <Empty title="Global controller">
-      Talk to the global controller here to plan and create projects. <span className="text-tx3">(coming in M5)</span>
-    </Empty>
+    <div className="mx-auto flex max-w-[960px] flex-col gap-3">
+      <ControllerChat
+        queryKey={['controller', 'global']}
+        load={async () => (await api.ops.getGlobalController({})) as Run}
+        send={async (text) => (await api.ops.sayGlobalController({ body: { text } })) as Run}
+        scope="controller:global"
+        placeholder="Describe a project to build, or ask about any project (Ctrl+Enter sends)"
+        intro={
+          <>
+            <p className="font-[650] text-tx">Global controller</p>
+            <p className="mt-1">
+              It sees every project, node and account. Describe something to build and it proposes a project — name,
+              goal, milestones, first tasks — and sets it up once you agree.
+            </p>
+          </>
+        }
+      />
+    </div>
   );
 }
 

@@ -661,6 +661,12 @@ describe('interactive sessions (task 360)', () => {
     expect(again.body.id).toBe(started.body.id);
     expect((await t.call('GET', '/controller')).body.id).toBe(started.body.id);
     expect(t.db.repos.projects.list().filter((p) => p.internal)).toHaveLength(1);
+    // The owner's side of the chat (task 406): both messages as run.input events of the session.
+    const inputs = await t.call<{ items: { data: { text: string } }[] }>(
+      'GET',
+      `/activity?run=${started.body.id}&type=run.input`,
+    );
+    expect(inputs.body.items.map((e) => e.data.text).sort()).toEqual(['I want a habit tracker', 'Yes, go ahead']);
     expect((await t.call('POST', `/runs/${started.body.id}/stop`)).status).toBe(200);
   }, 30_000);
 });

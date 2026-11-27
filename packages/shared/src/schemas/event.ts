@@ -108,6 +108,8 @@ export const ActivityListQuery = listQuery(
     until: z.iso.datetime().optional(),
     /** Exact actor, or an actor kind: `controller` matches `controller` and `controller:*` (task 385). */
     actor: z.string().trim().min(1).max(200).optional(),
+    /** Events of one run (task 406: the owner's messages of a controller/chat session, `type=run.input`). */
+    run: z.string().trim().min(1).max(64).optional(),
     before_seq: z.coerce.number().int().min(1).optional(),
   },
 );

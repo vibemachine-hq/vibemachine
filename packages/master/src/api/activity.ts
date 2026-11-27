@@ -36,6 +36,7 @@ export function registerActivityRoutes(
       ...(query.since ? { since: query.since } : {}),
       ...(query.until ? { until: query.until } : {}),
       ...(query.actor ? { actor: query.actor } : {}),
+      ...(query.run ? { run_id: query.run } : {}),
       ...(beforeSeq !== undefined ? { before_seq: beforeSeq } : {}),
       limit: limit + 1,
     });

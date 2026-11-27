@@ -22,6 +22,7 @@ import { ReposPage, reposKey } from './repos/ReposPage.js';
 import { RunsPage } from './runs/RunsPage.js';
 import { ProjectSettings } from './settings/ProjectSettings.js';
 import { WorkbenchPage } from './workbench/WorkbenchPage.js';
+import { ControllerChat } from './controller/ControllerChat.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -179,13 +180,26 @@ function ProjectView({
           <RunsPage project={project} />
         )
       ) : tab.path === 'controller' ? (
-        <EmptyState title="Project controller">
-          The controller already works: talk to it from a terminal with{' '}
-          <code className="font-mono text-[12px] whitespace-nowrap text-tx">{`vibem controller say "…" -p ${project.slug}`}</code>{' '}
-          and read its replies with{' '}
-          <code className="font-mono text-[12px] whitespace-nowrap text-tx">vibem controller show</code>.{' '}
-          <span className="text-tx3">A chat with the controller on this tab is coming.</span>
-        </EmptyState>
+        <ControllerChat
+          queryKey={['projects', project.id, 'controller']}
+          load={async () => (await api.ops.getProjectController({ params: { id: project.id } })) as Run}
+          send={async (text) =>
+            (await api.ops.sayProjectController({ params: { id: project.id }, body: { text } })) as Run
+          }
+          scope={`controller:${project.slug}`}
+          projectId={project.id}
+          placeholder={`Message the controller of ${project.name} (Ctrl+Enter sends)`}
+          intro={
+            <>
+              <p className="font-[650] text-tx">Project controller</p>
+              <p className="mt-1">
+                It plans milestones and tasks, keeps the backlog healthy, answers inbox items with you and changes the
+                project&apos;s settings — ask it anything about {project.name}. From a terminal:{' '}
+                <code className="font-mono text-[12px] text-tx">{`vibem controller say "…" -p ${project.slug}`}</code>.
+              </p>
+            </>
+          }
+        />
       ) : (
         <EmptyState title={tab.label}>
           {tab.what} <span className="text-tx3">(coming in M5)</span>

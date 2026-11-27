@@ -159,6 +159,30 @@ while (many.length < 5000) many.push(...claudeLines);
 transcript(musicRun.id, new ClaudeCodeAdapter(), many.slice(0, 5000), 240);
 transcripts.finalize(musicRun.id);
 
+// Controller sessions (tasks 406, 418): the owner's message (`run.input`) and the controller's reply after it; Shop's
+// session is idle (resumes on the next message), the global controller's runs in the internal project.
+const internal = r.projects.create({ slug: 'global-controller', name: 'Global controller', internal: true });
+function controllerSession(project, status, text) {
+  const session = run(project, 'controller', status, 12, null, 6_000);
+  r.events.append({
+    type: 'run.input',
+    project_id: project.id,
+    actor: 'owner',
+    run_id: session.id,
+    summary: `run ${session.id}: started by owner: ${text}`,
+    data: { text, started: true },
+  });
+  const reply = lines('claude/tool-call.jsonl');
+  const at = (i) => new Date(Date.now() + (i + 1) * 1000).toISOString();
+  transcripts.append(
+    session.id,
+    reply.map((line, i) => ({ seq: i + 1, at: at(i), line, events: new ClaudeCodeAdapter().parse(line).slice(0, 64) })),
+  );
+  return session;
+}
+controllerSession(shop, 'idle', 'Plan the checkout milestone: what is missing before we can ship v1.4?');
+controllerSession(internal, 'running', 'I want a small app that tracks my daily habits, with reminders on the phone.');
+
 const opts = (...labels) => labels.map((label, i) => ({ key: String.fromCharCode(97 + i), label }));
 r.inbox.create({
   project_id: shop.id,

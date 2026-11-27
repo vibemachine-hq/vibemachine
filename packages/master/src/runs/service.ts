@@ -288,6 +288,18 @@ export class RunService {
           `${account ? `, account ${account.name}` : ''}${asRoot ? ', as root' : ''}; ${choice.reason})`,
         data: { run: created, mode_reason: choice.reason } as unknown as JsonObject,
       });
+      // The message that opens an interactive session, like later ones (task 406: the chat shows the owner's side).
+      if (interactive?.message) {
+        this.opts.events?.publish({
+          type: 'run.input',
+          actor,
+          project_id: project.id,
+          run_id: created.id,
+          node_id: node.id,
+          summary: `run ${created.id}: started by ${actor}: ${interactive.message.replace(/\s+/g, ' ').slice(0, 120)}`,
+          data: { text: interactive.message, started: true } as unknown as JsonObject,
+        });
+      }
       return created;
     });
     if (this.dispatcher) {

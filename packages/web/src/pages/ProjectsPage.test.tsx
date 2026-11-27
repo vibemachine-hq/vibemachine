@@ -139,8 +139,13 @@ describe('ProjectPage frame (task 62)', () => {
   });
 
   it('the controller tab is the default; a paused project offers Resume', () => {
-    const html = render('/projects/shop', (c) => c.setQueryData(projectKey('shop'), project({ status: 'paused' })));
+    const html = render('/projects/shop', (c) => {
+      c.setQueryData(projectKey('shop'), project({ status: 'paused' }));
+      c.setQueryData(['projects', project({}).id, 'controller'], null); // no session yet (task 406)
+    });
     expect(html).toContain('vibem controller say');
+    expect(html).toContain('aria-label="Message"');
+    expect(html).toContain('Your first message starts the session.');
     expect(html).not.toContain('coming in M5, task 76');
     expect(html).toContain('Resume');
   });
