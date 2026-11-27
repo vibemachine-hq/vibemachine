@@ -264,6 +264,9 @@ test('node detail: Docker table with long names (tasks 365, 390)', async ({ page
     ctr('a2', 'vibem-run-sandbox-01jrun0000000000abcdef', false),
     ctr('a3', 'syncmusic-it-c5260f0c1d2e-db-1', false),
     ctr('a4', 'syncmusic-it-c5260f0c1d2e-web-1', false),
+    // Managed test-stack rows carry four actions; names differ only at the end (task 396).
+    ctr('m1', 'syncmusic-it-c526a1b2-very-long-container-name-01', true),
+    ctr('m2', 'syncmusic-it-c526a1b2-very-long-container-name-02', true),
   ];
   await page.route(`**/api/v1/nodes/${node.id}/inventory`, (r) =>
     r.fulfill({
@@ -301,6 +304,25 @@ test('node detail: Docker table with long names (tasks 365, 390)', async ({ page
       }),
     );
     expect(escapes, 'pill or name past the Name cell').toBe(false);
+    // Row actions stay inside their cell: no button overlaps the State cell (task 396).
+    const overlap = await page.evaluate(() =>
+      [...document.querySelectorAll('tbody tr')].some((tr) => {
+        const cells = [...tr.querySelectorAll('td')];
+        const last = cells.at(-1);
+        if (!last || cells.length < 3) return false;
+        const left = last.getBoundingClientRect().left;
+        return [...last.querySelectorAll('button')].some((b) => b.getBoundingClientRect().left < left - 0.5);
+      }),
+    );
+    expect(overlap, 'action button outside its cell').toBe(false);
+    // Names that differ only at the end render differently (middle truncation keeps the tail).
+    const shown = await page.evaluate(() =>
+      [...document.querySelectorAll('tbody tr td:first-child [title^="syncmusic-it-c526a1b2"]')].map((el) =>
+        [...el.children].map((c) => (c.getBoundingClientRect().width > 0 ? c.textContent : '')).join('|'),
+      ),
+    );
+    expect(shown.length).toBe(2);
+    expect(shown[0]).not.toBe(shown[1]);
   }
   await check(page, w, info, 'node-detail-docker');
 });

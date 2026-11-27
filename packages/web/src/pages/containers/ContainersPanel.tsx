@@ -230,6 +230,11 @@ function ContainerTable({
   // keeps ≥ 200 px and its pills stay inside it (task 365).
   const [wrapRef, compact] = useNarrow<HTMLDivElement>(COMPACT_TABLE_PX);
   const cols = scope.project ? 7 : 6;
+  // The Actions column fits the widest row's buttons (32 px squares, 4 px gaps, 24 px cell padding); a compact table
+  // wraps them two per line so the Name column keeps its width (task 396).
+  const most = Math.max(1, ...data.containers.map(actionCount));
+  const perLine = compact ? Math.min(most, 2) : most;
+  const actionsPx = perLine * 36 - 4 + 24;
   return (
     <Card>
       <CardHeader title="Containers" right={<span className="font-mono">{data.containers.length}</span>} />
@@ -247,7 +252,7 @@ function ContainerTable({
                 <col className="w-[110px]" />
                 {compact ? null : <col className="w-[11%]" />}
                 {compact ? null : <col className="w-[90px]" />}
-                <col className="w-[150px]" />
+                <col style={{ width: actionsPx }} />
               </colgroup>
               <thead>
                 <tr className="border-b border-bd">
@@ -317,10 +322,8 @@ function ContainerName({ c, scope }: { c: CContainer; scope: Scope }) {
   const orphan = orphanLabel(c);
   return (
     <span className="flex min-w-0 flex-col gap-0.5">
-      {/* Two lines, broken anywhere: generated names differ at the end (task 365). */}
-      <span className="line-clamp-2 font-mono text-[12px] break-all" title={c.name}>
-        {c.name}
-      </span>
+      {/* Truncated in the middle: generated names differ at the end (tasks 365, 396). */}
+      <MiddleTruncate text={c.name} className="font-mono text-[12px]" />
       <span className="flex min-w-0 flex-wrap items-center gap-1">
         {orphan ? (
           <Pill tone="ac" wrap title={`${orphanReason(c)} since ${fullTime(c.orphan!.since)}`}>
@@ -343,6 +346,27 @@ function ContainerName({ c, scope }: { c: CContainer; scope: Scope }) {
       </span>
     </span>
   );
+}
+
+/** Head + tail of a long name; the head shrinks with an ellipsis, the tail always stays visible. */
+export function splitMiddle(text: string, tail = 14): [string, string] {
+  if (text.length <= tail + 10) return [text, ''];
+  return [text.slice(0, -tail), text.slice(-tail)];
+}
+
+function MiddleTruncate({ text, className }: { text: string; className: string }) {
+  const [head, tail] = splitMiddle(text);
+  return (
+    <span className={`flex min-w-0 whitespace-nowrap ${className}`} title={text}>
+      <span className="min-w-0 truncate">{head}</span>
+      {tail ? <span className="shrink-0">{tail}</span> : null}
+    </span>
+  );
+}
+
+/** Number of row action buttons: logs for every container; stop (running), restart and remove for managed ones. */
+function actionCount(c: CContainer): number {
+  return c.managed ? (c.state === 'running' ? 4 : 3) : 1;
 }
 
 function rowTint(c: CContainer): string {
@@ -451,14 +475,15 @@ function ContainerActions({ c, scope, onLogs }: { c: CContainer; scope: Scope; o
   const confirm = confirming ? confirmText(confirming, c, running) : null;
   return (
     <div className="flex flex-col items-end gap-1 max-md:items-start">
-      <div className="flex flex-nowrap justify-end gap-1">
-        <Button label={`Logs of ${c.name}`} title="Logs" onClick={() => onLogs(c)}>
+      <div className="flex flex-wrap justify-end gap-1 max-md:justify-start">
+        <Button square label={`Logs of ${c.name}`} title="Logs" onClick={() => onLogs(c)}>
           <FileText size={14} aria-hidden="true" />
         </Button>
         {c.managed ? (
           <>
             {running ? (
               <Button
+                square
                 label={`Stop ${c.name}`}
                 title="Stop"
                 disabled={act.isPending}
@@ -468,6 +493,7 @@ function ContainerActions({ c, scope, onLogs }: { c: CContainer; scope: Scope; o
               </Button>
             ) : null}
             <Button
+              square
               label={`${running ? 'Restart' : 'Start again'} ${c.name || c.id.slice(0, 12)}`}
               title={running ? 'Restart' : 'Start again'}
               disabled={act.isPending}
@@ -477,6 +503,7 @@ function ContainerActions({ c, scope, onLogs }: { c: CContainer; scope: Scope; o
               <RotateCw size={14} aria-hidden="true" />
             </Button>
             <Button
+              square
               kind="danger"
               label={`Remove ${c.name}`}
               title="Remove"

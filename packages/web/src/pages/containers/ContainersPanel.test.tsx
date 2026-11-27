@@ -5,7 +5,7 @@ import type { NodeInventoryView, Project, ProjectContainers } from '@vibem/share
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { ContainersPanel, containersKey } from './ContainersPanel.js';
+import { ContainersPanel, containersKey, splitMiddle } from './ContainersPanel.js';
 
 const P = '01JPROJ0000000000000000001';
 const project = { id: P, slug: 'shop', name: 'Shop', status: 'active', version: 1 } as unknown as Project;
@@ -176,5 +176,16 @@ describe('containers panel (task 182)', () => {
       volumes: [],
     });
     expect(html).toContain('No containers, images or volumes');
+  });
+});
+
+describe('splitMiddle (task 396)', () => {
+  it('keeps short names whole and the distinguishing tail of long ones', () => {
+    expect(splitMiddle('vibem-web-1')).toEqual(['vibem-web-1', '']);
+    const a = splitMiddle('syncmusic-it-c526a1b2-very-long-container-name-01');
+    const b = splitMiddle('syncmusic-it-c526a1b2-very-long-container-name-02');
+    expect(a.join('')).toBe('syncmusic-it-c526a1b2-very-long-container-name-01');
+    expect(a[1]).toBe('tainer-name-01');
+    expect(a[1]).not.toBe(b[1]);
   });
 });

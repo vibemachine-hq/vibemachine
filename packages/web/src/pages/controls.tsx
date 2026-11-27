@@ -143,6 +143,7 @@ export function Button({
   title,
   type = 'button',
   label,
+  square = false,
 }: {
   kind?: keyof typeof BTN;
   children: ReactNode;
@@ -151,6 +152,8 @@ export function Button({
   title?: string;
   type?: 'button' | 'submit';
   label?: string;
+  /** Icon-only: a 32 px square on desktop (tables with several row actions, task 396); 44 px tall on phones. */
+  square?: boolean;
 }) {
   return (
     <button
@@ -159,7 +162,7 @@ export function Button({
       disabled={disabled}
       title={title}
       aria-label={label}
-      className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-3 text-[12px] disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11 ${BTN[kind]}`}
+      className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md text-[12px] disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11 ${square ? 'w-8 px-0 max-md:w-11' : 'px-3'} ${BTN[kind]}`}
     >
       {children}
     </button>
