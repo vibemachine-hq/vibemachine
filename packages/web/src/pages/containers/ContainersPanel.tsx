@@ -8,7 +8,7 @@
 import type { Job, JobAccepted, NodeInventoryView, Project, ProjectContainers } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileText, RotateCw, Square, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
@@ -192,6 +192,27 @@ function Ports({ ports }: { ports: CContainer['ports'] }) {
   return <span title={all.join(', ')}>{all.length > 3 ? `${head} +${all.length - 3}` : head}</span>;
 }
 
+const COMPACT_TABLE_PX = 760;
+
+/** Tracks whether an element is narrower than `px` (ResizeObserver; never narrow where it is unavailable). */
+function useNarrow<T extends HTMLElement>(px: number): [(el: T | null) => void, boolean] {
+  const [narrow, setNarrow] = useState(false);
+  const ro = useRef<ResizeObserver | null>(null);
+  const ref = useCallback(
+    (el: T | null) => {
+      ro.current?.disconnect();
+      ro.current = null;
+      if (!el || typeof ResizeObserver === 'undefined') return;
+      const update = () => setNarrow(el.getBoundingClientRect().width < px);
+      update();
+      ro.current = new ResizeObserver(update);
+      ro.current.observe(el);
+    },
+    [px],
+  );
+  return [ref, narrow];
+}
+
 const th = 'px-2 py-1.5 text-left text-[11px] font-semibold tracking-wide text-tx3 uppercase';
 const td = 'px-2 py-2 align-middle';
 
@@ -205,6 +226,10 @@ function ContainerTable({
   onLogs: (c: CContainer) => void;
 }) {
   const groups = groupContainers(data.containers);
+  // A narrow card (node page main column ≈ 630 px at 1280) folds Ports and By into the Image cell so the Name column
+  // keeps ≥ 200 px and its pills stay inside it (task 365).
+  const [wrapRef, compact] = useNarrow<HTMLDivElement>(COMPACT_TABLE_PX);
+  const cols = scope.project ? 7 : 6;
   return (
     <Card>
       <CardHeader title="Containers" right={<span className="font-mono">{data.containers.length}</span>} />
@@ -213,45 +238,49 @@ function ContainerTable({
       ) : (
         <>
           {/* Fixed layout (task 354): a narrow card (node page) truncates names/images instead of overflowing. */}
-          <table className="w-full table-fixed text-[13px] max-md:hidden">
-            <colgroup>
-              <col />
-              {scope.project ? <col className="w-[110px]" /> : null}
-              <col className="w-[18%]" />
-              <col className="w-[110px]" />
-              <col className="w-[11%]" />
-              <col className="w-[90px]" />
-              <col className="w-[160px]" />
-            </colgroup>
-            <thead>
-              <tr className="border-b border-bd">
-                <th className={`${th} pl-4`}>Name</th>
-                {scope.project ? <th className={th}>Node</th> : null}
-                <th className={th}>Image</th>
-                <th className={th}>State</th>
-                <th className={th}>Ports</th>
-                <th className={th}>By</th>
-                <th className={`${th} pr-4 text-right`}>
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            {groups.map((g) => (
-              <tbody key={g.key}>
-                <tr className="bg-s2">
-                  <th
-                    colSpan={scope.project ? 7 : 6}
-                    className="px-4 py-1 text-left text-[12px] font-semibold text-tx2"
-                  >
-                    {`${g.label} · ${g.items.length}`}
+          <div ref={wrapRef} className="max-md:hidden">
+            <table className="w-full table-fixed text-[13px]">
+              <colgroup>
+                <col />
+                {scope.project ? <col className="w-[110px]" /> : null}
+                <col className={compact ? 'w-[24%]' : 'w-[18%]'} />
+                <col className="w-[110px]" />
+                {compact ? null : <col className="w-[11%]" />}
+                {compact ? null : <col className="w-[90px]" />}
+                <col className="w-[150px]" />
+              </colgroup>
+              <thead>
+                <tr className="border-b border-bd">
+                  <th className={`${th} pl-4`}>Name</th>
+                  {scope.project ? <th className={th}>Node</th> : null}
+                  <th className={th}>{compact ? 'Image · ports' : 'Image'}</th>
+                  <th className={th}>State</th>
+                  {compact ? null : <th className={th}>Ports</th>}
+                  {compact ? null : <th className={th}>By</th>}
+                  {/* relative: the sr-only span is absolutely positioned; without a positioned ancestor it escaped to
+                    the document and made the whole shell scroll (task 390). */}
+                  <th className={`${th} relative pr-4 text-right`}>
+                    <span className="sr-only">Actions</span>
                   </th>
                 </tr>
-                {g.items.map((c) => (
-                  <ContainerRow key={`${c.node_id}|${c.id}`} c={c} scope={scope} onLogs={onLogs} />
-                ))}
-              </tbody>
-            ))}
-          </table>
+              </thead>
+              {groups.map((g) => (
+                <tbody key={g.key}>
+                  <tr className="bg-s2">
+                    <th
+                      colSpan={compact ? cols - 2 : cols}
+                      className="px-4 py-1 text-left text-[12px] font-semibold text-tx2"
+                    >
+                      {`${g.label} · ${g.items.length}`}
+                    </th>
+                  </tr>
+                  {g.items.map((c) => (
+                    <ContainerRow key={`${c.node_id}|${c.id}`} c={c} scope={scope} compact={compact} onLogs={onLogs} />
+                  ))}
+                </tbody>
+              ))}
+            </table>
+          </div>
           <div className="md:hidden">
             {groups.map((g) => (
               <section key={g.key} aria-label={g.label}>
@@ -298,7 +327,11 @@ function ContainerName({ c, scope }: { c: CContainer; scope: Scope }) {
             {orphan}
           </Pill>
         ) : null}
-        {!c.managed ? <Pill tone="gray">unmanaged</Pill> : null}
+        {!c.managed ? (
+          <Pill tone="gray" wrap>
+            unmanaged
+          </Pill>
+        ) : null}
         {c.run_id && scope.project ? (
           <Link
             className="text-[11px] text-blue hover:underline"
@@ -318,28 +351,64 @@ function rowTint(c: CContainer): string {
     : 'border-l-2 border-l-transparent';
 }
 
-function ContainerRow({ c, scope, onLogs }: { c: CContainer; scope: Scope; onLogs: (c: CContainer) => void }) {
+function ContainerRow({
+  c,
+  scope,
+  compact,
+  onLogs,
+}: {
+  c: CContainer;
+  scope: Scope;
+  compact: boolean;
+  onLogs: (c: CContainer) => void;
+}) {
+  const by = c.labels['vibem.created_by'];
   return (
     <tr className={`border-b border-bd last:border-0 ${rowTint(c)}`}>
       <td className={`${td} pl-4`}>
         <ContainerName c={c} scope={scope} />
       </td>
       {scope.project ? <td className={`${td} truncate text-tx2`}>{c.node_name}</td> : null}
-      <td className={`${td} truncate font-mono text-[12px] text-tx2`} title={c.image}>
-        {c.image}
-      </td>
+      {compact ? (
+        <td className={td}>
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="truncate font-mono text-[12px] text-tx2" title={c.image}>
+              {c.image}
+            </span>
+            {c.ports.length || by ? (
+              <span className="truncate text-[11px] text-tx3" title={by ? `by ${by}` : undefined}>
+                {c.ports.length ? (
+                  <span className="font-mono">
+                    <Ports ports={c.ports} />
+                  </span>
+                ) : null}
+                {c.ports.length && by ? ' · ' : null}
+                {by ? `by ${by}` : null}
+              </span>
+            ) : null}
+          </span>
+        </td>
+      ) : (
+        <td className={`${td} truncate font-mono text-[12px] text-tx2`} title={c.image}>
+          {c.image}
+        </td>
+      )}
       <td className={td}>
         <span className="flex flex-col items-start gap-0.5">
           <Pill tone={stateTone(c.state)}>{c.state}</Pill>
           <span className="text-[11px] text-tx3">{c.status}</span>
         </span>
       </td>
-      <td className={`${td} truncate font-mono text-[11px] text-tx2`}>
-        <Ports ports={c.ports} />
-      </td>
-      <td className={`${td} truncate text-[12px] text-tx2`} title={c.labels['vibem.created_by']}>
-        {c.labels['vibem.created_by'] ?? '—'}
-      </td>
+      {compact ? null : (
+        <td className={`${td} truncate font-mono text-[11px] text-tx2`}>
+          <Ports ports={c.ports} />
+        </td>
+      )}
+      {compact ? null : (
+        <td className={`${td} truncate text-[12px] text-tx2`} title={by}>
+          {by ?? '—'}
+        </td>
+      )}
       <td className={`${td} pr-4`}>
         <ContainerActions c={c} scope={scope} onLogs={onLogs} />
       </td>

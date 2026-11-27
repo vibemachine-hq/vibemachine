@@ -146,6 +146,71 @@ test('screen node detail', async ({ page }, info) => {
   await check(page, w, info, 'node-detail');
 });
 
+test('node detail: Docker table with long names (tasks 365, 390)', async ({ page }, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: (Item & { name?: string })[] }>(page, '/nodes');
+  const node = nodes.items[0]!;
+  const at = new Date().toISOString();
+  const ctr = (id: string, name: string, managed: boolean) => ({
+    id,
+    name,
+    image: 'vibemachine-run:latest',
+    state: 'running',
+    status: 'Up 3 minutes',
+    created_at: at,
+    ports: [{ private: 3000, public: 3000, ip: '0.0.0.0', type: 'tcp' }],
+    labels: managed ? { 'vibem.created_by': 'agent' } : {},
+    managed,
+    project_id: null,
+    kind: managed ? 'test_stack' : null,
+    run_id: null,
+  });
+  const containers = [
+    ctr('a1', 'test-container-with-a-long-name-1', false),
+    ctr('a2', 'vibem-run-sandbox-01jrun0000000000abcdef', false),
+    ctr('a3', 'syncmusic-it-c5260f0c1d2e-db-1', false),
+    ctr('a4', 'syncmusic-it-c5260f0c1d2e-web-1', false),
+  ];
+  await page.route(`**/api/v1/nodes/${node.id}/inventory`, (r) =>
+    r.fulfill({
+      json: {
+        node_id: node.id,
+        node_name: node.name ?? 'node',
+        received_at: at,
+        inventory: {
+          collected_at: at,
+          containers,
+          images: [],
+          volumes: [],
+          networks: [],
+          truncated: false,
+          error: null,
+        },
+      },
+    }),
+  );
+  await page.goto(`${base()}/nodes/${node.id}`);
+  await settle(page);
+  await page.getByText('syncmusic-it-c5260f0c1d2e-web-1').filter({ visible: true }).first().scrollIntoViewIfNeeded();
+  // Only #main scrolls: the document never grows past the viewport (the sr-only header escaped, task 390).
+  const doc = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+  expect(doc, 'document taller than the viewport').toBeLessThanOrEqual(1);
+  if (info.project.name === 'desktop') {
+    const nameTh = page.getByRole('columnheader', { name: 'Name' }).first();
+    const box = (await nameTh.boundingBox())!;
+    expect(box.width, 'Name column width').toBeGreaterThanOrEqual(180);
+    // Every pill stays inside its Name cell.
+    const escapes = await page.evaluate(() =>
+      [...document.querySelectorAll('tbody tr td:first-child')].some((td) => {
+        const r = td.getBoundingClientRect();
+        return [...td.querySelectorAll('span')].some((s) => s.getBoundingClientRect().right > r.right + 1);
+      }),
+    );
+    expect(escapes, 'pill or name past the Name cell').toBe(false);
+  }
+  await check(page, w, info, 'node-detail-docker');
+});
+
 test('interaction: board task drawer', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/projects/shop/board`);
