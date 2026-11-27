@@ -96,106 +96,111 @@ function ProvidersCard() {
       ) : !list ? (
         <Note>Loading…</Note>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-left text-[13px] max-md:min-w-0">
-            <thead className="text-[12px] text-tx3 max-md:hidden">
-              <tr className="border-b border-bd">
-                <th className="px-4 py-2 font-normal">Name</th>
-                <th className="px-2 py-2 font-normal">Kind</th>
-                <th className="px-2 py-2 font-normal">URL</th>
-                <th className="px-2 py-2 font-normal">Projects</th>
-                <th className="px-4 py-2 font-normal">
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-bd">
-              {list.map((g) => {
-                const t = tested[g.name];
-                return (
-                  <tr key={g.name} className="align-middle max-md:flex max-md:flex-wrap max-md:items-center">
-                    <td className="px-4 py-2 max-md:basis-full max-md:pb-0">
-                      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span className="font-mono font-semibold">{g.name}</span>
-                        {g.is_default ? <Pill tone="ac">default</Pill> : null}
-                        {g.env ? (
-                          <span title="Configured by the master's environment (VIBEM_GIT_PROVIDER, VIBEM_GITEA_*)">
-                            <Pill tone="tx3">env</Pill>
-                          </span>
-                        ) : null}
+        <div>
+          {/* A grid list rather than a table (task 413): the URL truncates, the actions never leave the card; on a
+              phone each provider is a small stacked card. */}
+          <div
+            aria-hidden="true"
+            className={`${PROVIDER_GRID} border-b border-bd px-4 py-2 text-[12px] text-tx3 max-md:hidden`}
+          >
+            <span>Name</span>
+            <span>Kind</span>
+            <span>URL</span>
+            <span className="text-right">Projects</span>
+            <span />
+          </div>
+          <ul className="divide-y divide-bd" aria-label="Git providers">
+            {list.map((g) => {
+              const t = tested[g.name];
+              return (
+                <li key={g.name} className={`${PROVIDER_GRID} px-4 py-2 text-[13px]`}>
+                  <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span className="min-w-0 truncate font-mono font-semibold" title={g.name}>
+                      {g.name}
+                    </span>
+                    {g.is_default ? <Pill tone="ac">default</Pill> : null}
+                    {g.env ? (
+                      <span title="Configured by the master's environment (VIBEM_GIT_PROVIDER, VIBEM_GITEA_*)">
+                        <Pill tone="tx3">env</Pill>
                       </span>
-                      {t ? (
-                        <span
-                          role="status"
-                          className={`mt-0.5 block text-[12px] [overflow-wrap:anywhere] ${typeof t === 'string' || !t.ok ? 'text-red' : 'text-green'}`}
+                    ) : null}
+                    {g.error ? <Pill tone="red">error</Pill> : null}
+                  </span>
+                  <span className="min-w-0 text-tx2 max-md:hidden">{PROVIDER_KIND[g.kind] ?? g.kind}</span>
+                  <span className="min-w-0 truncate font-mono text-[12px] text-tx2" title={g.url ?? undefined}>
+                    <span className="md:hidden">{`${PROVIDER_KIND[g.kind] ?? g.kind}${g.url ? ' · ' : ''}`}</span>
+                    {g.url ?? (
+                      <span className="max-md:hidden" aria-label="no URL">
+                        —
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-right font-mono text-[12px] text-tx2 max-md:hidden">{g.projects}</span>
+                  <span className="flex justify-end gap-1 max-md:pt-1">
+                    {g.kind !== 'none' ? (
+                      <Button
+                        label={`Test ${g.name}`}
+                        disabled={test.isPending && test.variables === g.name}
+                        onClick={() => test.mutate(g.name)}
+                      >
+                        <PlugZap size={14} aria-hidden="true" />
+                        Test
+                      </Button>
+                    ) : null}
+                    {g.is_default ? null : (
+                      <Button
+                        square
+                        label={`Make ${g.name} the default`}
+                        title="Make it the default for new projects"
+                        disabled={makeDefault.isPending}
+                        onClick={() => makeDefault.mutate(g.name)}
+                      >
+                        <Star size={14} aria-hidden="true" />
+                      </Button>
+                    )}
+                    {g.env ? null : (
+                      <>
+                        <Button square label={`Edit ${g.name}`} onClick={() => setEditing({ entry: g })}>
+                          <Pencil size={14} aria-hidden="true" />
+                        </Button>
+                        <Button
+                          square
+                          kind="danger"
+                          label={`Remove ${g.name}`}
+                          disabled={g.is_default || g.projects > 0}
+                          title={
+                            g.is_default
+                              ? 'The default provider cannot be removed'
+                              : g.projects > 0
+                                ? `${g.projects} project(s) use it`
+                                : undefined
+                          }
+                          onClick={() => setRemoving(g)}
                         >
-                          {typeof t === 'string'
-                            ? t
-                            : t.ok
-                              ? `reachable${t.version ? ` · v${t.version}` : ''}`
-                              : (t.error ?? 'unreachable')}
-                        </span>
-                      ) : null}
-                    </td>
-                    <td className="px-2 py-2 whitespace-nowrap text-tx2 max-md:pl-4">
-                      {PROVIDER_KIND[g.kind] ?? g.kind}
-                    </td>
-                    <td className="max-w-[280px] truncate px-2 py-2 font-mono text-[12px] text-tx2 max-md:max-w-[60%]">
-                      <span title={g.url ?? undefined}>{g.url ?? '—'}</span>
-                    </td>
-                    <td className="px-2 py-2 font-mono text-[12px] text-tx2 max-md:hidden">{g.projects}</td>
-                    <td className="px-4 py-2 max-md:ml-auto">
-                      <span className="flex justify-end gap-1">
-                        {g.kind !== 'none' ? (
-                          <Button
-                            label={`Test ${g.name}`}
-                            disabled={test.isPending && test.variables === g.name}
-                            onClick={() => test.mutate(g.name)}
-                          >
-                            <PlugZap size={14} aria-hidden="true" /> Test
-                          </Button>
-                        ) : null}
-                        {g.is_default ? null : (
-                          <Button
-                            square
-                            label={`Make ${g.name} the default`}
-                            title="Make it the default for new projects"
-                            disabled={makeDefault.isPending}
-                            onClick={() => makeDefault.mutate(g.name)}
-                          >
-                            <Star size={14} aria-hidden="true" />
-                          </Button>
-                        )}
-                        {g.env ? null : (
-                          <>
-                            <Button square label={`Edit ${g.name}`} onClick={() => setEditing({ entry: g })}>
-                              <Pencil size={14} aria-hidden="true" />
-                            </Button>
-                            <Button
-                              square
-                              kind="danger"
-                              label={`Remove ${g.name}`}
-                              disabled={g.is_default || g.projects > 0}
-                              title={
-                                g.is_default
-                                  ? 'The default provider cannot be removed'
-                                  : g.projects > 0
-                                    ? `${g.projects} project(s) use it`
-                                    : undefined
-                              }
-                              onClick={() => setRemoving(g)}
-                            >
-                              <Trash2 size={14} aria-hidden="true" />
-                            </Button>
-                          </>
-                        )}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                          <Trash2 size={14} aria-hidden="true" />
+                        </Button>
+                      </>
+                    )}
+                  </span>
+                  {g.error ? (
+                    <span className="col-span-full text-[12px] [overflow-wrap:break-word] text-red">{g.error}</span>
+                  ) : null}
+                  {t ? (
+                    <span
+                      role="status"
+                      className={`col-span-full text-[12px] [overflow-wrap:break-word] ${typeof t === 'string' || !t.ok ? 'text-red' : 'text-green'}`}
+                    >
+                      {typeof t === 'string'
+                        ? t
+                        : t.ok
+                          ? `reachable${t.version ? ` · v${t.version}` : ''}`
+                          : (t.error ?? 'unreachable')}
+                    </span>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
           {makeDefault.error ? (
             <p className="px-4 pb-3 text-[13px] text-red">{errorMessage(makeDefault.error)}</p>
           ) : null}
@@ -226,6 +231,10 @@ function ProvidersCard() {
     </Card>
   );
 }
+
+/** Columns of the provider list: name, kind, URL (truncates), projects, actions; phone: name, URL and actions stacked. */
+const PROVIDER_GRID =
+  'grid items-center gap-x-3 gap-y-1 grid-cols-[minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,2fr)_56px_184px] max-md:grid-cols-1';
 
 const PROVIDER_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 
