@@ -91,6 +91,7 @@ const STATIC: [string, string][] = [
   ['project-memory', '/projects/shop/memory'],
   ['project-repos', '/projects/shop/repos'],
   ['project-settings', '/projects/shop/settings'],
+  ['project-settings-secrets', '/projects/shop/settings?section=secrets'],
   ['long-name-board', '/projects/kvartyrna-bukhhalteriia/board'],
   ['long-name-memory', '/projects/kvartyrna-bukhhalteriia/memory'],
   ['nodes', '/nodes'],
@@ -259,7 +260,12 @@ test('interaction: job drawer with log (task 375)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/jobs`);
   await settle(page);
-  await page.getByText('prune', { exact: true }).first().click();
+  // The row (table on desktop, card on the phone), not the kind filter chip of the same name.
+  await page
+    .locator('tbody button:visible, li > button:visible')
+    .filter({ hasText: /^prune/ })
+    .first()
+    .click();
   await expect(page.locator('[aria-label="Job details"]')).toBeVisible();
   await expect(page.getByText('planning prune of 12 objects')).toBeVisible();
   await check(page, w, info, 'jobs-drawer');

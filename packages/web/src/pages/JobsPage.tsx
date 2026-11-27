@@ -135,7 +135,7 @@ export function JobsPage() {
               <col className="w-[110px]" />
               <col className="w-[26%]" />
               <col className="w-[80px]" />
-              <col className="w-[120px]" />
+              <col className="w-[140px]" />
             </colgroup>
             <thead>
               <tr className="border-b border-bd text-left text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">
