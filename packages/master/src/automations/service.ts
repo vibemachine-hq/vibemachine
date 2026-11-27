@@ -5,6 +5,9 @@
  * per rule and event `seq`), is logged as an execution plus an `automation.executed` / `automation.failed` event, and
  * a failure opens one inbox item. Events caused by automations (actor `automation:<id>`) and `automation.*` events
  * never trigger rules, and `max_per_hour` skips executions beyond a rolling hour — no rule can loop.
+ *
+ * Failures are reported as one open, non-blocking inbox item per rule (task 362): later failures update it (count,
+ * latest error, a thread message) instead of opening more, and the rule's next success resolves it.
  */
 import { createHmac } from 'node:crypto';
 import type {
@@ -31,9 +34,20 @@ export interface AutomationActions {
   ): { id: string; key: string };
   createInbox(
     projectId: string | null,
-    input: { title: string; context?: string; urgency?: 'low' | 'normal' | 'urgent' },
+    input: { title: string; context?: string; urgency?: 'low' | 'normal' | 'urgent'; blocking?: boolean },
     actor: string,
   ): { id: string };
+  /**
+   * The rule's failure item (task 362): opens it, or updates the open one of the same actor (`automation:<id>`) with
+   * the newest error and the failure count. Without it, every failure opens a new item through `createInbox`.
+   */
+  reportFailure?(
+    projectId: string | null,
+    input: { name: string; context: string },
+    actor: string,
+  ): { id: string; count: number };
+  /** Resolves the rule's open failure item after a success; returns how many were resolved. */
+  resolveFailure?(actor: string): number;
   startRun(projectId: string, input: { mode?: 'dev' | 'test' | 'merge' }, actor: string): Promise<{ id: string }>;
 }
 
@@ -102,6 +116,23 @@ export function fillTemplate(text: string, ctx: AutomationContext): string {
     if (v === undefined || v === null) return '';
     return typeof v === 'object' ? JSON.stringify(v) : String(v);
   });
+}
+
+/** Title of a rule's failure item: `Automation <name> failed`, later `… failed (N times)` (task 362). */
+const FAILURE_TITLE = /^Automation .+ failed(?: \((\d+) times\))?$/;
+
+/** The open failure items a rule (`automation:<id>`) reported. */
+export function automationFailureItems(
+  repos: Pick<Repositories, 'inbox'>,
+  actor: string,
+): ReturnType<Repositories['inbox']['list']> {
+  return repos.inbox.list({ status: 'open' }).filter((i) => i.created_by === actor && FAILURE_TITLE.test(i.title));
+}
+
+/** How many failures a failure item's title counts (1 for the first one). */
+export function failureCount(title: string): number {
+  const n = FAILURE_TITLE.exec(title)?.[1];
+  return n ? Number(n) : 1;
 }
 
 /** Events that never trigger rules: those caused by automations and the automations' own log. */
@@ -231,6 +262,11 @@ export class AutomationService {
     try {
       const result = await this.act(rule, rule.then, ctx, projectId, row, execution.id);
       repo.finish(execution.id, 'succeeded', { result, at: this.iso() });
+      try {
+        this.deps.actions.resolveFailure?.(`automation:${rule.id}`);
+      } catch {
+        // the failure item stays open; the next success tries again
+      }
       this.publish(
         'automation.executed',
         rule,
@@ -260,10 +296,9 @@ export class AutomationService {
         },
         projectId,
       );
-      this.report(
+      this.reportFailure(
         rule,
         projectId,
-        `Automation ${rule.name} failed`,
         `On ${row.type} (event ${row.seq}: ${row.summary}) the ${rule.then.kind} action failed:\n\n${message}`,
       );
     }
@@ -363,7 +398,25 @@ export class AutomationService {
 
   private report(rule: Automation, projectId: string | null, title: string, context: string): void {
     try {
-      this.deps.actions.createInbox(projectId, { title, context, urgency: 'normal' }, `automation:${rule.id}`);
+      this.deps.actions.createInbox(
+        projectId,
+        { title, context, urgency: 'normal', blocking: false },
+        `automation:${rule.id}`,
+      );
+    } catch {
+      // the execution row and the automation.failed event still carry the outcome
+    }
+  }
+
+  /** One open failure item per rule (task 362); falls back to a new item when the action is not wired. */
+  private reportFailure(rule: Automation, projectId: string | null, context: string): void {
+    const actor = `automation:${rule.id}`;
+    if (!this.deps.actions.reportFailure) {
+      this.report(rule, projectId, `Automation ${rule.name} failed`, context);
+      return;
+    }
+    try {
+      this.deps.actions.reportFailure(projectId, { name: rule.name, context }, actor);
     } catch {
       // the execution row and the automation.failed event still carry the outcome
     }

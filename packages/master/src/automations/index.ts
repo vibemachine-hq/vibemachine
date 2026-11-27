@@ -2,6 +2,8 @@ export {
   AUTOMATION_CONSUMER,
   AutomationService,
   automationCaused,
+  automationFailureItems,
+  failureCount,
   contextOf,
   fillTemplate,
   whenMatches,

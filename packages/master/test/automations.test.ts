@@ -284,4 +284,53 @@ describe('automations API + outbox (task 159)', () => {
     expect((await api('DELETE', `/automations/${rule.id}`)).statusCode).toBe(200);
     expect((await api('GET', `/automations/${rule.id}`)).statusCode).toBe(404);
   });
+
+  it('a failing rule keeps one non-blocking inbox item, counted and resolved by the next success (task 362)', async () => {
+    db.repos.projects.create({ slug: 'beta', name: 'Beta' });
+    let status = 500;
+    const server: Server = createServer((_req, res) => {
+      res.statusCode = status;
+      res.end(status === 200 ? 'ok' : 'down');
+    });
+    const port = await freeTestPort();
+    await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+    try {
+      // Credentials in the URL are refused (they would be stored and shown in plain text).
+      const withCreds = await api('POST', '/automations', {
+        project: 'beta',
+        name: 'creds',
+        when: { events: ['task.created'] },
+        then: { kind: 'webhook', url: `http://user:pw@127.0.0.1:${port}/hook` },
+      });
+      expect(withCreds.statusCode).toBe(400);
+      expect(withCreds.body).toContain('credentials in the URL');
+
+      const created = await api('POST', '/automations', {
+        project: 'beta',
+        name: 'hook-fail',
+        when: { events: ['task.created'] },
+        then: { kind: 'webhook', url: `http://127.0.0.1:${port}/hook` },
+      });
+      expect(created.statusCode).toBe(200);
+      const rule = created.json() as Automation;
+      const failures = () =>
+        db.repos.inbox.list({ status: 'open' }).filter((i) => i.created_by === `automation:${rule.id}`);
+      for (let i = 0; i < 3; i++) {
+        expect((await api('POST', '/projects/beta/tasks', { title: `Task ${i}` })).statusCode).toBe(201);
+        await app.outbox!.idle();
+      }
+      expect(failures()).toHaveLength(1);
+      expect(failures()[0]).toMatchObject({ title: 'Automation hook-fail failed (3 times)', blocking: false });
+      expect(failures()[0]!.thread.length).toBeGreaterThanOrEqual(2);
+
+      status = 200;
+      await api('POST', '/projects/beta/tasks', { title: 'Task ok' });
+      await app.outbox!.idle();
+      expect(failures()).toHaveLength(0);
+      const log = (await api('GET', `/automations/${rule.id}/executions`)).json().items as AutomationExecution[];
+      expect(log.map((e) => e.status).sort()).toEqual(['failed', 'failed', 'failed', 'succeeded']);
+    } finally {
+      await new Promise<void>((done) => server.close(() => done()));
+    }
+  });
 });

@@ -1046,7 +1046,8 @@ outbox consumer (`automations`, starts at the newest event — rules never repla
 types or prefixes; `when.if` holds conditions on the event context (`data.run.mode: dev`, `data.to: [done]`); text
 fields of actions take `{{path}}` placeholders. Actions so far: create task, inbox item, start run (mode or the
 scheduler's choice), signed webhook. Each rule runs at most once per event (`automation_executions` is unique per
-rule and event seq), logs `automation.executed` / `automation.failed`, and a failure opens an inbox item. No rule can
+rule and event seq), logs `automation.executed` / `automation.failed`, and failures keep one open, non-blocking inbox
+item per rule (later failures update its count, error and thread; the rule's next success resolves it; task 362). No rule can
 loop: events caused by automations (actor `automation:<id>`) and `automation.*` events never trigger rules, and
 `max_per_hour` (default 20) skips executions beyond a rolling hour (reported once). The script action in a run
 environment with the deploy-dev template, the deploy action (§17.12) and the settings UI are follow-up tasks.

@@ -79,7 +79,7 @@ import { registerBrowserRoutes } from './api/browsers.js';
 import { BrowserService } from './browsers/service.js';
 import { newId } from './db/ids.js';
 import { registerAutomationRoutes } from './api/automations.js';
-import { AutomationService } from './automations/index.js';
+import { AutomationService, automationFailureItems, failureCount } from './automations/index.js';
 import { registerTokenRoutes } from './api/tokens.js';
 import { AuthService, BrowserGuard, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase } from './db/index.js';
@@ -1074,6 +1074,41 @@ export async function buildApp({
                 kind: 'owner',
                 actor,
               }),
+            // One open failure item per rule, updated by later failures, resolved by the next success (task 362).
+            reportFailure: (projectId, input, actor) => {
+              const open = automationFailureItems(db.repos, actor)[0];
+              if (!open) {
+                const item = inbox.create(
+                  {
+                    type: 'blocked',
+                    blocking: false,
+                    ...(projectId ? { project_id: projectId } : {}),
+                    title: `Automation ${input.name} failed`,
+                    context: input.context,
+                    urgency: 'normal',
+                  },
+                  null,
+                  { kind: 'owner', actor },
+                );
+                return { id: item.id, count: 1 };
+              }
+              const count = failureCount(open.title) + 1;
+              db.repos.inbox.update(open.id, {
+                title: `Automation ${input.name} failed (${count} times)`,
+                context: input.context,
+              });
+              const fresh = db.repos.inbox.get(open.id) ?? open;
+              inbox.message(fresh, `Failed again (${count} times):\n\n${input.context}`, actor);
+              return { id: open.id, count };
+            },
+            resolveFailure: (actor) => {
+              let n = 0;
+              for (const item of automationFailureItems(db.repos, actor)) {
+                inbox.resolve(item, { kind: 'owner', actor });
+                n++;
+              }
+              return n;
+            },
             startRun: async (projectId, input, actor) => {
               const project = db.repos.projects.get(projectId);
               if (!project) throw new Error('the project no longer exists');

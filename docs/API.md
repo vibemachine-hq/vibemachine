@@ -403,10 +403,12 @@ or per project, evaluated from the outbox (rules see events committed after they
 down, once each). Conditions are `{path: value | [values]}` over the event context `type, actor, project_id, run_id,
 task_id, node_id, data.…` (all must hold; a missing path equals null). Action text fields take `{{path}}`
 placeholders. Actions: `create_task {title, description?, priority?}` and `start_run {mode?}` (the rule's project, or
-the event's for global rules), `inbox {title, context?, urgency?}` (a `blocked` item), `webhook {url, secret?,
+the event's for global rules), `inbox {title, context?, urgency?}` (a `blocked` item), `webhook {url (no `user:password@`, 400; task 362), secret?,
 timeout_seconds?}` (POST `{automation, delivery, event {seq, ts, type, project_id, actor, summary, run_id, task_id,
 data}, sent_at}`, `X-VibeMachine-Signature: sha256=<hmac>` with the vault secret; non-2xx fails). Each execution is
-logged (`automation.executed` / `automation.failed` events); a failure opens an inbox item. Loop guards: events with
+logged (`automation.executed` / `automation.failed` events); failures keep one open, non-blocking inbox item per rule
+(`Automation <name> failed (N times)`, the newest error in its context and thread), resolved by the rule's next
+success (task 362). Loop guards: events with
 actor `automation:<id>` and `automation.*` events never trigger rules; `max_per_hour` (default 20) skips further
 executions in a rolling hour and reports that once.
 | Method | Path | Scopes | CLI |

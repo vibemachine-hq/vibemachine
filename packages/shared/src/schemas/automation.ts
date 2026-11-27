@@ -63,7 +63,21 @@ export const AutomationAction = named(
     }),
     z.object({
       kind: z.literal('webhook'),
-      url: z.url({ protocol: /^https?$/ }).max(2000),
+      // No `user:password@` (task 362): it would be stored and shown in plain text; sign with `secret` instead.
+      url: z
+        .url({ protocol: /^https?$/ })
+        .max(2000)
+        .refine(
+          (u) => {
+            try {
+              const x = new URL(u);
+              return x.username === '' && x.password === '';
+            } catch {
+              return false;
+            }
+          },
+          { message: 'credentials in the URL are not allowed; sign the body with `secret` instead' },
+        ),
       /** Vault secret signing the body (`X-VibeMachine-Signature: sha256=<hmac>`). */
       secret: z
         .string()
