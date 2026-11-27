@@ -63,8 +63,8 @@ async function setup(
   cleanups.push(async () => {
     await app.close();
     db.close();
-    // Test session 43: a late account-dir write after app.close() raced this rm (ENOTEMPTY) — task 447.
-    await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    // Task 447: the local node's stop waits for run bookkeeping, so the data dir is quiet here (no retries needed).
+    await rm(tmp, { recursive: true, force: true });
   });
   const url = `http://127.0.0.1:${port}`;
   const runtime = new FakeRuntime();

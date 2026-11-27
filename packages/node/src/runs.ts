@@ -206,6 +206,8 @@ export class RunExecutor {
   private readonly active = new Map<string, ActiveRun>();
   /** Automation scripts in progress (task 356): their session dirs survive a reap like those of runs. */
   private readonly scripts = new Set<string>();
+  /** Executions in progress (`execute` promises), for {@link drain}. */
+  private readonly executing = new Set<Promise<void>>();
   private readonly now: () => number;
 
   constructor(private readonly opts: RunExecutorOptions) {
@@ -396,8 +398,29 @@ export class RunExecutor {
       control: { paused_at: null, max_run_minutes: null, cpus: null, memory_mb: null },
     };
     this.active.set(run.id, entry);
-    void this.execute(run, entry, this.channel);
+    const done: Promise<void> = this.execute(run, entry, this.channel)
+      .catch((err: unknown) => this.opts.log?.(`run ${run.id}: ${(err as Error).message ?? String(err)}`))
+      .finally(() => this.executing.delete(done));
+    this.executing.add(done);
     return Promise.resolve();
+  }
+
+  /**
+   * Waits (at most `timeoutMs`) until every run execution in progress has finished its bookkeeping — exit report,
+   * account lock release, session dir writes — so a node stop leaves its data dir quiet (task 447). Sessions that keep
+   * running (a container outlives the node process) are not stopped; the wait just ends at the timeout.
+   */
+  async drain(timeoutMs = 5000): Promise<void> {
+    if (this.executing.size === 0) return;
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.allSettled([...this.executing]),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+        timer.unref();
+      }),
+    ]);
+    clearTimeout(timer);
   }
 
   /**

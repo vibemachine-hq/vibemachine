@@ -80,7 +80,8 @@ export interface LocalNodeOptions {
 export interface LocalNode {
   node: Node;
   agent: NodeAgent;
-  stop(): void;
+  /** Disconnects and waits (bounded) for in-flight run bookkeeping, so the data dir is quiet afterwards (task 447). */
+  stop(): Promise<void>;
 }
 
 /** `$VIBEM_NODE_NAME`, else the host name; `local` when neither is a valid node name. */
@@ -138,7 +139,14 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     void caps.runs.reapOrphans().catch((err: Error) => opts.log?.(`local node: orphan reaping failed: ${err.message}`));
   }
   agent.start();
-  return { node: joined.node, agent, stop: () => agent.stop() };
+  return {
+    node: joined.node,
+    agent,
+    stop: async () => {
+      agent.stop();
+      await caps.runs.drain();
+    },
+  };
 }
 
 /** The loopback URL of a server listening on `address` (0.0.0.0/:: → 127.0.0.1, IPv6 bracketed). */

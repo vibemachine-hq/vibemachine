@@ -165,6 +165,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     }
     const code = agent.state === 'incompatible' ? 1 : 0;
     agent.stop();
+    await caps.runs.drain();
     return code;
   }
   io.err(`vibem-node: unknown command ${cmd}`);
