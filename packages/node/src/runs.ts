@@ -189,6 +189,8 @@ interface ActiveRun {
   adapter?: ProviderAdapter;
   /** Tool versions on the session's PATH (kept by tool updates, task 211). */
   tools?: Record<string, string>;
+  /** Workshop auto-commit (task 439): the chain of per-turn commits and the turns seen. */
+  autocommit?: { chain: Promise<void>; turns: number };
 }
 
 /** One run's reading of its events: the last result, a limit, the last error. */
@@ -821,6 +823,7 @@ export class RunExecutor {
           if (results > 0) {
             entry.input.results += results;
             this.settleInput(entry);
+            if (run.autocommit && ws) this.queueAutoCommit(run, entry, ws.dir);
           } else if (entry.input.quiet) {
             // Output again: the CLI is working on the unanswered message; wait for its result.
             clearTimeout(entry.input.quiet);
@@ -830,6 +833,7 @@ export class RunExecutor {
       }
       const ended = await handle.wait();
       exited = true;
+      await entry.autocommit?.chain;
       exit = outcomeOf(ended, tally, entry.stopReason);
       if (entry.interactive?.wentIdle && !entry.stopReason && exit.outcome !== 'limited') {
         exit = { ...exit, outcome: 'idle', reason: `idle for ${run.interactive!.idle_minutes} min` };
@@ -866,6 +870,44 @@ export class RunExecutor {
       await channel.closeRun(run.id).catch(() => undefined);
       channel.reportRun({ type: 'run.exit', run_id: run.id, at: new Date(this.now()).toISOString(), ...exit, ...git });
     }
+  }
+
+  /**
+   * Workshop auto-commit (SPEC §17.34, task 439): after an answered turn, commits what changed in the workspace repo —
+   * inside the run's container (the worktree is the run's: git config, hooks and filters it wrote must never run on
+   * the node), hooks off, the other repos of the session excluded. Commits queue behind each other; failures are logged
+   * and the next turn tries again. Post-run git then lists and pushes the commits like the agent's own.
+   */
+  private queueAutoCommit(run: RunStart, entry: ActiveRun, dir: string): void {
+    const handle = entry.handle;
+    if (!handle?.exec) return;
+    const state = (entry.autocommit ??= { chain: Promise.resolve(), turns: 0 });
+    const turn = ++state.turns;
+    const excludes = run.repos
+      .filter((r) => r.role !== 'workspace')
+      .map((r) => `:(exclude)${(r.path || r.name).replace(/^\.\/+/, '')}`);
+    state.chain = state.chain.then(async () => {
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        const out = await Promise.race([
+          handle.exec!(autoCommitArgv(dir, `Workshop chat turn ${turn}`, excludes)),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('timed out after 60 s')), AUTOCOMMIT_TIMEOUT_MS);
+            timer.unref?.();
+          }),
+        ]);
+        const marker = /^VIBEM_AUTOCOMMIT (\S+)(.*)$/m.exec(out);
+        if (!marker) throw new Error(out.trim().slice(-500) || 'no output');
+        if (marker[1] === 'error') throw new Error((marker[2] ?? '').trim().slice(0, 500));
+        if (marker[1] !== 'none') this.opts.log?.(`run ${run.id}: auto-committed turn ${turn} as ${marker[1]}`);
+      } catch (err) {
+        this.opts.log?.(
+          `run ${run.id}: auto-commit of turn ${turn} failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    });
   }
 
   /**
@@ -914,6 +956,27 @@ export class RunExecutor {
     }
     return { branches, commits, ...(errors.length ? { git_errors: errors } : {}) };
   }
+}
+
+const AUTOCOMMIT_TIMEOUT_MS = 60_000;
+
+/**
+ * The auto-commit script (task 439), run in the container: nothing to commit → `VIBEM_AUTOCOMMIT none`, else
+ * `VIBEM_AUTOCOMMIT <sha>`; failures print `VIBEM_AUTOCOMMIT error <git output>`. The message lists up to 20 changed
+ * paths. Args: `$1` dir, `$2` subject, then pathspec excludes.
+ */
+const AUTOCOMMIT_SCRIPT = `cd "$1" 2>/dev/null || { echo "VIBEM_AUTOCOMMIT error no workspace"; exit 0; }
+subject="$2"; shift 2
+g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false "$@"; }
+out=$(g add -A -- . "$@" 2>&1) || { echo "VIBEM_AUTOCOMMIT error $out" | head -c 600; exit 0; }
+if g diff --cached --quiet 2>/dev/null; then echo "VIBEM_AUTOCOMMIT none"; exit 0; fi
+files=$(g diff --cached --name-only | head -n 20)
+out=$(g -c user.name=VibeMachine -c user.email=vibemachine@localhost commit --quiet --no-verify -m "$subject" -m "$files" 2>&1) || { echo "VIBEM_AUTOCOMMIT error $out" | head -c 600; exit 0; }
+echo "VIBEM_AUTOCOMMIT $(g rev-parse HEAD)"`;
+
+/** argv of the auto-commit in the container (exported for tests). */
+export function autoCommitArgv(dir: string, subject: string, excludes: readonly string[]): string[] {
+  return ['sh', '-c', AUTOCOMMIT_SCRIPT, 'vibem-autocommit', dir, subject, ...excludes];
 }
 
 function tallyEvent(t: Tally, ev: AgentEvent): void {

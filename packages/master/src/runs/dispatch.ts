@@ -533,6 +533,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       resume_session: null,
       // Controller and chat sessions stay open across messages and go idle after a quiet spell (tasks 359, 360).
       ...(isInteractive(run) ? { interactive: { idle_minutes: INTERACTIVE_IDLE_MINUTES } } : {}),
+      // A workshop's chats commit the folder of files after every turn (SPEC §17.34, task 439).
+      ...(run.mode === 'chat' && project.kind === 'workshop' ? { autocommit: true } : {}),
       branch,
       max_run_minutes: config.modes[mode].max_run_minutes,
       // Docker limits of the run (task 212); runs from before carry none and use the current config.

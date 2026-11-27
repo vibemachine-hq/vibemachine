@@ -1698,8 +1698,11 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   scheduler skips workshops; owner "Run now" and chats work as for products. Quick create = `POST /projects
   {kind: workshop}` + `POST /projects/:id/chats` (the global controller may open chats in workshops only; CLI `vibem
   project new <name> --workshop --chat <text>`). `POST /projects/:id/promote` (owner, global controller) turns a
-  workshop into a product, one way. Auto-commit after each turn, chat summaries, sleep, attached repos and import
-  follow in tasks 439–442 and 330.
+  workshop into a product, one way. **Auto-commit** (task 439): `run.start` of a workshop chat carries `autocommit`;
+  after every answered turn the node runs `git add -A` + commit (subject `Workshop chat turn <n>`, body = changed
+  paths, author VibeMachine, hooks off, the session's other repos excluded) **inside the run's container** — the
+  worktree is the run's, so its git config/hooks/filters never run on the node — and post-run git pushes the chat
+  branch as usual. Chat summaries, sleep, attached repos and import follow in tasks 440–442 and 330.
 
 ### 17.35 Parallel lanes within a project (owner 2026-11-26)
 Default: **one stream** per project (one dev run at a time). The **project controller may split work into lanes**

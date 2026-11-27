@@ -78,6 +78,8 @@ export interface FakeRunScript {
    * also exits (code `exitCode`) when its stdin is closed, like a stream-json CLI.
    */
   echo?: (data: string) => readonly string[];
+  /** Answers `exec` calls (task 439); without it `exec` prints nothing. Calls are recorded in `FakeRuntime.execs`. */
+  exec?: (argv: readonly string[]) => string;
 }
 
 /** Fake runtime: every `start` plays the next script (or a default one) without starting anything. */
@@ -92,6 +94,8 @@ export class FakeRuntime implements Runtime {
   readonly started: RuntimeSpec[] = [];
   /** Live input written to `stdinOpen` sessions (`write`), by instance id; `closed` after `endInput`. */
   readonly input = new Map<string, { data: string[]; closed: boolean }>();
+  /** `exec` calls by instance id (task 439). */
+  readonly execs: { id: string; argv: readonly string[] }[] = [];
   private readonly scripts: FakeRunScript[] = [];
   private readonly instances = new Map<string, RuntimeInstance>();
   private counter = 0;
@@ -158,6 +162,11 @@ export class FakeRuntime implements Runtime {
         }
       },
       wait: () => done,
+      exec: (argv: readonly string[]) => {
+        if (instance.state === 'exited') return Promise.reject(new Error(`instance ${id} is not running`));
+        this.execs.push({ id, argv });
+        return Promise.resolve(script.exec?.(argv) ?? '');
+      },
       stop: () => {
         const exited = instance.state === 'exited' ? done : finish({ exitCode: null, signal: 'SIGINT', killed: false });
         notify();

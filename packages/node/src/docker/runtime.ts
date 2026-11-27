@@ -513,6 +513,8 @@ export class DockerRuntime implements Runtime {
         for await (const line of rl) yield line;
       },
       wait: () => done,
+      // As the container's user (the run's), with its environment (task 439). stderr is folded in by the caller.
+      exec: (argv: readonly string[]) => engine.exec(id, argv),
       async stop(graceMs: number) {
         signal = 'SIGINT';
         await engine.json('POST', `/containers/${id}/kill?signal=SIGINT`).catch(() => undefined);

@@ -535,6 +535,11 @@ export const NodeRunStartMessage = z.object({
           .max(7 * 24 * 60),
       })
       .optional(),
+    /**
+     * Workshop chats (SPEC §17.34, task 439): after every answered turn the node commits what changed in the workspace
+     * repo, inside the run's container (`git add -A`, other repos excluded). Older nodes ignore it.
+     */
+    autocommit: z.boolean().optional(),
     branch: z.string().min(1).max(255),
     max_run_minutes: z
       .int()

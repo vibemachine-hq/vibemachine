@@ -1,5 +1,6 @@
 // Node run sessions (task 268): workspace → account lease → session env → container → transcript → exit report.
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +10,7 @@ import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AccountLocks, NodeDataDir } from './data-dir.js';
 import {
+  autoCommitArgv,
   imageCliVersion,
   OutputTail,
   outcomeOf,
@@ -617,6 +619,42 @@ describe('RunExecutor steer (task 316)', () => {
   });
 });
 
+describe('workshop auto-commit script (task 439)', () => {
+  const sh = (argv: string[], cwd: string, env: NodeJS.ProcessEnv = {}) =>
+    execFileSync(argv[0]!, argv.slice(1), {
+      cwd,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: '1', ...env },
+    });
+
+  it('commits changes with the changed paths, skips a clean tree and excluded repos, never runs hooks', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'vibem-autocommit-'));
+    try {
+      sh(['git', 'init', '-q', '-b', 'main', '.'], dir);
+      sh(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base'], dir);
+      writeFileSync(join(dir, 'notes.md'), 'adb shell pm list packages\n');
+      mkdirSync(join(dir, 'src', 'lib'), { recursive: true });
+      writeFileSync(join(dir, 'src', 'lib', 'x.txt'), 'other repo');
+      // A hook the run wrote: it must not run.
+      writeFileSync(join(dir, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\ntouch hook-ran\nexit 1\n', { mode: 0o755 });
+      const out = sh(autoCommitArgv(dir, 'Workshop chat turn 1', [':(exclude)src/lib']), '/');
+      const sha = /^VIBEM_AUTOCOMMIT ([0-9a-f]{40})$/m.exec(out)?.[1];
+      expect(sha, out).toBeDefined();
+      expect(sh(['git', 'log', '-1', '--format=%s%n%n%b%an'], dir)).toBe(
+        'Workshop chat turn 1\n\nnotes.md\nVibeMachine\n',
+      );
+      expect(sh(['git', 'ls-files'], dir)).toBe('notes.md\n');
+      expect(existsSync(join(dir, 'hook-ran'))).toBe(false);
+      expect(sh(autoCommitArgv(dir, 'Workshop chat turn 2', [':(exclude)src/lib']), '/')).toBe(
+        'VIBEM_AUTOCOMMIT none\n',
+      );
+      expect(sh(autoCommitArgv(join(dir, 'missing'), 'x', []), '/')).toMatch(/^VIBEM_AUTOCOMMIT error no workspace/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('RunExecutor interactive sessions (task 359)', () => {
   const result = (text: string) =>
     JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: 'S1' });
@@ -686,6 +724,56 @@ describe('RunExecutor interactive sessions (task 359)', () => {
       expect.arrayContaining([{ source: configDir, target: configDir, readonly: false }]),
     );
     expect((await stat(configDir)).isDirectory()).toBe(true);
+  });
+
+  it('workshop chats (task 439): every answered turn auto-commits inside the container, other repos excluded', async () => {
+    const ex = make([]);
+    runtime.script({
+      hang: true,
+      output: [result('hello')],
+      echo: () => [result('done')],
+      exec: (argv) =>
+        argv.at(-3) === 'Workshop chat turn 1' ? 'VIBEM_AUTOCOMMIT none\n' : 'VIBEM_AUTOCOMMIT abc123\n',
+    });
+    const repo = (name: string, role: 'workspace' | 'code', path: string) => ({
+      name,
+      role,
+      remote: `http://git/${name}.git`,
+      path,
+      default_branch: 'main',
+      merge_to: 'main',
+      readonly: false,
+      push_allow: [],
+      push_deny: [],
+    });
+    await ex.start(
+      claude({
+        interactive: { idle_minutes: 5 },
+        autocommit: true,
+        repos: [repo('workspace', 'workspace', '.'), repo('lib', 'code', 'src/lib')],
+      }),
+    );
+    await until(() => runtime.execs.length === 1);
+    await ex.input(RUN, 'change a file');
+    await until(() => runtime.execs.length === 2);
+    expect(runtime.execs[1]!.argv.slice(0, 2)).toEqual(['sh', '-c']);
+    expect(runtime.execs[1]!.argv.slice(3)).toEqual([
+      'vibem-autocommit',
+      '/w',
+      'Workshop chat turn 2',
+      ':(exclude)src/lib',
+    ]);
+    await until(() => exitReport() !== undefined, 2000);
+    expect(exitReport()).toMatchObject({ outcome: 'idle' });
+    expect(runtime.execs).toHaveLength(2);
+  });
+
+  it('chats of products do not auto-commit', async () => {
+    const ex = make([]);
+    runtime.script({ hang: true, output: [result('hello')], echo: () => [] });
+    await ex.start(claude({ interactive: { idle_minutes: 5 } }));
+    await until(() => exitReport() !== undefined, 2000);
+    expect(runtime.execs).toEqual([]);
   });
 
   it('one-shot runs refuse input and end after their last answer; their session dir is released', async () => {

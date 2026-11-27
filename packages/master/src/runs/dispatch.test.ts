@@ -608,9 +608,17 @@ describe('interactive sessions (task 360)', () => {
     const payload = sent.at(-1)!.run;
     expect(payload.interactive).toEqual({ idle_minutes: 30 });
     expect(payload.prompt.trimEnd().endsWith('Hello agent')).toBe(true);
+    expect(payload.autocommit).toBeUndefined();
     const dev = mkRun();
     await dispatcher.start(dev);
     expect(sent.at(-1)!.run.interactive).toBeUndefined();
+    // Workshop chats auto-commit after every turn (task 439); its other runs do not.
+    mdb.repos.projects.update(project.id, { kind: 'workshop' });
+    await dispatcher.start(mkRun({ mode: 'chat' } as never), { message: 'Clean up the TV' });
+    expect(sent.at(-1)!.run.autocommit).toBe(true);
+    await dispatcher.start(mkRun());
+    expect(sent.at(-1)!.run.autocommit).toBeUndefined();
+    mdb.repos.projects.update(project.id, { kind: 'product' });
     // A work run the owner took over resumes interactively (task 81).
     const taken = mdb.repos.runs.update(mkRun().id, {
       takeover: true,

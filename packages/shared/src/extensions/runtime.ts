@@ -103,6 +103,11 @@ export interface RuntimeHandle {
   write?(data: string): boolean;
   /** Closes stdin of a session started with `stdinOpen` (idempotent). */
   endInput?(): void;
+  /**
+   * Runs a short command inside the running instance as its user (task 439: workshop auto-commit) and resolves with
+   * its stdout. Rejects when the instance is gone.
+   */
+  exec?(argv: readonly string[]): Promise<string>;
 }
 
 export interface RuntimeInstance {

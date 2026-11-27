@@ -946,6 +946,40 @@ describe.skipIf(!enabled)('manual chats and takeover in real Docker with the moc
   };
 
   it(
+    'task 439: a workshop chat that changes files without committing gets them auto-committed and pushed',
+    { timeout: 300_000 },
+    async () => {
+      const dataDir = new NodeDataDir(join(tmp, 'chat439-node'), { homes: [join(tmp, 'home-c439')] });
+      await dataDir.init();
+      await mockClaude(dataDir, {
+        turns: [{ steps: [{ write: { path: 'tv/notes.md', content: 'disabled 12 packages\n' } }, 'w1'] }],
+      });
+      const t = await stack({ dataDir, mode, nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '3000' } });
+      const acc = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-mock', kind: 'subscription' });
+      t.db.repos.accounts.update(acc.id, { nodes: [t.node.id] });
+      t.db.repos.projects.update(t.db.repos.projects.getBySlug('demo')!.id, { kind: 'workshop' });
+      const res = await api(t, 'POST', '/projects/demo/chats', { text: 'clean up the TV' });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const id = res.body.id as string;
+      cleanups.push(() => removeRunContainers(id));
+      await until(() => t.db.repos.runs.get(id)!.status === 'idle', 150_000).catch((e: Error) => {
+        const r = t.db.repos.runs.get(id)!;
+        throw new Error(`${e.message}: ${r.status} ${r.reason}`);
+      });
+      await until(() => {
+        try {
+          return git(tmp, '--git-dir', t.bare, 'show', `vibem/chat-${id}:tv/notes.md`) === 'disabled 12 packages';
+        } catch {
+          return false;
+        }
+      }, 30_000);
+      expect(git(tmp, '--git-dir', t.bare, 'log', '-1', '--format=%s|%an|%b', `vibem/chat-${id}`)).toBe(
+        'Workshop chat turn 1|VibeMachine|tv/notes.md',
+      );
+    },
+  );
+
+  it(
     'task 80: a chat commits on vibem/chat-<id> (pushed when idle); ending the idle chat merges it into main',
     { timeout: 300_000 },
     async () => {
