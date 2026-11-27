@@ -2,7 +2,8 @@
 // Licence check: fails when any dependency has a licence outside the permissive allowlist.
 // Production dependencies must be in `allowed` or `alsoPermissive`; dev-only dependencies may additionally be
 // listed by name in `devOnlyExceptions` (with a reason). Copyleft (GPL/AGPL/LGPL/SSPL/EUPL…) is never accepted
-// for production dependencies, and dev exceptions cannot cover strong copyleft either.
+// for production dependencies, and dev exceptions cannot cover strong copyleft either. Font packages listed by name in
+// `fontAssets` may be OFL-1.1 (and only that) — font files, never code (decision 62).
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -38,13 +39,15 @@ export function isAccepted(license, ok) {
 
 /**
  * @typedef {{ name: string, license: string, versions?: string[] }} Pkg
- * @typedef {{ allowed: string[], alsoPermissive?: string[], devOnlyExceptions?: Record<string, string> }} Policy
+ * @typedef {{ allowed: string[], alsoPermissive?: string[], devOnlyExceptions?: Record<string, string>,
+ *   fontAssets?: Record<string, string> }} Policy
  * @param {{ prod: Pkg[], all: Pkg[], policy: Policy }} input
  * @returns {string[]} violations, empty when compliant
  */
 export function checkLicenses({ prod, all, policy }) {
   const ok = new Set([...policy.allowed, ...(policy.alsoPermissive ?? [])]);
   const exceptions = policy.devOnlyExceptions ?? {};
+  const fonts = policy.fontAssets ?? {};
   const prodNames = new Set(prod.map((p) => p.name));
   const violations = [];
   const seen = new Set();
@@ -54,6 +57,7 @@ export function checkLicenses({ prod, all, policy }) {
     seen.add(key);
     const license = pkg.license || 'UNKNOWN';
     if (isAccepted(license, ok)) continue;
+    if (fonts[pkg.name] && isAccepted(license, new Set(['OFL-1.1']))) continue;
     const isProd = prodNames.has(pkg.name);
     const strong = STRONG_COPYLEFT.test(license);
     if (!isProd && !strong && exceptions[pkg.name]) continue;

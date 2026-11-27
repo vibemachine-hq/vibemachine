@@ -40,7 +40,7 @@ Expose as CSS custom properties on `.vm-dark` / `.vm-light` (root class chosen f
 Tinted fills: `color-mix(in srgb, <colour> 15%, transparent)` behind text of that colour (pills).
 Colour pairs that must be told apart (done/failed, ok/limited) also differ in lightness or carry an icon/word.
 
-**Type** — Inter 400/500/600/650/700, JetBrains Mono 400/500/600.
+**Type** — Inter 400/500/600/650/700, JetBrains Mono 400/500/600 (both bundled self-hosted as variable woff2, decision 62).
 H1 22/650 (page), H2 16/650 (section), H3 14/600 (panel), body 13/400 line-height 1.45 (phone 14),
 mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, rail badges).
 

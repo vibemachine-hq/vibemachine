@@ -47,6 +47,16 @@ describe('license check', () => {
     expect(checkLicenses({ prod: prodMpl, all: prodMpl, policy })).toHaveLength(1);
   });
 
+  it('accepts OFL-1.1 only for listed font packages (decision 62)', () => {
+    const fontPolicy = { ...policy, fontAssets: { '@fontsource-variable/inter': 'font files' } };
+    const font = [{ name: '@fontsource-variable/inter', license: 'OFL-1.1' }];
+    expect(checkLicenses({ prod: font, all: font, policy: fontPolicy })).toEqual([]);
+    const other = [{ name: 'some-lib', license: 'OFL-1.1' }];
+    expect(checkLicenses({ prod: other, all: other, policy: fontPolicy })).toHaveLength(1);
+    const gplFont = [{ name: '@fontsource-variable/inter', license: 'GPL-3.0' }];
+    expect(checkLicenses({ prod: gplFont, all: gplFont, policy: fontPolicy })).toHaveLength(1);
+  });
+
   it('flattens pnpm output', () => {
     expect(flatten({ MIT: [{ name: 'a', license: 'MIT' }], ISC: [{ name: 'b' }] })).toEqual([
       { name: 'a', license: 'MIT' },
