@@ -48,7 +48,14 @@ import {
   HistoryUndo,
   HistoryUndoResult,
 } from '../schemas/history.js';
-import { InboxAnswerRequest, InboxCreate, InboxItem, InboxListQuery, InboxMessageCreate } from '../schemas/inbox.js';
+import {
+  InboxAnswerRequest,
+  InboxCreate,
+  InboxDiscussResult,
+  InboxItem,
+  InboxListQuery,
+  InboxMessageCreate,
+} from '../schemas/inbox.js';
 import {
   Memory,
   MemoryCreate,
@@ -894,11 +901,13 @@ export const routes = defineRoutes({
   discussInboxItem: {
     method: 'POST',
     path: '/inbox/:id/discuss',
-    summary: 'Open the project controller with the item in context',
+    summary:
+      'Discuss an item (task 79): noted in its thread; from the owner it also goes to the project controller (global ' +
+      'items: the global controller) as a message — `run_id` is that session',
     tags: ['inbox'],
     scopes: [O, C],
     params: IdParams,
-    response: OkResponse,
+    response: InboxDiscussResult,
   },
   listActivity: {
     method: 'GET',

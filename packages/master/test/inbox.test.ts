@@ -204,8 +204,13 @@ describe('items', () => {
     expect(msg.body.thread).toEqual([
       expect.objectContaining({ by: `controller:${project.id}`, text: 'Why not both?' }),
     ]);
-    expect((await call('POST', `/inbox/${q.id}/discuss`)).status).toBe(200);
-    expect(mdb.repos.events.list({ types: ['inbox.discuss'], limit: 5 })).toHaveLength(1);
+    // A controller notes the request; the owner's also goes to the project controller (task 79), which cannot start
+    // here (no node): the request is still noted, the owner gets the reason.
+    const byCtl = await call('POST', `/inbox/${q.id}/discuss`, undefined, ctl);
+    expect(byCtl.body).toEqual({ ok: true, run_id: null });
+    const byOwner = await call('POST', `/inbox/${q.id}/discuss`);
+    expect(byOwner.status).toBe(409);
+    expect(mdb.repos.events.list({ types: ['inbox.discuss'], limit: 5 })).toHaveLength(2);
     expect((await call('POST', `/inbox/${q.id}/answer`, { option: 'zzz' })).status).toBe(400);
     expect((await call('POST', `/inbox/${q.id}/answer`, { option: 'a' }, owner, { 'if-match': '"99"' })).status).toBe(
       409,

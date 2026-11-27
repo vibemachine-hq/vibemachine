@@ -7,6 +7,7 @@ import {
   type ConfigOverrides,
   parseQueryString,
   type Health,
+  type InboxItem,
   type OpenApiDocument,
   type Project,
   type Provider,
@@ -1031,6 +1032,11 @@ export async function buildApp({
         ...(secretVault ? { secrets: secretVault } : {}),
       })
     : undefined;
+  // The global controller (task 77): one pinned session in the master's internal project.
+  const globalController =
+    db && runService && projectService
+      ? new GlobalController({ repos: db.repos, projects: projectService, runs: runService })
+      : undefined;
   // Branch protection of hosted project repos (task 287): reconciled once per start, in the background.
   if (db) {
     app.addHook('onReady', async () => {
@@ -1132,6 +1138,18 @@ export async function buildApp({
           now,
           ...(bus ? { events: bus } : {}),
           onError: (err) => app.log.error({ err }, 'inbox auto-resolve sweep failed'),
+          // "Discuss" hands the item to its controller (task 79).
+          ...(runService && globalController
+            ? {
+                discussWith: async (item: InboxItem, message: string, actor: string) => {
+                  const project = item.project_id ? db.repos.projects.get(item.project_id) : undefined;
+                  const run = project
+                    ? await runService.controllerSay(project as Project, message, actor)
+                    : await globalController.say(message, actor);
+                  return { run_id: run.id };
+                },
+              }
+            : {}),
         });
         inboxService = inbox;
         registerInboxRoutes(api, { repos: db.repos }, inbox, taskService);
@@ -1318,9 +1336,7 @@ export async function buildApp({
           runService,
           previewHost ? () => previewHost.suffix() : undefined,
           runSummaries,
-          runService && projectService
-            ? new GlobalController({ repos: db.repos, projects: projectService, runs: runService })
-            : undefined,
+          globalController,
         );
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);
       if (db && nodeService) {

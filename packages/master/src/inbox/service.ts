@@ -36,6 +36,11 @@ export interface InboxServiceOptions {
   /** Interval of the auto-resolve sweep started by `start()` (default 60 s). */
   sweepMs?: number;
   onError?: (err: unknown) => void;
+  /**
+   * "Discuss" by the owner (task 79): sends the item to the controller — the project's, or the global controller for
+   * global items — and resolves with the session's run id. Without it discussing only notes the request.
+   */
+  discussWith?: (item: InboxItem, message: string, actor: string) => Promise<{ run_id: string }>;
 }
 
 /** Gates whose approvals only VibeMachine creates (task 53): approving them has side effects (package install). */
@@ -454,15 +459,20 @@ export class InboxService {
   }
 
   /**
-   * "Discuss": records the request in the thread and announces `inbox.discuss`; the project controller (M5) picks it
-   * up with the item in context.
+   * "Discuss" (task 79): records the request in the thread, announces `inbox.discuss` and — when the owner asks and a
+   * controller is wired — sends the item to the project controller (global items: the global controller), which
+   * answers it only on the owner's instruction. Returns the controller session's run id when one got the item.
    */
-  discuss(item: InboxItem, actor: string): void {
+  async discuss(item: InboxItem, actor: string): Promise<{ run_id: string | null }> {
+    const target = item.project_id ? 'the project controller' : 'the global controller';
     this.atomic(() => {
-      const msg = { by: actor, text: 'Discussion requested with the project controller.', at: this.iso() };
+      const msg = { by: actor, text: `Discussion requested with ${target}.`, at: this.iso() };
       const updated = this.repos.inbox.update(item.id, { thread: [...item.thread, msg] }) ?? item;
       this.publish('inbox.discuss', updated, actor, `discuss: ${item.title}`, { id: item.id });
     });
+    if (actor !== 'owner' || !this.opts.discussWith) return { run_id: null };
+    const { run_id } = await this.opts.discussWith(item, discussMessage(item), actor);
+    return { run_id };
   }
 
   private resolveSilently(item: InboxItem, actor: string, why: string): InboxItem {
@@ -483,4 +493,31 @@ export class InboxService {
 export function answerSummary(item: Pick<InboxItem, 'options'>, answer: InboxAnswer): string {
   const label = answer.option ? (item.options.find((o) => o.key === answer.option)?.label ?? answer.option) : null;
   return [label, answer.text].filter(Boolean).join(': ');
+}
+
+/** The message a controller gets when the owner discusses an inbox item (task 79). */
+export function discussMessage(item: InboxItem): string {
+  const lines = [
+    `The owner wants to discuss inbox item ${item.id} (${item.type}${item.urgency === 'urgent' ? ', urgent' : ''}${
+      item.blocking ? ', blocking' : ''
+    }): "${item.title}".`,
+  ];
+  if (item.context.trim()) lines.push('', 'Context:', item.context.trim());
+  if (item.options.length) {
+    lines.push('', 'Options:');
+    for (const o of item.options)
+      lines.push(`- ${o.key}: ${o.label}${o.key === item.default_option ? ' (default)' : ''}`);
+  }
+  const thread = item.thread.filter((m) => !m.text.startsWith('Discussion requested with'));
+  if (thread.length) {
+    lines.push('', 'Thread so far:');
+    for (const m of thread.slice(-10)) lines.push(`- ${m.by}: ${m.text.replace(/\s+/g, ' ').slice(0, 500)}`);
+  }
+  lines.push(
+    '',
+    `Help the owner decide: explain the trade-offs from the project's rules, decisions and memory. Answer the item ` +
+      `only when the owner tells you to (\`vibem inbox answer ${item.id} <option>\`, or \`vibem inbox say ${item.id} "…"\` ` +
+      `to add to its thread).`,
+  );
+  return lines.join('\n');
 }

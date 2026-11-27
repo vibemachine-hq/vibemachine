@@ -191,7 +191,12 @@ function useInboxMutations() {
   });
   const discuss = useMutation({
     mutationFn: (id: string) => api.ops.discussInboxItem({ params: { id } }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['inbox'] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['inbox'] });
+      // The item went to a controller session (task 79): its chat shows it on arrival.
+      void qc.invalidateQueries({ queryKey: ['controller'] });
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'projects' && q.queryKey[2] === 'controller' });
+    },
   });
   return { answer, message, resolve, discuss };
 }

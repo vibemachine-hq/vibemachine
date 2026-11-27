@@ -202,3 +202,10 @@ export type InboxListQuery = z.input<typeof InboxListQuery>;
 /** `POST /inbox/:id/messages` — a message in the item's thread. */
 export const InboxMessageCreate = named('InboxMessageCreate', z.object({ text: BodyText }));
 export type InboxMessageCreate = z.input<typeof InboxMessageCreate>;
+
+/** `POST /inbox/:id/discuss` (task 79): the controller session that got the item (null: only noted in the thread). */
+export const InboxDiscussResult = named(
+  'InboxDiscussResult',
+  z.object({ ok: z.literal(true), run_id: Ulid.nullable() }),
+);
+export type InboxDiscussResult = z.infer<typeof InboxDiscussResult>;

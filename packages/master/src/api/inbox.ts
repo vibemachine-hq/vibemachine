@@ -38,8 +38,8 @@ export function registerInboxRoutes(
   registerRoute(api, routes.resolveInboxItem, deps, ({ params, principal, expectVersion }) =>
     inbox.resolve(expectVersion(inbox.load(params.id, grantOf(principal))), who(principal)),
   );
-  registerRoute(api, routes.discussInboxItem, deps, ({ params, principal }) => {
-    inbox.discuss(inbox.load(params.id, grantOf(principal)), actorOf(principal));
-    return { ok: true as const };
+  registerRoute(api, routes.discussInboxItem, deps, async ({ params, principal }) => {
+    const { run_id } = await inbox.discuss(inbox.load(params.id, grantOf(principal)), actorOf(principal));
+    return { ok: true as const, run_id };
   });
 }

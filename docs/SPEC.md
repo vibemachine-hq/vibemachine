@@ -704,6 +704,8 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
 ## 11. Inbox, activity, notifications
 - **Inbox** menu with badge (open items count, urgent highlighted); filters by project/type/urgency; mobile-first
   cards: title, project, context (collapsible), option buttons, text answer, "discuss", links to tasks/runs.
+  "Discuss" (task 79) hands the item to the project controller (global items: the global controller) as a chat message
+  and opens that chat; the controller explains and answers the item only when the owner tells it to.
 - **Activity** menu: tasks done, milestones, failed tests, run results, limits, node up/down, prompt edits, config
   changes (audit).
 - **Push**: Web Push (VAPID, PWA) built-in; Telegram bot optional (send + answer options via inline buttons).

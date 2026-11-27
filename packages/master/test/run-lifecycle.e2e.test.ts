@@ -667,6 +667,33 @@ describe('interactive sessions (task 360)', () => {
       `/activity?run=${started.body.id}&type=run.input`,
     );
     expect(inputs.body.items.map((e) => e.data.text).sort()).toEqual(['I want a habit tracker', 'Yes, go ahead']);
+    // Discussing a global inbox item hands it to the global controller's session (task 79).
+    const item = t.db.repos.inbox.create({
+      project_id: null,
+      type: 'decision',
+      title: 'Which node hosts the habit tracker?',
+      context: 'pi5 is busy at night',
+      options: [
+        { key: 'pi5', label: 'pi5-master' },
+        { key: 'x86', label: 'x86-box' },
+      ],
+      default_option: 'pi5',
+      urgency: 'normal',
+      blocking: false,
+      task_ids: [],
+      run_id: null,
+      created_by: 'system',
+    } as never);
+    const discussed = await t.call<{ ok: true; run_id: string | null }>('POST', `/inbox/${item.id}/discuss`);
+    expect(discussed.body).toEqual({ ok: true, run_id: started.body.id });
+    const sent = await t.call<{ items: { data: { text: string } }[] }>(
+      'GET',
+      `/activity?run=${started.body.id}&type=run.input`,
+    );
+    const handed = sent.body.items.map((e) => e.data.text).find((x) => x.includes(item.id));
+    expect(handed).toContain('Which node hosts the habit tracker?');
+    expect(handed).toContain('- pi5: pi5-master (default)');
+    expect(handed).toContain(`vibem inbox answer ${item.id} <option>`);
     expect((await t.call('POST', `/runs/${started.body.id}/stop`)).status).toBe(200);
   }, 30_000);
 });
