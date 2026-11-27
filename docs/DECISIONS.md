@@ -160,6 +160,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 61. **Controller MCP tool set** (owner 2026-11-27): the built-in `vibem` MCP for project controllers adds `config`,
     `runs` and `prompts` (project scope) to the lean set (tasks, milestones, inbox, memory, search); the global
     controller additionally gets `projects` and `nodes`. Owner-only keys stay refused.
+62. **Fonts: OFL-1.1 allowed for font assets only** (owner 2026-11-27): Inter and JetBrains Mono are bundled with the
+    web app (self-hosted, no Google Fonts requests) and listed in `THIRD_PARTY.md`; code dependencies stay
+    MIT/Apache/BSD/ISC/0BSD. Workshop UI (task 331) moved to M5.
 
 ## Agent decisions
 
