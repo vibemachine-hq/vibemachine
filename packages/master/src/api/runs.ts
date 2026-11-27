@@ -155,7 +155,13 @@ export function registerRunRoutes(
     registerRoute(api, routes.sayProjectController, deps, ({ params, body, principal }) =>
       runs.controllerSay(loadProject(params.id), body.text, actorOf(principal)),
     );
+    registerRoute(api, routes.refreshProjectController, deps, ({ params, principal }) =>
+      runs.controllerRefresh(loadProject(params.id), actorOf(principal)),
+    );
     if (globalController) {
+      registerRoute(api, routes.refreshGlobalController, deps, ({ principal }) =>
+        globalController.refresh(actorOf(principal)),
+      );
       registerRoute(api, routes.getGlobalController, deps, () => {
         const run = globalController.current();
         if (!run) throw HttpError.notFound('the global controller has no session');

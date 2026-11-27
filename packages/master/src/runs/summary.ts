@@ -16,7 +16,8 @@ const OUTPUT_MAX = 1500;
 const UNFINISHED = new Set<Task['status']>(['ready', 'in_progress', 'blocked']);
 
 export interface RunSummaryOptions {
-  repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'memory' | 'events'>;
+  repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'memory' | 'events'> &
+    Partial<Pick<Repositories, 'inbox' | 'milestones'>>;
   memory: Pick<MemoryService, 'create'>;
   tasks: Pick<TaskService, 'handoff'>;
   /** The last transcript entries of a run (oldest first). */
@@ -89,6 +90,79 @@ export class RunSummaries {
     return { summary, handoffs };
   }
 
+  /**
+   * Controller refresh (SPEC §10, task 78): before a controller session is ended for a fresh one, a summary of it
+   * from the DB and its transcript — no model call: the owner's last messages and the controller's last answers, the
+   * open items (inbox, unfinished tasks and milestones) and the recent decisions. Stored as the run's `run_summary`
+   * (tags `controller`, `refresh`), so the next controller session gets it in its prompt ("Last controller run
+   * summary") next to the project state and memory. Supersedes a summary the session wrote itself.
+   */
+  refresh(run: Run, reason: string): Memory {
+    const project = this.project(run);
+    const lines: string[] = [`_Controller refresh (${reason}): VibeMachine ended the previous session ${run.id}._`];
+    const section = (title: string, items: string[]) => {
+      if (items.length) lines.push('', `### ${title}`, ...items);
+    };
+    const asked = this.opts.repos.events
+      .list({ project_id: run.project_id, type: 'run.input', run_id: run.id, limit: REFRESH_MESSAGES })
+      .map((e) => (e.data as { text?: unknown }).text)
+      .filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+      .reverse();
+    section(
+      "Owner's last messages",
+      asked.map((t) => `- ${oneLine(t, 300)}`),
+    );
+    section(
+      'Your last answers',
+      this.lastResults(run.id).map((t) => `- ${oneLine(t, 500)}`),
+    );
+    const inbox = this.opts.repos.inbox
+      ?.list({ project_id: run.project_id, status: 'open' })
+      .slice(0, REFRESH_ITEMS)
+      .map((i) => `- inbox ${i.type}: ${oneLine(i.title, 160)}`);
+    const tasks = this.opts.repos.tasks
+      .list(run.project_id)
+      .filter((t) => ['in_progress', 'blocked', 'review', 'ready'].includes(t.status))
+      .sort((a, b) => TASK_ORDER.indexOf(a.status) - TASK_ORDER.indexOf(b.status) || a.key.localeCompare(b.key))
+      .slice(0, REFRESH_ITEMS)
+      .map((t) => `- ${t.key} [${t.status}] ${oneLine(t.title, 160)}`);
+    const milestones = this.opts.repos.milestones
+      ?.list(run.project_id)
+      .filter((m) => m.status !== 'done')
+      .map((m) => `- milestone ${oneLine(m.title, 160)}`);
+    section('Open items', [...(inbox ?? []), ...tasks, ...(milestones ?? [])]);
+    section(
+      'Recent decisions',
+      this.opts.repos.memory
+        .list(run.project_id, { kind: 'decision', current_only: true })
+        .slice(0, REFRESH_ITEMS)
+        .map((m) => `- ${oneLine(m.title, 160)}${m.body.trim() ? `: ${oneLine(m.body, 240)}` : ''}`),
+    );
+    lines.push('', 'More: `vibem inbox ls`, `vibem task ls`, `vibem memory search <words>`.');
+    const previous = this.find(run);
+    return this.opts.memory.create(
+      project,
+      {
+        kind: 'run_summary',
+        title: `controller run ${run.id.slice(-6)}: refreshed (${reason})`,
+        body: lines.join('\n'),
+        tags: [runTag(run.id), run.mode, 'refresh'],
+        task_ids: run.task_ids,
+        ...(previous ? { supersedes: previous.id } : {}),
+      },
+      SYSTEM,
+    );
+  }
+
+  /** The run's last result texts (oldest first). */
+  private lastResults(runId: string): string[] {
+    const events = (this.opts.transcriptTail?.(runId, 400) ?? []).flatMap((e) => e.events);
+    return events
+      .filter((ev) => ev.kind === 'result' && typeof ev.summary === 'string' && ev.summary.trim())
+      .map((ev) => (ev.summary as string).trim())
+      .slice(-REFRESH_ANSWERS);
+  }
+
   /** Tasks of the run (its tasks + those it changed) still unfinished without a handoff since the run started. */
   private enforceHandoffs(run: Run, output: string | null): string[] {
     const actor = `run:${run.id}`;
@@ -140,6 +214,17 @@ export class RunSummaries {
     if (!project) throw HttpError.notFound('project not found');
     return project;
   }
+}
+
+/** Owner messages, answers and items a controller refresh summary lists. */
+const REFRESH_MESSAGES = 6;
+const REFRESH_ANSWERS = 3;
+const REFRESH_ITEMS = 15;
+const TASK_ORDER: readonly string[] = ['in_progress', 'blocked', 'review', 'ready'];
+
+function oneLine(text: string, max: number): string {
+  const s = text.trim().replace(/\s+/g, ' ');
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
 function clip(text: string): string {

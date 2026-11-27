@@ -617,6 +617,88 @@ describe('interactive sessions (task 360)', () => {
     expect((await t.call('POST', `/runs/${started.body.id}/stop`)).status).toBe(200);
   }, 30_000);
 
+  it('controller refresh (task 78): a summary from the DB, a fresh session that gets it, automatic past refresh_after_tokens', async () => {
+    const t = await setup({ nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '400' } });
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: { modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } },
+    } as never);
+    const claude = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' });
+    t.db.repos.accounts.update(claude.id, { nodes: [t.node.id] });
+    await until(() => t.agent.state === 'connected');
+    expect((await t.call('POST', '/projects/demo/controller/refresh')).status).toBe(404);
+    // What the DB knows: a decision, an unfinished task, an open inbox item.
+    t.db.repos.memory.create({
+      project_id: t.project.id,
+      kind: 'decision',
+      title: 'Store habits in Postgres',
+      body: 'SQLite was too small for sync.',
+      source: 'owner',
+    });
+    const reminder = await t.call('POST', '/projects/demo/tasks', { title: 'Reminder flow' });
+    expect(reminder.status).toBe(201);
+    t.db.repos.tasks.update(reminder.body.id as string, { status: 'in_progress' } as never);
+    t.db.repos.inbox.create({ project_id: t.project.id, type: 'question', title: 'Which push service?' });
+
+    t.runtime.script({ hang: true, output: [init('R1'), result('Postgres it is')], echo });
+    const first = await t.call('POST', '/projects/demo/controller', { text: 'We pick Postgres for storage' });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    const oldId = first.body.id as string;
+    await until(() => t.db.repos.runs.get(oldId)!.status === 'idle');
+
+    const refreshed = await t.call('POST', '/projects/demo/controller/refresh');
+    expect(refreshed.status, JSON.stringify(refreshed.body)).toBe(200);
+    expect(refreshed.body).toMatchObject({ id: oldId, status: 'stopped' });
+    expect(refreshed.body.reason).toContain('refreshed');
+    expect((await t.call('GET', '/projects/demo/controller')).status).toBe(404);
+    const summary = t.db.repos.memory
+      .list(t.project.id, { kind: 'run_summary', tag: 'refresh', current_only: true })
+      .find((m) => m.tags.includes(`run:${oldId.toLowerCase()}`))!;
+    expect(summary.tags).toContain('controller');
+    expect(summary.body).toContain('We pick Postgres for storage');
+    expect(summary.body).toContain('Postgres it is');
+    expect(summary.body).toContain('Store habits in Postgres');
+    expect(summary.body).toMatch(/\[in_progress\] Reminder flow/);
+    expect(summary.body).toContain('Which push service?');
+    // The after-run hook kept it (no generated summary on top).
+    expect(
+      t.db.repos.memory.list(t.project.id, {
+        kind: 'run_summary',
+        tag: `run:${oldId.toLowerCase()}`,
+        current_only: true,
+      }),
+    ).toHaveLength(1);
+    expect(t.db.repos.events.list({ type: 'run.refreshed' })).toHaveLength(1);
+
+    // The next message starts a fresh session whose prompt carries the summary and the decision.
+    t.runtime.script({ hang: true, output: [init('R2'), result('We chose Postgres earlier')], echo });
+    const fresh = await t.call('POST', '/projects/demo/controller', { text: 'Which database did we choose?' });
+    expect(fresh.status, JSON.stringify(fresh.body)).toBe(200);
+    expect(fresh.body.id).not.toBe(oldId);
+    await until(() => t.runtime.started.length === 2);
+    const stdin = t.runtime.started[1]!.stdin ?? '';
+    expect(stdin).toContain('## Last controller run summary');
+    expect(stdin).toContain('We pick Postgres for storage');
+    expect(stdin).toContain('Store habits in Postgres');
+    expect(stdin).toContain('Which database did we choose?');
+    expect(t.runtime.started[1]!.argv).not.toContain('--resume');
+
+    // Automatic: an idle session past controller.refresh_after_tokens is refreshed by the next message.
+    await until(() => t.db.repos.runs.get(fresh.body.id)!.status === 'idle');
+    const project = t.db.repos.projects.get(t.project.id)!;
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: { ...project.config_overrides, controller: { refresh_after_tokens: 800 } },
+    } as never);
+    t.db.repos.runs.update(fresh.body.id, {
+      usage: { input: 200, output: 300, cache_read: 900_000, cache_write: 400, cost_usd: 0 },
+    } as never);
+    t.runtime.script({ hang: true, output: [init('R3'), result('fresh again')], echo });
+    const third = await t.call('POST', '/projects/demo/controller', { text: 'Next step?' });
+    expect(third.status, JSON.stringify(third.body)).toBe(200);
+    expect(third.body.id).not.toBe(fresh.body.id);
+    expect(t.db.repos.runs.get(fresh.body.id)).toMatchObject({ status: 'stopped' });
+    expect(t.db.repos.runs.get(fresh.body.id)!.reason).toContain('automatic: ~900 context tokens ≥ 800');
+  }, 30_000);
+
   it('the global controller (task 77): internal project, controller:global scope, global tool set and harness', async () => {
     const t = await setup();
     t.db.repos.config.put({ modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } });

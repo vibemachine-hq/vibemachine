@@ -2,18 +2,19 @@
  * Chat with a controller (task 406: the project's pinned controller; task 418: the global controller): the session's
  * state, its transcript as a chat (the owner's messages from `run.input` events merged in by time, tool calls
  * collapsed — the run transcript components) and a message box. A message starts a session, goes into the running
- * one or resumes an idle one (`POST …/controller`).
+ * one or resumes an idle one (`POST …/controller`). Refresh (task 78) ends the session after a summary; the next message
+ * starts a fresh one that gets the summary.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ActivityEvent, Run } from '@vibem/shared';
-import { Send } from 'lucide-react';
+import { RotateCcw, Send } from 'lucide-react';
 import { useMemo, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { buildBlocks, type Block } from '../../transcript/model.js';
 import { TranscriptView, useRunTranscript } from '../../transcript/Transcript.js';
 import { Card, Note, Pill, StatusPill } from '../../ui/kit.js';
-import { Button } from '../controls.js';
+import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
 
 export interface ControllerChatProps {
@@ -22,6 +23,8 @@ export interface ControllerChatProps {
   /** The current session; a 404 means there is none yet. */
   load: () => Promise<Run>;
   send: (text: string) => Promise<Run>;
+  /** Refresh (task 78): ends the session after a summary (`POST …/controller/refresh`). */
+  refresh?: () => Promise<Run>;
   /** Token scope of the session, shown in the header (`controller:<slug>`, `controller:global`). */
   scope: string;
   /** Project whose `run.*` events refresh the chat (the session's project). */
@@ -47,7 +50,16 @@ export function sessionHint(run: Run | null): string {
   }
 }
 
-export function ControllerChat({ queryKey, load, send, scope, projectId, intro, placeholder }: ControllerChatProps) {
+export function ControllerChat({
+  queryKey,
+  load,
+  send,
+  refresh,
+  scope,
+  projectId,
+  intro,
+  placeholder,
+}: ControllerChatProps) {
   const qc = useQueryClient();
   const session = useQuery({
     queryKey,
@@ -78,7 +90,19 @@ export function ControllerChat({ queryKey, load, send, scope, projectId, intro, 
       void qc.invalidateQueries({ queryKey: inputsKey(r.id) });
     },
   });
+  const [confirmRefresh, setConfirmRefresh] = useState(false);
+  const [refreshed, setRefreshed] = useState(false);
+  const doRefresh = useMutation({
+    mutationFn: () => refresh!(),
+    onSuccess: () => {
+      setConfirmRefresh(false);
+      setRefreshed(true);
+      qc.setQueryData(queryKey, null);
+      void qc.invalidateQueries({ queryKey });
+    },
+  });
   const starting = run?.status === 'queued' || run?.status === 'starting';
+  const canRefresh = Boolean(refresh) && (run?.status === 'running' || run?.status === 'idle');
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     const t = text.trim();
@@ -99,9 +123,39 @@ export function ControllerChat({ queryKey, load, send, scope, projectId, intro, 
           </>
         ) : null}
         <span className="ml-auto text-tx3" aria-live="polite">
-          {sessionHint(run)}
+          {refreshed && !run
+            ? 'Refreshed — your next message starts a fresh session with a summary.'
+            : sessionHint(run)}
         </span>
+        {canRefresh ? (
+          <Button
+            onClick={() => setConfirmRefresh(true)}
+            title="End this session and start the next one from a summary"
+            label="Refresh session"
+          >
+            <RotateCcw size={13} aria-hidden="true" />
+            <span>Refresh</span>
+          </Button>
+        ) : null}
       </div>
+      {confirmRefresh ? (
+        <Dialog
+          title="Refresh the controller?"
+          onClose={() => setConfirmRefresh(false)}
+          actions={
+            <>
+              <Button onClick={() => setConfirmRefresh(false)}>Keep session</Button>
+              <Button kind="primary" disabled={doRefresh.isPending} onClick={() => doRefresh.mutate()}>
+                Refresh
+              </Button>
+            </>
+          }
+        >
+          This session ends. VibeMachine writes a summary — your last messages, open items and recent decisions — and
+          your next message starts a fresh session that reads it. Use it when the conversation got long or off track.
+          {doRefresh.error ? <p className="mt-2 text-red">{errorMessage(doRefresh.error)}</p> : null}
+        </Dialog>
+      ) : null}
       {session.error ? (
         <Note tone="red">{errorMessage(session.error)}</Note>
       ) : session.isPending ? (

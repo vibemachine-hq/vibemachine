@@ -757,6 +757,9 @@ export async function buildApp({
               },
             }
           : {}),
+        ...(runSummaries
+          ? { controllerRefreshSummary: (run: Run, reason: string) => void runSummaries.refresh(run, reason) }
+          : {}),
         log: (msg: string, data?: Record<string, unknown>) => app.log.warn(data ?? {}, msg),
         // Model policy input (task 175): the project's spend over the last 24 h against budget.daily_usd.
         ...(usageService

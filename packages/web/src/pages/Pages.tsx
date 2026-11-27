@@ -29,6 +29,7 @@ export function ControllerPage() {
         queryKey={['controller', 'global']}
         load={async () => (await api.ops.getGlobalController({})) as Run}
         send={async (text) => (await api.ops.sayGlobalController({ body: { text } })) as Run}
+        refresh={async () => (await api.ops.refreshGlobalController({})) as Run}
         scope="controller:global"
         placeholder="Describe a project to build, or ask about any project (Ctrl+Enter sends)"
         intro={

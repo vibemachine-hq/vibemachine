@@ -375,6 +375,19 @@ export const runCommands: Command[] = [
     },
   },
   {
+    path: ['controller', 'refresh'],
+    options: { project: projectOpt, global: globalControllerOpt },
+    summary:
+      "end the controller's session after a summary (open items, decisions, last messages); the next message starts a fresh one (task 78)",
+    write: true,
+    async run(ctx) {
+      const r = ctx.flag('global')
+        ? await ctx.call('refreshGlobalController', {})
+        : await ctx.call('refreshProjectController', { params: { id: ctx.project() } });
+      ctx.print(r, () => [`${r.id} refreshed — the next message starts a fresh controller session`]);
+    },
+  },
+  {
     path: ['run', 'say'],
     summary: 'send a message to a controller/chat session; an idle session is resumed with it (task 360)',
     args: [

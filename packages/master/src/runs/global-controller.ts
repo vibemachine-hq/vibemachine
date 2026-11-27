@@ -7,6 +7,7 @@
  */
 import type { Project, Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
 import type { ProjectService } from '../projects/service.js';
 import type { RunService } from './service.js';
 
@@ -45,7 +46,7 @@ reads and changes everything: projects (\`vibem project ls|show|new|set\`), task
 export interface GlobalControllerOptions {
   repos: Pick<Repositories, 'projects' | 'repos'>;
   projects: Pick<ProjectService, 'create'>;
-  runs: Pick<RunService, 'controllerOf' | 'controllerSay'>;
+  runs: Pick<RunService, 'controllerOf' | 'controllerSay' | 'controllerRefresh'>;
 }
 
 export class GlobalController {
@@ -87,6 +88,13 @@ export class GlobalController {
   current(): Run | null {
     const project = this.project();
     return project ? this.opts.runs.controllerOf(project) : null;
+  }
+
+  /** `POST /controller/refresh` (task 78): ends the session after its refresh summary; 404 without one. */
+  async refresh(actor: string): Promise<Run> {
+    const project = this.project();
+    if (!project) throw HttpError.notFound('the global controller has no session to refresh');
+    return this.opts.runs.controllerRefresh(project, actor);
   }
 
   /** `POST /controller`: a message to the global controller — delivered, resuming an idle session or starting one. */

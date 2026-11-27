@@ -41,7 +41,7 @@ describe('controller chat (task 406)', () => {
   });
 
   it('renders the intro without a session and the state with one', () => {
-    const render = (data: Run | null) => {
+    const render = (data: Run | null, refresh?: () => Promise<Run>) => {
       const c = new QueryClient();
       c.setQueryData(['controller', 'global'], data);
       if (data) {
@@ -53,6 +53,7 @@ describe('controller chat (task 406)', () => {
             queryKey={['controller', 'global']}
             load={() => Promise.reject(new Error('unused'))}
             send={() => Promise.reject(new Error('unused'))}
+            {...(refresh ? { refresh } : {})}
             scope="controller:global"
             intro={<p>Describe a project</p>}
             placeholder="Describe"
@@ -69,5 +70,12 @@ describe('controller chat (task 406)', () => {
     expect(idle).not.toContain('Describe a project');
     // While a session starts the box waits (409 controller_starting otherwise).
     expect(render(run({ status: 'starting' }))).toMatch(/<button[^>]*type="submit"[^>]*disabled/);
+    // Refresh (task 78) is offered for a running or idle session only, and only where the page can refresh.
+    const refresh = () => Promise.reject(new Error('unused'));
+    expect(render(run({ status: 'idle' }), refresh)).toContain('aria-label="Refresh session"');
+    expect(render(run({ status: 'running' }), refresh)).toContain('aria-label="Refresh session"');
+    expect(render(run({ status: 'starting' }), refresh)).not.toContain('Refresh session');
+    expect(render(null, refresh)).not.toContain('Refresh session');
+    expect(idle).not.toContain('Refresh session');
   });
 });

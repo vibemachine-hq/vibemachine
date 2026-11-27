@@ -1368,6 +1368,27 @@ export const routes = defineRoutes({
     body: RunInputRequest,
     response: Run,
   },
+  refreshProjectController: {
+    method: 'POST',
+    path: '/projects/:id/controller/refresh',
+    summary:
+      'Refresh the project controller (task 78): end its session after writing a summary (open items, recent ' +
+      'decisions, last messages); the next message starts a fresh session with it',
+    tags: ['runs'],
+    scopes: [O],
+    params: ProjectParams,
+    response: Run,
+  },
+  refreshGlobalController: {
+    method: 'POST',
+    path: '/controller/refresh',
+    summary:
+      'Refresh the global controller (task 78): end its session after writing a summary; the next message starts ' +
+      'a fresh session with it',
+    tags: ['runs'],
+    scopes: [O],
+    response: Run,
+  },
   inputRun: {
     method: 'POST',
     path: '/runs/:id/input',

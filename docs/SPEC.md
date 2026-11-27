@@ -689,7 +689,14 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   events; destructive changes (delete project/repo, remove node, secrets) ask the owner for confirmation in chat.
   They work through the **built-in MCP** (§13.1) and **built-in skills** (§13.2).
 - **Refresh**: state is in the DB, so a controller can be restarted with a generated summary (button, or automatic
-  past `refresh_after_tokens`).
+  past `refresh_after_tokens`). Implemented (task 78): `POST /projects/:id/controller/refresh` · `/controller/refresh`
+  (Refresh button in the chat header, `vibem controller refresh [--global]`) writes the session's `run_summary` (tags
+  `controller`, `refresh`; no model call): the owner's last messages, the controller's last answers, open inbox items,
+  unfinished tasks, open milestones and recent decisions — then ends the session (`run.refreshed`). The next message
+  starts a fresh session whose prompt carries that summary ("Last controller run summary") besides project state and
+  memory. Automatic: a message to an **idle** session whose context (`usage.input + cache_write + output`; cache
+  reads re-read what is already counted) reached `controller.refresh_after_tokens` refreshes it first; a running
+  session is never cut off mid-turn.
 - **Session lifecycle** (tasks 359, 360): controller and chat runs are interactive — the node keeps the CLI's input
   open across messages (`POST /runs/:id/input` → `run.input`) and lets the session go after
   `INTERACTIVE_IDLE_MINUTES` (30) without input: the run becomes **`idle`** (not ended, no merge, run tokens revoked)

@@ -82,6 +82,11 @@ export interface RunServiceOptions {
   budgetHold?: (project: Project) => string | null;
   /** Share of the project's daily budget spent today, 0–100 (model policy input; null = no budget). */
   budgetPct?: (project: Project, config: Config) => number | null;
+  /**
+   * Writes the refresh summary of a controller session before it is ended for a fresh one (task 78,
+   * RunSummaries.refresh). Errors are logged; the refresh goes on.
+   */
+  controllerRefreshSummary?: (run: Run, reason: string) => void;
   /** Called after a run ended (outside the transaction; task 54: summaries and handoffs). Errors are logged. */
   afterEnd?: (run: Run) => void;
   now?: () => number;
@@ -94,6 +99,16 @@ export interface RunServiceOptions {
  * Placement here is the manual-start subset of SPEC §8: an explicit node, else the first ready, connected node that
  * accepts runs (disk) and has a usable account for the provider.
  */
+/**
+ * Approximate context size of an interactive session (task 78): the tokens that entered it — new input, newly cached
+ * input and output. Cache reads re-read context already counted, so they are left out (else every turn would count the
+ * whole conversation again).
+ */
+export function sessionContextTokens(run: Pick<Run, 'usage'>): number {
+  const u = run.usage;
+  return u ? u.input + u.cache_write + u.output : 0;
+}
+
 /** Runs that count toward run caps (SPEC §7: controllers and chats do not). */
 const WORK_RUN_MODES = new Set(['dev', 'test', 'merge']);
 
@@ -475,7 +490,17 @@ export class RunService {
    * its running session, resuming an idle one, or starting a new interactive controller session with it.
    */
   async controllerSay(project: Project, text: string, actor: string): Promise<Run> {
-    const current = this.controllerOf(project);
+    let current = this.controllerOf(project);
+    // Automatic refresh (task 78): an idle session past `controller.refresh_after_tokens` is ended with a summary and
+    // the message starts a fresh one. A running session is never cut off mid-turn; it is refreshed once idle.
+    if (current?.status === 'idle') {
+      const limit = this.config(project).controller.refresh_after_tokens;
+      const used = sessionContextTokens(current);
+      if (used >= limit) {
+        await this.refreshSession(current, 'system', `automatic: ~${used} context tokens ≥ ${limit}`);
+        current = null;
+      }
+    }
     if (current?.status === 'running' || current?.status === 'idle') return this.input(current, text, actor);
     if (current) {
       throw HttpError.conflict(`the controller session is ${current.status}; send the message once it runs`, {
@@ -484,6 +509,51 @@ export class RunService {
       });
     }
     return this.start(project, {}, actor, { interactive: { mode: 'controller', message: text } });
+  }
+
+  /**
+   * `POST /projects/:id/controller/refresh` · `POST /controller/refresh` (SPEC §10, task 78): ends the controller's
+   * session after writing its refresh summary; the next message starts a fresh session that gets the summary in its
+   * prompt. 404 without a session, 409 while it starts. Returns the old session (ended, or stopping on its node).
+   */
+  async controllerRefresh(project: Project, actor: string): Promise<Run> {
+    const current = this.controllerOf(project);
+    if (!current) throw HttpError.notFound('the controller has no session to refresh');
+    if (current.status !== 'running' && current.status !== 'idle') {
+      throw HttpError.conflict(`the controller session is ${current.status}; refresh it once it runs`, {
+        reason: 'controller_starting',
+        run_id: current.id,
+      });
+    }
+    return this.refreshSession(current, actor, `by ${actor}`);
+  }
+
+  private async refreshSession(run: Run, actor: string, why: string): Promise<Run> {
+    try {
+      this.opts.controllerRefreshSummary?.(run, why);
+    } catch (err) {
+      this.opts.log?.('controller refresh summary failed', {
+        run_id: run.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    this.opts.events?.publish({
+      type: 'run.refreshed',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `controller session ${run.id} refreshed (${why})`,
+      data: { reason: why, context_tokens: sessionContextTokens(run) },
+    });
+    return this.stop(run, actor, `refreshed (${why})`);
+  }
+
+  private config(project: Project) {
+    return resolveConfig({
+      global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
+      project: project.config_overrides as ConfigOverrides,
+    }).config;
   }
 
   /**

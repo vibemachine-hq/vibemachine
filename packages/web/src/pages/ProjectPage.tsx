@@ -186,6 +186,7 @@ function ProjectView({
           send={async (text) =>
             (await api.ops.sayProjectController({ params: { id: project.id }, body: { text } })) as Run
           }
+          refresh={async () => (await api.ops.refreshProjectController({ params: { id: project.id } })) as Run}
           scope={`controller:${project.slug}`}
           projectId={project.id}
           placeholder={`Message the controller of ${project.name} (Ctrl+Enter sends)`}
