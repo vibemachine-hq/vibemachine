@@ -43,6 +43,7 @@ if [[ $run_check == 1 ]]; then
 fi
 
 export VIBEM_BUILD_COMMIT="$(git rev-parse HEAD)"
+export VIBEM_BUILD_DIRTY="$([ -n "$(git status --porcelain --untracked-files=no)" ] && echo 1 || echo 0)"
 export VIBEM_BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
 "${compose[@]}" build master
 compose_host_chown_data "${compose[@]}"
