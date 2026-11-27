@@ -131,7 +131,26 @@ export function DashboardPage() {
 
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
-      <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
+      {/* Phone (task 384): the KPIs collapse to one line, so the owner-action card is the first card. */}
+      <p
+        className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[12px] text-tx2 md:hidden"
+        aria-label="Today at a glance"
+      >
+        <span>
+          <b className="font-mono text-[14px] text-tx">{`${running}/${slots ?? '–'}`}</b> slots
+        </span>
+        <span>
+          <b className="font-mono text-[14px] text-tx">{questions}</b> need you
+          {urgent ? <span className="text-red">{` · ${urgent} urgent`}</span> : null}
+        </span>
+        <span>
+          <b className="font-mono text-[14px] text-tx">{d.doneToday.data ?? '–'}</b> done today
+        </span>
+        <span>
+          <b className="font-mono text-[14px] text-tx">{tokens(tokTotal)}</b> tok
+        </span>
+      </p>
+      <div className="grid grid-cols-4 gap-3 max-md:hidden">
         <Kpi
           label="Runs"
           value={

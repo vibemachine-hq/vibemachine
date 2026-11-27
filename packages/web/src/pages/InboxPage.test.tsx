@@ -206,3 +206,18 @@ describe('inbox helpers (task 67)', () => {
     expect(answerDestination(proposal)).toBe('Your answer goes to the global controller.');
   });
 });
+
+describe('phone quick filters (task 384)', () => {
+  it('focus parses urgent/blocking and filters the loaded items', async () => {
+    const { parseFocus, matchesFocus } = await import('./InboxPage.js');
+    expect(parseFocus('urgent')).toBe('urgent');
+    expect(parseFocus('blocking')).toBe('blocking');
+    expect(parseFocus('other')).toBeNull();
+    const urgent = { urgency: 'urgent', blocking: false } as const;
+    const blocking = { urgency: 'normal', blocking: true } as const;
+    expect(matchesFocus(urgent as never, 'urgent')).toBe(true);
+    expect(matchesFocus(blocking as never, 'urgent')).toBe(false);
+    expect(matchesFocus(blocking as never, 'blocking')).toBe(true);
+    expect(matchesFocus(urgent as never, null)).toBe(true);
+  });
+});

@@ -7,12 +7,12 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { InboxItem, InboxStatus, InboxType, Urgency } from '@vibem/shared';
-import { ArrowLeft, Check, MessageSquare, Send, X } from 'lucide-react';
+import { ArrowLeft, Check, MessageSquare, Send, SlidersHorizontal, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, clock } from '../ui/format.js';
-import { Card, Chip, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
+import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, toneVar, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
@@ -46,6 +46,15 @@ export const inboxItemKey = (id: string) => ['inbox', 'item', id] as const;
 
 export function parseView(v: string | null): InboxView {
   return v === 'answered' || v === 'archive' ? v : 'open';
+}
+
+/** Quick focus of the phone chip row (task 384): urgent or blocking items of the loaded list. */
+export type InboxFocus = 'urgent' | 'blocking';
+export function parseFocus(v: string | null): InboxFocus | null {
+  return v === 'urgent' || v === 'blocking' ? v : null;
+}
+export function matchesFocus(item: Pick<InboxItem, 'urgency' | 'blocking'>, focus: InboxFocus | null): boolean {
+  return focus === null || (focus === 'urgent' ? item.urgency === 'urgent' : item.blocking);
 }
 
 export function parseType(v: string | null): InboxType | null {
@@ -188,6 +197,17 @@ function useInboxMutations() {
 }
 type Mutations = ReturnType<typeof useInboxMutations>;
 
+/** Phone quick filter: sets `focus` (urgent/blocking) and keeps the type; "All" clears both. */
+function quickFilter(prev: URLSearchParams, focus: InboxFocus | null, type: InboxType | null): URLSearchParams {
+  const next = new URLSearchParams(prev);
+  if (focus) next.set('focus', focus);
+  else next.delete('focus');
+  if (type) next.set('type', type);
+  else next.delete('type');
+  next.delete('item');
+  return next;
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export function InboxPage() {
@@ -195,7 +215,9 @@ export function InboxPage() {
   const view = parseView(params.get('view'));
   const type = parseType(params.get('type'));
   const project = params.get('project') || null;
+  const focus = parseFocus(params.get('focus'));
   const selectedId = params.get('item');
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const set = (key: string, value: string | null) =>
     setParams(
@@ -219,17 +241,19 @@ export function InboxPage() {
   const projectName = (id: string | null) => (id ? (projectMap.get(id)?.name ?? 'project') : 'Global');
   const mutations = useInboxMutations();
 
-  const items = list.data ?? [];
-  const urgent = items.filter((i) => i.urgency === 'urgent').length;
-  const blocking = items.filter((i) => i.blocking).length;
-  const filtered = type !== null || project !== null;
+  const loaded = list.data ?? [];
+  const urgent = loaded.filter((i) => i.urgency === 'urgent').length;
+  const blocking = loaded.filter((i) => i.blocking).length;
+  const items = loaded.filter((i) => matchesFocus(i, focus));
+  const filtered = type !== null || project !== null || focus !== null;
+  const advanced = view !== 'open' || (type !== null && type !== 'approval') || project !== null;
 
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
           <p className="text-[12px] text-tx2" aria-live="polite">
-            <span className="font-mono">{items.length}</span>
+            <span className="font-mono">{loaded.length}</span>
             {` ${INBOX_VIEWS[view].counter}`}
             {view === 'open' ? (
               <>
@@ -244,7 +268,7 @@ export function InboxPage() {
             ) : null}
           </p>
         </div>
-        <nav aria-label="Inbox view" className="flex gap-1.5">
+        <nav aria-label="Inbox view" className={`flex gap-1.5 ${filtersOpen ? '' : 'max-md:hidden'}`}>
           {(Object.keys(INBOX_VIEWS) as InboxView[]).map((v) => (
             <Chip key={v} active={view === v} onClick={() => set('view', v === 'open' ? null : v)}>
               {INBOX_VIEWS[v].label}
@@ -253,10 +277,71 @@ export function InboxPage() {
         </nav>
       </header>
 
-      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filters">
+      {/* Phone (task 384): one scrolling row of quick filters; views, types and project behind "Filters". */}
+      <div className="flex min-w-0 items-center gap-2 md:hidden">
+        <div
+          className={`flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-1 ${SCROLL_FADE}`}
+          role="group"
+          aria-label="Quick filters"
+        >
+          <Chip
+            active={focus === null && type === null}
+            onClick={() => setParams((prev) => quickFilter(prev, null, null), { replace: true })}
+            count={loaded.length}
+          >
+            All
+          </Chip>
+          <Chip
+            active={focus === 'urgent'}
+            onClick={() =>
+              setParams((prev) => quickFilter(prev, focus === 'urgent' ? null : 'urgent', type), { replace: true })
+            }
+            count={urgent}
+          >
+            Urgent
+          </Chip>
+          <Chip
+            active={focus === 'blocking'}
+            onClick={() =>
+              setParams((prev) => quickFilter(prev, focus === 'blocking' ? null : 'blocking', type), { replace: true })
+            }
+            count={blocking}
+          >
+            Blocking
+          </Chip>
+          <Chip active={type === 'approval'} onClick={() => set('type', type === 'approval' ? null : 'approval')}>
+            Approvals
+          </Chip>
+        </div>
+        <button
+          type="button"
+          aria-expanded={filtersOpen}
+          aria-label="Filters"
+          onClick={() => setFiltersOpen((o) => !o)}
+          className={`relative inline-flex size-11 shrink-0 items-center justify-center rounded-md border ${
+            filtersOpen ? 'border-[var(--ac)] text-tx' : 'border-bd text-tx2'
+          } bg-s1`}
+        >
+          <SlidersHorizontal size={16} aria-hidden="true" />
+          {advanced ? (
+            <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-[var(--ac)]" aria-hidden="true" />
+          ) : null}
+        </button>
+      </div>
+
+      <div
+        className={`flex flex-wrap items-center gap-1.5 ${filtersOpen ? '' : 'max-md:hidden'}`}
+        role="group"
+        aria-label="Filters"
+      >
         <Chip active={type === null} onClick={() => set('type', null)}>
           All types
         </Chip>
+        {focus ? (
+          <Chip active onClick={() => set('focus', null)}>
+            {`${focus} ✕`}
+          </Chip>
+        ) : null}
         {INBOX_TYPE_CHIPS.map((t) => (
           <Chip key={t} active={type === t} onClick={() => set('type', type === t ? null : t)}>
             {typeLabel(t)}
@@ -421,6 +506,16 @@ function InboxCard({
             onPick={(key) => mutations.answer.mutate({ id: item.id, option: key })}
             disabled={pending}
           />
+          {item.type !== 'approval' ? (
+            // Phone (task 384): answering in words or discussing happens in the detail view.
+            <button
+              type="button"
+              onClick={onSelect}
+              className="mt-2 inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-md border border-bd bg-s1 text-[13px] text-tx2"
+            >
+              <MessageSquare size={14} aria-hidden /> Reply in text or discuss…
+            </button>
+          ) : null}
           {mutations.answer.isError && mutations.answer.variables?.id === item.id ? (
             <p className="mt-2 text-[13px] text-red">{errorMessage(mutations.answer.error)}</p>
           ) : null}
