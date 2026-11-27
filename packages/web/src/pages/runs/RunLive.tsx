@@ -44,11 +44,14 @@ export function RunLive({
   run,
   project,
   steer,
+  stop = null,
 }: {
   run: Run;
   project: Project;
   /** The Steer input (owned by the run page). */
   steer: React.ReactNode;
+  /** Stop gracefully · Kill (owned by the run page; task 382). */
+  stop?: React.ReactNode;
 }) {
   const running = run.status === 'running';
   const monitor = useQuery({
@@ -65,7 +68,7 @@ export function RunLive({
   }
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <ControlBar run={run} project={project} />
+      <ControlBar run={run} project={project} stop={stop} />
       <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-w-0 flex-col gap-3 max-lg:order-2">
           <RunTranscript key={run.id} runId={run.id} live boxed />
@@ -87,8 +90,8 @@ export function RunLive({
   );
 }
 
-function ControlBar({ run, project }: { run: Run; project: Project }) {
-  const control = useControl(run);
+/** The run's time limit: its own control override, else the project's effective `modes.<mode>.max_run_minutes`. */
+export function useModeTimeLimit(run: Run, project: Project): number | null {
   const config = useQuery({
     queryKey: ['config', 'project', project.id, 'effective'],
     queryFn: async () =>
@@ -99,10 +102,15 @@ function ControlBar({ run, project }: { run: Run; project: Project }) {
       ).effective ?? null,
     staleTime: 60_000,
   });
+  return timeLimit(run, config.data?.modes?.[run.mode]?.max_run_minutes);
+}
+
+function ControlBar({ run, project, stop }: { run: Run; project: Project; stop: React.ReactNode }) {
+  const control = useControl(run);
   const [limitsOpen, setLimitsOpen] = useState(false);
   const paused = run.control?.paused_at ?? null;
   const ran = run.started_at ? (Date.now() - Date.parse(run.started_at)) / 60_000 : 0;
-  const limit = timeLimit(run, config.data?.modes?.[run.mode]?.max_run_minutes);
+  const limit = useModeTimeLimit(run, project);
   const lim = runLimits(run);
   const running = run.status === 'running';
   const setTime = (delta: number) =>
@@ -166,6 +174,7 @@ function ControlBar({ run, project }: { run: Run; project: Project }) {
           </Button>
         </span>
         <span className="ml-auto text-[12px] text-tx3 max-md:ml-0">{`ran ${Math.floor(ran)} min`}</span>
+        {stop ? <span className="flex items-center gap-2 max-md:w-full">{stop}</span> : null}
       </div>
       {control.error ? <p className="mt-1 text-[12px] text-red">{errorMessage(control.error)}</p> : null}
       {limitsOpen ? <LimitsDialog run={run} onClose={() => setLimitsOpen(false)} /> : null}

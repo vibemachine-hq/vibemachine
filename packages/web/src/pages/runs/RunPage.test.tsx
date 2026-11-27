@@ -85,8 +85,12 @@ describe('run view (tasks 65, 66)', () => {
   it('renders the run header and its transcript under the Runs tab', () => {
     const html = render(`/projects/shop/runs/${R}`);
     expect(html).toContain('run 00abcdef');
-    expect(html).toContain('claude · claude-opus-5-5 · medium');
-    expect(html).toContain('48k in · 9.6k out');
+    expect(html).toContain('claude-opus-5-5 · effort medium');
+    expect(html).toContain('in 48k · out 9.6k');
+    // Task 382: labelled facts, read-only banner of a loop-driven live run, right column.
+    expect(html).toContain('aria-label="Run facts"');
+    expect(html).toContain('Read-only:');
+    expect(html).toContain('aria-label="Run context"');
     expect(html).toContain('$0.96');
     expect(html).toContain('aria-label="Transcript"');
     expect(html).toContain('Loading the transcript');

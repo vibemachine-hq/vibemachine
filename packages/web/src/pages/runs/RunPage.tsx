@@ -4,9 +4,9 @@
  * breakdown, version stamps) and a Steer input for running Claude sessions; tab Live (task 185, `RunLive.tsx`) for
  * active runs: control bar, processes, ports, child containers; tab Artifacts (task 377, `RunArtifacts.tsx`).
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import type { Project, Run, Task } from '@vibem/shared';
-import { ChevronLeft, Send, Square } from 'lucide-react';
+import { ChevronLeft, Lock, Send } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -14,13 +14,14 @@ import { RunTranscript } from '../../transcript/Transcript.js';
 import { ago, fullTime, tokens, usd } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, ModePill, Note, StatusPill } from '../../ui/kit.js';
 import { taskKey } from '../board/model.js';
-import { Button, Dialog, Segmented } from '../controls.js';
+import { Button, Segmented } from '../controls.js';
 import { canSteer, canStop, LIVE_STATUSES, runDuration, shortRun } from './model.js';
 import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
-import { RunLive } from './RunLive.js';
+import { RunLive, useModeTimeLimit } from './RunLive.js';
+import { runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
 import { useRunNames } from './RunsPage.js';
 
-export const runKey = (id: string) => ['runs', 'one', id] as const;
+export { runKey, StopButton } from './RunStop.js';
 
 type RunTab = 'transcript' | 'live' | 'artifacts' | 'details';
 
@@ -48,7 +49,6 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   if (!q.data) return <Note>Loading…</Note>;
   const run = q.data;
   const live = LIVE_STATUSES.has(run.status);
-  const dur = runDuration(run);
   const setTab = (t: RunTab) => {
     const next = new URLSearchParams(params);
     if (t === 'transcript') next.delete('tab');
@@ -72,26 +72,14 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           <ModePill mode={run.mode} />
           <StatusPill status={run.status} />
           {run.takeover ? <StatusPill status="takeover" /> : null}
-          {canStop(run) ? (
+          {canStop(run) && tab !== 'live' ? (
             <span className="ml-auto max-md:ml-0">
               <StopButton run={run} />
             </span>
           ) : null}
         </div>
-        <p className="flex flex-wrap gap-x-3 gap-y-0.5 pl-10 font-mono text-[12px] text-tx3 max-md:pl-0">
-          <span>{`${run.provider} · ${run.model} · ${run.effort}`}</span>
-          <span>{`${names.node(run.node_id)} · ${names.account(run.account_id)}`}</span>
-          <span title={fullTime(run.started_at ?? run.created_at)}>
-            {run.started_at ? `started ${ago(run.started_at)}` : `queued ${ago(run.created_at)}`}
-          </span>
-          {run.ended_at ? <span title={fullTime(run.ended_at)}>{`ended ${ago(run.ended_at)}`}</span> : null}
-          {dur ? <span>{dur}</span> : null}
-          <span>{`${tokens(run.usage.input)} in · ${tokens(run.usage.output)} out`}</span>
-          {run.usage.cost_usd > 0 ? <span>{usd(run.usage.cost_usd)}</span> : null}
-          {run.commits.length ? (
-            <span>{`${run.commits.length} commit${run.commits.length === 1 ? '' : 's'}`}</span>
-          ) : null}
-        </p>
+        <RunMeta run={run} names={names} />
+        {run.started_at ? <TimeBar run={run} project={project} /> : null}
         {run.reason ? <p className="pl-10 text-[12px] break-words text-tx2 max-md:pl-0">{run.reason}</p> : null}
       </header>
       <div>
@@ -109,80 +97,28 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
         />
       </div>
       {tab === 'live' ? (
-        <RunLive run={run} project={project} steer={canSteer(run) ? <SteerBox run={run} inline /> : null} />
+        <RunLive
+          run={run}
+          project={project}
+          steer={canSteer(run) ? <SteerBox run={run} inline /> : null}
+          stop={canStop(run) ? <StopControls run={run} /> : null}
+        />
       ) : tab === 'transcript' ? (
-        <>
-          <RunTranscript key={run.id} runId={run.id} live={live} />
-          {canSteer(run) ? <SteerBox run={run} /> : null}
-        </>
+        <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
+          <div className="flex min-w-0 flex-col gap-2">
+            {live && !run.takeover ? <ReadOnlyBanner /> : null}
+            <PromptRow run={run} />
+            <RunTranscript key={run.id} runId={run.id} live={live} />
+            {canSteer(run) ? <SteerBox run={run} /> : null}
+          </div>
+          <RunSide run={run} project={project} />
+        </div>
       ) : tab === 'artifacts' ? (
         <RunArtifacts run={run} project={project} />
       ) : (
         <RunDetails run={run} project={project} />
       )}
     </div>
-  );
-}
-
-function useRunAction<B>(run: Run, call: (body: B) => Promise<unknown>) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: call,
-    onSuccess: (updated) => {
-      if (updated && typeof updated === 'object' && 'id' in updated) qc.setQueryData(runKey(run.id), updated);
-      void qc.invalidateQueries({ queryKey: ['runs'] });
-    },
-  });
-}
-
-/** Stop: graceful (interrupt + grace period) or Kill at once, confirmed in a dialog. */
-export function StopButton({ run }: { run: Run }) {
-  const [open, setOpen] = useState(false);
-  const stop = useRunAction<{ kill: boolean }>(run, (body) => api.ops.stopRun({ params: { id: run.id }, body }));
-  const queued = run.status === 'queued';
-  return (
-    <>
-      <Button kind="danger" onClick={() => setOpen(true)}>
-        <Square size={12} aria-hidden="true" />
-        Stop
-      </Button>
-      {open ? (
-        <Dialog
-          title={`Stop ${shortRun(run.id)}?`}
-          onClose={() => setOpen(false)}
-          actions={
-            <>
-              {queued ? null : (
-                <Button
-                  kind="danger"
-                  disabled={stop.isPending}
-                  onClick={() => stop.mutate({ kill: true }, { onSuccess: () => setOpen(false) })}
-                >
-                  Kill now
-                </Button>
-              )}
-              <Button
-                kind="primary"
-                disabled={stop.isPending}
-                onClick={() => stop.mutate({ kill: false }, { onSuccess: () => setOpen(false) })}
-              >
-                {queued ? 'Stop' : 'Stop gracefully'}
-              </Button>
-            </>
-          }
-        >
-          {queued ? (
-            <p>The run has not started yet; it ends as stopped right away.</p>
-          ) : (
-            <p>
-              Stop gracefully interrupts the agent and gives it a grace period to commit and hand off. Kill ends the
-              container at once; uncommitted work is lost.
-            </p>
-          )}
-          {stop.error ? <p className="mt-2 text-red">{errorMessage(stop.error)}</p> : null}
-        </Dialog>
-      ) : null}
-    </>
   );
 }
 
@@ -229,6 +165,156 @@ function SteerBox({ run, inline = false }: { run: Run; inline?: boolean }) {
         <p className="text-[11px] text-tx3">Delivered at the agent&apos;s next turn as an owner note — no takeover.</p>
       )}
     </form>
+  );
+}
+
+/** Labelled run facts under the title (task 382): node, account, model · effort, image, tokens, cost, time, commits. */
+function RunMeta({ run, names }: { run: Run; names: ReturnType<typeof useRunNames> }) {
+  const dur = runDuration(run);
+  const image = run.stamps?.image ?? null;
+  const items: { k: string; v: ReactNode; title?: string | undefined }[] = [
+    { k: 'node', v: names.node(run.node_id) },
+    { k: 'account', v: names.account(run.account_id) },
+    { k: 'model', v: `${run.model} · effort ${run.effort}`, title: run.provider },
+  ];
+  if (image || run.image_digest) {
+    const digest = run.image_digest ? `@${run.image_digest.slice(0, 19)}…` : '';
+    items.push({ k: 'image', v: `${image ?? ''}${digest}`, title: run.image_digest ?? undefined });
+  }
+  items.push({
+    k: 'tokens',
+    v: `in ${tokens(run.usage.input)} · out ${tokens(run.usage.output)} · cache ${tokens(run.usage.cache_read)}`,
+  });
+  if (run.usage.cost_usd > 0) items.push({ k: 'cost', v: usd(run.usage.cost_usd) });
+  items.push({
+    k: run.started_at ? 'started' : 'queued',
+    v: `${ago(run.started_at ?? run.created_at)}${dur ? ` · ${dur}` : ''}`,
+    title: fullTime(run.started_at ?? run.created_at),
+  });
+  if (run.ended_at) items.push({ k: 'ended', v: ago(run.ended_at), title: fullTime(run.ended_at) });
+  if (run.commits.length) items.push({ k: 'commits', v: String(run.commits.length) });
+  return (
+    <dl className="flex flex-wrap gap-x-5 gap-y-1 pl-10 text-[12px] max-md:gap-x-4 max-md:pl-0" aria-label="Run facts">
+      {items.map(({ k, v, title }) => (
+        <div key={k} className="flex min-w-0 items-baseline gap-1.5">
+          <dt className="text-tx3">{k}</dt>
+          <dd className="min-w-0 truncate font-mono text-tx2" title={title}>
+            {v}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Minutes used against the run's time limit, for live runs with a limit (task 382). */
+function TimeBar({ run, project }: { run: Run; project: Project }) {
+  const limit = useModeTimeLimit(run, project);
+  if (!LIVE_STATUSES.has(run.status) || !limit || !run.started_at) return null;
+  const used = Math.max(0, Math.floor((Date.now() - Date.parse(run.started_at)) / 60_000));
+  const pct = Math.min(100, (used / limit) * 100);
+  const tone = pct >= 90 ? 'var(--red)' : pct >= 75 ? 'var(--yellow)' : 'var(--teal)';
+  return (
+    <div className="flex items-center gap-2 pl-10 max-md:pl-0">
+      <span
+        className="h-1.5 w-48 overflow-hidden rounded-full bg-s3 max-md:flex-1"
+        role="meter"
+        aria-label="Run time used"
+        aria-valuemin={0}
+        aria-valuemax={limit}
+        aria-valuenow={used}
+      >
+        <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: tone }} />
+      </span>
+      <span className="font-mono text-[12px] text-tx2">{`${used} / ${limit} min`}</span>
+    </div>
+  );
+}
+
+function ReadOnlyBanner() {
+  return (
+    <p className="flex items-start gap-2 rounded-md border border-bd bg-s2 px-3 py-2 text-[12px] text-tx2">
+      <Lock size={13} className="mt-0.5 shrink-0 text-tx3" aria-hidden="true" />
+      <span>
+        <b className="font-semibold text-tx">Read-only:</b> this run is driven by the project loop. Send a note below to
+        steer it; the agent reads it at its next turn.
+      </span>
+    </p>
+  );
+}
+
+/** The run's prompt as the first transcript row: builder blocks and hash (the text itself is not stored). */
+function PromptRow({ run }: { run: Run }) {
+  const s = run.stamps;
+  if (!s || (!s.prompt_hash && s.prompt_blocks.length === 0)) return null;
+  const blocks = s.prompt_blocks;
+  return (
+    <details className="group rounded-md border border-bd bg-s1 text-[12px]">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 max-md:min-h-11">
+        <span className="text-tx3 transition-transform group-open:rotate-90" aria-hidden="true">
+          ▸
+        </span>
+        <span className="font-semibold">Prompt:</span>
+        <span className="min-w-0 flex-1 truncate text-tx2">
+          {blocks.length ? blocks.map((b) => b.split('@')[0]).join(' + ') : 'assembled by the loop'}
+        </span>
+        {s.prompt_hash ? (
+          <span className="shrink-0 font-mono text-[11px] text-tx3">{s.prompt_hash.slice(0, 12)}</span>
+        ) : null}
+      </summary>
+      {blocks.length ? (
+        <ul className="flex flex-wrap gap-1.5 border-t border-bd px-3 py-2">
+          {blocks.map((b) => (
+            <li key={b} className="rounded bg-s2 px-1.5 font-mono text-[11px] text-tx2">
+              {b}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </details>
+  );
+}
+
+/** Right column of the transcript tab (task 382): linked tasks and the run's branches per repo. */
+function RunSide({ run, project }: { run: Run; project: Project }) {
+  const board = `/projects/${encodeURIComponent(project.slug)}/board`;
+  const branches = Object.entries(run.branches ?? {});
+  const commits = (repo: string) => run.commits.filter((c) => c.repo === repo).length;
+  return (
+    <aside className="flex min-w-0 flex-col gap-3 max-lg:hidden" aria-label="Run context">
+      <Card>
+        <CardHeader title={run.task_ids.length > 1 ? 'Tasks' : 'Task'} />
+        {run.task_ids.length === 0 ? (
+          <p className="px-4 py-3 text-[12px] text-tx3">No task linked (the agent picked its work).</p>
+        ) : (
+          <ul className="flex flex-col gap-0.5 px-3 py-2">
+            {run.task_ids.map((id) => (
+              <li key={id}>
+                <TaskChip id={id} board={board} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+      <Card>
+        <CardHeader title="Branches" />
+        {branches.length === 0 ? (
+          <p className="px-4 py-3 text-[12px] text-tx3">No branch yet.</p>
+        ) : (
+          <ul className="flex flex-col gap-1 px-4 py-2.5 text-[12px]">
+            {branches.map(([repo, branch]) => (
+              <li key={repo} className="flex min-w-0 items-baseline gap-1.5">
+                <span className="shrink-0 text-tx3">{repo}</span>
+                <span className="min-w-0 truncate font-mono text-tx2" title={branch}>
+                  {branch}
+                </span>
+                {commits(repo) ? <span className="shrink-0 font-mono text-green">{`+${commits(repo)}`}</span> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </aside>
   );
 }
 
