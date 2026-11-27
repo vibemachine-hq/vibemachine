@@ -30,6 +30,7 @@ import { PreviewDnsSettings } from './PreviewDnsSettings.js';
 import { SecuritySettings } from './SecuritySettings.js';
 import { ToolsSettings } from './ToolsSettings.js';
 import { McpSettings } from '../mcp/McpSettings.js';
+import { AutomationsPanel } from '../automations/AutomationsPanel.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
 import { PackagesPanel } from '../packages/PackagesPanel.js';
 
@@ -43,6 +44,7 @@ type SectionKey =
   | 'tools'
   | 'packages'
   | 'mcp'
+  | 'automations'
   | 'skills'
   | 'prompts'
   | 'notifications'
@@ -61,6 +63,7 @@ export const SETTINGS_NAV: { key: SectionKey; label: string }[] = [
   { key: 'tools', label: 'Tools' },
   { key: 'packages', label: 'Packages' },
   { key: 'mcp', label: 'MCP' },
+  { key: 'automations', label: 'Automations' },
   { key: 'skills', label: 'Skills' },
   { key: 'prompts', label: 'Prompt builder' },
   { key: 'notifications', label: 'Notifications' },
@@ -184,6 +187,8 @@ export function GlobalSettings() {
           <AllKeys rows={rows} editing={editing} />
         ) : section === 'mcp' ? (
           <McpSettings />
+        ) : section === 'automations' ? (
+          <AutomationsPanel project={null} />
         ) : section === 'packages' ? (
           <PackagesPanel project={null} />
         ) : section === 'prompts' ? (

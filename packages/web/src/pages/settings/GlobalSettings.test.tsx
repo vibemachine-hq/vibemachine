@@ -308,6 +308,7 @@ describe('global settings (task 326)', () => {
       'Tools',
       'Packages',
       'MCP',
+      'Automations',
       'Skills',
       'Prompt builder',
       'Notifications',

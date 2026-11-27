@@ -104,6 +104,7 @@ const STATIC: [string, string][] = [
   ['settings-security', '/settings?section=security'],
   ['settings-about', '/settings?section=about'],
   ['settings-mcp', '/settings?section=mcp'],
+  ['settings-automations', '/settings?section=automations'],
   ['settings-prompts', '/settings?section=prompts'],
   ['settings-packages', '/settings?section=packages'],
   ['settings-tokens', '/settings?section=tokens'],

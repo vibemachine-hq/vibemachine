@@ -219,6 +219,29 @@ for (const [env, status, by] of [
   });
 }
 
+// Automations (task 357): a project rule with a success and a failure, an off global rule, a skipped execution.
+const redeploy = r.automations.create({
+  project_id: shop.id,
+  name: 'Redeploy dev after a session',
+  when: { events: ['run.ended'], if: { 'data.run.mode': 'dev', 'data.run.status': 'succeeded' } },
+  then: { kind: 'deploy', environment: 'dev' },
+});
+const failedRuns = r.automations.create({
+  project_id: null,
+  name: 'Tell me about failed runs',
+  enabled: false,
+  when: { events: ['run.ended'], if: { 'data.run.status': ['failed', 'lost'] } },
+  then: { kind: 'inbox', title: 'Run {{run_id}} failed', context: '{{data.reason}}', urgency: 'normal' },
+});
+for (const [rule, seq, status, result, error] of [
+  [redeploy, 9001, 'failed', null, 'health check http://10.0.1.140:8080/healthz answered 502'],
+  [redeploy, 9002, 'succeeded', { deployment_id: '01M8AAAAAAAAAAAAAAAAAAAAAA', status: 'queued' }, null],
+  [failedRuns, 9003, 'skipped', { reason: 'max_per_hour', limit: 20 }, null],
+]) {
+  const x = r.automations.claim({ automation_id: rule.id, event_seq: seq, event_type: 'run.ended', project_id: shop.id });
+  r.automations.finish(x.id, status, { result, error });
+}
+
 const opts = (...labels) => labels.map((label, i) => ({ key: String.fromCharCode(97 + i), label }));
 r.inbox.create({
   project_id: shop.id,
