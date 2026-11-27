@@ -290,7 +290,7 @@ describe('global settings (task 326)', () => {
 
   it('danger zone: global switches with their state', () => {
     const html = render('/settings?section=account');
-    expect(html).toContain('Danger switches (all projects)');
+    expect(html).toContain('Danger zone (all projects)');
     expect(html).toContain('On until turned off');
     expect(html).toContain('Turn off');
   });

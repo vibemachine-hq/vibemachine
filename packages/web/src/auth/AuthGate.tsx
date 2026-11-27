@@ -68,7 +68,7 @@ export function LoginPage() {
       <form onSubmit={submit} noValidate>
         <Logo />
         <h1 className="mt-5 mb-1 text-[22px] font-[650]">Sign in</h1>
-        <p className="mb-5 text-tx2">You are outside a trusted network: enter the owner password.</p>
+        <p className="mb-5 text-tx2">Enter the owner password to continue.</p>
         <label className="vm-label mb-1.5 block" htmlFor="password">
           Password
         </label>

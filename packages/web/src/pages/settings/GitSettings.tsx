@@ -61,7 +61,12 @@ function ProviderCard() {
     <Card>
       <CardHeader
         title="Git provider"
-        right={p ? <Pill tone={p.ok ? 'green' : 'red'}>{p.ok ? 'reachable' : 'unreachable'}</Pill> : undefined}
+        right={
+          <span className="flex items-center gap-1.5">
+            <Pill tone="tx3">owner-only</Pill>
+            {p ? <Pill tone={p.ok ? 'green' : 'red'}>{p.ok ? 'reachable' : 'unreachable'}</Pill> : null}
+          </span>
+        }
       />
       {q.error ? (
         <p className="px-4 py-3 text-[13px] text-red">{errorMessage(q.error)}</p>

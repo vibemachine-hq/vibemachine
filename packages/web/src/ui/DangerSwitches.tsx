@@ -53,8 +53,14 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
     onSettled: () => void qc.invalidateQueries({ queryKey: ['config'] }),
   });
   return (
-    <Card className="border-red">
-      <CardHeader title={projectId ? 'Danger switches (this project)' : 'Danger switches (all projects)'} />
+    <Card className="border-red bg-[color-mix(in_srgb,var(--red)_4%,var(--s1))]">
+      <CardHeader
+        title={projectId ? 'Danger zone (this project)' : 'Danger zone (all projects)'}
+        right={(() => {
+          const on = SWITCHES.filter((s) => switchState(doc, s.key).on).length;
+          return on ? <span className="text-red">{`${on} switch${on === 1 ? '' : 'es'} on`}</span> : undefined;
+        })()}
+      />
       <p className="px-4 pt-3 text-[13px] text-red">{danger.data?.warning ?? ''}</p>
       <ul className="divide-y divide-bd">
         {SWITCHES.map((s) => {
@@ -63,6 +69,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
             <li key={s.key} className="flex flex-wrap items-center gap-3 px-4 py-3">
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="text-[13px] font-semibold">{s.label}</span>
+                <span className="font-mono text-[11px] text-tx3">{`controllers.${s.key}`}</span>
                 <span className="text-[12px] text-tx3">{s.hint}</span>
                 {st.on ? (
                   <span className="text-[12px] text-red">

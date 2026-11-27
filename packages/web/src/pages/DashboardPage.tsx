@@ -382,7 +382,7 @@ function NeedsYou({
         title="Needs you"
         right={
           items.length > 0 ? (
-            <Link to="/inbox" className="inline-flex items-center text-ac hover:underline">
+            <Link to="/inbox" className="inline-flex items-center text-blue hover:underline">
               {items.length} open <ChevronRight size={14} aria-hidden="true" />
             </Link>
           ) : null

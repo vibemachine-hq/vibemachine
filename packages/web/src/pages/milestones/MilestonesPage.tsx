@@ -82,7 +82,7 @@ export function MilestonesPage({ project }: { project: Project }) {
         <button
           type="button"
           onClick={() => setForm({ milestone: null })}
-          className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2"
+          className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[13px] font-semibold text-tx hover:bg-s3"
         >
           <Plus size={14} aria-hidden="true" /> Milestone
         </button>

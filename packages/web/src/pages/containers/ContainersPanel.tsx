@@ -133,7 +133,7 @@ export function ContainersPanel(props: { project: Project } | { nodeId: string }
       ) : null}
       {'error' in all && all.error ? <Note tone="red">{`The node cannot read Docker: ${all.error}`}</Note> : null}
       {empty ? (
-        <EmptyState title="Nothing here">
+        <EmptyState title="No containers, images or volumes">
           {scope.project
             ? 'No containers, images or volumes of this project on any node right now.'
             : 'This node reported no containers, images or volumes.'}

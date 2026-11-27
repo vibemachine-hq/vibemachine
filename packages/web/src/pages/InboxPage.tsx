@@ -228,7 +228,6 @@ export function InboxPage() {
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
-          <h1 className="text-[22px] font-[650] max-md:text-[18px]">Inbox</h1>
           <p className="text-[12px] text-tx2" aria-live="polite">
             <span className="font-mono">{items.length}</span>
             {` ${INBOX_VIEWS[view].counter}`}

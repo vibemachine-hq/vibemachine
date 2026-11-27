@@ -69,7 +69,7 @@ export function McpSettings() {
         </p>
         <Button onClick={() => setImporting((v) => !v)}>
           <FileDown size={14} aria-hidden="true" />
-          Import
+          Import JSON
         </Button>
         <Button onClick={() => checkAll.mutate()} disabled={checkAll.isPending || servers.length === 0}>
           <RefreshCw size={14} aria-hidden="true" className={checkAll.isPending ? 'animate-spin' : ''} />

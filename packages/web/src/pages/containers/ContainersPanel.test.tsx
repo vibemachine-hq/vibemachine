@@ -175,6 +175,6 @@ describe('containers panel (task 182)', () => {
       images: [],
       volumes: [],
     });
-    expect(html).toContain('Nothing here');
+    expect(html).toContain('No containers, images or volumes');
   });
 });

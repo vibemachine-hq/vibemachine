@@ -84,7 +84,8 @@ export function resetLabel(iso: string | null, now = Date.now()): string {
 }
 
 export function stateTone(state: Account['state']): Tone {
-  return state === 'ok' ? 'green' : state === 'limited' ? 'yellow' : 'red';
+  // DESIGN §4: a limited account is red like the other states that stop work (task 372).
+  return state === 'ok' ? 'green' : 'red';
 }
 
 // ── Data ──────────────────────────────────────────────────────────────────────────────────────────────────────────

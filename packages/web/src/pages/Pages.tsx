@@ -18,11 +18,21 @@ function Empty({ title, children }: { title: string; children: ReactNode }) {
 }
 
 export function ControllerPage() {
-  return <Empty title="Global controller">Talk to the global controller here to plan and create projects.</Empty>;
+  return (
+    <Empty title="Global controller">
+      Talk to the global controller here to plan and create projects.{' '}
+      <span className="text-tx3">(coming with task 77, M5)</span>
+    </Empty>
+  );
 }
 
 export function JobsPage() {
-  return <Empty title="No jobs yet">Background jobs (tool updates, package syncs, backups) and their logs.</Empty>;
+  return (
+    <Empty title="Jobs">
+      The job list with logs is not built yet (task 375); `vibem job ls` and `vibem job logs` show background jobs (tool
+      updates, package syncs, prunes) meanwhile.
+    </Empty>
+  );
 }
 
 export function SettingsPage() {

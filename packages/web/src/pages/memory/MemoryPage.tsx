@@ -110,7 +110,7 @@ export function MemoryPage({ project }: { project: Project }) {
           </Chip>
           <span className="flex-1" />
           <ExportButton project={project} />
-          <Button kind="primary" onClick={() => setCreating({ supersedes: null })}>
+          <Button onClick={() => setCreating({ supersedes: null })}>
             <Plus size={14} aria-hidden="true" />
             New
           </Button>

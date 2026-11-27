@@ -32,15 +32,25 @@ export const TOKENS_KEY = ['tokens', 'list'] as const;
 type SectionKey = (typeof GLOBAL_CONFIG_SECTIONS)[number]['key'] | 'account' | 'mcp' | 'prompts' | 'secrets' | 'tokens';
 
 // "Security" (password, sessions, Danger zone; task 370) follows General like the mockup's sub-nav.
+const cfg = (key: string) => {
+  const c = GLOBAL_CONFIG_SECTIONS.find((s) => s.key === key)!;
+  return { key: c.key, label: c.label };
+};
+/**
+ * Order of the mockups' sub-nav (task 372) — General, Security, Git, Packages, MCP, Prompt builder, Notifications,
+ * Secrets, API tokens, About — with the config-only sections after General and Other last (task 376 folds them).
+ */
 const NAV: { key: SectionKey; label: string }[] = [
-  ...GLOBAL_CONFIG_SECTIONS.slice(0, 1).map((s) => ({ key: s.key, label: s.label })),
+  cfg('general'),
   { key: 'account', label: 'Security' },
-  ...GLOBAL_CONFIG_SECTIONS.slice(1).map((s) => ({ key: s.key, label: s.label })),
+  ...['models', 'limits', 'security', 'git'].map(cfg),
+  { key: 'packages', label: 'Packages' },
   { key: 'mcp', label: 'MCP' },
   { key: 'prompts', label: 'Prompt builder' },
-  { key: 'packages', label: 'Packages' },
+  cfg('notifications'),
   { key: 'secrets', label: 'Secrets' },
   { key: 'tokens', label: 'API tokens' },
+  cfg('other'),
   { key: 'about', label: 'About' },
 ];
 /** Old links: the Danger zone now lives in Security. */
@@ -197,7 +207,9 @@ function Secrets() {
         ) : !q.data ? (
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
         ) : q.data.length === 0 ? (
-          <p className="px-4 py-3 text-[13px] text-tx3">No secrets yet.</p>
+          <p className="px-4 py-3 text-[13px] text-tx3">
+            No secrets yet. Secrets you add here are encrypted; repos, accounts and MCP servers refer to them by name.
+          </p>
         ) : (
           <ul className="divide-y divide-bd">
             {q.data.map((s) => (
@@ -397,7 +409,9 @@ function Tokens() {
         ) : !q.data ? (
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
         ) : shown.length === 0 ? (
-          <p className="px-4 py-3 text-[13px] text-tx3">No owner or controller tokens.</p>
+          <p className="px-4 py-3 text-[13px] text-tx3">
+            No owner or controller tokens. Run and node tokens are issued automatically and not listed.
+          </p>
         ) : (
           <ul className="divide-y divide-bd">
             {shown.map((t) => (

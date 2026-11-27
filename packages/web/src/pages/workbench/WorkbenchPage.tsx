@@ -8,13 +8,13 @@ import { EmptyState } from '../../ui/kit.js';
 import { FilesPane } from './FilesPane.js';
 
 export const WORKBENCH_TABS = [
-  { path: 'files', label: 'Files', task: null, what: '' },
   { path: 'browser', label: 'Browser', task: 166, what: 'The live browser of a run or the project, with take-over.' },
+  { path: 'files', label: 'Files', task: null, what: '' },
   { path: 'terminal', label: 'Terminal', task: 169, what: 'Workspace, run and node terminals.' },
 ] as const;
 
 export function WorkbenchPage({ project, sub }: { project: Project; sub: string | undefined }) {
-  const tab = WORKBENCH_TABS.find((t) => t.path === sub) ?? WORKBENCH_TABS[0];
+  const tab = WORKBENCH_TABS.find((t) => t.path === sub) ?? WORKBENCH_TABS[1];
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <nav aria-label="Workbench sections" className="flex gap-1.5">

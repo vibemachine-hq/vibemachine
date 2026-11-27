@@ -208,13 +208,17 @@ function SteerBox({ run, inline = false }: { run: Run; inline?: boolean }) {
           maxLength={4000}
           onChange={(e) => setText(e.target.value)}
           placeholder="Send a note to the running agent"
-          className="h-9 min-w-0 flex-1 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11"
+          className="h-9 min-w-0 flex-1 rounded-md border border-ac bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11"
         />
         <Button type="submit" kind="primary" disabled={!text.trim() || steer.isPending} label="Send">
           <Send size={14} aria-hidden="true" />
         </Button>
       </div>
-      {steer.error ? <p className="text-[12px] text-red">{errorMessage(steer.error)}</p> : null}
+      {steer.error ? (
+        <p className="text-[12px] text-red">{errorMessage(steer.error)}</p>
+      ) : (
+        <p className="text-[11px] text-tx3">Delivered at the agent&apos;s next turn as an owner note — no takeover.</p>
+      )}
     </form>
   );
 }

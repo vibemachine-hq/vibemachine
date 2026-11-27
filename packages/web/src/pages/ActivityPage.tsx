@@ -217,7 +217,7 @@ export function ActivityRow({
           {actorLabel(ev.actor)}
         </span>
         {link ? (
-          <Link to={link.href} className="shrink-0 font-semibold text-ac hover:underline">
+          <Link to={link.href} className="shrink-0 font-semibold text-blue hover:underline">
             {link.label} →
           </Link>
         ) : null}
