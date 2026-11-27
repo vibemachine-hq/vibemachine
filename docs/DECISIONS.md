@@ -1005,5 +1005,6 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   provider remote) is only unlinked, never deleted. A trashed project is frozen by one guard in the route registry
   (non-GET calls targeting it → 409 `project_deleted`, except restore/purge); deleting refuses while runs are live
   instead of stopping them. Node data goes through a new node message `project.purge` (protocol 20); offline or older
-  nodes are reported in the job log and left to disk GC/orphan cleanup (the project is unknown there afterwards).
+  nodes are reported in the job log and keep a pending purge (`node_purges`, task 454) that is sent again on the node's
+  next hello.
   Activity events, usage buckets and job records stay after the purge (audit and cost history).

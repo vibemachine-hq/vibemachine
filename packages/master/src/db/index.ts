@@ -14,7 +14,7 @@ import { jobRepository } from './repositories/jobs.js';
 import { inboxRepository } from './repositories/inbox.js';
 import { memoryRepository } from './repositories/memory.js';
 import { milestoneRepository } from './repositories/milestones.js';
-import { deviceRepository, nodeRepository } from './repositories/nodes.js';
+import { deviceRepository, nodePurgeRepository, nodeRepository } from './repositories/nodes.js';
 import { projectRepository } from './repositories/projects.js';
 import { promptRepository } from './repositories/prompts.js';
 import { ownerRepository, sessionRepository } from './repositories/auth.js';
@@ -71,6 +71,7 @@ export function createRepositories(base: RepoContext) {
     runs: runRepository(ctx),
     nodes: nodeRepository(ctx),
     devices: deviceRepository(ctx),
+    nodePurges: nodePurgeRepository(ctx),
     accounts: accountRepository(ctx),
     memory: memoryRepository(ctx),
     search: searchRepository(ctx),

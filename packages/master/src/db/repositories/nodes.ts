@@ -9,8 +9,8 @@ import type {
   NodeStatus,
 } from '@vibem/shared';
 import { effectiveNodeResources } from '@vibem/shared';
-import { asc, eq } from 'drizzle-orm';
-import { devices, nodes } from '../schema.js';
+import { and, asc, eq, sql } from 'drizzle-orm';
+import { devices, nodePurges, nodes } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 /** Conservative defaults for a new node (Pi-sized); the owner tunes them in node settings. */
@@ -176,5 +176,54 @@ export function deviceRepository({ db, newId }: RepoContext) {
   };
 }
 
+export interface NodePurge {
+  node_id: string;
+  project_id: string;
+  slug: string;
+  created_at: string;
+  attempts: number;
+  last_error: string | null;
+}
+
+/** Project purges a node still owes (task 454); re-sent when the node says hello. */
+export function nodePurgeRepository({ db, now }: RepoContext) {
+  return {
+    /** Records (or keeps) the pending purge; `error` is the reason of the last failed attempt. */
+    add(nodeId: string, project: { id: string; slug: string }, error: string | null, attempted: boolean): void {
+      db.insert(nodePurges)
+        .values({
+          node_id: nodeId,
+          project_id: project.id,
+          slug: project.slug,
+          created_at: now(),
+          attempts: attempted ? 1 : 0,
+          last_error: error,
+        })
+        .onConflictDoUpdate({
+          target: [nodePurges.node_id, nodePurges.project_id],
+          set: { last_error: error, attempts: sql`${nodePurges.attempts} + ${attempted ? 1 : 0}` },
+        })
+        .run();
+    },
+
+    list(nodeId?: string): NodePurge[] {
+      const q = db.select().from(nodePurges);
+      return (nodeId ? q.where(eq(nodePurges.node_id, nodeId)) : q)
+        .orderBy(asc(nodePurges.created_at), asc(nodePurges.project_id))
+        .all();
+    },
+
+    remove(nodeId: string, projectId: string): boolean {
+      return (
+        db
+          .delete(nodePurges)
+          .where(and(eq(nodePurges.node_id, nodeId), eq(nodePurges.project_id, projectId)))
+          .run().changes > 0
+      );
+    },
+  };
+}
+
 export type NodeRepository = ReturnType<typeof nodeRepository>;
+export type NodePurgeRepository = ReturnType<typeof nodePurgeRepository>;
 export type DeviceRepository = ReturnType<typeof deviceRepository>;

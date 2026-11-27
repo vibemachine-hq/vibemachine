@@ -612,6 +612,26 @@ export const confirmations = sqliteTable(
 );
 
 /**
+ * Project purges a node still owes (task 454): a purge that could not reach a node (offline, older protocol, failed)
+ * is kept here and `project.purge` is sent again when the node next says hello. The project row is gone by then, so
+ * the id and slug are stored; a deleted node drops its entries.
+ */
+export const nodePurges = sqliteTable(
+  'node_purges',
+  {
+    node_id: text('node_id')
+      .notNull()
+      .references(() => nodes.id, { onDelete: 'cascade' }),
+    project_id: text('project_id').notNull(),
+    slug: text('slug').notNull(),
+    created_at: text('created_at').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    last_error: text('last_error'),
+  },
+  (t) => [primaryKey({ columns: [t.node_id, t.project_id] })],
+);
+
+/**
  * Pinned SSH host keys of git remotes (SPEC §17.33, task 323), one row per known_hosts host pattern (`host` or
  * `[host]:port`). `keys` = `type base64` lines pinned at the first connect; a different key the remote offers later is
  * kept in `pending_keys` until the owner accepts it (pushes fail meanwhile).

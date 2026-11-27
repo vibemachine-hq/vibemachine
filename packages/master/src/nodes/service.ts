@@ -80,7 +80,7 @@ export interface NodeSocket {
 }
 
 export interface NodeServiceOptions {
-  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'nodes' | 'apiTokens'> };
+  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'nodes' | 'apiTokens' | 'nodePurges'> };
   tokens: TokenService;
   events?: EventBus;
   now?: () => number;
@@ -806,45 +806,92 @@ export class NodeService {
   }
 
   /**
-   * Removes a purged project's data on every node (protocol 20, task 452): one line per node. Offline or older nodes
-   * are reported; what they keep is removed later by their disk GC and orphan cleanup (the project is unknown then).
+   * Removes a purged project's data on every node (protocol 20, task 452): one line per node. A node that is offline,
+   * speaks an older protocol or fails keeps a pending purge (task 454) that is sent again when it next says hello.
    */
   async purgeProject(project: { id: string; slug: string }): Promise<string[]> {
     const lines: string[] = [];
     for (const node of this.repos.nodes.list()) {
       const proto = this.protocolOf(node.id);
       if (proto === null) {
-        lines.push(`node ${node.name}: offline — its data is left to disk GC`);
+        this.repos.nodePurges.add(node.id, project, 'offline', false);
+        lines.push(`node ${node.name}: offline — purged when it reconnects`);
         continue;
       }
       if (proto < PROJECT_PURGE_PROTOCOL) {
-        lines.push(`node ${node.name}: protocol ${proto} < ${PROJECT_PURGE_PROTOCOL} — its data is left to disk GC`);
+        this.repos.nodePurges.add(node.id, project, `protocol ${proto}`, false);
+        lines.push(
+          `node ${node.name}: protocol ${proto} < ${PROJECT_PURGE_PROTOCOL} — purged when it reconnects updated`,
+        );
         continue;
       }
       try {
-        const res = await this.request<NodeCommandResultMessage>(
-          node.id,
-          PROJECT_PURGE_PROTOCOL,
-          'project purge',
-          DISK_GC_TIMEOUT_MS,
-          (request_id) => ({ type: 'project.purge', request_id, project_id: project.id, slug: project.slug }),
-        );
-        if (!res.ok) throw new Error(res.error?.message ?? 'failed');
-        const r = (res.result ?? {}) as {
-          containers?: number;
-          images?: number;
-          volumes?: number;
-          dirs?: string[];
-          errors?: string[];
-        };
-        lines.push(
-          `node ${node.name}: removed ${r.containers ?? 0} containers, ${r.images ?? 0} images, ${r.volumes ?? 0} volumes, ${(r.dirs ?? []).join(', ') || 'no directories'}${r.errors?.length ? `; errors: ${r.errors.join('; ')}` : ''}`,
-        );
+        lines.push(`node ${node.name}: ${await this.sendPurge(node.id, project)}`);
+        this.repos.nodePurges.remove(node.id, project.id);
       } catch (err) {
-        lines.push(`node ${node.name}: purge failed: ${(err as Error).message}`);
+        this.repos.nodePurges.add(node.id, project, (err as Error).message.slice(0, 500), true);
+        lines.push(`node ${node.name}: purge failed (retried when it reconnects): ${(err as Error).message}`);
       }
     }
     return lines;
+  }
+
+  private async sendPurge(nodeId: string, project: { id: string; slug: string }): Promise<string> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      PROJECT_PURGE_PROTOCOL,
+      'project purge',
+      DISK_GC_TIMEOUT_MS,
+      (request_id) => ({ type: 'project.purge', request_id, project_id: project.id, slug: project.slug }),
+    );
+    if (!res.ok) throw new Error(res.error?.message ?? 'failed');
+    const r = (res.result ?? {}) as {
+      containers?: number;
+      images?: number;
+      volumes?: number;
+      dirs?: string[];
+      errors?: string[];
+    };
+    return `removed ${r.containers ?? 0} containers, ${r.images ?? 0} images, ${r.volumes ?? 0} volumes, ${(r.dirs ?? []).join(', ') || 'no directories'}${r.errors?.length ? `; errors: ${r.errors.join('; ')}` : ''}`;
+  }
+
+  private readonly replaying = new Set<string>();
+
+  /**
+   * Sends the purges a (re)connected node still owes (task 454), one after the other; a failure stays pending for the
+   * next hello. Each success is recorded as a `node.project_purged` activity event.
+   */
+  async replayPurges(nodeId: string): Promise<number> {
+    if (this.replaying.has(nodeId)) return 0;
+    const proto = this.protocolOf(nodeId);
+    if (proto === null || proto < PROJECT_PURGE_PROTOCOL) return 0;
+    const pending = this.repos.nodePurges.list(nodeId);
+    if (pending.length === 0) return 0;
+    this.replaying.add(nodeId);
+    let done = 0;
+    try {
+      for (const p of pending) {
+        const project = { id: p.project_id, slug: p.slug };
+        const name = this.repos.nodes.get(nodeId)?.name ?? nodeId;
+        try {
+          const line = await this.sendPurge(nodeId, project);
+          this.repos.nodePurges.remove(nodeId, p.project_id);
+          done++;
+          this.opts.events?.publish({
+            type: 'node.project_purged',
+            node_id: nodeId,
+            actor: 'system',
+            summary: `node ${name} removed the data of purged project ${p.slug}`,
+            data: { slug: p.slug, purged_project_id: p.project_id, result: line },
+          });
+        } catch (err) {
+          this.repos.nodePurges.add(nodeId, project, (err as Error).message.slice(0, 500), true);
+        }
+      }
+    } finally {
+      this.replaying.delete(nodeId);
+    }
+    return done;
   }
 
   /** For the disk monitor: an automatic GC of a connected node. */
@@ -1212,6 +1259,7 @@ export class NodeService {
     } catch {
       // a failing hook must not break the connection
     }
+    void this.replayPurges(nodeId).catch(() => undefined);
   }
 
   private onHeartbeat(nodeId: string, heartbeat: NodeHeartbeat): void {
