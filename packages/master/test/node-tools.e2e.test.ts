@@ -262,6 +262,12 @@ describe('master-level tool preinstall list (task 266)', () => {
   it('setup --tools installs the list on the connected node; list changes and exclusions apply', async () => {
     const { call, db, dataDir } = await setup({ env: SETUP });
     expect(jobsOf(db)).toEqual([]); // nothing on the list before setup
+    // Wizard data (task 379): public before setup — catalog, default list, git provider.
+    const info = await call('GET', '/auth/setup', undefined, true);
+    expect(info.status).toBe(200);
+    expect(info.body.tools).toContainEqual(expect.objectContaining({ name: 'playwright', recommended: true }));
+    expect(info.body.default_tools).toEqual(expect.arrayContaining(['claude', 'codex', 'playwright']));
+    expect(typeof info.body.git.provider).toBe('string');
     const bad = await call(
       'POST',
       '/auth/setup',
@@ -279,6 +285,7 @@ describe('master-level tool preinstall list (task 266)', () => {
       true,
     );
     expect(ok.status).toBe(201);
+    expect((await call('GET', '/auth/setup', undefined, true)).status).toBe(409);
     await until(() => settled(db));
     for (const t of ['claude', 'codex']) expect(await dataDir.currentTool(t)).toBe('0.172.0');
     const result = jobsOf(db)[0]!.result as { tools: Record<string, { outcome: string; version: string | null }> };

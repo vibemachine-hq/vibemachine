@@ -8,6 +8,7 @@ import {
   AuthSessionList,
   AuthSessionsSignedOut,
   AuthSetupBody,
+  AuthSetupInfo,
 } from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, Ulid } from '../schemas/common.js';
 import { Artifact, ArtifactListQuery, ArtifactUploadQuery } from '../schemas/artifact.js';
@@ -221,6 +222,15 @@ export const routes = defineRoutes({
     tags: ['auth'],
     scopes: [PUBLIC],
     response: AuthMe,
+  },
+  getAuthSetup: {
+    method: 'GET',
+    path: '/auth/setup',
+    summary:
+      'First-run setup wizard data (task 379): tool catalog, default preinstall list and git provider — public, only while no owner password is set (409 afterwards)',
+    tags: ['auth'],
+    scopes: [PUBLIC],
+    response: AuthSetupInfo,
   },
   authSetup: {
     method: 'POST',

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Timestamp } from './common.js';
+import { ToolCatalog } from './node.js';
 import { named } from './registry.js';
 
 /** Owner password limits (SPEC §12). Long passphrases are fine; the upper bound only caps hashing cost. */
@@ -38,6 +39,23 @@ export const AuthSetupBody = named(
   'Owner password, the one-time setup code from the master log and the tools nodes preinstall',
 );
 export type AuthSetupBody = z.input<typeof AuthSetupBody>;
+
+/**
+ * `GET /auth/setup` (first run only, public; task 379): what the setup wizard offers before anyone is signed in — the
+ * tool catalog, the default preinstall list (`VIBEM_SETUP_TOOLS`, else recommended) and the deploy-time git provider.
+ */
+export const AuthSetupInfo = named(
+  'AuthSetupInfo',
+  z.object({
+    tools: ToolCatalog.shape.tools,
+    /** Names pre-selected by default (`recommended` resolved, or `VIBEM_SETUP_TOOLS`). */
+    default_tools: z.array(z.string()),
+    /** The git provider chosen at deploy time (`VIBEM_GIT_PROVIDER`): `builtin`, `gitea`, … */
+    git: z.object({ provider: z.string() }),
+  }),
+  'What the first-run setup wizard offers: tool catalog, default preinstall list, git provider',
+);
+export type AuthSetupInfo = z.infer<typeof AuthSetupInfo>;
 
 /** How the caller is authenticated: owner session cookie, trusted network (task 11) or API token (task 12). */
 export const AUTH_METHODS = ['session', 'trusted', 'token'] as const;

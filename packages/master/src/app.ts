@@ -54,6 +54,7 @@ import {
 } from './runs/index.js';
 import {
   preinstallList,
+  toolCatalog,
   TOOL_PREINSTALL_JOB,
   ToolPreinstallTrigger,
   toolPreinstallRunner,
@@ -987,6 +988,11 @@ export async function buildApp({
               resolve: (choice: string | readonly string[] | undefined) =>
                 preinstallList(choice ?? env.setupTools ?? 'recommended'),
               apply: (list: string[]) => configService!.patchGlobal({ tools: { preinstall: list } }, 'owner'),
+              info: () => ({
+                tools: toolCatalog(db.repos).tools,
+                default_tools: preinstallList(env.setupTools ?? 'recommended'),
+                git: { provider: gitProvider.name },
+              }),
             }
           : undefined;
         await registerAuth(api, authService, tokenService, browser, setupTools);

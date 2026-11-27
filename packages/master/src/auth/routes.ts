@@ -6,6 +6,7 @@ import {
   AuthSetupBody,
   type AuthMe,
   type AuthPasswordChanged,
+  type AuthSetupInfo,
   type AuthSessionList,
   type AuthSessionsSignedOut,
   type OkResponse,
@@ -59,7 +60,12 @@ export async function registerAuth(
    * The tool preinstall choice of the setup (task 266): `resolve` validates it before the password is set (400 on an
    * unknown tool), `apply` stores it after a successful setup.
    */
-  setupTools?: { resolve(choice: string | readonly string[] | undefined): string[]; apply(list: string[]): void },
+  setupTools?: {
+    resolve(choice: string | readonly string[] | undefined): string[];
+    apply(list: string[]): void;
+    /** `GET /auth/setup` data for the wizard (task 379). */
+    info?(): AuthSetupInfo;
+  },
 ): Promise<void> {
   await api.register(cookie);
   api.decorateRequest('principal', null);
@@ -126,6 +132,12 @@ export async function registerAuth(
   };
 
   api.get('/auth/me', async (request): Promise<AuthMe> => me(request.principal));
+
+  // Public, but only before setup: afterwards the wizard data is nobody's business (Settings › Tools/Git show it).
+  api.get('/auth/setup', async (): Promise<AuthSetupInfo> => {
+    if (!auth.setupRequired()) throw HttpError.conflict('owner password is already set');
+    return setupTools?.info?.() ?? { tools: [], default_tools: [], git: { provider: 'builtin' } };
+  });
 
   api.post('/auth/setup', async (request, reply): Promise<AuthMe> => {
     const { password, setup_code, tools } = parseBody(request.body, AuthSetupBody);
