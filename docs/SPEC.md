@@ -677,7 +677,9 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
 - **Global controller**: same tools, scope all projects + nodes + accounts + global config; creates projects.
   Implemented (task 77, API.md `/controller`): one pinned session in the master's **internal project**
   (`projects.internal`, "Global controller", created on first use, hidden from `GET /projects`), token scope
-  `controller:global`, vibem MCP tool set `vibem_mcp.tools.global_controller`. New projects follow **proposal → owner
+  `controller:global`, vibem MCP tool set `vibem_mcp.tools.global_controller`. Without a repo-hosting git provider the
+  internal project has no repos and the node runs its sessions in a local scratch workspace (empty git repo, no remote,
+  nothing pushed; task 428). New projects follow **proposal → owner
   OK → setup**: it proposes (name, goal, milestones, first tasks, repos, questions) in chat or as a `proposal` inbox
   item, waits for the owner's agreement, then creates the project, milestones, tasks and decision memory through
   `vibem`. Its UI page (chat) comes with the controller chat component (task 406).

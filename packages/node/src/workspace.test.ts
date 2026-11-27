@@ -1,6 +1,7 @@
 // Workspace manager (tasks 35, 154) against real git with local bare repositories as remotes (no network).
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generatedRules } from '@vibem/shared';
@@ -290,9 +291,27 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
         repos: [base, repo({ name: 'c', remote: ws, path: '../out' })],
       }),
     ).rejects.toThrow(/invalid repo path/);
-    await expect(wm.prepare({ projectSlug: 'p', sessionId: 'S', branch: 'b', repos: [] })).rejects.toThrow(
-      /exactly one workspace repo/,
+    await expect(
+      wm.prepare({ projectSlug: 'p', sessionId: 'S', branch: 'b', repos: [repo({ name: 'c', remote: ws })] }),
+    ).rejects.toThrow(/exactly one workspace repo/);
+  });
+
+  it('prepares a local scratch workspace for a project without repos and reuses it on resume (task 428)', async () => {
+    const input = { projectSlug: 'global-controller', sessionId: 'G1', branch: 'vibem/run-g1', repos: [] };
+    const first = await wm.prepare(input);
+    expect(first.repos).toEqual([]);
+    expect(first.mounts.map((m) => m.source)).toEqual([first.dir, first.metaDir]);
+    expect(execFileSync('git', ['-C', first.dir, 'symbolic-ref', '--short', 'HEAD'], { encoding: 'utf8' }).trim()).toBe(
+      'vibem/run-g1',
     );
+    expect(execFileSync('git', ['-C', first.dir, 'remote'], { encoding: 'utf8' }).trim()).toBe('');
+    expect(first.env.GIT_CONFIG_GLOBAL).toBe(join(first.metaDir, 'gitconfig'));
+    writeFileSync(join(first.dir, 'notes.md'), 'kept\n');
+    const again = await wm.prepare(input);
+    expect(again.dir).toBe(first.dir);
+    expect(readFileSync(join(again.dir, 'notes.md'), 'utf8')).toBe('kept\n');
+    await wm.release('global-controller', 'G1', []);
+    expect(existsSync(first.dir)).toBe(false);
   });
 });
 

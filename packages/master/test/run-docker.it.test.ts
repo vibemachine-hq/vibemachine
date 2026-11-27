@@ -771,7 +771,7 @@ describe.skipIf(!enabled)('the global controller in real Docker with the mock Cl
       t.db.repos.accounts.update(acc.id, { nodes: [t.node.id] });
 
       // A repo-hosting provider (builtin, Gitea) gives the internal project a workspace repo; an owner-bound local
-      // remote stands in for it here. The repo-less case (provider `none`) is the it.fails test below (task 428).
+      // remote stands in for it here. The repo-less case (provider `none`) is the test below (task 428).
       const gbare = join(tmp, 'global-ws.git');
       git(tmp, 'clone', '--quiet', '--bare', t.bare, gbare);
       const gp = t.db.repos.projects.create({
@@ -860,8 +860,8 @@ describe.skipIf(!enabled)('the global controller in real Docker with the mock Cl
   );
 
   // Task 428: on a master whose git provider hosts no repos (`none`) the internal project has no workspace repo
-  // (GlobalController.ensure drops it), and the node refuses the session: 'a project needs exactly one workspace repo'.
-  it.fails(
+  // (GlobalController.ensure drops it); the node gives the session a local scratch workspace instead.
+  it(
     'task 428: without a repo-hosting provider the global controller session still starts',
     { timeout: 120_000 },
     async () => {
@@ -895,6 +895,16 @@ describe.skipIf(!enabled)('the global controller in real Docker with the mock Cl
       await until(() => !['queued', 'starting'].includes(t.db.repos.runs.get(run.id)!.status), 90_000);
       const r = t.db.repos.runs.get(run.id)!;
       expect(`${r.status} ${r.reason}`).not.toMatch(/^failed/);
+      // The agent answered from its scratch workspace.
+      const answered = () =>
+        t.app
+          .transcripts!.read(run.id, { limit: 1000 })
+          .items.flatMap((i) => (i as { events: { kind: string; summary?: string }[] }).events)
+          .some((e) => e.kind === 'result' && (e.summary ?? '').includes('ready'));
+      await until(answered, 60_000).catch((e: Error) => {
+        const now = t.db.repos.runs.get(run.id)!;
+        throw new Error(`${e.message}: ${now.status} ${now.reason}`);
+      });
       await fetch(`${t.url}/api/v1/runs/${run.id}/stop`, {
         method: 'POST',
         headers: { authorization: `Bearer ${t.owner}`, 'content-type': 'application/json' },

@@ -346,6 +346,9 @@ export class WorkspaceManager {
   async prepare(input: PrepareInput): Promise<PreparedWorkspace> {
     assertSafeName(input.projectSlug, 'project slug');
     assertSafeName(input.sessionId, 'session id');
+    // A project without repos (the global controller's internal project on a master whose git provider hosts none,
+    // task 428) gets a local scratch workspace: an empty git repo on the session branch, no remote, nothing pushed.
+    if (input.repos.length === 0) return this.prepareScratch(input);
     const workspace = input.repos.filter((r) => r.role === 'workspace');
     if (workspace.length !== 1) throw new GitError('a project needs exactly one workspace repo');
     // Workspace first: the other repos live inside its directory.
@@ -435,6 +438,46 @@ export class WorkspaceManager {
       ],
       user: await this.sessionUser(ws, input.asRoot === true),
       repos: prepared,
+      env: { GIT_CONFIG_GLOBAL: gitconfig, GIT_TERMINAL_PROMPT: '0' },
+    };
+  }
+
+  /**
+   * The workspace of a project without repos (task 428): `ws` is a fresh local git repo on the session branch with no
+   * remote and no commit, so tools that expect a repo work; no repo is reported, hence nothing is committed or pushed
+   * after the run. A kept session (resume) reuses it.
+   */
+  private async prepareScratch(input: PrepareInput): Promise<PreparedWorkspace> {
+    const session = this.sessionDir(input.projectSlug, input.sessionId);
+    const ws = join(session, 'ws');
+    const metaDir = join(session, 'meta');
+    const statePath = join(session, 'state.json');
+    const state = await readState(statePath);
+    if (!state) await rm(ws, { recursive: true, force: true });
+    await mkdir(metaDir, { recursive: true });
+    if (!state) {
+      await mkdir(ws, { recursive: true });
+      await this.run(['init', '--quiet', '-b', input.branch, ws]);
+    }
+    const helper = join(metaDir, 'git-credential-vibem');
+    await writeFile(helper, credentialHelperScript([], undefined));
+    await chmod(helper, 0o755);
+    const gitconfig = join(metaDir, 'gitconfig');
+    await writeFile(gitconfig, sessionGitConfig(helper, [], []));
+    if (!state) {
+      const next: SessionState = { branch: input.branch, repos: [] };
+      await writeFile(statePath, `${JSON.stringify(next, null, 2)}\n`);
+    }
+    return {
+      sessionId: input.sessionId,
+      dir: ws,
+      metaDir,
+      mounts: [
+        { source: ws, target: ws, readonly: false },
+        { source: metaDir, target: metaDir, readonly: true },
+      ],
+      user: await this.sessionUser(ws, input.asRoot === true),
+      repos: [],
       env: { GIT_CONFIG_GLOBAL: gitconfig, GIT_TERMINAL_PROMPT: '0' },
     };
   }
