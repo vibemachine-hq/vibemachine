@@ -1804,3 +1804,24 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   (SSH/VPN/network) or the bootloader without explicit per-step approval. After fixes, the self-test re-runs and the
   result is attached to the session. The master's own failures that prevent sessions (e.g. DB unavailable) fall back to a
   local `vibem-master doctor --fix` CLI with the same checks.
+
+### 17.38 Schedules (task 104)
+Cron-like recurring actions, per project or global: "every night at 3 start a test run", "every Monday create a task to
+update dependencies", "every Monday at 9 ask me for the weekly review".
+- **Expression**: five fields `minute hour day month weekday` (`*`, lists, ranges, steps, `jan`/`mon` names, Sunday
+  0 or 7; day-of-month and weekday both restricted = either matches) or `@hourly`/`@daily`/`@weekly`/`@monthly`/
+  `@yearly`, evaluated in the owner's timezone (`schedule.timezone`, null = the master host's). A DST gap skips the
+  missing minutes; a repeated hour fires once. A timezone change recomputes every next fire.
+- **Action** (one): `create_task {title, description?, priority?}`, `inbox {title, context?}`, `start_run {mode?}`,
+  `deploy {environment}` (one of the project's environments), or `event` (nothing but the event). Project actions need a
+  project schedule. Every fire publishes `schedule.fired` (`data.schedule {id, name, cron, action}`), so automation
+  rules (§17.11) add scripts or webhooks on top: `when: {events: ["schedule.fired"], if: {"data.schedule.name": "nightly"}}`.
+- **Firing**: the master ticks every 30 s and fires each enabled schedule whose `next_run_at` passed **once** — fires
+  missed while it was down collapse into one catch-up fire — then moves `next_run_at` to the next time after now. The
+  action runs as actor `schedule:<id>`; the outcome is kept on the schedule (`last_run_at`, `last_status`
+  succeeded/failed/skipped, `last_error`). A failure publishes `schedule.failed` and keeps one open, non-blocking inbox
+  item per schedule ("Schedule x failed (n times)"), resolved by its next success. A project that is archived or in the
+  trash is skipped; "Run now" fires at once without moving the regular next fire.
+- **Who**: the owner manages all schedules; a project controller manages its own project's (it may already create tasks,
+  ask the owner and start runs); global schedules are owner-only. API `/schedules`, CLI `vibem schedule`, UI: the
+  project's Automations tab and Settings › Automations.

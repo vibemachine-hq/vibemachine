@@ -1,0 +1,218 @@
+// Schedule commands (SPEC §17.38, API.md "Schedules"; task 104): cron-like recurring actions, per project (the
+// default, `-p`/$VIBEM_PROJECT) or global (`--global`, owner only).
+import type { Schedule, ScheduleAction, SchedulePatch } from '@vibem/shared';
+import { UsageError, type Command, type OptionSpec } from '../command.js';
+import type { Context } from '../context.js';
+import { detail, line } from '../output.js';
+
+const KINDS = ['create_task', 'inbox', 'start_run', 'deploy', 'event'] as const;
+
+function actionText(a: ScheduleAction): string {
+  switch (a.kind) {
+    case 'create_task':
+      return `create task "${a.title}"`;
+    case 'inbox':
+      return `inbox "${a.title}"`;
+    case 'start_run':
+      return `start ${a.mode ?? 'a'} run`;
+    case 'deploy':
+      return `deploy to ${a.environment}`;
+    case 'event':
+      return 'event only';
+  }
+}
+
+const when = (iso: string | null) => (iso ? iso.replace('T', ' ').slice(0, 16) : '—');
+
+const projectOpt: OptionSpec = {
+  type: 'string',
+  value: '<slug>',
+  description: 'project (default $VIBEM_PROJECT)',
+};
+
+const ACTION_OPTIONS: Record<string, OptionSpec> = {
+  do: { type: 'string', value: '<action>', description: KINDS.join('|') },
+  title: { type: 'string', value: '<text>', description: 'create_task/inbox: title' },
+  text: { type: 'string', value: '<text>', description: 'create_task: description; inbox: context' },
+  priority: { type: 'string', value: '<0-3>', description: 'create_task: priority' },
+  mode: { type: 'string', value: '<mode>', description: 'start_run: dev|test|merge (default: the scheduler choice)' },
+  env: { type: 'string', value: '<name>', description: 'deploy: environment of the project' },
+};
+
+function action(ctx: Context, required: boolean): ScheduleAction | undefined {
+  const kind = ctx.str('do');
+  if (kind === undefined) {
+    if (required) throw new UsageError(`--do is required (${KINDS.join(', ')})`, ctx.command);
+    return undefined;
+  }
+  if (!(KINDS as readonly string[]).includes(kind)) {
+    throw new UsageError(`--do must be one of ${KINDS.join(', ')}`, ctx.command);
+  }
+  const title = ctx.str('title');
+  const text = ctx.str('text');
+  switch (kind) {
+    case 'create_task':
+      if (!title) throw new UsageError('--do create_task needs --title', ctx.command);
+      return {
+        kind,
+        title,
+        ...(text !== undefined ? { description: text } : {}),
+        ...(ctx.str('priority') !== undefined ? { priority: ctx.int('priority', { min: 0, max: 3 }) } : {}),
+      };
+    case 'inbox':
+      if (!title) throw new UsageError('--do inbox needs --title', ctx.command);
+      return { kind, title, ...(text !== undefined ? { context: text } : {}) };
+    case 'start_run': {
+      const mode = ctx.str('mode');
+      if (mode !== undefined && !['dev', 'test', 'merge'].includes(mode)) {
+        throw new UsageError('--mode must be dev, test or merge', ctx.command);
+      }
+      return { kind, ...(mode ? { mode: mode as 'dev' } : {}) };
+    }
+    case 'deploy': {
+      const environment = ctx.str('env');
+      if (!environment) throw new UsageError('--do deploy needs --env', ctx.command);
+      return { kind, environment };
+    }
+    default:
+      return { kind: 'event' };
+  }
+}
+
+async function slugs(ctx: Context): Promise<(id: string | null) => string> {
+  const projects = (await ctx.call('listProjects', { query: { limit: 500 } as never })) as {
+    items: { id: string; slug: string }[];
+  };
+  const by = new Map(projects.items.map((p) => [p.id, p.slug]));
+  return (id) => (id === null ? 'global' : (by.get(id) ?? id));
+}
+
+const scheduleLine = (s: Schedule, slug: (id: string | null) => string): string =>
+  line(
+    s.id,
+    s.name,
+    slug(s.project_id),
+    s.cron,
+    actionText(s.action),
+    s.enabled ? `next ${when(s.next_run_at)}` : 'disabled',
+    s.last_status ? `last ${s.last_status}` : '',
+  );
+
+export const scheduleCommands: Command[] = [
+  {
+    path: ['schedule', 'ls'],
+    summary: "list schedules (the project's with -p or $VIBEM_PROJECT, else all you may see)",
+    list: true,
+    options: { project: projectOpt },
+    async run(ctx) {
+      const slug = await slugs(ctx);
+      const project = ctx.str('project') ?? ctx.settings.project;
+      await ctx.list(
+        (query) =>
+          ctx.call('listSchedules', { query: { ...(query as object), ...(project ? { project } : {}) } as never }),
+        (s: Schedule) => scheduleLine(s, slug),
+      );
+    },
+  },
+  {
+    path: ['schedule', 'show'],
+    summary: 'show a schedule with its next and last fire',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const s = await ctx.call('getSchedule', { params: { id: ctx.arg('id') as string } });
+      const slug = await slugs(ctx);
+      ctx.print(s, () =>
+        detail([
+          ['id', s.id],
+          ['name', s.name],
+          ['project', slug(s.project_id)],
+          ['cron', s.cron],
+          ['action', actionText(s.action)],
+          ['enabled', s.enabled ? 'yes' : 'no'],
+          ['next', when(s.next_run_at)],
+          ['last', s.last_run_at ? `${when(s.last_run_at)} ${s.last_status ?? ''}`.trim() : 'never'],
+          ...(s.last_error ? ([['error', s.last_error]] as [string, string][]) : []),
+          ['created by', s.created_by],
+          ['version', String(s.version)],
+        ]),
+      );
+    },
+  },
+  {
+    path: ['schedule', 'add'],
+    summary:
+      "add a schedule: --cron '<min hour day month weekday>' (owner's timezone; or @daily, @weekly…) --do <action>",
+    args: [{ name: 'name', required: true }],
+    write: true,
+    options: {
+      project: projectOpt,
+      global: { type: 'boolean', description: 'a global schedule (owner only; inbox or event actions)' },
+      cron: { type: 'string', value: '<expr>', description: "e.g. '0 3 * * *' (every night at 3), '@weekly'" },
+      disabled: { type: 'boolean', description: 'create it disabled' },
+      ...ACTION_OPTIONS,
+    },
+    async run(ctx) {
+      const cron = ctx.str('cron');
+      if (!cron) throw new UsageError("--cron is required (e.g. --cron '0 3 * * *')", ctx.command);
+      const project = ctx.flag('global') ? undefined : ctx.project();
+      const s = await ctx.call('createSchedule', {
+        body: {
+          name: ctx.arg('name') as string,
+          cron,
+          action: action(ctx, true)!,
+          ...(project ? { project } : {}),
+          ...(ctx.flag('disabled') ? { enabled: false } : {}),
+        },
+      });
+      ctx.print(s, () => [`added ${s.id}  ${s.name}  next ${when(s.next_run_at)}`]);
+    },
+  },
+  {
+    path: ['schedule', 'set'],
+    summary: 'change a schedule (--cron, --name, --enable/--disable, --do replaces the action)',
+    args: [{ name: 'id', required: true }],
+    write: true,
+    options: {
+      name: { type: 'string', value: '<name>', description: 'new name' },
+      cron: { type: 'string', value: '<expr>', description: 'new cron expression' },
+      enable: { type: 'boolean', description: 'enable it' },
+      disable: { type: 'boolean', description: 'disable it' },
+      ...ACTION_OPTIONS,
+    },
+    async run(ctx) {
+      const body: SchedulePatch = {};
+      if (ctx.flag('enable') && ctx.flag('disable')) {
+        throw new UsageError('--enable or --disable, not both', ctx.command);
+      }
+      if (ctx.flag('enable')) body.enabled = true;
+      if (ctx.flag('disable')) body.enabled = false;
+      const name = ctx.str('name');
+      if (name !== undefined) body.name = name;
+      const cron = ctx.str('cron');
+      if (cron !== undefined) body.cron = cron;
+      const a = action(ctx, false);
+      if (a) body.action = a;
+      if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
+      const s = await ctx.call('patchSchedule', { params: { id: ctx.arg('id') as string }, body });
+      ctx.print(s, () => [`${s.name}: ${s.enabled ? `next ${when(s.next_run_at)}` : 'disabled'}`]);
+    },
+  },
+  {
+    path: ['schedule', 'rm'],
+    summary: 'remove a schedule',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const res = await ctx.call('deleteSchedule', { params: { id: ctx.arg('id') as string } });
+      ctx.print(res, () => [`removed ${ctx.arg('id') as string}`]);
+    },
+  },
+  {
+    path: ['schedule', 'run'],
+    summary: 'fire a schedule now (its regular next fire stays)',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const s = await ctx.call('runSchedule', { params: { id: ctx.arg('id') as string } });
+      ctx.print(s, () => [`${s.name}: ${s.last_status ?? 'fired'}${s.last_error ? ` — ${s.last_error}` : ''}`]);
+    },
+  },
+];

@@ -1008,3 +1008,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   nodes are reported in the job log and keep a pending purge (`node_purges`, task 454) that is sent again on the node's
   next hello.
   Activity events, usage buckets and job records stay after the purge (audit and cost history).
+- 2026-11-27 (task 104): **schedules carry one simple action** (create task, inbox item, start run, deploy, or only the
+  `schedule.fired` event) instead of the full automation action set; scripts and webhooks on a timer are automation
+  rules on `schedule.fired`, so there is one script/webhook machinery. Fires missed while the master was down collapse
+  into **one** catch-up fire (no burst of nightly runs after a week offline). Project controllers manage their own
+  project's schedules (they may create tasks and start runs anyway); global schedules stay owner-only like automations
+  (decision 60).
