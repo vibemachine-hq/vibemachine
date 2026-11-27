@@ -264,7 +264,7 @@ with repro, pinned as `it.fails` where possible.
    6th is `429` with `Retry-After`; the `Set-Cookie` of a login has `HttpOnly; SameSite=Lax`.
 5. **Token scopes.** Automated: `scope-matrix.test.ts` (whole file), `tokens.test.ts`, `events.test.ts` › 'confines
    run and project-controller tokens to their project'. Manual: create two projects, a run in A and
-   `POST /tokens {scope:"run:<runA>"}`; with that token `GET /tasks?project=<B>` → `403`, `GET /secrets` → `403`,
+   `POST /tokens {scope:"run:<runA>"}` (only while the run is active; an ended run → `409`); with that token `GET /projects/<B>/tasks` → `403`, `GET /secrets` → `403`,
    `POST /tokens` → `403`; after the run ends the token gives `401`. A `node:<id>` token on any registry route (e.g.
    `GET /projects`) → `403`, on `/api/v1/events` → `403`.
 6. **Node channel and protocol mismatch.** Automated: `channel.e2e.test.ts` (whole file). Manual: reuse a join token
@@ -455,6 +455,22 @@ session). Ordered by priority.
   run image's entrypoint — the same path as task 252), never as `Env`. Tests: `node/src/browsers.test.ts` (token only
   in `secretEnv`) and `node/test/browsers.it.test.ts` (real `docker inspect` of the browser container does not contain
   it).
+- **G21 Run grants derived from repo remotes — cross-project repo access (high, task 414).** Dispatch builds a run's
+  scoped-token grants from every repo remote of the project on the provider origin, and controllers may add repos.
+  A `controller:<B>` token adds a repo whose remote is project A's provider-hosted repo; B's machine account then gets
+  write on it (Gitea: added as collaborator), B's next run clones A's code and its `vibem/run-<id>` branch is merged
+  into A's `main` by the master. Found in security session 40 (black-box on the built-in provider and on a real Gitea
+  added at runtime); pinned as `it.fails` in `master/src/projects/projects.test.ts` › 'a project controller cannot add
+  a repo whose remote is another project's provider-hosted repo (task 414)'. Fix: grant only repos provisioned for the
+  project; refuse foreign provider remotes for controllers.
+- **G22 Git provider URLs (medium, task 415).** `POST /git/providers` (owner-only) stores any `z.url()` value: a
+  non-http(s) URL gives 500 and the stored row breaks `GET /git/providers`; `http://user:pw@…` is stored and listed to
+  controllers (`GET /git/providers` is O C). Repo remotes and webhooks already refuse userinfo.
+- **Skills (task 145, accepted).** Project skills are created by the owner or that project's controller (403 for other
+  projects; global skills only owner/global controller; built-ins read-only; file paths validated at the master and
+  again on the node, written only inside the run container). A project controller may override the built-in
+  `vibem-protocol` skill for its own project — equivalent to editing the project's prompts, which controllers may do
+  (decision 61). Verified in security session 40.
 
 ## 8. Maintenance
 
