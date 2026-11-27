@@ -181,6 +181,8 @@ async function stack(opts: {
   config?: Record<string, unknown>;
   /** More node env (e.g. `VIBEM_INTERACTIVE_IDLE_MS`, task 360). */
   nodeEnv?: Record<string, string>;
+  /** Runs call the master's API (vibem in the container): listen on all interfaces, runs use the host's LAN IP. */
+  reachable?: boolean;
 }) {
   const bare = join(tmp, `demo-${Math.random().toString(36).slice(2, 8)}.git`);
   git(tmp, 'init', '--quiet', '--bare', '-b', 'main', bare);
@@ -199,18 +201,25 @@ async function stack(opts: {
     tokens,
   });
   const port = await freeTestPort(3101);
-  await app.listen({ port, host: '127.0.0.1' });
+  await app.listen({ port, host: opts.reachable ? '0.0.0.0' : '127.0.0.1' });
   cleanups.push(async () => {
     await app.close();
     db.close();
   });
   const url = `http://127.0.0.1:${port}`;
+  const lanIp = opts.reachable
+    ? execFileSync('hostname', ['-I'], { encoding: 'utf8' }).trim().split(/\s+/)[0]
+    : undefined;
   const local = startLocalNode({
     nodes: app.nodes!,
     url,
     name: 'pi',
     dataDir: opts.dataDir,
-    env: { VIBEM_RUN_IMAGE: IMAGE, ...opts.nodeEnv },
+    env: {
+      VIBEM_RUN_IMAGE: IMAGE,
+      ...(lanIp ? { VIBEM_RUN_MASTER_URL: `http://${lanIp}:${port}` } : {}),
+      ...opts.nodeEnv,
+    },
     spoolDir: join(tmp, `spool-${port}`),
     runtime: new DockerRuntime({ defaultLimits: { memoryMb: 1024, cpus: 1, pids: 256 } }),
     workspace: new WorkspaceManager(join(tmp, `workspaces-${port}`), undefined, { protocols: ['file'] }),
@@ -586,6 +595,117 @@ describe.skipIf(!enabled)('an interactive chat in real Docker with the mock Clau
         body: '{}',
       });
       expect(((await stop.json()) as { status: string }).status).toBe('stopped');
+    },
+  );
+});
+
+describe.skipIf(!enabled)('the project controller in real Docker with the mock Claude CLI (task 76)', () => {
+  it(
+    'a message starts it; inside the container vibem acts with the controller scope of its project only',
+    {
+      timeout: 300_000,
+    },
+    async () => {
+      const dataDir = new NodeDataDir(join(tmp, 'controller-node'), { homes: [join(tmp, 'home')] });
+      await dataDir.init();
+      // Turn 1: create a milestone + task and change config through the vibem CLI in the run image; refused actions
+      // (another project, owner-only secrets) leave their exit codes in files of the kept worktree. Turn 2: a marker.
+      const scenario = JSON.stringify({
+        turns: [
+          {
+            steps: [
+              {
+                shell:
+                  'vibem milestone add "Ship v1" > ms.txt 2>&1; echo $? >> ms.txt; ' +
+                  'vibem task add "Write the docs" > task.txt 2>&1; echo $? >> task.txt; ' +
+                  'vibem config set schedule.timezone Europe/Lisbon > cfg.txt 2>&1; echo $? >> cfg.txt; ' +
+                  'vibem task add "Sneaky" -p other > other.txt 2>&1; echo $? >> other.txt; ' +
+                  'vibem secret ls > secret.txt 2>&1; echo $? >> secret.txt',
+              },
+              'controller turn one',
+            ],
+          },
+          { steps: ['controller turn two'] },
+        ],
+      });
+      const kit = join(import.meta.dirname, '..', '..', 'agent-adapters', 'testkit', 'install.mjs');
+      const toolDir = join(dataDir.path('tools'), 'claude', 'mock');
+      await mkdir(toolDir, { recursive: true });
+      execFileSync('node', [kit, toolDir, 'claude', '--scenario', scenario]);
+      await symlink('mock', join(dataDir.path('tools'), 'claude', 'current'));
+      const t = await stack({
+        dataDir,
+        mode: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 5 },
+        reachable: true,
+      });
+      await mkdir(join(dataDir.path('accounts'), 'claude-mock', 'claude'), { recursive: true });
+      await writeFile(join(dataDir.path('accounts'), 'claude-mock', 'claude', '.credentials.json'), '{}');
+      const acc = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-mock', kind: 'subscription' });
+      t.db.repos.accounts.update(acc.id, { nodes: [t.node.id] });
+      const project = t.db.repos.projects.getBySlug('demo')!;
+      const other = t.db.repos.projects.create({ slug: 'other', name: 'Other' });
+
+      const say = async (text: string) => {
+        const res = await fetch(`${t.url}/api/v1/projects/demo/controller`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${t.owner}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ text }),
+        });
+        const body = (await res.json()) as { id: string; mode: string; status: string };
+        expect(res.status, JSON.stringify(body)).toBeLessThan(300);
+        return body;
+      };
+      const run = await say('Plan the first milestone');
+      expect(run.mode).toBe('controller');
+      cleanups.push(() => {
+        const ids = execFileSync('docker', ['ps', '-aq', '--filter', `label=vibem.run=${run.id}`], { encoding: 'utf8' })
+          .split('\n')
+          .filter(Boolean);
+        if (ids.length) execFileSync('docker', ['rm', '-f', ...ids]);
+      });
+      const answers = () =>
+        t.app
+          .transcripts!.read(run.id, { limit: 1000 })
+          .items.flatMap((i) => (i as { events: { kind: string; summary?: string }[] }).events)
+          .filter((e) => e.kind === 'result')
+          .map((e) => e.summary ?? '');
+      await until(() => answers().length === 1, 120_000).catch((e: Error) => {
+        const r = t.db.repos.runs.get(run.id)!;
+        throw new Error(`${e.message}: ${r.status} ${r.reason}`);
+      });
+      const ws = (f: string) =>
+        execFileSync('sh', ['-c', `cat ${tmp}/workspaces-*/demo/sessions/${run.id}/ws/${f}`], {
+          encoding: 'utf8',
+        }).trim();
+      const exit = (f: string) => ws(f).split('\n').at(-1);
+      expect(exit('ms.txt'), ws('ms.txt')).toBe('0');
+      expect(exit('task.txt'), ws('task.txt')).toBe('0');
+      expect(exit('cfg.txt'), ws('cfg.txt')).toBe('0');
+      expect(exit('other.txt'), ws('other.txt')).not.toBe('0');
+      expect(exit('secret.txt'), ws('secret.txt')).not.toBe('0');
+      expect(t.db.repos.milestones.list(project.id).map((m) => m.title)).toContain('Ship v1');
+      const titles = (pid: string) => t.db.repos.tasks.list(pid);
+      expect(titles(project.id).map((x) => x.title)).toContain('Write the docs');
+      expect(titles(other.id).map((x) => x.title)).not.toContain('Sneaky');
+      const cfg = t.db.repos.projects.get(project.id)!.config_overrides as { schedule?: { timezone?: string } };
+      expect(cfg.schedule?.timezone).toBe('Europe/Lisbon');
+      // The pinned session: GET shows it, the next message goes to the same run.
+      const shown = await fetch(`${t.url}/api/v1/projects/demo/controller`, {
+        headers: { authorization: `Bearer ${t.owner}` },
+      });
+      expect(((await shown.json()) as { id: string }).id).toBe(run.id);
+      expect((await say('And now?')).id).toBe(run.id);
+      await until(() => answers().length === 2, 60_000);
+      expect(answers()[1]).toContain('controller turn two');
+      const stop = await fetch(`${t.url}/api/v1/runs/${run.id}/stop`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${t.owner}`, 'content-type': 'application/json' },
+        body: '{}',
+      });
+      expect(stop.status).toBeLessThan(300);
+      await until(() => !['running', 'idle', 'starting'].includes(t.db.repos.runs.get(run.id)!.status), 60_000);
+      // The session token died with the session.
+      expect(t.db.repos.apiTokens.list().filter((x) => x.name === `run ${run.id}`)).toEqual([]);
     },
   );
 });
