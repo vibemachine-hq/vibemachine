@@ -60,19 +60,33 @@ export class GuardService {
     this.now = opts.now ?? Date.now;
   }
 
+  /**
+   * Resolved guard configs by project ('' = global only), re-resolved when the global config or the project changes
+   * version (task 340: resolving per request cost ~1 ms of every API call).
+   */
+  private readonly resolved = new Map<string, { key: string; guards: Config['guards'] }>();
+
   /** Effective guard config for a project (defaults → global → project layer). */
   private config(projectId?: string): Config['guards'] {
+    const projectRow = projectId ? this.opts.repos.projects.get(projectId) : undefined;
+    const key = `${this.opts.repos.config.version() ?? 0}:${projectRow?.version ?? 0}`;
+    const hit = this.resolved.get(projectId ?? '');
+    if (hit && hit.key === key) return hit.guards;
+    let guards: Config['guards'];
     try {
       const global = this.opts.repos.config.get()?.data;
-      const project = projectId ? this.opts.repos.projects.get(projectId)?.config_overrides : undefined;
-      return resolveConfig({
+      const project = projectRow?.config_overrides;
+      guards = resolveConfig({
         ...(global ? { global } : {}),
         ...(project ? { project: project as JsonObject } : {}),
       }).config.guards;
     } catch {
       // An invalid stored layer must not open the floodgates nor lock everyone out: fall back to the defaults.
-      return DEFAULT_CONFIG.guards;
+      guards = DEFAULT_CONFIG.guards;
     }
+    if (this.resolved.size > 1000) this.resolved.clear();
+    this.resolved.set(projectId ?? '', { key, guards });
+    return guards;
   }
 
   /**

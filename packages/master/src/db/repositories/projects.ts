@@ -1,5 +1,5 @@
 import type { JsonObject, Project, ProjectStatus } from '@vibem/shared';
-import { asc, eq, or } from 'drizzle-orm';
+import { asc, eq, or, sql } from 'drizzle-orm';
 import { deriveKeyPrefix, KEY_PREFIX_PATTERN, uniqueKeyPrefix } from '../keys.js';
 import { projects } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
@@ -34,6 +34,17 @@ function toRecord(row: typeof projects.$inferSelect): ProjectRecord {
 }
 
 export function projectRepository({ db, newId, now, history }: RepoContext) {
+  // Per-request lookups (path params, controller tokens) as prepared statements (task 340, like tasks in 295).
+  const byId = db
+    .select()
+    .from(projects)
+    .where(eq(projects.id, sql.placeholder('id')))
+    .prepare();
+  const byRef = db
+    .select()
+    .from(projects)
+    .where(or(eq(projects.id, sql.placeholder('ref')), eq(projects.slug, sql.placeholder('ref'))))
+    .prepare();
   const record = (p: ProjectRecord, op: 'create' | 'update' | 'delete', version = p.version) =>
     history?.({ entity: 'project', entity_id: p.id, project_id: p.id, version, op, data: p });
   return {
@@ -76,7 +87,7 @@ export function projectRepository({ db, newId, now, history }: RepoContext) {
     },
 
     get(id: string): ProjectRecord | undefined {
-      const row = db.select().from(projects).where(eq(projects.id, id)).get();
+      const row = byId.get({ id });
       return row && toRecord(row);
     },
 
@@ -87,11 +98,7 @@ export function projectRepository({ db, newId, now, history }: RepoContext) {
 
     /** Path parameter lookup: ULID or slug (API.md conventions). */
     resolve(ref: string): ProjectRecord | undefined {
-      const row = db
-        .select()
-        .from(projects)
-        .where(or(eq(projects.id, ref), eq(projects.slug, ref)))
-        .get();
+      const row = byRef.get({ ref });
       return row && toRecord(row);
     },
 

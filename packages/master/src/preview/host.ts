@@ -3,7 +3,7 @@
  * the suffix is, in this order: global config `preview.host` (an own wildcard domain, or `off` = sandboxed path mode
  * only), `VIBEM_PREVIEW_HOST`, else the zero-setup default `<master IPv4 with dashes>.sslip.io` — a public wildcard DNS
  * service that answers `*.10-0-1-140.sslip.io` with 10.0.1.140 (nip.io works the same way). The suffix is read
- * per request, so a config change applies without a restart. `checkDns` resolves a random preview name under the
+ * per request (re-resolved only when the config version changes), so a config change applies without a restart. `checkDns` resolves a random preview name under the
  * suffix and tells whether it points at the master.
  */
 import { randomBytes } from 'node:crypto';
@@ -66,7 +66,7 @@ export function detectMasterIp(input: {
 export const sslipSuffix = (ip: string) => `${ip.replaceAll('.', '-')}.sslip.io`;
 
 export interface PreviewHostOptions {
-  repos: Pick<Repositories, 'config'>;
+  repos: { config: Pick<Repositories['config'], 'get' | 'version'> };
   /** `VIBEM_PREVIEW_HOST`. */
   envHost?: string | undefined;
   /** The master IPv4 for the default suffix (memoised by the caller or computed per call). */
@@ -77,7 +77,12 @@ export interface PreviewHostOptions {
 export class PreviewHost {
   constructor(private readonly opts: PreviewHostOptions) {}
 
-  state(): PreviewHostState {
+  /** `preview.host` of the config version last read (task 340: resolving the config per request cost ~2 ms). */
+  private cached: { version: number | undefined; configured: string | null } | null = null;
+
+  private configured(): string | null {
+    const version = this.opts.repos.config.version();
+    if (this.cached && this.cached.version === version) return this.cached.configured;
     let configured: string | null = null;
     try {
       const global = this.opts.repos.config.get()?.data as ConfigOverrides | undefined;
@@ -85,6 +90,12 @@ export class PreviewHost {
     } catch {
       // an invalid stored config falls back to the env/default
     }
+    this.cached = { version, configured };
+    return configured;
+  }
+
+  state(): PreviewHostState {
+    const configured = this.configured();
     if (configured === 'off') return { suffix: null, source: 'off', master_ip: null };
     if (configured) return { suffix: configured, source: 'config', master_ip: null };
     if (this.opts.envHost) return { suffix: this.opts.envHost, source: 'env', master_ip: null };

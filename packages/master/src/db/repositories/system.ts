@@ -14,7 +14,18 @@ export interface StoredConfig {
 
 /** The global config document (single row). Validation against the config schema is the caller's job. */
 export function configRepository({ db, now, history }: RepoContext) {
+  // Per-request readers (the preview host check, task 340) only need to know whether the config changed.
+  const versionOnly = db
+    .select({ version: config.version })
+    .from(config)
+    .where(eq(config.id, sql.placeholder('id')))
+    .prepare();
   return {
+    /** Version of the stored global config (undefined before the first write): a cheap change check for caches. */
+    version(): number | undefined {
+      return versionOnly.get({ id: CONFIG_ROW_ID })?.version;
+    },
+
     get(): StoredConfig | undefined {
       return db
         .select({ data: config.data, updated_at: config.updated_at, version: config.version })
@@ -260,6 +271,12 @@ const tokenMeta = {
 
 /** API token metadata; the hash is only used for lookup and never returned. */
 export function apiTokenRepository({ db, newId, now }: RepoContext) {
+  // Every API call looks its token up (task 340): a prepared statement instead of building the query each time.
+  const byHash = db
+    .select(tokenMeta)
+    .from(apiTokens)
+    .where(eq(apiTokens.hash, sql.placeholder('hash')))
+    .prepare();
   return {
     create(input: ApiTokenInput): ApiToken {
       return db
@@ -282,7 +299,7 @@ export function apiTokenRepository({ db, newId, now }: RepoContext) {
     },
 
     findByHash(hash: string): ApiToken | undefined {
-      return db.select(tokenMeta).from(apiTokens).where(eq(apiTokens.hash, hash)).get();
+      return byHash.get({ hash });
     },
 
     list(filter: { scope?: string } = {}): ApiToken[] {
