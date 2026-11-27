@@ -255,6 +255,36 @@ describe('DockerRuntime exit OOM detection (task 212)', () => {
     expect((await exitOf(engineWith(false, []))).oom).toBeUndefined();
   });
 
+  it('queries again after an unexplained exit 137, when the oom event arrives late (task 368)', async () => {
+    let calls = 0;
+    const late = (status: number) => ({
+      json: (method: string, path: string) => {
+        if (path.endsWith('/wait')) return Promise.resolve({ StatusCode: status });
+        if (method === 'GET' && path.endsWith('/json')) return Promise.resolve({ State: { OOMKilled: false } });
+        return Promise.resolve({});
+      },
+      events: () => Promise.resolve(++calls >= 3 ? [{ Action: 'oom' }] : []),
+    });
+    const exit = (engine: object) =>
+      (
+        new DockerRuntime({ engine: engine as never, oomRetryMs: [1, 1] }) as unknown as {
+          handle(id: string, lines: unknown): { wait(): Promise<{ oom?: boolean; exitCode: number }> };
+        }
+      )
+        .handle('c1', new PassThrough())
+        .wait();
+    expect(await exit(late(137))).toMatchObject({ exitCode: 137, oom: true });
+    expect(calls).toBe(3);
+    // Other exit codes are not retried.
+    calls = 0;
+    expect((await exit(late(1))).oom).toBeUndefined();
+    expect(calls).toBe(1);
+    // Nothing arrives: plain 137 after the retries.
+    calls = -10;
+    expect((await exit(late(137))).oom).toBeUndefined();
+    expect(calls).toBe(-7);
+  });
+
   it('queries past events only: until is not in the future, so the daemon answers at once (task 283)', async () => {
     const windows: { since: number; until: number }[] = [];
     const engine = {

@@ -47,6 +47,11 @@ export interface DockerRuntimeOptions {
   egressImage?: string;
   /** How long to wait for the egress sidecar to listen (default 15 s). */
   egressReadyMs?: number;
+  /**
+   * Delays of the extra OOM event queries after an unexplained exit 137 (task 368): under load the daemon can publish a
+   * child's cgroup `oom` event after `wait` returned. Default 300 ms and 1 s more.
+   */
+  oomRetryMs?: readonly number[];
   log?: (msg: string) => void;
 }
 
@@ -343,7 +348,14 @@ export class DockerRuntime implements Runtime {
       const state = await this.engine
         .json<{ State?: { OOMKilled?: boolean } }>('GET', `/containers/${id}/json`)
         .catch(() => undefined);
-      const oom = state?.State?.OOMKilled === true || (await this.oomEvent(id, startedAt));
+      let oom = state?.State?.OOMKilled === true || (await this.oomEvent(id, startedAt));
+      // SIGKILL that we did not send: probably the OOM killer, whose event may still be on its way (task 368).
+      if (!oom && res.StatusCode === 137 && !killedByUs) {
+        for (const ms of this.opts.oomRetryMs ?? [300, 1000]) {
+          await new Promise((r) => setTimeout(r, ms));
+          if ((oom = await this.oomEvent(id, startedAt))) break;
+        }
+      }
       const exit: RuntimeExit = {
         exitCode: res.StatusCode,
         killed: killedByUs,
