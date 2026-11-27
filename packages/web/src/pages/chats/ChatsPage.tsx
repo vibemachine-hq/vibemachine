@@ -5,7 +5,7 @@
  * model, effort, node and the first message; what a chat commits merges like a run when it ends.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ActivityEvent, Node, Project, Provider, Run } from '@vibem/shared';
+import type { ActivityEvent, Node, Project, Provider, Run, RunListQuery } from '@vibem/shared';
 import { ArrowLeft, GitBranch, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -43,12 +43,17 @@ export function chatRows(
     .map((run) => ({ run, title: (first.get(run.id)?.text ?? `Chat ${run.id.slice(-6)}`).replace(/\s+/g, ' ') }));
 }
 
+/** `GET /runs` query of the Chats tab: this project's chats (task 433 — `project`, not `project_id`). */
+export const chatListQuery = (projectId: string): RunListQuery => ({ project: projectId, mode: 'chat', limit: 100 });
+
+/** `GET /runs` query of the New chat dialog's "A run is active" note: this project's running runs. */
+export const liveRunsQuery = (projectId: string): RunListQuery => ({ project: projectId, status: 'running', limit: 5 });
+
 function useChats(project: Project) {
   const qc = useQueryClient();
   const runs = useQuery({
     queryKey: chatsKey(project.id),
-    queryFn: async () =>
-      (await api.ops.listRuns({ query: { project_id: project.id, mode: 'chat', limit: 100 } as never })).items as Run[],
+    queryFn: async () => (await api.ops.listRuns({ query: chatListQuery(project.id) })).items as Run[],
   });
   const inputs = useQuery({
     queryKey: [...chatsKey(project.id), 'inputs'],
@@ -192,9 +197,7 @@ function NewChatDialog({ project, onClose, base }: { project: Project; onClose: 
   });
   const liveRun = useQuery({
     queryKey: ['projects', project.id, 'live-runs'],
-    queryFn: async () =>
-      (await api.ops.listRuns({ query: { project_id: project.id, status: 'running', limit: 5 } as never }))
-        .items as Run[],
+    queryFn: async () => (await api.ops.listRuns({ query: liveRunsQuery(project.id) })).items as Run[],
   });
   const active = (liveRun.data ?? []).some((r) => ['dev', 'test', 'merge'].includes(r.mode));
   const start = useMutation({

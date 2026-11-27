@@ -1,7 +1,7 @@
 // Manual chats (task 80): the list titles chats by the message that opened them, newest first.
 import type { Run } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { chatRows } from './ChatsPage.js';
+import { chatListQuery, chatRows, liveRunsQuery } from './ChatsPage.js';
 
 const run = (id: string, created_at: string) => ({ id, created_at }) as Run;
 
@@ -23,5 +23,12 @@ describe('chat list (task 80)', () => {
       ],
     );
     expect(rows.map((r) => r.title)).toEqual(['Chat BBBBBB', 'Why does checkout reload?']);
+  });
+});
+
+describe('chat queries (task 433)', () => {
+  it('filter GET /runs by `project` (the key the endpoint knows), not `project_id`', () => {
+    expect(chatListQuery('P1')).toEqual({ project: 'P1', mode: 'chat', limit: 100 });
+    expect(liveRunsQuery('P1')).toEqual({ project: 'P1', status: 'running', limit: 5 });
   });
 });
