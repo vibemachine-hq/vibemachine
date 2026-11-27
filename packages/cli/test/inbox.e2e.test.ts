@@ -219,8 +219,10 @@ describe('vibem inbox', () => {
     expect(said.code).toBe(0);
     expect(said.out[0]).toMatch(/^said /);
     expect((await vibem(['inbox', 'say', a])).code).toBe(2);
+    // The owner's discuss goes to the project controller (task 79); no node here, so it says why it cannot start.
     const discuss = await vibem(['inbox', 'discuss', a]);
-    expect(discuss.out).toEqual([`discussing ${a}`]);
+    expect(discuss.code).toBe(1);
+    expect(discuss.err.join('\n')).toMatch(/node/i);
     const show = await vibem(['inbox', 'show', a]);
     expect(show.out).toContain('thread:');
     expect(show.out.some((l) => /^ {2}\S+ {2}owner {2}Any news\?$/.test(l))).toBe(true);

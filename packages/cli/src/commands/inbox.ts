@@ -280,11 +280,15 @@ export const inboxCommands: Command[] = [
   },
   {
     path: ['inbox', 'discuss'],
-    summary: 'open the project controller with the item in context',
+    summary: 'hand the item to its controller (project, or global for global items) as a chat message (task 79)',
     args: [{ name: 'id', required: true }],
     async run(ctx) {
       const res = await ctx.call('discussInboxItem', { params: { id: ctx.arg('id') as string } });
-      ctx.print(res, () => [`discussing ${ctx.arg('id') as string}`]);
+      ctx.print(res, () => [
+        res.run_id
+          ? `discussing ${ctx.arg('id') as string} with the controller (vibem run log ${res.run_id})`
+          : `discussing ${ctx.arg('id') as string} (noted in its thread)`,
+      ]);
     },
   },
   {
