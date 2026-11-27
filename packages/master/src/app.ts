@@ -84,6 +84,7 @@ import { DEPLOY_GATE, DEPLOYMENT_JOB, DeploymentService } from './environments/s
 import { registerEnvironmentRoutes } from './api/environments.js';
 import { registerSkillRoutes } from './api/skills.js';
 import { SkillService } from './skills/service.js';
+import { fixedProjectGit, GitProviderService, type ProjectGit } from './git/providers.js';
 import { registerTokenRoutes } from './api/tokens.js';
 import { AuthService, BrowserGuard, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase } from './db/index.js';
@@ -91,7 +92,7 @@ import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js'
 import type { MasterEnv } from './env.js';
 import { HttpError, installErrorHandlers } from './errors.js';
 import type { ExtensionRegistry } from '@vibem/shared';
-import { registerMasterBuiltins, selectGitProvider } from './extensions.js';
+import { giteaFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import { BuiltinGitProvider } from './git/builtin.js';
 import { registerGitHttp } from './git/http.js';
 import {
@@ -332,12 +333,31 @@ export async function buildApp({
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
   const registry = registerMasterBuiltins({ env, vault: secretVault, ...(extensions ? { registry: extensions } : {}) });
   if (git) registry.register('git', git, { replace: true });
-  const gitProvider = git ?? selectGitProvider(registry, env);
+  // Git providers (decision 59, task 411): several at once, one default for new projects, each project keeps its own.
+  // An explicit `git` (tests, embedders) is the only provider.
+  // VIBEM_GIT_PROVIDER must name a registered provider (unknown name → startup error), with or without a registry.
+  const envGit = git ?? selectGitProvider(registry, env);
+  const gitProviders =
+    !git && db
+      ? new GitProviderService({
+          repos: db.repos,
+          registry,
+          env,
+          createGitea: giteaFactory(secretVault),
+          ...(secretVault ? { vault: secretVault } : {}),
+          ...(bus ? { events: bus } : {}),
+        })
+      : undefined;
+  gitProviders?.seed();
+  const gitProvider = git ?? gitProviders?.default() ?? envGit;
+  const projectGit: ProjectGit = gitProviders ?? fixedProjectGit(gitProvider);
   app.decorate('extensions', registry);
   app.decorate('git', gitProvider);
-  // Built-in git hosting (task 322): smart HTTP at /git/<name>.git for owner tokens and the provider's scoped tokens.
-  if (gitProvider instanceof BuiltinGitProvider) {
-    registerGitHttp(app, gitProvider, (secret) => tokenService?.resolve(secret)?.grant);
+  // Built-in git hosting (task 322): smart HTTP at /git/<name>.git for owner tokens and the provider's scoped tokens —
+  // whenever the master hosts repos, also when another provider is the default.
+  const builtinGit = git ?? registry.get('git', 'builtin');
+  if (builtinGit instanceof BuiltinGitProvider) {
+    registerGitHttp(app, builtinGit, (secret) => tokenService?.resolve(secret)?.grant);
   }
   const outbox =
     db && bus
@@ -459,6 +479,7 @@ export async function buildApp({
       mirrorPushRunner({
         repos: db.repos,
         git: gitProvider,
+        gitFor: projectGit,
         ...(secretVault ? { vault: secretVault } : {}),
         cacheDir: join(env.dataDir, 'mirror-cache'),
         ...(bus ? { events: bus } : {}),
@@ -680,7 +701,7 @@ export async function buildApp({
   const runSummaries = db
     ? new RunSummaries({
         repos: db.repos,
-        memory: new MemoryService({ db, git: gitProvider, ...(bus ? { events: bus } : {}) }),
+        memory: new MemoryService({ db, git: gitProvider, gitFor: projectGit, ...(bus ? { events: bus } : {}) }),
         tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
         ...(transcriptService ? { transcriptTail: (id: string, n: number) => transcriptService.tail(id, n) } : {}),
       })
@@ -716,7 +737,7 @@ export async function buildApp({
               mcpStamps: (project: Project, mode: Run['mode'], provider: Provider) =>
                 mcpService
                   .forProject(project, mode, provider)
-                  .servers.filter((e) => usableWithGit(e, gitProvider.name))
+                  .servers.filter((e) => usableWithGit(e, projectGit.forProject(project.id).name))
                   .map(mcpStamp),
             }
           : {}),
@@ -793,6 +814,7 @@ export async function buildApp({
           redactor,
           now,
           git: gitProvider,
+          gitFor: projectGit,
           ...(skillService ? { skills: skillService } : {}),
           // A resumed interactive session continues its transcript (task 360).
           ...(transcriptService ? { transcriptSeq: (runId: string) => transcriptService.lastSeq(runId) } : {}),
@@ -804,6 +826,7 @@ export async function buildApp({
           merges: new MergeService({
             repos: db.repos,
             git: gitProvider,
+            gitFor: projectGit,
             tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
             prompts: new PromptService({ db, ...(bus ? { events: bus } : {}) }),
             log: (msg, data) => app.log.warn(data ?? {}, msg),
@@ -1002,21 +1025,27 @@ export async function buildApp({
     ? new ProjectService({
         db,
         git: gitProvider,
+        gitFor: projectGit,
         ...(bus ? { events: bus } : {}),
         ...(secretVault ? { secrets: secretVault } : {}),
       })
     : undefined;
   // Branch protection of hosted project repos (task 287): reconciled once per start, in the background.
-  if (db && gitProvider.capabilities.branchProtection) {
+  if (db) {
     app.addHook('onReady', async () => {
-      const rows = db.repos.projects
-        .list()
-        .filter((p) => p.status !== 'archived')
-        .flatMap((p) => db.repos.repos.list(p.id));
-      void reconcileBranchProtection(gitProvider, rows, (msg) => app.log.warn(msg)).then(
-        (r) => r.protected.length && app.log.info(`branch protection reconciled for ${r.protected.length} repo(s)`),
-        () => undefined,
-      );
+      // Per provider: the repos of the projects it hosts (task 411).
+      const byProvider = new Map<GitProvider, Repo[]>();
+      for (const p of db.repos.projects.list().filter((p) => p.status !== 'archived')) {
+        const provider = projectGit.forProject(p.id);
+        if (!provider.capabilities.branchProtection) continue;
+        byProvider.set(provider, [...(byProvider.get(provider) ?? []), ...db.repos.repos.list(p.id)]);
+      }
+      for (const [provider, rows] of byProvider) {
+        void reconcileBranchProtection(provider, rows, (msg) => app.log.warn(msg)).then(
+          (r) => r.protected.length && app.log.info(`branch protection reconciled for ${r.protected.length} repo(s)`),
+          () => undefined,
+        );
+      }
     });
   }
 
@@ -1042,7 +1071,7 @@ export async function buildApp({
               info: () => ({
                 tools: toolCatalog(db.repos).tools,
                 default_tools: preinstallList(env.setupTools ?? 'recommended'),
-                git: { provider: gitProvider.name },
+                git: { provider: (gitProviders?.default() ?? gitProvider).name },
               }),
             }
           : undefined;
@@ -1055,6 +1084,7 @@ export async function buildApp({
         const repoService = new RepoService({
           db,
           git: gitProvider,
+          gitFor: projectGit,
           log: (msg) => app.log.warn(msg),
           ...(bus ? { events: bus } : {}),
           ...(secretVault ? { secrets: secretVault } : {}),
@@ -1069,6 +1099,7 @@ export async function buildApp({
           { repos: db.repos },
           {
             git: gitProvider,
+            ...(gitProviders ? { providers: gitProviders } : {}),
             repos: db.repos,
             ...(secretVault ? { vault: secretVault } : {}),
             ...(lsRemote ? { lsRemote } : {}),
@@ -1108,7 +1139,7 @@ export async function buildApp({
         registerMemoryRoutes(
           api,
           { repos: db.repos },
-          new MemoryService({ db, git: gitProvider, ...(bus ? { events: bus } : {}) }),
+          new MemoryService({ db, git: gitProvider, gitFor: projectGit, ...(bus ? { events: bus } : {}) }),
           taskService,
         );
         registerTaskRoutes(api, { repos: db.repos }, taskService);
@@ -1289,7 +1320,7 @@ export async function buildApp({
       if (db && nodeService) {
         registerFileRoutes(api, { repos: db.repos }, nodeService, {
           ...(lsRemote ? { lsRemote } : {}),
-          ...(gitProvider.gitCredential ? { gitCredential: () => gitProvider.gitCredential!() } : {}),
+          gitCredential: async (repo: Repo) => (await projectGit.forProject(repo.project_id).gitCredential?.()) ?? null,
           ...(secretVault ? { vault: secretVault } : {}),
         });
       }

@@ -90,6 +90,8 @@ export const projects = sqliteTable('projects', {
   created_at: text('created_at').notNull(),
   config_overrides: json<JsonObject>('config_overrides').notNull(),
   definition_of_done: text('definition_of_done').notNull().default(''),
+  /** Name of the git provider hosting the project (decision 59, task 411); recorded at creation. */
+  git_provider: text('git_provider'),
 });
 
 /** SPEC §4.2 */
@@ -846,3 +848,20 @@ export const skills = sqliteTable(
   },
   (t) => [uniqueIndex('skills_project_name_uq').on(t.project_id, t.name)],
 );
+
+/**
+ * Configured git providers (decision 59, task 411). `builtin`/`none` and the env-configured Gitea (`env`) are seeded at
+ * start; owners add more Gitea instances. Exactly one row is the default for new projects.
+ */
+export const gitProviders = sqliteTable('git_providers', {
+  name: text('name').primaryKey(),
+  version: ver(),
+  kind: text('kind').$type<'builtin' | 'gitea' | 'none' | 'plugin'>().notNull(),
+  url: text('url'),
+  owner: text('owner'),
+  token_secret: text('token_secret'),
+  is_default: integer('is_default', { mode: 'boolean' }).notNull().default(false),
+  env: integer('env', { mode: 'boolean' }).notNull().default(false),
+  created_at: text('created_at').notNull(),
+  updated_at: text('updated_at').notNull(),
+});

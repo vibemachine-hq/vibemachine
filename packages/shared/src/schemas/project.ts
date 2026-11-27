@@ -24,6 +24,11 @@ export const Project = named(
     created_at: Timestamp,
     config_overrides: JsonObject,
     definition_of_done: z.string(),
+    /**
+     * Git provider (name in `GET /git/providers`) the project's repos are hosted with; recorded at creation (the
+     * default then) and kept when the default changes (decision 59, task 411).
+     */
+    git_provider: z.string().nullable(),
   }),
   'A project (SPEC §4.1)',
 );
@@ -39,6 +44,8 @@ export const ProjectCreate = named(
     template: z.string().optional(),
     /** Explicit task key prefix; derived from the slug when omitted (SPEC §4.1). */
     key_prefix: KeyPrefix.optional(),
+    /** Git provider name (owner only; default: the default provider, decision 59). */
+    git_provider: z.string().min(1).max(40).optional(),
   }),
 );
 export type ProjectCreate = z.input<typeof ProjectCreate>;

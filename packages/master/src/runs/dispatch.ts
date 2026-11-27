@@ -30,6 +30,7 @@ import { effectiveHarness } from '../prompts/preview.js';
 import { sessionMcpEnv } from '../mcp/catalog.js';
 import { nodeInstallable, usableWithGit } from '../mcp/service.js';
 import type { SkillService } from '../skills/service.js';
+import type { ProjectGit } from '../git/providers.js';
 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
@@ -55,6 +56,8 @@ export interface NodeRunDispatcherOptions {
   redactor?: Redactor;
   /** Git provider for run-scoped repo credentials (task 269); without scoped tokens runs clone anonymously. */
   git?: Pick<GitProvider, 'capabilities' | 'issueScopedToken' | 'revokeScopedTokens'> & { readonly name?: string };
+  /** Providers per project (decision 59, task 411); preferred over `git`. */
+  gitFor?: Pick<ProjectGit, 'forProject'>;
   /** Pins the SSH host keys of the run's SSH remotes before the node connects (task 323). */
   knownHosts?: { ensure(remotes: readonly string[]): Promise<void> };
   /** Skills of the run's mode (task 145): delivered by the node to the provider CLI. */
@@ -86,6 +89,10 @@ export class NodeRunDispatcher implements RunDispatcher {
 
   constructor(private readonly opts: NodeRunDispatcherOptions) {
     this.now = opts.now ?? Date.now;
+  }
+  /** The git provider of a project (task 411). */
+  private git(projectId: string): NodeRunDispatcherOptions['git'] {
+    return this.opts.gitFor?.forProject(projectId) ?? this.opts.git;
   }
 
   async start(run: Run, opts: { message?: string } = {}): Promise<void> {
@@ -353,7 +360,8 @@ export class NodeRunDispatcher implements RunDispatcher {
 
   /** Revokes a script's token (best effort, queued behind the principal's other token calls). */
   revokeScriptGit(slug: string, tokenName: string): Promise<void> {
-    const git = this.opts.git;
+    const project = this.opts.repos.projects.getBySlug(slug);
+    const git = project ? this.git(project.id) : this.opts.git;
     if (!git) return Promise.resolve();
     return this.gitCall(slug, () => git.revokeScopedTokens(slug, [tokenName]));
   }
@@ -369,7 +377,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     repos: NodeRunStartMessage['run']['repos'],
     names: { read: string; push?: string },
   ): Promise<Record<string, string> | null> {
-    const git = this.opts.git;
+    const git = this.git(projectId);
     if (!git?.capabilities.scopedTokens) return null;
     // Repos with their own credential are generic remotes (task 332): the provider has nothing to issue for them.
     const generic = new Set(
@@ -416,7 +424,8 @@ export class NodeRunDispatcher implements RunDispatcher {
   private endGit(runId: string): void {
     this.gitEnv.delete(runId);
     const principal = this.gitPrincipal.get(runId);
-    const git = this.opts.git;
+    const projectId = this.opts.repos.runs.get(runId)?.project_id;
+    const git = projectId ? this.git(projectId) : this.opts.git;
     if (!principal || !git) return;
     this.gitPrincipal.delete(runId);
     void this.gitCall(principal, () => git.revokeScopedTokens(principal, [GIT_READ_TOKEN, GIT_PUSH_TOKEN])).catch(
@@ -554,7 +563,7 @@ export class NodeRunDispatcher implements RunDispatcher {
         .filter((e): e is McpServer => !!e && e.enabled && e.providers.includes(run.provider))
         .filter((e) => e.scope !== 'project' || e.project_id === projectId)
         // Servers that need the Gitea URL only exist for runs on a gitea provider (task 327: not on builtin/none).
-        .filter((e) => usableWithGit(e, this.opts.git?.name))
+        .filter((e) => usableWithGit(e, this.git(projectId)?.name))
     );
   }
 

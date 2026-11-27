@@ -19,6 +19,7 @@ import type { MasterDatabase, Repositories } from '../db/index.js';
 import { ftsQuery } from '../db/repositories/memory.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import type { ProjectGit } from '../git/providers.js';
 import type { TaskActor } from '../tasks/index.js';
 import { renderMemoryExport } from './export.js';
 
@@ -27,6 +28,8 @@ export interface MemoryServiceOptions {
   events?: EventBus;
   /** Git provider for the export into the workspace repo. */
   git?: GitProvider;
+  /** Providers per project (task 411); preferred over `git`. */
+  gitFor?: ProjectGit;
 }
 
 /** A listed entry with its search rank (lower = better; only with `q`). */
@@ -184,7 +187,7 @@ export class MemoryService {
    */
   async export(project: Project, who: TaskActor): Promise<MemoryExportResult> {
     const workspace = this.repos.repos.list(project.id).find((r) => r.role === 'workspace');
-    const git = this.opts.git;
+    const git = this.opts.gitFor?.forProject(project.id) ?? this.opts.git;
     if (!workspace?.remote || !git?.capabilities.repos) {
       throw HttpError.conflict('memory export needs a workspace repo with a remote in the git provider');
     }

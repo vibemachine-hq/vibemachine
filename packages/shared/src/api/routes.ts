@@ -92,6 +92,9 @@ import { Project, ProjectCreate, ProjectPatch } from '../schemas/project.js';
 import {
   DeployKey,
   GitProviderInfo,
+  GitProviderCreate,
+  GitProviderEntry,
+  GitProviderPatch,
   GitRemoteTest,
   GitRemoteTestResult,
   KnownHost,
@@ -171,6 +174,7 @@ const MilestoneParams = z.object({
 });
 const TaskParams = z.object({ id: described(NonEmptyString, 'Task ULID or key') });
 const IdParams = z.object({ id: Ulid });
+const GitProviderParams = z.object({ name: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'expected a provider name') });
 /** A custom skill's ULID or `builtin:<name>`. */
 const SkillIdParams = z.object({
   id: z.string().regex(/^(builtin:[a-z0-9-]{1,64}|[0-9A-HJKMNP-TV-Z]{26})$/, 'expected a skill id'),
@@ -514,10 +518,68 @@ export const routes = defineRoutes({
   getGitProvider: {
     method: 'GET',
     path: '/git/provider',
-    summary: "The master's git provider: kind, reachability and capability flags (task 324)",
+    summary:
+      "The master's default git provider (new projects are hosted there): kind, reachability and capability flags " +
+      '(task 324; all providers: GET /git/providers)',
     tags: ['repos'],
     scopes: [O, C],
     response: GitProviderInfo,
+  },
+  listGitProviders: {
+    method: 'GET',
+    path: '/git/providers',
+    summary: 'Configured git providers (decision 59, task 411): builtin, none, env-seeded and added Gitea instances',
+    tags: ['repos'],
+    scopes: [O, C],
+    query: listQuery({ name: 'string', kind: 'enum', is_default: 'boolean' }),
+    response: listOf(GitProviderEntry),
+  },
+  addGitProvider: {
+    method: 'POST',
+    path: '/git/providers',
+    summary: 'Add a Gitea instance as a git provider (owner only); 409 `exists`',
+    tags: ['repos'],
+    scopes: [O],
+    body: GitProviderCreate,
+    response: GitProviderEntry,
+    status: 201,
+  },
+  patchGitProvider: {
+    method: 'PATCH',
+    path: '/git/providers/:name',
+    summary: 'Change an added provider (If-Match); env-seeded ones change through their env vars (409)',
+    tags: ['repos'],
+    scopes: [O],
+    params: GitProviderParams,
+    body: GitProviderPatch,
+    response: GitProviderEntry,
+  },
+  deleteGitProvider: {
+    method: 'DELETE',
+    path: '/git/providers/:name',
+    summary: 'Remove an added provider; 409 while it is the default or projects use it',
+    tags: ['repos'],
+    scopes: [O],
+    params: GitProviderParams,
+    response: OkResponse,
+  },
+  testGitProvider: {
+    method: 'POST',
+    path: '/git/providers/:name/test',
+    summary: 'Check a provider now: reachability, version and capabilities',
+    tags: ['repos'],
+    scopes: [O],
+    params: GitProviderParams,
+    response: GitProviderInfo,
+  },
+  setDefaultGitProvider: {
+    method: 'POST',
+    path: '/git/providers/:name/default',
+    summary: 'Make a provider the default for new projects (existing projects keep theirs)',
+    tags: ['repos'],
+    scopes: [O],
+    params: GitProviderParams,
+    response: GitProviderEntry,
   },
   testGitRemote: {
     method: 'POST',

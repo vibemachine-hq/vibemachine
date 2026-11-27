@@ -922,3 +922,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   checked locally without model calls. Claude shows them namespaced (`vibem:<name>`). Built-ins live in code
   (`master/src/skills/builtin.ts`, versioned by their hash); custom skills in the `skills` table with entity history.
   Node protocol 18 (N-1 nodes ignore `run.start.skills`; their runs get no skills although stamped).
+- 2026-11-27 (task 411): **git providers in the DB, env as seed**: `VIBEM_GIT_PROVIDER` only sets the default on a
+  fresh install (later the stored default wins, so a Settings change survives restarts); the env Gitea row follows its
+  env vars and cannot be edited or removed through the API; added providers are Gitea only (builtin and none exist
+  once). Provider names are immutable keys; projects store the name. Switching the default never moves projects.
+  Plugin providers get kind `plugin`. A master given an explicit `git` (tests, embedders) keeps a single fixed
+  provider and answers provider changes with 409.

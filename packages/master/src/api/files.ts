@@ -33,8 +33,11 @@ type Nodes = Pick<NodeService, 'files' | 'protocolOf'>;
 /** How the master reads a repo's branch heads for the staleness hint of ref mode (task 325). */
 export interface RemoteHeadDeps {
   lsRemote?: LsRemote;
-  /** The hosted provider's own git identity (built-in git, Gitea) for repos without their own credential. */
-  gitCredential?: () => Promise<{ username: string; password: string } | null>;
+  /**
+   * The hosting provider's own git identity (built-in git, Gitea) for repos without their own credential — the
+   * provider of the repo's project (task 411).
+   */
+  gitCredential?: (repo: Repo) => Promise<{ username: string; password: string } | null>;
   vault?: { get(name: string): unknown; reveal(name: string): string };
   now?: () => number;
 }
@@ -69,7 +72,7 @@ export class RemoteHeadCache {
     const credential =
       repo.credential && vault?.get(repo.credential)
         ? parseCredential(vault.reveal(repo.credential))
-        : ((await this.deps.gitCredential?.()) ?? { username: '', password: '' });
+        : ((await this.deps.gitCredential?.(repo)) ?? { username: '', password: '' });
     return (this.deps.lsRemote ?? gitLsRemote)(repo.remote, credential);
   }
 }

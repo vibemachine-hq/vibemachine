@@ -3,13 +3,23 @@
  * connection test for a generic http(s) remote with an optional vault credential (owner only — it reveals whether a
  * secret opens a remote, never the secret).
  */
-import { resolveConfig, routes, type ConfigOverrides, type GitProvider } from '@vibem/shared';
+import {
+  filtersOf,
+  resolveConfig,
+  routes,
+  type ConfigOverrides,
+  type GitProvider,
+  type GitProviderEntry,
+} from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { gitLsRemote, type LsRemote } from '../git/poll.js';
 import { parseCredential } from '../git/remote-creds.js';
 import { isDeployKeySecret } from '../git/ssh.js';
+import type { GitProviderService } from '../git/providers.js';
+import { actorOf } from './actor.js';
+import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
 /** Branch names a test answer lists. */
@@ -17,24 +27,58 @@ const TEST_BRANCHES_MAX = 50;
 
 export interface GitRouteDeps {
   git: GitProvider;
+  /** Configured providers (decision 59, task 411); absent = `git` is the only one (tests, embedders). */
+  providers?: GitProviderService;
   repos: Pick<Repositories, 'config'>;
   vault?: { get(name: string): unknown; reveal(name: string): string };
   lsRemote?: LsRemote;
 }
 
 export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git: GitRouteDeps): void {
-  registerRoute(api, routes.getGitProvider, deps, async () => {
-    const status = await git.git.check();
-    const caps = git.git.capabilities;
+  const pollMinutes = () => {
     const global = git.repos.config.get()?.data as ConfigOverrides | undefined;
-    let poll = 5;
     try {
-      poll = resolveConfig(global ? { global } : {}).config.git.poll_minutes;
+      return resolveConfig(global ? { global } : {}).config.git.poll_minutes;
     } catch {
-      // invalid global config: report the default
+      return 5; // invalid global config: report the default
     }
+  };
+  const fixed = () => new HttpError(409, 'conflict', 'git providers are fixed by this master (no provider registry)');
+
+  registerRoute(api, routes.listGitProviders, deps, ({ query, principal }) =>
+    pageList(git.providers ? git.providers.list() : [fixedEntry(git.git)], query, principal, {
+      filters: filtersOf(routes.listGitProviders),
+      sort: (p) => [p.created_at, p.name],
+    }),
+  );
+  registerRoute(api, routes.addGitProvider, deps, ({ body, principal }) => {
+    if (!git.providers) throw fixed();
+    return git.providers.create(body, actorOf(principal));
+  });
+  registerRoute(api, routes.patchGitProvider, deps, ({ params, body, ifMatch, principal }) => {
+    if (!git.providers) throw fixed();
+    return git.providers.patch(params.name, body, ifMatch, actorOf(principal));
+  });
+  registerRoute(api, routes.deleteGitProvider, deps, ({ params, principal }) => {
+    if (!git.providers) throw fixed();
+    return git.providers.delete(params.name, actorOf(principal));
+  });
+  registerRoute(api, routes.setDefaultGitProvider, deps, ({ params, principal }) => {
+    if (!git.providers) throw fixed();
+    return git.providers.setDefault(params.name, actorOf(principal));
+  });
+  registerRoute(api, routes.testGitProvider, deps, async ({ params }) => {
+    if (!git.providers) throw fixed();
+    return { ...(await git.providers.check(params.name)), poll_minutes: pollMinutes() };
+  });
+
+  registerRoute(api, routes.getGitProvider, deps, async () => {
+    const provider = git.providers?.default() ?? git.git;
+    const status = await provider.check();
+    const caps = provider.capabilities;
+    const poll = pollMinutes();
     return {
-      kind: git.git.name,
+      kind: provider.name,
       ok: status.ok,
       url: status.url ?? null,
       owner: status.owner ?? null,
@@ -47,7 +91,7 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
         branch_protection: caps.branchProtection ?? false,
         merge: caps.merge ?? false,
         // The built-in provider sees pushes in its own hooks, Gitea sends webhooks; generic remotes are polled.
-        push_events: git.git.name === 'builtin' || git.git.name === 'gitea',
+        push_events: provider.name === 'builtin' || provider.name === 'gitea',
       },
       poll_minutes: poll,
     };
@@ -80,4 +124,32 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
       return { ok: false, branches: [], heads: 0, error: safe };
     }
   });
+}
+
+/** The one provider of a master without a registry, as a list entry. */
+function fixedEntry(git: GitProvider): GitProviderEntry {
+  const caps = git.capabilities;
+  const kind = git.name === 'builtin' || git.name === 'gitea' ? git.name : 'none';
+  const at = new Date(0).toISOString();
+  return {
+    name: git.name,
+    version: 1,
+    kind,
+    url: null,
+    owner: null,
+    token_secret: null,
+    is_default: true,
+    env: true,
+    projects: 0,
+    capabilities: {
+      repos: caps.repos,
+      scoped_tokens: caps.scopedTokens,
+      pull_requests: caps.pullRequests,
+      branch_protection: caps.branchProtection ?? false,
+      merge: caps.merge ?? false,
+      push_events: kind !== 'none',
+    },
+    created_at: at,
+    updated_at: at,
+  };
 }

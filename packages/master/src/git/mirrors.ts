@@ -26,6 +26,7 @@ import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import type { JobRunner, JobService } from '../jobs/index.js';
 import { parseCredential } from './remote-creds.js';
+import type { ProjectGit } from './providers.js';
 
 export const MIRROR_PUSH_JOB = 'mirror_push';
 /** The gate mirror pushes go through. */
@@ -94,6 +95,8 @@ function credentialArgs(creds: Creds): { args: string[]; env: Record<string, str
 export interface MirrorPushOptions {
   repos: Pick<Repositories, 'repos' | 'projects'>;
   git: Pick<GitProvider, 'gitCredential'>;
+  /** Providers per project (task 411); preferred over `git`. */
+  gitFor?: Pick<ProjectGit, 'forProject'>;
   vault?: { reveal(name: string): string };
   /** Cache of fetched sources (`<data>/mirror-cache`). */
   cacheDir: string;
@@ -118,7 +121,9 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
       if (!opts.vault) throw new Error('the secrets vault is not available');
       return parseCredential(opts.vault.reveal(name));
     };
-    const source: Creds = repo.credential ? reveal(repo.credential) : ((await opts.git.gitCredential?.()) ?? null);
+    const source: Creds = repo.credential
+      ? reveal(repo.credential)
+      : ((await (opts.gitFor?.forProject(repo.project_id) ?? opts.git).gitCredential?.()) ?? null);
     const target: Creds = mirror.credential ? reveal(mirror.credential) : null;
 
     await mkdir(opts.cacheDir, { recursive: true });

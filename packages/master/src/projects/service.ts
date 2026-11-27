@@ -11,6 +11,7 @@ import {
   type GitProvider,
   type RemoteRepo,
 } from '../git/index.js';
+import type { ProjectGit } from '../git/providers.js';
 import { slugify, uniqueSlug } from './slug.js';
 import { isProjectTemplate, PROJECT_TEMPLATES, templateFiles, type ProjectTemplate } from './template.js';
 
@@ -32,6 +33,8 @@ const TRANSITIONS: Record<ProjectAction, { from: readonly ProjectStatus[]; to: P
 export interface ProjectServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'projects' | 'repos'> };
   git: GitProvider;
+  /** Providers per project (decision 59, task 411); without it every project uses `git`. */
+  gitFor?: ProjectGit;
   events?: EventBus;
   /** Vault lookup for repo credentials (task 332). */
   secrets?: SecretLookup;
@@ -109,6 +112,11 @@ export class ProjectService {
       checkMirrorCredentials(r.mirrors, this.opts.secrets);
     }
     const { projects, repos } = this.opts.db.repos;
+    // The provider is chosen (and validated) before anything is reserved.
+    const provider = this.opts.gitFor?.forNewProject(input.git_provider) ?? {
+      name: input.git_provider ?? this.opts.git.name,
+      git: this.opts.git,
+    };
     if (input.key_prefix && projects.list().some((p) => p.key_prefix === input.key_prefix)) {
       throw HttpError.conflict(`key prefix ${input.key_prefix} is already used by another project`);
     }
@@ -121,6 +129,7 @@ export class ProjectService {
         name: input.name,
         ...(input.description !== undefined ? { description: input.description } : {}),
         ...(input.key_prefix ? { key_prefix: input.key_prefix } : {}),
+        git_provider: provider.name,
       });
       for (const r of planned) {
         const { provision: _provision, ...rest } = r;
@@ -129,7 +138,7 @@ export class ProjectService {
       return p;
     });
 
-    const git = this.opts.git;
+    const git = provider.git;
     const provisioned: string[] = [];
     const unprotected: string[] = [];
     let skipped = false;

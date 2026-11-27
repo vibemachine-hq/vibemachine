@@ -9,6 +9,7 @@
 import type { GitProvider, JsonObject, MergeBranchInput, MergeBranchResult, Repo, Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import type { ProjectGit } from '../git/providers.js';
 import type { PromptService } from '../prompts/index.js';
 import type { TaskService } from '../tasks/service.js';
 
@@ -44,6 +45,8 @@ export interface RepoMerge {
 export interface MergeServiceOptions {
   repos: Pick<Repositories, 'runs' | 'repos' | 'tasks' | 'projects'>;
   git: Pick<GitProvider, 'capabilities' | 'mergeBranch' | 'deleteMergedBranch'>;
+  /** Providers per project (task 411); preferred over `git`. */
+  gitFor?: Pick<ProjectGit, 'forProject'>;
   tasks: Pick<TaskService, 'create'>;
   prompts?: Pick<PromptService, 'list' | 'put'>;
   events?: EventBus;
@@ -78,7 +81,8 @@ export class MergeService {
   }
 
   private async merge(run: Run): Promise<RepoMerge[]> {
-    const { repos, git } = this.opts;
+    const { repos } = this.opts;
+    const git = this.opts.gitFor?.forProject(run.project_id) ?? this.opts.git;
     if (!MERGED_OUTCOMES.has(run.status)) return [];
     const mergeBranch = git.capabilities.merge ? git.mergeBranch?.bind(git) : undefined;
     const nodeMerge = this.opts.nodeMerge;

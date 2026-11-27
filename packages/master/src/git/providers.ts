@@ -1,0 +1,231 @@
+/**
+ * Git providers configured at runtime (decision 59, task 411). The extension registry holds the built-ins (`none`,
+ * `builtin` with a data dir, the env-configured `gitea`); the `git_providers` table lists them plus Gitea instances
+ * the owner adds, and marks one as the default for new projects. Every project records its provider at creation and
+ * keeps it when the default changes; services resolve the provider per project ({@link ProjectGit}).
+ */
+import type {
+  ExtensionRegistry,
+  GitProvider,
+  GitProviderCreate,
+  GitProviderEntry,
+  GitProviderPatch,
+} from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import type { GitProviderRow } from '../db/repositories/git-providers.js';
+import { checkVersion, HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+import type { SecretVault } from '../secrets/index.js';
+
+/** What services need: the provider of a project, and the one a new project gets. */
+export interface ProjectGit {
+  forProject(projectId: string): GitProvider;
+  forNewProject(name?: string): { name: string; git: GitProvider };
+}
+
+const BUILTIN_KINDS = ['none', 'builtin', 'gitea'] as const;
+
+export interface GitProviderServiceDeps {
+  repos: Pick<Repositories, 'gitProviders' | 'projects'>;
+  registry: ExtensionRegistry;
+  env: { gitProvider: string; giteaUrl: string | undefined; giteaOwner: string | undefined; giteaTokenSecret: string };
+  vault?: Pick<SecretVault, 'reveal'>;
+  events?: EventBus;
+  /** Builds an added Gitea instance (from `extensions.ts`: core names no implementation); none = unavailable. */
+  createGitea?: (cfg: { url: string; owner: string | null; tokenSecret: string | null }) => GitProvider;
+}
+
+export class GitProviderService implements ProjectGit {
+  private readonly added = new Map<string, { version: number; git: GitProvider }>();
+
+  constructor(private readonly deps: GitProviderServiceDeps) {}
+
+  private get repos() {
+    return this.deps.repos.gitProviders;
+  }
+
+  /**
+   * Rows for the registry's built-ins (the env Gitea follows its env vars), the default on a fresh install =
+   * `VIBEM_GIT_PROVIDER`, and projects from before (no provider recorded) pinned to the provider of then.
+   */
+  seed(): void {
+    const { env, registry } = this.deps;
+    // Plugins registered under their own name are seeded too (kind `plugin`), so VIBEM_GIT_PROVIDER can pick them.
+    for (const name of registry.names('git').filter((n) => !(BUILTIN_KINDS as readonly string[]).includes(n))) {
+      if (!this.repos.get(name)) this.repos.create({ name, kind: 'plugin', env: true });
+    }
+    for (const kind of BUILTIN_KINDS) {
+      if (!registry.has('git', kind)) continue;
+      const fromEnv =
+        kind === 'gitea'
+          ? { url: env.giteaUrl ?? null, owner: env.giteaOwner ?? null, token_secret: env.giteaTokenSecret }
+          : {};
+      const row = this.repos.get(kind);
+      if (!row) this.repos.create({ name: kind, kind, env: true, ...fromEnv });
+      else if (
+        kind === 'gitea' &&
+        (row.url !== fromEnv.url || row.owner !== fromEnv.owner || row.token_secret !== fromEnv.token_secret)
+      ) {
+        this.repos.update(kind, fromEnv);
+      }
+    }
+    const active = this.repos.get(env.gitProvider) ? env.gitProvider : 'none';
+    if (!this.repos.list().some((r) => r.is_default)) this.repos.setDefault(active);
+    this.repos.pinUnassignedProjects(active);
+  }
+
+  /** The provider instance of a row name; unknown or unavailable names → undefined. */
+  get(name: string): GitProvider | undefined {
+    const row = this.repos.get(name);
+    if (!row) return undefined;
+    if (row.env) return this.deps.registry.get('git', row.name);
+    const cached = this.added.get(name);
+    if (cached && cached.version === row.version) return cached.git;
+    const git = this.instance(row);
+    if (git) this.added.set(name, { version: row.version, git });
+    return git;
+  }
+
+  private instance(row: GitProviderRow): GitProvider | undefined {
+    return this.deps.createGitea?.({ url: row.url ?? '', owner: row.owner, tokenSecret: row.token_secret });
+  }
+
+  defaultName(): string {
+    return this.repos.list().find((r) => r.is_default)?.name ?? 'none';
+  }
+
+  default(): GitProvider {
+    return this.get(this.defaultName()) ?? this.deps.registry.require('git', 'none');
+  }
+
+  forProject(projectId: string): GitProvider {
+    const name = this.deps.repos.projects.get(projectId)?.git_provider;
+    return (name ? this.get(name) : undefined) ?? this.default();
+  }
+
+  forNewProject(name?: string): { name: string; git: GitProvider } {
+    const chosen = name ?? this.defaultName();
+    const git = this.get(chosen);
+    if (!git)
+      throw HttpError.badRequest(`unknown git provider ${chosen} (GET /git/providers)`, { field: 'git_provider' });
+    return { name: chosen, git };
+  }
+
+  private entry(row: GitProviderRow, usage: Map<string, number>): GitProviderEntry {
+    const caps = this.get(row.name)?.capabilities;
+    return {
+      name: row.name,
+      version: row.version,
+      kind: row.kind,
+      url: row.url,
+      owner: row.owner,
+      token_secret: row.token_secret,
+      is_default: row.is_default,
+      env: row.env,
+      projects: usage.get(row.name) ?? 0,
+      capabilities: {
+        repos: caps?.repos ?? false,
+        scoped_tokens: caps?.scopedTokens ?? false,
+        pull_requests: caps?.pullRequests ?? false,
+        branch_protection: caps?.branchProtection ?? false,
+        merge: caps?.merge ?? false,
+        push_events: row.kind === 'builtin' || row.kind === 'gitea',
+      },
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
+  }
+
+  list(): GitProviderEntry[] {
+    const usage = this.repos.usage();
+    return this.repos.list().map((r) => this.entry(r, usage));
+  }
+
+  private row(name: string): GitProviderRow {
+    const row = this.repos.get(name);
+    if (!row) throw HttpError.notFound(`git provider ${name} not found`);
+    return row;
+  }
+
+  create(body: GitProviderCreate, actor: string): GitProviderEntry {
+    if ((BUILTIN_KINDS as readonly string[]).includes(body.name) || this.repos.get(body.name)) {
+      throw HttpError.conflict(`git provider ${body.name} already exists`, { reason: 'exists' });
+    }
+    const row = this.repos.create({
+      name: body.name,
+      kind: body.kind,
+      url: body.url.replace(/\/+$/, ''),
+      owner: body.owner ?? null,
+      token_secret: body.token_secret,
+    });
+    this.publish('git_provider.created', row, actor, `git provider ${row.name} added (${row.url})`);
+    return this.entry(row, this.repos.usage());
+  }
+
+  patch(name: string, body: GitProviderPatch, ifMatch: number[] | undefined, actor: string): GitProviderEntry {
+    const row = this.row(name);
+    if (row.env) {
+      throw HttpError.conflict(`${name} is configured by the master's environment (VIBEM_GIT_PROVIDER, VIBEM_GITEA_*)`);
+    }
+    checkVersion(row, ifMatch);
+    const updated = this.repos.update(name, {
+      ...(body.url !== undefined ? { url: body.url.replace(/\/+$/, '') } : {}),
+      ...(body.owner !== undefined ? { owner: body.owner } : {}),
+      ...(body.token_secret !== undefined ? { token_secret: body.token_secret } : {}),
+    })!;
+    this.publish('git_provider.updated', updated, actor, `git provider ${name} changed`);
+    return this.entry(updated, this.repos.usage());
+  }
+
+  delete(name: string, actor: string): { ok: true } {
+    const row = this.row(name);
+    if (row.env) throw HttpError.conflict(`${name} is a built-in or env-configured provider and cannot be removed`);
+    if (row.is_default) throw HttpError.conflict(`${name} is the default provider: make another one the default first`);
+    const used = this.repos.usage().get(name) ?? 0;
+    if (used > 0) throw HttpError.conflict(`${used} project${used === 1 ? '' : 's'} use ${name}`, { projects: used });
+    this.repos.delete(name);
+    this.added.delete(name);
+    this.publish('git_provider.deleted', row, actor, `git provider ${name} removed`);
+    return { ok: true };
+  }
+
+  setDefault(name: string, actor: string): GitProviderEntry {
+    this.row(name);
+    if (!this.get(name)) throw HttpError.conflict(`git provider ${name} is not available on this master`);
+    const row = this.repos.setDefault(name)!;
+    this.publish('git_provider.default', row, actor, `git provider ${name} is the default for new projects`);
+    return this.entry(row, this.repos.usage());
+  }
+
+  /** The provider's status now (`GitProviderInfo` without the poll interval, which the route adds). */
+  async check(name: string) {
+    const row = this.row(name);
+    const git = this.get(name);
+    if (!git) throw HttpError.conflict(`git provider ${name} is not available on this master`);
+    const status = await git.check();
+    const entry = this.entry(row, new Map());
+    return {
+      kind: row.kind,
+      ok: status.ok,
+      url: status.url ?? row.url,
+      owner: status.owner ?? row.owner,
+      version: status.version ?? null,
+      error: status.error ?? null,
+      capabilities: entry.capabilities,
+    };
+  }
+
+  private publish(type: string, row: GitProviderRow, actor: string, summary: string): void {
+    this.deps.events?.publish({
+      type,
+      actor,
+      summary,
+      data: { name: row.name, kind: row.kind, url: row.url, version: row.version },
+    });
+  }
+}
+
+/** A single fixed provider (tests and embedders that pass their own `git` to `buildApp`). */
+export function fixedProjectGit(git: GitProvider): ProjectGit {
+  return { forProject: () => git, forNewProject: () => ({ name: git.name, git }) };
+}

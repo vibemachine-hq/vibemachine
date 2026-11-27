@@ -235,6 +235,65 @@ export const GitProviderInfo = named(
 );
 export type GitProviderInfo = z.infer<typeof GitProviderInfo>;
 
+/**
+ * Kinds of git providers (decision 59): the master's own hosting, Gitea instances, none (generic remotes only), and
+ * providers registered by a plugin.
+ */
+export const GIT_PROVIDER_KINDS = ['builtin', 'gitea', 'none', 'plugin'] as const;
+
+/**
+ * A configured git provider (decision 59, task 411): several at once, one default for new projects; each project keeps
+ * the provider it was created with. `env`: seeded from `VIBEM_GIT_PROVIDER`/`VIBEM_GITEA_*` (changed there, not here).
+ */
+export const GitProviderEntry = named(
+  'GitProviderEntry',
+  z.object({
+    name: z.string(),
+    version: z.int(),
+    kind: z.enum(GIT_PROVIDER_KINDS),
+    url: z.string().nullable(),
+    owner: z.string().nullable(),
+    /** Vault secret with the admin token (Gitea). */
+    token_secret: z.string().nullable(),
+    is_default: z.boolean(),
+    env: z.boolean(),
+    /** Projects hosted with it. */
+    projects: z.int().min(0),
+    capabilities: GitProviderInfo.shape.capabilities,
+    created_at: z.string(),
+    updated_at: z.string(),
+  }),
+);
+export type GitProviderEntry = z.infer<typeof GitProviderEntry>;
+
+const ProviderName = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{0,39}$/, 'expected a provider name such as gitea-home (a-z, 0-9, -)');
+
+export const GitProviderCreate = named(
+  'GitProviderCreate',
+  z.object({
+    name: ProviderName,
+    /** Only Gitea instances are added at runtime; `builtin` and `none` always exist. */
+    kind: z.literal('gitea'),
+    url: z.url().max(500),
+    /** Organisation/user that owns project repos (default: the token's user). */
+    owner: z.string().max(100).nullable().optional(),
+    token_secret: SecretRef,
+  }),
+);
+export type GitProviderCreate = z.infer<typeof GitProviderCreate>;
+
+export const GitProviderPatch = named(
+  'GitProviderPatch',
+  z.object({
+    url: z.url().max(500).optional(),
+    owner: z.string().max(100).nullable().optional(),
+    token_secret: SecretRef.optional(),
+  }),
+);
+export type GitProviderPatch = z.infer<typeof GitProviderPatch>;
+
 /** `POST /git/test`: can the master reach this remote (with this vault credential)? */
 export const GitRemoteTest = z.object({
   remote: RepoRemote,

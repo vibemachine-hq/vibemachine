@@ -1,0 +1,189 @@
+// Git providers at runtime (decision 59, task 411): seeding from env, several providers, one default for new projects,
+// each project keeps its provider, explicit choice at creation, owner-only management.
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ExtensionRegistry, NoGitProvider, type GitProvider, type GitProviderEntry } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/fake.js';
+import { GitProviderService } from '../src/git/providers.js';
+import { ProjectService } from '../src/projects/service.js';
+import { memoryDb } from './db.js';
+
+class NamedFake extends FakeGitProvider {
+  constructor(override readonly name: string) {
+    super();
+  }
+}
+
+const ENV = {
+  gitProvider: 'builtin',
+  giteaUrl: undefined,
+  giteaOwner: undefined,
+  giteaTokenSecret: 'GITEA_ADMIN_TOKEN',
+};
+
+describe('GitProviderService (task 411)', () => {
+  let db: MasterDatabase;
+  let builtin: NamedFake;
+  let added: Map<string, NamedFake>;
+  let providers: GitProviderService;
+  const setup = (env = ENV) => {
+    const registry = new ExtensionRegistry();
+    registry.registerBuiltin('git', new NoGitProvider());
+    registry.registerBuiltin('git', builtin);
+    providers = new GitProviderService({
+      repos: db.repos,
+      registry,
+      env,
+      createGitea: (cfg) => {
+        const git = new NamedFake('gitea');
+        added.set(cfg.url, git);
+        return git;
+      },
+    });
+    providers.seed();
+  };
+  beforeEach(() => {
+    db = memoryDb();
+    builtin = new NamedFake('builtin');
+    added = new Map();
+  });
+  afterEach(() => db.close());
+
+  it('a fresh install seeds the env providers; VIBEM_GIT_PROVIDER is the default; old projects are pinned', () => {
+    const old = db.repos.projects.create({ slug: 'old', name: 'Old' });
+    setup();
+    expect(providers.list().map((p) => [p.name, p.kind, p.is_default, p.env])).toEqual([
+      ['none', 'none', false, true],
+      ['builtin', 'builtin', true, true],
+    ]);
+    expect(db.repos.projects.get(old.id)?.git_provider).toBe('builtin');
+    // A restart with another env keeps the stored default (the env only seeds it).
+    setup({ ...ENV, gitProvider: 'none' });
+    expect(providers.defaultName()).toBe('builtin');
+  });
+
+  it('a Gitea added and made default hosts new projects; older ones keep builtin; an explicit choice wins', async () => {
+    setup();
+    const projects = new ProjectService({ db, git: builtin, gitFor: providers });
+    const before = await projects.create({ name: 'Before' }, 'owner');
+    expect(before.git_provider).toBe('builtin');
+    expect(builtin.calls).toContain('createRepo:before-workspace');
+
+    providers.create(
+      { name: 'gitea-home', kind: 'gitea', url: 'http://gitea.lan:3000/', token_secret: 'GITEA_HOME_TOKEN' },
+      'owner',
+    );
+    expect(providers.list().find((p) => p.name === 'gitea-home')).toMatchObject({
+      url: 'http://gitea.lan:3000',
+      is_default: false,
+      projects: 0,
+    });
+    providers.setDefault('gitea-home', 'owner');
+    const after = await projects.create({ name: 'After' }, 'owner');
+    expect(after.git_provider).toBe('gitea-home');
+    const gitea = added.get('http://gitea.lan:3000')!;
+    expect(gitea.calls).toContain('createRepo:after-workspace');
+    expect(providers.forProject(before.id)).toBe(builtin);
+    expect(providers.forProject(after.id)).toBe(gitea);
+
+    const explicit = await projects.create({ name: 'Explicit', git_provider: 'builtin' }, 'owner');
+    expect(explicit.git_provider).toBe('builtin');
+    await expect(projects.create({ name: 'Nope', git_provider: 'missing' }, 'owner')).rejects.toThrow(
+      /unknown git provider missing/,
+    );
+    expect(db.repos.projects.list().map((p) => p.slug)).not.toContain('nope');
+  });
+
+  it('guards: env providers are not edited or removed; the default and used providers are not removed', async () => {
+    setup();
+    const projects = new ProjectService({ db, git: builtin, gitFor: providers });
+    expect(() => providers.patch('builtin', { url: 'http://x' }, undefined, 'owner')).toThrow(/environment/);
+    expect(() => providers.delete('builtin', 'owner')).toThrow(/cannot be removed/);
+    providers.create({ name: 'g2', kind: 'gitea', url: 'http://g2', token_secret: 'T' }, 'owner');
+    expect(() => providers.create({ name: 'g2', kind: 'gitea', url: 'http://g2', token_secret: 'T' }, 'o')).toThrow(
+      /already exists/,
+    );
+    expect(() => providers.create({ name: 'gitea', kind: 'gitea', url: 'http://g', token_secret: 'T' }, 'o')).toThrow(
+      /already exists/,
+    );
+    providers.setDefault('g2', 'owner');
+    expect(() => providers.delete('g2', 'owner')).toThrow(/default provider/);
+    await projects.create({ name: 'On g2' }, 'owner');
+    providers.setDefault('builtin', 'owner');
+    expect(() => providers.delete('g2', 'owner')).toThrow(/1 project use g2/);
+    const first = providers.forProject(db.repos.projects.getBySlug('on-g2')!.id);
+    // Version 2 after becoming the default once.
+    const patched = providers.patch('g2', { owner: 'team' }, [2], 'owner');
+    expect(patched).toMatchObject({ owner: 'team', version: 3 });
+    // A changed row gets a fresh instance.
+    expect(providers.forProject(db.repos.projects.getBySlug('on-g2')!.id)).not.toBe(first);
+  });
+});
+
+describe('git providers API (task 411)', () => {
+  let db: MasterDatabase;
+  let app: FastifyInstance;
+  let dir: string;
+  const tok: Record<string, string> = {};
+  beforeEach(async () => {
+    db = memoryDb();
+    dir = await mkdtemp(join(tmpdir(), 'vibem-gitprov-'));
+    const tokens = new TokenService({ repos: db.repos });
+    tok.owner = tokens.create({ scope: 'owner' }).secret;
+    tok.ctl = tokens.create({ scope: 'controller:global' }).secret;
+    const registry = new ExtensionRegistry();
+    registry.registerBuiltin('git', new NamedFake('builtin') as GitProvider);
+    app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_DATA_DIR: dir, VIBEM_GIT_PROVIDER: 'builtin' }),
+      logger: pino({ level: 'silent' }),
+      db,
+      tokens,
+      extensions: registry,
+    });
+    await app.ready();
+  });
+  afterEach(async () => {
+    await app.close();
+    db.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const api = (method: string, url: string, who: string, payload?: unknown) =>
+    app.inject({
+      method: method as never,
+      url: `/api/v1${url}`,
+      headers: { authorization: `Bearer ${tok[who]}` },
+      ...(payload !== undefined ? { payload: payload as never } : {}),
+    });
+
+  it('owner adds a Gitea and makes it the default; controllers read but cannot manage or pick providers', async () => {
+    const list = (await api('GET', '/git/providers', 'ctl')).json().items as GitProviderEntry[];
+    expect(list.map((p) => p.name)).toEqual(['none', 'builtin']);
+    expect(list.find((p) => p.is_default)?.name).toBe('builtin');
+    const body = { name: 'gitea-home', kind: 'gitea', url: 'http://gitea.lan:3000', token_secret: 'GITEA_HOME_TOKEN' };
+    expect((await api('POST', '/git/providers', 'ctl', body)).statusCode).toBe(403);
+    const added = await api('POST', '/git/providers', 'owner', body);
+    expect(added.statusCode, added.body).toBe(201);
+    expect((await api('POST', '/git/providers/gitea-home/default', 'ctl')).statusCode).toBe(403);
+    const def = await api('POST', '/git/providers/gitea-home/default', 'owner');
+    expect(def.json()).toMatchObject({ name: 'gitea-home', is_default: true });
+    expect((await api('GET', '/git/provider', 'owner')).json().kind).toBe('gitea');
+    // A controller creating a project cannot choose the provider.
+    expect((await api('POST', '/projects', 'ctl', { name: 'X', git_provider: 'builtin' })).statusCode).toBe(403);
+    // The owner can: the project records it.
+    const p = await api('POST', '/projects', 'owner', { name: 'Shop', git_provider: 'builtin' });
+    expect(p.statusCode, p.body).toBe(201);
+    expect(p.json().git_provider).toBe('builtin');
+    expect((await api('DELETE', '/git/providers/gitea-home', 'owner')).statusCode).toBe(409); // the default
+    await api('POST', '/git/providers/builtin/default', 'owner');
+    expect((await api('DELETE', '/git/providers/gitea-home', 'owner')).statusCode).toBe(200);
+    expect((await api('DELETE', '/git/providers/builtin', 'owner')).statusCode).toBe(409);
+  });
+});

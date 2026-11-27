@@ -17,6 +17,8 @@ export interface ProjectInput {
   definition_of_done?: string;
   /** Explicit task key prefix; derived from the slug when omitted (see `deriveKeyPrefix`). */
   key_prefix?: string;
+  /** Git provider name (task 411). */
+  git_provider?: string | null;
 }
 
 /** The slug and key prefix are immutable. */
@@ -77,6 +79,7 @@ export function projectRepository({ db, newId, now, history }: RepoContext) {
             created_at: now(),
             config_overrides: input.config_overrides ?? {},
             definition_of_done: input.definition_of_done ?? '',
+            git_provider: input.git_provider ?? null,
           })
           .returning()
           .get();

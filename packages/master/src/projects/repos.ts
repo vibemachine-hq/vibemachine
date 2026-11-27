@@ -7,6 +7,7 @@ import type { Project, Repo, RepoCreate, RepoPatch } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
+import type { ProjectGit } from '../git/providers.js';
 import { createProjectRemote, protectRepoBranches, RESERVED_REPO_SUFFIX, type GitProvider } from '../git/index.js';
 import {
   checkMirrorCredentials,
@@ -20,6 +21,8 @@ import {
 export interface RepoServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'projects' | 'repos'> };
   git: GitProvider;
+  /** Providers per project (decision 59, task 411); without it every project uses `git`. */
+  gitFor?: ProjectGit;
   events?: EventBus;
   /** Background failures (branch protection after a branch change, task 287). */
   log?: (msg: string) => void;
@@ -31,6 +34,11 @@ type RepoCreateInput = Omit<RepoCreate, 'role'> & { role?: RepoCreate['role'] };
 
 export class RepoService {
   constructor(private readonly opts: RepoServiceOptions) {}
+
+  /** The provider hosting a project's repos (task 411). */
+  private git(projectId: string): GitProvider {
+    return this.opts.gitFor?.forProject(projectId) ?? this.opts.git;
+  }
 
   private get repos() {
     return this.opts.db.repos.repos;
@@ -68,7 +76,7 @@ export class RepoService {
     }
     checkRepoCredential(input.credential, input.remote, this.opts.secrets);
     checkMirrorCredentials(input.mirrors, this.opts.secrets);
-    const git = this.opts.git;
+    const git = this.git(project.id);
     const provision = !input.remote && git.capabilities.repos;
     // Row first (name/path reserved), then the provider; a provider failure removes the row again.
     const repo = this.repos.create({ ...stripUndefined({ ...input, role, path }), project_id: project.id });
@@ -139,7 +147,7 @@ export class RepoService {
     });
     // New branches (or a new hosted remote) get the protection too (task 287), in the background.
     if (fields.some((f) => f === 'default_branch' || f === 'merge_to' || f === 'remote')) {
-      void protectRepoBranches(this.opts.git, result).catch((err: unknown) =>
+      void protectRepoBranches(this.git(result.project_id), result).catch((err: unknown) =>
         this.opts.log?.(`branch protection of ${result.name} failed: ${(err as Error).message}`),
       );
     }

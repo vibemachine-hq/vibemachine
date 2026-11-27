@@ -31,6 +31,10 @@ export function registerProjectRoutes(api: FastifyInstance, deps: RegisterDeps, 
           throw new HttpError(403, 'forbidden', 'only the owner binds a vault secret as repo credential');
         if (r.mirrors !== undefined) throw new HttpError(403, 'forbidden', 'only the owner changes mirror remotes');
       }
+      // Git providers are owner-only (decision 59): others get the default.
+      if (body.git_provider !== undefined) {
+        throw new HttpError(403, 'forbidden', 'only the owner picks the git provider of a project');
+      }
     }
     return service.create(body, actorOf(principal));
   });

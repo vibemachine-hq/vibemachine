@@ -37,3 +37,17 @@ export function registerMasterBuiltins({ env, vault, registry = new ExtensionReg
 export function selectGitProvider(registry: ExtensionRegistry, env: Pick<MasterEnv, 'gitProvider'>): GitProvider {
   return registry.require('git', env.gitProvider);
 }
+
+/** Builds a Gitea instance the owner added at runtime (decision 59, task 411); its token is read from the vault. */
+export function giteaFactory(vault: Pick<SecretVault, 'reveal'> | undefined) {
+  return (cfg: { url: string; owner: string | null; tokenSecret: string | null }): GitProvider =>
+    createGitProvider(
+      {
+        gitProvider: 'gitea',
+        giteaUrl: cfg.url,
+        giteaOwner: cfg.owner ?? undefined,
+        giteaTokenSecret: cfg.tokenSecret ?? '',
+      },
+      vault,
+    );
+}
