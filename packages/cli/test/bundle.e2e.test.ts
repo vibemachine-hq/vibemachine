@@ -1,5 +1,6 @@
 // Task 227: the bundled CLI (dist/bundle) behaves like the sources — built into a temp dir, run as a child process
 // against a real test master. Start-up time is measured by `bench.mjs`, not asserted here (the Pi's load varies).
+import { VERSION } from '@vibem/shared';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -53,7 +54,7 @@ describe('bundled vibem CLI (task 227)', () => {
   });
 
   it('runs commands against a master: version, project new/ls, task add/ls, errors and exit codes', async () => {
-    expect((await vibem(['--version'])).out.trim()).toBe('0.0.0');
+    expect((await vibem(['--version'])).out.trim()).toBe(VERSION);
     const created = await vibem(['project', 'new', 'Bundle Demo', '--json']);
     expect(created.code, created.err).toBe(0);
     const slug = (JSON.parse(created.out) as { slug: string }).slug;

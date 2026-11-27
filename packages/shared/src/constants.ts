@@ -1,7 +1,10 @@
 export const PRODUCT_NAME = 'VibeMachine';
 export const CLI_NAME = 'vibem';
-/** Version of the VibeMachine packages (kept in sync across the monorepo). */
-export const VERSION = '0.0.0';
+/**
+ * Version of the VibeMachine packages: the root `package.json` version, kept in sync across the monorepo (checked by
+ * `build-info.test.ts`; 0.<milestone>.x until 1.0, task 371).
+ */
+export const VERSION = '0.4.0';
 /** Master ⇄ node protocol version (SPEC §3.3). 2: `run.event` / `run.ack` (task 39). 3: `inventory` (task 180). 4: `docker.action` / `docker.result` (task 233). 5: `secrets.request` / `secrets.result`, `accounts.wipe` / `command.result` (task 214), `tunnel.*` (task 158). 6: `disk.gc` (task 132), `mcp.check` (task 137), `run.monitor` (task 183). 7: `run.start` / `run.stop` / `run.status` / `run.exit` (task 268). 8: `tools.list` / `tools.update` / `tools.rollback` (task 211), `account.login` / `account.login_done` (task 281). 9: `mcp.install`, `mcp.check.server.install`, `run.start.mcp_installs` (task 257). 10: `inventory.request` (task 262), `logs.open` (task 258). 11: `packages.converge` / `packages.list` / `packages.gc` (task 297). 12: `run.control`, `run.stop.kill` (task 184), `run.steer` (task 316). 13: `files` (task 167). 14: `git.merge` (task 333). 15: `browser.open` / `browser.close` / `browser.list`, `tunnel.open.run_id` = `browser-<id>` (task 165). 16: `run.start.interactive`, `run.input`, `run.exit.outcome` `idle` (task 359). */
 export const PROTOCOL_VERSION = 16;
 /** Default HTTP port of the master during development (CLAUDE.md rule 2). */

@@ -8,6 +8,11 @@ x-vibem-image: &vibem-image
   build:
     context: .
     dockerfile: images/vibemachine/Dockerfile
+    # Build stamp (task 371); scripts/deploy-dev.sh and compose-smoke.sh export them from git.
+    args:
+      VIBEM_BUILD_COMMIT: ${VIBEM_BUILD_COMMIT:-}
+      VIBEM_BUILD_DIRTY: ${VIBEM_BUILD_DIRTY:-}
+      VIBEM_BUILD_TIME: ${VIBEM_BUILD_TIME:-}
   init: false # tini is the entrypoint
   restart: unless-stopped
 
@@ -17,6 +22,8 @@ services:
     profiles: [master]
     environment:
       VIBEM_ROLE: ${VIBEM_ROLE:-master+node}
+      # Shown on Settings › About and by /version (task 371).
+      VIBEM_IMAGE: vibemachine:${VIBEM_TAG:-dev}
       # Name of the master's own node (master+node; the container host name is random).
       VIBEM_NODE_NAME: ${VIBEM_NODE_NAME:-master}
       VIBEM_LOG_LEVEL: ${VIBEM_LOG_LEVEL:-info}

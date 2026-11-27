@@ -1,6 +1,7 @@
 {
   "name": "vibemachine",
   "private": true,
+  "version": "0.4.0",
   "type": "module",
   "packageManager": "pnpm@12.23.0",
   "engines": {

@@ -1,6 +1,6 @@
 {
   "name": "@vibem/master",
-  "version": "0.0.0",
+  "version": "0.4.0",
   "private": true,
   "description": "VibeMachine master: API, scheduler, inbox, DB",
   "type": "module",
@@ -16,7 +16,7 @@
     "drizzle"
   ],
   "scripts": {
-    "build": "tsc -b",
+    "build": "tsc -b && node ../../scripts/build-info.mjs dist/build-info.json",
     "start": "node dist/main.js",
     "db:generate": "drizzle-kit generate",
     "db:check": "drizzle-kit check"

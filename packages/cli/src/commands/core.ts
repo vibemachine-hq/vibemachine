@@ -28,6 +28,16 @@ export const coreCommands: Command[] = [
       ctx.print({ api: ctx.settings.api, health, version, auth: me }, () => [
         line(ctx.settings.api, health.status, `role ${health.role}`, `up ${health.uptime_s}s`),
         line(`master ${version.version}`, `protocol ${version.protocol}`, `api ${version.api}`, `cli ${VERSION}`),
+        // Build stamp (task 371): absent when the master runs from sources.
+        ...(version.commit
+          ? [
+              line(
+                `commit ${version.commit.slice(0, 12)}${version.dirty ? ' (dirty)' : ''}`,
+                version.built_at ? `built ${version.built_at}` : '',
+                version.image ? `image ${version.image}` : '',
+              ),
+            ]
+          : []),
         describeAuth(me),
       ]);
     },

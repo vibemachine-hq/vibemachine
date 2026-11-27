@@ -364,7 +364,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | GET/POST/PATCH/DELETE | /schedules | O C | `vibem schedule …` |
 | POST | /backup | O | `vibem backup` |
 | GET | /search `?q&types=task,inbox,memory&project&limit` (≤ 100, default 20) → `{items: SearchHit[]}` | O C | `vibem search "<q>" [--type task,inbox] [--project P] [-n N]` |
-| GET | /health · /version (`{version, protocol, api}`) | any | `vibem status` |
+| GET | /health · /version (`{version, protocol, api, commit, dirty, built_at, image, uptime_s}` — `version` is the root `package.json` version (0.<milestone>.x); commit/dirty/built_at come from the build stamp `dist/build-info.json` written by `scripts/build-info.mjs` at `pnpm build` (image builds: build args `VIBEM_BUILD_COMMIT/DIRTY/TIME`, set by `deploy-dev.sh`/`compose-smoke.sh`), null when the master runs from sources; `image` = `VIBEM_IMAGE` (compose sets the tag); task 371) | any | `vibem status` (adds a commit/build/image line) · UI: Settings › About |
 | GET | /openapi.json (OpenAPI 3.1 of this API) | any | — |
 | GET | /history?entity=task\|project\|milestone\|config&id= (versions newest first: `{seq, entity, entity_id, project_id, version, op, data, actor, event_seq, at}`) | O C | `vibem history <entity> <id>` |
 | GET | /history/diff?entity&id&from&to → `{from, to, changes:[{field, from, to}]}` | O C | `vibem history diff <entity> <id> <from> <to>` |

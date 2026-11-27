@@ -7,6 +7,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Info,
   LogOut,
   Moon,
   ShieldAlert,
@@ -151,6 +152,7 @@ function Sidebar({
         ))}
       </ul>
       <div className={`flex shrink-0 flex-col gap-0.5 border-t border-bd py-2 ${rail ? 'px-2' : 'px-2.5'}`}>
+        <AboutLink rail={rail} />
         <ThemeButton rail={rail} />
         <SignOutButton rail={rail} />
         <button
@@ -218,6 +220,33 @@ function NavEntry({
         </span>
       ) : null}
     </NavLink>
+  );
+}
+
+/** Footer link to Settings › About with the running version (task 371). */
+function AboutLink({ rail }: { rail: boolean }) {
+  const v = useQuery({
+    queryKey: ['system', 'version'],
+    queryFn: () => api.ops.getVersion({}) as Promise<{ version: string }>,
+    staleTime: 60_000,
+  });
+  const label = `About VibeMachine${v.data ? ` ${v.data.version}` : ''}`;
+  return (
+    <Link
+      to="/settings?section=about"
+      className={navClass(false, rail)}
+      aria-label={rail ? label : undefined}
+      title={rail ? label : undefined}
+    >
+      <Info size={NAV_ICON} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+      {!rail && (
+        <span className="flex min-w-0 flex-1 items-baseline gap-2">
+          <span>About</span>
+          {/* Fixed slot: the version arriving later never moves anything (task 369). */}
+          <span className="truncate font-mono text-[11px] text-tx3">{v.data?.version ?? ''}</span>
+        </span>
+      )}
+    </Link>
   );
 }
 

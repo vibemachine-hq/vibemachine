@@ -9,6 +9,8 @@ import { MCP_KEY, mcpChecksKey } from '../mcp/model.js';
 import { GIT_PROVIDER_KEY, KNOWN_HOSTS_KEY } from './GitSettings.js';
 import { GLOBAL_CONFIG_KEY, GlobalSettings, SECRETS_KEY, TOKENS_KEY } from './GlobalSettings.js';
 import { AUTH_SESSIONS_KEY, deviceOf, passwordStrength } from './SecuritySettings.js';
+import { buildTime, uptime, VERSION_KEY } from './AboutSettings.js';
+import { NODES_KEYS } from '../NodesPage.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();
@@ -64,6 +66,27 @@ function render(path: string) {
   c.setQueryData(TOKENS_KEY, tokens);
   c.setQueryData(PROJECTS_KEY, [{ id: P, slug: 'shop', name: 'Shop' } as Project]);
   c.setQueryData(['config', 'danger'], { active: [], warning: 'Dangerous: careful.' });
+  c.setQueryData(VERSION_KEY, {
+    version: '0.4.0',
+    protocol: 16,
+    api: 'v1',
+    commit: '0123456789abcdef0123456789abcdef01234567',
+    dirty: true,
+    built_at: '2026-11-27T09:12:00.000Z',
+    image: 'vibemachine:deploy-0123456789ab',
+    uptime_s: 3 * 86_400 + 4 * 3600,
+  });
+  c.setQueryData(NODES_KEYS.list, [
+    {
+      id: 'N1',
+      name: 'pi5-master',
+      arch: 'arm64',
+      status: 'ready',
+      vibem_version: '0.4.0',
+      last_heartbeat: { at: now },
+    },
+    { id: 'N2', name: 'x86-box', arch: 'amd64', status: 'ready', vibem_version: '0.3.9', last_heartbeat: null },
+  ]);
   c.setQueryData(AUTH_SESSIONS_KEY, [
     {
       id: 'S1',
@@ -238,6 +261,20 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('aria-label="Sign out Chrome · Android (10.0.0.9)"');
     expect(html).toContain('Sign out all others');
     expect(render('/settings?section=danger')).toContain('Change password');
+  });
+
+  it('about: version, commit with dirty flag, build time, image, uptime, node versions (task 371)', () => {
+    const html = render('/settings?section=about');
+    expect(html).toContain('0.4.0');
+    expect(html).toContain('0123456789ab · uncommitted changes');
+    expect(html).toContain('2026-11-27 09:12 UTC');
+    expect(html).toContain('vibemachine:deploy-0123456789ab');
+    expect(html).toContain('3 d 4 h');
+    expect(html).toContain('x86-box');
+    expect(html).toContain('differs from master');
+    expect(html).toContain('Copy diagnostics');
+    expect(uptime(45)).toBe('45 s');
+    expect(buildTime(null)).toMatch(/not stamped/);
   });
 
   it('password strength hint and device names', () => {

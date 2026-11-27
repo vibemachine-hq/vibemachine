@@ -2,7 +2,6 @@ import {
   API_PREFIX,
   ARTIFACT_MAX_BYTES,
   PROTOCOL_VERSION,
-  VERSION,
   buildOpenApi,
   resolveConfig,
   type ConfigOverrides,
@@ -18,6 +17,7 @@ import {
 } from '@vibem/shared';
 import { join } from 'node:path';
 import websocket from '@fastify/websocket';
+import { loadBuildInfo } from './build-info.js';
 import Fastify, {
   LogController,
   type FastifyBaseLogger,
@@ -1143,10 +1143,16 @@ export async function buildApp({
         role: env.role,
         uptime_s: Math.floor((now() - startedAt) / 1000),
       }));
+      const build = loadBuildInfo();
       api.get('/version', async (): Promise<VersionInfo> => ({
-        version: VERSION,
+        version: build.version,
         protocol: PROTOCOL_VERSION,
         api: API_VERSION,
+        commit: build.commit,
+        dirty: build.dirty,
+        built_at: build.built_at,
+        image: build.image,
+        uptime_s: Math.floor((now() - startedAt) / 1000),
       }));
       // Prometheus scrape target (SPEC §17.9): owner (incl. trusted network) or a global controller token.
       api.get('/metrics', async (request, reply) => {

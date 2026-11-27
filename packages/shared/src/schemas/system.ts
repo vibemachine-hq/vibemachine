@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ROLES } from '../constants.js';
+import { Timestamp } from './common.js';
 import { named } from './registry.js';
 
 export const Health = named(
@@ -19,6 +20,15 @@ export const VersionInfo = named(
     /** Master ⇄ node protocol version. */
     protocol: z.int(),
     api: z.string(),
+    /** Build stamp of the master (task 371); null when it runs from sources. */
+    commit: z.string().nullable(),
+    /** The build had uncommitted changes. */
+    dirty: z.boolean().nullable(),
+    built_at: Timestamp.nullable(),
+    /** Image the master runs from (`VIBEM_IMAGE`, e.g. `vibemachine:deploy-<sha>`). */
+    image: z.string().nullable(),
+    /** Seconds since the master started. */
+    uptime_s: z.int().min(0),
   }),
 );
 export type VersionInfo = z.infer<typeof VersionInfo>;

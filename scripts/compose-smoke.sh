@@ -42,6 +42,8 @@ if [[ $run_check == 1 ]]; then
   ln -s mock "$node_dir/tools/claude/current"
 fi
 
+export VIBEM_BUILD_COMMIT="$(git rev-parse HEAD)"
+export VIBEM_BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
 "${compose[@]}" build master
 compose_host_chown_data "${compose[@]}"
 "${compose[@]}" up -d master
@@ -73,6 +75,10 @@ for _ in $(seq 20); do
   sleep 1
 done
 [[ $connected == yes ]] || { echo "local node did not connect" >&2; exit 1; }
+# Build stamp (task 371): /version names the commit the image was built from.
+version=$(curl -sf "http://127.0.0.1:${port}/api/v1/version")
+echo "version: ${version}"
+grep -q "\"commit\":\"${VIBEM_BUILD_COMMIT}\"" <<<"$version" || { echo "version has no build stamp" >&2; exit 1; }
 echo "local node: connected"
 # The in-process node prepares workspaces with git inside the image (task 205).
 git_version=$("${compose[@]}" exec -T master git --version)

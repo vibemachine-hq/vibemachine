@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION } from '@vibem/shared';
+import { PROTOCOL_VERSION, VERSION } from '@vibem/shared';
 import { Writable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -34,7 +34,8 @@ describe('master app', () => {
   it('answers /api/v1/version', async () => {
     const res = await (await make()).inject({ method: 'GET', url: '/api/v1/version' });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ version: '0.0.0', protocol: PROTOCOL_VERSION, api: 'v1' });
+    expect(res.json()).toMatchObject({ version: VERSION, protocol: PROTOCOL_VERSION, api: 'v1', commit: null, image: null });
+    expect(res.json().uptime_s).toBeGreaterThanOrEqual(0);
   });
 
   it('sends browser security headers on every response, errors included (task 241)', async () => {

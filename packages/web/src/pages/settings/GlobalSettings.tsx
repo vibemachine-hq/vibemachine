@@ -18,6 +18,7 @@ import { ago, fullTime } from '../../ui/format.js';
 import { useProjects } from '../../ui/projects.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
+import { AboutSettings } from './AboutSettings.js';
 import { GitSettings } from './GitSettings.js';
 import { SecuritySettings } from './SecuritySettings.js';
 import { McpSettings } from '../mcp/McpSettings.js';
@@ -40,6 +41,7 @@ const NAV: { key: SectionKey; label: string }[] = [
   { key: 'packages', label: 'Packages' },
   { key: 'secrets', label: 'Secrets' },
   { key: 'tokens', label: 'API tokens' },
+  { key: 'about', label: 'About' },
 ];
 /** Old links: the Danger zone now lives in Security. */
 const ALIASES: Record<string, SectionKey> = { danger: 'account' };
@@ -123,6 +125,8 @@ export function GlobalSettings() {
           <Secrets />
         ) : section === 'tokens' ? (
           <Tokens />
+        ) : section === 'about' ? (
+          <AboutSettings />
         ) : (
           <SecuritySettings doc={doc.data} />
         )}

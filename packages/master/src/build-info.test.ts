@@ -1,0 +1,84 @@
+// Build stamp (task 371): one version across the monorepo, the stamp script, and /version reading it.
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { VERSION } from '@vibem/shared';
+import { describe, expect, it } from 'vitest';
+import { loadBuildInfo } from './build-info.js';
+
+const root = join(import.meta.dirname, '../../..');
+const version = (file: string) => (JSON.parse(readFileSync(join(root, file), 'utf8')) as { version?: string }).version;
+
+describe('build info (task 371)', () => {
+  it('every package and the VERSION constant carry the root package.json version (not 0.0.0)', () => {
+    const v = version('package.json');
+    expect(v).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(v).not.toBe('0.0.0');
+    expect(VERSION).toBe(v);
+    for (const p of ['shared', 'master', 'node', 'cli', 'web', 'agent-adapters']) {
+      expect(version(`packages/${p}/package.json`), p).toBe(v);
+    }
+  });
+
+  it('the stamp script takes the build args (image builds) and falls back to git', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-build-info-'));
+    try {
+      const out = join(dir, 'a.json');
+      execFileSync(process.execPath, [join(root, 'scripts/build-info.mjs'), out], {
+        env: {
+          ...process.env,
+          VIBEM_BUILD_COMMIT: 'abc1234def',
+          VIBEM_BUILD_DIRTY: '1',
+          VIBEM_BUILD_TIME: '2026-11-27T03:00:00.000Z',
+        },
+      });
+      expect(JSON.parse(readFileSync(out, 'utf8'))).toEqual({
+        version: VERSION,
+        commit: 'abc1234def',
+        dirty: true,
+        built_at: '2026-11-27T03:00:00.000Z',
+      });
+      const fromGit = join(dir, 'b.json');
+      const env = { ...process.env };
+      delete env.VIBEM_BUILD_COMMIT;
+      delete env.VIBEM_BUILD_DIRTY;
+      delete env.VIBEM_BUILD_TIME;
+      execFileSync(process.execPath, [join(root, 'scripts/build-info.mjs'), fromGit], { env });
+      const b = JSON.parse(readFileSync(fromGit, 'utf8')) as { commit: string; dirty: boolean; built_at: string };
+      expect(b.commit).toMatch(/^[0-9a-f]{40}$/);
+      expect(typeof b.dirty).toBe('boolean');
+      expect(Date.parse(b.built_at)).not.toBeNaN();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('loads the stamp, else falls back to the constants; the image comes from VIBEM_IMAGE', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-build-info-'));
+    try {
+      const file = join(dir, 'build-info.json');
+      writeFileSync(
+        file,
+        JSON.stringify({ version: '9.9.9', commit: 'deadbeef', dirty: false, built_at: '2026-11-27T03:00:00.000Z' }),
+      );
+      expect(loadBuildInfo({ VIBEM_IMAGE: 'vibemachine:deploy-abc' }, pathToFileURL(file))).toEqual({
+        version: '9.9.9',
+        commit: 'deadbeef',
+        dirty: false,
+        built_at: '2026-11-27T03:00:00.000Z',
+        image: 'vibemachine:deploy-abc',
+      });
+      expect(loadBuildInfo({}, pathToFileURL(join(dir, 'missing.json')))).toEqual({
+        version: VERSION,
+        commit: null,
+        dirty: null,
+        built_at: null,
+        image: null,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

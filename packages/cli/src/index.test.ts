@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { main } from './index.js';
+import { VERSION } from '@vibem/shared';
 import { fakeIO } from '../test/io.js';
 
 describe('cli smoke', () => {
   it('prints the version', async () => {
     const io = fakeIO();
     expect(await main(['--version'], io)).toBe(0);
-    expect(io.stdout).toEqual(['0.0.0']);
+    expect(io.stdout).toEqual([VERSION]);
   });
 
   it('prints the overview, and fails with usage on unknown input', async () => {
