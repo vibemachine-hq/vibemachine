@@ -76,7 +76,7 @@ describe.skipIf(!enabled)('a dev run in real Docker with the mock Codex CLI (tas
     const tokens = new TokenService({ repos: db.repos });
     const app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master' }),
-      logger: createLogger({ level: 'silent', redactor: new Redactor() }),
+      logger: createLogger({ level: (process.env.IT_LOG ?? 'silent') as 'silent', redactor: new Redactor() }),
       db,
       tokens,
     });
@@ -202,7 +202,7 @@ async function stack(opts: {
   const tokens = new TokenService({ repos: db.repos });
   const app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master' }),
-    logger: createLogger({ level: 'silent', redactor: new Redactor() }),
+    logger: createLogger({ level: (process.env.IT_LOG ?? 'silent') as 'silent', redactor: new Redactor() }),
     db,
     tokens,
   });
@@ -718,6 +718,188 @@ describe.skipIf(!enabled)('the project controller in real Docker with the mock C
       await until(() => !['running', 'idle', 'starting'].includes(t.db.repos.runs.get(run.id)!.status), 60_000);
       // The session token died with the session.
       expect(t.db.repos.apiTokens.list().filter((x) => x.name === `run ${run.id}`)).toEqual([]);
+    },
+  );
+});
+
+describe.skipIf(!enabled)('the global controller in real Docker with the mock Claude CLI (tasks 77, 79)', () => {
+  it(
+    'a message starts it in the repo-less internal project; vibem inside acts as controller:global; discuss reaches it',
+    {
+      timeout: 300_000,
+    },
+    async () => {
+      const dataDir = new NodeDataDir(join(tmp, 'global-node'), { homes: [join(tmp, 'home-g')] });
+      await dataDir.init();
+      // Turn 1: create a project and work in it, list nodes and projects; owner-only commands are refused. Turn 2 (an
+      // inbox item handed over by Discuss) echoes the prompt it received.
+      const scenario = JSON.stringify({
+        turns: [
+          {
+            steps: [
+              {
+                shell:
+                  'env | grep -c "^VIBEM_PROJECT=" > envp.txt; ' +
+                  'vibem project new "Habit Tracker" > new.txt 2>&1; echo $? >> new.txt; ' +
+                  'vibem task add "Sketch the reminder flow" -p habit-tracker > task.txt 2>&1; echo $? >> task.txt; ' +
+                  'vibem project ls > projects.txt 2>&1; echo $? >> projects.txt; ' +
+                  'vibem node ls > nodes.txt 2>&1; echo $? >> nodes.txt; ' +
+                  'vibem secret ls > secret.txt 2>&1; echo $? >> secret.txt; ' +
+                  'vibem token ls > token.txt 2>&1; echo $? >> token.txt',
+              },
+              'global turn one',
+            ],
+          },
+          { steps: ['global turn two: {{prompt}}'] },
+        ],
+      });
+      const kit = join(import.meta.dirname, '..', '..', 'agent-adapters', 'testkit', 'install.mjs');
+      const toolDir = join(dataDir.path('tools'), 'claude', 'mock');
+      await mkdir(toolDir, { recursive: true });
+      execFileSync('node', [kit, toolDir, 'claude', '--scenario', scenario]);
+      await symlink('mock', join(dataDir.path('tools'), 'claude', 'current'));
+      const mode = { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 5 } as const;
+      const t = await stack({ dataDir, mode, reachable: true });
+      // The internal project takes the global config (it has no overrides of its own).
+      t.db.repos.config.put({
+        modes: { dev: mode },
+        resources: { mem_limit_mb: 1024, cpus: 1, pids: 256 },
+      } as never);
+      await mkdir(join(dataDir.path('accounts'), 'claude-mock', 'claude'), { recursive: true });
+      await writeFile(join(dataDir.path('accounts'), 'claude-mock', 'claude', '.credentials.json'), '{}');
+      const acc = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-mock', kind: 'subscription' });
+      t.db.repos.accounts.update(acc.id, { nodes: [t.node.id] });
+
+      // A repo-hosting provider (builtin, Gitea) gives the internal project a workspace repo; an owner-bound local
+      // remote stands in for it here. The repo-less case (provider `none`) is the it.fails test below (task 428).
+      const gbare = join(tmp, 'global-ws.git');
+      git(tmp, 'clone', '--quiet', '--bare', t.bare, gbare);
+      const gp = t.db.repos.projects.create({
+        slug: 'global-controller',
+        name: 'Global controller',
+        internal: true,
+      } as never);
+      t.db.repos.repos.create({
+        project_id: gp.id,
+        name: 'workspace',
+        role: 'workspace',
+        remote: gbare,
+        provider_access: true,
+      } as never);
+
+      const api = async (method: string, path: string, body?: unknown) => {
+        const res = await fetch(`${t.url}/api/v1${path}`, {
+          method,
+          headers: {
+            authorization: `Bearer ${t.owner}`,
+            ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+        return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+      };
+      const started = await api('POST', '/controller', { text: 'I want a small habit tracker app' });
+      expect(started.status, JSON.stringify(started.body)).toBeLessThan(300);
+      const runId = started.body.id as string;
+      cleanups.push(() => {
+        const ids = execFileSync('docker', ['ps', '-aq', '--filter', `label=vibem.run=${runId}`], { encoding: 'utf8' })
+          .split('\n')
+          .filter(Boolean);
+        if (ids.length) execFileSync('docker', ['rm', '-f', ...ids]);
+      });
+      const internal = t.db.repos.projects.list().find((p) => p.internal)!;
+      expect(started.body.project_id).toBe(internal.id);
+      const answers = () =>
+        t.app
+          .transcripts!.read(runId, { limit: 1000 })
+          .items.flatMap((i) => (i as { events: { kind: string; summary?: string }[] }).events)
+          .filter((e) => e.kind === 'result')
+          .map((e) => e.summary ?? '');
+      await until(() => answers().length === 1, 120_000).catch((e: Error) => {
+        const r = t.db.repos.runs.get(runId)!;
+        throw new Error(`${e.message}: ${r.status} ${r.reason}`);
+      });
+      const wsDir = execFileSync('sh', ['-c', `ls -d ${tmp}/workspaces-*/*/sessions/${runId}/ws`], {
+        encoding: 'utf8',
+      }).trim();
+      const ws = (f: string) => readFileSync(join(wsDir, f), 'utf8').trim();
+      const exit = (f: string) => ws(f).split('\n').at(-1);
+      expect(ws('envp.txt')).toBe('0');
+      expect(exit('new.txt'), ws('new.txt')).toBe('0');
+      expect(exit('task.txt'), ws('task.txt')).toBe('0');
+      expect(exit('projects.txt'), ws('projects.txt')).toBe('0');
+      expect(ws('projects.txt')).toContain('habit-tracker');
+      expect(ws('projects.txt')).toContain('demo');
+      expect(exit('nodes.txt'), ws('nodes.txt')).toBe('0');
+      expect(ws('nodes.txt')).toContain('pi');
+      expect(exit('secret.txt'), ws('secret.txt')).not.toBe('0');
+      expect(exit('token.txt'), ws('token.txt')).not.toBe('0');
+      const habit = t.db.repos.projects.getBySlug('habit-tracker')!;
+      expect(t.db.repos.tasks.list(habit.id).map((x) => x.title)).toContain('Sketch the reminder flow');
+      // Discuss a global inbox item: it arrives in the same session as the next turn.
+      await until(() => t.db.repos.runs.get(runId)!.status === 'idle' || answers().length === 1, 60_000);
+      const item = await api('POST', '/inbox', {
+        type: 'question',
+        title: 'Which node hosts the habit tracker?',
+        options: [
+          { key: 'pi5', label: 'pi5-master', default: true },
+          { key: 'x86', label: 'x86-box' },
+        ],
+      });
+      expect(item.status, JSON.stringify(item.body)).toBe(201);
+      const discussed = await api('POST', `/inbox/${item.body.id as string}/discuss`);
+      expect(discussed.body).toEqual({ ok: true, run_id: runId });
+      await until(() => answers().length === 2, 60_000);
+      expect(answers()[1]).toContain('global turn two');
+      expect(answers()[1]).toContain('Which node hosts the habit tracker?');
+      const stop = await api('POST', `/runs/${runId}/stop`, {});
+      expect(stop.status).toBeLessThan(300);
+      await until(() => !['running', 'idle', 'starting'].includes(t.db.repos.runs.get(runId)!.status), 60_000);
+      expect(t.db.repos.apiTokens.list().filter((x) => x.name === `run ${runId}`)).toEqual([]);
+    },
+  );
+
+  // Task 428: on a master whose git provider hosts no repos (`none`) the internal project has no workspace repo
+  // (GlobalController.ensure drops it), and the node refuses the session: 'a project needs exactly one workspace repo'.
+  it.fails(
+    'task 428: without a repo-hosting provider the global controller session still starts',
+    { timeout: 120_000 },
+    async () => {
+      const dataDir = new NodeDataDir(join(tmp, 'global-norepo-node'), { homes: [join(tmp, 'home-g2')] });
+      await dataDir.init();
+      const kit = join(import.meta.dirname, '..', '..', 'agent-adapters', 'testkit', 'install.mjs');
+      const toolDir = join(dataDir.path('tools'), 'claude', 'mock');
+      await mkdir(toolDir, { recursive: true });
+      execFileSync('node', [kit, toolDir, 'claude', '--scenario', JSON.stringify({ turns: [{ steps: ['ready'] }] })]);
+      await symlink('mock', join(dataDir.path('tools'), 'claude', 'current'));
+      const mode = { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 5 } as const;
+      const t = await stack({ dataDir, mode, reachable: true });
+      t.db.repos.config.put({ modes: { dev: mode }, resources: { mem_limit_mb: 1024, cpus: 1, pids: 256 } } as never);
+      await mkdir(join(dataDir.path('accounts'), 'claude-mock', 'claude'), { recursive: true });
+      await writeFile(join(dataDir.path('accounts'), 'claude-mock', 'claude', '.credentials.json'), '{}');
+      const acc = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-mock', kind: 'subscription' });
+      t.db.repos.accounts.update(acc.id, { nodes: [t.node.id] });
+      const res = await fetch(`${t.url}/api/v1/controller`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${t.owner}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ text: 'hello' }),
+      });
+      const run = (await res.json()) as { id: string };
+      expect(res.status, JSON.stringify(run)).toBeLessThan(300);
+      cleanups.push(() => {
+        const ids = execFileSync('docker', ['ps', '-aq', '--filter', `label=vibem.run=${run.id}`], { encoding: 'utf8' })
+          .split('\n')
+          .filter(Boolean);
+        if (ids.length) execFileSync('docker', ['rm', '-f', ...ids]);
+      });
+      await until(() => !['queued', 'starting'].includes(t.db.repos.runs.get(run.id)!.status), 90_000);
+      const r = t.db.repos.runs.get(run.id)!;
+      expect(`${r.status} ${r.reason}`).not.toMatch(/^failed/);
+      await fetch(`${t.url}/api/v1/runs/${run.id}/stop`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${t.owner}`, 'content-type': 'application/json' },
+        body: '{}',
+      });
     },
   );
 });
