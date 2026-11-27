@@ -194,6 +194,9 @@ class ClaudeStream {
   async turn(prompt) {
     const cwd = process.cwd();
     const turn = this.session.take(prompt, cwd);
+    // Like Claude Code, which writes its session file as the turn goes: an interrupted session (takeover, task 81)
+    // stays resumable.
+    this.session.save();
     const started = Date.now();
     /** @type {Record<string, {input: number, output: number, cacheRead: number, cacheWrite: number, requests: number}>} */
     this.turnUsage = {};

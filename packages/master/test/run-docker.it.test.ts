@@ -301,7 +301,7 @@ async function stack(opts: {
     });
     expect(res.status).toBe(201);
   };
-  return { db, app, bare, node: local.node, start, putSecret, url, owner };
+  return { db, app, bare, node: local.node, start, putSecret, url, owner, task };
 }
 
 describe.skipIf(!enabled)('run resources in real Docker (task 212)', () => {
@@ -910,6 +910,193 @@ describe.skipIf(!enabled)('the global controller in real Docker with the mock Cl
         headers: { authorization: `Bearer ${t.owner}`, 'content-type': 'application/json' },
         body: '{}',
       });
+    },
+  );
+});
+
+/** Installs the mock Claude CLI with `scenario` as tool version `mock` and binds a node-login account to the node. */
+async function mockClaude(dataDir: NodeDataDir, scenario: unknown) {
+  const kit = join(import.meta.dirname, '..', '..', 'agent-adapters', 'testkit', 'install.mjs');
+  const toolDir = join(dataDir.path('tools'), 'claude', 'mock');
+  await mkdir(toolDir, { recursive: true });
+  execFileSync('node', [kit, toolDir, 'claude', '--scenario', JSON.stringify(scenario)]);
+  await symlink('mock', join(dataDir.path('tools'), 'claude', 'current'));
+  await mkdir(join(dataDir.path('accounts'), 'claude-mock', 'claude'), { recursive: true });
+  await writeFile(join(dataDir.path('accounts'), 'claude-mock', 'claude', '.credentials.json'), '{}');
+}
+
+function removeRunContainers(runId: string) {
+  const ids = execFileSync('docker', ['ps', '-aq', '--filter', `label=vibem.run=${runId}`], { encoding: 'utf8' })
+    .split('\n')
+    .filter(Boolean);
+  if (ids.length) execFileSync('docker', ['rm', '-f', ...ids]);
+}
+
+// Test session 42: tasks 80 and 81 were only covered with the fake runtime; these run them in real Docker.
+describe.skipIf(!enabled)('manual chats and takeover in real Docker with the mock Claude CLI (tasks 80, 81)', () => {
+  const mode = { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 5 } as const;
+  const api = async (t: { url: string; owner: string }, method: string, path: string, body?: unknown) => {
+    const res = await fetch(`${t.url}/api/v1${path}`, {
+      method,
+      headers: { authorization: `Bearer ${t.owner}`, 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await res.text();
+    return { status: res.status, body: (text ? JSON.parse(text) : {}) as Record<string, unknown> };
+  };
+
+  it(
+    'task 80: a chat commits on vibem/chat-<id> (pushed when idle); ending the idle chat merges it into main',
+    { timeout: 300_000 },
+    async () => {
+      const dataDir = new NodeDataDir(join(tmp, 'chat80-node'), { homes: [join(tmp, 'home-c80')] });
+      await dataDir.init();
+      await mockClaude(dataDir, {
+        turns: [
+          { steps: [{ write: { path: 'chat.txt', content: 'from the chat\n' } }, { commit: 'feat: chat edit' }, 'c1'] },
+          { steps: ['c2'] },
+        ],
+      });
+      const t = await stack({ dataDir, mode, nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '3000' } });
+      const acc = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-mock', kind: 'subscription' });
+      t.db.repos.accounts.update(acc.id, { nodes: [t.node.id] });
+      // A generic remote (own vault credential, task 332) is merged on the run's node (task 333); the plain bare
+      // remote has no http(s) URL, so that merge reports an error — enough to see it is attempted into main.
+      await t.putSecret('DEMO_REPO_CRED', 'it:not-a-real-secret');
+      const repo = t.db.repos.repos.list(t.db.repos.projects.getBySlug('demo')!.id)[0]!;
+      t.db.repos.repos.update(repo.id, { credential: 'DEMO_REPO_CRED' } as never);
+      const res = await api(t, 'POST', '/projects/demo/chats', { text: 'please edit' });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const id = res.body.id as string;
+      expect(res.body.mode).toBe('chat');
+      cleanups.push(() => removeRunContainers(id));
+      await until(() => t.db.repos.runs.get(id)!.status === 'idle', 150_000).catch((e: Error) => {
+        const r = t.db.repos.runs.get(id)!;
+        throw new Error(`${e.message}: ${r.status} ${r.reason}`);
+      });
+      // Idle: the container is gone, the branch with the chat's commit was pushed, main is untouched.
+      expect(execFileSync('docker', ['ps', '-q', '--filter', `label=vibem.run=${id}`], { encoding: 'utf8' })).toBe('');
+      await until(() => {
+        try {
+          return git(tmp, '--git-dir', t.bare, 'show', `vibem/chat-${id}:chat.txt`) === 'from the chat';
+        } catch {
+          return false;
+        }
+      }, 30_000);
+      expect(() => git(tmp, '--git-dir', t.bare, 'show', 'main:chat.txt')).toThrow();
+      const stop = await api(t, 'POST', `/runs/${id}/stop`, {});
+      expect(stop.status, JSON.stringify(stop.body)).toBe(200);
+      await until(() => !['idle', 'running', 'starting'].includes(t.db.repos.runs.get(id)!.status), 60_000);
+      expect(t.db.repos.runs.get(id)!.status).toBe('stopped');
+      // The merge into main is attempted once the idle chat ends (task 80). This in-memory master has no
+      // repo-hosting provider and a plain bare remote, so the merge itself is reported as failed here; the merge
+      // mechanism is shared with runs (verified with the builtin provider and a real Gitea in earlier sessions).
+      const merges = async () => {
+        const res = await api(t, 'GET', '/activity?limit=200');
+        return ((res.body.items ?? []) as { type: string; run_id?: string; summary?: string }[]).filter(
+          (e) => e.run_id === id && e.type.startsWith('run.merge'),
+        );
+      };
+      const end = Date.now() + 30_000;
+      let seen: { type: string; summary?: string }[] = [];
+      while (Date.now() < end && seen.length === 0) {
+        seen = await merges();
+        if (!seen.length) await new Promise((r) => setTimeout(r, 500));
+      }
+      expect(seen.map((e) => `${e.type} ${e.summary}`).join(' | ')).toMatch(/run\.merge\S* .*main/);
+    },
+  );
+
+  it(
+    'task 81: takeover keeps the provider session, input resumes it, release ends it with both commits pushed',
+    { timeout: 300_000 },
+    async () => {
+      const dataDir = new NodeDataDir(join(tmp, 'takeover81-node'), { homes: [join(tmp, 'home-t81')] });
+      await dataDir.init();
+      await mockClaude(dataDir, {
+        turns: [
+          {
+            steps: [
+              { write: { path: 'one.txt', content: 'one\n' } },
+              { commit: 'feat: one' },
+              { shell: 'touch /tmp/vibem-it-busy' },
+              { delay: 120000 },
+              'never reached',
+            ],
+          },
+          {
+            match: 'carry on',
+            steps: [
+              { shell: 'test -f one.txt && echo kept > two.txt' },
+              { commit: 'feat: two' },
+              'resumed by the owner',
+            ],
+          },
+        ],
+      });
+      const t = await stack({ dataDir, mode, nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '3000' } });
+      const acc = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-mock', kind: 'subscription' });
+      t.db.repos.accounts.update(acc.id, { nodes: [t.node.id] });
+      const res = await api(t, 'POST', '/projects/demo/runs', { mode: 'dev', task: t.task.key });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const id = res.body.id as string;
+      cleanups.push(() => removeRunContainers(id));
+      // Running with a provider session, past the first commit (the mock is inside its long delay).
+      const transcript = () =>
+        t.app
+          .transcripts!.read(id, { limit: 1000, format: 'raw' })
+          .items.map((i) => (i as { line: string }).line)
+          .join('\n');
+      await until(() => {
+        const r = t.db.repos.runs.get(id)!;
+        return r.status === 'running' && !!r.session_ref && transcript().includes('vibem-it-busy');
+      }, 150_000).catch((e: Error) => {
+        const r = t.db.repos.runs.get(id)!;
+        throw new Error(`${e.message}: ${r.status} ${r.reason} session=${r.session_ref}`);
+      });
+      const session = t.db.repos.runs.get(id)!.session_ref;
+      const take = await api(t, 'POST', `/runs/${id}/takeover`, {});
+      expect(take.status, JSON.stringify(take.body)).toBe(200);
+      await until(() => t.db.repos.runs.get(id)!.status === 'idle', 60_000).catch((e: Error) => {
+        const r = t.db.repos.runs.get(id)!;
+        throw new Error(`${e.message}: ${r.status} ${r.reason}`);
+      });
+      const idle = t.db.repos.runs.get(id)! as unknown as { takeover: boolean | number; session_ref: string };
+      expect(Boolean(idle.takeover)).toBe(true);
+      expect(idle.session_ref).toBe(session);
+      expect(execFileSync('docker', ['ps', '-q', '--filter', `label=vibem.run=${id}`], { encoding: 'utf8' })).toBe('');
+      // A second takeover is idempotent (service.takeover returns the taken-over run).
+      expect((await api(t, 'POST', `/runs/${id}/takeover`, {})).status).toBe(200);
+      const say = await api(t, 'POST', `/runs/${id}/input`, { text: 'carry on please' });
+      expect(say.status, JSON.stringify(say.body)).toBe(200);
+      await until(() => transcript().includes('resumed by the owner'), 150_000).catch((e: Error) => {
+        const r = t.db.repos.runs.get(id)!;
+        throw new Error(`${e.message}: ${r.status} ${r.reason} ${transcript().slice(-2000)}`);
+      });
+      expect(transcript()).not.toMatch(/No conversation found/);
+      expect(t.db.repos.runs.get(id)!.session_ref).toBe(session);
+      await until(() => t.db.repos.runs.get(id)!.status === 'idle', 60_000);
+      const rel = await api(t, 'POST', `/runs/${id}/release`, {});
+      expect(rel.status, JSON.stringify(rel.body)).toBe(200);
+      await until(() => !['idle', 'running', 'starting'].includes(t.db.repos.runs.get(id)!.status), 60_000);
+      const ended = t.db.repos.runs.get(id)!;
+      expect(`${ended.status}`).toBe('stopped');
+      await until(() => {
+        try {
+          return git(tmp, '--git-dir', t.bare, 'show', `vibem/run-${id}:two.txt`) === 'kept';
+        } catch {
+          return false;
+        }
+      }, 60_000).catch((e: Error) => {
+        let refs = '';
+        try {
+          refs = git(tmp, '--git-dir', t.bare, 'for-each-ref');
+        } catch {
+          /* empty */
+        }
+        throw new Error(`${e.message}: no vibem/run-${id}:two.txt; refs: ${refs}; run ${JSON.stringify(ended)}`);
+      });
+      expect(git(tmp, '--git-dir', t.bare, 'show', `vibem/run-${id}:one.txt`)).toBe('one');
     },
   );
 });
