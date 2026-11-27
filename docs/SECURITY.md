@@ -408,16 +408,32 @@ session). Ordered by priority.
   package_install request (task 306)'. Related: controllers may also set `packages.agent_policy` directly.
   *Fixed (task 306, verified security session 30 via test session 29):* approvals and the security keys are owner-only
   unless a danger switch is on (task 319).
-- **G16 Controllers can exfiltrate vault secrets through generic remotes (high, task 337).** `repo.credential` (task
+- **G16 Controllers could exfiltrate vault secrets through generic remotes — fixed (task 337).** `repo.credential` (task
   332) accepts any existing vault secret and `repo.remote` stays writable for `controller:<project>` tokens, so a
   controller binds e.g. the owner's Claude setup token and points the remote at its own server; the node sends the
   value as HTTP Basic `git:<secret>` on the next fetch. Found in security session 30 (black-box: listener on a test
   port received the value); pinned as `it.fails` in `master/src/projects/projects.test.ts` › 'a project controller
   cannot bind a vault secret as repo credential or redirect a credentialed remote (task 337)'.
-- **G17 Session `.git/config` includes are read by the node (low, task 338).** The post-run import fetches from the
+  *Fixed (task 337, decision 58; verified black-box in test session 31):* repo credentials and remotes are owner-only.
+- **G17 Session `.git/config` includes were read by the node — fixed (task 338).** The post-run import fetches from the
   untrusted session repo; its upload-pack follows `include.path`, so a run makes host git parse any node-readable file
   (path/line disclosure, the run can break its own push). Hooks, fsmonitor, `core.sshCommand`,
   `remote.*.uploadpack/receivepack` were ignored in the same probe (security session 30).
+  *Fixed (task 338):* the import refuses a session repo whose config or `config.worktree` has an `include`/`includeIf`
+  section (security session 35: `extensions.worktreeConfig` + `[include] path=/etc/passwd` in `config.worktree` →
+  'config.worktree has an include/includeIf section', nothing imported).
+- **G18 Browser sessions expose unauthenticated CDP on the default bridge (high, task 361).** The DevTools forwarder
+  of a browser session (task 165) listens on `0.0.0.0:9222` of the container on Docker's default bridge without any
+  secret, and the container gets the project's session mounts (cache read-write). Any container on the bridge — a run
+  of another project included — attaches, reads files (`file:///vibem/cache/…`), writes into the project cache via
+  `Browser.setDownloadBehavior` + a download, and reads the persistent profile's cookies. Found in security session 35
+  (script `/var/tmp/vs36/probe/cdp.mjs` from a plain container and from a beta run against alpha's browser); cache
+  part pinned as `it.fails` in `node/src/browsers.test.ts` › 'does not mount the project cache read-write into a
+  browser session (task 361)'.
+- **G19 Runs of different projects share the default bridge (medium, task 364).** Policy `full` puts every run on
+  Docker's default bridge with inter-container traffic on, so a run reaches other projects' dev servers, previews,
+  browsers (G18) and the owner's other containers on that bridge by IP. Only `allowlist`/`none` runs get their own
+  network (§17.26). Fix: one network per project.
 
 ## 8. Maintenance
 
