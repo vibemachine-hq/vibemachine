@@ -1025,9 +1025,8 @@ describe.skipIf(!enabled)('manual chats and takeover in real Docker with the moc
         throw new Error(`${e.message}: ${r.status} ${r.reason}`);
       });
       const subjects = git(tmp, '--git-dir', t.bare, 'log', '--format=%s', `main..vibem/chat-${id1}`).split('\n');
-      // Two auto-commits, one per turn. The turn number restarts after an idle resume (both say 'turn 1') — task 448.
-      expect(subjects).toHaveLength(2);
-      for (const s of subjects) expect(s).toMatch(/^Workshop chat turn \d+$/);
+      // Two auto-commits, one per turn; the resumed session continues the numbering (task 448).
+      expect(subjects).toEqual(['Workshop chat turn 2', 'Workshop chat turn 1']);
       await waitIdle(id1);
       expect((await api(t, 'POST', `/runs/${id1}/stop`, {})).status).toBe(200);
       await until(() => !['idle', 'running', 'starting'].includes(t.db.repos.runs.get(id1)!.status), 60_000);

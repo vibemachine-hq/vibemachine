@@ -637,7 +637,7 @@ describe('workshop auto-commit script (task 439)', () => {
       writeFileSync(join(dir, 'src', 'lib', 'x.txt'), 'other repo');
       // A hook the run wrote: it must not run.
       writeFileSync(join(dir, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\ntouch hook-ran\nexit 1\n', { mode: 0o755 });
-      const out = sh(autoCommitArgv(dir, 'Workshop chat turn 1', [':(exclude)src/lib']), '/');
+      const out = sh(autoCommitArgv(dir, 'Workshop chat turn', 1, [':(exclude)src/lib']), '/');
       const sha = /^VIBEM_AUTOCOMMIT ([0-9a-f]{40})$/m.exec(out)?.[1];
       expect(sha, out).toBeDefined();
       expect(sh(['git', 'log', '-1', '--format=%s%n%n%b%an'], dir)).toBe(
@@ -645,10 +645,26 @@ describe('workshop auto-commit script (task 439)', () => {
       );
       expect(sh(['git', 'ls-files'], dir)).toBe('notes.md\n');
       expect(existsSync(join(dir, 'hook-ran'))).toBe(false);
-      expect(sh(autoCommitArgv(dir, 'Workshop chat turn 2', [':(exclude)src/lib']), '/')).toBe(
+      expect(sh(autoCommitArgv(dir, 'Workshop chat turn', 2, [':(exclude)src/lib']), '/')).toBe(
         'VIBEM_AUTOCOMMIT none\n',
       );
-      expect(sh(autoCommitArgv(join(dir, 'missing'), 'x', []), '/')).toMatch(/^VIBEM_AUTOCOMMIT error no workspace/);
+      // A resumed session counts from 1 again: the number continues the branch's auto-commits (task 448).
+      writeFileSync(join(dir, 'driver.md'), 'cups ok\n');
+      expect(sh(autoCommitArgv(dir, 'Workshop chat turn', 1, [':(exclude)src/lib']), '/')).toMatch(
+        /^VIBEM_AUTOCOMMIT [0-9a-f]{40}$/m,
+      );
+      writeFileSync(join(dir, 'driver.md'), 'cups ok, tested\n');
+      expect(sh(autoCommitArgv(dir, 'Workshop chat turn', 1, [':(exclude)src/lib']), '/')).toMatch(
+        /^VIBEM_AUTOCOMMIT [0-9a-f]{40}$/m,
+      );
+      expect(sh(['git', 'log', '--format=%s'], dir)).toBe(
+        'Workshop chat turn 3\nWorkshop chat turn 2\nWorkshop chat turn 1\nbase\n',
+      );
+      // The node's count wins when it is ahead (commits of turns that changed nothing are not on the branch).
+      writeFileSync(join(dir, 'later.md'), 'x\n');
+      sh(autoCommitArgv(dir, 'Workshop chat turn', 7, [':(exclude)src/lib']), '/');
+      expect(sh(['git', 'log', '-1', '--format=%s'], dir)).toBe('Workshop chat turn 7\n');
+      expect(sh(autoCommitArgv(join(dir, 'missing'), 'x', 1, []), '/')).toMatch(/^VIBEM_AUTOCOMMIT error no workspace/);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -732,8 +748,7 @@ describe('RunExecutor interactive sessions (task 359)', () => {
       hang: true,
       output: [result('hello')],
       echo: () => [result('done')],
-      exec: (argv) =>
-        argv.at(-3) === 'Workshop chat turn 1' ? 'VIBEM_AUTOCOMMIT none\n' : 'VIBEM_AUTOCOMMIT abc123\n',
+      exec: (argv) => (argv.at(-2) === '1' ? 'VIBEM_AUTOCOMMIT none\n' : 'VIBEM_AUTOCOMMIT abc123\n'),
     });
     const repo = (name: string, role: 'workspace' | 'code', path: string) => ({
       name,
@@ -760,7 +775,8 @@ describe('RunExecutor interactive sessions (task 359)', () => {
     expect(runtime.execs[1]!.argv.slice(3)).toEqual([
       'vibem-autocommit',
       '/w',
-      'Workshop chat turn 2',
+      'Workshop chat turn',
+      '2',
       ':(exclude)src/lib',
     ]);
     await until(() => exitReport() !== undefined, 2000);

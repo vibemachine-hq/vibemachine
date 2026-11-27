@@ -890,7 +890,7 @@ export class RunExecutor {
       let timer: NodeJS.Timeout | undefined;
       try {
         const out = await Promise.race([
-          handle.exec!(autoCommitArgv(dir, `Workshop chat turn ${turn}`, excludes)),
+          handle.exec!(autoCommitArgv(dir, 'Workshop chat turn', turn, excludes)),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => reject(new Error('timed out after 60 s')), AUTOCOMMIT_TIMEOUT_MS);
             timer.unref?.();
@@ -966,8 +966,12 @@ const AUTOCOMMIT_TIMEOUT_MS = 60_000;
  * paths. Args: `$1` dir, `$2` subject, then pathspec excludes.
  */
 const AUTOCOMMIT_SCRIPT = `cd "$1" 2>/dev/null || { echo "VIBEM_AUTOCOMMIT error no workspace"; exit 0; }
-subject="$2"; shift 2
+prefix="$2"; n="$3"; shift 3
 g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false "$@"; }
+# The number continues the branch's own auto-commits: a resumed session's counter starts at 1 again (task 448).
+last=$(g log --format=%s -n 500 2>/dev/null | sed -n "s/^$prefix \\([0-9][0-9]*\\)$/\\1/p" | head -n 1)
+if [ -n "$last" ] && [ "$last" -ge "$n" ] 2>/dev/null; then n=$((last + 1)); fi
+subject="$prefix $n"
 out=$(g add -A -- . "$@" 2>&1) || { echo "VIBEM_AUTOCOMMIT error $out" | head -c 600; exit 0; }
 if g diff --cached --quiet 2>/dev/null; then echo "VIBEM_AUTOCOMMIT none"; exit 0; fi
 files=$(g diff --cached --name-only | head -n 20)
@@ -975,8 +979,8 @@ out=$(g -c user.name=VibeMachine -c user.email=vibemachine@localhost commit --qu
 echo "VIBEM_AUTOCOMMIT $(g rev-parse HEAD)"`;
 
 /** argv of the auto-commit in the container (exported for tests). */
-export function autoCommitArgv(dir: string, subject: string, excludes: readonly string[]): string[] {
-  return ['sh', '-c', AUTOCOMMIT_SCRIPT, 'vibem-autocommit', dir, subject, ...excludes];
+export function autoCommitArgv(dir: string, prefix: string, turn: number, excludes: readonly string[]): string[] {
+  return ['sh', '-c', AUTOCOMMIT_SCRIPT, 'vibem-autocommit', dir, prefix, String(turn), ...excludes];
 }
 
 function tallyEvent(t: Tally, ev: AgentEvent): void {
