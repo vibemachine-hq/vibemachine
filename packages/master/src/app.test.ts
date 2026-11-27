@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION, VERSION } from '@vibem/shared';
+import { ConfigValidationError, PROTOCOL_VERSION, VERSION } from '@vibem/shared';
 import { Writable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -148,5 +148,46 @@ describe('master app', () => {
     const boom = await a.inject({ method: 'GET', url: '/t/boom' });
     expect(boom.statusCode).toBe(500);
     expect(boom.json()).toEqual({ error: { code: 'internal', message: 'internal server error' } });
+  });
+
+  it('answers an invalid stored config with 409 and logs errors with odd constructors at error level (task 429)', async () => {
+    let logged = '';
+    const destination = new Writable({
+      write(chunk: Buffer, _enc, cb) {
+        logged += chunk.toString();
+        cb();
+      },
+    });
+    app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      logger: createLogger({ level: 'error', redactor: new Redactor(), destination }),
+    });
+    class Odd extends Error {
+      constructor(n: number) {
+        if (typeof n !== 'number') throw new TypeError('not a number');
+        super(`odd ${n}`);
+      }
+    }
+    app.get('/t/config', async () => {
+      throw new ConfigValidationError('global', [{ path: 'modes.controller', message: 'unknown key' }]);
+    });
+    app.get('/t/odd', async () => {
+      throw new Odd(7);
+    });
+    const config = await app.inject({ method: 'GET', url: '/t/config' });
+    expect(config.statusCode).toBe(409);
+    expect(config.json().error).toMatchObject({
+      code: 'conflict',
+      message: 'invalid config (global): modes.controller: unknown key',
+      details: {
+        reason: 'config_invalid',
+        layer: 'global',
+        errors: [{ path: 'modes.controller', message: 'unknown key' }],
+      },
+    });
+    const odd = await app.inject({ method: 'GET', url: '/t/odd' });
+    expect(odd.statusCode).toBe(500);
+    expect(odd.json()).toEqual({ error: { code: 'internal', message: 'internal server error' } });
+    expect(logged).toContain('odd 7');
   });
 });

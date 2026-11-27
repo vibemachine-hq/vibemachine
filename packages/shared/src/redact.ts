@@ -129,10 +129,17 @@ export class Redactor {
       return arr;
     }
     if (input instanceof Error) {
-      const err = new (input.constructor as ErrorConstructor)(this.redactString(input.message));
+      // A copy with the same prototype, built without calling the (sub)class constructor: constructors that take
+      // other arguments than a message (ConfigValidationError(layer, issues)) would throw here, inside a log hook
+      // (task 429).
+      const err = Object.create(Object.getPrototypeOf(input) as object) as Error;
       seen.set(input, err);
-      err.name = input.name;
-      if (input.stack) err.stack = this.redactString(input.stack);
+      const own = (key: string, value: unknown) =>
+        Object.defineProperty(err, key, { value, writable: true, configurable: true, enumerable: false });
+      own('message', this.redactString(String(input.message)));
+      if (input.name !== err.name) own('name', input.name);
+      if (input.stack) own('stack', this.redactString(input.stack));
+      if ('cause' in input && input.cause !== undefined) own('cause', this.walk(input.cause, seen));
       for (const [k, v] of Object.entries(input)) {
         (err as unknown as Record<string, unknown>)[k] = SECRET_KEYS.test(k) ? REDACTED : this.walk(v, seen);
       }

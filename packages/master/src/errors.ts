@@ -1,5 +1,5 @@
 import type { FastifyError, FastifyInstance } from 'fastify';
-import { errorBody, type ErrorCode } from '@vibem/shared';
+import { ConfigValidationError, errorBody, type ErrorCode } from '@vibem/shared';
 
 export { errorBody };
 
@@ -75,6 +75,13 @@ export function installErrorHandlers(app: FastifyInstance): void {
       const retry = (err.details as { retry_after_s?: unknown } | undefined)?.retry_after_s;
       if (err.statusCode === 429 && typeof retry === 'number') reply.header('retry-after', String(retry));
       return reply.status(err.statusCode).send(errorBody(err.code, err.message, err.details));
+    }
+    // A stored config that no longer validates (e.g. found while starting a session) is the owner's to fix, not a
+    // server fault: 409 naming the layer and the issues (task 429).
+    if (err instanceof ConfigValidationError) {
+      return reply
+        .status(409)
+        .send(errorBody('conflict', err.message, { reason: 'config_invalid', layer: err.layer, errors: err.errors }));
     }
     const fe = err as FastifyError;
     if (fe.validation) {

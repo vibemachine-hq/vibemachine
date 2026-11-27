@@ -518,3 +518,5 @@ Operations that outlast a request return **202** `{job_id, job}`; follow the job
 
 ## Error format
 `{error: {code, message, details?}}`, HTTP 4xx/5xx; CLI prints `error <code>: <message>` and exits non-zero.
+A stored config that no longer validates (found e.g. while starting a session) answers 409 `conflict` with
+`details {reason: config_invalid, layer, errors[{path, message}]}` instead of a 500 (task 429).

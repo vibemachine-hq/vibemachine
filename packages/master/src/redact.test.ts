@@ -1,4 +1,5 @@
 import { Writable } from 'node:stream';
+import { ConfigValidationError } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { createLogger } from './logger.js';
 import { REDACTED, Redactor, redactUrl } from './redact.js';
@@ -72,6 +73,49 @@ describe('Redactor', () => {
     const err = r.redact(new Error('failed with ghp_abcdefghijklmnopqrstuvwxyz'));
     expect(err).toBeInstanceOf(Error);
     expect(err.message).toBe(`failed with ${REDACTED}`);
+  });
+});
+
+describe('Redactor errors (task 429)', () => {
+  it('copies an error whose constructor takes other arguments than a message, without calling it', () => {
+    const r = new Redactor();
+    const input = new ConfigValidationError('global', [
+      { path: 'modes.controller', message: 'token=ghp_abcdefghijklmnopqrstuvwxyz0123456789' },
+    ]);
+    const out = r.redact(input);
+    expect(out).toBeInstanceOf(ConfigValidationError);
+    expect(out).not.toBe(input);
+    expect(out.name).toBe('ConfigValidationError');
+    expect(out.layer).toBe('global');
+    expect(out.message).toContain('invalid config (global): modes.controller');
+    expect(out.message).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+    expect(JSON.stringify(out.errors)).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+    expect(input.message).toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+    class Strict extends Error {
+      constructor(n: number) {
+        if (typeof n !== 'number') throw new TypeError('n must be a number');
+        super(`strict ${n}`, { cause: new Error('inner ghp_abcdefghijklmnopqrstuvwxyz0123456789') });
+      }
+    }
+    const strict = r.redact(new Strict(1));
+    expect(strict).toBeInstanceOf(Strict);
+    expect(strict.message).toBe('strict 1');
+    expect(String((strict.cause as Error).message)).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+  });
+
+  it('logging such an error does not throw', () => {
+    let out = '';
+    const sink = new Writable({
+      write(chunk: Buffer, _enc, cb) {
+        out += chunk.toString();
+        cb();
+      },
+    });
+    const log = createLogger({ level: 'error', redactor: new Redactor(), destination: sink });
+    expect(() =>
+      log.error({ err: new ConfigValidationError('global', [{ path: 'a', message: 'b' }]) }, 'x'),
+    ).not.toThrow();
+    expect(out).toContain('invalid config (global): a: b');
   });
 });
 
