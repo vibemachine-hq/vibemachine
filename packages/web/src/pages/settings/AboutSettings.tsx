@@ -61,7 +61,7 @@ function Row({ label, children, copy }: { label: string; children: React.ReactNo
   return (
     <div className="grid grid-cols-[140px_minmax(0,1fr)_auto] items-center gap-2 px-4 py-1.5 text-[13px] max-md:grid-cols-[110px_minmax(0,1fr)_auto]">
       <dt className="text-tx3">{label}</dt>
-      <dd className="min-w-0 font-mono text-[12px] break-all text-tx">{children}</dd>
+      <dd className="min-w-0 font-mono text-[12px] [overflow-wrap:anywhere] text-tx">{children}</dd>
       {copy ? (
         <Button label={`Copy ${label.toLowerCase()}`} onClick={() => doCopy(copy)}>
           <Copy size={14} aria-hidden="true" />
@@ -87,7 +87,7 @@ export function AboutSettings() {
       <Card>
         <div className="flex min-w-0 flex-wrap items-center gap-3 px-4 py-4">
           <div className="min-w-0 flex-1">
-            <p className="flex items-baseline gap-2">
+            <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
               <span className="text-[18px] font-[650]">VibeMachine</span>
               <span className="font-mono text-[14px] text-tx2">{info.version}</span>
               {info.dirty ? <Pill tone="yellow">dirty build</Pill> : null}
@@ -128,7 +128,7 @@ export function AboutSettings() {
               const state = nodeState(n);
               return (
                 <li key={n.id} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px]">
-                  <span className="min-w-0 flex-1 truncate font-semibold" title={n.name}>
+                  <span className="min-w-0 flex-1 truncate font-semibold max-md:basis-full" title={n.name}>
                     {n.name}
                   </span>
                   <span className="font-mono text-[12px]">{n.vibem_version}</span>
