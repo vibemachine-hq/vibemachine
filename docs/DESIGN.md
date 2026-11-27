@@ -364,6 +364,15 @@ Settings sub-nav is now: General · Security · Git · Tools · Packages · MCP 
 Preview DNS · Secrets · API tokens · Updates & backups · About. Rows on the canvas: "Setup & system",
 "Git, tools, packages", "Workshops & lanes", "Nodes, accounts, notifications".
 
+*Implemented (task 376), with recorded deviations:* the sub-nav ends with a 15th entry **All keys** — every config key
+with provenance, Override/Reset and Explain, grouped like the former config-only sections (General, Models & policy,
+Limits & budgets, Network & security, Git, Other; old `?section=models|limits|security|other` links land there). The
+mockups have no place for those keys, and the typed cards cover only the common ones. **Trusted networks** on General
+is read-only text: they are master env (`VIBEM_TRUSTED_CIDRS` / `VIBEM_TRUSTED_PROXIES`), so a settings change cannot
+lock the owner out. The "History" pointer goes to Activity until the History screen (task 381). Skills (M5) and
+Updates & backups (M8) are placeholders naming their tasks. On General, Tools and Preview DNS, edits share the one
+sticky Save bar ("Save · N changes").
+
 - **First-run setup** (`SetupWizard`, `SetupPhone`): centered flow, no app chrome. `SetupStepper` (done = green check,
   current = accent number) for setup code → owner password → tools to preinstall → git provider. Step 3 (drawn):
   preset chips (Recommended / Minimal / None / Custom), live size total "≈ 1.3 GB per node", catalog grouped by

@@ -99,18 +99,19 @@ async function screens(page: Page): Promise<[string, string][]> {
   for (const s of [
     '',
     'account',
-    'models',
-    'limits',
-    'security',
     'git',
+    'tools',
     'packages',
     'mcp',
+    'skills',
     'prompts',
     'notifications',
+    'preview',
     'secrets',
     'tokens',
-    'other',
+    'updates',
     'about',
+    'advanced',
   ]) {
     list.push([`settings-${s || 'general'}`, `/settings${s ? `?section=${s}` : ''}`]);
   }

@@ -7,7 +7,10 @@ import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { MCP_KEY, mcpChecksKey } from '../mcp/model.js';
 import { GIT_PROVIDER_KEY, KNOWN_HOSTS_KEY } from './GitSettings.js';
-import { GLOBAL_CONFIG_KEY, GlobalSettings, SECRETS_KEY, TOKENS_KEY } from './GlobalSettings.js';
+import { GLOBAL_CONFIG_KEY, GlobalSettings, SECRETS_KEY, SETTINGS_NAV, TOKENS_KEY } from './GlobalSettings.js';
+import { ACCOUNTS_KEYS } from '../AccountsPage.js';
+import { guideText, PREVIEW_SETTINGS_KEY, previewMode } from './PreviewDnsSettings.js';
+import { nodeToolsKey, sizeLabel, TOOL_CATALOG_KEY } from './ToolsSettings.js';
 import { AUTH_SESSIONS_KEY, deviceOf, passwordStrength } from './SecuritySettings.js';
 import { buildTime, uptime, VERSION_KEY } from './AboutSettings.js';
 import { NODES_KEYS } from '../NodesPage.js';
@@ -153,6 +156,57 @@ function render(path: string) {
     ],
   });
   c.setQueryData(mcpChecksKey('linear'), { name: 'linear', checks: [] });
+  c.setQueryData(ACCOUNTS_KEYS.list, [
+    { id: 'A2', name: 'codex-main', provider: 'codex', kind: 'subscription', priority: 0, state: 'available' },
+    { id: 'A1', name: 'claude-main', provider: 'claude', kind: 'subscription', priority: 0, state: 'limited' },
+  ]);
+  c.setQueryData(TOOL_CATALOG_KEY, {
+    tools: [
+      {
+        name: 'claude',
+        category: 'agent',
+        description: 'Claude Code CLI',
+        source: 'tool',
+        package: '@anthropic-ai/claude-code',
+        size_mb: 220,
+        licence: 'proprietary',
+        recommended: true,
+        smoke: null,
+        login: true,
+        unavailable: [],
+        custom: false,
+        preinstall: true,
+      },
+      {
+        name: 'hyperfine',
+        category: 'performance',
+        description: 'Benchmarking tool',
+        source: 'nix',
+        package: 'hyperfine',
+        size_mb: 12,
+        licence: 'MIT',
+        recommended: false,
+        smoke: null,
+        login: false,
+        unavailable: [],
+        custom: true,
+        preinstall: false,
+      },
+    ],
+    preinstall: ['claude'],
+    exclude: {},
+  });
+  c.setQueryData(nodeToolsKey('N1'), {
+    node_id: 'N1',
+    node_name: 'pi5-master',
+    tools: [{ name: 'claude', package: '@anthropic-ai/claude-code', current: '2.1.332', versions: ['2.1.332'] }],
+  });
+  c.setQueryData(nodeToolsKey('N2'), { node_id: 'N2', node_name: 'x86-box', tools: [] });
+  c.setQueryData(PREVIEW_SETTINGS_KEY, {
+    suffix: '10-0-1-185.sslip.io',
+    source: 'default',
+    master_ip: '10.0.1.185',
+  });
   c.setQueryData(GIT_PROVIDER_KEY, {
     kind: 'builtin',
     ok: true,
@@ -191,15 +245,92 @@ function render(path: string) {
 }
 
 describe('global settings (task 326)', () => {
-  it('General: config rows with provenance and the sub-nav', () => {
+  it("sub-nav: the mockups' 14 sections in order, then All keys (task 376)", () => {
+    expect(SETTINGS_NAV.map((n) => n.label)).toEqual([
+      'General',
+      'Security',
+      'Git',
+      'Tools',
+      'Packages',
+      'MCP',
+      'Skills',
+      'Prompt builder',
+      'Notifications',
+      'Preview DNS',
+      'Secrets',
+      'API tokens',
+      'Updates & backups',
+      'About',
+      'All keys',
+    ]);
+  });
+
+  it('General: typed cards for time, scheduler, trusted networks and the account order (task 376)', () => {
     const html = render('/settings');
     expect(html).toContain('aria-label="Settings sections"');
-    expect(html).toContain('schedule.timezone');
-    expect(html).toContain('Europe/Lisbon');
-    expect(html).toContain('>global</span>');
-    expect(html).toContain('>Reset</button>');
-    expect(html).not.toContain('notifications.digest');
+    expect(html).toContain('Owner timezone');
+    expect(html).toContain('value="Europe/Lisbon"');
+    expect(html).toContain('value="23:00-08:00"');
+    expect(html).toContain('aria-label="Morning digest"');
+    expect(html).toContain('Pause inbox auto-resolve countdowns during quiet hours');
+    expect(html).toContain('VIBEM_TRUSTED_CIDRS');
+    expect(html).toContain('aria-label="Account order"');
+    expect(html).toContain('aria-label="Move claude-main up"');
+    expect(html).toContain('manage accounts →');
+    expect(html).not.toContain('schedule.timezone'); // the raw key table is under All keys
     expect(html).toContain('API tokens');
+  });
+
+  it('All keys: config rows with provenance; old section links land there', () => {
+    for (const path of ['/settings?section=advanced', '/settings?section=models', '/settings?section=other']) {
+      const html = render(path);
+      expect(html).toContain('schedule.timezone');
+      expect(html).toContain('Europe/Lisbon');
+      expect(html).toContain('>global</span>');
+      expect(html).toContain('>Reset</button>');
+      expect(html).toContain('notifications.digest');
+    }
+  });
+
+  it('Tools: catalog with filters and preinstall switches, installed versions per node, policies (task 376)', () => {
+    const html = render('/settings?section=tools');
+    expect(html).toContain('preinstall: 1 tool ≈ 220 MB per node');
+    expect(html).toContain('aria-label="Tool catalog"');
+    expect(html).toMatch(/aria-checked="true"[^>]*aria-label="Preinstall claude"/);
+    expect(html).toMatch(/aria-checked="false"[^>]*aria-label="Preinstall hyperfine"/);
+    expect(html).toContain('aria-label="Remove hyperfine"'); // custom entries only
+    expect(html).not.toContain('aria-label="Remove claude"');
+    expect(html).toContain('★ Recommended');
+    expect(html).toContain('Check for updates');
+    expect(html).toContain('aria-label="Installed tools"');
+    expect(html).toContain('2.1.332');
+    expect(html).toContain('x86-box');
+    expect(html).toContain('aria-label="Update policy of claude"');
+    expect(sizeLabel(1300)).toBe('1.3 GB');
+    expect(sizeLabel(420)).toBe('420 MB');
+    expect(sizeLabel(0)).toBe('–');
+  });
+
+  it('Preview DNS: public wildcard by default, own domain, check, instructions (task 376)', () => {
+    const html = render('/settings?section=preview');
+    expect(html).toContain('aria-label="Preview DNS mode"');
+    expect(html).toMatch(/aria-checked="true"[^>]*>Public wildcard IP DNS/);
+    expect(html).toContain('example: 713-8080.10-0-1-185.sslip.io');
+    expect(html).toContain('Check DNS');
+    expect(html).toContain('now: 10-0-1-185.sslip.io (default)');
+    expect(previewMode(null)).toBe('public');
+    expect(previewMode('10-0-1-185.nip.io')).toBe('public');
+    expect(previewMode('preview.home.lan')).toBe('own');
+    expect(previewMode('off')).toBe('off');
+    expect(guideText('Router / dnsmasq', 'preview.home.lan', '10.0.1.185')).toContain(
+      'address=/preview.home.lan/10.0.1.185',
+    );
+    expect(guideText('AdGuard Home', 'preview.home.lan', '10.0.0.2')).toContain('*.preview.home.lan');
+  });
+
+  it('Skills and Updates & backups are placeholders naming their tasks', () => {
+    expect(render('/settings?section=skills')).toContain('coming in M5, tasks 145, 148');
+    expect(render('/settings?section=updates')).toContain('coming in M8, tasks 101, 141');
   });
 
   it('secrets: names and scopes only, a write-only value field', () => {

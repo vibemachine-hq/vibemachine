@@ -1,9 +1,10 @@
 /**
- * Settings (task 326, DESIGN §5 `GlobalSettings`): `SettingsSubNav` with the global config sections (General, Models
- * & policy, Limits & budgets, Notifications, Network & security, Git (provider, remote test, SSH host keys), Other — table with provenance,
- * Override/Reset, explain, sticky Save), MCP and Prompt builder (their own tasks), Secrets (names only; values are
- * write-only, set from a password field), API tokens (create shows the secret once, revoke) and Security (password,
- * sessions and the Danger zone, task 370).
+ * Settings (tasks 326, 376; DESIGN §5 `GlobalSettings`, mockup GlobalSettings.dc.html): `SettingsSubNav` in the mockups'
+ * order — General (typed cards), Security (password, sessions, Danger zone; task 370), Git (provider, remote test, SSH
+ * host keys), Tools (catalog, preinstall, policies), Packages, MCP, Skills (M5), Prompt builder, Notifications, Preview
+ * DNS, Secrets (names only; values write-only), API tokens (secret shown once), Updates & backups (M8), About — plus
+ * "All keys": every config key with provenance, Override/Reset and explain. Config changes from any section share
+ * one sticky Save bar (one versioned patch).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ApiToken, ApiTokenCreated, ConfigDocument, Project, Secret } from '@vibem/shared';
@@ -11,16 +12,25 @@ import { Copy, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { GLOBAL_CONFIG_SECTIONS, rowsOf, sectionRows } from '../../ui/config.js';
-import { ConfigSaveBar, ConfigSectionPanel, SettingsSubNav, useConfigEditing } from '../../ui/ConfigEditor.js';
+import { GLOBAL_CONFIG_SECTIONS, rowsOf, sectionRows, type ConfigRow } from '../../ui/config.js';
+import {
+  ConfigSaveBar,
+  ConfigSectionPanel,
+  SettingsSubNav,
+  useConfigEditing,
+  type ConfigEditing,
+} from '../../ui/ConfigEditor.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { useProjects } from '../../ui/projects.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { AboutSettings } from './AboutSettings.js';
+import { GeneralSettings } from './GeneralSettings.js';
 import { GitSettings } from './GitSettings.js';
+import { PreviewDnsSettings } from './PreviewDnsSettings.js';
 import { SecuritySettings } from './SecuritySettings.js';
+import { ToolsSettings } from './ToolsSettings.js';
 import { McpSettings } from '../mcp/McpSettings.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
 import { PackagesPanel } from '../packages/PackagesPanel.js';
@@ -29,35 +39,62 @@ export const GLOBAL_CONFIG_KEY = ['config', 'global', 'explain'] as const;
 export const SECRETS_KEY = ['secrets', 'list'] as const;
 export const TOKENS_KEY = ['tokens', 'list'] as const;
 
-type SectionKey = (typeof GLOBAL_CONFIG_SECTIONS)[number]['key'] | 'account' | 'mcp' | 'prompts' | 'secrets' | 'tokens';
+type SectionKey =
+  | 'general'
+  | 'account'
+  | 'git'
+  | 'tools'
+  | 'packages'
+  | 'mcp'
+  | 'skills'
+  | 'prompts'
+  | 'notifications'
+  | 'preview'
+  | 'secrets'
+  | 'tokens'
+  | 'updates'
+  | 'about'
+  | 'advanced';
 
-// "Security" (password, sessions, Danger zone; task 370) follows General like the mockup's sub-nav.
-const cfg = (key: string) => {
-  const c = GLOBAL_CONFIG_SECTIONS.find((s) => s.key === key)!;
-  return { key: c.key, label: c.label };
-};
-/**
- * Order of the mockups' sub-nav (task 372) — General, Security, Git, Packages, MCP, Prompt builder, Notifications,
- * Secrets, API tokens, About — with the config-only sections after General and Other last (task 376 folds them).
- */
-const NAV: { key: SectionKey; label: string }[] = [
-  cfg('general'),
+/** The mockups' 14 sections (task 376), then "All keys" for every config key (DESIGN.md § Settings deviations). */
+export const SETTINGS_NAV: { key: SectionKey; label: string }[] = [
+  { key: 'general', label: 'General' },
   { key: 'account', label: 'Security' },
-  ...['models', 'limits', 'security', 'git'].map(cfg),
+  { key: 'git', label: 'Git' },
+  { key: 'tools', label: 'Tools' },
   { key: 'packages', label: 'Packages' },
   { key: 'mcp', label: 'MCP' },
+  { key: 'skills', label: 'Skills' },
   { key: 'prompts', label: 'Prompt builder' },
-  cfg('notifications'),
+  { key: 'notifications', label: 'Notifications' },
+  { key: 'preview', label: 'Preview DNS' },
   { key: 'secrets', label: 'Secrets' },
   { key: 'tokens', label: 'API tokens' },
-  cfg('other'),
+  { key: 'updates', label: 'Updates & backups' },
   { key: 'about', label: 'About' },
+  { key: 'advanced', label: 'All keys' },
 ];
-/** Old links: the Danger zone now lives in Security. */
-const ALIASES: Record<string, SectionKey> = { danger: 'account' };
+/** Old links: the Danger zone lives in Security; the former config-only sections are groups of All keys. */
+const ALIASES: Record<string, SectionKey> = {
+  danger: 'account',
+  models: 'advanced',
+  limits: 'advanced',
+  security: 'advanced',
+  other: 'advanced',
+};
 
-const HINTS: Partial<Record<SectionKey, string>> = {
-  security: 'Trusted networks and proxies are set on the master (VIBEM_TRUSTED_CIDRS / VIBEM_TRUSTED_PROXIES).',
+/** Sections of later milestones: a placeholder naming the task. */
+const LATER: Partial<Record<SectionKey, { what: string; milestone: string; tasks: string }>> = {
+  skills: {
+    what: 'Built-in and custom skills, versions and delivery to runs',
+    milestone: 'M5',
+    tasks: 'tasks 145, 148',
+  },
+  updates: {
+    what: 'Self-update of the master and nodes, backups and restore',
+    milestone: 'M8',
+    tasks: 'tasks 101, 141',
+  },
 };
 
 export function useGlobalConfigExplain() {
@@ -67,64 +104,64 @@ export function useGlobalConfigExplain() {
   });
 }
 
+/** Sections whose content is built from the config document (they wait for it). */
+const NEEDS_CONFIG: readonly SectionKey[] = ['general', 'tools', 'notifications', 'preview', 'git', 'advanced'];
+
 export function GlobalSettings() {
   const [params, setParams] = useSearchParams();
   const raw = params.get('section');
   const section: SectionKey =
-    raw && ALIASES[raw] ? ALIASES[raw] : NAV.some((n) => n.key === raw) ? (raw as SectionKey) : 'general';
+    raw && ALIASES[raw] ? ALIASES[raw] : SETTINGS_NAV.some((n) => n.key === raw) ? (raw as SectionKey) : 'general';
   const doc = useGlobalConfigExplain();
   const editing = useConfigEditing(doc.data, (body, version) =>
     api.ops.patchConfig({ body: body as never }, { ifVersion: version }),
   );
   const rows = rowsOf(doc.data);
-  const counts = new Map<string, number>();
-  for (const s of GLOBAL_CONFIG_SECTIONS) {
-    counts.set(
-      s.key,
-      sectionRows(rows, s, GLOBAL_CONFIG_SECTIONS, DEDICATED_PREFIXES).filter((r) => r.source === 'global').length,
-    );
-  }
+  const overrides = rows.filter((r) => r.source === 'global').length;
   const go = (k: SectionKey) => {
     const next = new URLSearchParams(params);
     if (k === 'general') next.delete('section');
     else next.set('section', k);
     setParams(next, { replace: true });
   };
-  const cfgSection = GLOBAL_CONFIG_SECTIONS.find((s) => s.key === section);
+  const later = LATER[section];
   return (
     <div className="mx-auto flex w-full max-w-[1240px] min-w-0 gap-5 max-md:flex-col max-md:gap-3">
       <SettingsSubNav<SectionKey>
         value={section}
         onChange={go}
-        items={NAV.map((n) => ({
+        items={SETTINGS_NAV.map((n) => ({
           ...n,
-          badge: counts.get(n.key) ? (
-            <span className="font-mono text-[11px] text-tx2" title="Global overrides">
-              {counts.get(n.key)}
-            </span>
-          ) : undefined,
+          badge:
+            n.key === 'advanced' && overrides ? (
+              <span className="font-mono text-[11px] text-tx2" title="Global overrides">
+                {overrides}
+              </span>
+            ) : LATER[n.key] ? (
+              <span className="text-[11px] text-tx3">{LATER[n.key]!.milestone}</span>
+            ) : undefined,
         }))}
       />
       <div className="flex min-w-0 flex-1 flex-col gap-3">
-        {cfgSection ? (
-          doc.error ? (
-            <Note tone="red">{errorMessage(doc.error)}</Note>
-          ) : !doc.data ? (
-            <Note>Loading…</Note>
-          ) : (
-            <>
-              {HINTS[section] ? <Note>{HINTS[section]}</Note> : null}
-              {section === 'git' ? <GitSettings /> : null}
-              <ConfigSectionPanel
-                title={cfgSection.label}
-                hint="Global overrides apply to every project"
-                rows={sectionRows(rows, cfgSection, GLOBAL_CONFIG_SECTIONS, DEDICATED_PREFIXES)}
-                allRows={rows}
-                layer="global"
-                editing={editing}
-              />
-            </>
-          )
+        {NEEDS_CONFIG.includes(section) && doc.error ? (
+          <Note tone="red">{errorMessage(doc.error)}</Note>
+        ) : NEEDS_CONFIG.includes(section) && !doc.data ? (
+          <Note>Loading…</Note>
+        ) : section === 'general' ? (
+          <GeneralSettings rows={rows} editing={editing} />
+        ) : section === 'tools' ? (
+          <ToolsSettings rows={rows} editing={editing} />
+        ) : section === 'preview' ? (
+          <PreviewDnsSettings rows={rows} editing={editing} />
+        ) : section === 'git' ? (
+          <>
+            <GitSettings />
+            <ConfigGroup rows={rows} editing={editing} keyName="git" />
+          </>
+        ) : section === 'notifications' ? (
+          <ConfigGroup rows={rows} editing={editing} keyName="notifications" />
+        ) : section === 'advanced' ? (
+          <AllKeys rows={rows} editing={editing} />
         ) : section === 'mcp' ? (
           <McpSettings />
         ) : section === 'packages' ? (
@@ -137,12 +174,59 @@ export function GlobalSettings() {
           <Tokens />
         ) : section === 'about' ? (
           <AboutSettings />
+        ) : later ? (
+          <Card>
+            <CardHeader title={SETTINGS_NAV.find((n) => n.key === section)!.label} />
+            <p className="px-4 py-3 text-[13px] text-tx2">
+              {later.what} <span className="text-tx3">{`(coming in ${later.milestone}, ${later.tasks})`}</span>
+            </p>
+          </Card>
         ) : (
           <SecuritySettings doc={doc.data} />
         )}
         <ConfigSaveBar editing={editing} />
       </div>
     </div>
+  );
+}
+
+/** The key table of one config group beside the explain panel. */
+function ConfigGroup({
+  rows,
+  editing,
+  keyName,
+  title,
+}: {
+  rows: readonly ConfigRow[];
+  editing: ConfigEditing;
+  keyName: string;
+  title?: string;
+}) {
+  const s = GLOBAL_CONFIG_SECTIONS.find((x) => x.key === keyName)!;
+  return (
+    <ConfigSectionPanel
+      title={title ?? s.label}
+      hint="Global overrides apply to every project"
+      rows={sectionRows(rows, s, GLOBAL_CONFIG_SECTIONS, DEDICATED_PREFIXES)}
+      allRows={rows}
+      layer="global"
+      editing={editing}
+    />
+  );
+}
+
+/** Every config key, grouped (the former General, Models & policy, Limits, Network & security, Git, Other tables). */
+function AllKeys({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  return (
+    <>
+      <Note>
+        Every key of the global layer with its provenance. The other sections edit the common ones; trusted networks and
+        proxies are set on the master (VIBEM_TRUSTED_CIDRS / VIBEM_TRUSTED_PROXIES).
+      </Note>
+      {GLOBAL_CONFIG_SECTIONS.map((s) => (
+        <ConfigGroup key={s.key} rows={rows} editing={editing} keyName={s.key} />
+      ))}
+    </>
   );
 }
 

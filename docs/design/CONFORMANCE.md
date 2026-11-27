@@ -62,10 +62,10 @@ Mono are not bundled (OFL-1.1 licence question → task 388).
 | 26 | Global controller | `/controller` · global-controller | later (M5) | Task 77; placeholder names it |
 | 27 | Login | `AuthGate.tsx` | deviates | Remaining attempts, client IP footer (387); copy fixed |
 | 28 | Login — phone | `AuthGate.tsx` | ok | |
-| 29 | Settings · General | `/settings` · settings-general | deviates | Typed cards instead of the key table; sub-nav structure (376) |
+| 29 | Settings · General | `/settings` · settings-general | ok | Typed cards + 14-section sub-nav (376); All keys and read-only trusted networks recorded in DESIGN.md |
 | 30 | Settings · MCP | `?section=mcp` · settings-mcp | ok | "Import JSON" fixed |
 | 31 | Prompt builder | `?section=prompts` · settings-prompts | ok | Save in the save bar, not the header (minor) |
-| 32 | Settings · Skills | — | later (M5) | Tasks 145/148; placeholder in the sub-nav with 376 |
+| 32 | Settings · Skills | `?section=skills` · settings-skills | later (M5) | Tasks 145/148; placeholder in the sub-nav (376) |
 | 33 | Jobs + logs drawer | `/jobs` · jobs | missing | Task 375 |
 | 34 | Jobs — phone | `/jobs` · phone/jobs | missing | Task 375 |
 | 35 | Automations + Environments | `…/automations` · project-automations | later (M5) | Tasks 357, 160; placeholder names 357 |
@@ -81,7 +81,7 @@ Mono are not bundled (OFL-1.1 licence question → task 388).
 | 45 | Settings · Secrets | `?section=secrets` · settings-secrets | deviates | Table + drawer, vault strip (386) |
 | 46 | API tokens + Updates & backups | `?section=tokens` · settings-tokens | deviates / later (M8) | Table + dialog (386); updates/backups M8 (101, 141) |
 | 47 | Settings · Git | `?section=git` · settings-git | deviates / later (M5) | Providers table M5 (366); owner-only pill fixed |
-| 48 | Settings · Tools | — | missing | Task 376 |
+| 48 | Settings · Tools | `?section=tools` · settings-tools | ok | Catalog, filters, preinstall, nodes × versions, policy (376) |
 | 49 | Settings · Packages | `?section=packages` · settings-packages | deviates | Header actions, store meter (386) |
 | 50 | New → Workshop | `/projects` · new-project-dialog | missing | Task 331 (M4, its backend 328 is M5 — see PROGRESS assumptions) |
 | 51 | Workshop project page | — | missing | Task 331 |
@@ -89,9 +89,9 @@ Mono are not bundled (OFL-1.1 licence question → task 388).
 | 53 | Add node dialog | Nodes empty state (CLI text) | later (M7) | Task 90 |
 | 54 | Account login + matrix | `/accounts` · accounts | missing | Task 380 |
 | 55 | Settings · Notifications | `?section=notifications` · settings-notifications | later (M6) | Tasks 86–88, 289 (key table until then) |
-| 56 | Settings · Preview DNS | — | missing | Task 376 |
+| 56 | Settings · Preview DNS | `?section=preview` · settings-preview-dns | ok | Modes, Check DNS, instructions (376) |
 
-Totals: ok 12 · deviates 21 · missing 10 · later 13 (56 artboards; rows 46/47 counted as deviates). Every deviates/missing row has a task.
+Totals: ok 15 · deviates 20 · missing 8 · later 13 (56 artboards; rows 46/47 counted as deviates; updated by task 376). Every deviates/missing row has a task.
 
 ## Tasks filed
 
