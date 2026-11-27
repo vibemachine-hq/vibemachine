@@ -1,5 +1,6 @@
 /**
- * Run network policy → runtime spec (SPEC §17.26, task 178). `full`: the default bridge network. `allowlist`: an
+ * Run network policy → runtime spec (SPEC §17.26, task 178). `full`: the project's own bridge network
+ * (`vibem-proj-<project>`, task 364 — runs of other projects cannot reach it; outbound NAT as usual). `allowlist`: an
  * internal network whose only way out is the egress sidecar allowing the configured hosts plus the required
  * endpoints (the provider's API/auth hosts, the git provider, the master). `none`: the required endpoints only.
  */
@@ -18,11 +19,19 @@ export const EGRESS_PROXY_PORT = 3128;
 /** Sidecar port that forwards to the master API (plain-HTTP masters). */
 export const EGRESS_MASTER_PORT = 3100;
 
+/**
+ * The bridge network of one project (task 364): its `full` runs, its browser session and the egress sidecars of its
+ * restricted runs. Separate per project, so runs of one project cannot open connections to another's containers.
+ */
+export const projectNetworkName = (projectId: string) => `vibem-proj-${projectId.toLowerCase()}`;
+
 /** Host name of a run's egress sidecar inside the run's network (its container name). */
 export const egressHost = (runId: string) => `vibem-egress-${runId.toLowerCase()}`;
 
 export interface RunNetworkInput {
   runId: string;
+  /** The run's project: `full` runs use its network (task 364); without it the default bridge (older callers). */
+  projectId?: string;
   policy: NetworkPolicy;
   /** The mode's allow list (ignored for `full` and `none`). */
   allow: readonly string[];
@@ -63,7 +72,7 @@ const hostOf = (url: string) => {
 export function planRunNetwork(input: RunNetworkInput): RunNetworkPlan {
   if (input.policy === 'full') {
     return {
-      network: 'bridge',
+      network: input.projectId ? projectNetworkName(input.projectId) : 'bridge',
       env: input.browser ? { VIBEM_BROWSER_CDP: `http://${input.browser.host}:${input.browser.port}` } : {},
     };
   }

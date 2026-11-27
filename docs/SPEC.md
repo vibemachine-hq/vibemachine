@@ -1212,9 +1212,13 @@ Per project/mode: `network: full | allowlist | none`; allowlist of domains/CIDRs
 provider APIs always allowed as needed). Docker runtime: per-run network with an egress proxy enforcing the list;
 host runtime: nftables/cgroup-based rules for the run unit where available (documented best effort otherwise). The
 prompt builder's "network access" option maps onto this.
-Implementation (task 178): `full` = default bridge. `allowlist`/`none` = an internal Docker network
+Implementation (task 178): `full` = the **project's own bridge network** `vibem-proj-<project id>` (task 364; created
+on first use by the node, removed when no container of the project uses it — Docker has only a few dozen bridge
+subnets; a node running in a container attaches itself so tunnels keep working). The project's browser session and the
+egress sidecars of its restricted runs use it too, so containers of different projects cannot connect to each other;
+nothing VibeMachine starts per project sits on the default bridge. `allowlist`/`none` = an internal Docker network
 `vibem-net-<run>` (no route out) plus an egress sidecar `vibem-egress-<run>` (128 MB, Node script from
-`packages/node/src/egress/script.ts`, image = the run image) on that network and the bridge: an HTTP proxy (port 3128;
+`packages/node/src/egress/script.ts`, image = the run image) on that network and the project network: an HTTP proxy (port 3128;
 CONNECT + absolute-URI HTTP) that allows only the hosts of the list (`allowlist`) plus the **required endpoints**
 (provider API/auth hosts `PROVIDER_ENDPOINTS`, git provider hosts, an https master), 403 otherwise, logging every
 decision as JSON on stdout; and TCP forwards (a plain-HTTP master is forwarded on port 3100 and the run's `VIBEM_API`

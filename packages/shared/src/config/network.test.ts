@@ -18,9 +18,13 @@ describe('run network policy (task 178)', () => {
     expect(ConfigOverridesSchema.safeParse({ network: { dev: { policy: 'some' } } }).success).toBe(false);
   });
 
-  it('full: the bridge network, no proxy', () => {
+  it('full: the project network (task 364; the bridge without a project), no proxy', () => {
     expect(planRunNetwork({ runId, policy: 'full', allow: ['x.com'], provider: 'claude' })).toEqual({
       network: 'bridge',
+      env: {},
+    });
+    expect(planRunNetwork({ runId, projectId: '01JPROJ', policy: 'full', allow: [], provider: 'claude' })).toEqual({
+      network: 'vibem-proj-01jproj',
       env: {},
     });
   });

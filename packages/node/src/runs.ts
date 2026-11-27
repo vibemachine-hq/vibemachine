@@ -706,6 +706,7 @@ export class RunExecutor {
       });
       const plan = planRunNetwork({
         runId: run.id,
+        projectId: run.project_id,
         policy: run.network.policy,
         allow: run.network.allow,
         provider: run.provider,

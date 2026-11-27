@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import {
   BROWSER_CDP_PORT,
   browserTarget,
+  projectNetworkName,
   VIBEM_LABELS,
   type NodeBrowserOpenMessage,
   type NodeBrowserSession,
@@ -321,6 +322,8 @@ export class BrowserManager {
       files: { [FORWARDER_PATH]: BROWSER_FORWARDER },
       mounts,
       limits: { memoryMb: spec.memory_mb, cpus: 2, pids: 1024 },
+      // The project's own network (task 364): its runs reach the browser, other projects' runs do not.
+      network: projectNetworkName(spec.project_id),
       labels: {
         [VIBEM_LABELS.kind]: 'browser',
         [VIBEM_LABELS.project]: spec.project_id,

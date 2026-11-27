@@ -150,7 +150,7 @@ describe('RunExecutor', () => {
       image: 'vibemachine-run:dev',
       cwd: `/work/${RUN}`,
       user: '1000:1000',
-      network: 'bridge',
+      network: 'vibem-proj-01m8a0000000000000000000p1',
       limits: { memoryMb: 1024, cpus: 1, pids: 256 },
       labels: { 'vibem.run': RUN, 'vibem.project': PROJECT, 'vibem.mode': 'dev', 'vibem.node': 'NODE1' },
       stdin: 'Run cat note.txt and reply with the secret word.',

@@ -437,11 +437,16 @@ session). Ordered by priority.
   overriding any client-sent value). The container mounts only the tools and nix read-only (no cache, config, account;
   a persistent profile stays the only writable mount). Tests: `node/src/browser-forwarder.test.ts` (real forwarder,
   fake Chromium), `browsers.test.ts`, `tunnel.test.ts` › target headers, and `node/test/browsers.it.test.ts` (a
-  container on the default bridge gets 403). Still on the shared bridge for egress (G19, task 364).
-- **G19 Runs of different projects share the default bridge (medium, task 364).** Policy `full` puts every run on
-  Docker's default bridge with inter-container traffic on, so a run reaches other projects' dev servers, previews,
-  browsers (G18) and the owner's other containers on that bridge by IP. Only `allowlist`/`none` runs get their own
-  network (§17.26). Fix: one network per project.
+  container on the project's own network gets 403; since task 364 other projects cannot connect at all).
+- **G19 Runs of different projects shared the default bridge — fixed (task 364).** Policy `full` put every run on
+  Docker's default bridge with inter-container traffic on, so a run reached other projects' dev servers, previews,
+  browsers (G18) and the owner's other containers on that bridge by IP. *Fixed:* one bridge network per project
+  (`vibem-proj-<project>`) for its `full` runs, its browser session and its egress sidecars; Docker isolates bridge
+  networks from each other; the network is removed when the project no longer uses it. Child containers started by a
+  run (docker-in-run, task 97) must join the same network when that lands. Tests: `node/test/runtime.it.test.ts` ›
+  'a run of another project cannot open a connection to a project's container; the same project can',
+  `node/test/browsers.it.test.ts` (another network: no connection; the project network without the token: 403),
+  `node/src/docker/runtime.test.ts` › project networks, reapOrphans.
 - **G20 Browser token readable through container inspect — fixed (task 389).** Task 361's forwarder token was passed
   as Docker `Env`, so `GET /nodes/:id/containers/:c` (inspect) returned it to `controller:<project>` and
   `controller:global` tokens (and the owner), although `/browsers` is owner-only; with it any container on the bridge

@@ -928,3 +928,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   once). Provider names are immutable keys; projects store the name. Switching the default never moves projects.
   Plugin providers get kind `plugin`. A master given an explicit `git` (tests, embedders) keeps a single fixed
   provider and answers provider changes with 409.
+- 2026-11-27 (task 364): **one Docker bridge network per project** (`vibem-proj-<id>`) instead of the default bridge
+  for `full` runs, browser sessions and egress sidecars. Created on demand (idempotent), removed when the last
+  container of the project on this node exits and nothing else is attached (in-process refcount guards a starting
+  run; node start GCs idle ones) — Docker's default address pools allow only ~30 bridge networks, so idle projects
+  must not hold one. A node inside a container attaches its own container to each project network (`/.dockerenv` +
+  host name = container id) so tunnels reach run ports.

@@ -286,6 +286,64 @@ describe.skipIf(!enabled)('DockerRuntime against Docker (task 36)', () => {
   }, 60_000);
 });
 
+describe.skipIf(!enabled)('project networks isolate projects (task 364)', () => {
+  const projA = `itpa${tag.toLowerCase()}`;
+  const projB = `itpb${tag.toLowerCase()}`;
+  afterAll(() => {
+    for (const p of [projA, projB]) {
+      try {
+        execFileSync('docker', ['network', 'rm', `vibem-proj-${p}`], { stdio: 'ignore' });
+      } catch {
+        // already gone
+      }
+    }
+  });
+
+  it("a run of another project cannot open a connection to a project's container; the same project can", async () => {
+    const onProject = (n: string, project: string, argv: string[]) =>
+      rt.start(
+        base(n, argv, {
+          network: `vibem-proj-${project}`,
+          labels: { 'vibem.it': tag, 'vibem.project': project },
+        }),
+      );
+    const server = await rt.start(
+      base('PS', ['node', '-e', "require('http').createServer((q, r) => r.end('project-a-secret')).listen(8080)"], {
+        image: 'vibemachine-run:dev',
+        limits: { memoryMb: 128 },
+        network: `vibem-proj-${projA}`,
+        labels: { 'vibem.it': tag, 'vibem.project': projA },
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 1500));
+    try {
+      const inspect = JSON.parse(execFileSync('docker', ['inspect', server.id], { encoding: 'utf8' }))[0];
+      expect(Object.keys(inspect.NetworkSettings.Networks)).toEqual([`vibem-proj-${projA}`]);
+      const ip = inspect.NetworkSettings.Networks[`vibem-proj-${projA}`].IPAddress as string;
+      const probe = `wget -q -T 3 -O- http://${ip}:8080/ 2>&1 || echo unreachable`;
+      const same = await onProject('PA', projA, ['sh', '-c', probe]);
+      const other = await onProject('PB', projB, ['sh', '-c', probe]);
+      const [sameOut, otherOut] = await Promise.all([collect(same), collect(other)]);
+      expect(sameOut).toEqual(['project-a-secret']);
+      expect(otherOut.join(' ')).not.toContain('project-a-secret');
+      expect(otherOut.join(' ')).toMatch(/unreachable|timed out/);
+      // The networks carry the managed/project labels; restarting a project's run reuses its network.
+      const net = JSON.parse(
+        execFileSync('docker', ['network', 'inspect', `vibem-proj-${projB}`], { encoding: 'utf8' }),
+      )[0];
+      expect(net.Labels).toMatchObject({
+        'vibem.managed': 'true',
+        'vibem.kind': 'project-network',
+        'vibem.project': projB,
+      });
+      const again = await onProject('PB2', projB, ['sh', '-c', 'echo ok']);
+      expect(await collect(again)).toEqual(['ok']);
+    } finally {
+      await server.stop(1000).catch(() => undefined);
+    }
+  }, 60_000);
+});
+
 describe.skipIf(!enabled)('hard disk quota on this Docker (task 256)', () => {
   it('probes the storage driver; StorageOpt is set only where it is enforced; the run starts either way', async () => {
     const quotaRt = new DockerRuntime({ defaultLimits: { memoryMb: 64, cpus: 0.5, pids: 64 } });

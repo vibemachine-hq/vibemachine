@@ -6,6 +6,8 @@
  * grace period, then kills. Exited containers are removed. `reapOrphans` removes managed run containers whose run
  * is no longer active (node restart).
  */
+import { existsSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { createInterface } from 'node:readline';
 import { PassThrough } from 'node:stream';
 import type {
@@ -16,7 +18,7 @@ import type {
   RuntimeInstance,
   RuntimeSpec,
 } from '@vibem/shared';
-import { egressHost, VIBEM_LABELS } from '@vibem/shared';
+import { egressHost, projectNetworkName, VIBEM_LABELS } from '@vibem/shared';
 import { EGRESS_PROXY_SCRIPT } from '../egress/script.js';
 import { DockerApiError, DockerEngine, FrameDecoder, tarFiles, type ContainerSummary } from './engine.js';
 
@@ -29,6 +31,14 @@ export const runContainerName = (runId: string) => `vibem-run-${runId.toLowerCas
 const RUN_NETWORKS = /^(?:bridge|none|vibem-[a-z0-9][a-z0-9_.-]*)$/;
 /** Capabilities kept for runs that explicitly run as root (apt, chown of caches); everything else is dropped. */
 export const ROOT_RUN_CAPS = ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'SETUID', 'SETGID', 'KILL'] as const;
+
+/** Project networks (task 364): `vibem-proj-<project id>`. */
+const PROJECT_NETWORK = /^vibem-proj-[a-z0-9]+$/;
+
+/** The container this process runs in (Docker sets the host name to the short container id), or null on the host. */
+function detectSelfContainer(): string | null {
+  return existsSync('/.dockerenv') ? hostname() : null;
+}
 
 /** Internal network of a run with restricted egress (SPEC §17.26). */
 export const runNetworkName = (runId: string) => `vibem-net-${runId.toLowerCase()}`;
@@ -47,6 +57,11 @@ export interface DockerRuntimeOptions {
   egressImage?: string;
   /** How long to wait for the egress sidecar to listen (default 15 s). */
   egressReadyMs?: number;
+  /**
+   * The node's own container when it runs in one (default: the host name when `/.dockerenv` exists; null = on the
+   * host): attached to every project network it creates, so the node keeps reaching run ports (tunnels, task 364).
+   */
+  selfContainer?: string | null;
   /**
    * Delays of the extra OOM event queries after an unexplained exit 137 (task 368): under load the daemon can publish a
    * child's cgroup `oom` event after `wait` returned. Default 300 ms and 1 s more.
@@ -164,7 +179,9 @@ export class DockerRuntime implements Runtime {
     const name = runContainerName(spec.runId);
     // A leftover container of the same run (crashed node) is replaced.
     await this.engine.json('DELETE', `/containers/${name}?force=1`).catch(ignoreNotFound);
+    const projectNet = this.projectNetOf(spec);
     if (spec.egress) await this.startEgress(spec);
+    else if (projectNet) await this.acquireProjectNetwork(projectNet, spec.labels);
     let created: { Id: string };
     const create = () =>
       this.engine.json<{ Id: string }>(
@@ -194,19 +211,113 @@ export class DockerRuntime implements Runtime {
       }
     } catch (err) {
       if (spec.egress) await this.removeEgress(spec.runId);
+      if (projectNet) await this.releaseProjectNetwork(projectNet);
       throw err;
     }
     return this.startCreated(spec, created.Id);
   }
 
   /**
+   * A project's bridge network (task 364), created on first use (another node or a racing start may have created it:
+   * fine), with this node's own container attached when it runs in one.
+   */
+  /** Containers this runtime started per project network (a finishing run must not remove it under a starting one). */
+  private readonly netUsers = new Map<string, number>();
+
+  private self(): string | null {
+    return this.opts.selfContainer === undefined ? detectSelfContainer() : this.opts.selfContainer;
+  }
+
+  /** The project network a spec uses: its `network`, or the egress sidecar's way out (task 364). */
+  private projectNetOf(spec: RuntimeSpec): string | undefined {
+    if (spec.egress) {
+      const project = spec.labels?.[RUN_LABELS.project];
+      return project ? projectNetworkName(project) : undefined;
+    }
+    return spec.network && PROJECT_NETWORK.test(spec.network) ? spec.network : undefined;
+  }
+
+  /** {@link ensureProjectNetwork} and count one more user until {@link releaseProjectNetwork}. */
+  async acquireProjectNetwork(name: string, labels: Record<string, string> = {}): Promise<void> {
+    this.netUsers.set(name, (this.netUsers.get(name) ?? 0) + 1);
+    try {
+      await this.ensureProjectNetwork(name, labels);
+    } catch (err) {
+      await this.releaseProjectNetwork(name);
+      throw err;
+    }
+  }
+
+  /**
+   * One user less; when none is left here and no other container is attached (besides this node's own), the network
+   * is removed: Docker has only a few dozen bridge subnets (default address pools), so idle projects must not keep one.
+   */
+  async releaseProjectNetwork(name: string): Promise<void> {
+    const left = (this.netUsers.get(name) ?? 1) - 1;
+    if (left > 0) {
+      this.netUsers.set(name, left);
+      return;
+    }
+    this.netUsers.delete(name);
+    await this.removeIdleProjectNetwork(name);
+  }
+
+  private async removeIdleProjectNetwork(name: string): Promise<void> {
+    const info = await this.engine
+      .json<{ Containers?: Record<string, unknown> | null }>('GET', `/networks/${encodeURIComponent(name)}`)
+      .catch(() => undefined);
+    if (!info) return;
+    const self = this.self();
+    const attached = Object.keys(info.Containers ?? {});
+    if (attached.some((id) => !self || !id.startsWith(self))) return;
+    if (self && attached.length) {
+      await this.engine
+        .json('POST', `/networks/${encodeURIComponent(name)}/disconnect`, { Container: self, Force: true })
+        .catch(() => undefined);
+    }
+    // A container another node started meanwhile keeps it (403 active endpoints): fine.
+    await this.engine.json('DELETE', `/networks/${encodeURIComponent(name)}`).catch(() => undefined);
+  }
+
+  async ensureProjectNetwork(name: string, labels: Record<string, string> = {}): Promise<void> {
+    if (!PROJECT_NETWORK.test(name)) throw new Error(`not a project network: ${name}`);
+    await this.engine
+      .json('POST', '/networks/create', {
+        Name: name,
+        Driver: 'bridge',
+        CheckDuplicate: true,
+        Labels: {
+          [RUN_LABELS.managed]: 'true',
+          [RUN_LABELS.kind]: 'project-network',
+          ...(labels[RUN_LABELS.project] ? { [RUN_LABELS.project]: labels[RUN_LABELS.project] } : {}),
+        },
+      })
+      .catch((err: unknown) => {
+        if (!(err instanceof DockerApiError && err.status === 409)) throw err;
+      });
+    const self = this.self();
+    if (self) {
+      // 403 "already exists in network" and the like are fine; a failure only costs tunnels into this project.
+      await this.engine
+        .json('POST', `/networks/${encodeURIComponent(name)}/connect`, { Container: self })
+        .catch((err: unknown) => {
+          if (!(err instanceof DockerApiError && (err.status === 403 || err.status === 409))) {
+            this.opts.log?.(`could not attach ${self} to ${name}: ${(err as Error).message}`);
+          }
+        });
+    }
+  }
+
+  /**
    * Restricted egress (SPEC §17.26): an internal network for the run (no route out) and the egress sidecar on it and
-   * on the default bridge. Resolves once the proxy listens.
+   * on the project's network (outbound NAT; the default bridge without a project label). Resolves once the proxy
+   * listens.
    */
   private async startEgress(spec: RuntimeSpec): Promise<void> {
     const egress = spec.egress!;
     const net = runNetworkName(spec.runId);
     const sidecar = egressHost(spec.runId);
+    let acquired: string | undefined;
     await this.removeEgress(spec.runId);
     const labels = {
       [RUN_LABELS.managed]: 'true',
@@ -261,7 +372,14 @@ export class DockerRuntime implements Runtime {
         '/',
         tarFiles({ [EGRESS_SCRIPT_PATH]: EGRESS_PROXY_SCRIPT }, { uid: 0, gid: 0 }),
       );
-      await this.engine.json('POST', '/networks/bridge/connect', { Container: id });
+      // The way out: the project's network (task 364: not the default bridge shared with other projects' containers).
+      const project = spec.labels?.[RUN_LABELS.project];
+      const outer = project ? projectNetworkName(project) : 'bridge';
+      if (project) {
+        await this.acquireProjectNetwork(outer, spec.labels);
+        acquired = outer;
+      }
+      await this.engine.json('POST', `/networks/${encodeURIComponent(outer)}/connect`, { Container: id });
       await this.engine.json('POST', `/containers/${id}/start`);
       const deadline = Date.now() + (this.opts.egressReadyMs ?? 15_000);
       for (;;) {
@@ -274,6 +392,7 @@ export class DockerRuntime implements Runtime {
       }
     } catch (err) {
       await this.removeEgress(spec.runId);
+      if (acquired) await this.releaseProjectNetwork(acquired);
       throw err;
     }
   }
@@ -322,7 +441,7 @@ export class DockerRuntime implements Runtime {
       if (spec.stdinOpen) {
         if (spec.stdin) stream.write(spec.stdin);
       } else if (withStdin) stream.end(spec.stdin ?? '');
-      const handle = this.handle(id, lines, spec.egress ? spec.runId : undefined, oomReported);
+      const handle = this.handle(id, lines, spec.egress ? spec.runId : undefined, oomReported, this.projectNetOf(spec));
       if (!spec.stdinOpen) return handle;
       let open = true;
       return {
@@ -338,6 +457,8 @@ export class DockerRuntime implements Runtime {
     } catch (err) {
       await this.engine.json('DELETE', `/containers/${id}?force=1`).catch(() => undefined);
       if (spec.egress) await this.removeEgress(spec.runId);
+      const projectNet = this.projectNetOf(spec);
+      if (projectNet) await this.releaseProjectNetwork(projectNet);
       throw err;
     }
   }
@@ -347,6 +468,7 @@ export class DockerRuntime implements Runtime {
     lines: PassThrough,
     egressRunId?: string,
     oomReported: () => boolean = () => false,
+    projectNet?: string,
   ): RuntimeHandle {
     let killedByUs = false;
     let signal: string | undefined;
@@ -380,6 +502,7 @@ export class DockerRuntime implements Runtime {
       };
       await this.engine.json('DELETE', `/containers/${id}?force=1`).catch(() => undefined);
       if (egressRunId) await this.removeEgress(egressRunId);
+      if (projectNet) await this.releaseProjectNetwork(projectNet).catch(() => undefined);
       return exit;
     })();
     const engine = this.engine;
@@ -449,6 +572,14 @@ export class DockerRuntime implements Runtime {
       if (!mine(n.Labels)) continue;
       if (!run || !activeRunIds.has(run)) await this.engine.json('DELETE', `/networks/${n.Id}`).catch(() => undefined);
     }
+    // Project networks nothing uses any more (task 364): removed unless a container is still attached.
+    const projectNets = await this.engine
+      .json<{ Name: string }[]>(
+        'GET',
+        `/networks?filters=${encodeURIComponent(JSON.stringify({ label: [`${RUN_LABELS.kind}=project-network`] }))}`,
+      )
+      .catch(() => []);
+    for (const n of projectNets) if (!this.netUsers.has(n.Name)) await this.removeIdleProjectNetwork(n.Name);
     return orphans;
   }
 }

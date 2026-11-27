@@ -14,7 +14,7 @@ import { NodeDataDir } from '../src/data-dir.js';
 import { DockerEngine } from '../src/docker/engine.js';
 import { DockerRuntime } from '../src/docker/runtime.js';
 import { dockerTunnelResolver } from '../src/docker/tunnel-target.js';
-import { planRunNetwork } from '@vibem/shared';
+import { planRunNetwork, projectNetworkName } from '@vibem/shared';
 
 const tool = process.env.VIBEM_IT_PLAYWRIGHT_TOOL ?? join(homedir(), '.local/share/vibemachine/node/tools/playwright');
 const enabled = process.env.VIBEM_IT_DOCKER === '1' && existsSync(join(tool, 'current'));
@@ -52,6 +52,12 @@ afterAll(async () => {
   if (!enabled) return;
   await browsers.stopAll();
   execFileSync('docker', ['rm', '-f', `vibem-run-browser-${ID.toLowerCase()}`], { stdio: 'ignore' });
+  // The project's network (task 364) outlives its containers on a real node; the test removes it.
+  try {
+    execFileSync('docker', ['network', 'rm', projectNetworkName(P)], { stdio: 'ignore' });
+  } catch {
+    // still in use or already gone
+  }
   await rm(tmp, { recursive: true, force: true });
 });
 
@@ -97,26 +103,29 @@ describe.skipIf(!enabled)('browser sessions in Docker (task 165)', () => {
     expect(JSON.stringify(inspect)).not.toContain(token!);
     // (No host-side fetch without the token here: undici would reuse the readiness probe's authorised keep-alive
     // connection of this same process.)
-    // Another container on the default bridge (e.g. a run of another project) is refused too.
-    const probe = execFileSync(
-      'docker',
-      [
-        'run',
-        '--rm',
-        '--network',
-        'bridge',
-        '--memory',
-        '128m',
-        '--name',
-        `vibem-test-browser-probe-${ID.toLowerCase()}`,
-        image,
-        'node',
-        '-e',
-        `fetch('http://${host}:${port}/json/version').then((r) => console.log(r.status), (e) => console.log('ERR', e.message))`,
-      ],
-      { encoding: 'utf8' },
-    ).trim();
-    expect(probe).toBe('403');
+    // A container of another project (another network, task 364) cannot even connect; one on the project's own network
+    // without the token is refused by the forwarder (task 361).
+    const probeFrom = (network: string) =>
+      execFileSync(
+        'docker',
+        [
+          'run',
+          '--rm',
+          '--network',
+          network,
+          '--memory',
+          '128m',
+          '--name',
+          `vibem-test-browser-probe-${ID.toLowerCase()}`,
+          image,
+          'node',
+          '-e',
+          `fetch('http://${host}:${port}/json/version', { signal: AbortSignal.timeout(4000) }).then((r) => console.log(r.status), (e) => console.log('ERR', e.message))`,
+        ],
+        { encoding: 'utf8' },
+      ).trim();
+    expect(probeFrom('bridge')).toMatch(/^ERR/);
+    expect(probeFrom(projectNetworkName(P))).toBe('403');
     // No project cache or other writable mount besides a persistent profile.
     expect(inspect.Mounts.filter((m: { RW: boolean }) => m.RW)).toEqual([]);
     const targets = (await (await fetch(`http://${host}:${port}/json/list`, { headers })).json()) as {
@@ -166,6 +175,7 @@ describe.skipIf(!enabled)('runs attach to the project browser session (task 358)
         const runId = `01AT${policy === 'full' ? 'F' : 'R'}${ID.slice(4, 25)}`;
         const plan = planRunNetwork({
           runId,
+          projectId: P,
           policy,
           allow: [],
           provider: 'claude',
@@ -179,7 +189,7 @@ describe.skipIf(!enabled)('runs attach to the project browser session (task 358)
           secretEnv: { VIBEM_BROWSER_CDP_HEADER: a.header },
           cwd: '/tmp',
           limits: { memoryMb: 128, cpus: 0.5, pids: 64 },
-          labels: { 'vibem.node': 'IT-NODE' },
+          labels: { 'vibem.node': 'IT-NODE', 'vibem.project': P },
           user,
           ...(plan.egress ? { egress: plan.egress } : { network: plan.network! }),
         });
