@@ -279,6 +279,94 @@ describe('RunExecutor', () => {
     expect(spec.argv).not.toContain('--mcp-config');
   });
 
+  it('attaches the project’s open browser session (task 358): CDP env, secret header, Playwright MCP over CDP', async () => {
+    const released: string[] = [];
+    const asked: string[] = [];
+    (executor as unknown as { opts: RunExecutorOptions }).opts.browsers = {
+      attach: (projectId) => {
+        asked.push(projectId);
+        return Promise.resolve({
+          id: 'B1',
+          host: '172.17.0.9',
+          port: 9222,
+          header: 'x-vibem-browser-token: tok123',
+          release: () => released.push('B1'),
+        });
+      },
+    };
+    const playwright = {
+      name: 'playwright',
+      transport: 'stdio' as const,
+      command: 'playwright-mcp',
+      args: ['--headless'],
+      url: null,
+      env: {},
+      headers: {},
+      tool_allowlist: [],
+    };
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.start(run({ provider: 'claude', model: 'claude-haiku-5-5', mcp_servers: [playwright] }));
+    await until(() => exitReport() !== undefined);
+    const full = runtime.started[0]!;
+    expect(asked).toEqual([PROJECT]);
+    expect(full.env.VIBEM_BROWSER_CDP).toBe('http://172.17.0.9:9222');
+    // The token header is a secret (never in the stored Env); the MCP server gets the CDP endpoint and header.
+    expect(full.secretEnv).toMatchObject({
+      VIBEM_BROWSER_CDP_HEADER: 'x-vibem-browser-token: tok123',
+      PLAYWRIGHT_MCP_CDP_HEADERS: 'x-vibem-browser-token: tok123',
+      PLAYWRIGHT_MCP_CDP_ENDPOINT: 'http://172.17.0.9:9222',
+    });
+    expect(JSON.stringify(full.env)).not.toContain('tok123');
+    expect(full.files?.['/tmp/vibem-mcp.json']).toContain(
+      '"PLAYWRIGHT_MCP_CDP_ENDPOINT": "${PLAYWRIGHT_MCP_CDP_ENDPOINT}"',
+    );
+    expect(released).toEqual(['B1']);
+
+    // A restricted run reaches it through the egress sidecar's forward.
+    reports.length = 0;
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.start(
+      run({
+        id: '01M8A0000000000000000000R2',
+        provider: 'claude',
+        model: 'claude-haiku-5-5',
+        network: { policy: 'allowlist', allow: ['registry.npmjs.org'] },
+        mcp_servers: [playwright],
+      }),
+    );
+    await until(() => exitReport() !== undefined);
+    const restricted = runtime.started[1]!;
+    expect(restricted.egress?.forwards).toEqual(expect.arrayContaining([{ port: 9222, target: '172.17.0.9:9222' }]));
+    expect(restricted.env.VIBEM_BROWSER_CDP).toBe('http://vibem-egress-01m8a0000000000000000000r2:9222');
+    expect(restricted.env.NO_PROXY).toContain('vibem-egress-01m8a0000000000000000000r2');
+    expect(released).toEqual(['B1', 'B1']);
+  });
+
+  it('without a browser session the Playwright MCP is unchanged (task 358)', async () => {
+    (executor as unknown as { opts: RunExecutorOptions }).opts.browsers = { attach: () => Promise.resolve(null) };
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.start(
+      run({
+        mcp_servers: [
+          {
+            name: 'playwright',
+            transport: 'stdio',
+            command: 'playwright-mcp',
+            args: [],
+            url: null,
+            env: {},
+            headers: {},
+            tool_allowlist: [],
+          },
+        ],
+      }),
+    );
+    await until(() => exitReport() !== undefined);
+    const spec = runtime.started[0]!;
+    expect(spec.env.VIBEM_BROWSER_CDP).toBeUndefined();
+    expect(JSON.stringify(spec.argv)).not.toContain('PLAYWRIGHT_MCP_CDP');
+  });
+
   it('worktree context (task 164): appended to the prompt after checkout, accounted in run.status', async () => {
     const asked: unknown[] = [];
     (executor as unknown as { opts: RunExecutorOptions }).opts.worktreeContext = {

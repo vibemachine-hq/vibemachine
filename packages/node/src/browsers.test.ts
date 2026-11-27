@@ -145,6 +145,25 @@ describe('BrowserManager', () => {
     expect(m.list()).toEqual([]);
   });
 
+  it('attach (task 358): the project’s most recent session with its token header; held sessions do not idle out', async () => {
+    const runtime = new FakeRuntime().script({ hang: true });
+    const { m } = manager(runtime);
+    expect(await m.attach(P)).toBeNull();
+    await m.open(spec({ idle_minutes: 10 }));
+    expect(await m.attach('01M8P0000000000000000000XX')).toBeNull();
+    const a = (await m.attach(P))!;
+    expect(a).toMatchObject({ id: ID, host: '172.17.0.9', port: 9222 });
+    expect(a.header).toMatch(new RegExp(`^${BROWSER_TOKEN_HEADER}: [0-9a-f]{64}$`));
+    t += 60 * 60_000;
+    expect(await m.sweep()).toEqual([]);
+    a.release();
+    a.release(); // idempotent
+    t += 9 * 60_000;
+    expect(await m.sweep()).toEqual([]);
+    t += 2 * 60_000;
+    expect(await m.sweep()).toEqual([ID]);
+  });
+
   it('fails with the container output when CDP never answers', async () => {
     const runtime = new FakeRuntime().script({ hang: true, output: ['chromium: cannot open display'] });
     const { m } = manager(runtime, {

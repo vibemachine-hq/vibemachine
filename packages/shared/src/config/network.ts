@@ -31,15 +31,26 @@ export interface RunNetworkInput {
   masterUrl?: string;
   /** Git provider base URLs (clone/fetch inside the run). */
   gitUrls?: readonly string[];
+  /**
+   * The project's open browser session (task 358): its CDP address as the node reaches it. `full` runs use it
+   * directly; restricted runs through a TCP forward of the egress sidecar (on the bridge and the run network).
+   */
+  browser?: { host: string; port: number };
 }
 
 export interface RunNetworkPlan {
   /** For `full`: the network to use. */
   network?: string;
   egress?: RuntimeEgress;
-  /** Env for the run: proxy variables and, for a plain-HTTP master, `VIBEM_API` through the sidecar. */
+  /**
+   * Env for the run: proxy variables, for a plain-HTTP master `VIBEM_API` through the sidecar, and with a browser
+   * session `VIBEM_BROWSER_CDP` (its CDP base URL as the run reaches it).
+   */
   env: Record<string, string>;
 }
+
+/** Sidecar port that forwards to the project's browser session (task 358). */
+export const EGRESS_BROWSER_PORT = 9222;
 
 const hostOf = (url: string) => {
   try {
@@ -50,7 +61,12 @@ const hostOf = (url: string) => {
 };
 
 export function planRunNetwork(input: RunNetworkInput): RunNetworkPlan {
-  if (input.policy === 'full') return { network: 'bridge', env: {} };
+  if (input.policy === 'full') {
+    return {
+      network: 'bridge',
+      env: input.browser ? { VIBEM_BROWSER_CDP: `http://${input.browser.host}:${input.browser.port}` } : {},
+    };
+  }
   const host = egressHost(input.runId);
   const proxy = `http://${host}:${EGRESS_PROXY_PORT}`;
   const allow = new Set<string>(PROVIDER_ENDPOINTS[input.provider]);
@@ -77,6 +93,11 @@ export function planRunNetwork(input: RunNetworkInput): RunNetworkPlan {
     } else {
       allow.add(u.hostname.toLowerCase());
     }
+  }
+  if (input.browser) {
+    // Plain TCP: the CDP WebSocket and the forwarder's token header pass unchanged; the run's NO_PROXY has the host.
+    forwards.push({ port: EGRESS_BROWSER_PORT, target: `${input.browser.host}:${input.browser.port}` });
+    env.VIBEM_BROWSER_CDP = `http://${host}:${EGRESS_BROWSER_PORT}`;
   }
   return { egress: { allow: [...allow].sort(), ...(forwards.length ? { forwards } : {}) }, env };
 }

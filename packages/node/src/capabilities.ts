@@ -172,6 +172,10 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     ensureMcp: (server) => tools.ensureMcp(server),
     ...(runControl ? { control: runControl } : {}),
     worktreeContext: WorktreeContext.forGit(hostGit(60_000)),
+    // Runs attach to their project's open browser session (task 358); `browsers` is built below.
+    browsers: {
+      attach: (projectId) => (browsers instanceof BrowserManager ? browsers.attach(projectId) : Promise.resolve(null)),
+    },
   });
   const runImage = input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE;
   const nodeUser = process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : undefined;

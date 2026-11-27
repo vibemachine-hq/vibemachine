@@ -887,9 +887,17 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
     `/api/v1/browsers/<id>/cdp/*` (HTTP + WebSocket through the tunnel, `tunnel.open.run_id = browser-<id>`; the
     `/json/version|list` WebSocket URLs are rewritten to the master), so any CDP client (Playwright
     `connectOverCDP`, the UI's screencast in task 166) works through it. Sessions close after `idle_minutes` (default
-    30) without CDP traffic and when the node process restarts (reaped like jobs). Agents attaching to the same browser
-    from runs is a follow-up task (CDP endpoint in the run env; restricted networks need the container on the run's
-    network).
+    30) without CDP traffic and when the node process restarts (reaped like jobs).
+  - Agents attach (task 358): a run or chat starting on a node where its project has an open browser session gets
+    `VIBEM_BROWSER_CDP` (the CDP base URL as the run reaches it) and the secret `VIBEM_BROWSER_CDP_HEADER`
+    (`x-vibem-browser-token: <token>`, never in Docker Env); its Playwright MCP servers (command `playwright-mcp`) get
+    `PLAYWRIGHT_MCP_CDP_ENDPOINT` / `PLAYWRIGHT_MCP_CDP_HEADERS` and connect to that browser instead of launching their
+    own, so the owner watches the agent's pages live. Sessions are **never opened for a run** — only an open one is
+    attached (the most recently used of the project); without one the MCP is unchanged. `full` runs reach the browser
+    directly on the bridge; restricted runs (`allowlist`/`none`) through a TCP forward of their egress sidecar
+    (`http://vibem-egress-<run>:9222`). Chromium answers only an IP or `localhost` Host, so for a request by name the
+    forwarder hands Chromium a placeholder Host and rewrites the URLs in its `/json` answers back to the name. An
+    attached session does not idle out while the run lasts.
 - **File viewer**: browse a project's repos at a ref (branch/commit, via the node mirror) or a run/chat **worktree**
   (live, including uncommitted changes); tree with search (name + content via ripgrep), syntax-highlighted code,
   rendered Markdown, **images** (png, jpg, gif, webp, svg — zoom, fit, side-by-side compare), PDF, binary info +

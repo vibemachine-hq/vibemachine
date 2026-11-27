@@ -14,6 +14,7 @@ import { NodeDataDir } from '../src/data-dir.js';
 import { DockerEngine } from '../src/docker/engine.js';
 import { DockerRuntime } from '../src/docker/runtime.js';
 import { dockerTunnelResolver } from '../src/docker/tunnel-target.js';
+import { planRunNetwork } from '@vibem/shared';
 
 const tool = process.env.VIBEM_IT_PLAYWRIGHT_TOOL ?? join(homedir(), '.local/share/vibemachine/node/tools/playwright');
 const enabled = process.env.VIBEM_IT_DOCKER === '1' && existsSync(join(tool, 'current'));
@@ -136,4 +137,71 @@ describe.skipIf(!enabled)('browser sessions in Docker (task 165)', () => {
     expect(await browsers.close(ID)).toEqual({ closed: true });
     expect(() => execFileSync('docker', ['inspect', name], { stdio: 'ignore' })).toThrow();
   }, 120_000);
+});
+
+describe.skipIf(!enabled)('runs attach to the project browser session (task 358)', () => {
+  it('a full and a restricted run open pages over VIBEM_BROWSER_CDP; the owner sees them', async () => {
+    const id = `${ID.slice(0, 24)}AT`;
+    await browsers.open({ id, project_id: P, persistent: false, memory_mb: 768, idle_minutes: 5 });
+    const a = (await browsers.attach(P))!;
+    expect(a.id).toBe(id);
+    const rt = new DockerRuntime();
+    // What the Playwright MCP does: HTTP to the CDP endpoint with the header (open a page), then the browser
+    // WebSocket from /json/version's webSocketDebuggerUrl with the header (connectOverCDP).
+    const probe = `
+      const [n, v] = process.env.VIBEM_BROWSER_CDP_HEADER.split(': ');
+      const base = process.env.VIBEM_BROWSER_CDP;
+      const opened = await fetch(base + '/json/new?' + process.argv[1], { method: 'PUT', headers: { [n]: v } });
+      console.log('status', opened.status);
+      const { webSocketDebuggerUrl } = await (await fetch(base + '/json/version', { headers: { [n]: v } })).json();
+      console.log('ws', webSocketDebuggerUrl);
+      const ws = new WebSocket(webSocketDebuggerUrl, { headers: { [n]: v } });
+      ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'Target.getTargets' }));
+      ws.onmessage = (e) => { console.log('targets', JSON.parse(e.data).result.targetInfos.length); process.exit(0); };
+      ws.onerror = (e) => { console.log('ERR ws', e.message); process.exit(1); };
+      setTimeout(() => { console.log('ERR timeout'); process.exit(1); }, 15000);
+    `;
+    try {
+      for (const policy of ['full', 'allowlist'] as const) {
+        const runId = `01AT${policy === 'full' ? 'F' : 'R'}${ID.slice(4, 25)}`;
+        const plan = planRunNetwork({
+          runId,
+          policy,
+          allow: [],
+          provider: 'claude',
+          browser: { host: a.host, port: a.port },
+        });
+        const h = await rt.start({
+          runId,
+          image,
+          argv: ['node', '--input-type=module', '-e', probe, `about:blank?mark=${policy}`],
+          env: plan.env,
+          secretEnv: { VIBEM_BROWSER_CDP_HEADER: a.header },
+          cwd: '/tmp',
+          limits: { memoryMb: 128, cpus: 0.5, pids: 64 },
+          labels: { 'vibem.node': 'IT-NODE' },
+          user,
+          ...(plan.egress ? { egress: plan.egress } : { network: plan.network! }),
+        });
+        const out: string[] = [];
+        for await (const l of h.output()) out.push(l);
+        await h.wait();
+        const text = out.join('\n');
+        expect(text, policy).toContain('status 200');
+        expect(text, policy).toMatch(/targets [1-9]/);
+        // The restricted run got WebSocket URLs with the sidecar's name, not Chromium's own address.
+        if (policy === 'allowlist') expect(text).toContain(`ws://vibem-egress-${runId.toLowerCase()}:9222/`);
+      }
+      // The owner's view (through the node, like the tunnel): both pages are in the shared browser.
+      const { host, port, headers } = await browsers.resolveTarget(`browser-${id}`, 9222);
+      const targets = (await (await fetch(`http://${host}:${port}/json/list`, { headers })).json()) as {
+        url: string;
+      }[];
+      const urls = targets.map((t) => t.url);
+      expect(urls).toEqual(expect.arrayContaining(['about:blank?mark=full', 'about:blank?mark=allowlist']));
+    } finally {
+      a.release();
+      await browsers.close(id);
+    }
+  }, 180_000);
 });

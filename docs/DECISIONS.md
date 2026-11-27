@@ -894,3 +894,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   placeholders would put agent-written event text into a shell command. Live log streaming is left out: the node
   returns the 64 KiB output tail at the end. The deploy-dev template moved to task 402 because it needs Docker inside
   the container (task 97).
+- **2026-11-27 — Runs attach to an open browser session only; restricted runs through the egress sidecar (task 358).**
+  A run never opens a browser session by itself (each costs ~1 GB): when its project has one open on the run's node,
+  the run's Playwright MCP connects to it over CDP (`PLAYWRIGHT_MCP_CDP_*` env per server, since Codex starts MCP
+  servers with only their configured env). Restricted runs reach it through a TCP forward of their egress sidecar
+  rather than connecting the browser container to the run's internal network (no network changes to undo at run
+  end). Chromium's DevTools refuses non-IP Host headers, so the session's forwarder presents a placeholder Host and
+  rewrites the URLs in `/json` answers to the name the run used.

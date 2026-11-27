@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DockerRuntime } from '../src/docker/runtime.js';
 import { AccountLocks, NodeDataDir } from '../src/data-dir.js';
-import { RunExecutor } from '../src/runs.js';
+import { RunExecutor, type ScriptStart } from '../src/runs.js';
 import { WorkspaceManager, type WorkspaceRepo } from '../src/workspace.js';
 
 const enabled = process.env.VIBEM_IT_DOCKER === '1';
@@ -104,7 +104,7 @@ describe.skipIf(!enabled)('session repos in the run image (tasks 206, 207)', () 
 describe.skipIf(!enabled)('automation scripts in the run image (task 356)', () => {
   it('runs sh -c in a fresh checkout as a job container; exit code, output tail and the timeout', async () => {
     const origin = bareRemote('scripts');
-    const repo: WorkspaceRepo = {
+    const repo: ScriptStart['repos'][number] = {
       name: 'workspace',
       role: 'workspace',
       remote: origin,

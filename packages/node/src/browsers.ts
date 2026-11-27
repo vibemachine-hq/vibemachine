@@ -52,6 +52,7 @@ delete process.env.VIBEM_BROWSER_PORTS;
 const chrome = spawn('chromium', [...process.argv.slice(2), '--remote-debugging-port=' + inner], { stdio: 'inherit' });
 chrome.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => chrome.kill('SIGTERM'));
+const ipHost = (h) => /^(\\[[0-9a-f:.]+\\]|\\d{1,3}(\\.\\d{1,3}){3}|localhost)(:\\d+)?$/i.test(h);
 const authorized = (head) => {
   for (const line of head.split('\\r\\n').slice(1)) {
     const i = line.indexOf(':');
@@ -81,12 +82,52 @@ net
         c.end('HTTP/1.1 403 Forbidden\\r\\ncontent-length: 0\\r\\nconnection: close\\r\\n\\r\\n');
         return;
       }
+      const lines = buf.subarray(0, end).toString('latin1').split('\\r\\n');
+      const hostAt = lines.findIndex((l, i) => i > 0 && /^host\\s*:/i.test(l));
+      const host = hostAt > 0 ? lines[hostAt].slice(lines[hostAt].indexOf(':') + 1).trim() : '';
       const u = net.connect(inner, '127.0.0.1');
       u.on('error', () => c.destroy());
       c.on('error', () => u.destroy());
-      u.write(buf);
+      if (!host || ipHost(host)) {
+        u.write(buf);
+        c.pipe(u);
+        u.pipe(c);
+        return;
+      }
+      // Chromium answers only an IP or localhost Host (DNS-rebinding guard), but a restricted run reaches it by the
+      // egress sidecar's name (task 358): Chromium sees a placeholder Host, and the URLs it builds from it come back
+      // with the name.
+      const fake = '127.0.0.1:' + listen;
+      lines[hostAt] = 'Host: ' + fake;
+      const upgrade = lines.some((l) => /^upgrade\\s*:/i.test(l));
+      u.write(Buffer.concat([Buffer.from(lines.join('\\r\\n'), 'latin1'), buf.subarray(end)]));
       c.pipe(u);
-      u.pipe(c);
+      if (upgrade) {
+        u.pipe(c);
+        return;
+      }
+      let res = Buffer.alloc(0);
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        const at = res.indexOf('\\r\\n\\r\\n');
+        if (at < 0) return void c.end(res);
+        const body = Buffer.from(res.subarray(at + 4).toString('utf8').split(fake).join(host), 'utf8');
+        const head = res
+          .subarray(0, at)
+          .toString('latin1')
+          .replace(/\\r\\ncontent-length:[^\\r]*/i, '\\r\\nContent-Length: ' + body.length);
+        c.end(Buffer.concat([Buffer.from(head + '\\r\\n\\r\\n', 'latin1'), body]));
+        u.destroy();
+      };
+      u.on('data', (d) => {
+        res = Buffer.concat([res, d]);
+        const at = res.indexOf('\\r\\n\\r\\n');
+        const len = at < 0 ? null : /\\r\\ncontent-length:\\s*(\\d+)/i.exec(res.subarray(0, at).toString('latin1'));
+        if (len && res.length - at - 4 >= Number(len[1])) finish();
+      });
+      u.on('end', finish);
     };
     c.on('data', onData);
   })
@@ -133,6 +174,19 @@ interface Entry {
   info: NodeBrowserSession;
   handle: RuntimeHandle;
   lastUsed: number;
+  /** Runs attached to it (task 358): the idle sweep keeps a held session open. */
+  holds: number;
+}
+
+/** A browser session handed to a run (task 358): where its CDP is reached from the node and the header it needs. */
+export interface BrowserAttachment {
+  id: string;
+  host: string;
+  port: number;
+  /** `x-vibem-browser-token: <token>` — a secret of the run. */
+  header: string;
+  /** The run ended: the session may idle out again. */
+  release(): void;
 }
 
 export class BrowserManager {
@@ -180,6 +234,32 @@ export class BrowserManager {
     return { ...t, headers: { ...t.headers, [BROWSER_TOKEN_HEADER]: this.tokens.get(id)! } };
   };
 
+  /**
+   * The project's open browser session for a run (task 358): the most recently used one, held open until `release`.
+   * Null when the project has none on this node — sessions are never opened for a run.
+   */
+  async attach(projectId: string): Promise<BrowserAttachment | null> {
+    const entry = [...this.sessions.values()]
+      .filter((e) => e.info.project_id === projectId)
+      .sort((a, b) => b.lastUsed - a.lastUsed)[0];
+    if (!entry) return null;
+    const { host, port, headers } = await this.resolveTarget(browserTarget(entry.info.id), BROWSER_CDP_PORT);
+    entry.holds++;
+    let released = false;
+    return {
+      id: entry.info.id,
+      host,
+      port,
+      header: `${BROWSER_TOKEN_HEADER}: ${headers?.[BROWSER_TOKEN_HEADER] ?? ''}`,
+      release: () => {
+        if (released) return;
+        released = true;
+        entry.holds = Math.max(0, entry.holds - 1);
+        entry.lastUsed = this.now();
+      },
+    };
+  }
+
   /** CDP traffic through the tunnel keeps a session alive. */
   touch(target: string): void {
     for (const e of this.sessions.values()) {
@@ -190,7 +270,9 @@ export class BrowserManager {
   /** Closes sessions idle longer than their `idle_minutes`; returns their ids. */
   async sweep(): Promise<string[]> {
     const now = this.now();
-    const idle = [...this.sessions.values()].filter((e) => now - e.lastUsed > e.info.idle_minutes * 60_000);
+    const idle = [...this.sessions.values()].filter(
+      (e) => e.holds === 0 && now - e.lastUsed > e.info.idle_minutes * 60_000,
+    );
     for (const e of idle) {
       this.opts.log?.(`browser ${e.info.id}: closed after ${e.info.idle_minutes} idle minutes`);
       await this.close(e.info.id);
@@ -268,6 +350,7 @@ export class BrowserManager {
     const entry: Entry = {
       handle,
       lastUsed: at,
+      holds: 0,
       info: {
         id: spec.id,
         project_id: spec.project_id,

@@ -25,6 +25,7 @@ import {
   type ScriptRunResult,
 } from '@vibem/shared';
 import { stat } from 'node:fs/promises';
+import type { BrowserAttachment } from './browsers.js';
 import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
 import type { RunControl } from './docker/run-control.js';
 import type { WorktreeContext, WorktreeContextSection } from './context.js';
@@ -32,6 +33,33 @@ import type { GitCredentials, PreparedWorkspace, PrepareInput, SshCredentials, W
 
 export type RunStart = NodeRunStartMessage['run'];
 export type ScriptStart = NodeScriptRunMessage['script'];
+
+/** Run env with the forwarder header of the attached browser session (`name: value`; a secret, task 358). */
+export const BROWSER_CDP_HEADER_ENV = 'VIBEM_BROWSER_CDP_HEADER';
+
+/**
+ * With an attached browser session (task 358) the run's Playwright MCP servers connect to it over CDP instead of
+ * launching their own Chromium: `PLAYWRIGHT_MCP_CDP_ENDPOINT` / `PLAYWRIGHT_MCP_CDP_HEADERS` reference the run env
+ * (Codex starts MCP servers with only their configured env, so the references go into each server's env).
+ */
+export function attachBrowserMcp(run: RunStart): RunStart {
+  if (!run.mcp_servers?.length) return run;
+  return {
+    ...run,
+    mcp_servers: run.mcp_servers.map((srv) =>
+      srv.transport === 'stdio' && srv.command === 'playwright-mcp'
+        ? {
+            ...srv,
+            env: {
+              ...srv.env,
+              PLAYWRIGHT_MCP_CDP_ENDPOINT: '${VIBEM_BROWSER_CDP}',
+              PLAYWRIGHT_MCP_CDP_HEADERS: `\${${BROWSER_CDP_HEADER_ENV}}`,
+            },
+          }
+        : srv,
+    ),
+  };
+}
 
 /** Where Claude's rendered `.mcp.json` is written in the run container (task 292; references only, no secrets). */
 export const RUN_MCP_CONFIG_PATH = '/tmp/vibem-mcp.json';
@@ -121,6 +149,8 @@ export interface RunExecutorOptions {
   control?: RunControl;
   /** Worktree context providers (task 164): repo map + code search added to the prompt after checkout. */
   worktreeContext?: Pick<WorktreeContext, 'gather'>;
+  /** The project's open browser session for a run (task 358); without it runs never attach to one. */
+  browsers?: { attach(projectId: string): Promise<BrowserAttachment | null> };
   /** Live-input sessions: close stdin this long after a result while a steer message is unanswered (default 30 s). */
   inputQuietMs?: number;
   /** Idle time of interactive sessions in ms instead of `run.interactive.idle_minutes` (tests). */
@@ -537,6 +567,7 @@ export class RunExecutor {
     };
     let prompt = run.prompt;
     let contextSections: WorktreeContextSection[] | undefined;
+    let browser: BrowserAttachment | null | undefined;
     try {
       // The session env first: it carries the run's git credentials for cloning (task 269).
       const secrets = await channel.requestSecrets(run.id);
@@ -650,6 +681,11 @@ export class RunExecutor {
         ...(Object.keys(pins).length ? { pins } : {}),
       });
       entry.tools = session.tools;
+      // The project's open browser session (task 358): the run's Playwright MCP attaches to it over CDP.
+      browser = await this.opts.browsers?.attach(run.project_id).catch((err: Error) => {
+        this.opts.log?.(`run ${run.id}: the browser session cannot be attached: ${err.message}`);
+        return null;
+      });
       const plan = planRunNetwork({
         runId: run.id,
         policy: run.network.policy,
@@ -657,9 +693,19 @@ export class RunExecutor {
         provider: run.provider,
         masterUrl: this.opts.masterUrl,
         gitUrls: run.repos.map((r) => r.remote).filter((r) => /^https?:\/\//.test(r)),
+        ...(browser ? { browser: { host: browser.host, port: browser.port } } : {}),
       });
-      const visibleSecrets = containerSecrets(secrets);
-      const mcp = runMcpConfig(run, { ...ws.env, ...session.env, VIBEM_API: this.opts.masterUrl, ...visibleSecrets });
+      const visibleSecrets = {
+        ...containerSecrets(secrets),
+        ...(browser ? { [BROWSER_CDP_HEADER_ENV]: browser.header } : {}),
+      };
+      const mcp = runMcpConfig(browser ? attachBrowserMcp(run) : run, {
+        ...ws.env,
+        ...session.env,
+        VIBEM_API: this.opts.masterUrl,
+        ...visibleSecrets,
+        ...(plan.env.VIBEM_BROWSER_CDP ? { VIBEM_BROWSER_CDP: plan.env.VIBEM_BROWSER_CDP } : {}),
+      });
       for (const skipped of mcp?.skipped ?? []) {
         this.opts.log?.(`run ${run.id}: MCP server ${skipped.name} skipped: ${skipped.reason}`);
       }
@@ -774,6 +820,7 @@ export class RunExecutor {
       if (entry.input?.quiet) clearTimeout(entry.input.quiet);
       if (entry.interactive?.idle) clearTimeout(entry.interactive.idle);
       lease?.release();
+      browser?.release();
       // An idle interactive session keeps its session dir: the resume continues in the same worktree (task 359).
       if (ws && this.opts.workspace.release && exit.outcome !== 'idle') {
         await this.opts.workspace

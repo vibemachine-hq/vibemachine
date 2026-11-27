@@ -58,4 +58,18 @@ describe('run network policy (task 178)', () => {
     expect(plan.egress).toEqual({ allow: [...PROVIDER_ENDPOINTS.claude, 'vibe.example.org'].sort() });
     expect(plan.env.VIBEM_API).toBeUndefined();
   });
+
+  it('a browser session (task 358): direct on full, a sidecar forward on restricted networks', () => {
+    const browser = { host: '172.17.0.9', port: 9222 };
+    expect(planRunNetwork({ runId: 'R1', policy: 'full', allow: [], provider: 'claude', browser })).toEqual({
+      network: 'bridge',
+      env: { VIBEM_BROWSER_CDP: 'http://172.17.0.9:9222' },
+    });
+    const plan = planRunNetwork({ runId: 'R1', policy: 'none', allow: [], provider: 'codex', browser });
+    expect(plan.egress?.forwards).toEqual([{ port: 9222, target: '172.17.0.9:9222' }]);
+    expect(plan.env.VIBEM_BROWSER_CDP).toBe('http://vibem-egress-r1:9222');
+    expect(planRunNetwork({ runId: 'R1', policy: 'none', allow: [], provider: 'codex' }).env.VIBEM_BROWSER_CDP).toBe(
+      undefined,
+    );
+  });
 });

@@ -20,7 +20,12 @@ const http = require('node:http');
 const port = Number(process.argv.find((a) => a.startsWith('--remote-debugging-port=')).split('=')[1]);
 http.createServer((req, res) => {
   res.setHeader('content-type', 'application/json');
-  res.end(JSON.stringify({ url: req.url, token_env: 'VIBEM_BROWSER_TOKEN' in process.env, ports_env: 'VIBEM_BROWSER_PORTS' in process.env }));
+  // Like Chromium: URLs are built from the Host header, and only an IP or localhost Host is answered.
+  if (!/^(\\d{1,3}(\\.\\d{1,3}){3}|localhost)(:\\d+)?$/.test(req.headers.host || '')) {
+    res.statusCode = 500;
+    return res.end('Host header is specified and is not an IP address or localhost.');
+  }
+  res.end(JSON.stringify({ url: req.url, token_env: 'VIBEM_BROWSER_TOKEN' in process.env, ports_env: 'VIBEM_BROWSER_PORTS' in process.env, ws: 'ws://' + req.headers.host + '/devtools/browser/x' }));
 }).listen(port, '127.0.0.1', () => console.log('fake chromium ready'));
 `;
 
@@ -95,11 +100,29 @@ describe('browser CDP forwarder (task 361)', () => {
   it('relays requests carrying the token; Chromium sees neither the token nor the port override', async () => {
     const res = await fetch(`http://127.0.0.1:${port}/json/version`, { headers: { [BROWSER_TOKEN_HEADER]: TOKEN } });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ url: '/json/version', token_env: false, ports_env: false });
+    expect(await res.json()).toEqual({
+      url: '/json/version',
+      token_env: false,
+      ports_env: false,
+      ws: `ws://127.0.0.1:${port}/devtools/browser/x`,
+    });
     // Header names are case-insensitive.
     expect(await raw(`GET /json/list HTTP/1.1\r\nHost: x\r\nX-Vibem-Browser-Token: ${TOKEN}\r\n\r\n`)).toMatch(
       /^HTTP\/1\.1 200[\s\S]*"url":"\/json\/list"/,
     );
+  });
+
+  it('a request by host name (a restricted run via the egress sidecar, task 358) gets URLs with that name', async () => {
+    const out = await raw(
+      `GET /json/version HTTP/1.1\r\nHost: vibem-egress-r1:9222\r\n${BROWSER_TOKEN_HEADER}: ${TOKEN}\r\n\r\n`,
+    );
+    expect(out).toMatch(/^HTTP\/1\.1 200/);
+    const body = out.slice(out.indexOf('\r\n\r\n') + 4);
+    expect(JSON.parse(body)).toMatchObject({
+      url: '/json/version',
+      ws: 'ws://vibem-egress-r1:9222/devtools/browser/x',
+    });
+    expect(Number(/content-length: (\d+)/i.exec(out)![1])).toBe(Buffer.byteLength(body));
   });
 
   it('does not start without a token', async () => {
