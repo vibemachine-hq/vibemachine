@@ -189,7 +189,17 @@ function ContainerTable({
         <p className="px-4 py-3 text-[13px] text-tx3">No containers.</p>
       ) : (
         <>
-          <table className="w-full text-[13px] max-md:hidden">
+          {/* Fixed layout (task 354): a narrow card (node page) truncates names/images instead of overflowing. */}
+          <table className="w-full table-fixed text-[13px] max-md:hidden">
+            <colgroup>
+              <col />
+              {scope.project ? <col className="w-[110px]" /> : null}
+              <col className="w-[22%]" />
+              <col className="w-[110px]" />
+              <col className="w-[13%]" />
+              <col className="w-[90px]" />
+              <col className="w-[160px]" />
+            </colgroup>
             <thead>
               <tr className="border-b border-bd">
                 <th className={`${th} pl-4`}>Name</th>
@@ -206,7 +216,10 @@ function ContainerTable({
             {groups.map((g) => (
               <tbody key={g.key}>
                 <tr className="bg-s2">
-                  <th colSpan={7} className="px-4 py-1 text-left text-[12px] font-semibold text-tx2">
+                  <th
+                    colSpan={scope.project ? 7 : 6}
+                    className="px-4 py-1 text-left text-[12px] font-semibold text-tx2"
+                  >
                     {`${g.label} · ${g.items.length}`}
                   </th>
                 </tr>
@@ -284,11 +297,11 @@ function rowTint(c: CContainer): string {
 function ContainerRow({ c, scope, onLogs }: { c: CContainer; scope: Scope; onLogs: (c: CContainer) => void }) {
   return (
     <tr className={`border-b border-bd last:border-0 ${rowTint(c)}`}>
-      <td className={`${td} max-w-[280px] pl-4`}>
+      <td className={`${td} pl-4`}>
         <ContainerName c={c} scope={scope} />
       </td>
-      {scope.project ? <td className={`${td} text-tx2`}>{c.node_name}</td> : null}
-      <td className={`${td} max-w-[220px] truncate font-mono text-[12px] text-tx2`} title={c.image}>
+      {scope.project ? <td className={`${td} truncate text-tx2`}>{c.node_name}</td> : null}
+      <td className={`${td} truncate font-mono text-[12px] text-tx2`} title={c.image}>
         {c.image}
       </td>
       <td className={td}>
@@ -297,10 +310,12 @@ function ContainerRow({ c, scope, onLogs }: { c: CContainer; scope: Scope; onLog
           <span className="text-[11px] text-tx3">{c.status}</span>
         </span>
       </td>
-      <td className={`${td} font-mono text-[11px] text-tx2`}>
+      <td className={`${td} truncate font-mono text-[11px] text-tx2`}>
         <Ports ports={c.ports} />
       </td>
-      <td className={`${td} text-[12px] text-tx2`}>{c.labels['vibem.created_by'] ?? '—'}</td>
+      <td className={`${td} truncate text-[12px] text-tx2`} title={c.labels['vibem.created_by']}>
+        {c.labels['vibem.created_by'] ?? '—'}
+      </td>
       <td className={`${td} pr-4`}>
         <ContainerActions c={c} scope={scope} onLogs={onLogs} />
       </td>
@@ -338,18 +353,24 @@ function ContainerCard({ c, scope, onLogs }: { c: CContainer; scope: Scope; onLo
 
 function ContainerActions({ c, scope, onLogs }: { c: CContainer; scope: Scope; onLogs: (c: CContainer) => void }) {
   const act = useContainerAction(scope, c);
-  const [removing, setRemoving] = useState(false);
+  const [confirming, setConfirming] = useState<ContainerAct | null>(null);
   const running = c.state === 'running';
+  const confirm = confirming ? confirmText(confirming, c, running) : null;
   return (
     <div className="flex flex-col items-end gap-1 max-md:items-start">
-      <div className="flex flex-wrap justify-end gap-1">
+      <div className="flex flex-nowrap justify-end gap-1">
         <Button label={`Logs of ${c.name}`} title="Logs" onClick={() => onLogs(c)}>
           <FileText size={14} aria-hidden="true" />
         </Button>
         {c.managed ? (
           <>
             {running ? (
-              <Button label={`Stop ${c.name}`} title="Stop" disabled={act.isPending} onClick={() => act.mutate('stop')}>
+              <Button
+                label={`Stop ${c.name}`}
+                title="Stop"
+                disabled={act.isPending}
+                onClick={() => setConfirming('stop')}
+              >
                 <Square size={14} aria-hidden="true" />
               </Button>
             ) : null}
@@ -357,7 +378,8 @@ function ContainerActions({ c, scope, onLogs }: { c: CContainer; scope: Scope; o
               label={`Restart ${c.name}`}
               title={running ? 'Restart' : 'Start again'}
               disabled={act.isPending}
-              onClick={() => act.mutate('restart')}
+              // Starting a stopped container again is harmless; restarting a running one interrupts it.
+              onClick={() => (running ? setConfirming('restart') : act.mutate('restart'))}
             >
               <RotateCw size={14} aria-hidden="true" />
             </Button>
@@ -366,7 +388,7 @@ function ContainerActions({ c, scope, onLogs }: { c: CContainer; scope: Scope; o
               label={`Remove ${c.name}`}
               title="Remove"
               disabled={act.isPending}
-              onClick={() => setRemoving(true)}
+              onClick={() => setConfirming('remove')}
             >
               <Trash2 size={14} aria-hidden="true" />
             </Button>
@@ -374,26 +396,24 @@ function ContainerActions({ c, scope, onLogs }: { c: CContainer; scope: Scope; o
         ) : null}
       </div>
       {act.error ? <span className="text-[12px] text-red">{errorMessage(act.error)}</span> : null}
-      {removing ? (
+      {confirming && confirm ? (
         <Dialog
-          title={`Remove ${c.name}?`}
-          onClose={() => setRemoving(false)}
+          title={confirm.title}
+          onClose={() => setConfirming(null)}
           actions={
             <>
-              <Button onClick={() => setRemoving(false)}>Cancel</Button>
+              <Button onClick={() => setConfirming(null)}>Cancel</Button>
               <Button
                 kind="danger"
                 disabled={act.isPending}
-                onClick={() => act.mutate('remove', { onSettled: () => setRemoving(false) })}
+                onClick={() => act.mutate(confirming, { onSettled: () => setConfirming(null) })}
               >
-                {running ? 'Stop and remove' : 'Remove'}
+                {confirm.button}
               </Button>
             </>
           }
         >
-          {running
-            ? 'The container is running: it is killed and removed. Its logs are gone afterwards.'
-            : 'The stopped container and its logs are removed.'}
+          {confirm.body}
           {c.run_id ? ' A run that still needs it fails.' : ''}
         </Dialog>
       ) : null}
@@ -401,7 +421,33 @@ function ContainerActions({ c, scope, onLogs }: { c: CContainer; scope: Scope; o
   );
 }
 
-/** Container logs: the last 200 lines, Refresh, or Follow (a text/plain stream of new output). */
+type ContainerAct = 'stop' | 'restart' | 'remove';
+
+/** Confirmation copy for the destructive container actions (DESIGN.md: name the object). */
+function confirmText(
+  act: ContainerAct,
+  c: CContainer,
+  running: boolean,
+): { title: string; button: string; body: string } {
+  if (act === 'stop') {
+    return { title: `Stop ${c.name}?`, button: 'Stop', body: 'The running container is stopped; its processes end.' };
+  }
+  if (act === 'restart') {
+    return {
+      title: `Restart ${c.name}?`,
+      button: 'Restart',
+      body: 'The running container is stopped and started again; its processes are interrupted.',
+    };
+  }
+  return {
+    title: `Remove ${c.name}?`,
+    button: running ? 'Stop and remove' : 'Remove',
+    body: running
+      ? 'The container is running: it is killed and removed. Its logs are gone afterwards.'
+      : 'The stopped container and its logs are removed.',
+  };
+}
+
 function LogsDialog({ container: c, onClose }: { container: CContainer; onClose: () => void }) {
   const [follow, setFollow] = useState(false);
   const [streamed, setStreamed] = useState('');

@@ -49,7 +49,10 @@ const monitor = {
     { port: 5173, address: '0.0.0.0', pid: 44 },
     { port: 9229, address: '127.0.0.1', pid: 7 },
   ],
-  children: [{ id: 'k1', name: 'shop-db-1', image: 'postgres:16', state: 'running', kind: 'test_stack' }],
+  children: [
+    { id: 'k1', name: 'shop-db-1', image: 'postgres:16', state: 'running', kind: 'test_stack' },
+    { id: 'k2', name: 'shop-seed-1', image: 'node:22', state: 'exited', kind: 'test_stack' },
+  ],
   error: null,
   node_id: '01JNODE0000000000000000001',
   node_name: 'pi',
@@ -101,7 +104,10 @@ describe('RunLive (task 185)', () => {
     expect(html).toContain('Background jobs');
     expect(html).toContain('href="/preview-open/x/5173"');
     expect(html).toContain('no preview');
-    expect(html).toContain('aria-label="Stop shop-db-1"');
+    expect(html).toContain('aria-label="Stop and remove shop-db-1"');
+    // An exited child is only removed (task 353); both ask in a dialog before acting.
+    expect(html).toContain('aria-label="Remove shop-seed-1"');
+    expect(html).not.toContain('aria-label="Stop and remove shop-seed-1"');
     expect(html).toContain('/projects/shop/containers');
     expect(html).toContain('Bash · just now');
     expect(html).toContain('steer-box');

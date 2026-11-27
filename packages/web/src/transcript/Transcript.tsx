@@ -86,7 +86,7 @@ export function useRunTranscript(runId: string, live: boolean, fetchPage?: Fetch
 }
 
 /** A run's transcript, loaded and live (task 66 embeds it in the run page). */
-export function RunTranscript({ runId, live }: { runId: string; live: boolean }) {
+export function RunTranscript({ runId, live, boxed = false }: { runId: string; live: boolean; boxed?: boolean }) {
   const snap = useRunTranscript(runId, live);
   // `facts` is mutated in place; the snapshot object changes with every update (`factsVersion`).
   const blocks = useMemo(() => buildBlocks(snap.items, snap.facts), [snap]);
@@ -94,6 +94,7 @@ export function RunTranscript({ runId, live }: { runId: string; live: boolean })
     <TranscriptView
       blocks={blocks}
       live={live}
+      boxed={boxed}
       loading={snap.loading}
       error={snap.error ? errorMessage(snap.error) : null}
     />
@@ -129,9 +130,15 @@ export function TranscriptView({
   loading = false,
   error = null,
   defaultExpanded = [],
+  boxed = false,
 }: {
   blocks: readonly Block[];
   live?: boolean;
+  /**
+   * Scroll inside an own bounded box instead of with the page (Run › Live, task 354): following the end then never
+   * scrolls the page, so the monitor above the transcript stays in view on a phone.
+   */
+  boxed?: boolean;
   loading?: boolean;
   error?: string | null;
   /** Keys of tool rows expanded initially (tests, deep links). */
@@ -229,17 +236,31 @@ export function TranscriptView({
                 : 'This run has no transcript.'}
         </p>
       ) : (
-        <VirtualList
-          count={shown.length}
-          keyOf={keyOf}
-          estimate={estimate}
-          render={render}
-          follow={live}
-          jumpLabel={live ? 'Jump to latest' : 'Jump to end'}
-        />
+        <TranscriptBox boxed={boxed}>
+          <VirtualList
+            count={shown.length}
+            keyOf={keyOf}
+            estimate={estimate}
+            render={render}
+            follow={live}
+            jumpLabel={live ? 'Jump to latest' : 'Jump to end'}
+          />
+        </TranscriptBox>
       )}
       {loading && shown.length > 0 ? <p className="text-[12px] text-tx3">Loading more…</p> : null}
     </section>
+  );
+}
+
+function TranscriptBox({ boxed, children }: { boxed: boolean; children: ReactNode }) {
+  if (!boxed) return <>{children}</>;
+  return (
+    <div
+      data-testid="transcript-box"
+      className="max-h-[min(70vh,760px)] min-w-0 overflow-y-auto overscroll-contain pr-1 max-md:max-h-[60vh]"
+    >
+      {children}
+    </div>
   );
 }
 

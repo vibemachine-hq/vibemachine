@@ -6,8 +6,8 @@
  * actions `POST /runs/:id/control` (audited `run.control`).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Project, Run, RunControlAction, RunMonitor } from '@vibem/shared';
-import { ExternalLink, Pause, Play, Square, X } from 'lucide-react';
+import type { Node, Project, Run, RunControlAction, RunMonitor } from '@vibem/shared';
+import { ExternalLink, Pause, Play, Square, Trash2, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -68,7 +68,7 @@ export function RunLive({
       <ControlBar run={run} project={project} />
       <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-w-0 flex-col gap-3 max-lg:order-2">
-          <RunTranscript key={run.id} runId={run.id} live />
+          <RunTranscript key={run.id} runId={run.id} live boxed />
           {steer}
         </div>
         <div className="flex min-w-0 flex-col gap-3 max-lg:order-1" aria-label="Run monitor">
@@ -234,8 +234,17 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
 
 function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: RunMonitor }) {
   const lim = runLimits(run);
+  // No per-run CPU limit: scale against the node's cores (task 354), so the bar is never empty beside "150%".
+  const node = useQuery({
+    queryKey: ['nodes', 'detail', m.node_id],
+    queryFn: () => api.ops.getNode({ params: { id: m.node_id } }) as Promise<Node>,
+    enabled: !lim.cpus,
+    staleTime: 60_000,
+  });
+  const nodeCpus = node.data?.last_heartbeat?.cpus ?? null;
+  const cpus = lim.cpus ?? nodeCpus;
   const cpu = m.processes.reduce((s, p) => s + p.cpu_pct, 0);
-  const cpuMax = (lim.cpus ?? 0) * 100;
+  const cpuMax = (cpus ?? 0) * 100;
   const memLimit = m.container?.memory_limit_mb ?? lim.memory_mb;
   const background = m.processes.filter((p) => p.background);
   return (
@@ -247,7 +256,7 @@ function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: Run
           <ResourceMeter
             label="CPU"
             pct={cpuMax ? (cpu / cpuMax) * 100 : null}
-            value={`${Math.round(cpu)}%${lim.cpus ? ` / ${lim.cpus} CPU` : ''}`}
+            value={`${Math.round(cpu)}%${lim.cpus ? ` / ${lim.cpus} CPU` : nodeCpus ? ` / ${nodeCpus} CPU (node)` : ''}`}
           />
           <ResourceMeter
             label="RAM"
@@ -409,6 +418,8 @@ function ProcessCard({ run, list }: { run: Run; list: MonitorProcess[] }) {
 
 function ChildrenCard({ run, project, m }: { run: Run; project: Project; m: RunMonitor }) {
   const control = useControl(run);
+  const [removing, setRemoving] = useState<RunMonitor['children'][number] | null>(null);
+  const removingRunning = removing?.state === 'running';
   return (
     <Card>
       <CardHeader
@@ -421,27 +432,57 @@ function ChildrenCard({ run, project, m }: { run: Run; project: Project; m: RunM
       />
       {control.error ? <p className="px-4 pt-2 text-[12px] text-red">{errorMessage(control.error)}</p> : null}
       <ul className="divide-y divide-bd">
-        {m.children.map((c) => (
-          <li key={c.id} className="flex min-w-0 items-center gap-2 px-4 py-1.5 text-[12px]">
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate font-mono" title={c.name}>
-                {c.name}
+        {m.children.map((c) => {
+          const running = c.state === 'running';
+          return (
+            <li key={c.id} className="flex min-w-0 items-center gap-2 px-4 py-1.5 text-[12px]">
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate font-mono" title={c.name}>
+                  {c.name}
+                </span>
+                <span className="truncate font-mono text-[11px] text-tx3">{c.image}</span>
               </span>
-              <span className="truncate font-mono text-[11px] text-tx3">{c.image}</span>
-            </span>
-            <Pill tone={c.state === 'running' ? 'green' : 'gray'}>{c.state}</Pill>
-            <Button
-              kind="danger"
-              label={`Stop ${c.name}`}
-              title="Stop and remove"
-              disabled={control.isPending}
-              onClick={() => control.mutate({ action: 'stop_container', container: c.id })}
-            >
-              <Square size={14} aria-hidden="true" />
-            </Button>
-          </li>
-        ))}
+              <Pill tone={running ? 'green' : 'gray'}>{c.state}</Pill>
+              <Button
+                kind="danger"
+                label={running ? `Stop and remove ${c.name}` : `Remove ${c.name}`}
+                title={running ? 'Stop and remove' : 'Remove'}
+                disabled={control.isPending}
+                onClick={() => setRemoving(c)}
+              >
+                {running ? <Square size={14} aria-hidden="true" /> : <Trash2 size={14} aria-hidden="true" />}
+              </Button>
+            </li>
+          );
+        })}
       </ul>
+      {removing ? (
+        <Dialog
+          title={removingRunning ? `Stop and remove ${removing.name}?` : `Remove ${removing.name}?`}
+          onClose={() => setRemoving(null)}
+          actions={
+            <>
+              <Button onClick={() => setRemoving(null)}>Cancel</Button>
+              <Button
+                kind="danger"
+                disabled={control.isPending}
+                onClick={() =>
+                  control.mutate(
+                    { action: 'stop_container', container: removing.id },
+                    { onSettled: () => setRemoving(null) },
+                  )
+                }
+              >
+                {removingRunning ? 'Stop and remove' : 'Remove'}
+              </Button>
+            </>
+          }
+        >
+          {removingRunning
+            ? 'The child container is stopped and removed; the agent sees it disappear. The action is audited.'
+            : 'The exited child container and its logs are removed. The action is audited.'}
+        </Dialog>
+      ) : null}
     </Card>
   );
 }
