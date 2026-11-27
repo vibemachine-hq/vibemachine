@@ -172,3 +172,53 @@ describe('TunnelHandler log follow (task 258)', () => {
     expect(sent.at(-1)).toMatchObject({ type: 'tunnel.error', stream_id: 'N', code: 'unsupported' });
   });
 });
+
+describe('TunnelHandler WebSocket close codes (task 166)', () => {
+  /** Throws like undici's WHATWG WebSocket for codes a client may not send. */
+  function strictWs(closed: number[]) {
+    return {
+      binaryType: 'blob' as BinaryType,
+      onopen: null as (() => void) | null,
+      onmessage: null,
+      onerror: null,
+      onclose: null,
+      send: () => undefined,
+      close(code?: number) {
+        if (code !== undefined && code !== 1000 && (code < 3000 || code > 4999)) {
+          throw new DOMException('invalid code', 'InvalidAccessError');
+        }
+        closed.push(code ?? 1000);
+      },
+    };
+  }
+
+  it("a client's going-away code (1001) closes the target with 1000 instead of crashing the node", async () => {
+    const closed: number[] = [];
+    const sent: NodeToMasterMessage[] = [];
+    const ws = strictWs(closed);
+    const h = new TunnelHandler({
+      resolve: () => Promise.resolve({ host: '127.0.0.1', port: 9222 }),
+      send: (m) => sent.push(m),
+      webSocket: () => ws as never,
+    });
+    h.handle({ ...open('W'), kind: 'ws', headers: [] });
+    await new Promise((r) => setTimeout(r, 10));
+    ws.onopen?.();
+    expect(() => h.handle({ type: 'tunnel.end', stream_id: 'W', code: 1001 })).not.toThrow();
+    expect(closed).toEqual([1000]);
+    expect(h.size).toBe(0);
+    // 4000-range codes pass through; aborting (channel gone) closes with 1000.
+    const ws2 = strictWs(closed);
+    const h2 = new TunnelHandler({
+      resolve: () => Promise.resolve({ host: '127.0.0.1', port: 9222 }),
+      send: () => undefined,
+      webSocket: () => ws2 as never,
+    });
+    h2.handle({ ...open('X'), kind: 'ws', headers: [] });
+    h2.handle({ ...open('Y'), kind: 'ws', headers: [] });
+    await new Promise((r) => setTimeout(r, 10));
+    h2.handle({ type: 'tunnel.end', stream_id: 'X', code: 4001 });
+    h2.closeAll();
+    expect(closed).toEqual([1000, 4001, 1000]);
+  });
+});

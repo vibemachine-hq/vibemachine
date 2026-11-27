@@ -32,7 +32,7 @@ export interface TunnelTarget {
 export type TunnelResolver = (runId: string, port: number) => Promise<TunnelTarget>;
 
 /** The part of a WHATWG WebSocket the tunnel uses. */
-interface WsLike {
+export interface WsLike {
   binaryType: string;
   readonly readyState: number;
   onopen: ((ev: unknown) => void) | null;
@@ -329,7 +329,7 @@ export class TunnelHandler {
       else this.writeBody(msg.stream_id, stream, Buffer.alloc(0), true);
       return;
     }
-    stream.ws?.close(validCode(msg.code) ? msg.code : 1000);
+    closeQuietly(stream.ws, msg.code);
     this.forget(msg.stream_id);
   }
 
@@ -368,11 +368,7 @@ export class TunnelHandler {
     } else if (stream.kind === 'logs') {
       stream.res?.destroy();
     } else {
-      try {
-        stream.ws?.close(1001);
-      } catch {
-        // already closed
-      }
+      closeQuietly(stream.ws, 1000);
     }
   }
 
@@ -393,6 +389,20 @@ export class TunnelHandler {
 }
 
 /** Close codes a WebSocket may send (1005/1006/1015 are reserved for reporting). */
+/**
+ * Closes the node's WebSocket client to the target. The WHATWG client (undici) only accepts 1000 or 3000–4999 and
+ * throws `InvalidAccessError` for anything else (e.g. the 1001 of a browser tab that went away) — an uncaught throw
+ * here killed the whole node process (task 166). Other codes close with 1000.
+ */
+export function closeQuietly(ws: WsLike | undefined, code: number | undefined): void {
+  if (!ws) return;
+  try {
+    ws.close(code !== undefined && (code === 1000 || (code >= 3000 && code <= 4999)) ? code : 1000);
+  } catch {
+    // already closed
+  }
+}
+
 const validCode = (code: number | undefined): code is number =>
   code !== undefined &&
   ((code >= 1000 && code <= 1014 && ![1004, 1005, 1006].includes(code)) || (code >= 3000 && code <= 4999));
