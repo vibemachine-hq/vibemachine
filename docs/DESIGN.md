@@ -267,6 +267,11 @@ project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px r
   dynamic budget, context-provider block (memory, repo map, code search tokens), `VersionRow` list with Diff/Revert.
 - **Settings · Skills** (`Skills`): kind chips (All, Built-in, Custom, Overrides), `SkillItem` list, `SplitEditor`
   for the selected skill (override of a built-in: Reset to built-in, Diff vs built-in, Save vN), enabled-for modes.
+  *Implemented (task 148):* the same panel in Settings (built-ins + global skills; a global override hides its built-in)
+  and Project › Settings › Skills (what the project resolves); built-ins are read-only with "Override globally" /
+  "Override in <project>"; "Enabled for" covers all five session modes and writes `skills.<mode>` of that layer;
+  version history links to History (revert there). Deviations: the editable SKILL.md is a plain textarea (frontmatter
+  keys are orange only in the read-only view), no "Upload folder" (extra files are added one by one with "+ file").
 - **Jobs** (`Jobs`, `JobsPhone`): status and kind chips; table of `JobRow`s; logs `Drawer` with progress, step
   message, `LogViewer`, Cancel / Download log and the retry/backoff note. Phone: running job card expanded (Logs /
   Cancel), failed job card (Logs / Retry), compact rows for the rest.

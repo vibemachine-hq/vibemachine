@@ -1,7 +1,7 @@
 /**
  * Settings (tasks 326, 376; DESIGN §5 `GlobalSettings`, mockup GlobalSettings.dc.html): `SettingsSubNav` in the mockups'
  * order — General (typed cards), Security (password, sessions, Danger zone; task 370), Git (provider, remote test, SSH
- * host keys), Tools (catalog, preinstall, policies), Packages, MCP, Skills (M5), Prompt builder, Notifications, Preview
+ * host keys), Tools (catalog, preinstall, policies), Packages, MCP, Skills (task 148), Prompt builder, Notifications, Preview
  * DNS, Secrets (names only; values write-only), API tokens (secret shown once), Updates & backups (M8), About — plus
  * "All keys": every config key with provenance, Override/Reset and explain. Config changes from any section share
  * one sticky Save bar (one versioned patch).
@@ -33,6 +33,7 @@ import { McpSettings } from '../mcp/McpSettings.js';
 import { AutomationsPanel } from '../automations/AutomationsPanel.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
 import { PackagesPanel } from '../packages/PackagesPanel.js';
+import { SkillsPanel } from '../skills/SkillsPanel.js';
 
 export const GLOBAL_CONFIG_KEY = ['config', 'global', 'explain'] as const;
 export { Secrets, SECRETS_KEY, TOKENS_KEY } from './VaultSettings.js';
@@ -86,11 +87,6 @@ const ALIASES: Record<string, SectionKey> = {
 
 /** Sections of later milestones: a placeholder naming the task. */
 const LATER: Partial<Record<SectionKey, { what: string; milestone: string; tasks: string }>> = {
-  skills: {
-    what: 'Built-in and custom skills, versions and delivery to runs',
-    milestone: 'M5',
-    tasks: 'tasks 145, 148',
-  },
   updates: {
     what: 'Self-update of the master and nodes, backups and restore',
     milestone: 'M8',
@@ -191,6 +187,8 @@ export function GlobalSettings() {
           <AutomationsPanel project={null} />
         ) : section === 'packages' ? (
           <PackagesPanel project={null} />
+        ) : section === 'skills' ? (
+          <SkillsPanel project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
         ) : section === 'prompts' ? (
           <PromptBuilder project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
         ) : section === 'secrets' ? (
@@ -255,5 +253,5 @@ function AllKeys({ rows, editing }: { rows: readonly ConfigRow[]; editing: Confi
   );
 }
 
-/** Keys with their own settings section (MCP, Prompt builder): not repeated under Other (task 355). */
-const DEDICATED_PREFIXES = ['mcp', 'prompt_builder'] as const;
+/** Keys with their own settings section (MCP, Prompt builder, Skills): not repeated under Other (task 355). */
+const DEDICATED_PREFIXES = ['mcp', 'prompt_builder', 'skills'] as const;

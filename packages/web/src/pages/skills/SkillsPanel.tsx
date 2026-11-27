@@ -1,0 +1,537 @@
+/**
+ * Settings › Skills (task 148, SPEC §13.2, DESIGN `Skills`: `SkillItem` list + `SplitEditor`). Global settings show
+ * the built-ins and global skills; Project › Settings › Skills shows what the project resolves (its overrides win).
+ * Kind chips (All, Built-in, Custom, Overrides) filter the list; the editor has the raw SKILL.md (frontmatter keys in
+ * orange) beside the rendered preview, extra-file chips, "Enabled for" checkboxes per session mode (config
+ * `skills.<mode>` of this layer) and the context cost. Built-ins are read-only: "Override" copies one into this scope.
+ * An override offers Diff vs built-in and Reset to built-in; every save is a version (History, revert there).
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ConfigDocument, Project, Skill } from '@vibem/shared';
+import { Plus, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { lineDiff } from '../../transcript/diff.js';
+import { Markdown } from '../../transcript/markdown.js';
+import { DiffBlocks } from '../../transcript/Transcript.js';
+import { rowsOf } from '../../ui/config.js';
+import { Chip, EmptyState, Note, Pill } from '../../ui/kit.js';
+import { Button } from '../controls.js';
+import {
+  contentProblem,
+  frontmatterOf,
+  KIND_TONE,
+  NEW_SKILL,
+  SKILL_MODES,
+  skillKind,
+  skillsListKey,
+  tokensOf,
+  toggledName,
+  type SkillKind,
+  type SkillMode,
+  type SkillRow,
+} from './model.js';
+
+type KindFilter = 'all' | SkillKind;
+const FILTERS: { key: KindFilter; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'built-in', label: 'Built-in' },
+  { key: 'custom', label: 'Custom' },
+  { key: 'override', label: 'Overrides' },
+];
+
+const area =
+  'block w-full min-w-0 resize-y rounded-none border-0 bg-s2 px-3.5 py-3 font-mono text-[12px] leading-[1.6] text-tx outline-none focus-visible:ring-2 focus-visible:ring-ac disabled:text-tx2';
+
+function useSkills(project: Project | null) {
+  return useQuery({
+    queryKey: skillsListKey(project?.id ?? null),
+    queryFn: async () =>
+      project
+        ? ((await api.ops.listProjectSkills({ params: { id: project.id }, query: { limit: 200 } as never }))
+            .items as SkillRow[])
+        : winners((await api.ops.listSkills({ query: { limit: 200 } as never })).items as SkillRow[]),
+  });
+}
+
+/** The global view lists what resolves: a global override hides the built-in of its name (like the project view). */
+function winners(rows: SkillRow[]): SkillRow[] {
+  const custom = new Set(rows.filter((r) => r.scope !== 'builtin').map((r) => r.name));
+  return rows.filter((r) => r.scope !== 'builtin' || !custom.has(r.name));
+}
+
+export function SkillsPanel({
+  project,
+  doc,
+  configKey,
+}: {
+  project: Project | null;
+  doc: ConfigDocument | undefined;
+  configKey: readonly unknown[];
+}) {
+  const qc = useQueryClient();
+  const list = useSkills(project);
+  const skills = useMemo(() => list.data ?? [], [list.data]);
+  const [filter, setFilter] = useState<KindFilter>('all');
+  const [selected, setSelected] = useState<string | 'new' | null>(null);
+  const shown = skills.filter((s) => filter === 'all' || skillKind(s) === filter);
+  const current = selected === 'new' ? null : (skills.find((s) => s.id === selected) ?? shown[0] ?? null);
+  const rows = rowsOf(doc);
+  const enabled = Object.fromEntries(
+    SKILL_MODES.map((m) => {
+      const row = rows.find((r) => r.path === `skills.${m}`);
+      return [m, Array.isArray(row?.value) ? (row.value as string[]) : []];
+    }),
+  ) as Record<SkillMode, string[]>;
+  const setModes = useMutation({
+    mutationFn: (v: { mode: SkillMode; names: string[] }) => {
+      const body = { skills: { [v.mode]: v.names } } as never;
+      return project
+        ? api.ops.patchProjectConfig({ params: { id: project.id }, body }, { ifVersion: doc!.version })
+        : api.ops.patchConfig({ body }, { ifVersion: doc!.version });
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: configKey });
+      void qc.invalidateQueries({ queryKey: ['config'] });
+      void qc.invalidateQueries({ queryKey: ['skills'] });
+    },
+  });
+  const scopeLabel = project ? project.slug : 'global';
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="min-w-0 flex-1 text-[13px] text-tx2 max-md:basis-full">
+          {project
+            ? `The skills ${project.name} gets (project > global > built-in). Overrides and custom skills made here apply to this project only.`
+            : 'Built-in and global skills. Runs and controllers get the skills enabled for their mode; each costs its description in every session and its body when used.'}
+        </p>
+        <Button kind="primary" onClick={() => setSelected('new')}>
+          <Plus size={14} aria-hidden="true" />
+          New skill
+        </Button>
+      </div>
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Kind">
+        {FILTERS.map((f) => (
+          <Chip
+            key={f.key}
+            active={filter === f.key}
+            onClick={() => setFilter(f.key)}
+            count={f.key === 'all' ? skills.length : skills.filter((s) => skillKind(s) === f.key).length}
+          >
+            {f.label}
+          </Chip>
+        ))}
+      </div>
+      {list.error ? <Note tone="red">{errorMessage(list.error)}</Note> : null}
+      <div className="flex min-w-0 items-start gap-4 max-lg:flex-col">
+        <section className="flex w-[260px] shrink-0 flex-col gap-2 max-lg:w-full" aria-label="Skills">
+          {!list.data ? (
+            <Note>Loading…</Note>
+          ) : shown.length === 0 ? (
+            <EmptyState title="No skills here">
+              {filter === 'custom' ? 'Create one with New skill.' : 'Override a built-in to change it for this scope.'}
+            </EmptyState>
+          ) : (
+            <ul className="flex flex-col gap-1 max-lg:max-h-[300px] max-lg:overflow-y-auto">
+              {shown.map((s) => {
+                const kind = skillKind(s);
+                const modes = SKILL_MODES.filter((m) => enabled[m].includes(s.name));
+                const tokens = s.tokens_always ?? tokensOf(s.content).always;
+                const on = current?.id === s.id && selected !== 'new';
+                return (
+                  <li key={s.id}>
+                    <button
+                      type="button"
+                      aria-current={on ? 'true' : undefined}
+                      onClick={() => setSelected(s.id)}
+                      className={`flex w-full min-w-0 flex-col gap-0.5 rounded-lg border px-2.5 py-2 text-left max-md:min-h-11 ${
+                        on ? 'border-bd bg-s2' : 'border-transparent hover:bg-s2'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold">{s.name}</span>
+                        <Pill tone={KIND_TONE[kind]}>{kind}</Pill>
+                      </span>
+                      <span className="truncate font-mono text-[11px] text-tx3">
+                        {[
+                          s.scope === 'builtin' ? null : `v${s.version}`,
+                          modes.length ? modes.join(', ') : 'not enabled',
+                          `~${tokens} tok`,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+        {selected === 'new' ? (
+          <SkillEditor
+            key="new"
+            skill={null}
+            project={project}
+            scopeLabel={scopeLabel}
+            enabled={enabled}
+            onModes={(mode, names) => setModes.mutate({ mode, names })}
+            modesBusy={setModes.isPending || !doc}
+            onSelect={setSelected}
+          />
+        ) : current ? (
+          <SkillEditor
+            key={`${current.id}@${current.version}`}
+            skill={current}
+            project={project}
+            scopeLabel={scopeLabel}
+            enabled={enabled}
+            onModes={(mode, names) => setModes.mutate({ mode, names })}
+            modesBusy={setModes.isPending || !doc}
+            onSelect={setSelected}
+          />
+        ) : null}
+      </div>
+      {setModes.error ? <Note tone="red">{errorMessage(setModes.error)}</Note> : null}
+    </div>
+  );
+}
+
+/** Raw SKILL.md with the frontmatter keys in orange (read-only built-ins and the diff view). */
+function RawView({ text }: { text: string }) {
+  const lines = text.split('\n');
+  let fence = 0;
+  return (
+    <pre className="max-h-[70vh] min-h-[240px] overflow-auto bg-s2 px-3.5 py-3 font-mono text-[12px] leading-[1.6] whitespace-pre-wrap text-tx2">
+      {lines.map((l, i) => {
+        if (l.trim() === '---' && fence < 2) {
+          fence++;
+          return <div key={i} className="text-tx3">{`${l}`}</div>;
+        }
+        const kv = fence === 1 ? /^([A-Za-z_][\w-]*)(:.*)$/.exec(l) : null;
+        return kv ? (
+          <div key={i}>
+            <span className="text-ac">{kv[1]}</span>
+            {kv[2]}
+          </div>
+        ) : (
+          <div key={i}>{l || ' '}</div>
+        );
+      })}
+    </pre>
+  );
+}
+
+function SkillEditor({
+  skill,
+  project,
+  scopeLabel,
+  enabled,
+  onModes,
+  modesBusy,
+  onSelect,
+}: {
+  skill: SkillRow | null;
+  project: Project | null;
+  scopeLabel: string;
+  enabled: Record<SkillMode, string[]>;
+  onModes: (mode: SkillMode, names: string[]) => void;
+  modesBusy: boolean;
+  onSelect: (id: string | 'new' | null) => void;
+}) {
+  const qc = useQueryClient();
+  const kind = skill ? skillKind(skill) : 'custom';
+  // A row of another scope (a built-in, or a global skill seen from a project) is read-only here: override it.
+  const editable = !skill || (skill.scope !== 'builtin' && (project ? skill.scope === 'project' : true));
+  const [content, setContent] = useState(skill?.content ?? NEW_SKILL);
+  const [files, setFiles] = useState<Record<string, string>>({ ...(skill?.files ?? {}) });
+  const [tab, setTab] = useState<string>('SKILL.md');
+  const [newFile, setNewFile] = useState<string | null>(null);
+  const [diff, setDiff] = useState(false);
+  const fm = frontmatterOf(content);
+  const tokens = tokensOf(content);
+  const dirty = !skill || content !== skill.content || JSON.stringify(files) !== JSON.stringify(skill.files);
+  const problem = editable ? contentProblem(content, skill?.name) : null;
+  useEffect(() => setDiff(false), [skill?.id]);
+  const builtin = useQuery({
+    queryKey: ['skills', 'builtin', skill?.name],
+    queryFn: () => api.ops.getSkill({ params: { id: `builtin:${skill!.name}` } }) as Promise<Skill>,
+    enabled: diff && !!skill?.overrides_builtin,
+  });
+  const done = (s?: Skill) => {
+    void qc.invalidateQueries({ queryKey: ['skills'] });
+    void qc.invalidateQueries({ queryKey: ['history'] });
+    if (s) onSelect(s.id);
+  };
+  const create = useMutation({
+    mutationFn: (body: { content: string; files: Record<string, string> }) =>
+      api.ops.createSkill({ body: { ...body, ...(project ? { project: project.id } : {}) } }) as Promise<Skill>,
+    onSuccess: (s) => done(s),
+  });
+  const save = useMutation({
+    mutationFn: () =>
+      api.ops.patchSkill({ params: { id: skill!.id }, body: { content, files } }, { ifVersion: skill!.version }),
+    onSuccess: () => done(),
+  });
+  const remove = useMutation({
+    mutationFn: () => api.ops.deleteSkill({ params: { id: skill!.id } }),
+    onSuccess: () => {
+      done();
+      onSelect(null);
+    },
+  });
+  const busy = create.isPending || save.isPending || remove.isPending;
+  const error = create.error ?? save.error ?? remove.error;
+  const fileNames = Object.keys(files).sort();
+  const editingFile = tab !== 'SKILL.md' && tab in files;
+  const meta = skill
+    ? [
+        skill.scope === 'builtin' ? 'shipped with VibeMachine' : skill.scope === 'project' ? scopeLabel : 'global',
+        skill.overrides_builtin ? `overrides built-in ${skill.name}` : null,
+        skill.scope === 'builtin' ? null : `v${skill.version}`,
+        `~${tokens.always} tok always · ~${tokens.onUse} used`,
+      ]
+    : [`new · ${scopeLabel}`, `~${tokens.always} tok always · ~${tokens.onUse} used`];
+  return (
+    <section
+      className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-bd bg-s1 max-lg:w-full"
+      aria-label={skill ? `Skill ${skill.name}` : 'New skill'}
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-bd px-3.5 py-2.5">
+        <span className="font-mono text-[13px] font-semibold">{skill?.name ?? (fm?.name || 'new skill')}</span>
+        <Pill tone={KIND_TONE[kind]}>{skill ? kind : 'new'}</Pill>
+        <span className="min-w-0 basis-full font-mono text-[11px] text-tx3 md:flex-1 md:basis-auto">
+          {meta.filter(Boolean).join(' · ')}
+        </span>
+        <span className="flex flex-wrap gap-1.5">
+          {skill && !editable ? (
+            <Button
+              kind="primary"
+              disabled={busy}
+              onClick={() => create.mutate({ content: skill.content, files: { ...skill.files } })}
+              title={`A copy of ${skill.name} in this scope replaces it here`}
+            >
+              {project ? `Override in ${scopeLabel}` : 'Override globally'}
+            </Button>
+          ) : null}
+          {skill && editable && skill.overrides_builtin ? (
+            <Button onClick={() => setDiff((d) => !d)} disabled={busy}>
+              {diff ? 'Hide diff' : 'Diff vs built-in'}
+            </Button>
+          ) : null}
+          {skill && editable ? (
+            <Button
+              kind="danger"
+              disabled={busy}
+              onClick={() => {
+                const what = skill.overrides_builtin
+                  ? `Reset ${skill.name} to the built-in? This removes the override.`
+                  : `Delete the skill ${skill.name}?`;
+                if (window.confirm(what)) remove.mutate();
+              }}
+            >
+              {skill.overrides_builtin ? 'Reset to built-in' : 'Delete'}
+            </Button>
+          ) : null}
+          {skill && editable ? (
+            <Button kind="primary" disabled={busy || !dirty || !!problem} onClick={() => save.mutate()}>
+              {`Save v${skill.version + 1}`}
+            </Button>
+          ) : null}
+          {!skill ? (
+            <>
+              <Button onClick={() => onSelect(null)} disabled={busy}>
+                Cancel
+              </Button>
+              <Button kind="primary" disabled={busy || !!problem} onClick={() => create.mutate({ content, files })}>
+                Create
+              </Button>
+            </>
+          ) : null}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-1 px-3.5 pt-2" role="tablist" aria-label="Skill files">
+        {['SKILL.md', ...fileNames].map((f) => (
+          <span key={f} className="inline-flex items-center">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === f}
+              onClick={() => setTab(f)}
+              className={`inline-flex h-6 items-center rounded-full px-2.5 font-mono text-[11px] max-md:h-9 ${
+                tab === f ? 'bg-s3 font-semibold text-tx' : 'text-tx3 hover:bg-s2'
+              }`}
+            >
+              {f}
+            </button>
+            {editable && f !== 'SKILL.md' && tab === f ? (
+              <button
+                type="button"
+                aria-label={`Remove ${f}`}
+                onClick={() => {
+                  const { [f]: _gone, ...rest } = files;
+                  setFiles(rest);
+                  setTab('SKILL.md');
+                }}
+                className="inline-flex size-6 items-center justify-center rounded-full text-tx3 hover:bg-s2 hover:text-red max-md:size-9"
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            ) : null}
+          </span>
+        ))}
+        {editable ? (
+          newFile === null ? (
+            <button
+              type="button"
+              onClick={() => setNewFile('')}
+              className="inline-flex h-6 items-center rounded-full px-2.5 text-[11px] text-tx3 hover:bg-s2 max-md:h-9"
+            >
+              + file
+            </button>
+          ) : (
+            <form
+              className="inline-flex items-center gap-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const path = newFile.trim();
+                if (!path || path === 'SKILL.md' || path in files) return;
+                setFiles({ ...files, [path]: '' });
+                setTab(path);
+                setNewFile(null);
+              }}
+            >
+              <input
+                aria-label="New file path"
+                autoFocus
+                value={newFile}
+                placeholder="reference/notes.md"
+                onChange={(e) => setNewFile(e.target.value)}
+                onKeyDown={(e) => e.key === 'Escape' && setNewFile(null)}
+                className="h-7 w-44 rounded-md border border-bd bg-bg px-2 font-mono text-[12px] max-md:h-9"
+              />
+              <Button type="submit" disabled={!newFile.trim()}>
+                Add
+              </Button>
+            </form>
+          )
+        ) : null}
+      </div>
+      {diff && skill?.overrides_builtin ? (
+        <div className="p-3.5">
+          {builtin.error ? (
+            <Note tone="red">{errorMessage(builtin.error)}</Note>
+          ) : !builtin.data ? (
+            <Note>Loading the built-in…</Note>
+          ) : builtin.data.content === content ? (
+            <Note>
+              {Object.keys(files).length
+                ? 'SKILL.md is the same as the built-in; only the extra files differ.'
+                : 'Same text as the built-in.'}
+            </Note>
+          ) : (
+            <DiffBlocks
+              files={[
+                (() => {
+                  const lines = lineDiff(builtin.data.content, content);
+                  return {
+                    path: `${scopeLabel}/SKILL.md`, // `.md` last: shown as plain text
+                    status: 'M' as const,
+                    lines,
+                    add: lines.filter((l) => l.k === 'add').length,
+                    del: lines.filter((l) => l.k === 'del').length,
+                  };
+                })(),
+              ]}
+            />
+          )}
+        </div>
+      ) : (
+        <div className="mt-2 flex min-w-0 flex-wrap border-t border-bd">
+          <div className="min-w-0 flex-[1_1_320px] border-r border-bd max-md:border-r-0 max-md:border-b">
+            {editingFile ? (
+              <textarea
+                aria-label={`File ${tab}`}
+                value={files[tab]}
+                disabled={!editable}
+                rows={Math.min(28, Math.max(12, files[tab]!.split('\n').length + 1))}
+                spellCheck={false}
+                autoCorrect="off"
+                autoCapitalize="off"
+                onChange={(e) => setFiles({ ...files, [tab]: e.target.value })}
+                className={area}
+              />
+            ) : editable ? (
+              <textarea
+                aria-label="SKILL.md"
+                value={content}
+                rows={Math.min(28, Math.max(12, content.split('\n').length + 1))}
+                spellCheck={false}
+                autoCorrect="off"
+                autoCapitalize="off"
+                onChange={(e) => setContent(e.target.value)}
+                className={area}
+              />
+            ) : (
+              <RawView text={content} />
+            )}
+          </div>
+          <article className="flex min-w-0 flex-[1_1_320px] flex-col gap-2 px-4 py-3">
+            <span className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">Preview</span>
+            {editingFile ? (
+              <p className="text-[12px] text-tx3">
+                Extra files are copied next to SKILL.md; reference them from it by path.
+              </p>
+            ) : fm ? (
+              <>
+                <p className="text-[12px] text-tx2">
+                  <span className="text-tx3">Description: </span>
+                  {fm.description || <span className="text-red">missing</span>}
+                </p>
+                <Markdown text={fm.body} className="min-w-0 text-[13px]" />
+              </>
+            ) : (
+              <p className="text-[12px] text-red">No frontmatter block.</p>
+            )}
+            {skill ? (
+              <div className="mt-2 flex flex-col gap-1.5 border-t border-s3 pt-2.5">
+                <span className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">
+                  {`Enabled for · ${scopeLabel}`}
+                </span>
+                <div className="flex flex-wrap gap-x-4 gap-y-1">
+                  {SKILL_MODES.map((m) => (
+                    <label key={m} className="flex min-h-8 items-center gap-1.5 text-[13px] max-md:min-h-11">
+                      <input
+                        type="checkbox"
+                        checked={enabled[m].includes(skill.name)}
+                        disabled={modesBusy}
+                        onChange={(e) => onModes(m, toggledName(enabled[m], skill.name, e.target.checked))}
+                        className="size-4 accent-[var(--ac)]"
+                      />
+                      {m}
+                    </label>
+                  ))}
+                </div>
+                {skill.scope !== 'builtin' ? (
+                  <Link
+                    to={`/history?entity=skill&id=${encodeURIComponent(skill.id)}`}
+                    className="self-start text-[12px] text-blue hover:underline"
+                  >
+                    Version history
+                  </Link>
+                ) : null}
+              </div>
+            ) : (
+              <p className="mt-2 border-t border-s3 pt-2.5 text-[12px] text-tx3">
+                Enable it for session modes after creating it.
+              </p>
+            )}
+          </article>
+        </div>
+      )}
+      {problem && dirty ? <Note tone="yellow">{problem}</Note> : null}
+      {error ? <Note tone="red">{errorMessage(error)}</Note> : null}
+    </section>
+  );
+}

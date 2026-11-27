@@ -1,6 +1,6 @@
 /**
  * Project · Settings (task 70, DESIGN §5): `SettingsSubNav` (General, Modes & models, Limits & budget, Placement,
- * Gates, Other, MCP, Prompts, Secrets, Danger zone) beside the section. Config sections show the project's effective
+ * Gates, Other, MCP, Skills, Prompts, Secrets, Danger zone) beside the section. Config sections show the project's effective
  * config with provenance (`GET /projects/:id/config?effective=1&explain=1`), Override/Reset per key as pending edits,
  * the explain panel of the selected key, and a sticky Save that sends one merge patch with If-Match. The Danger zone
  * turns the project's danger switches on (owner password, auto-revert) / off and archives the project.
@@ -19,22 +19,24 @@ import { Button, Dialog } from '../controls.js';
 import { ProjectMcp } from '../mcp/ProjectMcp.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
 import { Secrets } from './GlobalSettings.js';
+import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { PackagesPanel } from '../packages/PackagesPanel.js';
 
 /** `mcp.<mode>` lists (MCP matrix, task 138) and `prompt_builder` (Prompts, task 143) have their own editors. */
-const MATRIX_PREFIXES = ['mcp', 'prompt_builder'];
+const MATRIX_PREFIXES = ['mcp', 'prompt_builder', 'skills'];
 
 export const projectConfigKey = (projectId: string) => ['config', 'project', projectId] as const;
 
 /** Sections still to be built (none right now; Secrets came with task 373). */
 const PLACEHOLDERS: readonly { key: string; label: string; task: number; ms: string; what: string }[] = [];
 
-type SectionKey = 'general' | (typeof PROJECT_CONFIG_SECTIONS)[number]['key'] | 'mcp' | 'secrets' | 'danger';
+type SectionKey = 'general' | (typeof PROJECT_CONFIG_SECTIONS)[number]['key'] | 'mcp' | 'skills' | 'secrets' | 'danger';
 
 const NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
   ...PROJECT_CONFIG_SECTIONS.map((s) => ({ key: s.key, label: s.label })),
   { key: 'mcp', label: 'MCP' },
+  { key: 'skills', label: 'Skills' },
   { key: 'prompts', label: 'Prompts' },
   { key: 'packages', label: 'Packages' },
   { key: 'secrets', label: 'Secrets' },
@@ -113,6 +115,8 @@ export function ProjectSettings({ project }: { project: Project }) {
           )
         ) : section === 'mcp' ? (
           <ProjectMcp project={project} doc={doc.data} />
+        ) : section === 'skills' ? (
+          <SkillsPanel project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
         ) : section === 'packages' ? (
           <PackagesPanel project={project} />
         ) : section === 'prompts' ? (
