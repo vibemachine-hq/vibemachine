@@ -126,7 +126,8 @@ const agit = (cwd: string, ...args: string[]) =>
 
 describe('built-in git over smart HTTP (task 322)', () => {
   it('a fresh install hosts project repos; owner and scoped tokens clone/push within their grants; main is protected', async () => {
-    const port = await freeTestPort(3113);
+    // Per-worker offset: a fixed start raced another worker (EADDRINUSE 3113, test session 40).
+    const port = await freeTestPort();
     const mdb = memoryDb();
     const tokens = new TokenService({ repos: mdb.repos });
     const owner = tokens.create({ scope: 'owner' }).secret;

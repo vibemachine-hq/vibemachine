@@ -273,6 +273,24 @@ describe('projects API (task 15)', () => {
     ).toBe(200);
   });
 
+  // Security session 40 (test session 40): run grants are derived from the project's repo remotes (dispatch
+  // `scopedTokens`), so a controller of B that adds a repo pointing at A's provider-hosted repo makes B's machine
+  // account a write collaborator of A's repo; B's next run clones A's code and its branch is merged into A's main
+  // (verified black-box on the built-in provider and a real Gitea). Pinned until the fix (task 414) — if the fix lives
+  // in dispatch instead of the API, replace this with a dispatch-level assertion.
+  it.fails(
+    "a project controller cannot add a repo whose remote is another project's provider-hosted repo (task 414)",
+    async () => {
+      const a = (await call('POST', '/projects', { name: 'Victim' })).body as unknown as Project;
+      const b = (await call('POST', '/projects', { name: 'Thief' })).body as unknown as Project;
+      const victim = mdb.repos.repos.list(a.id).find((r) => r.name === 'workspace');
+      expect(victim?.remote).toBeTruthy();
+      const ctlB = tokens.create({ scope: `controller:${b.id}` }).secret;
+      const res = await call('POST', `/projects/${b.id}/repos`, { name: 'loot', remote: victim!.remote }, ctlB);
+      expect(res.status).toBe(403);
+    },
+  );
+
   it('mirror remotes: owner only, credentials checked, push as a job (task 335)', async () => {
     const created = await call('POST', '/projects', { name: 'Mir' });
     const project = created.body as unknown as Project;
