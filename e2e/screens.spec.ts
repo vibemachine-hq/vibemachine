@@ -328,6 +328,19 @@ test('node detail: Docker table with long names (tasks 365, 390)', async ({ page
     );
     expect(shown.length).toBe(2);
     expect(shown[0]).not.toBe(shown[1]);
+    // The narrow node table keeps managed rows one line high: Logs + a More-actions menu (task 401).
+    const heights = await page.evaluate(() =>
+      [...document.querySelectorAll('tbody tr')]
+        .filter((tr) => tr.querySelector('td'))
+        .map((tr) => tr.getBoundingClientRect().height),
+    );
+    expect(Math.max(...heights), 'row height').toBeLessThan(70);
+    await page.getByRole('button', { name: /More actions for .*-01$/ }).click();
+    const menu = page.getByRole('menu', { name: /More actions for .*-01$/ });
+    await expect(menu.getByRole('menuitem')).toHaveText(['Stop', 'Restart', 'Remove']);
+    await check(page, w, info, 'node-detail-docker-menu');
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
   }
   await check(page, w, info, 'node-detail-docker');
 });

@@ -110,6 +110,8 @@ describe('RunLive (task 185)', () => {
     expect(html).toContain('aria-label="Remove shop-seed-1"');
     expect(html).not.toContain('aria-label="Stop and remove shop-seed-1"');
     expect(html).toContain('/projects/shop/containers');
+    // The Child containers header shows a count like the other cards (task 401).
+    expect(html).toMatch(/Child containers<\/h2><div[^>]*><span class="font-mono">2<\/span>/);
     expect(html).toContain('Bash · just now');
     expect(html).toContain('steer-box');
   });
