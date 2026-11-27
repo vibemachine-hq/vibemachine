@@ -151,6 +151,22 @@ describe('gated actions (task 53)', () => {
     });
   });
 
+  it('the approval of a gated environment deployment does not call the deploy gate hook (task 160)', async () => {
+    const hooks = { deploy: { webhook: hookUrl, secret: 'DEPLOY_HOOK_KEY' } };
+    expect((await call('PATCH', '/projects/shop/config', { gate_hooks: hooks })).status).toBe(200);
+    const env = await call<{ id: string }>('POST', '/projects/shop/environments', {
+      name: 'prod',
+      gate: 'approval',
+      deploy: { kind: 'script', command: 'true' },
+    });
+    const d = await call<{ inbox_item_id: string }>('POST', `/environments/${env.body.id}/deploy`);
+    expect(d.status).toBe(202);
+    expect((await call('POST', `/inbox/${d.body.inbox_item_id}/answer`, { option: 'approve' })).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(mdb.repos.jobs.list({ kind: 'gate_action' })).toEqual([]);
+    expect(received).toHaveLength(0);
+  });
+
   it('an approval still open when the requesting run ends says nobody waits any more (task 314)', async () => {
     const item = (await ask('deploy')).body;
     const stopped = await call('POST', `/runs/${item.run_id}/stop`, { reason: 'done' });
