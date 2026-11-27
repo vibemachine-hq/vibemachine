@@ -89,6 +89,8 @@ export const projects = sqliteTable('projects', {
   status: text('status').$type<ProjectStatus>().notNull().default('active'),
   /** `product` | `workshop` (SPEC §17.34, task 328). */
   kind: text('kind').$type<ProjectKind>().notNull().default('product'),
+  /** Dormant workshop since (task 441); null = awake. */
+  dormant_since: text('dormant_since'),
   priority: integer('priority').notNull().default(0),
   created_at: text('created_at').notNull(),
   config_overrides: json<JsonObject>('config_overrides').notNull(),

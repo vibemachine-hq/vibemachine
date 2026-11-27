@@ -74,6 +74,7 @@ import { registerConfigRoutes } from './api/config.js';
 import { ConfigService } from './config/index.js';
 import { gcRunner, JobService } from './jobs/index.js';
 import { registerProjectRoutes } from './api/projects.js';
+import { WorkshopSleep } from './projects/workshop.js';
 import { registerSecretRoutes } from './api/secrets.js';
 import { registerTaskRoutes } from './api/tasks.js';
 import { registerBrowserRoutes } from './api/browsers.js';
@@ -163,6 +164,9 @@ import { registerVibemMcp } from './api/vibem-mcp.js';
 import { StallMonitor } from './runs/stall.js';
 import { LimitPolicy } from './accounts/limits.js';
 import { GATE_ACTION_JOB, GateHooks, gateActionRunner } from './gates/service.js';
+
+/** Workshop sleep sweep interval (task 441). */
+const WORKSHOP_SWEEP_MS = 3600_000;
 
 export interface AppDeps {
   env: MasterEnv;
@@ -1035,6 +1039,25 @@ export async function buildApp({
         ...(secretVault ? { secrets: secretVault } : {}),
       })
     : undefined;
+  // Workshop sleep (task 441): hourly sweep — idle workshops go dormant, long-dormant ones are archived.
+  if (db && runService && projectService) {
+    const sleep = new WorkshopSleep({
+      repos: db.repos,
+      stopRun: (run, actor, why) => runService.stop(run, actor, why),
+      archive: (project, actor) => projectService.act(project, 'archive', actor),
+      ...(bus ? { events: bus } : {}),
+      now,
+      log: (msg, data) => app.log.warn(data ?? {}, msg),
+    });
+    let sleepTimer: NodeJS.Timeout | undefined;
+    const sweep = () =>
+      void sleep.sweep().catch((err: unknown) => app.log.warn({ err }, 'workshop sleep sweep failed'));
+    app.addHook('onReady', async () => {
+      sleepTimer = setInterval(sweep, WORKSHOP_SWEEP_MS);
+      sleepTimer.unref();
+    });
+    app.addHook('onClose', async () => clearInterval(sleepTimer));
+  }
   // The global controller (task 77): one pinned session in the master's internal project.
   const globalController =
     db && runService && projectService

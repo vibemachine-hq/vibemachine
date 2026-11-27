@@ -253,6 +253,13 @@
       "when": 1795797411651,
       "tag": "0035_project_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1795798735675,
+      "tag": "0036_project_dormant",
+      "breakpoints": true
     }
   ]
 }

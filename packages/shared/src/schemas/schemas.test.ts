@@ -44,6 +44,7 @@ const project = {
   description: '',
   status: 'active',
   kind: 'product',
+  dormant_since: null,
   priority: 10,
   created_at: TS,
   config_overrides: {},

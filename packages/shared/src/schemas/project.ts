@@ -29,6 +29,11 @@ export const Project = named(
      * workspace repo is the folder of files. `POST /projects/:id/promote` turns it into a `product` (one way).
      */
     kind: ProjectKind,
+    /**
+     * Read-only. A workshop that slept after `workshop.sleep_after_days` without activity (task 441): its sessions
+     * ended, its caches are GC candidates; the next run or chat wakes it (null again). Null for awake projects.
+     */
+    dormant_since: Timestamp.nullable(),
     /** Lower = earlier. */
     priority: z.int(),
     created_at: Timestamp,

@@ -26,6 +26,7 @@ import {
 import type { AccountService } from '../accounts/index.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
 import { chatModel, chooseModel, type ModelChoice } from './model-policy.js';
@@ -225,6 +226,8 @@ export class RunService {
     }
     const hold = this.opts.budgetHold?.(project) ?? null;
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
+    // A dormant workshop wakes with its next run or chat (task 441).
+    project = wakeWorkshop(this.opts.repos, this.opts.events, project, actor);
     const config = resolveConfig({
       global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,

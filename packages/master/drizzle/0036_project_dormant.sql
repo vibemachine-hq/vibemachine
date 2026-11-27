@@ -1,0 +1,1 @@
+ALTER TABLE `projects` ADD `dormant_since` text;

@@ -466,6 +466,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
   pause_in_quiet_hours: false }
 notifications: { channels: [webpush], urgent_bypass_quiet: true, digest: "08:30" }
 git: { poll_minutes: 5 }   # generic remotes polled for external pushes (task 334); 0 = off
+workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
 guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
   run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100 } },
@@ -1705,7 +1706,13 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   branch as usual. **Chat summaries** (task 440): when a workshop chat ends without a summary of its own, VibeMachine
   writes one from the DB and transcript (no model call): what the owner asked, the answers, where it stopped (the last
   answer) and its commits — `run_summary` memory tagged `chat`, `workshop`; workshop chat prompts carry the last 3
-  ("Earlier chats in this workshop"). Sleep, attached repos and import follow in tasks 441, 442 and 330.
+  ("Earlier chats in this workshop"). **Sleep** (task 441): an hourly sweep puts a workshop to sleep after
+  `workshop.sleep_after_days` (14) without activity (newest run/task/inbox/memory event or run time; any queued/
+  starting/running run keeps it awake): its idle sessions end (their work is pushed and merged as usual), the nodes
+  release the worktrees, leftover containers go through the orphan sweep and its caches are disk-GC candidates
+  (inactive project); `Project.dormant_since` is set (event `project.dormant`). The next run or chat wakes it
+  (`project.woke`). `workshop.archive_after_days` (default null) archives a workshop dormant that long. Attached repos
+  and import follow in tasks 442 and 330.
 
 ### 17.35 Parallel lanes within a project (owner 2026-11-26)
 Default: **one stream** per project (one dev run at a time). The **project controller may split work into lanes**

@@ -16,6 +16,7 @@ const projectDetail = (p: Project) =>
     ['id', p.id],
     ['status', p.status],
     ['kind', p.kind ?? 'product'],
+    ...(p.dormant_since ? [['dormant since', p.dormant_since] as [string, unknown]] : []),
     ['key prefix', p.key_prefix],
     ['priority', p.priority],
     ['version', p.version],

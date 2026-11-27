@@ -27,7 +27,7 @@ export interface ProjectInput {
 
 /** The slug and key prefix are immutable. */
 export type ProjectUpdate = Partial<
-  Pick<Project, 'name' | 'description' | 'status' | 'kind' | 'priority' | 'config_overrides' | 'definition_of_done'>
+  Pick<Project, 'name' | 'description' | 'status' | 'kind' | 'dormant_since' | 'priority' | 'config_overrides' | 'definition_of_done'>
 >;
 
 export interface ProjectListFilter {

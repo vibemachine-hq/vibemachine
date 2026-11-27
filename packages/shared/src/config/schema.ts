@@ -415,6 +415,13 @@ function build() {
       /** Minutes between polls of generic remotes for external pushes (task 334); 0 = off. */
       poll_minutes: z.number().int().min(0).max(1440),
     }),
+    /** Workshop projects (SPEC §17.34, task 441). */
+    workshop: obj({
+      /** Days without a run or message before a workshop goes dormant (its sessions end); null = never. */
+      sleep_after_days: z.number().int().positive().nullable(),
+      /** Days a workshop stays dormant before it is archived; null = never. */
+      archive_after_days: z.number().int().positive().nullable(),
+    }),
     cluster: obj({
       max_parallel_runs: z.number().int().positive(),
       slice_hours: z.number().positive(),
@@ -673,6 +680,7 @@ export const DEFAULT_CONFIG: Config = {
     allow_security_changes_until: null,
   },
   git: { poll_minutes: 5 },
+  workshop: { sleep_after_days: 14, archive_after_days: null },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' },
   guards: {
     run: {

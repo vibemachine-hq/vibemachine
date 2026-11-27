@@ -175,6 +175,15 @@ describe('manual chats (task 80)', () => {
     expect(fitted.model).not.toMatch(/^claude/);
   });
 
+  it('a chat in a dormant workshop wakes it (task 441)', async () => {
+    connected.add(node('pi').id);
+    accounts.create({ provider: 'claude', name: 'c', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'o');
+    const ws = mdb.repos.projects.update(project.id, { kind: 'workshop', dormant_since: '2026-11-01T00:00:00.000Z' })!;
+    await svc.startChat(ws, { text: 'Back to the TV' }, 'owner');
+    expect(mdb.repos.projects.get(project.id)!.dormant_since).toBeNull();
+    expect(mdb.repos.events.list({ type: 'project.woke' })).toHaveLength(1);
+  });
+
   it('stopping an idle session merges what it pushed before going idle', async () => {
     const pi = node('pi');
     const merged: string[] = [];
