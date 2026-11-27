@@ -1,0 +1,225 @@
+/**
+ * Click-through QA (task 373): on every screen at the project's viewport, every visible button, link, tab, chip and
+ * toggle is clicked once from a freshly loaded page, and the effect is recorded — navigation, a dialog/drawer, an API
+ * request, a DOM change, or nothing (a dead control) — plus console errors and 5xx answers. Controls that act at once
+ * and would change the seeded data for later clicks (sign out, delete, stop, …) are listed but not clicked.
+ *
+ *   pnpm build && pnpm exec playwright test -c e2e/qa.config.ts            (light)
+ *   VIBEM_E2E_SCHEME=dark pnpm exec playwright test -c e2e/qa.config.ts    (dark)
+ *
+ * Results: $VIBEM_QA_OUT (default /var/tmp/VibeMachine-shots/click-qa)/<project>.json; not part of the gate.
+ */
+import { test, type Page } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const OUT = process.env.VIBEM_QA_OUT ?? '/var/tmp/VibeMachine-shots/click-qa';
+const base = () => process.env.VIBEM_E2E_BASE!;
+
+/** Labels never clicked: they act immediately on shared state (or end the session). */
+const SKIP =
+  /sign out|log ?out|delete|remove|revoke|^stop|kill|prune|cancel run|turn off|wipe|reset|^restart|start again|discard|archive|dismiss|resolve|approve|reject|send$|^answer/i;
+
+interface Result {
+  screen: string;
+  control: string;
+  role: string;
+  effect: string;
+  errors: string[];
+}
+
+async function controls(page: Page): Promise<{ role: string; label: string; index: number }[]> {
+  return page.evaluate(() => {
+    const els = [
+      ...document.querySelectorAll<HTMLElement>(
+        '#main button, #main a[href], #main [role="tab"], #main [role="radio"], #main [role="switch"], #main input[type="checkbox"], #main select, nav[aria-label="Main"] button, header button, [role="dialog"] button',
+      ),
+    ];
+    return els
+      .map((el, index) => {
+        const r = el.getBoundingClientRect();
+        const visible = r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+        const label = (
+          el.getAttribute('aria-label') ||
+          el.textContent ||
+          el.getAttribute('title') ||
+          el.getAttribute('name') ||
+          ''
+        )
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 80);
+        const role =
+          el.getAttribute('role') ||
+          el.tagName.toLowerCase() + (el.getAttribute('type') ? `:${el.getAttribute('type')}` : '');
+        const disabled = (el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true';
+        return { role, label: disabled ? `${label} (disabled)` : label, index, visible, disabled };
+      })
+      .filter((c) => c.visible && !c.disabled);
+  });
+}
+
+async function screens(page: Page): Promise<[string, string][]> {
+  const get = async <T>(p: string) => (await (await page.request.get(`${base()}/api/v1${p}`)).json()) as T;
+  const shop = await get<{ id: string }>('/projects/shop');
+  const runs = (await get<{ items: { id: string; status: string }[] }>(`/runs?project=${shop.id}&limit=50`)).items;
+  const nodes = (await get<{ items: { id: string }[] }>('/nodes')).items;
+  const live = runs.find((r) => r.status === 'running') ?? runs[0]!;
+  const list: [string, string][] = [
+    ['dashboard', '/'],
+    ['inbox', '/inbox'],
+    ['activity', '/activity'],
+    ['projects', '/projects'],
+    ['global-controller', '/controller'],
+    ['nodes', '/nodes'],
+    ['node-detail', `/nodes/${nodes[0]!.id}`],
+    ['accounts', '/accounts'],
+    ['jobs', '/jobs'],
+    ['search', '/search?q=cart'],
+  ];
+  for (const tab of [
+    'controller',
+    'board',
+    'milestones',
+    'runs',
+    'chats',
+    'workbench',
+    'containers',
+    'memory',
+    'repos',
+    'automations',
+    'settings',
+  ]) {
+    list.push([`project-${tab}`, `/projects/shop/${tab}`]);
+  }
+  list.push(
+    ['run-transcript', `/projects/shop/runs/${live.id}`],
+    ['run-live', `/projects/shop/runs/${live.id}?tab=live`],
+  );
+  for (const s of [
+    '',
+    'account',
+    'models',
+    'limits',
+    'security',
+    'git',
+    'packages',
+    'mcp',
+    'prompts',
+    'notifications',
+    'secrets',
+    'tokens',
+    'other',
+    'about',
+  ]) {
+    list.push([`settings-${s || 'general'}`, `/settings${s ? `?section=${s}` : ''}`]);
+  }
+  return list;
+}
+
+async function settle(page: Page) {
+  await page.waitForLoadState('domcontentloaded');
+  await page.waitForTimeout(400);
+}
+
+test('click every control', async ({ page }, info) => {
+  test.setTimeout(60 * 60_000);
+  const results: Result[] = [];
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => {
+    if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) errors.push(`console: ${m.text()}`);
+  });
+  page.on('response', (r) => {
+    if (r.status() >= 500) errors.push(`HTTP ${r.status()} ${r.request().method()} ${r.url()}`);
+  });
+  for (const [screen, path] of await screens(page)) {
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    const list = await controls(page);
+    const seen = new Set<string>();
+    for (const c of list) {
+      const key = `${c.role}|${c.label}`;
+      if (seen.has(key)) continue; // repeated rows (one per list item) — the first one stands for all
+      seen.add(key);
+      if (SKIP.test(c.label)) {
+        results.push({ screen, control: c.label, role: c.role, effect: 'skipped (acts at once)', errors: [] });
+        continue;
+      }
+      await page.goto(`${base()}${path}`);
+      await settle(page);
+      const fresh = await controls(page);
+      const target = fresh.find((f) => f.role === c.role && f.label === c.label);
+      if (!target) {
+        results.push({ screen, control: c.label, role: c.role, effect: 'not found after reload', errors: [] });
+        continue;
+      }
+      errors.length = 0;
+      const before = page.url();
+      let requests = 0;
+      const onReq = (r: { url(): string; method(): string }) => {
+        if (r.url().includes('/api/') && r.method() !== 'GET') requests += 10;
+        else if (r.url().includes('/api/')) requests += 1;
+      };
+      page.on('request', onReq);
+      await page.evaluate(() => {
+        (window as unknown as { __mut: number }).__mut = 0;
+        new MutationObserver((m) => ((window as unknown as { __mut: number }).__mut += m.length)).observe(
+          document.body,
+          {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            characterData: true,
+          },
+        );
+      });
+      const handle = (
+        await page.$$(
+          '#main button, #main a[href], #main [role="tab"], #main [role="radio"], #main [role="switch"], #main input[type="checkbox"], #main select, nav[aria-label="Main"] button, header button, [role="dialog"] button',
+        )
+      )[target.index];
+      let effect = '';
+      try {
+        if (c.role === 'select') {
+          const opts = await handle!.evaluate((el) => [...(el as HTMLSelectElement).options].map((o) => o.value));
+          if (opts.length > 1) await handle!.selectOption(opts[1]!);
+        } else {
+          // Links that open a new tab: record the href only.
+          const href = await handle!.evaluate((el) =>
+            (el as HTMLAnchorElement).target === '_blank' ? (el as HTMLAnchorElement).href : null,
+          );
+          if (href) effect = `opens ${href} in a new tab`;
+          else await handle!.click({ timeout: 3000 });
+        }
+        await page.waitForTimeout(500);
+      } catch (e) {
+        effect = `click failed: ${(e as Error).message.split('\n')[0]}`;
+      }
+      page.off('request', onReq);
+      if (!effect) {
+        const dialog = await page.locator('[role="dialog"], [aria-modal="true"]').count();
+        const mut = await page.evaluate(() => (window as unknown as { __mut: number }).__mut ?? 0).catch(() => -1);
+        const url = page.url();
+        effect =
+          url !== before
+            ? `navigates to ${url.replace(base(), '')}`
+            : dialog
+              ? 'opens a dialog/drawer'
+              : requests >= 10
+                ? 'sends a change request'
+                : requests > 0
+                  ? `loads data (${mut} DOM changes)`
+                  : mut > 0
+                    ? `changes the page (${mut} DOM changes)`
+                    : 'NOTHING HAPPENS';
+      }
+      results.push({ screen, control: c.label, role: c.role, effect, errors: [...errors] });
+    }
+  }
+  mkdirSync(OUT, { recursive: true });
+  writeFileSync(
+    join(OUT, `${info.project.name}${process.env.VIBEM_E2E_SCHEME === 'dark' ? '-dark' : ''}.json`),
+    JSON.stringify(results, null, 2),
+  );
+});

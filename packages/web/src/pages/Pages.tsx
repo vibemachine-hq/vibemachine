@@ -26,14 +26,7 @@ export function ControllerPage() {
   );
 }
 
-export function JobsPage() {
-  return (
-    <Empty title="Jobs">
-      The job list with logs is not built yet (task 375); `vibem job ls` and `vibem job logs` show background jobs (tool
-      updates, package syncs, prunes) meanwhile.
-    </Empty>
-  );
-}
+export { JobsPage } from './JobsPage.js';
 
 export function SettingsPage() {
   return <GlobalSettings />;

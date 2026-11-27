@@ -249,5 +249,81 @@ r.memory.create({
   source: 'agent',
 });
 
+// Jobs (task 375): states the worker leaves alone — a node-side running build (only the node finishes it), a queued
+// retry whose backoff ends tomorrow, and finished ones.
+function job(input, patch, lines) {
+  const j = r.jobs.create(input);
+  r.jobs.update(j.id, patch);
+  for (const l of lines) r.jobs.appendLog(j.id, patch.attempts ?? 1, l);
+  return j;
+}
+job(
+  {
+    kind: 'image_build',
+    scope: 'project',
+    project_id: shop.id,
+    node_id: node.id,
+    runs_on: 'node',
+    created_by: 'system',
+  },
+  {
+    status: 'running',
+    attempts: 1,
+    started_at: iso(4),
+    progress: { percent: 64, message: 'step 7/11 · installing playwright browsers' },
+  },
+  [
+    '#5 [3/11] FROM vibemachine-run:0.4.0',
+    '#7 [5/11] RUN uv sync --frozen',
+    '#9 [7/11] RUN npx playwright install chromium',
+  ],
+);
+job(
+  { kind: 'mcp_install', scope: 'node', node_id: node.id, runs_on: 'master', created_by: 'owner', max_attempts: 3 },
+  {
+    status: 'queued',
+    attempts: 1,
+    error: 'npm ERR! network timeout',
+    next_attempt_at: new Date(now + 24 * 3600_000).toISOString(),
+    progress: { percent: 0, message: 'waiting for retry' },
+  },
+  ['installing @upstash/context7-mcp@4.8.0', 'npm ERR! network timeout'],
+);
+job(
+  { kind: 'prune', scope: 'node', node_id: node.id, runs_on: 'master', created_by: 'owner' },
+  {
+    status: 'failed',
+    attempts: 3,
+    started_at: iso(95),
+    ended_at: iso(90),
+    error: 'docker: permission denied while trying to connect to the Docker daemon socket',
+    progress: { percent: 20, message: 'removing images' },
+  },
+  ['planning prune of 12 objects', 'docker: permission denied while trying to connect to the Docker daemon socket'],
+);
+job(
+  { kind: 'gc', scope: 'global', runs_on: 'master', created_by: 'scheduler' },
+  {
+    status: 'succeeded',
+    attempts: 1,
+    started_at: iso(300),
+    ended_at: iso(299),
+    progress: { percent: 100, message: 'freed 1.2 GB' },
+  },
+  ['removed 3 dangling images', 'freed 1.2 GB'],
+);
+job(
+  { kind: 'export', scope: 'project', project_id: music.id, runs_on: 'master', created_by: 'owner' },
+  {
+    status: 'cancelled',
+    attempts: 1,
+    started_at: iso(600),
+    ended_at: iso(598),
+    cancel_requested: true,
+    progress: { percent: 40, message: 'cancelled' },
+  },
+  ['exporting sync-music', 'cancelled by owner'],
+);
+
 db.close();
 console.log(`seeded ${join(resolve(dir), 'vibemachine.db')}`);

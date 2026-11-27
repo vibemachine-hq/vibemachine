@@ -1,0 +1,115 @@
+// Jobs screen (task 375): summary, chips, table rows, drawer with log and actions, model helpers.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Job } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { PROJECTS_KEY } from '../ui/projects.js';
+import { JOBS_KEY, JobsPage, jobDuration, jobLogsKey, jobsSummary, matchesStatus } from './JobsPage.js';
+import { NODES_KEYS } from './NodesPage.js';
+
+const now = new Date().toISOString();
+const base = {
+  version: 1,
+  scope: 'node',
+  project_id: null,
+  node_id: 'N1',
+  runs_on: 'node',
+  params: {},
+  result: null,
+  error: null,
+  attempts: 1,
+  max_attempts: 3,
+  next_attempt_at: null,
+  key: null,
+  cancel_requested: false,
+  created_by: 'system',
+  created_at: now,
+  updated_at: now,
+  started_at: now,
+  ended_at: null,
+} as const;
+const jobs = [
+  {
+    ...base,
+    id: '01JJOB000000000000000BUILD',
+    kind: 'image_build',
+    status: 'running',
+    progress: { percent: 64, message: 'step 7/11' },
+  },
+  {
+    ...base,
+    id: '01JJOB000000000000000PRUNE',
+    kind: 'prune',
+    status: 'failed',
+    ended_at: now,
+    error: 'docker: permission denied',
+    progress: { percent: 20, message: 'removing' },
+  },
+  {
+    ...base,
+    id: '01JJOB0000000000000000GCGC',
+    kind: 'gc',
+    status: 'succeeded',
+    ended_at: now,
+    progress: { percent: 100, message: 'freed 1.2 GB' },
+  },
+] as unknown as Job[];
+
+function render(path: string, data: Job[] = jobs) {
+  const c = new QueryClient();
+  c.setQueryData(JOBS_KEY, data);
+  c.setQueryData(PROJECTS_KEY, []);
+  c.setQueryData(NODES_KEYS.list, [{ id: 'N1', name: 'pi5-master' }]);
+  c.setQueryData(jobLogsKey('01JJOB000000000000000PRUNE'), [
+    { seq: 1, at: now, attempt: 1, line: 'planning prune of 12 objects' },
+  ]);
+  return renderToString(
+    <QueryClientProvider client={c}>
+      <StaticRouter location={path}>
+        <JobsPage />
+      </StaticRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('jobs page (task 375)', () => {
+  it('summary, status and kind chips, rows with scope, progress and attempts', () => {
+    const html = render('/jobs');
+    expect(html).toContain('1 running · 0 queued · 1 failed today');
+    expect(html).toMatch(/Failed<span class="font-mono text-tx3">1<\/span>/);
+    expect(html).toContain('image_build');
+    expect(html).toContain('pi5-master');
+    expect(html).toContain('step 7/11');
+    expect(html).toContain('docker: permission denied');
+    expect(html).toContain('1/3');
+  });
+
+  it('filters by status and kind', () => {
+    const failed = render('/jobs?status=failed');
+    expect(failed).toContain('prune');
+    expect(failed).not.toContain('step 7/11');
+    expect(render('/jobs?kind=gc')).not.toContain('step 7/11');
+    expect(render('/jobs?status=queued')).toContain('No jobs with these filters');
+    expect(render('/jobs', [])).toContain('No jobs yet');
+  });
+
+  it('the drawer shows error, attempts, the log and Retry for a failed job', () => {
+    const html = render('/jobs?job=01JJOB000000000000000PRUNE');
+    expect(html).toContain('aria-label="Job details"');
+    expect(html).toContain('planning prune of 12 objects');
+    expect(html).toContain('1 of 3');
+    expect(html).toContain('Retry');
+    expect(html).not.toContain('Cancel job');
+    expect(render('/jobs?job=01JJOB000000000000000BUILD')).toContain('Cancel job');
+  });
+
+  it('helpers', () => {
+    expect(matchesStatus({ status: 'cancelled' }, 'done')).toBe(true);
+    expect(matchesStatus({ status: 'queued' }, 'running')).toBe(false);
+    const t = Date.parse('2026-11-27T10:00:00Z');
+    expect(jobDuration({ started_at: '2026-11-27T09:56:19Z', ended_at: null }, t)).toBe('3m 41s');
+    expect(jobDuration({ started_at: null, ended_at: null }, t)).toBeNull();
+    expect(jobsSummary([{ status: 'queued', ended_at: null }])).toBe('0 running · 1 queued · 0 failed today');
+  });
+});

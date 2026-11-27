@@ -254,3 +254,13 @@ test('sidebar: same width and icon boxes on every page, both states, no layout s
   }
   expect(w.problems).toEqual([]);
 });
+
+test('interaction: job drawer with log (task 375)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/jobs`);
+  await settle(page);
+  await page.getByText('prune', { exact: true }).first().click();
+  await expect(page.locator('[aria-label="Job details"]')).toBeVisible();
+  await expect(page.getByText('planning prune of 12 objects')).toBeVisible();
+  await check(page, w, info, 'jobs-drawer');
+});

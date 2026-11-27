@@ -1,0 +1,365 @@
+/**
+ * Jobs (task 375, mockups `Jobs.dc.html` / `JobsPhone.dc.html`, SPEC §17.20): background jobs (image builds, MCP and
+ * tool installs, prunes, gc, exports, …) newest first with status and kind chips, a table on desktop and cards on the
+ * phone; a job opens a drawer with progress, error, attempts, its log (per attempt, polled while it runs) and
+ * Cancel / Retry / Download log.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { JOB_TERMINAL, type Job, type JobLogLine, type Node, type Project } from '@vibem/shared';
+import { Download, RotateCcw, X } from 'lucide-react';
+import { useEffect } from 'react';
+import { useSearchParams } from 'react-router';
+import { api, errorMessage } from '../lib/api.js';
+import { ago, fullTime } from '../ui/format.js';
+import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, type Tone } from '../ui/kit.js';
+import { useProjects } from '../ui/projects.js';
+import { Button } from './controls.js';
+import { useNodeList } from './NodesPage.js';
+
+export const JOBS_KEY = ['jobs', 'list'] as const;
+export const jobLogsKey = (id: string) => ['jobs', 'logs', id] as const;
+
+export const JOB_STATUS_FILTERS = ['all', 'running', 'queued', 'failed', 'done'] as const;
+export type JobStatusFilter = (typeof JOB_STATUS_FILTERS)[number];
+
+export function matchesStatus(job: Pick<Job, 'status'>, f: JobStatusFilter): boolean {
+  if (f === 'all') return true;
+  if (f === 'done') return job.status === 'succeeded' || job.status === 'cancelled';
+  return job.status === f;
+}
+
+/** `1 running · 2 queued · 1 failed today`. */
+export function jobsSummary(jobs: Pick<Job, 'status' | 'ended_at'>[], now = Date.now()): string {
+  const day = new Date(now);
+  day.setHours(0, 0, 0, 0);
+  const running = jobs.filter((j) => j.status === 'running').length;
+  const queued = jobs.filter((j) => j.status === 'queued').length;
+  const failed = jobs.filter((j) => j.status === 'failed' && j.ended_at && Date.parse(j.ended_at) >= day.getTime());
+  return `${running} running · ${queued} queued · ${failed.length} failed today`;
+}
+
+/** `3m 41s`, `1h 2m`, `12s`; null before the start. */
+export function jobDuration(job: Pick<Job, 'started_at' | 'ended_at'>, now = Date.now()): string | null {
+  if (!job.started_at) return null;
+  const s = Math.max(
+    0,
+    Math.round(((job.ended_at ? Date.parse(job.ended_at) : now) - Date.parse(job.started_at)) / 1000),
+  );
+  if (s >= 3600) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  if (s >= 60) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${s}s`;
+}
+
+function statusTone(status: Job['status']): Tone {
+  return status === 'running' ? 'blue' : status === 'failed' ? 'red' : status === 'succeeded' ? 'green' : 'tx2';
+}
+
+/** Where the job belongs: project slug, node name or "global". */
+function target(job: Job, projects: Project[], nodes: Node[]): string {
+  const parts: string[] = [];
+  if (job.project_id) parts.push(projects.find((p) => p.id === job.project_id)?.slug ?? job.project_id.slice(-6));
+  if (job.node_id) parts.push(nodes.find((n) => n.id === job.node_id)?.name ?? job.node_id.slice(-6));
+  return parts.length ? parts.join(' · ') : 'global';
+}
+
+export function useJobs() {
+  return useQuery({
+    queryKey: JOBS_KEY,
+    queryFn: async () => (await api.ops.listJobs({ query: { limit: 200 } as never })).items as Job[],
+    // Live enough without a job event subscription: every 5 s while something is queued or running.
+    refetchInterval: (q) =>
+      (q.state.data as Job[] | undefined)?.some((j) => !JOB_TERMINAL.includes(j.status)) ? 5000 : 30_000,
+  });
+}
+
+export function JobsPage() {
+  const [params, setParams] = useSearchParams();
+  const status = (JOB_STATUS_FILTERS as readonly string[]).includes(params.get('status') ?? '')
+    ? (params.get('status') as JobStatusFilter)
+    : 'all';
+  const kind = params.get('kind');
+  const open = params.get('job');
+  const q = useJobs();
+  const projects = useProjects().data ?? [];
+  const nodes = useNodeList().data ?? [];
+  const set = (k: string, v: string | null) => {
+    const next = new URLSearchParams(params);
+    if (v === null) next.delete(k);
+    else next.set(k, v);
+    setParams(next, { replace: k !== 'job' });
+  };
+  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (!q.data) return <Note>Loading…</Note>;
+  const jobs = q.data;
+  const kinds = [...new Set(jobs.map((j) => j.kind))].sort();
+  const shown = jobs.filter((j) => matchesStatus(j, status) && (!kind || j.kind === kind));
+  const selected = open ? (jobs.find((j) => j.id === open) ?? null) : null;
+  return (
+    <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
+      <p className="text-[13px] text-tx2" aria-label="Jobs summary">
+        {jobsSummary(jobs)}
+      </p>
+      <div className={`flex min-w-0 items-center gap-1.5 overflow-x-auto max-md:pb-1 ${SCROLL_FADE}`}>
+        {JOB_STATUS_FILTERS.map((f) => (
+          <Chip
+            key={f}
+            active={status === f}
+            onClick={() => set('status', f === 'all' ? null : f)}
+            count={jobs.filter((j) => matchesStatus(j, f)).length}
+          >
+            {f === 'all' ? 'All' : f[0]!.toUpperCase() + f.slice(1)}
+          </Chip>
+        ))}
+        {kinds.length > 1 ? <span className="mx-1 h-5 w-px shrink-0 bg-bd" aria-hidden="true" /> : null}
+        {kinds.length > 1
+          ? kinds.map((k) => (
+              <Chip key={k} active={kind === k} onClick={() => set('kind', kind === k ? null : k)}>
+                <span className="font-mono">{k}</span>
+              </Chip>
+            ))
+          : null}
+      </div>
+      {jobs.length === 0 ? (
+        <EmptyState title="No jobs yet">
+          Image builds, MCP and tool installs, prunes and exports run as background jobs and show up here with their
+          logs.
+        </EmptyState>
+      ) : shown.length === 0 ? (
+        <Note>No jobs with these filters.</Note>
+      ) : (
+        <Card>
+          <table className="w-full table-fixed text-[13px] max-md:hidden">
+            <colgroup>
+              <col />
+              <col className="w-[150px]" />
+              <col className="w-[110px]" />
+              <col className="w-[26%]" />
+              <col className="w-[80px]" />
+              <col className="w-[120px]" />
+            </colgroup>
+            <thead>
+              <tr className="border-b border-bd text-left text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">
+                <th className="px-4 py-2">Job</th>
+                <th className="px-2 py-2">Scope</th>
+                <th className="px-2 py-2">Status</th>
+                <th className="px-2 py-2">Progress</th>
+                <th className="px-2 py-2">Attempts</th>
+                <th className="px-4 py-2 text-right">Started</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((j) => (
+                <tr
+                  key={j.id}
+                  className={`cursor-pointer border-b border-bd last:border-0 hover:bg-s2 ${open === j.id ? 'bg-s2' : ''}`}
+                  onClick={() => set('job', j.id)}
+                >
+                  <td className="truncate px-4 py-2">
+                    <button
+                      type="button"
+                      className="font-mono text-[12px] font-semibold hover:underline"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        set('job', j.id);
+                      }}
+                    >
+                      {j.kind}
+                    </button>
+                    <span className="ml-2 font-mono text-[11px] text-tx3">{j.id.slice(-6).toLowerCase()}</span>
+                  </td>
+                  <td className="truncate px-2 py-2 text-tx2" title={target(j, projects, nodes)}>
+                    {target(j, projects, nodes)}
+                  </td>
+                  <td className="px-2 py-2">
+                    <Pill tone={statusTone(j.status)}>{j.status}</Pill>
+                  </td>
+                  <td className="px-2 py-2">
+                    <ProgressCell job={j} />
+                  </td>
+                  <td className="px-2 py-2 font-mono text-[12px] text-tx2">{`${j.attempts}/${j.max_attempts}`}</td>
+                  <td
+                    className="px-4 py-2 text-right text-[12px] text-tx3"
+                    title={fullTime(j.started_at ?? j.created_at)}
+                  >
+                    {j.started_at ? ago(j.started_at) : `queued ${ago(j.created_at)}`}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <ul className="divide-y divide-bd md:hidden">
+            {shown.map((j) => (
+              <li key={j.id}>
+                <button
+                  type="button"
+                  onClick={() => set('job', j.id)}
+                  className="flex w-full min-w-0 flex-col gap-1.5 px-3 py-3 text-left"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold">{j.kind}</span>
+                    <Pill tone={statusTone(j.status)}>{j.status}</Pill>
+                  </span>
+                  <span className="truncate text-[12px] text-tx2">{target(j, projects, nodes)}</span>
+                  <ProgressCell job={j} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      {selected ? (
+        <JobDrawer job={selected} where={target(selected, projects, nodes)} onClose={() => set('job', null)} />
+      ) : open && q.data ? (
+        <Note tone="red">{`Job ${open} not found.`}</Note>
+      ) : null}
+    </div>
+  );
+}
+
+function ProgressCell({ job }: { job: Job }) {
+  const pct = job.status === 'succeeded' ? 100 : Math.round(job.progress.percent);
+  const tone = statusTone(job.status);
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded bg-s3" aria-hidden="true">
+        <span
+          className="block h-full rounded"
+          style={{ width: `${pct}%`, background: `var(--${tone === 'tx2' ? 'tx3' : tone})` }}
+        />
+      </span>
+      <span className="min-w-0 truncate text-[12px] text-tx2" title={job.progress.message}>
+        {job.status === 'failed' && job.error ? job.error : job.progress.message || `${pct}%`}
+      </span>
+    </span>
+  );
+}
+
+function JobDrawer({ job, where, onClose }: { job: Job; where: string; onClose: () => void }) {
+  const qc = useQueryClient();
+  const live = !JOB_TERMINAL.includes(job.status);
+  const logs = useQuery({
+    queryKey: jobLogsKey(job.id),
+    queryFn: async () =>
+      (await api.ops.listJobLogs({ params: { id: job.id }, query: { limit: 500 } as never })).items as JobLogLine[],
+    refetchInterval: live ? 3000 : false,
+  });
+  const refresh = () => void qc.invalidateQueries({ queryKey: ['jobs'] });
+  const cancel = useMutation({ mutationFn: () => api.ops.cancelJob({ params: { id: job.id } }), onSuccess: refresh });
+  const retry = useMutation({ mutationFn: () => api.ops.retryJob({ params: { id: job.id } }), onSuccess: refresh });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const lines = logs.data ?? [];
+  const download = () => {
+    const text = lines.map((l) => `${l.at} [#${l.attempt}] ${l.line}`).join('\n');
+    const url = URL.createObjectURL(new Blob([`${text}\n`], { type: 'text/plain' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `job-${job.kind}-${job.id}.log`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+  const duration = jobDuration(job);
+  return (
+    <aside
+      aria-label="Job details"
+      className="fixed inset-y-0 right-0 z-40 flex w-[520px] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
+    >
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4">
+        <span className="font-mono text-[13px] font-semibold">{job.kind}</span>
+        <Pill tone={statusTone(job.status)}>{job.status}</Pill>
+        <span className="min-w-0 flex-1 truncate text-[12px] text-tx2">{where}</span>
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={onClose}
+          className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+        <p className="font-mono text-[11px] text-tx3">
+          {`${job.id} · by ${job.created_by} · runs on ${job.runs_on}${duration ? ` · ${duration}` : ''}`}
+        </p>
+        <div className="flex flex-col gap-1">
+          <span className="flex items-center justify-between text-[12px] text-tx2">
+            <span className="min-w-0 truncate">{job.progress.message || '—'}</span>
+            <span className="font-mono">{`${job.status === 'succeeded' ? 100 : Math.round(job.progress.percent)}%`}</span>
+          </span>
+          <span className="h-1.5 overflow-hidden rounded bg-s3" aria-hidden="true">
+            <span
+              className="block h-full rounded"
+              style={{
+                width: `${job.status === 'succeeded' ? 100 : job.progress.percent}%`,
+                background: `var(--${statusTone(job.status) === 'tx2' ? 'tx3' : statusTone(job.status)})`,
+              }}
+            />
+          </span>
+        </div>
+        {job.error ? <Note tone="red">{job.error}</Note> : null}
+        <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
+          <dt className="text-tx3">Attempts</dt>
+          <dd className="font-mono">{`${job.attempts} of ${job.max_attempts}`}</dd>
+          <dt className="text-tx3">Created</dt>
+          <dd title={fullTime(job.created_at)}>{ago(job.created_at)}</dd>
+          {job.started_at ? (
+            <>
+              <dt className="text-tx3">Started</dt>
+              <dd title={fullTime(job.started_at)}>{ago(job.started_at)}</dd>
+            </>
+          ) : null}
+          {job.ended_at ? (
+            <>
+              <dt className="text-tx3">Ended</dt>
+              <dd title={fullTime(job.ended_at)}>{ago(job.ended_at)}</dd>
+            </>
+          ) : null}
+          {job.next_attempt_at && job.status === 'queued' ? (
+            <>
+              <dt className="text-tx3">Next attempt</dt>
+              <dd title={fullTime(job.next_attempt_at)}>{new Date(job.next_attempt_at).toLocaleString()}</dd>
+            </>
+          ) : null}
+        </dl>
+        <section aria-label="Job log" className="flex min-h-[160px] flex-col">
+          <h3 className="mb-1 text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">Log</h3>
+          {logs.error ? (
+            <Note tone="red">{errorMessage(logs.error)}</Note>
+          ) : (
+            <pre className="min-h-0 flex-1 overflow-auto rounded-md border border-bd bg-bg p-2 font-mono text-[11px] leading-[17px] whitespace-pre-wrap text-tx2 [overflow-wrap:anywhere]">
+              {!logs.data
+                ? 'Loading…'
+                : lines.length === 0
+                  ? 'No log lines yet.'
+                  : lines.map((l) => `${job.attempts > 1 ? `#${l.attempt} ` : ''}${l.line}`).join('\n')}
+            </pre>
+          )}
+        </section>
+        {cancel.error || retry.error ? (
+          <p className="text-[12px] text-red">{errorMessage(cancel.error ?? retry.error)}</p>
+        ) : null}
+      </div>
+      <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-bd px-4 py-3">
+        {live ? (
+          <Button kind="danger" disabled={cancel.isPending || job.cancel_requested} onClick={() => cancel.mutate()}>
+            {job.cancel_requested ? 'Cancelling…' : 'Cancel job'}
+          </Button>
+        ) : null}
+        {job.status === 'failed' || job.status === 'cancelled' ? (
+          <Button disabled={retry.isPending} onClick={() => retry.mutate()}>
+            <RotateCcw size={14} aria-hidden="true" />
+            Retry
+          </Button>
+        ) : null}
+        <Button disabled={lines.length === 0} onClick={download}>
+          <Download size={14} aria-hidden="true" />
+          Download log
+        </Button>
+        <span className="text-[11px] text-tx3">{`Retries use backoff (max ${job.max_attempts} attempts).`}</span>
+      </footer>
+    </aside>
+  );
+}
