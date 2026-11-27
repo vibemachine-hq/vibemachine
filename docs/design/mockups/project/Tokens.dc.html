@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VibeMachine — tokens</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.vm-dark{--bg:#0D0F12;--s1:#14171C;--s2:#1A1E24;--s3:#232831;--bd:#2A303A;--tx:#E7E9EC;--tx2:#A9B1BD;--tx3:#8B94A1;--ac:#FF8C42;--acTx:#1A0F05;--ac2:#FFB07A;--blue:#6CB6FF;--red:#FF7B72;--green:#5BD47A;--yellow:#E9C46A;--teal:#4FD1C5;--gray:#8B94A1}
+.vm-light{--bg:#F5F6F8;--s1:#FFFFFF;--s2:#F0F2F5;--s3:#E4E8EE;--bd:#D5DBE3;--tx:#14171C;--tx2:#454D5A;--tx3:#5B6371;--ac:#C2410C;--acTx:#FFFFFF;--ac2:#9A3412;--blue:#0B5FBF;--red:#C22F28;--green:#1A7A35;--yellow:#8A6A00;--teal:#08747D;--gray:#5B6371}
+.vm{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.45}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.prov{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:4px;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border:1px solid currentColor}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 12px;border-radius:6px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;font-weight:500}
+.btn-pri{background:var(--ac);color:var(--acTx);border-color:transparent;font-weight:600}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+.sw{width:100%;height:40px;border-radius:6px;border:1px solid var(--bd)}
+</style>
+</helmet>
+<div style="width: 1280px; height: 760px; display: flex">
+  <sc-for list="{{themes}}" as="th" hint-placeholder-count="2">
+    <div class="vm {{th.cls}}" style="flex: 1 1 0; box-sizing: border-box; padding: 28px 32px; display: flex; flex-direction: column; gap: 18px">
+      <div style="display: flex; align-items: baseline; gap: 10px"><span style="font-size: 20px; font-weight: 650">{{th.name}}</span><span class="mono" style="color: var(--tx3)">.{{th.cls}}</span></div>
+      <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px">
+        <sc-for list="{{surfaces}}" as="s" hint-placeholder-count="6">
+          <div style="display: flex; flex-direction: column; gap: 4px"><span class="sw" style="background: {{s.v}}"></span><span class="mono" style="color: var(--tx2)">{{s.n}}</span></div>
+        </sc-for>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px">
+        <sc-for list="{{accents}}" as="s" hint-placeholder-count="8">
+          <div style="display: flex; flex-direction: column; gap: 4px"><span class="sw" style="background: {{s.v}}; border-color: transparent"></span><span class="mono" style="color: var(--tx2)">{{s.n}}</span></div>
+        </sc-for>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span class="lbl">Task status</span>
+        <div style="display: flex; flex-wrap: wrap; gap: 6px">
+          <sc-for list="{{statuses}}" as="s" hint-placeholder-count="9"><span class="pill" style="color: {{s.c}}; background: color-mix(in srgb, {{s.c}} 15%, transparent)"><sc-if value="{{s.wait}}" hint-placeholder-val="{{ false }}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2"></path></svg></sc-if>{{s.n}}</span></sc-for>
+        </div>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center">
+        <span class="lbl">Provenance</span>
+        <span class="prov" style="color: var(--tx3)">global</span><span class="prov" style="color: var(--blue)">project</span><span class="prov" style="color: var(--yellow)">mode</span><span class="prov" style="color: var(--teal)">task</span>
+        <span class="lbl" style="margin-left: 12px">Mode</span>
+        <span class="pill mono" style="color: var(--blue); background: color-mix(in srgb, var(--blue) 15%, transparent)">dev</span><span class="pill mono" style="color: var(--yellow); background: color-mix(in srgb, var(--yellow) 15%, transparent)">test</span><span class="pill mono" style="color: var(--teal); background: color-mix(in srgb, var(--teal) 15%, transparent)">merge</span>
+      </div>
+      <div style="display: flex; gap: 8px; align-items: center"><button class="btn btn-pri">Primary</button><button class="btn">Secondary</button><button class="btn" style="color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); background: transparent">Danger</button></div>
+      <div style="display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--bd); padding-top: 14px">
+        <span style="font-size: 22px; font-weight: 650">H1 22 / 650 Inter</span>
+        <span style="font-size: 16px; font-weight: 650">H2 16 / 650 Inter</span>
+        <span style="font-size: 13px">Body 13 / 400 Inter — dense interface text</span>
+        <span class="mono">Mono 12 / 400 JetBrains Mono — SM-312 · vibem/run-713</span>
+        <span class="lbl">Label 11 / 600 uppercase</span>
+      </div>
+    </div>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":760}}'>
+class Component extends DCLogic {
+  renderVals() {
+    function v(n) { return { n: n, v: 'var(--' + n + ')' }; }
+    return {
+      themes: [{ name: 'Dark (default)', cls: 'vm-dark' }, { name: 'Light', cls: 'vm-light' }],
+      surfaces: ['bg', 's1', 's2', 's3', 'bd', 'tx'].map(v),
+      accents: ['ac', 'ac2', 'blue', 'yellow', 'teal', 'green', 'red', 'gray'].map(v),
+      statuses: [
+        { n: 'backlog', c: 'var(--gray)' }, { n: 'ready', c: 'var(--tx2)' }, { n: 'in progress', c: 'var(--blue)' },
+        { n: 'review', c: 'var(--yellow)' }, { n: 'verified', c: 'var(--teal)' }, { n: 'done', c: 'var(--green)' },
+        { n: 'blocked', c: 'var(--ac)' }, { n: 'waiting', c: 'var(--tx2)', wait: true }, { n: 'cancelled', c: 'var(--tx3)' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VibeMachine — Run #713 · Live</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.vm-dark{--bg:#0D0F12;--s1:#14171C;--s2:#1A1E24;--s3:#232831;--bd:#2A303A;--tx:#E7E9EC;--tx2:#A9B1BD;--tx3:#8B94A1;--ac:#FF8C42;--acTx:#1A0F05;--ac2:#FFB07A;--blue:#6CB6FF;--red:#FF7B72;--green:#5BD47A;--yellow:#E9C46A;--teal:#4FD1C5;--gray:#8B94A1}
+.vm-light{--bg:#F5F6F8;--s1:#FFFFFF;--s2:#F0F2F5;--s3:#E4E8EE;--bd:#D5DBE3;--tx:#14171C;--tx2:#454D5A;--tx3:#5B6371;--ac:#C2410C;--acTx:#FFFFFF;--ac2:#9A3412;--blue:#0B5FBF;--red:#C22F28;--green:#1A7A35;--yellow:#8A6A00;--teal:#08747D;--gray:#5B6371}
+.vm{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.45}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.card{background:var(--s1);border:1px solid var(--bd);border-radius:8px}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.p-ac{color:var(--ac);background:color-mix(in srgb,var(--ac) 15%,transparent)}.p-blue{color:var(--blue);background:color-mix(in srgb,var(--blue) 15%,transparent)}.p-yellow{color:var(--yellow);background:color-mix(in srgb,var(--yellow) 15%,transparent)}.p-teal{color:var(--teal);background:color-mix(in srgb,var(--teal) 15%,transparent)}.p-green{color:var(--green);background:color-mix(in srgb,var(--green) 15%,transparent)}.p-red{color:var(--red);background:color-mix(in srgb,var(--red) 15%,transparent)}.p-gray{color:var(--tx2);background:var(--s3)}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:4px;font-size:11px;background:var(--s3);color:var(--tx2);white-space:nowrap;font-family:'JetBrains Mono',ui-monospace,monospace}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:30px;padding:0 10px;border-radius:6px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;font-size:12px;font-weight:500;cursor:pointer;text-decoration:none;box-sizing:border-box}
+.btn-pri{background:var(--ac);color:var(--acTx);border-color:transparent;font-weight:600}
+.btn-warn{color:var(--red);border-color:color-mix(in srgb,var(--red) 45%,transparent);background:transparent}
+.ib{min-height:22px;height:22px;padding:0 6px;font-size:11px}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+.rail-i{display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;color:var(--tx2);text-decoration:none;position:relative}
+.rail-i.on{background:var(--s3);color:var(--tx)}
+.rb{position:absolute;top:2px;right:0;font-size:10px;font-weight:700;padding:0 4px;border-radius:8px;color:var(--acTx);background:var(--ac)}
+.ptab{display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 12px;color:var(--tx2);text-decoration:none;font-weight:500;border-bottom:2px solid transparent;white-space:nowrap}
+.ptab.on{color:var(--tx);border-bottom-color:var(--ac)}
+.tool{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;background:var(--s1);border:1px solid var(--bd);color:var(--tx2)}
+.sec{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-bottom:1px solid var(--bd)}
+.bar{height:6px;border-radius:3px;background:var(--s3);overflow:hidden;position:relative}.bar>span{display:block;height:100%;border-radius:3px}
+.rng{width:110px;accent-color:var(--ac)}
+.pr td{padding:4px 6px;border-bottom:1px solid var(--s3);white-space:nowrap}
+a{color:var(--blue)}a:hover{color:var(--tx)}
+</style>
+</helmet>
+<div class="vm {{themeClass}}" style="min-height: 1000px; display: flex; align-items: stretch">
+  <aside style="flex: 0 0 56px; box-sizing: border-box; padding: 12px 8px; border-right: 1px solid var(--bd); background: var(--s1); display: flex; flex-direction: column; align-items: center; gap: 6px" aria-label="Navigation">
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="margin-bottom: 10px"><rect x="2" y="2" width="20" height="20" rx="5" fill="var(--ac)"></rect><path d="M7 8l3 8 2-5 2 5 3-8" stroke="var(--acTx)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+    <sc-for list="{{nav}}" as="item" hint-placeholder-count="9"><a class="{{item.cls}}" href="{{item.href}}" aria-label="{{item.label}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{item.d}}"></path></svg><sc-if value="{{item.badge}}" hint-placeholder-val="{{ false }}"><span class="mono rb">{{item.badge}}</span></sc-if></a></sc-for>
+  </aside>
+  <main style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+    <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px 24px 0; color: var(--tx3)">
+      <a href="Controller.dc.html">SyncMusic</a><span>/</span><a href="Run.dc.html">Runs</a><span>/</span><span class="mono" style="color: var(--tx); font-size: 14px; font-weight: 600">#713</span>
+      <span class="pill mono p-blue">dev</span><span class="pill p-green">● running</span><span class="mono">pi5-master · claude-main · opus-5.5 · SM-312</span>
+      <span style="flex-grow: 1"></span><a class="btn" href="WbTerminal.dc.html">Terminal</a><button class="btn">Take over</button>
+    </header>
+    <nav style="display: flex; gap: 2px; padding: 6px 16px 0; border-bottom: 1px solid var(--bd)" aria-label="Run sections">
+      <a class="ptab" href="Run.dc.html">Transcript</a><a class="ptab" href="RunArtifacts.dc.html">Artifacts</a><a class="ptab on" href="RunLive.dc.html">Live <span class="pill p-green" style="height: 16px">●</span></a><a class="ptab" href="Run.dc.html">Usage &amp; versions</a>
+    </nav>
+    <div role="toolbar" aria-label="Run control" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 24px; border-bottom: 1px solid var(--bd); background: var(--s1)">
+      <button class="btn">‖ Pause</button><button class="btn">Stop gracefully</button><button class="btn btn-warn">Kill</button>
+      <span style="width: 1px; height: 22px; background: var(--bd)"></span>
+      <span class="lbl">Time</span><span class="mono">46 / 120 min</span><button class="btn ib">−30</button><button class="btn ib">+30</button>
+      <span style="width: 1px; height: 22px; background: var(--bd)"></span>
+      <label style="display: inline-flex; align-items: center; gap: 6px"><span class="lbl">CPU</span><input type="range" class="rng" min="0.5" max="4" step="0.5" value="2" aria-label="CPU limit"><span class="mono">2 / max 4</span></label>
+      <label style="display: inline-flex; align-items: center; gap: 6px"><span class="lbl">RAM</span><input type="range" class="rng" min="1" max="6" step="0.5" value="3" aria-label="Memory limit"><span class="mono">3 GB / max 6</span></label>
+      <span style="flex-grow: 1"></span><span class="mono" style="color: var(--tx3)">all actions audited</span>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; flex-grow: 1; align-items: stretch">
+      <section style="flex: 1 1 440px; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--bd)">
+        <div style="padding: 14px 20px; display: flex; flex-direction: column; gap: 10px; flex-grow: 1">
+          <div class="tool mono"><span style="color: var(--green)">✓</span><span style="color: var(--tx)">Bash</span><span style="flex-grow: 1">git commit -m "ftp: keep socket timeout (SM-312)"</span><span style="color: var(--tx3)">a41c9e2</span></div>
+          <div class="tool mono"><span style="color: var(--blue)">●</span><span style="color: var(--tx)">Bash</span><span style="flex-grow: 1">uv run pytest -m "hardware_emulated or e2e" -n 2</span><span style="color: var(--tx3)">running 6m</span></div>
+          <div style="border: 1px solid var(--ac); border-left-width: 3px; border-radius: 6px; padding: 8px 12px; background: color-mix(in srgb, var(--ac) 8%, transparent); display: flex; flex-direction: column; gap: 2px">
+            <span class="mono" style="color: var(--ac); font-weight: 600">owner · steer · 14:31</span>
+            <span>Skip the e2e suite for now, run only hardware_emulated, and focus on SM-312.</span>
+          </div>
+          <div class="tool mono" style="border-color: var(--ac)"><span style="color: var(--ac)">◆</span><span style="color: var(--tx)">owner</span><span style="flex-grow: 1">killed pid 4121 (pytest e2e worker group)</span><span style="color: var(--tx3)">14:31</span></div>
+          <p style="margin: 0">Got the owner note: stopping e2e and re-running only the emulated hardware tests.</p>
+          <div class="tool mono"><span style="color: var(--blue)">●</span><span style="color: var(--tx)">Bash</span><span style="flex-grow: 1">uv run pytest -m hardware_emulated -n 2</span><span style="color: var(--tx3)">running 40s</span></div>
+        </div>
+        <form style="margin: 0 20px 18px; border: 1px solid var(--ac); border-radius: 10px; background: var(--s1); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px">
+          <label for="steer" class="lbl">Steer · send a note to the running agent</label>
+          <textarea id="steer" rows="2" placeholder="e.g. focus on task SM-313 next; don't touch CI config" style="border: 0; outline: 0; resize: none; background: transparent; color: var(--tx); font: inherit"></textarea>
+          <div style="display: flex; align-items: center; gap: 8px"><span style="color: var(--tx3); font-size: 12px; flex-grow: 1">Delivered at the agent's next turn as an owner note — no takeover.</span><button class="btn btn-pri" type="button">Send note</button></div>
+        </form>
+      </section>
+      <aside style="flex: 1 1 460px; min-width: 0; display: flex; flex-direction: column">
+        <div class="sec">
+          <span class="lbl">Resources · used / request / limit</span>
+          <sc-for list="{{meters}}" as="m" hint-placeholder-count="4"><div style="display: grid; grid-template-columns: 54px minmax(0, 1fr) 150px; gap: 8px; align-items: center"><span class="mono" style="color: var(--tx3)">{{m.n}}</span><div class="bar"><span style="width: {{m.p}}; background: {{m.c}}"></span><span style="position: absolute; top: -2px; bottom: -2px; left: {{m.req}}; width: 2px; background: var(--ac)"></span></div><span class="mono" style="text-align: right">{{m.v}}</span></div></sc-for>
+        </div>
+        <div class="sec">
+          <div style="display: flex; align-items: center"><span class="lbl" style="flex-grow: 1">Processes · 14</span><span class="mono" style="color: var(--tx3)">container pid ns</span></div>
+          <table class="pr mono" style="border-collapse: collapse; width: 100%">
+            <sc-for list="{{procs}}" as="p" hint-placeholder-count="6"><tr><td style="color: var(--tx3); width: 46px">{{p.pid}}</td><td style="padding-left: {{p.pad}}; overflow: hidden; text-overflow: ellipsis; max-width: 250px">{{p.cmd}}</td><td style="text-align: right; color: {{p.cc}}">{{p.cpu}}</td><td style="text-align: right">{{p.rss}}</td><td style="text-align: right; color: var(--tx3)">{{p.t}}</td><td style="text-align: right"><sc-if value="{{p.kill}}" hint-placeholder-val="{{ true }}"><button class="btn ib btn-warn" aria-label="Kill {{p.pid}}">kill</button></sc-if></td></tr></sc-for>
+          </table>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr))">
+          <div class="sec" style="border-right: 1px solid var(--bd)">
+            <span class="lbl">Background jobs</span>
+            <span class="mono">%1 pytest -m hardware_emulated <span style="color: var(--blue)">running</span></span>
+            <span class="mono" style="color: var(--tx3)">%2 tail -f logs/sync.log <span>idle 12m</span></span>
+          </div>
+          <div class="sec">
+            <span class="lbl">Listening ports</span>
+            <div style="display: flex; align-items: center; gap: 6px"><span class="mono" style="flex-grow: 1">:8080 uvicorn (web UI)</span><a class="btn ib" href="WbBrowser.dc.html">Open preview</a></div>
+            <div style="display: flex; align-items: center; gap: 6px"><span class="mono" style="flex-grow: 1">:9222 chromium (cdp)</span><span class="tag">internal</span></div>
+          </div>
+          <div class="sec" style="border-right: 1px solid var(--bd)">
+            <span class="lbl">Child containers</span>
+            <div style="display: flex; align-items: center; gap: 6px"><span class="mono" style="flex-grow: 1">vsftpd · 48 MB</span><span class="pill p-green">up</span><button class="btn ib">stop</button></div>
+            <a href="Containers.dc.html" style="font-size: 12px">all in Containers →</a>
+          </div>
+          <div class="sec">
+            <span class="lbl">Browser session</span>
+            <div style="display: flex; align-items: center; gap: 6px"><span class="mono" style="flex-grow: 1">2 tabs · 412 MB</span><a class="btn ib" href="WbBrowser.dc.html">view</a><button class="btn ib">close</button></div>
+          </div>
+        </div>
+        <div class="sec" style="border-bottom: 0">
+          <span class="lbl">Now</span>
+          <div class="tool mono"><span style="color: var(--blue)">●</span><span style="color: var(--tx)">Bash</span><span style="flex-grow: 1">pytest -m hardware_emulated</span><span style="color: var(--tx3)">40s</span></div>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap"><span class="pill p-gray">subagent: review diff · 1m 10s</span><span class="pill p-gray">subagent: research APPE support · done</span></div>
+          <span class="mono" style="color: var(--tx3)">open files 212 · disk written 1.3 GB this run</span>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var theme = this.props.theme ?? 'dark';
+    var I = {
+      grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', inbox: 'M3 13h5l2 3h4l2-3h5M5 5h14l2 8v6H3v-6z', act: 'M3 12h4l3-8 4 16 3-8h4',
+      folder: 'M3 6h6l2 2h10v11H3z', chat: 'M4 5h16v11H8l-4 4z', server: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01',
+      key: 'M15 7a4 4 0 1 1-3.9 5H4v4H2v-6h9.1A4 4 0 0 1 15 7z', jobs: 'M4 6h16M4 12h16M4 18h10',
+      gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2'
+    };
+    var A = 'proj';
+    var N = [['dash','Dashboard',I.grid,'Main.dc.html'],['inbox','Inbox',I.inbox,'Inbox.dc.html','4'],['act','Activity',I.act,'Activity.dc.html'],['proj','Projects',I.folder,'Projects.dc.html'],['ctl','Global controller',I.chat,'GlobalController.dc.html'],['nodes','Nodes',I.server,'Nodes.dc.html'],['acc','Accounts',I.key,'Accounts.dc.html'],['jobs','Jobs',I.jobs,'Jobs.dc.html'],['set','Settings',I.gear,'GlobalSettings.dc.html']];
+    var nav = N.map(function (n) { return { label: n[1], d: n[2], href: n[3], badge: n[4] || '', cls: n[0] === A ? 'rail-i on' : 'rail-i' }; });
+    function p(pid, depth, cmd, cpu, rss, t, kill, hot) { return { pid: pid, pad: (6 + depth * 14) + 'px', cmd: cmd, cpu: cpu, rss: rss, t: t, kill: kill, cc: hot ? 'var(--yellow)' : 'var(--tx)' }; }
+    return {
+      themeClass: theme === 'light' ? 'vm-light' : 'vm-dark',
+      nav: nav,
+      meters: [
+        { n: 'CPU', p: '62%', c: 'var(--blue)', req: '50%', v: '1.24 / 1 / 2 cores' },
+        { n: 'Memory', p: '71%', c: 'var(--yellow)', req: '67%', v: '2.1 / 2 / 3 GB' },
+        { n: 'Disk', p: '22%', c: 'var(--teal)', req: '67%', v: '6.5 / 20 / 30 GB' },
+        { n: 'PIDs', p: '6%', c: 'var(--teal)', req: '50%', v: '61 / 512 / 1024' }
+      ],
+      procs: [
+        p('1', 0, 'claude -p --output-format stream-json …', '4%', '310 MB', '46m', false),
+        p('2310', 1, 'bash -c uv run pytest -m hardware_emulated -n 2', '0%', '4 MB', '40s', true),
+        p('2318', 2, 'python -m pytest (worker gw0)', '48%', '420 MB', '40s', true, true),
+        p('2319', 2, 'python -m pytest (worker gw1)', '51%', '398 MB', '40s', true, true),
+        p('1877', 1, 'uvicorn syncmusic.web:app --port 8080', '1%', '96 MB', '31m', true),
+        p('1650', 1, 'npx @playwright/mcp (stdio)', '0%', '140 MB', '44m', true)
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

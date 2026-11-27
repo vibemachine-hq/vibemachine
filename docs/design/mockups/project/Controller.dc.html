@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VibeMachine — SyncMusic · Controller</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.vm-dark{--bg:#0D0F12;--s1:#14171C;--s2:#1A1E24;--s3:#232831;--bd:#2A303A;--tx:#E7E9EC;--tx2:#A9B1BD;--tx3:#8B94A1;--ac:#FF8C42;--acTx:#1A0F05;--ac2:#FFB07A;--blue:#6CB6FF;--red:#FF7B72;--green:#5BD47A;--yellow:#E9C46A;--teal:#4FD1C5;--gray:#8B94A1}
+.vm-light{--bg:#F5F6F8;--s1:#FFFFFF;--s2:#F0F2F5;--s3:#E4E8EE;--bd:#D5DBE3;--tx:#14171C;--tx2:#454D5A;--tx3:#5B6371;--ac:#C2410C;--acTx:#FFFFFF;--ac2:#9A3412;--blue:#0B5FBF;--red:#C22F28;--green:#1A7A35;--yellow:#8A6A00;--teal:#08747D;--gray:#5B6371}
+.vm{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.5}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.card{background:var(--s1);border:1px solid var(--bd);border-radius:8px}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 12px;border-radius:6px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;font-weight:500;cursor:pointer;text-decoration:none}
+.btn-pri{background:var(--ac);color:var(--acTx);border-color:transparent;font-weight:600}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+.nav-i{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:6px;color:var(--tx2);text-decoration:none;font-weight:500}
+.nav-i:hover{background:var(--s2);color:var(--tx)}
+.nav-i.on{background:var(--s3);color:var(--tx)}
+.ptab{display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 12px;color:var(--tx2);text-decoration:none;font-weight:500;border-bottom:2px solid transparent;white-space:nowrap}
+.ptab.on{color:var(--tx);border-bottom-color:var(--ac)}
+.tool{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;background:var(--s2);border:1px solid var(--bd);color:var(--tx2)}
+a{color:var(--blue)}a:hover{color:var(--tx)}
+</style>
+</helmet>
+<div class="vm {{themeClass}}" style="min-height: 900px; display: flex; flex-wrap: wrap; align-items: stretch">
+  <aside style="flex: 1 1 200px; max-width: 232px; box-sizing: border-box; padding: 14px 10px; border-right: 1px solid var(--bd); background: var(--s1); display: flex; flex-direction: column; gap: 4px">
+    <div style="display: flex; align-items: center; gap: 8px; padding: 4px 10px 14px">
+      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" fill="var(--ac)"></rect><path d="M7 8l3 8 2-5 2 5 3-8" stroke="var(--acTx)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+      <span style="font-weight: 700; font-size: 15px">VibeMachine</span>
+    </div>
+    <sc-for list="{{nav}}" as="item" hint-placeholder-count="6">
+      <a class="{{item.cls}}" href="{{item.href}}">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{item.d}}"></path></svg>
+        <span style="flex-grow: 1">{{item.label}}</span>
+        <sc-if value="{{item.badge}}" hint-placeholder-val="{{ false }}"><span class="pill mono" style="height: 18px; padding: 0 6px; color: var(--acTx); background: var(--ac)">{{item.badge}}</span></sc-if>
+      </a>
+    </sc-for>
+    <div class="lbl" style="padding: 16px 10px 6px">Projects</div>
+    <a class="nav-i on" href="Controller.dc.html"><span style="width: 8px; height: 8px; border-radius: 50%; background: var(--green)"></span><span style="flex-grow: 1">SyncMusic</span><span class="mono" style="color: var(--tx3); font-size: 11px">dev</span></a>
+    <a class="nav-i" href="Controller.dc.html"><span style="width: 8px; height: 8px; border-radius: 50%; background: var(--green)"></span><span style="flex-grow: 1">VibeMachine</span><span class="mono" style="color: var(--tx3); font-size: 11px">test</span></a>
+    <a class="nav-i" href="Controller.dc.html"><span style="width: 8px; height: 8px; border-radius: 50%; background: var(--gray)"></span><span style="flex-grow: 1">pygpod-ai</span><span class="mono" style="color: var(--tx3); font-size: 11px">idle</span></a>
+  </aside>
+
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+    <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 24px 0">
+      <h1 style="margin: 0; font-size: 20px; font-weight: 650">SyncMusic</h1>
+      <span class="pill" style="color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent)">● active</span>
+      <span class="mono" style="color: var(--tx3)">prio 30 · M7 · 2 repos</span>
+      <span style="flex-grow: 1"></span>
+      <button class="btn">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 5v14M16 5v14"></path></svg>Pause</button>
+      <button class="btn btn-pri">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5l12 7-12 7z"></path></svg>Run now ▾</button>
+    </header>
+    <nav style="display: flex; gap: 2px; padding: 6px 16px 0; border-bottom: 1px solid var(--bd); overflow-x: auto" aria-label="Project sections">
+      <a class="ptab on" href="Controller.dc.html">Controller</a>
+      <a class="ptab" href="Board.dc.html">Board <span class="mono" style="color: var(--tx3)">23</span></a>
+      <a class="ptab" href="Board.dc.html">Milestones</a>
+      <a class="ptab" href="Run.dc.html">Runs <span class="pill" style="height: 18px; color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent)">1 live</span></a>
+      <a class="ptab" href="Controller.dc.html">Chats</a>
+      <a class="ptab" href="Controller.dc.html">Memory</a>
+      <a class="ptab" href="Settings.dc.html">Repos</a>
+      <a class="ptab" href="Settings.dc.html">Settings</a>
+    </nav>
+
+    <div style="display: flex; flex-wrap: wrap; align-items: stretch; flex-grow: 1">
+      <section style="flex: 3 1 480px; min-width: 0; display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; gap: 8px; padding: 10px 24px; border-bottom: 1px solid var(--s3); color: var(--tx3); font-size: 12px">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l2.5 5 5.5.8-4 3.9 1 5.5-5-2.7-5 2.7 1-5.5-4-3.9 5.5-.8z"></path></svg>
+          Pinned chat · controller:SyncMusic · opus-5.5
+          <span style="flex-grow: 1"></span>
+          <span class="mono">context 118k / 150k</span>
+          <button class="btn" style="min-height: 26px; font-size: 12px">Fresh context</button>
+        </div>
+
+        <div style="flex-grow: 1; padding: 20px 24px; display: flex; flex-direction: column; gap: 18px">
+          <div style="align-self: flex-end; max-width: 78%; background: var(--s3); border-radius: 12px 12px 4px 12px; padding: 10px 14px">
+            Add FTP as a separate device type, and run its tests on x86-box since it has vsftpd in Docker. Pi does dev only.
+          </div>
+
+          <div style="display: flex; gap: 12px; max-width: 92%">
+            <div style="width: 26px; height: 26px; border-radius: 6px; background: var(--s3); display: flex; align-items: center; justify-content: center; flex-shrink: 0" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ac)" stroke-width="2" stroke-linecap="round"><path d="M4 5h16v11H8l-4 4z"></path></svg></div>
+            <div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+              <p style="margin: 0">Done. I split it into three tasks in M7 and moved test runs to x86-box:</p>
+              <div class="tool mono"><span style="color: var(--green)">✓</span><span style="flex-grow: 1">vibem task add × 3</span><span style="color: var(--tx3)">SM-312…314</span><span aria-hidden="true">▸</span></div>
+              <div class="tool mono"><span style="color: var(--green)">✓</span><span style="flex-grow: 1">vibem config set placement.test.require.arch=x86_64</span><span aria-hidden="true">▸</span></div>
+              <div class="card" style="padding: 10px 12px; display: flex; flex-direction: column; gap: 6px">
+                <div style="display: flex; gap: 8px; align-items: center"><span class="mono" style="color: var(--tx3)">SM-312</span><span style="flex-grow: 1">FTP device: resumable uploads</span><span class="pill" style="color: var(--blue); background: color-mix(in srgb, var(--blue) 14%, transparent)">in progress</span></div>
+                <div style="display: flex; gap: 8px; align-items: center"><span class="mono" style="color: var(--tx3)">SM-313</span><span style="flex-grow: 1">vsftpd stack for integration tests</span><span class="pill" style="color: var(--tx2); background: var(--s3)">ready</span></div>
+                <div style="display: flex; gap: 8px; align-items: center"><span class="mono" style="color: var(--tx3)">SM-314</span><span style="flex-grow: 1">Docs: FTP in the user guide</span><span class="pill" style="color: var(--tx2); background: var(--s3)">backlog</span></div>
+              </div>
+              <p style="margin: 0; color: var(--tx2)">One agent question is already in the inbox: will you connect the iPod for hardware tests. Until then it continues with its default, "emulator only".</p>
+              <div style="display: flex; gap: 8px"><a class="btn" href="Inbox.dc.html">Open question</a><button class="btn">Revert config changes</button></div>
+            </div>
+          </div>
+        </div>
+
+        <form style="margin: 0 24px 20px; border: 1px solid var(--bd); border-radius: 10px; background: var(--s1); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px">
+          <label for="ctl-msg" class="lbl">Message the controller</label>
+          <textarea id="ctl-msg" rows="2" placeholder="Plan M8, change priority, pause the project…" style="border: 0; outline: 0; resize: none; background: transparent; color: var(--tx); font: inherit"></textarea>
+          <div style="display: flex; align-items: center; gap: 8px">
+            <span class="pill mono" style="color: var(--tx2); background: var(--s3)">@SM-312</span>
+            <span style="flex-grow: 1"></span>
+            <button class="btn btn-pri" type="button">Send</button>
+          </div>
+        </form>
+      </section>
+
+      <aside style="flex: 1 1 260px; max-width: 340px; min-width: 0; box-sizing: border-box; border-left: 1px solid var(--bd); padding: 16px; display: flex; flex-direction: column; gap: 14px">
+        <div class="lbl">Project state</div>
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 8px">
+          <div style="display: flex"><span style="flex-grow: 1; font-weight: 600">M7 · FTP and Rockbox</span><span class="mono" style="color: var(--tx3)">6 / 11</span></div>
+          <div style="height: 6px; border-radius: 3px; background: var(--s3); overflow: hidden"><span style="display: block; height: 100%; width: 55%; background: var(--ac)"></span></div>
+        </div>
+        <a class="card" href="Run.dc.html" style="padding: 12px; display: flex; flex-direction: column; gap: 4px; text-decoration: none; color: inherit">
+          <div style="display: flex; gap: 6px; align-items: center"><span class="pill mono" style="color: var(--blue); background: color-mix(in srgb, var(--blue) 15%, transparent)">dev</span><span class="mono">#713</span><span style="flex-grow: 1"></span><span class="mono" style="color: var(--tx3)">42 min</span></div>
+          <span style="color: var(--tx2)">SM-312 · pi5-master · claude-main</span>
+        </a>
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+          <div class="card" style="padding: 10px"><div class="lbl">review</div><div class="mono" style="font-size: 18px">3</div></div>
+          <div class="card" style="padding: 10px"><div class="lbl">blocked</div><div class="mono" style="font-size: 18px; color: var(--ac)">1</div></div>
+          <div class="card" style="padding: 10px"><div class="lbl">today</div><div class="mono" style="font-size: 18px">1.9M tok</div></div>
+          <div class="card" style="padding: 10px"><div class="lbl">next</div><div class="mono" style="font-size: 18px">test</div></div>
+        </div>
+        <div class="lbl" style="margin-top: 4px">Recent decisions</div>
+        <div style="display: flex; flex-direction: column; gap: 8px; color: var(--tx2)">
+          <span><span class="mono" style="color: var(--tx3)">ADR-14</span> FTP tests run on x86-box only</span>
+          <span><span class="mono" style="color: var(--tx3)">ADR-13</span> pygpod comes from PyPI, not a branch</span>
+          <span><span class="mono" style="color: var(--tx3)">ADR-12</span> Devices: real when connected, otherwise emulated</span>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var theme = this.props.theme ?? 'dark';
+    var I = {
+      grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+      inbox: 'M3 13h5l2 3h4l2-3h5M5 5h14l2 8v6H3v-6z',
+      act: 'M3 12h4l3-8 4 16 3-8h4',
+      folder: 'M3 6h6l2 2h10v11H3z',
+      server: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01',
+      key: 'M15 7a4 4 0 1 1-3.9 5H4v4H2v-6h9.1A4 4 0 0 1 15 7z',
+      gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2'
+    };
+    var active = 'proj';
+    var nav = [
+      { id: 'dash', label: 'Dashboard', d: I.grid, href: 'Main.dc.html' },
+      { id: 'inbox', label: 'Inbox', d: I.inbox, href: 'Inbox.dc.html', badge: '4' },
+      { id: 'act', label: 'Activity', d: I.act, href: 'Main.dc.html' },
+      { id: 'proj', label: 'Projects', d: I.folder, href: 'Board.dc.html' },
+      { id: 'nodes', label: 'Nodes', d: I.server, href: 'Nodes.dc.html' },
+      { id: 'acc', label: 'Accounts', d: I.key, href: 'Accounts.dc.html' },
+      { id: 'set', label: 'Settings', d: I.gear, href: 'Settings.dc.html' }
+    ].map(function (n) { return Object.assign({}, n, { cls: n.id === active ? 'nav-i on' : 'nav-i' }); });
+    return { themeClass: theme === 'light' ? 'vm-light' : 'vm-dark', nav: nav };
+  }
+}
+</script>
+</body>
+</html>

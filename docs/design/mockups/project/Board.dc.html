@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VibeMachine — SyncMusic · Board</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.vm-dark{--bg:#0D0F12;--s1:#14171C;--s2:#1A1E24;--s3:#232831;--bd:#2A303A;--tx:#E7E9EC;--tx2:#A9B1BD;--tx3:#8B94A1;--ac:#FF8C42;--acTx:#1A0F05;--ac2:#FFB07A;--blue:#6CB6FF;--red:#FF7B72;--green:#5BD47A;--yellow:#E9C46A;--teal:#4FD1C5;--gray:#8B94A1}
+.vm-light{--bg:#F5F6F8;--s1:#FFFFFF;--s2:#F0F2F5;--s3:#E4E8EE;--bd:#D5DBE3;--tx:#14171C;--tx2:#454D5A;--tx3:#5B6371;--ac:#C2410C;--acTx:#FFFFFF;--ac2:#9A3412;--blue:#0B5FBF;--red:#C22F28;--green:#1A7A35;--yellow:#8A6A00;--teal:#08747D;--gray:#5B6371}
+.vm{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.45}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.card{background:var(--s1);border:1px solid var(--bd);border-radius:8px}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:4px;font-size:11px;background:var(--s3);color:var(--tx2);white-space:nowrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 12px;border-radius:6px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;font-weight:500;cursor:pointer;text-decoration:none}
+.btn-pri{background:var(--ac);color:var(--acTx);border-color:transparent;font-weight:600}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+.rail-i{display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;color:var(--tx2);text-decoration:none;position:relative}
+.rail-i.on{background:var(--s3);color:var(--tx)}
+.ptab{display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 12px;color:var(--tx2);text-decoration:none;font-weight:500;border-bottom:2px solid transparent;white-space:nowrap}
+.ptab.on{color:var(--tx);border-bottom-color:var(--ac)}
+.chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid var(--bd);background:var(--s1);color:var(--tx2);font:inherit;font-size:12px;cursor:pointer}
+.chip.on{border-color:var(--tx3);color:var(--tx);background:var(--s3)}
+a{color:var(--blue)}a:hover{color:var(--tx)}
+</style>
+</helmet>
+<div class="vm {{themeClass}}" style="min-height: 900px; display: flex; align-items: stretch">
+  <aside style="flex: 0 0 56px; box-sizing: border-box; padding: 12px 8px; border-right: 1px solid var(--bd); background: var(--s1); display: flex; flex-direction: column; align-items: center; gap: 6px" aria-label="Navigation">
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="margin-bottom: 10px"><rect x="2" y="2" width="20" height="20" rx="5" fill="var(--ac)"></rect><path d="M7 8l3 8 2-5 2 5 3-8" stroke="var(--acTx)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+    <sc-for list="{{nav}}" as="item" hint-placeholder-count="6">
+      <a class="{{item.cls}}" href="{{item.href}}" aria-label="{{item.label}}">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{item.d}}"></path></svg>
+        <sc-if value="{{item.badge}}" hint-placeholder-val="{{ false }}"><span class="mono" style="position: absolute; top: 2px; right: 0; font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 8px; color: var(--acTx); background: var(--ac)">{{item.badge}}</span></sc-if>
+      </a>
+    </sc-for>
+  </aside>
+
+  <main style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+    <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 24px 0">
+      <h1 style="margin: 0; font-size: 20px; font-weight: 650">SyncMusic</h1>
+      <span class="pill" style="color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent)">● active</span>
+      <span style="flex-grow: 1"></span>
+      <button class="btn">Pause</button><button class="btn btn-pri">Run now ▾</button>
+    </header>
+    <nav style="display: flex; gap: 2px; padding: 6px 16px 0; border-bottom: 1px solid var(--bd); overflow-x: auto" aria-label="Project sections">
+      <a class="ptab" href="Controller.dc.html">Controller</a>
+      <a class="ptab on" href="Board.dc.html">Board <span class="mono" style="color: var(--tx3)">23</span></a>
+      <a class="ptab" href="Board.dc.html">Milestones</a>
+      <a class="ptab" href="Run.dc.html">Runs</a>
+      <a class="ptab" href="Controller.dc.html">Chats</a>
+      <a class="ptab" href="Controller.dc.html">Memory</a>
+      <a class="ptab" href="Settings.dc.html">Repos</a>
+      <a class="ptab" href="Settings.dc.html">Settings</a>
+    </nav>
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 24px; border-bottom: 1px solid var(--bd)">
+      <button class="chip on">Kanban</button><button class="chip">List</button>
+      <span style="width: 1px; height: 20px; background: var(--bd)"></span>
+      <button class="chip on">Milestone: M7 ▾</button><button class="chip">Source ▾</button><button class="chip">Labels ▾</button><button class="chip">Mode ▾</button>
+      <span style="flex-grow: 1"></span>
+      <button class="btn btn-pri">+ Task</button>
+    </div>
+
+    <div style="display: flex; flex-grow: 1; min-height: 0">
+      <div style="flex: 1 1 auto; min-width: 0; overflow-x: auto; padding: 14px 16px">
+        <div style="display: flex; gap: 12px; align-items: flex-start; width: max-content">
+          <sc-for list="{{cols}}" as="col" hint-placeholder-count="6">
+            <section style="width: 236px; display: flex; flex-direction: column; gap: 8px">
+              <div style="display: flex; align-items: center; gap: 6px; padding: 0 4px"><span style="width: 8px; height: 8px; border-radius: 2px; background: {{col.c}}"></span><span style="font-weight: 600">{{col.name}}</span><span class="mono" style="color: var(--tx3)">{{col.n}}</span></div>
+              <sc-for list="{{col.cards}}" as="t" hint-placeholder-count="2">
+                <a href="#drawer" class="card" style="display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; text-decoration: none; color: inherit; border-color: {{t.border}}">
+                  <div style="display: flex; align-items: center; gap: 6px"><span class="mono" style="color: var(--tx3)">{{t.key}}</span><span class="mono" style="font-size: 11px; font-weight: 700; color: {{t.pc}}">{{t.prio}}</span><span style="flex-grow: 1"></span><span class="tag">{{t.src}}</span></div>
+                  <span style="font-weight: 500; line-height: 1.35">{{t.title}}</span>
+                  <sc-if value="{{t.flag}}" hint-placeholder-val="{{ false }}"><span class="pill" style="align-self: flex-start; color: {{t.fc}}; background: color-mix(in srgb, {{t.fc}} 15%, transparent)"><sc-if value="{{t.wait}}" hint-placeholder-val="{{ false }}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2"></path></svg></sc-if>{{t.flag}}</span></sc-if>
+                  <div class="mono" style="display: flex; gap: 10px; color: var(--tx3); font-size: 11px"><span>{{t.meta}}</span></div>
+                </a>
+              </sc-for>
+            </section>
+          </sc-for>
+        </div>
+      </div>
+
+      <aside id="drawer" style="flex: 0 0 380px; box-sizing: border-box; border-left: 1px solid var(--bd); background: var(--s1); padding: 16px 18px; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span class="mono" style="color: var(--tx3)">SM-312</span>
+          <span class="pill" style="color: var(--blue); background: color-mix(in srgb, var(--blue) 15%, transparent)">in progress</span>
+          <span style="flex-grow: 1"></span>
+          <button class="btn" aria-label="Close" style="width: 32px; padding: 0">✕</button>
+        </div>
+        <h2 style="margin: 0; font-size: 17px; font-weight: 650; line-height: 1.3">FTP device: resumable uploads</h2>
+        <div style="display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 10px; font-size: 12px">
+          <span style="color: var(--tx3)">Source</span><span>controller · for owner</span>
+          <span style="color: var(--tx3)">Milestone</span><span>M7 · FTP and Rockbox</span>
+          <span style="color: var(--tx3)">Priority</span><span class="mono" style="color: var(--ac)">P1</span>
+          <span style="color: var(--tx3)">Mode</span><span>dev → test on x86-box</span>
+          <span style="color: var(--tx3)">Attempts</span><span class="mono">1 / 3</span>
+          <span style="color: var(--tx3)">Depends on</span><span class="mono">SM-309 ✓</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span class="lbl">Acceptance criteria</span>
+          <label style="display: flex; gap: 8px; align-items: flex-start"><input type="checkbox" checked aria-label="done"><span>An interrupted upload resumes from the same byte</span></label>
+          <label style="display: flex; gap: 8px; align-items: flex-start"><input type="checkbox" checked aria-label="done"><span>Integration tests against vsftpd are green</span></label>
+          <label style="display: flex; gap: 8px; align-items: flex-start"><input type="checkbox" aria-label="not done"><span>Full sync on a device (real or emulated)</span></label>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span class="lbl">Handoff · #711</span>
+          <div class="mono" style="background: var(--s2); border-radius: 6px; padding: 8px 10px; color: var(--tx2); line-height: 1.5">Resume via REST/APPE is done; connection-drop tests pass. Remaining: timeout on slow links (tests/devices/test_ftp.py::test_slow).</div>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span class="lbl">Assumptions to review</span>
+          <span style="color: var(--tx2)">• Passive FTP mode by default</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span class="lbl">Runs · commits · inbox</span>
+          <a class="mono" href="Run.dc.html">#713 dev · live · 42 min</a>
+          <span class="mono" style="color: var(--tx2)">#711 dev · ✓ · 3 commits (a41c9e2…)</span>
+          <a href="Inbox.dc.html">Question: Connect the iPod Classic? (urgent)</a>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var theme = this.props.theme ?? 'dark';
+    var I = {
+      grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+      inbox: 'M3 13h5l2 3h4l2-3h5M5 5h14l2 8v6H3v-6z',
+      act: 'M3 12h4l3-8 4 16 3-8h4',
+      folder: 'M3 6h6l2 2h10v11H3z',
+      server: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01',
+      key: 'M15 7a4 4 0 1 1-3.9 5H4v4H2v-6h9.1A4 4 0 0 1 15 7z',
+      gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2'
+    };
+    var active = 'proj';
+    var nav = [
+      { id: 'dash', label: 'Dashboard', d: I.grid, href: 'Main.dc.html' },
+      { id: 'inbox', label: 'Inbox', d: I.inbox, href: 'Inbox.dc.html', badge: '4' },
+      { id: 'act', label: 'Activity', d: I.act, href: 'Main.dc.html' },
+      { id: 'proj', label: 'Projects', d: I.folder, href: 'Board.dc.html' },
+      { id: 'nodes', label: 'Nodes', d: I.server, href: 'Nodes.dc.html' },
+      { id: 'acc', label: 'Accounts', d: I.key, href: 'Accounts.dc.html' },
+      { id: 'set', label: 'Settings', d: I.gear, href: 'Settings.dc.html' }
+    ].map(function (n) { return Object.assign({}, n, { cls: n.id === active ? 'rail-i on' : 'rail-i' }); });
+    var P = { P0: 'var(--red)', P1: 'var(--ac)', P2: 'var(--tx2)', P3: 'var(--tx3)' };
+    function t(key, prio, src, title, meta, flag, fc, sel) {
+      return { key: key, prio: prio, pc: P[prio], src: src, title: title, meta: meta, flag: flag || '', wait: flag === 'waiting', fc: fc || 'var(--ac)', border: sel ? 'var(--ac)' : 'var(--bd)' };
+    }
+    return {
+      themeClass: theme === 'light' ? 'vm-light' : 'vm-dark',
+      nav: nav,
+      cols: [
+        { name: 'backlog', c: 'var(--gray)', n: '5', cards: [
+          t('SM-314', 'P3', 'controller', 'Docs: FTP in the user guide', 'M7 · docs'),
+          t('SM-320', 'P2', 'owner', 'Standalone Rockbox without an iPod database', 'M7')
+        ] },
+        { name: 'ready', c: 'var(--tx2)', n: '4', cards: [
+          t('SM-313', 'P1', 'controller', 'vsftpd stack for integration tests', 'test · x86_64'),
+          t('SM-301', 'P1', 'owner', 'Hardware tests on emulated devices', 'device: ipod-classic', 'blocked by question', 'var(--ac)'),
+          t('SM-317', 'P2', 'agent', 'Remove duplicated covers logic in retag', '2/3 attempts', 'rejected by test', 'var(--red)')
+        ] },
+        { name: 'in progress', c: 'var(--blue)', n: '1', cards: [
+          t('SM-312', 'P1', 'controller', 'FTP device: resumable uploads', '#713 · live · pi5-master', '', '', true)
+        ] },
+        { name: 'review', c: 'var(--yellow)', n: '3', cards: [
+          t('SM-310', 'P2', 'agent', 'Retry on EBUSY for USB sticks', 'waiting for a test run'),
+          t('SM-311', 'P2', 'test', 'Bug: covers over 2 MB get truncated', 'waiting for a test run')
+        ] },
+        { name: 'verified', c: 'var(--teal)', n: '1', cards: [
+          t('SM-308', 'P1', 'owner', 'Rockbox profile: .m3u8 format', 'waiting for your OK', 'owner review', 'var(--teal)')
+        ] },
+        { name: 'done', c: 'var(--green)', n: '9', cards: [
+          t('SM-309', 'P1', 'controller', 'FTP: basic upload/list/delete', '#712 ✓ today')
+        ] },
+        { name: 'waiting', c: 'var(--tx2)', n: '1', cards: [
+          t('SM-305', 'P2', 'agent', 'Batch track adds via pygpod', 'waiting on pygpod-ai · PG-88', 'waiting', 'var(--tx2)')
+        ] }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

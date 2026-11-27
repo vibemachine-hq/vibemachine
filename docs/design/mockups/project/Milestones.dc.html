@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VibeMachine — SyncMusic · Milestones</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.vm-dark{--bg:#0D0F12;--s1:#14171C;--s2:#1A1E24;--s3:#232831;--bd:#2A303A;--tx:#E7E9EC;--tx2:#A9B1BD;--tx3:#8B94A1;--ac:#FF8C42;--acTx:#1A0F05;--ac2:#FFB07A;--blue:#6CB6FF;--red:#FF7B72;--green:#5BD47A;--yellow:#E9C46A;--teal:#4FD1C5;--gray:#8B94A1}
+.vm-light{--bg:#F5F6F8;--s1:#FFFFFF;--s2:#F0F2F5;--s3:#E4E8EE;--bd:#D5DBE3;--tx:#14171C;--tx2:#454D5A;--tx3:#5B6371;--ac:#C2410C;--acTx:#FFFFFF;--ac2:#9A3412;--blue:#0B5FBF;--red:#C22F28;--green:#1A7A35;--yellow:#8A6A00;--teal:#08747D;--gray:#5B6371}
+.vm{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.45}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.card{background:var(--s1);border:1px solid var(--bd);border-radius:8px}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.p-ac{color:var(--ac);background:color-mix(in srgb,var(--ac) 15%,transparent)}.p-blue{color:var(--blue);background:color-mix(in srgb,var(--blue) 15%,transparent)}.p-yellow{color:var(--yellow);background:color-mix(in srgb,var(--yellow) 15%,transparent)}.p-teal{color:var(--teal);background:color-mix(in srgb,var(--teal) 15%,transparent)}.p-green{color:var(--green);background:color-mix(in srgb,var(--green) 15%,transparent)}.p-red{color:var(--red);background:color-mix(in srgb,var(--red) 15%,transparent)}.p-gray{color:var(--tx2);background:var(--s3)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 12px;border-radius:6px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;font-weight:500;cursor:pointer;text-decoration:none;box-sizing:border-box}
+.btn-pri{background:var(--ac);color:var(--acTx);border-color:transparent;font-weight:600}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+.rail-i{display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;color:var(--tx2);text-decoration:none;position:relative}
+.rail-i.on{background:var(--s3);color:var(--tx)}
+.rb{position:absolute;top:2px;right:0;font-size:10px;font-weight:700;padding:0 4px;border-radius:8px;color:var(--acTx);background:var(--ac)}
+.ptab{display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 12px;color:var(--tx2);text-decoration:none;font-weight:500;border-bottom:2px solid transparent;white-space:nowrap}
+.ptab.on{color:var(--tx);border-bottom-color:var(--ac)}
+.seg{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--s3)}
+a{color:var(--blue)}a:hover{color:var(--tx)}
+</style>
+</helmet>
+<div class="vm {{themeClass}}" style="min-height: 900px; display: flex; align-items: stretch">
+  <aside style="flex: 0 0 56px; box-sizing: border-box; padding: 12px 8px; border-right: 1px solid var(--bd); background: var(--s1); display: flex; flex-direction: column; align-items: center; gap: 6px" aria-label="Navigation">
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="margin-bottom: 10px"><rect x="2" y="2" width="20" height="20" rx="5" fill="var(--ac)"></rect><path d="M7 8l3 8 2-5 2 5 3-8" stroke="var(--acTx)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+    <sc-for list="{{nav}}" as="item" hint-placeholder-count="9"><a class="{{item.cls}}" href="{{item.href}}" aria-label="{{item.label}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{item.d}}"></path></svg><sc-if value="{{item.badge}}" hint-placeholder-val="{{ false }}"><span class="mono rb">{{item.badge}}</span></sc-if></a></sc-for>
+  </aside>
+  <main style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+    <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 24px 0">
+      <h1 style="margin: 0; font-size: 20px; font-weight: 650">SyncMusic</h1>
+      <span class="pill p-green">● active</span>
+      <span style="flex-grow: 1"></span>
+      <button class="btn">Pause</button><button class="btn btn-pri">Run now ▾</button>
+    </header>
+    <nav style="display: flex; gap: 2px; padding: 6px 16px 0; border-bottom: 1px solid var(--bd); overflow-x: auto" aria-label="Project sections">
+      <sc-for list="{{tabs}}" as="t" hint-placeholder-count="10"><a class="{{t.cls}}" href="{{t.href}}">{{t.label}}</a></sc-for>
+    </nav>
+
+    <div style="padding: 16px 24px 32px; display: flex; flex-direction: column; gap: 14px">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+        <h2 style="margin: 0; font-size: 16px; font-weight: 650">Milestones</h2>
+        <span class="mono" style="color: var(--tx3)">8 milestones · 6 done · M7 current</span>
+        <span style="flex-grow: 1"></span>
+        <span style="display: inline-flex; gap: 10px; color: var(--tx3); font-size: 12px; align-items: center">
+          <span style="display: inline-flex; gap: 4px; align-items: center"><span style="width: 10px; height: 10px; border-radius: 2px; background: var(--green)"></span>done</span>
+          <span style="display: inline-flex; gap: 4px; align-items: center"><span style="width: 10px; height: 10px; border-radius: 2px; background: var(--yellow)"></span>review</span>
+          <span style="display: inline-flex; gap: 4px; align-items: center"><span style="width: 10px; height: 10px; border-radius: 2px; background: var(--blue)"></span>in progress</span>
+          <span style="display: inline-flex; gap: 4px; align-items: center"><span style="width: 10px; height: 10px; border-radius: 2px; background: var(--ac)"></span>blocked</span>
+        </span>
+        <button class="btn">+ Milestone</button>
+      </div>
+
+      <sc-for list="{{ms}}" as="m" hint-placeholder-count="5">
+        <article class="card" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; border-color: {{m.bd}}">
+          <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+            <span class="mono" style="font-weight: 600; color: var(--tx3); width: 32px">{{m.key}}</span>
+            <span style="font-weight: 600; font-size: 14px">{{m.title}}</span>
+            <span class="pill {{m.sc}}">{{m.status}}</span>
+            <span style="flex-grow: 1"></span>
+            <span class="mono" style="color: var(--tx2)">{{m.count}}</span>
+            <a href="Board.dc.html">tasks →</a>
+          </div>
+          <div class="seg" role="img" aria-label="{{m.aria}}">
+            <span style="width: {{m.d}}; background: var(--green)"></span><span style="width: {{m.r}}; background: var(--yellow)"></span><span style="width: {{m.p}}; background: var(--blue)"></span><span style="width: {{m.b}}; background: var(--ac)"></span>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--tx2)">
+            <span><span class="lbl">Acceptance</span> {{m.acc}}</span>
+          </div>
+          <div class="mono" style="color: var(--tx3)">{{m.meta}}</div>
+        </article>
+      </sc-for>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var theme = this.props.theme ?? 'dark';
+    var I = {
+      grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', inbox: 'M3 13h5l2 3h4l2-3h5M5 5h14l2 8v6H3v-6z', act: 'M3 12h4l3-8 4 16 3-8h4',
+      folder: 'M3 6h6l2 2h10v11H3z', chat: 'M4 5h16v11H8l-4 4z', server: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01',
+      key: 'M15 7a4 4 0 1 1-3.9 5H4v4H2v-6h9.1A4 4 0 0 1 15 7z', jobs: 'M4 6h16M4 12h16M4 18h10',
+      gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2'
+    };
+    var A = 'proj';
+    var N = [['dash','Dashboard',I.grid,'Main.dc.html'],['inbox','Inbox',I.inbox,'Inbox.dc.html','4'],['act','Activity',I.act,'Activity.dc.html'],['proj','Projects',I.folder,'Projects.dc.html'],['ctl','Global controller',I.chat,'GlobalController.dc.html'],['nodes','Nodes',I.server,'Nodes.dc.html'],['acc','Accounts',I.key,'Accounts.dc.html'],['jobs','Jobs',I.jobs,'Jobs.dc.html'],['set','Settings',I.gear,'GlobalSettings.dc.html']];
+    var nav = N.map(function (n) { return { label: n[1], d: n[2], href: n[3], badge: n[4] || '', cls: n[0] === A ? 'rail-i on' : 'rail-i' }; });
+    var T = [['Controller','Controller.dc.html'],['Board','Board.dc.html'],['Milestones','Milestones.dc.html'],['Runs','Run.dc.html'],['Chats','Chats.dc.html'],['Workbench','WbBrowser.dc.html'],['Memory','Memory.dc.html'],['Repos','Repos.dc.html'],['Automations','Automations.dc.html'],['Settings','Settings.dc.html']];
+    var tabs = T.map(function (t) { return { label: t[0], href: t[1], cls: t[0] === 'Milestones' ? 'ptab on' : 'ptab' }; });
+    return {
+      themeClass: theme === 'light' ? 'vm-light' : 'vm-dark',
+      nav: nav, tabs: tabs,
+      ms: [
+        { key: 'M7', title: 'FTP device and standalone Rockbox', status: 'current', sc: 'p-blue', count: '6 / 11 done', d: '55%', r: '18%', p: '9%', b: '9%', aria: '6 done, 2 review, 1 in progress, 1 blocked', acc: 'Full sync to FTP and Rockbox targets passes the integration suite on x86-box; hardware check on a real device or emulator.', meta: 'started Nov 20 · test sessions: 4 · last check: not yet', bd: 'var(--ac)' },
+        { key: 'M8', title: 'Docker compose for integration tests', status: 'next', sc: 'p-gray', count: '0 / 6', d: '0%', r: '0%', p: '0%', b: '0%', aria: 'not started', acc: 'docker compose up brings Navidrome, Audiobookshelf and vsftpd; the suite runs against them in CI on x86-box.', meta: 'depends on M7', bd: 'var(--bd)' },
+        { key: 'M6', title: 'Rename to SyncMusic + public repo', status: 'done', sc: 'p-green', count: '9 / 9', d: '100%', r: '0%', p: '0%', b: '0%', aria: 'all done', acc: 'Package, CLI and docs renamed; public repo builds from a clean clone.', meta: 'checked by test run #690 · Nov 18', bd: 'var(--bd)' },
+        { key: 'M5', title: 'Emulated hardware tests', status: 'done', sc: 'p-green', count: '12 / 12', d: '100%', r: '0%', p: '0%', b: '0%', aria: 'all done', acc: 'Loop-image iPod and Rockbox devices pass the device suite without hardware.', meta: 'checked by test run #651 · Nov 12', bd: 'var(--bd)' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

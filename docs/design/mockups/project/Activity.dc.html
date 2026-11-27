@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VibeMachine — Activity</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.vm-dark{--bg:#0D0F12;--s1:#14171C;--s2:#1A1E24;--s3:#232831;--bd:#2A303A;--tx:#E7E9EC;--tx2:#A9B1BD;--tx3:#8B94A1;--ac:#FF8C42;--acTx:#1A0F05;--ac2:#FFB07A;--blue:#6CB6FF;--red:#FF7B72;--green:#5BD47A;--yellow:#E9C46A;--teal:#4FD1C5;--gray:#8B94A1}
+.vm-light{--bg:#F5F6F8;--s1:#FFFFFF;--s2:#F0F2F5;--s3:#E4E8EE;--bd:#D5DBE3;--tx:#14171C;--tx2:#454D5A;--tx3:#5B6371;--ac:#C2410C;--acTx:#FFFFFF;--ac2:#9A3412;--blue:#0B5FBF;--red:#C22F28;--green:#1A7A35;--yellow:#8A6A00;--teal:#08747D;--gray:#5B6371}
+.vm{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.45}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.card{background:var(--s1);border:1px solid var(--bd);border-radius:8px}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:4px;font-size:11px;background:var(--s3);color:var(--tx2);white-space:nowrap;font-family:'JetBrains Mono',ui-monospace,monospace}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 12px;border-radius:6px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;font-weight:500;cursor:pointer;text-decoration:none;box-sizing:border-box}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+.rail-i{display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;color:var(--tx2);text-decoration:none;position:relative}
+.rail-i.on{background:var(--s3);color:var(--tx)}
+.rb{position:absolute;top:2px;right:0;font-size:10px;font-weight:700;padding:0 4px;border-radius:8px;color:var(--acTx);background:var(--ac)}
+.chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid var(--bd);background:var(--s1);color:var(--tx2);font:inherit;font-size:12px;cursor:pointer}
+.chip.on{border-color:var(--tx3);color:var(--tx);background:var(--s3)}
+.in{height:30px;padding:0 8px;border-radius:6px;border:1px solid var(--bd);background:var(--s1);color:var(--tx);font:inherit;box-sizing:border-box}
+a{color:var(--blue)}a:hover{color:var(--tx)}
+</style>
+</helmet>
+<div class="vm {{themeClass}}" style="min-height: 900px; display: flex; align-items: stretch">
+  <aside style="flex: 0 0 56px; box-sizing: border-box; padding: 12px 8px; border-right: 1px solid var(--bd); background: var(--s1); display: flex; flex-direction: column; align-items: center; gap: 6px" aria-label="Navigation">
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="margin-bottom: 10px"><rect x="2" y="2" width="20" height="20" rx="5" fill="var(--ac)"></rect><path d="M7 8l3 8 2-5 2 5 3-8" stroke="var(--acTx)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+    <sc-for list="{{nav}}" as="item" hint-placeholder-count="9"><a class="{{item.cls}}" href="{{item.href}}" aria-label="{{item.label}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{item.d}}"></path></svg><sc-if value="{{item.badge}}" hint-placeholder-val="{{ false }}"><span class="mono rb">{{item.badge}}</span></sc-if></a></sc-for>
+  </aside>
+  <main style="flex: 1 1 auto; min-width: 0; padding: 16px 24px 32px; display: flex; flex-direction: column; gap: 12px">
+    <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+      <h1 style="margin: 0; font-size: 20px; font-weight: 650">Activity</h1>
+      <span class="pill" style="color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent)">● live</span>
+      <span style="flex-grow: 1"></span>
+      <select class="in" aria-label="Project"><option>All projects</option><option>SyncMusic</option><option>VibeMachine</option></select>
+      <select class="in" aria-label="Actor"><option>Any actor</option><option>Owner</option><option>Controllers</option><option>Agents</option><option>System</option></select>
+      <select class="in" aria-label="Time range"><option>Last 24 hours</option><option>Last 7 days</option><option>Custom…</option></select>
+    </header>
+    <div style="display: flex; flex-wrap: wrap; gap: 6px">
+      <button class="chip on">All</button><button class="chip">Tasks</button><button class="chip">Runs</button><button class="chip">Tests</button><button class="chip">Inbox</button><button class="chip">Limits</button><button class="chip">Nodes</button><button class="chip">Config &amp; prompts</button><button class="chip">Deployments</button><button class="chip">Automations</button><button class="chip">Jobs</button>
+    </div>
+    <sc-for list="{{days}}" as="day" hint-placeholder-count="2">
+      <section style="display: flex; flex-direction: column; gap: 6px">
+        <span class="lbl" style="padding: 6px 2px 0">{{day.label}}</span>
+        <div class="card" style="padding: 2px 0">
+          <sc-for list="{{day.rows}}" as="r" hint-placeholder-count="6">
+            <div style="display: flex; align-items: center; gap: 12px; padding: 9px 16px; border-bottom: 1px solid var(--s3)">
+              <span class="mono" style="color: var(--tx3); width: 44px">{{r.t}}</span>
+              <span style="width: 8px; height: 8px; border-radius: 2px; background: {{r.c}}; flex-shrink: 0"></span>
+              <span class="tag" style="width: 86px; justify-content: center">{{r.type}}</span>
+              <span style="color: var(--tx2); width: 100px">{{r.p}}</span>
+              <span style="flex-grow: 1; min-width: 0">{{r.text}}</span>
+              <span class="mono" style="color: var(--tx3); width: 150px; text-align: right">{{r.actor}}</span>
+              <a href="{{r.href}}" style="width: 56px; text-align: right">{{r.link}}</a>
+            </div>
+          </sc-for>
+        </div>
+      </section>
+    </sc-for>
+    <button class="btn" style="align-self: center">Load older</button>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var theme = this.props.theme ?? 'dark';
+    var I = {
+      grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', inbox: 'M3 13h5l2 3h4l2-3h5M5 5h14l2 8v6H3v-6z', act: 'M3 12h4l3-8 4 16 3-8h4',
+      folder: 'M3 6h6l2 2h10v11H3z', chat: 'M4 5h16v11H8l-4 4z', server: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01',
+      key: 'M15 7a4 4 0 1 1-3.9 5H4v4H2v-6h9.1A4 4 0 0 1 15 7z', jobs: 'M4 6h16M4 12h16M4 18h10',
+      gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2'
+    };
+    var A = 'act';
+    var N = [['dash','Dashboard',I.grid,'Main.dc.html'],['inbox','Inbox',I.inbox,'Inbox.dc.html','4'],['act','Activity',I.act,'Activity.dc.html'],['proj','Projects',I.folder,'Projects.dc.html'],['ctl','Global controller',I.chat,'GlobalController.dc.html'],['nodes','Nodes',I.server,'Nodes.dc.html'],['acc','Accounts',I.key,'Accounts.dc.html'],['jobs','Jobs',I.jobs,'Jobs.dc.html'],['set','Settings',I.gear,'GlobalSettings.dc.html']];
+    var nav = N.map(function (n) { return { label: n[1], d: n[2], href: n[3], badge: n[4] || '', cls: n[0] === A ? 'rail-i on' : 'rail-i' }; });
+    function r(t, c, type, p, text, actor, link, href) { return { t: t, c: c, type: type, p: p, text: text, actor: actor, link: link || 'open', href: href || '#' }; }
+    return {
+      themeClass: theme === 'light' ? 'vm-light' : 'vm-dark',
+      nav: nav,
+      days: [
+        { label: 'Today · Wed, Nov 25', rows: [
+          r('14:28', 'var(--green)', 'task', 'SyncMusic', 'SM-309 → done (verified by test run #712)', 'agent · test #712', 'task', 'Board.dc.html'),
+          r('14:21', 'var(--teal)', 'deploy', 'SyncMusic', 'Deployed main@a41c9e2 to dev (automation "redeploy after session")', 'automation', 'env', 'Automations.dc.html'),
+          r('14:05', 'var(--blue)', 'inbox', 'VibeMachine', 'Question: "Drizzle or Kysely for migrations?" (non-blocking, auto-resolves in 6 h)', 'agent · dev #40', 'inbox', 'Inbox.dc.html'),
+          r('13:51', 'var(--yellow)', 'prompt', 'VibeMachine', 'merge.md v3 → v4 (agent-editable block)', 'agent · merge #39', 'diff', 'History.dc.html'),
+          r('13:44', 'var(--yellow)', 'config', 'SyncMusic', 'placement.test.require.arch = x86_64', 'controller', 'undo', 'History.dc.html'),
+          r('13:40', 'var(--blue)', 'node', 'cluster', 'x86-box joined (proto 1, amd64, 1 GPU)', 'system', 'node', 'NodeResources.dc.html'),
+          r('12:58', 'var(--teal)', 'job', 'cluster', 'Image build syncmusic-run on x86-box succeeded (6m 12s)', 'system', 'job', 'Jobs.dc.html'),
+          r('12:10', 'var(--red)', 'limit', 'pygpod-ai', 'claude-main hit its 5 h limit — waiting until 16:10', 'system', 'account', 'Accounts.dc.html')
+        ] },
+        { label: 'Yesterday · Tue, Nov 24', rows: [
+          r('23:40', 'var(--ac)', 'run', 'SyncMusic', 'Run #706 stopped: guard exceeded (max inbox items 10)', 'system', 'run', 'Run.dc.html'),
+          r('21:12', 'var(--red)', 'test', 'SyncMusic', 'Test run #705 failed: 1 hardware test (filed SM-321)', 'agent · test #705', 'run', 'RunArtifacts.dc.html'),
+          r('18:03', 'var(--green)', 'milestone', 'SyncMusic', 'M6 "Rename to SyncMusic" done', 'agent · test #690', 'open', 'Milestones.dc.html')
+        ] }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

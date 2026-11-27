@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VibeMachine — SyncMusic · Memory</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.vm-dark{--bg:#0D0F12;--s1:#14171C;--s2:#1A1E24;--s3:#232831;--bd:#2A303A;--tx:#E7E9EC;--tx2:#A9B1BD;--tx3:#8B94A1;--ac:#FF8C42;--acTx:#1A0F05;--ac2:#FFB07A;--blue:#6CB6FF;--red:#FF7B72;--green:#5BD47A;--yellow:#E9C46A;--teal:#4FD1C5;--gray:#8B94A1}
+.vm-light{--bg:#F5F6F8;--s1:#FFFFFF;--s2:#F0F2F5;--s3:#E4E8EE;--bd:#D5DBE3;--tx:#14171C;--tx2:#454D5A;--tx3:#5B6371;--ac:#C2410C;--acTx:#FFFFFF;--ac2:#9A3412;--blue:#0B5FBF;--red:#C22F28;--green:#1A7A35;--yellow:#8A6A00;--teal:#08747D;--gray:#5B6371}
+.vm{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.5}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.card{background:var(--s1);border:1px solid var(--bd);border-radius:8px}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.p-ac{color:var(--ac);background:color-mix(in srgb,var(--ac) 15%,transparent)}.p-blue{color:var(--blue);background:color-mix(in srgb,var(--blue) 15%,transparent)}.p-yellow{color:var(--yellow);background:color-mix(in srgb,var(--yellow) 15%,transparent)}.p-teal{color:var(--teal);background:color-mix(in srgb,var(--teal) 15%,transparent)}.p-green{color:var(--green);background:color-mix(in srgb,var(--green) 15%,transparent)}.p-gray{color:var(--tx2);background:var(--s3)}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:4px;font-size:11px;background:var(--s3);color:var(--tx2);white-space:nowrap;font-family:'JetBrains Mono',ui-monospace,monospace}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 12px;border-radius:6px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;font-weight:500;cursor:pointer;text-decoration:none;box-sizing:border-box}
+.btn-pri{background:var(--ac);color:var(--acTx);border-color:transparent;font-weight:600}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+.rail-i{display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;color:var(--tx2);text-decoration:none;position:relative}
+.rail-i.on{background:var(--s3);color:var(--tx)}
+.rb{position:absolute;top:2px;right:0;font-size:10px;font-weight:700;padding:0 4px;border-radius:8px;color:var(--acTx);background:var(--ac)}
+.ptab{display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 12px;color:var(--tx2);text-decoration:none;font-weight:500;border-bottom:2px solid transparent;white-space:nowrap}
+.ptab.on{color:var(--tx);border-bottom-color:var(--ac)}
+.chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid var(--bd);background:var(--s1);color:var(--tx2);font:inherit;font-size:12px;cursor:pointer}
+.chip.on{border-color:var(--tx3);color:var(--tx);background:var(--s3)}
+.in{height:32px;padding:0 10px;border-radius:6px;border:1px solid var(--bd);background:var(--s1);color:var(--tx);font:inherit;box-sizing:border-box;width:100%}
+.mi{display:flex;flex-direction:column;gap:3px;padding:10px 12px;border-radius:8px;text-decoration:none;color:inherit;border:1px solid transparent}
+.mi.on{background:var(--s2);border-color:var(--bd)}
+.md h1{font-size:20px;margin:0 0 4px;font-weight:650}.md h2{font-size:14px;margin:18px 0 6px;font-weight:650}.md p{margin:0 0 10px;color:var(--tx2);max-width:72ch}.md li{color:var(--tx2);margin-bottom:4px}
+.md code{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px;background:var(--s3);padding:1px 5px;border-radius:4px;color:var(--tx)}
+.md pre{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px;background:var(--s2);border:1px solid var(--bd);border-radius:6px;padding:10px 12px;margin:0 0 10px;color:var(--tx);white-space:pre}
+a{color:var(--blue)}a:hover{color:var(--tx)}
+</style>
+</helmet>
+<div class="vm {{themeClass}}" style="min-height: 900px; display: flex; align-items: stretch">
+  <aside style="flex: 0 0 56px; box-sizing: border-box; padding: 12px 8px; border-right: 1px solid var(--bd); background: var(--s1); display: flex; flex-direction: column; align-items: center; gap: 6px" aria-label="Navigation">
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="margin-bottom: 10px"><rect x="2" y="2" width="20" height="20" rx="5" fill="var(--ac)"></rect><path d="M7 8l3 8 2-5 2 5 3-8" stroke="var(--acTx)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+    <sc-for list="{{nav}}" as="item" hint-placeholder-count="9"><a class="{{item.cls}}" href="{{item.href}}" aria-label="{{item.label}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{item.d}}"></path></svg><sc-if value="{{item.badge}}" hint-placeholder-val="{{ false }}"><span class="mono rb">{{item.badge}}</span></sc-if></a></sc-for>
+  </aside>
+  <main style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+    <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 24px 0">
+      <h1 style="margin: 0; font-size: 20px; font-weight: 650">SyncMusic</h1>
+      <span class="pill p-green">● active</span>
+      <span style="flex-grow: 1"></span>
+      <button class="btn">Pause</button><button class="btn btn-pri">Run now ▾</button>
+    </header>
+    <nav style="display: flex; gap: 2px; padding: 6px 16px 0; border-bottom: 1px solid var(--bd); overflow-x: auto" aria-label="Project sections">
+      <sc-for list="{{tabs}}" as="t" hint-placeholder-count="10"><a class="{{t.cls}}" href="{{t.href}}">{{t.label}}</a></sc-for>
+    </nav>
+    <div style="display: flex; flex-wrap: wrap; flex-grow: 1; align-items: stretch">
+      <section style="flex: 1 1 320px; max-width: 380px; min-width: 0; box-sizing: border-box; border-right: 1px solid var(--bd); padding: 12px; display: flex; flex-direction: column; gap: 8px">
+        <label style="display: flex"><input class="in" aria-label="Search memory" placeholder="Search memory (full text)"></label>
+        <div style="display: flex; flex-wrap: wrap; gap: 6px"><button class="chip">State</button><button class="chip on">Decisions 14</button><button class="chip">Facts 38</button><button class="chip">Run summaries</button><button class="chip">Notes</button></div>
+        <sc-for list="{{items}}" as="m" hint-placeholder-count="6">
+          <a class="{{m.cls}}" href="#viewer">
+            <div style="display: flex; gap: 6px; align-items: center"><span class="mono" style="color: var(--tx3)">{{m.key}}</span><span style="font-weight: 500; flex-grow: 1">{{m.title}}</span><sc-if value="{{m.sup}}" hint-placeholder-val="{{ false }}"><span class="pill p-gray">superseded</span></sc-if></div>
+            <span class="mono" style="color: var(--tx3)">{{m.meta}}</span>
+          </a>
+        </sc-for>
+      </section>
+      <section id="viewer" style="flex: 999 1 520px; min-width: 0; padding: 18px 28px; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px">
+          <span class="pill p-teal">decision</span><span class="mono" style="color: var(--tx3)">ADR-14 · owner via controller · Nov 23 · v2</span>
+          <span style="flex-grow: 1"></span>
+          <a class="btn" href="History.dc.html" style="min-height: 28px; font-size: 12px">History</a><button class="btn" style="min-height: 28px; font-size: 12px">Supersede…</button><button class="btn" style="min-height: 28px; font-size: 12px">Edit</button>
+        </div>
+        <article class="md">
+          <h1>FTP tests run on x86-box only</h1>
+          <p>Integration tests for the FTP device need a vsftpd container and fill the Pi's memory when they run next to the Rockbox suite. Test sessions for FTP are placed on <code>x86-box</code>; dev sessions stay on <code>pi5-master</code>.</p>
+          <h2>Decision</h2>
+          <pre>placement:
+  test: { require: { arch: x86_64, docker: true } }</pre>
+          <h2>Alternatives considered</h2>
+          <ul><li>Run FTP tests on the Pi with a 512 MB cap: flaky under load (runs #688, #691).</li><li>Mock the FTP server: does not catch REST resume bugs.</li></ul>
+          <h2>Consequences</h2>
+          <p>When x86-box is offline, FTP test tasks wait (status <code>waiting</code>) instead of falling back to the Pi.</p>
+        </article>
+        <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center"><span class="lbl">Tags</span><span class="tag">ftp</span><span class="tag">placement</span><span class="tag">tests</span><span class="lbl" style="margin-left: 10px">Tasks</span><a class="tag" href="Board.dc.html" style="text-decoration: none">SM-312</a><a class="tag" href="Board.dc.html" style="text-decoration: none">SM-313</a></div>
+        <div style="display: flex; gap: 8px; align-items: center; color: var(--tx3); font-size: 12px; border-top: 1px solid var(--s3); padding-top: 10px"><span class="mono">exported to repo: docs/vibemachine/decisions/ADR-14.md</span><span style="flex-grow: 1"></span><button class="btn" style="min-height: 28px; font-size: 12px">Export now</button></div>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var theme = this.props.theme ?? 'dark';
+    var I = {
+      grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', inbox: 'M3 13h5l2 3h4l2-3h5M5 5h14l2 8v6H3v-6z', act: 'M3 12h4l3-8 4 16 3-8h4',
+      folder: 'M3 6h6l2 2h10v11H3z', chat: 'M4 5h16v11H8l-4 4z', server: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01',
+      key: 'M15 7a4 4 0 1 1-3.9 5H4v4H2v-6h9.1A4 4 0 0 1 15 7z', jobs: 'M4 6h16M4 12h16M4 18h10',
+      gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2'
+    };
+    var A = 'proj';
+    var N = [['dash','Dashboard',I.grid,'Main.dc.html'],['inbox','Inbox',I.inbox,'Inbox.dc.html','4'],['act','Activity',I.act,'Activity.dc.html'],['proj','Projects',I.folder,'Projects.dc.html'],['ctl','Global controller',I.chat,'GlobalController.dc.html'],['nodes','Nodes',I.server,'Nodes.dc.html'],['acc','Accounts',I.key,'Accounts.dc.html'],['jobs','Jobs',I.jobs,'Jobs.dc.html'],['set','Settings',I.gear,'GlobalSettings.dc.html']];
+    var nav = N.map(function (n) { return { label: n[1], d: n[2], href: n[3], badge: n[4] || '', cls: n[0] === A ? 'rail-i on' : 'rail-i' }; });
+    var T = [['Controller','Controller.dc.html'],['Board','Board.dc.html'],['Milestones','Milestones.dc.html'],['Runs','Run.dc.html'],['Chats','Chats.dc.html'],['Workbench','WbBrowser.dc.html'],['Memory','Memory.dc.html'],['Repos','Repos.dc.html'],['Automations','Automations.dc.html'],['Settings','Settings.dc.html']];
+    var tabs = T.map(function (t) { return { label: t[0], href: t[1], cls: t[0] === 'Memory' ? 'ptab on' : 'ptab' }; });
+    return {
+      themeClass: theme === 'light' ? 'vm-light' : 'vm-dark',
+      nav: nav, tabs: tabs,
+      items: [
+        { key: 'ADR-14', title: 'FTP tests run on x86-box only', meta: 'Nov 23 · ftp, placement', sup: false, cls: 'mi on' },
+        { key: 'ADR-13', title: 'pygpod comes from PyPI, not a branch', meta: 'Nov 07 · deps', sup: false, cls: 'mi' },
+        { key: 'ADR-12', title: 'Devices: real when connected, else emulated', meta: 'Oct 24 · hardware', sup: false, cls: 'mi' },
+        { key: 'ADR-11', title: 'Covers resized to 600 px on iPod', meta: 'Oct 20 · covers', sup: false, cls: 'mi' },
+        { key: 'ADR-09', title: 'Single daemon with web UI', meta: 'Oct 12 · architecture', sup: false, cls: 'mi' },
+        { key: 'ADR-06', title: 'Test on the Pi only', meta: 'Oct 05 · superseded by ADR-14', sup: true, cls: 'mi' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

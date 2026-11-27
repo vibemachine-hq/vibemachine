@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VibeMachine — Sign in</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.vm-dark{--bg:#0D0F12;--s1:#14171C;--s2:#1A1E24;--s3:#232831;--bd:#2A303A;--tx:#E7E9EC;--tx2:#A9B1BD;--tx3:#8B94A1;--ac:#FF8C42;--acTx:#1A0F05;--ac2:#FFB07A;--red:#FF7B72;--green:#5BD47A}
+.vm-light{--bg:#F5F6F8;--s1:#FFFFFF;--s2:#F0F2F5;--s3:#E4E8EE;--bd:#D5DBE3;--tx:#14171C;--tx2:#454D5A;--tx3:#5B6371;--ac:#C2410C;--acTx:#FFFFFF;--ac2:#9A3412;--red:#C22F28;--green:#1A7A35}
+.vm{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.45}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.in{height:40px;padding:0 12px;border-radius:6px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;font-size:14px;box-sizing:border-box;width:100%}
+.btn-pri{display:inline-flex;align-items:center;justify-content:center;height:42px;border-radius:6px;border:0;background:var(--ac);color:var(--acTx);font:inherit;font-size:14px;font-weight:600;cursor:pointer;width:100%}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+</style>
+</helmet>
+<div class="vm {{themeClass}}" style="min-height: 800px; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box">
+  <main style="width: 380px; max-width: 100%; display: flex; flex-direction: column; gap: 20px">
+    <div style="display: flex; align-items: center; gap: 10px; justify-content: center">
+      <svg width="32" height="32" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" fill="var(--ac)"></rect><path d="M7 8l3 8 2-5 2 5 3-8" stroke="var(--acTx)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+      <span style="font-weight: 700; font-size: 20px">VibeMachine</span>
+    </div>
+    <form style="background: var(--s1); border: 1px solid var(--bd); border-radius: 10px; padding: 24px; display: flex; flex-direction: column; gap: 16px">
+      <div style="display: flex; flex-direction: column; gap: 4px"><h1 style="margin: 0; font-size: 18px; font-weight: 650">Sign in</h1><span style="color: var(--tx3)">You are outside a trusted network.</span></div>
+      <label style="display: flex; flex-direction: column; gap: 6px"><span class="lbl">Owner password</span><input class="in" type="password" value="••••••••••••" aria-describedby="pw-err"></label>
+      <span id="pw-err" style="color: var(--red); font-size: 12px">Wrong password. 3 attempts left before a 5-minute pause.</span>
+      <label style="display: flex; gap: 8px; align-items: center; color: var(--tx2)"><input type="checkbox" checked>Keep me signed in on this device for 30 days</label>
+      <button class="btn-pri" type="button">Sign in</button>
+    </form>
+    <div class="mono" style="display: flex; flex-direction: column; gap: 4px; align-items: center; color: var(--tx3); text-align: center">
+      <span>from 37.57.112.9 · not in trusted networks</span>
+      <span>LAN and VPN (10.0.1.0/24, 10.8.0.0/24) sign in automatically</span>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var theme = this.props.theme ?? 'dark';
+    return { themeClass: theme === 'light' ? 'vm-light' : 'vm-dark' };
+  }
+}
+</script>
+</body>
+</html>

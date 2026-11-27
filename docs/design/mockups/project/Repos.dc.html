@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VibeMachine — SyncMusic · Repos</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.vm-dark{--bg:#0D0F12;--s1:#14171C;--s2:#1A1E24;--s3:#232831;--bd:#2A303A;--tx:#E7E9EC;--tx2:#A9B1BD;--tx3:#8B94A1;--ac:#FF8C42;--acTx:#1A0F05;--ac2:#FFB07A;--blue:#6CB6FF;--red:#FF7B72;--green:#5BD47A;--yellow:#E9C46A;--teal:#4FD1C5;--gray:#8B94A1}
+.vm-light{--bg:#F5F6F8;--s1:#FFFFFF;--s2:#F0F2F5;--s3:#E4E8EE;--bd:#D5DBE3;--tx:#14171C;--tx2:#454D5A;--tx3:#5B6371;--ac:#C2410C;--acTx:#FFFFFF;--ac2:#9A3412;--blue:#0B5FBF;--red:#C22F28;--green:#1A7A35;--yellow:#8A6A00;--teal:#08747D;--gray:#5B6371}
+.vm{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.45}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.card{background:var(--s1);border:1px solid var(--bd);border-radius:8px}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.p-ac{color:var(--ac);background:color-mix(in srgb,var(--ac) 15%,transparent)}.p-blue{color:var(--blue);background:color-mix(in srgb,var(--blue) 15%,transparent)}.p-yellow{color:var(--yellow);background:color-mix(in srgb,var(--yellow) 15%,transparent)}.p-teal{color:var(--teal);background:color-mix(in srgb,var(--teal) 15%,transparent)}.p-green{color:var(--green);background:color-mix(in srgb,var(--green) 15%,transparent)}.p-red{color:var(--red);background:color-mix(in srgb,var(--red) 15%,transparent)}.p-gray{color:var(--tx2);background:var(--s3)}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:4px;font-size:11px;background:var(--s3);color:var(--tx2);white-space:nowrap;font-family:'JetBrains Mono',ui-monospace,monospace}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 12px;border-radius:6px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;font-weight:500;cursor:pointer;text-decoration:none;box-sizing:border-box}
+.btn-pri{background:var(--ac);color:var(--acTx);border-color:transparent;font-weight:600}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+.rail-i{display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;color:var(--tx2);text-decoration:none;position:relative}
+.rail-i.on{background:var(--s3);color:var(--tx)}
+.rb{position:absolute;top:2px;right:0;font-size:10px;font-weight:700;padding:0 4px;border-radius:8px;color:var(--acTx);background:var(--ac)}
+.ptab{display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 12px;color:var(--tx2);text-decoration:none;font-weight:500;border-bottom:2px solid transparent;white-space:nowrap}
+.ptab.on{color:var(--tx);border-bottom-color:var(--ac)}
+.segb{display:inline-flex;border:1px solid var(--bd);border-radius:6px;overflow:hidden}
+.segb button{height:28px;padding:0 10px;border:0;background:var(--s1);color:var(--tx2);font:inherit;font-size:12px;cursor:pointer}
+.segb button.on{background:var(--s3);color:var(--tx);font-weight:600}
+.kv{display:grid;grid-template-columns:120px minmax(0,1fr);gap:7px 12px;align-items:center}
+.kv>span:nth-child(odd){color:var(--tx3);font-size:12px}
+a{color:var(--blue)}a:hover{color:var(--tx)}
+</style>
+</helmet>
+<div class="vm {{themeClass}}" style="min-height: 900px; display: flex; align-items: stretch">
+  <aside style="flex: 0 0 56px; box-sizing: border-box; padding: 12px 8px; border-right: 1px solid var(--bd); background: var(--s1); display: flex; flex-direction: column; align-items: center; gap: 6px" aria-label="Navigation">
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="margin-bottom: 10px"><rect x="2" y="2" width="20" height="20" rx="5" fill="var(--ac)"></rect><path d="M7 8l3 8 2-5 2 5 3-8" stroke="var(--acTx)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+    <sc-for list="{{nav}}" as="item" hint-placeholder-count="9"><a class="{{item.cls}}" href="{{item.href}}" aria-label="{{item.label}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{item.d}}"></path></svg><sc-if value="{{item.badge}}" hint-placeholder-val="{{ false }}"><span class="mono rb">{{item.badge}}</span></sc-if></a></sc-for>
+  </aside>
+  <main style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+    <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 24px 0">
+      <h1 style="margin: 0; font-size: 20px; font-weight: 650">SyncMusic</h1>
+      <span class="pill p-green">● active</span>
+      <span style="flex-grow: 1"></span>
+      <button class="btn">Pause</button><button class="btn btn-pri">Run now ▾</button>
+    </header>
+    <nav style="display: flex; gap: 2px; padding: 6px 16px 0; border-bottom: 1px solid var(--bd); overflow-x: auto" aria-label="Project sections">
+      <sc-for list="{{tabs}}" as="t" hint-placeholder-count="10"><a class="{{t.cls}}" href="{{t.href}}">{{t.label}}</a></sc-for>
+    </nav>
+    <div style="padding: 16px 24px 32px; display: flex; flex-direction: column; gap: 14px">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+        <h2 style="margin: 0; font-size: 16px; font-weight: 650">Repos</h2>
+        <span class="mono" style="color: var(--tx3)">3 repos · Gitea 10.0.1.185:8085 · machine account vibem-sync-music</span>
+        <span class="pill p-green">token ok</span>
+        <span style="flex-grow: 1"></span>
+        <button class="btn">Re-issue token</button><button class="btn btn-pri">+ Add repo</button>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 14px; align-items: start">
+        <sc-for list="{{repos}}" as="r" hint-placeholder-count="3">
+          <article class="card" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
+            <div style="display: flex; align-items: center; gap: 8px"><span class="mono" style="font-weight: 600; font-size: 14px; color: var(--tx)">{{r.name}}</span><span class="pill {{r.rc}}">{{r.role}}</span><sc-if value="{{r.ro}}" hint-placeholder-val="{{ false }}"><span class="pill p-gray">read-only</span></sc-if><span style="flex-grow: 1"></span><button class="btn" style="min-height: 26px; font-size: 12px">Edit</button></div>
+            <div class="kv">
+              <span>Remote</span><span class="mono" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{r.remote}}</span>
+              <span>Path</span><span class="mono">{{r.path}}</span>
+              <span>Branches</span><span class="mono">{{r.branches}}</span>
+              <span>Agent branch</span><span class="mono">{{r.agent}}</span>
+              <span>Push allowed</span><span style="display: flex; flex-wrap: wrap; gap: 4px"><span class="tag" style="color: var(--green)">{{r.allow}}</span></span>
+              <span>Push denied</span><span style="display: flex; flex-wrap: wrap; gap: 4px"><span class="tag" style="color: var(--red)">{{r.deny}}</span></span>
+              <span>Integration</span><span class="segb" role="group" aria-label="Integration strategy for {{r.name}}"><button class="{{r.direct}}">direct</button><button class="{{r.pr}}">pull request</button></span>
+              <span>Mirrors</span><span class="mono" style="color: var(--tx2)">{{r.mirrors}}</span>
+            </div>
+            <span style="color: var(--tx3); font-size: 12px">{{r.note}}</span>
+          </article>
+        </sc-for>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var theme = this.props.theme ?? 'dark';
+    var I = {
+      grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', inbox: 'M3 13h5l2 3h4l2-3h5M5 5h14l2 8v6H3v-6z', act: 'M3 12h4l3-8 4 16 3-8h4',
+      folder: 'M3 6h6l2 2h10v11H3z', chat: 'M4 5h16v11H8l-4 4z', server: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01',
+      key: 'M15 7a4 4 0 1 1-3.9 5H4v4H2v-6h9.1A4 4 0 0 1 15 7z', jobs: 'M4 6h16M4 12h16M4 18h10',
+      gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2'
+    };
+    var A = 'proj';
+    var N = [['dash','Dashboard',I.grid,'Main.dc.html'],['inbox','Inbox',I.inbox,'Inbox.dc.html','4'],['act','Activity',I.act,'Activity.dc.html'],['proj','Projects',I.folder,'Projects.dc.html'],['ctl','Global controller',I.chat,'GlobalController.dc.html'],['nodes','Nodes',I.server,'Nodes.dc.html'],['acc','Accounts',I.key,'Accounts.dc.html'],['jobs','Jobs',I.jobs,'Jobs.dc.html'],['set','Settings',I.gear,'GlobalSettings.dc.html']];
+    var nav = N.map(function (n) { return { label: n[1], d: n[2], href: n[3], badge: n[4] || '', cls: n[0] === A ? 'rail-i on' : 'rail-i' }; });
+    var T = [['Controller','Controller.dc.html'],['Board','Board.dc.html'],['Milestones','Milestones.dc.html'],['Runs','Run.dc.html'],['Chats','Chats.dc.html'],['Workbench','WbBrowser.dc.html'],['Memory','Memory.dc.html'],['Repos','Repos.dc.html'],['Automations','Automations.dc.html'],['Settings','Settings.dc.html']];
+    var tabs = T.map(function (t) { return { label: t[0], href: t[1], cls: t[0] === 'Repos' ? 'ptab on' : 'ptab' }; });
+    return {
+      themeClass: theme === 'light' ? 'vm-light' : 'vm-dark',
+      nav: nav, tabs: tabs,
+      repos: [
+        { name: 'internal', role: 'workspace', rc: 'p-ac', ro: false, remote: 'gitea:agent/sync-music-internal', path: '. (workspace root)', branches: 'main → main', agent: 'vibem/run-{run}', allow: 'gitea', deny: '—', direct: 'on', pr: '', mirrors: 'pi5-master ✓ · x86-box ✓', note: 'Agent rules, spec, .vibemachine/ (Dockerfile, project.yaml).' },
+        { name: 'code', role: 'code', rc: 'p-blue', ro: false, remote: 'gitea:agent/sync-music-code', path: 'repo', branches: 'main → main', agent: 'vibem/run-{run}', allow: 'gitea', deny: 'github', direct: '', pr: 'on', mirrors: 'pi5-master ✓ · x86-box ✓', note: 'PR mode: each task opens a PR with summary, test results and artifacts; you review here or in Gitea. Publishing to GitHub is a gated action.' },
+        { name: 'pygpod', role: 'reference', rc: 'p-gray', ro: true, remote: 'gitea:agent/pygpod-ai', path: '../deps/pygpod', branches: 'pinned v0.9.1', agent: '—', allow: '—', deny: 'all', direct: 'on', pr: '', mirrors: 'pi5-master ✓ · x86-box ⟳ syncing', note: 'Developed by the pygpod-ai project; requests go through vibem request.' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

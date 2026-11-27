@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VibeMachine — SyncMusic · Prompt builder</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.vm-dark{--bg:#0D0F12;--s1:#14171C;--s2:#1A1E24;--s3:#232831;--bd:#2A303A;--tx:#E7E9EC;--tx2:#A9B1BD;--tx3:#8B94A1;--ac:#FF8C42;--acTx:#1A0F05;--ac2:#FFB07A;--blue:#6CB6FF;--red:#FF7B72;--green:#5BD47A;--yellow:#E9C46A;--teal:#4FD1C5;--gray:#8B94A1}
+.vm-light{--bg:#F5F6F8;--s1:#FFFFFF;--s2:#F0F2F5;--s3:#E4E8EE;--bd:#D5DBE3;--tx:#14171C;--tx2:#454D5A;--tx3:#5B6371;--ac:#C2410C;--acTx:#FFFFFF;--ac2:#9A3412;--blue:#0B5FBF;--red:#C22F28;--green:#1A7A35;--yellow:#8A6A00;--teal:#08747D;--gray:#5B6371}
+.vm{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.45}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.card{background:var(--s1);border:1px solid var(--bd);border-radius:8px}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.p-ac{color:var(--ac);background:color-mix(in srgb,var(--ac) 15%,transparent)}.p-green{color:var(--green);background:color-mix(in srgb,var(--green) 15%,transparent)}.p-gray{color:var(--tx2);background:var(--s3)}
+.prov{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:4px;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border:1px solid currentColor;white-space:nowrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:30px;padding:0 10px;border-radius:6px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;font-size:12px;font-weight:500;cursor:pointer;text-decoration:none;box-sizing:border-box}
+.btn-pri{background:var(--ac);color:var(--acTx);border-color:transparent;font-weight:600}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+.rail-i{display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;color:var(--tx2);text-decoration:none;position:relative}
+.rail-i.on{background:var(--s3);color:var(--tx)}
+.rb{position:absolute;top:2px;right:0;font-size:10px;font-weight:700;padding:0 4px;border-radius:8px;color:var(--acTx);background:var(--ac)}
+.ptab{display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 12px;color:var(--tx2);text-decoration:none;font-weight:500;border-bottom:2px solid transparent;white-space:nowrap}
+.ptab.on{color:var(--tx);border-bottom-color:var(--ac)}
+.mtab{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 14px;border-radius:6px;color:var(--tx2);text-decoration:none;font-weight:600;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.mtab.on{background:var(--s3);color:var(--tx)}
+.sw{appearance:none;-webkit-appearance:none;width:34px;height:20px;border-radius:10px;background:var(--s3);border:1px solid var(--bd);position:relative;cursor:pointer;margin:0;vertical-align:middle;flex-shrink:0}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--tx3)}
+.sw:checked{background:var(--ac);border-color:transparent}.sw:checked::after{left:16px;background:var(--acTx)}
+.segb{display:inline-flex;border:1px solid var(--bd);border-radius:6px;overflow:hidden}
+.segb button{height:26px;padding:0 9px;border:0;background:var(--s1);color:var(--tx2);font:inherit;font-size:12px;cursor:pointer}
+.segb button.on{background:var(--s3);color:var(--tx);font-weight:600}
+.opt{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--s3)}
+.blk{border-left:3px solid;padding:6px 10px;margin:0;white-space:pre-wrap;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:11.5px;line-height:1.5;color:var(--tx2);background:var(--s2);border-radius:0 6px 6px 0}
+.in{width:100%;box-sizing:border-box;padding:6px 8px;border-radius:6px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;font-size:12px;resize:vertical}
+a{color:var(--blue)}a:hover{color:var(--tx)}
+</style>
+</helmet>
+<div class="vm {{themeClass}}" style="min-height: 1000px; display: flex; align-items: stretch">
+  <aside style="flex: 0 0 56px; box-sizing: border-box; padding: 12px 8px; border-right: 1px solid var(--bd); background: var(--s1); display: flex; flex-direction: column; align-items: center; gap: 6px" aria-label="Navigation">
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="margin-bottom: 10px"><rect x="2" y="2" width="20" height="20" rx="5" fill="var(--ac)"></rect><path d="M7 8l3 8 2-5 2 5 3-8" stroke="var(--acTx)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+    <sc-for list="{{nav}}" as="item" hint-placeholder-count="9"><a class="{{item.cls}}" href="{{item.href}}" aria-label="{{item.label}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{item.d}}"></path></svg><sc-if value="{{item.badge}}" hint-placeholder-val="{{ false }}"><span class="mono rb">{{item.badge}}</span></sc-if></a></sc-for>
+  </aside>
+  <main style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+    <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 24px 0">
+      <h1 style="margin: 0; font-size: 20px; font-weight: 650">SyncMusic</h1><span class="pill p-green">● active</span>
+    </header>
+    <nav style="display: flex; gap: 2px; padding: 6px 16px 0; border-bottom: 1px solid var(--bd); overflow-x: auto" aria-label="Project sections">
+      <sc-for list="{{tabs}}" as="t" hint-placeholder-count="10"><a class="{{t.cls}}" href="{{t.href}}">{{t.label}}</a></sc-for>
+    </nav>
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 24px; border-bottom: 1px solid var(--bd)">
+      <span style="font-weight: 600">Prompt builder</span>
+      <span style="width: 1px; height: 20px; background: var(--bd)"></span>
+      <a class="mtab on" href="#">dev</a><a class="mtab" href="#">test</a><a class="mtab" href="#">merge</a>
+      <span style="flex-grow: 1"></span>
+      <span style="display: inline-flex; gap: 6px; align-items: center; color: var(--tx3); font-size: 12px">from <span class="prov" style="color: var(--tx3)">global</span><span class="prov" style="color: var(--blue)">project</span><span class="prov" style="color: var(--yellow)">mode</span><span class="prov" style="color: var(--teal)">task</span></span>
+      <button class="btn">Discard</button><button class="btn btn-pri">Save as v13</button>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 16px; padding: 14px 24px 28px; align-items: flex-start">
+      <section style="flex: 1 1 440px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+        <div class="card" style="padding: 10px 14px">
+          <span class="lbl">Testing</span>
+          <div class="opt"><span style="flex-grow: 1">Run targeted tests before each commit</span><span class="prov" style="color: var(--tx3)">global</span><input type="checkbox" class="sw" checked aria-label="Targeted tests"></div>
+          <div class="opt"><span style="flex-grow: 1">Full gate at session end</span><span class="prov" style="color: var(--blue)">project</span><span class="segb" role="group" aria-label="Full gate"><button>always</button><button class="on">if code changed</button><button>never</button></span></div>
+          <div class="opt" style="border-bottom: 0"><span style="flex-grow: 1">UI checks in dev</span><span class="prov" style="color: var(--tx3)">global</span><span class="segb" role="group" aria-label="UI checks"><button>off</button><button class="on">changed pages</button></span></div>
+        </div>
+        <div class="card" style="padding: 10px 14px">
+          <span class="lbl">Allowed actions</span>
+          <sc-for list="{{acts}}" as="a" hint-placeholder-count="8"><div class="opt"><span style="flex-grow: 1">{{a.n}}<sc-if value="{{a.rt}}" hint-placeholder-val="{{ false }}"> <span class="pill p-gray" style="height: 18px">enforced by runtime</span></sc-if></span><span class="prov" style="color: {{a.pc}}">{{a.src}}</span><input type="checkbox" class="sw" checked="{{a.on}}" aria-label="{{a.n}}"></div></sc-for>
+          <div class="opt" style="border-bottom: 0"><span style="flex-grow: 1">Network access <span class="pill p-gray" style="height: 18px">enforced by runtime</span></span><span class="prov" style="color: var(--blue)">project</span><span class="segb" role="group" aria-label="Network"><button>full</button><button class="on">allowlist</button><button>none</button></span></div>
+        </div>
+        <div class="card" style="padding: 10px 14px">
+          <span class="lbl">Session</span>
+          <div class="opt"><span style="flex-grow: 1">Max tasks per session</span><span class="prov" style="color: var(--yellow)">mode</span><input class="mono" value="3" aria-label="Max tasks" style="width: 48px; height: 26px; text-align: center; border-radius: 6px; border: 1px solid var(--bd); background: var(--s2); color: var(--tx)"></div>
+          <div class="opt"><span style="flex-grow: 1">Subagents (max parallel)</span><span class="prov" style="color: var(--tx3)">global</span><input class="mono" value="3" aria-label="Subagents" style="width: 48px; height: 26px; text-align: center; border-radius: 6px; border: 1px solid var(--bd); background: var(--s2); color: var(--tx)"></div>
+          <div class="opt" style="border-bottom: 0"><span style="flex-grow: 1">Commit / push</span><span class="prov" style="color: var(--tx3)">global</span><span class="segb" role="group" aria-label="Commit policy"><button class="on">commit often, push at end</button><button>no push</button></span></div>
+        </div>
+        <div class="card" style="padding: 10px 14px; display: flex; flex-direction: column; gap: 8px">
+          <span class="lbl">Additional instructions</span>
+          <label style="display: flex; flex-direction: column; gap: 4px"><span><span class="prov" style="color: var(--tx3)">global</span></span><textarea class="in" rows="2">Keep commits small; conventional commit messages.</textarea></label>
+          <label style="display: flex; flex-direction: column; gap: 4px"><span><span class="prov" style="color: var(--blue)">project</span></span><textarea class="in" rows="2">Never edit ../pygpod; file a request to pygpod-ai instead. Devices: real when connected, otherwise emulated.</textarea></label>
+          <label style="display: flex; flex-direction: column; gap: 4px"><span><span class="prov" style="color: var(--yellow)">mode · dev</span></span><textarea class="in" rows="1" placeholder="Only for dev sessions…"></textarea></label>
+        </div>
+      </section>
+      <section style="flex: 1 1 440px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+        <div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+          <div style="display: flex; align-items: center; gap: 8px"><span class="lbl">Preview · assembled dev prompt</span><span style="flex-grow: 1"></span><span class="mono" style="color: var(--ac); font-weight: 600">3,912 tok</span><span class="mono" style="color: var(--tx3)">+ dynamic ≤ 6,000</span></div>
+          <p class="blk" style="border-color: var(--tx3)">## Run protocol  · global · harness v7 · 640 tok
+You run unattended. Commit after every meaningful step…</p>
+          <p class="blk" style="border-color: var(--tx3)">## Tests · global · 180 tok
+Before each commit run the tests covering your change…</p>
+          <p class="blk" style="border-color: var(--blue)">## Full gate · project · 90 tok
+Run scripts/gate.sh once at the end if code changed.</p>
+          <p class="blk" style="border-color: var(--blue)">## Network · project · 70 tok  (runtime: allowlist)
+Only pypi.org, gitea, provider APIs are reachable.</p>
+          <p class="blk" style="border-color: var(--yellow)">## Session limits · mode · 60 tok
+Work on at most 3 tasks, then exit with a summary.</p>
+          <p class="blk" style="border-color: var(--blue)">## Additional instructions · project · 110 tok
+Never edit ../pygpod; file a request to pygpod-ai…</p>
+          <p class="blk" style="border-color: var(--teal); border-style: dashed">## Context providers · dynamic · memory 1.1k · repo map 2.3k · code search 0.8k</p>
+        </div>
+        <div class="card" style="padding: 10px 14px">
+          <div style="display: flex; align-items: center; gap: 8px; padding-bottom: 6px"><span class="lbl" style="flex-grow: 1">Versions</span><a href="History.dc.html">all history →</a></div>
+          <sc-for list="{{vers}}" as="v" hint-placeholder-count="4"><div class="opt"><span class="mono" style="width: 34px; font-weight: 600">{{v.v}}</span><span style="flex-grow: 1; color: var(--tx2)">{{v.d}}</span><span class="mono" style="color: var(--tx3)">{{v.who}}</span><button class="btn">{{v.a}}</button></div></sc-for>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var theme = this.props.theme ?? 'dark';
+    var I = {
+      grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', inbox: 'M3 13h5l2 3h4l2-3h5M5 5h14l2 8v6H3v-6z', act: 'M3 12h4l3-8 4 16 3-8h4',
+      folder: 'M3 6h6l2 2h10v11H3z', chat: 'M4 5h16v11H8l-4 4z', server: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01',
+      key: 'M15 7a4 4 0 1 1-3.9 5H4v4H2v-6h9.1A4 4 0 0 1 15 7z', jobs: 'M4 6h16M4 12h16M4 18h10',
+      gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2'
+    };
+    var A = 'proj';
+    var N = [['dash','Dashboard',I.grid,'Main.dc.html'],['inbox','Inbox',I.inbox,'Inbox.dc.html','4'],['act','Activity',I.act,'Activity.dc.html'],['proj','Projects',I.folder,'Projects.dc.html'],['ctl','Global controller',I.chat,'GlobalController.dc.html'],['nodes','Nodes',I.server,'Nodes.dc.html'],['acc','Accounts',I.key,'Accounts.dc.html'],['jobs','Jobs',I.jobs,'Jobs.dc.html'],['set','Settings',I.gear,'GlobalSettings.dc.html']];
+    var nav = N.map(function (n) { return { label: n[1], d: n[2], href: n[3], badge: n[4] || '', cls: n[0] === A ? 'rail-i on' : 'rail-i' }; });
+    var T = [['Controller','Controller.dc.html'],['Board','Board.dc.html'],['Milestones','Milestones.dc.html'],['Runs','Run.dc.html'],['Chats','Chats.dc.html'],['Workbench','WbBrowser.dc.html'],['Memory','Memory.dc.html'],['Repos','Repos.dc.html'],['Automations','Automations.dc.html'],['Settings','Settings.dc.html']];
+    var tabs = T.map(function (t) { return { label: t[0], href: t[1], cls: t[0] === 'Settings' ? 'ptab on' : 'ptab' }; });
+    var C = { global: 'var(--tx3)', project: 'var(--blue)', mode: 'var(--yellow)' };
+    function a(n, src, on, rt) { return { n: n, src: src, pc: C[src], on: on, rt: !!rt }; }
+    return {
+      themeClass: theme === 'light' ? 'vm-light' : 'vm-dark',
+      nav: nav, tabs: tabs,
+      acts: [
+        a('Install system packages', 'global', true), a('Use sudo', 'project', false), a('Add dependencies', 'global', true),
+        a('Change CI / build config', 'project', false), a('Edit docs and spec', 'global', true), a('Touch DB migrations', 'mode', true),
+        a('Use Docker (sibling containers)', 'project', true, true), a('Real hardware', 'project', false, true), a('Real provider calls in tests', 'global', false)
+      ],
+      vers: [
+        { v: 'v12', d: 'current · network → allowlist', who: 'owner · today', a: 'Diff' },
+        { v: 'v11', d: 'max tasks 5 → 3 (dev)', who: 'controller · Nov 23', a: 'Revert' },
+        { v: 'v10', d: 'added pygpod rule', who: 'owner · Nov 07', a: 'Revert' },
+        { v: 'v9', d: 'UI checks: changed pages', who: 'owner · Oct 30', a: 'Revert' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

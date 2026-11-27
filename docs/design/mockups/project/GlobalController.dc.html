@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VibeMachine — Global controller</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.vm-dark{--bg:#0D0F12;--s1:#14171C;--s2:#1A1E24;--s3:#232831;--bd:#2A303A;--tx:#E7E9EC;--tx2:#A9B1BD;--tx3:#8B94A1;--ac:#FF8C42;--acTx:#1A0F05;--ac2:#FFB07A;--blue:#6CB6FF;--red:#FF7B72;--green:#5BD47A;--yellow:#E9C46A;--teal:#4FD1C5;--gray:#8B94A1}
+.vm-light{--bg:#F5F6F8;--s1:#FFFFFF;--s2:#F0F2F5;--s3:#E4E8EE;--bd:#D5DBE3;--tx:#14171C;--tx2:#454D5A;--tx3:#5B6371;--ac:#C2410C;--acTx:#FFFFFF;--ac2:#9A3412;--blue:#0B5FBF;--red:#C22F28;--green:#1A7A35;--yellow:#8A6A00;--teal:#08747D;--gray:#5B6371}
+.vm{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.5}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.card{background:var(--s1);border:1px solid var(--bd);border-radius:8px}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.p-ac{color:var(--ac);background:color-mix(in srgb,var(--ac) 15%,transparent)}.p-blue{color:var(--blue);background:color-mix(in srgb,var(--blue) 15%,transparent)}.p-yellow{color:var(--yellow);background:color-mix(in srgb,var(--yellow) 15%,transparent)}.p-teal{color:var(--teal);background:color-mix(in srgb,var(--teal) 15%,transparent)}.p-green{color:var(--green);background:color-mix(in srgb,var(--green) 15%,transparent)}.p-red{color:var(--red);background:color-mix(in srgb,var(--red) 15%,transparent)}.p-gray{color:var(--tx2);background:var(--s3)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 12px;border-radius:6px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;font-weight:500;cursor:pointer;text-decoration:none;box-sizing:border-box}
+.btn-pri{background:var(--ac);color:var(--acTx);border-color:transparent;font-weight:600}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+.rail-i{display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;color:var(--tx2);text-decoration:none;position:relative}
+.rail-i.on{background:var(--s3);color:var(--tx)}
+.rb{position:absolute;top:2px;right:0;font-size:10px;font-weight:700;padding:0 4px;border-radius:8px;color:var(--acTx);background:var(--ac)}
+.tool{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;background:var(--s2);border:1px solid var(--bd);color:var(--tx2)}
+.bar{height:6px;border-radius:3px;background:var(--s3);overflow:hidden}.bar>span{display:block;height:100%;border-radius:3px}
+a{color:var(--blue)}a:hover{color:var(--tx)}
+</style>
+</helmet>
+<div class="vm {{themeClass}}" style="min-height: 900px; display: flex; align-items: stretch">
+  <aside style="flex: 0 0 56px; box-sizing: border-box; padding: 12px 8px; border-right: 1px solid var(--bd); background: var(--s1); display: flex; flex-direction: column; align-items: center; gap: 6px" aria-label="Navigation">
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="margin-bottom: 10px"><rect x="2" y="2" width="20" height="20" rx="5" fill="var(--ac)"></rect><path d="M7 8l3 8 2-5 2 5 3-8" stroke="var(--acTx)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+    <sc-for list="{{nav}}" as="item" hint-placeholder-count="9"><a class="{{item.cls}}" href="{{item.href}}" aria-label="{{item.label}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{item.d}}"></path></svg><sc-if value="{{item.badge}}" hint-placeholder-val="{{ false }}"><span class="mono rb">{{item.badge}}</span></sc-if></a></sc-for>
+  </aside>
+  <main style="flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: stretch">
+    <section style="flex: 3 1 520px; min-width: 0; display: flex; flex-direction: column">
+      <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 24px; border-bottom: 1px solid var(--bd)">
+        <h1 style="margin: 0; font-size: 20px; font-weight: 650">Global controller</h1>
+        <span class="pill mono p-gray">controller:global · opus-5.5</span>
+        <span style="flex-grow: 1"></span>
+        <span class="mono" style="color: var(--tx3)">context 64k / 150k</span>
+        <button class="btn" style="min-height: 28px; font-size: 12px">Fresh context</button>
+      </header>
+      <div style="flex-grow: 1; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px">
+        <div style="align-self: flex-end; max-width: 76%; background: var(--s3); border-radius: 12px 12px 4px 12px; padding: 10px 14px">I want a small web app that controls the Zigbee lights in the flat from my phone, with scenes and a schedule. Run it on the Pi.</div>
+        <div style="display: flex; flex-direction: column; gap: 10px; max-width: 92%">
+          <div class="tool mono"><span style="color: var(--green)">✓</span><span style="flex-grow: 1">vibem node ls · vibem usage --period week · vibem project ls</span><span style="color: var(--tx3)">▸</span></div>
+          <article class="card" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; border-color: var(--ac)">
+            <div style="display: flex; align-items: center; gap: 8px"><span class="pill p-ac">proposal</span><span style="font-weight: 650; font-size: 15px">New project: Home Lights</span></div>
+            <div style="display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 6px 12px">
+              <span class="lbl">Goal</span><span>Phone-friendly web UI for Zigbee lights via zigbee2mqtt: rooms, scenes, schedules.</span>
+              <span class="lbl">Template</span><span><span class="mono">node-ts</span> · runtime docker · dev opus, test sonnet</span>
+              <span class="lbl">Milestones</span><span>M0 toolchain · M1 read device state · M2 scenes · M3 schedules · M4 PWA + deploy to pi5-master</span>
+              <span class="lbl">Placement</span><span>dev and test on pi5-master; needs USB Zigbee dongle (device <span class="mono">sonoff-zbdongle</span>, not exposed yet)</span>
+              <span class="lbl">Cost</span><span>~2–3 days of agent time; fits the weekly window at current usage (41%).</span>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 4px">
+              <span class="lbl">Questions · defaults apply if you just approve</span>
+              <span>1. Use the existing zigbee2mqtt instance? <span style="color: var(--tx3)">default: yes</span></span>
+              <span>2. Expose the dongle to runs for hardware tests? <span style="color: var(--tx3)">default: no, use a mock broker</span></span>
+            </div>
+            <div style="display: flex; gap: 8px"><button class="btn btn-pri">Approve &amp; create</button><button class="btn">Adjust…</button><button class="btn">Discard</button></div>
+          </article>
+        </div>
+      </div>
+      <form style="margin: 0 24px 20px; border: 1px solid var(--bd); border-radius: 10px; background: var(--s1); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px">
+        <label for="gc-msg" class="lbl">Message the global controller</label>
+        <textarea id="gc-msg" rows="2" placeholder="Create a project, rebalance priorities, check limits…" style="border: 0; outline: 0; resize: none; background: transparent; color: var(--tx); font: inherit"></textarea>
+        <div style="display: flex; align-items: center; gap: 8px"><span class="pill mono p-gray">@SyncMusic</span><span class="pill mono p-gray">@x86-box</span><span style="flex-grow: 1"></span><button class="btn btn-pri" type="button">Send</button></div>
+      </form>
+    </section>
+    <aside style="flex: 1 1 280px; max-width: 340px; min-width: 0; box-sizing: border-box; border-left: 1px solid var(--bd); padding: 16px; display: flex; flex-direction: column; gap: 14px">
+      <span class="lbl">Cluster</span>
+      <div class="card" style="padding: 4px 0">
+        <sc-for list="{{projects}}" as="p" hint-placeholder-count="4"><a href="Controller.dc.html" style="display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--s3); text-decoration: none; color: inherit"><span style="width: 8px; height: 8px; border-radius: 50%; background: {{p.dot}}"></span><span style="flex-grow: 1">{{p.name}}</span><span class="pill {{p.pc}}">{{p.st}}</span></a></sc-for>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+        <div class="card" style="padding: 10px"><div class="lbl">inbox</div><div class="mono" style="font-size: 18px; color: var(--ac)">4</div></div>
+        <div class="card" style="padding: 10px"><div class="lbl">runs</div><div class="mono" style="font-size: 18px">2 / 3</div></div>
+        <div class="card" style="padding: 10px"><div class="lbl">jobs</div><div class="mono" style="font-size: 18px">1 running</div></div>
+        <div class="card" style="padding: 10px"><div class="lbl">week</div><div class="mono" style="font-size: 18px">41%</div></div>
+      </div>
+      <span class="lbl">Nodes</span>
+      <div style="display: flex; flex-direction: column; gap: 8px" class="mono">
+        <div style="display: flex; gap: 8px; align-items: center"><span style="width: 90px">pi5-master</span><div class="bar" style="flex-grow: 1"><span style="width: 72%; background: var(--teal)"></span></div><span style="color: var(--tx3)">mem 72%</span></div>
+        <div style="display: flex; gap: 8px; align-items: center"><span style="width: 90px">x86-box</span><div class="bar" style="flex-grow: 1"><span style="width: 31%; background: var(--teal)"></span></div><span style="color: var(--tx3)">mem 31%</span></div>
+      </div>
+      <span style="color: var(--tx3); font-size: 12px">Scope: all projects, nodes, accounts and global config. Changes are versioned and can be undone in History.</span>
+    </aside>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var theme = this.props.theme ?? 'dark';
+    var I = {
+      grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', inbox: 'M3 13h5l2 3h4l2-3h5M5 5h14l2 8v6H3v-6z', act: 'M3 12h4l3-8 4 16 3-8h4',
+      folder: 'M3 6h6l2 2h10v11H3z', chat: 'M4 5h16v11H8l-4 4z', server: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01',
+      key: 'M15 7a4 4 0 1 1-3.9 5H4v4H2v-6h9.1A4 4 0 0 1 15 7z', jobs: 'M4 6h16M4 12h16M4 18h10',
+      gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2'
+    };
+    var A = 'ctl';
+    var N = [['dash','Dashboard',I.grid,'Main.dc.html'],['inbox','Inbox',I.inbox,'Inbox.dc.html','4'],['act','Activity',I.act,'Activity.dc.html'],['proj','Projects',I.folder,'Projects.dc.html'],['ctl','Global controller',I.chat,'GlobalController.dc.html'],['nodes','Nodes',I.server,'Nodes.dc.html'],['acc','Accounts',I.key,'Accounts.dc.html'],['jobs','Jobs',I.jobs,'Jobs.dc.html'],['set','Settings',I.gear,'GlobalSettings.dc.html']];
+    var nav = N.map(function (n) { return { label: n[1], d: n[2], href: n[3], badge: n[4] || '', cls: n[0] === A ? 'rail-i on' : 'rail-i' }; });
+    return {
+      themeClass: theme === 'light' ? 'vm-light' : 'vm-dark',
+      nav: nav,
+      projects: [
+        { name: 'SyncMusic', dot: 'var(--green)', st: 'dev', pc: 'p-blue' },
+        { name: 'VibeMachine', dot: 'var(--green)', st: 'test', pc: 'p-yellow' },
+        { name: 'pygpod-ai', dot: 'var(--ac)', st: 'blocked', pc: 'p-ac' },
+        { name: 'ao3-reader', dot: 'var(--gray)', st: 'idle', pc: 'p-gray' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

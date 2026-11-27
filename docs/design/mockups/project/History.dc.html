@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VibeMachine — History &amp; undo</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.vm-dark{--bg:#0D0F12;--s1:#14171C;--s2:#1A1E24;--s3:#232831;--bd:#2A303A;--tx:#E7E9EC;--tx2:#A9B1BD;--tx3:#8B94A1;--ac:#FF8C42;--acTx:#1A0F05;--ac2:#FFB07A;--blue:#6CB6FF;--red:#FF7B72;--green:#5BD47A;--yellow:#E9C46A;--teal:#4FD1C5;--gray:#8B94A1;--addBg:rgba(91,212,122,.12);--delBg:rgba(255,123,114,.12)}
+.vm-light{--bg:#F5F6F8;--s1:#FFFFFF;--s2:#F0F2F5;--s3:#E4E8EE;--bd:#D5DBE3;--tx:#14171C;--tx2:#454D5A;--tx3:#5B6371;--ac:#C2410C;--acTx:#FFFFFF;--ac2:#9A3412;--blue:#0B5FBF;--red:#C22F28;--green:#1A7A35;--yellow:#8A6A00;--teal:#08747D;--gray:#5B6371;--addBg:rgba(26,122,53,.10);--delBg:rgba(194,47,40,.10)}
+.vm{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.45}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.card{background:var(--s1);border:1px solid var(--bd);border-radius:8px}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.p-ac{color:var(--ac);background:color-mix(in srgb,var(--ac) 15%,transparent)}.p-blue{color:var(--blue);background:color-mix(in srgb,var(--blue) 15%,transparent)}.p-yellow{color:var(--yellow);background:color-mix(in srgb,var(--yellow) 15%,transparent)}.p-teal{color:var(--teal);background:color-mix(in srgb,var(--teal) 15%,transparent)}.p-green{color:var(--green);background:color-mix(in srgb,var(--green) 15%,transparent)}.p-gray{color:var(--tx2);background:var(--s3)}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:4px;font-size:11px;background:var(--s3);color:var(--tx2);white-space:nowrap;font-family:'JetBrains Mono',ui-monospace,monospace}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:30px;padding:0 10px;border-radius:6px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;font-size:12px;font-weight:500;cursor:pointer;text-decoration:none;box-sizing:border-box}
+.btn-pri{background:var(--ac);color:var(--acTx);border-color:transparent;font-weight:600}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+.rail-i{display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;color:var(--tx2);text-decoration:none;position:relative}
+.rail-i.on{background:var(--s3);color:var(--tx)}
+.rb{position:absolute;top:2px;right:0;font-size:10px;font-weight:700;padding:0 4px;border-radius:8px;color:var(--acTx);background:var(--ac)}
+.in{height:30px;padding:0 8px;border-radius:6px;border:1px solid var(--bd);background:var(--s1);color:var(--tx);font:inherit;box-sizing:border-box}
+.vi{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:6px;text-decoration:none;color:inherit;border:1px solid transparent}
+.vi.on{background:var(--s2);border-color:var(--bd)}
+.diff div{white-space:pre;padding:0 10px}
+a{color:var(--blue)}a:hover{color:var(--tx)}
+</style>
+</helmet>
+<div class="vm {{themeClass}}" style="min-height: 900px; display: flex; align-items: stretch">
+  <aside style="flex: 0 0 56px; box-sizing: border-box; padding: 12px 8px; border-right: 1px solid var(--bd); background: var(--s1); display: flex; flex-direction: column; align-items: center; gap: 6px" aria-label="Navigation">
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="margin-bottom: 10px"><rect x="2" y="2" width="20" height="20" rx="5" fill="var(--ac)"></rect><path d="M7 8l3 8 2-5 2 5 3-8" stroke="var(--acTx)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+    <sc-for list="{{nav}}" as="item" hint-placeholder-count="9"><a class="{{item.cls}}" href="{{item.href}}" aria-label="{{item.label}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{item.d}}"></path></svg><sc-if value="{{item.badge}}" hint-placeholder-val="{{ false }}"><span class="mono rb">{{item.badge}}</span></sc-if></a></sc-for>
+  </aside>
+  <main style="flex: 1 1 auto; min-width: 0; padding: 16px 24px 28px; display: flex; flex-direction: column; gap: 12px">
+    <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+      <h1 style="margin: 0; font-size: 20px; font-weight: 650">History &amp; undo</h1>
+      <span class="mono" style="color: var(--tx3)">every version is kept · revert creates a new version</span>
+      <span style="flex-grow: 1"></span>
+      <select class="in" aria-label="Entity type"><option>Config layers</option><option>Tasks</option><option>Prompt blocks</option><option>Skills</option><option>MCP entries</option><option>Automations</option><option>Environments</option></select>
+      <select class="in" aria-label="Project"><option>SyncMusic</option><option>Global</option></select>
+    </header>
+    <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+      <section class="card" style="flex: 0 0 260px; padding: 8px; display: flex; flex-direction: column; gap: 2px">
+        <span class="lbl" style="padding: 4px 6px 6px">config · SyncMusic (project layer)</span>
+        <sc-for list="{{vers}}" as="v" hint-placeholder-count="6"><a class="{{v.cls}}" href="#diff"><div style="display: flex; gap: 6px; align-items: center"><span class="mono" style="font-weight: 600">{{v.v}}</span><span style="flex-grow: 1; color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{v.d}}</span></div><span class="mono" style="color: var(--tx3)">{{v.who}}</span></a></sc-for>
+      </section>
+      <section id="diff" class="card" style="flex: 999 1 420px; min-width: 0; overflow: hidden">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--bd)">
+          <span class="mono">v14</span><span style="color: var(--tx3)">→</span><span class="mono" style="font-weight: 600">v15</span><span class="pill p-gray">controller:SyncMusic · 13:44 · event #48211</span>
+          <span style="flex-grow: 1"></span><button class="btn">Compare other…</button><button class="btn btn-pri">Revert to v14</button>
+        </div>
+        <div class="diff mono" style="padding: 8px 0; line-height: 1.65">
+          <div style="color: var(--tx3)">placement:</div>
+          <div style="color: var(--tx2)">  dev:  { require: {}, prefer: { tier: fast } }</div>
+          <div style="background: var(--delBg); color: var(--red)">-  test: { require: {}, prefer: {} }</div>
+          <div style="background: var(--addBg); color: var(--green)">+  test: { require: { arch: x86_64, docker: true } }</div>
+          <div style="color: var(--tx3)">modes:</div>
+          <div style="background: var(--delBg); color: var(--red)">-  test: { provider: claude, model: claude-sonnet-5-5 }</div>
+          <div style="background: var(--addBg); color: var(--green)">+  test: { provider: codex, model: gpt-5-codex }</div>
+          <div style="color: var(--tx2)">alternation: { test_every_runs: 4 }</div>
+        </div>
+      </section>
+      <section class="card" style="flex: 1 1 360px; min-width: 0; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; border-color: var(--ac)">
+        <span style="font-weight: 650">Undo by actor / time range</span>
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+          <label style="display: flex; flex-direction: column; gap: 4px"><span class="lbl">Actor</span><select class="in"><option>controller:SyncMusic</option><option>agent · run #713</option><option>owner</option></select></label>
+          <label style="display: flex; flex-direction: column; gap: 4px"><span class="lbl">Range</span><select class="in"><option>Last 10 minutes</option><option>Last hour</option><option>Custom…</option></select></label>
+        </div>
+        <span class="lbl">Preview · 4 changes will be reverted</span>
+        <sc-for list="{{undo}}" as="u" hint-placeholder-count="4"><label style="display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; border-bottom: 1px solid var(--s3)"><input type="checkbox" checked="{{u.on}}" style="margin-top: 3px"><span style="flex-grow: 1"><span class="tag">{{u.kind}}</span> {{u.text}}</span><span class="mono" style="color: var(--tx3)">{{u.t}}</span></label></sc-for>
+        <div style="display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px; background: color-mix(in srgb, var(--yellow) 14%, transparent); color: var(--tx2); font-size: 12px">SM-313 was edited by you after the controller — it stays unchecked to keep your change.</div>
+        <div style="display: flex; gap: 8px; justify-content: flex-end"><button class="btn">Cancel</button><button class="btn btn-pri">Undo 3 changes</button></div>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var theme = this.props.theme ?? 'dark';
+    var I = {
+      grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', inbox: 'M3 13h5l2 3h4l2-3h5M5 5h14l2 8v6H3v-6z', act: 'M3 12h4l3-8 4 16 3-8h4',
+      folder: 'M3 6h6l2 2h10v11H3z', chat: 'M4 5h16v11H8l-4 4z', server: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01',
+      key: 'M15 7a4 4 0 1 1-3.9 5H4v4H2v-6h9.1A4 4 0 0 1 15 7z', jobs: 'M4 6h16M4 12h16M4 18h10',
+      gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2'
+    };
+    var A = 'act';
+    var N = [['dash','Dashboard',I.grid,'Main.dc.html'],['inbox','Inbox',I.inbox,'Inbox.dc.html','4'],['act','Activity',I.act,'Activity.dc.html'],['proj','Projects',I.folder,'Projects.dc.html'],['ctl','Global controller',I.chat,'GlobalController.dc.html'],['nodes','Nodes',I.server,'Nodes.dc.html'],['acc','Accounts',I.key,'Accounts.dc.html'],['jobs','Jobs',I.jobs,'Jobs.dc.html'],['set','Settings',I.gear,'GlobalSettings.dc.html']];
+    var nav = N.map(function (n) { return { label: n[1], d: n[2], href: n[3], badge: n[4] || '', cls: n[0] === A ? 'rail-i on' : 'rail-i' }; });
+    return {
+      themeClass: theme === 'light' ? 'vm-light' : 'vm-dark',
+      nav: nav,
+      vers: [
+        { v: 'v15', d: 'test → x86-box, codex', who: 'controller · 13:44', cls: 'vi on' },
+        { v: 'v14', d: 'test_every_runs 2 → 4', who: 'owner · Nov 22', cls: 'vi' },
+        { v: 'v13', d: 'dev effort medium → low', who: 'owner · Nov 21', cls: 'vi' },
+        { v: 'v12', d: 'mcp: +gitea in test', who: 'controller · Nov 20', cls: 'vi' },
+        { v: 'v11', d: 'budget daily $8', who: 'owner · Nov 18', cls: 'vi' },
+        { v: 'v10', d: 'imported from LegacyAgent', who: 'system · Nov 15', cls: 'vi' }
+      ],
+      undo: [
+        { on: true, kind: 'config', text: 'placement.test.require = x86_64, docker', t: '13:44' },
+        { on: true, kind: 'config', text: 'modes.test → codex / gpt-5-codex', t: '13:44' },
+        { on: true, kind: 'task', text: 'SM-314 created (Docs: FTP in the user guide)', t: '13:43' },
+        { on: false, kind: 'task', text: 'SM-313 description rewritten', t: '13:42' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

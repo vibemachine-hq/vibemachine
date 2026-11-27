@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VibeMachine — Terminal (phone)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.vm-dark{--bg:#0D0F12;--s1:#14171C;--s2:#1A1E24;--s3:#232831;--bd:#2A303A;--tx:#E7E9EC;--tx2:#A9B1BD;--tx3:#8B94A1;--ac:#FF8C42;--acTx:#1A0F05;--ac2:#FFB07A;--blue:#6CB6FF;--red:#FF7B72;--green:#5BD47A;--yellow:#E9C46A;--teal:#4FD1C5;--gray:#8B94A1}
+.vm-light{--bg:#F5F6F8;--s1:#FFFFFF;--s2:#F0F2F5;--s3:#E4E8EE;--bd:#D5DBE3;--tx:#14171C;--tx2:#454D5A;--tx3:#5B6371;--ac:#C2410C;--acTx:#FFFFFF;--ac2:#9A3412;--blue:#0B5FBF;--red:#C22F28;--green:#1A7A35;--yellow:#8A6A00;--teal:#08747D;--gray:#5B6371}
+.vm{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:14px;line-height:1.45}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.p-green{color:var(--green);background:color-mix(in srgb,var(--green) 15%,transparent)}.p-gray{color:var(--tx2);background:var(--s3)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font:inherit;font-weight:500;cursor:pointer}
+.key{flex:1 1 0;min-width:0;height:44px;border-radius:8px;border:1px solid var(--bd);background:var(--s2);color:var(--tx);font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px;font-weight:600;cursor:pointer;padding:0}
+.key.on{background:var(--ac);color:var(--acTx);border-color:transparent}
+.term{background:#0B0D10;color:#D7DBE0;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:11.5px;line-height:1.55}
+.term .g{color:#5BD47A}.term .b{color:#6CB6FF}.term .d{color:#8B94A1}.term .o{color:#FF8C42}
+.chip{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:999px;border:1px solid var(--bd);background:var(--s1);color:var(--tx2);font-size:12px;white-space:nowrap}
+.chip.on{background:var(--tx);color:var(--bg);border-color:transparent}
+</style>
+</helmet>
+<div class="vm {{themeClass}}" style="width: 390px; height: 844px; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden">
+  <header style="display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px">
+    <button class="btn" aria-label="Back" style="width: 40px; padding: 0">‹</button>
+    <div style="display: flex; flex-direction: column; min-width: 0; flex-grow: 1"><b style="font-weight: 650">Terminal</b><span class="mono" style="color: var(--tx3)">SyncMusic · pi5-master · docker</span></div>
+    <span class="pill p-green">connected</span>
+  </header>
+  <div style="display: flex; gap: 8px; padding: 0 14px 10px; overflow-x: auto">
+    <span class="chip on">workspace</span><span class="chip">run #713</span><span class="chip">+ new</span>
+  </div>
+  <div class="term" style="flex-grow: 1; margin: 0 10px; border-radius: 10px; border: 1px solid #2A303A; padding: 10px 12px; white-space: pre; overflow: hidden"><span class="g">vibem@sync-music</span>:<span class="b">~/ws/code</span>$ uv run pytest -q -k ftp
+<span class="d">........................................</span>
+<span class="g">40 passed</span> <span class="d">in 21.84s</span>
+<span class="g">vibem@sync-music</span>:<span class="b">~/ws/code</span>$ git log --oneline -3
+<span class="o">a41c9e2</span> ftp: keep socket timeout
+<span class="o">9b07d11</span> ftp: resume with APPE
+<span class="o">3f2c8aa</span> ftp: device skeleton
+<span class="g">vibem@sync-music</span>:<span class="b">~/ws/code</span>$ <span style="background: #D7DBE0; color: #0B0D10"> </span></div>
+  <div style="display: flex; flex-direction: column; gap: 6px; padding: 10px 10px 6px; background: var(--s1); border-top: 1px solid var(--bd)" role="toolbar" aria-label="Extra keys">
+    <div style="display: flex; gap: 6px"><button class="key">Esc</button><button class="key">Tab</button><button class="key on" aria-pressed="true">Ctrl</button><button class="key">Alt</button><button class="key">|</button><button class="key">~</button><button class="key">/</button></div>
+    <div style="display: flex; gap: 6px"><button class="key" aria-label="Left">←</button><button class="key" aria-label="Down">↓</button><button class="key" aria-label="Up">↑</button><button class="key" aria-label="Right">→</button><button class="key">PgUp</button><button class="key">PgDn</button><button class="key" aria-label="Paste">Paste</button></div>
+  </div>
+  <div style="height: 210px; background: var(--s3); display: flex; align-items: center; justify-content: center; color: var(--tx3); font-size: 12px; border-top: 1px solid var(--bd)">system keyboard</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var theme = this.props.theme ?? 'dark';
+    return { themeClass: theme === 'light' ? 'vm-light' : 'vm-dark' };
+  }
+}
+</script>
+</body>
+</html>
