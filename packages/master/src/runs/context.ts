@@ -23,6 +23,13 @@ export const STATE_CAP_TOKENS = 2_000;
 /** Most relevant memory entries looked at. */
 const MEMORY_MAX = 20;
 
+/** What a run in a workshop (SPEC §17.34) should know about its files and attached repos (tasks 439, 442). */
+export const WORKSHOP_NOTE =
+  'This project is a workshop (chat-first, no autonomous loop). The workspace repo is its folder of files: what you ' +
+  'change there is committed automatically after every turn, so keep notes, scripts and patches in it. Attached ' +
+  'reference repos are fetched fresh from upstream before every chat and are read-only — changes to them are not ' +
+  'kept; put tweaks to them as patches or scripts in the workspace.';
+
 export type ContextSectionName =
   'harness' | 'merge_rules' | 'state' | 'run' | 'task' | 'answers' | 'memory' | 'summary';
 
@@ -36,7 +43,7 @@ export interface ContextSection {
 
 export interface ContextInput {
   run: { id: string; mode: string };
-  project: { name: string; slug: string };
+  project: { name: string; slug: string; kind?: 'product' | 'workshop' };
   /** Body of the mode's harness prompt; null → a minimal built-in instruction. */
   harness: string | null;
   mergeRules?: string | null;
@@ -133,7 +140,9 @@ export function assembleContext(input: ContextInput): AssembledContext {
   // Dynamic part, in priority order within the budget.
   let left = input.budgetTokens;
   const dropped: string[] = [];
-  const run = `## Run context\n${input.run.mode} run ${input.run.id} of project "${input.project.name}" (${input.project.slug}).`;
+  const run =
+    `## Run context\n${input.run.mode} run ${input.run.id} of project "${input.project.name}" (${input.project.slug}).` +
+    (input.project.kind === 'workshop' ? `\n${WORKSHOP_NOTE}` : '');
   add('run', run);
   left -= estimateTokens(run);
 

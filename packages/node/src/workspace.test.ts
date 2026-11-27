@@ -277,6 +277,26 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     await expect(stat(join(rebuilt.dir, 'wip.txt'))).rejects.toThrow();
   });
 
+  it('attached upstream repos (workshops, task 442): the next chat session starts at the upstream head', async () => {
+    const ws = remote('ws442', { 'notes.md': 'tv\n' });
+    const tool = remote('debloat', { 'list.txt': 'com.tcl.ads\n' });
+    const repos = [
+      repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws }),
+      repo({ name: 'debloat', role: 'reference', path: 'tools/debloat', remote: tool, readonly: true }),
+    ];
+    const first = await wm.prepare({ projectSlug: 'tv', sessionId: 'C1', branch: 'vibem/chat-C1', repos });
+    expect(await readFile(join(first.dir, 'tools/debloat/list.txt'), 'utf8')).toBe('com.tcl.ads\n');
+    // Upstream moves on while the first chat is idle or over.
+    const seed = join(remotes, 'debloat-seed');
+    await writeFile(join(seed, 'list.txt'), 'com.tcl.ads\ncom.tcl.tracker\n');
+    git(seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'more');
+    git(seed, 'push', '--quiet', tool, 'main');
+    const second = await wm.prepare({ projectSlug: 'tv', sessionId: 'C2', branch: 'vibem/chat-C2', repos });
+    expect(await readFile(join(second.dir, 'tools/debloat/list.txt'), 'utf8')).toBe('com.tcl.ads\ncom.tcl.tracker\n');
+    expect(second.repos[1]).toMatchObject({ readonly: true, branch: null });
+    expect(second.repos[1]!.base).not.toBe(first.repos[1]!.base);
+  });
+
   it('rejects unsafe names and paths', async () => {
     const ws = remote('ws', { 'a.md': 'a\n' });
     const base = repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws });

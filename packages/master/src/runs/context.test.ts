@@ -1,7 +1,14 @@
 // Prompt and context assembly (task 46): order, determinism, budget, state cap, relevance.
 import type { InboxItem, Memory, Task } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { assembleContext, estimateTokens, relevantMemory, taskTerms, type ContextInput } from './context.js';
+import {
+  WORKSHOP_NOTE,
+  assembleContext,
+  estimateTokens,
+  relevantMemory,
+  taskTerms,
+  type ContextInput,
+} from './context.js';
 
 const id = (n: number) => `01M8000000000000000000${String(n).padStart(4, '0')}`;
 
@@ -102,6 +109,10 @@ describe('assembleContext (task 46)', () => {
         '#### chat BBBBBB: Root it (2026-11-26)\nBootloader locked.',
     );
     expect(ctx.prompt).not.toContain('Previous dev run added the cart model.');
+    // Without kind (products) no workshop note; workshops get it in the run context (task 442).
+    expect(ctx.prompt).not.toContain(WORKSHOP_NOTE);
+    const ws = assembleContext(input({ project: { name: 'TV', slug: 'tv', kind: 'workshop' } }));
+    expect(ws.prompt).toContain(`(tv).\n${WORKSHOP_NOTE}`);
   });
 
   it('lists only open assumptions; answered ones are left to the owner answers (task 313)', () => {

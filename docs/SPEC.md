@@ -1711,8 +1711,13 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   starting/running run keeps it awake): its idle sessions end (their work is pushed and merged as usual), the nodes
   release the worktrees, leftover containers go through the orphan sweep and its caches are disk-GC candidates
   (inactive project); `Project.dormant_since` is set (event `project.dormant`). The next run or chat wakes it
-  (`project.woke`). `workshop.archive_after_days` (default null) archives a workshop dormant that long. Attached repos
-  and import follow in tasks 442 and 330.
+  (`project.woke`). `workshop.archive_after_days` (default null) archives a workshop dormant that long. **Attached
+  repos** (task 442): ordinary project repos (`POST /projects/:id/repos` with any remote, `path`, and the ref as
+  `default_branch`). Every new session fetches them into the node's mirror and starts at the upstream head, so each
+  chat sees current code (a resumed idle chat keeps its worktree). Upstream tools are attached as `reference` repos —
+  read-only, fresh every chat, local changes not kept; repos the owner can push to are `code` repos whose changes go on
+  the chat branch and merge like any work. Workshop prompts say so (tweaks belong in the auto-committed workspace).
+  Import follows in task 330.
 
 ### 17.35 Parallel lanes within a project (owner 2026-11-26)
 Default: **one stream** per project (one dev run at a time). The **project controller may split work into lanes**
