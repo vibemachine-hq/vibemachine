@@ -674,7 +674,8 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   starts an interactive `controller` run (or goes into the running one / resumes an idle one); its session token has
   the scope `controller:<project>` (revoked when it idles or ends) and it gets the MCP servers of `mcp.controller`
   with the `vibem` tool set `vibem_mcp.tools.controller`. The chat tab of the project page is task 406.
-- **Global controller**: same tools, scope all projects + nodes + accounts + global config; creates projects.
+- **Global controller**: same tools, scope all projects + nodes + accounts (read-only: list/show; registering,
+  changing and deleting accounts stays with the owner, task 427) + global config; creates projects.
   Implemented (task 77, API.md `/controller`): one pinned session in the master's **internal project**
   (`projects.internal`, "Global controller", created on first use, hidden from `GET /projects`), token scope
   `controller:global`, vibem MCP tool set `vibem_mcp.tools.global_controller`. Without a repo-hosting git provider the

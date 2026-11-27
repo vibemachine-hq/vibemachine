@@ -954,3 +954,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (`controller:global`), MCP tool set and harness differ. Routes `GET|POST /controller` instead of the planned
   `/controllers/global`. Without a repo-hosting provider the internal project keeps no repos (it needs none).
 
+- 2026-11-27 (task 428): **a project without repos gets a local scratch workspace** on the node (an empty git repo on
+  the session branch, no remote, nothing committed or pushed) instead of a mandatory workspace repo; used by the global
+  controller's internal project on masters whose git provider hosts no repos.
+- 2026-11-27 (task 427): **the global controller reads accounts but does not change them**: `GET /accounts[/:id]`
+  allow `controller:global` (metadata only — the `secret` field names a vault secret, never its value); registering,
+  changing, logging in and deleting accounts stay owner-only (like repo credentials, decision 58). No `accounts` group
+  was added to `vibem_mcp.tools.global_controller` (decision 61); the session uses `vibem account ls`.

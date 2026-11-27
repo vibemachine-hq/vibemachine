@@ -118,7 +118,7 @@ describe('/accounts', () => {
     ]);
   });
 
-  it('is owner only', async () => {
+  it('is owner only, except that the global controller reads accounts (task 427)', async () => {
     const run = mdb.repos.runs.create({
       project_id: project.id,
       mode: 'dev',
@@ -132,5 +132,19 @@ describe('/accounts', () => {
     expect(
       (await call('POST', '/accounts', { provider: 'codex', name: 'x', kind: 'subscription' }, runToken)).status,
     ).toBe(403);
+    const acc = mdb.repos.accounts.create({ provider: 'claude', name: 'main', kind: 'subscription' });
+    const global = tokens.create({ scope: 'controller:global' }).secret;
+    const listed = await call('GET', '/accounts', undefined, global);
+    expect(listed.status).toBe(200);
+    expect(JSON.stringify(listed.body)).toContain('main');
+    expect((await call('GET', `/accounts/${acc.id}`, undefined, global)).status).toBe(200);
+    expect((await call('PATCH', `/accounts/${acc.id}`, { priority: 5 }, global)).status).toBe(403);
+    expect((await call('DELETE', `/accounts/${acc.id}`, undefined, global)).status).toBe(403);
+    expect(
+      (await call('POST', '/accounts', { provider: 'codex', name: 'y', kind: 'subscription' }, global)).status,
+    ).toBe(403);
+    const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+    expect((await call('GET', '/accounts', undefined, ctl)).status).toBe(403);
+    expect((await call('GET', `/accounts/${acc.id}`, undefined, ctl)).status).toBe(403);
   });
 });
