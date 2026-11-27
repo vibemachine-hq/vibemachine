@@ -979,6 +979,83 @@ describe.skipIf(!enabled)('manual chats and takeover in real Docker with the moc
     },
   );
 
+  // Test session 43: tasks 439 + 440 end to end — every turn of a workshop chat is auto-committed, ending the chat
+  // writes its generated summary to memory and the next chat's opening prompt carries it ('Earlier chats').
+  it(
+    'tasks 439/440: two workshop chat turns → two auto-commits; the ended chat summary reaches the next chat prompt',
+    { timeout: 420_000 },
+    async () => {
+      const dataDir = new NodeDataDir(join(tmp, 'chat440-node'), { homes: [join(tmp, 'home-c440')] });
+      await dataDir.init();
+      await mockClaude(dataDir, {
+        turns: [
+          { match: 'printer', steps: [{ write: { path: 'printer.md', content: 'ip 10.0.0.9\n' } }, 'noted the IP'] },
+          { match: 'driver', steps: [{ write: { path: 'driver.md', content: 'cups ok\n' } }, 'driver installed'] },
+          { match: 'scanner', steps: [{ write: { path: 'prompt.txt', content: '{{prompt}}' } }, 'saw the history'] },
+        ],
+      });
+      const t = await stack({ dataDir, mode, nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '3000' } });
+      const acc = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-mock', kind: 'subscription' });
+      t.db.repos.accounts.update(acc.id, { nodes: [t.node.id] });
+      const project = t.db.repos.projects.getBySlug('demo')!;
+      t.db.repos.projects.update(project.id, { kind: 'workshop' });
+      const waitIdle = (id: string) =>
+        until(() => t.db.repos.runs.get(id)!.status === 'idle', 150_000).catch((e: Error) => {
+          const r = t.db.repos.runs.get(id)!;
+          throw new Error(`${e.message}: ${r.status} ${r.reason}`);
+        });
+      const show = (ref: string) => {
+        try {
+          return git(tmp, '--git-dir', t.bare, 'show', ref);
+        } catch {
+          return '';
+        }
+      };
+      const first = await api(t, 'POST', '/projects/demo/chats', { text: 'find the printer address' });
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+      const id1 = first.body.id as string;
+      cleanups.push(() => removeRunContainers(id1));
+      await waitIdle(id1);
+      await until(() => show(`vibem/chat-${id1}:printer.md`) === 'ip 10.0.0.9', 30_000);
+      const say = await api(t, 'POST', `/runs/${id1}/input`, { text: 'now install the driver' });
+      expect(say.status, JSON.stringify(say.body)).toBe(200);
+      await until(() => show(`vibem/chat-${id1}:driver.md`) === 'cups ok', 150_000).catch((e: Error) => {
+        const r = t.db.repos.runs.get(id1)!;
+        throw new Error(`${e.message}: ${r.status} ${r.reason}`);
+      });
+      const subjects = git(tmp, '--git-dir', t.bare, 'log', '--format=%s', `main..vibem/chat-${id1}`).split('\n');
+      expect(subjects).toEqual(['Workshop chat turn 2', 'Workshop chat turn 1']);
+      await waitIdle(id1);
+      expect((await api(t, 'POST', `/runs/${id1}/stop`, {})).status).toBe(200);
+      await until(() => !['idle', 'running', 'starting'].includes(t.db.repos.runs.get(id1)!.status), 60_000);
+      // The generated chat summary (task 440).
+      let summary: { title: string; body: string; tags: string[] } | undefined;
+      const end = Date.now() + 30_000;
+      while (!summary && Date.now() < end) {
+        const mem = await api(t, 'GET', `/projects/demo/memory?kind=run_summary&tag=run:${id1}`);
+        summary = ((mem.body.items ?? []) as (typeof summary)[])[0];
+        if (!summary) await new Promise((r) => setTimeout(r, 500));
+      }
+      expect(summary, 'no run_summary for the ended chat').toBeDefined();
+      expect(summary!.tags).toEqual(expect.arrayContaining(['chat', 'workshop', 'generated']));
+      expect(summary!.title).toContain('find the printer address');
+      expect(summary!.body).toContain('now install the driver');
+      expect(summary!.body).toContain('driver installed');
+      // The next chat's opening prompt carries it.
+      const second = await api(t, 'POST', '/projects/demo/chats', { text: 'set up the scanner' });
+      expect(second.status, JSON.stringify(second.body)).toBe(201);
+      const id2 = second.body.id as string;
+      cleanups.push(() => removeRunContainers(id2));
+      await waitIdle(id2);
+      await until(() => show(`vibem/chat-${id2}:prompt.txt`) !== '', 30_000);
+      const prompt = show(`vibem/chat-${id2}:prompt.txt`);
+      expect(prompt).toContain('## Earlier chats in this workshop');
+      expect(prompt).toContain('find the printer address');
+      await api(t, 'POST', `/runs/${id2}/stop`, {});
+      await until(() => !['idle', 'running', 'starting'].includes(t.db.repos.runs.get(id2)!.status), 60_000);
+    },
+  );
+
   it(
     'task 80: a chat commits on vibem/chat-<id> (pushed when idle); ending the idle chat merges it into main',
     { timeout: 300_000 },
