@@ -11,6 +11,8 @@ export const projectMcpKey = (projectId: string, mode: string) => ['mcp', 'proje
 
 export const WORK_MODES = ['dev', 'test', 'merge'] as const;
 export type WorkModeKey = (typeof WORK_MODES)[number];
+/** Session modes with an `mcp.<mode>` list: the work modes plus controller and chat sessions (task 350). */
+export const MCP_MODES = ['dev', 'test', 'merge', 'controller', 'chat'] as const;
 export const PROVIDERS = ['claude', 'codex'] as const;
 export const TRANSPORTS = ['stdio', 'http', 'sse'] as const;
 export const INSTALL_KINDS = ['npx', 'uvx', 'pip', 'binary', 'preinstalled'] as const;

@@ -1,6 +1,6 @@
 /** Remaining SPEC §4.11 entities: secrets, push subscriptions, schedules, MCP catalog, global config. */
 import { z } from 'zod';
-import { JsonObject, NonEmptyString, Provider, Timestamp, Ulid, WorkMode, Version } from './common.js';
+import { JsonObject, NonEmptyString, Provider, RUN_MODES, Timestamp, Ulid, WorkMode, Version } from './common.js';
 import { named } from './registry.js';
 import { ConfigOverridesSchema, type ConfigOverrides } from '../config/schema.js';
 
@@ -244,7 +244,7 @@ export type McpImportResult = z.infer<typeof McpImportResult>;
 export const ProjectMcpQuery = named(
   'ProjectMcpQuery',
   z.object({
-    mode: WorkMode,
+    mode: z.enum(RUN_MODES),
     provider: Provider.optional(),
     /** Node name or id: leave out servers whose latest check failed on this node (task 137). */
     node: z.string().min(1).max(200).optional(),
@@ -256,7 +256,7 @@ export const ProjectMcp = named(
   'ProjectMcp',
   z.object({
     project_id: Ulid,
-    mode: WorkMode,
+    mode: z.enum(RUN_MODES),
     provider: Provider.nullable(),
     /** Catalog entries enabled for the mode (config `mcp.<mode>`), in config order. */
     servers: z.array(McpServer),

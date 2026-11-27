@@ -834,3 +834,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   that bundle into runs (task 302). JSON-RPC is implemented in `@vibem/shared` (`mcp/`, tools only) — no MCP SDK
   dependency. Tool calls are replayed through the API (`inject` on the master, the HTTP client on stdio), never
   executed directly, so scopes/guards/audit cannot drift. Auth, token and secret operations are not exposed.
+- 2026-11-27 (task 350): `vibem-mcp` reaches sessions as an ordinary **built-in catalog entry `vibem`** (stdio,
+  `preinstalled`), so enabling it per mode is the existing `mcp.<mode>` list; `mcp` now has keys for all five session
+  modes (`controller`, `chat` default `[vibem]`, work modes off). The per-mode allowlist is a new config key
+  `vibem_mcp.tools.<mode>` (lean defaults, `[]` = all) that the dispatcher puts into the entry's `VIBEM_MCP_TOOLS`
+  rather than the entry's generic `tool_allowlist` (that only hides tools from Claude via `--allowedTools`; the
+  schemas would still cost context). Its context cost and check are computed on the master (the tools are generated
+  from its own routes) instead of starting the server on a node, which would need a session token. Nodes ship
+  `vibem-mcp.mjs` in the session CLI bundle so runs never use an older image's server.

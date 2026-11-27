@@ -26,6 +26,7 @@ import { assembleContext, taskTerms, type AssembledContext } from './context.js'
 import { stampHash } from './stamps.js';
 import { runTag } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
+import { sessionMcpEnv } from '../mcp/catalog.js';
 import { nodeInstallable, usableWithGit } from '../mcp/service.js';
 
 export interface NodeRunDispatcherOptions {
@@ -420,7 +421,7 @@ export class NodeRunDispatcher implements RunDispatcher {
           command: e.command,
           args: [...e.args],
           url: e.url,
-          env: { ...e.env },
+          env: sessionMcpEnv(e, config, mode),
           headers: { ...e.headers },
           tool_allowlist: [...e.tool_allowlist],
         })),

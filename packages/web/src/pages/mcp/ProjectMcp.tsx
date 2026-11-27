@@ -1,6 +1,6 @@
 /**
  * Project › Settings › MCP (task 138, DESIGN "MCP × mode switch matrix"): one row per server the project may use,
- * one switch per work mode writing the project's `mcp.<mode>` list (If-Match on the project config), the context cost
+ * one switch per session mode (work modes, controller, chat; task 350) writing the project's `mcp.<mode>` list (If-Match on the project config), the context cost
  * per mode from `GET /projects/:id/mcp?mode=` (tool schemas per session, unchecked/failing servers), and Reset to global.
  */
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
@@ -12,13 +12,13 @@ import { Card, CardHeader, Note, Pill, toneVar } from '../../ui/kit.js';
 import { Button, Toggle } from '../controls.js';
 import { projectConfigKey } from '../settings/ProjectSettings.js';
 import { useMcpCatalog } from './McpSettings.js';
-import { mcpKind, projectMcpKey, projectServers, toggled, tokensShort, tokenTone, WORK_MODES } from './model.js';
+import { mcpKind, projectMcpKey, projectServers, toggled, tokensShort, tokenTone, MCP_MODES } from './model.js';
 
 export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocument | undefined }) {
   const qc = useQueryClient();
   const catalog = useMcpCatalog();
   const views = useQueries({
-    queries: WORK_MODES.map((mode) => ({
+    queries: MCP_MODES.map((mode) => ({
       queryKey: projectMcpKey(project.id, mode),
       queryFn: () =>
         api.ops.getProjectMcp({ params: { id: project.id }, query: { mode } as never }) as Promise<ProjectMcpView>,
@@ -26,11 +26,11 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
   });
   const rows = rowsOf(doc);
   const lists = Object.fromEntries(
-    WORK_MODES.map((m) => {
+    MCP_MODES.map((m) => {
       const row = rows.find((r) => r.path === `mcp.${m}`);
       return [m, { names: Array.isArray(row?.value) ? (row.value as string[]) : [], own: row?.source === 'project' }];
     }),
-  ) as Record<(typeof WORK_MODES)[number], { names: string[]; own: boolean }>;
+  ) as Record<(typeof MCP_MODES)[number], { names: string[]; own: boolean }>;
   const save = useMutation({
     mutationFn: (v: { mode: string; names: string[] | null }) =>
       api.ops.patchProjectConfig(
@@ -44,7 +44,7 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
   });
   const servers = projectServers(catalog.data ?? [], project.id);
   const known = new Set(servers.map((s) => s.name));
-  const missing = [...new Set(WORK_MODES.flatMap((m) => lists[m].names))].filter((n) => !known.has(n));
+  const missing = [...new Set(MCP_MODES.flatMap((m) => lists[m].names))].filter((n) => !known.has(n));
   return (
     <Card>
       <CardHeader
@@ -63,7 +63,7 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
             <thead>
               <tr className="border-b border-bd text-left text-[12px] text-tx3">
                 <th className="px-4 py-2 font-normal">Server</th>
-                {WORK_MODES.map((m) => (
+                {MCP_MODES.map((m) => (
                   <th key={m} className="w-24 px-2 py-2 text-center font-normal max-md:w-14 max-md:px-0">
                     <span className="flex flex-col items-center gap-0.5">
                       <span className="font-semibold text-tx">{m}</span>
@@ -85,7 +85,7 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
                         {s.enabled ? null : <Pill tone="tx3">disabled</Pill>}
                       </span>
                     </td>
-                    {WORK_MODES.map((m) => {
+                    {MCP_MODES.map((m) => {
                       const on = lists[m].names.includes(s.name);
                       return (
                         <td key={m} className="px-2 py-1 text-center">
@@ -107,7 +107,7 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
             <tfoot>
               <tr className="border-t border-bd text-[12px]">
                 <td className="px-4 py-2 text-tx3">Context per session</td>
-                {WORK_MODES.map((m, i) => {
+                {MCP_MODES.map((m, i) => {
                   const v = views[i]?.data;
                   return (
                     <td key={m} className="px-2 py-2 text-center align-top">

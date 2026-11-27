@@ -67,7 +67,23 @@ describe('defaults', () => {
       conformance: 'on',
       exclude: {},
     });
-    expect(c.mcp).toEqual({ dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] });
+    expect(c.mcp).toEqual({
+      dev: ['context7', 'gitea'],
+      test: ['playwright', 'gitea'],
+      merge: [],
+      controller: ['vibem'],
+      chat: ['vibem'],
+    });
+    expect(c.vibem_mcp.tools.controller).toEqual([
+      'projects',
+      'tasks',
+      'milestones',
+      'inbox',
+      'memory',
+      'runs',
+      'search',
+    ]);
+    expect(c.vibem_mcp.tools.dev).toEqual(['tasks', 'memory', 'inbox']);
     expect(c.gates).toEqual(['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write']);
     expect(c.schedule).toEqual({ timezone: null, work_windows: [], quiet_hours: '23:00-08:00' });
     expect(c.inbox.auto_resolve_minutes.question).toEqual({ low: 1440, normal: 2880, urgent: null });
@@ -230,10 +246,10 @@ describe('validation', () => {
   });
 
   it('rejects unknown modes and bad time formats', () => {
-    const r = validateConfigOverrides({ mcp: { chat: [] }, schedule: { quiet_hours: '25:00-08:00' } });
+    const r = validateConfigOverrides({ mcp: { review: [] }, schedule: { quiet_hours: '25:00-08:00' } });
     expect(r.ok).toBe(false);
     if (r.ok) return;
-    expect(r.errors.map((e) => e.path).sort()).toEqual(['mcp.chat', 'schedule.quiet_hours']);
+    expect(r.errors.map((e) => e.path).sort()).toEqual(['mcp.review', 'schedule.quiet_hours']);
   });
 
   it('allows null budgets and rejects non-positive ones', () => {

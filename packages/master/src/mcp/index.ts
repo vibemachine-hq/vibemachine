@@ -1,10 +1,11 @@
-export { BUILTIN_MCP, seedMcpCatalog } from './catalog.js';
+export { BUILTIN_MCP, seedMcpCatalog, sessionMcpEnv, VIBEM_MCP } from './catalog.js';
 export {
   looksSecret,
   MCP_INSTALL_JOB,
   mcpInstallRunner,
   mcpSecretRefs,
   McpService,
+  vibemMcpCost,
   nodeInstallable,
   usableWithGit,
   NODE_INSTALL_KINDS,

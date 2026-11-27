@@ -6,6 +6,8 @@ import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
 
 const MODES = ['dev', 'test', 'merge'];
+/** Modes with an `mcp.<mode>` list (task 350). */
+const SESSION_MODES = [...MODES, 'controller', 'chat'];
 
 function mcpLine(m: McpServer): string {
   return line(
@@ -140,7 +142,11 @@ export const mcpCommands: Command[] = [
     list: true,
     options: {
       project: { type: 'string', value: '<slug>', description: 'project (default $VIBEM_PROJECT) for --mode' },
-      mode: { type: 'string', value: '<mode>', description: 'dev|test|merge: servers enabled for this mode' },
+      mode: {
+        type: 'string',
+        value: '<mode>',
+        description: 'dev|test|merge|controller|chat: servers enabled for this mode',
+      },
       provider: { type: 'string', value: '<provider>', description: 'claude|codex: only servers rendered for it' },
       node: {
         type: 'string',
@@ -156,7 +162,8 @@ export const mcpCommands: Command[] = [
         await ctx.list((query) => ctx.call('listMcp', { query: query as never }), mcpLine);
         return;
       }
-      if (!MODES.includes(mode)) throw new UsageError('--mode must be dev, test or merge', ctx.command);
+      if (!SESSION_MODES.includes(mode))
+        throw new UsageError('--mode must be dev, test, merge, controller or chat', ctx.command);
       const provider = ctx.str('provider');
       if (provider !== undefined && provider !== 'claude' && provider !== 'codex') {
         throw new UsageError('--provider must be claude or codex', ctx.command);

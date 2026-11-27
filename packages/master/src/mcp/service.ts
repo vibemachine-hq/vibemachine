@@ -26,9 +26,15 @@ import {
   type McpServerPatch,
   type Project,
   type Provider,
-  type WorkMode,
-  WORK_MODES,
+  type RunMode,
+  mcpTools,
+  parseToolFilter,
+  RUN_MODES,
+  toolsContextCost,
+  allMcpTools,
+  type McpCaller,
 } from '@vibem/shared';
+import { VIBEM_MCP } from './catalog.js';
 import type { Repositories } from '../db/index.js';
 import type { McpServerInput } from '../db/repositories/schedules.js';
 import { checkVersion, HttpError } from '../errors.js';
@@ -40,7 +46,7 @@ import type { NodeMcpCheckResult } from '../nodes/service.js';
 
 export interface ProjectMcp {
   project_id: string;
-  mode: WorkMode;
+  mode: RunMode;
   provider: Provider | null;
   /** Catalog entries enabled for the mode (and the provider, when given), in config order. */
   servers: McpServer[];
@@ -242,7 +248,7 @@ export class McpService {
   /** The servers a run of `project` in `mode` gets (optionally only those rendered for `provider`). */
   forProject(
     project: Pick<Project, 'id' | 'config_overrides'>,
-    mode: WorkMode,
+    mode: RunMode,
     provider?: Provider,
     nodeRef?: string,
   ): ProjectMcp {
@@ -268,6 +274,11 @@ export class McpService {
     let tokens = 0;
     const unchecked: string[] = [];
     for (const s of servers) {
+      // The built-in vibem server's cost is known on the master: the tools of the mode's allowlist (task 350).
+      if (isVibemMcp(s)) {
+        tokens += vibemMcpCost(config.vibem_mcp.tools[mode], callerOf(mode));
+        continue;
+      }
       const best = this.repos.mcpChecks
         .list(s.name)
         .filter((c) => c.ok)
@@ -325,6 +336,26 @@ export class McpService {
     const targets = req.node ? [this.repos.nodes.get(this.nodeId(req.node))!] : nodes.connectedNodes();
     if (targets.length === 0) throw HttpError.conflict('no node is connected', { reason: 'node_unavailable' });
     const now = this.deps.now ?? Date.now;
+    if (isVibemMcp(entry)) {
+      // Part of every node's session CLI bundle and generated from this master's routes (task 350): checked here,
+      // without starting it on the node (it would need a session token). Reports every tool; sessions see their
+      // mode's allowlist (`vibem_mcp.tools`), filtered by their token's scope.
+      const tools = allMcpTools();
+      for (const node of targets) {
+        this.repos.mcpChecks.record({
+          name,
+          node_id: node.id,
+          ok: true,
+          tools: tools.map((t) => t.name),
+          schema_tokens: toolsContextCost(tools),
+          ms: 0,
+          error: null,
+          skipped_env: Object.keys(entry.env),
+          checked_at: new Date(now()).toISOString(),
+        });
+      }
+      return this.checks(name);
+    }
     for (const node of targets) {
       const secure = this.deps.allowInsecureSecrets === true || nodes.channelSecure(node.id);
       const { server, skipped } = this.checkTarget(entry, secure);
@@ -474,9 +505,8 @@ export class McpService {
    * Unreadable or deleted secrets are left out: the renderer then skips that server with a reason.
    */
   sessionSecrets(run: { project_id: string; mode: string; provider: Provider }): Record<string, string> {
-    // Controller/chat sessions have no `mcp.<mode>` selection (yet).
-    if (!this.deps.vault || !(WORK_MODES as readonly string[]).includes(run.mode)) return {};
-    const mode = run.mode as WorkMode;
+    if (!this.deps.vault || !(RUN_MODES as readonly string[]).includes(run.mode)) return {};
+    const mode = run.mode as RunMode;
     const project = this.repos.projects.resolve(run.project_id);
     if (!project) return {};
     const env: Record<string, string> = {};
@@ -620,4 +650,19 @@ export function mcpInstallRunner(mcp: Pick<McpService, 'install'>): JobRunner {
     }
     return result as unknown as JsonObject;
   };
+}
+
+/** The built-in vibem-mcp entry (task 350). */
+function isVibemMcp(entry: Pick<McpServer, 'name' | 'builtin'>): boolean {
+  return entry.name === VIBEM_MCP && entry.builtin;
+}
+
+/** Who a session of `mode` is to the API: project controllers and chats, else a run token. */
+function callerOf(mode: RunMode): McpCaller {
+  return mode === 'controller' || mode === 'chat' ? 'controller' : 'run';
+}
+
+/** Schema tokens of the vibem tools a session gets: the allowlist (`[]` = all), filtered by its token's scope. */
+export function vibemMcpCost(allowlist: readonly string[], caller: McpCaller): number {
+  return toolsContextCost(mcpTools({ ...parseToolFilter(allowlist.join(',')), caller }));
 }

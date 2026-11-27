@@ -7,7 +7,11 @@
  * provider URL (`VIBEM_GITEA_URL`, in the session env with a gitea provider, task 292) — a run without them skips the server.
  */
 import type { McpServerInput } from '../db/repositories/schedules.js';
+import type { Config, McpServer, RunMode } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+
+/** Catalog name of the built-in vibem-mcp server (task 350). */
+export const VIBEM_MCP = 'vibem';
 
 /** The run image's wrapper: execs the Chromium of the session's `playwright` node tool (task 288). */
 const CHROMIUM = '/usr/local/bin/chromium';
@@ -78,6 +82,20 @@ export const BUILTIN_MCP: readonly McpServerInput[] = [
     default_modes: ['dev', 'test'],
     description: "Issues, pull requests and repos of the project's Gitea (repo-scoped token of the run)",
   },
+  {
+    // VibeMachine's own server (SPEC §13.1, tasks 144, 350): the stdio bin of the session CLI bundle, calling the API
+    // with the session's token. Enabled per mode by `mcp.<mode>` (default controller + chat); the dispatcher sets
+    // VIBEM_MCP_TOOLS from `vibem_mcp.tools.<mode>`.
+    name: VIBEM_MCP,
+    transport: 'stdio',
+    command: 'vibem-mcp',
+    install: { kind: 'preinstalled' },
+    args: [],
+    env: { VIBEM_API: '${VIBEM_API}', VIBEM_TOKEN: '${VIBEM_TOKEN}', VIBEM_MCP_TOOLS: '' },
+    default_modes: [],
+    description:
+      'VibeMachine itself: projects, tasks, inbox, memory, runs… with the session token (controllers, chats)',
+  },
 ].map((e) => ({ ...e, builtin: true }) as McpServerInput);
 
 /**
@@ -99,4 +117,17 @@ export function seedMcpCatalog(repos: Pick<Repositories, 'mcpCatalog'>): string[
     }
   }
   return added;
+}
+
+/**
+ * Env of a catalog entry for a session of `mode` (task 350): the built-in `vibem` server gets the mode's tool
+ * allowlist (`vibem_mcp.tools.<mode>`) as VIBEM_MCP_TOOLS; other entries keep their env.
+ */
+export function sessionMcpEnv(
+  entry: Pick<McpServer, 'name' | 'builtin' | 'env'>,
+  config: Pick<Config, 'vibem_mcp'>,
+  mode: RunMode,
+): Record<string, string> {
+  if (entry.name !== VIBEM_MCP || !entry.builtin) return { ...entry.env };
+  return { ...entry.env, VIBEM_MCP_TOOLS: config.vibem_mcp.tools[mode].join(',') };
 }

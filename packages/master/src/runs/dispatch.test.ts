@@ -195,6 +195,26 @@ describe('NodeRunDispatcher', () => {
     expect(sent[2]!.run.mcp_servers).toBeUndefined();
   });
 
+  it('vibem-mcp: off for work runs by default, with the mode allowlist when enabled (task 350)', async () => {
+    seedMcpCatalog(mdb.repos);
+    await dispatcher.start(mkRun());
+    expect(sent[0]!.run.mcp_servers?.map((s) => s.name)).not.toContain('vibem');
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { mcp: { dev: ['vibem'] }, vibem_mcp: { tools: { dev: ['tasks', 'get_run'] } } },
+    } as never);
+    await dispatcher.start(mkRun());
+    expect(sent[1]!.run.mcp_servers).toEqual([
+      expect.objectContaining({
+        name: 'vibem',
+        transport: 'stdio',
+        command: 'vibem-mcp',
+        env: { VIBEM_API: '${VIBEM_API}', VIBEM_TOKEN: '${VIBEM_TOKEN}', VIBEM_MCP_TOOLS: 'tasks,get_run' },
+      }),
+    ]);
+    // Part of the session CLI bundle: nothing to install on the node.
+    expect(sent[1]!.run.mcp_installs).toBeUndefined();
+  });
+
   it('applies run.status and run.exit from the run node only; exit revokes the run tokens', () => {
     const run = mkRun({ status: 'starting' } as never);
     dispatcher.onStatus('other-node', {

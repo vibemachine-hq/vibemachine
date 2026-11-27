@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { WORK_MODES } from '../schemas/common.js';
+import { WORK_MODES, type RUN_MODES } from '../schemas/common.js';
 import { PROVIDERS } from '../schemas/common.js';
 import { isValidTimeZone } from './schedule.js';
 
@@ -66,6 +66,15 @@ export const RUNTIME_MAPPED_FORBID = [
 /** Object keyed by work mode (dev, test, merge), every mode required in the effective config. */
 const byMode = <T extends z.ZodType>(value: T) =>
   z.strictObject({ dev: value, test: value, merge: value } satisfies Record<(typeof WORK_MODES)[number], T>);
+/** Every session mode, the work modes plus `controller` and `chat` (keys that also apply to interactive sessions). */
+const byRunMode = <T extends z.ZodType>(value: T) =>
+  z.strictObject({
+    dev: value,
+    test: value,
+    merge: value,
+    controller: value,
+    chat: value,
+  } satisfies Record<(typeof RUN_MODES)[number], T>);
 
 /**
  * Builds the effective config schema (SPEC §5). Objects are strict, so typos in keys are validation errors with a
@@ -256,8 +265,16 @@ function build() {
       catalog: z.array(z.string().regex(NIX_ATTR, 'expected a nixpkgs attribute')).max(1000),
       agent_policy: z.enum(PACKAGE_AGENT_POLICIES),
     }),
-    /** MCP catalog names enabled per mode. */
-    mcp: byMode(z.array(z.string().min(1))),
+    /** MCP catalog names enabled per session mode (controller/chat sessions too, task 350). */
+    mcp: byRunMode(z.array(z.string().min(1))),
+    /**
+     * The built-in `vibem` MCP server (SPEC §13.1, task 350): per session mode the tool groups (`tasks`, `inbox`, …)
+     * and/or tool names it offers (`VIBEM_MCP_TOOLS`); `[]` = every tool the session's token may call. Whether a mode
+     * gets the server at all is `mcp.<mode>` (default: controller and chat).
+     */
+    vibem_mcp: obj({
+      tools: byRunMode(z.array(z.string().regex(/^[a-z][a-z0-9_]*$/, 'expected a tool group or tool name')).max(200)),
+    }),
     /** Ports inside a run the owner may open through the tunnel (`/preview/<run>/<port>/`, SPEC §17.10, task 158). */
     preview: obj({
       ports: z.array(z.number().int().min(1).max(65_535)).max(64),
@@ -563,7 +580,23 @@ export const DEFAULT_CONFIG: Config = {
     ],
     agent_policy: 'catalog',
   },
-  mcp: { dev: ['context7', 'gitea'], test: ['playwright', 'gitea'], merge: [] },
+  mcp: {
+    dev: ['context7', 'gitea'],
+    test: ['playwright', 'gitea'],
+    merge: [],
+    controller: ['vibem'],
+    chat: ['vibem'],
+  },
+  // Lean defaults (~10k schema tokens for controllers instead of ~26k for all 161 tools; task 350).
+  vibem_mcp: {
+    tools: {
+      dev: ['tasks', 'memory', 'inbox'],
+      test: ['tasks', 'memory', 'inbox'],
+      merge: ['tasks', 'memory', 'inbox'],
+      controller: ['projects', 'tasks', 'milestones', 'inbox', 'memory', 'runs', 'search'],
+      chat: ['projects', 'tasks', 'milestones', 'inbox', 'memory', 'runs', 'search'],
+    },
+  },
   preview: { ports: [3000, 4173, 5173, 8000, 8080], host: null },
   gates: ['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write'],
   gate_hooks: {},
