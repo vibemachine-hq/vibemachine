@@ -90,6 +90,10 @@ describe.skipIf(!enabled)('browser sessions in Docker (task 165)', () => {
     expect(inspect.Config.Labels).toMatchObject({ 'vibem.kind': 'browser', 'vibem.project': P });
     // Only the node's resolver knows the forwarder token (task 361).
     const { host, port, headers } = await browsers.resolveTarget(`browser-${ID}`, 9222);
+    // ... and container inspect does not reveal it (task 389: it travels over stdin, not Docker Env).
+    const token = headers?.['x-vibem-browser-token'];
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(inspect)).not.toContain(token!);
     // (No host-side fetch without the token here: undici would reuse the readiness probe's authorised keep-alive
     // connection of this same process.)
     // Another container on the default bridge (e.g. a run of another project) is refused too.

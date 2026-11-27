@@ -441,6 +441,14 @@ session). Ordered by priority.
   Docker's default bridge with inter-container traffic on, so a run reaches other projects' dev servers, previews,
   browsers (G18) and the owner's other containers on that bridge by IP. Only `allowlist`/`none` runs get their own
   network (§17.26). Fix: one network per project.
+- **G20 Browser token readable through container inspect — fixed (task 389).** Task 361's forwarder token was passed
+  as Docker `Env`, so `GET /nodes/:id/containers/:c` (inspect) returned it to `controller:<project>` and
+  `controller:global` tokens (and the owner), although `/browsers` is owner-only; with it any container on the bridge
+  (a controller session included) drove the browser and read a persistent profile's logins. Found in test session 36.
+  *Fixed:* the node hands the token over as a session secret (`RuntimeSpec.secretEnv`, first stdin line decoded by the
+  run image's entrypoint — the same path as task 252), never as `Env`. Tests: `node/src/browsers.test.ts` (token only
+  in `secretEnv`) and `node/test/browsers.it.test.ts` (real `docker inspect` of the browser container does not contain
+  it).
 
 ## 8. Maintenance
 

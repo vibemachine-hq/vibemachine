@@ -34,7 +34,8 @@ export const BROWSER_TOKEN_HEADER = 'x-vibem-browser-token';
  * Starts Chromium and forwards 0.0.0.0:9222 → 127.0.0.1:9223 (Chromium's DevTools stays on loopback). Every
  * connection must open with an HTTP request carrying {@link BROWSER_TOKEN_HEADER} = `VIBEM_BROWSER_TOKEN` (task 361):
  * the container sits on a shared Docker bridge, so without it any other container (a run of another project) could
- * drive the browser. The token is removed from the environment before Chromium starts. `VIBEM_BROWSER_PORTS`
+ * drive the browser. The node passes the token as a session secret (stdin, never Docker Env — task 389, so container
+ * inspect cannot reveal it); it is removed from the environment before Chromium starts. `VIBEM_BROWSER_PORTS`
  * (`<listen>:<inner>`) overrides the ports for tests.
  */
 export const BROWSER_FORWARDER = `import { spawn } from 'node:child_process';
@@ -231,7 +232,9 @@ export class BrowserManager {
       runId: browserTarget(spec.id),
       image: this.opts.image,
       argv: ['node', FORWARDER_PATH, ...chromiumArgs(spec.persistent ? PROFILE_PATH : '/tmp/vibem-profile')],
-      env: { ...session.env, HOME: '/tmp', VIBEM_BROWSER_TOKEN: token },
+      env: { ...session.env, HOME: '/tmp' },
+      // Over stdin like session secrets (task 389): Docker Env is readable through container inspect.
+      secretEnv: { VIBEM_BROWSER_TOKEN: token },
       cwd: '/tmp',
       files: { [FORWARDER_PATH]: BROWSER_FORWARDER },
       mounts,

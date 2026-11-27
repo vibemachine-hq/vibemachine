@@ -106,8 +106,11 @@ describe('BrowserManager', () => {
     }) as typeof fetch;
     const { m } = manager(runtime, { fetch: fetchSpy });
     await m.open(spec());
-    const token = runtime.started[0]!.env?.VIBEM_BROWSER_TOKEN;
+    const token = runtime.started[0]!.secretEnv?.VIBEM_BROWSER_TOKEN;
     expect(token).toMatch(/^[0-9a-f]{64}$/);
+    // Never in Docker Env, which container inspect shows to controllers (task 389).
+    expect(JSON.stringify(runtime.started[0]!.env)).not.toContain(token!);
+    expect(runtime.started[0]!.env).not.toHaveProperty('VIBEM_BROWSER_TOKEN');
     expect(seen[0]).toEqual({ [BROWSER_TOKEN_HEADER]: token });
     expect(await m.resolveTarget(`browser-${ID}`, 9222)).toEqual({
       host: '172.17.0.9',
@@ -117,7 +120,7 @@ describe('BrowserManager', () => {
     await expect(m.resolveTarget('browser-01M8B0000000000000000000ZZ', 9222)).rejects.toThrow(/no browser session/);
     // A second session gets its own token; a closed one is no longer resolvable.
     await m.open(spec({ id: '01M8B0000000000000000000B2' }));
-    expect(runtime.started[1]!.env?.VIBEM_BROWSER_TOKEN).not.toBe(token);
+    expect(runtime.started[1]!.secretEnv?.VIBEM_BROWSER_TOKEN).not.toBe(token);
     await m.close(ID);
     await expect(m.resolveTarget(`browser-${ID}`, 9222)).rejects.toThrow(/no browser session/);
   });
