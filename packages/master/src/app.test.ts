@@ -34,7 +34,13 @@ describe('master app', () => {
   it('answers /api/v1/version', async () => {
     const res = await (await make()).inject({ method: 'GET', url: '/api/v1/version' });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ version: VERSION, protocol: PROTOCOL_VERSION, api: 'v1', commit: null, image: null });
+    expect(res.json()).toMatchObject({
+      version: VERSION,
+      protocol: PROTOCOL_VERSION,
+      api: 'v1',
+      commit: null,
+      image: null,
+    });
     expect(res.json().uptime_s).toBeGreaterThanOrEqual(0);
   });
 
