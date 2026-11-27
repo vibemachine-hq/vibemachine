@@ -117,6 +117,7 @@ import {
   RunControlAction,
   RunMonitor,
   RunInputRequest,
+  ChatStart,
   RunSteerRequest,
   RunStopRequest,
   NextModeView,
@@ -1367,6 +1368,19 @@ export const routes = defineRoutes({
     scopes: [O],
     body: RunInputRequest,
     response: Run,
+  },
+  startChat: {
+    method: 'POST',
+    path: '/projects/:id/chats',
+    summary:
+      'Start a manual chat (task 80): a free interactive session in the project (claude or codex) on its own ' +
+      '`vibem/chat-<id>` branch, opened with the first message; list chats with `GET /runs?mode=chat`',
+    tags: ['runs'],
+    scopes: [O],
+    params: ProjectParams,
+    body: ChatStart,
+    response: Run,
+    status: 201,
   },
   refreshProjectController: {
     method: 'POST',

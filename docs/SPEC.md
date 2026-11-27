@@ -603,7 +603,7 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   A manual `vibem run start` during a hold gets 409 `{reason: budget_exceeded}` with the hold end.
 
 ### 6.5 Git and merge
-- One active run per project (v1). Manual chats while a run is active work on `vibem/chat-<id>` branches.
+- One active run per project (v1). Manual chats work on their own `vibem/chat-<id>` branches (task 80).
 - After a run: for each repo, master (via a node) tries fast-forward, then a clean merge into `merge_to`.
   Conflict → `merge` task (priority 0) → next run is a merge run with the **agent-editable** prompt `merge.md`.
   Implemented (task 52): the master merges on the **git provider** (`GitProvider.mergeBranch`; Gitea: a pull request
@@ -709,6 +709,12 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   removed with the session), so a resume finds the history (task 404).
 - **Runs group**: read-only transcripts under each project (live stream for running ones).
 - **Manual chats**: free sessions in the project (claude or codex), on a `vibem/chat-<id>` branch if a run is active.
+  Implemented (task 80): `POST /projects/:id/chats` opens an interactive `chat` session with its first message;
+  provider/model/effort/node are optional (the dev profile, or `model_policy.providers.<provider>` for the other
+  provider). Every chat works on its own `vibem/chat-<run id>` branch (not only while a run is active — decision in
+  DECISIONS.md) and is merged into `merge_to` like a run when it ends (also when an idle chat is stopped: the branch it
+  pushed when it went idle). Messages `POST /runs/:id/input`, end `POST /runs/:id/stop`, list
+  `GET /runs?project_id=…&mode=chat`. UI: Project › Chats (list + New chat dialog + the chat); CLI `vibem chat new`.
 - Chat UI renders normalised transcripts: messages, tool calls (collapsible), diffs, todo lists, images, usage.
 
 ## 11. Inbox, activity, notifications

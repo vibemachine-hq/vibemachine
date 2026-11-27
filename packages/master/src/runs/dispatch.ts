@@ -240,15 +240,23 @@ export class NodeRunDispatcher implements RunDispatcher {
     const status = msg.outcome === 'idle' ? 'stopped' : msg.outcome;
     const ended = this.opts.runs.end(run, status, why || msg.outcome, `node:${nodeId}`);
     // Merge what the node pushed into merge_to (task 52); conflicts become merge tasks.
-    if (this.opts.merges && msg.branches && Object.keys(msg.branches).length > 0) {
-      void this.opts.merges.afterRun(ended).catch((err: unknown) =>
-        this.opts.log?.('run merge failed', {
-          run_id: run.id,
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      );
-    }
+    if (msg.branches && Object.keys(msg.branches).length > 0) this.mergeEnded(ended);
     if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
+  }
+
+  /**
+   * Merges what an ended run pushed into `merge_to` (task 52) in the background — after its exit, or when an idle
+   * session that pushed before going idle is stopped (task 80). Conflicts become merge tasks.
+   */
+  mergeEnded(ended: Run): void {
+    const run = (this.opts.repos.runs.get(ended.id) as Run | undefined) ?? ended;
+    if (!this.opts.merges || !run.branches || Object.keys(run.branches).length === 0) return;
+    void this.opts.merges.afterRun(run).catch((err: unknown) =>
+      this.opts.log?.('run merge failed', {
+        run_id: run.id,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
   }
 
   /** The node could not install the provider CLI on first use (task 259): one open inbox item per tool and node. */
@@ -475,7 +483,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     const mode = run.mode === 'test' || run.mode === 'merge' ? run.mode : 'dev';
     const projectRepos = repos.repos.list(project.id);
     const workspace = projectRepos.find((r) => r.role === 'workspace');
-    const branch = (workspace?.agent_branch_pattern ?? 'vibem/run-{run}').replace('{run}', run.id);
+    // A manual chat works on its own branch (task 80), so it never mixes with a run's work.
+    const branch =
+      run.mode === 'chat'
+        ? `vibem/chat-${run.id}`
+        : (workspace?.agent_branch_pattern ?? 'vibem/run-{run}').replace('{run}', run.id);
     const account = run.account_id ? repos.accounts.get(run.account_id) : undefined;
     // The prompt builder's "no network" also narrows the runtime (task 309): full egress becomes the allowlist
     // (package registries + the master and git provider the node adds).

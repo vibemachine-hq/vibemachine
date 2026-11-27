@@ -1,0 +1,292 @@
+/**
+ * Project › Chats (SPEC §10, task 80): manual chats — free interactive sessions with Claude or Codex in the project.
+ * Left the chat list (title = the first message, provider · model · age, state), right the chosen chat in the
+ * controller chat component (messages, End chat, the `vibem/chat-<id>` branch). "New chat" opens with provider,
+ * model, effort, node and the first message; what a chat commits merges like a run when it ends.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ActivityEvent, Node, Project, Provider, Run } from '@vibem/shared';
+import { ArrowLeft, GitBranch, Plus } from 'lucide-react';
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { useEventListener } from '../../lib/events.js';
+import { ago } from '../../ui/format.js';
+import { Card, EmptyState, Note, StatusPill } from '../../ui/kit.js';
+import { ControllerChat } from '../controller/ControllerChat.js';
+import { Button, Dialog, Segmented } from '../controls.js';
+
+const EFFORT_CHOICES = ['default', 'low', 'medium', 'high'] as const;
+type EffortChoice = (typeof EFFORT_CHOICES)[number];
+
+export const chatsKey = (projectId: string) => ['projects', projectId, 'chats'] as const;
+
+export interface ChatRow {
+  run: Run;
+  title: string;
+}
+
+/** Chats with their titles: the message that opened each (a `run.input` with `started`), else the run id. */
+export function chatRows(
+  runs: readonly Run[],
+  inputs: readonly Pick<ActivityEvent, 'run_id' | 'ts' | 'data'>[],
+): ChatRow[] {
+  const first = new Map<string, { ts: string; text: string }>();
+  for (const e of inputs) {
+    const text = typeof e.data.text === 'string' ? e.data.text.trim() : '';
+    if (!e.run_id || !text) continue;
+    const seen = first.get(e.run_id);
+    if (!seen || e.ts < seen.ts) first.set(e.run_id, { ts: e.ts, text });
+  }
+  return [...runs]
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map((run) => ({ run, title: (first.get(run.id)?.text ?? `Chat ${run.id.slice(-6)}`).replace(/\s+/g, ' ') }));
+}
+
+function useChats(project: Project) {
+  const qc = useQueryClient();
+  const runs = useQuery({
+    queryKey: chatsKey(project.id),
+    queryFn: async () =>
+      (await api.ops.listRuns({ query: { project_id: project.id, mode: 'chat', limit: 100 } as never })).items as Run[],
+  });
+  const inputs = useQuery({
+    queryKey: [...chatsKey(project.id), 'inputs'],
+    queryFn: async () =>
+      (await api.ops.listActivity({ query: { project: project.id, type: 'run.input', limit: 500 } as never }))
+        .items as ActivityEvent[],
+  });
+  useEventListener((e) => {
+    if (e.project_id !== project.id || !e.type.startsWith('run.') || e.type === 'run.event') return;
+    void qc.invalidateQueries({ queryKey: chatsKey(project.id) });
+  });
+  return {
+    rows: chatRows(runs.data ?? [], inputs.data ?? []),
+    loading: runs.isPending,
+    error: runs.error,
+  };
+}
+
+export function ChatsPage({ project, chatId }: { project: Project; chatId: string | undefined }) {
+  const { rows, loading, error } = useChats(project);
+  const [creating, setCreating] = useState(false);
+  const base = `/projects/${encodeURIComponent(project.slug)}/chats`;
+  const selected = rows.find((r) => r.run.id === chatId);
+  return (
+    <div className="grid min-w-0 grid-cols-[300px_minmax(0,1fr)] items-start gap-3 max-md:grid-cols-1">
+      <Card className={`flex min-w-0 flex-col ${chatId ? 'max-md:hidden' : ''}`}>
+        <div className="flex items-center gap-2 border-b border-bd px-4 py-2.5">
+          <h2 className="text-[13px] font-semibold">Chats</h2>
+          <span className="ml-auto" />
+          <Button kind="primary" onClick={() => setCreating(true)} label="New chat">
+            <Plus size={14} aria-hidden="true" />
+            <span>New chat</span>
+          </Button>
+        </div>
+        {error ? (
+          <Note tone="red">{errorMessage(error)}</Note>
+        ) : loading ? (
+          <Note>Loading…</Note>
+        ) : rows.length === 0 ? (
+          <p className="px-4 py-5 text-[13px] text-tx3">
+            No chats yet. A chat is a free session with Claude or Codex in this project — ask, explore or fix something
+            by hand.
+          </p>
+        ) : (
+          <ul className="flex flex-col py-1">
+            {rows.map(({ run, title }) => (
+              <li key={run.id}>
+                <Link
+                  to={`${base}/${run.id}`}
+                  aria-current={run.id === chatId ? 'page' : undefined}
+                  className={`flex min-w-0 flex-col gap-0.5 px-4 py-2 hover:bg-s2 max-md:py-3 ${
+                    run.id === chatId ? 'bg-s2' : ''
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-[550] text-tx" title={title}>
+                      {title}
+                    </span>
+                    <StatusPill status={run.status} />
+                  </span>
+                  <span className="flex min-w-0 items-center gap-2 text-[12px] text-tx3">
+                    <span className="min-w-0 truncate font-mono">{`${run.provider} · ${run.model}`}</span>
+                    <span className="ml-auto shrink-0">{ago(run.created_at)}</span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+      <div className={`min-w-0 ${chatId ? '' : 'max-md:hidden'}`}>
+        {chatId ? (
+          <>
+            <Link to={base} className="mb-2 hidden items-center gap-1 text-[13px] text-tx2 max-md:inline-flex">
+              <ArrowLeft size={14} aria-hidden="true" /> Chats
+            </Link>
+            <ChatView key={chatId} project={project} chatId={chatId} title={selected?.title} />
+          </>
+        ) : (
+          <Card>
+            <EmptyState title="Pick a chat or start a new one">
+              Each chat works on its own branch <span className="font-mono">vibem/chat-…</span>; what it commits is
+              merged into the base branch like a run&apos;s work when the chat ends.
+            </EmptyState>
+          </Card>
+        )}
+      </div>
+      {creating ? <NewChatDialog project={project} onClose={() => setCreating(false)} base={base} /> : null}
+    </div>
+  );
+}
+
+function ChatView({ project, chatId, title }: { project: Project; chatId: string; title: string | undefined }) {
+  const qc = useQueryClient();
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      {title ? (
+        <h2 className="truncate text-[15px] font-semibold" title={title}>
+          {title}
+        </h2>
+      ) : null}
+      <ControllerChat
+        queryKey={['runs', chatId]}
+        load={async () => (await api.ops.getRun({ params: { id: chatId } })) as Run}
+        send={async (text) => (await api.ops.inputRun({ params: { id: chatId }, body: { text } })) as Run}
+        end={async () => {
+          const r = (await api.ops.stopRun({ params: { id: chatId }, body: {} })) as Run;
+          void qc.invalidateQueries({ queryKey: chatsKey(project.id) });
+          return r;
+        }}
+        headerExtra={(run) => (
+          <span
+            className="inline-flex max-w-[220px] min-w-0 items-center gap-1 font-mono text-tx3"
+            title={`vibem/chat-${run.id}`}
+          >
+            <GitBranch size={12} aria-hidden="true" className="shrink-0" />
+            <span className="truncate">{`vibem/chat-${run.id}`}</span>
+          </span>
+        )}
+        scope="chat"
+        projectId={project.id}
+        placeholder="Message (Ctrl+Enter sends)"
+        intro={<p>This chat could not be found.</p>}
+      />
+    </div>
+  );
+}
+
+function NewChatDialog({ project, onClose, base }: { project: Project; onClose: () => void; base: string }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [provider, setProvider] = useState<Provider>('claude');
+  const [model, setModel] = useState('');
+  const [effort, setEffort] = useState<EffortChoice>('default');
+  const [node, setNode] = useState('');
+  const [text, setText] = useState('');
+  const nodes = useQuery({
+    queryKey: ['nodes', 'list'],
+    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } as never })).items as Node[],
+    staleTime: 30_000,
+  });
+  const liveRun = useQuery({
+    queryKey: ['projects', project.id, 'live-runs'],
+    queryFn: async () =>
+      (await api.ops.listRuns({ query: { project_id: project.id, status: 'running', limit: 5 } as never }))
+        .items as Run[],
+  });
+  const active = (liveRun.data ?? []).some((r) => ['dev', 'test', 'merge'].includes(r.mode));
+  const start = useMutation({
+    mutationFn: async () =>
+      (await api.ops.startChat({
+        params: { id: project.id },
+        body: {
+          text: text.trim(),
+          provider,
+          ...(model.trim() ? { model: model.trim() } : {}),
+          ...(effort !== 'default' ? { effort } : {}),
+          ...(node ? { node } : {}),
+        },
+      })) as Run,
+    onSuccess: (run) => {
+      void qc.invalidateQueries({ queryKey: chatsKey(project.id) });
+      onClose();
+      void navigate(`${base}/${run.id}`);
+    },
+  });
+  const inputClass = 'h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx placeholder:text-tx3';
+  return (
+    <Dialog
+      title="New chat"
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" disabled={!text.trim() || start.isPending} onClick={() => start.mutate()}>
+            Start chat
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3 text-[12px] text-tx2">
+        <Segmented
+          label="Provider"
+          value={provider}
+          options={['claude', 'codex'] as const}
+          labels={{ claude: 'Claude', codex: 'Codex' }}
+          onChange={setProvider}
+        />
+        <label className="flex flex-col gap-1">
+          Model
+          <input
+            value={model}
+            maxLength={200}
+            onChange={(e) => setModel(e.target.value)}
+            placeholder="default of the project"
+            className={`${inputClass} font-mono`}
+          />
+        </label>
+        <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
+          <label className="flex flex-col gap-1">
+            Effort
+            <select value={effort} onChange={(e) => setEffort(e.target.value as EffortChoice)} className={inputClass}>
+              {EFFORT_CHOICES.map((e) => (
+                <option key={e} value={e}>
+                  {e === 'default' ? 'default' : e}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1">
+            Node
+            <select value={node} onChange={(e) => setNode(e.target.value)} className={inputClass}>
+              <option value="">auto</option>
+              {(nodes.data ?? []).map((n) => (
+                <option key={n.id} value={n.name}>
+                  {n.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label className="flex flex-col gap-1">
+          First message
+          <textarea
+            value={text}
+            rows={3}
+            maxLength={20_000}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="What should it look at?"
+            className="min-h-[72px] w-full resize-y rounded-md border border-bd bg-bg px-3 py-2 text-[13px] text-tx placeholder:text-tx3"
+          />
+        </label>
+        <p className="text-tx3">
+          {active ? 'A run is active: the chat' : 'The chat'} works on its own branch{' '}
+          <span className="font-mono text-tx2">vibem/chat-…</span> and merges like a run when it ends.
+        </p>
+        {start.error ? <p className="text-red">{errorMessage(start.error)}</p> : null}
+      </div>
+    </Dialog>
+  );
+}

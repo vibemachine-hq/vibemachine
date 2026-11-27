@@ -635,6 +635,50 @@ describe('interactive sessions (task 360)', () => {
     expect(again.context).toBeUndefined();
   });
 
+  it('a chat works on its own vibem/chat-<id> branch; what it pushed is merged once it ends, not while idle (task 80)', async () => {
+    const merged: string[] = [];
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: {
+        startRun: (_n, r) => {
+          sent.push({ run: r } as never);
+          return Promise.resolve();
+        },
+        stopRun: () => Promise.resolve(true),
+      },
+      runs,
+      tokens,
+      events,
+      merges: {
+        afterRun: (run) => {
+          merged.push(`${run.id}:${run.status}`);
+          return Promise.resolve([]);
+        },
+      },
+    });
+    const chat = mkRun({ mode: 'chat' } as never);
+    await d.start(chat, { message: 'Rename the CLI flag' });
+    expect(sent.at(-1)!.run.branch).toBe(`vibem/chat-${chat.id}`);
+    const dev = mkRun();
+    await d.start(dev);
+    expect(sent.at(-1)!.run.branch).toBe(`vibem/run-${dev.id}`);
+    mdb.repos.runs.update(chat.id, { status: 'running', session_ref: 'S9' } as never);
+    const exit = { type: 'run.exit' as const, exit_code: 0, oom: false, killed: false, at: '2026-11-27T10:00:00.000Z' };
+    const pushed = {
+      branches: { workspace: `vibem/chat-${chat.id}` },
+      commits: [{ repo: 'workspace', sha: 'abc', message: 'rename flag' }],
+    };
+    d.onExit(nodeId, { ...exit, run_id: chat.id, outcome: 'idle', reason: 'idle', ...pushed });
+    expect(mdb.repos.runs.get(chat.id)).toMatchObject({ status: 'idle', branches: pushed.branches });
+    expect(merged).toEqual([]);
+    // Stopped while idle (RunService.stop → mergeEnded): the branch recorded at the idle exit is merged.
+    d.mergeEnded(runs.end(mdb.repos.runs.get(chat.id)!, 'stopped', 'stopped by owner', 'owner'));
+    expect(merged).toEqual([`${chat.id}:stopped`]);
+    // Nothing pushed: nothing to merge.
+    d.mergeEnded(runs.end(dev, 'stopped', 'x', 'owner'));
+    expect(merged).toHaveLength(1);
+  });
+
   it('a node restart leaves interactive sessions with a provider session idle, others lost', () => {
     const withSession = withRef({ mode: 'controller', status: 'running' } as never, 'S2');
     const noSession = mkRun({ mode: 'chat', status: 'running' } as never);

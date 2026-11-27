@@ -73,6 +73,13 @@ describe('vibem env / deploy', () => {
     const global = await run(['controller', 'show', '--global']);
     expect(global.code).not.toBe(0);
     expect(global.err.join('\n')).toMatch(/global controller has no session/);
+    // controller refresh (task 78) and chat new (task 80) reach the master (no session / no node → API errors).
+    expect((await run(['controller', 'refresh', '-p', 'cafe'])).err.join('\n')).toMatch(/no session to refresh/);
+    expect((await run(['controller', 'refresh', '--global'])).err.join('\n')).toMatch(/no session to refresh/);
+    const chat = await run(['chat', 'new', 'hello', '-p', 'cafe', '--provider', 'codex', '--effort', 'low']);
+    expect(chat.code).not.toBe(0);
+    expect(chat.err.join('\n')).not.toMatch(/Unknown option|no project|usage/i);
+    expect((await run(['chat', 'new', 'hi', '-p', 'cafe', '--effort', 'loud'])).err.join('\n')).toMatch(/effort/);
     const help = await run(['env', 'ls', '--help']);
     expect([...help.out, ...help.err].join('\n')).toMatch(/-p, --project <slug>/);
   });

@@ -7,7 +7,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ActivityEvent, Run } from '@vibem/shared';
-import { RotateCcw, Send } from 'lucide-react';
+import { RotateCcw, Send, Square } from 'lucide-react';
 import { useMemo, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
@@ -23,8 +23,14 @@ export interface ControllerChatProps {
   /** The current session; a 404 means there is none yet. */
   load: () => Promise<Run>;
   send: (text: string) => Promise<Run>;
-  /** Refresh (task 78): ends the session after a summary (`POST …/controller/refresh`). */
+  /** Fresh context (task 78): ends the session after a summary (`POST …/controller/refresh`). */
   refresh?: () => Promise<Run>;
+  /** `controller.refresh_after_tokens`: shown as `context 118k / 150k` (task 78). */
+  contextLimit?: number | undefined;
+  /** Ends a manual chat (task 80, `POST /runs/:id/stop`); an ended chat takes no more messages. */
+  end?: () => Promise<Run>;
+  /** Extra header items for the session (a chat's branch pill). */
+  headerExtra?: ((run: Run) => ReactNode) | undefined;
   /** Token scope of the session, shown in the header (`controller:<slug>`, `controller:global`). */
   scope: string;
   /** Project whose `run.*` events refresh the chat (the session's project). */
@@ -55,6 +61,9 @@ export function ControllerChat({
   load,
   send,
   refresh,
+  contextLimit,
+  end,
+  headerExtra,
   scope,
   projectId,
   intro,
@@ -101,8 +110,21 @@ export function ControllerChat({
       void qc.invalidateQueries({ queryKey });
     },
   });
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const doEnd = useMutation({
+    mutationFn: () => end!(),
+    onSuccess: (r) => {
+      setConfirmEnd(false);
+      qc.setQueryData(queryKey, r);
+      void qc.invalidateQueries({ queryKey });
+    },
+  });
   const starting = run?.status === 'queued' || run?.status === 'starting';
-  const canRefresh = Boolean(refresh) && (run?.status === 'running' || run?.status === 'idle');
+  const open = run?.status === 'running' || run?.status === 'idle';
+  const canRefresh = Boolean(refresh) && open;
+  // A chat that ended is closed: a new chat is a new session (the controller's next message starts one instead).
+  const closed = Boolean(end) && run !== null && !open && !starting;
+  const used = run ? contextTokens(run) : 0;
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     const t = text.trim();
@@ -120,33 +142,68 @@ export function ControllerChat({
           <>
             <StatusPill status={run.status} />
             <span className="font-mono text-tx3">{`${run.provider} ${run.model}`}</span>
+            {headerExtra?.(run)}
+            {contextLimit && open ? (
+              <span
+                className={`font-mono ${used >= contextLimit * 0.8 ? 'text-yellow' : 'text-tx3'}`}
+                title="Approximate context of this session; a fresh session starts past the limit"
+              >
+                {`context ${kTokens(used)} / ${kTokens(contextLimit)}`}
+              </span>
+            ) : null}
           </>
         ) : null}
         <span className="ml-auto text-tx3" aria-live="polite">
           {refreshed && !run
-            ? 'Refreshed — your next message starts a fresh session with a summary.'
-            : sessionHint(run)}
+            ? 'Fresh context — your next message starts a new session with a summary.'
+            : closed
+              ? 'This chat ended — what it committed merges like a run. Start a new chat to go on.'
+              : sessionHint(run)}
         </span>
         {canRefresh ? (
           <Button
             onClick={() => setConfirmRefresh(true)}
             title="End this session and start the next one from a summary"
-            label="Refresh session"
+            label="Fresh context"
           >
             <RotateCcw size={13} aria-hidden="true" />
-            <span>Refresh</span>
+            <span>Fresh context</span>
+          </Button>
+        ) : null}
+        {end && open ? (
+          <Button onClick={() => setConfirmEnd(true)} title="End the chat; its commits merge" label="End chat">
+            <Square size={12} aria-hidden="true" />
+            <span>End chat</span>
           </Button>
         ) : null}
       </div>
+      {confirmEnd ? (
+        <Dialog
+          title="End this chat?"
+          onClose={() => setConfirmEnd(false)}
+          actions={
+            <>
+              <Button onClick={() => setConfirmEnd(false)}>Keep chatting</Button>
+              <Button kind="primary" disabled={doEnd.isPending} onClick={() => doEnd.mutate()}>
+                End chat
+              </Button>
+            </>
+          }
+        >
+          The session stops. What it committed on its branch is merged into the base branch like a run's work (conflicts
+          become merge tasks).
+          {doEnd.error ? <p className="mt-2 text-red">{errorMessage(doEnd.error)}</p> : null}
+        </Dialog>
+      ) : null}
       {confirmRefresh ? (
         <Dialog
-          title="Refresh the controller?"
+          title="Start with fresh context?"
           onClose={() => setConfirmRefresh(false)}
           actions={
             <>
               <Button onClick={() => setConfirmRefresh(false)}>Keep session</Button>
               <Button kind="primary" disabled={doRefresh.isPending} onClick={() => doRefresh.mutate()}>
-                Refresh
+                Fresh context
               </Button>
             </>
           }
@@ -171,12 +228,18 @@ export function ControllerChat({
           className="min-h-[44px] flex-1 resize-y rounded-md border border-bd bg-s2 px-3 py-2 text-[13px] text-tx placeholder:text-tx3"
           rows={2}
           maxLength={20_000}
+          disabled={closed}
           value={text}
           placeholder={placeholder}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKey}
         />
-        <Button type="submit" kind="primary" disabled={!text.trim() || say.isPending || starting} label="Send">
+        <Button
+          type="submit"
+          kind="primary"
+          disabled={!text.trim() || say.isPending || starting || closed}
+          label="Send"
+        >
           <Send size={14} aria-hidden="true" />
           <span className="max-md:sr-only">Send</span>
         </Button>
@@ -187,6 +250,26 @@ export function ControllerChat({
 }
 
 const inputsKey = (runId: string) => ['runs', runId, 'inputs'] as const;
+
+/** `controller.refresh_after_tokens` of an effective config document (task 78). */
+export function refreshAfter(doc: { effective?: unknown } | undefined): number | undefined {
+  const v = (doc?.effective as { controller?: { refresh_after_tokens?: unknown } } | undefined)?.controller
+    ?.refresh_after_tokens;
+  return typeof v === 'number' && v > 0 ? v : undefined;
+}
+
+/** Approximate context of a session (as the master counts it, task 78): input + cache writes + output. */
+export function contextTokens(run: Pick<Run, 'usage'>): number {
+  const u = run.usage;
+  return u ? u.input + u.cache_write + u.output : 0;
+}
+
+/** `118k`, `1.2M`, `950`. */
+export function kTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1000) return `${Math.round(n / 1000)}k`;
+  return String(n);
+}
 
 /** The owner's messages of a session (`run.input` activity, oldest first) as transcript blocks. */
 export function ownerBlocks(events: readonly Pick<ActivityEvent, 'id' | 'ts' | 'actor' | 'data'>[]): Block[] {

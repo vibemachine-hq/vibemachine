@@ -162,8 +162,8 @@ transcripts.finalize(musicRun.id);
 // Controller sessions (tasks 406, 418): the owner's message (`run.input`) and the controller's reply after it; Shop's
 // session is idle (resumes on the next message), the global controller's runs in the internal project.
 const internal = r.projects.create({ slug: 'global-controller', name: 'Global controller', internal: true });
-function controllerSession(project, status, text) {
-  const session = run(project, 'controller', status, 12, null, 6_000);
+function controllerSession(project, status, text, mode = 'controller') {
+  const session = run(project, mode, status, 12, null, 6_000);
   r.events.append({
     type: 'run.input',
     project_id: project.id,
@@ -182,6 +182,9 @@ function controllerSession(project, status, text) {
 }
 controllerSession(shop, 'idle', 'Plan the checkout milestone: what is missing before we can ship v1.4?');
 controllerSession(internal, 'running', 'I want a small app that tracks my daily habits, with reminders on the phone.');
+// Manual chats (task 80): one idle, one ended, in Shop.
+controllerSession(shop, 'idle', 'Why does the checkout page reload twice after paying with a saved card?', 'chat');
+controllerSession(shop, 'stopped', 'Rename the CLI flag --dry to --dry-run and keep the old one as an alias', 'chat');
 
 const opts = (...labels) => labels.map((label, i) => ({ key: String.fromCharCode(97 + i), label }));
 r.inbox.create({

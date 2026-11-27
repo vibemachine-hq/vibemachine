@@ -961,3 +961,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   allow `controller:global` (metadata only — the `secret` field names a vault secret, never its value); registering,
   changing, logging in and deleting accounts stay owner-only (like repo credentials, decision 58). No `accounts` group
   was added to `vibem_mcp.tools.global_controller` (decision 61); the session uses `vibem account ls`.
+- 2026-11-27 (task 80): **every manual chat works on its own `vibem/chat-<run id>` branch**, not only while a run is
+  active (SPEC §10 said "if a run is active"): a chat's work never mixes with a run's branch, and whether a run is
+  active can change during a long chat anyway. It merges into `merge_to` like a run when the chat ends; stopping an
+  idle chat merges what it pushed when it went idle. Chats are listed through `GET /runs?mode=chat` and messaged/ended
+  through the run endpoints instead of separate `/chats/:id/*` routes.
+- 2026-11-27 (task 78): **controller refresh writes the summary without a model call** (owner messages, last answers,
+  open items, recent decisions from the DB) and ends the session; the next message starts the fresh session (no
+  provider turn is spent on the refresh itself). The automatic refresh checks an idle session's approximate context
+  (`usage.input + cache_write + output`) against `controller.refresh_after_tokens` when the next message arrives.

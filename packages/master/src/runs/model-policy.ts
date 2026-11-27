@@ -78,6 +78,31 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
 }
 
 /** Replaces a model of another provider by that provider's `model_policy.providers` profile model (task 317). */
+/**
+ * Provider, model and effort of a manual chat (task 80) the owner set explicitly; what they left out comes from the
+ * dev profile (same provider) or `model_policy.providers.<provider>` (another provider). A model of another provider is
+ * replaced as in {@link chooseModel}.
+ */
+export function chatModel(
+  config: Pick<Config, 'modes' | 'model_policy'>,
+  want: { provider: Provider; model?: string | undefined; effort?: Effort | undefined },
+): ModelChoice {
+  const dev = config.modes.dev;
+  const base = want.provider === dev.provider ? dev : config.model_policy.providers[want.provider];
+  if (!base && !want.model) {
+    throw new Error(`no model configured for ${want.provider} (set model_policy.providers.${want.provider})`);
+  }
+  return fitModel(
+    {
+      provider: want.provider,
+      model: want.model ?? base!.model,
+      effort: want.effort ?? base?.effort ?? dev.effort,
+      reason: `chat: owner chose ${want.provider}${want.model ? ` ${want.model}` : ''}`,
+    },
+    config.model_policy,
+  );
+}
+
 function fitModel(c: ModelChoice, policy: Config['model_policy']): ModelChoice {
   const owner = modelProvider(c.model);
   if (!owner || owner === c.provider) return c;

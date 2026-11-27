@@ -375,6 +375,33 @@ export const runCommands: Command[] = [
     },
   },
   {
+    path: ['chat', 'new'],
+    options: {
+      project: projectOpt,
+      provider: { type: 'string', value: '<claude|codex>', description: 'provider (default: the dev profile)' },
+      model: { type: 'string', value: '<model>', description: 'model (default: the profile of the provider)' },
+      effort: { type: 'string', value: '<effort>', description: 'low, medium, high, …' },
+      node: { type: 'string', value: '<node>', description: 'run on this node' },
+    },
+    summary:
+      'start a manual chat in the project on its own vibem/chat-<id> branch, merged when it ends (task 80); then `vibem run say|log|stop <id>`, list with `vibem run ls --mode chat`',
+    args: [{ name: 'text', required: true }],
+    write: true,
+    async run(ctx) {
+      const text = ((await textArg(ctx, ctx.arg('text'))) ?? '').trim();
+      if (!text) throw new UsageError('empty message', ctx.command);
+      const body: Record<string, string> = { text };
+      for (const k of ['provider', 'model', 'effort', 'node']) {
+        const v = ctx.str(k);
+        if (v) body[k] = v;
+      }
+      const r = await ctx.call('startChat', { params: { id: ctx.project() }, body: body as never });
+      ctx.print(r, () => [
+        `${r.id} chat starting (${r.provider} ${r.model}) — vibem run log ${r.id} · vibem run say ${r.id} "…"`,
+      ]);
+    },
+  },
+  {
     path: ['controller', 'refresh'],
     options: { project: projectOpt, global: globalControllerOpt },
     summary:

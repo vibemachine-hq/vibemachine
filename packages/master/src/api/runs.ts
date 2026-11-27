@@ -155,6 +155,9 @@ export function registerRunRoutes(
     registerRoute(api, routes.sayProjectController, deps, ({ params, body, principal }) =>
       runs.controllerSay(loadProject(params.id), body.text, actorOf(principal)),
     );
+    registerRoute(api, routes.startChat, deps, ({ params, body, principal }) =>
+      runs.startChat(loadProject(params.id), body, actorOf(principal)),
+    );
     registerRoute(api, routes.refreshProjectController, deps, ({ params, principal }) =>
       runs.controllerRefresh(loadProject(params.id), actorOf(principal)),
     );

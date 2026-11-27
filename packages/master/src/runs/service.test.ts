@@ -152,6 +152,56 @@ describe('RunService.start', () => {
   });
 });
 
+describe('manual chats (task 80)', () => {
+  it('start a chat session with the first message; provider/model/effort as chosen, the rest from config', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    accounts.create({ provider: 'claude', name: 'c', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'o');
+    accounts.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' }, 'owner');
+    mdb.repos.accounts.update(accounts.load('codex-pi').id, { nodes: [pi.id] });
+    const plain = await svc.startChat(project, { text: 'Explain the build' }, 'owner');
+    expect(plain).toMatchObject({ mode: 'chat', provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' });
+    const input = mdb.repos.events.list({ type: 'run.input', run_id: plain.id });
+    expect(input.map((e) => (e.data as { text: string }).text)).toEqual(['Explain the build']);
+    // Another provider: its model_policy.providers profile unless a model is given.
+    const codex = await svc.startChat(project, { text: 'hi', provider: 'codex' }, 'owner');
+    expect(codex.provider).toBe('codex');
+    expect(codex.model).not.toMatch(/^claude/);
+    expect(codex.stamps.model_reason).toContain('chat: owner chose codex');
+    const pinned = await svc.startChat(project, { text: 'hi', model: 'claude-haiku-5-5', effort: 'low' }, 'owner');
+    expect(pinned).toMatchObject({ provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' });
+    // A model of the other provider is replaced, never handed to the CLI.
+    const fitted = await svc.startChat(project, { text: 'hi', provider: 'codex', model: 'claude-haiku-5-5' }, 'owner');
+    expect(fitted.model).not.toMatch(/^claude/);
+  });
+
+  it('stopping an idle session merges what it pushed before going idle', async () => {
+    const pi = node('pi');
+    const merged: string[] = [];
+    svc.setDispatcher({
+      start: () => Promise.resolve(),
+      stop: () => Promise.resolve(true),
+      mergeEnded: (run) => merged.push(`${run.id}:${run.status}`),
+    });
+    const mk = () =>
+      mdb.repos.runs.create({
+        project_id: project.id,
+        mode: 'chat',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        node_id: pi.id,
+      } as never) as Run;
+    const idle = mk();
+    mdb.repos.runs.update(idle.id, { status: 'idle' } as never);
+    await svc.stop(mdb.repos.runs.get(idle.id) as Run, 'owner');
+    expect(merged).toEqual([`${idle.id}:stopped`]);
+    const queued = mk();
+    await svc.stop(queued, 'owner');
+    expect(merged).toHaveLength(1);
+  });
+});
+
 describe('RunService.stop and list', () => {
   it('stops queued runs at once, asks the node for active ones, refuses ended runs', async () => {
     const pi = node('pi');

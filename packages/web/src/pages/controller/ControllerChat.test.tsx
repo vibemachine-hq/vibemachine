@@ -72,10 +72,10 @@ describe('controller chat (task 406)', () => {
     expect(render(run({ status: 'starting' }))).toMatch(/<button[^>]*type="submit"[^>]*disabled/);
     // Refresh (task 78) is offered for a running or idle session only, and only where the page can refresh.
     const refresh = () => Promise.reject(new Error('unused'));
-    expect(render(run({ status: 'idle' }), refresh)).toContain('aria-label="Refresh session"');
-    expect(render(run({ status: 'running' }), refresh)).toContain('aria-label="Refresh session"');
-    expect(render(run({ status: 'starting' }), refresh)).not.toContain('Refresh session');
-    expect(render(null, refresh)).not.toContain('Refresh session');
-    expect(idle).not.toContain('Refresh session');
+    expect(render(run({ status: 'idle' }), refresh)).toContain('aria-label="Fresh context"');
+    expect(render(run({ status: 'running' }), refresh)).toContain('aria-label="Fresh context"');
+    expect(render(run({ status: 'starting' }), refresh)).not.toContain('Fresh context');
+    expect(render(null, refresh)).not.toContain('Fresh context');
+    expect(idle).not.toContain('Fresh context');
   });
 });

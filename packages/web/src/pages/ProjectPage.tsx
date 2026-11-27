@@ -16,13 +16,14 @@ import { useDocumentTitle } from '../shell/Shell.js';
 import { BoardPage, useBoardTasks, useMilestones } from './board/BoardPage.js';
 import { MilestonesPage } from './milestones/MilestonesPage.js';
 import { RunPage } from './runs/RunPage.js';
+import { ChatsPage } from './chats/ChatsPage.js';
 import { ContainersPanel } from './containers/ContainersPanel.js';
 import { MemoryPage } from './memory/MemoryPage.js';
 import { ReposPage, reposKey } from './repos/ReposPage.js';
 import { RunsPage } from './runs/RunsPage.js';
-import { ProjectSettings } from './settings/ProjectSettings.js';
 import { WorkbenchPage } from './workbench/WorkbenchPage.js';
-import { ControllerChat } from './controller/ControllerChat.js';
+import { ControllerChat, refreshAfter } from './controller/ControllerChat.js';
+import { ProjectSettings, useProjectConfig } from './settings/ProjectSettings.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -84,7 +85,7 @@ export function useProjectStats(project: Project) {
 export function ProjectPage() {
   const { slug = '', '*': rest = '' } = useParams();
   const tab = PROJECT_TABS.find((t) => rest.split('/')[0] === t.path) ?? PROJECT_TABS[0];
-  const runId = tab.path === 'runs' ? rest.split('/')[1] : undefined;
+  const runId = tab.path === 'runs' || tab.path === 'chats' ? rest.split('/')[1] : undefined;
   const q = useQuery({
     queryKey: projectKey(slug),
     queryFn: () => api.ops.getProject({ params: { id: slug } }),
@@ -173,6 +174,8 @@ function ProjectView({
         <ContainersPanel project={project} />
       ) : tab.path === 'settings' ? (
         <ProjectSettings project={project} />
+      ) : tab.path === 'chats' ? (
+        <ChatsPage project={project} chatId={runId} />
       ) : tab.path === 'runs' ? (
         runId ? (
           <RunPage project={project} runId={runId} />
@@ -180,27 +183,7 @@ function ProjectView({
           <RunsPage project={project} />
         )
       ) : tab.path === 'controller' ? (
-        <ControllerChat
-          queryKey={['projects', project.id, 'controller']}
-          load={async () => (await api.ops.getProjectController({ params: { id: project.id } })) as Run}
-          send={async (text) =>
-            (await api.ops.sayProjectController({ params: { id: project.id }, body: { text } })) as Run
-          }
-          refresh={async () => (await api.ops.refreshProjectController({ params: { id: project.id } })) as Run}
-          scope={`controller:${project.slug}`}
-          projectId={project.id}
-          placeholder={`Message the controller of ${project.name} (Ctrl+Enter sends)`}
-          intro={
-            <>
-              <p className="font-[650] text-tx">Project controller</p>
-              <p className="mt-1">
-                It plans milestones and tasks, keeps the backlog healthy, answers inbox items with you and changes the
-                project&apos;s settings — ask it anything about {project.name}. From a terminal:{' '}
-                <code className="font-mono text-[12px] text-tx">{`vibem controller say "…" -p ${project.slug}`}</code>.
-              </p>
-            </>
-          }
-        />
+        <ProjectControllerChat project={project} />
       ) : (
         <EmptyState title={tab.label}>
           {tab.what} <span className="text-tx3">(coming in M5)</span>
@@ -398,5 +381,32 @@ function RunNowButton({
         </div>
       )}
     </div>
+  );
+}
+
+/** The project's pinned controller chat (tasks 76, 406) with its context limit (task 78). */
+function ProjectControllerChat({ project }: { project: Project }) {
+  const config = useProjectConfig(project.id);
+  return (
+    <ControllerChat
+      queryKey={['projects', project.id, 'controller']}
+      load={async () => (await api.ops.getProjectController({ params: { id: project.id } })) as Run}
+      send={async (text) => (await api.ops.sayProjectController({ params: { id: project.id }, body: { text } })) as Run}
+      refresh={async () => (await api.ops.refreshProjectController({ params: { id: project.id } })) as Run}
+      contextLimit={refreshAfter(config.data)}
+      scope={`controller:${project.slug}`}
+      projectId={project.id}
+      placeholder={`Message the controller of ${project.name} (Ctrl+Enter sends)`}
+      intro={
+        <>
+          <p className="font-[650] text-tx">Project controller</p>
+          <p className="mt-1">
+            It plans milestones and tasks, keeps the backlog healthy, answers inbox items with you and changes the
+            project&apos;s settings — ask it anything about {project.name}. From a terminal:{' '}
+            <code className="font-mono text-[12px] text-tx">{`vibem controller say "…" -p ${project.slug}`}</code>.
+          </p>
+        </>
+      }
+    />
   );
 }

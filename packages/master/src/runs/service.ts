@@ -3,7 +3,9 @@ import {
   VERSION,
   parseRunGroupBy,
   resolveConfig,
+  type ChatStart,
   type ConfigOverrides,
+  type Effort,
   type JsonObject,
   type Config,
   type Node,
@@ -26,7 +28,7 @@ import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
-import { chooseModel } from './model-policy.js';
+import { chatModel, chooseModel, type ModelChoice } from './model-policy.js';
 import { resourceRefusal, runResources } from './resources.js';
 import { groupRuns, stampHash } from './stamps.js';
 
@@ -54,6 +56,8 @@ export interface RunDispatcher {
   input?(run: Run, text: string): Promise<void>;
   /** Resumes an idle interactive session with a user message (task 360). */
   resume?(run: Run, text: string): Promise<void>;
+  /** Merges what an ended run pushed into `merge_to` (task 52), in the background; no-op without pushed branches. */
+  mergeEnded?(run: Run): void;
   /** Asks the node to stop the run's session; the node reports the exit. False = the node is not reachable. */
   stop(run: Run, reason: string, kill?: boolean): Promise<boolean>;
   /** Manual control on the run's node (task 184); the node's new control state. */
@@ -203,7 +207,12 @@ export class RunService {
        * An interactive controller/chat session (task 360) instead of a work run: dev config (model, resources,
        * network), no task, and the first user message after the assembled context.
        */
-      interactive?: { mode: 'controller' | 'chat'; message?: string };
+      interactive?: {
+        mode: 'controller' | 'chat';
+        message?: string;
+        /** A chat's provider/model/effort the owner chose (task 80); the model policy fills the rest. */
+        profile?: { provider: Provider; model?: string | undefined; effort?: Effort | undefined };
+      };
     } = {},
   ): Promise<Run> {
     const nodeCaps = opts.nodeCaps === true;
@@ -247,23 +256,34 @@ export class RunService {
     }
     const resources = runResources(config);
     // Provider/model/effort by the model policy (SPEC §17.23, task 175); a provider counts as usable when it places.
-    const profile = chooseModel({
-      mode,
-      config,
-      task: task ?? null,
-      budgetPct: this.opts.budgetPct?.(project, config) ?? null,
-      ...(this.opts.limitFallback
-        ? { fallbackAllowed: (provider: Provider) => this.opts.limitFallback!(project, provider) }
-        : {}),
-      usable: (provider) => {
-        try {
-          this.place(project, provider, body.node, resources, nodeCaps);
-          return true;
-        } catch {
-          return false;
-        }
-      },
-    });
+    const wanted = interactive?.profile;
+    let chosen: ModelChoice | null = null;
+    if (wanted) {
+      try {
+        chosen = chatModel(config, wanted);
+      } catch (err) {
+        throw new HttpError(400, 'validation_failed', err instanceof Error ? err.message : String(err));
+      }
+    }
+    const profile =
+      chosen ??
+      chooseModel({
+        mode,
+        config,
+        task: task ?? null,
+        budgetPct: this.opts.budgetPct?.(project, config) ?? null,
+        ...(this.opts.limitFallback
+          ? { fallbackAllowed: (provider: Provider) => this.opts.limitFallback!(project, provider) }
+          : {}),
+        usable: (provider) => {
+          try {
+            this.place(project, provider, body.node, resources, nodeCaps);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+      });
     const { node, account } = this.place(project, profile.provider, body.node, resources, nodeCaps);
     // "No sudo / system packages" in the prompt builder keeps the run's user non-root (task 309).
     const asRoot =
@@ -340,9 +360,12 @@ export class RunService {
   async stop(run: Run, actor: string, why?: string, kill = false): Promise<Run> {
     if (ENDED_RUN_STATUSES.has(run.status)) throw HttpError.conflict(`run ${run.id} already ended (${run.status})`);
     const reason = why ?? `${kill ? 'killed' : 'stopped'} by ${actor}`;
-    // An idle session has no container (task 360): it just ends.
+    // An idle session has no container (task 360): it just ends. What it pushed when it went idle is merged now
+    // (task 80: chat edits reach merge_to when the chat ends).
     if (run.status === 'queued' || run.status === 'idle' || !this.dispatcher) {
-      return this.end(run, 'stopped', reason, actor);
+      const ended = this.end(run, 'stopped', reason, actor);
+      if (run.status === 'idle') this.dispatcher?.mergeEnded?.(ended);
+      return ended;
     }
     const delivered = await this.dispatcher.stop(run, reason, kill).catch(() => false);
     if (!delivered) return this.end(run, 'stopped', `${reason} (node unreachable)`, actor);
@@ -509,6 +532,21 @@ export class RunService {
       });
     }
     return this.start(project, {}, actor, { interactive: { mode: 'controller', message: text } });
+  }
+
+  /**
+   * `POST /projects/:id/chats` (SPEC §10, task 80): a manual chat — an interactive `chat` session opened with its first
+   * message, on its own `vibem/chat-<id>` branch; what it commits is merged into `merge_to` when it ends (task 52).
+   */
+  startChat(project: Project, body: ChatStart, actor: string): Promise<Run> {
+    const profile = body.provider
+      ? { provider: body.provider, model: body.model, effort: body.effort }
+      : body.model || body.effort
+        ? { provider: this.config(project).modes.dev.provider, model: body.model, effort: body.effort }
+        : undefined;
+    return this.start(project, body.node ? { node: body.node } : {}, actor, {
+      interactive: { mode: 'chat', message: body.text, ...(profile ? { profile } : {}) },
+    });
   }
 
   /**

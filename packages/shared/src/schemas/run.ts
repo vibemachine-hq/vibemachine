@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { NonEmptyString, Provider, RUN_MODES, Timestamp, Ulid, WorkMode, Version } from './common.js';
 import { listQuery } from '../api/list.js';
+import { EFFORTS } from '../config/schema.js';
 import { named } from './registry.js';
 
 /** SPEC §4.6 */
@@ -200,6 +201,23 @@ export type RunSteerRequest = z.infer<typeof RunSteerRequest>;
 /** `POST /runs/:id/input` body (task 360): a user message to a controller/chat session (resumes an idle one). */
 export const RunInputRequest = named('RunInputRequest', z.object({ text: z.string().trim().min(1).max(20_000) }));
 export type RunInputRequest = z.infer<typeof RunInputRequest>;
+
+/**
+ * `POST /projects/:id/chats` (SPEC §10, task 80): a manual chat — a free interactive session in the project, opened
+ * with its first message. Without `provider`/`model`/`effort` the project's dev profile decides (model policy); a
+ * provider other than the dev profile's takes `model_policy.providers.<provider>` unless `model` is given.
+ */
+export const ChatStart = named(
+  'ChatStart',
+  z.object({
+    text: z.string().trim().min(1).max(20_000),
+    provider: Provider.optional(),
+    model: z.string().trim().min(1).max(200).optional(),
+    effort: z.enum(EFFORTS).optional(),
+    node: z.string().optional(),
+  }),
+);
+export type ChatStart = z.infer<typeof ChatStart>;
 
 /** Minutes without input after which an interactive session is let go (`idle`, resumable; task 360). */
 export const INTERACTIVE_IDLE_MINUTES = 30;

@@ -7,9 +7,10 @@ import { History, Info } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 import { NAV } from '../shell/nav.js';
 import { MORE_ROW, SignOutButton, ThemeButton } from '../shell/Shell.js';
-import type { Run } from '@vibem/shared';
+import { useQuery } from '@tanstack/react-query';
+import type { ConfigDocument, Run } from '@vibem/shared';
 import { api } from '../lib/api.js';
-import { ControllerChat } from './controller/ControllerChat.js';
+import { ControllerChat, refreshAfter } from './controller/ControllerChat.js';
 import { GlobalSettings } from './settings/GlobalSettings.js';
 
 function Empty({ title, children }: { title: string; children: ReactNode }) {
@@ -23,6 +24,11 @@ function Empty({ title, children }: { title: string; children: ReactNode }) {
 
 /** The global controller (tasks 77, 418): one chat across all projects, nodes and accounts. */
 export function ControllerPage() {
+  const config = useQuery({
+    queryKey: ['config', 'effective'],
+    queryFn: () => api.ops.getConfig({ query: { effective: true } as never }) as Promise<ConfigDocument>,
+    staleTime: 30_000,
+  });
   return (
     <div className="mx-auto flex max-w-[960px] flex-col gap-3">
       <ControllerChat
@@ -30,6 +36,7 @@ export function ControllerPage() {
         load={async () => (await api.ops.getGlobalController({})) as Run}
         send={async (text) => (await api.ops.sayGlobalController({ body: { text } })) as Run}
         refresh={async () => (await api.ops.refreshGlobalController({})) as Run}
+        contextLimit={refreshAfter(config.data)}
         scope="controller:global"
         placeholder="Describe a project to build, or ask about any project (Ctrl+Enter sends)"
         intro={
