@@ -155,6 +155,47 @@ describe('RunService.start', () => {
     expect(run).toMatchObject({ runtime: 'host', node_id: x86.id });
   });
 
+  it('placement (task 91): config require/prefer and task requirements; the explanation is on run.queued', async () => {
+    const pi = node('pi');
+    const x86 = mdb.repos.nodes.update(
+      mdb.repos.nodes.create({ name: 'x86', url: 'http://x86', arch: 'amd64' } as never).id,
+      { status: 'ready', labels: { speed: 'fast' } },
+    )!;
+    connected.add(pi.id);
+    connected.add(x86.id);
+    accounts.create({ provider: 'codex', name: 'codex-any', kind: 'subscription' }, 'owner');
+    mdb.repos.accounts.update(accounts.load('codex-any').id, { nodes: [pi.id, x86.id] });
+    mdb.repos.projects.update(project.id, {
+      config_overrides: {
+        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+        placement: { dev: { prefer: { speed: 'fast' } } },
+      },
+    } as never);
+    const p = mdb.repos.projects.get(project.id)!;
+    expect((await svc.start(p, {}, 'owner')).node_id).toBe(x86.id);
+    const ev = mdb.repos.events.list({ type: 'run.queued' }).at(-1)!;
+    expect((ev.data as { placement: string[] }).placement).toEqual([
+      'pi: eligible, score 0',
+      'x86: chosen, score 10 (prefer speed=fast +10)',
+    ]);
+    // A task that needs arm64 goes to the Pi whatever the preference says.
+    const task = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: 'Pi only',
+      requirements: { labels: { arch: 'arm64' } },
+    } as never);
+    expect((await svc.start(p, { task: task.key, mode: 'dev' }, 'owner')).node_id).toBe(pi.id);
+    // Nothing fits: every node says why.
+    const none = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: 'GPU',
+      requirements: { labels: { gpu: 'yes' } },
+    } as never);
+    await expect(svc.start(p, { task: none.key, mode: 'dev' }, 'owner')).rejects.toThrow(
+      'no node can take the run: pi: labels: needs gpu=yes; x86: labels: needs gpu=yes',
+    );
+  });
+
   it('hands the run to the dispatcher; a dispatch failure ends it failed', async () => {
     const pi = node('pi');
     connected.add(pi.id);

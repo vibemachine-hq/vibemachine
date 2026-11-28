@@ -31,6 +31,7 @@ import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
 import { chatModel, chooseModel, type ModelChoice } from './model-policy.js';
+import { explainPlacement, placeRun } from './placement.js';
 import { resourceRefusal, runResources } from './resources.js';
 import { groupRuns, stampHash } from './stamps.js';
 
@@ -270,6 +271,11 @@ export class RunService {
       );
     }
     const resources = runResources(config);
+    // Placement labels (SPEC §8, task 91): the mode's config plus the task's own requirements (they win per key).
+    const placementLabels = {
+      require: { ...config.placement[mode].require, ...(task?.requirements?.labels ?? {}) },
+      prefer: { ...config.placement[mode].prefer },
+    };
     // Runtime (SPEC §3.4, task 467): host runs cannot enforce egress rules, so only `full` network runs go there.
     const runtime = config.runtime[mode];
     if (runtime === 'host') {
@@ -306,14 +312,22 @@ export class RunService {
           : {}),
         usable: (provider) => {
           try {
-            this.place(project, provider, body.node, resources, nodeCaps, runtime);
+            this.place(project, provider, body.node, resources, nodeCaps, runtime, placementLabels);
             return true;
           } catch {
             return false;
           }
         },
       });
-    const { node, account } = this.place(project, profile.provider, body.node, resources, nodeCaps, runtime);
+    const { node, account, explain } = this.place(
+      project,
+      profile.provider,
+      body.node,
+      resources,
+      nodeCaps,
+      runtime,
+      placementLabels,
+    );
     // "No sudo / system packages" in the prompt builder keeps the run's user non-root (task 309).
     const asRoot =
       config.run_as[mode] === 'root' &&
@@ -353,7 +367,7 @@ export class RunService {
         summary:
           `${runMode} run queued on ${node.name} (${profile.provider} ${profile.model}` +
           `${account ? `, account ${account.name}` : ''}${asRoot ? ', as root' : ''}; ${choice.reason})`,
-        data: { run: created, mode_reason: choice.reason } as unknown as JsonObject,
+        data: { run: created, mode_reason: choice.reason, placement: explain } as unknown as JsonObject,
       });
       // The message that opens an interactive session, like later ones (task 406: the chat shows the owner's side).
       if (interactive?.message) {
@@ -756,7 +770,7 @@ export class RunService {
     });
   }
 
-  /** Node and account for a manual run; 409 with the reasons when nothing fits. */
+  /** Node and account for a run by the placement engine (SPEC §8, task 91); 409 with the reason per node. */
   private place(
     project: Project,
     provider: Provider,
@@ -764,46 +778,62 @@ export class RunService {
     resources: RunResources,
     nodeCaps = false,
     runtime: RunRuntime = 'docker',
-  ): { node: Node; account: ReturnType<AccountService['select']> } {
+    labels: { require: Record<string, string>; prefer: Record<string, string> } = { require: {}, prefer: {} },
+  ): { node: Node; account: ReturnType<AccountService['select']>; explain: string[] } {
     const { repos } = this.opts;
     const connected = new Set(
       (this.opts.connectedNodes?.() ?? repos.nodes.list().filter((n) => n.status === 'ready')).map((n) => n.id),
     );
-    let candidates: Node[];
+    let nodes: Node[];
     if (nodeRef) {
       const node = repos.nodes.get(nodeRef) ?? repos.nodes.getByName(nodeRef);
       if (!node) throw HttpError.notFound('node not found');
-      candidates = [node];
+      nodes = [node];
     } else {
-      candidates = repos.nodes.list().sort((a, b) => a.name.localeCompare(b.name));
+      nodes = repos.nodes.list().sort((a, b) => a.name.localeCompare(b.name));
     }
-    const refused: string[] = [];
     // Requests of the runs that hold resources on a node (SPEC §4.7.1).
-    const active = (nodeId: string) =>
-      (['queued', 'starting', 'running'] as const).flatMap((status) => repos.runs.list({ node_id: nodeId, status }));
-    for (const node of candidates) {
-      const misfit = (): string | null => resourceRefusal(node, resources, active(node.id));
-      let why: string | null;
-      if (node.status !== 'ready') refused.push(`${node.name}: ${node.status}`);
-      else if (!connected.has(node.id)) refused.push(`${node.name}: not connected`);
-      else if (!(node.last_heartbeat?.runtimes ?? ['docker']).includes(runtime))
-        refused.push(`${node.name}: no ${runtime} runtime`);
-      else if (!node.effective_resources.disk.accepting_runs) refused.push(`${node.name}: not accepting runs (disk)`);
-      else if (nodeCaps && active(node.id).filter((r) => WORK_RUN_MODES.has(r.mode)).length >= node.capacity.max_runs)
-        refused.push(`${node.name}: at its run limit (capacity.max_runs ${node.capacity.max_runs})`);
-      else if ((why = misfit()) !== null) refused.push(`${node.name}: ${why}`);
-      else if (!this.opts.accounts) return { node, account: undefined };
-      else {
-        const account = this.opts.accounts.select({ provider, projectId: project.id, nodeId: node.id });
-        if (account) return { node, account };
-        refused.push(`${node.name}: no usable ${provider} account`);
+    const activeCache = new Map<string, Run[]>();
+    const active = (nodeId: string) => {
+      let list = activeCache.get(nodeId);
+      if (!list) {
+        list = (['queued', 'starting', 'running'] as const).flatMap(
+          (status) => repos.runs.list({ node_id: nodeId, status }) as Run[],
+        );
+        activeCache.set(nodeId, list);
       }
-    }
+      return list;
+    };
+    // Locality: nodes that ran this project lately keep its mirrors and caches warm.
+    const recentNodes = new Set(
+      (repos.runs.list({ project_id: project.id } as never) as Run[])
+        .slice(0, 50)
+        .map((r) => r.node_id)
+        .filter((id): id is string => !!id),
+    );
+    const accounts = this.opts.accounts;
+    const result = placeRun({
+      nodes,
+      connected,
+      runtime,
+      require: labels.require,
+      prefer: labels.prefer,
+      active,
+      ...(nodeCaps ? { countsTowardLimit: (r: Run) => WORK_RUN_MODES.has(r.mode) } : {}),
+      resourceRefusal: (node, list) => resourceRefusal(node, resources, list),
+      ...(accounts
+        ? { account: (node: Node) => accounts.select({ provider, projectId: project.id, nodeId: node.id }) ?? null }
+        : {}),
+      recentNodes,
+      provider,
+    });
+    const explain = explainPlacement(result);
+    if (result.chosen) return { node: result.chosen.node, account: result.chosen.account, explain };
     throw new HttpError(
       409,
       'conflict',
-      refused.length ? `no node can take the run: ${refused.join('; ')}` : 'no nodes have joined this master',
-      { reason: 'no_placement', nodes: refused },
+      explain.length ? `no node can take the run: ${explain.join('; ')}` : 'no nodes have joined this master',
+      { reason: 'no_placement', nodes: explain },
     );
   }
 }

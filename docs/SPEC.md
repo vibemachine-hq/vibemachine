@@ -697,6 +697,15 @@ present + exposed + unlocked, provider CLI + an eligible account available, free
 (requests of running runs + this run's requests ≤ `allocatable` for cpus, memory, disk, pids and GPUs — §4.7.1),
 run limits ≤ the node's `limits_per_run_max`, host free disk above the floor, temperature < `max_temp_c`, not throttled. Score: `prefer` label matches, lower load, fewer runs, locality (workspace already
 cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of running containers.
+Implemented (task 91, `packages/master/src/runs/placement.ts`): the filters above except work windows and devices
+(tasks 94, 93), in that order with the first failing one as the node's reason; `require` = config
+`placement.<mode>.require` plus the task's `requirements.labels` (task wins per key), and `arch`/`name` match the
+node's own fields unless the owner set such a label; a `NoSchedule`/`NoExecute` taint `key[=value]` refuses runs that
+do not require that key (and value), `PreferNoSchedule` costs 5 points; free RAM, temperature and "throttled now"
+(Pi flags 0x4/0x8) only refuse with telemetry. Score: +10 per matching `prefer` label, +5 when the node ran the project
+in its last 50 runs, −3 per active run, −5 × load per core; ties by name. Every node's line (`x86: chosen, score 10
+(prefer speed=fast +10)` / `pi: labels: needs arch=amd64`) is in `409 no_placement` `nodes[]` and in the `run.queued`
+event's `data.placement`.
 
 ## 9. Accounts and limits
 - Account pool per provider with order. Selection: first `ok` account allowed for the project and logged in on the

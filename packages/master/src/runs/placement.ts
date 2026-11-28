@@ -1,0 +1,193 @@
+/**
+ * Placement engine (SPEC §8, task 91): filters the nodes a run may go to and scores the rest; every node gets a line
+ * explaining why it was refused or how it scored, so `409 no_placement` and the `run.queued` event can say why.
+ *
+ * Filters (in order, the first failing one is the reason): status `ready`, connected, the wanted runtime (task 467),
+ * `require` labels (config `placement.<mode>.require` + the task's `requirements.labels`; `arch` and `name` match the
+ * node's own fields when the owner set no such label), taints (`key=value:NoSchedule` / `NoExecute` refuse unless the
+ * run requires exactly `key=value`; `PreferNoSchedule` only lowers the score), disk accepting runs, the run limit
+ * (`capacity.max_runs`), free RAM ≥ `capacity.min_free_ram_mb`, temperature < `capacity.max_temp_c`, not throttled
+ * now, resource fit (§4.7.1), a usable account. Unknown telemetry (no heartbeat yet) does not refuse.
+ *
+ * Score (higher wins, ties by name): +10 per matching `prefer` label, +5 locality (the node ran this project recently,
+ * so its mirrors and caches are warm), −3 per active run, −5 × load per core, −5 for a `PreferNoSchedule` taint.
+ * Work windows and the thermal policy for running containers are task 94.
+ */
+import type { Node, Run } from '@vibem/shared';
+
+export interface PlacementCandidate {
+  node: Node;
+  /** Null when the node may take the run. */
+  refused: string | null;
+  score: number;
+  /** Score parts (`prefer gpu=yes +10`, `2 runs −6`, …). */
+  why: string[];
+}
+
+export interface PlacementInput<A> {
+  nodes: readonly Node[];
+  connected: ReadonlySet<string>;
+  runtime: 'docker' | 'host';
+  require: Readonly<Record<string, string>>;
+  prefer: Readonly<Record<string, string>>;
+  /** Active (queued/starting/running) runs per node. */
+  active: (nodeId: string) => readonly Run[];
+  /** Counts toward `capacity.max_runs` (work runs only); absent = no run limit check. */
+  countsTowardLimit?: (run: Run) => boolean;
+  /** Resource fit (§4.7.1): null when the run fits. */
+  resourceRefusal: (node: Node, active: readonly Run[]) => string | null;
+  /** The account the run would use on the node; null = none usable. `undefined` = accounts are not checked. */
+  account?: (node: Node) => A | null;
+  /** Nodes that ran this project recently (locality). */
+  recentNodes?: ReadonlySet<string>;
+  /** Named in the account refusal (`no usable claude account`). */
+  provider?: string;
+}
+
+export interface PlacementResult<A> {
+  chosen: { node: Node; account: A | undefined } | null;
+  candidates: PlacementCandidate[];
+}
+
+/** `key=value:Effect` (value optional). */
+export function parseTaint(t: string): { key: string; value: string | null; effect: string } | null {
+  const m = /^([^=:\s]+)(?:=([^:\s]*))?:(NoSchedule|PreferNoSchedule|NoExecute)$/.exec(t.trim());
+  return m ? { key: m[1]!, value: m[2] ?? null, effect: m[3]! } : null;
+}
+
+/** The node's labels plus `arch` and `name` from its own fields (owner labels win). */
+export function nodeLabels(node: Pick<Node, 'labels' | 'arch' | 'name'>): Record<string, string> {
+  return { arch: node.arch, name: node.name, ...node.labels };
+}
+
+/** Raspberry Pi `get_throttled` style flags: bit 2 = throttled now, bit 3 = soft temperature limit active. */
+export function throttledNow(throttling: string | null | undefined): boolean {
+  if (!throttling) return false;
+  const v = Number.parseInt(throttling, 16);
+  return Number.isFinite(v) && (v & 0xc) !== 0;
+}
+
+export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
+  const candidates: PlacementCandidate[] = [];
+  const accounts = new Map<string, A | null>();
+  for (const node of input.nodes) {
+    const why: string[] = [];
+    const refuse = (reason: string) => candidates.push({ node, refused: reason, score: 0, why });
+    const hb = node.last_heartbeat;
+    const labels = nodeLabels(node);
+    const active = input.active(node.id);
+    if (node.status !== 'ready') {
+      refuse(node.status);
+      continue;
+    }
+    if (!input.connected.has(node.id)) {
+      refuse('not connected');
+      continue;
+    }
+    if (!(hb?.runtimes ?? ['docker']).includes(input.runtime)) {
+      refuse(`no ${input.runtime} runtime`);
+      continue;
+    }
+    const missing = Object.entries(input.require).filter(([k, v]) => labels[k] !== v);
+    if (missing.length) {
+      refuse(`labels: needs ${missing.map(([k, v]) => `${k}=${v}`).join(', ')}`);
+      continue;
+    }
+    const taints = node.taints.map(parseTaint).filter((t) => t !== null);
+    // A run tolerates a taint by requiring its key (and value): only runs that ask for such a node go there.
+    const untolerated = taints.filter(
+      (t) =>
+        t.effect !== 'PreferNoSchedule' &&
+        !(t.key in input.require && (t.value === null || input.require[t.key] === t.value)),
+    );
+    if (untolerated.length) {
+      refuse(
+        `tainted ${untolerated.map((t) => `${t.key}${t.value !== null ? `=${t.value}` : ''}:${t.effect}`).join(', ')}`,
+      );
+      continue;
+    }
+    if (!node.effective_resources.disk.accepting_runs) {
+      refuse('not accepting runs (disk)');
+      continue;
+    }
+    if (input.countsTowardLimit) {
+      const busy = active.filter(input.countsTowardLimit).length;
+      if (busy >= node.capacity.max_runs) {
+        refuse(`at its run limit (capacity.max_runs ${node.capacity.max_runs})`);
+        continue;
+      }
+    }
+    if (hb?.ram && hb.ram.free_mb < node.capacity.min_free_ram_mb) {
+      refuse(`free RAM ${Math.round(hb.ram.free_mb)} MB < ${node.capacity.min_free_ram_mb} MB`);
+      continue;
+    }
+    if (typeof hb?.temperature === 'number' && hb.temperature >= node.capacity.max_temp_c) {
+      refuse(`too hot (${Math.round(hb.temperature)} °C ≥ ${node.capacity.max_temp_c} °C)`);
+      continue;
+    }
+    if (throttledNow(hb?.throttling)) {
+      refuse(`throttled (${hb!.throttling})`);
+      continue;
+    }
+    const fit = input.resourceRefusal(node, active);
+    if (fit !== null) {
+      refuse(fit);
+      continue;
+    }
+    if (input.account) {
+      const account = input.account(node);
+      accounts.set(node.id, account);
+      if (account === null) {
+        refuse(`no usable ${input.provider ? `${input.provider} ` : ''}account`);
+        continue;
+      }
+    }
+    // Score.
+    let score = 0;
+    for (const [k, v] of Object.entries(input.prefer)) {
+      if (labels[k] === v) {
+        score += 10;
+        why.push(`prefer ${k}=${v} +10`);
+      }
+    }
+    if (input.recentNodes?.has(node.id)) {
+      score += 5;
+      why.push('ran this project recently +5');
+    }
+    if (active.length) {
+      score -= 3 * active.length;
+      why.push(`${active.length} active run(s) −${3 * active.length}`);
+    }
+    const cores = hb?.cpus ?? node.effective_resources.totals.cpus ?? 0;
+    const load = hb?.load?.[0];
+    if (typeof load === 'number' && cores > 0) {
+      const penalty = Math.round(((5 * load) / cores) * 10) / 10;
+      if (penalty > 0) {
+        score -= penalty;
+        why.push(`load ${load.toFixed(2)}/${cores} cores −${penalty}`);
+      }
+    }
+    if (taints.some((t) => t.effect === 'PreferNoSchedule')) {
+      score -= 5;
+      why.push('PreferNoSchedule taint −5');
+    }
+    candidates.push({ node, refused: null, score: Math.round(score * 10) / 10, why });
+  }
+  const ok = candidates
+    .filter((c) => c.refused === null)
+    .sort((a, b) => b.score - a.score || a.node.name.localeCompare(b.node.name));
+  const best = ok[0];
+  return {
+    chosen: best ? { node: best.node, account: accounts.get(best.node.id) ?? undefined } : null,
+    candidates,
+  };
+}
+
+/** One line per node: `pi: chosen, score 7 (prefer speed=fast +10, 1 active run(s) −3)` / `x86: refused — too hot`. */
+export function explainPlacement(result: PlacementResult<unknown>): string[] {
+  return result.candidates.map((c) => {
+    if (c.refused !== null) return `${c.node.name}: ${c.refused}`;
+    const tag = result.chosen?.node.id === c.node.id ? 'chosen' : 'eligible';
+    return `${c.node.name}: ${tag}, score ${c.score}${c.why.length ? ` (${c.why.join(', ')})` : ''}`;
+  });
+}
