@@ -223,9 +223,15 @@ function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
         <thead className="text-[12px] text-tx3">
           <tr className="border-b border-bd">
             <th className="px-4 py-2 font-normal">Event</th>
-            <th className="w-[84px] px-2 py-2 text-center font-normal max-md:w-[52px] max-md:px-0.5 max-md:text-[11px]">Web push</th>
-            <th className="w-[84px] px-2 py-2 text-center font-normal max-md:w-[52px] max-md:px-0.5 max-md:text-[11px]">Telegram</th>
-            <th className="w-[84px] px-2 py-2 text-center font-normal max-md:w-[52px] max-md:px-0.5 max-md:text-[11px]">ntfy</th>
+            <th className="w-[84px] px-2 py-2 text-center font-normal max-md:w-[52px] max-md:px-0.5 max-md:text-[11px]">
+              Web push
+            </th>
+            <th className="w-[84px] px-2 py-2 text-center font-normal max-md:w-[52px] max-md:px-0.5 max-md:text-[11px]">
+              Telegram
+            </th>
+            <th className="w-[84px] px-2 py-2 text-center font-normal max-md:w-[52px] max-md:px-0.5 max-md:text-[11px]">
+              ntfy
+            </th>
           </tr>
         </thead>
         <tbody className="divide-y divide-bd">
