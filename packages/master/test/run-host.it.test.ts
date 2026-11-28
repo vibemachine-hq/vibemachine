@@ -1,4 +1,4 @@
-// M7 host runtime acceptance (task 140): a dev run through a real master and its in-process node, executed in a
+// M7 host runtime acceptance (task 140): a dev run through a real master and a joined `vibem-node`, executed in a
 // systemd transient unit on this host instead of a container.
 //   VIBEM_IT_HOST=1 pnpm vitest run packages/master/test/run-host.it.test.ts   (needs `sudo -n` or root, systemd)
 // A separately joined `vibem-node` (the master's in-process node does not advertise runtimes, task 472); not root, so
