@@ -155,7 +155,7 @@ describe('provisioning pages', () => {
     expect(html).toContain('RTX 4070');
     expect(html).toContain('10.0.1.50/24');
     // Steps only get their own approval button once the plan is approved.
-    expect(html).not.toContain('Approve this step');
+    expect(html).not.toContain('Approve this step…');
   });
 
   it('executing: a pending dangerous step has its own approval; errors offer to restart the agent', () => {
@@ -173,7 +173,7 @@ describe('provisioning pages', () => {
       },
     });
     const html = render('/nodes/provisions/01PROV', (c) => c.setQueryData(PROVISION_KEYS.detail('01PROV'), s));
-    expect(html).toContain('Approve this step');
+    expect(html).toContain('Approve this step…');
     expect(html).toContain('approved by owner');
     expect(html).toContain('docker 26');
     expect(html).toContain('Start the agent');

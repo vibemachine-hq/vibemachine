@@ -146,9 +146,10 @@ export function ProvisionsCard() {
           const active = s && !ENDED.has(s.status);
           return (
             <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-[13px]">
-              <div className="min-w-0 flex-1">
+              {/* At least ~14rem for the name: on a phone the session link and button wrap below it (task 516). */}
+              <div className="min-w-[min(100%,14rem)] flex-1">
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="truncate font-[600]">{p.name}</span>
+                  <span className="min-w-0 truncate font-[600]">{p.name}</span>
                   <Pill tone={p.status === 'connected' ? 'green' : 'red'}>
                     {p.status === 'connected' ? 'online' : 'offline'}
                   </Pill>
@@ -332,9 +333,13 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
   const invalidate = useInvalidate();
   const [approving, setApproving] = useState(false);
   const [rejecting, setRejecting] = useState(false);
+  const [confirmStep, setConfirmStep] = useState<ProvisionStep | null>(null);
   const approveStep = useMutation({
     mutationFn: (stepId: string) => api.ops.approveProvision({ params: { id: s.id }, body: { steps: [stepId] } }),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      invalidate();
+      setConfirmStep(null);
+    },
   });
   if (!s.plan) {
     return (
@@ -421,17 +426,52 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
                 <Button
                   kind="danger"
                   disabled={approveStep.isPending}
-                  onClick={() => approveStep.mutate(step.id)}
+                  onClick={() => {
+                    approveStep.reset();
+                    setConfirmStep(step);
+                  }}
                   label={`Approve step ${step.id}`}
                 >
-                  Approve this step
+                  Approve this step…
                 </Button>
               </div>
             ) : null}
           </li>
         ))}
       </ol>
-      {approveStep.error ? <Note tone="red">{errorMessage(approveStep.error)}</Note> : null}
+      {confirmStep ? (
+        <Dialog
+          title={`Approve step ${confirmStep.id}`}
+          onClose={() => setConfirmStep(null)}
+          actions={
+            <>
+              <Button onClick={() => setConfirmStep(null)}>Back</Button>
+              <Button kind="danger" disabled={approveStep.isPending} onClick={() => approveStep.mutate(confirmStep.id)}>
+                Approve step
+              </Button>
+            </>
+          }
+        >
+          <p className="break-words text-[13px] font-[600]">{confirmStep.title}</p>
+          <p className="mt-2 flex items-start gap-2 text-[13px] text-tx2">
+            <ShieldAlert size={16} className="mt-0.5 shrink-0 text-red" aria-hidden />
+            <span>
+              This step touches{' '}
+              <span className="text-red">{confirmStep.danger.map((d) => DANGER_LABEL[d]).join(', ')}</span>. The agent
+              runs its commands as soon as you approve it.
+            </span>
+          </p>
+          <dl className="mt-2 grid grid-cols-[64px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
+            <dt className="text-tx3">Changes</dt>
+            <dd className="min-w-0 whitespace-pre-wrap break-words text-tx2">{confirmStep.changes}</dd>
+            <dt className="text-tx3">Rollback</dt>
+            <dd className="min-w-0 whitespace-pre-wrap break-words font-mono text-tx2">
+              {confirmStep.rollback || 'none given'}
+            </dd>
+          </dl>
+          {approveStep.error ? <Note tone="red">{errorMessage(approveStep.error)}</Note> : null}
+        </Dialog>
+      ) : null}
       {approving ? <ApproveDialog session={s} onClose={() => setApproving(false)} /> : null}
       {rejecting ? <RejectDialog session={s} onClose={() => setRejecting(false)} /> : null}
     </Card>

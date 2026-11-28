@@ -718,6 +718,9 @@ test('screen provisioning: machines being added and a plan waiting for approval 
   const card = page.locator('section', { hasText: 'Machines being added' });
   await expect(card).toBeVisible();
   await expect(card.getByText('gpu box', { exact: true })).toBeVisible();
+  // The whole name shows on the phone too (task 516: it was cut to "g…").
+  const name = card.getByText('gpu box', { exact: true });
+  expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await check(page, w, info, 'nodes-provisioning');
   const sessions = await api<{ items: { id: string; probe_name: string }[] }>(page, '/provisions');
   const gpu = sessions.items.find((s) => s.probe_name === 'gpu box')!;
@@ -749,7 +752,16 @@ test('provisioning: approve the plan, then the dangerous step on its own (task 5
   const approveStep = page.getByRole('button', { name: 'Approve step s3' });
   await expect(approveStep).toBeVisible();
   await check(page, w, info, 'provision-executing');
+  // A dangerous step gets a second look (task 516): Back leaves it pending, the dialog's button approves it.
   await approveStep.click();
+  const stepDialog = page.getByRole('dialog');
+  await expect(stepDialog.getByText('Rollback')).toBeVisible();
+  await check(page, w, info, 'provision-step-dialog');
+  await stepDialog.getByRole('button', { name: 'Back' }).click();
+  await expect(stepDialog).toHaveCount(0);
+  await expect(approveStep).toBeVisible();
+  await approveStep.click();
+  await stepDialog.getByRole('button', { name: 'Approve step', exact: true }).click();
   await expect(approveStep).toHaveCount(0, { timeout: 5000 });
   const detail = await api<{ status: string; plan: { steps: { id: string; status: string }[] } }>(
     page,
