@@ -1,4 +1,5 @@
 // Real Docker check of the run runtime (task 36): VIBEM_IT_DOCKER=1 pnpm vitest run packages/node/test/runtime.it.test.ts
+import { existsSync, statSync } from 'node:fs';
 // Uses alpine:latest (must exist locally); every container is memory-capped, labelled and removed.
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -400,6 +401,25 @@ describe.skipIf(!enabled)('live run usage from Docker stats (task 277)', () => {
     expect(inspect.HostConfig.Devices).toEqual([{ PathOnHost: dev, PathInContainer: dev, CgroupPermissions: 'r' }]);
     const [out] = await Promise.all([collect(ro), ro.wait()]);
     expect(out).toContain('present');
-    expect(out.join('\n')).toMatch(/Operation not permitted[\s\S]*refused/);
+    // stdout and stderr arrive interleaved in either order (test session 57).
+    expect(out).toContain('refused');
+    expect(out.join('\n')).toMatch(/Operation not permitted/);
+  });
+
+  // Test session 57: the run user (non-root, the default) gets the device's host group (task 519), so it can open a
+  // passed device at its protect level — /dev/kvm (root:kvm 0660 on the Pi) read-only: open for read works, write not.
+  it('host devices (task 519): a non-root run opens a read-only device for reading, not for writing', async () => {
+    const dev = '/dev/kvm';
+    if (!existsSync(dev)) return;
+    const script =
+      `id -G; (exec 3<${dev}) 2>/dev/null && echo read-ok || echo read-denied; ` +
+      `(exec 3>${dev}) 2>/dev/null && echo write-ok || echo write-denied`;
+    const h = await rt.start(base('DV2', ['sh', '-c', script], { devices: [{ path: dev, readonly: true }] }));
+    const inspect = JSON.parse(execFileSync('docker', ['inspect', h.id], { encoding: 'utf8' }))[0];
+    const gid = statSync(dev).gid;
+    expect(inspect.HostConfig.GroupAdd).toEqual([String(gid)]);
+    const [out] = await Promise.all([collect(h), h.wait()]);
+    expect(out[0]!.split(' ')).toContain(String(gid));
+    expect(out.slice(1)).toEqual(['read-ok', 'write-denied']);
   });
 });
