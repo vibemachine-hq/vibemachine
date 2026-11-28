@@ -85,6 +85,13 @@ describe.skipIf(!enabled || !existsSync(COMPOSE_PLUGIN))('docker-in-run through 
       '-d',
       '--name',
       RUN,
+      // Labelled like a real run container (tasks 506/507): it carries the run label but is not the run's to touch.
+      '--label',
+      'vibem.managed=true',
+      '--label',
+      `vibem.run=${RUN_ID}`,
+      '--label',
+      'vibem.kind=run',
       '--memory',
       '512m',
       '--network',
@@ -171,12 +178,33 @@ describe.skipIf(!enabled || !existsSync(COMPOSE_PLUGIN))('docker-in-run through 
         expect(r.code, cmd).not.toBe(0);
         expect(r.out, cmd).toMatch(why);
       }
-      // exec into its own container works (hijacked stream through the proxy).
+      // exec into its own container works (hijacked stream through the proxy), also as root (task 506: the stack is
+      // the run's; run_as only binds the run container).
       reach = await inRun('docker exec stack-web-1 node -e "console.log(\'inside\')"');
       expect(reach.out).toContain('inside');
+      reach = await inRun('docker exec -u 0 stack-web-1 id -u');
+      expect(reach.out.trim()).toBe('0');
+      // The run container itself does not exist for the run (task 506): no root exec, no inspect (its env), no stop.
+      for (const cmd of [`docker exec -u 0 ${RUN} id -u`, `docker inspect ${RUN}`, `docker stop ${RUN}`]) {
+        const r = await inRun(`${cmd} 2>&1`);
+        expect(r.code, cmd).not.toBe(0);
+        expect(r.out, cmd).toMatch(/No such (container|object)|not allowed for runs/i);
+      }
+      // The memory budget counts only the stack (task 507): the run container's 512 MB are not part of it, so a
+      // sibling without -m gets what web (128 MB) left of the 512 MB budget.
+      const made = await inRun(`docker create --name stack-extra ${IMAGE} true 2>&1`);
+      expect(made.code, made.out).toBe(0);
+      expect(docker('inspect', '-f', '{{.HostConfig.Memory}}', 'stack-extra')).toBe(String(384 * 1024 * 1024));
+      const full = await inRun(`docker create ${IMAGE} true 2>&1`);
+      expect(full.code).not.toBe(0);
+      expect(full.out).toMatch(/used up|above what is left/);
       const removed = await proxy.cleanup();
-      expect(removed).toMatchObject({ containers: 1, networks: 1, volumes: 1, errors: [] });
-      expect(docker('ps', '-aq', '--filter', `label=vibem.run=${RUN_ID}`)).toBe('');
+      expect(removed).toMatchObject({ containers: 2, networks: 1, volumes: 1, errors: [] });
+      expect(
+        docker('ps', '-aq', '--filter', `label=vibem.run=${RUN_ID}`, '--filter', 'label=vibem.kind=test_stack'),
+      ).toBe('');
+      // cleanup() never removes the run container itself.
+      expect(docker('inspect', '-f', '{{.State.Running}}', RUN)).toBe('true');
       expect(docker('volume', 'ls', '-q', '--filter', `label=vibem.run=${RUN_ID}`)).toBe('');
     },
   );

@@ -7,6 +7,7 @@ import {
   rewriteContainerCreate,
   rewriteNetworkCreate,
   rewriteVolumeCreate,
+  isOwned,
   scopedFilters,
   type ProxyRun,
 } from './proxy-policy.js';
@@ -65,14 +66,24 @@ describe('docker-in-run endpoints (task 97)', () => {
   });
 
   it('scopes listings to the run label, keeping the caller’s filters', () => {
-    expect(JSON.parse(scopedFilters(null, RUN.runId))).toEqual({ label: [`vibem.run=${RUN.runId}`] });
+    expect(JSON.parse(scopedFilters(null, RUN.runId))).toEqual({
+      label: [`vibem.run=${RUN.runId}`, 'vibem.kind=test_stack'],
+    });
     expect(
       JSON.parse(scopedFilters('{"label":{"com.docker.compose.project=s":true},"status":["running"]}', 'r')),
     ).toEqual({
-      label: ['com.docker.compose.project=s', 'vibem.run=r'],
+      label: ['com.docker.compose.project=s', 'vibem.run=r', 'vibem.kind=test_stack'],
       status: ['running'],
     });
     expect(() => scopedFilters('{bad', 'r')).toThrow(/invalid filters/);
+  });
+
+  it('owns only the stack it created: not the run container, its browsers or terminals (tasks 506/507)', () => {
+    expect(isOwned({ 'vibem.run': 'r', 'vibem.kind': 'test_stack' }, 'r')).toBe(true);
+    expect(isOwned({ 'vibem.run': 'r', 'vibem.kind': 'run' }, 'r')).toBe(false);
+    expect(isOwned({ 'vibem.run': 'r', 'vibem.kind': 'browser' }, 'r')).toBe(false);
+    expect(isOwned({ 'vibem.run': 'r' }, 'r')).toBe(false);
+    expect(isOwned({ 'vibem.run': 'other', 'vibem.kind': 'test_stack' }, 'r')).toBe(false);
   });
 });
 

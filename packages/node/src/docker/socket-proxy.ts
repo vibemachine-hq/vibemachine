@@ -12,9 +12,10 @@ import { connect, type Socket } from 'node:net';
 import { chmod, mkdir, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Duplex } from 'node:stream';
-import { VIBEM_LABELS } from '@vibem/shared';
 import {
   classify,
+  isOwned,
+  ownedLabelFilter,
   ProxyDenied,
   rewriteBuildQuery,
   rewriteContainerCreate,
@@ -94,7 +95,7 @@ export class RunDockerProxy {
 
   /** Removes everything the run created through the proxy (run end). Never throws. */
   async cleanup(): Promise<{ containers: number; networks: number; volumes: number; errors: string[] }> {
-    const label = encodeURIComponent(JSON.stringify({ label: [`${VIBEM_LABELS.run}=${this.opts.run.runId}`] }));
+    const label = encodeURIComponent(JSON.stringify({ label: ownedLabelFilter(this.opts.run.runId) }));
     const out = { containers: 0, networks: 0, volumes: 0, errors: [] as string[] };
     const tryDo = async (what: string, fn: () => Promise<DaemonReply>) => {
       const r = await fn().catch((err: Error) => ({ status: 599, body: { message: err.message } }));
@@ -169,8 +170,9 @@ export class RunDockerProxy {
     return b?.Config?.Labels ?? b?.Labels ?? {};
   }
 
+  /** Created by this run through the proxy — not the run container itself, nor its browsers/terminals (task 506). */
   private mine(labels: Record<string, string>): boolean {
-    return labels[VIBEM_LABELS.run] === this.opts.run.runId;
+    return isOwned(labels, this.opts.run.runId);
   }
 
   /** The run's container (by id or name), else "no such container" — foreign containers do not exist for the run. */
@@ -346,8 +348,9 @@ export class RunDockerProxy {
     path: string,
   ): Promise<void> {
     const run = this.opts.run;
-    const label = encodeURIComponent(JSON.stringify({ label: [`${VIBEM_LABELS.run}=${run.runId}`] }));
-    // Memory already given to the run's containers (stopped ones keep theirs: they can be started again).
+    const label = encodeURIComponent(JSON.stringify({ label: ownedLabelFilter(run.runId) }));
+    // Memory already given to the run's stack containers (stopped ones keep theirs: they can be started again). The run
+    // container itself is not part of the budget (task 507).
     const mine = await this.daemon('GET', `/containers/json?all=1&filters=${label}`);
     let used = 0;
     for (const c of (mine.body as { Id: string }[] | null) ?? []) {

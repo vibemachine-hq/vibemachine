@@ -885,7 +885,9 @@ event's `data.placement`.
   other than `no-new-privileges`. Siblings default to the run's network (internal under restricted egress; networks the
   run creates are forced internal then), the run container joins every network the run creates (services by name),
   published ports bind to `127.0.0.1` only, and all siblings together get at most `docker_in_run.mem_limit_mb`
-  (unspecified memory = what is left). Foreign objects answer "not found". Everything the run created is removed when
+  (unspecified memory = what is left). "The run's own" means labelled with its run **and** `vibem.kind=test_stack`:
+  the run container itself (and its browsers/terminals) is foreign to the proxy — no exec (as root), inspect, stop —
+  and does not count against the budget (tasks 506/507). Foreign objects answer "not found". Everything the run created is removed when
   its container exits. Image pulls are done by the node's daemon (not subject to the run's egress allowlist).
 - The master container may be privileged / have the docker socket (it is also a node); this is documented as the
   trust boundary.

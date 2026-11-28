@@ -43,6 +43,20 @@ export function runLabels(run: ProxyRun): Record<string, string> {
   };
 }
 
+/**
+ * The label filter of the objects a run owns through its proxy: its run label **and** `kind=test_stack` — the run
+ * container itself, its browsers and terminals carry the run label too but are never the run's to touch (tasks
+ * 506/507: exec as root into its own container, its memory counted against the stack budget).
+ */
+export function ownedLabelFilter(runId: string): string[] {
+  return [`${VIBEM_LABELS.run}=${runId}`, `${VIBEM_LABELS.kind}=test_stack`];
+}
+
+/** Whether labels mark an object the run created through its proxy (see `ownedLabelFilter`). */
+export function isOwned(labels: Record<string, string>, runId: string): boolean {
+  return labels[VIBEM_LABELS.run] === runId && labels[VIBEM_LABELS.kind] === 'test_stack';
+}
+
 /** Labels of a create body with the run's injected; a different value for a `vibem.*` label is refused (task 181). */
 export function withRunLabels(given: unknown, run: ProxyRun): Record<string, string> {
   const labels: Record<string, string> = {};
@@ -165,7 +179,7 @@ export function scopedFilters(raw: string | null, runId: string): string {
     : label && typeof label === 'object'
       ? Object.keys(label as Record<string, unknown>)
       : [];
-  return JSON.stringify({ ...filters, label: [...list, `${VIBEM_LABELS.run}=${runId}`] });
+  return JSON.stringify({ ...filters, label: [...list, ...ownedLabelFilter(runId)] });
 }
 
 /** Safe values of namespace modes (anything else joins the host's or another container's namespace). */
