@@ -12,6 +12,7 @@ import {
   nodeDiskUsage,
   nodeRunStats,
   nodeHello,
+  closeTerminals,
   TranscriptSpool,
   type AgentState,
   type ConformanceRunner,
@@ -149,6 +150,8 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     agent,
     stop: async () => {
       agent.stop();
+      // Workspace terminals commit and push what was left before the node goes (task 498).
+      await closeTerminals(caps.terminals, (msg) => opts.log?.(`local node: ${msg}`));
       await caps.runs.drain();
     },
   };

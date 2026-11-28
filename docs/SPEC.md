@@ -1071,11 +1071,18 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   under the credit window; input and resize back). The node keeps the last 256 KiB per terminal and ends one after
   `idle_minutes` (default 60) without a client; a run's terminal takes input only while the run is taken over.
   Workspace terminals (task 481): a fresh checkout on `vibem/term-<id>` in a run-image container (`vibem.kind=terminal`,
-  1024 MB default, reaped when the node process restarts). When the terminal ends (closed, shell exited, idle) the
+  1024 MB default). When the terminal ends (closed, shell exited, idle, node stop) the
   node commits what was left uncommitted as `WIP from terminal <id> <n>` (inside the container, hooks off; decision 66,
   task 495), pushes the branch, and with `terminal.merge: auto` (default) the master merges it into `merge_to` like an
   ended chat (conflicts → merge task); `manual` leaves the pushed branch to the owner. A terminal that ended on its own
-  is reported with the node's next `terminal.list` (`ended`). An optional provider account (task 496) makes
+  is reported with the node's next `terminal.list` (`ended`, with its `project_id`; the master lists every 30 s and kept
+  in `<node-data>/terminals/ended.json` until reported, so a restarted node or master still audits and merges it).
+  **Nothing is lost on a restart (task 498):** a node stop closes its terminals like above (≤ 20 s, the rest is
+  salvaged); a node that died leaves `<node-data>/terminals/<id>.json` (spec + checkout, no secrets), and the next node
+  process commits the leftovers in a fresh network-less run-image container on the kept checkout, asks the master for
+  the terminal's git credentials (`secrets.request`; a master that restarted re-issues the terminal's tokens when the
+  audit log shows it opened on that node and not closed) and pushes, retrying while the master is unreachable.
+  An optional provider account (task 496) makes
   `claude`/`codex` usable by hand: a node login is locked for the terminal like for a run (one session per account,
   §17.30; 409 `account_busy` while a run or another terminal holds it) and mounted read-write, a vault-backed account's
   auth goes into the shell's env. UI (task 497): New terminal offers the account and an owner-only *Root shell* toggle
@@ -1506,6 +1513,7 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   cache/<project-id>/           package caches of one project (npm, uv, pip, playwright); cache/shared/ = read-only seed
   locks/                       account single-writer locks
   cli/<hash>/                  the node's own vibem CLI bundle (task 302), read-only at /vibem/cli, first on PATH
+  terminals/                   open workspace terminals' bookkeeping + ended ones not yet reported (task 498), 0700
 ```
 - **Mounting into sessions** (run/controller/chat/terminal): the data dir is mounted read-write by the node; each
   session gets `tools/*/current` on its PATH, its account directory as `HOME`-relative credential paths

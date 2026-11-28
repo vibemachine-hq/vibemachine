@@ -96,7 +96,11 @@ export interface NodeServiceOptions {
    * Session secrets for `secrets.request` (protocol 5, task 214): the env of a run of this node, or a thrown
    * `HttpError` whose code is sent back (`not_found`, `forbidden`, `insecure`). Without it requests are refused.
    */
-  sessionSecrets?: (nodeId: string, runId: string, channel: NodeChannelInfo) => Record<string, string>;
+  sessionSecrets?: (
+    nodeId: string,
+    runId: string,
+    channel: NodeChannelInfo,
+  ) => Record<string, string> | Promise<Record<string, string>>;
   /** Stores `run.event` transcripts (task 39); without it run events are acknowledged and dropped. */
   transcripts?: Pick<TranscriptService, 'ingest'>;
   onError?: (err: unknown) => void;
@@ -1222,18 +1226,25 @@ export class NodeService {
 
   /** Answers `secrets.request`: the run's session env, or an error code — never a partial env. */
   private onSecretsRequest(nodeId: string, conn: Connection, requestId: string, runId: string): void {
-    let env: Record<string, string>;
-    try {
-      if (!this.opts.sessionSecrets) throw new HttpError(403, 'forbidden', 'this master does not deliver secrets');
-      env = this.opts.sessionSecrets(nodeId, runId, conn.channel);
-    } catch (err) {
+    const fail = (err: unknown) => {
       const code = err instanceof HttpError ? err.code : 'failed';
       const message = err instanceof HttpError ? err.message : 'secrets could not be read';
       if (!(err instanceof HttpError)) this.opts.onError?.(err);
       this.send(conn.socket, { type: 'secrets.result', request_id: requestId, ok: false, error: { code, message } });
+    };
+    const ok = (env: Record<string, string>) =>
+      this.send(conn.socket, { type: 'secrets.result', request_id: requestId, ok: true, env });
+    let env: Record<string, string> | Promise<Record<string, string>>;
+    try {
+      if (!this.opts.sessionSecrets) throw new HttpError(403, 'forbidden', 'this master does not deliver secrets');
+      env = this.opts.sessionSecrets(nodeId, runId, conn.channel);
+    } catch (err) {
+      fail(err);
       return;
     }
-    this.send(conn.socket, { type: 'secrets.result', request_id: requestId, ok: true, env });
+    // Async for a salvaged workspace terminal (task 498: its git tokens are issued first).
+    if (env instanceof Promise) env.then(ok, fail);
+    else ok(env);
   }
 
   private onHello(nodeId: string, conn: Connection, hello: NodeHelloInfo): void {

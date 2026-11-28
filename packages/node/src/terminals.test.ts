@@ -1,9 +1,12 @@
 // Terminal manager (task 480) against a fake Docker engine: the exec socket is one end of a duplex pair.
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Duplex, PassThrough } from 'node:stream';
 import { VIBEM_LABELS } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { DockerApiError } from './docker/engine.js';
-import { TerminalManager, type TerminalSpec } from './terminals.js';
+import { closeTerminals, TerminalManager, type TerminalSpec } from './terminals.js';
 import { TunnelHandler } from './tunnel.js';
 
 const RUN = '01HZZZZZZZZZZZZZZZZZZZZZZZ';
@@ -303,6 +306,41 @@ describe('workspace terminals (task 481)', () => {
     expect(tm.drainEnded()).toEqual([]);
   });
 
+  it('a node stop closes workspace terminals (commit + push) and keeps their end on disk until reported (task 498)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-term-ended-'));
+    try {
+      const endedFile = join(dir, 'ended.json');
+      const { engine } = fakeEngine({ 'cid-term': { labels: wsLabels } });
+      const sh = shells();
+      const tm = new TerminalManager({ engine, reapEveryMs: 0, shells: sh.start, endedFile });
+      await tm.open(spec({ kind: 'workspace', run_id: null, workspace: ws }));
+      await closeTerminals(tm, () => undefined);
+      expect(sh.closes).toBe(1);
+      expect(tm.list()).toEqual([]);
+      // The next node process reports it with its first list, once.
+      const next = new TerminalManager({ engine, reapEveryMs: 0, endedFile });
+      const end = {
+        id: TERM,
+        project_id: PROJECT,
+        pushed: [{ repo: 'workspace', branch: ws.branch, commits: 2 }],
+        errors: [],
+      };
+      expect(next.drainEnded()).toEqual([end]);
+      expect(existsSync(endedFile)).toBe(false);
+      expect(new TerminalManager({ engine, reapEveryMs: 0, endedFile }).drainEnded()).toEqual([]);
+      // A salvaged one (RunExecutor after a restart) is reported the same way.
+      next.reportEnded({ ...end, pushed: [] });
+      expect(next.drainEnded()).toEqual([{ ...end, pushed: [] }]);
+      // A stop that hangs gives up after its time budget.
+      const hanging = { closeAll: () => new Promise<void>(() => undefined) };
+      const logs: string[] = [];
+      await closeTerminals(hanging, (m) => logs.push(m), 20);
+      expect(logs).toEqual([expect.stringContaining('salvaged on the next start')]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('a shell that exits on its own still pushes and cleans up; a failed checkout is an error; no shells = unsupported', async () => {
     const { engine, execs } = fakeEngine({ 'cid-term': { labels: wsLabels } });
     const sh = shells();
@@ -315,7 +353,12 @@ describe('workspace terminals (task 481)', () => {
     expect(tm.list()).toEqual([]);
     // Ended on its own: the master learns what it pushed with the next list, once (task 495).
     expect(tm.drainEnded()).toEqual([
-      { id: TERM, pushed: [{ repo: 'workspace', branch: ws.branch, commits: 2 }], errors: [] },
+      {
+        id: TERM,
+        project_id: '01HYYYYYYYYYYYYYYYYYYYYYYY',
+        pushed: [{ repo: 'workspace', branch: ws.branch, commits: 2 }],
+        errors: [],
+      },
     ]);
     expect(tm.drainEnded()).toEqual([]);
     const failing = new TerminalManager({ engine, reapEveryMs: 0, shells: shells({ fail: true }).start });

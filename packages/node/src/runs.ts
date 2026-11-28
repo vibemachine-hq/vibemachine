@@ -24,7 +24,7 @@ import {
   type RuntimeHandle,
   type ScriptRunResult,
 } from '@vibem/shared';
-import { mkdir, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import type { BrowserAttachment } from './browsers.js';
 import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
@@ -160,6 +160,14 @@ export interface RunExecutorOptions {
    * nodes or masters may share one Docker daemon; task 232). Without it reaping touches every managed run container.
    */
   nodeId?: string;
+  /**
+   * Where workspace terminals' bookkeeping lives (task 498): `<dir>/<id>.json` (spec + prepared checkout, never
+   * secrets) while a terminal is open, so a node that died without closing it commits and pushes its work on the next
+   * start. Without it leftovers are only reaped.
+   */
+  terminalStateDir?: string;
+  /** Delays between push attempts of a salvaged terminal while the master is unreachable (tests; default 5 s … 5 min). */
+  salvageRetryMs?: readonly number[];
   /** How long a run waits for its node-login account (default 60 s). */
   accountWaitMs?: number;
   /** Grace between SIGINT and kill on stop/timeout (default 10 s). */
@@ -233,10 +241,19 @@ export class RunExecutor {
   private readonly executing = new Set<Promise<void>>();
   /** Aborted by `drain` (node stop): runs still waiting for an account lease give up instead of taking it later. */
   private readonly closing = new AbortController();
+  /** Workspace terminals a previous node process left behind (task 498), until their push ended. */
+  private readonly salvaging = new Set<string>();
+  /** Gets what a salvaged terminal pushed (the terminal manager reports it to the master, task 498). */
+  private terminalEnded: ((end: SalvagedTerminal) => void) | undefined;
   private readonly now: () => number;
 
   constructor(private readonly opts: RunExecutorOptions) {
     this.now = opts.now ?? Date.now;
+  }
+
+  /** Where salvaged workspace terminals report what they pushed (task 498). */
+  onTerminalSalvaged(cb: (end: SalvagedTerminal) => void): void {
+    this.terminalEnded = cb;
   }
 
   /** Binds the node channel (the agent is built after its options). */
@@ -256,6 +273,11 @@ export class RunExecutor {
     const runtime = this.opts.runtime as Reaping;
     const host = this.opts.hostRuntime as Reaping | undefined;
     const active = new Set([...this.active.keys(), ...this.scripts]);
+    // Workspace terminals the previous node process left open (task 498): their checkouts stay until their work is
+    // committed and pushed; their old containers go with the other orphans.
+    const leftovers = (await this.loadTerminalStates()).filter(
+      (t) => !active.has(t.spec.id) && !this.salvaging.has(t.spec.id),
+    );
     const reaped = runtime.reapOrphans ? await runtime.reapOrphans(active, this.opts.nodeId) : [];
     if (host?.reapOrphans) {
       const units = await host.reapOrphans(active, this.opts.nodeId).catch((err: Error) => {
@@ -272,13 +294,184 @@ export class RunExecutor {
       () => null,
     );
     const sessions = running
-      ? await this.opts.workspace.reapSessions?.(new Set([...active, ...running])).catch((err: Error) => {
-          this.opts.log?.(`removing leftover session dirs failed: ${err.message}`);
-          return [];
-        })
+      ? await this.opts.workspace
+          .reapSessions?.(new Set([...active, ...running, ...leftovers.map((t) => t.spec.id), ...this.salvaging]))
+          .catch((err: Error) => {
+            this.opts.log?.(`removing leftover session dirs failed: ${err.message}`);
+            return [];
+          })
       : [];
     if (sessions?.length) this.opts.log?.(`removed ${sessions.length} leftover session dir(s): ${sessions.join(', ')}`);
+    for (const t of leftovers) void this.salvageTerminal(t);
     return reaped.map((r) => r.runId ?? '?');
+  }
+
+  private terminalStateFile(id: string): string | undefined {
+    const dir = this.opts.terminalStateDir;
+    return dir && TERMINAL_ID.test(id) ? join(dir, `${id}.json`) : undefined;
+  }
+
+  /** Records an open workspace terminal (task 498): what a later node process needs to commit and push its work. */
+  private async saveTerminalState(state: TerminalState): Promise<void> {
+    const file = this.terminalStateFile(state.spec.id);
+    if (!file) return;
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+    await writeFile(`${file}.tmp`, JSON.stringify(state), { mode: 0o600 });
+    await rename(`${file}.tmp`, file);
+  }
+
+  private async dropTerminalState(id: string): Promise<void> {
+    const file = this.terminalStateFile(id);
+    if (file) await rm(file, { force: true }).catch(() => undefined);
+  }
+
+  /** The bookkeeping of workspace terminals a previous node process left (unreadable files are dropped). */
+  private async loadTerminalStates(): Promise<TerminalState[]> {
+    const dir = this.opts.terminalStateDir;
+    if (!dir) return [];
+    const out: TerminalState[] = [];
+    for (const name of await readdir(dir).catch(() => [] as string[])) {
+      const id = name.endsWith('.json') ? name.slice(0, -5) : '';
+      if (!TERMINAL_ID.test(id)) continue;
+      try {
+        const state = JSON.parse(await readFile(join(dir, name), 'utf8')) as TerminalState;
+        if (
+          state?.spec?.id !== id ||
+          !state.ws?.dir ||
+          !Array.isArray(state.ws.repos) ||
+          !Array.isArray(state.ws.mounts)
+        )
+          throw new Error('incomplete');
+        out.push(state);
+      } catch (err) {
+        this.opts.log?.(`terminal ${id}: unreadable leftover state (${(err as Error).message}), dropped`);
+        await rm(join(dir, name), { force: true }).catch(() => undefined);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * A workspace terminal the previous node process never closed (task 498: crash, killed shutdown): its uncommitted
+   * work becomes the usual WIP commit — in a fresh network-less container on the kept checkout, never on the node —
+   * then, once the master answers with fresh git credentials for it, its branch is pushed like on a close, the checkout
+   * removed and the end reported (`terminal.closed`, merge per `terminal.merge`). While the master is unreachable the
+   * push is retried; a node stopped meanwhile tries again on its next start.
+   */
+  private async salvageTerminal(state: TerminalState): Promise<void> {
+    const { spec, ws } = state;
+    this.salvaging.add(spec.id);
+    const errors: string[] = [];
+    let finished = false;
+    try {
+      let handle: RuntimeHandle | undefined;
+      try {
+        handle = await this.opts.runtime.start({
+          runId: spec.id,
+          image: this.opts.image,
+          argv: ['sleep', 'infinity'],
+          env: { ...ws.env, VIBEM_TERMINAL_ID: spec.id },
+          cwd: ws.dir,
+          mounts: ws.mounts,
+          limits: { memoryMb: Math.min(spec.memory_mb, 512), cpus: 1, pids: 256 },
+          labels: managedLabels({
+            kind: 'terminal',
+            createdBy: 'owner',
+            project: spec.project_id,
+            ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
+          }),
+          user: ws.user,
+          network: 'none',
+        });
+        await this.commitLeftovers(spec, ws, handle);
+      } catch (err) {
+        errors.push(`auto-commit after a node restart: ${(err as Error).message}`.slice(0, 2000));
+      } finally {
+        if (handle) await handle.stop(0).catch(() => undefined);
+      }
+      const delays = this.opts.salvageRetryMs ?? SALVAGE_RETRY_MS;
+      for (let attempt = 0; ; attempt++) {
+        const delay = attempt === 0 ? 0 : delays[Math.min(attempt - 1, delays.length - 1)]!;
+        if (attempt > 0 && attempt > delays.length * 3) {
+          this.opts.log?.(
+            `terminal ${spec.id}: the master gave no credentials to push; trying again on the next start`,
+          );
+          return;
+        }
+        if (delay > 0 && !(await abortableDelay(delay, this.closing.signal))) return;
+        if (this.closing.signal.aborted) return;
+        let secrets: Record<string, string>;
+        try {
+          if (!this.channel) throw Object.assign(new Error('the node channel is not ready'), { code: 'disconnected' });
+          secrets = await this.channel.requestSecrets(spec.id);
+        } catch (err) {
+          const code = (err as { code?: string }).code;
+          if (code === 'disconnected' || code === 'timeout') continue;
+          // The master no longer knows the terminal as open (or delivers no secrets): nothing can be pushed.
+          errors.push(`push after a node restart: ${(err as Error).message}`.slice(0, 2000));
+          break;
+        }
+        const credentials = gitCredentials(secrets);
+        const remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`terminal ${spec.id}: ${msg}`));
+        const ssh = sshCredentials(secrets);
+        const end = await this.pushTerminal(spec, ws, credentials, remoteCreds, ssh);
+        errors.push(...end.errors);
+        await this.finishSalvage(spec, end.pushed, errors);
+        finished = true;
+        return;
+      }
+      await this.finishSalvage(spec, [], errors);
+      finished = true;
+    } catch (err) {
+      this.opts.log?.(`terminal ${spec.id}: salvaging failed: ${(err as Error).message}`);
+    } finally {
+      if (!finished) this.salvaging.delete(spec.id);
+    }
+  }
+
+  private async finishSalvage(spec: WorkspaceShellSpec, pushed: WorkspaceShellEnd['pushed'], errors: string[]) {
+    for (const p of pushed)
+      this.opts.log?.(`terminal ${spec.id}: pushed ${p.branch} of ${p.repo} after a node restart`);
+    for (const e of errors) this.opts.log?.(`terminal ${spec.id}: ${e}`);
+    await this.opts.workspace
+      .release?.(spec.project_slug, spec.id, spec.repos)
+      .catch((err: Error) => this.opts.log?.(`terminal ${spec.id}: releasing the workspace failed: ${err.message}`));
+    await this.dropTerminalState(spec.id);
+    this.salvaging.delete(spec.id);
+    this.terminalEnded?.({ id: spec.id, project_id: spec.project_id, pushed, errors });
+  }
+
+  /** Pushes the terminal branch of every writable repo that got commits (close and salvage, tasks 481/498). */
+  private async pushTerminal(
+    spec: WorkspaceShellSpec,
+    prepared: PreparedWorkspace,
+    credentials: GitCredentials | undefined,
+    remoteCreds: Record<string, GitCredentials>,
+    ssh: SshCredentials | undefined,
+  ): Promise<WorkspaceShellEnd> {
+    const end: WorkspaceShellEnd = { pushed: [], errors: [] };
+    const { commits, push } = this.opts.workspace;
+    for (const p of prepared.repos) {
+      const repo = spec.repos.find((r) => r.name === p.name);
+      if (!repo || !p.branch || p.readonly || repo.role === 'reference' || !commits || !push) continue;
+      try {
+        const found = await commits.call(this.opts.workspace, spec.project_slug, spec.id, repo, p.branch, p.base);
+        if (found.length === 0) continue;
+        await push.call(
+          this.opts.workspace,
+          spec.project_slug,
+          spec.id,
+          repo,
+          p.branch,
+          remoteCreds[repo.name] ?? credentials,
+          ssh,
+        );
+        end.pushed.push({ repo: repo.name, branch: p.branch, commits: found.length });
+      } catch (err) {
+        end.errors.push(`${repo.name}: ${(err as Error).message}`.slice(0, 2000));
+      }
+    }
+    return end;
   }
 
   /**
@@ -442,6 +635,7 @@ export class RunExecutor {
       await this.opts.workspace
         .release?.(spec.project_slug, spec.id, spec.repos)
         .catch((err: Error) => this.opts.log?.(`terminal ${spec.id}: releasing the workspace failed: ${err.message}`));
+      await this.dropTerminalState(spec.id);
     };
     try {
       const secrets = await channel.requestSecrets(spec.id);
@@ -457,6 +651,8 @@ export class RunExecutor {
         ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
         ...(ssh ? { ssh } : {}),
       });
+      // Before the container exists: a node that dies from here on finds the checkout again (task 498).
+      await this.saveTerminalState({ spec, ws });
       const plan = this.terminalNetwork(spec.id, spec.project_id, spec.network);
       // A node-login account (task 496): locked for the terminal like for a run (one session at a time, SPEC §17.30).
       if (spec.account?.node_login) {
@@ -502,40 +698,14 @@ export class RunExecutor {
         ...(Object.keys(shellEnv).length ? { env: shellEnv } : {}),
         close: () =>
           (closed ??= (async () => {
-            const end: WorkspaceShellEnd = { pushed: [], errors: [] };
-            const { commits, push } = this.opts.workspace;
+            const errors: string[] = [];
             // What the owner left uncommitted becomes a WIP commit first (decision 66, task 495), inside the
             // container: the worktree is the shell's, its hooks and git config must never run on the node.
             await this.commitLeftovers(spec, prepared, handle!).catch((err: Error) =>
-              end.errors.push(`auto-commit: ${err.message}`.slice(0, 2000)),
+              errors.push(`auto-commit: ${err.message}`.slice(0, 2000)),
             );
-            for (const p of prepared.repos) {
-              const repo = spec.repos.find((r) => r.name === p.name);
-              if (!repo || !p.branch || p.readonly || repo.role === 'reference' || !commits || !push) continue;
-              try {
-                const found = await commits.call(
-                  this.opts.workspace,
-                  spec.project_slug,
-                  spec.id,
-                  repo,
-                  p.branch,
-                  p.base,
-                );
-                if (found.length === 0) continue;
-                await push.call(
-                  this.opts.workspace,
-                  spec.project_slug,
-                  spec.id,
-                  repo,
-                  p.branch,
-                  remoteCreds[repo.name] ?? credentials,
-                  ssh,
-                );
-                end.pushed.push({ repo: repo.name, branch: p.branch, commits: found.length });
-              } catch (err) {
-                end.errors.push(`${repo.name}: ${(err as Error).message}`.slice(0, 2000));
-              }
-            }
+            const end = await this.pushTerminal(spec, prepared, credentials, remoteCreds, ssh);
+            end.errors.unshift(...errors);
             await release();
             return end;
           })()),
@@ -1393,6 +1563,39 @@ export interface WorkspaceShell {
 }
 
 const AUTOCOMMIT_TIMEOUT_MS = 60_000;
+
+/** A workspace terminal's bookkeeping on the node (task 498): no secrets, only what a commit + push needs. */
+interface TerminalState {
+  spec: WorkspaceShellSpec;
+  ws: PreparedWorkspace;
+}
+
+/** What a salvaged workspace terminal pushed (task 498), reported like one that ended on its own. */
+export interface SalvagedTerminal extends WorkspaceShellEnd {
+  id: string;
+  project_id: string;
+}
+
+const TERMINAL_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+/** Push attempts of a salvaged terminal while the master is unreachable. */
+const SALVAGE_RETRY_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000];
+
+/** Resolves true after `ms`, false at once when `signal` aborts. */
+function abortableDelay(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    timer.unref?.();
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 /**
  * The auto-commit script (task 439), run in the container: nothing to commit → `VIBEM_AUTOCOMMIT none`, else

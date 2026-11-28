@@ -41,7 +41,7 @@ export interface TerminalGit {
 
 export interface TerminalServiceDeps {
   repos: Pick<Repositories, 'nodes' | 'runs' | 'projects' | 'repos'> &
-    Partial<Pick<Repositories, 'config' | 'accounts'>>;
+    Partial<Pick<Repositories, 'config' | 'accounts' | 'events'>>;
   /** Auth env of a vault-backed account for a project (task 496; AccountService.sessionEnv). */
   accountEnv?: (accountId: string, projectId: string) => Record<string, string>;
   nodes: Pick<NodeService, 'terminal' | 'connectedNodes' | 'protocolOf' | 'tunnel'>;
@@ -75,11 +75,92 @@ export const attachPath = (id: string) => `${API_PREFIX}/terminals/${id}/attach`
 
 const ACTIVE = new Set(['queued', 'starting', 'running', 'idle']);
 
+/** How often the master asks nodes for their terminals (ended ones are reported then, task 498). */
+export const TERMINAL_SWEEP_MS = 30_000;
+/** Audit events searched for a terminal the master no longer knows (task 498). */
+const RECOVER_EVENTS = 2000;
+
 export class TerminalService {
   private readonly where = new Map<string, string>();
   private readonly workspaces = new Map<string, WorkspaceSession>();
+  private sweepTimer: NodeJS.Timeout | undefined;
+  private sweeping = false;
 
   constructor(private readonly deps: TerminalServiceDeps) {}
+
+  /**
+   * Lists the nodes' terminals every `everyMs` (task 498): workspace terminals that ended on a node by themselves (shell
+   * exit, idle, node stop, salvaged after a restart) are audited and merged without anyone opening the list.
+   */
+  startSweeper(everyMs = TERMINAL_SWEEP_MS): void {
+    if (this.sweepTimer || everyMs <= 0) return;
+    this.sweepTimer = setInterval(() => {
+      if (this.sweeping || this.capable().length === 0) return;
+      this.sweeping = true;
+      void this.list()
+        .catch(() => undefined)
+        .finally(() => (this.sweeping = false));
+    }, everyMs);
+    this.sweepTimer.unref?.();
+  }
+
+  stopSweeper(): void {
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
+    this.sweepTimer = undefined;
+  }
+
+  /**
+   * A workspace terminal this master process does not know (it restarted) but whose audit trail shows it opened on
+   * `nodeId` and not closed (task 498): its session is rebuilt from the `terminal.opened` event. Null otherwise.
+   */
+  private recover(id: string, nodeId: string): WorkspaceSession | null {
+    const known = this.workspaces.get(id);
+    if (known) return known.node_id === nodeId ? known : null;
+    const events = this.deps.repos.events;
+    if (!events) return null;
+    const ofTerminal = (type: string) =>
+      events
+        .list({ type, limit: RECOVER_EVENTS })
+        .find((e) => (e.data as { terminal_id?: unknown } | null)?.terminal_id === id);
+    const opened = ofTerminal('terminal.opened');
+    if (!opened || opened.node_id !== nodeId || !opened.project_id) return null;
+    if ((opened.data as { kind?: unknown }).kind !== 'workspace' || ofTerminal('terminal.closed')) return null;
+    const project = this.deps.repos.projects.get(opened.project_id);
+    if (!project) return null;
+    const session: WorkspaceSession = {
+      id,
+      project_id: project.id,
+      node_id: nodeId,
+      slug: project.slug,
+      tokenName: terminalToken(id),
+      env: null,
+    };
+    this.workspaces.set(id, session);
+    return session;
+  }
+
+  /**
+   * A node asks for the git credentials of a workspace terminal a previous node process left (task 498: it commits and
+   * pushes the leftovers after a restart). A terminal the master still prepares or no longer knows as open is left
+   * alone; otherwise fresh read + push tokens are issued under the terminal's token names (revoked when it ends).
+   */
+  async adopt(id: string, nodeId: string): Promise<void> {
+    if (this.workspaces.get(id)?.env || this.deps.repos.runs.get(id)) return;
+    const session = this.recover(id, nodeId);
+    if (!session) return;
+    const repos = this.deps.repos.repos.list(session.project_id).map(runStartRepo);
+    let env: Record<string, string> = {};
+    try {
+      env = (await this.deps.git?.issue(session.project_id, session.slug, repos, session.tokenName)) ?? {};
+    } catch (err) {
+      this.deps.log?.('terminal git credentials could not be issued', {
+        terminal_id: id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    // Still the same session and still open (no end reported meanwhile).
+    if (this.workspaces.get(id) === session) session.env = env;
+  }
 
   /** Whether input is accepted now (a run's terminal only while the run is taken over). */
   writable(t: Pick<NodeTerminal, 'run_id'>): boolean {
@@ -341,11 +422,12 @@ export class TerminalService {
       try {
         const res = (await this.deps.nodes.terminal(node.id, { type: 'terminal.list' })) as {
           terminals?: NodeTerminal[];
-          ended?: { id: string; pushed?: TerminalPush['pushed']; errors?: string[] }[];
+          ended?: { id: string; project_id?: string | null; pushed?: TerminalPush['pushed']; errors?: string[] }[];
         };
         // Workspace terminals that ended on their own since the last list: merge what they pushed (task 495).
+        // A restarted master rebuilds the session from the audit trail (task 498).
         for (const e of res.ended ?? []) {
-          const s = this.workspaces.get(e.id);
+          const s = this.recover(e.id, node.id);
           if (s) this.ended(s, e.pushed ?? [], e.errors ?? [], 'system');
         }
         const live = new Set<string>();

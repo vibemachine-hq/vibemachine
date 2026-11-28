@@ -297,3 +297,65 @@ describe('workspace terminals with a provider account (task 496)', () => {
     });
   });
 });
+
+describe('workspace terminals across restarts (task 498)', () => {
+  const branch = `vibem/term-${ID.toLowerCase()}`;
+  const OTHER = '01M8B000000000000000000002';
+  const opened = (t: ReturnType<typeof setup>, id: string, nodeId = t.node.id) =>
+    db.repos.events.append({
+      type: 'terminal.opened',
+      actor: 'owner',
+      project_id: t.project.id,
+      node_id: nodeId,
+      data: { terminal_id: id, kind: 'workspace', branch: `vibem/term-${id.toLowerCase()}` },
+    });
+
+  it('a restarted master merges what a node reports ended from the audit trail; unknown or closed ones are ignored', async () => {
+    const merged: unknown[] = [];
+    const ended = [
+      { id: ID, project_id: 'x', pushed: [{ repo: 'workspace', branch, commits: 1 }] },
+      { id: OTHER, pushed: [{ repo: 'workspace', branch: 'vibem/term-other', commits: 3 }] },
+    ];
+    const t = setup({ merged, ended });
+    // A fresh service (the master restarted): it never opened ID, the audit log did.
+    opened(t, ID);
+    await t.service.list();
+    expect(merged).toEqual([
+      { id: ID, project_id: t.project.id, node_id: t.node.id, pushed: [{ repo: 'workspace', branch, commits: 1 }] },
+    ]);
+    expect(t.events.map((e) => e.type)).toEqual(['terminal.closed']);
+    expect(t.calls).toContain(`revoke shop vibem-term-${ID.toLowerCase()}`);
+    expect(t.calls.join()).not.toContain('vibem-term-' + OTHER.toLowerCase());
+  });
+
+  it('adopt issues fresh tokens for a salvaged terminal, only to its node and only while it is open', async () => {
+    const t = setup();
+    const other = db.repos.nodes.create({ name: 'pi2', arch: 'arm64' } as never);
+    opened(t, ID);
+    await t.service.adopt(ID, other.id);
+    expect(t.service.sessionTarget(ID)).toBeNull();
+    await t.service.adopt(ID, t.node.id);
+    expect(t.service.sessionTarget(ID)).toEqual({ id: ID, project_id: t.project.id, node_id: t.node.id });
+    expect(t.service.sessionEnv(ID)).toEqual({ VIBEM_GIT_TOKEN: 'read', VIBEM_GIT_PUSH_TOKEN: 'push' });
+    expect(t.calls).toEqual([`issue shop vibem-term-${ID.toLowerCase()} 1`]);
+    // Already closed in the audit trail: nothing to adopt.
+    opened(t, OTHER);
+    db.repos.events.append({ type: 'terminal.closed', actor: 'owner', data: { terminal_id: OTHER } });
+    await t.service.adopt(OTHER, t.node.id);
+    expect(t.service.sessionTarget(OTHER)).toBeNull();
+    // Never opened: nothing either.
+    await t.service.adopt('01M8B000000000000000000003', t.node.id);
+    expect(t.calls).toHaveLength(1);
+  });
+
+  it('the sweeper lists the nodes so ended terminals are reported without anyone asking', async () => {
+    const merged: unknown[] = [];
+    const t = setup({ merged, ended: [{ id: ID, pushed: [{ repo: 'workspace', branch, commits: 1 }] }] });
+    opened(t, ID);
+    t.service.startSweeper(10);
+    await new Promise((r) => setTimeout(r, 60));
+    t.service.stopSweeper();
+    expect(t.calls).toContain('terminal.list');
+    expect(merged).toHaveLength(1);
+  });
+});

@@ -201,6 +201,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       : {}),
     masterUrl: input.env.VIBEM_RUN_MASTER_URL?.trim() || input.masterUrl || 'http://127.0.0.1:3100',
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+    // Open workspace terminals survive a node restart as bookkeeping (task 498).
+    terminalStateDir: input.dataDir.path('terminals'),
     imageInfo: input.imageInfo ?? engineImageInfo(engine(15_000)),
     ensureTool: (name, version) => tools.ensure(name, version),
     // Catalog tools only (claude, codex); other providers (tests' fakes) bring their own CLI.
@@ -284,6 +286,29 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       ...(input.nodeId ? { nodeId: input.nodeId } : {}),
     });
   if (browsers instanceof BrowserManager) browsers.startSweeper();
+  // Workspace terminals that ended without the master's close are kept on disk until reported (task 498).
+  const terminals =
+    input.terminals ??
+    (() => {
+      const t = new TerminalManager({
+        endedFile: join(input.dataDir.path('terminals'), 'ended.json'),
+        engine: engine(30_000),
+        shells: (spec) => runs.workspaceShell(spec),
+        runSessions: { has: (runId) => runs.hasKeptSession(runId), shell: (runId, id) => runs.sessionShell(runId, id) },
+        // Host terminals (task 482): the node's own shell (off with VIBEM_HOST_TERMINAL=0) and host-runtime runs.
+        host: {
+          start: startHostPty,
+          nodeShell: {
+            enabled: input.env.VIBEM_HOST_TERMINAL?.trim() !== '0',
+            cwd: homedir(),
+            root: process.getuid?.() === 0,
+          },
+          run: (runId) => runs.hostShellOf(runId),
+        },
+      });
+      runs.onTerminalSalvaged((end) => t.reportEnded(end));
+      return t;
+    })();
   return {
     inventory: input.inventory ?? (() => collectInventory(inventoryEngine!)),
     dockerActions: input.dockerActions ?? dockerActions(engine(60_000)),
@@ -332,23 +357,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       }),
     runMonitor: (runId) => monitor.snapshot(runId),
     browsers,
-    terminals:
-      input.terminals ??
-      new TerminalManager({
-        engine: engine(30_000),
-        shells: (spec) => runs.workspaceShell(spec),
-        runSessions: { has: (runId) => runs.hasKeptSession(runId), shell: (runId, id) => runs.sessionShell(runId, id) },
-        // Host terminals (task 482): the node's own shell (off with VIBEM_HOST_TERMINAL=0) and host-runtime runs.
-        host: {
-          start: startHostPty,
-          nodeShell: {
-            enabled: input.env.VIBEM_HOST_TERMINAL?.trim() !== '0',
-            cwd: homedir(),
-            root: process.getuid?.() === 0,
-          },
-          run: (runId) => runs.hostShellOf(runId),
-        },
-      }),
+    terminals,
     files: (request) => fileBrowser.handle(request),
     // Node-side merges of generic remotes (task 333), in the same mirrors the runs use.
     gitMerge: (msg: NodeGitMergeMessage) =>

@@ -1064,3 +1064,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `/exec/:id/resize`). Host terminals (task 482) still need a PTY on the host and decide there. The node keeps a 256 KiB
   scrollback per terminal so the UI re-attaches after reloads; a run's terminal takes input only while the run is
   taken over (checked by the master per input frame). `xterm.js` stays the UI (task 483).
+
+- 2026-11-28 (task 498): **workspace terminals survive node restarts without storing credentials.** The node keeps
+  only the terminal's spec and checkout layout on disk (`<node-data>/terminals/<id>.json`); push credentials stay
+  in memory as before. After a crash the next node process commits the leftovers (in a container, never on the node)
+  and asks the master again with `secrets.request`; a restarted master, which keeps open terminals in memory only,
+  re-issues the terminal's git tokens when the audit log has its `terminal.opened` on that node and no
+  `terminal.closed`. The master also lists node terminals every 30 s so ended ones are merged without anyone opening
+  the list.

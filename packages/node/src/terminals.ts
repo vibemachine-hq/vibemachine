@@ -16,6 +16,8 @@ import {
   type NodeTerminal,
   type NodeTerminalOpenMessage,
 } from '@vibem/shared';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { DockerApiError, type DockerEngine } from './docker/engine.js';
 import { runContainerName } from './docker/runtime.js';
 import type { Pty } from './host-pty.js';
@@ -58,6 +60,12 @@ export interface TerminalManagerOptions {
   /** How often idle terminals are looked for (default 60 s; 0 = never, tests call {@link TerminalManager.reap}). */
   reapEveryMs?: number;
   scrollbackBytes?: number;
+  /**
+   * Where workspace terminals that ended without the master's close are kept until the master listed them (task 498):
+   * a node shutdown closes them, and a restarted node (or master) still learns what they pushed. Without it they are
+   * kept in memory only.
+   */
+  endedFile?: string;
   /** Checkout + container of a workspace terminal (task 481); without it kind `workspace` is `unsupported`. */
   shells?: (spec: WorkspaceShellSpec) => Promise<WorkspaceShell>;
   /**
@@ -107,6 +115,8 @@ interface Session {
 /** What a workspace terminal pushed when it ended on its own (reported once with `terminal.list`, task 495). */
 export interface EndedTerminal {
   id: string;
+  /** The terminal's project (task 498: a restarted master no longer knows the terminal). */
+  project_id?: string | null;
   pushed: WorkspaceShellEnd['pushed'];
   errors: string[];
 }
@@ -147,6 +157,19 @@ export class TerminalManager {
   private readonly timer: NodeJS.Timeout | undefined;
 
   constructor(private readonly opts: TerminalManagerOptions) {
+    if (opts.endedFile) {
+      try {
+        const saved = JSON.parse(readFileSync(opts.endedFile, 'utf8')) as unknown;
+        if (Array.isArray(saved)) {
+          for (const e of saved as EndedTerminal[]) {
+            if (typeof e?.id === 'string' && Array.isArray(e.pushed) && Array.isArray(e.errors))
+              this.endedOnOwn.push(e);
+          }
+        }
+      } catch {
+        // none yet (or unreadable: nothing to report)
+      }
+    }
     const every = opts.reapEveryMs ?? 60_000;
     if (every > 0) {
       this.timer = setInterval(() => void this.reap(), every);
@@ -171,7 +194,32 @@ export class TerminalManager {
    * the master merges those branches (task 495). Cleared by the call; at most the last 100 are kept.
    */
   drainEnded(): EndedTerminal[] {
-    return this.endedOnOwn.splice(0);
+    const out = this.endedOnOwn.splice(0);
+    if (out.length) this.saveEnded();
+    return out;
+  }
+
+  /** A workspace terminal ended without the master's close (shell exit, idle, node stop, salvage after a restart). */
+  reportEnded(end: EndedTerminal): void {
+    this.endedOnOwn.push(end);
+    if (this.endedOnOwn.length > 100) this.endedOnOwn.shift();
+    this.saveEnded();
+  }
+
+  private saveEnded(): void {
+    const file = this.opts.endedFile;
+    if (!file) return;
+    try {
+      if (this.endedOnOwn.length === 0) {
+        rmSync(file, { force: true });
+        return;
+      }
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      writeFileSync(`${file}.tmp`, JSON.stringify(this.endedOnOwn), { mode: 0o600 });
+      renameSync(`${file}.tmp`, file);
+    } catch (err) {
+      this.opts.log?.(`ended terminals could not be saved: ${(err as Error).message}`);
+    }
   }
 
   async open(spec: TerminalSpec): Promise<NodeTerminal> {
@@ -459,16 +507,38 @@ export class TerminalManager {
       const end = await this.close(s.info.id);
       // Reaped for idleness: nobody closed it, so the master learns what it pushed with the next list (task 495).
       if (s.info.kind === 'workspace' && end.closed) {
-        this.endedOnOwn.push({ id: s.info.id, pushed: end.pushed ?? [], errors: end.errors ?? [] });
+        this.reportEnded({
+          id: s.info.id,
+          project_id: s.info.project_id,
+          pushed: end.pushed ?? [],
+          errors: end.errors ?? [],
+        });
       }
     }
     return idle.map((s) => s.info.id);
   }
 
-  /** Ends every terminal (node shutdown). */
+  /**
+   * Ends every terminal (node shutdown): workspace terminals commit what was left and push their branch like on a
+   * close (task 498), and are reported to the master with the next list — also by the next node process.
+   */
   async closeAll(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
-    for (const id of [...this.sessions.keys()]) await this.close(id);
+    for (const s of [...this.sessions.values()]) {
+      const end = await this.close(s.info.id).catch((err: Error) => ({
+        closed: true,
+        pushed: [],
+        errors: [`closing on node stop: ${err.message}`],
+      }));
+      if (s.info.kind === 'workspace' && end.closed) {
+        this.reportEnded({
+          id: s.info.id,
+          project_id: s.info.project_id,
+          pushed: end.pushed ?? [],
+          errors: end.errors ?? [],
+        });
+      }
+    }
   }
 
   private async hangUp(s: Session): Promise<void> {
@@ -525,11 +595,34 @@ export class TerminalManager {
         for (const p of end.pushed) this.opts.log?.(`terminal ${s.info.id}: pushed ${p.branch} of ${p.repo}`);
         for (const e of end.errors) this.opts.log?.(`terminal ${s.info.id}: ${e}`);
         if (!s.closing && s.info.kind === 'workspace') {
-          this.endedOnOwn.push({ id: s.info.id, pushed: end.pushed, errors: end.errors });
-          if (this.endedOnOwn.length > 100) this.endedOnOwn.shift();
+          this.reportEnded({ id: s.info.id, project_id: s.info.project_id, pushed: end.pushed, errors: end.errors });
         }
       },
       (err: Error) => this.opts.log?.(`terminal ${s.info.id}: closing the workspace failed: ${err.message}`),
     );
   }
+}
+
+/** How long a node stop waits for its terminals to commit and push (task 498); the rest is salvaged on the next start. */
+export const TERMINAL_CLOSE_ON_STOP_MS = 20_000;
+
+/** Closes every terminal on node stop, at most `timeoutMs`; never throws. */
+export async function closeTerminals(
+  terminals: { closeAll?: () => Promise<void> } | undefined,
+  log: (msg: string) => void,
+  timeoutMs = TERMINAL_CLOSE_ON_STOP_MS,
+): Promise<void> {
+  if (!terminals?.closeAll) return;
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    terminals.closeAll().catch((err: Error) => log(`closing terminals failed: ${err.message}`)),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        log('terminals still closing at node stop; leftovers are salvaged on the next start');
+        resolve();
+      }, timeoutMs);
+      timer.unref?.();
+    }),
+  ]);
+  clearTimeout(timer);
 }

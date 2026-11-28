@@ -59,6 +59,8 @@ export const NODE_DATA_SUBDIRS = [
   'browser-profiles',
   /** Host runtime state (task 467): staged files, secrets, unit labels. */
   'runtime',
+  /** Open workspace terminals' bookkeeping and ended ones not reported yet (task 498). */
+  'terminals',
 ] as const;
 
 /** Where a session sees the parts of the data directory. */
@@ -181,7 +183,12 @@ export class NodeDataDir {
     for (const d of NODE_DATA_SUBDIRS) {
       const p = join(this.root, d);
       const private_ =
-        d === 'accounts' || d === 'locks' || d === 'workspaces' || d === 'browser-profiles' || d === 'runtime';
+        d === 'accounts' ||
+        d === 'locks' ||
+        d === 'workspaces' ||
+        d === 'browser-profiles' ||
+        d === 'runtime' ||
+        d === 'terminals';
       await mkdir(p, { recursive: true, mode: private_ ? 0o700 : 0o755 });
       if (private_) await chmod(p, 0o700);
     }

@@ -7,6 +7,7 @@ import { nodeCapabilities, nodeDiskUsage, nodeRunStats } from './capabilities.js
 import type { DiskReport } from './disk.js';
 import { assertConfigWritable, loadNodeConfig, nodeConfigPath, nodeSpoolDir, saveNodeConfig } from './config.js';
 import { TranscriptSpool } from './spool.js';
+import { closeTerminals } from './terminals.js';
 import { cliBundleSource, NodeDataDir, nodeDataDirPath } from './data-dir.js';
 import type { TunnelResolver } from './tunnel.js';
 import { nodeHello } from './hello.js';
@@ -191,6 +192,8 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     }
     const code = agent.state === 'incompatible' ? 1 : 0;
     agent.stop();
+    // Workspace terminals commit and push what was left before the node goes (task 498).
+    await closeTerminals(caps.terminals, (msg) => io.err(msg));
     await caps.runs.drain();
     return code;
   }

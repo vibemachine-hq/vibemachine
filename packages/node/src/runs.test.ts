@@ -1296,6 +1296,180 @@ describe('RunExecutor.reapOrphans (task 269)', () => {
   });
 });
 
+describe('workspace terminals left by a dead node process (task 498)', () => {
+  const TERM = '01M8T0000000000000000000SV';
+  const branch = `vibem/term-${TERM.toLowerCase()}`;
+  const repo = {
+    name: 'workspace',
+    role: 'workspace' as const,
+    remote: 'http://git/workspace.git',
+    path: '.',
+    default_branch: 'main',
+    merge_to: 'main',
+    readonly: false,
+    push_allow: ['origin'],
+    push_deny: [],
+  };
+
+  function executorWith(rt: FakeRuntime, order: string[], extra: Partial<RunExecutorOptions> = {}) {
+    return new RunExecutor({
+      runtime: rt,
+      workspace: {
+        prepare: (input) =>
+          Promise.resolve({
+            sessionId: input.sessionId,
+            dir: '/w',
+            metaDir: '/m',
+            mounts: [{ source: '/host/w', target: '/w', readonly: false }],
+            user: '1000:1000',
+            env: { GIT_CONFIG_GLOBAL: '/m/gitconfig' },
+            repos: [
+              {
+                name: 'workspace',
+                role: 'workspace',
+                dir: '/w',
+                branch,
+                base: 'b0',
+                readonly: false,
+                pushAllowed: true,
+              },
+            ],
+          } as PreparedWorkspace),
+        commits: () => {
+          order.push('commits');
+          return Promise.resolve([{ sha: 'c1', message: 'WIP from terminal' }]);
+        },
+        push: (_slug, _id, _r, _b, creds) => {
+          order.push(`push ${creds?.token ?? 'none'}`);
+          return Promise.resolve();
+        },
+        release: (_slug, id) => {
+          order.push(`release ${id}`);
+          return Promise.resolve();
+        },
+        reapSessions: (active) => {
+          order.push(`keep ${[...active].join(',')}`);
+          return Promise.resolve([]);
+        },
+      },
+      dataDir: data,
+      locks,
+      adapters: {},
+      image: 'img',
+      masterUrl: 'http://m',
+      nodeId: 'NODE1',
+      terminalStateDir: join(tmp, 'terminals'),
+      salvageRetryMs: [10],
+      ...extra,
+    });
+  }
+  const spec = () => ({
+    id: TERM,
+    project_id: PROJECT,
+    project_slug: 'alpha',
+    branch,
+    repos: [repo] as never,
+    memory_mb: 1024,
+  });
+  const stateFile = () => join(tmp, 'terminals', `${TERM}.json`);
+
+  it('commits the leftovers in a network-less container, pushes once the master answers, reports the end', async () => {
+    const order: string[] = [];
+    const before = new FakeRuntime();
+    before.script({ hang: true });
+    const dead = executorWith(before, order);
+    dead.attach(channel);
+    await dead.workspaceShell(spec());
+    // Bookkeeping on disk, without secrets.
+    expect(existsSync(stateFile())).toBe(true);
+    expect(readFileSync(stateFile(), 'utf8')).not.toContain('sk-ant-oat01-x');
+    // The node process dies (no close). The next one starts:
+    const rt = new FakeRuntime();
+    rt.script({
+      hang: true,
+      exec: (argv) => {
+        order.push(`exec ${argv[4]}`);
+        return 'VIBEM_AUTOCOMMIT abc123\n';
+      },
+    });
+    let asked = 0;
+    const next = executorWith(rt, order);
+    next.attach({
+      ...channel,
+      requestSecrets: (id) => {
+        asked++;
+        order.push(`secrets ${id}`);
+        // The master is not reachable yet at the first try.
+        if (asked === 1) return Promise.reject(Object.assign(new Error('not connected'), { code: 'disconnected' }));
+        return Promise.resolve({
+          VIBEM_GIT_TOKEN: 'read',
+          VIBEM_GIT_PUSH_TOKEN: 'fresh-push',
+          VIBEM_GIT_USER: 'u',
+          VIBEM_GIT_ORIGIN: 'http://git',
+        });
+      },
+    });
+    const ended: unknown[] = [];
+    next.onTerminalSalvaged((e) => ended.push(e));
+    await next.reapOrphans();
+    await until(() => ended.length > 0);
+    expect(order[0]).toBe(`keep ${TERM}`);
+    const started = rt.started[0]!;
+    expect(started).toMatchObject({ runId: TERM, network: 'none', cwd: '/w', user: '1000:1000' });
+    expect(started.labels?.['vibem.kind']).toBe('terminal');
+    expect(started.mounts).toEqual([{ source: '/host/w', target: '/w', readonly: false }]);
+    expect(order.slice(1)).toEqual([
+      'exec /w',
+      `secrets ${TERM}`,
+      `secrets ${TERM}`,
+      'commits',
+      expect.stringMatching(/^push /),
+      `release ${TERM}`,
+    ]);
+    expect(ended).toEqual([
+      { id: TERM, project_id: PROJECT, pushed: [{ repo: 'workspace', branch, commits: 1 }], errors: [] },
+    ]);
+    expect(existsSync(stateFile())).toBe(false);
+    expect((await rt.list()).find((i) => i.runId === TERM)?.state).toBe('exited');
+  });
+
+  it('a master that no longer knows the terminal: no push, the checkout goes, the end carries the reason', async () => {
+    const order: string[] = [];
+    const before = new FakeRuntime();
+    before.script({ hang: true });
+    const dead = executorWith(before, order);
+    dead.attach(channel);
+    await dead.workspaceShell(spec());
+    const rt = new FakeRuntime();
+    rt.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT none\n' });
+    const next = executorWith(rt, order);
+    next.attach({
+      ...channel,
+      requestSecrets: () =>
+        Promise.reject(Object.assign(new Error('run is not assigned to this node'), { code: 'not_found' })),
+    });
+    const ended: { errors: string[] }[] = [];
+    next.onTerminalSalvaged((e) => ended.push(e));
+    await next.reapOrphans();
+    await until(() => ended.length > 0);
+    expect(order.some((o) => o.startsWith('push'))).toBe(false);
+    expect(order).toContain(`release ${TERM}`);
+    expect(ended[0]!.errors).toEqual([expect.stringContaining('not assigned')]);
+    expect(existsSync(stateFile())).toBe(false);
+  });
+
+  it('a closed terminal leaves no bookkeeping behind', async () => {
+    const order: string[] = [];
+    const rt = new FakeRuntime();
+    rt.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT none\n' });
+    const ex = executorWith(rt, order);
+    ex.attach(channel);
+    const shell = await ex.workspaceShell(spec());
+    await shell.close();
+    expect(existsSync(stateFile())).toBe(false);
+  });
+});
+
 describe('RunExecutor account dir by name (task 270)', () => {
   it('mounts accounts/<name>/ when the login dir is named by the account name, else accounts/<id>/', async () => {
     await data.providerDir('codex-pi', 'codex');

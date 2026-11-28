@@ -763,8 +763,16 @@ export async function buildApp({
                         : []),
                     ],
                   });
-                  return (nodeId: string, runId: string, channel: NodeChannelInfo) =>
-                    sessions.forRun(nodeId, runId, channel);
+                  return (nodeId: string, runId: string, channel: NodeChannelInfo) => {
+                    // A workspace terminal a restarted node salvages (task 498) gets fresh git tokens first.
+                    const salvage =
+                      !db.repos.runs.get(runId) && !terminalService?.sessionTarget(runId)
+                        ? terminalService?.adopt(runId, nodeId)
+                        : undefined;
+                    return salvage
+                      ? salvage.then(() => sessions.forRun(nodeId, runId, channel))
+                      : sessions.forRun(nodeId, runId, channel);
+                  };
                 })(),
               }
             : {}),
@@ -1663,6 +1671,12 @@ export async function buildApp({
             log: (msg, data) => app.log.warn(data ?? {}, msg),
           })),
         );
+        // Ended workspace terminals are reported by their node with the next list (task 498).
+        terminalService.startSweeper();
+        {
+          const terminals = terminalService;
+          app.addHook('onClose', async () => terminals.stopSweeper());
+        }
         // A run's terminals end with the run (task 490: a session shell must not outlive the run's worktree).
         if (bus) {
           const terminals = terminalService;

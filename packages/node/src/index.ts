@@ -103,6 +103,7 @@ export {
   type DockerActionOutcome,
 } from './docker/actions.js';
 export {
+  closeTerminals,
   TerminalError,
   TerminalManager,
   type TerminalAttachment,
