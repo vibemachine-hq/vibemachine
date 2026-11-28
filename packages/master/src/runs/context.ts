@@ -28,7 +28,9 @@ export const WORKSHOP_NOTE =
   'This project is a workshop (chat-first, no autonomous loop). The workspace repo is its folder of files: what you ' +
   'change there is committed automatically after every turn, so keep notes, scripts and patches in it. Attached ' +
   'reference repos are fetched fresh from upstream before every chat and are read-only — changes to them are not ' +
-  'kept; put tweaks to them as patches or scripts in the workspace.';
+  'kept; put tweaks to them as patches or scripts in the workspace. When the owner wants to repeat a procedure ' +
+  'later, save it as a runbook: `vibem runbook add "<name>" --steps @<file> [--input <name>] --expect "<result>"` ' +
+  '(steps with {{input}} placeholders; `vibem runbook ls` lists the existing ones).';
 
 export type ContextSectionName =
   'harness' | 'merge_rules' | 'state' | 'run' | 'task' | 'answers' | 'memory' | 'summary';

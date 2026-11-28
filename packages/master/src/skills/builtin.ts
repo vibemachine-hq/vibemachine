@@ -151,6 +151,10 @@ description: Read and change VibeMachine settings for a project - config layers 
   tokens in every session (\`vibem mcp check\` measures them): enable only what the mode uses.
 - Skills per mode: \`vibem skill ls -p <slug>\` (modes and token cost), \`vibem skill enable <name> --mode dev,test\`,
   \`vibem skill disable\`. A project skill with a built-in's name overrides it for this project.
+- Schedules (owner's timezone): \`vibem schedule add "<name>" --cron '0 3 * * *' --do start_run --mode test\`
+  (\`--do create_task --title <t>\`, \`inbox\`, \`deploy --env <e>\`); \`vibem schedule ls\`, \`vibem schedule run <id>\`.
+- Runbooks (repeatable procedures): \`vibem runbook add "<name>" --steps @<file> --input <name> --expect "<result>"\`;
+  \`vibem runbook run <id> --input <name>=<value>\` starts it as a chat.
 
 ## Rules
 - Explain the effect before changing anything costly (more expensive models, wider schedules, more parallel runs).
