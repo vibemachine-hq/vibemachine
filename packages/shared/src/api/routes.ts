@@ -39,6 +39,7 @@ import { BrowserOpenRequest, BrowserSession } from '../schemas/browser.js';
 import { Automation, AutomationCreate, AutomationExecution, AutomationPatch } from '../schemas/automation.js';
 import { Deployment, Environment, EnvironmentCreate, EnvironmentPatch } from '../schemas/environment.js';
 import { ProjectSkill, Skill, SkillCreate, SkillPatch } from '../schemas/skill.js';
+import { Runbook, RunbookCreate, RunbookPatch, RunbookRunRequest } from '../schemas/runbook.js';
 import {
   HistoryDiff,
   HistoryDiffQuery,
@@ -1768,6 +1769,67 @@ export const routes = defineRoutes({
     scopes: [O],
     params: z.object({ id: Ulid }),
     response: OkResponse,
+  },
+  listRunbooks: {
+    method: 'GET',
+    path: '/projects/:id/runbooks',
+    summary: "A project's runbooks (SPEC §17.34, task 456): repeatable procedures run as a chat",
+    tags: ['runbooks'],
+    scopes: [O, C],
+    params: ProjectParams,
+    query: listQuery({ name: 'string', policy: 'enum' }),
+    response: listOf(Runbook),
+  },
+  createRunbook: {
+    method: 'POST',
+    path: '/projects/:id/runbooks',
+    summary: 'Save a runbook `{name, prompt, inputs?, requires?, expected_result?, policy?}` (409 for a taken name)',
+    tags: ['runbooks'],
+    scopes: [O, C],
+    params: ProjectParams,
+    body: RunbookCreate,
+    response: Runbook,
+    status: 201,
+  },
+  getRunbook: {
+    method: 'GET',
+    path: '/runbooks/:id',
+    summary: 'One runbook',
+    tags: ['runbooks'],
+    scopes: [O, C],
+    params: z.object({ id: Ulid }),
+    response: Runbook,
+  },
+  patchRunbook: {
+    method: 'PATCH',
+    path: '/runbooks/:id',
+    summary: 'Change a runbook (If-Match)',
+    tags: ['runbooks'],
+    scopes: [O, C],
+    params: z.object({ id: Ulid }),
+    body: RunbookPatch,
+    response: Runbook,
+  },
+  deleteRunbook: {
+    method: 'DELETE',
+    path: '/runbooks/:id',
+    summary: 'Remove a runbook (its past runs and summaries stay)',
+    tags: ['runbooks'],
+    scopes: [O, C],
+    params: z.object({ id: Ulid }),
+    response: OkResponse,
+  },
+  runRunbook: {
+    method: 'POST',
+    path: '/runbooks/:id/run',
+    summary:
+      'Run a runbook now: a chat session whose first message is its prompt with `inputs` filled (400 for a missing or unknown input)',
+    tags: ['runbooks'],
+    scopes: [O, C],
+    params: z.object({ id: Ulid }),
+    body: RunbookRunRequest,
+    response: Run,
+    status: 201,
   },
   listSchedules: {
     method: 'GET',

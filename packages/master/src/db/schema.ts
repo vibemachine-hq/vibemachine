@@ -44,6 +44,7 @@ import type {
   InboxStatus,
   InboxType,
   JsonObject,
+  RunbookInput,
   ScheduleAction,
   McpTransport,
   MemoryKind,
@@ -649,6 +650,30 @@ export const knownHosts = sqliteTable('known_hosts', {
   pinned_at: text('pinned_at').notNull(),
   changed_at: text('changed_at'),
 });
+
+/** Runbooks (SPEC §17.34, task 456): repeatable procedures of a project, run as a chat with their prompt. */
+export const runbooks = sqliteTable(
+  'runbooks',
+  {
+    id: text('id').primaryKey(),
+    version: ver(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    prompt: text('prompt').notNull(),
+    inputs: json<RunbookInput[]>('inputs').notNull(),
+    requires: json<{ tools: string[]; devices: string[] }>('requires').notNull(),
+    expected_result: text('expected_result').notNull().default(''),
+    policy: text('policy').$type<'ask' | 'auto'>().notNull().default('ask'),
+    created_by: text('created_by').notNull(),
+    created_at: text('created_at').notNull(),
+    updated_at: text('updated_at').notNull(),
+    last_run_id: text('last_run_id'),
+    last_run_at: text('last_run_at'),
+  },
+  (t) => [uniqueIndex('runbooks_project_name_idx').on(t.project_id, t.name)],
+);
 
 /** SPEC §17.11 automation rules (task 159): `when` events `if` conditions `then` one action; null project = global. */
 export const automations = sqliteTable(

@@ -88,6 +88,8 @@ import {
   type AutomationActions,
 } from './automations/index.js';
 import { registerScheduleRoutes } from './api/schedules.js';
+import { registerRunbookRoutes } from './api/runbooks.js';
+import { RunbookService } from './runbooks/service.js';
 import { SCHEDULE_TICK_MS, ScheduleService } from './schedules/service.js';
 import { AUTOMATION_SCRIPT_JOB, AutomationScripts, type ScriptJobParams } from './automations/scripts.js';
 import { DEPLOY_GATE, DEPLOYMENT_JOB, DeploymentService } from './environments/service.js';
@@ -715,9 +717,12 @@ export async function buildApp({
       : undefined;
   if (nodeService) nodeService.orphans = orphans;
   // Run summaries and handoffs after every run (task 54).
+  let runbooksRef: RunbookService | undefined;
   const runSummaries = db
     ? new RunSummaries({
         repos: db.repos,
+        // A runbook's run gets `runbook`, `runbook:<name>` on its summary (task 456; the service exists further down).
+        extraTags: (run) => runbooksRef?.tagsFor(run) ?? [],
         memory: new MemoryService({ db, git: gitProvider, gitFor: projectGit, ...(bus ? { events: bus } : {}) }),
         tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
         ...(transcriptService ? { transcriptTail: (id: string, n: number) => transcriptService.tail(id, n) } : {}),
@@ -1372,6 +1377,28 @@ export async function buildApp({
           ...(bus ? { events: bus } : {}),
         });
         registerScheduleRoutes(api, { repos: db.repos }, schedules);
+        // Runbooks (task 456): run as a chat with the runbook prompt; the run's end is recorded on the runbook.
+        const runbooks = new RunbookService({
+          repos: db.repos,
+          now,
+          ...(bus ? { events: bus } : {}),
+          ...(runService
+            ? {
+                startChat: (project: Project, body: { text: string; node?: string }, actor: string) =>
+                  runService.startChat(project, body, actor),
+              }
+            : {}),
+        });
+        runbooksRef = runbooks;
+        registerRunbookRoutes(api, { repos: db.repos }, runbooks);
+        if (bus) {
+          const off = bus.subscribe((event) => {
+            if (event.type !== 'run.ended') return;
+            const run = (event.data as { run?: Run } | undefined)?.run;
+            if (run) runbooks.onRunEnded(run);
+          });
+          app.addHook('onClose', async () => void off());
+        }
         {
           let scheduleTimer: NodeJS.Timeout | undefined;
           const scheduleTick = () =>

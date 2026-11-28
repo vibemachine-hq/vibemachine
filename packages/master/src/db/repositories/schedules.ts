@@ -1,13 +1,5 @@
 /** SPEC §4.11 `schedules` and `mcp_catalog`. */
-import type {
-  McpInstall,
-  McpServer,
-  McpTransport,
-  Provider,
-  Schedule,
-  ScheduleAction,
-  WorkMode,
-} from '@vibem/shared';
+import type { McpInstall, McpServer, McpTransport, Provider, Schedule, ScheduleAction, WorkMode } from '@vibem/shared';
 import { and, asc, eq, isNotNull, isNull, lte } from 'drizzle-orm';
 import { mcpCatalog, mcpChecks, schedules } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';

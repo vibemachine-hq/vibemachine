@@ -15,6 +15,7 @@ import { inboxRepository } from './repositories/inbox.js';
 import { memoryRepository } from './repositories/memory.js';
 import { milestoneRepository } from './repositories/milestones.js';
 import { deviceRepository, nodePurgeRepository, nodeRepository } from './repositories/nodes.js';
+import { runbookRepository } from './repositories/runbooks.js';
 import { projectRepository } from './repositories/projects.js';
 import { promptRepository } from './repositories/prompts.js';
 import { ownerRepository, sessionRepository } from './repositories/auth.js';
@@ -97,6 +98,7 @@ export function createRepositories(base: RepoContext) {
     jobs: jobRepository(ctx),
     usage: usageRepository(ctx),
     artifacts: artifactRepository(ctx),
+    runbooks: runbookRepository(ctx),
   };
 }
 

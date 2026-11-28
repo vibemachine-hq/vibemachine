@@ -1739,6 +1739,14 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   chat sees current code (a resumed idle chat keeps its worktree). Upstream tools are attached as `reference` repos —
   read-only, fresh every chat, local changes not kept; repos the owner can push to are `code` repos whose changes go on
   the chat branch and merge like any work. Workshop prompts say so (tweaks belong in the auto-committed workspace).
+- *Runbooks (task 456):* `Runbook {name, prompt (the steps, with {{input}} placeholders), inputs [{name, default?,
+  description?}], requires {tools, devices}, expected_result, policy ask|auto}` per project, saved by the owner or the
+  project's controller (a chat agent saves one with `vibem runbook add`). **Run now** (UI, `vibem runbook run <id>
+  --input k=v`, controller) opens a chat session whose first message is the prompt with the inputs filled in (defaults
+  for missing ones; a required input without value or an unknown one is a 400), the needs and the expected result,
+  asking for a closing one-paragraph result. The runbook keeps its newest run (`last_run_id`, `last_run_at` when it
+  ended, event `runbook.finished`); that run's summary memory carries the tags `runbook` and `runbook:<name>`. Scheduled
+  runs with ask-first: task 457; trigger "device came online": task 458 (M7, needs device discovery).
 - *Import (task 330):* `vibem project import-folder <folder> [--name] [--max-file-mb 10] [--dry-run]` builds the first
   commit from the folder with a temporary git dir (`--work-tree` = the folder, which is never written): the folder's
   `.gitignore` applies, its own `.git` and nested repositories are not imported, symlinks, files over the cap and

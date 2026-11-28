@@ -22,6 +22,8 @@ export interface RunSummaryOptions {
   tasks: Pick<TaskService, 'handoff'>;
   /** The last transcript entries of a run (oldest first). */
   transcriptTail?: (runId: string, entries: number) => TranscriptEntry[];
+  /** More tags for a run's summary (a runbook run: `runbook`, `runbook:<name>`; task 456). */
+  extraTags?: (run: Run) => string[];
 }
 
 export const runTag = (runId: string) => `run:${runId.toLowerCase()}`;
@@ -39,12 +41,20 @@ export class RunSummaries {
         kind: 'run_summary',
         title: summaryTitle(run, text),
         body: text,
-        tags: [runTag(run.id), run.mode],
+        tags: [runTag(run.id), run.mode, ...this.extra(run)],
         task_ids: run.task_ids,
         ...(previous ? { supersedes: previous.id } : {}),
       },
       who,
     );
+  }
+
+  private extra(run: Run): string[] {
+    try {
+      return this.opts.extraTags?.(run) ?? [];
+    } catch {
+      return [];
+    }
   }
 
   /** The run's current summary, if any. */
@@ -85,7 +95,7 @@ export class RunSummaries {
         kind: 'run_summary',
         title: summaryTitle(run, output ?? run.reason ?? run.status),
         body,
-        tags: [runTag(run.id), run.mode, 'generated'],
+        tags: [runTag(run.id), run.mode, 'generated', ...this.extra(run)],
         task_ids: run.task_ids,
       },
       SYSTEM,
@@ -202,7 +212,7 @@ export class RunSummaries {
         kind: 'run_summary',
         title: `chat ${run.id.slice(-6)}: ${asked[0] ? oneLine(asked[0], 80) : 'workshop chat'}`,
         body: lines.join('\n'),
-        tags: [runTag(run.id), run.mode, 'workshop', 'generated'],
+        tags: [runTag(run.id), run.mode, 'workshop', 'generated', ...this.extra(run)],
         task_ids: run.task_ids,
       },
       SYSTEM,
