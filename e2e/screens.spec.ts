@@ -250,6 +250,36 @@ test('screen node detail', async ({ page }, info) => {
   await check(page, w, info, 'node-detail');
 });
 
+test('node detail: devices — discovered list and the settings dialog (task 518)', async ({ page }, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  await page.goto(`${base()}/nodes/${nodes.items[0]!.id}`);
+  await settle(page);
+  const card = page.locator('section', { hasText: 'Devices' }).filter({ hasText: 'backup stick' });
+  await expect(card.getByText('unplugged', { exact: true })).toBeVisible();
+  await card.getByRole('button', { name: 'Edit FTDI FT232R USB UART' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('serial · unplugged · 0403:6001 @1-2')).toBeVisible();
+  await dialog.getByPlaceholder('FTDI FT232R USB UART').fill('esp32 board');
+  await dialog.getByLabel('Expose — runs may use it', { exact: false }).check();
+  await check(page, w, info, 'node-device-dialog');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(card.getByText('esp32 board')).toBeVisible();
+  const devices = await api<{ items: { label: string; expose: boolean }[] }>(
+    page,
+    `/nodes/${nodes.items[0]!.id}/devices`,
+  );
+  expect(devices.items.find((d) => d.label === 'esp32 board')?.expose).toBe(true);
+  // Back to the seeded state for the other screens (both projects share the master).
+  const id = (devices.items as unknown as { id: string; label: string }[]).find((d) => d.label === 'esp32 board')!.id;
+  const reset = await page.request.patch(`${base()}/api/v1/nodes/${nodes.items[0]!.id}/devices/${id}`, {
+    data: { label: '', expose: false },
+  });
+  expect(reset.ok()).toBe(true);
+  expect(w.problems).toEqual([]);
+});
+
 test('node detail: Docker table with long names (tasks 365, 390)', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: (Item & { name?: string })[] }>(page, '/nodes');

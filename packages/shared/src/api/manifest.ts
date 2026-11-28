@@ -245,6 +245,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   checkNodeTools: { operationId: 'checkNodeTools', method: 'POST', path: '/nodes/:id/tools/check', body: false },
   updateNodeTool: { operationId: 'updateNodeTool', method: 'POST', path: '/nodes/:id/tools/:name/update', body: true },
   rollbackNodeTool: { operationId: 'rollbackNodeTool', method: 'POST', path: '/nodes/:id/tools/:name/rollback', body: true },
+  getNodeDevices: { operationId: 'getNodeDevices', method: 'GET', path: '/nodes/:id/devices', body: false },
+  patchNodeDevice: { operationId: 'patchNodeDevice', method: 'PATCH', path: '/nodes/:id/devices/:dev', body: true },
   patchNode: { operationId: 'patchNode', method: 'PATCH', path: '/nodes/:id', body: true },
   createNodeJoinToken: { operationId: 'createNodeJoinToken', method: 'POST', path: '/nodes/tokens', body: true },
   createProvisionToken: { operationId: 'createProvisionToken', method: 'POST', path: '/nodes/provision-tokens', body: true },

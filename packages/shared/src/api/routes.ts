@@ -104,6 +104,7 @@ import {
   ToolCatalogCustom,
   ToolCatalogNameParams,
 } from '../schemas/node.js';
+import { Device, DevicePatch } from '../schemas/device.js';
 import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate } from '../schemas/node-protocol.js';
 import {
   ContainerLogsQuery,
@@ -2650,6 +2651,25 @@ export const routes = defineRoutes({
     params: NodeToolParams,
     body: NodeToolChangeRequest,
     response: NodeToolChange,
+  },
+  getNodeDevices: {
+    method: 'GET',
+    path: '/nodes/:id/devices',
+    summary: 'Devices of a node: discovered over sysfs, with the owner settings (task 518, SPEC §4.8)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    response: z.object({ items: z.array(Device) }),
+  },
+  patchNodeDevice: {
+    method: 'PATCH',
+    path: '/nodes/:id/devices/:dev',
+    summary: 'Name a device and set expose / exclusive / protect (owner; task 518)',
+    tags: ['nodes'],
+    scopes: [O],
+    params: NodeParams.extend({ dev: described(Ulid, 'Device ULID') }),
+    body: DevicePatch,
+    response: Device,
   },
   patchNode: {
     method: 'PATCH',

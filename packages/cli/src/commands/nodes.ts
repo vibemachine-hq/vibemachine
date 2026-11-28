@@ -1,5 +1,5 @@
 // Node commands (task 30, API.md "Nodes, devices, accounts"). Joining runs on the node: `vibem-node join`.
-import type { Node } from '@vibem/shared';
+import type { DevicePatch, Node } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
@@ -266,6 +266,77 @@ export const nodeCommands: Command[] = [
         line(created.id, `"${created.name}" expires ${created.expires_at}`),
         `on the new machine (Linux with systemd, arm64/amd64): curl -fsSL ${origin}${created.bootstrap_path} | sudo sh`,
         `it checks the master CA ${created.ca_fingerprint} and installs the provisioning probe`,
+      ]);
+    },
+  },
+];
+
+/** `DEVICE_PROTECTS` of the shared schemas (the CLI loads only the light entry point). */
+const DEVICE_PROTECTS = ['none', 'readonly', 'no-format'] as const;
+
+/** Device commands (task 518, SPEC §4.8): what a node discovered and the owner's settings per device. */
+export const deviceCommands: Command[] = [
+  {
+    path: ['device', 'ls'],
+    summary: 'devices discovered on a node (USB, disks, serial, KVM, GPUs) with expose / exclusive / protect',
+    args: [{ name: 'node', required: true }],
+    async run(ctx) {
+      const res = await ctx.call('getNodeDevices', { params: { id: ctx.arg('node') as string } });
+      ctx.print(res, () =>
+        res.items.length
+          ? res.items.map((d) =>
+              line(
+                d.id,
+                `${d.kind} ${d.label || d.name}${d.label ? ` (${d.name})` : ''} · ${d.connected ? (d.dev_path ?? 'connected') : 'unplugged'} · ${d.expose ? 'exposed' : 'not exposed'}${d.exclusive ? ', exclusive' : ''}${d.protect !== 'none' ? `, ${d.protect}` : ''}${d.lock_run_id ? ` · locked by run ${d.lock_run_id}` : ''}`,
+              ),
+            )
+          : ['no devices discovered on this node'],
+      );
+    },
+  },
+  {
+    path: ['device', 'set'],
+    summary: 'name a device and choose whether runs may use it (owner)',
+    args: [
+      { name: 'node', required: true },
+      { name: 'device', required: true },
+    ],
+    write: true,
+    options: {
+      label: { type: 'string', value: '<label>', description: 'the name projects request it by' },
+      expose: { type: 'boolean', description: 'runs may use it' },
+      'no-expose': { type: 'boolean', description: 'runs may not use it' },
+      exclusive: { type: 'boolean', description: 'one run at a time' },
+      shared: { type: 'boolean', description: 'several runs at once' },
+      protect: { type: 'string', value: '<none|readonly|no-format>', description: 'write protection' },
+    },
+    async run(ctx) {
+      const body: DevicePatch = {};
+      if (ctx.flag('expose') && ctx.flag('no-expose')) throw new UsageError('--expose or --no-expose', ctx.command);
+      if (ctx.flag('exclusive') && ctx.flag('shared')) throw new UsageError('--exclusive or --shared', ctx.command);
+      const label = ctx.str('label');
+      if (label !== undefined) body.label = label;
+      if (ctx.flag('expose')) body.expose = true;
+      if (ctx.flag('no-expose')) body.expose = false;
+      if (ctx.flag('exclusive')) body.exclusive = true;
+      if (ctx.flag('shared')) body.exclusive = false;
+      const protect = ctx.str('protect');
+      if (protect !== undefined) {
+        if (!(DEVICE_PROTECTS as readonly string[]).includes(protect)) {
+          throw new UsageError(`--protect: one of ${DEVICE_PROTECTS.join(', ')}`, ctx.command);
+        }
+        body.protect = protect as DevicePatch['protect'];
+      }
+      if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
+      const d = await ctx.call('patchNodeDevice', {
+        params: { id: ctx.arg('node') as string, dev: ctx.arg('device') as string },
+        body,
+      });
+      ctx.print(d, () => [
+        line(
+          d.id,
+          `${d.kind} ${d.label || d.name}: ${d.expose ? 'exposed' : 'not exposed'}${d.exclusive ? ', exclusive' : ''}, protect ${d.protect}`,
+        ),
       ]);
     },
   },

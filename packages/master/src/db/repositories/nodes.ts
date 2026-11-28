@@ -41,6 +41,9 @@ export interface DeviceInput {
   kind: DeviceKind;
   match: DeviceMatch;
   label?: string;
+  name?: string;
+  dev_path?: string | null;
+  last_seen_at?: string | null;
   connected?: boolean;
   expose?: boolean;
   exclusive?: boolean;
@@ -141,6 +144,9 @@ export function deviceRepository({ db, newId }: RepoContext) {
           kind: input.kind,
           match: input.match,
           label: input.label ?? '',
+          name: input.name ?? '',
+          dev_path: input.dev_path ?? null,
+          last_seen_at: input.last_seen_at ?? null,
           connected: input.connected ?? false,
           expose: input.expose ?? false,
           exclusive: input.exclusive ?? false,

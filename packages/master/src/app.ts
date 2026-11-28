@@ -160,7 +160,7 @@ import {
   pruneRunner,
   type NodeChannelInfo,
 } from './nodes/index.js';
-import { registerNodeRoutes } from './api/nodes.js';
+import { registerDeviceRoutes, registerNodeRoutes } from './api/nodes.js';
 import {
   registerBootstrapRoutes,
   registerProbeRoutes,
@@ -169,6 +169,7 @@ import {
 } from './api/provision.js';
 import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage } from './nodes/provision-agent.js';
+import { DeviceService } from './nodes/devices.js';
 import { dockerNodeImageSource, type NodeImageSource } from './nodes/node-image.js';
 import { ProvisionSessionService } from './nodes/provision-sessions.js';
 import { ProvisionService } from './nodes/provision.js';
@@ -736,6 +737,8 @@ export async function buildApp({
   let automationsRef: AutomationService | undefined;
   // Workspace terminals (task 481) fetch git credentials like scripts; the service is built with the routes.
   let terminalService: TerminalService | undefined;
+  // Devices discovered on nodes (task 518).
+  const deviceService = db ? new DeviceService({ repos: db.repos, now, ...(bus ? { events: bus } : {}) }) : undefined;
   const nodeService =
     db && tokenService
       ? new NodeService({
@@ -743,6 +746,7 @@ export async function buildApp({
           tokens: tokenService,
           now,
           ...(accountService ? { accounts: accountService } : {}),
+          ...(deviceService ? { devices: deviceService } : {}),
           ...(transcriptService ? { transcripts: transcriptService } : {}),
           ...(bus ? { events: bus } : {}),
           ...(secretVault
@@ -1672,6 +1676,7 @@ export async function buildApp({
       if (db && accountService) registerAccountRoutes(api, { repos: db.repos }, accountService, nodeService, bus);
       if (db && nodeService) {
         registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs, nodeTls ? () => nodeTls.ca() : undefined);
+        if (deviceService) registerDeviceRoutes(api, { repos: db.repos }, deviceService);
       }
       if (provision && db) {
         registerProvisionApi(api, { repos: db.repos }, provision, bus);

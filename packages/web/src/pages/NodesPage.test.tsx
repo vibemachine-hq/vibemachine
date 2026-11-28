@@ -218,7 +218,7 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('Max runs');
     expect(html).toContain('Workspaces');
     expect(html).toContain('FTDI serial');
-    expect(html).toContain('aria-checked="true"');
+    expect(html).toContain('>exposed<');
     expect(html).toContain('0403:6001:A1');
   });
 

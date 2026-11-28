@@ -366,6 +366,10 @@ export const devices = sqliteTable(
     kind: text('kind').$type<DeviceKind>().notNull(),
     match: json<DeviceMatch>('match').notNull(),
     label: text('label').notNull().default(''),
+    /** Discovery's name, current device node and last report (task 518). */
+    name: text('name').notNull().default(''),
+    dev_path: text('dev_path'),
+    last_seen_at: text('last_seen_at'),
     connected: bool('connected').notNull().default(false),
     expose: bool('expose').notNull().default(false),
     exclusive: bool('exclusive').notNull().default(false),

@@ -15,7 +15,7 @@ import { coreCommands } from './core.js';
 import { inboxCommands } from './inbox.js';
 import { knowledgeCommands } from './knowledge.js';
 import { mcpCommands } from './mcp.js';
-import { nodeCommands } from './nodes.js';
+import { deviceCommands, nodeCommands } from './nodes.js';
 import { provisionCommands } from './provisions.js';
 import { opsCommands } from './ops.js';
 import { packageCommands } from './packages.js';
@@ -33,6 +33,7 @@ export const COMMANDS: readonly Command[] = [
   ...knowledgeCommands,
   ...opsCommands,
   ...nodeCommands,
+  ...deviceCommands,
   ...provisionCommands,
   ...containerCommands,
   ...containerActionCommands,

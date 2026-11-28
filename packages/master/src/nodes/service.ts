@@ -4,6 +4,7 @@
  * `unreachable` sweep (no heartbeat for 60 s). Connected sockets are kept so later tasks can send `run.start` etc.
  */
 import { MasterToNodeMessage as MasterToNodeMessageSchema } from '@vibem/shared';
+import type { DeviceService } from './devices.js';
 import type { AccountService } from '../accounts/index.js';
 import type {
   MasterToNodeMessage,
@@ -87,6 +88,8 @@ export interface NodeServiceOptions {
   now?: () => number;
   /** Account registry: node-local logins from heartbeats (task 41). */
   accounts?: Pick<AccountService, 'syncNodeLogins'>;
+  /** Device registry: what the node discovered, from heartbeats (task 518). */
+  devices?: Pick<DeviceService, 'sync'>;
   /** Sweep interval of `start()` (default 10 s). */
   sweepMs?: number;
   unreachableAfterMs?: number;
@@ -1312,8 +1315,17 @@ export class NodeService {
   private onHeartbeat(nodeId: string, heartbeat: NodeHeartbeat): void {
     const node = this.repos.nodes.get(nodeId);
     if (!node) return;
-    const stamped: NodeHeartbeat = { ...heartbeat, at: new Date(this.now()).toISOString() };
+    // Devices live in their own table (task 518), not in the stored heartbeat.
+    const { devices, ...rest } = heartbeat;
+    const stamped: NodeHeartbeat = { ...rest, at: new Date(this.now()).toISOString() };
     this.repos.nodes.recordHeartbeat(nodeId, stamped);
+    if (Array.isArray(devices)) {
+      try {
+        this.opts.devices?.sync(nodeId, devices);
+      } catch {
+        // a bad device list must not break the heartbeat
+      }
+    }
     // Node-local account logins (task 41): `accounts/<id>/` on the node → `account.nodes`.
     if (Array.isArray(heartbeat.accounts)) this.opts.accounts?.syncNodeLogins(nodeId, heartbeat.accounts);
     if (this.disk) {

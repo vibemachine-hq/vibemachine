@@ -1,6 +1,7 @@
 import { hostname } from 'node:os';
 import { parseArgs } from 'node:util';
-import type { NodeInventory } from '@vibem/shared';
+import type { DiscoveredDevice, NodeInventory } from '@vibem/shared';
+import { discoverDevices } from './devices.js';
 import { NodeAgent, pinnedWebSocketFactory, type NodeAgentOptions, type WebSocketFactory } from './agent.js';
 import type { DockerActionHandler } from './docker/actions.js';
 import { nodeCapabilities, nodeDiskUsage, nodeRunStats } from './capabilities.js';
@@ -34,6 +35,8 @@ export interface NodeMainIO {
   diskUsage?: () => Promise<DiskReport>;
   /** Live run usage (tests); default: Docker stats of this node's run containers (task 277). */
   runStats?: () => Promise<Record<string, { cpu_pct: number | null; memory_mb: number }>>;
+  /** Device discovery (task 518); sysfs by default, a fake in tests. */
+  devices?: () => Promise<DiscoveredDevice[]>;
   /** Called with the running agent (tests). */
   onAgent?: (agent: NodeAgent) => void;
 }
@@ -142,6 +145,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       diskUsage: io.diskUsage ?? nodeDiskUsage(dataDir),
       runStats: io.runStats ?? nodeRunStats(cfg.node_id),
       runtimes: () => caps.runs.runtimes(),
+      devices: io.devices ?? (() => discoverDevices()),
     });
     const caps = nodeCapabilities({
       dataDir,

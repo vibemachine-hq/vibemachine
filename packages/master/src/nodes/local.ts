@@ -7,6 +7,7 @@
 import { hostname } from 'node:os';
 import {
   MetricsCollector,
+  discoverDevices,
   NodeAgent,
   nodeCapabilities,
   nodeDiskUsage,
@@ -28,7 +29,7 @@ import {
   type ToolRegistry,
   type TunnelResolver,
 } from '@vibem/node';
-import { NodeName, type Node, type NodeInventory, type Runtime } from '@vibem/shared';
+import { NodeName, type DiscoveredDevice, type Node, type NodeInventory, type Runtime } from '@vibem/shared';
 import type { NodeService } from './service.js';
 
 export interface LocalNodeOptions {
@@ -53,6 +54,8 @@ export interface LocalNodeOptions {
   diskUsage?: () => Promise<DiskReport>;
   /** Live run usage (tests); default: Docker stats of this node's run containers (task 277). */
   runStats?: () => Promise<Record<string, { cpu_pct: number | null; memory_mb: number }>>;
+  /** Device discovery (task 518); sysfs by default, a fake in tests. */
+  devices?: () => Promise<DiscoveredDevice[]>;
   /** Tunnel targets (task 158); default: run containers in the local Docker engine. */
   tunnel?: TunnelResolver;
   /** Followed container logs (task 258); default: the local Docker engine. */
@@ -106,6 +109,8 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     runStats: opts.runStats ?? nodeRunStats(joined.node.id),
     // Like `vibem-node run`: the heartbeat names the runtimes this node offers (docker, host; task 472).
     runtimes: () => caps.runs.runtimes(),
+    // Devices plugged into the master's machine (task 518).
+    devices: opts.devices ?? (() => discoverDevices()),
   });
   // Same capabilities as `vibem-node run` (task 254).
   const caps = nodeCapabilities({

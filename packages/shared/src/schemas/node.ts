@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { NonEmptyString, StringMap, Timestamp, Ulid, Version } from './common.js';
-import { Device } from './device.js';
+import { Device, DiscoveredDevice } from './device.js';
 import { named } from './registry.js';
 
 /** SPEC §4.7 */
@@ -61,6 +61,8 @@ export const NodeHeartbeat = named(
      * cache, MB (task 277), measured at most every 30 s.
      */
     run_stats: z.record(z.string(), z.object({ cpu_pct: z.number().nullable(), memory_mb: z.number() })).optional(),
+    /** Devices discovered on the node (task 518); the master keeps them as `Device`s, not in the stored heartbeat. */
+    devices: z.array(DiscoveredDevice).max(200).optional(),
   }),
 );
 export type NodeHeartbeat = z.infer<typeof NodeHeartbeat>;

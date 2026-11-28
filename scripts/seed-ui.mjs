@@ -78,6 +78,26 @@ r.memory.create({
 });
 
 const node = r.nodes.create({ name: 'pi5-master', arch: 'arm64', vibem_version: '0.4.0' });
+// Devices discovered on it (task 518): an exposed USB stick and an unplugged serial adapter.
+r.devices.create({
+  node_id: node.id,
+  kind: 'block',
+  match: { vendor: '0781', product: '5567', serial: '4C530001' },
+  name: 'SanDisk Cruzer Blade (30 GB)',
+  label: 'backup stick',
+  dev_path: '/dev/sda',
+  connected: true,
+  expose: true,
+  protect: 'readonly',
+});
+r.devices.create({
+  node_id: node.id,
+  kind: 'serial',
+  match: { vendor: '0403', product: '6001', path: '1-2' },
+  name: 'FTDI FT232R USB UART',
+  dev_path: null,
+  connected: false,
+});
 r.nodes.update(node.id, {
   last_heartbeat: {
     at: new Date(now - 5000).toISOString(),

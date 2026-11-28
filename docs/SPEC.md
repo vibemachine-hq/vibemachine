@@ -421,6 +421,11 @@ A GPU is usable only if the owner set `expose: true`; nodes without the needed r
 `unavailable (reason)`.
 Devices are discovered via udev/sysfs; the owner names them and sets `expose`/`protect` in node settings. Matching is
 by vendor:product:serial, never by `/dev/sdX`. Projects request devices by label in `requirements`.
+*Discovery (task 518):* nodes read the host's sysfs (visible in the node container without `/dev`) and report USB
+devices (no hubs), disks attached over USB, `ttyUSB*`/`ttyACM*`, KVM and PCI render nodes (not the Pi's VideoCore) in
+every heartbeat; without a serial a device is told apart by its USB port. The master keeps one device per identity
+(name, current `dev_path`, connected), raises `device.connected`/`disconnected` on hotplug and keeps the owner's
+settings across replugs; new devices are not exposed. Locks and passthrough into runs: task 519.
 
 ### 4.9 Account
 `id, provider (claude|codex), name, kind (subscription|api_key), nodes[] (where it is logged in), priority,

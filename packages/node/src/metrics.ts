@@ -9,7 +9,7 @@ import { readdir, readFile, statfs } from 'node:fs/promises';
 import { request } from 'node:http';
 import { cpus, freemem, homedir, loadavg, totalmem } from 'node:os';
 import { join } from 'node:path';
-import type { NodeHeartbeat } from '@vibem/shared';
+import type { DiscoveredDevice, NodeHeartbeat } from '@vibem/shared';
 import type { DiskReport } from './disk.js';
 
 const MB = 1024 * 1024;
@@ -63,6 +63,9 @@ export interface MetricsOptions {
   /** Live CPU/memory per run (task 277); measured in the background at most every `statsEveryMs` (default 30 s). */
   runStats?: () => Promise<Record<string, { cpu_pct: number | null; memory_mb: number }>>;
   statsEveryMs?: number;
+  /** Devices plugged into the node (task 518): sysfs discovery, at most every `devicesEveryMs` (default 10 s). */
+  devices?: () => Promise<DiscoveredDevice[]>;
+  devicesEveryMs?: number;
   now?: () => number;
 }
 
@@ -117,6 +120,7 @@ export class MetricsCollector {
   private stats: Record<string, { cpu_pct: number | null; memory_mb: number }> | undefined;
   private statsStarted: number | undefined;
   private statsInflight: Promise<void> | undefined;
+  private deviceList: { at: number; devices: DiscoveredDevice[] } | undefined;
 
   constructor(private readonly opts: MetricsOptions = {}) {
     this.probe = opts.probe ?? realProbe;
@@ -166,7 +170,22 @@ export class MetricsCollector {
     }
     this.refreshRunStats(now);
     if (this.stats) hb.run_stats = this.stats;
+    const devices = await this.discovered(now);
+    if (devices) hb.devices = devices;
     return hb;
+  }
+
+  /** The discovered devices, rescanned at most every `devicesEveryMs`; a failing scan keeps the last list. */
+  private async discovered(now: number): Promise<DiscoveredDevice[] | undefined> {
+    if (!this.opts.devices) return undefined;
+    if (!this.deviceList || now - this.deviceList.at >= (this.opts.devicesEveryMs ?? 10_000)) {
+      try {
+        this.deviceList = { at: now, devices: await this.opts.devices() };
+      } catch {
+        // keep the previous list
+      }
+    }
+    return this.deviceList?.devices;
   }
 
   /** Waits for a running run stats measurement (tests). */

@@ -5,6 +5,7 @@ import { HttpError } from '../errors.js';
 import { DockerActionService, type DockerActionRequest, type NodeService } from '../nodes/index.js';
 import type { EventBus } from '../events/index.js';
 import type { JobService } from '../jobs/index.js';
+import type { DeviceService } from '../nodes/devices.js';
 import type { PruneParams } from '../nodes/prune.js';
 import type { Principal } from '../auth/routes.js';
 import { actorOf } from './actor.js';
@@ -217,4 +218,12 @@ export function registerNodeRoutes(
 /** 127.0.0.0/8, ::1 and their IPv4-mapped form. */
 function isLoopback(ip: string): boolean {
   return ip === '::1' || /^(?:::ffff:)?127\./.test(ip);
+}
+
+/** `GET /nodes/:id/devices`, `PATCH /nodes/:id/devices/:dev` (task 518, SPEC §4.8). */
+export function registerDeviceRoutes(api: FastifyInstance, deps: RegisterDeps, devices: DeviceService): void {
+  registerRoute(api, routes.getNodeDevices, deps, ({ params }) => ({ items: devices.list(params.id) }));
+  registerRoute(api, routes.patchNodeDevice, deps, ({ params, body, principal }) =>
+    devices.patch(params.id, params.dev, body, actorOf(principal)),
+  );
 }

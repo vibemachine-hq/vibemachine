@@ -2,7 +2,7 @@
  * Nodes (task 71, DESIGN §5 `Nodes` / `NodeResources`): the list at `/nodes` (table on desktop, cards on phones) and a
  * node's detail at `/nodes/:id` — Cordon/Uncordon/Drain, resource stacks (total, allocatable, requested, used,
  * per-run max), active runs, labels/taints/work windows editing (PATCH with If-Match), capacity, disk usage and the
- * devices (read-only: expose/exclusive switches come with a later task).
+ * devices (discovered on the node; label/expose/exclusive/protect in a dialog, task 518).
  *
  * A node whose last heartbeat is older than 2 min shows as `unreachable` (the master marks it after 60 s, but only
  * on its own sweep). Queries are keyed `['nodes', …]`, so `node.*` live events refresh them; heartbeats are polled.
@@ -33,7 +33,7 @@ import {
 } from '../ui/kit.js';
 import { runHref, useProjectMap } from '../ui/projects.js';
 import { runSlots, useGlobalEffectiveConfig } from '../ui/slots.js';
-import { Button, Dialog, Field, Switch, Tag, TagListEditor } from './controls.js';
+import { Button, Dialog, Field, Tag, TagListEditor } from './controls.js';
 
 export const NODES_KEYS = {
   list: ['nodes', 'list'] as const,
@@ -513,7 +513,7 @@ function NodeDetail() {
         <div className="flex min-w-0 flex-col gap-4 lg:col-start-1 lg:row-start-1">
           <ResourcesCard node={n} />
           <RunsCard node={n} />
-          <DevicesCard devices={n.devices} />
+          <DevicesCard node={n} />
         </div>
         <div className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
           <LiveCard node={n} />
@@ -909,54 +909,153 @@ function DiskCard({ node: n }: { node: Node }) {
   );
 }
 
-function DevicesCard({ devices }: { devices: Device[] }) {
+function DevicesCard({ node }: { node: Node }) {
+  const devices = node.devices;
+  const [editing, setEditing] = useState<Device | null>(null);
   return (
     <Card>
       <CardHeader title="Devices" right={devices.length ? <span className="font-mono">{devices.length}</span> : null} />
       {devices.length === 0 ? (
-        <Note>No devices reported.</Note>
+        <Note>
+          No devices reported. USB devices, USB disks, serial adapters, KVM and GPUs show up here when plugged in.
+        </Note>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[520px] text-left text-[13px]">
-            <thead className="text-[12px] text-tx3">
-              <tr className="border-b border-bd">
-                <th className="px-4 py-2 font-normal">Device</th>
-                <th className="px-2 py-2 font-normal">Kind</th>
-                <th className="px-2 py-2 font-normal">Expose</th>
-                <th className="px-2 py-2 font-normal">Exclusive</th>
-                <th className="px-2 py-2 font-normal">Protect</th>
-                <th className="px-4 py-2 font-normal">Lock</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-bd">
-              {devices.map((d) => (
-                <tr key={d.id}>
-                  <td className="px-4 py-2">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate">{d.label || d.match.product || d.id}</span>
-                      {!d.connected && <Pill tone="tx3">disconnected</Pill>}
-                    </div>
-                    <div className="truncate font-mono text-[11px] text-tx3">
-                      {[d.match.vendor, d.match.product, d.match.serial].filter(Boolean).join(':') || d.match.path}
-                    </div>
-                  </td>
-                  <td className="px-2 py-2 font-mono text-[12px] text-tx2">{d.kind}</td>
-                  <td className="px-2 py-2">
-                    <Switch on={d.expose} label={`${d.label} exposed`} />
-                  </td>
-                  <td className="px-2 py-2">
-                    <Switch on={d.exclusive} label={`${d.label} exclusive`} />
-                  </td>
-                  <td className="px-2 py-2 font-mono text-[12px] text-tx2">{d.protect}</td>
-                  <td className="px-4 py-2 font-mono text-[12px] text-tx3">
-                    {d.lock_run_id ? d.lock_run_id.slice(-8) : '—'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        // A wrapping list, not a table: names stay readable and Edit stays in the card at every width.
+        <ul className="divide-y divide-bd" aria-label="Devices">
+          {devices.map((d) => (
+            <li key={d.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-[13px]">
+              <div className="min-w-[min(100%,14rem)] flex-1">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="min-w-0 truncate font-[600]">{deviceTitle(d)}</span>
+                  <span className="shrink-0 font-mono text-[12px] text-tx3">{d.kind}</span>
+                  {!d.connected && <Pill tone="tx3">unplugged</Pill>}
+                </div>
+                <div className="truncate font-mono text-[11px] text-tx3">
+                  {[d.label ? d.name : '', d.dev_path, deviceIdentity(d)].filter(Boolean).join(' · ')}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Pill tone={d.expose ? 'green' : 'gray'}>{d.expose ? 'exposed' : 'not exposed'}</Pill>
+                {d.exclusive ? <Pill tone="blue">exclusive</Pill> : null}
+                {d.protect !== 'none' ? <Pill tone="yellow">{d.protect}</Pill> : null}
+                {d.lock_run_id ? <Pill tone="teal">{`locked · ${d.lock_run_id.slice(-8)}`}</Pill> : null}
+              </div>
+              <Button onClick={() => setEditing(d)} label={`Edit ${deviceTitle(d)}`}>
+                Edit…
+              </Button>
+            </li>
+          ))}
+        </ul>
       )}
+      {editing ? <DeviceDialog node={node} device={editing} onClose={() => setEditing(null)} /> : null}
     </Card>
+  );
+}
+
+/** The owner's label, else what discovery called it. */
+export function deviceTitle(d: Pick<Device, 'label' | 'name' | 'match' | 'id'>): string {
+  return d.label || d.name || d.match.product || d.id;
+}
+
+/** `0781:5567:4C530001` or `0403:6001 @1-2` (vendor:product:serial, else the USB port). */
+export function deviceIdentity(d: Pick<Device, 'match'>): string {
+  const m = d.match;
+  const vp = [m.vendor, m.product].filter(Boolean).join(':');
+  if (m.serial) return `${vp}:${m.serial}`;
+  return vp ? `${vp}${m.path ? ` @${m.path}` : ''}` : (m.path ?? '');
+}
+
+const PROTECT_HELP: Record<Device['protect'], string> = {
+  none: 'runs may read and write it',
+  readonly: 'runs get it read-only',
+  'no-format': 'runs may write files but not format or partition it',
+};
+
+/** Device settings (task 518): label, expose, exclusive, protect — owner only. */
+function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [label, setLabel] = useState(d.label);
+  const [expose, setExpose] = useState(d.expose);
+  const [exclusive, setExclusive] = useState(d.exclusive);
+  const [protect, setProtect] = useState<Device['protect']>(d.protect);
+  const save = useMutation({
+    mutationFn: () =>
+      api.ops.patchNodeDevice({
+        params: { id: node.id, dev: d.id },
+        body: { label: label.trim(), expose, exclusive, protect },
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: NODES_KEYS.detail(node.id) });
+      void qc.invalidateQueries({ queryKey: NODES_KEYS.list });
+      onClose();
+    },
+  });
+  const box = 'h-4 w-4 accent-[var(--ac)]';
+  return (
+    <Dialog
+      title={`Device: ${d.name || d.kind}`}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" disabled={save.isPending} onClick={() => save.mutate()}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <p className="break-words font-mono text-[12px] text-tx3">
+        {[d.kind, d.dev_path ?? 'unplugged', deviceIdentity(d)].join(' · ')}
+      </p>
+      <div className="mt-3 flex flex-col gap-3 text-[13px]">
+        <label className="flex flex-col gap-1">
+          <span className="text-[12px] text-tx2">Label — the name projects request it by</span>
+          <input
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            maxLength={100}
+            placeholder={d.name}
+            className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] placeholder:text-tx3 max-md:h-11 max-md:text-[16px]"
+          />
+        </label>
+        <label className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            className={`${box} mt-0.5`}
+            checked={expose}
+            onChange={(e) => setExpose(e.target.checked)}
+          />
+          <span>
+            Expose — runs may use it
+            <span className="block text-[12px] text-tx3">New devices are never exposed until you say so.</span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            className={`${box} mt-0.5`}
+            checked={exclusive}
+            onChange={(e) => setExclusive(e.target.checked)}
+          />
+          <span>
+            Exclusive — one run at a time
+            <span className="block text-[12px] text-tx3">The run holding it locks it until it ends.</span>
+          </span>
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-[12px] text-tx2">Protect</span>
+          <select
+            value={protect}
+            onChange={(e) => setProtect(e.target.value as Device['protect'])}
+            className="h-8 rounded-md border border-bd bg-s1 px-2 text-[13px] max-md:h-11"
+          >
+            {(['none', 'readonly', 'no-format'] as const).map((p) => (
+              <option key={p} value={p}>{`${p} — ${PROTECT_HELP[p]}`}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {save.error ? <Note tone="red">{errorMessage(save.error)}</Note> : null}
+    </Dialog>
   );
 }

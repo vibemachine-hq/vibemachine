@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Ulid, Version } from './common.js';
+import { Timestamp, Ulid, Version } from './common.js';
 import { named } from './registry.js';
 
 /** SPEC §4.8 */
@@ -32,6 +32,12 @@ export const Device = named(
     kind: DeviceKind,
     match: DeviceMatch,
     label: z.string(),
+    /** What discovery calls it (`SanDisk Cruzer Blade`, `FT232R USB UART`); the owner's `label` wins in the UI. */
+    name: z.string(),
+    /** Its device node on the host while connected (`/dev/sdb`, `/dev/ttyUSB0`, `/dev/bus/usb/001/004`). */
+    dev_path: z.string().nullable(),
+    /** Last heartbeat that reported it. */
+    last_seen_at: Timestamp.nullable(),
     connected: z.boolean(),
     /** May be passed into containers. */
     expose: z.boolean(),
@@ -56,3 +62,20 @@ export const DevicePatch = named(
     .partial(),
 );
 export type DevicePatch = z.input<typeof DevicePatch>;
+
+/**
+ * A device as a node discovers it (task 518): reported in every heartbeat (`devices`), registered by the master per
+ * node. `match` identifies it across replugs: vendor:product:serial, or vendor:product + the USB port (`path`, the sysfs
+ * port like `1-1.2`) when it has no serial; never the `/dev` name.
+ */
+export const DiscoveredDevice = named(
+  'DiscoveredDevice',
+  z.object({
+    kind: DeviceKind,
+    match: DeviceMatch,
+    name: z.string().max(200),
+    dev_path: z.string().max(200).nullable(),
+    size_mb: z.number().optional(),
+  }),
+);
+export type DiscoveredDevice = z.infer<typeof DiscoveredDevice>;
