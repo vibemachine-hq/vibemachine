@@ -121,3 +121,18 @@ describe('the node service script (task 510)', () => {
     expect(NODE_PROVISION).toMatch(/^---\nname: node-provision\n/);
   });
 });
+
+// Task 515 (test session 54): changes hidden in a quoted subshell or done by tools the guard does not list pass as
+// inspection, so they run before the plan is approved and outside any approved danger step.
+describe('task 515: mutating commands the guard misses (expected to fail until fixed)', () => {
+  it.fails.each([
+    ['sh -c "rm -rf /etc/ssh"', 'network'],
+    ["bash -c 'chmod 000 /etc/ssh/sshd_config'", 'network'],
+    ['find /etc/ssh -delete', 'network'],
+    ['perl -pi -e s/22/2222/ /etc/ssh/sshd_config', 'network'],
+    ["python3 -c \"open('/etc/fstab','w').write('')\"", 'disk'],
+  ] as const)('%s → mutating, danger %s', (script, danger) => {
+    expect(mutatesMachine(sh(script))).toBe(true);
+    expect(commandDangers(sh(script))).toContain(danger);
+  });
+});
