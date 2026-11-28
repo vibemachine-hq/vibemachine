@@ -250,107 +250,116 @@ describe("host runtime on the master's own node (task 472)", () => {
 });
 
 describe('version stamping (task 156)', () => {
-  it('records what shaped each run; prompt/config changes change the hashes; runs group by stamps', async () => {
-    const t = await setup({
-      imageInfo: (image) =>
-        Promise.resolve({
-          digest: `sha256:${'a'.repeat(64)}`,
-          labels: (image === 'vibemachine-run:latest'
-            ? { 'io.vibemachine.versions': 'claude-code=2.1.332 codex=0.172.0' }
-            : {}) as Record<string, string>,
-        }),
-    });
-    const task = t.db.repos.tasks.create({ project_id: t.project.id, key: 'DEMO-1', title: 'Add a greeting' } as never);
-    const runOnce = async (body: object) => {
-      t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
-      const started = await t.call('POST', '/projects/demo/runs', body);
-      expect(started.status).toBe(201);
-      await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(started.body.id)!.status));
-      return (await t.call('GET', `/runs/${started.body.id}`)).body;
-    };
+  // Three full runs: the default 5 s is too tight on a loaded Pi (6.3 s in dev session 51's gate).
+  it(
+    'records what shaped each run; prompt/config changes change the hashes; runs group by stamps',
+    { timeout: 20_000 },
+    async () => {
+      const t = await setup({
+        imageInfo: (image) =>
+          Promise.resolve({
+            digest: `sha256:${'a'.repeat(64)}`,
+            labels: (image === 'vibemachine-run:latest'
+              ? { 'io.vibemachine.versions': 'claude-code=2.1.332 codex=0.172.0' }
+              : {}) as Record<string, string>,
+          }),
+      });
+      const task = t.db.repos.tasks.create({
+        project_id: t.project.id,
+        key: 'DEMO-1',
+        title: 'Add a greeting',
+      } as never);
+      const runOnce = async (body: object) => {
+        t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
+        const started = await t.call('POST', '/projects/demo/runs', body);
+        expect(started.status).toBe(201);
+        await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(started.body.id)!.status));
+        return (await t.call('GET', `/runs/${started.body.id}`)).body;
+      };
 
-    // 1: first use installs the registry's latest Codex into the data dir (task 259: no CLI in the image).
-    const first = await runOnce({ mode: 'dev', task: task.id });
-    expect(t.installs).toEqual(['0.172.0']);
-    expect(await t.dataDir.currentTool('codex')).toBe('0.172.0');
-    expect(first.image_digest).toBe(`sha256:${'a'.repeat(64)}`);
-    expect(first.stamps).toMatchObject({
-      vibem_version: expect.any(String),
-      node_version: expect.any(String),
-      cli_version: '0.172.0',
-      cli_source: 'tools',
-      image: 'vibemachine-run:latest',
-      prompt_hash: expect.stringMatching(/^[0-9a-f]{16}$/),
-      config_hash: expect.stringMatching(/^[0-9a-f]{16}$/),
-      prompt_blocks: [],
-      skills: [
-        expect.stringMatching(/^vibem-protocol@[0-9a-f]{16}$/),
-        expect.stringMatching(/^ui-testing@[0-9a-f]{16}$/),
-      ],
-    });
-    // Without a CLI bundle on the node the run used the image's own vibem (task 302).
-    expect(first.stamps.vibem_cli).toBeNull();
-    // The stamp lists the servers the run gets: no gitea MCP on the builtin git provider (task 343).
-    expect(first.stamps.mcp.map((m) => m.name)).toEqual(['context7']);
-    expect(first.stamps.mcp[0]).toMatchObject({ revision: expect.any(Number), tools: expect.any(Array) });
+      // 1: first use installs the registry's latest Codex into the data dir (task 259: no CLI in the image).
+      const first = await runOnce({ mode: 'dev', task: task.id });
+      expect(t.installs).toEqual(['0.172.0']);
+      expect(await t.dataDir.currentTool('codex')).toBe('0.172.0');
+      expect(first.image_digest).toBe(`sha256:${'a'.repeat(64)}`);
+      expect(first.stamps).toMatchObject({
+        vibem_version: expect.any(String),
+        node_version: expect.any(String),
+        cli_version: '0.172.0',
+        cli_source: 'tools',
+        image: 'vibemachine-run:latest',
+        prompt_hash: expect.stringMatching(/^[0-9a-f]{16}$/),
+        config_hash: expect.stringMatching(/^[0-9a-f]{16}$/),
+        prompt_blocks: [],
+        skills: [
+          expect.stringMatching(/^vibem-protocol@[0-9a-f]{16}$/),
+          expect.stringMatching(/^ui-testing@[0-9a-f]{16}$/),
+        ],
+      });
+      // Without a CLI bundle on the node the run used the image's own vibem (task 302).
+      expect(first.stamps.vibem_cli).toBeNull();
+      // The stamp lists the servers the run gets: no gitea MCP on the builtin git provider (task 343).
+      expect(first.stamps.mcp.map((m) => m.name)).toEqual(['context7']);
+      expect(first.stamps.mcp[0]).toMatchObject({ revision: expect.any(Number), tools: expect.any(Array) });
 
-    // 2: same inputs → same hashes; a newer current Codex is used (no second first-use install).
-    await t.dataDir.toolVersionDir('codex', '0.180.0');
-    await t.dataDir.activateTool('codex', '0.180.0');
-    // With the node's CLI bundle installed, the session runs it and the run stamps its hash (task 302).
-    const bundle = join(t.dataDir.root, '..', 'cli-bundle');
-    await mkdir(bundle, { recursive: true });
-    await writeFile(join(bundle, 'vibem.mjs'), "await import('./main.mjs');\n");
-    await writeFile(join(bundle, 'main.mjs'), 'export {};\n');
-    const cliHash = await t.dataDir.installCli(bundle);
-    const second = await runOnce({ mode: 'dev', task: task.id });
-    expect(second.stamps).toMatchObject({ cli_version: '0.180.0', cli_source: 'tools', vibem_cli: cliHash });
-    expect(t.runtime.started.at(-1)?.env?.PATH?.split(':')[0]).toBe('/vibem/cli');
-    expect(second.stamps.config_hash).toBe(first.stamps.config_hash);
-    expect(t.installs).toEqual(['0.172.0']);
+      // 2: same inputs → same hashes; a newer current Codex is used (no second first-use install).
+      await t.dataDir.toolVersionDir('codex', '0.180.0');
+      await t.dataDir.activateTool('codex', '0.180.0');
+      // With the node's CLI bundle installed, the session runs it and the run stamps its hash (task 302).
+      const bundle = join(t.dataDir.root, '..', 'cli-bundle');
+      await mkdir(bundle, { recursive: true });
+      await writeFile(join(bundle, 'vibem.mjs'), "await import('./main.mjs');\n");
+      await writeFile(join(bundle, 'main.mjs'), 'export {};\n');
+      const cliHash = await t.dataDir.installCli(bundle);
+      const second = await runOnce({ mode: 'dev', task: task.id });
+      expect(second.stamps).toMatchObject({ cli_version: '0.180.0', cli_source: 'tools', vibem_cli: cliHash });
+      expect(t.runtime.started.at(-1)?.env?.PATH?.split(':')[0]).toBe('/vibem/cli');
+      expect(second.stamps.config_hash).toBe(first.stamps.config_hash);
+      expect(t.installs).toEqual(['0.172.0']);
 
-    // 3: another task text changes the prompt hash; another model the config hash.
-    t.db.repos.tasks.update(task.id, { description: 'Say hello in README.' } as never);
-    t.db.repos.projects.update(t.project.id, {
-      config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-sol', effort: 'low' } } },
-    } as never);
-    const third = await runOnce({ mode: 'dev', task: task.id });
-    expect(third.stamps.config_hash).not.toBe(first.stamps.config_hash);
+      // 3: another task text changes the prompt hash; another model the config hash.
+      t.db.repos.tasks.update(task.id, { description: 'Say hello in README.' } as never);
+      t.db.repos.projects.update(t.project.id, {
+        config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-sol', effort: 'low' } } },
+      } as never);
+      const third = await runOnce({ mode: 'dev', task: task.id });
+      expect(third.stamps.config_hash).not.toBe(first.stamps.config_hash);
 
-    // The prompt carries dynamic context (task 46: the previous run's summary, handoff), so every run here differs;
-    // the new description changes it too. Determinism for equal inputs is covered by runs/context.test.ts.
-    expect(second.stamps.prompt_hash).not.toBe(first.stamps.prompt_hash);
-    expect(third.stamps.prompt_hash).not.toBe(second.stamps.prompt_hash);
+      // The prompt carries dynamic context (task 46: the previous run's summary, handoff), so every run here differs;
+      // the new description changes it too. Determinism for equal inputs is covered by runs/context.test.ts.
+      expect(second.stamps.prompt_hash).not.toBe(first.stamps.prompt_hash);
+      expect(third.stamps.prompt_hash).not.toBe(second.stamps.prompt_hash);
 
-    const stats = await t.call<{
-      group_by: string[];
-      total: number;
-      groups: { key: Record<string, string>; runs: number; succeeded: number; output: number }[];
-    }>('GET', '/runs/stats?group_by=model');
-    expect(stats.status).toBe(200);
-    expect(stats.body.total).toBe(3);
-    expect(stats.body.groups).toEqual([
-      expect.objectContaining({ key: { model: 'gpt-6-luna' }, runs: 2, succeeded: 2, output: 82 }),
-      expect.objectContaining({ key: { model: 'gpt-6-sol' }, runs: 1, succeeded: 1, output: 41 }),
-    ]);
-    const byCli = await t.call<{ groups: { key: Record<string, string | null>; runs: number }[] }>(
-      'GET',
-      '/runs/stats?group_by=cli_version,cli_source',
-    );
-    expect(byCli.status).toBe(400);
-    const byCli2 = await t.call<{ groups: { key: Record<string, string | null>; runs: number }[] }>(
-      'GET',
-      '/runs/stats?group_by=cli_version,config_hash&project=demo',
-    );
-    expect(byCli2.body.groups.map((g) => [g.key, g.runs])).toEqual(
-      [
-        [{ cli_version: '0.180.0', config_hash: third.stamps.config_hash }, 1],
-        [{ cli_version: '0.180.0', config_hash: first.stamps.config_hash }, 1],
-        [{ cli_version: '0.172.0', config_hash: first.stamps.config_hash }, 1],
-      ].sort((a, b) => JSON.stringify(a[0]).localeCompare(JSON.stringify(b[0]))),
-    );
-    expect((await t.call('GET', '/runs/stats')).status).toBe(400);
-  });
+      const stats = await t.call<{
+        group_by: string[];
+        total: number;
+        groups: { key: Record<string, string>; runs: number; succeeded: number; output: number }[];
+      }>('GET', '/runs/stats?group_by=model');
+      expect(stats.status).toBe(200);
+      expect(stats.body.total).toBe(3);
+      expect(stats.body.groups).toEqual([
+        expect.objectContaining({ key: { model: 'gpt-6-luna' }, runs: 2, succeeded: 2, output: 82 }),
+        expect.objectContaining({ key: { model: 'gpt-6-sol' }, runs: 1, succeeded: 1, output: 41 }),
+      ]);
+      const byCli = await t.call<{ groups: { key: Record<string, string | null>; runs: number }[] }>(
+        'GET',
+        '/runs/stats?group_by=cli_version,cli_source',
+      );
+      expect(byCli.status).toBe(400);
+      const byCli2 = await t.call<{ groups: { key: Record<string, string | null>; runs: number }[] }>(
+        'GET',
+        '/runs/stats?group_by=cli_version,config_hash&project=demo',
+      );
+      expect(byCli2.body.groups.map((g) => [g.key, g.runs])).toEqual(
+        [
+          [{ cli_version: '0.180.0', config_hash: third.stamps.config_hash }, 1],
+          [{ cli_version: '0.180.0', config_hash: first.stamps.config_hash }, 1],
+          [{ cli_version: '0.172.0', config_hash: first.stamps.config_hash }, 1],
+        ].sort((a, b) => JSON.stringify(a[0]).localeCompare(JSON.stringify(b[0]))),
+      );
+      expect((await t.call('GET', '/runs/stats')).status).toBe(400);
+    },
+  );
 });
 
 describe('run resources (task 212)', () => {
