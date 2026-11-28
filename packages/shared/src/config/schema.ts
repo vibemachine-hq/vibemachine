@@ -516,6 +516,11 @@ function build() {
      */
     terminal: obj({
       merge: z.enum(['auto', 'manual']),
+      /**
+       * Egress of the owner's workspace terminals (task 513, owner 2026-11-28): `full` (default) regardless of the
+       * project's network policy, `project` = the project's dev policy like its runs. Owner-only.
+       */
+      network: z.enum(['full', 'project']),
     }),
     /** Parallel lanes within a project (SPEC §17.35): 1 = one stream; owner-only (decision 57). */
     parallel: obj({
@@ -802,7 +807,7 @@ export const DEFAULT_CONFIG: Config = {
   git: { poll_minutes: 5 },
   workshop: { sleep_after_days: 14, archive_after_days: null },
   trash: { retention_days: 7 },
-  terminal: { merge: 'auto' },
+  terminal: { merge: 'auto', network: 'full' },
   parallel: { max_lanes: 1 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' },
   guards: {

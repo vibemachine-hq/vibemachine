@@ -343,7 +343,7 @@ export class TerminalService {
         memory_mb: req.memory_mb ?? WORKSPACE_TERMINAL_MEMORY_MB,
         ...(account ? { account } : {}),
       },
-      network: this.network(project.id),
+      network: this.network(project.id, true),
     };
     let res: NodeTerminal;
     try {
@@ -358,15 +358,20 @@ export class TerminalService {
 
   /**
    * The network of a container a node starts for a project's terminal (task 491): the project's dev network policy
-   * like its dev runs (the prompt builder's "no network" narrows `full` to the allowlist the same way).
+   * like its dev runs (the prompt builder's "no network" narrows `full` to the allowlist the same way). The owner's
+   * workspace terminals get full egress unless `terminal.network: project` (task 513); run terminals always follow
+   * the project.
    */
-  private network(projectId: string): TerminalNetwork {
+  private network(projectId: string, workspace = false): TerminalNetwork {
     const project = this.deps.repos.projects.get(projectId);
     const config = resolveConfig({
       global: (this.deps.repos.config?.get()?.data ?? {}) as ConfigOverrides,
       project: (project?.config_overrides ?? {}) as ConfigOverrides,
     }).config;
     const configured = config.network.dev;
+    if (workspace && config.terminal.network === 'full') {
+      return { policy: 'full', allow: [...configured.allow], provider: config.modes.dev.provider };
+    }
     const policy =
       config.prompt_builder.dev.forbid.includes('network') && configured.policy === 'full'
         ? 'allowlist'

@@ -23,6 +23,8 @@ export const SECURITY_CONFIG_PATHS = [
    * the Telegram chat receives one-time approve buttons, so a controller must not redirect them.
    */
   'notifications',
+  /** Owner terminals' egress (task 513): `full` would give a controller's terminal-opening owner shells an open net. */
+  'terminal.network',
 ] as const;
 
 /**

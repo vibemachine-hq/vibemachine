@@ -1098,3 +1098,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (tecnativa/docker-socket-proxy) does not have. Choices: test stacks are torn down when the run's container exits
   (also when an interactive session goes idle); published ports go to the node's loopback; the run container joins the
   networks its stack creates; BuildKit is not proxied; image pulls use the daemon's network.
+- 2026-11-28 (tasks 509/510): **provisioning is guarded on the master, not only by the skill.** Before the owner
+  approves the plan only inspection commands run; afterwards a changing command names an approved step, and commands
+  that touch network/SSH/firewall, disks or the kernel/bootloader/drivers run only in a step the owner approved for
+  that danger (pattern-based, best effort; reading is never a danger). The plan approval (also from the inbox and its
+  notification buttons) never covers dangerous steps — each needs its own approval. The provisioning agent is a chat of
+  the global controller's internal project; only its run token reaches its session. The node joins with a single-use
+  join token inside a node-service script; `/provisions/:id/exec` is exempt from request-body redaction so the token
+  reaches the machine (the audit line and transcripts stay redacted).
+- 2026-11-28 (task 513, owner answer): owner workspace terminals get full egress by default (`terminal.network: full`,
+  owner-only); `project` restores task 491's behaviour. Run terminals and session shells follow the project policy.

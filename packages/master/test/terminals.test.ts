@@ -175,12 +175,34 @@ describe('terminal networks and taken-over runs (tasks 490, 491)', () => {
     clients: 0,
   });
 
-  it("a workspace terminal's container follows the project's dev network policy", async () => {
+  it("an owner's workspace terminal has full egress by default; terminal.network: project follows the project (task 513)", async () => {
     const t = setup();
     await t.service.open({ kind: 'workspace', project: 'shop' }, 'owner');
     expect(t.sent!.network).toMatchObject({ policy: 'full', provider: expect.any(String) });
     db.repos.projects.update(t.project.id, {
       config_overrides: { network: { dev: { policy: 'allowlist', allow: ['registry.npmjs.org'] } } },
+    } as never);
+    // Owner 2026-11-28: full egress regardless of the project's policy.
+    await t.service.open({ kind: 'workspace', project: 'shop' }, 'owner');
+    expect(t.sent!.network).toMatchObject({ policy: 'full' });
+    // A run's terminal keeps following the project.
+    const run = db.repos.runs.create({
+      project_id: t.project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never);
+    db.repos.runs.update(run.id, { node_id: t.node.id } as never);
+    await t.service.open({ kind: 'run', run: run.id }, 'owner');
+    expect(t.sent!.network).toMatchObject({ policy: 'allowlist', allow: ['registry.npmjs.org'] });
+    // terminal.network: project (task 491's behaviour) puts workspace terminals under the project's policy again.
+    db.repos.projects.update(t.project.id, {
+      config_overrides: {
+        network: { dev: { policy: 'allowlist', allow: ['registry.npmjs.org'] } },
+        terminal: { network: 'project' },
+      },
     } as never);
     await t.service.open({ kind: 'workspace', project: 'shop' }, 'owner');
     expect(t.sent!.network).toMatchObject({ policy: 'allowlist', allow: ['registry.npmjs.org'] });

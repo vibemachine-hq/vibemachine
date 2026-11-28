@@ -506,6 +506,7 @@ git: { poll_minutes: 5 }   # generic remotes polled for external pushes (task 33
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
 terminal: { merge: auto }    # §14.1 workspace terminals (task 495): auto = commit leftovers + merge the branch on close; manual = push only
+                             # network: full (default, owner terminals ignore the project's network policy) | project (task 513, owner-only)
 parallel: { max_lanes: 1 }   # §17.35 parallel lanes per project; 1 = one stream; owner-only, the danger switch does not open it (decision 57)
 guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
   run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100 } },
@@ -1122,7 +1123,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   (task 494, decision 66): data-dir tools, Nix profiles, the vibem CLI and the project cache like a run (no account);
   the project's vault secrets and the read-only git token are in the **shell's exec env only** (never Docker `Env`,
   which is kept on disk; never the push token — the node pushes with it). UI: Workbench › Terminal (task 483).
-  Terminal containers follow the project's network like its dev runs (task 491): `full` → the project network
+  The owner's workspace terminals get full egress by default regardless of the project's policy (`terminal.network:
+  full`, owner-only; `project` = the rule below; owner 2026-11-28, task 513). Run terminals and session shells always
+  follow the project. Terminal containers follow the project's network like its dev runs (task 491): `full` → the project network
   `vibem-proj-<project>`, `allowlist`/`none` → behind an egress sidecar — never the default bridge shared with other
   projects. A taken-over run has no container (the takeover stops the agent; task 490): its terminal opens in a
   *session shell* — a run-image container idling on the run's kept worktree (git env and network of the run, no
