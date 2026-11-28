@@ -175,6 +175,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     created are deleted by default (per-repo keep), external remotes are never deleted (only unlinked), node data and DB
     data are removed, export offered first; 7-day trash with restore, then purge job. Archive stays as the non-destructive
     option. Workshop attached-repo forks: not needed (owner). Tasks 452, 453.
+66. **Owner answers 2026-11-28** (tasks 485–488): (1) workspace terminals run in the agent's environment (tools, Nix,
+    env, project secrets, optional account and root), auto-commit on close and merge like chats by default
+    (`terminal.merge`), with helpers to make system changes permanent; (2) check whether sessions on one node may share
+    one account dir (codex locks) and relax the single-writer rule per node if safe; (3) host `setup.sh` runs as the run
+    user, system steps via an owner-only `host.root_setup`; (4) `notifications.allow_approvals` for all channels,
+    **default on**, per-channel override and a warning; (5) M6 acceptance (PWA/web push) checked by the owner at M5.5
+    via the Chrome insecure-origin flag. Lanes: tests wait for lanes and the conservative overlap check stay.
 
 ## Agent decisions
 
