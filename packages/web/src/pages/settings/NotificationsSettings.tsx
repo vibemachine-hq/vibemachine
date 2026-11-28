@@ -223,8 +223,9 @@ function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
         <thead className="text-[12px] text-tx3">
           <tr className="border-b border-bd">
             <th className="px-4 py-2 font-normal">Event</th>
-            <th className="w-[84px] px-2 py-2 text-center font-normal">Web push</th>
-            <th className="w-[84px] px-2 py-2 text-center font-normal">Telegram</th>
+            <th className="w-[84px] px-2 py-2 text-center font-normal max-md:w-[52px] max-md:px-0.5 max-md:text-[11px]">Web push</th>
+            <th className="w-[84px] px-2 py-2 text-center font-normal max-md:w-[52px] max-md:px-0.5 max-md:text-[11px]">Telegram</th>
+            <th className="w-[84px] px-2 py-2 text-center font-normal max-md:w-[52px] max-md:px-0.5 max-md:text-[11px]">ntfy</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-bd">
@@ -233,15 +234,15 @@ function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
             const value = (configValue(rows, editing, path) as string[] | undefined) ?? [];
             return (
               <tr key={e}>
-                <td className="px-4 py-2">
+                <td className="px-4 py-2 max-md:pr-1">
                   <span className="block">{NOTIFY_LABELS[e].label}</span>
                   <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
                 </td>
-                {(['webpush', 'telegram'] as const).map((ch) => {
+                {(['webpush', 'telegram', 'ntfy'] as const).map((ch) => {
                   const on = value.includes(ch);
-                  const name = ch === 'webpush' ? 'web push' : 'Telegram';
+                  const name = ch === 'webpush' ? 'web push' : ch === 'telegram' ? 'Telegram' : 'ntfy';
                   return (
-                    <td key={ch} className="px-2 py-2 text-center">
+                    <td key={ch} className="px-2 py-2 text-center max-md:px-0.5">
                       <input
                         type="checkbox"
                         className="size-4 accent-[var(--ac)]"
@@ -273,7 +274,6 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
   const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
   const on = channels.includes('telegram');
   const secret = configValue(rows, editing, `${TG}.bot_token_secret`) as string | null | undefined;
-  const uiUrl = configValue(rows, editing, 'notifications.ui_url') as string | null | undefined;
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
     queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
@@ -281,8 +281,9 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
   const test = useMutation({
     mutationFn: () => api.ops.testTelegram({}) as Promise<{ ok: boolean; error: string | null }>,
   });
-  const pending = [...editing.pending.keys()].some((k) => k.startsWith(TG) || k === 'notifications.channels');
-  const here = typeof window === 'undefined' ? '' : window.location.origin;
+  const pending = [...editing.pending.keys()].some(
+    (k) => k.startsWith(TG) || k === 'notifications.channels' || k === 'notifications.ui_url',
+  );
   return (
     <Card>
       <CardHeader
@@ -346,6 +347,31 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
             />
           </label>
         </div>
+        <p className="text-tx3">
+          Create a bot with @BotFather, store its token under Secrets, send your bot a message, and put your chat id
+          here (@userinfobot tells it). Inbox items arrive with a button per option; replying to a message answers with
+          text. Approvals are answered in VibeMachine only.
+        </p>
+        {test.data ? (
+          <p role="status" className={test.data.ok ? 'text-green' : 'text-red'}>
+            {test.data.ok ? 'Test message sent.' : test.data.error}
+          </p>
+        ) : test.error ? (
+          <p className="text-red">{errorMessage(test.error)}</p>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
+/** The address Telegram and ntfy link to and ntfy answer buttons call (`notifications.ui_url`). */
+function LinksCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  const uiUrl = configValue(rows, editing, 'notifications.ui_url') as string | null | undefined;
+  const here = typeof window === 'undefined' ? '' : window.location.origin;
+  return (
+    <Card>
+      <CardHeader title="Links in messages" />
+      <div className="flex flex-col gap-2 px-4 py-3 text-[12px] text-tx2">
         <label className="flex min-w-0 flex-col gap-1">
           VibeMachine address for “Open” links (optional)
           <TextKey
@@ -364,13 +390,140 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
           ) : null}
         </label>
         <p className="text-tx3">
-          Create a bot with @BotFather, store its token under Secrets, send your bot a message, and put your chat id
-          here (@userinfobot tells it). Inbox items arrive with a button per option; replying to a message answers with
-          text. Approvals are answered in VibeMachine only.
+          Telegram and ntfy messages open this address; ntfy answer buttons call it, so your phone must reach it.
+        </p>
+      </div>
+    </Card>
+  );
+}
+
+const NT = 'notifications.ntfy';
+
+/** A hard-to-guess topic: public ntfy.sh topics are readable by anyone who knows the name. */
+export function randomTopic(): string {
+  const bytes = new Uint8Array(9);
+  crypto.getRandomValues(bytes);
+  return `vibem-${[...bytes]
+    .map((b) => b.toString(36).padStart(2, '0'))
+    .join('')
+    .slice(0, 14)}`;
+}
+
+/** ntfy (task 289): channel switch, server, topic, optional token secret, test. */
+function NtfyCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
+  const on = channels.includes('ntfy');
+  const server = configValue(rows, editing, `${NT}.server`) as string | undefined;
+  const topic = configValue(rows, editing, `${NT}.topic`) as string | null | undefined;
+  const secret = configValue(rows, editing, `${NT}.token_secret`) as string | null | undefined;
+  const uiUrl = configValue(rows, editing, 'notifications.ui_url') as string | null | undefined;
+  const secrets = useQuery({
+    queryKey: SECRETS_KEY,
+    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
+  });
+  const test = useMutation({
+    mutationFn: () => api.ops.testNtfy({}) as Promise<{ ok: boolean; error: string | null }>,
+  });
+  const pending = [...editing.pending.keys()].some(
+    (k) => k.startsWith(NT) || k === 'notifications.channels' || k === 'notifications.ui_url',
+  );
+  const publicServer = (server ?? '').startsWith('https://ntfy.sh');
+  return (
+    <Card>
+      <CardHeader
+        title="ntfy"
+        right={
+          <span className="flex items-center gap-2">
+            {on ? <Pill tone="green">on</Pill> : <Pill tone="tx3">off</Pill>}
+            <Button
+              onClick={() => test.mutate()}
+              disabled={test.isPending || pending}
+              title={pending ? 'Save first' : undefined}
+            >
+              <Send size={14} aria-hidden="true" /> Send test
+            </Button>
+          </span>
+        }
+      />
+      <div className="flex flex-col gap-3 px-4 py-3 text-[12px] text-tx2">
+        <label className="flex items-center gap-2 text-[13px] text-tx">
+          <input
+            type="checkbox"
+            className="size-4 accent-[var(--ac)]"
+            checked={on}
+            onChange={() =>
+              stageValue(
+                rows,
+                editing,
+                'notifications.channels',
+                on ? channels.filter((c) => c !== 'ntfy') : [...channels, 'ntfy'],
+              )
+            }
+          />
+          Send notifications to ntfy
+        </label>
+        <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
+          <label className="flex min-w-0 flex-col gap-1">
+            Server
+            <TextKey
+              rows={rows}
+              editing={editing}
+              path={`${NT}.server`}
+              label="ntfy server"
+              placeholder="https://ntfy.sh"
+              pattern={(v) => /^https?:\/\/[^\s]+$/.test(v)}
+              error="An http(s) URL."
+            />
+          </label>
+          <label className="flex min-w-0 flex-col gap-1">
+            Topic
+            <TextKey
+              rows={rows}
+              editing={editing}
+              path={`${NT}.topic`}
+              label="ntfy topic"
+              placeholder="vibem-…"
+              pattern={/^[A-Za-z0-9_-]{1,64}$/}
+              error="Letters, digits, _ and -."
+            />
+            {!topic ? (
+              <span>
+                <Button onClick={() => stageValue(rows, editing, `${NT}.topic`, randomTopic())}>
+                  Generate a private topic
+                </Button>
+              </span>
+            ) : null}
+          </label>
+        </div>
+        <label className="flex min-w-0 flex-col gap-1 md:max-w-[50%]">
+          Access token (a secret, for a protected server)
+          <select
+            value={secret ?? ''}
+            onChange={(e) => stageValue(rows, editing, `${NT}.token_secret`, e.target.value || null)}
+            className="h-10 w-full rounded-md border border-bd bg-bg px-3 font-mono text-[13px] text-tx"
+          >
+            <option value="">none</option>
+            {(secrets.data ?? []).map((x) => (
+              <option key={x.name} value={x.name}>
+                {x.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {publicServer ? (
+          <p className="text-yellow">
+            On the public ntfy.sh anyone who knows the topic can read it — keep it long and random, or run your own
+            server (compose profile <span className="font-mono">ntfy</span>).
+          </p>
+        ) : null}
+        <p className="text-tx3">
+          Subscribe to the topic in the ntfy app. Inbox items get up to three answer buttons; they call this master at
+          the address under Links in messages{uiUrl ? '' : ' (set it, or the buttons and links are left out)'}, so the
+          phone must reach it. Approvals are answered in VibeMachine only.
         </p>
         {test.data ? (
           <p role="status" className={test.data.ok ? 'text-green' : 'text-red'}>
-            {test.data.ok ? 'Test message sent.' : test.data.error}
+            {test.data.ok ? 'Test notification published.' : test.data.error}
           </p>
         ) : test.error ? (
           <p className="text-red">{errorMessage(test.error)}</p>
@@ -384,7 +537,9 @@ export function NotificationsSettings({ rows, editing }: { rows: readonly Config
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <WebPushCard />
+      <LinksCard rows={rows} editing={editing} />
       <TelegramCard rows={rows} editing={editing} />
+      <NtfyCard rows={rows} editing={editing} />
       <RoutingCard rows={rows} editing={editing} />
     </div>
   );

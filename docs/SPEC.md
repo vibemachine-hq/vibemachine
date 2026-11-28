@@ -470,7 +470,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
   auto_resolve_minutes: { question|decision: { low: 1440, normal: 2880, urgent: null },
                           proposal|blocked: { low: null, normal: null, urgent: null } },
   pause_in_quiet_hours: false }
-notifications: { channels: [webpush], urgent_bypass_quiet: true, digest: "08:30", routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush] } }   # §11 routing (task 86)
+notifications: { channels: [webpush], urgent_bypass_quiet: true, digest: "08:30", telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, ui_url: null, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush] } }   # §11 routing (task 86)
 git: { poll_minutes: 5 }   # generic remotes polled for external pushes (task 334); 0 = off
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
@@ -763,6 +763,13 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   (no inbound webhook needed on a LAN): a button press answers the item with that option, a text reply to the item's
   message answers it with the text — both as the owner, only from the configured chat. **Approvals are never answered
   from Telegram** (no buttons, link only), so a hijacked Telegram account cannot grant a gated action.
+  *ntfy (task 289, decision 48):* `notifications.ntfy {server (default https://ntfy.sh), topic, token_secret}`, channel
+  `ntfy`; JSON publish with title, priority (urgent 5 … low 2), tags, click URL (`notifications.ui_url`) and, for
+  answerable inbox items, up to three `http` actions that POST to `/api/v1/notifications/answer/<token>` — a public
+  endpoint whose token names item + option, expires after 7 days and is HMAC-signed with a key the master generates
+  into the vault (`VIBEM_ANSWER_KEY`); it answers once as the owner (the item is no longer open afterwards), never an
+  approval. Settings › Notifications offers "Generate a private topic" (public topics are readable by name). Compose
+  profile `ntfy` runs a self-hosted server (64 MB) for LAN/VPN-only push.
 
 ## 12. Security
 - Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax; only its hash is stored). The password

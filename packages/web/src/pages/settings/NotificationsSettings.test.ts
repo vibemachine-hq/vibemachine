@@ -10,3 +10,12 @@ describe('notification settings (task 86)', () => {
     for (const e of NOTIFY_EVENTS) expect(NOTIFY_LABELS[e].label).toBeTruthy();
   });
 });
+
+describe('ntfy settings (task 289)', () => {
+  it('generates long random topics', async () => {
+    const { randomTopic } = await import('./NotificationsSettings.js');
+    const a = randomTopic();
+    expect(a).toMatch(/^vibem-[a-z0-9]{14}$/);
+    expect(randomTopic()).not.toBe(a);
+  });
+});
