@@ -120,6 +120,21 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   Claude adapter adds `IS_SANDBOX=1` for root runs; Codex's `--dangerously-bypass-approvals-and-sandbox` needs no
   marker. The run start (task 42) sets `as_root` from the config, publishes the audit event and passes `root` to the
   adapter; a real container-root smoke is documented there.
+  Implemented (task 466, the `host` runtime itself; selection/placement in task 467, `run_user`/`setup.sh` in 468):
+  `HostRuntime` (`packages/node/src/host/runtime.ts`) starts `systemd-run --unit vibem-run-<id> --service-type=exec
+  --wait --pipe --expand-environment=no` (systemd would expand `$`/`%` in a prompt otherwise). The container path
+  layout is kept: mounts are `BindPaths=`/`BindReadOnlyPaths=` in the unit's mount namespace, top-level targets
+  missing on the host (`/vibem`, `/nix`) get a `TemporaryFileSystem=` first (only the empty top directory appears on
+  the host), `files` are staged in the node state dir and bound read-only, `/tmp` is private, `HOME` is a tmpfs
+  `/home/vibem` owned by the run user. Secrets go through a 0600 `EnvironmentFile=` deleted once the unit runs.
+  Limits: `MemoryMax`+`MemorySwapMax=0`, `CPUQuota`, `TasksMax`, `IOWeight=50`; disk quotas are not enforced.
+  `User=`/`Group=` from the run's `uid:gid`; non-root runs get `NoNewPrivileges` (no sudo/setuid). Network `none` →
+  `PrivateNetwork`; restricted egress (allowlists) is refused — it needs Docker. `OOMPolicy=continue` (a killed
+  build child does not end the session, as in Docker); a small `sh` wrapper counts the unit cgroup's `oom_kill` and
+  prints the run image's OOM marker, a killed main process shows as `Result=oom-kill`. Stop = SIGINT to the whole
+  cgroup, SIGKILL after the grace; `exec` (workshop auto-commit) uses `nsenter` into the unit's mount namespace as
+  the run user. Needs root (a node that is not root uses `sudo -n` in development). Isolation is weaker than Docker:
+  same process, user and network namespaces as the host.
 
 ### 3.2 Tech stack
 - TypeScript everywhere, Node 22, pnpm workspaces monorepo:

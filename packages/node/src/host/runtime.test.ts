@@ -1,0 +1,261 @@
+// Host runtime (task 466) with a fake systemd: the wrapped command runs locally under /bin/sh with the unit's -E env;
+// `systemctl` answers come from a table. The real systemd behaviour is covered by scripts/host-it.sh on the Pi.
+import { spawn } from 'node:child_process';
+import { existsSync, statSync } from 'node:fs';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { OOM_MARKER } from '../docker/runtime.js';
+import { HOST_HOME, HostRuntime, envFileLine, hostUnitArgs, hostUnitName, type HostCommands } from './runtime.js';
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'vibem-host-'));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+const base = { runId: '01RUN0000000000000000000AB', argv: ['true'], env: {}, cwd: '/work' };
+
+describe('hostUnitArgs', () => {
+  it('limits, user, binds, private roots, env', () => {
+    const args = hostUnitArgs(
+      {
+        ...base,
+        env: { PATH: '/vibem/tools/claude/1/bin:/usr/bin', A: 'x y' },
+        user: '1000:1000',
+        limits: { memoryMb: 2048, cpus: 1.5, pids: 512, diskGb: 10 },
+        network: 'none',
+        mounts: [
+          { source: '/data/tools', target: '/vibem/tools', readonly: true },
+          { source: '/ws/shop', target: '/ws/shop', readonly: false },
+          { source: '/data/nix', target: '/nix' },
+          { source: 'vibem-cache-p1', target: '/vibem/cache', type: 'volume', readonly: false },
+        ],
+      },
+      { files: [{ source: '/state/f/0', target: '/tmp/vibem-mcp.json' }], envFile: '/state/secrets.env' },
+      { exists: (p) => p === '/ws', volumeDir: (n) => `/state/volumes/${n}` },
+    );
+    const props = args.filter((_, i) => args[i - 1] === '-p');
+    const env = args.filter((_, i) => args[i - 1] === '-E');
+    expect(props).toEqual([
+      'Description=VibeMachine run 01RUN0000000000000000000AB',
+      'WorkingDirectory=/work',
+      'User=1000',
+      'Group=1000',
+      'NoNewPrivileges=yes',
+      'MemoryMax=2048M',
+      'MemorySwapMax=0',
+      'CPUQuota=150%',
+      'TasksMax=512',
+      'IOWeight=50',
+      'OOMPolicy=continue',
+      'PrivateNetwork=yes',
+      'PrivateTmp=yes',
+      `TemporaryFileSystem=${HOST_HOME}:mode=0700,uid=1000,gid=1000`,
+      'TemporaryFileSystem=/nix:ro',
+      'TemporaryFileSystem=/vibem:ro',
+      'BindReadOnlyPaths=/data/tools:/vibem/tools',
+      'BindPaths=/ws/shop:/ws/shop',
+      'BindReadOnlyPaths=/data/nix:/nix',
+      'BindPaths=/state/volumes/vibem-cache-p1:/vibem/cache',
+      'BindReadOnlyPaths=/state/f/0:/tmp/vibem-mcp.json',
+      'EnvironmentFile=/state/secrets.env',
+    ]);
+    expect(env).toEqual([`HOME=${HOST_HOME}`, 'PATH=/vibem/tools/claude/1/bin:/usr/bin', 'A=x y']);
+  });
+
+  it('root runs keep privileges; a run may set its own HOME; egress and bad env names are refused', () => {
+    const root = hostUnitArgs({ ...base, user: '0:0', env: { HOME: '/home/vibem' } }, { files: [], envFile: null });
+    expect(root).toContain('User=0');
+    expect(root).not.toContain('NoNewPrivileges=yes');
+    expect(root).not.toContain('PrivateNetwork=yes');
+    expect(() => hostUnitArgs({ ...base, egress: { allow: ['example.com'] } }, { files: [], envFile: null })).toThrow(
+      /docker runtime/,
+    );
+    expect(() => hostUnitArgs({ ...base, env: { 'A-B': '1' } }, { files: [], envFile: null })).toThrow(/env name/);
+  });
+
+  it('unit names and env file quoting', () => {
+    expect(hostUnitName('01RUN0000000000000000000AB')).toBe('vibem-run-01run0000000000000000000ab');
+    expect(hostUnitName('job_x.y')).toBe('vibem-run-job-x-y');
+    expect(envFileLine('T', 'a"b\\c$d\ne')).toBe('T="a\\"b\\\\c\\$d\\ne"');
+  });
+});
+
+/** A fake systemd: runs `/bin/sh -c WRAPPER vibem-run argv…` locally with the -E env; systemctl from `show`. */
+function fakeSystemd(show: (unit: string) => Record<string, string> = () => ({ LoadState: 'loaded' })) {
+  const calls: string[][] = [];
+  const spawned: string[][] = [];
+  const commands: HostCommands = {
+    spawn(argv) {
+      spawned.push([...argv]);
+      if (argv[0] === 'nsenter') {
+        const at = argv.indexOf('--');
+        return spawn(argv[at + 1]!, argv.slice(at + 2), { stdio: 'pipe' });
+      }
+      const at = argv.indexOf('--');
+      const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin' };
+      for (let i = 0; i < at; i++) {
+        if (argv[i] === '-E') {
+          const kv = argv[i + 1]!;
+          env[kv.slice(0, kv.indexOf('='))] = kv.slice(kv.indexOf('=') + 1);
+        }
+      }
+      return spawn(argv[at + 1]!, argv.slice(at + 2), { stdio: 'pipe', env, cwd: tmpdir() });
+    },
+    async run(argv) {
+      calls.push([...argv]);
+      if (argv[1] === 'show') {
+        const unit = argv[2]!.replace(/\.service$/, '');
+        const s = { MainPID: '4242', ActiveState: 'active', ...show(unit) };
+        return {
+          code: 0,
+          stdout: Object.entries(s)
+            .map(([k, v]) => `${k}=${v}`)
+            .join('\n'),
+          stderr: '',
+        };
+      }
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  };
+  return { commands, calls, spawned };
+}
+
+async function collect(h: { output(): AsyncIterable<string> }): Promise<string[]> {
+  const out: string[] = [];
+  for await (const l of h.output()) out.push(l);
+  return out;
+}
+
+describe('HostRuntime', () => {
+  it('runs the command with env, stdin and staged files; the exit code and labels come back', async () => {
+    // Still activating: the secrets file stays until the unit is up (it is deleted at the end at the latest).
+    const fake = fakeSystemd(() => ({ LoadState: 'loaded', ActiveState: 'activating' }));
+    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands, startTimeoutMs: 100 });
+    const h = await rt.start({
+      ...base,
+      argv: ['sh', '-c', 'sleep 0.3; echo "hi $GREETING"; read x; echo "got $x"; echo oops >&2; exit 3'],
+      env: { GREETING: 'there' },
+      stdin: 'line\n',
+      files: { '/tmp/vibem-mcp.json': '{"a":1}' },
+      secretEnv: { TOKEN: 's3cret' },
+      labels: { 'vibem.run': base.runId, 'vibem.node': 'N1' },
+    });
+    expect(h.id).toBe('vibem-run-01run0000000000000000000ab');
+    const argv = fake.spawned[0]!;
+    expect(argv.slice(0, 7)).toEqual([
+      'systemd-run',
+      '--unit',
+      h.id,
+      '--service-type=exec',
+      '--wait',
+      '--pipe',
+      '--quiet',
+    ]);
+    // Literal command line: systemd must not expand `$` / `%` in the wrapper or a prompt.
+    expect(argv).toContain('--expand-environment=no');
+    const fileBind = argv.find((a) => a.startsWith('BindReadOnlyPaths=') && a.endsWith(':/tmp/vibem-mcp.json'))!;
+    const staged = fileBind.slice('BindReadOnlyPaths='.length).split(':')[0]!;
+    expect(await readFile(staged, 'utf8')).toBe('{"a":1}');
+    const envFile = argv.find((a) => a.startsWith('EnvironmentFile='))!.slice('EnvironmentFile='.length);
+    expect(statSync(envFile).mode & 0o777).toBe(0o600);
+    expect(await readFile(envFile, 'utf8')).toBe('TOKEN="s3cret"\n');
+    expect(argv.join(' ')).not.toContain('s3cret');
+    expect((await rt.list()).map((u) => [u.id, u.runId, u.state, u.labels['vibem.kind']])).toEqual([
+      [h.id, base.runId, 'running', 'run'],
+    ]);
+    const lines = await collect(h);
+    expect(lines).toEqual(expect.arrayContaining(['hi there', 'got line', 'oops']));
+    expect(await h.wait()).toEqual({ exitCode: 3, killed: false });
+    // Cleaned up: staged files, secrets, the unit's labels; the failed unit is reset.
+    expect(existsSync(staged)).toBe(false);
+    expect(existsSync(envFile)).toBe(false);
+    expect(await readdir(join(dir, 'units'))).toEqual([]);
+    expect(fake.calls).toContainEqual(['systemctl', 'reset-failed', `${h.id}.service`]);
+  });
+
+  it('a failed unit reports its exit status, signal and OOM result', async () => {
+    const fake = fakeSystemd(() => ({
+      LoadState: 'loaded',
+      Result: 'oom-kill',
+      ExecMainCode: '2',
+      ExecMainStatus: '9',
+    }));
+    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands });
+    const h = await rt.start({ ...base, argv: ['sh', '-c', 'exit 1'] });
+    await collect(h);
+    expect(await h.wait()).toEqual({ exitCode: 137, killed: false, signal: 'SIGKILL', oom: true });
+  });
+
+  it('an OOM-killed child is reported by the wrapper marker only for a failed exit', async () => {
+    const rt = new HostRuntime({ stateDir: dir, commands: fakeSystemd().commands });
+    const failed = await rt.start({ ...base, argv: ['sh', '-c', `echo "${OOM_MARKER}1 process(es)" >&2; exit 137`] });
+    await collect(failed);
+    expect((await failed.wait()).oom).toBe(true);
+    const ok = await rt.start({ ...base, runId: 'R2', argv: ['sh', '-c', `echo "${OOM_MARKER}x" >&2; exit 0`] });
+    await collect(ok);
+    expect(await ok.wait()).toEqual({ exitCode: 0, killed: false });
+  });
+
+  it('live stdin stays open until endInput; stop sends SIGINT to the cgroup, then SIGKILL after the grace', async () => {
+    const fake = fakeSystemd();
+    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands });
+    const h = await rt.start({ ...base, argv: ['sh', '-c', 'while read l; do echo "echo $l"; done'], stdinOpen: true });
+    const it = h.output()[Symbol.asyncIterator]();
+    expect(h.write!('one\n')).toBe(true);
+    expect((await it.next()).value).toBe('echo one');
+    h.endInput!();
+    expect(h.write!('two\n')).toBe(false);
+    expect((await h.wait()).exitCode).toBe(0);
+
+    const slow = await rt.start({ ...base, runId: 'R3', argv: ['sh', '-c', 'sleep 0.3'] });
+    const exit = await slow.stop(50);
+    expect(fake.calls).toContainEqual([
+      'systemctl',
+      'kill',
+      '--kill-whom=all',
+      '--signal=SIGINT',
+      `${slow.id}.service`,
+    ]);
+    expect(fake.calls).toContainEqual([
+      'systemctl',
+      'kill',
+      '--kill-whom=all',
+      '--signal=SIGKILL',
+      `${slow.id}.service`,
+    ]);
+    expect(exit).toMatchObject({ killed: true, signal: 'SIGKILL' });
+  });
+
+  it('exec enters the unit as its user with the run env', async () => {
+    const fake = fakeSystemd();
+    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands });
+    const h = await rt.start({ ...base, argv: ['sh', '-c', 'sleep 0.2'], user: '1000:1000', env: { V: '1' } });
+    expect(await h.exec!(['sh', '-c', 'echo "v=$V home=$HOME"'])).toBe(`v=1 home=${HOST_HOME}\n`);
+    const ns = fake.spawned.find((a) => a[0] === 'nsenter')!;
+    expect(ns.slice(0, 9)).toEqual(['nsenter', '-t', '4242', '-m', '-S', '1000', '-G', '1000', '--wd=/work']);
+    await h.wait();
+  });
+
+  it('reapOrphans stops units of inactive runs and this node’s jobs, keeps active runs and other nodes', async () => {
+    const fake = fakeSystemd();
+    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands });
+    const start = (runId: string, labels: Record<string, string>) =>
+      rt.start({ ...base, runId, argv: ['sh', '-c', 'sleep 0.3'], labels });
+    const handles = [
+      await start('ACTIVE', { 'vibem.node': 'N1' }),
+      await start('GONE', { 'vibem.node': 'N1' }),
+      await start('OTHER', { 'vibem.node': 'N2' }),
+      await start('JOB', { 'vibem.node': 'N1', 'vibem.kind': 'job' }),
+    ];
+    const reaped = await rt.reapOrphans(new Set(['ACTIVE']), 'N1');
+    expect(reaped.map((u) => u.runId).sort()).toEqual(['GONE', 'JOB']);
+    expect(fake.calls).toContainEqual(['systemctl', 'stop', 'vibem-run-gone.service']);
+    expect((await rt.list()).map((u) => u.runId).sort()).toEqual(['ACTIVE', 'OTHER']);
+    for (const h of handles) await h.wait();
+  });
+});

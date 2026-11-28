@@ -1,0 +1,141 @@
+// Host runtime against the real systemd of the node (task 466): run by scripts/host-it.sh (needs root or `sudo -n`).
+// Units are named vibem-run-it-*; small memory limits; everything is stopped and reset afterwards.
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { HostRuntime, hostCommands } from '../src/host/runtime.js';
+
+const enabled = process.env.VIBEM_IT_HOST === '1';
+const sudo = typeof process.getuid === 'function' && process.getuid() !== 0;
+const root = mkdtempSync(join(tmpdir(), 'vibem-host-it-'));
+chmodSync(root, 0o755);
+const commands = hostCommands({ sudo });
+const rt = new HostRuntime({ stateDir: join(root, 'state'), commands });
+const uid = process.env.VIBEM_IT_HOST_UID ?? '1000';
+
+afterAll(async () => {
+  await rt.reapOrphans(new Set());
+  rmSync(root, { recursive: true, force: true });
+});
+
+async function lines(h: { output(): AsyncIterable<string> }): Promise<string[]> {
+  const out: string[] = [];
+  for await (const l of h.output()) out.push(l);
+  return out;
+}
+
+describe.skipIf(!enabled)('host runtime on systemd (task 466)', () => {
+  it('runs as the user with binds, files, env, secrets and stdin; limits show in systemctl', async () => {
+    const tools = join(root, 'tools');
+    mkdirSync(tools);
+    writeFileSync(join(tools, 'hello.txt'), 'from the data dir\n');
+    const ws = join(root, 'ws');
+    mkdirSync(ws);
+    chmodSync(ws, 0o777);
+    const h = await rt.start({
+      runId: 'it-basic',
+      argv: [
+        'sh',
+        '-c',
+        'id -u; pwd; cat /vibem/tools/hello.txt /tmp/vibem-it.json; echo "$PLAIN $TOKEN $HOME"; read x; echo "in:$x"; ' +
+          'touch "$PWD/written" && echo wrote; sudo -n true 2>/dev/null && echo SUDO || echo nosudo; sleep 1',
+      ],
+      env: { PLAIN: 'plain' },
+      secretEnv: { TOKEN: 'tok-123' },
+      cwd: ws,
+      stdin: 'hello\n',
+      files: { '/tmp/vibem-it.json': '{"it":true}\n' },
+      mounts: [
+        { source: tools, target: '/vibem/tools', readonly: true },
+        { source: ws, target: ws, readonly: false },
+      ],
+      user: `${uid}:${uid}`,
+      limits: { memoryMb: 128, cpus: 0.5, pids: 64 },
+    });
+    // While it runs: the unit and its limits.
+    const show = spawnSync(
+      'systemctl',
+      [
+        'show',
+        `${h.id}.service`,
+        '-p',
+        'MemoryMax',
+        '-p',
+        'MemorySwapMax',
+        '-p',
+        'CPUQuotaPerSecUSec',
+        '-p',
+        'TasksMax',
+      ],
+      { encoding: 'utf8' },
+    ).stdout;
+    expect(show).toContain(`MemoryMax=${128 * 1024 * 1024}`);
+    expect(show).toContain('MemorySwapMax=0');
+    expect(show).toContain('CPUQuotaPerSecUSec=500ms');
+    expect(show).toContain('TasksMax=64');
+    const out = await lines(h);
+    expect(out).toEqual(
+      expect.arrayContaining([
+        uid,
+        ws,
+        'from the data dir',
+        '{"it":true}',
+        'plain tok-123 /home/vibem',
+        'in:hello',
+        'wrote',
+        'nosudo',
+      ]),
+    );
+    expect(await h.wait()).toEqual({ exitCode: 0, killed: false });
+  });
+
+  it('runs as root when asked', async () => {
+    const h = await rt.start({ runId: 'it-root', argv: ['id', '-u'], env: {}, cwd: '/', user: '0:0' });
+    expect(await lines(h)).toContain('0');
+    expect((await h.wait()).exitCode).toBe(0);
+  });
+
+  it('reports an OOM kill of the main process and of a child', async () => {
+    const hog = 'a=[]\nwhile True: a.append(bytearray(10**6))';
+    const main = await rt.start({
+      runId: 'it-oom-main',
+      argv: ['python3', '-c', hog],
+      env: {},
+      cwd: '/',
+      user: `${uid}:${uid}`,
+      limits: { memoryMb: 48 },
+    });
+    await lines(main);
+    expect(await main.wait()).toMatchObject({ oom: true });
+    const child = await rt.start({
+      runId: 'it-oom-child',
+      argv: ['sh', '-c', `python3 -c '${hog}'; echo "child $?"; exit 1`],
+      env: {},
+      cwd: '/',
+      user: `${uid}:${uid}`,
+      limits: { memoryMb: 48 },
+    });
+    expect(await lines(child)).toContain('child 137');
+    expect(await child.wait()).toMatchObject({ exitCode: 1, oom: true });
+  });
+
+  it('stop interrupts, then kills; exec runs in the unit', async () => {
+    const h = await rt.start({
+      runId: 'it-stop',
+      argv: ['sh', '-c', 'trap "" INT; sleep 30'],
+      env: { MARK: 'm1' },
+      cwd: '/',
+      files: { '/tmp/inside.txt': 'inside' },
+      user: `${uid}:${uid}`,
+    });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(await h.exec!(['sh', '-c', 'cat /tmp/inside.txt; echo " $MARK $(id -u)"'])).toBe(`inside m1 ${uid}\n`);
+    const exit = await h.stop(500);
+    expect(exit).toMatchObject({ killed: true, signal: 'SIGKILL' });
+    expect(spawnSync('systemctl', ['is-active', `${h.id}.service`], { encoding: 'utf8' }).stdout.trim()).not.toBe(
+      'active',
+    );
+  });
+});

@@ -29,6 +29,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   runs `packages/master/test/gitea.it.test.ts` against it and removes it.
 - SSH remotes (task 323): `scripts/ssh-it.sh` builds `vibem-test-sshgit:dev` (alpine sshd + git), starts a throwaway
   `vibem-test-ssh` (64 MB, port 3117), runs `packages/node/test/ssh.it.test.ts` against it and removes it.
+- Host runtime (task 466): `scripts/host-it.sh` runs `packages/node/test/host.it.test.ts` against the Pi's real systemd
+  (needs `sudo -n`; units `vibem-run-it-*`, 48–128 MB, stopped and reset afterwards).
 - ntfy channel (task 289): `scripts/ntfy-it.sh` starts a throwaway `vibem-test-ntfy` (64 MB, port 3116), runs
   `packages/master/test/ntfy.it.test.ts` against it and removes it.
 - Targeted tests before each commit (`pnpm vitest run packages/<pkg>` or a single file), full gate once at the end of
