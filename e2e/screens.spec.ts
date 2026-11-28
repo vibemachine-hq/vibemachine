@@ -778,6 +778,10 @@ test('add node: bootstrap line, the machine shows up, manual join command (task 
   await expect(dialog.getByRole('radio', { name: 'Autonomous (recommended)' })).toHaveAttribute('aria-checked', 'true');
   await expect(dialog.getByText('Virtualisation (VT-x / AMD-V)', { exact: false })).toBeVisible();
   await check(page, w, info, 'add-node');
+  // Task 522: the name placeholder is not cut at any width.
+  const input = dialog.getByLabel('Machine name');
+  expect(await input.evaluate((el: HTMLInputElement) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await input.evaluate((el: HTMLInputElement) => el.getBoundingClientRect().width)).toBeGreaterThan(150);
   const name = `nuc ${info.project.name}`;
   await dialog.getByLabel('Machine name').fill(name);
   await dialog.getByRole('button', { name: 'Create bootstrap line' }).click();

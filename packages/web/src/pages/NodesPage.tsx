@@ -962,12 +962,16 @@ export function deviceTitle(d: Pick<Device, 'label' | 'name' | 'match' | 'id'>):
   return d.label || d.name || d.match.product || d.id;
 }
 
-/** `0781:5567:4C530001` or `0403:6001 @1-2` (vendor:product:serial, else the USB port). */
-export function deviceIdentity(d: Pick<Device, 'match'>): string {
+/**
+ * `0781:5567:4C530001` or `0403:6001 @1-2` (vendor:product:serial, else the USB port); empty when it is just the
+ * device path shown next to it (`/dev/kvm`, task 522).
+ */
+export function deviceIdentity(d: Pick<Device, 'match'> & Partial<Pick<Device, 'dev_path'>>): string {
   const m = d.match;
   const vp = [m.vendor, m.product].filter(Boolean).join(':');
   if (m.serial) return `${vp}:${m.serial}`;
-  return vp ? `${vp}${m.path ? ` @${m.path}` : ''}` : (m.path ?? '');
+  const id = vp ? `${vp}${m.path ? ` @${m.path}` : ''}` : (m.path ?? '');
+  return id === d.dev_path ? '' : id;
 }
 
 /** Who may use it (task 521): `all projects`, `no project yet`, `1 project`, `3 projects`. */
@@ -1020,7 +1024,7 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
       }
     >
       <p className="break-words font-mono text-[12px] text-tx3">
-        {[d.kind, d.dev_path ?? 'unplugged', deviceIdentity(d)].join(' · ')}
+        {[d.kind, d.dev_path ?? 'unplugged', deviceIdentity(d)].filter(Boolean).join(' · ')}
       </p>
       <div className="mt-3 flex flex-col gap-3 text-[13px]">
         <label className="flex flex-col gap-1">

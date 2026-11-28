@@ -217,4 +217,21 @@ describe('node devices (task 518)', () => {
     expect(ev.summary).toMatch(/for all projects/);
     expect(ev.data).toMatchObject({ allowed_projects: [alpha.id], all_projects: true });
   });
+  it('a device is addressed by id, label (any case), kind when unique or name (task 522)', async () => {
+    heartbeat([STICK, SERIAL]);
+    const [stick, serial] = await list();
+    expect((await call('PATCH', `/nodes/pi/devices/${stick!.id}`, { label: 'Backup' })).status).toBe(200);
+    const byLabel = await call('PATCH', '/nodes/pi/devices/backup', { protect: 'readonly' });
+    expect(byLabel.status).toBe(200);
+    expect((byLabel.body as Device).id).toBe(stick!.id);
+    const byKind = await call('PATCH', '/nodes/pi/devices/serial', { label: 'esp32' });
+    expect((byKind.body as Device).id).toBe(serial!.id);
+    expect(
+      (await call('PATCH', `/nodes/pi/devices/${encodeURIComponent(serial!.name)}`, { exclusive: true })).status,
+    ).toBe(200);
+    expect((await call('PATCH', '/nodes/pi/devices/printer', { expose: true })).status).toBe(404);
+    // Two devices with one label → 409, use the id.
+    await call('PATCH', `/nodes/pi/devices/${serial!.id}`, { label: 'BACKUP' });
+    expect((await call('PATCH', '/nodes/pi/devices/Backup', { expose: true })).status).toBe(409);
+  });
 });

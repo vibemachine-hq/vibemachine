@@ -311,7 +311,7 @@ export const deviceCommands: Command[] = [
   },
   {
     path: ['device', 'set'],
-    summary: 'name a device and choose whether runs may use it (owner)',
+    summary: 'name a device and choose whether runs may use it (owner; <device> = id, label, or kind when unique)',
     args: [
       { name: 'node', required: true },
       { name: 'device', required: true },

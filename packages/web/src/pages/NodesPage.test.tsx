@@ -10,6 +10,7 @@ import {
   NODE_ACTIONS_OFFERED,
   NodesPage,
   amount,
+  deviceIdentity,
   deviceProjectsText,
   isThrottled,
   labelsToList,
@@ -224,6 +225,14 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('>exposed<');
     expect(html).toContain('0403:6001:A1');
     expect(html).toContain('>all projects<');
+  });
+
+  it('shows a device path once (task 522)', () => {
+    expect(deviceIdentity({ match: { path: '/dev/kvm' }, dev_path: '/dev/kvm' })).toBe('');
+    expect(deviceIdentity({ match: { vendor: '0403', product: '6001', path: '1-2' }, dev_path: '/dev/ttyUSB0' })).toBe(
+      '0403:6001 @1-2',
+    );
+    expect(deviceIdentity({ match: { vendor: '0403', product: '6001', serial: 'A1' } })).toBe('0403:6001:A1');
   });
 
   it('says which projects may use a device (task 521)', () => {

@@ -184,8 +184,7 @@ export class DeviceService {
   /** `PATCH /nodes/:id/devices/:dev` (owner): label, expose, exclusive, protect, the projects that may use it. */
   patch(nodeRef: string, devId: string, body: DevicePatch, actor: string): Device {
     const node = this.node(nodeRef);
-    const d = this.opts.repos.devices.get(devId);
-    if (!d || d.node_id !== node.id) throw HttpError.notFound('device not found on this node');
+    const d = this.resolve(node.id, devId);
     const label = body.label?.trim();
     if (label !== undefined && label.length > 100) throw HttpError.badRequest('label: at most 100 characters');
     const next =
@@ -218,6 +217,32 @@ export class DeviceService {
       },
     });
     return next;
+  }
+
+  /**
+   * A device of the node by ULID, label (case-insensitive) or kind when the node has one device of it (task 522); 404
+   * when nothing matches, 409 when a label or kind is ambiguous.
+   */
+  private resolve(nodeId: string, ref: string): Device {
+    const byId = this.opts.repos.devices.get(ref);
+    if (byId) {
+      if (byId.node_id !== nodeId) throw HttpError.notFound('device not found on this node');
+      return byId;
+    }
+    const all = this.opts.repos.devices.list(nodeId);
+    const want = ref.trim().toLowerCase();
+    for (const pick of [
+      (d: Device) => d.label.trim().toLowerCase() === want,
+      (d: Device) => d.kind === want,
+      (d: Device) => d.name.trim().toLowerCase() === want,
+    ]) {
+      const hits = all.filter(pick);
+      if (hits.length === 1) return hits[0]!;
+      if (hits.length > 1) {
+        throw HttpError.conflict(`"${ref.slice(0, 100)}" matches ${hits.length} devices on this node; use the id`);
+      }
+    }
+    throw HttpError.notFound('device not found on this node');
   }
 
   /** Project refs (id or slug) → ids; 404 for an unknown one. */

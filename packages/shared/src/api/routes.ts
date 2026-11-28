@@ -2664,10 +2664,15 @@ export const routes = defineRoutes({
   patchNodeDevice: {
     method: 'PATCH',
     path: '/nodes/:id/devices/:dev',
-    summary: 'Name a device and set expose / exclusive / protect (owner; task 518)',
+    summary: 'Name a device and set expose / exclusive / protect / projects (owner; tasks 518, 521)',
     tags: ['nodes'],
     scopes: [O],
-    params: NodeParams.extend({ dev: described(Ulid, 'Device ULID') }),
+    params: NodeParams.extend({
+      dev: described(
+        z.string().min(1).max(100),
+        'Device ULID, label (case-insensitive) or kind when unique (task 522)',
+      ),
+    }),
     body: DevicePatch,
     response: Device,
   },

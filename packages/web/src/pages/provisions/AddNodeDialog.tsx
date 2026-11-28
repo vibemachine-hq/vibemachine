@@ -77,7 +77,7 @@ function Section({ n, title, children }: { n: number; title: string; children: R
 }
 
 const nameInput =
-  'h-8 min-w-0 flex-1 rounded-md border border-bd bg-s1 px-2 text-[13px] placeholder:text-tx3 hover:border-tx3 max-md:h-11 max-md:text-[16px]';
+  'h-8 min-w-[min(100%,12rem)] flex-1 rounded-md border border-bd bg-s1 px-2 text-[13px] placeholder:text-tx3 hover:border-tx3 max-md:h-11 max-md:text-[16px]';
 
 function Autonomous({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
@@ -146,7 +146,7 @@ function Autonomous({ onClose }: { onClose: () => void }) {
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Machine name (optional), e.g. gpu box"
+              placeholder="Name (optional)"
               aria-label="Machine name"
               maxLength={100}
               className={nameInput}
