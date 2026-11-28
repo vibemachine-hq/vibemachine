@@ -9,7 +9,7 @@ import { EventBus } from '../events/bus.js';
 import { FakeGitProvider } from '../git/index.js';
 import { seedMcpCatalog } from '../mcp/catalog.js';
 import { SkillService } from '../skills/service.js';
-import { NodeRunDispatcher } from './dispatch.js';
+import { NodeRunDispatcher, runGitTokenNames } from './dispatch.js';
 import { RunService } from './service.js';
 
 let mdb: MasterDatabase;
@@ -464,11 +464,14 @@ describe('NodeRunDispatcher git (task 269)', () => {
     expect(principal.access.get('alpha-workspace')).toBe('write');
     expect(redactor.redactString(env.VIBEM_GIT_TOKEN!)).not.toContain(env.VIBEM_GIT_TOKEN);
     // Task 238: the container's token is read-only; the push token is a separate one (node-only).
-    expect(principal.tokens.get('vibem-runs')).toBe(env.VIBEM_GIT_TOKEN);
-    expect(principal.scopes?.get('vibem-runs')).toBe('read');
-    expect(principal.tokens.get('vibem-runs-push')).toBe(env.VIBEM_GIT_PUSH_TOKEN);
+    // Task 505: both are named after the run.
+    const names = runGitTokenNames(run.id);
+    expect(names.read).toBe(`vibem-run-${run.id.toLowerCase()}`);
+    expect(principal.tokens.get(names.read)).toBe(env.VIBEM_GIT_TOKEN);
+    expect(principal.scopes?.get(names.read)).toBe('read');
+    expect(principal.tokens.get(names.push)).toBe(env.VIBEM_GIT_PUSH_TOKEN);
     expect(env.VIBEM_GITEA_URL).toBeUndefined(); // only a gitea provider names the gitea MCP host (task 292)
-    expect(principal.scopes?.get('vibem-runs-push')).toBe('write');
+    expect(principal.scopes?.get(names.push)).toBe('write');
     expect(env.VIBEM_GIT_PUSH_TOKEN).not.toBe(env.VIBEM_GIT_TOKEN);
     expect(redactor.redactString(env.VIBEM_GIT_PUSH_TOKEN!)).not.toContain(env.VIBEM_GIT_PUSH_TOKEN);
 
@@ -504,7 +507,77 @@ describe('NodeRunDispatcher git (task 269)', () => {
     // ...and revoked at the provider (task 238).
     await d.gitSettled();
     expect(principal.tokens.size).toBe(0);
-    expect(git.calls.at(-1)).toBe('revokeScopedTokens:alpha:vibem-runs,vibem-runs-push');
+    expect(git.calls.at(-1)).toBe(`revokeScopedTokens:alpha:${names.read},${names.push}`);
+  });
+
+  it('overlapping runs of one project keep their own git tokens; ending one revokes only its own (task 505)', async () => {
+    const git = new FakeGitProvider();
+    await git.createRepo({ name: 'alpha-workspace' } as never);
+    const ws = mdb.repos.repos.list(project.id)[0]!;
+    mdb.repos.repos.update(ws.id, { remote: git.repos.get('alpha-workspace')!.cloneUrl });
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      runs,
+      tokens,
+      events,
+      redactor,
+      git,
+    });
+    const a = mkRun({ mode: 'chat' } as never);
+    const b = mkRun({ mode: 'chat' } as never);
+    await d.start(a);
+    const envA = d.sessionEnv({ id: a.id, project_id: project.id, node_id: nodeId });
+    await d.start(b);
+    const envB = d.sessionEnv({ id: b.id, project_id: project.id, node_id: nodeId });
+    const account = git.principals.get(envA.VIBEM_GIT_USER!)!;
+    // B's dispatch did not replace A's tokens (the provider replaces by principal + name).
+    expect(account.tokens.get(runGitTokenNames(a.id).push)).toBe(envA.VIBEM_GIT_PUSH_TOKEN);
+    expect(account.tokens.get(runGitTokenNames(b.id).push)).toBe(envB.VIBEM_GIT_PUSH_TOKEN);
+    d.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: a.id,
+      outcome: 'stopped',
+      reason: 'stopped',
+      at: '2026-11-28T15:00:00.000Z',
+    } as never);
+    await d.gitSettled();
+    expect(account.tokens.has(runGitTokenNames(a.id).read)).toBe(false);
+    expect(account.tokens.has(runGitTokenNames(a.id).push)).toBe(false);
+    expect(account.tokens.get(runGitTokenNames(b.id).read)).toBe(envB.VIBEM_GIT_TOKEN);
+    expect(account.tokens.get(runGitTokenNames(b.id).push)).toBe(envB.VIBEM_GIT_PUSH_TOKEN);
+  });
+
+  it("revokes a run's own tokens also after a master restart (no in-memory principal, task 505)", async () => {
+    const git = new FakeGitProvider();
+    await git.createRepo({ name: 'alpha-workspace' } as never);
+    const ws = mdb.repos.repos.list(project.id)[0]!;
+    mdb.repos.repos.update(ws.id, { remote: git.repos.get('alpha-workspace')!.cloneUrl });
+    const opts = {
+      repos: mdb.repos,
+      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      runs,
+      tokens,
+      events,
+      redactor,
+      git,
+    };
+    const run = mkRun();
+    await new NodeRunDispatcher(opts).start(run);
+    const other = mkRun();
+    await new NodeRunDispatcher(opts).start(other);
+    const restarted = new NodeRunDispatcher(opts);
+    restarted.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: run.id,
+      outcome: 'failed',
+      reason: 'x',
+      at: '2026-11-28T15:00:00.000Z',
+    } as never);
+    await restarted.gitSettled();
+    const account = [...git.principals.values()][0]!;
+    expect(account.tokens.has(runGitTokenNames(run.id).push)).toBe(false);
+    expect(account.tokens.has(runGitTokenNames(other.id).push)).toBe(true);
   });
 
   it('repos with their own credential get no provider token (generic remotes, task 332)', async () => {
@@ -610,10 +683,10 @@ describe('NodeRunDispatcher git (task 269)', () => {
     expect(git.principals.size).toBe(1);
     expect(account.access.get('alpha-workspace')).toBe('write');
     expect(account.scopes?.get('vibem-script-x')).toBe('read');
-    expect(account.tokens.has('vibem-runs-push')).toBe(true);
+    expect(account.tokens.has(runGitTokenNames(run.id).push)).toBe(true);
     await d.revokeScriptGit(project.slug, 'vibem-script-x');
     expect(account.tokens.has('vibem-script-x')).toBe(false);
-    expect(account.tokens.has('vibem-runs-push')).toBe(true);
+    expect(account.tokens.has(runGitTokenNames(run.id).push)).toBe(true);
     // A workspace terminal (task 481) gets a read and a push token named after it; both go when it ends.
     const term = (await d.terminalGitEnv(project.id, project.slug, repos, 'vibem-term-x'))!;
     expect(term).toMatchObject({ VIBEM_GIT_TOKEN: expect.any(String), VIBEM_GIT_PUSH_TOKEN: expect.any(String) });
@@ -622,7 +695,7 @@ describe('NodeRunDispatcher git (task 269)', () => {
     await d.revokeTerminalGit(project.slug, 'vibem-term-x');
     expect(account.tokens.has('vibem-term-x')).toBe(false);
     expect(account.tokens.has('vibem-term-x-push')).toBe(false);
-    expect(account.tokens.has('vibem-runs-push')).toBe(true);
+    expect(account.tokens.has(runGitTokenNames(run.id).push)).toBe(true);
   });
 });
 

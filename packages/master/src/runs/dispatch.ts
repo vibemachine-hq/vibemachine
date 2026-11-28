@@ -77,8 +77,14 @@ export function isInteractive(run: Pick<Run, 'mode' | 'takeover'>): boolean {
 }
 
 /** Token labels of a project's machine account for runs (task 238): read-only for the container, push for the node. */
-const GIT_READ_TOKEN = 'vibem-runs';
-const GIT_PUSH_TOKEN = 'vibem-runs-push';
+/**
+ * A run's git token names (task 505): one pair per run, so overlapping runs of one project (chats, lanes, a controller)
+ * never replace or revoke each other's tokens — the provider replaces a token of the same principal + name.
+ */
+export const runGitTokenNames = (runId: string) => {
+  const read = `vibem-run-${runId.toLowerCase()}`;
+  return { read, push: `${read}-push` };
+};
 
 /**
  * Runs on nodes (task 268, part 2 of 42): `run.start` with everything the node needs except secrets; the node's
@@ -396,8 +402,7 @@ export class NodeRunDispatcher implements RunDispatcher {
   private async issueGitCredentials(run: Run, payload: NodeRunStartMessage['run']): Promise<void> {
     try {
       const issued = await this.issueRepoTokens(run.project_id, payload.project_slug, payload.repos, {
-        read: GIT_READ_TOKEN,
-        push: GIT_PUSH_TOKEN,
+        ...runGitTokenNames(run.id),
       });
       if (!issued) return;
       this.gitEnv.set(run.id, issued);
@@ -513,12 +518,16 @@ export class NodeRunDispatcher implements RunDispatcher {
   /** The run ended: forget its git credentials and revoke its tokens at the provider (best effort, task 238). */
   private endGit(runId: string): void {
     this.gitEnv.delete(runId);
-    const principal = this.gitPrincipal.get(runId);
-    const projectId = this.opts.repos.runs.get(runId)?.project_id;
-    const git = projectId ? this.git(projectId) : this.opts.git;
-    if (!principal || !git) return;
+    const run = this.opts.repos.runs.get(runId);
+    const git = run ? this.git(run.project_id) : this.opts.git;
+    // The principal is the project's slug; after a master restart the in-memory map is empty, but the names derive
+    // from the run id, so the run's tokens are still revoked (and only its own, task 505).
+    const principal =
+      this.gitPrincipal.get(runId) ?? (run ? this.opts.repos.projects.get(run.project_id)?.slug : undefined);
     this.gitPrincipal.delete(runId);
-    void this.gitCall(principal, () => git.revokeScopedTokens(principal, [GIT_READ_TOKEN, GIT_PUSH_TOKEN])).catch(
+    if (!principal || !git?.capabilities.scopedTokens) return;
+    const names = runGitTokenNames(runId);
+    void this.gitCall(principal, () => git.revokeScopedTokens(principal, [names.read, names.push])).catch(
       (err: unknown) =>
         this.opts.log?.('run git tokens could not be revoked', {
           run_id: runId,

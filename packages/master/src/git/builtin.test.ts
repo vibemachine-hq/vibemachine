@@ -9,6 +9,7 @@ import { memoryDb } from '../../test/db.js';
 import { freeTestPort } from '../../test/ports.js';
 import { buildApp } from '../app.js';
 import { TokenService } from '../auth/tokens.js';
+import { runGitTokenNames } from '../runs/dispatch.js';
 import { loadEnv } from '../env.js';
 import { BuiltinGitProvider } from './builtin.js';
 
@@ -171,13 +172,13 @@ describe('built-in git over smart HTTP (task 322)', () => {
       const read = await provider.issueScopedToken({
         principal: 'alpha',
         repos: [{ name: 'alpha-workspace', access: 'write' }],
-        tokenName: 'vibem-runs',
+        tokenName: runGitTokenNames('run1').read,
         scope: 'read',
       });
       const push = await provider.issueScopedToken({
         principal: 'alpha',
         repos: [{ name: 'alpha-workspace', access: 'write' }],
-        tokenName: 'vibem-runs-push',
+        tokenName: runGitTokenNames('run1').push,
         scope: 'write',
       });
       expect((await agit(tmp, 'ls-remote', url(read.token))).ok).toBe(true);
@@ -196,6 +197,19 @@ describe('built-in git over smart HTTP (task 322)', () => {
       );
       expect((await agit(work, 'push', url(read.token), 'HEAD:refs/heads/vibem/run-1')).ok).toBe(false); // read-only
       expect((await agit(work, 'push', url(push.token), 'HEAD:refs/heads/vibem/run-1')).ok).toBe(true);
+      // Task 505: a second, overlapping run of the project gets its own push token; neither replaces the other, and
+      // ending one run revokes only its own.
+      const push2 = await provider.issueScopedToken({
+        principal: 'alpha',
+        repos: [{ name: 'alpha-workspace', access: 'write' }],
+        tokenName: runGitTokenNames('run2').push,
+        scope: 'write',
+      });
+      expect((await agit(work, 'push', url(push.token), 'HEAD:refs/heads/vibem/run-1b')).ok).toBe(true);
+      expect((await agit(work, 'push', url(push2.token), 'HEAD:refs/heads/vibem/run-2')).ok).toBe(true);
+      await provider.revokeScopedTokens('alpha', [runGitTokenNames('run2').read, runGitTokenNames('run2').push]);
+      expect((await agit(work, 'push', url(push2.token), 'HEAD:refs/heads/vibem/run-2b')).ok).toBe(false);
+      expect((await agit(work, 'push', url(push.token), 'HEAD:refs/heads/vibem/run-1c')).ok).toBe(true);
       const denied = await agit(work, 'push', url(push.token), 'HEAD:refs/heads/main');
       expect(denied.ok).toBe(false);
       expect(denied.out).toContain('main is protected');
