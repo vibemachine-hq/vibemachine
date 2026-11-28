@@ -1387,13 +1387,17 @@ export class RunExecutor {
         ...splitSecretEnv(
           { ...ws.env, ...session.env, VIBEM_API: this.opts.masterUrl },
           { ...visibleSecrets, ...withMcp?.env },
-          { ...plan.env, ...dockerEnv, ...skills.env, ...command.env },
+          { ...plan.env, ...dockerEnv, ...deviceEnv(run.devices), ...skills.env, ...command.env },
         ),
         cwd: ws.dir,
         ...(command.stdin !== undefined ? { stdin: command.stdin } : {}),
         ...(command.stdinOpen ? { stdinOpen: true } : {}),
         ...(Object.keys(files).length ? { files } : {}),
         mounts: [...ws.mounts, ...session.mounts, ...dockerMounts],
+        // Host devices the master granted the run (task 519); the host runtime has no device passthrough.
+        ...(run.devices?.length && !entry.host
+          ? { devices: run.devices.map((d) => ({ path: d.path, readonly: d.protect === 'readonly' })) }
+          : {}),
         limits: {
           memoryMb: run.resources.mem_limit_mb,
           cpus: run.resources.cpus,
@@ -1923,4 +1927,13 @@ export class OutputTail {
   text(): string {
     return this.lines.join('\n');
   }
+}
+
+/**
+ * `VIBEM_DEVICES` (task 519): the host devices of the run as `label=path:protect` lines, so the agent knows what it may
+ * use (and that `no-format` devices must not be formatted or partitioned).
+ */
+export function deviceEnv(devices: NodeRunStartMessage['run']['devices']): Record<string, string> {
+  if (!devices?.length) return {};
+  return { VIBEM_DEVICES: devices.map((d) => `${d.label || d.kind}=${d.path}:${d.protect}`).join('\n') };
 }

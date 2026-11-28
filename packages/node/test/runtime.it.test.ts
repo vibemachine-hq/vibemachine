@@ -378,4 +378,28 @@ describe.skipIf(!enabled)('live run usage from Docker stats (task 277)', () => {
     expect(second.cpu_pct).toBeLessThanOrEqual(60); // capped at 0.5 CPU (+ measurement slack)
     await h.stop(1000);
   });
+
+  it('host devices (task 519): passed only when listed; a read-only device cannot be written', async () => {
+    // An unattached loop device (never loop0: it backs the Pi's swap). The write is refused by the device cgroup
+    // before it reaches the device; reads are allowed (an unattached loop device answers with an I/O error, not EPERM).
+    const dev = '/dev/loop7';
+    const attached = execFileSync('sh', ['-c', `losetup -a 2>/dev/null | grep -c '^${dev}:' || true`], {
+      encoding: 'utf8',
+    }).trim();
+    if (attached !== '0') return;
+    const script = `test -e ${dev} && echo present || echo absent; printf x > ${dev} 2>&1 && echo wrote || echo refused`;
+    const none = await rt.start(
+      base('DV0', ['sh', '-c', `test -e ${dev} && echo present || echo absent`], { user: '0:0' }),
+    );
+    const [noneOut] = await Promise.all([collect(none), none.wait()]);
+    expect(noneOut).toEqual(['absent']);
+    const ro = await rt.start(
+      base('DV1', ['sh', '-c', script], { user: '0:0', devices: [{ path: dev, readonly: true }] }),
+    );
+    const inspect = JSON.parse(execFileSync('docker', ['inspect', ro.id], { encoding: 'utf8' }))[0];
+    expect(inspect.HostConfig.Devices).toEqual([{ PathOnHost: dev, PathInContainer: dev, CgroupPermissions: 'r' }]);
+    const [out] = await Promise.all([collect(ro), ro.wait()]);
+    expect(out).toContain('present');
+    expect(out.join('\n')).toMatch(/Operation not permitted[\s\S]*refused/);
+  });
 });

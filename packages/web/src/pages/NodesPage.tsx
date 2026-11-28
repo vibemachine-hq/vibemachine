@@ -968,7 +968,7 @@ export function deviceIdentity(d: Pick<Device, 'match'>): string {
 const PROTECT_HELP: Record<Device['protect'], string> = {
   none: 'runs may read and write it',
   readonly: 'runs get it read-only',
-  'no-format': 'runs may write files but not format or partition it',
+  'no-format': 'runs may write; the agent is told not to format or partition it',
 };
 
 /** Device settings (task 518): label, expose, exclusive, protect — owner only. */

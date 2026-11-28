@@ -425,7 +425,14 @@ by vendor:product:serial, never by `/dev/sdX`. Projects request devices by label
 devices (no hubs), disks attached over USB, `ttyUSB*`/`ttyACM*`, KVM and PCI render nodes (not the Pi's VideoCore) in
 every heartbeat; without a serial a device is told apart by its USB port. The master keeps one device per identity
 (name, current `dev_path`, connected), raises `device.connected`/`disconnected` on hotplug and keeps the owner's
-settings across replugs; new devices are not exposed. Locks and passthrough into runs: task 519.
+settings across replugs; new devices are not exposed.
+*Runs (task 519):* a run gets the devices its tasks require (`requirements.devices`, by label, case-insensitive) on its
+node — exposed and plugged in, else its start fails with 409 `device_unavailable`. Exclusive devices are locked for
+the run (`lock_run_id`) until `run.exit` (an ended run's lock is stale and taken over); a held lock → 409
+`device_locked` (placement that waits instead: task 93). The node passes them as Docker `Devices` at the same path:
+`readonly` → device cgroup read-only (writes fail with EPERM), `none`/`no-format` → read-write without mknod;
+`no-format` is best effort — the session's `VIBEM_DEVICES` (`label=path:protect` lines) tells the agent not to format
+or partition it. The host runtime gets no devices.
 
 ### 4.9 Account
 `id, provider (claude|codex), name, kind (subscription|api_key), nodes[] (where it is logged in), priority,

@@ -109,6 +109,19 @@ describe('DockerRuntime.createBody (task 36)', () => {
       { Type: 'bind', Source: '/creds/claude/main', Target: '/home/vibem/.claude', ReadOnly: true },
     ]);
     expect(body.OpenStdin).toBe(false);
+    expect(body.HostConfig).not.toHaveProperty('Devices');
+    // Host devices (task 519): read-only ones get only the read cgroup permission.
+    const withDevices = rt.createBody({
+      ...spec,
+      devices: [
+        { path: '/dev/ttyUSB0', readonly: false },
+        { path: '/dev/sda', readonly: true },
+      ],
+    }) as unknown as { HostConfig: { Devices: unknown } };
+    expect(withDevices.HostConfig.Devices).toEqual([
+      { PathOnHost: '/dev/ttyUSB0', PathInContainer: '/dev/ttyUSB0', CgroupPermissions: 'rw' },
+      { PathOnHost: '/dev/sda', PathInContainer: '/dev/sda', CgroupPermissions: 'r' },
+    ]);
     expect(() => rt.createBody({ ...spec, network: 'host' })).toThrow(/host network/);
     expect(() => rt.createBody({ ...spec, image: undefined })).toThrow(/image/);
     expect((rt.createBody({ ...spec, limits: undefined }) as unknown as CreateBody).HostConfig).toMatchObject({

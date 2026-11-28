@@ -33,6 +33,7 @@ import { sessionMcpEnv } from '../mcp/catalog.js';
 import { nodeInstallable, usableWithGit } from '../mcp/service.js';
 import type { SkillService } from '../skills/service.js';
 import type { ProjectGit } from '../git/providers.js';
+import type { DeviceService } from '../nodes/devices.js';
 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
@@ -62,6 +63,8 @@ export interface NodeRunDispatcherOptions {
   gitFor?: Pick<ProjectGit, 'forProject'>;
   /** Pins the SSH host keys of the run's SSH remotes before the node connects (task 323). */
   knownHosts?: { ensure(remotes: readonly string[]): Promise<void> };
+  /** Host devices of the run's tasks (task 519): locked and passed into the container. */
+  devices?: Pick<DeviceService, 'acquire' | 'release'>;
   /** Skills of the run's mode (task 145): delivered by the node to the provider CLI. */
   skills?: Pick<SkillService, 'forRun'>;
   log?: (msg: string, data?: Record<string, unknown>) => void;
@@ -131,9 +134,18 @@ export class NodeRunDispatcher implements RunDispatcher {
         dropped: context.dropped,
       } as unknown as JsonObject,
     });
+    this.attachDevices(run, payload);
     await this.issueGitCredentials(run, payload);
     await this.opts.knownHosts?.ensure(payload.repos.map((r) => r.remote)).catch(() => undefined);
     await this.opts.nodes.startRun(run.node_id, payload);
+  }
+
+  /** The devices the run's tasks require (`requirements.devices` labels), locked for it (task 519). */
+  private attachDevices(run: Run, payload: NodeRunStartMessage['run']): void {
+    if (!this.opts.devices || !run.node_id) return;
+    const labels = (run.task_ids ?? []).flatMap((id) => this.opts.repos.tasks.get(id)?.requirements?.devices ?? []);
+    const devices = this.opts.devices.acquire(run.id, run.node_id, labels);
+    if (devices.length) payload.devices = devices;
   }
 
   async stop(run: Run, reason: string, kill = false): Promise<boolean> {
@@ -172,6 +184,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     delete payload.context;
     const after = this.opts.transcriptSeq?.(run.id) ?? 0;
     if (after > 0) payload.transcript_after = after;
+    this.attachDevices(run, payload);
     await this.issueGitCredentials(run, payload);
     await this.opts.knownHosts?.ensure(payload.repos.map((r) => r.remote)).catch(() => undefined);
     await this.opts.nodes.startRun(run.node_id, payload);
@@ -256,6 +269,8 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (run.lane_id && msg.changed_paths) this.laneWarning(run, msg.changed_paths);
     this.opts.tokens.revokeRunTokens(run.id);
     this.endGit(run.id);
+    // An idle interactive session keeps no device: the next message acquires them again (task 519).
+    this.opts.devices?.release(run.id);
     // An interactive session let go after its idle time (task 360): resumable, not ended (no merge yet).
     if (msg.outcome === 'idle' && this.opts.runs.idle) {
       this.opts.runs.idle(run, why || 'idle', `node:${nodeId}`);
@@ -354,6 +369,7 @@ export class NodeRunDispatcher implements RunDispatcher {
         if (live.has(run.id)) continue;
         this.opts.tokens.revokeRunTokens(run.id);
         this.endGit(run.id);
+        this.opts.devices?.release(run.id);
         // An interactive session with a provider session id resumes on the next message (task 360).
         if (isInteractive(run) && run.session_ref && this.opts.runs.idle) {
           this.opts.runs.idle(run, 'the node restarted; the next message resumes the session', 'system');

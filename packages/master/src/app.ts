@@ -738,7 +738,17 @@ export async function buildApp({
   // Workspace terminals (task 481) fetch git credentials like scripts; the service is built with the routes.
   let terminalService: TerminalService | undefined;
   // Devices discovered on nodes (task 518).
-  const deviceService = db ? new DeviceService({ repos: db.repos, now, ...(bus ? { events: bus } : {}) }) : undefined;
+  const deviceService = db
+    ? new DeviceService({
+        repos: db.repos,
+        now,
+        ...(bus ? { events: bus } : {}),
+        runActive: (runId) => {
+          const run = db.repos.runs.get(runId);
+          return !!run && !ENDED_RUN_STATUSES.has(run.status);
+        },
+      })
+    : undefined;
   const nodeService =
     db && tokenService
       ? new NodeService({
@@ -973,6 +983,7 @@ export async function buildApp({
     db && nodeService && runService && tokenService
       ? new NodeRunDispatcher({
           repos: db.repos,
+          ...(deviceService ? { devices: deviceService } : {}),
           // The run's task in its prompt, as `vibem next` would answer the run (task 46).
           nextTask: (projectId, mode, runId) => new TaskService({ db, laneScope }).next(projectId, mode, { runId }),
           nodes: nodeService,

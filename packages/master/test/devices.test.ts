@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
+import { DeviceService } from '../src/nodes/devices.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
@@ -129,5 +130,46 @@ describe('node devices (task 518)', () => {
     expect((await call('PATCH', `/nodes/pi/devices/${stick!.id}`, { expose: true }, ctl)).status).toBe(403);
     expect((await call('GET', '/nodes/nope/devices')).status).toBe(404);
     expect((await list())[0]!.expose).toBe(false);
+  });
+
+  it('runs get the exposed devices their task requires; exclusive ones are locked until the run ends (task 519)', async () => {
+    heartbeat([STICK, SERIAL]);
+    const [stick, serial] = await list();
+    await call('PATCH', `/nodes/pi/devices/${stick!.id}`, { label: 'Backup', expose: true, protect: 'readonly' });
+    await call('PATCH', `/nodes/pi/devices/${serial!.id}`, { label: 'esp32', exclusive: true });
+    const project = db.repos.projects.create({ slug: 'hw', name: 'HW' });
+    const mk = () =>
+      db.repos.runs.create({ project_id: project.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' }).id;
+    const R1 = mk();
+    const R2 = mk();
+    const active = new Set<string>([R1, R2]);
+    const svc = new DeviceService({ repos: db.repos, runActive: (id) => active.has(id) });
+    // Labels match case-insensitively; read-only protection travels with the device.
+    expect(svc.acquire(R1, node.id, ['backup'])).toEqual([
+      { path: '/dev/sda', kind: 'block', label: 'Backup', protect: 'readonly' },
+    ]);
+    // Not exposed yet / unknown label / unplugged → 409 with the reason.
+    expect(() => svc.acquire(R1, node.id, ['esp32'])).toThrow(/esp32.*not exposed/);
+    expect(() => svc.acquire(R1, node.id, ['tv'])).toThrow(/no device has that label/);
+    await call('PATCH', `/nodes/pi/devices/${serial!.id}`, { expose: true });
+    expect(svc.acquire(R1, node.id, ['esp32', 'esp32'])).toEqual([
+      { path: '/dev/ttyUSB0', kind: 'serial', label: 'esp32', protect: 'none' },
+    ]);
+    expect(db.repos.devices.get(serial!.id)!.lock_run_id).toBe(R1);
+    // Exclusive: a second run waits; the same run gets it again (resume).
+    expect(() => svc.acquire(R2, node.id, ['esp32'])).toThrow(new RegExp(`in use by run ${R1}`));
+    expect(svc.acquire(R1, node.id, ['esp32'])).toHaveLength(1);
+    // A shared device goes to both.
+    expect(svc.acquire(R2, node.id, ['backup'])).toHaveLength(1);
+    // The run ended without a release (master restart): the stale lock is taken over.
+    active.delete(R1);
+    expect(svc.acquire(R2, node.id, ['esp32'])).toHaveLength(1);
+    expect(db.repos.devices.get(serial!.id)!.lock_run_id).toBe(R2);
+    svc.release(R2);
+    expect(db.repos.devices.get(serial!.id)!.lock_run_id).toBeNull();
+    // Unplugged → unavailable.
+    heartbeat([STICK]);
+    expect(() => svc.acquire(R2, node.id, ['esp32'])).toThrow(/not plugged in/);
+    expect(svc.acquire(R2, node.id, [])).toEqual([]);
   });
 });

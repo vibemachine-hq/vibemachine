@@ -9,6 +9,7 @@ import { EventBus } from '../events/bus.js';
 import { FakeGitProvider } from '../git/index.js';
 import { seedMcpCatalog } from '../mcp/catalog.js';
 import { SkillService } from '../skills/service.js';
+import { DeviceService } from '../nodes/devices.js';
 import { NodeRunDispatcher, runGitTokenNames } from './dispatch.js';
 import { RunService } from './service.js';
 
@@ -121,6 +122,56 @@ describe('NodeRunDispatcher', () => {
     } as never);
     await dispatcher.start(mkRun({ task_ids: [task.id] } as never));
     expect(sent[1]!.run.context).toBeUndefined();
+  });
+
+  it('passes the devices the task requires and locks exclusive ones until run.exit (task 519)', async () => {
+    const devices = new DeviceService({ repos: mdb.repos, runActive: () => true });
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: {
+        startRun: (node, run) => (sent.push({ node, run }), Promise.resolve()),
+        stopRun: () => Promise.resolve(true),
+      },
+      runs,
+      tokens,
+      devices,
+    });
+    const dev = mdb.repos.devices.create({
+      node_id: nodeId,
+      kind: 'serial',
+      match: { vendor: '10c4', product: 'ea60', serial: 'X1' },
+      label: 'esp32',
+      name: 'CP2102',
+      dev_path: '/dev/ttyUSB0',
+      connected: true,
+      expose: true,
+      exclusive: true,
+    });
+    const task = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: 'Flash the board',
+      requirements: { devices: ['esp32'] },
+    } as never);
+    const run = mkRun({ task_ids: [task.id] } as never);
+    await d.start(run);
+    expect(sent[0]!.run.devices).toEqual([{ path: '/dev/ttyUSB0', kind: 'serial', label: 'esp32', protect: 'none' }]);
+    expect(mdb.repos.devices.get(dev.id)!.lock_run_id).toBe(run.id);
+    // A second run of the same need cannot start while the first holds the device.
+    await expect(d.start(mkRun({ task_ids: [task.id] } as never))).rejects.toThrow(/in use by run/);
+    d.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: run.id,
+      outcome: 'succeeded',
+      reason: '',
+      exit_code: 0,
+      oom: false,
+      killed: false,
+      at: '2026-11-28T17:00:00.000Z',
+    } as never);
+    expect(mdb.repos.devices.get(dev.id)!.lock_run_id).toBeNull();
+    // Runs without device needs send none.
+    await d.start(mkRun());
+    expect(sent.at(-1)!.run.devices).toBeUndefined();
   });
 
   it('records the worktree context the node added as a run.context event (task 164)', () => {

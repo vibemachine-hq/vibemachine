@@ -21,6 +21,7 @@ import { z } from 'zod';
 import { LINE_CONTROL_CHARS, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
 import { NodeInventory } from './inventory.js';
 import { FilesRequest } from './files.js';
+import { DeviceKind, DeviceProtect } from './device.js';
 import { Node, NodeHeartbeat } from './node.js';
 import { named } from './registry.js';
 import { RunControlAction } from './run.js';
@@ -669,6 +670,25 @@ export const NodeRunStartMessage = z.object({
      * (test stacks) that may use `mem_limit_mb` together; absent = no Docker access.
      */
     docker_in_run: z.object({ mem_limit_mb: z.int().min(256) }).optional(),
+    /**
+     * Host devices passed into the run's container (task 519): exposed, connected devices of this node the run's task
+     * requires (by label). `readonly` → read-only device node; `no-format` → read-write, the agent is told not to
+     * format or partition it (best effort). Older masters send none.
+     */
+    devices: z
+      .array(
+        z.object({
+          path: z
+            .string()
+            .regex(/^\/dev\/[A-Za-z0-9/_.-]+$/)
+            .max(200),
+          kind: DeviceKind,
+          label: z.string().max(100),
+          protect: DeviceProtect,
+        }),
+      )
+      .max(20)
+      .optional(),
     /** Node-local login (`accounts/<id>/`, mounted under a single-writer lease) or null (vault credential / none). */
     account: z
       .object({

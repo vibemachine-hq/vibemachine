@@ -1118,3 +1118,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   re-provisioning; re-applying it is a new provisioning session (same approvals). The probe is then removed from the
   machine (a transient systemd service stops and deletes it) and from the master (its secret's hash deleted), also when
   the smoke test failed — the machine is a node now. The periodic "re-check & update" of a node is a follow-up task.
+- 2026-11-28 (tasks 518/519): **devices come from sysfs in the heartbeat; `no-format` is best effort.** The node
+  container sees the host's `/sys` but not its `/dev`, so discovery reads sysfs and passthrough uses Docker `Devices`
+  (resolved on the host). Identity is vendor:product:serial, else the USB port. `readonly` is enforced by the device
+  cgroup; Docker cannot allow writes but forbid formatting a block device, so `no-format` passes the device read-write
+  and tells the agent (`VIBEM_DEVICES`). A run whose required device is missing or locked fails to start (409) until
+  placement waits for devices (task 93).

@@ -171,6 +171,16 @@ export class DockerRuntime implements Runtime {
           ReadOnly: m.readonly ?? true,
         })),
         RestartPolicy: { Name: 'no' },
+        // Host devices (task 519): the device cgroup allows reads only for read-only ones; no mknod.
+        ...(spec.devices?.length
+          ? {
+              Devices: spec.devices.map((d) => ({
+                PathOnHost: d.path,
+                PathInContainer: d.path,
+                CgroupPermissions: d.readonly ? 'r' : 'rw',
+              })),
+            }
+          : {}),
       },
     };
   }

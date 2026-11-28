@@ -5,13 +5,24 @@
  * `device.disconnected`) and keeps the owner's settings (label, expose, exclusive, protect) across replugs.
  * New devices start unexposed: nothing reaches a run until the owner says so.
  */
-import type { Device, DeviceKind, DeviceMatch, DevicePatch, DiscoveredDevice } from '@vibem/shared';
+import type {
+  Device,
+  DeviceKind,
+  DeviceMatch,
+  DevicePatch,
+  DiscoveredDevice,
+  NodeRunStartMessage,
+} from '@vibem/shared';
+
+export type RunDevice = NonNullable<NodeRunStartMessage['run']['devices']>[number];
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 
 export interface DeviceServiceOptions {
   repos: Pick<Repositories, 'devices' | 'nodes'>;
+  /** Whether a run still holds what it locked (an ended run's lock is stale; task 519). */
+  runActive?: (runId: string) => boolean;
   events?: EventBus;
   now?: () => number;
 }
@@ -92,6 +103,58 @@ export class DeviceService {
         node.name,
         `${d.kind} device "${d.label || d.name}" was unplugged from ${node.name}`,
       );
+    }
+  }
+
+  /**
+   * The devices a run gets on its node (task 519): for each required label an exposed, connected device of the node
+   * with that label (case-insensitive). Exclusive devices are locked for the run (`lock_run_id`) until it ends; a lock of
+   * an ended run is stale and taken over. 409 when a label has no usable device or it is locked by another run.
+   */
+  acquire(runId: string, nodeId: string, labels: readonly string[]): RunDevice[] {
+    const wanted = [...new Set(labels.map((l) => l.trim().toLowerCase()).filter(Boolean))];
+    if (!wanted.length) return [];
+    const node = this.opts.repos.nodes.get(nodeId);
+    const all = this.opts.repos.devices.list(nodeId);
+    const picked: Device[] = [];
+    for (const label of wanted) {
+      const candidates = all.filter((d) => d.label.trim().toLowerCase() === label);
+      const usable = candidates.filter((d) => d.expose && d.connected && d.dev_path);
+      if (!usable.length) {
+        const why = !candidates.length
+          ? 'no device has that label'
+          : candidates.some((d) => !d.expose)
+            ? 'it is not exposed'
+            : 'it is not plugged in';
+        throw new HttpError(409, 'conflict', `device "${label}" is not available on ${node?.name ?? nodeId}: ${why}`, {
+          reason: 'device_unavailable',
+          device: label,
+        });
+      }
+      const free = usable.find(
+        (d) => !d.exclusive || !d.lock_run_id || d.lock_run_id === runId || !this.opts.runActive?.(d.lock_run_id),
+      );
+      if (!free) {
+        throw new HttpError(409, 'conflict', `device "${label}" is in use by run ${usable[0]!.lock_run_id}`, {
+          reason: 'device_locked',
+          device: label,
+          run_id: usable[0]!.lock_run_id,
+        });
+      }
+      picked.push(free);
+    }
+    for (const d of picked) {
+      if (d.exclusive && d.lock_run_id !== runId) this.opts.repos.devices.update(d.id, { lock_run_id: runId });
+    }
+    return picked.map((d) => ({ path: d.dev_path!, kind: d.kind, label: d.label, protect: d.protect }));
+  }
+
+  /** Releases the run's device locks (its end). */
+  release(runId: string): void {
+    for (const node of this.opts.repos.nodes.list()) {
+      for (const d of this.opts.repos.devices.list(node.id)) {
+        if (d.lock_run_id === runId) this.opts.repos.devices.update(d.id, { lock_run_id: null });
+      }
     }
   }
 

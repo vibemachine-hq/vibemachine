@@ -52,6 +52,8 @@ export interface RuntimeSpec {
    */
   mounts?: readonly RuntimeMount[];
   limits?: RuntimeLimits;
+  /** Host device nodes passed through at the same path (task 519); `readonly` = no writes to the device. */
+  devices?: readonly { path: string; readonly: boolean }[];
   /** Labels for ownership (`vibem.run=<id>`); listing only shows labelled instances. */
   labels?: Readonly<Record<string, string>>;
   /** User inside the container (default: the image's user, non-root in `vibemachine-run`). */
