@@ -8,7 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Task, TaskAction, TaskStatus } from '@vibem/shared';
 import { Clock, Plus, Search } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
@@ -18,6 +18,17 @@ import { Segmented, Tag } from '../controls.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { NotePrompt, TaskDrawer } from './TaskDrawer.js';
 import { TaskFormDialog } from './TaskForm.js';
+import {
+  LaneBadge,
+  LaneContext,
+  LanesPanel,
+  laneIndex,
+  RunsByLane,
+  SwimlaneBoard,
+  useLanes,
+  useMaxLanes,
+  useProjectRuns,
+} from './Lanes.js';
 import {
   allLabels,
   boardColumns,
@@ -41,7 +52,7 @@ import {
   type BoardFilter,
 } from './model.js';
 
-export type BoardView = 'kanban' | 'list';
+export type BoardView = 'kanban' | 'list' | 'lanes';
 
 export function useBoardTasks(projectId: string) {
   return useQuery({ queryKey: boardKey(projectId), queryFn: () => loadBoard(projectId) });
@@ -81,7 +92,14 @@ export function useMoveTask(projectId: string) {
 
 export function BoardPage({ project }: { project: Project }) {
   const [params, setParams] = useSearchParams();
-  const view: BoardView = params.get('view') === 'list' ? 'list' : 'kanban';
+  const lanes = useLanes(project.id);
+  const maxLanes = useMaxLanes(project.id);
+  const runs = useProjectRuns(project.id);
+  const openLanes = lanes.data ?? [];
+  const rawView = params.get('view');
+  // The swimlane view (task 476) exists while lanes are open.
+  const view: BoardView =
+    rawView === 'list' ? 'list' : rawView === 'lanes' && openLanes.length > 0 ? 'lanes' : 'kanban';
   const filter = parseFilter(params);
   const openKey = params.get('task');
   const [form, setForm] = useState<{ task: Task | null } | null>(null);
@@ -120,87 +138,104 @@ export function BoardPage({ project }: { project: Project }) {
   };
 
   return (
-    <div className="flex flex-col gap-3">
-      <Toolbar
-        view={view}
-        filter={filter}
-        set={set}
-        clear={() => setParams(clearedFilters(params), { replace: true })}
-        milestones={ms}
-        labels={allLabels(all)}
-        count={shown.length}
-        total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
-        onNew={() => setForm({ task: null })}
-      />
-      {move.error ? (
-        <p role="alert" className="text-[13px] text-red">
-          {errorMessage(move.error)}
-        </p>
-      ) : null}
-      {tasks.error ? (
-        <Note tone="red">{errorMessage(tasks.error)}</Note>
-      ) : tasks.isPending ? (
-        <Note>Loading tasks…</Note>
-      ) : all.length === 0 ? (
-        <EmptyState title="No tasks yet">
-          Add one with <span className="font-semibold">+ Task</span>, or ask the project controller to plan the work.
-        </EmptyState>
-      ) : view === 'kanban' ? (
-        <Kanban
-          tasks={shown}
-          showCancelled={filter.showCancelled}
-          msKey={msKey}
-          projectName={projectName}
-          onOpen={(t) => set('task', t.key)}
-          onDrop={drop}
-        />
-      ) : shown.length === 0 ? (
-        <EmptyState title="No task matches">Try other filters.</EmptyState>
-      ) : (
-        <TaskList tasks={shown} msKey={msKey} projectName={projectName} onOpen={(t) => set('task', t.key)} />
-      )}
-      {openKey ? (
-        <TaskDrawer
+    <LaneContext.Provider value={laneIndex(openLanes)}>
+      <div className="flex flex-col gap-3">
+        <LanesPanel
           project={project}
-          taskRef={openKey}
-          listed={open}
-          all={all}
+          lanes={openLanes}
+          maxLanes={maxLanes}
+          runs={runs.data ?? []}
+          tasks={all}
           milestones={ms}
-          onClose={() => set('task', null)}
-          onOpen={(key) => set('task', key)}
-          onEdit={(t) => setForm({ task: t })}
         />
-      ) : null}
-      {form ? (
-        <TaskFormDialog
-          project={project}
-          task={form.task}
-          all={all}
+        <Toolbar
+          view={view}
+          hasLanes={openLanes.length > 0}
+          filter={filter}
+          set={set}
+          clear={() => setParams(clearedFilters(params), { replace: true })}
           milestones={ms}
-          onClose={() => setForm(null)}
-          onSaved={(t) => {
-            setForm(null);
-            set('task', t.key);
-          }}
+          labels={allLabels(all)}
+          count={shown.length}
+          total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
+          onNew={() => setForm({ task: null })}
         />
-      ) : null}
-      {pending ? (
-        <NotePrompt
-          task={pending.task}
-          action={pending.action}
-          onCancel={() => setPending(null)}
-          onConfirm={(note) => {
-            move.mutate({ task: pending.task, to: pending.to, note });
-            setPending(null);
-          }}
-        />
-      ) : null}
-    </div>
+        {move.error ? (
+          <p role="alert" className="text-[13px] text-red">
+            {errorMessage(move.error)}
+          </p>
+        ) : null}
+        {tasks.error ? (
+          <Note tone="red">{errorMessage(tasks.error)}</Note>
+        ) : tasks.isPending ? (
+          <Note>Loading tasks…</Note>
+        ) : all.length === 0 ? (
+          <EmptyState title="No tasks yet">
+            Add one with <span className="font-semibold">+ Task</span>, or ask the project controller to plan the work.
+          </EmptyState>
+        ) : view === 'lanes' ? (
+          <>
+            <SwimlaneBoard lanes={openLanes} tasks={shown} runs={runs.data ?? []} onOpen={(t) => set('task', t.key)} />
+            <RunsByLane lanes={openLanes} runs={runs.data ?? []} tasks={all} />
+          </>
+        ) : view === 'kanban' ? (
+          <Kanban
+            tasks={shown}
+            showCancelled={filter.showCancelled}
+            msKey={msKey}
+            projectName={projectName}
+            onOpen={(t) => set('task', t.key)}
+            onDrop={drop}
+          />
+        ) : shown.length === 0 ? (
+          <EmptyState title="No task matches">Try other filters.</EmptyState>
+        ) : (
+          <TaskList tasks={shown} msKey={msKey} projectName={projectName} onOpen={(t) => set('task', t.key)} />
+        )}
+        {openKey ? (
+          <TaskDrawer
+            project={project}
+            taskRef={openKey}
+            listed={open}
+            all={all}
+            milestones={ms}
+            onClose={() => set('task', null)}
+            onOpen={(key) => set('task', key)}
+            onEdit={(t) => setForm({ task: t })}
+          />
+        ) : null}
+        {form ? (
+          <TaskFormDialog
+            project={project}
+            task={form.task}
+            all={all}
+            milestones={ms}
+            onClose={() => setForm(null)}
+            onSaved={(t) => {
+              setForm(null);
+              set('task', t.key);
+            }}
+          />
+        ) : null}
+        {pending ? (
+          <NotePrompt
+            task={pending.task}
+            action={pending.action}
+            onCancel={() => setPending(null)}
+            onConfirm={(note) => {
+              move.mutate({ task: pending.task, to: pending.to, note });
+              setPending(null);
+            }}
+          />
+        ) : null}
+      </div>
+    </LaneContext.Provider>
   );
 }
 
 function Toolbar({
   view,
+  hasLanes,
   filter,
   set,
   clear,
@@ -211,6 +246,7 @@ function Toolbar({
   onNew,
 }: {
   view: BoardView;
+  hasLanes: boolean;
   filter: BoardFilter;
   set: (key: string, value: string | null) => void;
   clear: () => void;
@@ -227,8 +263,8 @@ function Toolbar({
         <Segmented<BoardView>
           label="View"
           value={view}
-          options={['kanban', 'list']}
-          labels={{ kanban: 'Kanban', list: 'List' }}
+          options={hasLanes ? ['kanban', 'lanes', 'list'] : ['kanban', 'list']}
+          labels={{ kanban: 'Kanban', lanes: 'Lanes', list: 'List' }}
           onChange={(v) => set('view', v === 'kanban' ? null : v)}
         />
         <label className="relative flex min-w-0 flex-1 items-center max-md:order-last max-md:basis-full sm:max-w-[280px]">
@@ -514,6 +550,7 @@ export function TaskCard({
 }) {
   const flags = taskFlags(task);
   const ms = task.milestone_id ? msKey.get(task.milestone_id) : undefined;
+  const lane = useContext(LaneContext).get(task.id);
   return (
     <article
       draggable
@@ -538,6 +575,7 @@ export function TaskCard({
         <Pill tone={priorityTone(task.priority)} mono>
           {`P${task.priority}`}
         </Pill>
+        {lane ? <LaneBadge lane={lane} /> : null}
         <span className="ml-auto min-w-0 truncate">
           <Tag>{sourceLabel(task.source, projectName)}</Tag>
         </span>
@@ -581,6 +619,7 @@ function TaskList({
   onOpen: (t: Task) => void;
 }) {
   const grid = 'grid grid-cols-[72px_minmax(0,1fr)_96px_40px_56px_minmax(0,140px)_80px] items-center gap-3';
+  const laneOf = useContext(LaneContext);
   return (
     <Card>
       <div
@@ -597,6 +636,7 @@ function TaskList({
       <ul className="divide-y divide-bd">
         {[...tasks].sort(byStatus).map((t) => {
           const flags = taskFlags(t).filter((f) => f.label !== t.status);
+          const lane = laneOf.get(t.id);
           return (
             <li key={t.id}>
               <button
@@ -607,8 +647,9 @@ function TaskList({
                 <span className="font-mono text-[12px] text-tx3 max-lg:order-1">{t.key}</span>
                 <span className="min-w-0 max-lg:order-3 max-lg:col-span-2">
                   <span className="line-clamp-2 break-words">{t.title}</span>
-                  {flags.length ? (
+                  {flags.length || lane ? (
                     <span className="mt-0.5 flex flex-wrap gap-1">
+                      {lane ? <LaneBadge lane={lane} /> : null}
                       {flags.map((f) => (
                         <Pill key={f.label} tone={f.tone}>
                           {f.label}

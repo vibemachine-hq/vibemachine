@@ -95,6 +95,8 @@ const STATIC: [string, string][] = [
   ['workshop-chat', '/projects/tcl-tv-cleanup'],
   ['workshop-runbooks', '/projects/tcl-tv-cleanup/runbooks'],
   ['long-name-board', '/projects/kvartyrna-bukhhalteriia/board'],
+  ['lanes-board', '/projects/sync-music/board'],
+  ['lanes-swimlanes', '/projects/sync-music/board?view=lanes'],
   ['long-name-memory', '/projects/kvartyrna-bukhhalteriia/memory'],
   ['nodes', '/nodes'],
   ['accounts', '/accounts'],

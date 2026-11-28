@@ -28,7 +28,7 @@ export const PROJECT_CONFIG_SECTIONS: readonly ConfigSection[] = [
   {
     key: 'models',
     label: 'Modes & models',
-    prefixes: ['modes', 'controller', 'model_policy', 'alternation', 'require_test_verification'],
+    prefixes: ['modes', 'controller', 'model_policy', 'alternation', 'require_test_verification', 'parallel'],
   },
   { key: 'limits', label: 'Limits & budget', prefixes: ['limits', 'budget', 'stall', 'resources', 'guards'] },
   {
@@ -42,7 +42,7 @@ export const PROJECT_CONFIG_SECTIONS: readonly ConfigSection[] = [
 
 /** Global settings sections with config rows (DESIGN §5 Settings · General). */
 export const GLOBAL_CONFIG_SECTIONS: readonly ConfigSection[] = [
-  { key: 'general', label: 'General', prefixes: ['schedule', 'inbox', 'cluster', 'history'] },
+  { key: 'general', label: 'General', prefixes: ['schedule', 'inbox', 'cluster', 'parallel', 'history'] },
   {
     key: 'models',
     label: 'Models & policy',

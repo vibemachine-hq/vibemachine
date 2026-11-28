@@ -638,5 +638,41 @@ await put(musicTest.id, 'junit.xml', 'test_report', 'application/xml', Buffer.fr
 await put(musicTest.id, 'pytest.log', 'log', 'text/plain', Buffer.from('collected 505 items\n'.repeat(400)));
 await shots(musicTest.id, [252, 228, 214], 3);
 
+// Parallel lanes (task 476): Sync Music allows 2, both open; lane A has a live dev run, lane B paused by a conflict.
+r.projects.update(music.id, { config_overrides: { parallel: { max_lanes: 2 } } });
+const laneTask = (title, status = 'ready', priority = 2) =>
+  r.tasks.create({ project_id: music.id, title, status, priority });
+const la1 = laneTask('Playlist sync: resume after network loss', 'in_progress', 1);
+const la2 = laneTask('Playlist sync: conflict dialog', 'ready');
+const la3 = laneTask('Playlist sync: dedupe by ISRC', 'done');
+const lb1 = laneTask('Перекодування FLAC → AAC на пристрої з обмеженою пам’яттю', 'ready', 1);
+const lb2 = laneTask('Device: battery-aware transfer queue', 'review');
+laneTask('Docs: supported players matrix', 'ready', 3);
+const laneA = r.lanes.create({
+  project_id: music.id,
+  name: 'Playlist sync engine',
+  task_ids: [la1.id, la2.id, la3.id],
+  filter: null,
+  owned_paths: ['src/sync/**', 'tests/sync/**'],
+  justification: 'controller: sync engine tasks have no dependencies on device tasks; repo map shows disjoint paths',
+  created_by: 'controller:music',
+});
+const laneB = r.lanes.create({
+  project_id: music.id,
+  name: 'Пристрої та транскодування — довга назва смуги для перевірки переносу',
+  task_ids: [lb1.id, lb2.id],
+  filter: null,
+  owned_paths: ['src/devices/**', 'src/transcode/**', 'native/ffmpeg-wrapper/**'],
+  justification: 'controller: device code only, no shared modules touched',
+  created_by: 'controller:music',
+});
+r.lanes.update(laneB.id, { paused: { reason: 'merge conflict: SM-12', task_id: null, at: iso(30) } });
+const laneRun = run(music, 'dev', 'running', 31, la1, 42_000);
+r.runs.update(laneRun.id, { lane_id: laneA.id });
+const laneDone = run(music, 'dev', 'succeeded', 120, la3, 30_000);
+r.runs.update(laneDone.id, { lane_id: laneA.id });
+const laneB0 = run(music, 'dev', 'succeeded', 90, lb2, 25_000);
+r.runs.update(laneB0.id, { lane_id: laneB.id });
+
 db.close();
 console.log(`seeded ${join(resolve(dir), 'vibemachine.db')}`);
