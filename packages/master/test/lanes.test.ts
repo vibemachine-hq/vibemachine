@@ -1,0 +1,233 @@
+// Parallel lanes (SPEC §17.35, task 474): owner-only parallel.max_lanes gate, independence checks (task sets, task
+// dependencies, owned paths), the justification as a decision, close by hand and on its own, run tokens read only.
+import type { LaneView, Project, Task } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { memoryDb } from './db.js';
+
+let mdb: MasterDatabase;
+let app: FastifyInstance;
+let tokens: TokenService;
+let owner: string;
+let ctl: string;
+let project: Project;
+
+beforeEach(async () => {
+  mdb = memoryDb();
+  tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  project = mdb.repos.projects.create({ slug: 'demo', name: 'Demo' });
+  ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db: mdb,
+    tokens,
+    git: new FakeGitProvider(),
+  });
+});
+afterEach(async () => {
+  await app.close();
+  mdb.close();
+});
+
+async function call<T = LaneView>(
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  url: string,
+  payload?: object,
+  bearer = ctl,
+) {
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers: { authorization: `Bearer ${bearer}` },
+    ...(payload ? { payload } : {}),
+  });
+  return { status: res.statusCode, body: res.json() as T & { error?: { code: string; details?: never } } };
+}
+const L = '/projects/demo/lanes';
+const task = async (body: object) => (await call<Task>('POST', '/projects/demo/tasks', body, owner)).body;
+const allowLanes = async (n: number) =>
+  expect((await call('PATCH', '/projects/demo/config', { parallel: { max_lanes: n } }, owner)).status).toBe(200);
+const why = 'web UI and node runtime share no files and no task dependencies';
+
+describe('lanes gate (decision 57)', () => {
+  it('default config: no lanes; controllers cannot raise parallel.max_lanes (also with the danger switch); the owner can', async () => {
+    const t = await task({ title: 'UI' });
+    const body = { name: 'Web', tasks: [t.key], owned_paths: ['packages/web/**'], justification: why };
+    const off = await call('POST', L, body);
+    expect(off.status).toBe(409);
+    expect(off.body.error?.details).toMatchObject({ reason: 'lanes_disabled', max_lanes: 1 });
+    const raise = await call('PATCH', '/projects/demo/config', { parallel: { max_lanes: 2 } });
+    expect(raise.status).toBe(403);
+    // allow_security_changes does not open parallel.* to controllers.
+    mdb.repos.config.put({ controllers: { allow_security_changes: true } });
+    expect((await call('PATCH', '/projects/demo/config', { parallel: { max_lanes: 3 } })).status).toBe(403);
+    await allowLanes(2);
+    const opened = await call('POST', L, body);
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    expect(opened.body).toMatchObject({ key: 'A', name: 'Web', status: 'open', owned_paths: ['packages/web/**'] });
+    expect(opened.body.tasks.map((x) => x.key)).toEqual([t.key]);
+    // Runs read lanes, never open them.
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    });
+    const runTok = tokens.create({ scope: `run:${run.id}` }).secret;
+    expect((await call('GET', L, undefined, runTok)).status).toBe(200);
+    expect((await call('POST', L, body, runTok)).status).toBe(403);
+  });
+
+  it('refuses more open lanes than the owner allows', async () => {
+    await allowLanes(2);
+    const a = await task({ title: 'a' });
+    const b = await task({ title: 'b' });
+    const c = await task({ title: 'c' });
+    expect(
+      (await call('POST', L, { name: 'A', tasks: [a.key], owned_paths: ['a/**'], justification: why })).status,
+    ).toBe(201);
+    expect(
+      (await call('POST', L, { name: 'B', tasks: [b.key], owned_paths: ['b/**'], justification: why })).status,
+    ).toBe(201);
+    const third = await call('POST', L, { name: 'C', tasks: [c.key], owned_paths: ['c/**'], justification: why });
+    expect(third.status).toBe(409);
+    expect(third.body.error?.details).toMatchObject({ reason: 'lane_limit', max_lanes: 2 });
+  });
+});
+
+describe('independence checks', () => {
+  beforeEach(() => allowLanes(3));
+
+  it('refuses overlapping owned paths, shared tasks and unfinished dependencies across lanes', async () => {
+    const ui = await task({ title: 'UI', labels: ['web'] });
+    const api = await task({ title: 'API' });
+    const dep = await task({ title: 'needs the API', depends_on: [api.id] });
+    const a = await call('POST', L, {
+      name: 'API',
+      tasks: [api.key],
+      owned_paths: ['packages/master/**'],
+      justification: why,
+    });
+    expect(a.status).toBe(201);
+
+    const paths = await call('POST', L, {
+      name: 'Web',
+      tasks: [ui.key],
+      owned_paths: ['packages/**'],
+      justification: why,
+    });
+    expect(paths.status).toBe(409);
+    expect(paths.body.error?.details).toMatchObject({ reason: 'lane_overlap', lane: 'A' });
+
+    const shared = await call('POST', L, { name: 'X', tasks: [api.key], owned_paths: ['x/**'], justification: why });
+    expect(shared.status).toBe(409);
+    expect(shared.body.error?.details).toMatchObject({ reason: 'lane_overlap', tasks: [api.key] });
+
+    const deps = await call('POST', L, { name: 'Dep', tasks: [dep.key], owned_paths: ['docs/**'], justification: why });
+    expect(deps.status).toBe(409);
+    expect(deps.body.error?.details).toMatchObject({ reason: 'lane_dependency', lane: 'A' });
+
+    // A filter lane with disjoint paths is fine; its set follows the label.
+    const web = await call('POST', L, {
+      name: 'Web',
+      filter: { labels: ['web'] },
+      owned_paths: ['packages/web/**'],
+      justification: why,
+    });
+    expect(web.status, JSON.stringify(web.body)).toBe(201);
+    expect(web.body.tasks.map((x) => x.key)).toEqual([ui.key]);
+    const later = await task({ title: 'more UI', labels: ['web'] });
+    expect((await call('GET', `${L}/B`)).body.tasks.map((x) => x.key)).toEqual([ui.key, later.key]);
+
+    // PATCH runs the same checks (against the other lanes only).
+    const grow = await call('PATCH', `${L}/B`, { owned_paths: ['packages/master/src/**'] });
+    expect(grow.status).toBe(409);
+    expect((await call('PATCH', `${L}/B`, { owned_paths: ['packages/web/**', 'docs/DESIGN.md'] })).status).toBe(200);
+  });
+
+  it('validates the task set and the justification', async () => {
+    const done = await task({ title: 'old' });
+    await call('POST', `/tasks/${done.id}/done`, {}, owner);
+    const none = await call('POST', L, { name: 'x', tasks: ['NOPE-1'], owned_paths: ['x/**'], justification: why });
+    expect(none.status).toBe(400);
+    const finished = await call('POST', L, { name: 'x', tasks: [done.key], owned_paths: ['x/**'], justification: why });
+    expect(finished.status).toBe(400);
+    const empty = await call('POST', L, {
+      name: 'x',
+      filter: { labels: ['nothing'] },
+      owned_paths: ['x/**'],
+      justification: why,
+    });
+    expect(empty.status).toBe(400);
+    const t = await task({ title: 't' });
+    expect(
+      (await call('POST', L, { name: 'x', tasks: [t.key], owned_paths: ['x/**'], justification: 'ok' })).status,
+    ).toBe(400);
+    expect(
+      (await call('POST', L, { name: 'x', tasks: [t.key], owned_paths: ['/etc/**'], justification: why })).status,
+    ).toBe(400);
+    expect(
+      (await call('POST', L, { name: 'x', tasks: [t.key], owned_paths: ['../x'], justification: why })).status,
+    ).toBe(400);
+  });
+});
+
+describe('lifecycle', () => {
+  beforeEach(() => allowLanes(2));
+
+  it('records the justification as a decision, closes by hand, closes on its own when the set is finished', async () => {
+    const a = await task({ title: 'a' });
+    const b = await task({ title: 'b' });
+    const opened = (
+      await call('POST', L, { name: 'A', tasks: [a.key, b.key], owned_paths: ['a/**'], justification: why })
+    ).body;
+    const decision = mdb.repos.memory.list(project.id, { kind: 'decision' }).find((m) => m.id === opened.decision_id);
+    expect(decision).toMatchObject({ title: 'Lane A opened: A', source: 'controller', tags: ['lane'] });
+    expect(decision?.body).toContain(why);
+    expect(mdb.repos.events.list({ types: ['lane.opened'], limit: 5 })).toHaveLength(1);
+
+    await call('POST', `/tasks/${a.id}/done`, {}, owner);
+    expect((await call('GET', `${L}/A`)).body).toMatchObject({
+      status: 'open',
+      progress: { total: 2, done: 1, open: 1 },
+    });
+    await call('POST', `/tasks/${b.id}/cancel`, {}, owner);
+    const closed = (await call('GET', `${L}/A`)).body;
+    expect(closed).toMatchObject({ status: 'closed', closed_reason: 'every task of the lane is finished' });
+    expect(mdb.repos.events.list({ types: ['lane.closed'], limit: 5 })[0]?.data).toMatchObject({
+      key: 'A',
+      auto: true,
+    });
+
+    // Closed lanes free the limit; keys are not reused; manual close with a reason.
+    const c = await task({ title: 'c' });
+    const second = (await call('POST', L, { name: 'C', tasks: [c.key], owned_paths: ['a/**'], justification: why }))
+      .body;
+    expect(second.key).toBe('B');
+    const shut = await call('POST', `${L}/b/close`, { reason: 'merged into the main stream' }, owner);
+    expect(shut.body).toMatchObject({ status: 'closed', closed_reason: 'merged into the main stream' });
+    expect((await call('PATCH', `${L}/B`, { name: 'again' })).status).toBe(409);
+    const listed = await call<{ items: LaneView[] }>('GET', `${L}?filter[status]=closed`);
+    expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+    const list = listed.body.items;
+    expect(list.map((l) => l.key)).toEqual(['A', 'B']);
+  });
+
+  it('workshops have no lanes', async () => {
+    mdb.repos.projects.update(project.id, { kind: 'workshop' });
+    const t = await task({ title: 't' });
+    const res = await call('POST', L, { name: 'x', tasks: [t.key], owned_paths: ['x/**'], justification: why });
+    expect(res.status).toBe(409);
+    expect(res.body.error?.details).toMatchObject({ reason: 'workshop' });
+  });
+});

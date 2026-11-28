@@ -90,6 +90,7 @@ import {
   MilestonePatch,
   MilestoneView,
 } from '../schemas/milestone.js';
+import { LANE_STATUSES, LaneClose, LaneCreate, LanePatch, LaneView } from '../schemas/lane.js';
 import {
   Node,
   NodeDiskGcRequest,
@@ -205,6 +206,10 @@ import { defineRoutes, type RouteDef } from './route.js';
 // Path parameter schemas. Projects are addressed by ULID or slug, tasks by ULID or key.
 const ProjectParams = z.object({ id: described(NonEmptyString, 'Project ULID or slug') });
 const RepoParams = z.object({ id: described(NonEmptyString, 'Project ULID or slug'), repo: NonEmptyString });
+const LaneParams = z.object({
+  id: described(NonEmptyString, 'Project ULID or slug'),
+  lane: described(NonEmptyString, 'Lane ULID or key (A, B, …)'),
+});
 const MilestoneParams = z.object({
   id: described(NonEmptyString, 'Project ULID or slug'),
   mid: described(NonEmptyString, 'Milestone ULID or key'),
@@ -959,6 +964,58 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: MilestoneParams,
     response: OkResponse,
+  },
+
+  // ── Lanes (SPEC §17.35) ───────────────────────────────────────────────────
+  listLanes: {
+    method: 'GET',
+    path: '/projects/:id/lanes',
+    summary: 'List lanes',
+    tags: ['lanes'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: listQuery({ key: 'string', name: 'string', status: LANE_STATUSES }),
+    response: listOf(LaneView),
+  },
+  openLane: {
+    method: 'POST',
+    path: '/projects/:id/lanes',
+    summary: 'Open a parallel lane (needs parallel.max_lanes > 1; disjoint tasks and paths)',
+    tags: ['lanes'],
+    scopes: [O, C],
+    params: ProjectParams,
+    body: LaneCreate,
+    response: LaneView,
+    status: 201,
+  },
+  getLane: {
+    method: 'GET',
+    path: '/projects/:id/lanes/:lane',
+    summary: 'Show a lane',
+    tags: ['lanes'],
+    scopes: [O, C, R],
+    params: LaneParams,
+    response: LaneView,
+  },
+  updateLane: {
+    method: 'PATCH',
+    path: '/projects/:id/lanes/:lane',
+    summary: 'Change an open lane',
+    tags: ['lanes'],
+    scopes: [O, C],
+    params: LaneParams,
+    body: LanePatch,
+    response: LaneView,
+  },
+  closeLane: {
+    method: 'POST',
+    path: '/projects/:id/lanes/:lane/close',
+    summary: 'Close a lane',
+    tags: ['lanes'],
+    scopes: [O, C],
+    params: LaneParams,
+    body: LaneClose,
+    response: LaneView,
   },
 
   // ── Inbox and activity ────────────────────────────────────────────────────

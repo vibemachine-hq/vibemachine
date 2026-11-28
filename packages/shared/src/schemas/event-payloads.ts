@@ -15,6 +15,7 @@ import { Account, AccountState } from './account.js';
 import { Job } from './job.js';
 import { Repo } from './repo.js';
 import { Milestone } from './milestone.js';
+import { Lane } from './lane.js';
 import { Memory } from './memory.js';
 import { Prompt } from './prompt.js';
 
@@ -197,6 +198,10 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       }),
     ),
   )
+  // Parallel lanes (SPEC §17.35, task 474).
+  .define(v1('lane.opened', loose({ lane: Lane })))
+  .define(v1('lane.updated', loose({ id: Ulid, key: z.string(), fields: z.array(z.string()) })))
+  .define(v1('lane.closed', loose({ id: Ulid, key: z.string(), reason: z.string(), auto: z.boolean() })))
   .define(v1('milestone.created', loose({ milestone: Milestone })))
   .define(v1('milestone.checked', loose({ id: Ulid, passed: z.boolean(), note: z.string().nullable() })))
   .define(v1('milestone.done', MilestoneFlip))

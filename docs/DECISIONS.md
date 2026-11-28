@@ -1040,3 +1040,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   does not notice a client hanging up during the handshake of a socket handed over this way, and the inner HTTPS
   server has no closing state — the polyglot tracks those sockets and closes them itself. Run sessions keep plain HTTP
   for now (their CLI does not know the private CA): task 470. Node client certificates (mTLS) are not issued yet.
+- 2026-11-28 (task 474): **parallel lanes, backend rules.** Path overlap is checked conservatively on the globs'
+  fixed directory parts (no repo map lookup — a false "overlap" only asks for narrower globs, a missed one would let
+  two lanes edit the same files). A lane's task set may be dynamic (milestone/label filter). `parallel.*` is outside
+  what `controllers.allow_security_changes` opens (decision 57: only the owner raises it). The `lanes` MCP group joins
+  the project controller's default allowlist (≈ +0.85k tokens, ≈ 12.7k); chat and the global controller keep decision
+  61's set.
+

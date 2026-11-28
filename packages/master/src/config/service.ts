@@ -64,6 +64,12 @@ export const OWNER_ONLY_CONFIG_PATHS = SECURITY_CONFIG_PATHS;
 /** The danger switches themselves: never writable by controllers or runs, not even with a switch on. */
 const DANGER_PATH = 'controllers';
 
+/**
+ * Owner-only keys the danger switch does not open either: `parallel.max_lanes` (decision 57 — only the owner decides
+ * how many dev runs of a project may spend limits at once).
+ */
+const STRICT_OWNER_PATHS = [DANGER_PATH, 'parallel'] as const;
+
 /** A danger-switch change applied through a config patch (audit summary + event data). */
 interface DangerChange {
   summary: string;
@@ -110,12 +116,12 @@ function effectiveOf(layers: Layers): Config | null {
 }
 
 /**
- * Who may write which paths: controllers never touch `controllers.*`; the security keys (and lifting runtime-mapped
+ * Who may write which paths: controllers never touch `controllers.*` or `parallel.*`; the security keys (and lifting runtime-mapped
  * forbids) need the owner, or the switch `allow_security_changes` on in the layers being changed (`before`).
  */
 function checkOwnerOnly(paths: readonly string[], writer: ConfigWriter, layers: () => [Layers, Layers], nowMs: number) {
   if (writer.owner) return;
-  const denied = paths.filter((p) => underAny(p, [DANGER_PATH]));
+  const denied = paths.filter((p) => underAny(p, STRICT_OWNER_PATHS));
   const [before, after] = layers();
   const was = effectiveOf(before);
   const open = was !== null && dangerActive(was, 'allow_security_changes', nowMs);

@@ -178,6 +178,37 @@ export const milestones = sqliteTable(
   (t) => [uniqueIndex('milestones_project_key_uq').on(t.project_id, t.key)],
 );
 
+/** SPEC §17.35: parallel lanes within a project (task 474). */
+export const lanes = sqliteTable(
+  'lanes',
+  {
+    id: text('id').primaryKey(),
+    version: ver(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    name: text('name').notNull(),
+    status: text('status').$type<'open' | 'closed'>().notNull().default('open'),
+    task_ids: json<string[]>('task_ids').notNull(),
+    filter: json<{ milestone_id?: string; labels?: string[] }>('filter'),
+    owned_paths: json<string[]>('owned_paths').notNull(),
+    model: text('model'),
+    node: text('node'),
+    justification: text('justification').notNull(),
+    decision_id: text('decision_id'),
+    paused: json<{ reason: string; task_id: string | null; at: string }>('paused'),
+    created_by: text('created_by').notNull(),
+    created_at: text('created_at').notNull(),
+    closed_at: text('closed_at'),
+    closed_reason: text('closed_reason'),
+  },
+  (t) => [
+    uniqueIndex('lanes_project_key_uq').on(t.project_id, t.key),
+    index('lanes_project_status').on(t.project_id, t.status),
+  ],
+);
+
 /** SPEC §4.3. `seq` is the number in the key (`PREFIX-<seq>`). */
 export const tasks = sqliteTable(
   'tasks',

@@ -8,4 +8,5 @@ export * from './extensions/index.js';
 export * from './format/index.js';
 export * from './redact.js';
 export * from './rules.js';
+export * from './lanes.js';
 export * from './mcp/index.js';

@@ -228,6 +228,21 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   request → that op fails with `validation_failed`. Project controllers only reach their
   project (others → `not_found` per op).
 
+## Lanes (SPEC §17.35, task 474)
+| Method | Path | Scopes | CLI |
+|---|---|---|---|
+| GET | /projects/:id/lanes (open first; `filter[status]`) → `LaneView` (lane + `tasks` + `progress`) | O C R | `vibem lane ls` |
+| POST | /projects/:id/lanes `{name, tasks?, filter?: {milestone?, labels?}, owned_paths, model?, node?, justification}` | O C | `vibem lane open "<name>" --task K … \| --milestone M1 \| --label L --path 'glob' … --why "…"` |
+| GET | /projects/:id/lanes/:lane (`:lane` = key `A` or ULID) | O C R | `vibem lane show <lane>` |
+| PATCH | /projects/:id/lanes/:lane `{name?, tasks?, filter?\|null, owned_paths?, model?\|null, node?\|null}` (open lanes; same checks) | O C | `vibem lane set <lane> …` |
+| POST | /projects/:id/lanes/:lane/close `{reason?}` | O C | `vibem lane close <lane> [-m reason]` |
+
+- Opening needs `parallel.max_lanes` > 1 (owner-only config). 409 with `details.reason`: `lanes_disabled`,
+  `lane_limit`, `lane_overlap` (`details.tasks` or `details.paths`), `lane_dependency`, `lane_closed`, `workshop`.
+- Events: `lane.opened`, `lane.updated`, `lane.closed` (`auto: true` when its task set finished); the justification is
+  stored as a `decision` memory entry (`memory.created`). MCP: tool group `lanes` (in the project controller's default
+  allowlist).
+
 ## Runs
 | Method | Path | Scopes | CLI |
 |---|---|---|---|

@@ -14,6 +14,7 @@ import { jobRepository } from './repositories/jobs.js';
 import { inboxRepository } from './repositories/inbox.js';
 import { memoryRepository } from './repositories/memory.js';
 import { milestoneRepository } from './repositories/milestones.js';
+import { laneRepository } from './repositories/lanes.js';
 import { deviceRepository, nodePurgeRepository, nodeRepository } from './repositories/nodes.js';
 import { runbookRepository } from './repositories/runbooks.js';
 import { projectRepository } from './repositories/projects.js';
@@ -50,6 +51,7 @@ export type * from './repositories/confirmations.js';
 export type * from './repositories/inbox.js';
 export type * from './repositories/memory.js';
 export type * from './repositories/milestones.js';
+export type * from './repositories/lanes.js';
 export type * from './repositories/nodes.js';
 export type * from './repositories/projects.js';
 export type * from './repositories/prompts.js';
@@ -69,6 +71,7 @@ export function createRepositories(base: RepoContext) {
     projects: projectRepository(ctx),
     repos: repoRepository(ctx),
     milestones: milestoneRepository(ctx),
+    lanes: laneRepository(ctx),
     tasks: taskRepository(ctx),
     inbox: inboxRepository(ctx),
     runs: runRepository(ctx),

@@ -490,7 +490,7 @@ network:                         # §17.26 run network policy: full | allowlist 
 packages: { nixpkgs: <40-hex commit of nixos-26.05>, channel: nixos-26.05, shared: [], project: [], pins: {}, catalog: [ripgrep, fd, jq, …], agent_policy: catalog }   # §17.32 Nix packages: shared (global) → every node's shared profile, project → the project's profile, pins e.g. { ripgrep: <commit> }
 tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], custom: {}, exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31)
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [], controller: [vibem], chat: [vibem] }   # catalog names per session mode; `vibem` = the built-in vibem-mcp (§13.1)
-vibem_mcp: { tools: { dev|test|merge: [tasks, memory, inbox], controller|chat: [tasks, milestones, inbox, memory, search, config, runs, prompts], global_controller: [… + projects, nodes] } }   # §13.1 VIBEM_MCP_TOOLS per mode: tool groups and/or tool names; [] = every tool the session token may call (task 350, decision 61)
+vibem_mcp: { tools: { dev|test|merge: [tasks, memory, inbox], controller: [tasks, milestones, inbox, memory, search, config, runs, prompts, lanes], chat: [tasks, milestones, inbox, memory, search, config, runs, prompts], global_controller: [chat's + projects, nodes] } }   # §13.1 VIBEM_MCP_TOOLS per mode: tool groups and/or tool names; [] = every tool the session token may call (task 350, decision 61)
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
@@ -505,6 +505,7 @@ notifications: { channels: [webpush], urgent_bypass_quiet: true, digest: "08:30"
 git: { poll_minutes: 5 }   # generic remotes polled for external pushes (task 334); 0 = off
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
+parallel: { max_lanes: 1 }   # §17.35 parallel lanes per project; 1 = one stream; owner-only, the danger switch does not open it (decision 57)
 guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
   run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100 } },
   controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },
@@ -950,9 +951,9 @@ event's `data.placement`.
   `preinstalled`, env `VIBEM_API`/`VIBEM_TOKEN` = the session's references). Whether a mode gets it is `mcp.<mode>`
   like any server — `mcp` has keys for every session mode (`dev`, `test`, `merge`, `controller`, `chat`); defaults
   `controller: [vibem]`, `chat: [vibem]`, off for work runs. `vibem_mcp.tools.<mode>` is the allowlist the dispatcher
-  passes as `VIBEM_MCP_TOOLS` (default controller/chat `tasks, milestones, inbox, memory, search, config, runs,
-  prompts` ≈ 11.8k tokens; the global controller uses `vibem_mcp.tools.global_controller` = that set plus `projects,
-  nodes` ≈ 15.6k tokens (decision 61); dev/test/merge `tasks, memory, inbox` when enabled; `[]` = every tool of the token's scope). The project MCP
+  passes as `VIBEM_MCP_TOOLS` (default chat `tasks, milestones, inbox, memory, search, config, runs,
+  prompts` ≈ 11.9k tokens, project controllers also `lanes` ≈ 12.7k (§17.35); the global controller uses
+  `vibem_mcp.tools.global_controller` = the chat set plus `projects, nodes` ≈ 15.6k tokens (decision 61); dev/test/merge `tasks, memory, inbox` when enabled; `[]` = every tool of the token's scope). The project MCP
   matrix shows the five modes; the context cost of `vibem` per mode is computed on the master from the allowlist and
   the session's caller kind (run token vs controller), and `POST /mcp/vibem/check` is answered by the master (the
   server is generated from its own routes) instead of starting it on a node. Nodes copy `vibem-mcp.mjs` with the
@@ -1862,6 +1863,15 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
 - Scheduler: lanes count toward cluster/node caps and account limits (parallel lanes spend limits faster — the
   dashboard shows lane usage); lanes are closed automatically when their task set is done.
 - UI: Board shows lane columns/badges; Runs group shows runs per lane; controller and owner can open/close lanes.
+- Rules as built (task 474): a lane's task set = its explicit tasks plus the open tasks its filter matches (milestone
+  and/or all of the labels), so new matching tasks join it. Opening or changing a lane is refused (409, `details.reason`)
+  when lanes are off (`lanes_disabled`), the owner-set number of open lanes is reached (`lane_limit`), a task is in
+  another open lane or owned paths overlap (`lane_overlap`), or an unfinished task depends on one of another lane
+  (`lane_dependency`); a set without open tasks or an unknown/finished task is 400. Path overlap is conservative: two
+  globs overlap when one's fixed directory part contains the other's (`src/a/**` and `src/b/**` are disjoint,
+  `*.md` overlaps everything). The justification (≥ 10 characters) becomes a `decision` memory entry tagged `lane`.
+  Keys `A`, `B`, … are never reused in a project; closing a lane returns its open tasks to the main stream.
+  `parallel.*` stays owner-only even with `controllers.allow_security_changes` on. Workshops have no lanes.
 
 ### 17.36 Adding nodes: manual or autonomous via a bootstrap line (owner 2026-11-27)
 "Add node" offers two ways:

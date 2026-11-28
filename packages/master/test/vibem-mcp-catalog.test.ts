@@ -30,15 +30,15 @@ describe('vibem-mcp in sessions (task 350)', () => {
     const ctl = mcp.forProject(project, 'controller');
     expect(ctl.servers.map((s) => s.name)).toEqual(['vibem']);
     expect(ctl.unchecked).toEqual([]);
-    // Decision 61: the lean set plus config, runs and prompts.
+    // Decision 61: the lean set plus config, runs and prompts; the project's lanes (task 474).
     const lean = vibemMcpCost(
-      ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts'],
+      ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts', 'lanes'],
       'controller',
     );
     expect(ctl.schema_tokens).toBe(lean);
     // The default still costs well under half of the full tool list.
     expect(lean).toBeLessThan(toolsContextCost(allMcpTools()) / 2);
-    expect(lean).toBeLessThan(12_000);
+    expect(lean).toBeLessThan(13_000); // ≈ 12.7k with lanes (task 474; ≈ 11.9k before)
     expect(mcp.forProject(project, 'chat').servers.map((s) => s.name)).toEqual(['vibem']);
     expect(mcp.forProject(project, 'dev').servers.map((s) => s.name)).not.toContain('vibem');
     // A run token sees fewer tools than a controller for the same allowlist ([] = all).

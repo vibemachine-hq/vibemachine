@@ -8,7 +8,7 @@ describe('sessionMcpEnv (task 350, decision 61)', () => {
 
   it('passes the mode allowlist to the built-in vibem server', () => {
     expect(sessionMcpEnv(vibem, config, 'controller').VIBEM_MCP_TOOLS).toBe(
-      'tasks,milestones,inbox,memory,search,config,runs,prompts',
+      'tasks,milestones,inbox,memory,search,config,runs,prompts,lanes',
     );
     expect(sessionMcpEnv(vibem, config, 'dev').VIBEM_MCP_TOOLS).toBe('tasks,memory,inbox');
   });

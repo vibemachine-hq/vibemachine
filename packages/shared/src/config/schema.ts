@@ -498,6 +498,10 @@ function build() {
       /** Days a deleted project stays restorable before it is purged. */
       retention_days: z.number().int().min(1).max(365),
     }),
+    /** Parallel lanes within a project (SPEC §17.35): 1 = one stream; owner-only (decision 57). */
+    parallel: obj({
+      max_lanes: z.number().int().min(1).max(8),
+    }),
     cluster: obj({
       max_parallel_runs: z.number().int().positive(),
       slice_hours: z.number().positive(),
@@ -693,13 +697,14 @@ export const DEFAULT_CONFIG: Config = {
     controller: ['roadmap-planning', 'project-config', 'inbox-triage', 'troubleshoot-runs'],
     chat: [],
   },
-  // Lean defaults instead of all ~160 tools (task 350); controllers also see config, runs and prompts (decision 61).
+  // Lean defaults instead of all ~160 tools (task 350); controllers also see config, runs and prompts (decision 61)
+  // and their project's lanes (task 474).
   vibem_mcp: {
     tools: {
       dev: ['tasks', 'memory', 'inbox'],
       test: ['tasks', 'memory', 'inbox'],
       merge: ['tasks', 'memory', 'inbox'],
-      controller: ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts'],
+      controller: ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts', 'lanes'],
       chat: ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts'],
       global_controller: [
         'tasks',
@@ -776,6 +781,7 @@ export const DEFAULT_CONFIG: Config = {
   git: { poll_minutes: 5 },
   workshop: { sleep_after_days: 14, archive_after_days: null },
   trash: { retention_days: 7 },
+  parallel: { max_lanes: 1 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' },
   guards: {
     run: {

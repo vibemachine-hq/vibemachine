@@ -1,0 +1,324 @@
+/**
+ * Parallel lanes within a project (SPEC §17.35, task 474). Default one stream; once the owner raises
+ * `parallel.max_lanes` (owner-only, decision 57) the project controller or the owner may open up to that many lanes.
+ * A lane = name + task set (explicit tasks and/or a milestone/label filter) + owned path globs + optional model/node
+ * preferences + a justification of its independence, recorded as a `decision` memory entry. Opening (and changing) a
+ * lane refuses task sets shared with another open lane, unfinished task dependencies across lanes and overlapping
+ * owned paths. A lane closes by hand or on its own once every task of its set is done or cancelled. The scheduler
+ * side (one dev run per lane, serialized merges, conflicts pausing lanes) is task 475.
+ */
+import {
+  overlappingGlobs,
+  type Config,
+  type Lane,
+  type LaneCreate,
+  type LanePatch,
+  type LaneStatus,
+  type LaneView,
+  type Project,
+  type Task,
+} from '@vibem/shared';
+import type { MasterDatabase, Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+
+export interface LaneServiceOptions {
+  db: Pick<MasterDatabase, 'transaction'> & {
+    repos: Pick<Repositories, 'lanes' | 'tasks' | 'milestones' | 'memory'>;
+  };
+  events?: EventBus;
+  /** The project's effective config (`parallel.max_lanes`). */
+  config: (project: Project) => Config;
+  now?: () => number;
+}
+
+/** Who opens or changes a lane. */
+export interface LaneActor {
+  actor: string;
+  kind: 'owner' | 'controller';
+}
+
+const FINISHED = new Set(['done', 'cancelled']);
+
+function conflict(reason: string, message: string, details: object = {}): HttpError {
+  return HttpError.conflict(message, { reason, ...details });
+}
+
+export class LaneService {
+  private readonly now: () => number;
+
+  constructor(private readonly opts: LaneServiceOptions) {
+    this.now = opts.now ?? Date.now;
+  }
+
+  private get repos() {
+    return this.opts.db.repos;
+  }
+
+  private atomic<T>(fn: () => T): T {
+    return this.opts.events
+      ? this.opts.events.atomic(() => this.opts.db.transaction(fn))
+      : this.opts.db.transaction(fn);
+  }
+
+  private publish(type: string, lane: Lane, actor: string, summary: string, data: Record<string, unknown>): void {
+    this.opts.events?.publish({ type, project_id: lane.project_id, actor, summary, data });
+  }
+
+  /** The lane's current task set: its explicit tasks plus the tasks its filter matches. */
+  tasksOf(lane: Pick<Lane, 'project_id' | 'task_ids' | 'filter'>, all?: readonly Task[]): Task[] {
+    const tasks = all ?? this.repos.tasks.list(lane.project_id);
+    const ids = new Set(lane.task_ids);
+    const f = lane.filter;
+    return tasks.filter(
+      (t) =>
+        ids.has(t.id) ||
+        (f !== null &&
+          (f.milestone_id === undefined || t.milestone_id === f.milestone_id) &&
+          (f.labels ?? []).every((l) => t.labels.includes(l))),
+    );
+  }
+
+  view(lane: Lane, all?: readonly Task[]): LaneView {
+    const tasks = this.tasksOf(lane, all);
+    const done = tasks.filter((t) => FINISHED.has(t.status)).length;
+    return {
+      ...lane,
+      tasks: tasks.map((t) => ({ id: t.id, key: t.key, title: t.title, status: t.status, priority: t.priority })),
+      progress: { total: tasks.length, done, open: tasks.length - done },
+    };
+  }
+
+  /** Open lanes first (by key), then closed ones (newest first). */
+  list(project: Project, status?: LaneStatus): LaneView[] {
+    const all = this.repos.tasks.list(project.id);
+    const lanes = this.repos.lanes.list(project.id, status ? { status } : {});
+    const open = lanes.filter((l) => l.status === 'open');
+    const closed = lanes.filter((l) => l.status === 'closed').reverse();
+    return [...open, ...closed].map((l) => this.view(l, all));
+  }
+
+  /** Open lanes of a project (the scheduler's view). */
+  openLanes(projectId: string): Lane[] {
+    return this.repos.lanes.list(projectId, { status: 'open' });
+  }
+
+  /** The open lane whose task set holds the task (at most one — sets are disjoint). */
+  laneOfTask(task: Task): Lane | undefined {
+    const all = this.repos.tasks.list(task.project_id);
+    return this.openLanes(task.project_id).find((l) => this.tasksOf(l, all).some((t) => t.id === task.id));
+  }
+
+  /** By key (`A`, case-insensitive) or ULID within the project. */
+  load(project: Project, ref: string): Lane {
+    const lane =
+      this.repos.lanes.getByKey(project.id, ref.toUpperCase()) ??
+      [this.repos.lanes.get(ref)].find((l) => l?.project_id === project.id);
+    if (!lane) throw HttpError.notFound('lane not found');
+    return lane;
+  }
+
+  private maxLanes(project: Project): number {
+    return this.opts.config(project).parallel.max_lanes;
+  }
+
+  private resolveTasks(project: Project, refs: readonly string[]): string[] {
+    const out: string[] = [];
+    for (const ref of refs) {
+      const t = this.repos.tasks.getByKey(ref.toUpperCase()) ?? this.repos.tasks.get(ref);
+      if (!t || t.project_id !== project.id) throw HttpError.badRequest(`task ${ref} is not a task of this project`);
+      if (FINISHED.has(t.status)) throw HttpError.badRequest(`task ${t.key} is already ${t.status}`);
+      if (!out.includes(t.id)) out.push(t.id);
+    }
+    return out;
+  }
+
+  private resolveFilter(project: Project, f: NonNullable<LaneCreate['filter']> | null | undefined): Lane['filter'] {
+    if (!f) return null;
+    const out: NonNullable<Lane['filter']> = {};
+    if (f.milestone !== undefined) {
+      const m =
+        this.repos.milestones.getByKey(project.id, f.milestone.toUpperCase()) ??
+        [this.repos.milestones.get(f.milestone)].find((x) => x?.project_id === project.id);
+      if (!m) throw HttpError.badRequest(`milestone ${f.milestone} is not a milestone of this project`);
+      out.milestone_id = m.id;
+    }
+    const labels = (f.labels ?? []).map((l) => l.trim()).filter((l) => l !== '');
+    if (labels.length > 0) out.labels = labels;
+    return out;
+  }
+
+  /**
+   * Independence checks against the other open lanes (SPEC §17.35): a task set with at least one open task, no task
+   * in another lane, no unfinished dependency across lanes, owned paths disjoint from the other lanes'.
+   */
+  private checkIndependent(candidate: Pick<Lane, 'project_id' | 'task_ids' | 'filter' | 'owned_paths'>, self?: Lane) {
+    const all = this.repos.tasks.list(candidate.project_id);
+    const byId = new Map(all.map((t) => [t.id, t]));
+    const mine = this.tasksOf(candidate, all);
+    if (!mine.some((t) => !FINISHED.has(t.status))) {
+      throw HttpError.badRequest('the lane has no open tasks (give tasks or a filter that matches open tasks)');
+    }
+    const mineIds = new Set(mine.map((t) => t.id));
+    for (const other of this.openLanes(candidate.project_id)) {
+      if (other.id === self?.id) continue;
+      const theirs = this.tasksOf(other, all).filter((t) => !FINISHED.has(t.status));
+      const shared = theirs.filter((t) => mineIds.has(t.id));
+      if (shared.length > 0) {
+        throw conflict('lane_overlap', `tasks already in lane ${other.key}: ${shared.map((t) => t.key).join(', ')}`, {
+          lane: other.key,
+          tasks: shared.map((t) => t.key),
+        });
+      }
+      const theirIds = new Set(theirs.map((t) => t.id));
+      const open = (id: string) => {
+        const t = byId.get(id);
+        return t !== undefined && !FINISHED.has(t.status);
+      };
+      const deps: string[] = [];
+      for (const t of mine) {
+        for (const d of t.depends_on) if (theirIds.has(d) && open(d)) deps.push(`${t.key} → ${byId.get(d)!.key}`);
+      }
+      for (const t of theirs) {
+        for (const d of t.depends_on) if (mineIds.has(d) && open(d)) deps.push(`${t.key} → ${byId.get(d)!.key}`);
+      }
+      if (deps.length > 0) {
+        throw conflict(
+          'lane_dependency',
+          `task dependencies across lanes (with lane ${other.key}): ${deps.join(', ')}`,
+          {
+            lane: other.key,
+            dependencies: deps,
+          },
+        );
+      }
+      const paths = overlappingGlobs(candidate.owned_paths, other.owned_paths);
+      if (paths.length > 0) {
+        throw conflict(
+          'lane_overlap',
+          `owned paths overlap with lane ${other.key}: ${paths.map(([a, b]) => `${a} ~ ${b}`).join(', ')}`,
+          { lane: other.key, paths },
+        );
+      }
+    }
+  }
+
+  open(project: Project, input: LaneCreate, who: LaneActor): LaneView {
+    if (project.kind === 'workshop') throw conflict('workshop', 'workshops have no lanes');
+    const max = this.maxLanes(project);
+    if (max <= 1) {
+      throw conflict(
+        'lanes_disabled',
+        'parallel lanes are off for this project (parallel.max_lanes = 1); only the owner can raise it',
+        { max_lanes: max },
+      );
+    }
+    return this.atomic(() => {
+      const open = this.openLanes(project.id).length;
+      if (open >= max) {
+        throw conflict('lane_limit', `${open} of ${max} parallel lanes are open (owner-set limit)`, { max_lanes: max });
+      }
+      const candidate = {
+        project_id: project.id,
+        task_ids: this.resolveTasks(project, input.tasks ?? []),
+        filter: this.resolveFilter(project, input.filter),
+        owned_paths: [...new Set(input.owned_paths.map((p) => p.trim()))],
+      };
+      this.checkIndependent(candidate);
+      const lane = this.repos.lanes.create({
+        ...candidate,
+        name: input.name,
+        model: input.model ?? null,
+        node: input.node ?? null,
+        justification: input.justification.trim(),
+        created_by: who.actor,
+      });
+      const decision = this.repos.memory.create({
+        project_id: project.id,
+        kind: 'decision',
+        title: `Lane ${lane.key} opened: ${lane.name}`,
+        body: `${lane.justification}\n\nOwned paths: ${lane.owned_paths.join(', ')}`,
+        tags: ['lane'],
+        task_ids: this.tasksOf(lane)
+          .filter((t) => !FINISHED.has(t.status))
+          .map((t) => t.id)
+          .slice(0, 100),
+        source: who.kind,
+      });
+      this.opts.events?.publish({
+        type: 'memory.created',
+        project_id: project.id,
+        actor: who.actor,
+        summary: `decision: ${decision.title}`,
+        data: decision,
+      });
+      const stored = this.repos.lanes.update(lane.id, { decision_id: decision.id })!;
+      this.publish('lane.opened', stored, who.actor, `lane ${stored.key} opened: ${stored.name}`, { lane: stored });
+      return this.view(stored);
+    });
+  }
+
+  update(lane: Lane, patch: LanePatch, who: LaneActor): LaneView {
+    if (lane.status !== 'open') throw conflict('lane_closed', `lane ${lane.key} is closed`);
+    const project = { id: lane.project_id } as Project;
+    return this.atomic(() => {
+      const next = {
+        project_id: lane.project_id,
+        task_ids: patch.tasks !== undefined ? this.resolveTasks(project, patch.tasks) : lane.task_ids,
+        filter: patch.filter !== undefined ? this.resolveFilter(project, patch.filter) : lane.filter,
+        owned_paths:
+          patch.owned_paths !== undefined ? [...new Set(patch.owned_paths.map((p) => p.trim()))] : lane.owned_paths,
+      };
+      this.checkIndependent(next, lane);
+      const values = {
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.tasks !== undefined ? { task_ids: next.task_ids } : {}),
+        ...(patch.filter !== undefined ? { filter: next.filter } : {}),
+        ...(patch.owned_paths !== undefined ? { owned_paths: next.owned_paths } : {}),
+        ...(patch.model !== undefined ? { model: patch.model } : {}),
+        ...(patch.node !== undefined ? { node: patch.node } : {}),
+      };
+      const fields = Object.keys(values);
+      const updated = this.repos.lanes.update(lane.id, values)!;
+      if (fields.length > 0) {
+        this.publish('lane.updated', updated, who.actor, `lane ${updated.key} updated (${fields.join(', ')})`, {
+          id: updated.id,
+          key: updated.key,
+          fields,
+        });
+      }
+      return this.view(updated);
+    });
+  }
+
+  close(lane: Lane, reason: string | undefined, actor: string, auto = false): LaneView {
+    if (lane.status !== 'open') return this.view(lane);
+    const why = reason?.trim() || (auto ? 'every task of the lane is finished' : 'closed by hand');
+    return this.atomic(() => {
+      const closed = this.repos.lanes.update(lane.id, {
+        status: 'closed',
+        closed_at: new Date(this.now()).toISOString(),
+        closed_reason: why,
+        paused: null,
+      })!;
+      this.publish('lane.closed', closed, actor, `lane ${closed.key} closed: ${why}`, {
+        id: closed.id,
+        key: closed.key,
+        reason: why,
+        auto,
+      });
+      return this.view(closed);
+    });
+  }
+
+  /** Closes the project's open lanes whose task set is finished (called after task changes). */
+  refresh(projectId: string, actor: string): void {
+    const lanes = this.openLanes(projectId);
+    if (lanes.length === 0) return;
+    const all = this.repos.tasks.list(projectId);
+    for (const lane of lanes) {
+      const tasks = this.tasksOf(lane, all);
+      if (tasks.length > 0 && tasks.every((t) => FINISHED.has(t.status))) this.close(lane, undefined, actor, true);
+    }
+  }
+}

@@ -42,6 +42,8 @@ import { registerRepoRoutes } from './api/repos.js';
 import { registerGitRoutes } from './api/git.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
+import { registerLaneRoutes } from './api/lanes.js';
+import { LaneService } from './lanes/index.js';
 import { AccountService } from './accounts/index.js';
 import {
   GlobalController,
@@ -1242,10 +1244,21 @@ export async function buildApp({
       }
       if (db) {
         const milestones = new MilestoneService({ db, now, ...(bus ? { events: bus } : {}) });
+        const lanes = new LaneService({
+          db,
+          now,
+          ...(bus ? { events: bus } : {}),
+          config: (project) =>
+            resolveConfig({
+              global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+              project: (project.config_overrides ?? {}) as ConfigOverrides,
+            }).config,
+        });
         const taskService = new TaskService({
           db,
           ...(bus ? { events: bus } : {}),
           milestoneTouched: (id, actor) => milestones.refresh(id, actor),
+          taskSettled: (projectId, actor) => lanes.refresh(projectId, actor),
           // Effective per project (task 51): off lets a dev run's review complete the task without a test run.
           requireTestVerification: (projectId) => {
             const project = db.repos.projects.get(projectId);
@@ -1256,6 +1269,7 @@ export async function buildApp({
           },
         });
         registerMilestoneRoutes(api, { repos: db.repos }, milestones);
+        registerLaneRoutes(api, { repos: db.repos }, lanes);
         const inbox = new InboxService({
           db,
           tasks: taskService,

@@ -33,6 +33,8 @@ export interface TaskServiceOptions {
   requirementsSatisfiable?: (task: Task, context: { runId?: string }) => boolean;
   /** Called after a task of a milestone changed (status, membership, delete): recompute its derived status. */
   milestoneTouched?: (milestoneId: string, actor: string) => void;
+  /** Called after a task's status changed or it was deleted (lanes close when their task set is finished, task 474). */
+  taskSettled?: (projectId: string, actor: string) => void;
   /**
    * The project's effective `require_test_verification` (SPEC §4.3, task 51; default true). Off: `review` applies the
    * verification at once — `done`, or `verified` + approval inbox item with `owner_review`.
@@ -440,6 +442,7 @@ export class TaskService {
     });
     if (deleted) this.repos.history?.linkEvent('task', task.id, deleted.seq);
     if (task.milestone_id) this.opts.milestoneTouched?.(task.milestone_id, who.actor);
+    this.opts.taskSettled?.(task.project_id, who.actor);
   }
 
   /** Whether `act` would accept the move from the task's current status (role and transition rules). */
@@ -877,6 +880,7 @@ export class TaskService {
     });
     if (event) this.repos.history?.linkEvent('task', task.id, event.seq);
     if (task.milestone_id) this.opts.milestoneTouched?.(task.milestone_id, who.actor);
+    this.opts.taskSettled?.(task.project_id, who.actor);
   }
 }
 

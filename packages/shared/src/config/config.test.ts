@@ -86,8 +86,14 @@ describe('defaults', () => {
       'config',
       'runs',
       'prompts',
+      'lanes',
     ]);
-    expect(c.vibem_mcp.tools.global_controller).toEqual([...c.vibem_mcp.tools.controller, 'projects', 'nodes']);
+    // Lanes are per project (task 474): the global controller keeps decision 61's set.
+    expect(c.vibem_mcp.tools.global_controller).toEqual([
+      ...c.vibem_mcp.tools.controller.filter((g) => g !== 'lanes'),
+      'projects',
+      'nodes',
+    ]);
     expect(c.vibem_mcp.tools.dev).toEqual(['tasks', 'memory', 'inbox']);
     expect(c.gates).toEqual(['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write']);
     expect(c.schedule).toEqual({ timezone: null, work_windows: [], quiet_hours: '23:00-08:00' });
