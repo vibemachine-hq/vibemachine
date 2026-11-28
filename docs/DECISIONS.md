@@ -1047,3 +1047,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the project controller's default allowlist (≈ +0.85k tokens, ≈ 12.7k); chat and the global controller keep decision
   61's set.
 
+- 2026-11-28 (task 480): **terminals use Docker's own PTY, not `node-pty`.** SPEC §1 names `node-pty` + `xterm.js`;
+  `node-pty` is a native module (a compiler toolchain in the node image or prebuilt binaries per arch/libc), while
+  every container terminal can be a TTY `docker exec` the node already talks to over the Engine API (resize through
+  `/exec/:id/resize`). Host terminals (task 482) still need a PTY on the host and decide there. The node keeps a 256 KiB
+  scrollback per terminal so the UI re-attaches after reloads; a run's terminal takes input only while the run is
+  taken over (checked by the master per input frame). `xterm.js` stays the UI (task 483).

@@ -12,6 +12,7 @@ import type {
   FilesRequest,
   MergeBranchResult,
   NodeBrowserOpenMessage,
+  NodeTerminalOpenMessage,
   NodeGitMergeMessage,
   NodePackageProfileSpec,
   NodeDiskGcMessage,
@@ -187,6 +188,8 @@ export const BROWSER_PROTOCOL = 15;
 /** Opening may install the playwright tool (Chromium) first. */
 export const BROWSER_OPEN_TIMEOUT_MS = 10 * 60_000;
 export const FILES_TIMEOUT_MS = 60_000;
+/** Terminals (task 480): TTY execs in containers, `terminal.attach` streams. */
+export const TERMINAL_PROTOCOL = 21;
 /** A kill waits up to its grace period (≤ 120 s) inside the node. */
 export const RUN_CONTROL_TIMEOUT_MS = 150_000;
 /** A converge may bootstrap Nix and download large closures on a Pi. */
@@ -769,6 +772,33 @@ export class NodeService {
       throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not handle the browser', {
         reason: res.error?.code ?? 'failed',
       });
+    }
+    return res.result ?? {};
+  }
+
+  /** `terminal.open` / `terminal.close` / `terminal.list` (protocol 21, task 480); node error codes map to HTTP. */
+  async terminal(
+    nodeId: string,
+    msg:
+      | { type: 'terminal.open'; terminal: NodeTerminalOpenMessage['terminal'] }
+      | { type: 'terminal.close'; id: string }
+      | { type: 'terminal.list' },
+  ): Promise<Record<string, unknown>> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      TERMINAL_PROTOCOL,
+      'terminals',
+      30_000,
+      (request_id) => ({ ...msg, request_id }) as MasterToNodeMessage,
+    );
+    if (!res.ok) {
+      const code = res.error?.code ?? 'failed';
+      const message = res.error?.message ?? 'the node could not handle the terminal';
+      if (code === 'not_found') throw HttpError.notFound(message);
+      if (code === 'forbidden') throw new HttpError(403, 'forbidden', message);
+      if (code === 'conflict') throw HttpError.conflict(message, { reason: 'container_not_running' });
+      if (code === 'unsupported') throw HttpError.conflict(message, { reason: 'node_unsupported' });
+      throw new HttpError(502, 'unavailable', message, { reason: code });
     }
     return res.result ?? {};
   }

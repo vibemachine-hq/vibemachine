@@ -1064,6 +1064,12 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   - *node terminal*: shell on the node host (owner only, audited, can be disabled per node; root if the node service
     runs as root).
   Terminal sessions count toward node resources and are listed on the node page.
+  Implemented so far (task 480, API "Terminals"): run and container terminals. Docker allocates the PTY (a TTY
+  `exec` of `bash -l`, else `sh -l`, with `TERM=xterm-256color`), so nodes need no native `node-pty` (agent decision 2026-11-28, task 480);
+  node protocol 21 `terminal.open|close|list` and the tunnel stream `terminal.attach` (scrollback first, then output
+  under the credit window; input and resize back). The node keeps the last 256 KiB per terminal and ends one after
+  `idle_minutes` (default 60) without a client; a run's terminal takes input only while the run is taken over.
+  Workspace terminals (task 481), host terminals (task 482) and the UI (task 483) follow.
 
 ## 15. Operations
 - **Master storage**: data dir `VIBEM_DATA_DIR` (default `.data`, `/data` in the image); SQLite database

@@ -453,6 +453,25 @@ WebSocket URLs on the master), e.g. Playwright `chromium.connectOverCDP('<master
 | POST | /projects/:id/browsers `{node?, persistent?, memory_mb? (256–16384, default 1024), idle_minutes? (default 30)}` → `BrowserSession` once CDP answers (may install the node's playwright tool first); 409 `node_unavailable` without a node of protocol ≥ 15 | O | `vibem browser open [--project p] [--node n] [--persistent] [--memory-mb n] [--idle-minutes n]` |
 | DELETE | /browsers/:id | O | `vibem browser close <id>` |
 
+## Terminals (SPEC §14.1, task 480)
+PTY sessions on nodes (node protocol 21), owner only. `Terminal {id, kind (run|container), run_id, project_id, container,
+node_id, node_name, cols, rows, idle_minutes, started_at, last_used_at, clients, writable, attach_path}`. A `run`
+terminal is a shell in the run's container; it accepts input only while the run is taken over (§6.6, checked per
+keystroke frame, so a release makes it read-only at once). A `container` terminal is a shell in a container VibeMachine
+manages on the node (unmanaged ones only with the node label `vibem.allow-unmanaged-control=true`). A terminal ends when
+its shell exits, when it is closed, or after `idle_minutes` without an attached client; opening and closing are audited
+(`terminal.opened` / `terminal.closed` activity).
+**Attach**: WebSocket `GET /api/v1/terminals/:id/attach` (owner auth like the API; 4404 close = unknown terminal). The
+server sends the scrollback (last 256 KiB) and then live output as binary frames; the client sends text frames with JSON
+`{"t":"i","d":"<input>"}` (keystrokes) and `{"t":"r","cols":n,"rows":n}` (resize, 10–500 × 4–200). Several clients may
+attach at once; a dropped connection re-attaches with the screen intact.
+| Method | Path | Scopes | CLI |
+|---|---|---|---|
+| GET | /terminals + list conventions (filters `node_id, run_id, project_id, kind`) → `Terminal` from the connected nodes | O | `vibem terminal ls` |
+| GET | /terminals/:id | O | — |
+| POST | /terminals `{kind, run? (kind run), container? + node? (kind container), user?, cols? (80), rows? (24), idle_minutes? (1–1440, default 60)}` → `Terminal`; 409 `run_not_active` / `container_not_running` / `node_unsupported` (protocol < 21, host-runtime runs until task 482); 403 unmanaged container | O | `vibem terminal open --run <id> \| --container <name> --node <node> [--user u] [--idle-minutes n]` |
+| DELETE | /terminals/:id (hangs the shell up) | O | `vibem terminal close <id>` |
+
 ## Environments (SPEC §17.12, task 160)
 Deploy targets of a project. `Environment {id, version, project_id, name ([a-z][a-z0-9-]{0,39}), url, gate (none|approval),
 deploy {kind: script, command, timeout_minutes? (1–120, default 15), memory_mb? (128–16384, default 1024)}, health

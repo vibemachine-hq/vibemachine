@@ -9,6 +9,7 @@ import { runbookCommands } from './runbooks.js';
 import { environmentCommands } from './environments.js';
 import { skillCommands } from './skills.js';
 import { browserCommands } from './browsers.js';
+import { terminalCommands } from './terminals.js';
 import { containerActionCommands, containerCommands } from './containers.js';
 import { coreCommands } from './core.js';
 import { inboxCommands } from './inbox.js';
@@ -45,6 +46,7 @@ export const COMMANDS: readonly Command[] = [
   ...environmentCommands,
   ...skillCommands,
   ...browserCommands,
+  ...terminalCommands,
   ...usageCommands,
   ...accountCommands,
 ];

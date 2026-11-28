@@ -43,11 +43,27 @@ export interface TunnelSocket {
   onClose: ((code: number | undefined) => void) | undefined;
 }
 
+/** An attached terminal (task 480). */
+export interface TunnelTerminal {
+  input(data: Buffer): void;
+  resize(cols: number, rows: number): void;
+  /** The client took `bytes` of output (the node pauses the shell while too much is unacknowledged). */
+  ack(bytes: number): void;
+  /** Detaches (the terminal lives on). */
+  close(): void;
+}
+
+/** Receives a terminal's output (scrollback first) and its end (terminal ended or stream failed). */
+export interface TunnelTerminalHandlers {
+  data(chunk: Buffer): void;
+  closed(): void;
+}
+
 type NodeTunnelMessage =
   TunnelResponseMessage | TunnelDataMessage | TunnelEndMessage | TunnelAckMessage | TunnelErrorMessage;
 
 interface Stream {
-  kind: 'http' | 'ws';
+  kind: 'http' | 'ws' | 'terminal';
   /** Waiting for `tunnel.response`. */
   opened?: { resolve: (msg: TunnelResponseMessage) => void; reject: (err: Error) => void; timer: NodeJS.Timeout };
   body?: Readable;
@@ -57,6 +73,7 @@ interface Stream {
   inflight: number;
   credit?: () => void;
   socket?: TunnelSocket;
+  terminal?: TunnelTerminal & TunnelTerminalHandlers;
   failed?: Error;
 }
 
@@ -130,6 +147,38 @@ export class TunnelClient {
     });
     await head;
     return stream.body!;
+  }
+
+  /** Attaches to a terminal on the node (`terminal.attach`, task 480); resolves once the node accepted. */
+  async terminal(id: string, handlers: TunnelTerminalHandlers): Promise<TunnelTerminal> {
+    const streamId = this.reserve();
+    const stream: Stream = { kind: 'terminal', unacked: 0, inflight: 0 };
+    const live = () => this.streams.get(streamId) === stream;
+    const terminal: TunnelTerminal = {
+      input: (data) => {
+        if (live() && data.length > 0)
+          this.send({ type: 'tunnel.data', stream_id: streamId, data: data.toString('base64'), binary: true });
+      },
+      resize: (cols, rows) => {
+        if (!live()) return;
+        const ctl = Buffer.from(JSON.stringify({ cols, rows })).toString('base64');
+        this.send({ type: 'tunnel.data', stream_id: streamId, data: ctl, binary: false });
+      },
+      ack: (bytes) => {
+        if (live() && bytes > 0) this.send({ type: 'tunnel.ack', stream_id: streamId, bytes });
+      },
+      close: () => {
+        if (!live()) return;
+        this.streams.delete(streamId);
+        this.send({ type: 'tunnel.end', stream_id: streamId });
+      },
+    };
+    stream.terminal = { ...terminal, ...handlers };
+    this.streams.set(streamId, stream);
+    const head = this.awaitResponse(streamId, stream);
+    this.send({ type: 'terminal.attach', stream_id: streamId, id });
+    await head;
+    return terminal;
   }
 
   /** A registered stream whose response body is acknowledged to the node as the consumer reads it. */
@@ -211,6 +260,10 @@ export class TunnelClient {
           stream.socket?.onMessage?.(buf, msg.binary === true);
           return;
         }
+        if (stream.kind === 'terminal') {
+          stream.terminal?.data(buf);
+          return;
+        }
         stream.unacked += buf.length;
         if (stream.body?.push(buf)) this.ackBody(msg.stream_id, stream);
         return;
@@ -223,6 +276,7 @@ export class TunnelClient {
       case 'tunnel.end':
         this.streams.delete(msg.stream_id);
         if (stream.kind === 'ws') stream.socket?.onClose?.(msg.code);
+        else if (stream.kind === 'terminal') stream.terminal?.closed();
         else stream.body?.push(null);
         return;
       case 'tunnel.error':
@@ -286,6 +340,7 @@ export class TunnelClient {
       stream.opened.reject(err);
       stream.opened = undefined;
     } else if (stream.kind === 'http') stream.body?.destroy(err);
+    else if (stream.kind === 'terminal') stream.terminal?.closed();
     else stream.socket?.onClose?.(1011);
   }
 }

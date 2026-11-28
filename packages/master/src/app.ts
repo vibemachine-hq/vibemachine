@@ -82,6 +82,8 @@ import { registerSecretRoutes } from './api/secrets.js';
 import { registerTaskRoutes } from './api/tasks.js';
 import { registerBrowserRoutes } from './api/browsers.js';
 import { BrowserService } from './browsers/service.js';
+import { registerTerminalRoutes } from './api/terminals.js';
+import { TerminalService } from './terminals/service.js';
 import { newId } from './db/ids.js';
 import { registerAutomationRoutes } from './api/automations.js';
 import {
@@ -1631,6 +1633,12 @@ export async function buildApp({
           { repos: db.repos },
           new BrowserService({ repos: db.repos, nodes: nodeService, newId }),
           nodeService,
+        );
+        // Terminals on nodes (task 480).
+        await registerTerminalRoutes(
+          api,
+          { repos: db.repos },
+          new TerminalService({ repos: db.repos, nodes: nodeService, newId, ...(bus ? { events: bus } : {}) }),
         );
       }
       if (db && previewHost) registerPreviewSettingsRoutes(api, { repos: db.repos }, previewHost);
