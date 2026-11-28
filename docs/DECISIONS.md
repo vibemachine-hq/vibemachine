@@ -1131,3 +1131,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   owner's "OK" started a fresh controller without the proposal (found by the real-provider M5 acceptance). Messages
   that reach a running session which cannot take them live are queued on the master (in memory; lost on a master
   restart) and resume the session as soon as it is idle.
+- 2026-11-28 (agent, task 450): **M5 acceptance with a real provider** — `packages/master/test/m5-acceptance.e2e.test.ts`
+  (`VIBEM_IT_DOCKER=1 VIBEM_IT_REAL=codex`; a mock twin runs in the default suite): real `codex` gpt-6-luna/low in
+  `vibemachine-run:dev` with the node login `codex-pi`. The global controller answered "I want a small CLI that converts
+  CSV to JSON" with a proposal (2 milestones with acceptance, first tasks, workspace repo only, one open question) and
+  created nothing; after "OK" it created `csv-to-json-cli` (product), milestones M0/M1 and tasks CTJC-1/2 with
+  acceptance and a dependency, and recorded the agreed defaults as decisions. After `POST /controller/refresh` a fresh
+  session answered the slug from the refresh summary; the project controller added CTJC-3 (`--pretty`) with acceptance.
+  No secrets in the transcripts. Usage: 3 controller sessions, in ≈51k / out ≈2.4k tokens. Two earlier attempts found
+  the Codex fixes above (idle after each answer, queued messages, refresh summaries with Codex answers).
