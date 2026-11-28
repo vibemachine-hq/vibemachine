@@ -349,6 +349,51 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     }
   });
 
+  it("the owner push token keeps a running run's access to the project's other repos (task 508)", async () => {
+    const mdb = memoryDb();
+    const tokens = new TokenService({ repos: mdb.repos });
+    const ownerToken = tokens.create({ scope: 'owner' }).secret;
+    const app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      logger: pino({ level: 'silent' }),
+      db: mdb,
+      tokens,
+      git,
+    });
+    const call = (method: 'POST' | 'DELETE', path: string, payload?: Record<string, unknown>) =>
+      app.inject({ method, url: `/api/v1${path}`, headers: { authorization: `Bearer ${ownerToken}` }, payload });
+    try {
+      const created = await call('POST', '/projects', { name: 'G Push', repos: [{ name: 'lib' }] });
+      expect(created.statusCode).toBe(201);
+      const id = (created.json() as { id: string }).id;
+      // A run of the project holds a token of the machine account (principal = slug) on both repos, like dispatch.
+      const runTok = await git.issueScopedToken({
+        principal: 'g-push',
+        tokenName: 'vibem-run-it508-push',
+        repos: [
+          { name: 'g-push-workspace', access: 'write' },
+          { name: 'g-push-lib', access: 'write' },
+        ],
+      });
+      const auth = `token ${runTok.token}`;
+      expect(await api(`/repos/${owner}/g-push-lib`, auth)).toBe(200);
+      // The owner's own push token for the workspace repo (folder import) must not drop the run's lib access.
+      const pt = await call('POST', `/projects/${id}/repos/workspace/push-token`);
+      expect(pt.statusCode, pt.body).toBeLessThan(300);
+      expect(await api(`/repos/${owner}/g-push-lib`, auth)).toBe(200);
+      expect(await api(`/repos/${owner}/g-push-workspace`, auth)).toBe(200);
+      await push('g-push-lib', runTok.username, runTok.token, 'vibem/run-it508');
+      const del = await call('DELETE', `/projects/${id}/repos/workspace/push-token`);
+      expect(del.statusCode, del.body).toBeLessThan(300);
+      expect(await api(`/repos/${owner}/g-push-lib`, auth)).toBe(200);
+    } finally {
+      await app.close();
+      mdb.close();
+      await git.revokePrincipal('g-push').catch(() => false);
+      for (const name of ['g-push-workspace', 'g-push-lib']) await git.deleteRepo(name).catch(() => false);
+    }
+  });
+
   it('rejects a wrong admin token', async () => {
     const bad = new GiteaProvider({ url: baseUrl, owner, token: () => 'not-a-token' });
     await expect(bad.getRepo('x')).rejects.toMatchObject({ code: 'unauthorized' });
