@@ -8,6 +8,7 @@
 import {
   runbookMessage,
   runbookTag,
+  undeclaredPlaceholders,
   type Project,
   type Run,
   type Runbook,
@@ -59,6 +60,7 @@ export class RunbookService {
     if (this.repos.runbooks.getByName(project.id, body.name)) {
       throw HttpError.conflict(`the project already has a runbook named ${body.name}`, { reason: 'exists' });
     }
+    checkPlaceholders(body.prompt, body.inputs ?? []);
     const rb = this.repos.runbooks.create({
       project_id: project.id,
       name: body.name,
@@ -79,6 +81,9 @@ export class RunbookService {
     if (body.name !== undefined && body.name !== current.name) {
       const other = this.repos.runbooks.getByName(current.project_id, body.name);
       if (other) throw HttpError.conflict(`the project already has a runbook named ${body.name}`, { reason: 'exists' });
+    }
+    if (body.prompt !== undefined || body.inputs !== undefined) {
+      checkPlaceholders(body.prompt ?? current.prompt, body.inputs ?? current.inputs);
     }
     const updated =
       this.repos.runbooks.update(id, {
@@ -153,6 +158,16 @@ export class RunbookService {
       data: { runbook: { id: rb.id, name: rb.name }, ...extra } as never,
     });
   }
+}
+
+/** 400 for a `{{name}}` placeholder that is no declared input: it would reach the agent literally (task 460). */
+function checkPlaceholders(prompt: string, inputs: readonly { name: string }[]): void {
+  const extra = undeclaredPlaceholders(prompt, inputs);
+  if (!extra.length) return;
+  const message = `the steps use ${extra.map((n) => `{{${n}}}`).join(', ')} but the runbook has no such input`;
+  throw new HttpError(400, 'validation_failed', message, [
+    { path: 'body.inputs', message: `declare ${extra.join(', ')} as input${extra.length > 1 ? 's' : ''}` },
+  ]);
 }
 
 const runbookTagOf = (rb: Pick<Runbook, 'name'>) => runbookTag(rb.name);

@@ -1743,7 +1743,8 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   description?}], requires {tools, devices}, expected_result, policy ask|auto}` per project, saved by the owner or the
   project's controller (a chat agent saves one with `vibem runbook add`). **Run now** (UI, `vibem runbook run <id>
   --input k=v`, controller) opens a chat session whose first message is the prompt with the inputs filled in (defaults
-  for missing ones; a required input without value or an unknown one is a 400), the needs and the expected result,
+  for missing ones; a required input without value or an unknown one is a 400; saving steps with a `{{placeholder}}`
+  that is not a declared input is a 400 too, task 460), the needs and the expected result,
   asking for a closing one-paragraph result. The runbook keeps its newest run (`last_run_id`, `last_run_at` when it
   ended, event `runbook.finished`); that run's summary memory carries the tags `runbook` and `runbook:<name>`.
   **Scheduled runbooks** (task 457): a schedule (§17.38) with the action `runbook {runbook_id, inputs?}`. A runbook with
@@ -1751,7 +1752,10 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   `schedule:<id>`, never auto-resolved) with **Run now** (starts it), **Skip this time** (recorded on the schedule as
   skipped) and **Ask again in 24 h** (the schedule's next fire moves to 24 h from now unless its regular time is sooner;
   the cron cadence resumes after it). A fire while the question is still open adds a note to its thread instead of a
-  second question. Trigger "device came online": task 458 (M7, needs device discovery).
+  second question. The schedule's inputs are checked like a run when it is saved (400 unknown/missing input) and again
+  at every fire (a runbook changed since fails the fire visibly instead of asking); a Run answer that still cannot
+  start notes `Runbook start failed: <reason>` in the question's thread (task 460). Trigger "device came online": task
+  458 (M7, needs device discovery).
 - *Import (task 330):* `vibem project import-folder <folder> [--name] [--max-file-mb 10] [--dry-run]` builds the first
   commit from the folder with a temporary git dir (`--work-tree` = the folder, which is never written): the folder's
   `.gitignore` applies, its own `.git` and nested repositories are not imported, symlinks, files over the cap and

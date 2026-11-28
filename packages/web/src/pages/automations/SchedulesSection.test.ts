@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cronInWords, scheduleActionText } from './SchedulesSection.js';
+import { cronInWords, runbookInputs, scheduleActionText } from './SchedulesSection.js';
 
 describe('schedules UI (task 104)', () => {
   it('says common expressions in words', () => {
@@ -17,5 +17,18 @@ describe('schedules UI (task 104)', () => {
     expect(scheduleActionText({ kind: 'start_run', mode: 'test' })).toBe('start a test run');
     expect(scheduleActionText({ kind: 'create_task', title: 'Update deps' })).toBe('create task “Update deps”');
     expect(scheduleActionText({ kind: 'event' })).toBe('fire schedule.fired');
+    expect(scheduleActionText({ kind: 'runbook', runbook_id: 'x' }, 'Debloat TV')).toBe('run runbook “Debloat TV”');
+    expect(scheduleActionText({ kind: 'runbook', runbook_id: 'x' })).toBe('run a runbook');
+  });
+
+  it("collects the picked runbook's inputs and names missing required ones (task 460)", () => {
+    const rb = { inputs: [{ name: 'ip' }, { name: 'packages', default: 'com.tcl.ads' }] };
+    expect(runbookInputs(rb, {})).toEqual({ value: undefined, error: 'Fill the required input ip.' });
+    expect(runbookInputs(rb, { ip: ' 10.0.0.5 ', packages: '', foo: '1' })).toEqual({
+      value: { ip: '10.0.0.5' },
+      error: null,
+    });
+    expect(runbookInputs({ inputs: [{ name: 'a' }, { name: 'b' }] }, {}).error).toBe('Fill the required inputs a, b.');
+    expect(runbookInputs(undefined, { ip: '1' })).toEqual({ value: undefined, error: null });
   });
 });

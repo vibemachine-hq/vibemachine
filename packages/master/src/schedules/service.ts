@@ -14,6 +14,7 @@ import {
   nextCronTime,
   ownerTimeZone,
   resolveConfig,
+  runbookInputValues,
   type ConfigOverrides,
   type Project,
   type Schedule,
@@ -139,6 +140,13 @@ export class ScheduleService {
         throw new HttpError(400, 'validation_failed', 'no such runbook in this project', [
           { path: 'body.action.runbook_id', message: 'a runbook of the project (vibem runbook ls)' },
         ]);
+      }
+      // The inputs are checked like POST /runbooks/:id/run, not only when the owner answers Run now (task 460).
+      try {
+        runbookInputValues(rb, action.inputs ?? {});
+      } catch (err) {
+        const message = (err as Error).message;
+        throw new HttpError(400, 'validation_failed', message, [{ path: 'body.action.inputs', message }]);
       }
       return;
     }
@@ -342,6 +350,9 @@ export class ScheduleService {
     if (!rbs) throw new Error('runbooks are not available on this master');
     const rb = rbs.get(a.runbook_id);
     if (!rb) throw new Error('the runbook no longer exists');
+    // The runbook's inputs may have changed since the schedule was saved: fail the fire visibly instead of asking a
+    // question whose Run cannot start (task 460).
+    runbookInputValues(rb, a.inputs ?? {});
     if (rb.policy === 'auto') {
       const run = await rbs.run(rb.id, a.inputs ?? {}, actor);
       return { run_id: run.id, runbook: rb.name };
@@ -409,6 +420,14 @@ export class ScheduleService {
         by,
         error: message,
       });
+      // The answer itself was recorded; say in its thread why nothing started (task 460, like Discuss in task 430).
+      if (option === 'run') {
+        try {
+          this.deps.runbooks?.note(item.id, `Runbook start failed: ${message.split('\n')[0]!.slice(0, 300)}`, 'system');
+        } catch {
+          // the failure is on the schedule and in the event either way
+        }
+      }
     }
   }
 

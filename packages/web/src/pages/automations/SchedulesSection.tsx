@@ -36,8 +36,8 @@ const KIND_LABELS: Record<Kind, string> = {
 };
 const PROJECT_KINDS: readonly Kind[] = ['create_task', 'start_run', 'deploy', 'runbook'];
 
-/** "start a test run", "create task “Update deps”". */
-export function scheduleActionText(a: ScheduleAction): string {
+/** "start a test run", "create task “Update deps”", "run runbook “Debloat TV”" (with its name when known). */
+export function scheduleActionText(a: ScheduleAction, runbookName?: string): string {
   switch (a.kind) {
     case 'create_task':
       return `create task “${a.title}”`;
@@ -50,7 +50,7 @@ export function scheduleActionText(a: ScheduleAction): string {
     case 'event':
       return 'fire schedule.fired';
     case 'runbook':
-      return 'run a runbook';
+      return runbookName ? `run runbook “${runbookName}”` : 'run a runbook';
   }
 }
 
@@ -123,6 +123,13 @@ export function SchedulesSection({ project }: { project: Project | null }) {
   });
   const [editing, setEditing] = useState<Schedule | 'new' | null>(null);
   const items = list.data ?? [];
+  // Rows of runbook schedules name their runbook (task 461).
+  const runbooks = useRunbooks(
+    project,
+    items.some((s) => s.action.kind === 'runbook'),
+  );
+  const runbookName = (a: ScheduleAction) =>
+    a.kind === 'runbook' ? runbooks.data?.find((r) => r.id === a.runbook_id)?.name : undefined;
   return (
     <section className="flex min-w-0 flex-col gap-3" aria-label="Schedules">
       <div className="flex flex-wrap items-center gap-2">
@@ -151,7 +158,13 @@ export function SchedulesSection({ project }: { project: Project | null }) {
         <Card className="min-w-0">
           <ul className="flex flex-col divide-y divide-bd" aria-label="Schedule list">
             {items.map((s) => (
-              <ScheduleRow key={s.id} schedule={s} tz={tz} onEdit={() => setEditing(s)} />
+              <ScheduleRow
+                key={s.id}
+                schedule={s}
+                tz={tz}
+                runbookName={runbookName(s.action)}
+                onEdit={() => setEditing(s)}
+              />
             ))}
           </ul>
         </Card>
@@ -168,7 +181,26 @@ export function SchedulesSection({ project }: { project: Project | null }) {
   );
 }
 
-function ScheduleRow({ schedule: s, tz, onEdit }: { schedule: Schedule; tz: string; onEdit: () => void }) {
+function useRunbooks(project: Project | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ['projects', project?.id ?? '', 'runbooks'],
+    queryFn: async () =>
+      (await api.ops.listRunbooks({ params: { id: project!.id }, query: { limit: 200 } as never })).items as Runbook[],
+    enabled: Boolean(project) && enabled,
+  });
+}
+
+function ScheduleRow({
+  schedule: s,
+  tz,
+  runbookName,
+  onEdit,
+}: {
+  schedule: Schedule;
+  tz: string;
+  runbookName: string | undefined;
+  onEdit: () => void;
+}) {
   const qc = useQueryClient();
   const [removing, setRemoving] = useState(false);
   const done = () => void qc.invalidateQueries({ queryKey: ['schedules'] });
@@ -210,7 +242,7 @@ function ScheduleRow({ schedule: s, tz, onEdit }: { schedule: Schedule; tz: stri
           {s.cron}
         </span>
         {words ? <span className="text-tx3">{words}</span> : null}
-        <span>→ {scheduleActionText(s.action)}</span>
+        <span className="min-w-0 break-words">→ {scheduleActionText(s.action, runbookName)}</span>
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3">
         <span>{s.enabled ? (s.next_run_at ? `next ${when(s.next_run_at, tz)}` : 'never fires') : 'disabled'}</span>
@@ -275,20 +307,10 @@ function ScheduleDialog({
   const [mode, setMode] = useState(a?.kind === 'start_run' ? (a.mode ?? '') : 'test');
   const [env, setEnv] = useState(a?.kind === 'deploy' ? a.environment : '');
   const [runbookId, setRunbookId] = useState(a?.kind === 'runbook' ? a.runbook_id : '');
-  const [inputsText, setInputsText] = useState(
-    a?.kind === 'runbook'
-      ? Object.entries(a.inputs ?? {})
-          .map(([k, v]) => `${k}=${v}`)
-          .join('\n')
-      : '',
-  );
-  const runbooks = useQuery({
-    queryKey: ['projects', project?.id ?? '', 'runbooks'],
-    queryFn: async () =>
-      (await api.ops.listRunbooks({ params: { id: project!.id }, query: { limit: 200 } as never })).items as Runbook[],
-    enabled: Boolean(project) && kind === 'runbook',
-  });
-  const inputs = parseInputs(inputsText);
+  const [values, setValues] = useState<Record<string, string>>(a?.kind === 'runbook' ? { ...(a.inputs ?? {}) } : {});
+  const runbooks = useRunbooks(project, kind === 'runbook');
+  const picked = runbooks.data?.find((r) => r.id === runbookId);
+  const inputs = runbookInputs(picked, values);
   const envs = useQuery({
     queryKey: envKey(project?.id ?? ''),
     queryFn: async () =>
@@ -314,7 +336,7 @@ function ScheduleDialog({
               ? { kind, environment: env }
               : null
             : kind === 'runbook'
-              ? runbookId && !inputs.error
+              ? picked && !inputs.error
                 ? { kind, runbook_id: runbookId, ...(inputs.value ? { inputs: inputs.value } : {}) }
                 : null
               : { kind: 'event' };
@@ -326,7 +348,9 @@ function ScheduleDialog({
         ? kind === 'deploy'
           ? 'Pick the environment to deploy.'
           : kind === 'runbook'
-            ? (inputs.error ?? 'Pick the runbook.')
+            ? picked
+              ? inputs.error
+              : 'Pick the runbook.'
             : 'Give it a title.'
         : null;
   const save = useMutation({
@@ -461,16 +485,30 @@ function ScheduleDialog({
                 ))}
               </select>
             </label>
-            <label className="flex flex-col gap-1">
-              Inputs (optional, one name=value per line; defaults fill the rest)
-              <textarea
-                value={inputsText}
-                rows={2}
-                onChange={(e) => setInputsText(e.target.value)}
-                placeholder="device_ip=10.0.1.50"
-                className="min-h-[56px] w-full resize-y rounded-md border border-bd bg-bg px-3 py-2 font-mono text-[13px] text-tx"
-              />
-            </label>
+            {picked?.inputs.length ? (
+              <fieldset className="flex flex-col gap-2">
+                <legend className="mb-1">Inputs</legend>
+                {picked.inputs.map((i) => (
+                  <label key={i.name} className="flex flex-col gap-1">
+                    <span>
+                      <span className="font-mono text-tx">{i.name}</span>
+                      {i.default === undefined ? <span className="text-tx3"> · required</span> : null}
+                      {i.description ? <span className="text-tx3"> — {i.description}</span> : null}
+                    </span>
+                    <input
+                      value={values[i.name] ?? ''}
+                      maxLength={2000}
+                      onChange={(e) => setValues((v) => ({ ...v, [i.name]: e.target.value }))}
+                      placeholder={i.default !== undefined ? `default: ${i.default || '(empty)'}` : 'value'}
+                      aria-label={`Input ${i.name}`}
+                      className={`${INPUT} font-mono`}
+                    />
+                  </label>
+                ))}
+              </fieldset>
+            ) : picked ? (
+              <p className="text-tx3">This runbook has no inputs.</p>
+            ) : null}
             <p className="text-tx3">
               A runbook that asks first opens an inbox question — Run now, Skip, or ask again in 24 hours.
             </p>
@@ -492,17 +530,28 @@ function ScheduleDialog({
   );
 }
 
-/** `name=value` lines → runbook inputs (task 457). */
-export function parseInputs(text: string): { value: Record<string, string> | undefined; error: string | null } {
+/**
+ * The inputs a schedule sends for the picked runbook (task 460): the filled fields of its declared inputs (empty ones
+ * fall back to the default when the runbook runs); an error names a required input left empty. Values of inputs the
+ * runbook no longer has are dropped.
+ */
+export function runbookInputs(
+  rb: Pick<Runbook, 'inputs'> | undefined,
+  values: Readonly<Record<string, string>>,
+): { value: Record<string, string> | undefined; error: string | null } {
+  if (!rb) return { value: undefined, error: null };
   const out: Record<string, string> = {};
-  const lines = text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-  for (const [i, l] of lines.entries()) {
-    const m = /^([a-z][a-z0-9_]{0,39})\s*=\s*(.*)$/.exec(l);
-    if (!m) return { value: undefined, error: `Inputs line ${i + 1}: write name=value (e.g. device_ip=10.0.0.5).` };
-    out[m[1]!] = m[2]!;
+  const missing: string[] = [];
+  for (const i of rb.inputs) {
+    const v = values[i.name]?.trim() ?? '';
+    if (v) out[i.name] = v;
+    else if (i.default === undefined) missing.push(i.name);
   }
-  return { value: lines.length ? out : undefined, error: null };
+  if (missing.length) {
+    return {
+      value: undefined,
+      error: `Fill the required input${missing.length > 1 ? 's' : ''} ${missing.join(', ')}.`,
+    };
+  }
+  return { value: Object.keys(out).length ? out : undefined, error: null };
 }

@@ -97,6 +97,39 @@ export const RunbookRunRequest = named(
 );
 export type RunbookRunRequest = z.infer<typeof RunbookRunRequest>;
 
+const PLACEHOLDER = /\{\{\s*([a-z][a-z0-9_]*)\s*\}\}/g;
+
+/**
+ * The values a run of the runbook uses: the given ones, defaults for the rest. Throws an Error naming an unknown input
+ * or a required one without value (also used to check a schedule's inputs, task 460).
+ */
+export function runbookInputValues(
+  rb: Pick<Runbook, 'inputs'>,
+  values: Readonly<Record<string, string>> = {},
+): Record<string, string> {
+  const known = new Set(rb.inputs.map((i) => i.name));
+  const unknown = Object.keys(values).filter((k) => !known.has(k));
+  if (unknown.length) throw new Error(`unknown input${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}`);
+  const filled: Record<string, string> = {};
+  const missing: string[] = [];
+  for (const i of rb.inputs) {
+    const v = values[i.name] ?? i.default;
+    if (v === undefined) missing.push(i.name);
+    else filled[i.name] = v;
+  }
+  if (missing.length === 1) throw new Error(`input ${missing[0]} is required`);
+  if (missing.length) throw new Error(`inputs ${missing.join(', ')} are required`);
+  return filled;
+}
+
+/** `{{name}}` placeholders of a prompt that are not declared inputs (task 460: saved runbooks must not have them). */
+export function undeclaredPlaceholders(prompt: string, inputs: readonly { name: string }[] = []): string[] {
+  const known = new Set(inputs.map((i) => i.name));
+  const out = new Set<string>();
+  for (const m of prompt.matchAll(PLACEHOLDER)) if (!known.has(m[1]!)) out.add(m[1]!);
+  return [...out];
+}
+
 /**
  * The first message of a runbook run: the steps with `{{input}}` filled (defaults for missing values), the inputs and
  * the expected result. Throws an Error naming a required input without value or an unknown one.
@@ -105,16 +138,8 @@ export function runbookMessage(
   rb: Pick<Runbook, 'name' | 'prompt' | 'inputs' | 'expected_result' | 'requires'>,
   values: Readonly<Record<string, string>> = {},
 ): string {
-  const known = new Set(rb.inputs.map((i) => i.name));
-  const unknown = Object.keys(values).filter((k) => !known.has(k));
-  if (unknown.length) throw new Error(`unknown input${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}`);
-  const filled: Record<string, string> = {};
-  for (const i of rb.inputs) {
-    const v = values[i.name] ?? i.default;
-    if (v === undefined) throw new Error(`input ${i.name} is required`);
-    filled[i.name] = v;
-  }
-  const steps = rb.prompt.replace(/\{\{\s*([a-z][a-z0-9_]*)\s*\}\}/g, (m, name: string) => filled[name] ?? m);
+  const filled = runbookInputValues(rb, values);
+  const steps = rb.prompt.replace(PLACEHOLDER, (m, name: string) => filled[name] ?? m);
   const lines = [`Run the runbook "${rb.name}".`, '', steps.trim()];
   if (rb.inputs.length) {
     lines.push('', 'Inputs:');

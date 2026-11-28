@@ -47,6 +47,9 @@ describe('runbookMessage', () => {
   it('refuses a missing required input and unknown ones', () => {
     expect(() => runbookMessage(rb, {})).toThrow('input ip is required');
     expect(() => runbookMessage(rb, { ip: 'x', port: '5555' })).toThrow('unknown input: port');
+    expect(() => runbookMessage({ ...rb, inputs: [{ name: 'a' }, { name: 'b' }] }, {})).toThrow(
+      'inputs a, b are required',
+    );
   });
 
   it('tags summaries with a slug of the name', () => {
@@ -104,6 +107,21 @@ describe('RunbookService', () => {
     expect(db.repos.events.list({ types: ['runbook.finished'] })).toHaveLength(1);
   });
 
+  it('refuses steps with a placeholder that is no declared input (task 460)', () => {
+    const { service } = setup();
+    expect(() =>
+      service.create('tv', { name: 'Bad', prompt: 'use {{nope}} and {{ip}}', inputs: [{ name: 'ip' }] }, 'owner'),
+    ).toThrow(
+      expect.objectContaining({ statusCode: 400, message: 'the steps use {{nope}} but the runbook has no such input' }),
+    );
+    const rb = service.create('tv', { name: 'Good', prompt: 'ping {{ip}}', inputs: [{ name: 'ip' }] }, 'owner');
+    expect(() => service.patch(rb.id, { inputs: [] }, undefined, 'owner')).toThrow(/\{\{ip\}\}/);
+    expect(() => service.patch(rb.id, { prompt: 'ping {{host}}' }, undefined, 'owner')).toThrow(/\{\{host\}\}/);
+    expect(
+      service.patch(rb.id, { prompt: 'ping {{host}}', inputs: [{ name: 'host' }] }, undefined, 'owner').prompt,
+    ).toBe('ping {{host}}');
+  });
+
   it("the run's generated summary carries the runbook tags", async () => {
     const { service } = setup();
     const rb = service.create('tv', { name: 'Reboot', prompt: 'reboot it' }, 'owner');
@@ -151,7 +169,12 @@ describe('runbooks API (task 456)', () => {
   };
 
   it('CRUD by the owner and the project controller; other projects get 403; run validates inputs', async () => {
-    const body = { name: 'Debloat TV', prompt: steps, inputs: [{ name: 'ip' }], requires: { tools: ['adb'] } };
+    const body = {
+      name: 'Debloat TV',
+      prompt: steps,
+      inputs: [{ name: 'ip' }, { name: 'packages', default: 'a' }],
+      requires: { tools: ['adb'] },
+    };
     expect((await call('POST', '/projects/tv/runbooks', ctlOther, body)).status).toBe(403);
     expect((await call('POST', '/projects/tv/runbooks', ctlTv, { ...body, inputs: [{ name: 'IP' }] })).status).toBe(
       400,

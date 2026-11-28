@@ -404,4 +404,58 @@ describe('scheduled runbooks (task 457)', () => {
       ),
     ).toThrow(/no such runbook/);
   });
+
+  it('inputs are checked on create and patch like a run; a changed runbook fails the fire visibly (task 460)', async () => {
+    const { service, rb, s, runs, notes, project } = setup('ask');
+    const owner = { actor: 'owner', project: null };
+    const add = (inputs: Record<string, string>) =>
+      service.create(
+        { project: 'tv', name: 'x', cron: '@daily', action: { kind: 'runbook', runbook_id: rb.id, inputs } },
+        owner,
+      );
+    expect(() => add({ ip: '1', foo: '1' })).toThrow(
+      expect.objectContaining({ statusCode: 400, message: 'unknown input: foo' }),
+    );
+    expect(() => add({})).toThrow(expect.objectContaining({ statusCode: 400, message: 'input ip is required' }));
+    expect(() =>
+      service.patch(s.id, { action: { kind: 'runbook', runbook_id: rb.id, inputs: { foo: '1' } } }, undefined, owner),
+    ).toThrow(/unknown input: foo/);
+    // The runbook gains a required input after the schedule was saved: the fire fails instead of asking.
+    db.repos.runbooks.update(rb.id, { inputs: [{ name: 'ip' }, { name: 'serial' }] });
+    await service.runNow(s.id, owner);
+    expect(db.repos.schedules.get(s.id)).toMatchObject({
+      last_status: 'failed',
+      last_error: 'input serial is required',
+    });
+    expect(db.repos.inbox.list({ project_id: project.id, status: 'open' }).map((i) => i.title)).not.toContain(
+      'Run runbook Debloat TV now?',
+    );
+    expect(runs).toEqual([]);
+    expect(notes).toEqual([]);
+  });
+
+  it('a Run answer that cannot start says why in the item thread (task 460)', async () => {
+    const { service, s, notes, project } = setup('ask');
+    await service.runNow(s.id, { actor: 'owner', project: null });
+    const item = db.repos.inbox.list({ project_id: project.id, status: 'open' })[0]!;
+    const failing = new ScheduleService({
+      repos: db.repos,
+      actions: fakeActions().actions,
+      now: () => t,
+      runbooks: {
+        get: (id) => db.repos.runbooks.get(id),
+        run: async () => {
+          throw new Error('input serial is required');
+        },
+        ask: () => ({ id: 'x' }),
+        note: (itemId, text) => notes.push(`${itemId} ${text}`),
+      },
+    });
+    await failing.onInboxAnswered(answer(item, 'run'));
+    expect(notes).toEqual([`${item.id} Runbook start failed: input serial is required`]);
+    expect(db.repos.schedules.get(s.id)).toMatchObject({
+      last_status: 'failed',
+      last_error: 'input serial is required',
+    });
+  });
 });
