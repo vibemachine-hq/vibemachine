@@ -245,6 +245,9 @@ describe('push token (task 330)', () => {
     expect(t.body.token).toBeTruthy();
     const account = git.principals.get(t.body.username) ?? [...git.principals.values()][0];
     expect([...account!.tokens.keys()]).toContain('vibem-owner-push');
+    // The account keeps its access to the project's other provider repos (runs may be using them, task 508).
+    expect(account!.access.get('sync-music-internal')).toBe('write');
+    expect(account!.access.get('sync-music-code')).toBe('write');
     expect((await call('POST', '/projects/sync-music/repos/internal/push-token', undefined, ctl)).status).toBe(403);
     const gone = await call('DELETE', '/projects/sync-music/repos/internal/push-token');
     expect(gone.body).toEqual({ revoked: true, merge: null });

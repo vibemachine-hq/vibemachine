@@ -191,9 +191,22 @@ export class RepoService {
       .pop()!
       .replace(/\.git$/, '');
     try {
+      // The machine account's repo access is shared by every token of the project (Gitea drops the repos a call does
+      // not list): grant what runs get — every provider-hosted repo of the project on this origin (task 508).
+      const access = new Map<string, 'read' | 'write'>([[name, 'write']]);
+      for (const r of this.repos.list(project.id)) {
+        if (r.credential || !r.provider_access) continue;
+        const u = parseHttpUrl(r.remote);
+        if (!u || u.origin !== url.origin) continue;
+        const n = u.pathname
+          .split('/')
+          .pop()!
+          .replace(/\.git$/, '');
+        if (!access.has(n)) access.set(n, r.readonly || r.role === 'reference' ? 'read' : 'write');
+      }
       const t = await this.git(project.id).issueScopedToken({
         principal: project.slug,
-        repos: [{ name, access: 'write' }],
+        repos: [...access].map(([n, a]) => ({ name: n, access: a })),
         tokenName: PUSH_TOKEN_NAME,
         scope: 'write',
       });
@@ -276,4 +289,13 @@ export class RepoService {
 
 function stripUndefined<T extends object>(o: T): T {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+}
+
+function parseHttpUrl(remote: string): URL | null {
+  try {
+    const u = new URL(remote);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u : null;
+  } catch {
+    return null;
+  }
 }
