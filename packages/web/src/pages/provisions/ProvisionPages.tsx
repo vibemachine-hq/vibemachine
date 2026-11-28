@@ -21,7 +21,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill, StatusPill, type Tone } from '../../ui/kit.js';
+import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 
 export const PROVISION_KEYS = {
