@@ -11,7 +11,14 @@ import { boardKey } from './model.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();
-const project = { id: P, slug: 'shop', name: 'Shop', key_prefix: 'SH', status: 'active', version: 1 } as unknown as Project;
+const project = {
+  id: P,
+  slug: 'shop',
+  name: 'Shop',
+  key_prefix: 'SH',
+  status: 'active',
+  version: 1,
+} as unknown as Project;
 
 const task = (n: number, over: Partial<Task> = {}) =>
   ({
