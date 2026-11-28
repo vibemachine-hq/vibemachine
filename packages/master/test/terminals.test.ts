@@ -14,7 +14,7 @@ afterEach(() => db.close());
 
 const ID = '01M8B000000000000000000001';
 
-function setup(opts: { nodeFails?: boolean } = {}) {
+function setup(opts: { nodeFails?: boolean; listed?: NodeTerminal[] } = {}) {
   const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' } as never);
   db.repos.nodes.update(node.id, { status: 'ready' } as never);
   const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
@@ -47,11 +47,11 @@ function setup(opts: { nodeFails?: boolean } = {}) {
         seenTarget = ref.service!.sessionTarget(ID);
         seenEnv = ref.service!.sessionEnv(ID);
         if (opts.nodeFails) throw new Error('clone failed');
-        const ws = msg.terminal!.workspace as { branch: string };
+        const ws = msg.terminal!.workspace as { branch: string } | undefined;
         return {
           id: ID,
-          kind: 'workspace',
-          run_id: null,
+          kind: msg.terminal!.kind as NodeTerminal['kind'],
+          run_id: (msg.terminal!.run_id as string | null) ?? null,
           project_id: project.id,
           container: 'cid',
           cols: 80,
@@ -60,17 +60,18 @@ function setup(opts: { nodeFails?: boolean } = {}) {
           started_at: 'x',
           last_used_at: 'x',
           clients: 0,
-          branch: ws.branch,
+          branch: ws?.branch ?? null,
         } satisfies NodeTerminal;
       }
       if (msg.type === 'terminal.close') {
+        calls.push(`close ${msg.id}`);
         return {
           closed: true,
           pushed: [{ repo: 'workspace', branch: `vibem/term-${ID.toLowerCase()}`, commits: 2 }],
           errors: [],
         };
       }
-      return { terminals: [] };
+      return { terminals: opts.listed ?? [] };
     },
   };
   const git = {
@@ -126,6 +127,7 @@ describe('workspace terminals on the master (task 481)', () => {
       `issue shop vibem-term-${ID.toLowerCase()} 1`,
       'terminal.open',
       'terminal.close',
+      `close ${ID}`,
       `revoke shop vibem-term-${ID.toLowerCase()}`,
     ]);
     expect(t.events.map((e) => e.summary)).toEqual([
@@ -147,5 +149,74 @@ describe('workspace terminals on the master (task 481)', () => {
     await expect(t.service.open({ kind: 'workspace', project: 'nope' }, 'owner')).rejects.toMatchObject({
       statusCode: 404,
     });
+  });
+});
+
+describe('terminal networks and taken-over runs (tasks 490, 491)', () => {
+  const nodeTerminal = (id: string, runId: string | null): NodeTerminal => ({
+    id,
+    kind: 'run',
+    run_id: runId,
+    project_id: null,
+    container: 'c',
+    cols: 80,
+    rows: 24,
+    idle_minutes: 60,
+    started_at: 'x',
+    last_used_at: 'x',
+    clients: 0,
+  });
+
+  it("a workspace terminal's container follows the project's dev network policy", async () => {
+    const t = setup();
+    await t.service.open({ kind: 'workspace', project: 'shop' }, 'owner');
+    expect(t.sent!.network).toMatchObject({ policy: 'full', provider: expect.any(String) });
+    db.repos.projects.update(t.project.id, {
+      config_overrides: { network: { dev: { policy: 'allowlist', allow: ['registry.npmjs.org'] } } },
+    } as never);
+    await t.service.open({ kind: 'workspace', project: 'shop' }, 'owner');
+    expect(t.sent!.network).toMatchObject({ policy: 'allowlist', allow: ['registry.npmjs.org'] });
+  });
+
+  it('a taken-over run asks the node for a session shell; a running one does not; its terminals close when it ends', async () => {
+    const t = setup();
+    const run = db.repos.runs.create({
+      project_id: t.project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never);
+    db.repos.runs.update(run.id, { node_id: t.node.id } as never);
+    const term = await t.service.open({ kind: 'run', run: run.id }, 'owner');
+    expect(t.sent).toMatchObject({ kind: 'run', run_id: run.id, network: { policy: 'full' } });
+    expect(t.sent!.session).toBeUndefined();
+    expect(term.writable).toBe(false);
+    db.repos.runs.update(run.id, { status: 'idle', takeover: true } as never);
+    const taken = await t.service.open({ kind: 'run', run: run.id }, 'owner');
+    expect(t.sent).toMatchObject({ session: true });
+    expect(taken.writable).toBe(true);
+  });
+
+  it("closeRun closes only that run's terminals on its node", async () => {
+    const listed: NodeTerminal[] = [];
+    const t = setup({ listed });
+    const run = db.repos.runs.create({
+      project_id: t.project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'stopped',
+    } as never);
+    db.repos.runs.update(run.id, { node_id: t.node.id } as never);
+    const OTHER = '01M8B000000000000000000002';
+    listed.push(nodeTerminal(ID, run.id), nodeTerminal(OTHER, null));
+    expect(await t.service.closeRun(run.id)).toEqual([ID]);
+    expect(t.calls).toContain(`close ${ID}`);
+    expect(t.calls).not.toContain(`close ${OTHER}`);
+    expect(t.events.at(-1)).toMatchObject({ type: 'terminal.closed' });
+    expect(await t.service.closeRun('01M8B0000000000000000000ZZ')).toEqual([]);
   });
 });

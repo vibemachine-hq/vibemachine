@@ -516,6 +516,25 @@ export const NodeTerminalOpenMessage = z.object({
         memory_mb: z.int().min(128).max(16_384),
       })
       .optional(),
+    /**
+     * Network of a container the node starts for the terminal (a workspace terminal, a taken-over run's session shell;
+     * task 491): the project's network policy like its runs. Absent: the project's own network (`full`), never the
+     * default bridge shared with other projects.
+     */
+    network: z
+      .object({
+        policy: z.enum(['full', 'allowlist', 'none']),
+        allow: z.array(z.string().max(255)).max(500),
+        provider: z.enum(['claude', 'codex']),
+      })
+      .optional(),
+    /**
+     * Kind `run` (task 490): open the shell in a session container on the run's kept worktree (a run-image container
+     * idling on the session dir, independent of the agent's container) — the master sets it while the run is taken
+     * over, so the terminal survives the agent stopping and resumed turns. Without a kept session the node falls back
+     * to the run's own container, and the other way round.
+     */
+    session: z.boolean().optional(),
   }),
 });
 export type NodeTerminalOpenMessage = z.infer<typeof NodeTerminalOpenMessage>;

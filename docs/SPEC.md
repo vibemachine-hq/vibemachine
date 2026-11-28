@@ -1073,6 +1073,13 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   1024 MB default, reaped when the node process restarts); commits are pushed to that branch when the terminal ends
   (no merge — the owner merges or opens a PR), uncommitted changes are lost. No vault secrets in the container (the
   owner's shell; the node pushes with its own token). UI: Workbench › Terminal (task 483).
+  Terminal containers follow the project's network like its dev runs (task 491): `full` → the project network
+  `vibem-proj-<project>`, `allowlist`/`none` → behind an egress sidecar — never the default bridge shared with other
+  projects. A taken-over run has no container (the takeover stops the agent; task 490): its terminal opens in a
+  *session shell* — a run-image container idling on the run's kept worktree (git env and network of the run, no
+  secrets or provider login, memory = the run's cap up to 2 GB), independent of resumed turns; it is stopped when the
+  run ends (the master closes a run's terminals on `run.ended`). A terminal of a run that ended stays as a tab with the
+  reason and *Open again*.
   Host terminals (task 482): the node shell and terminals into host-runtime runs get their PTY from util-linux
   `script` over pipes (no native module); resize sets the slave's size with `stty -F` (the kernel signals SIGWINCH),
   close hangs up the shell's session. A host run's terminal runs as the run's user (`setpriv`, root node) in its

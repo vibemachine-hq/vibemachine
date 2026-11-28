@@ -13,12 +13,12 @@ import {
 describe('terminal model (task 483)', () => {
   it('labels tabs by run or container, with read-only for runs not taken over', () => {
     const run = { kind: 'run' as const, run_id: '01HZZZZZZZZZZZZZZZZZZABCDEF', container: 'x', node_name: 'pi' };
-    expect(tabLabel({ ...run, writable: false })).toBe('run abcdef · pi · read-only');
-    expect(tabLabel({ ...run, writable: true })).toBe('run abcdef · pi');
+    expect(tabLabel({ ...run, writable: false })).toBe('run zzabcdef · pi · read-only');
+    expect(tabLabel({ ...run, writable: true })).toBe('run zzabcdef · pi');
     expect(
       tabLabel({ kind: 'container', run_id: null, container: 'vibem-env-shop-db', node_name: 'pi', writable: true }),
     ).toBe('env-shop-db · pi');
-    expect(shortContainer('vibem-run-01hzzzzzzzzzzzzzzzzzabcdef')).toBe('run-abcdef');
+    expect(shortContainer('vibem-run-01hzzzzzzzzzzzzzzzzzabcdef')).toBe('run-zzabcdef');
     expect(shortContainer('postgres')).toBe('postgres');
     expect(
       tabLabel({

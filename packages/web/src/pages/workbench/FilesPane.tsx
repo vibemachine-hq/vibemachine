@@ -235,7 +235,7 @@ function SourceBar({
           ))}
         {runs.map((r) => (
           <option key={r.id} value={`run:${r.id}`}>
-            {`live run ${r.id.slice(-6).toLowerCase()} · ${r.mode}`}
+            {`live run ${r.id.slice(-8).toLowerCase()} · ${r.mode}`}
           </option>
         ))}
         <option value="other">Other ref…</option>

@@ -501,6 +501,40 @@ describe('RunExecutor', () => {
     expect(exitReport()).toMatchObject({ outcome: 'idle', reason: 'taken over by owner' });
   });
 
+  it('takeover keeps a session shell possible (task 490): a container on the kept worktree, project network, stopped when the run ends', async () => {
+    runtime.script({ hang: true });
+    await executor.start(run({ provider: 'claude', model: 'claude-haiku-5-5' }));
+    await until(() => reports.some((r) => r.type === 'run.status'));
+    expect(executor.hasKeptSession(RUN)).toBe(false);
+    await executor.stop(RUN, 'taken over by owner', false, true);
+    await until(() => exitReport() !== undefined);
+    expect(executor.hasKeptSession(RUN)).toBe(true);
+    const agent = runtime.started[0]!;
+    runtime.script({ hang: true });
+    const TERM = '01M8T0000000000000000000TT';
+    const shell = await executor.sessionShell(RUN, TERM);
+    const spec = runtime.started[1]!;
+    expect(spec).toMatchObject({
+      runId: TERM,
+      argv: ['sleep', 'infinity'],
+      cwd: agent.cwd,
+      mounts: agent.mounts.slice(0, spec.mounts.length),
+      labels: expect.objectContaining({ 'vibem.kind': 'terminal' }),
+      network: `vibem-proj-${run().project_id.toLowerCase()}`,
+    });
+    expect(spec.env).toMatchObject({ VIBEM_RUN_ID: RUN, VIBEM_TERMINAL_ID: TERM });
+    expect(Object.keys(spec.secretEnv ?? {})).toEqual([]);
+    expect(shell.dir).toBe(agent.cwd);
+    // The run resumes and then ends for good: the session shell goes with its worktree.
+    runtime.script({ output: [], exitCode: 0 });
+    reports.length = 0;
+    await executor.start(run({ provider: 'claude', model: 'claude-haiku-5-5' }));
+    await until(() => exitReport() !== undefined);
+    expect(executor.hasKeptSession(RUN)).toBe(false);
+    expect((await runtime.list()).find((i) => i.runId === TERM)?.state).toBe('exited');
+    await expect(executor.sessionShell(RUN, TERM)).rejects.toThrow(/no kept session/);
+  });
+
   it('a failure before the container (account busy) ends the run failed without starting anything', async () => {
     const held = await locks.acquire('codex-pi', 'other-run');
     await executor.start(run({ account: { id: 'codex-pi', node_login: true } }));

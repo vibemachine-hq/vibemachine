@@ -1656,6 +1656,15 @@ export async function buildApp({
             log: (msg, data) => app.log.warn(data ?? {}, msg),
           })),
         );
+        // A run's terminals end with the run (task 490: a session shell must not outlive the run's worktree).
+        if (bus) {
+          const terminals = terminalService;
+          const off = bus.subscribe((event) => {
+            const run = event.type === 'run.ended' ? (event.data as { run?: Run } | undefined)?.run : undefined;
+            if (run) void terminals.closeRun(run.id).catch(() => undefined);
+          });
+          app.addHook('onClose', async () => void off());
+        }
       }
       if (db && previewHost) registerPreviewSettingsRoutes(api, { repos: db.repos }, previewHost);
       if (db && transcriptService)

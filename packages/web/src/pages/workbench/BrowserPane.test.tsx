@@ -46,7 +46,7 @@ describe('BrowserPane', () => {
     const html = render([session], [{ id: '01RUN00000000000000000ABCDEF', mode: 'dev', status: 'running' } as Run]);
     expect(html).toContain('pi5-master · chromium/146.0.7680.0 · 1024 MB · fresh profile · idle timeout 30 min');
     expect(html).toContain('Agent activity');
-    expect(html).toContain('dev run abcdef may use this browser');
+    expect(html).toContain('dev run 00abcdef may use this browser');
     expect(html).toContain('Take control');
     expect(html).toMatch(/<input aria-label="URL"[^>]*spellCheck="false"/);
     expect(html).toContain('Screenshot');

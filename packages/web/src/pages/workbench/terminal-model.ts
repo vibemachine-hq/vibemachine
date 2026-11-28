@@ -9,15 +9,15 @@ export function tabLabel(t: Pick<Terminal, 'kind' | 'run_id' | 'container' | 'no
   if (t.kind === 'workspace') return `workspace · ${t.node_name}`;
   if (t.kind === 'node') return `node · ${t.node_name}`;
   if (t.kind === 'run' && t.run_id) {
-    return `run ${t.run_id.slice(-6).toLowerCase()} · ${t.node_name}${t.writable ? '' : ' · read-only'}`;
+    return `run ${t.run_id.slice(-8).toLowerCase()} · ${t.node_name}${t.writable ? '' : ' · read-only'}`;
   }
   return `${shortContainer(t.container)} · ${t.node_name}`;
 }
 
-/** `vibem-env-shop-db` → `env-shop-db`; run containers → `run-<last 6>`. */
+/** `vibem-env-shop-db` → `env-shop-db`; run containers → `run-<last 8>` (the short run id, task 492). */
 export function shortContainer(name: string): string {
   const run = /^vibem-run-([0-9a-z]{26})$/.exec(name);
-  if (run) return `run-${run[1]!.slice(-6)}`;
+  if (run) return `run-${run[1]!.slice(-8)}`;
   return name.replace(/^vibem-/, '');
 }
 

@@ -225,6 +225,10 @@ export class RunExecutor {
   private readonly active = new Map<string, ActiveRun>();
   /** Automation scripts in progress (task 356): their session dirs survive a reap like those of runs. */
   private readonly scripts = new Set<string>();
+  /** Runs idle in their kept session dir here (task 490): session shells start on their worktree. */
+  private readonly kept = new Map<string, KeptSession>();
+  /** Session shell containers per run (task 490), stopped when the run's session is released here. */
+  private readonly sessionShells = new Map<string, Set<WorkspaceShell>>();
   /** Executions in progress (`execute` promises), for {@link drain}. */
   private readonly executing = new Set<Promise<void>>();
   /** Aborted by `drain` (node stop): runs still waiting for an account lease give up instead of taking it later. */
@@ -450,12 +454,13 @@ export class RunExecutor {
         ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
         ...(ssh ? { ssh } : {}),
       });
+      const plan = this.terminalNetwork(spec.id, spec.project_id, spec.network);
       handle = await this.opts.runtime.start({
         runId: spec.id,
         image: this.opts.image,
         argv: ['sleep', 'infinity'],
         // No secrets in the container: the owner's shell needs none, and the node pushes with its own credentials.
-        env: { ...ws.env, VIBEM_TERMINAL_ID: spec.id },
+        env: { ...ws.env, ...plan.env, VIBEM_TERMINAL_ID: spec.id },
         cwd: ws.dir,
         mounts: ws.mounts,
         limits: { memoryMb: spec.memory_mb, cpus: 2, pids: 512 },
@@ -466,6 +471,7 @@ export class RunExecutor {
           ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
         }),
         user: ws.user,
+        ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
       });
       const prepared = ws;
       let closed: Promise<WorkspaceShellEnd> | undefined;
@@ -512,6 +518,79 @@ export class RunExecutor {
       await release();
       throw err;
     }
+  }
+
+  /**
+   * The network of a terminal's container (task 491): the project's policy like a run of the project — `full` on the
+   * project network, restricted ones behind an egress sidecar named after the terminal — never the default bridge.
+   */
+  private terminalNetwork(id: string, projectId: string, network: TerminalNetwork | undefined) {
+    return planRunNetwork({
+      runId: id,
+      projectId,
+      policy: network?.policy ?? 'full',
+      allow: network?.allow ?? [],
+      provider: network?.provider ?? 'claude',
+      masterUrl: this.opts.masterUrl,
+    });
+  }
+
+  /** Whether a run is idle in its kept session dir here (a session shell can start on it, task 490). */
+  hasKeptSession(runId: string): boolean {
+    return this.kept.has(runId);
+  }
+
+  /**
+   * A session shell (task 490): a memory-capped run-image container idling on the kept worktree of a run that went
+   * idle here (taken over), for a terminal to exec into — the agent's own container is gone once it stopped. It gets
+   * the run's git env and network but no secrets or provider login; `close` only stops the container (the worktree
+   * stays the run's). Closed when the run's session is released here.
+   */
+  async sessionShell(runId: string, id: string): Promise<WorkspaceShell> {
+    const kept = this.kept.get(runId);
+    if (!kept) throw new Error(`run ${runId} has no kept session on this node`);
+    const plan = this.terminalNetwork(id, kept.projectId, { ...kept.network, provider: kept.provider });
+    const handle = await this.opts.runtime.start({
+      runId: id,
+      image: this.opts.image,
+      argv: ['sleep', 'infinity'],
+      env: { ...kept.env, ...plan.env, VIBEM_TERMINAL_ID: id, VIBEM_RUN_ID: runId },
+      cwd: kept.dir,
+      mounts: kept.mounts,
+      limits: { memoryMb: kept.memoryMb, cpus: 2, pids: 512 },
+      labels: managedLabels({
+        kind: 'terminal',
+        createdBy: 'owner',
+        project: kept.projectId,
+        ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
+      }),
+      user: kept.user,
+      ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
+    });
+    const shells = this.sessionShells.get(runId) ?? new Set<WorkspaceShell>();
+    this.sessionShells.set(runId, shells);
+    let closed: Promise<WorkspaceShellEnd> | undefined;
+    const shell: WorkspaceShell = {
+      container: handle.id,
+      user: kept.user,
+      dir: kept.dir,
+      close: () =>
+        (closed ??= (async () => {
+          shells.delete(shell);
+          if (shells.size === 0 && this.sessionShells.get(runId) === shells) this.sessionShells.delete(runId);
+          await handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+          return { pushed: [], errors: [] };
+        })()),
+    };
+    shells.add(shell);
+    return shell;
+  }
+
+  /** Stops the session shells of a run whose worktree is about to go (task 490). */
+  private async closeSessionShells(runId: string): Promise<void> {
+    const shells = this.sessionShells.get(runId);
+    if (!shells) return;
+    await Promise.all([...shells].map((s) => s.close().catch(() => undefined)));
   }
 
   /** Accepts a run (validation only); the session runs in the background. */
@@ -1039,6 +1118,22 @@ export class RunExecutor {
       browser?.release();
       // An idle interactive session keeps its session dir: the resume continues in the same worktree (task 359).
       // Released also after a checkout that failed half-way (session dir, SSH key dir; task 403).
+      if (exit.outcome === 'idle' && ws && !entry.host) {
+        this.kept.set(run.id, {
+          projectId: run.project_id,
+          projectSlug: run.project_slug,
+          provider: run.provider,
+          network: run.network,
+          memoryMb: Math.min(run.resources.mem_limit_mb, 2048),
+          dir: ws.dir,
+          user: ws.user,
+          mounts: ws.mounts,
+          env: ws.env,
+        });
+      } else {
+        this.kept.delete(run.id);
+        await this.closeSessionShells(run.id);
+      }
       if (this.opts.workspace.release && exit.outcome !== 'idle') {
         await this.opts.workspace
           .release(run.project_slug, run.id, run.repos)
@@ -1165,6 +1260,31 @@ export interface WorkspaceShellSpec {
   branch: string;
   repos: RunStart['repos'];
   memory_mb: number;
+  /** The project's network policy (task 491); absent: the project network (`full`). */
+  network?: TerminalNetwork;
+}
+
+/** Network of a terminal's container (task 491): the project's policy like its runs. */
+export interface TerminalNetwork {
+  policy: RunStart['network']['policy'];
+  allow: readonly string[];
+  provider: RunStart['provider'];
+}
+
+/**
+ * What a node keeps of a run that went idle in its kept session dir (a takeover or an idle interactive session): what
+ * a session shell needs to start a container on the same worktree (task 490).
+ */
+interface KeptSession {
+  projectId: string;
+  projectSlug: string;
+  provider: RunStart['provider'];
+  network: RunStart['network'];
+  memoryMb: number;
+  dir: string;
+  user: string;
+  mounts: PreparedWorkspace['mounts'];
+  env: Record<string, string>;
 }
 
 export interface WorkspaceShellEnd {

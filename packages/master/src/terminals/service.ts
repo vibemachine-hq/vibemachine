@@ -9,9 +9,12 @@
  */
 import {
   API_PREFIX,
+  resolveConfig,
   TERMINAL_IDLE_MINUTES,
+  type ConfigOverrides,
   type Node,
   type NodeTerminal,
+  type NodeTerminalOpenMessage,
   type Terminal,
   type TerminalOpenRequest,
 } from '@vibem/shared';
@@ -36,13 +39,16 @@ export interface TerminalGit {
 }
 
 export interface TerminalServiceDeps {
-  repos: Pick<Repositories, 'nodes' | 'runs' | 'projects' | 'repos'>;
+  repos: Pick<Repositories, 'nodes' | 'runs' | 'projects' | 'repos'> & Partial<Pick<Repositories, 'config'>>;
   nodes: Pick<NodeService, 'terminal' | 'connectedNodes' | 'protocolOf' | 'tunnel'>;
   events?: Pick<EventBus, 'publish'>;
   git?: TerminalGit;
   newId: () => string;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
+
+/** Network of a terminal's container (task 491; `terminal.open` `network`). */
+type TerminalNetwork = NonNullable<NodeTerminalOpenMessage['terminal']['network']>;
 
 /** Default memory cap of a workspace terminal's container. */
 export const WORKSPACE_TERMINAL_MEMORY_MB = 1024;
@@ -108,6 +114,8 @@ export class TerminalService {
     }
     let node: Node;
     let runId: string | null = null;
+    let session = false;
+    let network: TerminalNetwork | undefined;
     if (req.kind === 'run') {
       const run = this.deps.repos.runs.get(req.run!.toUpperCase());
       if (!run) throw HttpError.notFound('run not found');
@@ -118,6 +126,10 @@ export class TerminalService {
       }
       node = this.node(run.node_id);
       runId = run.id;
+      // Taken over (task 490): the shell runs in a session container on the kept worktree, which outlives the agent's
+      // container (stopped by the takeover) and resumed turns.
+      session = run.takeover === true;
+      network = this.network(run.project_id);
     } else {
       node = this.node(req.node!);
     }
@@ -137,6 +149,8 @@ export class TerminalService {
       rows: req.rows ?? 24,
       idle_minutes: req.idle_minutes ?? TERMINAL_IDLE_MINUTES,
       ...(req.kind === 'container' && node.labels[ALLOW_UNMANAGED_LABEL] === 'true' ? { allow_unmanaged: true } : {}),
+      ...(session ? { session: true } : {}),
+      ...(network ? { network } : {}),
     };
     const res = (await this.deps.nodes.terminal(node.id, { type: 'terminal.open', terminal })) as NodeTerminal;
     return this.opened(node, res, actor, req.user ?? null);
@@ -227,6 +241,7 @@ export class TerminalService {
         repos,
         memory_mb: req.memory_mb ?? WORKSPACE_TERMINAL_MEMORY_MB,
       },
+      network: this.network(project.id),
     };
     let res: NodeTerminal;
     try {
@@ -237,6 +252,52 @@ export class TerminalService {
     }
     session.env = null;
     return this.opened(node, res, actor, req.user ?? null);
+  }
+
+  /**
+   * The network of a container a node starts for a project's terminal (task 491): the project's dev network policy
+   * like its dev runs (the prompt builder's "no network" narrows `full` to the allowlist the same way).
+   */
+  private network(projectId: string): TerminalNetwork {
+    const project = this.deps.repos.projects.get(projectId);
+    const config = resolveConfig({
+      global: (this.deps.repos.config?.get()?.data ?? {}) as ConfigOverrides,
+      project: (project?.config_overrides ?? {}) as ConfigOverrides,
+    }).config;
+    const configured = config.network.dev;
+    const policy =
+      config.prompt_builder.dev.forbid.includes('network') && configured.policy === 'full'
+        ? 'allowlist'
+        : configured.policy;
+    return { policy, allow: [...configured.allow], provider: config.modes.dev.provider };
+  }
+
+  /**
+   * A run ended (task 490): its terminals go — a session shell's container would otherwise idle on a worktree that is
+   * no longer the run's. Best effort; a node that does not answer reaps them after their idle time.
+   */
+  async closeRun(runId: string, actor = 'system'): Promise<string[]> {
+    const run = this.deps.repos.runs.get(runId);
+    if (!run?.node_id || !this.capable().some((n) => n.id === run.node_id)) return [];
+    let listed: NodeTerminal[];
+    try {
+      const res = (await this.deps.nodes.terminal(run.node_id, { type: 'terminal.list' })) as {
+        terminals?: NodeTerminal[];
+      };
+      listed = res.terminals ?? [];
+    } catch {
+      return [];
+    }
+    const closed: string[] = [];
+    for (const t of listed.filter((x) => x.run_id === runId)) {
+      try {
+        await this.close(t.id, actor);
+        closed.push(t.id);
+      } catch {
+        // gone meanwhile
+      }
+    }
+    return closed;
   }
 
   /** A workspace terminal ended: forget it and revoke its git tokens (best effort). */

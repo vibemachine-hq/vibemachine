@@ -445,7 +445,11 @@ session). Ordered by priority.
   browsers (G18) and the owner's other containers on that bridge by IP. *Fixed:* one bridge network per project
   (`vibem-proj-<project>`) for its `full` runs, its browser session and its egress sidecars; Docker isolates bridge
   networks from each other; the network is removed when the project no longer uses it. Child containers started by a
-  run (docker-in-run, task 97) must join the same network when that lands. Tests: `node/test/runtime.it.test.ts` ›
+  run (docker-in-run, task 97) must join the same network when that lands. Terminal containers (workspace terminals,
+  session shells of taken-over runs) were on the default bridge until task 491 (test session 50: one project's
+  terminal read another's `http.server`); they now follow the project's dev network policy like its runs — test
+  `node/test/terminal-network.it.test.ts` (another project's terminal: unreachable; the project's session shell:
+  reachable). Tests: `node/test/runtime.it.test.ts` ›
   'a run of another project cannot open a connection to a project's container; the same project can',
   `node/test/browsers.it.test.ts` (another network: no connection; the project network without the token: 403),
   `node/src/docker/runtime.test.ts` › project networks, reapOrphans.

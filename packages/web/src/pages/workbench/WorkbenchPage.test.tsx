@@ -65,7 +65,7 @@ describe('workbench files (task 168)', () => {
     expect(html).toContain('>Files</a>');
     expect(html).toContain('aria-label="Repository"');
     expect(html).toContain('workspace (workspace)');
-    expect(html).toContain('live run 00live · dev');
+    expect(html).toContain('live run 0000live · dev');
     expect(html).toContain('main (default)');
     expect(html).toContain('Diff vs main');
     expect(html).toContain('role="tree"');
@@ -229,7 +229,7 @@ describe('workbench terminal (task 483)', () => {
         }),
       ]),
     );
-    expect(html).toContain('run 00live · pi5-master · read-only');
+    expect(html).toContain('run 0000live · pi5-master · read-only');
     expect(html).toContain('env-shop-db · pi5-master');
     expect(html).toContain('Read-only — the run is still working');
     expect(html).toContain('120×32');

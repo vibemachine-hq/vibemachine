@@ -291,7 +291,7 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
       if (!res.ok) throw new Error(`upload failed (${res.status})`);
       const art = (await res.json()) as Artifact;
       void qc.invalidateQueries({ queryKey: ['artifacts'] });
-      return `Saved ${art.name} as an artifact of run ${run.id.slice(-6).toLowerCase()}.`;
+      return `Saved ${art.name} as an artifact of run ${run.id.slice(-8).toLowerCase()}.`;
     },
     onSuccess: setShot,
   });
@@ -356,7 +356,7 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
   }, [control]);
 
   const agentLine = agents.length
-    ? `${agents.map((r) => `${r.mode} run ${r.id.slice(-6).toLowerCase()}`).join(', ')} may use this browser`
+    ? `${agents.map((r) => `${r.mode} run ${r.id.slice(-8).toLowerCase()}`).join(', ')} may use this browser`
     : 'No agent run is active in this project';
   return (
     <div className="flex min-w-0 flex-col">

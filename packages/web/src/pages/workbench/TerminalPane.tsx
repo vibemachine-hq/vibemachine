@@ -15,6 +15,8 @@ import type { FitAddon } from '@xterm/addon-fit';
 import type { SearchAddon } from '@xterm/addon-search';
 import type { Terminal as XTermInstance } from '@xterm/xterm';
 import { api, errorMessage } from '../../lib/api.js';
+import { useEventListener } from '../../lib/events.js';
+import { shortRun } from '../runs/model.js';
 import { Card, EmptyState, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import {
@@ -28,6 +30,9 @@ import {
   tabLabel,
   withCtrl,
 } from './terminal-model.js';
+
+/** Run events that change which run terminals exist or accept input (task 490). */
+const RUN_STATE_EVENTS = new Set(['run.started', 'run.takeover', 'run.released', 'run.ended', 'run.idle']);
 
 export const terminalsKey = (projectId: string) => ['terminals', 'project', projectId] as const;
 
@@ -50,14 +55,80 @@ function useTerminals(project: Project) {
 export function TerminalPane({ project }: { project: Project }) {
   const qc = useQueryClient();
   const terminals = useTerminals(project);
-  const list = useMemo(() => terminals.data ?? [], [terminals.data]);
+  // Terminals that ended while shown stay as a tab with the reason until closed (task 490: a takeover stops the run's
+  // container, and its terminal used to vanish without a word).
+  const [ended, setEnded] = useState<Map<string, Terminal>>(() => new Map());
+  const list = useMemo(() => {
+    const live = terminals.data ?? [];
+    const ids = new Set(live.map((t) => t.id));
+    return [...live, ...[...ended.values()].filter((t) => !ids.has(t.id))];
+  }, [terminals.data, ended]);
   const [chosen, setChosen] = useState<string | null>(null);
   const current = list.find((t) => t.id === chosen) ?? list[0] ?? null;
+  // The shown terminal left the list before its socket reported the end (a refetch won the race): keep it as ended.
+  const shown = useRef<Terminal | null>(null);
+  /** Tabs the owner closed: they never come back as ended. */
+  const dismissed = useRef(new Set<string>());
+  useEffect(() => {
+    const last = shown.current;
+    if (
+      last &&
+      terminals.data &&
+      !terminals.data.some((t) => t.id === last.id) &&
+      !ended.has(last.id) &&
+      !dismissed.current.has(last.id)
+    ) {
+      setEnded((m) => new Map(m).set(last.id, last));
+      setChosen(last.id);
+    }
+  }, [terminals.data, ended]);
+  useEffect(() => {
+    shown.current = current;
+  });
+  const forget = (id: string) => {
+    dismissed.current.add(id);
+    setEnded((m) => {
+      if (!m.has(id)) return m;
+      const next = new Map(m);
+      next.delete(id);
+      return next;
+    });
+  };
   const close = useMutation({
-    mutationFn: (id: string) => api.ops.closeTerminal({ params: { id } }),
+    mutationFn: (id: string) => {
+      dismissed.current.add(id);
+      return api.ops.closeTerminal({ params: { id } });
+    },
     onSettled: () => void qc.invalidateQueries({ queryKey: ['terminals'] }),
   });
   const refresh = useCallback(() => void qc.invalidateQueries({ queryKey: ['terminals'] }), [qc]);
+  const onEnded = useCallback(
+    (t: Terminal) => {
+      setEnded((m) => (m.has(t.id) ? m : new Map(m).set(t.id, t)));
+      refresh();
+    },
+    [refresh],
+  );
+  useEventListener((e) => {
+    if (e.project_id && e.project_id !== project.id) return;
+    if (RUN_STATE_EVENTS.has(e.type)) {
+      refresh();
+      void qc.invalidateQueries({ queryKey: ['runs', 'terminal-targets', project.id] });
+    }
+  });
+  const reopen = useMutation({
+    mutationFn: async (run: string) =>
+      (await api.ops.openTerminal({ body: { kind: 'run', run } as never })) as Terminal,
+    onSuccess: (t, run) => {
+      setEnded((m) => {
+        const next = new Map(m);
+        for (const [id, x] of m) if (x.run_id === run) next.delete(id);
+        return next;
+      });
+      setChosen(t.id);
+    },
+    onSettled: () => refresh(),
+  });
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
@@ -80,7 +151,7 @@ export function TerminalPane({ project }: { project: Project }) {
                 >
                   <span
                     aria-hidden="true"
-                    className={`size-1.5 rounded-full ${t.writable ? 'bg-green' : 'bg-yellow'}`}
+                    className={`size-1.5 rounded-full ${ended.has(t.id) ? 'bg-tx3' : t.writable ? 'bg-green' : 'bg-yellow'}`}
                   />
                   {t.root ? <Pill tone="red">root</Pill> : null}
                   <span className="max-w-[260px] truncate">{tabLabel(t)}</span>
@@ -88,7 +159,7 @@ export function TerminalPane({ project }: { project: Project }) {
                 <button
                   type="button"
                   aria-label={`Close terminal ${tabLabel(t)}`}
-                  onClick={() => close.mutate(t.id)}
+                  onClick={() => (ended.has(t.id) ? forget(t.id) : close.mutate(t.id))}
                   disabled={close.isPending}
                   className="flex size-6 items-center justify-center rounded text-current opacity-70 hover:opacity-100 max-md:size-8"
                 >
@@ -102,7 +173,21 @@ export function TerminalPane({ project }: { project: Project }) {
           ) : !terminals.data ? (
             <Note>Loading…</Note>
           ) : current ? (
-            <TerminalView key={current.id} terminal={current} onChanged={refresh} />
+            <TerminalView
+              key={current.id}
+              terminal={current}
+              ended={ended.has(current.id)}
+              onEnded={onEnded}
+              reopen={
+                current.run_id && current.kind === 'run'
+                  ? {
+                      pending: reopen.isPending,
+                      error: reopen.error ? errorMessage(reopen.error) : null,
+                      go: () => reopen.mutate(current.run_id!),
+                    }
+                  : undefined
+              }
+            />
           ) : (
             <EmptyState title="No terminal open">
               Open a shell in a fresh checkout of the project, in a live run&apos;s container or in one of the
@@ -128,7 +213,8 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
   const qc = useQueryClient();
   const [params] = useSearchParams();
   const runs = useQuery({
-    queryKey: ['projects', project.id, 'terminal-runs'],
+    // Under `runs`: run events refresh it (a run that went idle or ended leaves the list, task 492).
+    queryKey: ['runs', 'terminal-targets', project.id],
     queryFn: async () => {
       const [running, idle] = await Promise.all(
         (['running', 'idle'] as const).map(
@@ -165,7 +251,7 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
     for (const r of runs.data ?? []) {
       out.push({
         value: `run:${r.id}`,
-        label: `Run ${r.id.slice(-6).toLowerCase()} · ${r.mode}${r.takeover ? ' · taken over' : ' · read-only'}`,
+        label: `${shortRun(r.id).replace(/^run/, 'Run')} · ${r.mode}${r.takeover ? ' · taken over' : ' · read-only'}`,
         target: { kind: 'run', run: r.id },
       });
     }
@@ -247,7 +333,19 @@ const loadXterm = () =>
     import('@xterm/xterm/css/xterm.css'),
   ]);
 
-function TerminalView({ terminal, onChanged }: { terminal: Terminal; onChanged: () => void }) {
+function TerminalView({
+  terminal,
+  ended: endedBefore,
+  onEnded,
+  reopen,
+}: {
+  terminal: Terminal;
+  /** It ended earlier (kept as a tab): no attach, just the reason. */
+  ended: boolean;
+  onEnded: (t: Terminal) => void;
+  /** A run terminal can be opened again (a taken-over run gets a shell on its kept worktree, task 490). */
+  reopen?: { pending: boolean; error: string | null; go: () => void };
+}) {
   const box = useRef<HTMLDivElement | null>(null);
   const ws = useRef<WebSocket | null>(null);
   const xterm = useRef<{
@@ -255,7 +353,7 @@ function TerminalView({ terminal, onChanged }: { terminal: Terminal; onChanged: 
     fit: FitAddon;
     search: SearchAddon;
   } | null>(null);
-  const [conn, setConn] = useState<Conn>('connecting');
+  const [conn, setConn] = useState<Conn>(endedBefore ? 'ended' : 'connecting');
   const [attempt, setAttempt] = useState(0);
   const [size, setSize] = useState({ cols: terminal.cols, rows: terminal.rows });
   const [ctrl, setCtrl] = useState(false);
@@ -348,7 +446,7 @@ function TerminalView({ terminal, onChanged }: { terminal: Terminal; onChanged: 
   // The attach socket: (re)connects on every `attempt`; the node replays the scrollback, so the screen is reset first.
   useEffect(() => {
     const x = xterm.current;
-    if (attempt === 0 || !x) return;
+    if (attempt === 0 || !x || endedBefore) return;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let ended = false;
     const sock = new WebSocket(attachUrl(terminal.attach_path));
@@ -367,7 +465,7 @@ function TerminalView({ terminal, onChanged }: { terminal: Terminal; onChanged: 
       if (ended) return;
       if (finalClose(ev.code)) {
         setConn('ended');
-        onChanged();
+        onEnded(terminal);
         return;
       }
       setConn('reconnecting');
@@ -379,7 +477,7 @@ function TerminalView({ terminal, onChanged }: { terminal: Terminal; onChanged: 
       sock.close();
     };
     // `attempt` drives reconnects; the path never changes for one terminal.
-  }, [attempt, terminal.attach_path, onChanged]);
+  }, [attempt, terminal, endedBefore, onEnded]);
 
   useEffect(() => {
     const x = xterm.current;
@@ -423,13 +521,32 @@ function TerminalView({ terminal, onChanged }: { terminal: Terminal; onChanged: 
         </div>
       ) : null}
       {conn === 'ended' ? (
-        <div role="status" className="border-b border-[#2A303A] px-3 py-1.5 text-[12px] text-[#A9B1BD]">
-          The terminal ended (its shell exited or it was closed).
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 border-b border-[#2A303A] px-3 py-1.5 text-[12px] text-[#A9B1BD]"
+        >
+          <span className="min-w-0 flex-1">
+            {reopen
+              ? "The terminal ended: the run's container stopped (the run was taken over, went idle or ended). Open it again — a taken-over run gets a shell on its kept worktree."
+              : 'The terminal ended (its shell exited or it was closed).'}
+          </span>
+          {reopen ? (
+            <button
+              type="button"
+              onClick={reopen.go}
+              disabled={reopen.pending}
+              className="h-7 rounded-md border border-[#2A303A] bg-[#1A1E24] px-2.5 text-[12px] text-[#E7E9EC] max-md:h-10"
+            >
+              {reopen.pending ? 'Opening…' : 'Open again'}
+            </button>
+          ) : null}
+          {reopen?.error ? <span className="w-full text-[#FF8A80]">{reopen.error}</span> : null}
         </div>
       ) : null}
       {!terminal.writable && conn !== 'ended' ? (
         <div className="border-b border-[#2A303A] px-3 py-1.5 text-[12px] text-[#E9C46A]">
-          Read-only — the run is still working. Take it over on the run page to type here.
+          Read-only — the run is still working. Take it over on the run page to type here; the terminal then reopens on
+          the run&apos;s kept worktree.
         </div>
       ) : null}
       {searching ? (

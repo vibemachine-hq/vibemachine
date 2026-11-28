@@ -337,6 +337,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       new TerminalManager({
         engine: engine(30_000),
         shells: (spec) => runs.workspaceShell(spec),
+        runSessions: { has: (runId) => runs.hasKeptSession(runId), shell: (runId, id) => runs.sessionShell(runId, id) },
         // Host terminals (task 482): the node's own shell (off with VIBEM_HOST_TERMINAL=0) and host-runtime runs.
         host: {
           start: startHostPty,

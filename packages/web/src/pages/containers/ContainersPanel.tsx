@@ -339,7 +339,7 @@ function ContainerName({ c, scope }: { c: CContainer; scope: Scope }) {
             className="text-[11px] text-blue hover:underline"
             to={`/projects/${encodeURIComponent(scope.project.slug)}/runs/${c.run_id}`}
           >
-            {`run ${c.run_id.slice(-6).toLowerCase()}`}
+            {`run ${c.run_id.slice(-8).toLowerCase()}`}
           </Link>
         ) : null}
       </span>

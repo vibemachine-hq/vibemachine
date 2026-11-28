@@ -464,7 +464,10 @@ tokens (`terminal.closed` names the pushed branches). A `node` terminal (task 48
 node's own user (`root` when the node runs as root), started in its home directory; a node disables it with
 `VIBEM_HOST_TERMINAL=0` (403). A `run`
 terminal is a shell in the run's container; it accepts input only while the run is taken over (§6.6, checked per
-keystroke frame, so a release makes it read-only at once). A `container` terminal is a shell in a container VibeMachine
+keystroke frame, so a release makes it read-only at once). A taken-over run's terminal opens in a session shell on the
+run's kept worktree (the agent's container is gone; `terminal.open` `session: true`, task 490), and every run terminal
+closes when its run ends. Workspace terminals and session shells use the project's dev network policy (`terminal.open`
+`network`, task 491). A `container` terminal is a shell in a container VibeMachine
 manages on the node (unmanaged ones only with the node label `vibem.allow-unmanaged-control=true`). A terminal ends when
 its shell exits, when it is closed, or after `idle_minutes` without an attached client; opening and closing are audited
 (`terminal.opened` / `terminal.closed` activity).

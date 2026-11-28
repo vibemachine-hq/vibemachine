@@ -324,4 +324,82 @@ describe('workspace terminals (task 481)', () => {
     });
     expect(sh2.closes).toBe(1);
   });
+
+  describe('session shells of taken-over runs (task 490)', () => {
+    function sessions(kept: boolean) {
+      const started: [string, string][] = [];
+      let closes = 0;
+      return {
+        started,
+        get closes() {
+          return closes;
+        },
+        api: {
+          has: (runId: string) => kept && runId === RUN,
+          shell: async (runId: string, id: string) => {
+            started.push([runId, id]);
+            let done: Promise<{ pushed: never[]; errors: never[] }> | null = null;
+            return {
+              container: 'cid-session',
+              user: '1000:1000',
+              dir: '/s/ws',
+              // Idempotent like RunExecutor.sessionShell.
+              close: () =>
+                (done ??= (async () => {
+                  closes++;
+                  return { pushed: [], errors: [] };
+                })()),
+            };
+          },
+        },
+      };
+    }
+    const sessionLabels = { ...wsLabels };
+
+    it("the agent's container is gone: the run terminal opens in a session shell on the kept worktree", async () => {
+      const { engine, calls } = fakeEngine({ 'cid-session': { labels: sessionLabels } });
+      const rs = sessions(true);
+      const tm = new TerminalManager({ engine, reapEveryMs: 0, runSessions: rs.api });
+      const t = await tm.open(spec());
+      expect(rs.started).toEqual([[RUN, TERM]]);
+      // Still the run's terminal (the master gates input on the takeover), not a workspace terminal.
+      expect(t).toMatchObject({ kind: 'run', run_id: RUN, container: 'cid-session' });
+      expect((calls[0]!.args[2] as { user?: string }).user).toBe('1000:1000');
+      await tm.close(TERM);
+      expect(rs.closes).toBe(1);
+    });
+
+    it('session=true prefers the session shell over a live agent container; without a kept session the container is used', async () => {
+      const containers = {
+        'cid-session': { labels: sessionLabels },
+        [`vibem-run-${RUN.toLowerCase()}`]: { labels: managed },
+      };
+      const a = fakeEngine(containers);
+      const rs = sessions(true);
+      const tm = new TerminalManager({ engine: a.engine, reapEveryMs: 0, runSessions: rs.api });
+      expect(await tm.open(spec({ session: true }))).toMatchObject({ container: 'cid-session', run_id: RUN });
+      // Without the flag the live agent container is used.
+      expect(await tm.open(spec({ id: '01HWWWWWWWWWWWWWWWWWWWWWWW' }))).toMatchObject({
+        container: `vibem-run-${RUN.toLowerCase()}`,
+      });
+      const b = fakeEngine(containers);
+      const none = sessions(false);
+      const tm2 = new TerminalManager({ engine: b.engine, reapEveryMs: 0, runSessions: none.api });
+      expect(await tm2.open(spec({ session: true }))).toMatchObject({ container: `vibem-run-${RUN.toLowerCase()}` });
+      expect(none.started).toEqual([]);
+      // No kept session and no container: not found as before.
+      const c = fakeEngine({});
+      const tm3 = new TerminalManager({ engine: c.engine, reapEveryMs: 0, runSessions: none.api });
+      await expect(tm3.open(spec())).rejects.toMatchObject({ code: 'not_found' });
+    });
+
+    it('a workspace terminal passes the project network policy to its container (task 491)', async () => {
+      const { engine } = fakeEngine({ 'cid-term': { labels: wsLabels } });
+      const sh = shells();
+      const tm = new TerminalManager({ engine, reapEveryMs: 0, shells: sh.start });
+      const network = { policy: 'none' as const, allow: [], provider: 'codex' as const };
+      await tm.open(spec({ kind: 'workspace', run_id: null, workspace: ws, network }));
+      expect(sh.started).toEqual([{ id: TERM, ...ws, network }]);
+    });
+  });
 });

@@ -61,6 +61,14 @@ export interface TerminalManagerOptions {
   /** Checkout + container of a workspace terminal (task 481); without it kind `workspace` is `unsupported`. */
   shells?: (spec: WorkspaceShellSpec) => Promise<WorkspaceShell>;
   /**
+   * Session shells of runs idle in their kept worktree here (task 490: a taken-over run has no container); without it
+   * a run terminal needs the run's container.
+   */
+  runSessions?: {
+    has(runId: string): boolean;
+    shell(runId: string, id: string): Promise<WorkspaceShell>;
+  };
+  /**
    * Host terminals (task 482): a PTY on the node host. Without it kind `node` and host-run terminals are
    * `unsupported`.
    */
@@ -139,12 +147,35 @@ export class TerminalManager {
     if (spec.kind === 'node' || (spec.kind === 'run' && spec.run_id && this.opts.host?.run(spec.run_id))) {
       return this.openHost(spec);
     }
+    if (spec.kind === 'run' && spec.run_id && this.opts.runSessions?.has(spec.run_id)) {
+      // A taken-over run (task 490): a session shell on its kept worktree — asked for, or the agent's container is gone.
+      if (spec.session) return this.openSession(spec, spec.run_id);
+      try {
+        return await this.openIn(spec, undefined);
+      } catch (err) {
+        if (!(err instanceof TerminalError && (err.code === 'not_found' || err.code === 'conflict'))) throw err;
+        return this.openSession(spec, spec.run_id);
+      }
+    }
     if (spec.kind !== 'workspace') return this.openIn(spec, undefined);
     if (!spec.workspace) throw new TerminalError('bad_request', 'a workspace terminal needs its workspace');
     if (!this.opts.shells) throw new TerminalError('unsupported', 'this node has no workspace terminals');
-    const shell = await this.opts.shells({ id: spec.id, ...spec.workspace }).catch((err: Error) => {
-      throw new TerminalError('failed', `the workspace could not be prepared: ${err.message}`);
+    const shell = await this.opts
+      .shells({ id: spec.id, ...spec.workspace, ...(spec.network ? { network: spec.network } : {}) })
+      .catch((err: Error) => {
+        throw new TerminalError('failed', `the workspace could not be prepared: ${err.message}`);
+      });
+    return this.openShell(spec, shell);
+  }
+
+  private async openSession(spec: TerminalSpec, runId: string): Promise<NodeTerminal> {
+    const shell = await this.opts.runSessions!.shell(runId, spec.id).catch((err: Error) => {
+      throw new TerminalError('failed', `the run's session shell could not be started: ${err.message}`);
     });
+    return this.openShell(spec, shell);
+  }
+
+  private async openShell(spec: TerminalSpec, shell: WorkspaceShell): Promise<NodeTerminal> {
     try {
       return await this.openIn(spec, shell);
     } catch (err) {
@@ -181,9 +212,11 @@ export class TerminalManager {
     }
     if (!inspect.State?.Running) throw new TerminalError('conflict', `container ${target} is not running`);
     const runLabel = labels[VIBEM_LABELS.run]?.toUpperCase();
-    // A workspace container carries the terminal id as its run label: it belongs to no run.
+    // A workspace container carries the terminal id as its run label: it belongs to no run (a session shell to its run).
     const runId = shell
-      ? null
+      ? spec.kind === 'run'
+        ? spec.run_id
+        : null
       : spec.kind === 'run'
         ? spec.run_id
         : runLabel && ULID.test(runLabel) && labels[VIBEM_LABELS.kind] !== 'terminal'

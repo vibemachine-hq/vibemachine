@@ -50,6 +50,8 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   if (!q.data) return <Note>Loading…</Note>;
   const run = q.data;
   const live = LIVE_STATUSES.has(run.status);
+  // A taken-over run is idle: its terminal opens on the kept worktree (task 490).
+  const terminal = (live || run.status === 'idle') && !!run.node_id && run.runtime !== 'host';
   const setTab = (t: RunTab) => {
     const next = new URLSearchParams(params);
     if (t === 'transcript') next.delete('tab');
@@ -74,26 +76,29 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           <StatusPill status={run.status} />
           {run.takeover ? <StatusPill status="takeover" /> : null}
           <RunPlacePills run={run} />
-          {isTakenOver(run) ? (
-            <span className="ml-auto max-md:ml-0">
-              <ReleaseButton run={run} />
-            </span>
-          ) : canStop(run) && tab !== 'live' ? (
-            <span className="ml-auto flex gap-2 max-md:ml-0">
-              {canTakeover(run) ? <TakeoverButton run={run} /> : null}
-              <StopButton run={run} />
+          {/* The run's actions in one row (task 492): Terminal beside Take over / Stop / Release. */}
+          {terminal || isTakenOver(run) || (canStop(run) && tab !== 'live') ? (
+            <span className="ml-auto flex flex-wrap gap-2 max-md:ml-0">
+              {terminal ? (
+                <Link
+                  to={`/projects/${encodeURIComponent(project.slug)}/workbench/terminal?run=${run.id.toLowerCase()}`}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[12px] text-tx hover:bg-s3 max-md:h-11"
+                >
+                  <SquareTerminal size={14} aria-hidden="true" />
+                  Terminal
+                </Link>
+              ) : null}
+              {isTakenOver(run) ? (
+                <ReleaseButton run={run} />
+              ) : canStop(run) && tab !== 'live' ? (
+                <>
+                  {canTakeover(run) ? <TakeoverButton run={run} /> : null}
+                  <StopButton run={run} />
+                </>
+              ) : null}
             </span>
           ) : null}
         </div>
-        {live && run.node_id && run.runtime !== 'host' ? (
-          <Link
-            to={`/projects/${encodeURIComponent(project.slug)}/workbench/terminal?run=${run.id.toLowerCase()}`}
-            className="inline-flex h-8 w-fit items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[12px] text-tx hover:bg-s3 max-md:h-11 md:ml-10"
-          >
-            <SquareTerminal size={14} aria-hidden="true" />
-            Terminal
-          </Link>
-        ) : null}
         <RunMeta run={run} names={names} />
         {run.started_at ? <TimeBar run={run} project={project} /> : null}
         {run.reason ? <p className="pl-10 text-[12px] break-words text-tx2 max-md:pl-0">{run.reason}</p> : null}

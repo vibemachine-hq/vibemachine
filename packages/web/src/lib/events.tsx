@@ -28,6 +28,7 @@ const ROOT: Record<string, string> = {
   project: 'projects',
   node: 'nodes',
   account: 'accounts',
+  terminal: 'terminals',
 };
 
 /** Query-key roots an event touches (its domain, related domains, plus the activity feed which shows every event). */
