@@ -45,6 +45,11 @@ export interface MasterEnv {
    */
   nodeSecretsInsecure?: boolean;
   /**
+   * `VIBEM_NODE_TLS` (default on, task 260): the master's internal CA and TLS for nodes on the same port; `0` turns it
+   * off (plain ws:// only).
+   */
+  nodeTls: boolean;
+  /**
    * `VIBEM_PREVIEW_HOST`: host suffix of per-run preview origins `<run>-<port>.<suffix>` (task 253; needs a wildcard
    * DNS name pointing at the master). Config `preview.host` wins over it; unset and without config the suffix is
    * `<master ip>.sslip.io` (task 271); config `preview.host: off` = the sandboxed path `/api/v1/preview/…` only.
@@ -180,6 +185,7 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     setupCode,
     ...(setupTools ? { setupTools } : {}),
     ...(/^(?:1|true|yes)$/i.test(env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? '') ? { nodeSecretsInsecure: true } : {}),
+    nodeTls: !/^(?:0|false|no|off)$/i.test(env.VIBEM_NODE_TLS?.trim() ?? ''),
     ...(previewHost ? { previewHost } : {}),
     ...(env.VIBEM_MCP_TOOLS?.trim() ? { mcpTools: env.VIBEM_MCP_TOOLS.trim() } : {}),
   };

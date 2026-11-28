@@ -186,7 +186,7 @@ import {
   TaskPatch,
   TextBody,
 } from '../schemas/task.js';
-import { ApiToken, ApiTokenCreate, ApiTokenCreated } from '../schemas/token.js';
+import { ApiToken, ApiTokenCreate, ApiTokenCreated, NodeCa, NodeJoinTokenCreated } from '../schemas/token.js';
 import { SearchQuery, SearchResult } from '../schemas/search.js';
 import {
   HarnessDraft,
@@ -2536,12 +2536,21 @@ export const routes = defineRoutes({
   createNodeJoinToken: {
     method: 'POST',
     path: '/nodes/tokens',
-    summary: 'Create a single-use node join token',
+    summary: 'Create a single-use node join token (with the internal CA fingerprint to pin)',
     tags: ['nodes'],
     scopes: [O],
     body: NodeJoinTokenCreate,
-    response: ApiTokenCreated,
+    response: NodeJoinTokenCreated,
     status: 201,
+  },
+  getNodeCa: {
+    method: 'GET',
+    path: '/nodes/ca',
+    summary: 'The internal CA certificate of the node channel (task 260); 404 without TLS',
+    tags: ['nodes'],
+    // Public: a joining node fetches it and checks it against the fingerprint of its join token.
+    scopes: [PUBLIC],
+    response: NodeCa,
   },
   joinNode: {
     method: 'POST',

@@ -76,3 +76,17 @@ export const ApiTokenCreated = named(
   }),
 );
 export type ApiTokenCreated = z.infer<typeof ApiTokenCreated>;
+
+/**
+ * `POST /nodes/tokens` (task 260): the join token plus the fingerprint of the master's internal CA (`sha256:<hex>`),
+ * which `vibem-node join --ca-sha256` pins; null when the master serves no TLS.
+ */
+export const NodeJoinTokenCreated = named(
+  'NodeJoinTokenCreated',
+  ApiTokenCreated.extend({ ca_fingerprint: z.string().nullable() }),
+);
+export type NodeJoinTokenCreated = z.infer<typeof NodeJoinTokenCreated>;
+
+/** `GET /nodes/ca` (public, task 260): the internal CA certificate nodes pin. */
+export const NodeCa = named('NodeCa', z.object({ pem: z.string(), fingerprint: z.string() }));
+export type NodeCa = z.infer<typeof NodeCa>;

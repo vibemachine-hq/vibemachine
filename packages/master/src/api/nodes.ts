@@ -29,6 +29,8 @@ export function registerNodeRoutes(
   nodes: NodeService,
   events?: EventBus,
   jobs?: JobService,
+  /** The internal CA of the node channel (task 260); absent = no TLS. */
+  ca?: () => { pem: string; fingerprint: string },
 ): void {
   const docker = new DockerActionService(nodes, events);
   /** Enqueues a `docker.prune` job (task 247). */
@@ -174,7 +176,14 @@ export function registerNodeRoutes(
     settleOffers(await nodes.changeTool(params.id, params.name, 'rollback', body, actorOf(principal))),
   );
   registerRoute(api, routes.patchNode, deps, ({ params, body, ifMatch }) => nodes.patch(params.id, body, ifMatch));
-  registerRoute(api, routes.createNodeJoinToken, deps, ({ body }) => nodes.createJoinToken(body));
+  registerRoute(api, routes.createNodeJoinToken, deps, ({ body }) => ({
+    ...nodes.createJoinToken(body),
+    ca_fingerprint: ca ? ca().fingerprint : null,
+  }));
+  registerRoute(api, routes.getNodeCa, deps, () => {
+    if (!ca) throw HttpError.notFound('this master serves no TLS for nodes (VIBEM_NODE_TLS=0)');
+    return ca();
+  });
   registerRoute(api, routes.joinNode, deps, ({ body }) => nodes.join(body));
 
   const nodeIds = new WeakMap<FastifyRequest, string>();

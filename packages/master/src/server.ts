@@ -12,6 +12,7 @@ import { MasterLock } from './lock.js';
 import { createLogger } from './logger.js';
 import { Redactor } from './redact.js';
 import { loadMasterKey, SecretVault } from './secrets/index.js';
+import { NodeTls } from './tls/node-tls.js';
 import { findWebRoot } from './web.js';
 
 export interface RunningMaster {
@@ -72,11 +73,17 @@ export async function startMaster(
     }
     const transcripts =
       env.dbPath === ':memory:' ? undefined : new FileTranscriptStore(join(env.dataDir, 'transcripts'));
+    // Internal TLS for nodes (task 260): the CA lives in the data dir; not for in-memory test masters.
+    const nodeTls =
+      env.nodeTls && env.dbPath !== ':memory:'
+        ? new NodeTls({ dir: join(env.dataDir, 'tls'), hosts: env.publicHosts })
+        : undefined;
     app = await buildApp({
       env,
       logger,
       db,
       vault,
+      ...(nodeTls ? { nodeTls } : {}),
       scheduler: env.scheduler !== false,
       webRoot: findWebRoot(),
       ...(transcripts ? { transcripts } : {}),

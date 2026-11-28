@@ -154,6 +154,8 @@ import {
   type NodeChannelInfo,
 } from './nodes/index.js';
 import { registerNodeRoutes } from './api/nodes.js';
+import type { NodeTls } from './tls/node-tls.js';
+import { polyglotServer, type PolyglotServer, type RequestHandler } from './tls/polyglot.js';
 import { registerPackageRoutes } from './api/packages.js';
 import { NixpkgsIndex, nixosSource, type NixpkgsSource } from './packages/nixpkgs.js';
 import {
@@ -225,6 +227,11 @@ export interface AppDeps {
   telegramApi?: TelegramApi;
   /** ntfy publishing (task 289); fetch by default, a fake in tests. */
   ntfyTransport?: NtfyTransport;
+  /**
+   * The internal TLS of the node channel (task 260): the server also speaks TLS on its port with the CA's certificate
+   * (`polyglot.ts`), serves the CA at `GET /nodes/ca` and puts its fingerprint on join tokens.
+   */
+  nodeTls?: NodeTls;
 }
 
 declare module 'fastify' {
@@ -286,10 +293,19 @@ export async function buildApp({
   pushTransport,
   telegramApi,
   ntfyTransport,
+  nodeTls,
   redactor = vault?.redactor ?? new Redactor(),
 }: AppDeps): Promise<FastifyInstance> {
   const startedAt = now();
+  const tlsMaterial = nodeTls?.ensure();
+  let polyglot: PolyglotServer | undefined;
   const app = Fastify({
+    ...(tlsMaterial
+      ? {
+          serverFactory: (handler: RequestHandler) =>
+            (polyglot = polyglotServer(handler, { key: tlsMaterial.serverKey, cert: tlsMaterial.serverCert })).server,
+        }
+      : {}),
     loggerInstance: logger,
     // X-Forwarded-For / -Proto are honoured only from the configured proxies (SPEC §12): `request.ip` is then the
     // first untrusted hop, never a client-supplied value from an untrusted peer.
@@ -384,6 +400,26 @@ export async function buildApp({
   gitProviders?.seed();
   const gitProvider = git ?? gitProviders?.default() ?? envGit;
   const projectGit: ProjectGit = gitProviders ?? fixedProjectGit(gitProvider);
+  if (nodeTls && tlsMaterial) {
+    // Internal TLS of the node channel (task 260): report the CA, re-issue the server certificate daily when needed.
+    logger.info(
+      { ca: tlsMaterial.fingerprint, ...(tlsMaterial.issued ? { server_cert: tlsMaterial.issued } : {}) },
+      'node channel TLS ready (same port; nodes join with --ca-sha256)',
+    );
+    const rotate = setInterval(() => {
+      try {
+        const m = nodeTls.ensure();
+        if (m.issued) {
+          polyglot?.setContext({ key: m.serverKey, cert: m.serverCert });
+          logger.info({ reason: m.issued }, 'node channel TLS certificate re-issued');
+        }
+      } catch (err) {
+        logger.warn({ err }, 'node channel TLS certificate check failed');
+      }
+    }, 24 * 3_600_000);
+    rotate.unref();
+    app.addHook('onClose', async () => clearInterval(rotate));
+  }
   app.decorate('extensions', registry);
   app.decorate('git', gitProvider);
   // Built-in git hosting (task 322): smart HTTP at /git/<name>.git for owner tokens and the provider's scoped tokens —
@@ -1514,7 +1550,9 @@ export async function buildApp({
       }
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
       if (db && accountService) registerAccountRoutes(api, { repos: db.repos }, accountService, nodeService, bus);
-      if (db && nodeService) registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs);
+      if (db && nodeService) {
+        registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs, nodeTls ? () => nodeTls.ca() : undefined);
+      }
       if (db && nodeService) {
         const packageConfig = new ConfigService({ db, ...(bus ? { events: bus } : {}) });
         const packageService = new PackageService({
