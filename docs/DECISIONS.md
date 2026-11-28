@@ -1144,3 +1144,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   slug recalled, CTJC-5 `--pretty`; in ≈32k / out ≈2.8k). Since 524 the refresh summary no longer depends on the last
   answer naming the project: it lists what the session changed (projects/milestones/tasks from the activity log) and,
   for the global controller, the active projects — the mock twin asserts this with an answer that names nothing.
+- 2026-11-28 (agent, task 521): **Devices have a project allowlist, empty by default.** `allowed_projects[]` +
+  `all_projects` (like an account's `allowed_projects`, but fail-closed: an empty list means *no* project, because any
+  task can name a label). Devices exposed before the migration therefore reach no run until the owner picks projects
+  (Edit device › Projects, or `vibem device set <node> <dev> --projects slug,…|all`). Only the owner changes it; the
+  internal project cannot be picked.

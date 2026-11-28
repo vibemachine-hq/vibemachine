@@ -250,7 +250,7 @@ test('screen node detail', async ({ page }, info) => {
   await check(page, w, info, 'node-detail');
 });
 
-test('node detail: devices — discovered list and the settings dialog (task 518)', async ({ page }, info) => {
+test('node detail: devices — discovered list and the settings dialog (tasks 518, 521)', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
   await page.goto(`${base()}/nodes/${nodes.items[0]!.id}`);
@@ -262,19 +262,25 @@ test('node detail: devices — discovered list and the settings dialog (task 518
   await expect(dialog.getByText('serial · unplugged · 0403:6001 @1-2')).toBeVisible();
   await dialog.getByPlaceholder('FTDI FT232R USB UART').fill('esp32 board');
   await dialog.getByLabel('Expose — runs may use it', { exact: false }).check();
+  // Task 521: no run gets it until a project is picked; pick the first one.
+  const picker = dialog.getByRole('group', { name: 'Projects' });
+  await expect(picker.getByText('No run gets it until you pick a project.')).toBeVisible();
+  await picker.getByRole('checkbox').nth(1).check();
+  await expect(picker.getByText('No run gets it until you pick a project.')).toHaveCount(0);
   await check(page, w, info, 'node-device-dialog');
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(card.getByText('esp32 board')).toBeVisible();
-  const devices = await api<{ items: { label: string; expose: boolean }[] }>(
+  const devices = await api<{ items: { label: string; expose: boolean; allowed_projects: string[] }[] }>(
     page,
     `/nodes/${nodes.items[0]!.id}/devices`,
   );
   expect(devices.items.find((d) => d.label === 'esp32 board')?.expose).toBe(true);
+  expect(devices.items.find((d) => d.label === 'esp32 board')?.allowed_projects).toHaveLength(1);
   // Back to the seeded state for the other screens (both projects share the master).
   const id = (devices.items as unknown as { id: string; label: string }[]).find((d) => d.label === 'esp32 board')!.id;
   const reset = await page.request.patch(`${base()}/api/v1/nodes/${nodes.items[0]!.id}/devices/${id}`, {
-    data: { label: '', expose: false },
+    data: { label: '', expose: false, allowed_projects: [], all_projects: false },
   });
   expect(reset.ok()).toBe(true);
   expect(w.problems).toEqual([]);

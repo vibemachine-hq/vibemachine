@@ -31,7 +31,7 @@ import {
   tempTone,
   toneVar,
 } from '../ui/kit.js';
-import { runHref, useProjectMap } from '../ui/projects.js';
+import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { runSlots, useGlobalEffectiveConfig } from '../ui/slots.js';
 import { Button, Dialog, Field, Tag, TagListEditor } from './controls.js';
 
@@ -938,6 +938,11 @@ function DevicesCard({ node }: { node: Node }) {
                 <Pill tone={d.expose ? 'green' : 'gray'}>{d.expose ? 'exposed' : 'not exposed'}</Pill>
                 {d.exclusive ? <Pill tone="blue">exclusive</Pill> : null}
                 {d.protect !== 'none' ? <Pill tone="yellow">{d.protect}</Pill> : null}
+                {d.expose ? (
+                  <Pill tone={d.all_projects || d.allowed_projects.length ? 'gray' : 'yellow'}>
+                    {deviceProjectsText(d)}
+                  </Pill>
+                ) : null}
                 {d.lock_run_id ? <Pill tone="teal">{`locked · ${d.lock_run_id.slice(-8)}`}</Pill> : null}
               </div>
               <Button onClick={() => setEditing(d)} label={`Edit ${deviceTitle(d)}`}>
@@ -965,24 +970,34 @@ export function deviceIdentity(d: Pick<Device, 'match'>): string {
   return vp ? `${vp}${m.path ? ` @${m.path}` : ''}` : (m.path ?? '');
 }
 
+/** Who may use it (task 521): `all projects`, `no project yet`, `1 project`, `3 projects`. */
+export function deviceProjectsText(d: Pick<Device, 'all_projects' | 'allowed_projects'>): string {
+  if (d.all_projects) return 'all projects';
+  const n = d.allowed_projects.length;
+  return n === 0 ? 'no project yet' : `${n} project${n === 1 ? '' : 's'}`;
+}
+
 const PROTECT_HELP: Record<Device['protect'], string> = {
   none: 'runs may read and write it',
   readonly: 'runs get it read-only',
   'no-format': 'runs may write; the agent is told not to format or partition it',
 };
 
-/** Device settings (task 518): label, expose, exclusive, protect — owner only. */
+/** Device settings (task 518): label, expose, exclusive, protect, the projects that may use it (task 521) — owner only. */
 function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device; onClose: () => void }) {
   const qc = useQueryClient();
   const [label, setLabel] = useState(d.label);
   const [expose, setExpose] = useState(d.expose);
   const [exclusive, setExclusive] = useState(d.exclusive);
   const [protect, setProtect] = useState<Device['protect']>(d.protect);
+  const [allProjects, setAllProjects] = useState(d.all_projects);
+  const [allowed, setAllowed] = useState<string[]>(d.allowed_projects);
+  const projects = useProjects();
   const save = useMutation({
     mutationFn: () =>
       api.ops.patchNodeDevice({
         params: { id: node.id, dev: d.id },
-        body: { label: label.trim(), expose, exclusive, protect },
+        body: { label: label.trim(), expose, exclusive, protect, all_projects: allProjects, allowed_projects: allowed },
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: NODES_KEYS.detail(node.id) });
@@ -1042,6 +1057,42 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
             <span className="block text-[12px] text-tx3">The run holding it locks it until it ends.</span>
           </span>
         </label>
+        <fieldset className="flex flex-col gap-1.5" aria-label="Projects">
+          <legend className="mb-1 text-[12px] text-tx2">Projects — whose runs may use it</legend>
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              className={`${box} mt-0.5`}
+              checked={allProjects}
+              onChange={(e) => setAllProjects(e.target.checked)}
+            />
+            <span>All projects</span>
+          </label>
+          {!allProjects ? (
+            <div className="flex max-h-40 flex-col gap-1.5 overflow-y-auto pl-6">
+              {(projects.data ?? []).map((p) => (
+                <label key={p.id} className="flex min-w-0 items-center gap-2">
+                  <input
+                    type="checkbox"
+                    className={box}
+                    checked={allowed.includes(p.id)}
+                    onChange={(e) =>
+                      setAllowed((cur) => (e.target.checked ? [...cur, p.id] : cur.filter((id) => id !== p.id)))
+                    }
+                  />
+                  <span className="min-w-0 truncate">{p.name}</span>
+                  <span className="shrink-0 font-mono text-[11px] text-tx3">{p.slug}</span>
+                </label>
+              ))}
+              {projects.data && projects.data.length === 0 ? (
+                <span className="text-[12px] text-tx3">No projects yet.</span>
+              ) : null}
+            </div>
+          ) : null}
+          {!allProjects && allowed.length === 0 ? (
+            <span className="text-[12px] text-tx3">No run gets it until you pick a project.</span>
+          ) : null}
+        </fieldset>
         <label className="flex flex-col gap-1">
           <span className="text-[12px] text-tx2">Protect</span>
           <select

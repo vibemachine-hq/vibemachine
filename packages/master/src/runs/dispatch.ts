@@ -144,7 +144,7 @@ export class NodeRunDispatcher implements RunDispatcher {
   private attachDevices(run: Run, payload: NodeRunStartMessage['run']): void {
     if (!this.opts.devices || !run.node_id) return;
     const labels = (run.task_ids ?? []).flatMap((id) => this.opts.repos.tasks.get(id)?.requirements?.devices ?? []);
-    const devices = this.opts.devices.acquire(run.id, run.node_id, labels);
+    const devices = this.opts.devices.acquire(run.id, run.node_id, labels, run.project_id);
     if (devices.length) payload.devices = devices;
   }
 

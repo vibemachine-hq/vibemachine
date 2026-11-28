@@ -374,6 +374,9 @@ export const devices = sqliteTable(
     expose: bool('expose').notNull().default(false),
     exclusive: bool('exclusive').notNull().default(false),
     protect: text('protect').$type<DeviceProtect>().notNull().default('none'),
+    /** Projects whose runs may get it (task 521): ids, or every project with `all_projects`; none by default. */
+    allowed_projects: json<string[]>('allowed_projects').notNull().default([]),
+    all_projects: bool('all_projects').notNull().default(false),
     lock_run_id: text('lock_run_id').references(() => runs.id, { onDelete: 'set null' }),
   },
   (t) => [index('devices_node_idx').on(t.node_id)],

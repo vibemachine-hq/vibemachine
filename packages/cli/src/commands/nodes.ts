@@ -208,6 +208,15 @@ export const nodeCommands: Command[] = [
       }
       const taints = ctx.strs('taint');
       if (taints.length) body.taints = taints.filter((t) => t !== 'none');
+      const projects = ctx
+        .strs('projects')
+        .flatMap((p) => p.split(','))
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (projects.length === 1 && projects[0] === 'all') body.all_projects = true;
+      else if (projects.length === 1 && projects[0] === 'none')
+        Object.assign(body, { all_projects: false, allowed_projects: [] });
+      else if (projects.length) Object.assign(body, { all_projects: false, allowed_projects: projects });
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const n = await ctx.call('patchNode', { params: { id: ctx.arg('node') as string }, body: body as never });
       ctx.print(n, () => [
@@ -274,6 +283,12 @@ export const nodeCommands: Command[] = [
 /** `DEVICE_PROTECTS` of the shared schemas (the CLI loads only the light entry point). */
 const DEVICE_PROTECTS = ['none', 'readonly', 'no-format'] as const;
 
+/** Who may use a device (task 521): `all projects`, `no project yet`, or `projects: <n>`. */
+function deviceProjects(d: { all_projects: boolean; allowed_projects: string[] }): string {
+  if (d.all_projects) return 'all projects';
+  return d.allowed_projects.length ? `projects: ${d.allowed_projects.length}` : 'no project yet';
+}
+
 /** Device commands (task 518, SPEC §4.8): what a node discovered and the owner's settings per device. */
 export const deviceCommands: Command[] = [
   {
@@ -287,7 +302,7 @@ export const deviceCommands: Command[] = [
           ? res.items.map((d) =>
               line(
                 d.id,
-                `${d.kind} ${d.label || d.name}${d.label ? ` (${d.name})` : ''} · ${d.connected ? (d.dev_path ?? 'connected') : 'unplugged'} · ${d.expose ? 'exposed' : 'not exposed'}${d.exclusive ? ', exclusive' : ''}${d.protect !== 'none' ? `, ${d.protect}` : ''}${d.lock_run_id ? ` · locked by run ${d.lock_run_id}` : ''}`,
+                `${d.kind} ${d.label || d.name}${d.label ? ` (${d.name})` : ''} · ${d.connected ? (d.dev_path ?? 'connected') : 'unplugged'} · ${d.expose ? 'exposed' : 'not exposed'}${d.exclusive ? ', exclusive' : ''}${d.protect !== 'none' ? `, ${d.protect}` : ''} · ${deviceProjects(d)}${d.lock_run_id ? ` · locked by run ${d.lock_run_id}` : ''}`,
               ),
             )
           : ['no devices discovered on this node'],
@@ -309,6 +324,12 @@ export const deviceCommands: Command[] = [
       exclusive: { type: 'boolean', description: 'one run at a time' },
       shared: { type: 'boolean', description: 'several runs at once' },
       protect: { type: 'string', value: '<none|readonly|no-format>', description: 'write protection' },
+      projects: {
+        type: 'string',
+        multiple: true,
+        value: '<slug,…|all|none>',
+        description: 'projects whose runs may use it (replaces the list; all = every project)',
+      },
     },
     async run(ctx) {
       const body: DevicePatch = {};
@@ -335,7 +356,7 @@ export const deviceCommands: Command[] = [
       ctx.print(d, () => [
         line(
           d.id,
-          `${d.kind} ${d.label || d.name}: ${d.expose ? 'exposed' : 'not exposed'}${d.exclusive ? ', exclusive' : ''}, protect ${d.protect}`,
+          `${d.kind} ${d.label || d.name}: ${d.expose ? 'exposed' : 'not exposed'}${d.exclusive ? ', exclusive' : ''}, protect ${d.protect}, ${deviceProjects(d)}`,
         ),
       ]);
     },

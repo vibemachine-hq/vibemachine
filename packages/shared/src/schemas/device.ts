@@ -43,6 +43,12 @@ export const Device = named(
     expose: z.boolean(),
     exclusive: z.boolean(),
     protect: DeviceProtect,
+    /**
+     * Projects whose runs may get it (task 521): their ids, or every project when `all_projects`. Exposed devices reach
+     * no run until the owner picks (secrets-style allowlist; a run's task can name any label).
+     */
+    allowed_projects: z.array(Ulid),
+    all_projects: z.boolean(),
     lock_run_id: Ulid.nullable(),
   }),
   'A hardware device of a node (SPEC §4.8)',
@@ -58,6 +64,9 @@ export const DevicePatch = named(
       expose: z.boolean(),
       exclusive: z.boolean(),
       protect: DeviceProtect,
+      /** Project ids or slugs; replaces the list. */
+      allowed_projects: z.array(z.string().min(1)),
+      all_projects: z.boolean(),
     })
     .partial(),
 );

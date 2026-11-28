@@ -147,6 +147,7 @@ describe('NodeRunDispatcher', () => {
       connected: true,
       expose: true,
       exclusive: true,
+      allowed_projects: [project.id],
     });
     const task = mdb.repos.tasks.create({
       project_id: project.id,

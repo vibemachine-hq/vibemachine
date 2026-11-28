@@ -266,7 +266,9 @@ with repro, pinned as `it.fails` where possible.
    run and project-controller tokens to their project'. Manual: create two projects, a run in A and
    `POST /tokens {scope:"run:<runA>"}` (only while the run is active; an ended run → `409`); with that token `GET /projects/<B>/tasks` → `403`, `GET /secrets` → `403`,
    `POST /tokens` → `403`; after the run ends the token gives `401`. A `node:<id>` token on any registry route (e.g.
-   `GET /projects`) → `403`, on `/api/v1/events` → `403`.
+   `GET /projects`) → `403`, on `/api/v1/events` → `403`. Devices (task 521): a device exposed for project A only →
+   a run of B whose task requires its label fails with `409 device_unavailable`; `PATCH /nodes/:id/devices/:dev
+   {allowed_projects}` with a controller token → `403`.
 6. **Node channel and protocol mismatch.** Automated: `channel.e2e.test.ts` (whole file). Manual: reuse a join token
    after a successful join → `401`; a `ws` client with a node token sending `hello` with `proto: 1` → close code
    `4426`, `GET /nodes/<name>` shows `cordoned` and a `node.status` activity entry exists; an owner token on
@@ -495,6 +497,12 @@ session). Ordered by priority.
   is frozen (409 `project_deleted` for owner and controller writes); slugs are not reused while a project is in the
   trash (a new "Shop" becomes `shop-2`); external remotes and kept repos survive the purge. Leftover node data after a
   purge without a connected node → task 454 (fixed: pending purges are re-sent on the node's next hello).
+- **G24 Exposed devices were node-wide (high, task 521).** Security session 55: a device exposed for one project
+  reached any project's run whose task named its label in `requirements.devices` — and a project controller or a
+  prompt-injected agent writes those requirements. *Fixed (dev session 58):* devices carry a project allowlist
+  (`allowed_projects`, or `all_projects`), empty by default, owner-only to change (`PATCH /nodes/:id/devices/:dev`,
+  controllers 403); a run of another project fails to start with 409 `device_unavailable` ("not allowed for this
+  project"); `device.updated` audits the list (`devices.test.ts` › task 521).
 
 ## 8. Maintenance
 

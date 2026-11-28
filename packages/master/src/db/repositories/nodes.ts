@@ -48,6 +48,8 @@ export interface DeviceInput {
   expose?: boolean;
   exclusive?: boolean;
   protect?: DeviceProtect;
+  allowed_projects?: string[];
+  all_projects?: boolean;
 }
 
 export type DeviceUpdate = Partial<Omit<Device, 'id' | 'node_id'>>;
@@ -151,6 +153,8 @@ export function deviceRepository({ db, newId }: RepoContext) {
           expose: input.expose ?? false,
           exclusive: input.exclusive ?? false,
           protect: input.protect ?? 'none',
+          allowed_projects: input.allowed_projects ?? [],
+          all_projects: input.all_projects ?? false,
           lock_run_id: null,
         })
         .returning()

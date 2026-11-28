@@ -379,6 +379,13 @@
       "when": 1795883165584,
       "tag": "0053_device_discovery",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1795890368142,
+      "tag": "0054_device_projects",
+      "breakpoints": true
     }
   ]
 }

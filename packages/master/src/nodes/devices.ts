@@ -20,7 +20,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 
 export interface DeviceServiceOptions {
-  repos: Pick<Repositories, 'devices' | 'nodes'>;
+  repos: Pick<Repositories, 'devices' | 'nodes'> & Partial<Pick<Repositories, 'projects'>>;
   /** Whether a run still holds what it locked (an ended run's lock is stale; task 519). */
   runActive?: (runId: string) => boolean;
   events?: EventBus;
@@ -108,10 +108,11 @@ export class DeviceService {
 
   /**
    * The devices a run gets on its node (task 519): for each required label an exposed, connected device of the node
-   * with that label (case-insensitive). Exclusive devices are locked for the run (`lock_run_id`) until it ends; a lock of
+   * with that label (case-insensitive) that the run's project may use (`all_projects` or listed in `allowed_projects`;
+   * task 521). Exclusive devices are locked for the run (`lock_run_id`) until it ends; a lock of
    * an ended run is stale and taken over. 409 when a label has no usable device or it is locked by another run.
    */
-  acquire(runId: string, nodeId: string, labels: readonly string[]): RunDevice[] {
+  acquire(runId: string, nodeId: string, labels: readonly string[], projectId: string): RunDevice[] {
     const wanted = [...new Set(labels.map((l) => l.trim().toLowerCase()).filter(Boolean))];
     if (!wanted.length) return [];
     const node = this.opts.repos.nodes.get(nodeId);
@@ -119,13 +120,16 @@ export class DeviceService {
     const picked: Device[] = [];
     for (const label of wanted) {
       const candidates = all.filter((d) => d.label.trim().toLowerCase() === label);
-      const usable = candidates.filter((d) => d.expose && d.connected && d.dev_path);
+      const allowed = candidates.filter((d) => d.all_projects || d.allowed_projects.includes(projectId));
+      const usable = allowed.filter((d) => d.expose && d.connected && d.dev_path);
       if (!usable.length) {
         const why = !candidates.length
           ? 'no device has that label'
-          : candidates.some((d) => !d.expose)
-            ? 'it is not exposed'
-            : 'it is not plugged in';
+          : !allowed.length
+            ? 'it is not allowed for this project'
+            : allowed.some((d) => !d.expose)
+              ? 'it is not exposed'
+              : 'it is not plugged in';
         throw new HttpError(409, 'conflict', `device "${label}" is not available on ${node?.name ?? nodeId}: ${why}`, {
           reason: 'device_unavailable',
           device: label,
@@ -177,7 +181,7 @@ export class DeviceService {
       );
   }
 
-  /** `PATCH /nodes/:id/devices/:dev` (owner): label, expose, exclusive, protect. */
+  /** `PATCH /nodes/:id/devices/:dev` (owner): label, expose, exclusive, protect, the projects that may use it. */
   patch(nodeRef: string, devId: string, body: DevicePatch, actor: string): Device {
     const node = this.node(nodeRef);
     const d = this.opts.repos.devices.get(devId);
@@ -190,20 +194,39 @@ export class DeviceService {
         ...(body.expose !== undefined ? { expose: body.expose } : {}),
         ...(body.exclusive !== undefined ? { exclusive: body.exclusive } : {}),
         ...(body.protect !== undefined ? { protect: body.protect } : {}),
+        ...(body.allowed_projects !== undefined ? { allowed_projects: this.projectIds(body.allowed_projects) } : {}),
+        ...(body.all_projects !== undefined ? { all_projects: body.all_projects } : {}),
       }) ?? d;
+    const projects = next.all_projects
+      ? 'all projects'
+      : next.allowed_projects.length
+        ? next.allowed_projects.map((id) => this.opts.repos.projects?.get(id)?.slug ?? id).join(', ')
+        : 'no project';
     this.opts.events?.publish({
       type: 'device.updated',
       actor,
       node_id: node.id,
-      summary: `device "${next.label || next.name}" on ${node.name}: ${next.expose ? 'exposed' : 'not exposed'}${next.exclusive ? ', exclusive' : ''}, protect ${next.protect}`,
+      summary: `device "${next.label || next.name}" on ${node.name}: ${next.expose ? 'exposed' : 'not exposed'}${next.exclusive ? ', exclusive' : ''}, protect ${next.protect}, for ${projects}`,
       data: {
         device_id: next.id,
         label: next.label,
         expose: next.expose,
         exclusive: next.exclusive,
         protect: next.protect,
+        allowed_projects: next.allowed_projects,
+        all_projects: next.all_projects,
       },
     });
     return next;
+  }
+
+  /** Project refs (id or slug) → ids; 404 for an unknown one. */
+  private projectIds(refs: readonly string[]): string[] {
+    const ids = refs.map((ref) => {
+      const p = this.opts.repos.projects?.resolve(ref);
+      if (!p || p.internal) throw HttpError.notFound(`project not found: ${ref.slice(0, 64)}`);
+      return p.id;
+    });
+    return [...new Set(ids)];
   }
 }

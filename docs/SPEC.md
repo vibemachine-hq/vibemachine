@@ -412,7 +412,9 @@ reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 }               # used to compu
 
 ### 4.8 Device (node resource)
 `id, node_id, kind (usb|block|serial|kvm|gpu|other), match {vendor, product, serial, path}, label, connected (bool),
-expose (bool — may be passed into containers), exclusive (bool), protect (none|readonly|no-format), lock_run_id`.
+expose (bool — may be passed into containers), exclusive (bool), protect (none|readonly|no-format), allowed_projects[]
+(project ids), all_projects (bool), lock_run_id`. A device reaches only the runs of projects the owner allowed (listed,
+or `all_projects`); none by default, also when exposed (task 521).
 **GPUs** are devices with extra fields: `vendor (nvidia|amd|intel|other), model, vram_mb, driver, index, share
 (exclusive|shared), max_shared_runs, utilization/vram_used (heartbeat)`. Discovery: NVIDIA via `nvidia-smi` +
 nvidia-container-toolkit (passed with Docker `DeviceRequests` / `NVIDIA_VISIBLE_DEVICES`), AMD via `/dev/kfd` +
@@ -427,7 +429,7 @@ every heartbeat; without a serial a device is told apart by its USB port. The ma
 (name, current `dev_path`, connected), raises `device.connected`/`disconnected` on hotplug and keeps the owner's
 settings across replugs; new devices are not exposed.
 *Runs (task 519):* a run gets the devices its tasks require (`requirements.devices`, by label, case-insensitive) on its
-node — exposed and plugged in, else its start fails with 409 `device_unavailable`. Exclusive devices are locked for
+node — exposed, allowed for the run's project and plugged in, else its start fails with 409 `device_unavailable`. Exclusive devices are locked for
 the run (`lock_run_id`) until `run.exit` (an ended run's lock is stale and taken over); a held lock → 409
 `device_locked` (placement that waits instead: task 93). The node passes them as Docker `Devices` at the same path:
 `readonly` → device cgroup read-only (writes fail with EPERM), `none`/`no-format` → read-write without mknod;

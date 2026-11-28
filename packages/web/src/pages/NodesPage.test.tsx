@@ -10,6 +10,7 @@ import {
   NODE_ACTIONS_OFFERED,
   NodesPage,
   amount,
+  deviceProjectsText,
   isThrottled,
   labelsToList,
   listToLabels,
@@ -79,6 +80,8 @@ const node = (over: Partial<Node> = {}): Node =>
         expose: true,
         exclusive: false,
         protect: 'none',
+        allowed_projects: [],
+        all_projects: true,
         lock_run_id: null,
       },
     ],
@@ -220,6 +223,14 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('FTDI serial');
     expect(html).toContain('>exposed<');
     expect(html).toContain('0403:6001:A1');
+    expect(html).toContain('>all projects<');
+  });
+
+  it('says which projects may use a device (task 521)', () => {
+    expect(deviceProjectsText({ all_projects: true, allowed_projects: [] })).toBe('all projects');
+    expect(deviceProjectsText({ all_projects: false, allowed_projects: [] })).toBe('no project yet');
+    expect(deviceProjectsText({ all_projects: false, allowed_projects: ['P1'] })).toBe('1 project');
+    expect(deviceProjectsText({ all_projects: false, allowed_projects: ['P1', 'P2'] })).toBe('2 projects');
   });
 
   it.runIf(NODE_ACTIONS_OFFERED)('a cordoned node offers Uncordon', () => {

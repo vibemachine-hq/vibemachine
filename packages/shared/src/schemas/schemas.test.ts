@@ -195,6 +195,8 @@ const device = {
   expose: true,
   exclusive: true,
   protect: 'no-format',
+  allowed_projects: [],
+  all_projects: true,
   lock_run_id: null,
 };
 
