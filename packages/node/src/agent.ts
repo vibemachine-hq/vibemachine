@@ -5,7 +5,8 @@
  * Protocol 5 (task 214): `requestSecrets(runId)` fetches a session's env over the channel (kept in memory, redacted
  * from the run's spool) and `accounts.wipe` removes node-local logins.
  */
-import { WebSocket as PinnedWebSocket, type ClientOptions } from 'ws';
+import { createRequire } from 'node:module';
+import type { ClientOptions, WebSocket as WsWebSocket } from 'ws';
 import {
   MasterToNodeMessage,
   type LogsOpenMessage,
@@ -67,8 +68,10 @@ export const defaultWebSocketFactory: WebSocketFactory = (url, headers) =>
  * CA, so this uses `ws`.
  */
 export function pinnedWebSocketFactory(ca: string): WebSocketFactory {
+  // Loaded on first use: `ws` costs ~24 MB of RSS, which nodes without the internal TLS should not pay (perf budget).
+  let Ws: typeof WsWebSocket | undefined;
   return (url, headers) =>
-    new PinnedWebSocket(url, {
+    new (Ws ??= (createRequire(import.meta.url)('ws') as { WebSocket: typeof WsWebSocket }).WebSocket)(url, {
       headers,
       ca,
       // Passed through to tls.connect, where `undefined` means "accept" (ws's typing says boolean).

@@ -19,6 +19,12 @@ describe('loadEnv', () => {
     expect(loadEnv({ VIBEM_HOST: 'fd00::5', VIBEM_PORT: '3113' }).gitBaseUrl).toBe('http://[fd00::5]:3113');
   });
 
+  it('VIBEM_NODE_TLS=0 turns the internal node TLS off (task 260)', () => {
+    expect(loadEnv({ VIBEM_NODE_TLS: '0' }).nodeTls).toBe(false);
+    expect(loadEnv({ VIBEM_NODE_TLS: 'off' }).nodeTls).toBe(false);
+    expect(loadEnv({ VIBEM_NODE_TLS: '1' }).nodeTls).toBe(true);
+  });
+
   it('uses defaults', () => {
     expect(loadEnv({})).toEqual({
       role: 'master+node',
@@ -35,6 +41,7 @@ describe('loadEnv', () => {
       allowedOrigins: [],
       masterKey: undefined,
       masterKeyFile: undefined,
+      nodeTls: true,
       gitProvider: 'none',
       gitBaseUrl: 'http://127.0.0.1:3100',
       giteaUrl: undefined,

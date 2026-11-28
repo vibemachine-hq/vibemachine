@@ -1,5 +1,4 @@
 import { createHash, X509Certificate } from 'node:crypto';
-import { request as httpsRequest } from 'node:https';
 import { API_PREFIX, type NodeHelloInfo, type NodeJoined } from '@vibem/shared';
 
 export interface JoinOptions {
@@ -53,10 +52,12 @@ interface HttpsResult {
  * pinned by fingerprint, and issues nothing else); without `ca` nothing is verified — only for fetching the CA, which
  * is then checked against the fingerprint.
  */
-export function masterHttps(
+export async function masterHttps(
   url: string,
   init: { method?: string; body?: string; ca?: string; timeoutMs?: number } = {},
 ): Promise<HttpsResult> {
+  // Loaded on demand: the running node never needs it (perf budget of its idle RSS).
+  const { request: httpsRequest } = await import('node:https');
   return new Promise((resolve, reject) => {
     const req = httpsRequest(
       url,

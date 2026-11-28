@@ -63,8 +63,9 @@ async function setup(
   cleanups.push(async () => {
     await app.close();
     db.close();
-    // Task 447: the local node's stop waits for run bookkeeping, so the data dir is quiet here (no retries needed).
-    await rm(tmp, { recursive: true, force: true });
+    // Task 447: the local node's stop waits for run bookkeeping. A run still waiting for its account lease can create
+    // its lock file after the stop (takeover test, flaky ENOTEMPTY on node/locks — task 471), hence the retries.
+    await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
   const url = `http://127.0.0.1:${port}`;
   const runtime = new FakeRuntime();
