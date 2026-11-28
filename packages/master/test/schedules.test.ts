@@ -256,6 +256,29 @@ describe('schedules API (task 104)', () => {
     expect((await call('DELETE', `/schedules/${s.id}`, ctlShop)).status).toBe(200);
     expect((await call('GET', `/schedules/${s.id}`, owner)).status).toBe(404);
   });
+  it('a scheduled runbook asks in the inbox; answering Skip through the API is recorded (task 457)', async () => {
+    const rb = await call('POST', '/projects/shop/runbooks', owner, { name: 'Reboot', prompt: 'reboot the box' });
+    expect(rb.status).toBe(201);
+    const s = await call('POST', '/schedules', owner, {
+      project: 'shop',
+      name: 'weekly reboot',
+      cron: '@weekly',
+      action: { kind: 'runbook', runbook_id: rb.body.id },
+    });
+    expect(s.status, JSON.stringify(s.body)).toBe(201);
+    expect((await call('POST', `/schedules/${s.body.id as string}/run`, owner)).status).toBe(200);
+    const items = (await call('GET', '/inbox?project=shop&filter[status]=open', owner)).body.items as {
+      id: string;
+      title: string;
+    }[];
+    const ask = items.find((i) => i.title === 'Run runbook Reboot now?');
+    expect(ask).toBeTruthy();
+    expect((await call('POST', `/inbox/${ask!.id}/answer`, owner, { option: 'skip' })).status).toBe(200);
+    for (let i = 0; i < 50 && db.repos.schedules.get(s.body.id as string)!.last_status !== 'skipped'; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(db.repos.schedules.get(s.body.id as string)).toMatchObject({ last_status: 'skipped' });
+  });
 });
 
 describe('scheduled runbooks (task 457)', () => {
