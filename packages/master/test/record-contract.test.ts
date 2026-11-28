@@ -101,7 +101,9 @@ describe('repository records match the shared API schemas (strict)', () => {
     expect(strictIssues(Prompt, prompt)).toEqual([]);
     expect(strictIssues(Secret, secret)).toEqual([]);
     expect(strictIssues(ActivityEvent, event)).toEqual([]);
-    expect(strictIssues(PushSubscription, push)).toEqual([]);
+    // The stored record keeps the keys; the API shows it without them (task 86).
+    const { keys: _keys, ...shownPush } = push;
+    expect(strictIssues(PushSubscription, shownPush)).toEqual([]);
     expect(strictIssues(ApiToken, token)).toEqual([]);
     expect(strictIssues(Schedule, schedule)).toEqual([]);
     expect(strictIssues(McpServer, mcp)).toEqual([]);
