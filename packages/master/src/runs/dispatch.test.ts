@@ -161,6 +161,16 @@ describe('NodeRunDispatcher', () => {
     expect(sent[0]!.run.network.allow).toContain('registry.npmjs.org');
   });
 
+  it('docker_in_run reaches the node only when the owner enabled it (task 97)', async () => {
+    await dispatcher.start(mkRun());
+    expect(sent[0]!.run.docker_in_run).toBeUndefined();
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { docker_in_run: { enabled: true, mem_limit_mb: 1024 } },
+    } as never);
+    await dispatcher.start(mkRun());
+    expect(sent[1]!.run.docker_in_run).toEqual({ mem_limit_mb: 1024 });
+  });
+
   it('needs: config tools.require plus the tools of enabled browser MCPs of the mode (task 288)', async () => {
     seedMcpCatalog(mdb.repos);
     await dispatcher.start(mkRun()); // dev: context7 needs no node tool

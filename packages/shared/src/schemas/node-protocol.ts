@@ -664,6 +664,11 @@ export const NodeRunStartMessage = z.object({
       policy: z.enum(['full', 'allowlist', 'none']),
       allow: z.array(z.string().max(255)).max(500),
     }),
+    /**
+     * Docker-in-run (task 97, config `docker_in_run`): the run gets a filtered Docker socket for sibling containers
+     * (test stacks) that may use `mem_limit_mb` together; absent = no Docker access.
+     */
+    docker_in_run: z.object({ mem_limit_mb: z.int().min(256) }).optional(),
     /** Node-local login (`accounts/<id>/`, mounted under a single-writer lease) or null (vault credential / none). */
     account: z
       .object({

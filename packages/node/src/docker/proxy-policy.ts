@@ -237,9 +237,16 @@ export function rewriteContainerCreate(
   const mode = String(hc.NetworkMode ?? '');
   if (mode === '' || mode === 'default' || mode === 'bridge') hc.NetworkMode = run.network;
   else if (mode !== 'none' && !ctx.ownNetwork(mode)) refuse(`network ${mode} is not allowed`);
+  // `docker run` names the default network `default`/`bridge` in its endpoints: that is the run's network here.
   const ep = (body.NetworkingConfig as { EndpointsConfig?: Record<string, unknown> } | undefined)?.EndpointsConfig;
-  for (const name of Object.keys(ep ?? {})) {
-    if (!ctx.ownNetwork(name)) refuse(`network ${name} is not allowed`);
+  let endpoints: Record<string, unknown> | undefined;
+  if (ep) {
+    endpoints = {};
+    for (const [name, cfg] of Object.entries(ep)) {
+      const target = name === 'default' || name === 'bridge' ? run.network : name;
+      if (!ctx.ownNetwork(target)) refuse(`network ${name} is not allowed`);
+      endpoints[target] = cfg;
+    }
   }
   // Memory: within what is left of the run's budget; unspecified = all of what is left.
   const budget = run.memLimitMb * MB;
@@ -265,12 +272,20 @@ export function rewriteContainerCreate(
     );
   }
   hc.RestartPolicy = { Name: 'no' };
-  return { body: { ...body, Labels: withRunLabels(body.Labels, run), HostConfig: hc }, volumes };
+  return {
+    body: {
+      ...body,
+      Labels: withRunLabels(body.Labels, run),
+      HostConfig: hc,
+      ...(endpoints ? { NetworkingConfig: { ...(body.NetworkingConfig as object), EndpointsConfig: endpoints } } : {}),
+    },
+    volumes,
+  };
 }
 
 /** `POST /networks/create`: bridge only, labelled, internal when the run's egress is restricted. */
 export function rewriteNetworkCreate(body: Record<string, unknown>, run: ProxyRun): Record<string, unknown> {
-  const driver = String(body.Driver ?? 'bridge');
+  const driver = String(body.Driver || 'bridge');
   if (driver !== 'bridge') throw new ProxyDenied(`network driver ${driver} is not allowed (bridge only)`);
   if (body.Options && Object.keys(body.Options as object).length) {
     throw new ProxyDenied('network driver options are not allowed');
@@ -288,7 +303,7 @@ export function rewriteNetworkCreate(body: Record<string, unknown>, run: ProxyRu
 
 /** `POST /volumes/create`: local driver without options (options can bind host paths), labelled. */
 export function rewriteVolumeCreate(body: Record<string, unknown>, run: ProxyRun): Record<string, unknown> {
-  const driver = String(body.Driver ?? 'local');
+  const driver = String(body.Driver || 'local');
   if (driver !== 'local') throw new ProxyDenied(`volume driver ${driver} is not allowed`);
   if (body.DriverOpts && Object.keys(body.DriverOpts as object).length) {
     throw new ProxyDenied('volume driver options are not allowed (they can mount host paths)');

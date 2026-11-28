@@ -26,6 +26,8 @@ import {
 } from '@vibem/shared';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
+import { runContainerName, runNetworkName } from './docker/runtime.js';
+import { RunDockerProxy } from './docker/socket-proxy.js';
 import type { BrowserAttachment } from './browsers.js';
 import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
 import type { RunControl } from './docker/run-control.js';
@@ -159,6 +161,11 @@ export interface RunExecutorOptions {
    * This node's ULID: run containers are labelled `vibem.node=<id>` and orphan reaping only touches those (several
    * nodes or masters may share one Docker daemon; task 232). Without it reaping touches every managed run container.
    */
+  /**
+   * Docker-in-run (task 97): the node's Docker daemon socket the per-run socket proxy forwards to; absent = runs that
+   * ask for `docker_in_run` start without it (logged).
+   */
+  dockerInRun?: { daemonSocket: string };
   nodeId?: string;
   /**
    * Where workspace terminals' bookkeeping lives (task 498): `<dir>/<id>.json` (spec + prepared checkout, never
@@ -223,6 +230,8 @@ interface ActiveRun {
   ws?: PreparedWorkspace;
   /** The leftover commit of an interactive session once started (task 501). */
   leftovers?: Promise<void>;
+  /** The run's Docker socket proxy (task 97). */
+  dockerProxy?: RunDockerProxy;
 }
 
 /** One run's reading of its events: the last result, a limit, the last error. */
@@ -1330,6 +1339,44 @@ export class RunExecutor {
       }
       const stamps = this.versionStamps(run.provider, session.tools[run.provider]);
       const runtime = entry.host ? this.opts.hostRuntime! : this.opts.runtime;
+      // Docker-in-run (task 97): a filtered socket of its own, in the session dir, as the container's docker.sock.
+      const dockerMounts: PreparedWorkspace['mounts'] = [];
+      const dockerEnv: Record<string, string> = {};
+      // Unix socket paths are limited to 107 bytes.
+      const dockerSocket = join(dirname(ws.dir), 'docker.sock');
+      if (run.docker_in_run && !entry.host) {
+        if (!this.opts.dockerInRun) {
+          this.opts.log?.(`run ${run.id}: docker_in_run is on but this node has no Docker socket to offer; skipped`);
+        } else if (Buffer.byteLength(dockerSocket) > 107) {
+          this.opts.log?.(
+            `run ${run.id}: docker_in_run skipped: the session path is too long for a socket (${dockerSocket})`,
+          );
+        } else {
+          const proxy = new RunDockerProxy({
+            daemonSocket: this.opts.dockerInRun.daemonSocket,
+            socketPath: dockerSocket,
+            run: {
+              runId: run.id,
+              projectId: run.project_id,
+              nodeId: this.opts.nodeId,
+              network: plan.egress ? runNetworkName(run.id) : (plan.network ?? 'bridge'),
+              restricted: !!plan.egress,
+              memLimitMb: run.docker_in_run.mem_limit_mb,
+            },
+            runContainer: runContainerName(run.id),
+            log: (m) => this.opts.log?.(`run ${run.id}: ${m}`),
+          });
+          await proxy.start();
+          entry.dockerProxy = proxy;
+          dockerMounts.push({ source: proxy.socketPath, target: '/var/run/docker.sock', readonly: false });
+          // BuildKit sessions are not proxied: builds use the classic builder.
+          Object.assign(dockerEnv, {
+            DOCKER_HOST: 'unix:///var/run/docker.sock',
+            DOCKER_BUILDKIT: '0',
+            COMPOSE_DOCKER_CLI_BUILD: '0',
+          });
+        }
+      }
       entry.handle = await runtime.start({
         runId: run.id,
         image: this.opts.image,
@@ -1340,13 +1387,13 @@ export class RunExecutor {
         ...splitSecretEnv(
           { ...ws.env, ...session.env, VIBEM_API: this.opts.masterUrl },
           { ...visibleSecrets, ...withMcp?.env },
-          { ...plan.env, ...skills.env, ...command.env },
+          { ...plan.env, ...dockerEnv, ...skills.env, ...command.env },
         ),
         cwd: ws.dir,
         ...(command.stdin !== undefined ? { stdin: command.stdin } : {}),
         ...(command.stdinOpen ? { stdinOpen: true } : {}),
         ...(Object.keys(files).length ? { files } : {}),
-        mounts: [...ws.mounts, ...session.mounts],
+        mounts: [...ws.mounts, ...session.mounts, ...dockerMounts],
         limits: {
           memoryMb: run.resources.mem_limit_mb,
           cpus: run.resources.cpus,
@@ -1439,6 +1486,19 @@ export class RunExecutor {
       }
       await lease?.release().catch(() => undefined);
       browser?.release();
+      // The run's test stack goes with it (task 97): containers, networks and volumes it created through the proxy.
+      if (entry.dockerProxy) {
+        const proxy = entry.dockerProxy;
+        entry.dockerProxy = undefined;
+        await proxy.close().catch(() => undefined);
+        const removed = await proxy.cleanup();
+        if (removed.containers || removed.networks || removed.volumes || removed.errors.length) {
+          this.opts.log?.(
+            `run ${run.id}: removed its test stack (${removed.containers} containers, ${removed.networks} networks, ` +
+              `${removed.volumes} volumes)${removed.errors.length ? `; ${removed.errors.join('; ')}` : ''}`,
+          );
+        }
+      }
       // An idle interactive session keeps its session dir: the resume continues in the same worktree (task 359).
       // Released also after a checkout that failed half-way (session dir, SSH key dir; task 403).
       if (exit.outcome === 'idle' && ws && !entry.host) {

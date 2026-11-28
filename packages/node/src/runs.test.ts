@@ -1133,6 +1133,50 @@ describe('RunExecutor interactive sessions (task 359)', () => {
   });
 });
 
+describe('RunExecutor docker-in-run (task 97)', () => {
+  it('a run with docker_in_run gets its proxy socket as /var/run/docker.sock; it is gone when the run ends', async () => {
+    const make = (dockerInRun?: { daemonSocket: string }) =>
+      new RunExecutor({
+        ...(executor as unknown as { opts: RunExecutorOptions }).opts,
+        workspace: {
+          prepare: (input) =>
+            Promise.resolve({
+              sessionId: input.sessionId,
+              dir: join(tmp, 'sessions', input.sessionId, 'ws'),
+              metaDir: join(tmp, 'sessions', input.sessionId, 'meta'),
+              mounts: [],
+              user: '1000:1000',
+              repos: [],
+              env: {},
+            }),
+        },
+        ...(dockerInRun ? { dockerInRun } : {}),
+      });
+    const ex = make({ daemonSocket: join(tmp, 'no-daemon.sock') });
+    ex.attach(channel);
+    runtime.script({ output: codexFixture('recorded-tool-call'), hang: true });
+    await ex.start(run({ docker_in_run: { mem_limit_mb: 512 } }));
+    await until(() => runtime.started.length === 1);
+    const socket = join(tmp, 'sessions', RUN, 'docker.sock');
+    const spec = runtime.started[0]!;
+    expect(spec.mounts).toContainEqual({ source: socket, target: '/var/run/docker.sock', readonly: false });
+    expect(spec.env).toMatchObject({ DOCKER_HOST: 'unix:///var/run/docker.sock', DOCKER_BUILDKIT: '0' });
+    expect(existsSync(socket)).toBe(true);
+    await ex.stop(RUN, 'test over');
+    await until(() => exitReport() !== undefined);
+    expect(existsSync(socket)).toBe(false);
+    // Without the option (or for runs without docker_in_run) no socket is offered.
+    reports.length = 0;
+    const plain = make();
+    plain.attach(channel);
+    runtime.script({ output: codexFixture('recorded-tool-call') });
+    await plain.start(run({ docker_in_run: { mem_limit_mb: 512 } }));
+    await until(() => exitReport() !== undefined);
+    expect(runtime.started[1]!.mounts?.some((m) => m.target === '/var/run/docker.sock')).toBe(false);
+    expect(runtime.started[1]!.env.DOCKER_HOST).toBeUndefined();
+  });
+});
+
 describe('RunExecutor post-run git (task 269)', () => {
   it('clones with the session git credentials, lists commits, pushes changed repos after exit, releases the session', async () => {
     const calls: string[] = [];

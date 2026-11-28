@@ -1093,3 +1093,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   access). The bootstrap script is fetched over plain HTTP (LAN trust, like copying a join command); the CA check and
   everything after it are pinned. Commands run only inside a session the master opened on that probe, refused on both
   sides otherwise.
+- 2026-11-28 (tasks 97/181): **docker-in-run is a per-run filtering proxy in the node, not a third-party socket
+  proxy.** Label scoping, create rewrites and ownership checks need run context a generic endpoint filter
+  (tecnativa/docker-socket-proxy) does not have. Choices: test stacks are torn down when the run's container exits
+  (also when an interactive session goes idle); published ports go to the node's loopback; the run container joins the
+  networks its stack creates; BuildKit is not proxied; image pulls use the daemon's network.

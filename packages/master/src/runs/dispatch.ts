@@ -599,6 +599,10 @@ export class NodeRunDispatcher implements RunDispatcher {
         run.resources?.limits ?? config.resources.limits,
       ),
       network: { policy: network.policy, allow: [...network.allow] },
+      // A filtered Docker socket for test stacks (task 97; owner-only config). Host runs have none.
+      ...(config.docker_in_run.enabled && run.runtime !== 'host'
+        ? { docker_in_run: { mem_limit_mb: config.docker_in_run.mem_limit_mb } }
+        : {}),
       account: account ? { id: account.id, name: account.name, node_login: account.secret === null } : null,
       // Tool versions the project pins (task 280).
       ...(Object.keys(config.tools.pins).length ? { tools: { ...config.tools.pins } } : {}),

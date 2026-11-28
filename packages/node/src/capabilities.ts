@@ -203,6 +203,10 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       : {}),
     masterUrl: input.env.VIBEM_RUN_MASTER_URL?.trim() || input.masterUrl || 'http://127.0.0.1:3100',
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+    // Docker-in-run (task 97): only with the Docker runtime, through the daemon socket the node itself uses.
+    ...(input.runtime === undefined || input.runtime instanceof DockerRuntime
+      ? { dockerInRun: { daemonSocket: engine(1000).socketPath } }
+      : {}),
     // Open workspace terminals survive a node restart as bookkeeping (task 498).
     terminalStateDir: input.dataDir.path('terminals'),
     imageInfo: input.imageInfo ?? engineImageInfo(engine(15_000)),

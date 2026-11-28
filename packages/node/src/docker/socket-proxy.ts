@@ -53,7 +53,7 @@ export class RunDockerProxy {
   }
 
   async start(): Promise<void> {
-    await mkdir(dirname(this.opts.socketPath), { recursive: true, mode: 0o700 });
+    await mkdir(dirname(this.opts.socketPath), { recursive: true });
     await rm(this.opts.socketPath, { force: true });
     const server = createServer((req, res) => {
       void this.handle(req, res).catch((err: unknown) => this.fail(res, err));

@@ -874,6 +874,19 @@ event's `data.placement`.
   master still starts, logs the unreadable secret names and never returns garbage (reveal → 500).
 - Runs: non-root user in container, no host network, resource limits, no docker socket (only a filtered socket proxy
   when `docker_in_run.enabled`, label-scoped to the run), devices only if exposed + requested.
+  *Docker-in-run (tasks 97/181):* the node serves each such run a unix socket of its own (session dir, mounted as
+  `/var/run/docker.sock`, `DOCKER_HOST` set; Docker CLI/compose come from tools or Nix, not the image). Allowed: ping,
+  version, info, events and listings scoped to the run's label, container lifecycle/logs/exec/archive on the run's
+  own containers, image pull/inspect/tag, legacy `POST /build` (labelled, no host network, memory capped; BuildKit
+  sessions are refused — `DOCKER_BUILDKIT=0` is set), bridge networks and local volumes. Creates get the label
+  contract injected (`vibem.kind=test_stack`, `vibem.created_by=agent`, run, project, node; a different `vibem.*`
+  value is refused) and are refused when they reach past the container: privileged, capabilities, devices, host or
+  foreign namespaces/networks, host bind mounts, `VolumesFrom`, volume/network driver options, sysctls, security opts
+  other than `no-new-privileges`. Siblings default to the run's network (internal under restricted egress; networks the
+  run creates are forced internal then), the run container joins every network the run creates (services by name),
+  published ports bind to `127.0.0.1` only, and all siblings together get at most `docker_in_run.mem_limit_mb`
+  (unspecified memory = what is left). Foreign objects answer "not found". Everything the run created is removed when
+  its container exits. Image pulls are done by the node's daemon (not subject to the run's egress allowlist).
 - The master container may be privileged / have the docker socket (it is also a node); this is documented as the
   trust boundary.
 
