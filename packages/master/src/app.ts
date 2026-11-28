@@ -930,6 +930,12 @@ export async function buildApp({
             tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
             prompts: new PromptService({ db, ...(bus ? { events: bus } : {}) }),
             log: (msg, data) => app.log.warn(data ?? {}, msg),
+            ...(laneService
+              ? {
+                  onConflict: (run: Run, task: string, files: readonly string[]) =>
+                    void laneService.pauseForConflict(run, task, files),
+                }
+              : {}),
             ...(bus ? { events: bus } : {}),
             nodeMerge: (run, repo, input) =>
               nodeService.gitMerge(run.node_id ?? '', {

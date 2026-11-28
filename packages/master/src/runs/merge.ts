@@ -51,6 +51,8 @@ export interface MergeServiceOptions {
   prompts?: Pick<PromptService, 'list' | 'put'>;
   events?: EventBus;
   log?: (msg: string, data?: Record<string, unknown>) => void;
+  /** A conflict created (or found) a merge task: parallel lanes involved pause until it is finished (task 475). */
+  onConflict?: (run: Run, task: string, files: readonly string[]) => void;
   /**
    * Node-side merge (task 333) for repos with their own credential (generic remotes, SPEC §17.33): merges in the
    * mirror of the run's node and pushes `base` with the remote credential. Without it those repos are not merged.
@@ -111,7 +113,17 @@ export class MergeService {
         result = { status: 'error', message: err instanceof Error ? err.message : String(err) };
       }
       const merge: RepoMerge = { repo: repo.name, branch, base: repo.merge_to, result };
-      if (result.status === 'conflict') merge.task = this.conflictTask(fresh, repo, branch, result.files, keys);
+      if (result.status === 'conflict') {
+        merge.task = this.conflictTask(fresh, repo, branch, result.files, keys);
+        try {
+          this.opts.onConflict?.(fresh, merge.task, result.files);
+        } catch (err) {
+          this.opts.log?.('pausing lanes after a merge conflict failed', {
+            run_id: run.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
       this.publish(fresh, merge);
       out.push(merge);
       // Conflict branch cleanup (task 300) needs the provider; on generic remotes the old branch stays.

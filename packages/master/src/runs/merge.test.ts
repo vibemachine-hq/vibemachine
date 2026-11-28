@@ -1,10 +1,11 @@
 // Post-run merge (SPEC §6.5, task 52): merged branches, conflicts → one merge task + agent-editable merge rules,
 // skipped repos and outcomes, and the merge run's prompt.
-import type { MergeBranchResult, Repo, Run, WorkMode } from '@vibem/shared';
+import { DEFAULT_CONFIG, type MergeBranchResult, type Repo, type Run, type WorkMode } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
+import { LaneService } from '../lanes/index.js';
 import { FakeGitProvider } from '../git/fake.js';
 import { PromptService } from '../prompts/service.js';
 import { TaskService } from '../tasks/service.js';
@@ -246,5 +247,57 @@ describe('MergeService node-side merges of generic remotes (task 333)', () => {
 
     // Without a node merger (the default service) generic repos are left alone.
     expect(await merges.afterRun(endedRun('succeeded', ['gen']))).toEqual([]);
+  });
+});
+
+describe('merge conflicts and parallel lanes (task 475)', () => {
+  it('a conflict pauses the run’s lane and every lane owning a conflicting file; the finished merge task resumes them', async () => {
+    const lanes = new LaneService({
+      db: mdb,
+      events,
+      config: () => ({ ...DEFAULT_CONFIG, parallel: { max_lanes: 3 } }),
+    });
+    const project = mdb.repos.projects.get(projectId)!;
+    const t = (title: string) => mdb.repos.tasks.create({ project_id: projectId, title, status: 'ready' } as never);
+    const owner = { actor: 'owner', kind: 'owner' } as const;
+    const why = 'disjoint packages, no dependencies';
+    const a = lanes.open(
+      project,
+      { name: 'Web', tasks: [t('w').key], owned_paths: ['web/**'], justification: why },
+      owner,
+    );
+    const b = lanes.open(
+      project,
+      { name: 'Docs', tasks: [t('d').key], owned_paths: ['docs/**'], justification: why },
+      owner,
+    );
+    const c = lanes.open(
+      project,
+      { name: 'Node', tasks: [t('n').key], owned_paths: ['node/**'], justification: why },
+      owner,
+    );
+    const withLanes = new MergeService({
+      repos: mdb.repos,
+      git,
+      tasks: new TaskService({ db: mdb, events }),
+      prompts,
+      events,
+      onConflict: (run, task, files) => void lanes.pauseForConflict(run, task, files),
+    });
+    const run = endedRun('succeeded', ['workspace']);
+    mdb.repos.runs.update(run.id, { lane_id: a.id });
+    git.mergeOutcomes.set(`p-workspace:vibem/run-${run.id}`, { status: 'conflict', files: ['web/a.ts', 'docs/x.md'] });
+    const [m] = await withLanes.afterRun(mdb.repos.runs.get(run.id)!);
+    const merge = mdb.repos.tasks.getByKey(m!.task!)!;
+    const state = () => Object.fromEntries(lanes.openLanes(projectId).map((l) => [l.key, l.paused?.task_id ?? null]));
+    expect(state()).toEqual({ A: merge.id, B: merge.id, C: null });
+    expect(mdb.repos.events.list({ type: 'lane.paused' }).map((e) => e.data)).toHaveLength(2);
+    expect(c.paused).toBeNull();
+    // The merge run finishes the merge task: the lanes resume.
+    mdb.repos.tasks.update(merge.id, { status: 'done' } as never);
+    lanes.refresh(projectId, 'system');
+    expect(state()).toEqual({ A: null, B: null, C: null });
+    expect(mdb.repos.events.list({ type: 'lane.resumed' })).toHaveLength(2);
+    expect(b.key).toBe('B');
   });
 });

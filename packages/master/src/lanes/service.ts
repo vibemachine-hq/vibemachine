@@ -9,6 +9,7 @@
  */
 import {
   overlappingGlobs,
+  pathInGlobs,
   type Config,
   type Lane,
   type LaneCreate,
@@ -327,12 +328,61 @@ export class LaneService {
     });
   }
 
-  /** Closes the project's open lanes whose task set is finished (called after task changes). */
+  /**
+   * A merge conflict (task 475): the run's own lane and every open lane owning a conflicting file pause until the
+   * merge task is done or cancelled — the scheduler starts no run in a paused lane.
+   */
+  pauseForConflict(
+    run: { project_id: string; lane_id: string | null },
+    taskKey: string,
+    files: readonly string[],
+  ): Lane[] {
+    const task = this.repos.tasks.getByKey(taskKey);
+    const involved = this.openLanes(run.project_id).filter(
+      (l) => l.id === run.lane_id || files.some((f) => pathInGlobs(f, l.owned_paths)),
+    );
+    const paused: Lane[] = [];
+    for (const lane of involved) {
+      if (lane.paused?.task_id && lane.paused.task_id === task?.id) continue;
+      const reason = `merge conflict: ${taskKey}`;
+      const updated = this.atomic(() => {
+        const u = this.repos.lanes.update(lane.id, {
+          paused: { reason, task_id: task?.id ?? null, at: new Date(this.now()).toISOString() },
+        })!;
+        this.publish('lane.paused', u, 'system', `lane ${u.key} paused: ${reason}`, {
+          id: u.id,
+          key: u.key,
+          reason,
+          task_id: task?.id ?? null,
+        });
+        return u;
+      });
+      paused.push(updated);
+    }
+    return paused;
+  }
+
+  /**
+   * After task changes: resumes lanes whose merge task is finished (or gone) and closes the open lanes whose task set
+   * is finished.
+   */
   refresh(projectId: string, actor: string): void {
     const lanes = this.openLanes(projectId);
     if (lanes.length === 0) return;
     const all = this.repos.tasks.list(projectId);
     for (const lane of lanes) {
+      if (lane.paused?.task_id) {
+        const merge = all.find((t) => t.id === lane.paused!.task_id);
+        if (!merge || FINISHED.has(merge.status)) {
+          this.atomic(() => {
+            const u = this.repos.lanes.update(lane.id, { paused: null })!;
+            this.publish('lane.resumed', u, actor, `lane ${u.key} resumed: ${merge?.key ?? 'merge task'} finished`, {
+              id: u.id,
+              key: u.key,
+            });
+          });
+        }
+      }
       const tasks = this.tasksOf(lane, all);
       if (tasks.length > 0 && tasks.every((t) => FINISHED.has(t.status))) this.close(lane, undefined, actor, true);
     }
