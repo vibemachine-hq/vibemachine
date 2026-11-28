@@ -9,13 +9,14 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Device, Node, NodePatch } from '@vibem/shared';
-import { AlertTriangle, ArrowLeft } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Plus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, Route, Routes, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
 import { ago, plural } from '../ui/format.js';
 import { ContainersPanel } from './containers/ContainersPanel.js';
+import { AddNodeDialog } from './provisions/AddNodeDialog.js';
 import { ProvisionDetail, ProvisionsCard } from './provisions/ProvisionPages.js';
 import {
   Card,
@@ -235,6 +236,19 @@ export function NodesPage() {
   );
 }
 
+/** "+ Add node" and its dialog (task 422). */
+function AddNodeButton() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button kind="primary" onClick={() => setOpen(true)}>
+        <Plus size={16} aria-hidden /> Add node
+      </Button>
+      {open ? <AddNodeDialog onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
 function NodeList() {
   const q = useNodeList();
   const config = useGlobalEffectiveConfig();
@@ -245,11 +259,15 @@ function NodeList() {
     return (
       <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
         {/* Machines being added autonomously (task 512) show even before any node joined. */}
+        <div className="flex justify-end">
+          <AddNodeButton />
+        </div>
         <ProvisionsCard />
         <EmptyState title="No node has joined yet">
-          Create a join token with <span className="font-mono text-[12px]">vibem node token create</span> and run{' '}
-          <span className="font-mono text-[12px]">vibem-node join</span> on the machine, or let an agent set it up:{' '}
-          <span className="font-mono text-[12px]">vibem node provision</span> prints a one-line bootstrap.
+          Add one with <b>Add node</b>: paste a one-line bootstrap on the machine and let an agent set it up, or join a
+          machine you set up yourself with a token (also{' '}
+          <span className="font-mono text-[12px]">vibem node provision</span> /{' '}
+          <span className="font-mono text-[12px]">vibem node token create</span>).
         </EmptyState>
       </div>
     );
@@ -263,25 +281,28 @@ function NodeList() {
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
       {/* Cluster summary (task 383): ready nodes, run slots in use, versions. */}
-      <p className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-tx2" aria-label="Cluster summary">
-        <span>
-          <b className="font-mono text-tx">{`${ready}/${nodes.length}`}</b> ready
-        </span>
-        {ready === 0 ? (
-          // No ready node = no capacity right now; "2/0 slots" read like a bug (task 410).
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <p className="flex min-w-0 flex-1 flex-wrap gap-x-4 gap-y-1 text-[13px] text-tx2" aria-label="Cluster summary">
           <span>
-            <b className="font-mono text-tx">{running}</b> running · no run slots while no node is ready
+            <b className="font-mono text-tx">{`${ready}/${nodes.length}`}</b> ready
           </span>
-        ) : (
+          {ready === 0 ? (
+            // No ready node = no capacity right now; "2/0 slots" read like a bug (task 410).
+            <span>
+              <b className="font-mono text-tx">{running}</b> running · no run slots while no node is ready
+            </span>
+          ) : (
+            <span>
+              <b className="font-mono text-tx">{`${running}/${slots ?? '–'}`}</b> run slots in use
+            </span>
+          )}
           <span>
-            <b className="font-mono text-tx">{`${running}/${slots ?? '–'}`}</b> run slots in use
+            {versions.length === 1 ? 'vibem ' : 'versions '}
+            <b className="font-mono text-tx">{versions.join(', ')}</b>
           </span>
-        )}
-        <span>
-          {versions.length === 1 ? 'vibem ' : 'versions '}
-          <b className="font-mono text-tx">{versions.join(', ')}</b>
-        </span>
-      </p>
+        </p>
+        <AddNodeButton />
+      </div>
       <Card className="max-md:hidden">
         <CardHeader title="Nodes" right={<span className="font-mono">{nodes.length}</span>} />
         <div className="overflow-x-auto">

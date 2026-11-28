@@ -1,0 +1,293 @@
+/**
+ * "Add node" (SPEC §17.36, DESIGN.md `AddNode`, task 422): a dialog over Nodes with two methods.
+ * - **Autonomous** (recommended): a one-time bootstrap line to paste on the new machine; the dialog waits for its probe
+ *   to connect, shows the machine, and starts provisioning — the plan, approvals, live transcript and result are on
+ *   the session page it opens. The owner-only steps the agent cannot do are listed up front.
+ * - **Manual**: a single-use join token and the Docker command for a machine the owner sets up (docs/INSTALL-NODE.md).
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { NodeJoinTokenCreated, Probe, ProvisionSession, ProvisionTokenCreated } from '@vibem/shared';
+import { Check, Copy } from 'lucide-react';
+import { useId, useState } from 'react';
+import { useNavigate } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { useCopied } from '../../ui/clipboard.js';
+import { Note, Pill } from '../../ui/kit.js';
+import { Button, Dialog, Segmented } from '../controls.js';
+import { hardwareLine, PROVISION_KEYS } from './ProvisionPages.js';
+
+type Method = 'autonomous' | 'manual';
+
+/** What the owner does by hand: the agent cannot (and must not) do these. */
+export const OWNER_STEPS = [
+  'Linux with systemd (Debian, Ubuntu, Fedora, Arch, …) on arm64 or amd64, and a root shell (sudo) to paste the line.',
+  'Virtualisation (VT-x / AMD-V) switched on in the BIOS/UEFI if runs need KVM.',
+  'Secure Boot: GPU drivers may need a key enrolled at the next boot — the agent tells you when.',
+  'Network, SSH and disks stay as they are unless you approve a step that changes them.',
+] as const;
+
+/** The bootstrap line: the script comes over plain HTTP from the master's address, the rest is pinned to its CA. */
+export function bootstrapLine(origin: string, path: string): string {
+  return `curl -fsSL ${origin.replace(/^https:/i, 'http:')}${path} | sudo sh`;
+}
+
+/** The Docker command of a manual node (docs/INSTALL-NODE.md), with the internal TLS when the master has it. */
+export function manualCommand(origin: string, created: Pick<NodeJoinTokenCreated, 'secret' | 'ca_fingerprint'>) {
+  const master = created.ca_fingerprint ? origin.replace(/^http:/i, 'https:') : origin;
+  return [
+    'sudo install -d -o 1000 -g 1000 /var/lib/vibemachine/node',
+    'export VIBEM_DOCKER_GID=$(stat -c %g /var/run/docker.sock)',
+    `VIBEM_MASTER_URL=${master} VIBEM_JOIN_TOKEN=${created.secret}` +
+      (created.ca_fingerprint ? ` VIBEM_JOIN_CA_SHA256=${created.ca_fingerprint}` : '') +
+      ' \\\n  docker compose -p vibem-node --profile node up -d --build',
+  ].join('\n');
+}
+
+function CommandBlock({ text, label }: { text: string; label: string }) {
+  const [copied, copy] = useCopied();
+  const id = useId();
+  return (
+    <div className="relative">
+      <pre
+        id={id}
+        aria-label={label}
+        className="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-[#2A303A] bg-[#0B0D10] px-3 py-2.5 pr-12 font-mono text-[12px] leading-relaxed text-[#D7DBE0]"
+      >
+        {text}
+      </pre>
+      <button
+        type="button"
+        onClick={() => copy(text)}
+        aria-label={copied ? 'Copied' : `Copy ${label}`}
+        className="absolute right-1.5 top-1.5 inline-flex h-8 w-8 items-center justify-center rounded text-[#A9B1BD] hover:bg-[#1A1E24] hover:text-white max-md:h-11 max-md:w-11"
+      >
+        {copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
+      </button>
+    </div>
+  );
+}
+
+function Section({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="text-[11px] font-[600] uppercase tracking-[.06em] text-tx3">{`${n} · ${title}`}</h3>
+      {children}
+    </section>
+  );
+}
+
+const nameInput =
+  'h-8 min-w-0 flex-1 rounded-md border border-bd bg-s1 px-2 text-[13px] placeholder:text-tx3 hover:border-tx3 max-md:h-11 max-md:text-[16px]';
+
+function Autonomous({ onClose }: { onClose: () => void }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [name, setName] = useState('');
+  // Probes that existed before the line was made: the new machine is the probe that is not among them.
+  const [known, setKnown] = useState<Set<string> | null>(null);
+  const create = useMutation({
+    mutationFn: async () => {
+      const before = await api.ops.listProbes({ query: { limit: 100 } });
+      setKnown(new Set((before.items as Probe[]).map((p) => p.id)));
+      return api.ops.createProvisionToken({
+        body: name.trim() ? { name: name.trim() } : {},
+      }) as Promise<ProvisionTokenCreated>;
+    },
+  });
+  const created = create.data;
+  const probes = useQuery({
+    queryKey: [...PROVISION_KEYS.probes, 'add-node'],
+    queryFn: async () => (await api.ops.listProbes({ query: { limit: 100 } })).items as Probe[],
+    enabled: !!created,
+    refetchInterval: 3000,
+  });
+  const arrived = created
+    ? (probes.data ?? [])
+        .filter((p) => !known?.has(p.id))
+        .sort((a, b) => Number(b.name === created.name) - Number(a.name === created.name))[0]
+    : undefined;
+  const start = useMutation({
+    mutationFn: (probeId: string) =>
+      api.ops.createProvision({ body: { probe_id: probeId } }) as Promise<ProvisionSession>,
+    onSuccess: (s) => {
+      void qc.invalidateQueries({ queryKey: ['provisions'] });
+      onClose();
+      void navigate(`/nodes/provisions/${s.id}`);
+    },
+  });
+  const origin = typeof window === 'undefined' ? 'http://master:3100' : window.location.origin;
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-[13px] text-tx2">
+        Paste one line on the new machine: an agent inspects it, proposes a plan for your approval, sets it up and joins
+        it as a node.
+      </p>
+      <Section n={1} title="Before you start">
+        <ul className="flex flex-col gap-1 text-[12px] text-tx2" aria-label="Owner steps">
+          {OWNER_STEPS.map((s) => (
+            <li key={s} className="flex gap-2">
+              <span aria-hidden className="text-tx3">
+                ☐
+              </span>
+              <span className="min-w-0">{s}</span>
+            </li>
+          ))}
+        </ul>
+      </Section>
+      <Section n={2} title="Bootstrap line">
+        {!created ? (
+          <form
+            className="flex flex-wrap gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              create.mutate();
+            }}
+          >
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Machine name (optional), e.g. gpu box"
+              aria-label="Machine name"
+              maxLength={100}
+              className={nameInput}
+            />
+            <Button kind="primary" type="submit" disabled={create.isPending}>
+              Create bootstrap line
+            </Button>
+          </form>
+        ) : (
+          <>
+            <CommandBlock text={bootstrapLine(origin, created.bootstrap_path)} label="bootstrap line" />
+            <p className="text-[12px] text-tx3">
+              One-time · for “{created.name}” · expires {new Date(created.expires_at).toLocaleTimeString()} · checks the
+              master CA <span className="break-all font-mono">{created.ca_fingerprint}</span>
+            </p>
+          </>
+        )}
+        {create.error ? <Note tone="red">{errorMessage(create.error)}</Note> : null}
+      </Section>
+      {created ? (
+        <Section n={3} title="The machine">
+          {!arrived ? (
+            <p className="flex items-center gap-2 text-[13px] text-tx2" role="status">
+              <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-blue" aria-hidden />
+              Waiting for the machine to run the line…
+            </p>
+          ) : (
+            <div className="flex flex-col gap-2" role="status">
+              <div className="flex min-w-0 flex-wrap items-center gap-2 text-[13px]">
+                <span className="min-w-0 break-words font-[600]">{arrived.name}</span>
+                <Pill tone={arrived.status === 'connected' ? 'green' : 'red'}>
+                  {arrived.status === 'connected' ? 'connected' : 'offline'}
+                </Pill>
+              </div>
+              <p className="break-words text-[12px] text-tx2">
+                {arrived.inventory ? hardwareLine(arrived.inventory) : `${arrived.os} · ${arrived.arch}`} ·{' '}
+                {arrived.hostname}
+              </p>
+              <div>
+                <Button
+                  kind="primary"
+                  disabled={start.isPending || arrived.status !== 'connected'}
+                  onClick={() => start.mutate(arrived.id)}
+                >
+                  Start provisioning
+                </Button>
+              </div>
+              {arrived.status !== 'connected' ? (
+                <p className="text-[12px] text-tx3">
+                  Registered — waiting for its probe to connect (it retries; check the line&apos;s output on the
+                  machine).
+                </p>
+              ) : null}
+              {start.error ? <Note tone="red">{errorMessage(start.error)}</Note> : null}
+            </div>
+          )}
+        </Section>
+      ) : null}
+    </div>
+  );
+}
+
+function Manual() {
+  const [name, setName] = useState('');
+  const create = useMutation({
+    mutationFn: () =>
+      api.ops.createNodeJoinToken({
+        body: name.trim() ? { name: name.trim() } : {},
+      }) as Promise<NodeJoinTokenCreated>,
+  });
+  const created = create.data;
+  const origin = typeof window === 'undefined' ? 'http://master:3100' : window.location.origin;
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-[13px] text-tx2">
+        For a machine you set up yourself: Docker installed and a checkout of the VibeMachine repository (the image
+        builds for the machine&apos;s architecture). Details: docs/INSTALL-NODE.md.
+      </p>
+      <Section n={1} title="Join token">
+        {!created ? (
+          <form
+            className="flex flex-wrap gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              create.mutate();
+            }}
+          >
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Token name (optional)"
+              aria-label="Token name"
+              maxLength={100}
+              className={nameInput}
+            />
+            <Button kind="primary" type="submit" disabled={create.isPending}>
+              Create join token
+            </Button>
+          </form>
+        ) : (
+          <p className="text-[12px] text-tx3">
+            One-time · expires{' '}
+            {created.token.expires_at ? new Date(created.token.expires_at).toLocaleTimeString() : 'never'}
+            {created.ca_fingerprint ? (
+              <>
+                {' '}
+                · pins the master CA <span className="break-all font-mono">{created.ca_fingerprint}</span>
+              </>
+            ) : (
+              ' · no internal TLS: the node joins over plain HTTP'
+            )}
+          </p>
+        )}
+        {create.error ? <Note tone="red">{errorMessage(create.error)}</Note> : null}
+      </Section>
+      {created ? (
+        <Section n={2} title="Run on the new machine">
+          <CommandBlock text={manualCommand(origin, created)} label="join command" />
+          <p className="text-[12px] text-tx3">
+            The node shows up in the list within seconds of its first start; the token is used up then.
+          </p>
+        </Section>
+      ) : null}
+    </div>
+  );
+}
+
+export function AddNodeDialog({ onClose }: { onClose: () => void }) {
+  const [method, setMethod] = useState<Method>('autonomous');
+  return (
+    <Dialog title="Add node" onClose={onClose} wide actions={<Button onClick={onClose}>Close</Button>}>
+      <div className="flex flex-col gap-4">
+        <Segmented
+          label="Method"
+          value={method}
+          options={['autonomous', 'manual'] as const}
+          labels={{ autonomous: 'Autonomous (recommended)', manual: 'Manual' }}
+          onChange={setMethod}
+        />
+        {method === 'autonomous' ? <Autonomous onClose={onClose} /> : <Manual />}
+      </div>
+    </Dialog>
+  );
+}

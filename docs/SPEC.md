@@ -2020,6 +2020,10 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   progress, Start provisioning); `/nodes/provisions/:id` shows the plan (why/changes/rollback, danger badges, step
   states), Approve plan… (dangerous steps opt-in, each on its own — later per step), Reject with a note…, Cancel, the
   machine's inventory, the report and the agent's live transcript.
+  *Add node (task 422):* Nodes › **Add node** opens a dialog with two methods — *Autonomous (recommended)*: the
+  owner-only prerequisites as a checklist, a one-time bootstrap line (Copy), then the machine as soon as its probe
+  registers (hardware line, online/offline) and **Start provisioning**, which opens the session page; *Manual*: a
+  single-use join token and the Docker command of docs/INSTALL-NODE.md (pinned to the CA when the master has TLS).
 - **Safety rules** (hard, enforced by the probe where possible, plus the skill): never cut remote access (SSH, VPN,
   the master link) — firewall/network/SSH changes and anything that can lock the owner out need explicit approval and
   keep a rollback; disk formatting/partitioning, kernel/bootloader/driver changes need explicit approval per step;

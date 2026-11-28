@@ -733,6 +733,44 @@ test('screen provisioning: machines being added and a plan waiting for approval 
   expect(w.problems).toEqual([]);
 });
 
+test('add node: bootstrap line, the machine shows up, manual join command (task 422)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/nodes`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Add node' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('radio', { name: 'Autonomous (recommended)' })).toHaveAttribute('aria-checked', 'true');
+  await expect(dialog.getByText('Virtualisation (VT-x / AMD-V)', { exact: false })).toBeVisible();
+  await check(page, w, info, 'add-node');
+  const name = `nuc ${info.project.name}`;
+  await dialog.getByLabel('Machine name').fill(name);
+  await dialog.getByRole('button', { name: 'Create bootstrap line' }).click();
+  const line = dialog.getByLabel('bootstrap line', { exact: true });
+  await expect(line).toContainText('| sudo sh');
+  const text = (await line.innerText()).trim();
+  expect(text).toMatch(/^curl -fsSL http:\/\/127\.0\.0\.1:\d+\/bootstrap\/\S+ \| sudo sh$/);
+  await expect(dialog.getByText('Waiting for the machine to run the line…')).toBeVisible();
+  // The machine runs the line: its probe registers with the token (it never connects here, so it shows offline).
+  const token = /\/bootstrap\/(\S+) /.exec(text)![1]!;
+  const reg = await page.request.post(`${base()}/api/v1/probes/register`, {
+    data: { token, hello: { proto: 1, version: '0.4.0', hostname: 'nuc', arch: 'amd64', os: 'Debian GNU/Linux 12' } },
+  });
+  expect(reg.status()).toBe(201);
+  await expect(dialog.getByText(name, { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(dialog.getByRole('button', { name: 'Start provisioning' })).toBeDisabled();
+  await check(page, w, info, 'add-node-machine');
+  // Manual: a join token and the Docker command.
+  await dialog.getByRole('radio', { name: 'Manual' }).click();
+  await dialog.getByRole('button', { name: 'Create join token' }).click();
+  const cmd = dialog.getByLabel('join command', { exact: true });
+  await expect(cmd).toContainText('docker compose -p vibem-node --profile node up -d --build');
+  await expect(cmd).toContainText('VIBEM_JOIN_TOKEN=');
+  await check(page, w, info, 'add-node-manual');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await expect(dialog).toHaveCount(0);
+  expect(w.problems).toEqual([]);
+});
+
 test('screen provisioning: after the join — smoke test, node recipe, probe removed (task 511)', async ({
   page,
 }, info) => {
