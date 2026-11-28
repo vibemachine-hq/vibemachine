@@ -571,12 +571,16 @@ export class AccountLocks {
       .then(async () => {
         for (;;) {
           if (opts.signal?.aborted) throw new Error(`waiting for account ${accountId} aborted`);
-          if (await this.tryAcquire(accountId, holder)) return;
+          if (await this.tryAcquire(accountId, holder)) {
+            if (!opts.signal?.aborted) return;
+            await this.release(accountId, holder); // aborted while taking it: give it back
+            throw new Error(`waiting for account ${accountId} aborted`);
+          }
           if (Date.now() >= deadline) {
             const cur = await this.holder(accountId);
             throw new AccountBusyError(accountId, cur?.holder);
           }
-          await new Promise((r) => setTimeout(r, this.opts.pollMs ?? 500));
+          await abortableSleep(this.opts.pollMs ?? 500, opts.signal);
         }
       });
     this.waiters.set(accountId, mine);
@@ -618,6 +622,19 @@ export class AccountLocks {
       return (err as NodeJS.ErrnoException).code === 'EPERM';
     }
   }
+}
+
+/** Sleeps `ms`, ending early when `signal` aborts (the caller checks the signal next). */
+function abortableSleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
 }
 
 export class AccountBusyError extends Error {

@@ -229,6 +229,20 @@ describe('AccountLocks: one session per account', () => {
     expect(await locks.tryAcquire('ACC2', 'run-C')).toBe(true);
   });
 
+  it('an abort ends the wait at once and never leaves the lock taken (task 471)', async () => {
+    const locks = new AccountLocks(data.path('locks'), { pollMs: 10_000 });
+    const a = await locks.acquire('ACC1', 'run-A');
+    const ctl = new AbortController();
+    const waiting = locks.acquire('ACC1', 'run-B', { timeoutMs: 60_000, signal: ctl.signal });
+    await new Promise((r) => setTimeout(r, 20));
+    const t0 = Date.now();
+    ctl.abort();
+    await expect(waiting).rejects.toThrow(/aborted/);
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    await a.release();
+    expect(await locks.holder('ACC1')).toBeUndefined();
+  });
+
   it('takes over a lock whose node process is gone (node restart)', async () => {
     const dead = new AccountLocks(data.path('locks'), { pid: 999_999, isAlive: () => true });
     expect(await dead.tryAcquire('ACC1', 'run-old')).toBe(true);

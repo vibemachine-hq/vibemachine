@@ -217,6 +217,8 @@ export class RunExecutor {
   private readonly scripts = new Set<string>();
   /** Executions in progress (`execute` promises), for {@link drain}. */
   private readonly executing = new Set<Promise<void>>();
+  /** Aborted by `drain` (node stop): runs still waiting for an account lease give up instead of taking it later. */
+  private readonly closing = new AbortController();
   private readonly now: () => number;
 
   constructor(private readonly opts: RunExecutorOptions) {
@@ -435,9 +437,11 @@ export class RunExecutor {
   /**
    * Waits (at most `timeoutMs`) until every run execution in progress has finished its bookkeeping — exit report,
    * account lock release, session dir writes — so a node stop leaves its data dir quiet (task 447). Sessions that keep
-   * running (a container outlives the node process) are not stopped; the wait just ends at the timeout.
+   * running (a container outlives the node process) are not stopped; the wait just ends at the timeout. Runs that
+   * still wait for their account lease are abandoned, so none takes a lock after the node stopped (task 471).
    */
   async drain(timeoutMs = 5000): Promise<void> {
+    this.closing.abort();
     if (this.executing.size === 0) return;
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([
@@ -708,7 +712,7 @@ export class RunExecutor {
         const key = await this.accountKey(run.account);
         lease = await this.opts.locks.acquire(key, run.id, {
           timeoutMs: this.opts.accountWaitMs ?? 60_000,
-          signal: entry.abort.signal,
+          signal: AbortSignal.any([entry.abort.signal, this.closing.signal]),
         });
       }
       // MCP servers installed on nodes (task 257): their pinned versions go on the session PATH like pins.
@@ -912,7 +916,7 @@ export class RunExecutor {
       if (entry.handle && !exited) {
         await entry.handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
       }
-      lease?.release();
+      await lease?.release().catch(() => undefined);
       browser?.release();
       // An idle interactive session keeps its session dir: the resume continues in the same worktree (task 359).
       // Released also after a checkout that failed half-way (session dir, SSH key dir; task 403).

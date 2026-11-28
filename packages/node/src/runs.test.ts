@@ -511,6 +511,21 @@ describe('RunExecutor', () => {
     expect(reports.map((r) => r.type)).toEqual(['run.exit']);
   });
 
+  it('a node stop (drain) abandons a run waiting for its account lease, so no lock is taken afterwards (task 471)', async () => {
+    const held = await locks.acquire('codex-pi', 'other-run');
+    await executor.start(run({ account: { id: 'codex-pi', node_login: true } }));
+    await new Promise((r) => setTimeout(r, 30));
+    const t0 = Date.now();
+    const draining = executor.drain(5_000);
+    await held.release(); // the account frees up while the node stops
+    await draining;
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    expect(exitReport()).toMatchObject({ outcome: 'failed', reason: expect.stringMatching(/aborted/) });
+    expect(runtime.started).toHaveLength(0);
+    await new Promise((r) => setTimeout(r, 600)); // past the lock poll interval
+    expect(await locks.holder('codex-pi')).toBeUndefined();
+  });
+
   it('refuses duplicate runs, unknown providers and a missing channel', async () => {
     runtime.script({ hang: true });
     await executor.start(run());
