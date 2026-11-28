@@ -1,17 +1,17 @@
 /**
  * Workbench tab of a project (DESIGN `WbFiles` / `WbBrowser` / `WbTerminal`): `SubTabs` Files · Browser · Terminal.
- * Files is task 168, the browser pane task 166; terminals (task 169) arrive with M5.
+ * Files is task 168, the browser pane task 166, terminals task 483.
  */
 import type { Project } from '@vibem/shared';
 import { NavLink } from 'react-router';
-import { EmptyState } from '../../ui/kit.js';
 import { BrowserPane } from './BrowserPane.js';
 import { FilesPane } from './FilesPane.js';
+import { TerminalPane } from './TerminalPane.js';
 
 export const WORKBENCH_TABS = [
   { path: 'browser', label: 'Browser', task: null, what: '' },
   { path: 'files', label: 'Files', task: null, what: '' },
-  { path: 'terminal', label: 'Terminal', task: 169, what: 'Workspace, run and node terminals.' },
+  { path: 'terminal', label: 'Terminal', task: null, what: '' },
 ] as const;
 
 export function WorkbenchPage({ project, sub }: { project: Project; sub: string | undefined }) {
@@ -37,9 +37,7 @@ export function WorkbenchPage({ project, sub }: { project: Project; sub: string 
       ) : tab.path === 'browser' ? (
         <BrowserPane project={project} />
       ) : (
-        <EmptyState title={tab.label}>
-          {tab.what} <span className="text-tx3">(coming soon)</span>
-        </EmptyState>
+        <TerminalPane project={project} />
       )}
     </div>
   );

@@ -7,9 +7,9 @@
  */
 import type { Job, JobAccepted, NodeInventoryView, Project, ProjectContainers } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileText, MoreHorizontal, RotateCw, Square, Trash2 } from 'lucide-react';
+import { FileText, MoreHorizontal, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
 import { Card, CardHeader, Chip, EmptyState, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
@@ -232,7 +232,7 @@ function ContainerTable({
   const cols = scope.project ? 7 : 6;
   // The Actions column fits the widest row's buttons (32 px squares, 4 px gaps, 24 px cell padding); a compact table
   // shows Logs + a "More actions" menu (stop, restart, remove) so rows stay one line high (tasks 396, 401).
-  const most = Math.max(1, ...data.containers.map((c) => actionCount(c, compact)));
+  const most = Math.max(1, ...data.containers.map((c) => actionCount(c, compact, scope.project !== undefined)));
   const actionsPx = most * 36 - 4 + 24;
   return (
     <Card>
@@ -364,13 +364,24 @@ function MiddleTruncate({ text, className }: { text: string; className: string }
 }
 
 /**
- * Number of row action buttons: logs for every container; stop (running), restart and remove for managed ones — in a
- * compact table those three sit in one "More actions" menu button.
+ * Number of row action buttons: logs for every container; stop (running), restart and remove for managed ones, plus
+ * a terminal for running ones on a project's page (task 483) — in a compact table those sit in one "More actions"
+ * menu button.
  */
-function actionCount(c: CContainer, compact = false): number {
+function actionCount(c: CContainer, compact = false, terminal = false): number {
   if (!c.managed) return 1;
   if (compact) return 2;
-  return c.state === 'running' ? 4 : 3;
+  return c.state === 'running' ? (terminal ? 5 : 4) : 3;
+}
+
+/** Workbench › Terminal with this container (or its run) preselected; null where no terminal applies. */
+function terminalLink(c: CContainer, scope: Scope): string | null {
+  if (!scope.project || !c.managed || c.state !== 'running') return null;
+  const base = `/projects/${encodeURIComponent(scope.project.slug)}/workbench/terminal`;
+  const run = c.kind === 'run' ? c.run_id : null;
+  return run
+    ? `${base}?run=${encodeURIComponent(run)}`
+    : `${base}?container=${encodeURIComponent(c.name)}&node=${encodeURIComponent(c.node_id)}`;
 }
 
 function rowTint(c: CContainer): string {
@@ -485,6 +496,8 @@ function ContainerActions({
   menu?: boolean;
 }) {
   const act = useContainerAction(scope, c);
+  const navigate = useNavigate();
+  const terminal = terminalLink(c, scope);
   const [confirming, setConfirming] = useState<ContainerAct | null>(null);
   const running = c.state === 'running';
   const confirm = confirming ? confirmText(confirming, c, running) : null;
@@ -502,6 +515,9 @@ function ContainerActions({
             label={`More actions for ${c.name}`}
             disabled={act.isPending}
             items={[
+              ...(terminal
+                ? [{ label: 'Terminal', icon: SquareTerminal, onSelect: () => void navigate(terminal) }]
+                : []),
               ...(running ? [{ label: 'Stop', icon: Square, onSelect: () => setConfirming('stop') }] : []),
               { label: restartLabel, icon: RotateCw, onSelect: restart },
               { label: 'Remove', icon: Trash2, danger: true, onSelect: () => setConfirming('remove') },
@@ -509,6 +525,11 @@ function ContainerActions({
           />
         ) : c.managed ? (
           <>
+            {terminal ? (
+              <Button square label={`Terminal in ${c.name}`} title="Terminal" onClick={() => void navigate(terminal)}>
+                <SquareTerminal size={14} aria-hidden="true" />
+              </Button>
+            ) : null}
             {running ? (
               <Button
                 square

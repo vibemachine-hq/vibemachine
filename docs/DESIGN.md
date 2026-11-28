@@ -244,6 +244,11 @@ project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px r
   `root` pill), terminal in the **reconnecting** state (banner keeps the scrollback promise), right card "New
   terminal" (kind workspace/run/node, node, environment docker/host, worktree) with the read-only/takeover and
   audit notes.
+  *Implemented (task 483):* tabs (status dot green = writable, yellow = read-only; ✕ closes), xterm.js on the dark
+  surface (loaded only on this tab), reconnect banner with Retry now (the node replays the scrollback), read-only
+  banner for runs not taken over, search (Ctrl+Shift+F), copy (Ctrl+Shift+C), status bar (container, cols×rows,
+  connection pill); "New terminal" offers live runs and the project's running containers (workspace and node kinds come
+  with tasks 481/482). Run page and container rows link here with the target preselected.
 - **Terminal phone** (`TerminalPhone`): back + title + connection pill, session chips, terminal, `ExtraKeyRow`,
   system keyboard area.
 - **Activity** (`Activity`): live pill; project / actor / time-range selects; type chips (Tasks, Runs, Tests, Inbox,

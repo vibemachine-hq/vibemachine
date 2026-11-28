@@ -6,7 +6,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import type { Project, Run, Task } from '@vibem/shared';
-import { ChevronLeft, Lock, Send } from 'lucide-react';
+import { ChevronLeft, Lock, Send, SquareTerminal } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -85,6 +85,15 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
             </span>
           ) : null}
         </div>
+        {live && run.node_id && run.runtime !== 'host' ? (
+          <Link
+            to={`/projects/${encodeURIComponent(project.slug)}/workbench/terminal?run=${run.id.toLowerCase()}`}
+            className="inline-flex h-8 w-fit items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[12px] text-tx hover:bg-s3 max-md:h-11 md:ml-10"
+          >
+            <SquareTerminal size={14} aria-hidden="true" />
+            Terminal
+          </Link>
+        ) : null}
         <RunMeta run={run} names={names} />
         {run.started_at ? <TimeBar run={run} project={project} /> : null}
         {run.reason ? <p className="pl-10 text-[12px] break-words text-tx2 max-md:pl-0">{run.reason}</p> : null}

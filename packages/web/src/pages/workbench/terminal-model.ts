@@ -1,0 +1,76 @@
+/**
+ * Pure helpers of the Terminal pane (task 483): tab labels, the phone's extra keys, Ctrl combination, reconnect
+ * backoff and the attach socket URL/frames (API.md "Terminals").
+ */
+import type { Terminal } from '@vibem/shared';
+
+/** Label of a terminal tab: what it runs in, plus `read-only` for a run that is not taken over. */
+export function tabLabel(t: Pick<Terminal, 'kind' | 'run_id' | 'container' | 'node_name' | 'writable'>): string {
+  if (t.kind === 'run' && t.run_id) {
+    return `run ${t.run_id.slice(-6).toLowerCase()} · ${t.node_name}${t.writable ? '' : ' · read-only'}`;
+  }
+  return `${shortContainer(t.container)} · ${t.node_name}`;
+}
+
+/** `vibem-env-shop-db` → `env-shop-db`; run containers → `run-<last 6>`. */
+export function shortContainer(name: string): string {
+  const run = /^vibem-run-([0-9a-z]{26})$/.exec(name);
+  if (run) return `run-${run[1]!.slice(-6)}`;
+  return name.replace(/^vibem-/, '');
+}
+
+/** The phone's extra key row (DESIGN `ExtraKeyRow`): label → bytes sent (Ctrl is a toggle, Paste reads the clipboard). */
+export const EXTRA_KEYS: readonly { label: string; aria?: string; send?: string; kind?: 'ctrl' | 'paste' }[][] = [
+  [
+    { label: 'Esc', send: '\x1b' },
+    { label: 'Tab', send: '\t' },
+    { label: 'Ctrl', kind: 'ctrl' },
+    { label: 'Alt', send: '\x1b' },
+    { label: '|', send: '|' },
+    { label: '~', send: '~' },
+    { label: '/', send: '/' },
+  ],
+  [
+    { label: '←', aria: 'Left', send: '\x1b[D' },
+    { label: '↓', aria: 'Down', send: '\x1b[B' },
+    { label: '↑', aria: 'Up', send: '\x1b[A' },
+    { label: '→', aria: 'Right', send: '\x1b[C' },
+    { label: 'PgUp', send: '\x1b[5~' },
+    { label: 'PgDn', send: '\x1b[6~' },
+    { label: 'Paste', kind: 'paste' },
+  ],
+];
+
+/**
+ * Applies a held Ctrl to typed input: a letter (or one of `@[\]^_ ?`) becomes its control code (`c` → `\x03`);
+ * anything else passes unchanged. Returns null when Ctrl does not apply (the toggle stays held).
+ */
+export function withCtrl(data: string): string | null {
+  if (data.length !== 1) return null;
+  const c = data.toUpperCase().charCodeAt(0);
+  if (c === 0x3f) return '\x7f'; // Ctrl+?
+  if (c === 0x20) return '\x00'; // Ctrl+Space
+  if (c >= 0x40 && c <= 0x5f) return String.fromCharCode(c & 0x1f);
+  return null;
+}
+
+/** Delay before reconnect attempt `n` (1-based): 0.5 s, 1 s, 2 s … capped at 10 s. */
+export function reconnectDelay(n: number): number {
+  return Math.min(10_000, 500 * 2 ** Math.max(0, n - 1));
+}
+
+/** WebSocket URL of a terminal's attach path on the current origin. */
+export function attachUrl(path: string, loc: Pick<Location, 'protocol' | 'host'> = window.location): string {
+  return `${loc.protocol === 'https:' ? 'wss' : 'ws'}://${loc.host}${path}`;
+}
+
+export const inputFrame = (d: string) => JSON.stringify({ t: 'i', d });
+export const resizeFrame = (cols: number, rows: number) =>
+  JSON.stringify({ t: 'r', cols: clamp(cols, 10, 500), rows: clamp(rows, 4, 200) });
+
+const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(v)));
+
+/** Close codes that mean "do not reconnect": the terminal ended (1000) or does not exist (4404). */
+export function finalClose(code: number): boolean {
+  return code === 1000 || code === 4404;
+}

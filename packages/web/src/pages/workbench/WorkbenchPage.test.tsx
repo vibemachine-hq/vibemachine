@@ -1,12 +1,13 @@
 // Workbench · Files (task 168): tree, code/markdown/image/svg viewers, diff, live run source.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { FilesDiff, FilesRead, FilesTree, Project, Repo, Run } from '@vibem/shared';
+import type { FilesDiff, FilesRead, FilesTree, Project, Repo, Run, Terminal } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { reposKey } from '../repos/ReposPage.js';
 import { filesKey } from './model.js';
+import { terminalsKey } from './TerminalPane.js';
 
 const P = '01JPROJ0000000000000000001';
 const project = { id: P, slug: 'shop', name: 'Shop', status: 'active', version: 1 } as unknown as Project;
@@ -193,8 +194,53 @@ describe('workbench files (task 168)', () => {
     expect(hit).toContain('aria-label="File content"');
     expect(hit).toContain('aria-current="location"');
   });
+});
 
-  it('other workbench tabs say which task builds them', () => {
-    expect(render('/projects/shop/workbench/terminal')).toContain('(coming soon)');
+describe('workbench terminal (task 483)', () => {
+  const term = (o: Partial<Terminal>): Terminal => ({
+    id: '01JTERM000000000000000000A',
+    kind: 'run',
+    run_id: '01RUN00000000000000000LIVE',
+    project_id: P,
+    container: 'vibem-run-01run00000000000000000live',
+    cols: 120,
+    rows: 32,
+    idle_minutes: 60,
+    started_at: '2026-11-28T08:00:00Z',
+    last_used_at: '2026-11-28T08:00:00Z',
+    clients: 0,
+    node_id: 'N1',
+    node_name: 'pi5-master',
+    writable: false,
+    attach_path: '/api/v1/terminals/01JTERM000000000000000000A/attach',
+    ...o,
+  });
+
+  it('tabs with read-only state, the read-only banner, the status bar and the New terminal card', () => {
+    const html = render('/projects/shop/workbench/terminal', (c) =>
+      c.setQueryData(terminalsKey(P), [
+        term({}),
+        term({
+          id: '01JTERM000000000000000000B',
+          kind: 'container',
+          run_id: null,
+          container: 'vibem-env-shop-db',
+          writable: true,
+        }),
+      ]),
+    );
+    expect(html).toContain('run 00live · pi5-master · read-only');
+    expect(html).toContain('env-shop-db · pi5-master');
+    expect(html).toContain('Read-only — the run is still working');
+    expect(html).toContain('120×32');
+    expect(html).toContain('New terminal');
+    expect(html).toContain('Open terminal');
+    expect(html).toContain('aria-label="Extra keys"');
+  });
+
+  it('empty state without terminals', () => {
+    const html = render('/projects/shop/workbench/terminal', (c) => c.setQueryData(terminalsKey(P), []));
+    expect(html).toContain('No terminal open');
+    expect(html).not.toContain('(coming soon)');
   });
 });
