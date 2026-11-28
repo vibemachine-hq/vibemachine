@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -36,4 +36,15 @@ export async function saveNodeConfig(path: string, cfg: NodeConfig): Promise<voi
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   await writeFile(path, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
   await chmod(path, 0o600);
+}
+
+/**
+ * Fails when the config cannot be written (task 90): checked before the join, because the join uses up the single-use
+ * join token — a node that cannot store its node token afterwards would need a new one.
+ */
+export async function assertConfigWritable(path: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  const probe = `${path}.probe-${process.pid}`;
+  await writeFile(probe, '', { mode: 0o600 });
+  await rm(probe, { force: true });
 }

@@ -5,7 +5,7 @@ import { NodeAgent, pinnedWebSocketFactory, type NodeAgentOptions, type WebSocke
 import type { DockerActionHandler } from './docker/actions.js';
 import { nodeCapabilities, nodeDiskUsage, nodeRunStats } from './capabilities.js';
 import type { DiskReport } from './disk.js';
-import { loadNodeConfig, nodeConfigPath, nodeSpoolDir, saveNodeConfig } from './config.js';
+import { assertConfigWritable, loadNodeConfig, nodeConfigPath, nodeSpoolDir, saveNodeConfig } from './config.js';
 import { TranscriptSpool } from './spool.js';
 import { cliBundleSource, NodeDataDir, nodeDataDirPath } from './data-dir.js';
 import type { TunnelResolver } from './tunnel.js';
@@ -86,6 +86,12 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
           'the node does not trust a certificate on first sight',
       );
       return 2;
+    }
+    try {
+      await assertConfigWritable(configPath);
+    } catch (err) {
+      io.err(`vibem-node: cannot write the node config ${configPath}: ${(err as Error).message}`);
+      return 1;
     }
     try {
       const ca = https ? await pinMasterCa(values.master, caSha256!) : undefined;

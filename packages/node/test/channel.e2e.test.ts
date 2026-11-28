@@ -381,4 +381,25 @@ describe('node join and channel (task 30)', () => {
     expect((await stat(`${dir}/data/accounts`)).mode & 0o777).toBe(0o700); // data dir created (task 210)
     expect(await nodeMain(['run'], { ...io, env: { VIBEM_NODE_CONFIG: `${dir}/missing.json` } })).toBe(1);
   });
+
+  it('a join whose config cannot be written fails first and keeps the join token (task 90)', async () => {
+    const t = await setup();
+    const jt = (await t.call<{ secret: string }>('POST', '/nodes/tokens', {})).body.secret;
+    const err: string[] = [];
+    // The config's directory is a file: nothing can be written there.
+    const { mkdtemp, rm, writeFile } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const dir = await mkdtemp(`${tmpdir()}/vibem-node-`);
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    await writeFile(`${dir}/blocker`, '');
+    const io = {
+      env: { VIBEM_NODE_CONFIG: `${dir}/blocker/node.json` },
+      out: () => {},
+      err: (l: string) => err.push(l),
+    };
+    expect(await nodeMain(['join', '--master', t.url, '--token', jt], io)).toBe(1);
+    expect(err[0]).toMatch(/cannot write the node config/);
+    const ok = await joinMaster({ master: t.url, joinToken: jt, name: 'after-fix', hello: nodeHello() });
+    expect(ok.node.name).toBe('after-fix');
+  });
 });

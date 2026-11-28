@@ -84,6 +84,8 @@ services:
       VIBEM_ROLE: node
       VIBEM_MASTER_URL: ${VIBEM_MASTER_URL:-}
       VIBEM_JOIN_TOKEN: ${VIBEM_JOIN_TOKEN:-}
+      # The master's internal CA fingerprint printed with the join token (https:// master, task 260; docs/INSTALL-NODE.md).
+      VIBEM_JOIN_CA_SHA256: ${VIBEM_JOIN_CA_SHA256:-}
       VIBEM_NODE_NAME: ${VIBEM_NODE_NAME:-}
       # Node data dir at the identical host path (see the master service; task 232).
       VIBEM_NODE_DATA: ${VIBEM_NODE_DATA_DIR:-/var/lib/vibemachine/node}

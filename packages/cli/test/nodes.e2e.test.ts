@@ -25,6 +25,11 @@ describe('vibem node', () => {
     expect(created.code).toBe(0);
     const secret = created.out[1] as string;
     expect(created.out[2]).toMatch(/vibem-node join --master http:\/\/127\.0\.0\.1:\d+ --token/);
+    // Without the master's internal TLS: no fingerprint; the Docker line for a remote node (task 90).
+    expect(created.out[2]).not.toContain('--ca-sha256');
+    expect(created.out[3]).toMatch(
+      /^or with Docker: VIBEM_MASTER_URL=http:\/\/127\.0\.0\.1:\d+ VIBEM_JOIN_TOKEN=<the token above> docker compose -p vibem-node --profile node up -d --build$/,
+    );
     expect((await vibem(['node', 'token', 'create', '--ttl', '5'])).code).toBe(2);
 
     const joined = await joinMaster({ master: m.url, joinToken: secret, name: 'pi-5', hello: nodeHello() });

@@ -238,6 +238,10 @@ export const nodeCommands: Command[] = [
         created.secret,
         `on the node: vibem-node join --master ${master} --token <the token above>` +
           (created.ca_fingerprint ? ` --ca-sha256 ${created.ca_fingerprint}` : ''),
+        // A Docker node from a checkout of the repo (task 90, docs/INSTALL-NODE.md).
+        `or with Docker: VIBEM_MASTER_URL=${master} VIBEM_JOIN_TOKEN=<the token above>` +
+          (created.ca_fingerprint ? ` VIBEM_JOIN_CA_SHA256=${created.ca_fingerprint}` : '') +
+          ' docker compose -p vibem-node --profile node up -d --build',
       ]);
     },
   },

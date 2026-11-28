@@ -19,6 +19,7 @@ case "${VIBEM_ROLE:-master+node}" in
         echo "vibemachine: role 'node' needs VIBEM_MASTER_URL and VIBEM_JOIN_TOKEN for the first start" >&2
         exit 64
       fi
+      # An https:// master is pinned by VIBEM_JOIN_CA_SHA256 (read by the join command, task 260).
       node "$bin" join --master "$VIBEM_MASTER_URL" ${VIBEM_NODE_NAME:+--name "$VIBEM_NODE_NAME"}
     fi
     exec node "$bin" run
