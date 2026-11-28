@@ -30,7 +30,7 @@ export interface ProvisionServiceOptions {
   repos: Pick<Repositories, 'provisionTokens'>;
   /** The master's internal CA (null without node TLS: autonomous provisioning needs it). */
   ca: () => { pem: string; fingerprint: string } | null;
-  /** Where the probe builds live (`vibem-probe-<arch>`, task 504). */
+  /** Where the probe builds live (`vibem-probe-<arch>.gz`, task 504: `packages/node/build-probe.mjs`). */
   probeDir?: string;
   now?: () => number;
 }
@@ -114,10 +114,10 @@ export class ProvisionService {
     return this.opts.ca()?.pem ?? null;
   }
 
-  /** The probe build for an arch, if this master has one (task 504). */
+  /** The gzipped probe build for an arch, if this master has one (task 504). */
   probeFile(arch: string): string | null {
     if (!(PROBE_ARCHES as readonly string[]).includes(arch) || !this.opts.probeDir) return null;
-    const file = join(this.opts.probeDir, `vibem-probe-${arch}`);
+    const file = join(this.opts.probeDir, `vibem-probe-${arch}.gz`);
     return existsSync(file) ? file : null;
   }
 
@@ -181,7 +181,7 @@ case "$(uname -m)" in
   aarch64|arm64) ARCH=arm64 ;;
   *) fail "CPU architecture $(uname -m) is not supported (arm64 and amd64 only)" ;;
 esac
-for tool in curl base64 sha256sum mktemp install; do
+for tool in curl base64 sha256sum mktemp install gzip; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is needed"
 done
 say "$OS_NAME, $ARCH"
@@ -194,8 +194,9 @@ GOT=$(sed '/-----/d' "$TMP/ca.pem" | tr -d '\\r\\n ' | base64 -d 2>/dev/null | s
 [ "$GOT" = "$CA_SHA256" ] || fail "the master's CA does not match this line (expected sha256:$CA_SHA256, got sha256:$GOT); someone may be in between, aborting"
 say "master CA verified (sha256:$CA_SHA256)"
 
-curl -fsS --max-time 600 --cacert "$TMP/ca.pem" "https://$MASTER_HOST/bootstrap/$TOKEN/probe/$ARCH" -o "$TMP/vibem-probe" \\
+curl -fsS --max-time 600 --cacert "$TMP/ca.pem" "https://$MASTER_HOST/bootstrap/$TOKEN/probe/$ARCH" -o "$TMP/vibem-probe.gz" \\
   || fail "cannot download the probe for $ARCH from https://$MASTER_HOST (the address must be in the master's certificate: VIBEM_PUBLIC_HOSTS)"
+gzip -dc "$TMP/vibem-probe.gz" > "$TMP/vibem-probe" || fail 'the probe download is damaged'
 
 install -d -m 0755 "$PREFIX"
 install -m 0755 "$TMP/vibem-probe" "$PREFIX/vibem-probe"

@@ -101,8 +101,8 @@ describe('provisioning tokens (task 420)', () => {
     const p = service();
     expect(p.probeFile('arm64')).toBeNull();
     mkdirSync(join(dir, 'probe'));
-    writeFileSync(join(dir, 'probe', 'vibem-probe-arm64'), 'bin');
-    expect(p.probeFile('arm64')).toBe(join(dir, 'probe', 'vibem-probe-arm64'));
+    writeFileSync(join(dir, 'probe', 'vibem-probe-arm64.gz'), 'bin');
+    expect(p.probeFile('arm64')).toBe(join(dir, 'probe', 'vibem-probe-arm64.gz'));
     expect(p.probeFile('../probe/vibem-probe-arm64')).toBeNull();
     expect(p.probeFile('amd64')).toBeNull();
   });
@@ -119,7 +119,7 @@ describe('bootstrap endpoints on a master with node TLS (task 420)', () => {
     owner = tokens.create({ scope: 'owner' }).secret;
     tls = new NodeTls({ dir: join(dir, 'tls'), local: () => ({ dns: ['localhost'], ips: ['127.0.0.1'] }) });
     mkdirSync(join(dir, 'probe'));
-    writeFileSync(join(dir, 'probe', 'vibem-probe-arm64'), 'probe-bytes');
+    writeFileSync(join(dir, 'probe', 'vibem-probe-arm64.gz'), 'probe-bytes');
     process.env.VIBEM_PROBE_DIR = join(dir, 'probe');
     app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master' }),

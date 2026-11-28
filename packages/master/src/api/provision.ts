@@ -64,7 +64,7 @@ export function registerBootstrapRoutes(app: FastifyInstance, provision: Provisi
         .type('text/plain')
         .send(`this master has no probe build for ${request.params.arch.slice(0, 20)}\n`);
     }
-    return reply.headers(noStore).type('application/octet-stream').send(createReadStream(file));
+    return reply.headers(noStore).type('application/gzip').send(createReadStream(file));
   });
 }
 

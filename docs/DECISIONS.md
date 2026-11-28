@@ -1086,3 +1086,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   its own gated action. So the whole `notifications` subtree joined the security keys (task 306; only
   `controllers.allow_security_changes` opens it). Answer links name their channel and the switch is re-checked when a
   button is pressed. Web push got answer actions for all inbox items (it had none; at most two buttons).
+- 2026-11-28 (tasks 420/503/504): **the provisioning probe is a Node single executable, not a hand-written static
+  binary.** "Single static binary" (SPEC §17.36) became one self-contained file per arch built from the same
+  TypeScript (shared schemas, no second language/toolchain): a Node SEA, ~120 MB raw / ~43 MB gzipped, dynamically
+  linked only to glibc/libstdc++. Provisioning tokens live in their own table (not an API-token scope: they grant no API
+  access). The bootstrap script is fetched over plain HTTP (LAN trust, like copying a join command); the CA check and
+  everything after it are pinned. Commands run only inside a session the master opened on that probe, refused on both
+  sides otherwise.

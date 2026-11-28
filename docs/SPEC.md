@@ -1966,7 +1966,11 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   kernel, CPU/RAM/swap, filesystems, block devices, GPUs + NVIDIA driver, KVM, desktop (display manager), SSH,
   Docker/Podman/Nix, network) and runs commands as root (argv or `sh -c` script, own process group, killed at the
   timeout, output capped at 256 KiB per stream) **only for a session the master opened on it** — refused on both sides
-  otherwise — each audited as `probe.exec`.
+  otherwise — each audited as `probe.exec`. *Build (task 504):* `packages/node/build-probe.mjs` bundles the probe
+  (esbuild, one CommonJS file) into a Node single executable application per architecture, gzipped
+  (`vibem-probe-<arch>.gz`, ~43 MB; the other architecture's Node binary comes from nodejs.org, checksum-verified — the
+  SEA blob has no snapshot, so no emulation); the master image ships both in `/app/probe`. The probe needs only glibc
+  and libstdc++ (present on every full distribution).
 - **Provisioning session**: the master starts an agent session (type `provision`, global-controller scope for that node
   only, root on the machine through the probe) that: (1) inspects OS, arch, CPU/RAM, disks, GPU, KVM, network, existing
   software, free space; (2) presents a **plan** in the UI (each step with why/what changes: container runtime, `vibem`

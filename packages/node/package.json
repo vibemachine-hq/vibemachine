@@ -18,8 +18,8 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@vibem/shared": "workspace:*",
     "@vibem/agent-adapters": "workspace:*",
+    "@vibem/shared": "workspace:*",
     "ws": "^8.23.0"
   },
   "bin": {
@@ -27,6 +27,8 @@
     "vibem-probe": "./dist/probe-bin.js"
   },
   "devDependencies": {
-    "@types/ws": "^8.18.2"
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
+    "postject": "1.0.0-alpha.6"
   }
 }

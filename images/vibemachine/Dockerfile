@@ -34,6 +34,9 @@ RUN --mount=type=cache,id=vibem-pnpm-store,target=/pnpm/store \
  && sh /usr/local/bin/vibem-prune-deploy /out/master \
  && pnpm --filter @vibem/cli --prod deploy --legacy /out/cli \
  && cp -r packages/web/dist /out/web
+# The provisioning probe for both architectures (task 504): one gzipped single executable each, served to new machines
+# at /bootstrap/<token>/probe/<arch>. The other architecture's Node comes from nodejs.org, checksum-verified.
+RUN node packages/node/build-probe.mjs /out/probe --arch arm64,amd64
 
 FROM ${NODE_IMAGE} AS runtime
 LABEL org.opencontainers.image.title="vibemachine" \
@@ -58,6 +61,7 @@ WORKDIR /app
 COPY --from=build --chown=node:node /out/master /app/master
 COPY --from=build --chown=node:node /out/cli /app/cli
 COPY --from=build --chown=node:node /out/web /app/web
+COPY --from=build --chown=node:node /out/probe /app/probe
 COPY --chmod=755 images/vibemachine/entrypoint.sh /usr/local/bin/vibem-entrypoint
 RUN ln -s /app/cli/dist/bundle/vibem.mjs /usr/local/bin/vibem && chmod 755 /app/cli/dist/bundle/vibem.mjs \
  && ln -s /app/cli/dist/bundle/vibem-mcp.mjs /usr/local/bin/vibem-mcp \

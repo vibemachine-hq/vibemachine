@@ -5,9 +5,9 @@
  */
 import { readFile } from 'node:fs/promises';
 import { PROBE_PROTOCOL, VERSION, type ProbeHello } from '@vibem/shared';
-import { pinnedWebSocketFactory } from '../agent.js';
 import { parseOsRelease, probeArch, realProbeHost, type ProbeHost } from './inventory.js';
 import { pinnedRegister, PROBE_EXIT_UNREGISTERED, ProbeClient, runAsProbe } from './client.js';
+import { probeWebSocketFactory } from './ws.js';
 
 export async function probeHello(host: ProbeHost): Promise<ProbeHello> {
   const osr = parseOsRelease((await host.readFile('/etc/os-release')) ?? '');
@@ -44,7 +44,7 @@ export async function probeMain(io: {
     envPath: io.env.VIBEM_PROBE_ENV_FILE?.trim() || '/etc/vibemachine/probe.env',
     hello: () => hello,
     host: realProbeHost,
-    connect: pinnedWebSocketFactory(ca),
+    connect: probeWebSocketFactory(ca),
     register: pinnedRegister(ca),
     run: runAsProbe,
     log: (m) => io.err(`vibem-probe: ${m}`),

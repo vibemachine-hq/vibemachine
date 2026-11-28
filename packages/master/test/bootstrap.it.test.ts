@@ -6,6 +6,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -35,8 +36,8 @@ describe.skipIf(!enabled)('bootstrap line in a Debian container (task 420)', () 
     owner = tokens.create({ scope: 'owner' }).secret;
     mkdirSync(join(dir, 'probe'));
     const fakeProbe = '#!/bin/sh\necho fake probe\n';
-    writeFileSync(join(dir, 'probe', 'vibem-probe-arm64'), fakeProbe);
-    writeFileSync(join(dir, 'probe', 'vibem-probe-amd64'), fakeProbe);
+    writeFileSync(join(dir, 'probe', 'vibem-probe-arm64.gz'), gzipSync(fakeProbe));
+    writeFileSync(join(dir, 'probe', 'vibem-probe-amd64.gz'), gzipSync(fakeProbe));
     process.env.VIBEM_PROBE_DIR = join(dir, 'probe');
     app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master' }),
