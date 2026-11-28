@@ -214,6 +214,9 @@ function parseShow(out: string): Record<string, string> {
 }
 
 /** systemd-quoted env file line (`NAME="value"` with `\`, `"`, `$` and newlines escaped). */
+/** Unit states that are only reached after the main process started (the EnvironmentFile was read). */
+const STARTED_STATES = new Set(['active', 'reloading', 'deactivating', 'failed']);
+
 export function envFileLine(name: string, value: string): string {
   const v = value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$').replace(/\n/g, '\\n');
   return `${name}="${v}"`;
@@ -355,7 +358,10 @@ export class HostRuntime implements Runtime {
       if (envFile) await unlink(envFile).catch(() => undefined);
     };
     // Like a container start: return once the unit runs (its limits are in place and the env file was read, so the
-    // secrets file goes now) or the command already ended.
+    // secrets file goes now) or the command already ended. A transient unit is `loaded` + `inactive` *before* systemd
+    // starts it, so only states after the start count: with `--service-type=exec` the unit turns `active` once the
+    // main process exec'd, i.e. after the EnvironmentFile was read (task 466: deleting it on `inactive` made ~50 % of
+    // host runs fail with "Failed to load environment files").
     let ended = false;
     void closed.then(() => (ended = true));
     const deadline = Date.now() + (this.opts.startTimeoutMs ?? 10_000);
@@ -363,7 +369,7 @@ export class HostRuntime implements Runtime {
       const s = parseShow(
         (await this.systemctl('show', `${unit}.service`, '-p', 'ActiveState', '-p', 'LoadState')).stdout,
       );
-      if (s.LoadState === 'loaded' && s.ActiveState !== 'activating' && s.ActiveState !== '') {
+      if (s.LoadState === 'loaded' && STARTED_STATES.has(s.ActiveState ?? '')) {
         await dropSecrets();
         break;
       }

@@ -187,6 +187,36 @@ describe('HostRuntime', () => {
     expect(fake.calls).toContainEqual(['systemctl', 'reset-failed', `${h.id}.service`]);
   });
 
+  it('the secrets file outlives a loaded-but-inactive unit and goes once the unit is active (task 466)', async () => {
+    // A transient unit is `loaded` + `inactive` before systemd starts it; deleting the file then made the start fail.
+    const states = ['inactive', 'inactive', 'inactive', 'active'];
+    let shows = 0;
+    const fake = fakeSystemd(() => ({
+      LoadState: 'loaded',
+      ActiveState: states[Math.min(shows++, states.length - 1)]!,
+    }));
+    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands, startTimeoutMs: 5_000 });
+    let envFile = '';
+    const seenWhileInactive: boolean[] = [];
+    const origRun = fake.commands.run.bind(fake.commands);
+    fake.commands.run = async (argv) => {
+      if (argv[1] === 'show' && envFile && shows < 3) seenWhileInactive.push(existsSync(envFile));
+      if (!envFile) {
+        const a = fake.spawned[0]?.find((x) => x.startsWith('EnvironmentFile='));
+        if (a) envFile = a.slice('EnvironmentFile='.length);
+      }
+      return origRun(argv);
+    };
+    const h = await rt.start({ ...base, argv: ['sh', '-c', 'sleep 0.5'], secretEnv: { TOKEN: 's3cret' } });
+    expect(envFile).not.toBe('');
+    expect(seenWhileInactive.length).toBeGreaterThan(0);
+    expect(seenWhileInactive.every(Boolean)).toBe(true);
+    expect(shows).toBeGreaterThanOrEqual(4);
+    expect(existsSync(envFile)).toBe(false);
+    await collect(h);
+    await h.wait();
+  });
+
   it('a failed unit reports its exit status, signal and OOM result', async () => {
     const fake = fakeSystemd(() => ({
       LoadState: 'loaded',

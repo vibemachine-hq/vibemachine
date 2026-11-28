@@ -5,8 +5,8 @@
 // VIBEM_HOST_RUNTIME=sudo (development mode: the unit runs as the node's own user).
 // The mock `codex` (tool version `mock` in the node data dir) edits a file and commits; the node pushes
 // `vibem/run-<id>`; the run record says runtime host; no vibem-run-* unit is left behind.
-// Known flake until task 466 is fixed: about half of the runs fail ('exit code 1', journal: 'Failed to load environment
-// files') because the secrets env file is deleted before systemd starts the unit.
+// Regression for task 466: the secrets env file used to be deleted before systemd started the unit, so about half of
+// the runs failed ('exit code 1', journal: 'Failed to load environment files').
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync } from 'node:fs';
 import { mkdir, mkdtemp, symlink } from 'node:fs/promises';
