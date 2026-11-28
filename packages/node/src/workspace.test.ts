@@ -237,6 +237,11 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     expect(commits).toEqual([{ sha: git(a.dir, 'rev-parse', 'HEAD'), message: 'A work' }]);
     expect(await wm.commits('p', 'B', repos[0]!, 'vibem/chat-B', b.repos[0]!.base)).toEqual([]);
     await expect(wm.commits('p', 'A', repos[0]!, 'vibem/run-A', 'HEAD~1; rm -rf /')).rejects.toThrow(/invalid base/);
+    // Changed paths since the base (task 475: out-of-lane warnings).
+    const changed = git(a.dir, 'diff', '--name-only', 'HEAD~1', 'HEAD').split('\n').filter(Boolean);
+    expect(await wm.changedPaths('p', 'A', repos[0]!, 'vibem/run-A', a.repos[0]!.base)).toEqual(changed);
+    expect(changed.length).toBeGreaterThan(0);
+    await expect(wm.changedPaths('p', 'A', repos[0]!, 'vibem/run-A', 'nope')).rejects.toThrow(/invalid base/);
 
     await wm.release('p', 'A', repos, { branch: 'vibem/run-A' });
     await expect(stat(join(tmp, 'nodes', 'p', 'sessions', 'A'))).rejects.toThrow();

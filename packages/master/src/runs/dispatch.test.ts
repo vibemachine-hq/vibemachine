@@ -314,6 +314,35 @@ describe('NodeRunDispatcher', () => {
       commits: [{ repo: 'workspace', sha: 'abc', message: 'feat' }],
     });
     expect(merged.map((r) => [r.id, r.status])).toEqual([[run.id, 'succeeded']]);
+    expect(mdb.repos.events.list({ type: 'run.lane_warning' })).toHaveLength(0);
+
+    // A lane run that changed paths outside its lane gets a warning (task 475); inside paths do not count.
+    const lane = mdb.repos.lanes.create({
+      project_id: project.id,
+      name: 'Web',
+      task_ids: [],
+      filter: null,
+      owned_paths: ['web/**'],
+      justification: 'disjoint',
+      created_by: 'owner',
+    });
+    const laneRun = mkRun({ status: 'running' } as never);
+    mdb.repos.runs.update(laneRun.id, { lane_id: lane.id });
+    d.onExit(nodeId, {
+      ...exit,
+      run_id: laneRun.id,
+      outcome: 'succeeded',
+      reason: 'done',
+      branches: { workspace: `vibem/run-${laneRun.id}` },
+      commits: [{ repo: 'workspace', sha: 'def', message: 'feat' }],
+      changed_paths: { workspace: ['web/a.ts', 'docs/SPEC.md', 'package.json'] },
+    });
+    const [warning] = mdb.repos.events.list({ type: 'run.lane_warning' });
+    expect(warning).toMatchObject({
+      run_id: laneRun.id,
+      summary: 'run changed 2 paths outside lane A: workspace:docs/SPEC.md, workspace:package.json',
+      data: { lane: 'A', outside: ['workspace:docs/SPEC.md', 'workspace:package.json'] },
+    });
 
     // A merge run follows the project's merge rules (agent-editable prompt).
     mdb.repos.prompts.put({

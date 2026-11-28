@@ -624,6 +624,24 @@ export class WorkspaceManager {
       });
   }
 
+  /**
+   * Paths the run branch changes since `base` (at most 2000), read from the mirror after {@link commits} imported the
+   * branch (task 475: out-of-lane warnings). A branch the run deleted yields none.
+   */
+  async changedPaths(
+    slug: string,
+    sessionId: string,
+    repo: WorkspaceRepo,
+    branch: string,
+    base: string,
+  ): Promise<string[]> {
+    if (repo.role === 'reference') return [];
+    if (!/^[0-9a-f]{40,64}$/.test(base)) throw new GitError(`invalid base commit ${base.slice(0, 80)}`);
+    const mirror = await this.importBranch(slug, sessionId, repo, branch);
+    const out = await this.run(['-C', mirror, 'diff', '--name-only', '--no-renames', base, `refs/heads/${branch}`]);
+    return out.split('\n').filter(Boolean).slice(0, 2000);
+  }
+
   /** Imports the session branch from the (untrusted) session repo into the node-owned mirror; returns the mirror. */
   private async importBranch(slug: string, sessionId: string, repo: WorkspaceRepo, branch: string): Promise<string> {
     assertSafeName(slug, 'project slug');

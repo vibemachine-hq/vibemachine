@@ -255,6 +255,13 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('run.refreshed', loose({ reason: z.string(), context_tokens: z.number().int() })))
   .define(v1('run.merged', RepoMerge))
   .define(v1('run.merge_conflict', RepoMerge))
+  // A lane run changed paths outside its lane (SPEC §17.35, task 475).
+  .define(
+    v1(
+      'run.lane_warning',
+      loose({ lane_id: Ulid, lane: z.string(), owned_paths: z.array(z.string()), outside: z.array(z.string()) }),
+    ),
+  )
   .define(v1('run.merge_failed', RepoMerge))
   .define(v1('account.created', loose({ account: Account })))
   .define(v1('account.updated', loose({ account: Account, fields: z.array(z.string()) })))

@@ -771,6 +771,8 @@ export const NodeRunExitMessage = z.object({
     .array(z.object({ repo: z.string().max(200), sha: z.string().max(64), message: z.string().max(1000) }))
     .max(2000)
     .optional(),
+  /** Paths the run branch changes since the session base, per pushed repo (≤ 2000 each; lane warnings, task 475). */
+  changed_paths: z.record(z.string().max(200), z.array(z.string().max(1000)).max(2000)).optional(),
   /** Post-run git problems (push refused, …); the outcome is still the agent's. */
   git_errors: z.array(z.string().max(2000)).max(50).optional(),
   /** The provider CLI could not be installed on first use (task 259): the master raises an inbox item. */

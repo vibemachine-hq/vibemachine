@@ -1872,6 +1872,16 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   `*.md` overlaps everything). The justification (≥ 10 characters) becomes a `decision` memory entry tagged `lane`.
   Keys `A`, `B`, … are never reused in a project; closing a lane returns its open tasks to the main stream.
   `parallel.*` stays owner-only even with `controllers.allow_security_changes` on. Workshops have no lanes.
+- Scheduler as built (task 475): runs carry `lane_id` (null = main stream). A project with open lanes gets, per pass,
+  a dev run for every unpaused lane without an active run that has a dev task, then one for the main stream (tasks
+  of no open lane), together at most `parallel.max_lanes` dev runs; a lane run's `vibem next` only offers its lane's
+  tasks, a main-stream run skips the lanes' tasks. A merge run takes the main stream (lanes go on beside it). A due
+  test session starts only once no other run of the project is active, and nothing starts beside it. Manual starts
+  may name a lane (`POST /projects/:id/runs {lane}`, dev only); a task of an open lane implies it. A lane's `node` is
+  the run's default node, its `model` applies like a task `model_override` (which still wins). A merge conflict
+  pauses the run's lane and every open lane owning a conflicting file (`lane.paused`) until the merge task is done or
+  cancelled (`lane.resumed`). The node reports the paths each pushed repo changed (`run.exit.changed_paths`); paths
+  outside the lane's globs become a `run.lane_warning` event and a warning line in the run's summary.
 
 ### 17.36 Adding nodes: manual or autonomous via a bootstrap line (owner 2026-11-27)
 "Add node" offers two ways:

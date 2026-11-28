@@ -57,6 +57,15 @@ export class RunSummaries {
     }
   }
 
+  /** The out-of-lane warning of a lane run (its `run.lane_warning` event), as a summary line. */
+  private laneWarning(run: Run): string | null {
+    if (!run.lane_id) return null;
+    const event = this.opts.repos.events
+      .list({ project_id: run.project_id, type: 'run.lane_warning', run_id: run.id, limit: 1 })
+      .at(0);
+    return event ? `**Warning:** ${event.summary}.` : null;
+  }
+
   /** The run's current summary, if any. */
   find(run: Run): Memory | undefined {
     return this.opts.repos.memory
@@ -73,7 +82,15 @@ export class RunSummaries {
     if (!run.started_at) return { summary: null, handoffs: [] };
     const output = this.lastOutput(run.id);
     const handoffs = this.enforceHandoffs(run, output);
-    if (this.find(run)) return { summary: null, handoffs };
+    const laneWarning = this.laneWarning(run);
+    const own = this.find(run);
+    if (own) {
+      // The run's own summary gets the out-of-lane warning appended (SPEC §17.35, task 475).
+      if (laneWarning && !own.body.includes(laneWarning)) {
+        this.opts.repos.memory.update(own.id, { body: `${own.body}\n\n${laneWarning}` });
+      }
+      return { summary: null, handoffs };
+    }
     if (run.mode === 'chat' && this.opts.repos.projects.get(run.project_id)?.kind === 'workshop') {
       return { summary: this.workshopChat(run), handoffs };
     }
@@ -86,6 +103,7 @@ export class RunSummaries {
       `Commits: ${(run.commits ?? []).length}${repos.length ? ` (${repos.join(', ')})` : ''}.`,
       ...(keys.length ? [`Tasks: ${keys.join(', ')}.`] : []),
       ...(handoffs.length ? [`Handoffs written by VibeMachine: ${handoffs.join(', ')}.`] : []),
+      ...(laneWarning ? ['', laneWarning] : []),
       '',
       output ? `Last output of the agent:\n\n${output}` : 'The agent left no output.',
     ].join('\n');

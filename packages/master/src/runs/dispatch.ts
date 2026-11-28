@@ -1,5 +1,6 @@
 import {
   INTERACTIVE_IDLE_MINUTES,
+  pathInGlobs,
   MCP_COMMAND_TOOLS,
   resolveConfig,
   type ConfigOverrides,
@@ -35,7 +36,7 @@ import type { ProjectGit } from '../git/providers.js';
 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
-    Partial<Pick<Repositories, 'inbox' | 'nodes' | 'mcpCatalog' | 'prompts' | 'memory'>>;
+    Partial<Pick<Repositories, 'inbox' | 'nodes' | 'mcpCatalog' | 'prompts' | 'memory' | 'lanes'>>;
   /**
    * The task a run works on, like `vibem next` with the run's id (its own task first; TaskService.next), with the
    * answered inbox items linked to it (task 46). Without it only the run's own first task goes into the prompt.
@@ -246,6 +247,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       });
     }
     const why = msg.git_errors?.length ? `${reason || msg.outcome}; git: ${msg.git_errors.join('; ')}` : reason;
+    if (run.lane_id && msg.changed_paths) this.laneWarning(run, msg.changed_paths);
     this.opts.tokens.revokeRunTokens(run.id);
     this.endGit(run.id);
     // An interactive session let go after its idle time (task 360): resumable, not ended (no merge yet).
@@ -258,6 +260,28 @@ export class NodeRunDispatcher implements RunDispatcher {
     // Merge what the node pushed into merge_to (task 52); conflicts become merge tasks.
     if (msg.branches && Object.keys(msg.branches).length > 0) this.mergeEnded(ended);
     if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
+  }
+
+  /**
+   * A lane run that changed paths outside its lane's owned globs (SPEC §17.35, task 475): a `run.lane_warning` event;
+   * the run's summary gets the warning (RunSummaries). Lanes that closed meanwhile are not checked.
+   */
+  private laneWarning(run: Run, changed: Readonly<Record<string, readonly string[]>>): void {
+    const lane = run.lane_id ? this.opts.repos.lanes?.get(run.lane_id) : undefined;
+    if (!lane) return;
+    const outside = Object.entries(changed).flatMap(([repo, paths]) =>
+      paths.filter((p) => !pathInGlobs(p, lane.owned_paths)).map((p) => `${repo}:${p}`),
+    );
+    if (outside.length === 0) return;
+    const shown = outside.slice(0, 10).join(', ') + (outside.length > 10 ? `, … ${outside.length - 10} more` : '');
+    this.opts.events?.publish({
+      type: 'run.lane_warning',
+      actor: 'system',
+      project_id: run.project_id,
+      run_id: run.id,
+      summary: `run changed ${outside.length} path${outside.length === 1 ? '' : 's'} outside lane ${lane.key}: ${shown}`,
+      data: { lane_id: lane.id, lane: lane.key, owned_paths: lane.owned_paths, outside: outside.slice(0, 200) },
+    });
   }
 
   /**

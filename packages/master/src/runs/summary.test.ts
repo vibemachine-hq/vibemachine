@@ -216,3 +216,34 @@ describe('runs record the tasks they take (task 301)', () => {
     expect(tasks.next(projectId, 'merge', { runId: run.id }).task).toBeNull();
   });
 });
+
+describe('lane warnings in summaries (task 475)', () => {
+  it('a lane run that changed paths outside its lane: the generated and the run’s own summary carry the warning', () => {
+    const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+    const warn = (run: Run) =>
+      events.publish({
+        type: 'run.lane_warning',
+        actor: 'system',
+        project_id: projectId,
+        run_id: run.id,
+        summary: 'run changed 1 path outside lane A: workspace:docs/x.md',
+        data: { lane_id: run.lane_id, lane: 'A', owned_paths: ['web/**'], outside: ['workspace:docs/x.md'] },
+      });
+    const laneId = '01LANE0000000000000000000A';
+    const generated = mkRun({ started_at: at, status: 'succeeded', lane_id: laneId });
+    warn(generated);
+    expect(summaries.afterRun(generated).summary?.body).toContain(
+      '**Warning:** run changed 1 path outside lane A: workspace:docs/x.md.',
+    );
+    const own = mkRun({ started_at: at, status: 'succeeded', lane_id: laneId });
+    summaries.write(own, 'My summary', as(own));
+    warn(own);
+    summaries.afterRun(own);
+    summaries.afterRun(own); // appended once
+    expect(summaries.find(own)?.body).toBe(
+      'My summary\n\n**Warning:** run changed 1 path outside lane A: workspace:docs/x.md.',
+    );
+    // Main-stream runs are never checked.
+    expect(summaries.afterRun(mkRun({ started_at: at, status: 'succeeded' })).summary?.body).not.toContain('Warning');
+  });
+});

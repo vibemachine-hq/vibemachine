@@ -239,7 +239,10 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 
 - Opening needs `parallel.max_lanes` > 1 (owner-only config). 409 with `details.reason`: `lanes_disabled`,
   `lane_limit`, `lane_overlap` (`details.tasks` or `details.paths`), `lane_dependency`, `lane_closed`, `workshop`.
-- Events: `lane.opened`, `lane.updated`, `lane.closed` (`auto: true` when its task set finished); the justification is
+- Runs: `POST /projects/:id/runs {lane}` starts a dev run in an open lane (409 `lane_closed` / `lane_mode`); runs
+  carry `lane_id` (`filter[lane_id]` on `GET /runs`).
+- Events: `lane.opened`, `lane.updated`, `lane.closed` (`auto: true` when its task set finished), `lane.paused` /
+  `lane.resumed` (merge conflicts), `run.lane_warning` (a lane run changed paths outside its lane); the justification is
   stored as a `decision` memory entry (`memory.created`). MCP: tool group `lanes` (in the project controller's default
   allowlist).
 

@@ -112,6 +112,14 @@ export interface RunExecutorOptions {
       branch: string,
       base: string,
     ): Promise<{ sha: string; message: string }[]>;
+    /** Paths the run branch changes since `base` (task 475); optional. */
+    changedPaths?(
+      slug: string,
+      sessionId: string,
+      repo: WorkspaceRepo,
+      branch: string,
+      base: string,
+    ): Promise<string[]>;
     push?(
       slug: string,
       sessionId: string,
@@ -625,7 +633,7 @@ export class RunExecutor {
     let credentials: GitCredentials | undefined;
     let remoteCreds: Record<string, GitCredentials> | undefined;
     let ssh: SshCredentials | undefined;
-    let git: Pick<NodeRunExitMessage, 'branches' | 'commits' | 'git_errors'> = {};
+    let git: Pick<NodeRunExitMessage, 'branches' | 'commits' | 'git_errors' | 'changed_paths'> = {};
     let exit: Omit<NodeRunExitMessage, 'type' | 'run_id' | 'at'> = {
       outcome: 'failed',
       reason: 'the session did not start',
@@ -979,10 +987,11 @@ export class RunExecutor {
     credentials: GitCredentials | undefined,
     remoteCreds: Readonly<Record<string, GitCredentials>> = {},
     ssh?: SshCredentials,
-  ): Promise<Pick<NodeRunExitMessage, 'branches' | 'commits' | 'git_errors'>> {
-    const { commits: list, push } = this.opts.workspace;
+  ): Promise<Pick<NodeRunExitMessage, 'branches' | 'commits' | 'git_errors' | 'changed_paths'>> {
+    const { commits: list, push, changedPaths } = this.opts.workspace;
     if (!ws || !list) return {};
     const branches: Record<string, string> = {};
+    const changed: Record<string, string[]> = {};
     const commits: NonNullable<NodeRunExitMessage['commits']> = [];
     const errors: string[] = [];
     for (const prepared of ws.repos) {
@@ -998,6 +1007,21 @@ export class RunExecutor {
           prepared.base,
         );
         for (const c of found) commits.push({ repo: repo.name, sha: c.sha, message: c.message.slice(0, 1000) });
+        if (found.length > 0 && changedPaths) {
+          try {
+            const paths = await changedPaths.call(
+              this.opts.workspace,
+              run.project_slug,
+              run.id,
+              repo,
+              prepared.branch,
+              prepared.base,
+            );
+            changed[repo.name] = paths.map((p) => p.slice(0, 1000));
+          } catch (err) {
+            this.opts.log?.(`run ${run.id}: listing changed paths of ${repo.name} failed: ${(err as Error).message}`);
+          }
+        }
         if (found.length === 0 || !push) continue;
         await push.call(
           this.opts.workspace,
@@ -1013,7 +1037,12 @@ export class RunExecutor {
         errors.push(`${repo.name}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 2000));
       }
     }
-    return { branches, commits, ...(errors.length ? { git_errors: errors } : {}) };
+    return {
+      branches,
+      commits,
+      ...(Object.keys(changed).length ? { changed_paths: changed } : {}),
+      ...(errors.length ? { git_errors: errors } : {}),
+    };
   }
 }
 
