@@ -190,6 +190,8 @@ export class TerminalManager {
     const shell = await this.opts
       .shells({ id: spec.id, ...spec.workspace, ...(spec.network ? { network: spec.network } : {}) })
       .catch((err: Error) => {
+        // The account is held by a run or another terminal (task 496): a conflict, not a failure.
+        if (/is in use by another session/.test(err.message)) throw new TerminalError('conflict', err.message);
         throw new TerminalError('failed', `the workspace could not be prepared: ${err.message}`);
       });
     return this.openShell(spec, shell);
@@ -345,6 +347,7 @@ export class TerminalManager {
         idle_minutes: spec.idle_minutes,
         started_at: new Date(now).toISOString(),
         branch: spec.workspace?.branch ?? null,
+        ...(spec.workspace?.account ? { account: spec.workspace.account.name ?? spec.workspace.account.id } : {}),
       },
       pty,
       scrollback: [],

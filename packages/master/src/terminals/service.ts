@@ -40,7 +40,10 @@ export interface TerminalGit {
 }
 
 export interface TerminalServiceDeps {
-  repos: Pick<Repositories, 'nodes' | 'runs' | 'projects' | 'repos'> & Partial<Pick<Repositories, 'config'>>;
+  repos: Pick<Repositories, 'nodes' | 'runs' | 'projects' | 'repos'> &
+    Partial<Pick<Repositories, 'config' | 'accounts'>>;
+  /** Auth env of a vault-backed account for a project (task 496; AccountService.sessionEnv). */
+  accountEnv?: (accountId: string, projectId: string) => Record<string, string>;
   nodes: Pick<NodeService, 'terminal' | 'connectedNodes' | 'protocolOf' | 'tunnel'>;
   events?: Pick<EventBus, 'publish'>;
   git?: TerminalGit;
@@ -206,6 +209,17 @@ export class TerminalService {
       }
       node = ready[0];
     }
+    // The terminal's provider account (task 496): node logins are locked and mounted by the node, vault-backed ones
+    // reach the shell through the session env below.
+    let account: { id: string; name: string; provider: 'claude' | 'codex'; node_login: boolean } | undefined;
+    if (req.account) {
+      const found = this.deps.repos.accounts?.get(req.account) ?? this.deps.repos.accounts?.getByName(req.account);
+      if (!found) throw HttpError.notFound(`account ${req.account} not found`);
+      if (found.allowed_projects.length > 0 && !found.allowed_projects.includes(project.id)) {
+        throw new HttpError(403, 'forbidden', `account ${found.name} is not allowed for project ${project.slug}`);
+      }
+      account = { id: found.id, name: found.name, provider: found.provider, node_login: found.secret === null };
+    }
     const repos = this.deps.repos.repos.list(project.id).map(runStartRepo);
     const id = this.deps.newId();
     const tokenName = terminalToken(id);
@@ -218,6 +232,9 @@ export class TerminalService {
         terminal_id: id,
         error: err instanceof Error ? err.message : String(err),
       });
+    }
+    if (account && !account.node_login) {
+      env = { ...env, ...this.deps.accountEnv?.(account.id, project.id) };
     }
     const session: WorkspaceSession = {
       id,
@@ -243,6 +260,7 @@ export class TerminalService {
         branch: `vibem/term-${id.toLowerCase()}`,
         repos,
         memory_mb: req.memory_mb ?? WORKSPACE_TERMINAL_MEMORY_MB,
+        ...(account ? { account } : {}),
       },
       network: this.network(project.id),
     };

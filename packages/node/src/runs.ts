@@ -433,8 +433,11 @@ export class RunExecutor {
     this.scripts.add(spec.id);
     let ws: PreparedWorkspace | undefined;
     let handle: RuntimeHandle | undefined;
+    let lease: AccountLease | undefined;
     const release = async () => {
       if (handle) await handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+      // The account is free again once nothing in the container can use it (task 496).
+      await lease?.release().catch(() => undefined);
       this.scripts.delete(spec.id);
       await this.opts.workspace
         .release?.(spec.project_slug, spec.id, spec.repos)
@@ -455,8 +458,20 @@ export class RunExecutor {
         ...(ssh ? { ssh } : {}),
       });
       const plan = this.terminalNetwork(spec.id, spec.project_id, spec.network);
-      // The run environment (task 494): data-dir tools, Nix profiles, the vibem CLI, the project cache — no account.
-      const session = await this.terminalSession(spec.project_id);
+      // A node-login account (task 496): locked for the terminal like for a run (one session at a time, SPEC §17.30).
+      if (spec.account?.node_login) {
+        const key = await this.accountKey(spec.account);
+        lease = await this.opts.locks
+          .acquire(key, spec.id, { timeoutMs: 2000, signal: this.closing.signal })
+          .catch(() => {
+            throw new Error(`account ${spec.account!.name ?? spec.account!.id} is in use by another session`);
+          });
+      }
+      // The run environment (task 494): data-dir tools, Nix profiles, the vibem CLI, the project cache.
+      const session = await this.terminalSession(
+        spec.project_id,
+        lease && spec.account ? { lease, provider: spec.account.provider } : undefined,
+      );
       handle = await this.opts.runtime.start({
         runId: spec.id,
         image: this.opts.image,
@@ -588,11 +603,17 @@ export class RunExecutor {
    */
   private async terminalSession(
     projectId: string,
+    account?: { lease: AccountLease; provider: RunStart['provider'] },
   ): Promise<{ env: Record<string, string>; mounts: PreparedWorkspace['mounts'] }> {
     try {
-      const session = await this.opts.dataDir.sessionData({ projectId });
+      const session = await this.opts.dataDir.sessionData({
+        projectId,
+        ...(account ? { account: account.lease, provider: account.provider } : {}),
+      });
       return { env: session.env, mounts: session.mounts };
     } catch (err) {
+      // An account that cannot be mounted is an error; without one the image's PATH will do.
+      if (account) throw err;
       this.opts.log?.(`terminal session data unavailable: ${(err as Error).message}`);
       return { env: {}, mounts: [] };
     }
@@ -1326,6 +1347,8 @@ export interface WorkspaceShellSpec {
   memory_mb: number;
   /** The project's network policy (task 491); absent: the project network (`full`). */
   network?: TerminalNetwork;
+  /** A node-login account to lock and mount (task 496). */
+  account?: { id: string; name?: string | undefined; provider: RunStart['provider']; node_login: boolean };
 }
 
 /** Network of a terminal's container (task 491): the project's policy like its runs. */

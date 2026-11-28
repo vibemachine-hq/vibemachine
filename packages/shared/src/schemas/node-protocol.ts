@@ -514,6 +514,18 @@ export const NodeTerminalOpenMessage = z.object({
         branch: z.string().min(1).max(255),
         repos: z.array(RunStartRepo).max(50),
         memory_mb: z.int().min(128).max(16_384),
+        /**
+         * The terminal's provider account (task 496): a node login (`node_login`) is locked and mounted while the
+         * terminal is open; a vault-backed one reaches the shell through `secrets.request`.
+         */
+        account: z
+          .object({
+            id: z.string().min(1).max(64),
+            name: z.string().min(1).max(64).optional(),
+            provider: z.enum(['claude', 'codex']),
+            node_login: z.boolean(),
+          })
+          .optional(),
       })
       .optional(),
     /**

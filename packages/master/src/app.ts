@@ -1654,6 +1654,12 @@ export async function buildApp({
               revoke: (slug, tokenName) => runDispatcher?.revokeTerminalGit(slug, tokenName) ?? Promise.resolve(),
             },
             merge: (t) => runDispatcher?.mergeTerminal(t),
+            ...(accountService
+              ? {
+                  accountEnv: (accountId, projectId) =>
+                    accountService.sessionEnv({ account_id: accountId, project_id: projectId }),
+                }
+              : {}),
             log: (msg, data) => app.log.warn(data ?? {}, msg),
           })),
         );

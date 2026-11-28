@@ -40,6 +40,8 @@ export const NodeTerminal = named(
      * pushed when the terminal ends.
      */
     branch: z.string().nullable().optional(),
+    /** Kind `workspace` with an account (task 496): the account's name. */
+    account: z.string().nullable().optional(),
     /** The shell runs as root (a node shell of a root node, a root container user; DESIGN `root` pill). */
     root: z.boolean().optional(),
     cols: Cols,
@@ -83,6 +85,12 @@ export const TerminalOpenRequest = named(
       node: z.string().min(1).max(200).optional(),
       /** Project id or slug (kind `workspace`): a shell in the project's run image on a fresh checkout. */
       project: z.string().min(1).max(200).optional(),
+      /**
+       * Provider account (id or name; kind `workspace`, task 496): a node login is locked for the terminal while it is
+       * open and mounted like a run's (`claude`/`codex` work by hand), a vault-backed account's auth goes into the
+       * shell's env. 409 when another session holds the account.
+       */
+      account: z.string().min(1).max(200).optional(),
       /** Memory cap of the workspace container in MB (kind `workspace`, default 1024). */
       memory_mb: z.int().min(128).max(16_384).optional(),
       /** Container user for the shell (default: the container's own user). */
@@ -98,6 +106,9 @@ export const TerminalOpenRequest = named(
         .min(1)
         .max(24 * 60)
         .optional(),
+    })
+    .refine((r) => r.account === undefined || r.kind === 'workspace', {
+      message: '`account` is only for kind workspace',
     })
     .refine(
       (r) =>

@@ -266,3 +266,34 @@ describe('workspace terminal merge on end (task 495)', () => {
     expect(merged).toHaveLength(1);
   });
 });
+
+describe('workspace terminals with a provider account (task 496)', () => {
+  it('sends a node login to the node; a vault account reaches the session env; unknown 404, not allowed 403', async () => {
+    const t = setup();
+    const login = db.repos.accounts.create({ name: 'claude-max', provider: 'claude', kind: 'subscription' } as never);
+    await t.service.open({ kind: 'workspace', project: 'shop', account: 'claude-max' }, 'owner');
+    expect((t.sent!.workspace as { account?: unknown }).account).toEqual({
+      id: login.id,
+      name: 'claude-max',
+      provider: 'claude',
+      node_login: true,
+    });
+    await expect(
+      t.service.open({ kind: 'workspace', project: 'shop', account: 'nope' }, 'owner'),
+    ).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    const other = db.repos.projects.create({ slug: 'other', name: 'Other' });
+    db.repos.accounts.create({
+      name: 'locked',
+      provider: 'codex',
+      kind: 'subscription',
+      allowed_projects: [other.id],
+    } as never);
+    await expect(
+      t.service.open({ kind: 'workspace', project: 'shop', account: 'locked' }, 'owner'),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+    });
+  });
+});

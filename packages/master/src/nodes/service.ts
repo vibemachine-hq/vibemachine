@@ -797,7 +797,11 @@ export class NodeService {
       const message = res.error?.message ?? 'the node could not handle the terminal';
       if (code === 'not_found') throw HttpError.notFound(message);
       if (code === 'forbidden') throw new HttpError(403, 'forbidden', message);
-      if (code === 'conflict') throw HttpError.conflict(message, { reason: 'container_not_running' });
+      if (code === 'conflict') {
+        throw HttpError.conflict(message, {
+          reason: /is in use by another session/.test(message) ? 'account_busy' : 'container_not_running',
+        });
+      }
       if (code === 'unsupported') throw HttpError.conflict(message, { reason: 'node_unsupported' });
       throw new HttpError(502, 'unavailable', message, { reason: code });
     }

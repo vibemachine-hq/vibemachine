@@ -40,6 +40,11 @@ export const terminalCommands: Command[] = [
       node: { type: 'string', value: '<node>', description: 'node name or id (with --container)' },
       user: { type: 'string', value: '<user>', description: "container user (default: the container's own)" },
       'memory-mb': { type: 'string', value: '<n>', description: 'memory cap of a workspace terminal (default 1024)' },
+      account: {
+        type: 'string',
+        value: '<account>',
+        description: 'provider account for a workspace terminal (locked while it is open; claude/codex work by hand)',
+      },
       'idle-minutes': {
         type: 'string',
         value: '<n>',
@@ -58,6 +63,7 @@ export const terminalCommands: Command[] = [
         body: {
           kind,
           ...(kind === 'workspace' ? { project: ctx.project() } : {}),
+          ...(ctx.str('account') !== undefined ? { account: ctx.str('account') } : {}),
           ...(ctx.str('memory-mb') !== undefined ? { memory_mb: ctx.int('memory-mb', { min: 128, max: 16_384 }) } : {}),
           ...(run ? { run } : {}),
           ...(container ? { container } : {}),

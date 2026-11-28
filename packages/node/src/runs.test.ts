@@ -645,6 +645,30 @@ describe('RunExecutor', () => {
     expect(end).toEqual({ pushed: [{ repo: 'workspace', branch, commits: 1 }], errors: [] });
   });
 
+  it('a workspace terminal with a node-login account locks and mounts it; a second session is refused (task 496)', async () => {
+    const spec = (id: string) => ({
+      id,
+      project_id: PROJECT,
+      project_slug: 'alpha',
+      branch: `vibem/term-${id.toLowerCase()}`,
+      repos: [],
+      memory_mb: 512,
+      account: { id: 'claude-max', provider: 'claude' as const, node_login: true },
+    });
+    runtime.script({ hang: true });
+    const a = await executor.workspaceShell(spec('01M8T0000000000000000000A1'));
+    const started = runtime.started.at(-1)!;
+    expect(started.mounts.find((m) => m.target === '/vibem/account')).toMatchObject({ readonly: false });
+    expect(started.env.CLAUDE_CONFIG_DIR).toMatch(/^\/vibem\/account\//);
+    await expect(executor.workspaceShell(spec('01M8T0000000000000000000A2'))).rejects.toThrow(
+      /account claude-max is in use by another session/,
+    );
+    await a.close();
+    runtime.script({ hang: true });
+    const b = await executor.workspaceShell(spec('01M8T0000000000000000000A3'));
+    await b.close();
+  });
+
   it('a failure before the container (account busy) ends the run failed without starting anything', async () => {
     const held = await locks.acquire('codex-pi', 'other-run');
     await executor.start(run({ account: { id: 'codex-pi', node_login: true } }));
