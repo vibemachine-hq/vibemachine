@@ -178,6 +178,10 @@ describe('vibem token / secret', () => {
     const sls = await vibem(['secret', 'ls']);
     expect(sls.out[0]).toMatch(/^API_KEY {2}v1 {2}projects secret-proj {2}/);
     expect(sls.out.join('\n')).not.toContain('s3cr3t-value');
+    // `-p` scopes like --projects (task 500: it used to be ignored and stored a global secret).
+    expect((await vibem(['secret', 'set', 'SHORT', '-p', 'secret-proj'], { stdin: 'v\n' })).code).toBe(0);
+    expect((await vibem(['secret', 'ls'])).out.find((l) => l.startsWith('SHORT'))).toMatch(/projects secret-proj/);
+    expect((await vibem(['secret', 'set', 'SHORT', '-p', 'nope'], { stdin: 'v\n' })).code).not.toBe(0);
     expect((await vibem(['secret', 'set', 'EMPTY'], { stdin: '' })).code).toBe(2);
     expect((await vibem(['secret', 'rm', 'API_KEY'])).out).toEqual(['deleted API_KEY']);
   });

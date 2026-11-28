@@ -69,7 +69,12 @@ export class Context {
 
   strs(name: string): string[] {
     const v = this.values[name];
-    return Array.isArray(v) ? v : typeof v === 'string' ? [v] : [];
+    const out = Array.isArray(v) ? v : typeof v === 'string' ? [v] : [];
+    // `-p/--project` is an alias of `--projects` on commands scoped by it (task 500).
+    if (name === 'projects' && this.command.options?.projects && !this.command.options.project) {
+      return [...out, ...this.strs('project')];
+    }
+    return out;
   }
 
   arg(name: string): string | undefined {

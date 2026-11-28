@@ -85,6 +85,19 @@ export function optionsOf(cmd: Command): Record<string, OptionSpec> {
   if (project && !project.short && !Object.values(all).some((o) => o.short === 'p')) {
     all.project = { ...project, short: 'p' };
   }
+  // Commands scoped by `--projects` (`secret set`, `account add|set`): `-p/--project <slug>` means the same (task 500 —
+  // ignoring it stored a global secret).
+  if (!project && all.projects && !Object.values(all).some((o) => o.short === 'p')) {
+    all.project = {
+      type: 'string',
+      short: 'p',
+      multiple: true,
+      value: '<slug>',
+      description: 'same as --projects <slug>',
+      hidden: true,
+    };
+    return all;
+  }
   // Commands addressed by an id (`runbook show <id>`, `schedule run <id>`) take `-p` too and ignore it: the id names
   // the entity and its project (task 465 — agents pass `-p` habitually); runbooks and schedules also take a name
   // with `-p` (task 473).
