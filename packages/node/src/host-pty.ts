@@ -99,11 +99,7 @@ export async function startHostPty(spec: HostPtySpec): Promise<Pty> {
 
 async function children(pid: number): Promise<number[]> {
   const text = await readFile(`/proc/${pid}/task/${pid}/children`, 'utf8').catch(() => '');
-  return text
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map(Number);
+  return text.trim().split(/\s+/).filter(Boolean).map(Number);
 }
 
 /** The pseudo terminal `script` gave its child: the child's stdin. */
