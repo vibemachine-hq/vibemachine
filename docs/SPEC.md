@@ -2017,7 +2017,7 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   does not cover dangerous steps, each needs its own. A `network` step must carry its rollback. The guard is pattern-based and best effort: it also
   looks inside nested shells (`sh -c "…"`, `su -c`) and counts in-place editors (`perl -i`, `awk -i inplace`,
   `find -delete`), inline interpreter code that writes/deletes/spawns and anything piped into a shell or `eval`ed as
-  changing (task 515); obfuscated text carries no detectable danger. The agent is the
+  changing (task 515); command names spelled as `/usr/bin/rm`, `"rm"` or `\rm` and paths with `//` or `/./` are normalized first, running a script file (`bash x.sh`, `python3 x.py`, `./x`) and `kill`/`mount`/`losetup` count as changing, killing or removing SSH/network daemons and `tc`/`ethtool`/`resolvectl` changes are `network`, remounts, bind mounts and unmounting system filesystems are `disk` (task 520); obfuscated text carries no detectable danger. The agent is the
   session's run (`run_id`); other run tokens do not see the session.
   *Agent (task 510):* creating a session starts the agent as a chat of the global controller's internal project whose
   first message names the session and carries the built-in skill `node-provision` (a failure — no node or account — is

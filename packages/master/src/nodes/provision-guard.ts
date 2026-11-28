@@ -13,8 +13,37 @@ export function commandText(c: ProbeCommand): string {
   return 'argv' in c ? c.argv.join(' ') : c.script;
 }
 
+/**
+ * The text as the guard judges it (task 520): command words written as `/usr/bin/rm`, `"rm"`, `'rm'` or `\\rm` become
+ * `rm`, and `//`, `/./` in paths collapse (`/etc//ssh` → `/etc/ssh`), so the name and path patterns cannot be dodged by
+ * spelling. Only standard bin directories are stripped: other paths stay, so the danger path patterns still see them.
+ */
+export function normalizeCommand(text: string): string {
+  return text
+    .replace(/(?<=[\w.~-])\/(?:\.\/)+/g, '/')
+    .replace(/(?<=[\w.~-])\/{2,}/g, '/')
+    .replace(new RegExp(`${NAME_POS}(['"])([\\w.+/-]+)\\2(?=\\s|$|[;&|)])`, 'gm'), '$1$3')
+    .replace(new RegExp(`${NAME_POS}\\\\(?=[\\w/])`, 'gm'), '$1')
+    .replace(new RegExp(`${NAME_POS}(?:\\/usr)?(?:\\/local)?\\/s?bin\\/(?=[\\w.+-]+(?:\\s|$|[;&|)]))`, 'gm'), '$1');
+}
+
+/** The command as the guard judges it: normalized, harmless redirections dropped. */
+function judged(c: ProbeCommand): string {
+  return normalizeCommand(commandText(c)).replace(HARMLESS_REDIRECT, ' ');
+}
+
 /** Redirections that write nothing (to /dev/null or another fd). */
 const HARMLESS_REDIRECT = /\d?&?>{1,2}\s*(\/dev\/null\b|&\d|&-)/g;
+
+/**
+ * Command position: line start or after `;`, `&`, `|`, `(`, a backtick, then environment assignments and wrapper
+ * commands (`sudo -E`, `env`, `nice`, `timeout 60`, `nohup`, `exec`, `xargs`).
+ */
+const CMD =
+  '(?:^|[;&|(`])\\s*(?:\\w+=\\S*\\s+)*(?:(?:sudo|env|nohup|nice|timeout|exec|xargs|stdbuf|chroot)(?:\\s+-\\S+)*(?:\\s+\\d+[smh]?)?\\s+(?:\\w+=\\S*\\s+)*)*';
+
+/** Where a command name stands: command position, or after `find -exec`. Captured (group 1). */
+const NAME_POS = `(${CMD}|\\s-exec(?:dir)?\\s+)`;
 
 const MUTATING: RegExp[] = [
   // Package managers changing packages.
@@ -36,6 +65,17 @@ const MUTATING: RegExp[] = [
   /\bservice\s+\S+\s+(start|stop|restart|reload)\b/,
   /(^|[;&|\s(])(reboot|shutdown|poweroff|halt)(\s|$|;)/m,
   /\b(useradd|userdel|usermod|adduser|deluser|groupadd|groupdel|groupmod|gpasswd|chpasswd|chsh|visudo|passwd)\b/,
+  /(^|[;&|\s(`])(kill|pkill|killall)\s/m,
+  /(^|[;&|\s(`])(mount|umount|losetup|swapon|swapoff)\s+(?!-l\b|--list\b|-a\s*$|--show\b)[^|;&\s]/m,
+  // Running a script file (its text is not inspectable): `bash /tmp/setup.sh`, `sh ./install.sh`, `python3 x.py`,
+  // `./install.sh`, `~/x.sh`. Inline code (`sh -c`, `python3 -c`, `perl -ne`) is judged by the patterns that look into it.
+  new RegExp(`${CMD}(?:ba|z|da|k|a)?sh\\s+(?:-(?![a-zA-Z]*c)[a-zA-Z]+\\s+)*[^-\\s;&|<>()]`, 'm'),
+  new RegExp(
+    `${CMD}(?:python[23]?(?:\\.\\d+)?|node|perl|ruby|php|deno|bun|tsx|ts-node)\\s+(?:-(?![a-zA-Z]*[ce]\\b)[^\\s;&|]+\\s+)*[^-\\s;&|<>()]`,
+    'm',
+  ),
+  new RegExp(`${CMD}(?:\\.{1,2}|~)\\/\\S`, 'm'),
+  new RegExp(`${CMD}\\/\\S+\\.(sh|bash|py|pl|rb|js|mjs|php)(\\s|$|[;&|)])`, 'm'),
   /\b(loginctl\s+enable-linger|timedatectl\s+set-|hostnamectl\s+set-|localectl\s+set-)/,
   // Files.
   /(^|[;&|\s(`'"])(rm|rmdir|mv|cp|ln|mkdir|touch|tee|truncate|chmod|chown|chgrp|install|shred|unlink|chattr|setfacl|sponge|mknod|mkfifo|rsync|ed|ex)\s/m,
@@ -78,6 +118,16 @@ const DANGER_COMMANDS: Record<ProvisionDanger, RegExp[]> = {
     /\bsystemctl\s+(--\S+\s+)*(stop|disable|mask|restart|reload|kill|isolate)\s+(.*\s)?\S*(ssh|network|NetworkManager|networkd|resolved|wpa_supplicant|wg-quick|wireguard|tailscale|zerotier|firewalld|ufw|nftables|iptables|netplan|connman|dhcpcd)/,
     /\b(service)\s+\S*(ssh|network|networking|NetworkManager|firewalld|ufw)\S*\s+(stop|restart|reload)\b/,
     /\b(sshd?\s+-[fT]?\s*.*-o|passwd\s+-[ld]|usermod\s+(.*\s)?-[Le])\b/,
+    // Killing the daemons remote access depends on.
+    /\b(kill|pkill|killall)\s+(-\S+\s+)*(.*\s)?\S*(ssh|network|NetworkManager|networkd|resolved|wpa_supplicant|dhclient|dhcpcd|tailscale|zerotier|wg-quick|connman|systemd-networkd)/,
+    /\bkill\s+(-\S+\s+)*(-1|1)\b|\b(pkill|killall)\s+(-\S+\s+)*(-u\s+\S+\s*$|systemd|init)\b/m,
+    // Removing what remote access depends on.
+    /\b(remove|purge|erase|autoremove|del|rm|uninstall|-R\S*)\s+(.*\s)?(openssh-server|openssh|ssh|sshd|network-manager|NetworkManager|netplan(\.io)?|systemd-networkd|ifupdown|dhcpcd5?|isc-dhcp-client|wpasupplicant|tailscale|wireguard(-tools)?)(\s|$)/m,
+    // Traffic control and NIC settings.
+    /\btc\s+(-\S+\s+)*(qdisc|class|filter)\s+(add|del|delete|change|replace|link)\b/,
+    /\bethtool\s+(.*\s)?(-[sAGKLCNEeuWf]\b|--(change|pause|coalesce|offload|features|set-\S+|reset|flash|change-eeprom|config-nfc|config-ntuple))/,
+    /\b(resolvectl|systemd-resolve)\s+(dns|domain|default-route|llmnr|mdns|dnssec|dnsovertls|revert|flush-caches|set-\S+|--set-\S+)\b/,
+    /\b(iw|iwconfig)\s+(.*\s)?(set|disconnect|connect|essid|mode)\b|\brfkill\s+(block|unblock)\b/,
   ],
   disk: [
     /\b(mkfs(\.\w+)?|mke2fs|mkswap|wipefs|sfdisk|gdisk|sgdisk|cfdisk|partprobe|pvcreate|pvremove|vgcreate|vgremove|vgextend|lvcreate|lvremove|lvextend|lvresize|lvreduce|resize2fs|xfs_growfs|btrfs\s+(device|filesystem\s+resize)|cryptsetup|mdadm\s+--(create|grow|remove|fail|zero-superblock)|zpool\s+(create|destroy|add|attach)|blkdiscard|badblocks\s+-w)\b/,
@@ -85,6 +135,10 @@ const DANGER_COMMANDS: Record<ProvisionDanger, RegExp[]> = {
     /\bparted\s+(-\S+\s+)*\S+\s+(?!print\b|unit\b)(mklabel|mkpart|rm|resizepart|name|set|toggle|rescue)\b|\bparted\s+(-\S+\s+)*-s\s+\S+\s+(mklabel|mkpart|rm|resizepart)/,
     /\bdd\s+[^|;&\n]*\bof=\/dev\//,
     /(^|[;&|\s(])(u?mount)\s+(-\S+\s+)*\/dev\//m,
+    // Remounting or unmounting the root or system filesystems; loop devices.
+    /(^|[;&|\s(])mount\s+(.*\s)?-o\s*\S*\b(remount|r?bind|move)\b|(^|[;&|\s(])mount\s+(.*\s)?--(bind|rbind|move)\b/m,
+    /(^|[;&|\s(])umount\s+(-\S+\s+)*(\/|\/(boot|usr|var|etc|home|srv|opt|root)\S*|-a|--all)(\s|$|[;&|)])/m,
+    /(^|[;&|\s(])losetup\s+(?!-l\b|--list\b|-a\b|--all\b)\S/m,
     /\bswapon\s+\/dev\/|\bswapoff\s+(-a|\/dev\/)/,
   ],
   kernel: [
@@ -119,17 +173,20 @@ function shellBodies(text: string): string[] {
 
 function changes(cleaned: string, depth = 0): boolean {
   if (writesFile(cleaned) || MUTATING.some((r) => r.test(cleaned))) return true;
-  return depth < 3 && shellBodies(cleaned).some((b) => changes(b.replace(HARMLESS_REDIRECT, ' '), depth + 1));
+  return (
+    depth < 3 &&
+    shellBodies(cleaned).some((b) => changes(normalizeCommand(b).replace(HARMLESS_REDIRECT, ' '), depth + 1))
+  );
 }
 
 /** Whether the command changes the machine (anything beyond inspecting it). */
 export function mutatesMachine(c: ProbeCommand): boolean {
-  return changes(commandText(c).replace(HARMLESS_REDIRECT, ' ')) || commandDangers(c).length > 0;
+  return changes(judged(c)) || commandDangers(c).length > 0;
 }
 
 /** The dangers the command carries (empty for inspection and ordinary installs). */
 export function commandDangers(c: ProbeCommand): ProvisionDanger[] {
-  const cleaned = commandText(c).replace(HARMLESS_REDIRECT, ' ');
+  const cleaned = judged(c);
   // A danger path counts only when the command changes something (reading /etc/ssh/sshd_config is inspection).
   const changing = changes(cleaned);
   const out: ProvisionDanger[] = [];

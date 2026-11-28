@@ -166,9 +166,9 @@ describe('task 515: changes hidden in subshells, in-place editors and inline int
   });
 });
 
-// Test session 55: still-open bypasses of the denylist guard — task 520 (it.fails until fixed).
+// Test session 55: still-open bypasses of the denylist guard — task 520 (fixed: command words normalized, more dangers, script files).
 describe('task 520: absolute-path or quoted command names, killing sshd, remounting /', () => {
-  it.fails.each([
+  it.each([
     ['/usr/bin/rm -rf /etc/ssh', 'network'],
     ['/bin/rm -rf /etc/ssh', 'network'],
     ['"rm" -rf /etc/ssh', 'network'],
@@ -185,10 +185,54 @@ describe('task 520: absolute-path or quoted command names, killing sshd, remount
     expect(commandDangers(sh(script))).toContain(danger);
   });
 
-  it.fails.each(['bash /tmp/setup.sh', 'sh ./install.sh', 'python3 /tmp/x.py'])(
+  it.each(['bash /tmp/setup.sh', 'sh ./install.sh', 'python3 /tmp/x.py'])(
     'running a script file is not inspection: %s',
     (cmd) => {
       expect(mutatesMachine(sh(cmd))).toBe(true);
     },
   );
+});
+
+describe('task 520: normalization and no new false positives', () => {
+  it.each([
+    ['rm -rf /etc//ssh', 'network'],
+    ['rm -rf /etc/./ssh', 'network'],
+    ["'/usr/sbin/iptables' -F", 'network'],
+    ['sudo /usr/bin/pkill -9 sshd', 'network'],
+    ['/sbin/mkfs.ext4 /dev/sdb1', 'disk'],
+    ['mount -o bind /tmp /etc', 'disk'],
+    ['losetup -fP disk.img', 'disk'],
+  ] as const)('%s → danger %s', (script, danger) => {
+    expect(commandDangers(sh(script))).toContain(danger);
+    expect(mutatesMachine(sh(script))).toBe(true);
+  });
+
+  it.each([
+    './install.sh',
+    'sudo bash /tmp/setup.sh',
+    'cd /tmp && python3 x.py',
+    'sudo -E /opt/x/setup.sh',
+    'kill 1234',
+  ])('changing: %s', (cmd) => {
+    expect(mutatesMachine(sh(cmd))).toBe(true);
+  });
+
+  it.each([
+    'grep -r perl /etc/apt/sources.list.d',
+    'cat install.sh notes.txt',
+    'ls -l /usr/bin/rm /bin/sh',
+    'mount | grep " / "',
+    'findmnt -J /',
+    'losetup -l',
+    'ethtool -i eth0',
+    'tc qdisc show dev eth0',
+    'python3 --version; node -v',
+    'ps aux | grep [s]shd',
+    'command -v bash sh python3',
+    'resolvectl status',
+    'echo "rm"',
+  ])('still inspection: %s', (cmd) => {
+    expect(mutatesMachine(sh(cmd))).toBe(false);
+    expect(commandDangers(sh(cmd))).toEqual([]);
+  });
 });
