@@ -60,6 +60,8 @@ export interface LocalNodeOptions {
   reapOrphans?: boolean;
   /** Run sessions (tests): runtime and workspace of the executor (task 268). */
   runtime?: Runtime;
+  /** Host runtime (task 472); default: from `VIBEM_HOST_RUNTIME` like `vibem-node run`, null = none. */
+  hostRuntime?: Runtime | null;
   /** Manual run control (tests: a fake; default: Docker's when the runtime is Docker, task 184). */
   runControl?: RunControl;
   workspace?: RunExecutorOptions['workspace'];
@@ -101,6 +103,8 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     ...(opts.probe ? { probe: opts.probe } : {}),
     diskUsage: opts.diskUsage ?? nodeDiskUsage(opts.dataDir),
     runStats: opts.runStats ?? nodeRunStats(joined.node.id),
+    // Like `vibem-node run`: the heartbeat names the runtimes this node offers (docker, host; task 472).
+    runtimes: () => caps.runs.runtimes(),
   });
   // Same capabilities as `vibem-node run` (task 254).
   const caps = nodeCapabilities({
@@ -113,6 +117,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     ...(opts.tunnel ? { tunnel: opts.tunnel } : {}),
     ...(opts.containerLogs ? { containerLogs: opts.containerLogs } : {}),
     ...(opts.runtime ? { runtime: opts.runtime } : {}),
+    ...(opts.hostRuntime !== undefined ? { hostRuntime: opts.hostRuntime } : {}),
     ...(opts.runControl ? { runControl: opts.runControl } : {}),
     ...(opts.workspace ? { workspace: opts.workspace } : {}),
     ...(opts.imageInfo ? { imageInfo: opts.imageInfo } : {}),

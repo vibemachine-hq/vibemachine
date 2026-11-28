@@ -45,6 +45,8 @@ async function setup(
     toolInstaller?: Parameters<typeof startLocalNode>[0]['toolInstaller'];
     toolRegistry?: Parameters<typeof startLocalNode>[0]['toolRegistry'];
     nodeEnv?: Record<string, string>;
+    /** The in-process node's host runtime (task 472). */
+    hostRuntime?: FakeRuntime;
   } = {},
 ) {
   const tmp = await mkdtemp(join(tmpdir(), 'vibem-run-e2e-'));
@@ -78,6 +80,7 @@ async function setup(
     env: opts.nodeEnv ?? {},
     spoolDir: join(tmp, 'spool'),
     runtime,
+    ...(opts.hostRuntime ? { hostRuntime: opts.hostRuntime } : {}),
     workspace: {
       prepare: (input) =>
         Promise.resolve({
@@ -223,6 +226,27 @@ describe('run lifecycle over the node channel (task 268)', () => {
     await until(() => t.db.repos.runs.get(id)?.status === 'stopped');
     expect(t.db.repos.runs.get(id)?.reason).toBe('stopped by owner');
   });
+});
+
+describe("host runtime on the master's own node (task 472)", () => {
+  it('the in-process node advertises the host runtime and a runtime-host run is placed and runs there', async () => {
+    const host = new FakeRuntime();
+    const t = await setup({ hostRuntime: host });
+    await until(() => (t.db.repos.nodes.get(t.node.id)?.last_heartbeat?.runtimes ?? []).includes('host'));
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: {
+        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+        runtime: { dev: 'host' },
+        network: { dev: { policy: 'full' } },
+      },
+    } as never);
+    host.script({ output: [] });
+    const started = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    expect(started.body).toMatchObject({ runtime: 'host' });
+    await until(() => host.started.length === 1);
+    expect(t.runtime.started).toHaveLength(0);
+  }, 20_000);
 });
 
 describe('version stamping (task 156)', () => {
@@ -614,7 +638,7 @@ describe('interactive sessions (task 360)', () => {
       .map((x) => x.scope);
     expect(scopes).toEqual([`controller:${t.project.id}`]);
     // Its built-in vibem MCP server carries the controller tool set (task 350, decision 61).
-    expect(env.VIBEM_MCP_TOOLS).toBe('tasks,milestones,inbox,memory,search,config,runs,prompts');
+    expect(env.VIBEM_MCP_TOOLS).toBe('tasks,milestones,inbox,memory,search,config,runs,prompts,lanes');
     // What a controller does through vibem: milestones, tasks, config.
     const asController = async (method: string, path: string, body: object) => {
       return t.app.inject({
