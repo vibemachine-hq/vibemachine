@@ -102,6 +102,8 @@ describe('defaults', () => {
     expect(c.notifications).toEqual({
       channels: ['webpush'],
       urgent_bypass_quiet: true,
+      allow_approvals: true,
+      allow_approvals_channels: { webpush: null, ntfy: null, telegram: null },
       digest: '08:30',
       telegram: { bot_token_secret: null, chat_id: null },
       ntfy: { server: 'https://ntfy.sh', topic: null, token_secret: null },

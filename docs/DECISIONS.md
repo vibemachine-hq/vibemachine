@@ -1080,3 +1080,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   each CLI serialises its own refresh. A *forced* token refresh under concurrency was **not** exercised (it would risk
   the owner's only Codex login); if a refresh ever breaks a shared login, set `VIBEM_ACCOUNT_SHARING=0` on that node.
   Device logins stay exclusive; a login copied across nodes stays forbidden.
+- 2026-11-28 (task 488, implementing decision 66 (4)): **`notifications.*` is owner-only config.** With approvals
+  answerable from notifications (default on), whoever picks the channels, the ntfy topic or the Telegram chat receives
+  one-time approve buttons — a controller that could set `notifications.ntfy.topic` to a topic it reads could approve
+  its own gated action. So the whole `notifications` subtree joined the security keys (task 306; only
+  `controllers.allow_security_changes` opens it). Answer links name their channel and the switch is re-checked when a
+  button is pressed. Web push got answer actions for all inbox items (it had none; at most two buttons).

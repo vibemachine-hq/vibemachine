@@ -501,7 +501,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
   auto_resolve_minutes: { question|decision: { low: 1440, normal: 2880, urgent: null },
                           proposal|blocked: { low: null, normal: null, urgent: null } },
   pause_in_quiet_hours: false }
-notifications: { channels: [webpush], urgent_bypass_quiet: true, digest: "08:30", telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, ui_url: null, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush] } }   # §11 routing (task 86)
+notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null }, digest: "08:30", telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, ui_url: null, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush] } }   # §11 routing (task 86)
 git: { poll_minutes: 5 }   # generic remotes polled for external pushes (task 334); 0 = off
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
@@ -807,14 +807,22 @@ event's `data.placement`.
   `telegram` in `notifications.channels`, routed per kind like web push, same quiet hours/digest). Inbox items arrive
   with one inline button per option and an "Open in VibeMachine" link (`notifications.ui_url`); the master long-polls `getUpdates`
   (no inbound webhook needed on a LAN): a button press answers the item with that option, a text reply to the item's
-  message answers it with the text — both as the owner, only from the configured chat. **Approvals are never answered
-  from Telegram** (no buttons, link only), so a hijacked Telegram account cannot grant a gated action.
+  message answers it with the text — both as the owner, only from the configured chat.
+  *Approvals from notifications (decision 66, task 488):* `notifications.allow_approvals` (default **on**) with
+  per-channel overrides `notifications.allow_approvals_channels.{webpush,ntfy,telegram}` (null = follow it): approval
+  items get their option buttons in every allowed channel — Telegram inline buttons (a text reply never answers an
+  approval), ntfy `http` actions, and web push notification actions (at most two; the service worker POSTs the signed
+  answer link and shows the result). The switch is checked again when a button is pressed, so turning a channel off
+  disables buttons already sent. Settings › Notifications › "Approvals from notifications" shows the switch, the
+  overrides and a warning while any channel may approve (a hijacked Telegram account or a readable ntfy topic could
+  approve deploys). All of `notifications.*` is owner-only config (security keys, task 306): a controller that could
+  redirect a channel could approve its own gated actions.
   *ntfy (task 289, decision 48):* `notifications.ntfy {server (default https://ntfy.sh), topic, token_secret}`, channel
   `ntfy`; JSON publish with title, priority (urgent 5 … low 2), tags, click URL (`notifications.ui_url`) and, for
   answerable inbox items, up to three `http` actions that POST to `/api/v1/notifications/answer/<token>` — a public
-  endpoint whose token names item + option, expires after 7 days and is HMAC-signed with a key the master generates
-  into the vault (`VIBEM_ANSWER_KEY`); it answers once as the owner (the item is no longer open afterwards), never an
-  approval. Settings › Notifications offers "Generate a private topic" (public topics are readable by name). Compose
+  endpoint whose token names item + option + channel (`n` ntfy, `w` web push), expires after 7 days and is HMAC-signed
+  with a key the master generates into the vault (`VIBEM_ANSWER_KEY`); it answers once as the owner (the item is no
+  longer open afterwards); approvals only while that channel may answer them (above). Settings › Notifications offers "Generate a private topic" (public topics are readable by name). Compose
   profile `ntfy` runs a self-hosted server (64 MB) for LAN/VPN-only push.
 
 ## 12. Security

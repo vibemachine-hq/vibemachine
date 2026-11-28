@@ -97,6 +97,7 @@ import { registerRunbookRoutes } from './api/runbooks.js';
 import { registerPushRoutes } from './api/push.js';
 import { PushService } from './push/service.js';
 import { TelegramChannel, type TelegramApi } from './push/telegram.js';
+import { AnswerLinks } from './push/answer-links.js';
 import { NtfyChannel, type NtfyTransport } from './push/ntfy.js';
 import type { PushTransport } from './push/webpush.js';
 import { RunbookService } from './runbooks/service.js';
@@ -1545,10 +1546,20 @@ export async function buildApp({
           answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'telegram'),
         });
         push.telegram = telegram;
+        // Signed one-time answer links (tasks 289, 488): ntfy buttons and web push actions.
+        const links = new AnswerLinks({
+          repos: db.repos,
+          now,
+          ...(secretVault ? { vault: secretVault } : {}),
+          answer: (item, input, channel) =>
+            inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, channel === 'webpush' ? 'web push' : channel),
+        });
+        push.links = links;
         // ntfy (task 289): signed answer links instead of a bot.
         push.ntfy = new NtfyChannel({
           repos: db.repos,
           now,
+          links,
           ...(secretVault ? { vault: secretVault } : {}),
           ...(ntfyTransport ? { transport: ntfyTransport } : {}),
           answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'ntfy'),

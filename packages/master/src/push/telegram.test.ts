@@ -142,20 +142,57 @@ describe('Telegram channel (task 88)', () => {
     expect(db.repos.inbox.get(other.id)!.status).toBe('open');
   });
 
-  it('approvals link to the UI without buttons and are never answered from Telegram', async () => {
+  it('approvals get buttons by default (task 488), answer by button only; off for Telegram: link only', async () => {
     const { tg, ask } = setup();
     const item = ask('approval');
     await tg.send({ title: 'Deploy?', body: '', url: '/inbox' }, item as InboxItem);
-    expect(msg('sendMessage')[0]!.body).not.toHaveProperty('reply_markup');
-    expect(msg('sendMessage')[0]!.body.text).toContain('Approvals are answered in VibeMachine.');
+    const first = msg('sendMessage')[0]!.body as { reply_markup?: unknown; text: string };
+    expect(first.reply_markup).toBeDefined();
+    expect(first.text).toContain('Tap an option to answer.');
+    // A text reply is not an approval answer (an owner review would count it as the default).
     updates = [
       {
         update_id: 1,
-        callback_query: { id: 'q', data: callbackData(item.id, 0), message: { message_id: 100, chat: { id: 42 } } },
+        message: { message_id: 7, chat: { id: 42 }, text: 'sure', reply_to_message: { message_id: 100 } },
       },
     ];
     await tg.poll();
     expect(db.repos.inbox.get(item.id)!.status).toBe('open');
+    expect(msg('sendMessage').at(-1)!.body.text).toBe('Answer an approval with its buttons.');
+    // Turned off for Telegram: no buttons, and a button sent earlier no longer answers.
+    db.repos.config.put({
+      notifications: {
+        channels: ['webpush', 'telegram'],
+        telegram: { bot_token_secret: 'TG_BOT', chat_id: '42' },
+        ui_url: 'http://10.0.1.140:3100',
+        allow_approvals_channels: { telegram: false },
+      },
+    });
+    await tg.send({ title: 'Deploy?', body: '', url: '/inbox' }, item as InboxItem);
+    expect(msg('sendMessage').at(-1)!.body).not.toHaveProperty('reply_markup');
+    expect(msg('sendMessage').at(-1)!.body.text).toContain('Approvals are answered in VibeMachine.');
+    const press = () => [
+      {
+        update_id: 2,
+        callback_query: { id: 'q', data: callbackData(item.id, 0), message: { message_id: 100, chat: { id: 42 } } },
+      },
+    ];
+    updates = press();
+    await tg.poll();
+    expect(db.repos.inbox.get(item.id)!.status).toBe('open');
+    // Global switch off, Telegram override on: the override wins and the button answers.
+    db.repos.config.put({
+      notifications: {
+        channels: ['webpush', 'telegram'],
+        telegram: { bot_token_secret: 'TG_BOT', chat_id: '42' },
+        ui_url: 'http://10.0.1.140:3100',
+        allow_approvals: false,
+        allow_approvals_channels: { telegram: true },
+      },
+    });
+    updates = press();
+    await tg.poll();
+    expect(db.repos.inbox.get(item.id)).toMatchObject({ status: 'answered', answer: { option: 'redis' } });
   });
 
   it('is off until enabled and set up; the test message says why', async () => {

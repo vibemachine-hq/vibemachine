@@ -26,7 +26,11 @@ export function registerPushRoutes(api: FastifyInstance, deps: RegisterDeps, pus
     push.ntfy ? push.ntfy.test() : { ok: false, error: 'ntfy is not available on this master' },
   );
   registerRoute(api, routes.answerByLink, deps, ({ params }) =>
-    push.ntfy ? push.ntfy.answerByToken(params.token) : { ok: false, message: 'Not available.' },
+    push.links
+      ? push.links.answerByToken(params.token)
+      : push.ntfy
+        ? push.ntfy.answerByToken(params.token)
+        : { ok: false, message: 'Not available.' },
   );
   // CORS preflight for clients that send the answer with extra headers (the auth hook adds Allow-Origin: *).
   api.options('/notifications/answer/:token', async (_request, reply) =>

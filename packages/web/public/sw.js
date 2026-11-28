@@ -3,7 +3,8 @@
 // - Navigations: network first; offline, the cached app shell (index.html) loads and says the master is unreachable.
 // - Hashed bundles (`/assets/*`) are immutable: cache first, kept to the newest ASSETS_MAX entries.
 // - Other static files (icons, fonts, manifest): stale while revalidate.
-// Web Push (task 86): `push` shows the master's notification, a click opens (or focuses) its deep link.
+// Web Push (task 86): `push` shows the master's notification, a click opens (or focuses) its deep link. Inbox items
+// carry up to two answer buttons (task 488): pressing one POSTs its signed one-time answer link and shows the result.
 const VERSION = 'v2';
 const SHELL = `vibem-shell-${VERSION}`;
 const ASSETS = `vibem-assets-${VERSION}`;
@@ -98,13 +99,36 @@ self.addEventListener('push', (event) => {
       requireInteraction: data.urgency === 'high',
       icon: '/icons/icon-192.png',
       badge: '/icons/maskable-192.png',
-      data: { url: data.url || '/' },
+      data: { url: data.url || '/', actions: Array.isArray(data.actions) ? data.actions : [] },
+      ...(Array.isArray(data.actions) && data.actions.length
+        ? { actions: data.actions.map((a) => ({ action: a.action, title: a.title })) }
+        : {}),
     }),
   );
 });
 
+async function answer(notification, button) {
+  let message;
+  try {
+    const res = await fetch(new URL(button.url, self.location.origin).href, { method: 'POST' });
+    const body = await res.json().catch(() => ({}));
+    message = body.message || (res.ok ? 'Answered.' : `Failed (${res.status}).`);
+  } catch {
+    message = 'VibeMachine is unreachable — answer in the app.';
+  }
+  await self.registration.showNotification(notification.title, {
+    body: message,
+    tag: notification.tag || undefined,
+    icon: '/icons/icon-192.png',
+    badge: '/icons/maskable-192.png',
+    data: { url: notification.data?.url || '/', actions: [] },
+  });
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const button = event.action && (event.notification.data?.actions || []).find((a) => a.action === event.action);
+  if (button) return event.waitUntil(answer(event.notification, button));
   const target = new URL(event.notification.data?.url || '/', self.location.origin).href;
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (list) => {

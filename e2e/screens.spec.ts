@@ -477,6 +477,27 @@ test('project header follows a pause/resume made elsewhere without a reload (tas
   expect(w.problems).toEqual([]);
 });
 
+test('settings: approvals from notifications — switch, per-channel override, warning (task 488)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?section=notifications`);
+  await settle(page);
+  const card = page
+    .locator('section, div')
+    .filter({ has: page.getByText('Approvals from notifications', { exact: true }) })
+    .last();
+  const note = page.getByRole('note').filter({ hasText: 'can answer approvals' });
+  await expect(note).toContainText('Web push, Telegram, ntfy can answer approvals');
+  await card.getByRole('radiogroup', { name: 'Approvals from Telegram' }).getByRole('radio', { name: 'Off' }).click();
+  await expect(note).toContainText('Web push, ntfy can answer approvals');
+  await card.getByRole('switch', { name: 'Approve or reject from a notification' }).click();
+  await expect(note).toHaveCount(0);
+  await expect(page.getByText('Approvals are answered in VibeMachine only; notifications link to them.')).toBeVisible();
+  await check(page, w, info, 'settings-notifications-approvals');
+  expect(w.problems).toEqual([]);
+});
+
 test('activity: actor and time filters (task 385)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/activity`);

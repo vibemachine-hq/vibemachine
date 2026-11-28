@@ -183,7 +183,7 @@ export function GlobalSettings() {
               editing={editing}
               keyName="notifications"
               title="Other notification keys"
-              exclude={['notifications.routes']}
+              exclude={['notifications.routes', 'notifications.allow_approvals_channels']}
             />
           </>
         ) : section === 'advanced' ? (

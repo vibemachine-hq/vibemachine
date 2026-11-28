@@ -1,13 +1,15 @@
 /**
  * ntfy channel (task 289) with a fake publisher: title/priority/click URL, answer buttons as signed one-time links,
- * expiry, tampering, approvals without buttons.
+ * expiry, tampering, approvals (task 488: buttons while `notifications.allow_approvals` allows them).
  */
+import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/index.js';
 import { InboxService } from '../inbox/service.js';
 import { TaskService } from '../tasks/index.js';
 import { memoryDb } from '../../test/db.js';
+import { AnswerLinks } from './answer-links.js';
 import { ANSWER_TTL_MS, NtfyChannel, type NtfyTransport } from './ntfy.js';
 
 let db: MasterDatabase;
@@ -115,21 +117,62 @@ describe('ntfy channel (task 289)', () => {
     expect(ntfy.answerByToken(token)).toEqual({ ok: false, message: 'Already answered.' });
   });
 
-  it('refuses tampered, expired and foreign tokens; approvals get no buttons', async () => {
+  it('refuses tampered, expired and foreign tokens', async () => {
     const { ntfy, ask } = setup();
     const item = ask();
     const token = ntfy.answerToken(item.id, 0);
     const forged = token.replace(/\.0\./, '.1.');
     expect(ntfy.answerByToken(forged)).toEqual({ ok: false, message: 'Invalid link.' });
+    // The channel is signed too: a web push token cannot pass as another channel's.
+    expect(ntfy.answerByToken(token.replace('.n.', '.w.'))).toEqual({ ok: false, message: 'Invalid link.' });
     expect(ntfy.answerByToken('nonsense')).toEqual({ ok: false, message: 'Invalid link.' });
     t += ANSWER_TTL_MS + 1;
     expect(ntfy.answerByToken(token).message).toMatch(/expired/);
     expect(db.repos.inbox.get(item.id)!.status).toBe('open');
+  });
+
+  it('approvals get buttons by default (task 488); off for ntfy, no buttons and old buttons stop working', async () => {
+    const { ntfy, ask } = setup();
     const approval = ask('approval', 'normal');
+    await ntfy.send({ title: 'Deploy?', body: '', url: '/inbox', urgency: 'normal' }, approval);
+    const actions = (published.at(-1)!.body as { actions: { label: string; url: string }[] }).actions;
+    expect(actions.map((a) => a.label)).toEqual(['Redis', 'In-memory']);
+    const token = actions[0]!.url.split('/').pop()!;
+    db.repos.config.put({
+      notifications: {
+        channels: ['webpush', 'ntfy'],
+        ntfy: { server: 'http://ntfy.lan:8090', topic: 'vibem-abc', token_secret: 'NTFY_TOKEN' },
+        ui_url: 'http://10.0.1.140:3100/',
+        allow_approvals_channels: { ntfy: false },
+      },
+    });
     await ntfy.send({ title: 'Deploy?', body: '', url: '/inbox', urgency: 'normal' }, approval);
     expect(published.at(-1)!.body).not.toHaveProperty('actions');
     expect(published.at(-1)!.body).toMatchObject({ priority: 3, tags: ['inbox_tray'] });
-    expect(ntfy.answerByToken(ntfy.answerToken(approval.id, 0)).message).toBe('Approvals are answered in VibeMachine.');
+    expect(ntfy.answerByToken(token).message).toBe('Approvals are answered in VibeMachine.');
+    expect(db.repos.inbox.get(approval.id)!.status).toBe('open');
+    // Back on: the same button answers once, as the owner.
+    db.repos.config.put({
+      notifications: {
+        channels: ['webpush', 'ntfy'],
+        ntfy: { server: 'http://ntfy.lan:8090', topic: 'vibem-abc', token_secret: 'NTFY_TOKEN' },
+        ui_url: 'http://10.0.1.140:3100/',
+      },
+    });
+    expect(ntfy.answerByToken(token)).toEqual({ ok: true, message: 'Answered: Redis' });
+    expect(ntfy.answerByToken(token)).toEqual({ ok: false, message: 'Already answered.' });
+  });
+
+  it('accepts tokens issued before task 488 (no channel segment)', () => {
+    const { ntfy, ask } = setup();
+    const item = ask();
+    const legacy = new AnswerLinks({ repos: db.repos, vault, now: () => t, answer: () => item });
+    const token = legacy.token(item.id, 1, 'ntfy');
+    const [id, idx, , exp] = token.split('.');
+    const payload = `${id}.${idx}.${exp}`;
+    const key = Buffer.from(store.get('VIBEM_ANSWER_KEY')!, 'base64url');
+    const sig = createHmac('sha256', key).update(payload).digest('base64url').slice(0, 32);
+    expect(ntfy.answerByToken(`${payload}.${sig}`)).toEqual({ ok: true, message: 'Answered: In-memory' });
   });
 
   it('is off without a topic or with an unknown token secret; the test says why', async () => {

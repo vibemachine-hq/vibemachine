@@ -19,7 +19,7 @@ import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
-import { Button } from '../controls.js';
+import { Button, Segmented, Toggle } from '../controls.js';
 import { configValue, stageValue, TextKey } from './GeneralSettings.js';
 import { SECRETS_KEY } from './VaultSettings.js';
 
@@ -273,6 +273,71 @@ function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
   );
 }
 
+const AP = 'notifications.allow_approvals';
+const CHANNEL_NAMES = { webpush: 'Web push', telegram: 'Telegram', ntfy: 'ntfy' } as const;
+type Follow = 'follow' | 'on' | 'off';
+
+/** Warning shown while any channel may answer approvals (decision 66, task 488). */
+export const APPROVALS_WARNING =
+  'Anyone who controls an allowed channel — a hijacked Telegram account, someone reading your ntfy topic, an ' +
+  'unlocked phone — can approve deploys, package installs and other gated actions.';
+
+/** Approvals from notifications (task 488): the global switch, per-channel overrides and the warning. */
+function ApprovalsCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  const all = configValue(rows, editing, AP) === true;
+  const override = (ch: keyof typeof CHANNEL_NAMES): Follow => {
+    const v = configValue(rows, editing, `${AP}_channels.${ch}`);
+    return v === true ? 'on' : v === false ? 'off' : 'follow';
+  };
+  const allowed = (Object.keys(CHANNEL_NAMES) as (keyof typeof CHANNEL_NAMES)[]).filter((ch) => {
+    const o = override(ch);
+    return o === 'on' || (o === 'follow' && all);
+  });
+  return (
+    <Card>
+      <CardHeader title="Approvals from notifications" />
+      <div className="flex flex-col gap-3 px-4 py-3 text-[13px]">
+        <div className="flex items-center justify-between gap-3">
+          <span>
+            <span className="block">Approve or reject from a notification</span>
+            <span className="block text-[12px] text-tx3">
+              approval items get their buttons in every allowed channel; each button works once
+            </span>
+          </span>
+          <Toggle
+            label="Approve or reject from a notification"
+            on={all}
+            onChange={(on) => stageValue(rows, editing, AP, on)}
+          />
+        </div>
+        <div className="flex flex-col divide-y divide-bd rounded-md border border-bd">
+          {(Object.keys(CHANNEL_NAMES) as (keyof typeof CHANNEL_NAMES)[]).map((ch) => (
+            <div key={ch} className="flex items-center justify-between gap-3 px-3 py-2">
+              <span>{CHANNEL_NAMES[ch]}</span>
+              <Segmented
+                label={`Approvals from ${CHANNEL_NAMES[ch]}`}
+                options={['follow', 'on', 'off'] as const}
+                labels={{ follow: all ? 'Default (on)' : 'Default (off)', on: 'On', off: 'Off' }}
+                value={override(ch)}
+                onChange={(v) => stageValue(rows, editing, `${AP}_channels.${ch}`, v === 'follow' ? null : v === 'on')}
+              />
+            </div>
+          ))}
+        </div>
+        {allowed.length ? (
+          <p role="note" className="rounded-md border border-yellow/40 bg-yellow/10 px-3 py-2 text-[12px] text-yellow">
+            {`${allowed.map((ch) => CHANNEL_NAMES[ch]).join(', ')} can answer approvals. ${APPROVALS_WARNING}`}
+          </p>
+        ) : (
+          <p className="text-[12px] text-tx3">
+            Approvals are answered in VibeMachine only; notifications link to them.
+          </p>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 const TG = 'notifications.telegram';
 
 /** Telegram (task 88): channel switch, bot token secret, chat id, UI address for links, test message. */
@@ -363,7 +428,7 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
         <p className="text-tx3">
           Create a bot with @BotFather, store its token under Secrets, send your bot a message, and put your chat id
           here (@userinfobot tells it). Inbox items arrive with a button per option; replying to a message answers with
-          text. Approvals are answered in VibeMachine only.
+          text. Approvals take a button (see Approvals from notifications).
         </p>
       </div>
     </Card>
@@ -532,7 +597,7 @@ function NtfyCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
         <p className="text-tx3">
           Subscribe to the topic in the ntfy app. Inbox items get up to three answer buttons; they call this master at
           the address under Links in messages{uiUrl ? '' : ' (set it, or the buttons and links are left out)'}, so the
-          phone must reach it. Approvals are answered in VibeMachine only.
+          phone must reach it. Approvals get buttons only while ntfy may answer them (see Approvals from notifications).
         </p>
       </div>
     </Card>
@@ -547,6 +612,7 @@ export function NotificationsSettings({ rows, editing }: { rows: readonly Config
       <TelegramCard rows={rows} editing={editing} />
       <NtfyCard rows={rows} editing={editing} />
       <RoutingCard rows={rows} editing={editing} />
+      <ApprovalsCard rows={rows} editing={editing} />
     </div>
   );
 }

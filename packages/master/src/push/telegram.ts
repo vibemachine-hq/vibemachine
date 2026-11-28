@@ -2,13 +2,15 @@
  * Telegram channel (task 88, SPEC §11): the owner's own bot writes routed notifications into one chat — inbox items
  * with an inline button per option — and long-polls `getUpdates` for the answers: a button press answers the item with
  * that option, a text reply to an item's message answers it with the text. Only updates from the configured chat
- * count. Approvals are never answered from Telegram (their message links to the UI instead), so a lost phone or a
- * hijacked Telegram account cannot grant a gated action.
+ * count. Approvals get their buttons too while `notifications.allow_approvals` allows them for Telegram (decision 66,
+ * task 488; checked again when a button is pressed); an approval is answered by a button only, never by a text reply.
+ * With approvals off for Telegram their message links to the UI, so a hijacked account cannot grant a gated action.
  *
  * Config `notifications.telegram {bot_token_secret, chat_id}` (links: `notifications.ui_url`); the channel is on while `telegram` is in
  * `notifications.channels` and both the secret and the chat id are set.
  */
 import {
+  approvalsAllowed,
   DEFAULT_CONFIG,
   resolveConfig,
   type ConfigOverrides,
@@ -16,6 +18,7 @@ import {
   type InboxItem,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import { answerable as canAnswer, notificationSettings } from './answer-links.js';
 
 /** One Bot API call (fetch in production, a fake in tests). Resolves with `result`, throws with the description. */
 export interface TelegramApi {
@@ -96,15 +99,16 @@ export class TelegramChannel {
     return uiUrl ? `${uiUrl.replace(/\/+$/, '')}${path}` : null;
   }
 
-  /** Sends a notification; an inbox item gets its option buttons (not approvals). Throws on API errors. */
+  /** Sends a notification; an inbox item gets its option buttons (approvals: task 488). Throws on API errors. */
   async send(n: { title: string; body: string; url: string }, item?: InboxItem): Promise<void> {
     const c = this.configured();
     if (!c) return;
     const link = this.link(c.uiUrl, n.url);
-    const answerable = item && item.status === 'open' && item.type !== 'approval';
+    const answerable = canAnswer(this.deps.repos, item, 'telegram');
     const lines = [`<b>${esc(n.title)}</b>`];
     if (n.body.trim()) lines.push(esc(n.body.trim()));
-    if (item?.type === 'approval') lines.push('<i>Approvals are answered in VibeMachine.</i>');
+    if (item?.type === 'approval' && !answerable) lines.push('<i>Approvals are answered in VibeMachine.</i>');
+    else if (item?.type === 'approval') lines.push('<i>Tap an option to answer.</i>');
     else if (answerable) lines.push('<i>Tap an option or reply to this message.</i>');
     if (link) lines.push(`<a href="${esc(link)}">Open in VibeMachine</a>`);
     const buttons = answerable
@@ -203,7 +207,12 @@ export class TelegramChannel {
 
   /** Answers as the owner; returns why it did not (null = answered). */
   private tryAnswer(item: InboxItem, input: InboxAnswerRequest): string | null {
-    if (item.type === 'approval') return 'Approvals are answered in VibeMachine.';
+    if (item.type === 'approval') {
+      if (!approvalsAllowed(notificationSettings(this.deps.repos), 'telegram'))
+        return 'Approvals are answered in VibeMachine.';
+      // A text reply has no option: for an owner review it would count as the default (approve).
+      if (input.option === undefined) return 'Answer an approval with its buttons.';
+    }
     if (item.status !== 'open') return `Already ${item.status}.`;
     try {
       this.deps.answer(item, input);

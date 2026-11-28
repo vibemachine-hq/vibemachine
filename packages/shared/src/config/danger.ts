@@ -18,7 +18,23 @@ export const SECURITY_CONFIG_PATHS = [
   /** `host` runs have weaker isolation than containers (task 467). */
   'runtime',
   'docker_in_run',
+  /**
+   * Approvals are answerable from notifications (decision 66, task 488): whoever picks the channels, the ntfy topic or
+   * the Telegram chat receives one-time approve buttons, so a controller must not redirect them.
+   */
+  'notifications',
 ] as const;
+
+/**
+ * Whether approval items get answer buttons in a notification channel (decision 66, task 488):
+ * `notifications.allow_approvals`, overridden per channel by `notifications.allow_approvals_channels.<channel>`.
+ */
+export function approvalsAllowed(
+  notifications: Pick<Config['notifications'], 'allow_approvals' | 'allow_approvals_channels'>,
+  channel: keyof Config['notifications']['allow_approvals_channels'],
+): boolean {
+  return notifications.allow_approvals_channels[channel] ?? notifications.allow_approvals;
+}
 
 /** Warning shown wherever a switch is turned on (UI Danger zone, CLI). */
 export const DANGER_WARNING =

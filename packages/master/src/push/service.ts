@@ -26,6 +26,7 @@ import {
   type Run,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import { answerable, type AnswerLinks } from './answer-links.js';
 import type { NtfyChannel } from './ntfy.js';
 import type { TelegramChannel } from './telegram.js';
 import type { PushSubscriptionRecord } from '../db/repositories/system.js';
@@ -54,6 +55,11 @@ export interface PushPayload {
   /** Same tag = replaces the earlier notification (one per inbox item). */
   tag: string;
   urgency: PushUrgency;
+  /**
+   * Answer buttons of an inbox item (task 488; browsers show at most two): the service worker POSTs `url` (a signed
+   * one-time answer link, same origin) when one is pressed.
+   */
+  actions?: { action: string; title: string; url: string }[];
 }
 
 export interface PushServiceDeps {
@@ -288,6 +294,26 @@ export class PushService {
   telegram: TelegramChannel | null = null;
   /** The ntfy channel (task 289), set by the app likewise. */
   ntfy: NtfyChannel | null = null;
+  /** Signed answer links for web push buttons (task 488), set by the app; without them pushes only deep-link. */
+  links: AnswerLinks | null = null;
+
+  /** A push with the item's answer buttons when web push may answer it (approvals: `allow_approvals`). */
+  private withActions(payload: PushPayload, item?: InboxItem): PushPayload {
+    const links = this.links;
+    if (!links || !answerable(this.repos, item, 'webpush')) return payload;
+    try {
+      return {
+        ...payload,
+        actions: item.options.slice(0, 2).map((o, i) => ({
+          action: `answer-${i}`,
+          title: o.label.slice(0, 40),
+          url: `/api/v1/notifications/answer/${links.token(item.id, i, 'webpush')}`,
+        })),
+      };
+    } catch {
+      return payload; // no vault: links only
+    }
+  }
 
   /** Where a notification goes now: web push subscriptions and/or Telegram. */
   private targets(kind: NotifyEvent): { push: boolean; telegram: boolean; ntfy: boolean } {
@@ -416,7 +442,7 @@ export class PushService {
     }
     if (to.telegram) this.telegramSend(p.payload, p.item);
     if (to.ntfy) this.ntfySend(p.payload, p.item);
-    return to.push ? this.send(this.repos.pushSubscriptions.list(), p.payload) : null;
+    return to.push ? this.send(this.repos.pushSubscriptions.list(), this.withActions(p.payload, p.item)) : null;
   }
 
   private settings() {

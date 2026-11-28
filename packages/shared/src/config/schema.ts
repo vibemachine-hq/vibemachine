@@ -420,10 +420,22 @@ function build() {
     notifications: obj({
       channels: z.array(z.enum(NOTIFICATION_CHANNELS)),
       urgent_bypass_quiet: z.boolean(),
+      /**
+       * Approvals answered from notifications (decision 66, task 488): approval items get their Approve/Reject
+       * buttons in every channel (one-time signed answers, like other inbox items). Default on; a compromised
+       * channel (a hijacked Telegram account, a readable ntfy topic) could then approve deploys or package installs.
+       */
+      allow_approvals: z.boolean(),
+      /** Per-channel override of `allow_approvals`; null = follow it. */
+      allow_approvals_channels: obj({
+        webpush: z.boolean().nullable(),
+        ntfy: z.boolean().nullable(),
+        telegram: z.boolean().nullable(),
+      } satisfies Record<(typeof NOTIFICATION_CHANNELS)[number], z.ZodType>),
       digest: z.string().regex(HHMM, 'expected HH:MM').nullable(),
       /**
        * Telegram bot (task 88): the vault secret holding the bot token and the chat it writes to (the owner's chat
-       * with the bot). Approvals are never answered from Telegram (they link to the UI).
+       * with the bot).
        */
       telegram: obj({
         bot_token_secret: z
@@ -765,6 +777,8 @@ export const DEFAULT_CONFIG: Config = {
   notifications: {
     channels: ['webpush'],
     urgent_bypass_quiet: true,
+    allow_approvals: true,
+    allow_approvals_channels: { webpush: null, ntfy: null, telegram: null },
     digest: '08:30',
     telegram: { bot_token_secret: null, chat_id: null },
     ntfy: { server: 'https://ntfy.sh', topic: null, token_secret: null },
