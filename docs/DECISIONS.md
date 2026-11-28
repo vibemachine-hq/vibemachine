@@ -182,6 +182,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     user, system steps via an owner-only `host.root_setup`; (4) `notifications.allow_approvals` for all channels,
     **default on**, per-channel override and a warning; (5) M6 acceptance (PWA/web push) checked by the owner at M5.5
     via the Chrome insecure-origin flag. Lanes: tests wait for lanes and the conservative overlap check stay.
+67. **Full machine access mode** (owner 2026-11-28): owner-only, opt-in on the node (`allow_full_access`) and on the
+    project (`full_access`): host runtime with passwordless sudo for the run user (or root), all actions allowed, network
+    full; Docker equivalent = container root with default capabilities. Loud badges + audit; off by default and never
+    implied on the master Pi. Task 489.
 
 ## Agent decisions
 
