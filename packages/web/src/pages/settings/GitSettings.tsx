@@ -9,7 +9,7 @@ import type { GitProviderEntry, GitProviderInfo, GitRemoteTestResult, KnownHost,
 import { Check, Pencil, PlugZap, Plus, ShieldAlert, Star, Trash2, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
-import { ago } from '../../ui/format.js';
+import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { SECRETS_KEY } from './GlobalSettings.js';
@@ -69,6 +69,7 @@ function ProvidersCard() {
     mutationFn: (name: string) => api.ops.testGitProvider({ params: { name } }) as Promise<GitProviderInfo>,
     onSuccess: (r, name) => setTested((t) => ({ ...t, [name]: r })),
     onError: (err, name) => setTested((t) => ({ ...t, [name]: errorMessage(err) })),
+    onSettled: () => void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY }),
   });
   const del = useMutation({
     mutationFn: (name: string) => api.ops.deleteGitProvider({ params: { name } }),
@@ -124,7 +125,17 @@ function ProvidersCard() {
                         <Pill tone="tx3">env</Pill>
                       </span>
                     ) : null}
-                    {g.error ? <Pill tone="red">error</Pill> : null}
+                    {g.error ? (
+                      <Pill tone="red">error</Pill>
+                    ) : g.last_check ? (
+                      <span
+                        title={`${g.last_check.ok ? 'Reachable' : (g.last_check.error ?? 'Unreachable')} — checked ${fullTime(g.last_check.at)}`}
+                      >
+                        <Pill tone={g.last_check.ok ? 'green' : 'red'}>
+                          {g.last_check.ok ? 'reachable' : 'unreachable'}
+                        </Pill>
+                      </span>
+                    ) : null}
                   </span>
                   <span className="min-w-0 text-tx2 max-md:hidden">{PROVIDER_KIND[g.kind] ?? g.kind}</span>
                   <span className="min-w-0 truncate font-mono text-[12px] text-tx2" title={g.url ?? undefined}>
@@ -299,6 +310,11 @@ function ProviderDialog({
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY });
       void qc.invalidateQueries({ queryKey: GIT_PROVIDER_KEY });
+      // Check the saved provider right away so its row shows whether it is reachable (task 461).
+      void api.ops
+        .testGitProvider({ params: { name: entry?.name ?? name } })
+        .catch(() => undefined)
+        .finally(() => void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY }));
       onClose();
     },
   });

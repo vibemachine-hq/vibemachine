@@ -52,6 +52,9 @@ describe('vibem runbook', () => {
     expect(ls.out).toEqual([`${id}  Debloat TV  inputs ip,packages  ask  never run`]);
     const show = await vibem(['runbook', 'show', id]);
     expect(show.out.join('\n')).toContain('adb connect {{ip}}');
+    expect(show.out).toEqual(
+      expect.arrayContaining(['Inputs:', '  ip        required — address of the TV', '  packages  = com.tcl.ads']),
+    );
     expect((await vibem(['runbook', 'set', id, '--policy', 'auto'])).out).toEqual(['Debloat TV: version 2']);
     const run = await vibem(['runbook', 'run', id]);
     expect(run.code).not.toBe(0);

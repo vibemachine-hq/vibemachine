@@ -37,6 +37,8 @@ export interface GitProviderServiceDeps {
 
 export class GitProviderService implements ProjectGit {
   private readonly added = new Map<string, { version: number; git: GitProvider }>();
+  /** Newest reachability check per provider (task 461), in memory. */
+  private readonly checks = new Map<string, NonNullable<GitProviderEntry['last_check']>>();
 
   constructor(private readonly deps: GitProviderServiceDeps) {}
 
@@ -149,6 +151,7 @@ export class GitProviderService implements ProjectGit {
         push_events: row.kind === 'builtin' || row.kind === 'gitea',
       },
       error: git ? null : this.rowError(row),
+      last_check: this.checks.get(row.name) ?? null,
       created_at: row.created_at,
       updated_at: row.updated_at,
     };
@@ -191,6 +194,7 @@ export class GitProviderService implements ProjectGit {
       ...(body.owner !== undefined ? { owner: body.owner } : {}),
       ...(body.token_secret !== undefined ? { token_secret: body.token_secret } : {}),
     })!;
+    this.checks.delete(name); // the old check says nothing about the new settings
     this.publish('git_provider.updated', updated, actor, `git provider ${name} changed`);
     return this.entry(updated, this.repos.usage());
   }
@@ -203,6 +207,7 @@ export class GitProviderService implements ProjectGit {
     if (used > 0) throw HttpError.conflict(`${used} project${used === 1 ? '' : 's'} use ${name}`, { projects: used });
     this.repos.delete(name);
     this.added.delete(name);
+    this.checks.delete(name);
     this.publish('git_provider.deleted', row, actor, `git provider ${name} removed`);
     return { ok: true };
   }
@@ -215,12 +220,23 @@ export class GitProviderService implements ProjectGit {
     return this.entry(row, this.repos.usage());
   }
 
+  /** Records a reachability check of a provider, shown in its list row (`last_check`). */
+  noteCheck(name: string, status: { ok: boolean; error?: string | null; version?: string | null }): void {
+    this.checks.set(name, {
+      ok: status.ok,
+      error: status.error ?? null,
+      version: status.version ?? null,
+      at: new Date().toISOString(),
+    });
+  }
+
   /** The provider's status now (`GitProviderInfo` without the poll interval, which the route adds). */
   async check(name: string) {
     const row = this.row(name);
     const git = this.get(name);
     if (!git) throw HttpError.conflict(`git provider ${name} is not available on this master`);
     const status = await git.check();
+    this.noteCheck(name, status);
     const entry = this.entry(row, new Map());
     return {
       kind: row.kind,

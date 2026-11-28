@@ -83,16 +83,14 @@ export const runbookCommands: Command[] = [
         ...detail([
           ['id', r.id],
           ['name', r.name],
-          [
-            'inputs',
-            r.inputs.map((i) => `${i.name}${i.default !== undefined ? `=${i.default}` : ''}`).join(', ') || '—',
-          ],
+          ['inputs', r.inputs.length ? String(r.inputs.length) : '—'],
           ['needs', [...r.requires.tools, ...r.requires.devices].join(', ') || '—'],
           ['expected', r.expected_result || '—'],
           ['policy', r.policy],
           ['last run', r.last_run_id ?? 'never'],
           ['version', String(r.version)],
         ]),
+        ...inputLines(r.inputs),
         '',
         r.prompt,
       ]);
@@ -185,3 +183,17 @@ export const runbookCommands: Command[] = [
     },
   },
 ];
+
+/** One line per input: name, required or its default, description (task 461). */
+export function inputLines(list: readonly RunbookInput[]): string[] {
+  if (!list.length) return [];
+  const width = Math.max(...list.map((i) => i.name.length));
+  return [
+    '',
+    'Inputs:',
+    ...list.map((i) => {
+      const value = i.default !== undefined ? `= ${i.default === '' ? '(empty)' : i.default}` : 'required';
+      return `  ${i.name.padEnd(width)}  ${value}${i.description ? ` — ${i.description}` : ''}`;
+    }),
+  ];
+}

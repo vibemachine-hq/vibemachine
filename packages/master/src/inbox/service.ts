@@ -494,7 +494,7 @@ export class InboxService {
     return this.atomic(() => {
       const msg = { by: actor, text, at: this.iso() };
       const updated = this.repos.inbox.update(item.id, { thread: [...item.thread, msg] }) ?? item;
-      this.publish('inbox.message', updated, actor, `${item.title}: ${text.slice(0, 200)}`, {
+      this.publish('inbox.message', updated, actor, messageSummary(item.title, text), {
         id: item.id,
         message: msg,
       });
@@ -515,7 +515,7 @@ export class InboxService {
         const updated = this.repos.inbox.update(item.id, { thread: [...item.thread, msg] }) ?? item;
         if (announce) this.publish('inbox.discuss', updated, actor, `discuss: ${item.title}`, { id: item.id });
         else
-          this.publish('inbox.message', updated, actor, `${item.title}: ${text.slice(0, 200)}`, {
+          this.publish('inbox.message', updated, actor, messageSummary(item.title, text), {
             id: item.id,
             message: msg,
           });
@@ -549,6 +549,15 @@ export class InboxService {
       .list({ status: 'open' })
       .some((i) => i.id !== exceptId && i.task_ids.includes(taskId) && (i.blocking || i.type === 'blocked'));
   }
+}
+
+/**
+ * `Title: message` for activity summaries; a title that already ends in punctuation is not followed by another colon
+ * ("…every month. Discussion request failed", task 461).
+ */
+export function messageSummary(title: string, text: string): string {
+  const t = title.trimEnd();
+  return `${t}${/[.!?:…]$/.test(t) ? '' : ':'} ${text.slice(0, 200)}`;
 }
 
 /** `Label: text` of an answer for activity summaries: the option's label (its key only when unknown) (task 327). */

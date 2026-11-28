@@ -106,6 +106,19 @@ describe('GitProviderService (task 411)', () => {
     expect(db.repos.projects.list().map((p) => p.slug)).not.toContain('nope');
   });
 
+  it('a check is remembered in the list row until the provider changes (task 461)', async () => {
+    setup();
+    providers.create({ name: 'gitea-home', kind: 'gitea', url: 'http://gitea.lan:3000', token_secret: 'T' }, 'owner');
+    const row = () => providers.list().find((p) => p.name === 'gitea-home')!;
+    expect(row().last_check).toBeNull();
+    const gitea = added.get('http://gitea.lan:3000')!;
+    gitea.check = async () => ({ kind: 'gitea', ok: false, error: 'connect ECONNREFUSED' });
+    await providers.check('gitea-home');
+    expect(row().last_check).toMatchObject({ ok: false, error: 'connect ECONNREFUSED', version: null });
+    providers.patch('gitea-home', { owner: 'me' }, undefined, 'owner');
+    expect(row().last_check).toBeNull();
+  });
+
   it('guards: env providers are not edited or removed; the default and used providers are not removed', async () => {
     setup();
     const projects = new ProjectService({ db, git: builtin, gitFor: providers });

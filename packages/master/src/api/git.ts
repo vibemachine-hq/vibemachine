@@ -75,6 +75,7 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
   registerRoute(api, routes.getGitProvider, deps, async () => {
     const provider = git.providers?.default() ?? git.git;
     const status = await provider.check();
+    git.providers?.noteCheck(git.providers.defaultName(), status);
     const caps = provider.capabilities;
     const poll = pollMinutes();
     return {
@@ -150,6 +151,7 @@ function fixedEntry(git: GitProvider): GitProviderEntry {
       push_events: kind !== 'none',
     },
     error: null,
+    last_check: null,
     created_at: at,
     updated_at: at,
   };

@@ -268,6 +268,13 @@ export const GitProviderEntry = named(
     capabilities: GitProviderInfo.shape.capabilities,
     /** Why the provider cannot be used on this master (a stored row it cannot build, task 415); null = fine. */
     error: z.string().nullable(),
+    /**
+     * The newest reachability check this master ran (Test, the default provider card), kept in memory; null = not
+     * checked since the master started (task 461).
+     */
+    last_check: z
+      .object({ ok: z.boolean(), error: z.string().nullable(), version: z.string().nullable(), at: z.string() })
+      .nullable(),
     created_at: z.string(),
     updated_at: z.string(),
   }),
