@@ -387,7 +387,9 @@ describe('provisioning sessions (task 509)', () => {
       ['container', true],
     ]);
     expect(ran.some((c) => c.startsWith('docker run --rm --memory 64m --network none'))).toBe(true);
-    expect(ran.at(-1)).toMatch(/^# remove the vibem provisioning probe[\s\S]*systemd-run --unit=vibem-probe-remove --collect --no-block/);
+    expect(ran.at(-1)).toMatch(
+      /^# remove the vibem provisioning probe[\s\S]*systemd-run --unit=vibem-probe-remove --collect --no-block/,
+    );
     expect(after.probe_removed_at).toEqual(expect.any(String));
     expect(after.probe_name).toBe('gpu-box');
     expect(await probes()).toEqual([]);
