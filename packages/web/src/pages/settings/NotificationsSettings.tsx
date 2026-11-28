@@ -1,0 +1,263 @@
+/**
+ * Settings › Notifications (task 86, DESIGN `Notifications`): Web push devices (enable on this device, test, remove)
+ * and the routing table — which event kinds notify — staged into the global config like the other settings
+ * (`notifications.routes.<kind>`). Telegram (task 88) and ntfy (task 289) add their columns later; quiet hours and
+ * the digest live in General (task 87 applies them).
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { NOTIFY_EVENTS, type NotifyEvent, type PushSendResult, type PushSubscription } from '@vibem/shared';
+import { BellRing, Send, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { api, errorMessage } from '../../lib/api.js';
+import type { ConfigEditing } from '../../ui/ConfigEditor.js';
+import type { ConfigRow } from '../../ui/config.js';
+import { ago, fullTime } from '../../ui/format.js';
+import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Button } from '../controls.js';
+import { configValue, stageValue } from './GeneralSettings.js';
+
+export const PUSH_KEY = ['push', 'subscriptions'] as const;
+
+export const NOTIFY_LABELS: Record<NotifyEvent, { label: string; hint: string }> = {
+  inbox_blocking: { label: 'Inbox · blocking or urgent', hint: 'a question that holds work, or anything urgent' },
+  inbox_approval: { label: 'Inbox · approval', hint: 'a gated action waits for you' },
+  inbox_question: { label: 'Inbox · question (non-blocking)', hint: 'answer when convenient' },
+  run_failed: { label: 'Run failed', hint: 'a dev, test or merge run ended failed' },
+  milestone_done: { label: 'Milestone done', hint: 'all its tasks done and acceptance checked' },
+  account_limit: { label: 'Account login invalid', hint: 'an account must log in again on a node' },
+  node_offline: { label: 'Node offline', hint: 'a node stopped sending heartbeats' },
+};
+
+/** `applicationServerKey` from the base64url VAPID key. */
+export function keyBytes(b64u: string): Uint8Array<ArrayBuffer> {
+  const b64 = b64u.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (b64u.length % 4)) % 4);
+  const raw = atob(b64);
+  const out = new Uint8Array(new ArrayBuffer(raw.length));
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+type Support = 'ok' | 'insecure' | 'unsupported';
+
+function pushSupport(): Support {
+  if (typeof window === 'undefined') return 'unsupported';
+  if (!window.isSecureContext) return 'insecure';
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window ? 'ok' : 'unsupported';
+}
+
+/** This browser's current push endpoint (null = not subscribed or unsupported). */
+function useThisEndpoint(): [string | null, (e: string | null) => void] {
+  const [endpoint, setEndpoint] = useState<string | null>(null);
+  useEffect(() => {
+    if (pushSupport() !== 'ok') return;
+    let live = true;
+    void navigator.serviceWorker.getRegistration().then(async (reg) => {
+      const sub = await reg?.pushManager.getSubscription();
+      if (live) setEndpoint(sub?.endpoint ?? null);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return [endpoint, setEndpoint];
+}
+
+async function enableHere(): Promise<string> {
+  if (Notification.permission === 'denied') {
+    throw new Error('Notifications are blocked for this site — allow them in the browser’s site settings.');
+  }
+  if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications were not allowed.');
+  const reg = await navigator.serviceWorker.ready;
+  const { public_key } = await api.ops.getPushKey({});
+  // A subscription made with another key (the master's keys were rotated) cannot be reused.
+  await (await reg.pushManager.getSubscription())?.unsubscribe();
+  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(public_key) });
+  const json = sub.toJSON() as { endpoint: string; keys: { p256dh: string; auth: string } };
+  await api.ops.subscribePush({ body: { endpoint: json.endpoint, keys: json.keys } });
+  return json.endpoint;
+}
+
+function WebPushCard() {
+  const qc = useQueryClient();
+  const support = pushSupport();
+  const [here, setHere] = useThisEndpoint();
+  const [result, setResult] = useState<string | null>(null);
+  const list = useQuery({
+    queryKey: PUSH_KEY,
+    queryFn: async () =>
+      (await api.ops.listPushSubscriptions({ query: { limit: 100 } as never })).items as PushSubscription[],
+  });
+  const refresh = () => void qc.invalidateQueries({ queryKey: PUSH_KEY });
+  const enable = useMutation({
+    mutationFn: enableHere,
+    onSuccess: (endpoint) => {
+      setHere(endpoint);
+      refresh();
+    },
+  });
+  const say = (r: PushSendResult) =>
+    setResult(
+      [`${r.sent} sent`, r.failed ? `${r.failed} failed` : null, r.removed ? `${r.removed} expired and removed` : null]
+        .filter(Boolean)
+        .join(' · '),
+    );
+  const test = useMutation({
+    mutationFn: (id?: string) => api.ops.testPush({ body: id ? { id } : {} }) as Promise<PushSendResult>,
+    onSuccess: (r) => {
+      say(r);
+      refresh();
+    },
+  });
+  const remove = useMutation({
+    mutationFn: async (s: PushSubscription) => {
+      await api.ops.deletePushSubscription({ params: { id: s.id } });
+      if (s.endpoint === here) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        await (await reg?.pushManager.getSubscription())?.unsubscribe();
+        setHere(null);
+      }
+    },
+    onSuccess: refresh,
+  });
+  const items = list.data ?? [];
+  const enabledHere = here !== null && items.some((s) => s.endpoint === here);
+  const error = enable.error ?? test.error ?? remove.error;
+  return (
+    <Card>
+      <CardHeader
+        title="Web push"
+        right={
+          <span className="flex items-center gap-1.5">
+            {items.length ? (
+              <Button onClick={() => test.mutate(undefined)} disabled={test.isPending}>
+                <Send size={14} aria-hidden="true" /> Test all
+              </Button>
+            ) : null}
+            {support === 'ok' && !enabledHere ? (
+              <Button kind="primary" onClick={() => enable.mutate()} disabled={enable.isPending}>
+                <BellRing size={14} aria-hidden="true" /> {enable.isPending ? 'Enabling…' : 'Enable on this device'}
+              </Button>
+            ) : null}
+          </span>
+        }
+      />
+      {support === 'insecure' ? (
+        <p className="border-b border-bd px-4 py-2.5 text-[12px] text-yellow">
+          This page is served over plain HTTP, so this browser cannot receive push notifications. Open VibeMachine over
+          HTTPS (or on localhost) to enable them here; devices enabled elsewhere keep working.
+        </p>
+      ) : support === 'unsupported' ? (
+        <p className="border-b border-bd px-4 py-2.5 text-[12px] text-tx3">
+          This browser has no Web Push. On iPhone and iPad, add VibeMachine to the Home Screen first (Share → Add to
+          Home Screen), then enable notifications in the installed app.
+        </p>
+      ) : null}
+      {list.error ? (
+        <p className="px-4 py-3 text-[13px] text-red">{errorMessage(list.error)}</p>
+      ) : list.isPending ? (
+        <Note>Loading…</Note>
+      ) : items.length === 0 ? (
+        <p className="px-4 py-3 text-[13px] text-tx3">
+          No devices yet. Notifications arrive on every device you enable — phone, tablet or desktop.
+        </p>
+      ) : (
+        <ul className="divide-y divide-bd" aria-label="Push devices">
+          {items.map((s) => (
+            <li key={s.id} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-[13px]">
+              <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="truncate font-[600]" title={s.user_agent ?? undefined}>
+                  {s.label || 'Browser'}
+                </span>
+                {s.endpoint === here ? <Pill tone="ac">this device</Pill> : null}
+                {s.failures > 0 ? <Pill tone="red">{`failing ×${s.failures}`}</Pill> : null}
+                <span className="basis-full text-[12px] text-tx3">
+                  <span title={fullTime(s.created_at)}>{`added ${ago(s.created_at)}`}</span>
+                  {s.last_ok_at ? (
+                    <span title={fullTime(s.last_ok_at)}>{` · last delivered ${ago(s.last_ok_at)}`}</span>
+                  ) : null}
+                </span>
+                {s.last_error ? (
+                  <span className="basis-full text-[12px] break-words text-red">{s.last_error}</span>
+                ) : null}
+              </span>
+              <span className="flex shrink-0 gap-1">
+                <Button onClick={() => test.mutate(s.id)} disabled={test.isPending} label={`Send a test to ${s.label}`}>
+                  <Send size={13} aria-hidden="true" /> Test
+                </Button>
+                <Button square onClick={() => remove.mutate(s)} label={`Remove ${s.label}`}>
+                  <Trash2 size={13} aria-hidden="true" />
+                </Button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {result || error ? (
+        <p role="status" className={`border-t border-bd px-4 py-2 text-[12px] ${error ? 'text-red' : 'text-tx2'}`}>
+          {error ? errorMessage(error) : result}
+        </p>
+      ) : null}
+    </Card>
+  );
+}
+
+function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
+  const pushOn = channels.includes('webpush');
+  return (
+    <Card>
+      <CardHeader title="Routing · what notifies" />
+      {!pushOn ? (
+        <p className="border-b border-bd px-4 py-2.5 text-[12px] text-yellow">
+          Web push is not among <span className="font-mono">notifications.channels</span>, so nothing is pushed.
+        </p>
+      ) : null}
+      <table className="w-full text-left text-[13px]" aria-label="Notification routing">
+        <thead className="text-[12px] text-tx3">
+          <tr className="border-b border-bd">
+            <th className="px-4 py-2 font-normal">Event</th>
+            <th className="w-[96px] px-4 py-2 text-center font-normal">Web push</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-bd">
+          {NOTIFY_EVENTS.map((e) => {
+            const path = `notifications.routes.${e}`;
+            const value = (configValue(rows, editing, path) as string[] | undefined) ?? [];
+            const on = value.includes('webpush');
+            return (
+              <tr key={e}>
+                <td className="px-4 py-2">
+                  <span className="block">{NOTIFY_LABELS[e].label}</span>
+                  <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
+                </td>
+                <td className="px-4 py-2 text-center">
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-[var(--ac)]"
+                    checked={on}
+                    aria-label={`${NOTIFY_LABELS[e].label}: web push`}
+                    onChange={() =>
+                      stageValue(rows, editing, path, on ? value.filter((c) => c !== 'webpush') : [...value, 'webpush'])
+                    }
+                  />
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="border-t border-bd px-4 py-2.5 text-[12px] text-tx3">
+        Each notification opens what it is about. Quiet hours and the morning digest are under General.
+      </p>
+    </Card>
+  );
+}
+
+export function NotificationsSettings({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <WebPushCard />
+      <RoutingCard rows={rows} editing={editing} />
+    </div>
+  );
+}

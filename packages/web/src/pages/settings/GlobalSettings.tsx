@@ -23,6 +23,7 @@ import {
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { Secrets, SettingsHeader, Tokens } from './VaultSettings.js';
+import { NotificationsSettings } from './NotificationsSettings.js';
 import { AboutSettings } from './AboutSettings.js';
 import { GeneralSettings } from './GeneralSettings.js';
 import { GitSettings } from './GitSettings.js';
@@ -175,7 +176,16 @@ export function GlobalSettings() {
             <ConfigGroup rows={rows} editing={editing} keyName="git" />
           </>
         ) : section === 'notifications' ? (
-          <ConfigGroup rows={rows} editing={editing} keyName="notifications" />
+          <>
+            <NotificationsSettings rows={rows} editing={editing} />
+            <ConfigGroup
+              rows={rows}
+              editing={editing}
+              keyName="notifications"
+              title="Other notification keys"
+              exclude={['notifications.routes']}
+            />
+          </>
         ) : section === 'advanced' ? (
           <AllKeys rows={rows} editing={editing} />
         ) : section === 'mcp' ? (
@@ -219,18 +229,23 @@ function ConfigGroup({
   editing,
   keyName,
   title,
+  exclude = [],
 }: {
   rows: readonly ConfigRow[];
   editing: ConfigEditing;
   keyName: string;
   title?: string;
+  /** Prefixes a card above edits (e.g. the notification routing table). */
+  exclude?: readonly string[];
 }) {
   const s = GLOBAL_CONFIG_SECTIONS.find((x) => x.key === keyName)!;
   return (
     <ConfigSectionPanel
       title={title ?? s.label}
       hint="Global overrides apply to every project"
-      rows={sectionRows(rows, s, GLOBAL_CONFIG_SECTIONS, DEDICATED_PREFIXES)}
+      rows={sectionRows(rows, s, GLOBAL_CONFIG_SECTIONS, DEDICATED_PREFIXES).filter(
+        (r) => !exclude.some((p) => r.path === p || r.path.startsWith(`${p}.`)),
+      )}
       allRows={rows}
       layer="global"
       editing={editing}
