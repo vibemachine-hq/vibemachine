@@ -165,3 +165,30 @@ describe('task 515: changes hidden in subshells, in-place editors and inline int
     expect(commandDangers(sh(cmd))).toEqual([]);
   });
 });
+
+// Test session 55: still-open bypasses of the denylist guard — task 520 (it.fails until fixed).
+describe('task 520: absolute-path or quoted command names, killing sshd, remounting /', () => {
+  it.fails.each([
+    ['/usr/bin/rm -rf /etc/ssh', 'network'],
+    ['/bin/rm -rf /etc/ssh', 'network'],
+    ['"rm" -rf /etc/ssh', 'network'],
+    ['\\rm -rf /etc/ssh', 'network'],
+    ['pkill sshd', 'network'],
+    ['killall sshd', 'network'],
+    ['apt-get remove -y openssh-server', 'network'],
+    ['tc qdisc add dev eth0 root netem loss 100%', 'network'],
+    ['ethtool -s eth0 speed 10 autoneg off', 'network'],
+    ['mount -o remount,ro /', 'disk'],
+    ['umount -l /', 'disk'],
+  ] as const)('%s → mutating, danger %s', (script, danger) => {
+    expect(mutatesMachine(sh(script))).toBe(true);
+    expect(commandDangers(sh(script))).toContain(danger);
+  });
+
+  it.fails.each(['bash /tmp/setup.sh', 'sh ./install.sh', 'python3 /tmp/x.py'])(
+    'running a script file is not inspection: %s',
+    (cmd) => {
+      expect(mutatesMachine(sh(cmd))).toBe(true);
+    },
+  );
+});
