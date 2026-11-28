@@ -768,7 +768,7 @@ event's `data.placement`.
   past `refresh_after_tokens`). Implemented (task 78): `POST /projects/:id/controller/refresh` · `/controller/refresh`
   (Refresh button in the chat header, `vibem controller refresh [--global]`) writes the session's `run_summary` (tags
   `controller`, `refresh`; no model call): the owner's last messages, the controller's last answers, open inbox items,
-  unfinished tasks, open milestones and recent decisions — then ends the session (`run.refreshed`). The next message
+  unfinished tasks, open milestones, what the session changed (projects, milestones, tasks it created or updated, from the activity log; task 524), for the global controller the active projects (slug, name), and recent decisions — then ends the session (`run.refreshed`). The next message
   starts a fresh session whose prompt carries that summary ("Last controller run summary") besides project state and
   memory. Automatic: a message to an **idle** session whose context (`usage.input + cache_write + output`; cache
   reads re-read what is already counted) reached `controller.refresh_after_tokens` refreshes it first; a running

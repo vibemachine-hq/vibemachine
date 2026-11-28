@@ -254,9 +254,10 @@ for (const real of [false, true]) {
 // Task 524: the refresh summary of the global controller lists only its internal project's open items, so a project it
 // created survives a refresh only when the model's last answer happened to name it (real Codex run, test session 56:
 // "I can't determine the project slug from the run summary provided."). Here the controller's answer does not name the
-// project; the summary outside the quoted owner messages/answers must still carry it. Remove `.fails` with the fix.
+// project; the summary outside the quoted owner messages/answers must still carry it (its "Changed in this session" and
+// "Projects" sections).
 describe('M5 refresh keeps projects the global controller created (task 524)', () => {
-  it.fails(
+  it(
     'the refresh summary names the created project even when the last answer does not',
     { timeout: 120_000 },
     async () => {
@@ -304,6 +305,8 @@ describe('M5 refresh keeps projects the global controller created (task 524)', (
       // Drop the quoted sections (owner's messages, the controller's answers): what is left is the platform's own state.
       const own = summary!.body.replace(/### (Owner's last messages|Your last answers)\n(- .*\n?)*/g, '');
       expect(own).toContain('csv2json');
+      expect(own).toMatch(/### Changed in this session\n- project csv2json \([^)]*\): created; tasks [A-Z0-9]+-1/);
+      expect(own).toMatch(/### Projects\n(- .*\n)*- csv2json — /);
     },
   );
 });

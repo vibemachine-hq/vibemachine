@@ -162,6 +162,18 @@ export class RunSummaries {
       .filter((m) => m.status !== 'done')
       .map((m) => `- milestone ${oneLine(m.title, 160)}`);
     section('Open items', [...(inbox ?? []), ...tasks, ...(milestones ?? [])]);
+    section('Changed in this session', this.sessionChanges(run, project));
+    if (project.internal) {
+      // The global controller manages every project: list them so a fresh session knows the slugs (task 524).
+      section(
+        'Projects',
+        this.opts.repos.projects
+          .list()
+          .filter((p) => !p.internal && (p.status === 'active' || p.status === 'paused'))
+          .slice(0, REFRESH_ITEMS)
+          .map((p) => `- ${p.slug} — ${oneLine(p.name, 120)}${p.status === 'active' ? '' : ` [${p.status}]`}`),
+      );
+    }
     section(
       'Recent decisions',
       this.opts.repos.memory
@@ -183,6 +195,54 @@ export class RunSummaries {
       },
       SYSTEM,
     );
+  }
+
+  /**
+   * What the controller session changed (task 524): projects, milestones and tasks it created or updated since it
+   * started, grouped by project — from the activity log (actor `controller:global` / `controller:<project>` or the
+   * run itself), so a refresh keeps them even when the session's last answers do not name them.
+   */
+  private sessionChanges(run: Run, own: Project): string[] {
+    const since = run.started_at ?? run.created_at;
+    const actors = [own.internal ? 'controller:global' : `controller:${own.id}`, `run:${run.id}`];
+    const byProject = new Map<string, { created: boolean; milestones: Set<string>; tasks: Set<string> }>();
+    const seen = new Set<number>();
+    for (const actor of actors) {
+      for (const e of this.opts.repos.events.list({
+        actor,
+        since,
+        types: ['project', 'milestone', 'task'],
+        order: 'asc',
+        limit: 2000,
+      })) {
+        if (!e.project_id || seen.has(e.seq)) continue;
+        if (e.actor !== actor) continue; // the filter also matches `<actor>:…`
+        seen.add(e.seq);
+        const entry = byProject.get(e.project_id) ?? { created: false, milestones: new Set(), tasks: new Set() };
+        byProject.set(e.project_id, entry);
+        const data = (e.data ?? {}) as { task?: { key?: unknown }; milestone?: { key?: unknown } };
+        if (e.type === 'project.created') entry.created = true;
+        if (e.type.startsWith('task.') && typeof data.task?.key === 'string') entry.tasks.add(data.task.key);
+        if (e.type.startsWith('milestone.') && typeof data.milestone?.key === 'string') {
+          entry.milestones.add(data.milestone.key);
+        }
+      }
+    }
+    const lines: string[] = [];
+    for (const [projectId, entry] of byProject) {
+      const p = this.opts.repos.projects.get(projectId);
+      if (!p || (p.internal && !entry.tasks.size && !entry.milestones.size)) continue;
+      const parts = [
+        entry.created ? 'created' : 'changed',
+        ...(entry.milestones.size ? [`milestones ${list(entry.milestones)}`] : []),
+        ...(entry.tasks.size ? [`tasks ${list(entry.tasks)}`] : []),
+      ];
+      lines.push(
+        `- project ${p.slug} (${oneLine(p.name, 80)}${p.status === 'active' ? '' : `, ${p.status}`}): ${parts.join('; ')}`,
+      );
+      if (lines.length >= REFRESH_ITEMS) break;
+    }
+    return lines;
   }
 
   /**
@@ -317,6 +377,12 @@ const TASK_ORDER: readonly string[] = ['in_progress', 'blocked', 'review', 'read
 function oneLine(text: string, max: number): string {
   const s = text.trim().replace(/\s+/g, ' ');
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+/** Up to 20 keys, comma-separated. */
+function list(keys: Set<string>): string {
+  const all = [...keys];
+  return all.length > 20 ? `${all.slice(0, 20).join(', ')} (+${all.length - 20})` : all.join(', ');
 }
 
 function clip(text: string): string {
