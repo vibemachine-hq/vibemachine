@@ -1,0 +1,22 @@
+import { filtersOf, routes } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import type { PushService } from '../push/service.js';
+import { pageList } from './list.js';
+import { registerRoute, type RegisterDeps } from './register.js';
+
+/** `/push/key`, `/push/subscribe`, `/push/subscriptions[/:id]`, `/push/test` (owner, task 86). */
+export function registerPushRoutes(api: FastifyInstance, deps: RegisterDeps, push: PushService): void {
+  registerRoute(api, routes.getPushKey, deps, () => push.publicKey());
+  registerRoute(api, routes.subscribePush, deps, ({ body, request }) => {
+    const ua = request.headers['user-agent'];
+    return push.subscribe(body, typeof ua === 'string' ? ua : null);
+  });
+  registerRoute(api, routes.listPushSubscriptions, deps, ({ query, principal }) =>
+    pageList(push.list(), query, principal, {
+      filters: filtersOf(routes.listPushSubscriptions),
+      sort: (s) => [s.created_at, s.id],
+    }),
+  );
+  registerRoute(api, routes.deletePushSubscription, deps, ({ params }) => push.delete(params.id));
+  registerRoute(api, routes.testPush, deps, ({ body }) => push.test(body.id));
+}

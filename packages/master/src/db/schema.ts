@@ -484,6 +484,12 @@ export const pushSubscriptions = sqliteTable('push_subscriptions', {
   endpoint: text('endpoint').notNull().unique(),
   keys: json<{ p256dh: string; auth: string }>('keys').notNull(),
   created_at: text('created_at').notNull(),
+  // Task 86: what the owner sees in Settings › Notifications and the delivery state.
+  label: text('label').notNull().default(''),
+  user_agent: text('user_agent'),
+  last_ok_at: text('last_ok_at'),
+  last_error: text('last_error'),
+  failures: integer('failures').notNull().default(0),
 });
 
 /** SPEC §4.11 `api_tokens`: only the hash of the secret is stored. */

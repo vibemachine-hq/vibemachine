@@ -14,6 +14,21 @@ export type Effort = (typeof EFFORTS)[number];
 /** What happens when a run hits a usage limit (SPEC §6.4). */
 export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
 export const NOTIFICATION_CHANNELS = ['webpush', 'telegram'] as const;
+/**
+ * What can notify (task 86, SPEC §11 routing): inbox items by kind — `inbox.blocking` (blocking questions and
+ * `blocked` items, plus every urgent item), `inbox.approval` (gated actions), `inbox.question` (non-blocking) — failed
+ * runs, finished milestones, account limits / invalid logins, and nodes going offline.
+ */
+export const NOTIFY_EVENTS = [
+  'inbox_blocking',
+  'inbox_approval',
+  'inbox_question',
+  'run_failed',
+  'milestone_done',
+  'account_limit',
+  'node_offline',
+] as const;
+export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
 /** Run network policy (SPEC §17.26): `full` internet, `allowlist` (+ required endpoints), `none` (required only). */
 export const NETWORK_POLICIES = ['full', 'allowlist', 'none'] as const;
 /** Tool update policies (SPEC §17.30, task 279): install new versions, ask the owner, or leave it to them. */
@@ -40,6 +55,7 @@ const TIME_RANGE = /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
 export const AUTO_RESOLVE_MAX_MINUTES = 90 * 24 * 60;
 
 const obj = <S extends z.ZodRawShape>(shape: S) => z.strictObject(shape);
+const channelList = z.array(z.enum(NOTIFICATION_CHANNELS));
 /** Free-text prompt block ("additional instructions"), null = none. */
 const extraText = z.string().max(8000).nullable();
 /** Actions the prompt builder can forbid (SPEC §6.3.1 "allowed actions"). */
@@ -397,6 +413,16 @@ function build() {
       channels: z.array(z.enum(NOTIFICATION_CHANNELS)),
       urgent_bypass_quiet: z.boolean(),
       digest: z.string().regex(HHMM, 'expected HH:MM').nullable(),
+      /** Channels per event kind (task 86); a channel also has to be in `channels`. */
+      routes: obj({
+        inbox_blocking: channelList,
+        inbox_approval: channelList,
+        inbox_question: channelList,
+        run_failed: channelList,
+        milestone_done: channelList,
+        account_limit: channelList,
+        node_offline: channelList,
+      } satisfies Record<NotifyEvent, typeof channelList>),
     }),
     /**
      * Danger switches (decision 51, task 319): owner-only, default off. While on (and not past `*_until`),
@@ -678,7 +704,20 @@ export const DEFAULT_CONFIG: Config = {
     },
     pause_in_quiet_hours: false,
   },
-  notifications: { channels: ['webpush'], urgent_bypass_quiet: true, digest: '08:30' },
+  notifications: {
+    channels: ['webpush'],
+    urgent_bypass_quiet: true,
+    digest: '08:30',
+    routes: {
+      inbox_blocking: ['webpush'],
+      inbox_approval: ['webpush'],
+      inbox_question: [],
+      run_failed: ['webpush'],
+      milestone_done: [],
+      account_limit: ['webpush'],
+      node_offline: ['webpush'],
+    },
+  },
   controllers: {
     allow_approvals: false,
     allow_approvals_until: null,

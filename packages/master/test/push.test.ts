@@ -1,0 +1,145 @@
+/**
+ * Web Push (task 86): VAPID key in the vault, owner subscriptions, test sends, and the notifier that pushes routed
+ * events (an urgent inbox item, a failed run, a node going offline) with deep links; gone subscriptions are removed.
+ */
+import { createECDH, randomBytes } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { deviceLabel, VAPID_SECRET } from '../src/push/service.js';
+import type { PushTransport } from '../src/push/webpush.js';
+import { memoryDb } from './db.js';
+
+const browserKeys = () => {
+  const e = createECDH('prime256v1');
+  e.generateKeys();
+  return { p256dh: e.getPublicKey().toString('base64url'), auth: randomBytes(16).toString('base64url') };
+};
+
+describe('web push API and notifier (task 86)', () => {
+  let db: MasterDatabase;
+  let app: FastifyInstance;
+  let owner: string;
+  let controller: string;
+  let sent: { url: string; headers: Record<string, string> }[];
+  let status: (url: string) => number;
+
+  beforeEach(async () => {
+    db = memoryDb();
+    sent = [];
+    status = () => 201;
+    const transport: PushTransport = {
+      post: async (url, headers) => {
+        sent.push({ url, headers });
+        return { status: status(url) };
+      },
+    };
+    const tokens = new TokenService({ repos: db.repos });
+    const p = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    owner = tokens.create({ scope: 'owner' }).secret;
+    controller = tokens.create({ scope: `controller:${p.id}` }).secret;
+    app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      logger: pino({ level: 'silent' }),
+      db,
+      tokens,
+      pushTransport: transport,
+    });
+    await app.ready();
+  });
+  afterEach(async () => {
+    await app.close();
+    db.close();
+  });
+
+  const call = async (method: string, url: string, payload?: object, token = owner, ua?: string) => {
+    const res = await app.inject({
+      method: method as never,
+      url: `/api/v1${url}`,
+      headers: { authorization: `Bearer ${token}`, ...(ua ? { 'user-agent': ua } : {}) },
+      ...(payload ? { payload } : {}),
+    });
+    return { status: res.statusCode, body: res.json() as Record<string, unknown> };
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+
+  it('owner subscribes, lists, tests and removes devices; controllers cannot; keys never leave the master', async () => {
+    const key = await call('GET', '/push/key');
+    expect(key.status).toBe(200);
+    expect(Buffer.from(key.body.public_key as string, 'base64url')).toHaveLength(65);
+    expect(db.repos.secrets.get(VAPID_SECRET)).toBeDefined();
+    expect((await call('GET', '/push/key')).body.public_key).toBe(key.body.public_key); // stable
+    expect((await call('GET', '/push/key', undefined, controller)).status).toBe(403);
+    const ua = 'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36';
+    const sub = await call(
+      'POST',
+      '/push/subscribe',
+      { endpoint: 'https://fcm.googleapis.com/fcm/send/a', keys: browserKeys() },
+      owner,
+      ua,
+    );
+    expect(sub.status).toBe(201);
+    expect(sub.body).toMatchObject({ label: 'Android · Chrome', failures: 0 });
+    expect(sub.body).not.toHaveProperty('keys');
+    expect((await call('POST', '/push/subscribe', { endpoint: 'http://insecure/a', keys: browserKeys() })).status).toBe(
+      400,
+    );
+    const list = await call('GET', '/push/subscriptions');
+    expect((list.body.items as unknown[]).length).toBe(1);
+    const test = await call('POST', '/push/test', {});
+    expect(test.body).toMatchObject({ sent: 1, failed: 0, removed: 0 });
+    expect(sent[0]!.url).toBe('https://fcm.googleapis.com/fcm/send/a');
+    expect(sent[0]!.headers.authorization).toMatch(/^vapid t=.+, k=/);
+    expect(db.repos.pushSubscriptions.get(sub.body.id as string)!.last_ok_at).not.toBeNull();
+    // The vault refuses to overwrite the generated keys.
+    expect((await call('POST', '/secrets', { name: VAPID_SECRET, value: 'x' })).status).toBe(409);
+    expect((await call('DELETE', `/push/subscriptions/${sub.body.id as string}`)).status).toBe(200);
+    expect((await call('DELETE', `/push/subscriptions/${sub.body.id as string}`)).status).toBe(404);
+  });
+
+  it('pushes routed events with deep links; unrouted ones stay quiet; gone subscriptions are removed', async () => {
+    await call('POST', '/push/subscribe', { endpoint: 'https://push.example/one', keys: browserKeys() });
+    await call('POST', '/push/subscribe', { endpoint: 'https://push.example/gone', keys: browserKeys() });
+    status = (url) => (url.endsWith('/gone') ? 410 : 201);
+    // An urgent question → inbox.blocking (routed by default), high urgency, deep link to the item.
+    const item = await call('POST', '/inbox', {
+      type: 'question',
+      title: 'Pick a cache',
+      context: 'Redis or memory?',
+      urgency: 'urgent',
+    });
+    expect(item.status).toBe(201);
+    await settle();
+    expect(sent.map((s) => s.url).sort()).toEqual(['https://push.example/gone', 'https://push.example/one']);
+    expect(sent[0]!.headers).toMatchObject({ urgency: 'high' });
+    expect(db.repos.pushSubscriptions.list().map((s) => s.endpoint)).toEqual(['https://push.example/one']);
+    // A non-blocking normal question → inbox.question, not routed by default.
+    sent = [];
+    await call('POST', '/inbox', { type: 'question', title: 'Nice to know', blocking: false });
+    await settle();
+    expect(sent).toEqual([]);
+    // Routing it through the config makes it push.
+    expect(
+      (await call('PATCH', '/config', { notifications: { routes: { inbox_question: ['webpush'] } } })).status,
+    ).toBe(200);
+    await call('POST', '/inbox', { type: 'question', title: 'Now routed', blocking: false });
+    await settle();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('labels devices from their user agent', () => {
+    expect(
+      deviceLabel(
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1',
+      ),
+    ).toBe('iOS · Safari');
+    expect(deviceLabel('Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0')).toBe(
+      'Linux · Firefox',
+    );
+    expect(deviceLabel(null)).toBe('Browser');
+  });
+});

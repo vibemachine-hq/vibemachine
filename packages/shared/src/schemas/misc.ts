@@ -58,16 +58,7 @@ export const SecretPut = named(
 );
 export type SecretPut = z.input<typeof SecretPut>;
 
-export const PushSubscription = named(
-  'PushSubscription',
-  z.object({
-    id: Ulid,
-    endpoint: z.url(),
-    keys: z.object({ p256dh: z.string(), auth: z.string() }),
-    created_at: Timestamp,
-  }),
-);
-export type PushSubscription = z.infer<typeof PushSubscription>;
+// PushSubscription: schemas/push.ts (task 86).
 
 /**
  * What a schedule does when it fires (task 104). Every fire also publishes a `schedule.fired` event, so automation

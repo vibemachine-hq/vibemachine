@@ -89,6 +89,9 @@ import {
 } from './automations/index.js';
 import { registerScheduleRoutes } from './api/schedules.js';
 import { registerRunbookRoutes } from './api/runbooks.js';
+import { registerPushRoutes } from './api/push.js';
+import { PushService } from './push/service.js';
+import type { PushTransport } from './push/webpush.js';
 import { RunbookService } from './runbooks/service.js';
 import { SCHEDULE_TICK_MS, ScheduleService } from './schedules/service.js';
 import { AUTOMATION_SCRIPT_JOB, AutomationScripts, type ScriptJobParams } from './automations/scripts.js';
@@ -214,6 +217,8 @@ export interface AppDeps {
   webRoot?: string | null;
   /** `git ls-remote` of generic remotes (poller, `POST /git/test`); a fake in tests (task 324). */
   lsRemote?: LsRemote;
+  /** HTTP to Web Push services (task 86); fetch by default, a fake in tests. */
+  pushTransport?: PushTransport;
 }
 
 declare module 'fastify' {
@@ -272,6 +277,7 @@ export async function buildApp({
   scheduler: schedulerEnabled = false,
   webRoot = null,
   lsRemote,
+  pushTransport,
   redactor = vault?.redactor ?? new Redactor(),
 }: AppDeps): Promise<FastifyInstance> {
   const startedAt = now();
@@ -1414,6 +1420,19 @@ export async function buildApp({
           ...(bus ? { events: bus } : {}),
         });
         registerScheduleRoutes(api, { repos: db.repos }, schedules);
+        // Web Push (task 86): subscriptions, test sends and the notifier on the event bus.
+        const push = new PushService({
+          repos: db.repos,
+          ...(secretVault ? { vault: secretVault } : {}),
+          ...(pushTransport ? { transport: pushTransport } : {}),
+        });
+        registerPushRoutes(api, { repos: db.repos }, push);
+        if (bus) {
+          const off = bus.subscribe((event) => {
+            void push.onEvent(event).catch((err: unknown) => app.log.warn({ err }, 'web push failed'));
+          });
+          app.addHook('onClose', async () => void off());
+        }
         if (bus) {
           const off = bus.subscribe((event) => {
             if (event.type !== 'run.ended') return;

@@ -228,26 +228,50 @@ export function eventRepository({ db, newId, now }: RepoContext) {
 export interface PushSubscriptionInput {
   endpoint: string;
   keys: { p256dh: string; auth: string };
+  label?: string;
+  user_agent?: string | null;
 }
+
+/** A stored subscription with its keys (the API shows `PushSubscription`, without them). */
+export type PushSubscriptionRecord = PushSubscription & { keys: { p256dh: string; auth: string } };
 
 export function pushSubscriptionRepository({ db, newId, now }: RepoContext) {
   return {
-    /** Idempotent per endpoint: re-subscribing updates the keys and keeps the id. */
-    create(input: PushSubscriptionInput): PushSubscription {
+    /** Idempotent per endpoint: re-subscribing updates the keys and label, keeps the id and clears failures. */
+    create(input: PushSubscriptionInput): PushSubscriptionRecord {
+      const fresh = {
+        keys: input.keys,
+        ...(input.label !== undefined ? { label: input.label } : {}),
+        ...(input.user_agent !== undefined ? { user_agent: input.user_agent } : {}),
+        failures: 0,
+        last_error: null,
+      };
       return db
         .insert(pushSubscriptions)
-        .values({ id: newId(), endpoint: input.endpoint, keys: input.keys, created_at: now() })
-        .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: { keys: input.keys } })
+        .values({ id: newId(), endpoint: input.endpoint, created_at: now(), ...fresh })
+        .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: fresh })
         .returning()
         .get();
     },
 
-    get(id: string): PushSubscription | undefined {
+    get(id: string): PushSubscriptionRecord | undefined {
       return db.select().from(pushSubscriptions).where(eq(pushSubscriptions.id, id)).get();
     },
 
-    list(): PushSubscription[] {
+    list(): PushSubscriptionRecord[] {
       return db.select().from(pushSubscriptions).orderBy(asc(pushSubscriptions.created_at)).all();
+    },
+
+    /** Records a delivery: ok resets the failure count, an error counts it. */
+    recordSend(id: string, ok: boolean, error: string | null = null): void {
+      const row = db.select().from(pushSubscriptions).where(eq(pushSubscriptions.id, id)).get();
+      if (!row) return;
+      db.update(pushSubscriptions)
+        .set(
+          ok ? { last_ok_at: now(), last_error: null, failures: 0 } : { last_error: error, failures: row.failures + 1 },
+        )
+        .where(eq(pushSubscriptions.id, id))
+        .run();
     },
 
     delete(id: string): boolean {

@@ -3,8 +3,8 @@
 // - Navigations: network first; offline, the cached app shell (index.html) loads and says the master is unreachable.
 // - Hashed bundles (`/assets/*`) are immutable: cache first, kept to the newest ASSETS_MAX entries.
 // - Other static files (icons, fonts, manifest): stale while revalidate.
-// Web Push (task 86) adds its `push` / `notificationclick` handlers here.
-const VERSION = 'v1';
+// Web Push (task 86): `push` shows the master's notification, a click opens (or focuses) its deep link.
+const VERSION = 'v2';
 const SHELL = `vibem-shell-${VERSION}`;
 const ASSETS = `vibem-assets-${VERSION}`;
 const ASSETS_MAX = 120;
@@ -81,4 +81,39 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/assets/')) return event.respondWith(asset(request));
   if (url.pathname === '/sw.js') return;
   event.respondWith(staticFile(request));
+});
+
+self.addEventListener('push', (event) => {
+  let data;
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = { title: 'VibeMachine', body: event.data ? event.data.text() : '' };
+  }
+  event.waitUntil(
+    self.registration.showNotification(data.title || 'VibeMachine', {
+      body: data.body || '',
+      tag: data.tag || undefined,
+      renotify: Boolean(data.tag),
+      requireInteraction: data.urgency === 'high',
+      icon: '/icons/icon-192.png',
+      badge: '/icons/maskable-192.png',
+      data: { url: data.url || '/' },
+    }),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = new URL(event.notification.data?.url || '/', self.location.origin).href;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (list) => {
+      const open = list.find((c) => new URL(c.url).origin === self.location.origin);
+      if (open) {
+        await open.focus();
+        return open.navigate(target);
+      }
+      return self.clients.openWindow(target);
+    }),
+  );
 });

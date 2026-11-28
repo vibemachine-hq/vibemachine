@@ -120,7 +120,8 @@ describe('push subscriptions', () => {
   it('is idempotent per endpoint', () => {
     const { pushSubscriptions } = mdb.repos;
     const s = pushSubscriptions.create({ endpoint: 'https://push.example/a', keys: { p256dh: 'p', auth: 'a' } });
-    expect(PushSubscription.parse(s)).toEqual(s);
+    const { keys: _keys, ...shown } = s;
+    expect(PushSubscription.parse(shown)).toEqual(shown);
     const again = pushSubscriptions.create({ endpoint: 'https://push.example/a', keys: { p256dh: 'p2', auth: 'a2' } });
     expect(again.id).toBe(s.id);
     expect(again.keys).toEqual({ p256dh: 'p2', auth: 'a2' });

@@ -40,6 +40,7 @@ import { Automation, AutomationCreate, AutomationExecution, AutomationPatch } fr
 import { Deployment, Environment, EnvironmentCreate, EnvironmentPatch } from '../schemas/environment.js';
 import { ProjectSkill, Skill, SkillCreate, SkillPatch } from '../schemas/skill.js';
 import { Runbook, RunbookCreate, RunbookPatch, RunbookRunRequest } from '../schemas/runbook.js';
+import { PushKey, PushSendResult, PushSubscribeRequest, PushSubscription, PushTestRequest } from '../schemas/push.js';
 import {
   HistoryDiff,
   HistoryDiffQuery,
@@ -2663,6 +2664,51 @@ export const routes = defineRoutes({
     scopes: [O],
     params: SecretParams,
     response: OkResponse,
+  },
+  getPushKey: {
+    method: 'GET',
+    path: '/push/key',
+    summary: "Web Push (task 86): the master's VAPID public key, for `pushManager.subscribe`",
+    tags: ['push'],
+    scopes: [O],
+    response: PushKey,
+  },
+  subscribePush: {
+    method: 'POST',
+    path: '/push/subscribe',
+    summary: 'Register this browser for Web Push `{endpoint, keys {p256dh, auth}, label?}` (same endpoint = replaced)',
+    tags: ['push'],
+    scopes: [O],
+    body: PushSubscribeRequest,
+    response: PushSubscription,
+    status: 201,
+  },
+  listPushSubscriptions: {
+    method: 'GET',
+    path: '/push/subscriptions',
+    summary: 'Browsers and devices that get Web Push notifications',
+    tags: ['push'],
+    scopes: [O],
+    query: listQuery({ label: 'string', created_at: 'time' }),
+    response: listOf(PushSubscription),
+  },
+  deletePushSubscription: {
+    method: 'DELETE',
+    path: '/push/subscriptions/:id',
+    summary: 'Stop Web Push to one device',
+    tags: ['push'],
+    scopes: [O],
+    params: z.object({ id: Ulid }),
+    response: OkResponse,
+  },
+  testPush: {
+    method: 'POST',
+    path: '/push/test',
+    summary: 'Send a test notification to one subscription (`id`) or all; gone subscriptions are removed',
+    tags: ['push'],
+    scopes: [O],
+    body: PushTestRequest,
+    response: PushSendResult,
   },
 });
 

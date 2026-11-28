@@ -90,7 +90,20 @@ describe('defaults', () => {
     expect(c.schedule).toEqual({ timezone: null, work_windows: [], quiet_hours: '23:00-08:00' });
     expect(c.inbox.auto_resolve_minutes.question).toEqual({ low: 1440, normal: 2880, urgent: null });
     expect(c.inbox.pause_in_quiet_hours).toBe(false);
-    expect(c.notifications).toEqual({ channels: ['webpush'], urgent_bypass_quiet: true, digest: '08:30' });
+    expect(c.notifications).toEqual({
+      channels: ['webpush'],
+      urgent_bypass_quiet: true,
+      digest: '08:30',
+      routes: {
+        inbox_blocking: ['webpush'],
+        inbox_approval: ['webpush'],
+        inbox_question: [],
+        run_failed: ['webpush'],
+        milestone_done: [],
+        account_limit: ['webpush'],
+        node_offline: ['webpush'],
+      },
+    });
     expect(c.cluster).toEqual({ max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' });
   });
 
