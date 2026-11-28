@@ -4,7 +4,7 @@
  * upstream tool) can be attached as read-only references, fetched fresh before every chat and runbook run.
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { Run } from '@vibem/shared';
+import type { Project, Run } from '@vibem/shared';
 import { slugify } from '@vibem/shared/light';
 import { Plus, X } from 'lucide-react';
 import { useState } from 'react';
@@ -69,13 +69,15 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState<string | null>(null);
   const [repos, setRepos] = useState<RepoRow[]>([]);
   const [step, setStep] = useState<string | null>(null);
+  // Created, but a later step failed: the button opens it instead of creating a second one.
+  const [created, setCreated] = useState<Project | null>(null);
   const derived = workshopName(text);
   const shownName = (name ?? derived).trim();
   const filled = repos.filter((r) => r.url.trim());
   // After the project exists: attach the repos, then open the first chat with the sentence.
-  const attachAndChat = async (projectId: string): Promise<Run> => {
+  const attachAndChat = async (projectId: string, doing: (what: string) => void): Promise<Run> => {
     for (const r of filled) {
-      setStep(`Attaching ${repoNameOf(r.url)}…`);
+      doing(`attaching ${repoNameOf(r.url)}`);
       await api.ops.createRepo({
         params: { id: projectId },
         body: {
@@ -87,7 +89,7 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
         },
       });
     }
-    setStep('Starting the first chat…');
+    doing('starting the first chat');
     return (await api.ops.startChat({ params: { id: projectId }, body: { text: text.trim() } })) as Run;
   };
   const create = useMutation({
@@ -95,13 +97,16 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
       setStep('Creating the workshop…');
       const project = await api.ops.createProject({ body: { name: shownName, kind: 'workshop' } });
       void qc.invalidateQueries({ queryKey: PROJECTS_KEY });
+      let current = '';
+      const doing = (what: string) => {
+        current = what;
+        setStep(`${what[0]!.toUpperCase()}${what.slice(1)}…`);
+      };
       try {
-        return { project, chat: await attachAndChat(project.id) };
+        return { project, chat: await attachAndChat(project.id, doing) };
       } catch (err) {
-        throw new Error(
-          `The workshop “${project.name}” was created, but ${errorMessage(err)} — open it from Projects.`,
-          { cause: err },
-        );
+        setCreated(project);
+        throw new Error(`“${project.name}” was created, but ${current} failed: ${errorMessage(err)}`, { cause: err });
       }
     },
     onSuccess: ({ project, chat }) => {
@@ -124,10 +129,14 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
           <Button onClick={onClose}>Cancel</Button>
           <Button
             kind="primary"
-            disabled={!text.trim() || problem !== null || create.isPending}
-            onClick={() => create.mutate()}
+            disabled={!created && (!text.trim() || problem !== null || create.isPending)}
+            onClick={() => {
+              if (!created) return create.mutate();
+              onClose();
+              void navigate(`/projects/${encodeURIComponent(created.slug)}`);
+            }}
           >
-            {create.isPending ? (step ?? 'Creating…') : 'Create & start chat'}
+            {created ? 'Open workshop' : create.isPending ? (step ?? 'Creating…') : 'Create & start chat'}
           </Button>
         </>
       }
