@@ -2002,7 +2002,10 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   only inspection before the plan is approved, changing commands only inside an approved step, and commands carrying a
   danger (`network`: firewall/network/SSH; `disk`: formatting/partitions/fstab/device mounts; `kernel`:
   kernel/bootloader/drivers/modules/sysctl) only inside a step the owner approved for that danger — the plan approval
-  does not cover dangerous steps, each needs its own. A `network` step must carry its rollback. The agent is the
+  does not cover dangerous steps, each needs its own. A `network` step must carry its rollback. The guard is pattern-based and best effort: it also
+  looks inside nested shells (`sh -c "…"`, `su -c`) and counts in-place editors (`perl -i`, `awk -i inplace`,
+  `find -delete`), inline interpreter code that writes/deletes/spawns and anything piped into a shell or `eval`ed as
+  changing (task 515); obfuscated text carries no detectable danger. The agent is the
   session's run (`run_id`); other run tokens do not see the session.
   *Agent (task 510):* creating a session starts the agent as a chat of the global controller's internal project whose
   first message names the session and carries the built-in skill `node-provision` (a failure — no node or account — is

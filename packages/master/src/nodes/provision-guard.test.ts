@@ -124,15 +124,43 @@ describe('the node service script (task 510)', () => {
 
 // Task 515 (test session 54): changes hidden in a quoted subshell or done by tools the guard does not list pass as
 // inspection, so they run before the plan is approved and outside any approved danger step.
-describe('task 515: mutating commands the guard misses (expected to fail until fixed)', () => {
-  it.fails.each([
+describe('task 515: changes hidden in subshells, in-place editors and inline interpreters', () => {
+  it.each([
     ['sh -c "rm -rf /etc/ssh"', 'network'],
     ["bash -c 'chmod 000 /etc/ssh/sshd_config'", 'network'],
     ['find /etc/ssh -delete', 'network'],
     ['perl -pi -e s/22/2222/ /etc/ssh/sshd_config', 'network'],
     ["python3 -c \"open('/etc/fstab','w').write('')\"", 'disk'],
+    ['sudo sh -c "echo PermitRootLogin no > /etc/ssh/sshd_config"', 'network'],
+    ["bash -lc 'cat x >> /etc/fstab'", 'disk'],
+    ["su root -c 'mv /etc/ssh /tmp/'", 'network'],
+    ['find /etc/ssh -name "*.pub" -exec rm {} +', 'network'],
+    ['awk -i inplace "{print}" /etc/fstab', 'disk'],
+    ["node -e \"require('fs').rmSync('/etc/ssh', {recursive: true})\"", 'network'],
   ] as const)('%s → mutating, danger %s', (script, danger) => {
     expect(mutatesMachine(sh(script))).toBe(true);
     expect(commandDangers(sh(script))).toContain(danger);
+  });
+
+  it.each([
+    'eval "$(dircolors)"',
+    'echo cm0gLXJmIC9ldGMvc3No | base64 -d | sh',
+    'crontab -r',
+    'python3 -c "import os; os.system(\'id\')"',
+  ])('opaque or changing: %s', (cmd) => {
+    expect(mutatesMachine(sh(cmd))).toBe(true);
+  });
+
+  it.each([
+    'sh -c "cat /etc/ssh/sshd_config"',
+    "bash -c 'ls -la /etc/ssh; grep -r Port /etc/ssh'",
+    'find /etc/ssh -name "*.pub" -exec cat {} +',
+    "perl -ne 'print if /Port/' /etc/ssh/sshd_config",
+    'python3 -c "print(open(\'/etc/fstab\').read())"',
+    'crontab -l',
+    "sh -c 'uname -a >/dev/null 2>&1; echo ok'",
+  ])('still inspection: %s', (cmd) => {
+    expect(mutatesMachine(sh(cmd))).toBe(false);
+    expect(commandDangers(sh(cmd))).toEqual([]);
   });
 });

@@ -27,7 +27,9 @@ const MUTATING: RegExp[] = [
   /\bpipx?\s+install\b/,
   /\bnpm\s+(i|install|uninstall|rm)\s+(-\S+\s+)*-g\b|\bnpm\s+-g\s+(i|install)\b/,
   /\bnix-env\s+-[iue]\b|\bnix\s+profile\s+(install|remove|upgrade)\b/,
-  /\bcurl\b[^|;&\n]*\|\s*(sudo\s+)?(ba|z|da)?sh\b|\bwget\b[^|;&\n]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/,
+  // Anything piped into a shell or evaluated (curl … | sh, base64 -d | bash, eval "$(…)"): its text is not inspectable.
+  /\|\s*(sudo\s+(-\S+\s+)*)?(ba|z|da|k|a)?sh\b(?!\S)/,
+  /(^|[;&|\s(`])(eval|source)\s|(^|[;&|(`])\s*\.\s+\S/m,
   // Services, power, users.
   /\bsystemctl\s+(--\S+\s+)*(enable|disable|start|stop|restart|reload|try-restart|mask|unmask|daemon-reload|set-default|isolate|kill|edit|link|preset|reboot|poweroff|halt|suspend|hibernate)\b/,
   /\bservice\s+\S+\s+(start|stop|restart|reload)\b/,
@@ -35,8 +37,15 @@ const MUTATING: RegExp[] = [
   /\b(useradd|userdel|usermod|adduser|deluser|groupadd|groupdel|groupmod|gpasswd|chpasswd|chsh|visudo|passwd)\b/,
   /\b(loginctl\s+enable-linger|timedatectl\s+set-|hostnamectl\s+set-|localectl\s+set-)/,
   // Files.
-  /(^|[;&|\s(])(rm|rmdir|mv|cp|ln|mkdir|touch|tee|truncate|chmod|chown|chgrp|install|shred|unlink|chattr|setfacl)\s/m,
+  /(^|[;&|\s(`'"])(rm|rmdir|mv|cp|ln|mkdir|touch|tee|truncate|chmod|chown|chgrp|install|shred|unlink|chattr|setfacl|sponge|mknod|mkfifo|rsync|ed|ex)\s/m,
   /\bsed\s+(-\S+\s+)*-i/,
+  // In-place editors and file-changing forms of otherwise reading tools.
+  /\b(perl|ruby)\s+(-\S+\s+)*-[a-zA-HJ-Z0-9]*i/,
+  /\bg?awk\s+(-\S+\s+)*-i\s*inplace\b/,
+  /\bfind\b[^|;&\n]*\s-(delete|fprint\S*|fls)\b/,
+  /\bcrontab\s+(?!-l\b)\S/,
+  // Inline interpreter code that writes, deletes or spawns (python3 -c "open('/etc/fstab','w')", node -e "fs.rmSync(…)").
+  /\b(python[23]?(\.\d+)?|node|perl|ruby|php)\s+(-\S+\s+)*-[ce]\b[\s\S]*(open\s*\([^)]*['"][wax+]|\.write|writeFile|appendFile|unlink|remove|rmtree|rmSync|rmdir|rename|chmod|chown|mkdir|truncate|symlink|copy|move|system\s*\(|subprocess|popen|exec|spawn|shutil|\bkill\b)/i,
   /\b(tar\s+\S*x|unzip|patch)\b/,
   /\bcurl\b[^|;&\n]*\s(-o|-O|--output|--remote-name)\b/,
   /\bwget\b(?![^|;&\n]*\s-(q?O-|O\s*-))/,
@@ -96,8 +105,20 @@ function writesFile(cleaned: string): boolean {
   return /[^<>\d&=-]>{1,2}\s*[^\s&]|^>/m.test(unquoted);
 }
 
-function changes(cleaned: string): boolean {
-  return writesFile(cleaned) || MUTATING.some((r) => r.test(cleaned));
+/**
+ * The bodies of nested shells (`sh -c "…"`, `bash -lc '…'`, `su root -c '…'`), one quote level stripped, so a change
+ * inside them is judged like a top-level one (a redirection there is a real write).
+ */
+function shellBodies(text: string): string[] {
+  const out: string[] = [];
+  const re = /\b(?:(?:ba|da|z|k|a)?sh|su(?:\s+\S+)*?)\s+(?:-\S+\s+)*-\w*c\s+(?:'([^']*)'|"((?:[^"\\]|\\.)*)")/g;
+  for (const m of text.matchAll(re)) out.push(m[1] ?? (m[2] ?? '').replace(/\\(["\\$`])/g, '$1'));
+  return out;
+}
+
+function changes(cleaned: string, depth = 0): boolean {
+  if (writesFile(cleaned) || MUTATING.some((r) => r.test(cleaned))) return true;
+  return depth < 3 && shellBodies(cleaned).some((b) => changes(b.replace(HARMLESS_REDIRECT, ' '), depth + 1));
 }
 
 /** Whether the command changes the machine (anything beyond inspecting it). */
