@@ -3,7 +3,7 @@
 // `vibem` CLI, a sample project whose workspace remote is a bare repo served over HTTP, and a git provider that really
 // merges. The test chooses each run's scenario; the scheduler is driven by `tick()` (cluster.scheduler off).
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -40,6 +40,7 @@ export async function until<T>(probe: () => T | undefined | null | false, ms = 3
 let bundled: Promise<string> | undefined;
 export function cliBundle(dir: string): Promise<string> {
   bundled ??= (async () => {
+    sweepStaleBundles(dirname(dir));
     process.once('exit', () => rmSync(dir, { recursive: true, force: true }));
     const { bundleCli } = (await import(pathToFileURL(CLI_BUILD).href)) as {
       bundleCli: (out: string) => Promise<string>;
@@ -47,6 +48,35 @@ export function cliBundle(dir: string): Promise<string> {
     return dirname(await bundleCli(dir));
   })();
   return bundled;
+}
+
+/**
+ * Removes CLI bundles of test processes that are gone: vitest stops its workers without an 'exit' event, so the
+ * handler above often never runs and the bundles piled up in /tmp (a tmpfs on the Pi: 345 dirs, 364 MB of RAM found in
+ * testing session 49).
+ */
+function sweepStaleBundles(parent: string): void {
+  let names: string[];
+  try {
+    names = readdirSync(parent);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const pid = Number(/^vibem-scn-cli-(\d+)$/.exec(name)?.[1]);
+    if (!pid || pid === process.pid || alive(pid)) continue;
+    rmSync(join(parent, name), { recursive: true, force: true });
+  }
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM: the process exists but belongs to another user.
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
 }
 
 export interface WorldOptions {
