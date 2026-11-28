@@ -255,4 +255,5 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   listPushSubscriptions: { operationId: 'listPushSubscriptions', method: 'GET', path: '/push/subscriptions', body: false },
   deletePushSubscription: { operationId: 'deletePushSubscription', method: 'DELETE', path: '/push/subscriptions/:id', body: false },
   testPush: { operationId: 'testPush', method: 'POST', path: '/push/test', body: true },
+  testTelegram: { operationId: 'testTelegram', method: 'POST', path: '/notifications/telegram/test', body: false },
 };

@@ -107,6 +107,27 @@ describe('quiet hours and digest (task 87)', () => {
     expect(await push.tick()).toMatchObject({ sent: 1 });
   });
 
+  it('routes to Telegram too: an urgent item at night goes there at once (task 88)', async () => {
+    db.repos.config.put({
+      schedule: { timezone: 'UTC', quiet_hours: '23:00-08:00' },
+      notifications: { channels: ['webpush', 'telegram'], routes: { inbox_blocking: ['webpush', 'telegram'] } },
+    });
+    const push = service();
+    const tg: { title: string; item?: string }[] = [];
+    push.telegram = {
+      configured: () => ({ token: 't', chatId: '1', uiUrl: null }),
+      send: async (p: { title: string }, item?: { id: string }) =>
+        void tg.push({ title: p.title, ...(item ? { item: item.id } : {}) }),
+    } as never;
+    t = Date.parse('2026-11-28T23:30:00Z');
+    await push.onEvent(item('U', 'urgent'));
+    await push.onEvent(item('N', 'normal', true));
+    expect(tg).toEqual([{ title: 'Item U', item: 'U' }]);
+    t = Date.parse('2026-11-29T08:30:00Z');
+    await push.tick();
+    expect(tg.map((x) => x.title)).toEqual(['Item U', 'While you were away: 1 notification']);
+  });
+
   it('the digest names the first items and links to the inbox', () => {
     const held = ['a', 'b', 'c', 'd', 'e', 'f'].map((x) => ({
       kind: 'inbox_question',

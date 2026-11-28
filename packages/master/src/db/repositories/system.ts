@@ -10,6 +10,7 @@ import {
   pushHeld,
   pushSubscriptions,
   secrets,
+  telegramMessages,
 } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
@@ -320,6 +321,25 @@ export function pushHeldRepository({ db, newId, now }: RepoContext) {
         db.delete(pushHeld)
           .where(inArray(pushHeld.id, [...ids]))
           .run();
+    },
+  };
+}
+
+/** Which Telegram message carries which inbox item (task 88). */
+export function telegramMessageRepository({ db, now }: RepoContext) {
+  return {
+    add(chatId: string, messageId: number, itemId: string): void {
+      db.insert(telegramMessages)
+        .values({ chat_id: chatId, message_id: messageId, item_id: itemId, created_at: now() })
+        .onConflictDoNothing()
+        .run();
+    },
+    itemOf(chatId: string, messageId: number): string | undefined {
+      return db
+        .select()
+        .from(telegramMessages)
+        .where(and(eq(telegramMessages.chat_id, chatId), eq(telegramMessages.message_id, messageId)))
+        .get()?.item_id;
     },
   };
 }

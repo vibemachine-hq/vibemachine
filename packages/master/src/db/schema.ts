@@ -501,6 +501,18 @@ export const pushHeld = sqliteTable('push_held', {
   created_at: text('created_at').notNull(),
 });
 
+/** Telegram messages that carry an inbox item (task 88): a text reply to one answers the item. */
+export const telegramMessages = sqliteTable(
+  'telegram_messages',
+  {
+    chat_id: text('chat_id').notNull(),
+    message_id: integer('message_id').notNull(),
+    item_id: text('item_id').notNull(),
+    created_at: text('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.chat_id, t.message_id] })],
+);
+
 /** SPEC §4.11 `api_tokens`: only the hash of the secret is stored. */
 export const apiTokens = sqliteTable('api_tokens', {
   id: text('id').primaryKey(),

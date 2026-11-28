@@ -19,12 +19,14 @@ import {
   type ConfigOverrides,
   type InboxItem,
   type NotifyEvent,
+  type NOTIFICATION_CHANNELS,
   type PushSendResult,
   type PushSubscribeRequest,
   type PushSubscription,
   type Run,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import type { TelegramChannel } from './telegram.js';
 import type { PushSubscriptionRecord } from '../db/repositories/system.js';
 import { HttpError } from '../errors.js';
 import {
@@ -35,6 +37,8 @@ import {
   type PushUrgency,
   type VapidKeys,
 } from './webpush.js';
+
+type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
 
 export const VAPID_SECRET = 'VIBEM_VAPID_KEYS';
 /** RFC 8292 `sub`: push services want a contact; a self-hosted master has none to give, so an inert address. */
@@ -60,6 +64,8 @@ export interface PushServiceDeps {
   };
   transport?: PushTransport;
   now?: () => number;
+  /** Delivery errors of other channels (logged by the app). */
+  onError?: (err: unknown) => void;
 }
 
 const OK = new Set([200, 201, 202, 204]);
@@ -101,6 +107,8 @@ export interface Notification {
   /** Urgent inbox items, invalid account logins and offline nodes (DESIGN routing "bypass quiet hours"). */
   urgent: boolean;
   payload: PushPayload;
+  /** The inbox item (Telegram shows its options as buttons). */
+  item?: InboxItem;
 }
 
 /** What the notifier reads of an event: typed WS events carry their payload, the rest travel as `activity` rows. */
@@ -270,9 +278,24 @@ export class PushService {
   }
 
   /** Whether an event kind goes to Web Push (`notifications.channels` and `.routes`). */
-  routed(kind: NotifyEvent): boolean {
+  routed(kind: NotifyEvent, channel: NotificationChannel = 'webpush'): boolean {
     const n = this.routes();
-    return n.channels.includes('webpush') && (n.routes[kind] ?? []).includes('webpush');
+    return n.channels.includes(channel) && (n.routes[kind] ?? []).includes(channel);
+  }
+
+  /** The Telegram channel (task 88), set by the app once the inbox can answer. */
+  telegram: TelegramChannel | null = null;
+
+  /** Where a notification goes now: web push subscriptions and/or Telegram. */
+  private targets(kind: NotifyEvent): { push: boolean; telegram: boolean } {
+    return {
+      push: this.routed(kind, 'webpush') && this.repos.pushSubscriptions.list().length > 0,
+      telegram: this.routed(kind, 'telegram') && this.telegram?.configured() != null,
+    };
+  }
+
+  private telegramSend(p: { title: string; body: string; url: string }, item?: InboxItem): void {
+    void this.telegram?.send(p, item).catch((err: unknown) => this.deps.onError?.(err));
   }
 
   /** The push for an event, or null when it does not notify. */
@@ -292,6 +315,7 @@ export class PushService {
               : 'inbox_question';
         return {
           kind,
+          item,
           urgent: item.urgency === 'urgent',
           payload: {
             title: `${where}${item.title}`.slice(0, 120),
@@ -373,15 +397,17 @@ export class PushService {
   /** The bus listener: routed events push to every subscription. Never throws. */
   async onEvent(envelope: EventEnvelope): Promise<PushSendResult | null> {
     const p = this.payloadFor(eventOf(envelope));
-    if (!p || !this.routed(p.kind)) return null;
-    if (this.repos.pushSubscriptions.list().length === 0) return null;
+    if (!p) return null;
+    const to = this.targets(p.kind);
+    if (!to.push && !to.telegram) return null;
     // Quiet hours (task 87): hold it for the digest unless it is urgent and urgent items may bypass.
     const { quiet, bypass } = this.quiet();
     if (quiet && !(p.urgent && bypass)) {
       this.repos.pushHeld.add({ kind: p.kind, title: p.payload.title, url: p.payload.url });
       return null;
     }
-    return this.send(this.repos.pushSubscriptions.list(), p.payload);
+    if (to.telegram) this.telegramSend(p.payload, p.item);
+    return to.push ? this.send(this.repos.pushSubscriptions.list(), p.payload) : null;
   }
 
   private settings() {
@@ -421,7 +447,10 @@ export class PushService {
     }
     const subs = this.repos.pushSubscriptions.list();
     this.repos.pushHeld.clear(held.map((x) => x.id));
+    const digestMsg = digestPayload(held);
+    // Telegram gets the digest too when any held kind is routed there.
+    if (held.some((h) => this.routed(h.kind as NotifyEvent, 'telegram'))) this.telegramSend(digestMsg);
     if (subs.length === 0) return null;
-    return this.send(subs, digestPayload(held));
+    return this.send(subs, digestMsg);
   }
 }

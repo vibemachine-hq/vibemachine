@@ -40,7 +40,14 @@ import { Automation, AutomationCreate, AutomationExecution, AutomationPatch } fr
 import { Deployment, Environment, EnvironmentCreate, EnvironmentPatch } from '../schemas/environment.js';
 import { ProjectSkill, Skill, SkillCreate, SkillPatch } from '../schemas/skill.js';
 import { Runbook, RunbookCreate, RunbookPatch, RunbookRunRequest } from '../schemas/runbook.js';
-import { PushKey, PushSendResult, PushSubscribeRequest, PushSubscription, PushTestRequest } from '../schemas/push.js';
+import {
+  PushKey,
+  PushSendResult,
+  PushSubscribeRequest,
+  PushSubscription,
+  PushTestRequest,
+  TelegramTestResult,
+} from '../schemas/push.js';
 import {
   HistoryDiff,
   HistoryDiffQuery,
@@ -2709,6 +2716,14 @@ export const routes = defineRoutes({
     scopes: [O],
     body: PushTestRequest,
     response: PushSendResult,
+  },
+  testTelegram: {
+    method: 'POST',
+    path: '/notifications/telegram/test',
+    summary: 'Send a test message through the Telegram bot (task 88): `{ok, error}`',
+    tags: ['push'],
+    scopes: [O],
+    response: TelegramTestResult,
   },
 });
 

@@ -31,6 +31,7 @@ import {
   knownHostRepository,
   outboxCursorRepository,
   pushHeldRepository,
+  telegramMessageRepository,
   pushSubscriptionRepository,
   secretRepository,
 } from './repositories/system.js';
@@ -83,6 +84,7 @@ export function createRepositories(base: RepoContext) {
     events: eventRepository(ctx),
     pushSubscriptions: pushSubscriptionRepository(ctx),
     pushHeld: pushHeldRepository(ctx),
+    telegramMessages: telegramMessageRepository(ctx),
     apiTokens: apiTokenRepository(ctx),
     schedules: scheduleRepository(ctx),
     mcpCatalog: mcpCatalogRepository(ctx),

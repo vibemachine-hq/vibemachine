@@ -94,6 +94,7 @@ describe('defaults', () => {
       channels: ['webpush'],
       urgent_bypass_quiet: true,
       digest: '08:30',
+      telegram: { bot_token_secret: null, chat_id: null, ui_url: null },
       routes: {
         inbox_blocking: ['webpush'],
         inbox_approval: ['webpush'],

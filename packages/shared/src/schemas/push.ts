@@ -55,3 +55,10 @@ export const PushSendResult = named(
   }),
 );
 export type PushSendResult = z.infer<typeof PushSendResult>;
+
+/** `POST /notifications/telegram/test` (task 88). */
+export const TelegramTestResult = named(
+  'TelegramTestResult',
+  z.object({ ok: z.boolean(), error: z.string().nullable() }),
+);
+export type TelegramTestResult = z.infer<typeof TelegramTestResult>;

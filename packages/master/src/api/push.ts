@@ -19,4 +19,7 @@ export function registerPushRoutes(api: FastifyInstance, deps: RegisterDeps, pus
   );
   registerRoute(api, routes.deletePushSubscription, deps, ({ params }) => push.delete(params.id));
   registerRoute(api, routes.testPush, deps, ({ body }) => push.test(body.id));
+  registerRoute(api, routes.testTelegram, deps, async () =>
+    push.telegram ? push.telegram.test() : { ok: false, error: 'Telegram is not available on this master' },
+  );
 }

@@ -91,6 +91,7 @@ import { registerScheduleRoutes } from './api/schedules.js';
 import { registerRunbookRoutes } from './api/runbooks.js';
 import { registerPushRoutes } from './api/push.js';
 import { PushService } from './push/service.js';
+import { TelegramChannel, type TelegramApi } from './push/telegram.js';
 import type { PushTransport } from './push/webpush.js';
 import { RunbookService } from './runbooks/service.js';
 import { SCHEDULE_TICK_MS, ScheduleService } from './schedules/service.js';
@@ -219,6 +220,8 @@ export interface AppDeps {
   lsRemote?: LsRemote;
   /** HTTP to Web Push services (task 86); fetch by default, a fake in tests. */
   pushTransport?: PushTransport;
+  /** The Telegram Bot API (task 88); fetch by default, a fake in tests. */
+  telegramApi?: TelegramApi;
 }
 
 declare module 'fastify' {
@@ -278,6 +281,7 @@ export async function buildApp({
   webRoot = null,
   lsRemote,
   pushTransport,
+  telegramApi,
   redactor = vault?.redactor ?? new Redactor(),
 }: AppDeps): Promise<FastifyInstance> {
   const startedAt = now();
@@ -1426,19 +1430,33 @@ export async function buildApp({
           now,
           ...(secretVault ? { vault: secretVault } : {}),
           ...(pushTransport ? { transport: pushTransport } : {}),
+          onError: (err: unknown) => app.log.warn({ err }, 'notification failed'),
         });
+        // Telegram (task 88): same routing; button presses and replies answer inbox items as the owner.
+        const telegram = new TelegramChannel({
+          repos: db.repos,
+          ...(secretVault ? { vault: secretVault } : {}),
+          ...(telegramApi ? { api: telegramApi } : {}),
+          answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }),
+        });
+        push.telegram = telegram;
         registerPushRoutes(api, { repos: db.repos }, push);
         {
           // The morning digest of notifications held during quiet hours (task 87).
           let digestTimer: NodeJS.Timeout | undefined;
+          const telegramLoop = new AbortController();
           app.addHook('onReady', async () => {
+            telegram.run(telegramLoop.signal, (err) => app.log.warn({ err }, 'telegram poll failed'));
             digestTimer = setInterval(
               () => void push.tick().catch((err: unknown) => app.log.warn({ err }, 'push digest failed')),
               60_000,
             );
             digestTimer.unref();
           });
-          app.addHook('onClose', async () => clearInterval(digestTimer));
+          app.addHook('onClose', async () => {
+            clearInterval(digestTimer);
+            telegramLoop.abort();
+          });
         }
         if (bus) {
           const off = bus.subscribe((event) => {

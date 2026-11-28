@@ -413,6 +413,22 @@ function build() {
       channels: z.array(z.enum(NOTIFICATION_CHANNELS)),
       urgent_bypass_quiet: z.boolean(),
       digest: z.string().regex(HHMM, 'expected HH:MM').nullable(),
+      /**
+       * Telegram bot (task 88): the vault secret holding the bot token and the chat it writes to (the owner's chat
+       * with the bot). Approvals are never answered from Telegram (they link to the UI).
+       */
+      telegram: obj({
+        bot_token_secret: z.string().regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name').nullable(),
+        chat_id: z
+          .string()
+          .regex(/^-?\d{1,20}$/, 'a numeric chat id')
+          .nullable(),
+        /** Where the owner opens VibeMachine (e.g. http://10.0.1.140:3100), for "Open" links; null = no links. */
+        ui_url: z
+          .url()
+          .refine((u) => /^https?:\/\//.test(u), 'an http(s) URL')
+          .nullable(),
+      }),
       /** Channels per event kind (task 86); a channel also has to be in `channels`. */
       routes: obj({
         inbox_blocking: channelList,
@@ -708,6 +724,7 @@ export const DEFAULT_CONFIG: Config = {
     channels: ['webpush'],
     urgent_bypass_quiet: true,
     digest: '08:30',
+    telegram: { bot_token_secret: null, chat_id: null, ui_url: null },
     routes: {
       inbox_blocking: ['webpush'],
       inbox_approval: ['webpush'],

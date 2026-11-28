@@ -133,6 +133,13 @@ describe('web push API and notifier (task 86)', () => {
     expect(sent).toHaveLength(1);
   });
 
+  it('the Telegram test says what is missing until the bot is set up (task 88)', async () => {
+    const res = await call('POST', '/notifications/telegram/test');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: false, error: expect.stringMatching(/not set up/) });
+    expect((await call('POST', '/notifications/telegram/test', undefined, controller)).status).toBe(403);
+  });
+
   it('labels devices from their user agent', () => {
     expect(
       deviceLabel(
