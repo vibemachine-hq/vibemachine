@@ -91,4 +91,52 @@ describe.skipIf(!enabled)('terminals against Docker (task 480)', () => {
           .filter((l) => l.trim() === 'sh').length === 0,
     );
   });
+
+  it('in the run image (task 494): the session user has a name and HOME, PATH survives, close leaves no shell', async () => {
+    const run = `${name}-run`;
+    const labels = Object.entries(managedLabels({ kind: 'test_stack', createdBy: 'system' })).flatMap(([k, v]) => [
+      '--label',
+      `${k}=${v}`,
+    ]);
+    execFileSync('docker', [
+      'run',
+      '-d',
+      '--name',
+      run,
+      '--memory',
+      '128m',
+      '--user',
+      '1001:1001',
+      '-e',
+      'PATH=/vibem/tools/x/bin:/usr/local/bin:/usr/bin:/bin',
+      ...labels,
+      'vibemachine-run:dev',
+      'sleep',
+      '300',
+    ]);
+    try {
+      const tm = new TerminalManager({ engine: new DockerEngine({ timeoutMs: 15_000 }), reapEveryMs: 0 });
+      const id = '01HXXXXXXXXXXXXXXXXXXXXXX2';
+      await tm.open({
+        id,
+        kind: 'container',
+        run_id: null,
+        container: run,
+        user: null,
+        cols: 80,
+        rows: 24,
+        idle_minutes: 5,
+      });
+      let out = '';
+      const a = tm.attach(id, { data: (c) => (out += c.toString()), end: () => undefined });
+      a.input(Buffer.from('echo "R""ESULT U=$(whoami) H=$HOME P=$PATH"\r'));
+      await until(() => /RESULT U=\S+ H=\S+ P=\S+/.test(out));
+      expect(out).toMatch(/RESULT U=vibem-run H=\/home\/vibem P=\/vibem\/tools\/x\/bin:/);
+      await tm.close(id);
+      await new Promise((r) => setTimeout(r, 1000));
+      expect(execFileSync('docker', ['exec', run, 'ps', '-eo', 'comm'], { encoding: 'utf8' })).not.toMatch(/bash/);
+    } finally {
+      execFileSync('docker', ['rm', '-f', run], { stdio: 'ignore' });
+    }
+  }, 60_000);
 });

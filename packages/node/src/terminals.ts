@@ -102,12 +102,20 @@ interface Session {
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
-/** The shell: bash when the image has it, else sh; its pid is recorded so `close` can hang it up. */
+/**
+ * The shell: bash when the image has it, else sh; its pid is recorded so `close` can hang it up. Interactive, not a
+ * login shell: `/etc/profile` would reset PATH and lose the session's data-dir tools and Nix profiles (task 494). In
+ * the run image it goes through the image's entrypoint, which gives the session uid a passwd entry and a writable HOME
+ * (task 207) — exec does not run the entrypoint by itself.
+ */
 const shellCommand = (id: string) => [
   '/bin/sh',
   '-c',
-  `echo $$ > ${pidFile(id)} 2>/dev/null; command -v bash >/dev/null 2>&1 && exec bash -l; exec sh -l`,
+  `echo $$ > ${pidFile(id)} 2>/dev/null; e=${RUN_ENTRYPOINT}; [ -x "$e" ] || e=; ` +
+    'export VIBEM_ENTRYPOINT_EXEC=1; command -v bash >/dev/null 2>&1 && exec $e bash -i; exec $e sh -i',
 ];
+/** The run image's entrypoint (images/vibemachine-run). */
+const RUN_ENTRYPOINT = '/usr/local/bin/vibem-run-entrypoint';
 /** Shell environment of every terminal; PROMPT_DIRTRIM keeps bash prompts short in deep session paths. */
 const SHELL_ENV: [string, string][] = [
   ['TERM', 'xterm-256color'],
@@ -227,7 +235,7 @@ export class TerminalManager {
     const { execId, socket } = await this.opts.engine
       .execTty(inspect.Id, shellCommand(spec.id), {
         ...(user ? { user } : {}),
-        env: SHELL_ENV.map(([k, v]) => `${k}=${v}`),
+        env: [...Object.entries(shell?.env ?? {}), ...SHELL_ENV].map(([k, v]) => `${k}=${v}`),
         cols: spec.cols,
         rows: spec.rows,
       })

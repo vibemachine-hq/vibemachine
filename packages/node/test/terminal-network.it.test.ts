@@ -7,8 +7,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { NodeDataDir } from '../src/data-dir.js';
+import { DockerEngine } from '../src/docker/engine.js';
 import { DockerRuntime } from '../src/docker/runtime.js';
 import { RunExecutor, type WorkspaceShell } from '../src/runs.js';
+import { TerminalManager } from '../src/terminals.js';
 
 const enabled = process.env.VIBEM_IT_DOCKER === '1';
 const tag = Math.random().toString(36).slice(2, 8).toUpperCase();
@@ -32,7 +35,7 @@ afterAll(async () => {
   }
 });
 
-function executor() {
+function executor(opts: { dataDir?: NodeDataDir; secrets?: Record<string, string> } = {}) {
   const ex = new RunExecutor({
     runtime: new DockerRuntime({ defaultLimits: { memoryMb: 128, cpus: 0.5, pids: 64 } }),
     image: 'vibemachine-run:dev',
@@ -53,12 +56,12 @@ function executor() {
       },
       release: async () => undefined,
     },
-    dataDir: {} as never,
+    dataDir: (opts.dataDir ?? {}) as never,
     locks: {} as never,
     masterUrl: 'http://127.0.0.1:3100',
   } as never);
   ex.attach({
-    requestSecrets: async () => ({}),
+    requestSecrets: async () => ({ ...opts.secrets }),
     runEvent: async () => undefined,
     closeRun: async () => undefined,
     reportRun: () => undefined,
@@ -70,6 +73,7 @@ const inspect = (id: string) =>
   JSON.parse(execFileSync('docker', ['inspect', id], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))[0] as {
     NetworkSettings: { Networks: Record<string, { IPAddress: string }> };
     HostConfig: { Memory: number };
+    Config: { Env: string[] };
   };
 const sh = (container: string, script: string) =>
   execFileSync('docker', ['exec', container, 'sh', '-c', script], { encoding: 'utf8', timeout: 20_000 }).trim();
@@ -143,5 +147,44 @@ describe.skipIf(!enabled)('terminal containers on project networks (tasks 490, 4
     expect(sh(wsA.container, `cat ${wsA.dir}/note.txt`)).toBe('from-session');
     await session.close();
     expect(() => inspect(session.container)).toThrow();
+  }, 120_000);
+
+  it('a workspace terminal has the run environment (task 494): data-dir tools on PATH, project secrets only in the shell', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'vibem-tn-data-'));
+    dirs.push(root);
+    const data = new NodeDataDir(join(root, 'data'), { homes: [join(root, 'home')] });
+    await data.init();
+    const ex = executor({
+      dataDir: data,
+      secrets: { PROJECT_API_KEY: `it-secret-${tag}`, VIBEM_GIT_PUSH_TOKEN: 'push' },
+    });
+    const tm = new TerminalManager({
+      engine: new DockerEngine({ timeoutMs: 15_000 }),
+      reapEveryMs: 0,
+      shells: (spec) => ex.workspaceShell(spec),
+    });
+    const TERM = ulid('TE');
+    await tm.open({
+      id: TERM,
+      kind: 'workspace',
+      run_id: null,
+      container: null,
+      user: null,
+      cols: 80,
+      rows: 24,
+      idle_minutes: 5,
+      workspace: { project_id: projA, project_slug: 'alpha', branch: 'vibem/term-e', repos: [], memory_mb: 256 },
+    });
+    let out = '';
+    const a = tm.attach(TERM, { data: (c) => (out += c.toString()), end: () => undefined });
+    a.input(Buffer.from('echo "K=$PROJECT_API_KEY P=${VIBEM_GIT_PUSH_TOKEN:-none}"; echo "PATH=$PATH"\r'));
+    const deadline = Date.now() + 15_000;
+    while (!/PATH=\S*\/vibem\/tools/.test(out) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+    expect(out).toContain(`K=it-secret-${tag} P=none`);
+    expect(out).toMatch(/PATH=\S*\/nix\//);
+    const container = tm.list()[0]!.container;
+    expect(inspect(container).Config.Env.join('\n')).not.toContain(`it-secret-${tag}`);
+    a.detach();
+    await tm.close(TERM);
   }, 120_000);
 });

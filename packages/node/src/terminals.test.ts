@@ -83,7 +83,7 @@ describe('TerminalManager (task 480)', () => {
       clients: 0,
     });
     const [, cmd, opts] = calls[0]!.args as [string, string[], { env: string[]; cols: number; rows: number }];
-    expect(cmd.join(' ')).toContain('exec bash -l');
+    expect(cmd.join(' ')).toContain('exec $e bash -i');
     expect(opts).toMatchObject({ cols: 80, rows: 24 });
     expect(opts.env).toContain('TERM=xterm-256color');
     // Re-opening the same id returns the running terminal.
@@ -269,6 +269,7 @@ describe('workspace terminals (task 481)', () => {
           container: 'cid-term',
           user: '1000:1000',
           dir: '/w',
+          env: { API_KEY: 'project-secret' },
           close: () =>
             (done ??= (async () => {
               closes++;
@@ -288,6 +289,10 @@ describe('workspace terminals (task 481)', () => {
     // The container's run label is the terminal id: the terminal belongs to no run (writable, not a run's terminal).
     expect(t).toMatchObject({ kind: 'workspace', run_id: null, project_id: PROJECT, branch: ws.branch });
     expect((calls[0]!.args[2] as { user?: string }).user).toBe('1000:1000');
+    // Project secrets reach the shell through its exec env only (task 494).
+    expect((calls[0]!.args[2] as { env: string[] }).env).toEqual(
+      expect.arrayContaining(['API_KEY=project-secret', 'TERM=xterm-256color']),
+    );
     expect(await tm.close(TERM)).toEqual({
       closed: true,
       pushed: [{ repo: 'workspace', branch: ws.branch, commits: 2 }],

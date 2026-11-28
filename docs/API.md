@@ -457,7 +457,8 @@ WebSocket URLs on the master), e.g. Playwright `chromium.connectOverCDP('<master
 PTY sessions on nodes (node protocol 21), owner only. `Terminal {id, kind (workspace|run|container|node), run_id,
 project_id, container, branch, root, node_id, node_name, cols, rows, idle_minutes, started_at, last_used_at, clients, writable,
 attach_path}`. A `workspace` terminal (task 481) is a shell in a fresh checkout of the project's repos on its own branch
-`vibem/term-<id>`, in a memory-capped run-image container on a node (the master issues read + push tokens named after the
+`vibem/term-<id>`, in a memory-capped run-image container on a node with the run environment (data-dir tools, Nix, the
+project's vault secrets in the shell only; task 494) (the master issues read + push tokens named after the
 terminal; the node fetches them with `secrets.request`); when it ends (closed, shell exited, idle) the node pushes the
 branch of every repo that got commits — uncommitted changes are lost, nothing is merged — and the master revokes the
 tokens (`terminal.closed` names the pushed branches). A `node` terminal (task 482) is a shell on the node host as the

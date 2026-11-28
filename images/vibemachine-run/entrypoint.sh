@@ -38,6 +38,12 @@ fi
 # notes it) and a kill during the run is reported on stderr with the marker the node looks for. Without a readable
 # cgroup v2 `memory.events` the command is exec'd as before.
 events=/sys/fs/cgroup/memory.events
+# Terminal shells (task 494) exec through here for the passwd entry and HOME only: no OOM wrapper (its signal traps
+# would keep the shell alive when the node hangs the terminal up).
+if [ "${VIBEM_ENTRYPOINT_EXEC:-}" = 1 ]; then
+  unset VIBEM_ENTRYPOINT_EXEC
+  exec "$@"
+fi
 oom_kills() {
   while read -r k v; do [ "$k" = oom_kill ] && { echo "$v"; return; }; done <"$events"
   echo 0

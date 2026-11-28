@@ -535,6 +535,30 @@ describe('RunExecutor', () => {
     await expect(executor.sessionShell(RUN, TERM)).rejects.toThrow(/no kept session/);
   });
 
+  it('workspace terminal environment (task 494): data-dir tools/Nix/cache like a run, secrets only for the shell exec', async () => {
+    const TERM = '01M8T0000000000000000000WS';
+    runtime.script({ hang: true });
+    const shell = await executor.workspaceShell({
+      id: TERM,
+      project_id: PROJECT,
+      project_slug: 'alpha',
+      branch: `vibem/term-${TERM.toLowerCase()}`,
+      repos: [],
+      memory_mb: 512,
+    });
+    const spec = runtime.started[0]!;
+    // Tools, config, Nix store and the project cache mounted like a run's; PATH has the data-dir tools first.
+    const targets = spec.mounts.map((m) => m.target);
+    expect(targets).toEqual(expect.arrayContaining(['/vibem/tools', '/nix', '/vibem/cache']));
+    expect(spec.env.PATH).toMatch(/\/nix\//);
+    // No secrets in the container config; the shell's exec gets them (the push token never).
+    expect(JSON.stringify(spec.env)).not.toContain('sk-ant-oat01-x');
+    expect(spec.secretEnv ?? {}).toEqual({});
+    expect(shell.env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x' });
+    expect(shell.env?.VIBEM_GIT_PUSH_TOKEN).toBeUndefined();
+    await shell.close();
+  });
+
   it('a failure before the container (account busy) ends the run failed without starting anything', async () => {
     const held = await locks.acquire('codex-pi', 'other-run');
     await executor.start(run({ account: { id: 'codex-pi', node_login: true } }));

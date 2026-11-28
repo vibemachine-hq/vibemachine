@@ -1065,14 +1065,16 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
     runs as root).
   Terminal sessions count toward node resources and are listed on the node page.
   Implemented so far (task 480, API "Terminals"): run and container terminals. Docker allocates the PTY (a TTY
-  `exec` of `bash -l`, else `sh -l`, with `TERM=xterm-256color`), so nodes need no native `node-pty` (agent decision 2026-11-28, task 480);
+  `exec` of an interactive `bash -i`, else `sh -i` — not a login shell, which would reset the session PATH; through the run image's entrypoint where present — with `TERM=xterm-256color`), so nodes need no native `node-pty` (agent decision 2026-11-28, task 480);
   node protocol 21 `terminal.open|close|list` and the tunnel stream `terminal.attach` (scrollback first, then output
   under the credit window; input and resize back). The node keeps the last 256 KiB per terminal and ends one after
   `idle_minutes` (default 60) without a client; a run's terminal takes input only while the run is taken over.
   Workspace terminals (task 481): a fresh checkout on `vibem/term-<id>` in a run-image container (`vibem.kind=terminal`,
   1024 MB default, reaped when the node process restarts); commits are pushed to that branch when the terminal ends
-  (no merge — the owner merges or opens a PR), uncommitted changes are lost. No vault secrets in the container (the
-  owner's shell; the node pushes with its own token). UI: Workbench › Terminal (task 483).
+  (no merge — the owner merges or opens a PR), uncommitted changes are lost. The container has the run environment
+  (task 494, decision 66): data-dir tools, Nix profiles, the vibem CLI and the project cache like a run (no account);
+  the project's vault secrets and the read-only git token are in the **shell's exec env only** (never Docker `Env`,
+  which is kept on disk; never the push token — the node pushes with it). UI: Workbench › Terminal (task 483).
   Terminal containers follow the project's network like its dev runs (task 491): `full` → the project network
   `vibem-proj-<project>`, `allowlist`/`none` → behind an egress sidecar — never the default bridge shared with other
   projects. A taken-over run has no container (the takeover stops the agent; task 490): its terminal opens in a

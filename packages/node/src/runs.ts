@@ -455,14 +455,17 @@ export class RunExecutor {
         ...(ssh ? { ssh } : {}),
       });
       const plan = this.terminalNetwork(spec.id, spec.project_id, spec.network);
+      // The run environment (task 494): data-dir tools, Nix profiles, the vibem CLI, the project cache — no account.
+      const session = await this.terminalSession(spec.project_id);
       handle = await this.opts.runtime.start({
         runId: spec.id,
         image: this.opts.image,
         argv: ['sleep', 'infinity'],
-        // No secrets in the container: the owner's shell needs none, and the node pushes with its own credentials.
-        env: { ...ws.env, ...plan.env, VIBEM_TERMINAL_ID: spec.id },
+        // No secrets in the container config (task 252: Docker keeps Env on disk): the project's secrets go into the
+        // shell's exec env only (`env` below); the node pushes with its own credentials.
+        env: { ...ws.env, ...session.env, ...plan.env, VIBEM_TERMINAL_ID: spec.id },
         cwd: ws.dir,
-        mounts: ws.mounts,
+        mounts: [...ws.mounts, ...session.mounts],
         limits: { memoryMb: spec.memory_mb, cpus: 2, pids: 512 },
         labels: managedLabels({
           kind: 'terminal',
@@ -475,10 +478,13 @@ export class RunExecutor {
       });
       const prepared = ws;
       let closed: Promise<WorkspaceShellEnd> | undefined;
+      // The project's vault secrets and the read-only git token, never the push token or node-only keys.
+      const shellEnv = containerSecrets(secrets);
       return {
         container: handle.id,
         user: prepared.user,
         dir: prepared.dir,
+        ...(Object.keys(shellEnv).length ? { env: shellEnv } : {}),
         close: () =>
           (closed ??= (async () => {
             const end: WorkspaceShellEnd = { pushed: [], errors: [] };
@@ -535,6 +541,22 @@ export class RunExecutor {
     });
   }
 
+  /**
+   * Data-dir mounts and env of a terminal container (task 494): tools, Nix profiles, the vibem CLI and the project
+   * cache like a run of the project, without an account. A data dir that cannot provide them leaves the image's PATH.
+   */
+  private async terminalSession(
+    projectId: string,
+  ): Promise<{ env: Record<string, string>; mounts: PreparedWorkspace['mounts'] }> {
+    try {
+      const session = await this.opts.dataDir.sessionData({ projectId });
+      return { env: session.env, mounts: session.mounts };
+    } catch (err) {
+      this.opts.log?.(`terminal session data unavailable: ${(err as Error).message}`);
+      return { env: {}, mounts: [] };
+    }
+  }
+
   /** Whether a run is idle in its kept session dir here (a session shell can start on it, task 490). */
   hasKeptSession(runId: string): boolean {
     return this.kept.has(runId);
@@ -550,13 +572,14 @@ export class RunExecutor {
     const kept = this.kept.get(runId);
     if (!kept) throw new Error(`run ${runId} has no kept session on this node`);
     const plan = this.terminalNetwork(id, kept.projectId, { ...kept.network, provider: kept.provider });
+    const session = await this.terminalSession(kept.projectId);
     const handle = await this.opts.runtime.start({
       runId: id,
       image: this.opts.image,
       argv: ['sleep', 'infinity'],
-      env: { ...kept.env, ...plan.env, VIBEM_TERMINAL_ID: id, VIBEM_RUN_ID: runId },
+      env: { ...kept.env, ...session.env, ...plan.env, VIBEM_TERMINAL_ID: id, VIBEM_RUN_ID: runId },
       cwd: kept.dir,
-      mounts: kept.mounts,
+      mounts: [...kept.mounts, ...session.mounts],
       limits: { memoryMb: kept.memoryMb, cpus: 2, pids: 512 },
       labels: managedLabels({
         kind: 'terminal',
@@ -1299,6 +1322,8 @@ export interface WorkspaceShell {
   user: string;
   /** Workspace directory (the shell starts there). */
   dir: string;
+  /** Extra env of the shell's exec only (project secrets, task 494): never in the container config. */
+  env?: Record<string, string>;
   /** Pushes the branch where it got commits, stops the container and removes the checkout (once). */
   close(): Promise<WorkspaceShellEnd>;
 }
