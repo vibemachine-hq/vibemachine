@@ -126,6 +126,17 @@ describe('vibem config', () => {
     expect((await vibem(['config', 'get', '--global'])).out).toEqual(['(no global overrides)']);
     expect((await vibem(['config', 'set', 'notifications.digest', '08:30', '--string', '--global'])).code).toBe(0);
   });
+
+  it('set null turns a key with a non-null default off; unset brings the default back (task 463)', async () => {
+    expect((await vibem(['config', 'set', 'schedule.quiet_hours', 'null', '--global'])).code).toBe(0);
+    expect((await vibem(['config', 'get', '--global'])).out).toContain('schedule.quiet_hours = null');
+    await vibem(['project', 'new', 'Quiet Proj']);
+    const eff = await vibem(['config', 'get', 'schedule.quiet_hours', '-p', 'quiet-proj', '--explain']);
+    expect(eff.out).toEqual(['schedule.quiet_hours  null  global  (overrides default="23:00-08:00")']);
+    expect((await vibem(['config', 'unset', 'schedule.quiet_hours', '--global'])).code).toBe(0);
+    const back = await vibem(['config', 'get', 'schedule.quiet_hours', '-p', 'quiet-proj', '--effective']);
+    expect(back.out).toEqual(['schedule.quiet_hours = "23:00-08:00"']);
+  });
 });
 
 describe('vibem config danger (task 319)', () => {

@@ -1014,3 +1014,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   into **one** catch-up fire (no burst of nightly runs after a week offline). Project controllers manage their own
   project's schedules (they may create tasks and start runs anyway); global schedules stay owner-only like automations
   (decision 60).
+- **2026-11-28 — Explicit null in config layers (task 463).** RFC 7396 `null` removes an override, so nullable keys
+  whose default is not null (`schedule.quiet_hours`, `notifications.digest`, inbox auto-resolve minutes,
+  `resources.requests.*`, `workshop.sleep_after_days`, `history.retention_days.task`) could never be turned off. A
+  config PATCH now accepts the marker `{"$null": true}`, which stores an explicit `null` in the layer (it overrides lower
+  layers like any value); plain `null` still removes. `vibem config set <path> null` sends the marker, `vibem config
+  unset` removes; the UI stores the marker when a field is cleared and `null` on Reset. Chosen over per-key "off"
+  strings so every nullable key works the same and consumers keep seeing plain `null`.

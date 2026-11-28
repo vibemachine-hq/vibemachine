@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { isExplicitNull } from './path.js';
 import { ConfigOverridesSchema, ConfigSchema, DEFAULT_CONFIG, type Config, type ConfigOverrides } from './schema.js';
 
 /** Config layers in merge order (later wins). `default` is the built-in SPEC §5 defaults. */
@@ -187,10 +188,12 @@ export function getConfigPath(config: unknown, path: string): unknown {
 }
 
 /**
- * JSON Merge Patch (RFC 7396) for override documents: objects merge key by key, `null` removes a key, anything else
- * (arrays, scalars) replaces. Returns a new document; `target` is not modified.
+ * JSON Merge Patch (RFC 7396) for override documents: objects merge key by key, `null` removes a key,
+ * `{"$null": true}` stores an explicit `null` (overrides lower layers), anything else (arrays, scalars) replaces.
+ * Returns a new document; `target` is not modified.
  */
 export function applyMergePatch(target: unknown, patch: unknown): unknown {
+  if (isExplicitNull(patch)) return null;
   if (!isPlainObject(patch)) return patch;
   const out: Record<string, unknown> = isPlainObject(target) ? { ...target } : {};
   for (const [k, v] of Object.entries(patch)) {
@@ -229,4 +232,4 @@ export function pruneEmptyObjects(doc: unknown, path = ''): unknown {
   return out;
 }
 
-export { overrideAtPath } from './path.js';
+export { overrideAtPath, EXPLICIT_NULL, isExplicitNull } from './path.js';

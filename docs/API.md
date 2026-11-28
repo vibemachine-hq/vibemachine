@@ -155,7 +155,9 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   overrides), version, updated_at, effective? (with ?effective=1: defaults → global → project merged), explain? (with
   ?explain=1: `[{path, value, source: default|global|project, overridden: [{source, value}]}]` per leaf)}`. `PATCH`
   takes a JSON Merge Patch (RFC 7396) of the overrides: objects merge, `null` removes a key (falls back to the lower
-  layer), arrays/scalars replace; objects left empty are dropped (label maps under `placement.*.require|prefer` keep
+  layer), `{"$null": true}` stores an explicit `null` (task 463: turns off a nullable key whose default is not null,
+  e.g. `schedule.quiet_hours`, `notifications.digest`, auto-resolve minutes; `vibem config set <path> null` sends it,
+  `vibem config unset` removes), arrays/scalars replace; objects left empty are dropped (label maps under `placement.*.require|prefer` keep
   an explicit `{}`). The result is validated on its own and as part of the effective config → 400
   `validation_failed` with `details[].path` like `body.modes.dev.efort` ("unknown key"). `If-Match`: the global
   config row version (0 before the first write) or the project version; ETag likewise. A change writes entity

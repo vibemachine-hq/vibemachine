@@ -89,6 +89,17 @@ describe('config editing model (task 70)', () => {
     });
   });
 
+  it('a set null becomes the explicit-null marker, a reset stays null (task 463)', () => {
+    const pending = new Map<string, PendingEdit>([
+      ['schedule.quiet_hours', { kind: 'set', value: null }],
+      ['notifications.digest', { kind: 'reset' }],
+    ]);
+    expect(buildPatch(pending)).toEqual({
+      schedule: { quiet_hours: { $null: true } },
+      notifications: { digest: null },
+    });
+  });
+
   it('danger switch keys are read-only in the table; values show compactly', () => {
     expect(isReadOnly('controllers.allow_approvals')).toBe(true);
     expect(isReadOnly('controller.model')).toBe(false);

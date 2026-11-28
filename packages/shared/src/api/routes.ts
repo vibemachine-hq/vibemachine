@@ -497,7 +497,7 @@ export const routes = defineRoutes({
   patchProjectConfig: {
     method: 'PATCH',
     path: '/projects/:id/config',
-    summary: 'Change project config overrides (JSON Merge Patch; null removes a key)',
+    summary: 'Change project config overrides (JSON Merge Patch; null removes a key, {"$null": true} stores null)',
     tags: ['config'],
     scopes: [O, C],
     params: ProjectParams,
@@ -2112,7 +2112,7 @@ export const routes = defineRoutes({
   patchConfig: {
     method: 'PATCH',
     path: '/config',
-    summary: 'Change the global config (JSON Merge Patch; null removes a key)',
+    summary: 'Change the global config (JSON Merge Patch; null removes a key, {"$null": true} stores null)',
     tags: ['config'],
     scopes: [O, CG],
     body: ConfigPatch,

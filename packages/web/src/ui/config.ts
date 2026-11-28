@@ -1,9 +1,11 @@
 /**
  * Config editing model (task 70, reused by global settings 326): rows of the effective config with provenance
  * (`?explain=1`), grouped into settings sections by key prefix; pending edits (override a value / reset to the lower
- * layer) turned into one JSON Merge Patch of the layer (`null` removes a key).
+ * layer) turned into one JSON Merge Patch of the layer (`null` removes a key, `{"$null": true}`
+ * stores null).
  */
 import type { ConfigDocument } from '@vibem/shared';
+import { EXPLICIT_NULL } from '@vibem/shared/light';
 
 export type ConfigLayer = 'default' | 'global' | 'project' | 'mode' | 'task';
 
@@ -237,7 +239,10 @@ export function parseValue(text: string, current: unknown): Parsed {
 /** A pending edit of one path: a new value of this layer, or removing the layer's override. */
 export type PendingEdit = { kind: 'set'; value: unknown } | { kind: 'reset' };
 
-/** JSON Merge Patch of the pending edits (`reset` → `null`); dotted paths become nested objects. */
+/**
+ * JSON Merge Patch of the pending edits (`reset` → `null`, a set `null` → the explicit-null marker `{"$null": true}`,
+ * task 463); dotted paths become nested objects.
+ */
 export function buildPatch(pending: ReadonlyMap<string, PendingEdit>): Record<string, unknown> {
   const patch: Record<string, unknown> = {};
   for (const [path, edit] of pending) {
@@ -248,7 +253,8 @@ export function buildPatch(pending: ReadonlyMap<string, PendingEdit>): Record<st
       if (next === null || typeof next !== 'object' || Array.isArray(next)) node[part] = {};
       node = node[part] as Record<string, unknown>;
     }
-    node[parts[parts.length - 1]!] = edit.kind === 'reset' ? null : edit.value;
+    node[parts[parts.length - 1]!] =
+      edit.kind === 'reset' ? null : edit.value === null ? { ...EXPLICIT_NULL } : edit.value;
   }
   return patch;
 }

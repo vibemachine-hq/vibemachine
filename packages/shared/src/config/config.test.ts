@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyMergePatch,
   ConfigValidationError,
+  EXPLICIT_NULL,
+  pruneEmptyObjects,
   getConfigPath,
   mergeConfig,
   overrideAtPath,
@@ -307,5 +310,50 @@ describe('path helpers', () => {
   it('getConfigPath reads values and returns undefined for missing paths', () => {
     expect(getConfigPath(DEFAULT_CONFIG, 'modes.test.model')).toBe('claude-sonnet-5-5');
     expect(getConfigPath(DEFAULT_CONFIG, 'modes.nope.model')).toBeUndefined();
+  });
+});
+
+describe('explicit null in a layer (task 463)', () => {
+  it('stores null for {"$null": true}; plain null still removes the key', () => {
+    const stored = applyMergePatch(
+      { schedule: { quiet_hours: '22:00-07:00' } },
+      {
+        schedule: { quiet_hours: EXPLICIT_NULL },
+        notifications: { digest: { $null: true } },
+      },
+    );
+    expect(stored).toEqual({ schedule: { quiet_hours: null }, notifications: { digest: null } });
+    expect(pruneEmptyObjects(stored)).toEqual(stored);
+    expect(applyMergePatch(stored, { schedule: { quiet_hours: null } })).toEqual({
+      schedule: {},
+      notifications: { digest: null },
+    });
+  });
+
+  it('an explicit null turns a nullable key with a non-null default off, with provenance', () => {
+    const r = resolveConfig({
+      global: { schedule: { quiet_hours: null }, notifications: { digest: null } } as ConfigOverrides,
+      project: { inbox: { auto_resolve_minutes: { question: { normal: null } } } } as ConfigOverrides,
+    });
+    expect(r.config.schedule.quiet_hours).toBeNull();
+    expect(r.config.notifications.digest).toBeNull();
+    expect(r.config.inbox.auto_resolve_minutes.question.normal).toBeNull();
+    const e = r.explain.find((x) => x.path === 'schedule.quiet_hours');
+    expect(e).toMatchObject({
+      value: null,
+      source: 'global',
+      overridden: [{ source: 'default', value: '23:00-08:00' }],
+    });
+  });
+
+  it('an explicit null on a non-nullable key is a validation error', () => {
+    const doc = applyMergePatch({}, { git: { poll_minutes: EXPLICIT_NULL } });
+    const v = validateConfigOverrides(doc);
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.errors[0]?.path).toBe('git.poll_minutes');
+  });
+
+  it('a marker with other keys is an ordinary object', () => {
+    expect(applyMergePatch({}, { a: { $null: true, b: 1 } })).toEqual({ a: { $null: true, b: 1 } });
   });
 });

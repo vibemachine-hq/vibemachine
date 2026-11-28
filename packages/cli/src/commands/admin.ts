@@ -1,6 +1,6 @@
 // Project, repo, config, token and secret commands (task 194, API.md "Projects", "Global").
 import type { ConfigDocument, DangerState, Project, Repo } from '@vibem/shared';
-import { overrideAtPath } from '@vibem/shared/light';
+import { EXPLICIT_NULL, overrideAtPath } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
@@ -268,11 +268,15 @@ async function patchConfig(ctx: Context, patch: Record<string, unknown>): Promis
   ctx.print(doc, () => [`${doc.layer} config v${doc.version}`, ...configLines(doc, ctx)]);
 }
 
-/** `true`, `5`, `null`, `["a"]` are JSON; anything else (or with --string) is a string. */
+/**
+ * `true`, `5`, `null`, `["a"]` are JSON; anything else (or with --string) is a string. `null` is stored as an explicit
+ * null (turns e.g. quiet hours off, task 463); `vibem config unset` removes the override instead.
+ */
 function configValue(raw: string, asString: boolean): unknown {
   if (asString) return raw;
   try {
-    return JSON.parse(raw) as unknown;
+    const v = JSON.parse(raw) as unknown;
+    return v === null ? EXPLICIT_NULL : v;
   } catch {
     return raw;
   }
@@ -836,7 +840,7 @@ export const adminCommands: Command[] = [
   },
   {
     path: ['config', 'set'],
-    summary: 'set a config value at a dotted path (JSON values: true, 5, null, ["a"]; else a string)',
+    summary: 'set a config value at a dotted path (JSON values: true, 5, null = off, ["a"]; else a string)',
     args: [
       { name: 'path', required: true },
       { name: 'value', required: true },

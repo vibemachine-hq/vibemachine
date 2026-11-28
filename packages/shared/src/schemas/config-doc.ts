@@ -39,7 +39,8 @@ export const ConfigGetQuery = z.object({ effective: QueryFlag.optional(), explai
 
 /**
  * `PATCH /config`, `PATCH /projects/:id/config`: a JSON Merge Patch (RFC 7396) of the layer's overrides — objects
- * merge, `null` removes a key (back to the lower layer), arrays and scalars replace.
+ * merge, `null` removes a key (back to the lower layer), `{"$null": true}` stores an explicit null (task 463), arrays and
+ * scalars replace.
  */
 export const ConfigPatch = named('ConfigPatch', JsonObject.clone());
 export type ConfigPatch = z.infer<typeof ConfigPatch>;
