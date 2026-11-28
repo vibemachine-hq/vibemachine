@@ -29,6 +29,9 @@ const ROOT: Record<string, string> = {
   node: 'nodes',
   account: 'accounts',
   terminal: 'terminals',
+  // Provisioning sessions and the probes they run on (task 512).
+  provision: 'provisions',
+  probe: 'provisions',
 };
 
 /** Query-key roots an event touches (its domain, related domains, plus the activity feed which shows every event). */

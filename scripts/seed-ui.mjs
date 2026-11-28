@@ -90,6 +90,111 @@ r.nodes.update(node.id, {
     running_runs: [],
   },
 });
+// Provisioning (task 512): two machines that ran the bootstrap line, each with a plan waiting for the owner — `gpu box`
+// stays as seeded (screens), `lab pc` is approved by the e2e flow.
+const inventoryOf = (hostname, arch, gpu) => ({
+  collected_at: iso(3),
+  hostname,
+  arch,
+  kernel: arch === 'amd64' ? '6.1.0-18-amd64' : '6.6.31+rpt-rpi-2712',
+  os: { id: 'debian', id_like: [], name: 'Debian GNU/Linux', version: '12' },
+  cpu: { count: 8, model: arch === 'amd64' ? 'AMD Ryzen 7 5700G with Radeon Graphics' : 'Cortex-A76' },
+  memory_mb: 32_768,
+  swap_mb: 0,
+  filesystems: [
+    { mount: '/', fs: 'ext4', size_gb: 915.8, free_gb: 801.2 },
+    { mount: '/boot/efi', fs: 'vfat', size_gb: 0.5, free_gb: 0.49 },
+  ],
+  block_devices: [{ name: 'nvme0n1', type: 'disk', size_gb: 931.5, mount: null, model: 'Samsung SSD 980 1TB' }],
+  gpus: gpu ? [{ vendor: 'NVIDIA', model: 'GeForce RTX 4070' }] : [],
+  nvidia_driver: null,
+  kvm: true,
+  desktop: !gpu,
+  ssh: true,
+  runtimes: { docker: null, podman: null, nix: null },
+  network: [{ name: 'enp5s0', addresses: ['10.0.1.50/24', 'fe80::1e1b:dff:fe00:1/64'] }],
+  notes: [],
+});
+const planStep = (id, title, why, changes, danger = [], rollback = null) => ({
+  id,
+  title,
+  why,
+  changes,
+  danger,
+  rollback,
+  status: 'pending',
+  approved_at: null,
+  started_at: null,
+  finished_at: null,
+  note: null,
+  commands: 0,
+});
+for (const [name, hostname, gpu] of [
+  ['gpu box', 'gpu-box', true],
+  ['lab pc', 'lab-pc', false],
+]) {
+  const probe = r.probes.create({
+    name,
+    hostname,
+    arch: 'amd64',
+    os: 'Debian GNU/Linux 12 (bookworm)',
+    version: '0.4.0',
+    hash: `seed-${hostname}`,
+    provision_token_id: `seed-${hostname}`,
+  });
+  r.probes.update(probe.id, { inventory: inventoryOf(hostname, 'amd64', gpu), last_seen_at: iso(1) });
+  const session = r.provisionSessions.create({ probe_id: probe.id, created_by: 'owner' });
+  r.provisionSessions.update(session.id, {
+    status: 'awaiting_approval',
+    plan: {
+      summary: `Turn ${hostname} into a node: Docker from Debian's packages, the vibem system user, time sync${gpu ? ', the NVIDIA driver with the container toolkit' : ''} and the node service; open the node port in the firewall.`,
+      steps: [
+        planStep(
+          's1',
+          'Install Docker',
+          'Runs and test stacks need a container runtime.',
+          'docker.io and docker-compose-plugin packages; docker.service enabled',
+        ),
+        planStep(
+          's2',
+          'vibem user and data dir',
+          'Runs never use your login user.',
+          'system user vibem (group docker), /var/lib/vibemachine/node owned by it',
+        ),
+        ...(gpu
+          ? [
+              planStep(
+                's3',
+                'NVIDIA driver and container toolkit',
+                'GPU runs need the driver on the host.',
+                'nvidia-driver (DKMS), nvidia-container-toolkit; reboot once',
+                ['kernel'],
+                'apt-get purge nvidia-driver && reboot',
+              ),
+            ]
+          : []),
+        planStep(
+          `s${gpu ? 4 : 3}`,
+          'Allow the node port',
+          'The master reaches the node on 3100.',
+          'ufw rule allow 3100/tcp from 10.0.1.0/24 (SSH stays allowed)',
+          ['network'],
+          'ufw delete allow from 10.0.1.0/24 to any port 3100 proto tcp',
+        ),
+        planStep(
+          `s${gpu ? 5 : 4}`,
+          'Node service',
+          'Joins the master.',
+          'vibem-node container (256 MB) with a single-use join token',
+        ),
+      ],
+      proposed_at: iso(2),
+      approved_at: null,
+      approved_by: null,
+    },
+  });
+}
+
 const claude = r.accounts.create({ provider: 'claude', name: 'claude-max', kind: 'subscription', priority: 0 });
 const codex = r.accounts.create({
   provider: 'codex',

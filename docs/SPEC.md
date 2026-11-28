@@ -2012,6 +2012,10 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   The node joins through `POST /provisions/:id/join-token`: a single-use join token (redacted) inside a script that
   starts the node container from `VIBEM_NODE_IMAGE` (default `vibemachine:dev`; the image must be present or pullable
   on the machine) with the master URL from the probe's `probe.env`; the node joining with that name links the session.
+  *UI (task 512):* Nodes lists the machines being added (probe online/offline, hardware line, newest session with its
+  progress, Start provisioning); `/nodes/provisions/:id` shows the plan (why/changes/rollback, danger badges, step
+  states), Approve plan… (dangerous steps opt-in, each on its own — later per step), Reject with a note…, Cancel, the
+  machine's inventory, the report and the agent's live transcript.
 - **Safety rules** (hard, enforced by the probe where possible, plus the skill): never cut remote access (SSH, VPN,
   the master link) — firewall/network/SSH changes and anything that can lock the owner out need explicit approval and
   keep a rollback; disk formatting/partitioning, kernel/bootloader/driver changes need explicit approval per step;

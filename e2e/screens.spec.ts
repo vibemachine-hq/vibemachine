@@ -710,3 +710,52 @@ test('interaction: job drawer with log (task 375)', async ({ page }, info) => {
   await expect(page.getByText('planning prune of 12 objects')).toBeVisible();
   await check(page, w, info, 'jobs-drawer');
 });
+
+test('screen provisioning: machines being added and a plan waiting for approval (task 512)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/nodes`);
+  await settle(page);
+  const card = page.locator('section', { hasText: 'Machines being added' });
+  await expect(card).toBeVisible();
+  await expect(card.getByText('gpu box', { exact: true })).toBeVisible();
+  await check(page, w, info, 'nodes-provisioning');
+  const sessions = await api<{ items: { id: string; probe_name: string }[] }>(page, '/provisions');
+  const gpu = sessions.items.find((s) => s.probe_name === 'gpu box')!;
+  await page.goto(`${base()}/nodes/provisions/${gpu.id}`);
+  await settle(page);
+  await expect(page.getByRole('heading', { name: 'Provisioning gpu box' })).toBeVisible();
+  await expect(page.getByText('kernel / drivers').first()).toBeVisible();
+  await expect(page.getByText('GeForce RTX 4070')).toBeVisible();
+  await check(page, w, info, 'provision-session');
+  expect(w.problems).toEqual([]);
+});
+
+test('provisioning: approve the plan, then the dangerous step on its own (task 512)', async ({ page }, info) => {
+  test.skip(info.project.name === 'phone', 'one approval flow is enough (the screen test covers the phone layout)');
+  const w = watch(page);
+  const sessions = await api<{ items: { id: string; probe_name: string }[] }>(page, '/provisions');
+  const lab = sessions.items.find((s) => s.probe_name === 'lab pc')!;
+  await page.goto(`${base()}/nodes/provisions/${lab.id}`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Approve plan…' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Also approve these dangerous steps')).toBeVisible();
+  await expect(dialog.getByText('Allow the node port')).toBeVisible();
+  await check(page, w, info, 'provision-approve-dialog');
+  await dialog.getByRole('button', { name: 'Approve plan', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  // The plan runs; the network step still waits for its own approval.
+  await expect(page.getByText('approved by owner', { exact: false })).toBeVisible({ timeout: 5000 });
+  const approveStep = page.getByRole('button', { name: 'Approve step s3' });
+  await expect(approveStep).toBeVisible();
+  await check(page, w, info, 'provision-executing');
+  await approveStep.click();
+  await expect(approveStep).toHaveCount(0, { timeout: 5000 });
+  const detail = await api<{ status: string; plan: { steps: { id: string; status: string }[] } }>(
+    page,
+    `/provisions/${lab.id}`,
+  );
+  expect(detail.status).toBe('executing');
+  expect(detail.plan.steps.map((s) => s.status)).toEqual(['approved', 'approved', 'approved', 'approved']);
+  expect(w.problems).toEqual([]);
+});

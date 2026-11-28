@@ -16,6 +16,7 @@ import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
 import { ago, plural } from '../ui/format.js';
 import { ContainersPanel } from './containers/ContainersPanel.js';
+import { ProvisionDetail, ProvisionsCard } from './provisions/ProvisionPages.js';
 import {
   Card,
   CardHeader,
@@ -228,6 +229,7 @@ export function NodesPage() {
   return (
     <Routes>
       <Route index element={<NodeList />} />
+      <Route path="provisions/:id" element={<ProvisionDetail />} />
       <Route path=":id" element={<NodeDetail />} />
     </Routes>
   );
@@ -241,10 +243,15 @@ function NodeList() {
   const nodes = [...q.data].sort((a, b) => a.name.localeCompare(b.name));
   if (nodes.length === 0) {
     return (
-      <EmptyState title="No node has joined yet">
-        Create a join token with <span className="font-mono text-[12px]">vibem node token create</span> and run{' '}
-        <span className="font-mono text-[12px]">vibem-node join</span> on the machine.
-      </EmptyState>
+      <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+        {/* Machines being added autonomously (task 512) show even before any node joined. */}
+        <ProvisionsCard />
+        <EmptyState title="No node has joined yet">
+          Create a join token with <span className="font-mono text-[12px]">vibem node token create</span> and run{' '}
+          <span className="font-mono text-[12px]">vibem-node join</span> on the machine, or let an agent set it up:{' '}
+          <span className="font-mono text-[12px]">vibem node provision</span> prints a one-line bootstrap.
+        </EmptyState>
+      </div>
     );
   }
   const ready = nodes.filter((n) => nodeState(n) === 'ready').length;
@@ -304,6 +311,7 @@ function NodeList() {
           <NodeCard key={n.id} node={n} />
         ))}
       </ul>
+      <ProvisionsCard />
     </div>
   );
 }

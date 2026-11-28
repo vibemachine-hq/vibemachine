@@ -1,0 +1,604 @@
+/**
+ * Provisioning (SPEC §17.36, task 512): machines running the probe and their provisioning sessions on the Nodes page
+ * (`ProvisionsCard`), and a session at `/nodes/provisions/:id` (`ProvisionDetail`) — the probe's inventory, the
+ * agent's plan with why/changes and danger badges per step, owner approval of the plan (dangerous steps opt-in, each
+ * on its own), rejection with a note, step progress, the report, and the agent's live transcript.
+ *
+ * Queries are keyed `['provisions', …]`; `provision.*` and `probe.*` live events refresh them.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type {
+  Probe,
+  ProbeInventory,
+  ProvisionDanger,
+  ProvisionSession,
+  ProvisionSessionDetail,
+  ProvisionStep,
+} from '@vibem/shared';
+import { ArrowLeft, ShieldAlert } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { RunTranscript } from '../../transcript/Transcript.js';
+import { ago } from '../../ui/format.js';
+import { Card, CardHeader, Note, Pill, StatusPill, type Tone } from '../../ui/kit.js';
+import { Button, Dialog } from '../controls.js';
+
+export const PROVISION_KEYS = {
+  sessions: ['provisions', 'list'] as const,
+  probes: ['provisions', 'probes'] as const,
+  detail: (id: string) => ['provisions', 'detail', id] as const,
+};
+
+const ENDED = new Set(['done', 'failed', 'cancelled']);
+
+// ── Pure helpers ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Tone of a provisioning session or step status. */
+export function provisionTone(status: string): Tone {
+  switch (status) {
+    case 'done':
+      return 'green';
+    case 'failed':
+      return 'red';
+    case 'awaiting_approval':
+      return 'yellow';
+    case 'executing':
+    case 'joining':
+    case 'running':
+      return 'blue';
+    case 'approved':
+      return 'teal';
+    default:
+      return 'gray';
+  }
+}
+
+export const DANGER_LABEL: Record<ProvisionDanger, string> = {
+  network: 'network / SSH',
+  disk: 'disks',
+  kernel: 'kernel / drivers',
+};
+
+/** The plan's steps that need the owner's own approval and do not have it yet. */
+export function pendingDangerous(steps: readonly ProvisionStep[]): ProvisionStep[] {
+  return steps.filter((s) => s.danger.length > 0 && s.status === 'pending');
+}
+
+/** `3/5 steps done` style progress (skipped steps count as finished). */
+export function stepProgress(steps: readonly ProvisionStep[]): string {
+  const finished = steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
+  return `${finished}/${steps.length} steps`;
+}
+
+/** Short hardware line of an inventory: `Debian 12 · arm64 · 4 CPUs · 8 GB RAM`. */
+export function hardwareLine(inv: ProbeInventory): string {
+  const ram = inv.memory_mb >= 1024 ? `${Math.round(inv.memory_mb / 1024)} GB` : `${inv.memory_mb} MB`;
+  return [
+    `${inv.os.name || inv.os.id} ${inv.os.version}`.trim(),
+    inv.arch,
+    `${inv.cpu.count} CPU${inv.cpu.count === 1 ? '' : 's'}`,
+    `${ram} RAM`,
+  ].join(' · ');
+}
+
+// ── Data ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+function useSessions() {
+  return useQuery({
+    queryKey: PROVISION_KEYS.sessions,
+    queryFn: async () => (await api.ops.listProvisions({ query: { limit: 100 } })).items as ProvisionSession[],
+    refetchInterval: 30_000,
+  });
+}
+
+function useProbes() {
+  return useQuery({
+    queryKey: PROVISION_KEYS.probes,
+    queryFn: async () => (await api.ops.listProbes({ query: { limit: 100 } })).items as Probe[],
+    refetchInterval: 30_000,
+  });
+}
+
+function useSession(id: string) {
+  return useQuery({
+    queryKey: PROVISION_KEYS.detail(id),
+    queryFn: () => api.ops.getProvision({ params: { id } }) as Promise<ProvisionSessionDetail>,
+    refetchInterval: 15_000,
+  });
+}
+
+function useInvalidate() {
+  const qc = useQueryClient();
+  return () => void qc.invalidateQueries({ queryKey: ['provisions'] });
+}
+
+// ── Nodes page card ───────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Machines that ran the bootstrap line (probes) with their newest session: open it, or start provisioning. Nothing
+ * when there are no probes (the Nodes page explains how to add machines).
+ */
+export function ProvisionsCard() {
+  const probes = useProbes();
+  const sessions = useSessions();
+  const invalidate = useInvalidate();
+  const navigate = useNavigate();
+  const start = useMutation({
+    mutationFn: (probeId: string) =>
+      api.ops.createProvision({ body: { probe_id: probeId } }) as Promise<ProvisionSession>,
+    onSuccess: (s) => {
+      invalidate();
+      void navigate(`/nodes/provisions/${s.id}`);
+    },
+  });
+  if (probes.error) return <Note tone="red">{errorMessage(probes.error)}</Note>;
+  const list = probes.data ?? [];
+  if (list.length === 0) return null;
+  const latest = (probeId: string) => (sessions.data ?? []).find((s) => s.probe_id === probeId);
+  return (
+    <Card>
+      <CardHeader title="Machines being added" right={<span className="font-mono">{list.length}</span>} />
+      {start.error ? <Note tone="red">{errorMessage(start.error)}</Note> : null}
+      <ul className="divide-y divide-bd">
+        {list.map((p) => {
+          const s = latest(p.id);
+          const active = s && !ENDED.has(s.status);
+          return (
+            <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-[13px]">
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="truncate font-[600]">{p.name}</span>
+                  <Pill tone={p.status === 'connected' ? 'green' : 'red'}>
+                    {p.status === 'connected' ? 'online' : 'offline'}
+                  </Pill>
+                </div>
+                <div className="truncate text-[12px] text-tx3">
+                  {p.inventory ? hardwareLine(p.inventory) : `${p.os} · ${p.arch}`} · {p.hostname}
+                </div>
+              </div>
+              {s ? (
+                <Link
+                  to={`/nodes/provisions/${s.id}`}
+                  className="flex items-center gap-2 text-[12px] text-tx2 hover:text-tx"
+                  aria-label={`Provisioning session of ${p.name}`}
+                >
+                  <Pill tone={provisionTone(s.status)}>{s.status.replace(/_/g, ' ')}</Pill>
+                  {s.plan ? <span className="font-mono">{stepProgress(s.plan.steps)}</span> : null}
+                  <span className="text-ac">Open</span>
+                </Link>
+              ) : null}
+              {!active ? (
+                <Button
+                  kind={s ? 'secondary' : 'primary'}
+                  disabled={start.isPending || p.status !== 'connected'}
+                  title={p.status !== 'connected' ? 'The probe is offline' : undefined}
+                  onClick={() => start.mutate(p.id)}
+                >
+                  {s ? 'Provision again' : 'Start provisioning'}
+                </Button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}
+
+// ── Session page ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+export function ProvisionDetail() {
+  const { id = '' } = useParams();
+  const q = useSession(id);
+  if (q.error) {
+    return (
+      <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+        <BackLink />
+        <Note tone="red">{errorMessage(q.error)}</Note>
+      </div>
+    );
+  }
+  if (q.isPending) return <Note>Loading…</Note>;
+  const s = q.data;
+  return (
+    <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+      <BackLink />
+      <Header session={s} />
+      {s.error ? <ErrorCard session={s} /> : null}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <PlanCard session={s} />
+          {s.report ? (
+            <Card>
+              <CardHeader title="Report" />
+              <pre className="whitespace-pre-wrap break-words px-4 py-3 font-mono text-[12px] text-tx2">{s.report}</pre>
+            </Card>
+          ) : null}
+          {s.run_id ? (
+            <Card>
+              <CardHeader title="Agent" right={<span className="font-mono">{s.run_id.slice(-8)}</span>} />
+              <div className="px-2 py-2">
+                <RunTranscript runId={s.run_id} live={!ENDED.has(s.status)} boxed />
+              </div>
+            </Card>
+          ) : null}
+        </div>
+        <InventoryCard inventory={s.inventory} />
+      </div>
+    </div>
+  );
+}
+
+function BackLink() {
+  return (
+    <Link to="/nodes" className="flex w-fit items-center gap-1.5 text-[13px] text-tx2 hover:text-tx">
+      <ArrowLeft size={16} aria-hidden /> Nodes
+    </Link>
+  );
+}
+
+function Header({ session: s }: { session: ProvisionSessionDetail }) {
+  const invalidate = useInvalidate();
+  const [confirm, setConfirm] = useState(false);
+  const cancel = useMutation({
+    mutationFn: () => api.ops.cancelProvision({ params: { id: s.id } }),
+    onSuccess: () => {
+      setConfirm(false);
+      invalidate();
+    },
+  });
+  return (
+    <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <h1 className="min-w-0 truncate text-[18px] font-[650]">Provisioning {s.probe_name}</h1>
+      <Pill tone={provisionTone(s.status)}>{s.status.replace(/_/g, ' ')}</Pill>
+      <Pill tone={s.probe_connected ? 'green' : 'red'}>{s.probe_connected ? 'probe online' : 'probe offline'}</Pill>
+      {s.node_id ? (
+        <Link to={`/nodes/${s.node_id}`} className="text-[13px] text-ac">
+          node {s.node_name ?? s.node_id}
+        </Link>
+      ) : null}
+      <span className="text-[12px] text-tx3">started {ago(s.created_at)}</span>
+      {!ENDED.has(s.status) ? (
+        <div className="ml-auto">
+          <Button kind="danger" onClick={() => setConfirm(true)}>
+            Cancel
+          </Button>
+        </div>
+      ) : null}
+      {confirm ? (
+        <Dialog
+          title="Cancel provisioning?"
+          onClose={() => setConfirm(false)}
+          actions={
+            <>
+              <Button onClick={() => setConfirm(false)}>Keep it</Button>
+              <Button kind="danger" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
+                Cancel provisioning
+              </Button>
+            </>
+          }
+        >
+          <p className="text-[13px] text-tx2">
+            The probe stops accepting this session&apos;s commands. Steps already done stay on the machine.
+          </p>
+          {cancel.error ? <Note tone="red">{errorMessage(cancel.error)}</Note> : null}
+        </Dialog>
+      ) : null}
+    </header>
+  );
+}
+
+function ErrorCard({ session: s }: { session: ProvisionSessionDetail }) {
+  const invalidate = useInvalidate();
+  const restart = useMutation({
+    mutationFn: () => api.ops.startProvisionAgent({ params: { id: s.id }, body: {} }),
+    onSuccess: invalidate,
+  });
+  const canRestart = !ENDED.has(s.status) && /agent could not start/.test(s.error ?? '');
+  return (
+    <Card className="border-red">
+      <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
+        <span className="min-w-0 flex-1 break-words text-red">{s.error}</span>
+        {canRestart ? (
+          <Button disabled={restart.isPending} onClick={() => restart.mutate()}>
+            Start the agent
+          </Button>
+        ) : null}
+      </div>
+      {restart.error ? <Note tone="red">{errorMessage(restart.error)}</Note> : null}
+    </Card>
+  );
+}
+
+function DangerPills({ step }: { step: ProvisionStep }) {
+  if (step.danger.length === 0) return null;
+  return (
+    <>
+      {step.danger.map((d) => (
+        <Pill
+          key={d}
+          tone={step.approved_at ? 'yellow' : 'red'}
+          title={step.approved_at ? 'Approved' : 'Needs approval'}
+        >
+          {DANGER_LABEL[d]}
+        </Pill>
+      ))}
+    </>
+  );
+}
+
+function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
+  const invalidate = useInvalidate();
+  const [approving, setApproving] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
+  const approveStep = useMutation({
+    mutationFn: (stepId: string) => api.ops.approveProvision({ params: { id: s.id }, body: { steps: [stepId] } }),
+    onSuccess: invalidate,
+  });
+  if (!s.plan) {
+    return (
+      <Card>
+        <CardHeader title="Plan" />
+        <Note>
+          {ENDED.has(s.status)
+            ? 'No plan was proposed.'
+            : s.rejection
+              ? `The agent is revising the plan after your note: “${s.rejection}”`
+              : 'The agent is inspecting the machine; its plan appears here for your approval.'}
+        </Note>
+      </Card>
+    );
+  }
+  const plan = s.plan;
+  const waiting = s.status === 'awaiting_approval';
+  const executing = s.status === 'executing' || s.status === 'joining';
+  return (
+    <Card>
+      <CardHeader
+        title="Plan"
+        right={
+          <span>
+            {plan.approved_at
+              ? `approved by ${plan.approved_by} ${ago(plan.approved_at)}`
+              : `proposed ${ago(plan.proposed_at)}`}
+            {' · '}
+            <span className="font-mono">{stepProgress(plan.steps)}</span>
+          </span>
+        }
+      />
+      <p className="whitespace-pre-wrap break-words px-4 pt-3 text-[13px]">{plan.summary}</p>
+      {s.status === 'inspecting' && s.rejection ? (
+        <Note tone="yellow">Rejected: “{s.rejection}” — the agent is revising it.</Note>
+      ) : null}
+      {waiting ? (
+        <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
+          <Button kind="primary" onClick={() => setApproving(true)}>
+            Approve plan…
+          </Button>
+          <Button onClick={() => setRejecting(true)}>Reject with a note…</Button>
+        </div>
+      ) : null}
+      <ol className="flex flex-col gap-2 p-4">
+        {plan.steps.map((step) => (
+          <li key={step.id} className="rounded-md border border-bd bg-s2 px-3 py-2.5 text-[13px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-[12px] text-tx3">{step.id}</span>
+              <span className="min-w-0 flex-1 break-words font-[600]">{step.title}</span>
+              <DangerPills step={step} />
+              <Pill tone={provisionTone(step.status)}>{step.status}</Pill>
+            </div>
+            <dl className="mt-1.5 grid grid-cols-[64px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px] sm:grid-cols-[72px_minmax(0,1fr)]">
+              <dt className="text-tx3">Why</dt>
+              <dd className="min-w-0 whitespace-pre-wrap break-words text-tx2">{step.why}</dd>
+              <dt className="text-tx3">Changes</dt>
+              <dd className="min-w-0 whitespace-pre-wrap break-words text-tx2">{step.changes}</dd>
+              {step.rollback ? (
+                <>
+                  <dt className="text-tx3">Rollback</dt>
+                  <dd className="min-w-0 whitespace-pre-wrap break-words font-mono text-tx2">{step.rollback}</dd>
+                </>
+              ) : null}
+              {step.note ? (
+                <>
+                  <dt className="text-tx3">Note</dt>
+                  <dd className="min-w-0 whitespace-pre-wrap break-words text-tx2">{step.note}</dd>
+                </>
+              ) : null}
+              {step.commands > 0 ? (
+                <>
+                  <dt className="text-tx3">Commands</dt>
+                  <dd className="font-mono text-tx2">{step.commands}</dd>
+                </>
+              ) : null}
+            </dl>
+            {executing && step.status === 'pending' && step.danger.length > 0 ? (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <ShieldAlert size={16} className="text-red" aria-hidden />
+                <span className="text-[12px] text-tx2">
+                  Touches {step.danger.map((d) => DANGER_LABEL[d]).join(', ')}.
+                </span>
+                <Button
+                  kind="danger"
+                  disabled={approveStep.isPending}
+                  onClick={() => approveStep.mutate(step.id)}
+                  label={`Approve step ${step.id}`}
+                >
+                  Approve this step
+                </Button>
+              </div>
+            ) : null}
+          </li>
+        ))}
+      </ol>
+      {approveStep.error ? <Note tone="red">{errorMessage(approveStep.error)}</Note> : null}
+      {approving ? <ApproveDialog session={s} onClose={() => setApproving(false)} /> : null}
+      {rejecting ? <RejectDialog session={s} onClose={() => setRejecting(false)} /> : null}
+    </Card>
+  );
+}
+
+function ApproveDialog({ session: s, onClose }: { session: ProvisionSessionDetail; onClose: () => void }) {
+  const invalidate = useInvalidate();
+  const dangerous = pendingDangerous(s.plan?.steps ?? []);
+  const [picked, setPicked] = useState<string[]>([]);
+  const approve = useMutation({
+    mutationFn: () => api.ops.approveProvision({ params: { id: s.id }, body: { steps: picked } }),
+    onSuccess: () => {
+      invalidate();
+      onClose();
+    },
+  });
+  return (
+    <Dialog
+      title="Approve the plan"
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Back</Button>
+          <Button kind="primary" disabled={approve.isPending} onClick={() => approve.mutate()}>
+            {picked.length
+              ? `Approve plan + ${picked.length} dangerous step${picked.length === 1 ? '' : 's'}`
+              : 'Approve plan'}
+          </Button>
+        </>
+      }
+    >
+      <p className="text-[13px] text-tx2">
+        The agent executes the steps without danger. Steps that touch the network, disks or the kernel run only once you
+        approve them — here or later on this page.
+      </p>
+      {dangerous.length ? (
+        <fieldset className="mt-3 flex flex-col gap-2">
+          <legend className="mb-1 text-[12px] text-tx3">Also approve these dangerous steps</legend>
+          {dangerous.map((step) => (
+            <label key={step.id} className="flex items-start gap-2 text-[13px]">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 accent-[var(--red)]"
+                checked={picked.includes(step.id)}
+                onChange={(e) =>
+                  setPicked((p) => (e.target.checked ? [...p, step.id] : p.filter((x) => x !== step.id)))
+                }
+              />
+              <span className="min-w-0 break-words">
+                <span className="font-mono text-[12px] text-tx3">{step.id}</span> {step.title}{' '}
+                <span className="text-red">({step.danger.map((d) => DANGER_LABEL[d]).join(', ')})</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
+      {approve.error ? <Note tone="red">{errorMessage(approve.error)}</Note> : null}
+    </Dialog>
+  );
+}
+
+function RejectDialog({ session: s, onClose }: { session: ProvisionSessionDetail; onClose: () => void }) {
+  const invalidate = useInvalidate();
+  const [note, setNote] = useState('');
+  const reject = useMutation({
+    mutationFn: () => api.ops.rejectProvision({ params: { id: s.id }, body: { note: note.trim() } }),
+    onSuccess: () => {
+      invalidate();
+      onClose();
+    },
+  });
+  return (
+    <Dialog
+      title="Reject the plan"
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Back</Button>
+          <Button kind="primary" disabled={!note.trim() || reject.isPending} onClick={() => reject.mutate()}>
+            Send back
+          </Button>
+        </>
+      }
+    >
+      <label className="flex flex-col gap-1 text-[12px] text-tx2">
+        <span>What should the agent change?</span>
+        <textarea
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          rows={4}
+          placeholder="e.g. keep the data disk as it is, no swap"
+          className="w-full min-w-0 resize-y rounded-md border border-bd bg-s1 px-3 py-2 text-[13px] text-tx max-md:text-[16px]"
+        />
+      </label>
+      {reject.error ? <Note tone="red">{errorMessage(reject.error)}</Note> : null}
+    </Dialog>
+  );
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-2 py-1 text-[12px]">
+      <span className="text-tx3">{label}</span>
+      <span className="min-w-0 break-words text-tx2">{children}</span>
+    </div>
+  );
+}
+
+function InventoryCard({ inventory: inv }: { inventory: ProbeInventory | null }) {
+  return (
+    <Card className="h-fit">
+      <CardHeader title="Machine" right={inv ? <span>{ago(inv.collected_at)}</span> : null} />
+      {!inv ? (
+        <Note>No inventory yet — the probe reports it once connected.</Note>
+      ) : (
+        <div className="px-4 py-2">
+          <Row label="Host">{inv.hostname}</Row>
+          <Row label="OS">{`${inv.os.name || inv.os.id} ${inv.os.version}`.trim()}</Row>
+          <Row label="Kernel">
+            <span className="font-mono">{inv.kernel}</span> · {inv.arch}
+          </Row>
+          <Row label="CPU">
+            {inv.cpu.count} × {inv.cpu.model || 'unknown'}
+          </Row>
+          <Row label="Memory">
+            {inv.memory_mb} MB · swap {inv.swap_mb} MB
+          </Row>
+          <Row label="Disks">
+            {inv.filesystems.length
+              ? inv.filesystems.map((f) => (
+                  <span key={f.mount} className="block font-mono">
+                    {f.mount} {f.fs} {f.free_gb}/{f.size_gb} GB free
+                  </span>
+                ))
+              : '—'}
+          </Row>
+          <Row label="GPU">
+            {inv.gpus.length ? inv.gpus.map((g) => `${g.vendor} ${g.model}`).join(', ') : 'none'}
+            {inv.nvidia_driver ? ` · driver ${inv.nvidia_driver}` : ''}
+          </Row>
+          <Row label="Features">
+            {[inv.kvm ? 'KVM' : null, inv.desktop ? 'desktop' : null, inv.ssh ? 'SSH' : null]
+              .filter(Boolean)
+              .join(', ') || '—'}
+          </Row>
+          <Row label="Runtimes">
+            {[
+              inv.runtimes.docker ? `Docker ${inv.runtimes.docker}` : null,
+              inv.runtimes.podman ? `Podman ${inv.runtimes.podman}` : null,
+              inv.runtimes.nix ? `Nix ${inv.runtimes.nix}` : null,
+            ]
+              .filter(Boolean)
+              .join(', ') || 'none'}
+          </Row>
+          <Row label="Network">
+            {inv.network.length
+              ? inv.network.map((n) => (
+                  <span key={n.name} className="block font-mono">
+                    {n.name} {n.addresses.join(' ')}
+                  </span>
+                ))
+              : '—'}
+          </Row>
+          {inv.notes.length ? <Row label="Notes">{inv.notes.join('; ')}</Row> : null}
+        </div>
+      )}
+    </Card>
+  );
+}

@@ -1,0 +1,202 @@
+// Provisioning UI (task 512): probes + sessions on the Nodes page, the session page with plan, approvals and inventory.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Probe, ProbeInventory, ProvisionSessionDetail, ProvisionStep } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { Route, Routes, StaticRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { NODES_KEYS, NodesPage } from '../NodesPage.js';
+import { hardwareLine, pendingDangerous, PROVISION_KEYS, provisionTone, stepProgress } from './ProvisionPages.js';
+
+const NOW = new Date().toISOString();
+
+const inventory: ProbeInventory = {
+  collected_at: NOW,
+  hostname: 'gpu-box',
+  arch: 'amd64',
+  kernel: '6.1.0-18-amd64',
+  os: { id: 'debian', id_like: [], name: 'Debian GNU/Linux', version: '12' },
+  cpu: { count: 8, model: 'Ryzen 7' },
+  memory_mb: 32768,
+  swap_mb: 0,
+  filesystems: [{ mount: '/', fs: 'ext4', size_gb: 900, free_gb: 800 }],
+  block_devices: [],
+  gpus: [{ vendor: 'NVIDIA', model: 'RTX 4070' }],
+  nvidia_driver: null,
+  kvm: true,
+  desktop: false,
+  ssh: true,
+  runtimes: { docker: null, podman: null, nix: null },
+  network: [{ name: 'eth0', addresses: ['10.0.1.50/24'] }],
+  notes: [],
+};
+
+const step = (over: Partial<ProvisionStep>): ProvisionStep => ({
+  id: 's1',
+  title: 'Install Docker',
+  why: 'Runs need a container runtime.',
+  changes: 'docker.io package',
+  danger: [],
+  rollback: null,
+  status: 'pending',
+  approved_at: null,
+  started_at: null,
+  finished_at: null,
+  note: null,
+  commands: 0,
+  ...over,
+});
+
+const session = (over: Partial<ProvisionSessionDetail> = {}): ProvisionSessionDetail => ({
+  id: '01PROV',
+  probe_id: '01PROBE',
+  probe_name: 'gpu box',
+  probe_connected: true,
+  status: 'awaiting_approval',
+  run_id: null,
+  plan: {
+    summary: 'Docker, the vibem user and the node service; NVIDIA driver.',
+    steps: [
+      step({}),
+      step({ id: 's2', title: 'NVIDIA driver', danger: ['kernel'], changes: 'nvidia-driver package' }),
+      step({ id: 's3', title: 'Open port 3100', danger: ['network'], rollback: 'ufw delete allow 3100/tcp' }),
+    ],
+    proposed_at: NOW,
+    approved_at: null,
+    approved_by: null,
+  },
+  rejection: null,
+  node_id: null,
+  node_name: null,
+  inbox_id: null,
+  report: null,
+  error: null,
+  created_by: 'owner',
+  created_at: NOW,
+  updated_at: NOW,
+  ended_at: null,
+  inventory,
+  ...over,
+});
+
+const probe: Probe = {
+  id: '01PROBE',
+  name: 'gpu box',
+  hostname: 'gpu-box',
+  arch: 'amd64',
+  os: 'Debian GNU/Linux 12',
+  version: '0.4.0',
+  status: 'connected',
+  inventory,
+  sessions: [],
+  created_at: NOW,
+  last_seen_at: NOW,
+};
+
+function render(location: string, fill: (c: QueryClient) => void) {
+  const client = new QueryClient();
+  fill(client);
+  return renderToString(
+    <QueryClientProvider client={client}>
+      <StaticRouter location={location}>
+        <Routes>
+          <Route path="/nodes/*" element={<NodesPage />} />
+        </Routes>
+      </StaticRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('provisioning helpers', () => {
+  it('tones, progress, pending dangerous steps and the hardware line', () => {
+    expect(provisionTone('awaiting_approval')).toBe('yellow');
+    expect(provisionTone('done')).toBe('green');
+    expect(provisionTone('failed')).toBe('red');
+    expect(provisionTone('executing')).toBe('blue');
+    const steps = session().plan!.steps;
+    expect(pendingDangerous(steps).map((s) => s.id)).toEqual(['s2', 's3']);
+    expect(stepProgress([step({ status: 'done' }), step({ status: 'skipped' }), step({})])).toBe('2/3 steps');
+    expect(hardwareLine(inventory)).toBe('Debian GNU/Linux 12 · amd64 · 8 CPUs · 32 GB RAM');
+  });
+});
+
+describe('provisioning pages', () => {
+  it('the Nodes page lists machines being added, even before any node joined', () => {
+    const html = render('/nodes', (c) => {
+      c.setQueryData(NODES_KEYS.list, []);
+      c.setQueryData(PROVISION_KEYS.probes, [probe]);
+      c.setQueryData(PROVISION_KEYS.sessions, [session()]);
+    });
+    expect(html).toContain('Machines being added');
+    expect(html).toContain('gpu box');
+    expect(html).toContain('awaiting approval');
+    expect(html).toContain('0/3 steps');
+    expect(html).toContain('href="/nodes/provisions/01PROV"');
+    expect(html).toContain('vibem node provision');
+  });
+
+  it('a probe without a session offers to start provisioning', () => {
+    const html = render('/nodes', (c) => {
+      c.setQueryData(NODES_KEYS.list, []);
+      c.setQueryData(PROVISION_KEYS.probes, [probe]);
+      c.setQueryData(PROVISION_KEYS.sessions, []);
+    });
+    expect(html).toContain('Start provisioning');
+  });
+
+  it('a plan waiting for approval: approve/reject, steps with why/changes/rollback and danger badges, inventory', () => {
+    const html = render('/nodes/provisions/01PROV', (c) => c.setQueryData(PROVISION_KEYS.detail('01PROV'), session()));
+    expect(html).toMatch(/Provisioning (<!-- -->)?gpu box/);
+    expect(html).toContain('Approve plan…');
+    expect(html).toContain('Reject with a note…');
+    expect(html).toContain('Runs need a container runtime.');
+    expect(html).toContain('ufw delete allow 3100/tcp');
+    expect(html).toContain('kernel / drivers');
+    expect(html).toContain('network / SSH');
+    expect(html).toContain('RTX 4070');
+    expect(html).toContain('10.0.1.50/24');
+    // Steps only get their own approval button once the plan is approved.
+    expect(html).not.toContain('Approve this step');
+  });
+
+  it('executing: a pending dangerous step has its own approval; errors offer to restart the agent', () => {
+    const s = session({
+      status: 'executing',
+      error: 'the agent could not start: no node can run it',
+      plan: {
+        ...session().plan!,
+        approved_at: NOW,
+        approved_by: 'owner',
+        steps: [
+          step({ status: 'done', commands: 2, note: 'docker 26' }),
+          step({ id: 's2', title: 'NVIDIA driver', danger: ['kernel'] }),
+        ],
+      },
+    });
+    const html = render('/nodes/provisions/01PROV', (c) => c.setQueryData(PROVISION_KEYS.detail('01PROV'), s));
+    expect(html).toContain('Approve this step');
+    expect(html).toContain('approved by owner');
+    expect(html).toContain('docker 26');
+    expect(html).toContain('Start the agent');
+    expect(html).not.toContain('Approve plan…');
+  });
+
+  it('inspecting after a rejection shows the note; done shows the report and the node', () => {
+    let html = render('/nodes/provisions/01PROV', (c) =>
+      c.setQueryData(
+        PROVISION_KEYS.detail('01PROV'),
+        session({ status: 'inspecting', plan: null, rejection: 'no swap' }),
+      ),
+    );
+    expect(html).toContain('revising the plan after your note');
+    expect(html).toContain('no swap');
+    html = render('/nodes/provisions/01PROV', (c) =>
+      c.setQueryData(
+        PROVISION_KEYS.detail('01PROV'),
+        session({ status: 'done', report: 'gpu-box joined', node_id: '01NODE', node_name: 'gpu-box', ended_at: NOW }),
+      ),
+    );
+    expect(html).toContain('gpu-box joined');
+    expect(html).toContain('href="/nodes/01NODE"');
+    expect(html).not.toContain('>Cancel<');
+  });
+});
