@@ -245,6 +245,30 @@ export const nodeCommands: Command[] = [
       ]);
     },
   },
+  {
+    path: ['node', 'provision'],
+    summary: 'create a one-time bootstrap line for a new machine (autonomous add node, 1 h, single use)',
+    options: {
+      name: { type: 'string', value: '<name>', description: 'what to call the machine' },
+      ttl: { type: 'string', value: '<seconds>', description: 'lifetime (default and at most 3600)' },
+    },
+    async run(ctx) {
+      const ttl = ctx.int('ttl', { min: 60, max: 3600 });
+      const created = await ctx.call('createProvisionToken', {
+        body: {
+          ...(ctx.str('name') ? { name: ctx.str('name') } : {}),
+          ...(ttl !== undefined ? { expires_in_s: ttl } : {}),
+        },
+      });
+      // The script is fetched over plain HTTP from the master's address; everything after it is pinned to the CA.
+      const origin = new URL(ctx.settings.api).origin.replace(/^https:/i, 'http:');
+      ctx.print(created, () => [
+        line(created.id, `"${created.name}" expires ${created.expires_at}`),
+        `on the new machine (Linux with systemd, arm64/amd64): curl -fsSL ${origin}${created.bootstrap_path} | sudo sh`,
+        `it checks the master CA ${created.ca_fingerprint} and installs the provisioning probe`,
+      ]);
+    },
+  },
 ];
 
 /** `cpus 2 of 3, memory 4096 of 6144 MB, disk 40 of 437 GB (2 active runs)` (task 277). */

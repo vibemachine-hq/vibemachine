@@ -1954,7 +1954,12 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   `curl -fsSL http://<master>/bootstrap/<one-time-token> | sudo sh`. The script verifies the master's CA fingerprint
   embedded in the token (§ internal TLS, decision 44), installs a minimal **probe** (single static binary, no Docker
   needed) as a systemd unit and connects back over the node channel. The token is single-use, short-lived (1 h) and
-  bound to "provisioning".
+  bound to "provisioning". *Implemented (task 420):* tokens live in their own table (hash only; fetching the script
+  does not use one up, the probe's registration does — task 503), `vibem node provision` / `POST
+  /nodes/provision-tokens` print the line; the script refuses non-root, no systemd, SteamOS-like and ostree systems and
+  other CPU architectures, verifies the CA with `base64 -d | sha256sum` (no openssl needed), and talks HTTPS pinned to
+  that CA from then on. The plain-HTTP fetch of the script itself is trusted like the rest of the LAN setup. The probe
+  build and its systemd end-to-end test are task 504.
 - **Provisioning session**: the master starts an agent session (type `provision`, global-controller scope for that node
   only, root on the machine through the probe) that: (1) inspects OS, arch, CPU/RAM, disks, GPU, KVM, network, existing
   software, free space; (2) presents a **plan** in the UI (each step with why/what changes: container runtime, `vibem`

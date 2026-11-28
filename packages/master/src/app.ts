@@ -160,6 +160,8 @@ import {
   type NodeChannelInfo,
 } from './nodes/index.js';
 import { registerNodeRoutes } from './api/nodes.js';
+import { registerBootstrapRoutes, registerProvisionApi } from './api/provision.js';
+import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
 import { polyglotServer, type PolyglotServer, type RequestHandler } from './tls/polyglot.js';
 import { registerPackageRoutes } from './api/packages.js';
@@ -364,6 +366,16 @@ export async function buildApp({
     done();
   });
   installErrorHandlers(app);
+  // Autonomous "Add node" (SPEC §17.36, task 420): provisioning tokens and the public bootstrap script.
+  const provision = db
+    ? new ProvisionService({
+        repos: db.repos,
+        ca: () => (nodeTls && tlsMaterial ? nodeTls.ca() : null),
+        probeDir: process.env.VIBEM_PROBE_DIR?.trim() || '/app/probe',
+        now,
+      })
+    : undefined;
+  if (provision) registerBootstrapRoutes(app, provision);
   // Root-level so `injectWS` and every WebSocket route (events, node channel) share one server.
   await app.register(websocket);
 
@@ -1629,6 +1641,7 @@ export async function buildApp({
       if (db && nodeService) {
         registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs, nodeTls ? () => nodeTls.ca() : undefined);
       }
+      if (provision) registerProvisionApi(api, { repos: db!.repos }, provision, bus);
       if (db && nodeService) {
         const packageConfig = new ConfigService({ db, ...(bus ? { events: bus } : {}) });
         const packageService = new PackageService({

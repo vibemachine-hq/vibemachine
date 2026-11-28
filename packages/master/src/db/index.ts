@@ -33,6 +33,7 @@ import {
   outboxCursorRepository,
   pushHeldRepository,
   telegramMessageRepository,
+  provisionTokenRepository,
   pushSubscriptionRepository,
   secretRepository,
 } from './repositories/system.js';
@@ -88,6 +89,7 @@ export function createRepositories(base: RepoContext) {
     pushSubscriptions: pushSubscriptionRepository(ctx),
     pushHeld: pushHeldRepository(ctx),
     telegramMessages: telegramMessageRepository(ctx),
+    provisionTokens: provisionTokenRepository(ctx),
     apiTokens: apiTokenRepository(ctx),
     schedules: scheduleRepository(ctx),
     mcpCatalog: mcpCatalogRepository(ctx),

@@ -550,6 +550,21 @@ export const telegramMessages = sqliteTable(
   (t) => [primaryKey({ columns: [t.chat_id, t.message_id] })],
 );
 
+/**
+ * One-time provisioning tokens of the autonomous "Add node" (SPEC §17.36, task 420): the bootstrap line
+ * `curl …/bootstrap/<token> | sudo sh` carries one; the probe it installs uses it up when it registers. Only the hash
+ * of the secret is stored; short-lived (≤ 1 h).
+ */
+export const provisionTokens = sqliteTable('provision_tokens', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  hash: text('hash').notNull().unique(),
+  expires_at: text('expires_at').notNull(),
+  used_at: text('used_at'),
+  created_by: text('created_by').notNull(),
+  created_at: text('created_at').notNull(),
+});
+
 /** SPEC §4.11 `api_tokens`: only the hash of the secret is stored. */
 export const apiTokens = sqliteTable('api_tokens', {
   id: text('id').primaryKey(),

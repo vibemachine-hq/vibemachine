@@ -8,6 +8,7 @@ import {
   knownHosts,
   outboxCursors,
   pushHeld,
+  provisionTokens,
   pushSubscriptions,
   secrets,
   telegramMessages,
@@ -340,6 +341,37 @@ export function telegramMessageRepository({ db, now }: RepoContext) {
         .from(telegramMessages)
         .where(and(eq(telegramMessages.chat_id, chatId), eq(telegramMessages.message_id, messageId)))
         .get()?.item_id;
+    },
+  };
+}
+
+export type ProvisionTokenRecord = typeof provisionTokens.$inferSelect;
+
+/** One-time provisioning tokens (task 420): hashes only; `use` marks one used exactly once. */
+export function provisionTokenRepository({ db, newId, now }: RepoContext) {
+  return {
+    create(input: { name: string; hash: string; expires_at: string; created_by: string }): ProvisionTokenRecord {
+      return db
+        .insert(provisionTokens)
+        .values({ id: newId(), ...input, used_at: null, created_at: now() })
+        .returning()
+        .get();
+    },
+    byHash(hash: string): ProvisionTokenRecord | undefined {
+      return db.select().from(provisionTokens).where(eq(provisionTokens.hash, hash)).get();
+    },
+    /** Marks an unused token used; false when it was used already (single use, race-safe). */
+    use(id: string, at: string): boolean {
+      const r = db
+        .update(provisionTokens)
+        .set({ used_at: at })
+        .where(and(eq(provisionTokens.id, id), sql`${provisionTokens.used_at} IS NULL`))
+        .run();
+      return r.changes > 0;
+    },
+    /** Drops tokens that expired before `before` (used or not). */
+    prune(before: string): number {
+      return db.delete(provisionTokens).where(lt(provisionTokens.expires_at, before)).run().changes;
     },
   };
 }

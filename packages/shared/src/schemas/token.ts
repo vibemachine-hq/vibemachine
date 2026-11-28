@@ -87,6 +87,40 @@ export const NodeJoinTokenCreated = named(
 );
 export type NodeJoinTokenCreated = z.infer<typeof NodeJoinTokenCreated>;
 
+/** `POST /nodes/provision-tokens` (SPEC §17.36, task 420): a one-time token for the autonomous bootstrap line. */
+export const ProvisionTokenCreate = named(
+  'ProvisionTokenCreate',
+  z.object({
+    /** What the owner calls the machine (shown while provisioning). */
+    name: z
+      .string()
+      .trim()
+      .max(TEXT_LIMITS.name)
+      .refine((s) => !LINE_CONTROL_CHARS.test(s), { message: 'Must not contain control characters' })
+      .optional(),
+    /** Lifetime in seconds (default and at most 1 h). */
+    expires_in_s: z.int().min(60).max(3600).optional(),
+  }),
+);
+export type ProvisionTokenCreate = z.input<typeof ProvisionTokenCreate>;
+
+/**
+ * The token (shown once), the CA fingerprint the script checks, and the bootstrap path: the owner runs
+ * `curl -fsSL http://<master><bootstrap_path> | sudo sh` on the new machine.
+ */
+export const ProvisionTokenCreated = named(
+  'ProvisionTokenCreated',
+  z.object({
+    id: Ulid,
+    name: z.string(),
+    token: z.string(),
+    expires_at: Timestamp,
+    ca_fingerprint: z.string(),
+    bootstrap_path: z.string(),
+  }),
+);
+export type ProvisionTokenCreated = z.infer<typeof ProvisionTokenCreated>;
+
 /** `GET /nodes/ca` (public, task 260): the internal CA certificate nodes pin. */
 export const NodeCa = named('NodeCa', z.object({ pem: z.string(), fingerprint: z.string() }));
 export type NodeCa = z.infer<typeof NodeCa>;

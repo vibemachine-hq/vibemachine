@@ -188,7 +188,15 @@ import {
   TaskPatch,
   TextBody,
 } from '../schemas/task.js';
-import { ApiToken, ApiTokenCreate, ApiTokenCreated, NodeCa, NodeJoinTokenCreated } from '../schemas/token.js';
+import {
+  ApiToken,
+  ApiTokenCreate,
+  ApiTokenCreated,
+  NodeCa,
+  NodeJoinTokenCreated,
+  ProvisionTokenCreate,
+  ProvisionTokenCreated,
+} from '../schemas/token.js';
 import { SearchQuery, SearchResult } from '../schemas/search.js';
 import {
   HarnessDraft,
@@ -2646,6 +2654,17 @@ export const routes = defineRoutes({
     scopes: [O],
     body: NodeJoinTokenCreate,
     response: NodeJoinTokenCreated,
+    status: 201,
+  },
+  createProvisionToken: {
+    method: 'POST',
+    path: '/nodes/provision-tokens',
+    summary:
+      'Create a one-time provisioning token for the autonomous bootstrap line (SPEC §17.36; 1 h, single use; 409 without node TLS)',
+    tags: ['nodes'],
+    scopes: [O],
+    body: ProvisionTokenCreate,
+    response: ProvisionTokenCreated,
     status: 201,
   },
   getNodeCa: {
