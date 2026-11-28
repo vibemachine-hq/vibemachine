@@ -303,7 +303,7 @@ export function rewriteBuildQuery(query: URLSearchParams, run: ProxyRun): URLSea
   if (net && net !== 'default' && net !== 'bridge' && net !== 'none') {
     throw new ProxyDenied(`build networkmode ${net} is not allowed`);
   }
-  let labels: Record<string, unknown> = {};
+  let labels: Record<string, unknown>;
   try {
     labels = q.get('labels') ? (JSON.parse(q.get('labels')!) as Record<string, unknown>) : {};
   } catch {
