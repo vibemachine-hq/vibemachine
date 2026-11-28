@@ -766,7 +766,8 @@ event's `data.placement`.
   and the node keeps its session dir and worktree. The next message resumes it on the same node (`run.start` with the
   provider session id from the transcript, the message as prompt, the transcript continuing after its last seq).
   A node process restart leaves such sessions `idle` instead of `lost` when their provider session id is known.
-  Stopping an idle run ends it `stopped`. Codex sessions take no live input (their messages resume per message).
+  Stopping an idle run ends it `stopped`; the master also sends its node `run.stop` (no `keep`), which drops the kept
+  worktree and its session shells right away (task 493; a node restart reaps leftovers anyway). Codex sessions take no live input (their messages resume per message).
   The CLI keeps the conversation in its config dir: a node login's is persistent; for vault tokens/API keys an
   interactive session gets `CLAUDE_CONFIG_DIR`/`CODEX_HOME` in its kept session dir (`sessions/<id>/<provider>-config`,
   removed with the session), so a resume finds the history (task 404).

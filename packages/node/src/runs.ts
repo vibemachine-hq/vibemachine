@@ -841,6 +841,18 @@ export class RunExecutor {
     return shell;
   }
 
+  /** Drops the kept session of an idle run that ended (task 493): its session shells, then its worktree. */
+  private async releaseKept(runId: string): Promise<void> {
+    const kept = this.kept.get(runId);
+    if (!kept || this.active.has(runId)) return;
+    this.kept.delete(runId);
+    await this.closeSessionShells(runId);
+    await this.opts.workspace
+      .release?.(kept.projectSlug, runId, kept.repos)
+      .catch((err: Error) => this.opts.log?.(`run ${runId}: releasing the kept session failed: ${err.message}`));
+    this.opts.log?.(`run ${runId}: kept session released (the run ended while idle)`);
+  }
+
   /** Stops the session shells of a run whose worktree is about to go (task 490). */
   private async closeSessionShells(runId: string): Promise<void> {
     const shells = this.sessionShells.get(runId);
@@ -907,7 +919,12 @@ export class RunExecutor {
    */
   async stop(runId: string, reason: string, kill = false, keep = false): Promise<boolean> {
     const entry = this.active.get(runId);
-    if (!entry) return false;
+    if (!entry) {
+      // An idle run the master ended (task 493): its kept worktree and session shells go now, not at the next restart.
+      // Not for a takeover (`keep`), which wants the session. Still false: no exit will be reported for it.
+      if (!keep && this.kept.has(runId)) await this.releaseKept(runId);
+      return false;
+    }
     if (keep && !entry.stopReason) entry.keepSession = true;
     entry.stopReason ??= reason;
     entry.abort.abort();
@@ -1384,6 +1401,7 @@ export class RunExecutor {
           user: ws.user,
           mounts: ws.mounts,
           env: ws.env,
+          repos: run.repos,
         });
       } else {
         this.kept.delete(run.id);
@@ -1542,6 +1560,8 @@ interface KeptSession {
   user: string;
   mounts: PreparedWorkspace['mounts'];
   env: Record<string, string>;
+  /** The run's repos (releasing the session dir, task 493). */
+  repos: RunStart['repos'];
 }
 
 export interface WorkspaceShellEnd {

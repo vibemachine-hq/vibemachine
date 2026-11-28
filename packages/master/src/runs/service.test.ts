@@ -261,9 +261,13 @@ describe('manual chats (task 80)', () => {
   it('stopping an idle session merges what it pushed before going idle', async () => {
     const pi = node('pi');
     const merged: string[] = [];
+    const stops: string[] = [];
     svc.setDispatcher({
       start: () => Promise.resolve(),
-      stop: () => Promise.resolve(true),
+      stop: (run, reason) => {
+        stops.push(`${run.id}:${reason}`);
+        return Promise.resolve(false);
+      },
       mergeEnded: (run) => merged.push(`${run.id}:${run.status}`),
     });
     const mk = () =>
@@ -279,9 +283,13 @@ describe('manual chats (task 80)', () => {
     mdb.repos.runs.update(idle.id, { status: 'idle' } as never);
     await svc.stop(mdb.repos.runs.get(idle.id) as Run, 'owner');
     expect(merged).toEqual([`${idle.id}:stopped`]);
+    // Its node is told so it drops the kept worktree (task 493); the run is ended either way.
+    expect(stops).toEqual([`${idle.id}:stopped by owner`]);
+    expect(mdb.repos.runs.get(idle.id)!.status).toBe('stopped');
     const queued = mk();
     await svc.stop(queued, 'owner');
     expect(merged).toHaveLength(1);
+    expect(stops).toHaveLength(1);
   });
 });
 

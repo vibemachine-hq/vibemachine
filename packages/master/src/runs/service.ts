@@ -432,7 +432,11 @@ export class RunService {
     // (task 80: chat edits reach merge_to when the chat ends).
     if (run.status === 'queued' || run.status === 'idle' || !this.dispatcher) {
       const ended = this.end(run, 'stopped', reason, actor);
-      if (run.status === 'idle') this.dispatcher?.mergeEnded?.(ended);
+      if (run.status === 'idle') {
+        this.dispatcher?.mergeEnded?.(ended);
+        // Its node drops the kept worktree now (task 493; best effort — a node restart reaps it anyway).
+        if (run.node_id) void this.dispatcher?.stop(run, reason).catch(() => false);
+      }
       return ended;
     }
     const delivered = await this.dispatcher.stop(run, reason, kill).catch(() => false);

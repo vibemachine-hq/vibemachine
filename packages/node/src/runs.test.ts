@@ -501,6 +501,36 @@ describe('RunExecutor', () => {
     expect(exitReport()).toMatchObject({ outcome: 'idle', reason: 'taken over by owner' });
   });
 
+  it('an idle run the master ended (task 493): a stop without keep drops its kept worktree and session shells', async () => {
+    const released: string[] = [];
+    const opts = (executor as unknown as { opts: RunExecutorOptions }).opts;
+    const ex = new RunExecutor({
+      ...opts,
+      workspace: { ...opts.workspace, release: (_slug, id) => void released.push(id) ?? Promise.resolve() },
+    });
+    ex.attach(channel);
+    runtime.script({ hang: true });
+    await ex.start(run({ provider: 'claude', model: 'claude-haiku-5-5' }));
+    await until(() => reports.some((r) => r.type === 'run.status'));
+    await ex.stop(RUN, 'taken over by owner', false, true);
+    await until(() => exitReport() !== undefined);
+    expect(ex.hasKeptSession(RUN)).toBe(true);
+    expect(released).toEqual([]);
+    runtime.script({ hang: true });
+    await ex.sessionShell(RUN, '01M8T0000000000000000000T2');
+    // A takeover-style stop (keep) of an idle run changes nothing.
+    expect(await ex.stop(RUN, 'again', false, true)).toBe(false);
+    expect(ex.hasKeptSession(RUN)).toBe(true);
+    // The master ended it: the worktree goes now, with its session shell.
+    expect(await ex.stop(RUN, 'stopped by owner')).toBe(false);
+    expect(ex.hasKeptSession(RUN)).toBe(false);
+    expect(released).toEqual([RUN]);
+    expect((await runtime.list()).find((i) => i.runId === '01M8T0000000000000000000T2')?.state).toBe('exited');
+    // Unknown runs: nothing.
+    expect(await ex.stop('01M8A0000000000000000000ZZ', 'x')).toBe(false);
+    expect(released).toEqual([RUN]);
+  });
+
   it('takeover keeps a session shell possible (task 490): a container on the kept worktree, project network, stopped when the run ends', async () => {
     runtime.script({ hang: true });
     await executor.start(run({ provider: 'claude', model: 'claude-haiku-5-5' }));
