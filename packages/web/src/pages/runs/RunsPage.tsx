@@ -8,7 +8,7 @@ import type { Account, Node, Project, Run } from '@vibem/shared';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, tokens, usd } from '../../ui/format.js';
-import { Card, EmptyState, ModePill, Note, StatusPill } from '../../ui/kit.js';
+import { Card, EmptyState, ModePill, Note, RunPlacePills, StatusPill } from '../../ui/kit.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { Button, Segmented } from '../controls.js';
 import { useNodeList } from '../NodesPage.js';
@@ -185,6 +185,7 @@ function RunRow({ run, href, names }: { run: Run; href: string; names: RunNames 
         <span className="flex items-center gap-1.5">
           <StatusPill status={run.status} />
           {run.takeover ? <StatusPill status="takeover" /> : null}
+          <RunPlacePills run={run} />
         </span>
       </td>
       <td className="max-w-[220px] truncate px-2 py-2 text-tx2">{`${names.node(run.node_id)} · ${names.account(run.account_id)}`}</td>
@@ -212,6 +213,7 @@ function RunCard({ run, href, names }: { run: Run; href: string; names: RunNames
           <ModePill mode={run.mode} />
           <span className="font-mono text-[12px]">{shortRun(run.id)}</span>
           <StatusPill status={run.status} />
+          <RunPlacePills run={run} />
           <span className="ml-auto text-[12px] text-tx3">
             {run.started_at ? ago(run.started_at) : `queued ${ago(run.created_at)}`}
           </span>

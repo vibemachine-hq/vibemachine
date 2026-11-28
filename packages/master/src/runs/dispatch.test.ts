@@ -98,6 +98,10 @@ describe('NodeRunDispatcher', () => {
     expect(mdb.repos.events.list({ type: 'run.context' })[0]?.data).toMatchObject({ dropped: [] });
     expect(JSON.stringify({ ...msg, context: undefined })).not.toMatch(/vbm_|token/i);
     expect(mdb.repos.runs.get(run.id)?.status).toBe('starting');
+    // Docker runs send no runtime (older nodes); host runs say so (task 467).
+    expect(msg.runtime).toBeUndefined();
+    await dispatcher.start(mkRun({ runtime: 'host' } as never));
+    expect(sent[1]!.run.runtime).toBe('host');
   });
 
   it('asks the node for worktree context: the task terms and budgets; 0 budgets send none (task 164)', async () => {

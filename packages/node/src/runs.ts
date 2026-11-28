@@ -95,6 +95,8 @@ export interface RunChannel {
 
 export interface RunExecutorOptions {
   runtime: Runtime;
+  /** The `host` runtime (systemd units, SPEC §3.4, task 467) for runs with `runtime: host`; absent = docker only. */
+  hostRuntime?: Runtime;
   workspace: {
     prepare(input: PrepareInput): Promise<PreparedWorkspace>;
     /** Post-run git (task 269); optional for runtimes without repos. */
@@ -165,6 +167,8 @@ export interface RunExecutorOptions {
 
 interface ActiveRun {
   handle?: RuntimeHandle;
+  /** Runs in the host runtime (task 467): no manual control (pause, live limits, kill) yet. */
+  host?: boolean;
   stopReason?: string;
   /** Takeover (task 81): the stop keeps the session — the exit is `idle`, the session dir stays. */
   keepSession?: boolean;
@@ -225,16 +229,25 @@ export class RunExecutor {
    * keep their containers. Returns the run ids of the removed containers.
    */
   async reapOrphans(): Promise<string[]> {
-    const runtime = this.opts.runtime as Runtime & {
+    type Reaping = Runtime & {
       reapOrphans?: (active: ReadonlySet<string>, nodeId?: string) => Promise<{ runId: string | null }[]>;
     };
+    const runtime = this.opts.runtime as Reaping;
+    const host = this.opts.hostRuntime as Reaping | undefined;
     const active = new Set([...this.active.keys(), ...this.scripts]);
     const reaped = runtime.reapOrphans ? await runtime.reapOrphans(active, this.opts.nodeId) : [];
+    if (host?.reapOrphans) {
+      const units = await host.reapOrphans(active, this.opts.nodeId).catch((err: Error) => {
+        this.opts.log?.(`reaping host run units failed: ${err.message}`);
+        return [];
+      });
+      reaped.push(...units);
+    }
     for (const r of reaped) this.opts.log?.(`removed orphan run container of ${r.runId ?? '?'}`);
     // Then the workspaces of runs that died with the previous node process (task 274). A session whose run still has a
     // running container (another node process sharing this data dir and daemon) is kept.
-    const running = await runtime.list().then(
-      (all) => all.filter((c) => c.state === 'running' && c.runId).map((c) => c.runId!),
+    const running = await Promise.all([runtime.list(), host ? host.list() : Promise.resolve([])]).then(
+      ([a, b]) => [...a, ...b].filter((c) => c.state === 'running' && c.runId).map((c) => c.runId!),
       () => null,
     );
     const sessions = running
@@ -387,13 +400,22 @@ export class RunExecutor {
   }
 
   /** Accepts a run (validation only); the session runs in the background. */
+  /** Runtimes this node offers runs (heartbeat `runtimes`, task 467). */
+  runtimes(): ('docker' | 'host')[] {
+    return this.opts.hostRuntime ? ['docker', 'host'] : ['docker'];
+  }
+
   start(run: RunStart): Promise<void> {
     if (!this.channel) return Promise.reject(new Error('the node channel is not ready'));
     if (this.active.has(run.id)) return Promise.reject(new Error(`run ${run.id} is already active on this node`));
     if (!this.opts.adapters[run.provider]) {
       return Promise.reject(new Error(`no ${run.provider} adapter on this node`));
     }
+    if (run.runtime === 'host' && !this.opts.hostRuntime) {
+      return Promise.reject(new Error('this node has no host runtime (systemd as root, VIBEM_HOST_RUNTIME)'));
+    }
     const entry: ActiveRun = {
+      ...(run.runtime === 'host' ? { host: true } : {}),
       abort: new AbortController(),
       control: { paused_at: null, max_run_minutes: null, cpus: null, memory_mb: null },
     };
@@ -449,6 +471,9 @@ export class RunExecutor {
     const entry = this.active.get(runId);
     if (!entry?.handle || entry.startedAt === undefined) throw new Error('the run is not running on this node');
     if (entry.stopReason) throw new Error('the run is stopping');
+    if (entry.host && action.action !== 'time_limit') {
+      throw new Error('manual control of host runs is not supported yet (time limit only)');
+    }
     const ctl = this.opts.control;
     if (!ctl && action.action !== 'time_limit') throw new Error('this node cannot control runs');
     const state = entry.control;
@@ -782,7 +807,8 @@ export class RunExecutor {
         return;
       }
       const stamps = this.versionStamps(run.provider, session.tools[run.provider]);
-      entry.handle = await this.opts.runtime.start({
+      const runtime = entry.host ? this.opts.hostRuntime! : this.opts.runtime;
+      entry.handle = await runtime.start({
         runId: run.id,
         image: this.opts.image,
         argv: command.argv,
@@ -820,7 +846,8 @@ export class RunExecutor {
         run_id: run.id,
         status: 'running',
         at: new Date(this.now()).toISOString(),
-        image: this.opts.image,
+        // A host run has no image (task 467).
+        image: entry.host ? 'host' : this.opts.image,
         ...(await stamps),
         vibem_cli: session.cli ?? null,
         ...(contextSections ? { context: contextSections } : {}),

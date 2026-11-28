@@ -43,6 +43,9 @@ export const NIXPKGS_REVISION = /^[0-9a-f]{40}$/;
 export const DEFAULT_NIXPKGS_REVISION = '0dc498bfe49baeb18b0f9891e800b53bb2603193';
 /** `run_as` values (task 139). */
 export const RUN_AS = ['user', 'root'] as const;
+/** Run runtimes (SPEC §3.4, task 467): a container per run, or a systemd unit on the node itself. */
+export const RUN_RUNTIMES = ['docker', 'host'] as const;
+export type RunRuntime = (typeof RUN_RUNTIMES)[number];
 export type NetworkPolicy = (typeof NETWORK_POLICIES)[number];
 /** An allow rule: `example.com`, `*.example.com`, an IPv4 address or an IPv4 CIDR. */
 export const EGRESS_RULE =
@@ -203,6 +206,11 @@ function build() {
      * runs as root), `root` = container root with the few capabilities package managers need.
      */
     run_as: byMode(z.enum(RUN_AS)),
+    /**
+     * Runtime per mode (SPEC §3.4, task 467): `docker` (default) or `host` (a systemd unit on the node, weaker isolation,
+     * no egress allowlists). Placement only picks nodes that offer it; chats and controllers use the dev value.
+     */
+    runtime: byMode(z.enum(RUN_RUNTIMES)),
     docker_in_run: obj({ enabled: z.boolean(), mem_limit_mb: z.number().int().min(256) }),
     network: byMode(
       obj({
@@ -622,6 +630,7 @@ export const DEFAULT_CONFIG: Config = {
     requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
   },
   run_as: { dev: 'user', test: 'user', merge: 'user' },
+  runtime: { dev: 'docker', test: 'docker', merge: 'docker' },
   docker_in_run: { enabled: false, mem_limit_mb: 2048 },
   network: {
     dev: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },

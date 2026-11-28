@@ -36,6 +36,7 @@ export interface RunInput {
   task_ids?: string[];
   takeover?: boolean;
   as_root?: boolean;
+  runtime?: 'docker' | 'host';
   stamps?: Partial<RunStamps>;
   resources?: RunResources | null;
 }
@@ -85,6 +86,7 @@ export function runRepository({ db, newId, now }: RepoContext) {
             session_ref: null,
             takeover: input.takeover ?? false,
             as_root: input.as_root ?? false,
+            runtime: input.runtime ?? 'docker',
             stamps: { ...EMPTY_RUN_STAMPS, ...input.stamps },
             resources: input.resources ?? null,
           })

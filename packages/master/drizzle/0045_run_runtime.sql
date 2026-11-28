@@ -1,0 +1,1 @@
+ALTER TABLE `runs` ADD `runtime` text DEFAULT 'docker' NOT NULL;

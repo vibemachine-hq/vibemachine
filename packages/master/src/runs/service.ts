@@ -21,6 +21,7 @@ import {
   type RunStats,
   type RunStatsParams,
   type Task,
+  type RunRuntime,
   type WorkMode,
 } from '@vibem/shared';
 import type { AccountService } from '../accounts/index.js';
@@ -269,6 +270,20 @@ export class RunService {
       );
     }
     const resources = runResources(config);
+    // Runtime (SPEC §3.4, task 467): host runs cannot enforce egress rules, so only `full` network runs go there.
+    const runtime = config.runtime[mode];
+    if (runtime === 'host') {
+      const net = config.network[mode];
+      const policy =
+        config.prompt_builder[mode].forbid.includes('network') && net.policy === 'full' ? 'allowlist' : net.policy;
+      if (policy !== 'full') {
+        throw HttpError.conflict(
+          `${mode} runs of ${project.slug} use runtime host, which cannot enforce the network policy ${policy}; ` +
+            `use runtime docker or network policy full`,
+          { reason: 'runtime_network', runtime, policy },
+        );
+      }
+    }
     // Provider/model/effort by the model policy (SPEC §17.23, task 175); a provider counts as usable when it places.
     const wanted = interactive?.profile;
     let chosen: ModelChoice | null = null;
@@ -291,14 +306,14 @@ export class RunService {
           : {}),
         usable: (provider) => {
           try {
-            this.place(project, provider, body.node, resources, nodeCaps);
+            this.place(project, provider, body.node, resources, nodeCaps, runtime);
             return true;
           } catch {
             return false;
           }
         },
       });
-    const { node, account } = this.place(project, profile.provider, body.node, resources, nodeCaps);
+    const { node, account } = this.place(project, profile.provider, body.node, resources, nodeCaps, runtime);
     // "No sudo / system packages" in the prompt builder keeps the run's user non-root (task 309).
     const asRoot =
       config.run_as[mode] === 'root' &&
@@ -317,6 +332,7 @@ export class RunService {
         effort: profile.effort,
         task_ids: taskIds,
         as_root: asRoot,
+        runtime,
         resources,
         // Version stamps known at creation (SPEC §17.7); the dispatcher adds the prompt, the node image and CLI.
         stamps: {
@@ -747,6 +763,7 @@ export class RunService {
     nodeRef: string | undefined,
     resources: RunResources,
     nodeCaps = false,
+    runtime: RunRuntime = 'docker',
   ): { node: Node; account: ReturnType<AccountService['select']> } {
     const { repos } = this.opts;
     const connected = new Set(
@@ -769,6 +786,8 @@ export class RunService {
       let why: string | null;
       if (node.status !== 'ready') refused.push(`${node.name}: ${node.status}`);
       else if (!connected.has(node.id)) refused.push(`${node.name}: not connected`);
+      else if (!(node.last_heartbeat?.runtimes ?? ['docker']).includes(runtime))
+        refused.push(`${node.name}: no ${runtime} runtime`);
       else if (!node.effective_resources.disk.accepting_runs) refused.push(`${node.name}: not accepting runs (disk)`);
       else if (nodeCaps && active(node.id).filter((r) => WORK_RUN_MODES.has(r.mode)).length >= node.capacity.max_runs)
         refused.push(`${node.name}: at its run limit (capacity.max_runs ${node.capacity.max_runs})`);

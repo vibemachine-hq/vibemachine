@@ -38,6 +38,8 @@ export const NodeHeartbeat = named(
     throttling: z.string().nullable().optional(),
     running_runs: z.array(z.string()).optional(),
     docker_ok: z.boolean().optional(),
+    /** Run runtimes the node offers (task 467); absent from older nodes = `docker` only. */
+    runtimes: z.array(z.enum(['docker', 'host'])).optional(),
     clis: z.record(z.string(), z.string()).optional(),
     accounts: z.array(z.string()).optional(),
     /** What VibeMachine uses on the node's disk (task 132, SPEC §4.7.1), measured at most every minute. */

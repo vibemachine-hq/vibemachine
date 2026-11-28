@@ -135,6 +135,12 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   cgroup, SIGKILL after the grace; `exec` (workshop auto-commit) uses `nsenter` into the unit's mount namespace as
   the run user. Needs root (a node that is not root uses `sudo -n` in development). Isolation is weaker than Docker:
   same process, user and network namespaces as the host.
+  Selection (task 467): config `runtime: {dev|test|merge: docker|host}` (default docker; chats and controllers use
+  dev); the run records `runtime`. A node offers `host` when it runs as root on a systemd host (`VIBEM_HOST_RUNTIME`
+  `auto` default, `on`, `sudo` for development, `off`; never inside a container) and reports `runtimes` in its
+  heartbeat (older nodes: docker only); placement skips nodes without the wanted runtime. Host runs need network
+  policy `full` (allowlists/`none` need the egress sidecar → 409 `runtime_network`), have no manual control (pause,
+  live limits, kill) yet, report image `host`, and the UI marks them with a `host` badge (`root` for root runs).
 
 ### 3.2 Tech stack
 - TypeScript everywhere, Node 22, pnpm workspaces monorepo:
@@ -469,6 +475,7 @@ resources:                       # per run; see 4.7.1 (requests reserve, limits 
   requests: { cpus: 1, memory_mb: 2048 }
 gpu: { enforce_vram: warn }
 run_as: { dev: user, test: user, merge: user }      # container user per mode: user | root (task 139)
+runtime: { dev: docker, test: docker, merge: docker } # docker | host (systemd unit on the node, §3.4; task 467)
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 network:                         # §17.26 run network policy: full | allowlist | none
   dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR

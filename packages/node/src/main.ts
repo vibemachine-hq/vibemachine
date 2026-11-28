@@ -116,6 +116,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       dataAccountsDir: `${dataDir.root}/accounts`,
       diskUsage: io.diskUsage ?? nodeDiskUsage(dataDir),
       runStats: io.runStats ?? nodeRunStats(cfg.node_id),
+      runtimes: () => caps.runs.runtimes(),
     });
     const caps = nodeCapabilities({
       dataDir,

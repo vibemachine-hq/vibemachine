@@ -88,6 +88,27 @@ export function statusTone(status: string): Tone {
   }
 }
 
+/**
+ * Where and as whom a run executes (SPEC §3.4, task 467): `host` for a systemd unit on the node (weaker isolation),
+ * `root` for root runs. Nothing for the usual container run as a user.
+ */
+export function RunPlacePills({ run }: { run: { runtime?: string; as_root: boolean } }) {
+  return (
+    <>
+      {run.runtime === 'host' ? (
+        <Pill tone="blue" mono title="Runs directly on the node (systemd unit), not in a container">
+          host
+        </Pill>
+      ) : null}
+      {run.as_root ? (
+        <Pill tone="yellow" mono title="Runs as root">
+          root
+        </Pill>
+      ) : null}
+    </>
+  );
+}
+
 export function StatusPill({ status }: { status: string }) {
   return <Pill tone={statusTone(status)}>{status.replace(/_/g, ' ')}</Pill>;
 }

@@ -15,6 +15,8 @@ export const SECURITY_CONFIG_PATHS = [
   'packages.agent_policy',
   'network',
   'run_as',
+  /** `host` runs have weaker isolation than containers (task 467). */
+  'runtime',
   'docker_in_run',
 ] as const;
 

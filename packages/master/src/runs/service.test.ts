@@ -129,6 +129,32 @@ describe('RunService.start', () => {
     await expect(svc.start(mdb.repos.projects.get(project.id)!, {}, 'owner')).rejects.toThrow(/is paused/);
   });
 
+  it('runtime host (task 467): only nodes that offer it, only with network policy full; recorded on the run', async () => {
+    const pi = node('pi');
+    const x86 = node('x86');
+    connected.add(pi.id);
+    connected.add(x86.id);
+    accounts.create({ provider: 'codex', name: 'codex-any', kind: 'subscription' }, 'owner');
+    mdb.repos.accounts.update(accounts.load('codex-any').id, { nodes: [pi.id, x86.id] });
+    const set = (overrides: object) => {
+      mdb.repos.projects.update(project.id, {
+        config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } }, ...overrides },
+      } as never);
+      return mdb.repos.projects.get(project.id)!;
+    };
+    // Default docker: nodes without a runtimes report count as docker.
+    expect((await svc.start(set({}), {}, 'owner')).runtime).toBe('docker');
+    // Host wanted with an egress allowlist: refused before placement.
+    await expect(
+      svc.start(set({ runtime: { dev: 'host' }, network: { dev: { policy: 'allowlist' } } }), {}, 'owner'),
+    ).rejects.toThrow(/runtime host, which cannot enforce the network policy allowlist/);
+    const host = set({ runtime: { dev: 'host' }, network: { dev: { policy: 'full' } } });
+    await expect(svc.start(host, {}, 'owner')).rejects.toThrow(/pi: no host runtime; x86: no host runtime/);
+    mdb.repos.nodes.recordHeartbeat(x86.id, { runtimes: ['docker', 'host'] });
+    const run = await svc.start(host, {}, 'owner');
+    expect(run).toMatchObject({ runtime: 'host', node_id: x86.id });
+  });
+
   it('hands the run to the dispatcher; a dispatch failure ends it failed', async () => {
     const pi = node('pi');
     connected.add(pi.id);

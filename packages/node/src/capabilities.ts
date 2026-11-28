@@ -4,6 +4,7 @@
  * master both build their agent from {@link nodeCapabilities}, so a new capability cannot be wired into one and missed
  * in the other (task 254).
  */
+import { join } from 'node:path';
 import { BrowserManager } from './browsers.js';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
 import type { NodeGitMergeMessage, NodeInventory, Runtime } from '@vibem/shared';
@@ -32,6 +33,8 @@ import {
 import type { TunnelResolver } from './tunnel.js';
 import { checkOnNode, type McpCheckResult, type McpCheckTarget } from './mcp-check.js';
 import { DockerRuntime } from './docker/runtime.js';
+import { hostRuntimeMode } from './host/detect.js';
+import { HostRuntime, hostCommands } from './host/runtime.js';
 import { RunMonitor, type MonitorEngine } from './run-monitor.js';
 import { RUN_BASE_IMAGE } from './images.js';
 import {
@@ -145,6 +148,8 @@ export interface NodeCapabilitiesInput {
   };
   /** Manual run control (task 184); default: the Docker one when the runtime is Docker. */
   runControl?: RunControl;
+  /** The host runtime (task 467); default: from `VIBEM_HOST_RUNTIME` and the host (root + systemd), null = none. */
+  hostRuntime?: Runtime | null;
 }
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
@@ -158,8 +163,18 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       ? new DockerRunControl(engine(60_000))
       : undefined);
   const workspace = input.workspace ?? new WorkspaceManager(input.dataDir.path('workspaces'));
+  const hostMode = input.hostRuntime === undefined ? hostRuntimeMode(input.env) : null;
+  const hostRuntime =
+    input.hostRuntime ??
+    (hostMode?.enabled
+      ? new HostRuntime({
+          stateDir: join(input.dataDir.path('runtime'), 'host'),
+          commands: hostCommands({ sudo: hostMode.sudo }),
+        })
+      : undefined);
   const runs = new RunExecutor({
     runtime: input.runtime ?? new DockerRuntime({ engine: engine(120_000) }),
+    ...(hostRuntime ? { hostRuntime } : {}),
     workspace,
     dataDir: input.dataDir,
     locks: new AccountLocks(input.dataDir.path('locks')),

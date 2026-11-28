@@ -528,6 +528,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       model: run.model,
       effort: run.effort,
       as_root: run.as_root,
+      ...(run.runtime === 'host' ? { runtime: 'host' as const } : {}),
       prompt: context.prompt,
       ...(worktreeContext ? { context: worktreeContext } : {}),
       resume_session: null,

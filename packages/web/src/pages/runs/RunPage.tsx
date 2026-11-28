@@ -12,7 +12,7 @@ import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
 import { ago, fullTime, tokens, usd } from '../../ui/format.js';
-import { Card, CardHeader, EmptyState, ModePill, Note, StatusPill } from '../../ui/kit.js';
+import { Card, CardHeader, EmptyState, ModePill, Note, RunPlacePills, StatusPill } from '../../ui/kit.js';
 import { taskKey } from '../board/model.js';
 import { Button, Segmented } from '../controls.js';
 import { canSteer, canStop, LIVE_STATUSES, runDuration, shortRun } from './model.js';
@@ -73,6 +73,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           <ModePill mode={run.mode} />
           <StatusPill status={run.status} />
           {run.takeover ? <StatusPill status="takeover" /> : null}
+          <RunPlacePills run={run} />
           {isTakenOver(run) ? (
             <span className="ml-auto max-md:ml-0">
               <ReleaseButton run={run} />

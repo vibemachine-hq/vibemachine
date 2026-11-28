@@ -298,6 +298,10 @@ export const runs = sqliteTable(
     takeover: bool('takeover').notNull().default(false),
     /** The run's container runs as root (config `run_as`, task 139). */
     as_root: bool('as_root').notNull().default(false),
+    /** `docker` or `host` (task 467). */
+    runtime: text('runtime', { enum: ['docker', 'host'] })
+      .notNull()
+      .default('docker'),
     /** Version stamps (SPEC §17.7, task 156); `{}` on runs from before = nothing known. */
     stamps: json<Partial<RunStamps>>('stamps')
       .notNull()

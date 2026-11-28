@@ -119,6 +119,10 @@ describe('MetricsCollector (task 31)', () => {
     expect(hb.temperature).toBe(61);
     expect(hb.throttling).toBeNull();
     expect(hb.docker_ok).toBe(false);
+    expect(hb.runtimes).toBeUndefined();
+    // Run runtimes the node offers (task 467).
+    const withHost = new MetricsCollector({ probe, home: '/root', runtimes: () => ['docker', 'host'] });
+    expect((await withHost.collect()).runtimes).toEqual(['docker', 'host']);
     expect(hb.clis).toEqual({ docker: 'Docker version 28.0.1, build x' });
     expect(hb.accounts).toEqual([]);
   });

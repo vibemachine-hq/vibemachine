@@ -528,6 +528,8 @@ export const NodeRunStartMessage = z.object({
     model: z.string().min(1).max(200),
     effort: z.string().min(1).max(32),
     as_root: z.boolean(),
+    /** `host` = a systemd unit instead of a container (task 467); absent from older masters = `docker`. */
+    runtime: z.enum(['docker', 'host']).optional(),
     prompt: z.string().max(200_000),
     resume_session: z.string().max(200).nullable(),
     /**

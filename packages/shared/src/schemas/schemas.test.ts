@@ -158,6 +158,7 @@ const run = {
   session_ref: null,
   takeover: false,
   as_root: false,
+  runtime: 'docker',
   stamps: {
     vibem_version: '0.0.0',
     node_version: '0.0.0',

@@ -55,6 +55,8 @@ export interface MetricsOptions {
   slowEveryMs?: number;
   /** Run ids the runtime currently runs on this node (until the runtime exists: none). */
   runningRuns?: () => string[];
+  /** Run runtimes the node offers (task 467); absent = not reported (the master assumes docker). */
+  runtimes?: () => ('docker' | 'host')[];
   /** VibeMachine disk usage (task 132); measured in the background at most every `diskEveryMs` (default 60 s). */
   diskUsage?: () => Promise<DiskReport>;
   diskEveryMs?: number;
@@ -151,6 +153,7 @@ export class MetricsCollector {
       throttling,
       running_runs: this.opts.runningRuns?.() ?? [],
       docker_ok: docker,
+      ...(this.opts.runtimes ? { runtimes: this.opts.runtimes() } : {}),
       clis: slow.clis,
       accounts: slow.accounts,
     };

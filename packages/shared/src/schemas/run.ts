@@ -257,6 +257,8 @@ export const Run = named(
     takeover: z.boolean(),
     /** The run's container runs as root (config `run_as`; task 139). */
     as_root: z.boolean(),
+    /** Where it runs (config `runtime`, SPEC §3.4, task 467): a container, or a systemd unit on the node. */
+    runtime: z.enum(['docker', 'host']),
     stamps: RunStamps,
     /** Requests and limits at creation; null for runs from before task 212. */
     resources: RunResources.nullable(),

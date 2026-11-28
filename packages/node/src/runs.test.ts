@@ -134,6 +134,24 @@ afterEach(async () => {
 });
 
 describe('RunExecutor', () => {
+  it('runtime host (task 467): runs on the host runtime, reports image host, no manual control; refused without one', async () => {
+    expect(executor.runtimes()).toEqual(['docker']);
+    await expect(executor.start(run({ runtime: 'host' }))).rejects.toThrow(/no host runtime/);
+    const host = new FakeRuntime();
+    const ex = new RunExecutor({ ...(executor as unknown as { opts: RunExecutorOptions }).opts, hostRuntime: host });
+    ex.attach(channel);
+    expect(ex.runtimes()).toEqual(['docker', 'host']);
+    host.script({ output: codexFixture('recorded-tool-call'), hang: true });
+    await ex.start(run({ runtime: 'host' }));
+    await until(() => host.started.length === 1 && reports.some((r) => r.type === 'run.status'));
+    expect(runtime.started).toHaveLength(0);
+    expect(reports.find((r) => r.type === 'run.status')).toMatchObject({ image: 'host' });
+    await expect(ex.control(RUN, { action: 'pause' })).rejects.toThrow(/host runs/);
+    await ex.stop(RUN, 'test over');
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()).toMatchObject({ outcome: 'stopped' });
+  });
+
   it('runs the CLI in the run image with workspace, account lease, session env; streams events; reports exit', async () => {
     runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
     await executor.start(run({ account: { id: 'codex-pi', node_login: true } }));
