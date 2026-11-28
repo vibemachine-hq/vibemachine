@@ -1140,3 +1140,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   session answered the slug from the refresh summary; the project controller added CTJC-3 (`--pretty`) with acceptance.
   No secrets in the transcripts. Usage: 3 controller sessions, in ≈51k / out ≈2.4k tokens. Two earlier attempts found
   the Codex fixes above (idle after each answer, queued messages, refresh summaries with Codex answers).
+  Re-run after task 524 (2026-11-28, dev 58, log `/var/tmp/vm-d58-m5-real.log`): passed again (CTJC-1..4, refresh →
+  slug recalled, CTJC-5 `--pretty`; in ≈32k / out ≈2.8k). Since 524 the refresh summary no longer depends on the last
+  answer naming the project: it lists what the session changed (projects/milestones/tasks from the activity log) and,
+  for the global controller, the active projects — the mock twin asserts this with an answer that names nothing.
