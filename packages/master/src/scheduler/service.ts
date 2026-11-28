@@ -199,9 +199,15 @@ export class Scheduler {
       if (cooldown !== null && cooldown > now) continue;
       const tz = ownerTimeZone(config.schedule.timezone);
       if (!inWorkWindows(now, config.schedule.work_windows, tz)) continue;
-      const mode = this.opts.selectMode(project, config).mode;
+      const choice = this.opts.selectMode(project, config);
+      const mode = choice.mode;
       if (mode === null) continue;
-      const starts = lanes.length === 0 ? [{ body: {} }] : this.laneStarts(project, config, mode, lanes, running);
+      let starts: Candidate['starts'] = [{ body: {} }];
+      if (lanes.length > 0) {
+        const planned = this.laneStarts(project, config, choice, lanes, running);
+        starts = planned.starts;
+        if (planned.idle) this.refuse(result, project, planned.idle);
+      }
       if (starts.length === 0) continue;
       const runs = repos.runs.list({ project_id: project.id }).filter((r) => WORK_MODES.has(r.mode));
       candidates.push({
@@ -234,12 +240,7 @@ export class Scheduler {
           this.reported.delete(c.project.id);
           result.started.push({ project: c.project.slug, run: run.id, mode: run.mode });
         } catch (err) {
-          const reason = err instanceof Error ? err.message : String(err);
-          result.refused.push({ project: c.project.slug, reason });
-          if (this.reported.get(c.project.id) !== reason) {
-            this.reported.set(c.project.id, reason);
-            this.opts.log?.('scheduler could not start a run', { project: c.project.slug, reason });
-          }
+          this.refuse(result, c.project, err instanceof Error ? err.message : String(err));
           break; // the project's next streams would most likely be refused for the same reason
         }
       }
@@ -247,19 +248,32 @@ export class Scheduler {
     return result;
   }
 
+  /** Records why a project could not start (logged once per distinct reason). */
+  private refuse(result: SchedulerPass, project: Project, reason: string): void {
+    result.refused.push({ project: project.slug, reason });
+    if (this.reported.get(project.id) !== reason) {
+      this.reported.set(project.id, reason);
+      this.opts.log?.('scheduler could not start a run', { project: project.slug, reason });
+    }
+  }
+
   /**
    * Starts for a project with open lanes (SPEC §17.35, task 475): a test session only when no other run of the project
    * is active (it then runs alone); a merge run on the main stream; dev runs on every free stream (unpaused lanes, then
    * the main stream) with dev work, together at most `parallel.max_lanes` dev runs of the project.
+   * When dev was chosen but its work only waits in streams that cannot start (paused lanes) and nothing of the project
+   * runs, the project would sit idle (task 478): a test session runs instead when there is something to verify, else `idle`
+   * says why nothing starts.
    */
   private laneStarts(
     project: Project,
     config: Config,
-    mode: 'dev' | 'test' | 'merge',
+    choice: ModeChoice,
     lanes: readonly Lane[],
     running: readonly Run[],
-  ): Candidate['starts'] {
-    if (mode === 'test') return running.length === 0 ? [{ body: {}, lane: null }] : [];
+  ): { starts: Candidate['starts']; idle?: string } {
+    const mode = choice.mode;
+    if (mode === 'test') return { starts: running.length === 0 ? [{ body: {}, lane: null }] : [] };
     const starts: Candidate['starts'] = [];
     const mainBusy = running.some((r) => r.lane_id === null);
     if (mode === 'merge' && !mainBusy) starts.push({ body: {}, lane: null });
@@ -273,7 +287,18 @@ export class Scheduler {
       room -= 1;
     }
     if (mode === 'dev' && room > 0 && !mainBusy && hasWork(null)) starts.push({ body: {}, lane: null });
-    return starts;
+    if (starts.length > 0 || running.length > 0 || mode !== 'dev') return { starts };
+    // Something to verify (tasks in review, dev runs since the last test) — not merely ready `any`-mode tasks, which
+    // could be the paused lane's own work.
+    const verify = choice.inputs && (choice.inputs.review > 0 || choice.inputs.dev_runs_since_test > 0);
+    if (verify) return { starts: [{ body: { mode: 'test' }, lane: null }] };
+    const paused = lanes.filter((l) => l.paused && hasWork(l.id));
+    return {
+      starts,
+      idle: paused.length
+        ? `dev work waits in paused lanes: ${paused.map((l) => `${l.key} (${l.paused!.reason})`).join(', ')}`
+        : 'no stream can start its dev work',
+    };
   }
 
   /** Projects with an active run whose stretch of work reached their slice. */

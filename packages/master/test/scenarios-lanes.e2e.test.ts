@@ -276,10 +276,9 @@ describe('parallel lanes on the platform (tasks 474–476)', () => {
     },
   );
 
-  // Task 478: with the lane paused, the mode choice sees a2 as ready dev work and picks dev, the paused lane gets no
-  // start, and the test session that would verify the merge task (and resume the lane) never comes — the project sits
-  // idle until alternation.test_max_hours. Remove .fails once fixed.
-  it.fails(
+  // Task 478: with the lane paused, the mode choice sees a2 as ready dev work and picks dev, but no stream can start
+  // it; the scheduler runs the test session that verifies the merge task (and resumes the lane) instead.
+  it(
     'a paused lane does not stall the loop: the merge task in review gets its test session (task 478)',
     { timeout: 180_000 },
     async () => {

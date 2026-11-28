@@ -385,6 +385,24 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect(active().map(laneKeyOf)).toEqual(['main']);
   });
 
+  it('dev work only in a paused lane does not stall the loop: a test session runs, else the pass says why (task 478)', async () => {
+    // Only lane A has dev work (B's and the main stream's tasks are done); lane A is paused for its merge task.
+    mdb.repos.tasks.update(tasks.node!, { status: 'done' } as never);
+    mdb.repos.tasks.update(tasks.docs!, { status: 'done' } as never);
+    const a = mdb.repos.lanes.getByKey(p.id, 'A')!;
+    mdb.repos.lanes.update(a.id, { paused: { reason: 'merge conflict', task_id: null, at: new Date().toISOString() } });
+    setGlobal({ cluster: { max_parallel_runs: 8 }, alternation: { test_every_runs: 99, test_review_threshold: 99 } });
+    // Nothing to verify (lane A's ready task is no reason to test): no start, but a reason instead of a silent pass.
+    const idle = await laneScheduler().tick();
+    expect(idle.started).toHaveLength(0);
+    expect(idle.refused).toEqual([{ project: 'lanes', reason: 'dev work waits in paused lanes: A (merge conflict)' }]);
+    // A task in review (e.g. the merge task): the test session that verifies it starts, alone.
+    mdb.repos.tasks.create({ project_id: p.id, title: 'merge', status: 'review' } as never);
+    const pass = await laneScheduler().tick();
+    expect(pass.started.map((s) => s.mode)).toEqual(['test']);
+    expect(active()).toEqual([expect.objectContaining({ mode: 'test', lane_id: null })]);
+  });
+
   it('a due test session waits until the dev lanes are done, then runs alone', async () => {
     setGlobal({ cluster: { max_parallel_runs: 8 }, alternation: { test_every_runs: 2, test_review_threshold: 99 } });
     expect((await laneScheduler().tick()).started).toHaveLength(3);

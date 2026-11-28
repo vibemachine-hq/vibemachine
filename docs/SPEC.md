@@ -1880,7 +1880,10 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   may name a lane (`POST /projects/:id/runs {lane}`, dev only); a task of an open lane implies it. A lane's `node` is
   the run's default node, its `model` applies like a task `model_override` (which still wins). A merge conflict
   pauses the run's lane and every open lane owning a conflicting file (`lane.paused`) until the merge task is done or
-  cancelled (`lane.resumed`). The node reports the paths each pushed repo changed (`run.exit.changed_paths`); paths
+  cancelled (`lane.resumed`). When dev is the chosen mode but its work only waits in streams that cannot start
+  (paused lanes) and nothing of the project runs, a test session starts instead if there is something to verify
+  (tasks in review, dev runs since the last test); otherwise the pass reports why nothing starts (task 478). Parallel
+  runs of one project on one node serialize their git operations on the shared repo mirror (task 477). The node reports the paths each pushed repo changed (`run.exit.changed_paths`); paths
   outside the lane's globs become a `run.lane_warning` event and a warning line in the run's summary.
 
 ### 17.36 Adding nodes: manual or autonomous via a bootstrap line (owner 2026-11-27)
