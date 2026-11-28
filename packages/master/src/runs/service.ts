@@ -25,6 +25,8 @@ import {
   type RunRuntime,
   type WorkMode,
 } from '@vibem/shared';
+import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
+import type { ProviderAdapter } from '@vibem/shared';
 import type { AccountService } from '../accounts/index.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -135,9 +137,22 @@ export function runLabel(run: Pick<Run, 'id' | 'mode'>): string {
   return `${run.mode} run ${short}`;
 }
 
+/** Providers whose CLI reads more messages on stdin while it runs (Claude stream-json); Codex exec does not. */
+const LIVE_INPUT_PROVIDERS = new Set(
+  ([new ClaudeCodeAdapter(), new CodexAdapter()] as ProviderAdapter[]).filter((a) => a.userMessage).map((a) => a.name),
+);
+
+/** A node's refusal of a message that the session takes once it is idle (it is answering or letting go). */
+const RESUMABLE_REFUSAL = /take no live input|went idle/;
+
 export class RunService {
   private dispatcher: RunDispatcher | undefined;
   private readonly now: () => number;
+  /**
+   * Messages for running sessions that cannot take them live (task 450): a Codex session answers one message per
+   * process, and any session may be letting go right now. They resume the session together as soon as it is idle.
+   */
+  private readonly queuedInput = new Map<string, { text: string; actor: string }[]>();
 
   constructor(private readonly opts: RunServiceOptions) {
     this.dispatcher = opts.dispatcher;
@@ -533,8 +548,26 @@ export class RunService {
     if (!dispatcher?.input || !dispatcher.resume || !run.node_id) {
       throw new HttpError(503, 'unavailable', 'this master cannot reach the session on its node');
     }
+    let queued = false;
     if (run.status === 'running') {
-      await dispatcher.input(run, text);
+      if (LIVE_INPUT_PROVIDERS.has(run.provider)) {
+        try {
+          await dispatcher.input(run, text);
+        } catch (err) {
+          if (!(err instanceof HttpError && RESUMABLE_REFUSAL.test(err.message))) throw err;
+          queued = true;
+        }
+      } else {
+        queued = true;
+      }
+      if (queued) {
+        const list = this.queuedInput.get(run.id) ?? [];
+        list.push({ text, actor });
+        this.queuedInput.set(run.id, list);
+        // It may have gone idle meanwhile (the node's exit raced this message): resume now.
+        const now = this.opts.repos.runs.get(run.id) as Run | undefined;
+        if (now?.status === 'idle') this.resumeQueued(now);
+      }
     } else if (run.status === 'idle') {
       if (!run.session_ref) {
         throw HttpError.conflict("this session can't be resumed (the provider recorded no session); start a new one", {
@@ -567,10 +600,15 @@ export class RunService {
       project_id: run.project_id,
       run_id: run.id,
       node_id: run.node_id,
-      summary: `${runLabel(run)}: ${run.status === 'idle' ? 'resumed by' : 'message from'} ${actor}: ${text
+      summary: `${runLabel(run)}: ${run.status === 'idle' ? 'resumed by' : queued ? 'message queued from' : 'message from'} ${actor}: ${text
         .replace(/\s+/g, ' ')
         .slice(0, 120)}`,
-      data: { text, resumed: run.status === 'idle', mode: run.mode } as unknown as JsonObject,
+      data: {
+        text,
+        resumed: run.status === 'idle',
+        mode: run.mode,
+        ...(queued ? { queued: true } : {}),
+      } as unknown as JsonObject,
     });
     return this.opts.repos.runs.get(run.id) as Run;
   }
@@ -747,7 +785,7 @@ export class RunService {
    * resumable (no end, no merge); published as `run.idle`.
    */
   idle(run: Run, reason: string, actor: string): Run {
-    return this.atomic(() => {
+    const updated = this.atomic(() => {
       const updated = this.opts.repos.runs.update(run.id, { status: 'idle', reason }) as Run;
       this.opts.events?.publish({
         type: 'run.idle',
@@ -759,6 +797,22 @@ export class RunService {
         data: { run: updated, reason } as unknown as JsonObject,
       });
       return updated;
+    });
+    if (this.queuedInput.has(run.id)) this.resumeQueued(updated);
+    return updated;
+  }
+
+  /** Resumes an idle session with the messages queued while it ran (task 450); a failure is logged, not thrown. */
+  private resumeQueued(run: Run): void {
+    const list = this.queuedInput.get(run.id);
+    if (!list?.length) return;
+    this.queuedInput.delete(run.id);
+    const text = list.map((m) => m.text).join('\n\n');
+    void this.input(run, text, list.at(-1)!.actor).catch((err: unknown) => {
+      this.opts.log?.('resuming a session with queued messages failed', {
+        run_id: run.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
     });
   }
 
@@ -777,6 +831,7 @@ export class RunService {
   }
 
   private endRecord(run: Run, status: Run['status'], reason: string, actor: string): Run {
+    this.queuedInput.delete(run.id);
     return this.atomic(() => {
       const ended = this.opts.repos.runs.update(run.id, {
         status,

@@ -1124,3 +1124,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   cgroup; Docker cannot allow writes but forbid formatting a block device, so `no-format` passes the device read-write
   and tells the agent (`VIBEM_DEVICES`). A run whose required device is missing or locked fails to start (409) until
   placement waits for devices (task 93).
+
+- 2026-11-28 (agent, task 450): **Codex controller/chat sessions are per-message processes.** `codex exec` takes no
+  live input, so an answered message (exit 0) of an interactive Codex session now leaves the run `idle` (session dir
+  kept) and the next message resumes it with `exec resume` — before, the session *ended* after its first answer and the
+  owner's "OK" started a fresh controller without the proposal (found by the real-provider M5 acceptance). Messages
+  that reach a running session which cannot take them live are queued on the master (in memory; lost on a master
+  restart) and resume the session as soon as it is idle.

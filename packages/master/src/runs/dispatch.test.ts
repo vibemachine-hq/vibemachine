@@ -1,12 +1,13 @@
 // Node run dispatch (task 268): run.start payload, run.status/run.exit reports, run token in the session env.
 import type { NodeRunStartMessage, Project, Run } from '@vibem/shared';
 import { Redactor } from '@vibem/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { FakeGitProvider } from '../git/index.js';
+import { HttpError } from '../errors.js';
 import { seedMcpCatalog } from '../mcp/catalog.js';
 import { SkillService } from '../skills/service.js';
 import { DeviceService } from '../nodes/devices.js';
@@ -917,6 +918,67 @@ describe('interactive sessions (task 360)', () => {
       // Stopping an idle session ends it without the node.
       const idle = withRef({ mode: 'chat', status: 'idle' } as never, 'S4');
       expect((await runs.stop(idle, 'owner')).status).toBe('stopped');
+    } finally {
+      d.input = real;
+    }
+  });
+
+  it('task 450: messages for a running session without live input are queued and resume it once it is idle', async () => {
+    const inputs: string[] = [];
+    const d = dispatcher as unknown as { input: (r: Run, t: string) => Promise<void> };
+    const real = d.input.bind(dispatcher);
+    d.input = (r, t) => {
+      inputs.push(`${r.id}:${t}`);
+      // A Claude session letting go right now refuses the message like the node does.
+      return r.session_ref === 'S6'
+        ? Promise.reject(HttpError.conflict('the session went idle; resume it'))
+        : Promise.resolve();
+    };
+    const exit = {
+      type: 'run.exit' as const,
+      outcome: 'idle' as const,
+      reason: 'answered; the next message resumes the session',
+      exit_code: 0,
+      oom: false,
+      killed: false,
+      at: '2026-11-28T10:00:00.000Z',
+    };
+    try {
+      runs.setDispatcher(dispatcher);
+      const codex = withRef(
+        { mode: 'controller', status: 'running', provider: 'codex', model: 'gpt-6-luna' } as never,
+        'T1',
+      );
+      expect((await runs.input(codex, 'OK, go ahead', 'owner')).status).toBe('running');
+      await runs.input(codex, 'and add a README task', 'owner');
+      expect(inputs).toEqual([]);
+      const before = sent.length;
+      dispatcher.onExit(nodeId, { ...exit, run_id: codex.id });
+      await vi.waitFor(() => expect(sent.length).toBe(before + 1));
+      expect(sent.at(-1)!.run).toMatchObject({
+        id: codex.id,
+        prompt: 'OK, go ahead\n\nand add a README task',
+        resume_session: 'T1',
+      });
+      expect(mdb.repos.runs.get(codex.id)!.status).toBe('starting');
+      expect(mdb.repos.events.list({ type: 'run.input' }).map((e) => e.summary)).toEqual(
+        expect.arrayContaining([expect.stringContaining('message queued from owner: OK, go ahead')]),
+      );
+
+      const claude = withRef({ mode: 'chat', status: 'running' } as never, 'S6');
+      await runs.input(claude, 'one more thing', 'owner');
+      expect(inputs).toEqual([`${claude.id}:one more thing`]);
+      dispatcher.onExit(nodeId, { ...exit, run_id: claude.id, reason: 'idle for 30 min' });
+      await vi.waitFor(() => expect(sent.at(-1)!.run).toMatchObject({ id: claude.id, prompt: 'one more thing' }));
+
+      // A queued message dies with its session.
+      const ended = withRef({ mode: 'chat', status: 'running', provider: 'codex' } as never, 'T2');
+      await runs.input(ended, 'never delivered', 'owner');
+      runs.end(ended, 'stopped', 'stopped by owner', 'owner');
+      const count = sent.length;
+      runs.idle(mdb.repos.runs.get(ended.id)!, 'x', 'system');
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sent.length).toBe(count);
     } finally {
       d.input = real;
     }
