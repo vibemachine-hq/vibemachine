@@ -114,7 +114,8 @@ describe('ProjectsPage (task 62)', () => {
     expect(html).toContain('>test<');
     expect(html).toContain('10k');
     expect(html).not.toContain('Archived one');
-    expect(html).toContain('New project');
+    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).toContain('> New');
   });
 
   it('empty list invites to create a project', () => {

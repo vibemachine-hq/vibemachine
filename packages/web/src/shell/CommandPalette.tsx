@@ -92,6 +92,7 @@ const ACTION_PROJECTS = 2;
 const GLOBAL_ACTIONS: PaletteAction[] = [
   { id: 'action:history', label: 'History & undo', hint: 'page', href: '/history' },
   { id: 'action:new-project', label: 'New project…', hint: 'page', href: '/projects?new=1' },
+  { id: 'action:new-workshop', label: 'New workshop…', hint: 'page', href: '/projects?new=workshop' },
 ];
 
 type ProjectVerb = 'run' | 'pause' | 'resume' | 'task';

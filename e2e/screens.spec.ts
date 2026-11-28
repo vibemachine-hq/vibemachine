@@ -92,6 +92,8 @@ const STATIC: [string, string][] = [
   ['project-repos', '/projects/shop/repos'],
   ['project-settings', '/projects/shop/settings'],
   ['project-settings-secrets', '/projects/shop/settings?section=secrets'],
+  ['workshop-chat', '/projects/tcl-tv-cleanup'],
+  ['workshop-runbooks', '/projects/tcl-tv-cleanup/runbooks'],
   ['long-name-board', '/projects/kvartyrna-bukhhalteriia/board'],
   ['long-name-memory', '/projects/kvartyrna-bukhhalteriia/memory'],
   ['nodes', '/nodes'],
@@ -367,12 +369,41 @@ test('interaction: new project dialog', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/projects`);
   await settle(page);
-  await page
-    .getByRole('button', { name: /new project/i })
-    .first()
-    .click();
+  await page.getByRole('button', { name: /^new/i }).first().click();
+  await page.getByRole('menuitem', { name: /product/i }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await check(page, w, info, 'new-project-dialog');
+});
+
+test('interaction: new workshop dialog derives the name (task 331)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects`);
+  await settle(page);
+  await page.getByRole('button', { name: /^new/i }).first().click();
+  await page.getByRole('menuitem', { name: /workshop/i }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog
+    .getByRole('textbox')
+    .first()
+    .fill('Please tweak the Lenovo tablet: disable the launcher feed. Keep it fast.');
+  await expect(dialog.getByLabel('Name')).toHaveValue('Tweak the Lenovo tablet');
+  await dialog.getByRole('button', { name: 'Add repo' }).click();
+  await check(page, w, info, 'new-workshop-dialog');
+});
+
+test('interaction: run a runbook asks for its inputs (task 331)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects/tcl-tv-cleanup/runbooks`);
+  await settle(page);
+  await page
+    .getByRole('article', { name: 'Runbook Re-apply debloat' })
+    .getByRole('button', { name: 'Run now' })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: 'Run now' })).toBeDisabled();
+  await dialog.getByLabel('Input ip').fill('10.0.1.61');
+  await expect(dialog.getByRole('button', { name: 'Run now' })).toBeEnabled();
+  await check(page, w, info, 'runbook-run-dialog');
 });
 
 test('interaction: command palette (desktop)', async ({ page }, info) => {

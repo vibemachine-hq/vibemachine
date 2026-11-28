@@ -33,6 +33,50 @@ const long = r.projects.create({
   name: 'Квартирна бухгалтерія — облік комунальних платежів і лічильників',
 });
 
+// Workshop (task 331): asleep for a while, two runbooks (ask-first with inputs, auto), a monthly schedule, a summary.
+const tv = r.projects.create({ slug: 'tcl-tv-cleanup', name: 'TCL TV cleanup', kind: 'workshop' });
+r.projects.update(tv.id, { dormant_since: iso(60 * 24 * 3) });
+const debloat = r.runbooks.create({
+  project_id: tv.id,
+  name: 'Re-apply debloat',
+  prompt:
+    'Connect to the TV at {{ip}} with adb.\nUninstall {{packages}} and everything in debloat.txt.\nReboot and check.',
+  inputs: [
+    { name: 'ip', description: 'address of the TV' },
+    { name: 'packages', default: 'com.tcl.ads com.tcl.recommend', description: 'apps to remove' },
+  ],
+  requires: { tools: ['adb'], devices: ['tcl-tv'] },
+  expected_result: 'No ad apps left after the reboot; Netflix and YouTube start.',
+  created_by: 'owner',
+});
+r.runbooks.create({
+  project_id: tv.id,
+  name: 'Firmware check',
+  prompt: 'Read the firmware version over adb and compare it with the one in notes.md.',
+  policy: 'auto',
+  created_by: `controller:${tv.id}`,
+});
+r.schedules.create({
+  project_id: tv.id,
+  name: 'Monthly debloat',
+  cron: '0 9 1 * *',
+  action: { kind: 'runbook', runbook_id: debloat.id, inputs: { ip: '10.0.1.61' } },
+  enabled: true,
+  next_run_at: iso(-60 * 24 * 4),
+  created_by: 'owner',
+});
+r.memory.create({
+  project_id: tv.id,
+  kind: 'run_summary',
+  title: 'chat: the ads are back after the update',
+  body:
+    "Asked: the ads came back after last night's update. Found 4 removed packages re-enabled by firmware " +
+    'V8-T658T02 and removed them again; saved the steps as the runbook Re-apply debloat. Open: YouTube shows a ' +
+    'first-run screen once. Files: debloat.txt, notes.md.',
+  tags: ['chat', 'workshop'],
+  source: 'system',
+});
+
 const node = r.nodes.create({ name: 'pi5-master', arch: 'arm64', vibem_version: '0.4.0' });
 r.nodes.update(node.id, {
   last_heartbeat: {

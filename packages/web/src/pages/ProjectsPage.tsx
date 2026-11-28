@@ -6,7 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Run, RunStats, Task } from '@vibem/shared';
 import { slugify } from '@vibem/shared/light';
-import { Plus, X } from 'lucide-react';
+import { ChevronDown, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
@@ -16,6 +16,8 @@ import { PROVIDER_KIND, useGitProviders } from '../ui/git.js';
 import { PROJECTS_KEY, useProjects } from '../ui/projects.js';
 import { startOfToday } from './DashboardPage.js';
 import { TrashList, useTrash } from './settings/DeleteProject.js';
+import { NewWorkshopDialog } from './workshop/NewWorkshop.js';
+import { DormantPill, KindPill } from './workshop/WorkshopSummary.js';
 
 export const PROJECT_FILTERS = ['all', 'active', 'paused', 'done', 'archived', 'trash'] as const;
 export type ProjectFilter = (typeof PROJECT_FILTERS)[number];
@@ -72,11 +74,14 @@ export function ProjectsPage() {
     ? (params.get('status') as ProjectFilter)
     : 'all';
   const sort = (params.get('sort') ?? 'priority') in PROJECT_SORTS ? (params.get('sort') as ProjectSort) : 'priority';
-  const [creating, setCreating] = useState(() => params.get('new') === '1');
+  const [creating, setCreating] = useState<'product' | 'workshop' | null>(() =>
+    params.get('new') === '1' ? 'product' : params.get('new') === 'workshop' ? 'workshop' : null,
+  );
   // `?new=1` (command palette "New project…", task 385) opens the dialog once; drop the flag from the URL.
   useEffect(() => {
-    if (params.get('new') !== '1') return;
-    setCreating(true);
+    const kind = params.get('new');
+    if (kind !== '1' && kind !== 'workshop') return;
+    setCreating(kind === 'workshop' ? 'workshop' : 'product');
     const next = new URLSearchParams(params);
     next.delete('new');
     setParams(next, { replace: true });
@@ -105,13 +110,7 @@ export function ProjectsPage() {
         <p className="text-[13px] text-tx2">
           {all.length} project{all.length === 1 ? '' : 's'} · {count('active')} active · {count('paused')} paused
         </p>
-        <button
-          type="button"
-          onClick={() => setCreating(true)}
-          className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2"
-        >
-          <Plus size={14} aria-hidden="true" /> New project
-        </button>
+        <NewMenu onPick={setCreating} />
       </header>
       <div className="flex flex-wrap items-center gap-1.5">
         {PROJECT_FILTERS.map((f) => (
@@ -142,9 +141,7 @@ export function ProjectsPage() {
         <Note>Loading…</Note>
       ) : list.length === 0 ? (
         <EmptyState title={all.length === 0 ? 'No projects yet' : 'No project matches'}>
-          {all.length === 0
-            ? 'Create one with New project, or describe it to the global controller.'
-            : 'Try another status.'}
+          {all.length === 0 ? 'Create one with New, or describe it to the global controller.' : 'Try another status.'}
         </EmptyState>
       ) : (
         <Card>
@@ -166,7 +163,62 @@ export function ProjectsPage() {
           </ul>
         </Card>
       )}
-      {creating && <NewProjectDialog onClose={() => setCreating(false)} />}
+      {creating === 'product' && <NewProjectDialog onClose={() => setCreating(null)} />}
+      {creating === 'workshop' && <NewWorkshopDialog onClose={() => setCreating(null)} />}
+    </div>
+  );
+}
+
+/** "+ New ▾" (task 331, DESIGN `NewWorkshop`): Product or Workshop; importing a folder is a CLI command. */
+function NewMenu({ onPick }: { onPick: (kind: 'product' | 'workshop') => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !box.current?.contains(e.target as globalThis.Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  const item = (kind: 'product' | 'workshop', title: string, hint: string) => (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={() => {
+        setOpen(false);
+        onPick(kind);
+      }}
+      className="flex w-full flex-col px-3 py-2 text-left hover:bg-s2"
+    >
+      <span className="text-[13px] font-semibold">{title}</span>
+      <span className="text-[12px] text-tx3">{hint}</span>
+    </button>
+  );
+  return (
+    <div ref={box} className="relative ml-auto">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex h-9 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2"
+      >
+        <Plus size={14} aria-hidden="true" /> New <ChevronDown size={14} aria-hidden="true" />
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
+          {item('product', 'Product', 'repos, backlog, autonomous loop')}
+          {item('workshop', 'Workshop', 'chat-first, ad-hoc or rare work')}
+          <p className="border-t border-bd px-3 py-2 text-[12px] text-tx3">
+            Import a folder as a workshop:{' '}
+            <code className="font-mono text-tx2">vibem project import-folder &lt;folder&gt;</code>
+          </p>
+        </div>
+      )}
     </div>
   );
 }
@@ -198,9 +250,13 @@ function ProjectRow({ project, lastRun, today }: { project: Project; lastRun: Ru
   return (
     <li className="grid grid-cols-[minmax(0,1.6fr)_76px_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_64px] items-center gap-3 px-4 py-3 text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1.5">
       <div className="min-w-0">
-        <Link to={href} className="block truncate font-[650] hover:underline" title={project.name}>
-          {project.name}
-        </Link>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Link to={href} className="min-w-0 truncate font-[650] hover:underline" title={project.name}>
+            {project.name}
+          </Link>
+          <KindPill kind={project.kind} />
+          <DormantPill project={project} />
+        </div>
         <div className="truncate font-mono text-[11px] text-tx3">
           {project.key_prefix} · P{project.priority}
         </div>

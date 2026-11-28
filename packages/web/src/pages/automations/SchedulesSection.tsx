@@ -284,21 +284,38 @@ function ScheduleRow({
 
 const INPUT = 'h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx placeholder:text-tx3';
 
+/** A new schedule that runs a given runbook (the Runbooks tab's Schedule button, task 331). */
+export function RunbookScheduleDialog({
+  project,
+  runbook,
+  onClose,
+}: {
+  project: Project;
+  runbook: Runbook;
+  onClose: () => void;
+}) {
+  const tz = useOwnerTimeZone();
+  return <ScheduleDialog project={project} schedule={null} tz={tz} onClose={onClose} preset={runbook} />;
+}
+
 function ScheduleDialog({
   project,
   schedule,
   tz,
   onClose,
+  preset,
 }: {
   project: Project | null;
   schedule: Schedule | null;
   tz: string;
   onClose: () => void;
+  preset?: Runbook;
 }) {
   const qc = useQueryClient();
-  const a = schedule?.action;
-  const [name, setName] = useState(schedule?.name ?? '');
-  const [cron, setCron] = useState(schedule?.cron ?? '0 3 * * *');
+  const a: ScheduleAction | undefined =
+    schedule?.action ?? (preset ? { kind: 'runbook', runbook_id: preset.id } : undefined);
+  const [name, setName] = useState(schedule?.name ?? (preset ? preset.name : ''));
+  const [cron, setCron] = useState(schedule?.cron ?? (preset ? '0 9 1 * *' : '0 3 * * *'));
   const [kind, setKind] = useState<Kind>(a?.kind ?? (project ? 'start_run' : 'inbox'));
   const [title, setTitle] = useState(a && 'title' in a ? a.title : '');
   const [text, setText] = useState(

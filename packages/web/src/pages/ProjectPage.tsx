@@ -5,7 +5,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Project, Repo, Run } from '@vibem/shared';
-import { ChevronDown, Pause, Pencil, Play } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, Pause, Pencil, Play } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
@@ -27,6 +27,9 @@ import { RunsPage } from './runs/RunsPage.js';
 import { WorkbenchPage } from './workbench/WorkbenchPage.js';
 import { ControllerChat, refreshAfter } from './controller/ControllerChat.js';
 import { ProjectSettings, useProjectConfig } from './settings/ProjectSettings.js';
+import { RunbooksPage } from './workshop/RunbooksPage.js';
+import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
+import { Button, Dialog } from './controls.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -40,8 +43,38 @@ export const PROJECT_TABS = [
   { path: 'memory', label: 'Memory', task: 69, what: 'Decisions, facts, state and run summaries.' },
   { path: 'repos', label: 'Repos', task: 339, what: 'Repositories with their roles and branches.' },
   { path: 'automations', label: 'Automations', task: 357, what: 'Rules that react to events.' },
+  { path: 'runbooks', label: 'Runbooks', task: 331, what: 'Saved procedures, run on demand or on a schedule.' },
   { path: 'settings', label: 'Settings', task: 70, what: 'Config overrides, prompts, MCP and the danger zone.' },
 ] as const;
+
+export type ProjectTab = (typeof PROJECT_TABS)[number];
+
+/**
+ * Tabs of a workshop (task 331, DESIGN `Workshop`): chat-first — Chat (default), Files, Runbooks, Memory, then the
+ * rest; no Milestones (an optional backlog lives on the Board).
+ */
+const WORKSHOP_ORDER = [
+  'chats',
+  'workbench',
+  'runbooks',
+  'memory',
+  'controller',
+  'board',
+  'runs',
+  'repos',
+  'automations',
+  'containers',
+  'settings',
+] as const;
+const WORKSHOP_LABELS: Partial<Record<ProjectTab['path'], string>> = { chats: 'Chat', workbench: 'Files' };
+
+export function projectTabs(kind: Project['kind']): { tab: ProjectTab; label: string }[] {
+  if (kind !== 'workshop') return PROJECT_TABS.map((tab) => ({ tab, label: tab.label }));
+  return WORKSHOP_ORDER.map((path) => {
+    const tab = PROJECT_TABS.find((t) => t.path === path)!;
+    return { tab, label: WORKSHOP_LABELS[path] ?? tab.label };
+  });
+}
 
 export const RUN_MODES = [
   { mode: null, label: 'Auto', hint: 'merge → due test → dev' },
@@ -87,13 +120,15 @@ export function useProjectStats(project: Project) {
 
 export function ProjectPage() {
   const { slug = '', '*': rest = '' } = useParams();
-  const tab = PROJECT_TABS.find((t) => rest.split('/')[0] === t.path) ?? PROJECT_TABS[0];
-  const runId = tab.path === 'runs' || tab.path === 'chats' ? rest.split('/')[1] : undefined;
   const q = useQuery({
     queryKey: projectKey(slug),
     queryFn: () => api.ops.getProject({ params: { id: slug } }),
   });
-  useDocumentTitle(q.data ? `${q.data.name} · ${tab.label}` : null);
+  const tabs = projectTabs(q.data?.kind ?? 'product');
+  const current = tabs.find((t) => rest.split('/')[0] === t.tab.path) ?? tabs[0]!;
+  const tab = current.tab;
+  const runId = tab.path === 'runs' || tab.path === 'chats' ? rest.split('/')[1] : undefined;
+  useDocumentTitle(q.data ? `${q.data.name} · ${current.label}` : null);
   // Phones: the tab row scrolls sideways; keep the active tab in view (task 347).
   const navRef = useActiveInView<HTMLElement>(`${tab.path}|${q.data !== undefined}`);
   if (q.error) {
@@ -121,7 +156,7 @@ function ProjectView({
   navRef,
 }: {
   project: Project;
-  tab: (typeof PROJECT_TABS)[number];
+  tab: ProjectTab;
   rest: string;
   runId: string | undefined;
   navRef: React.Ref<HTMLElement>;
@@ -141,7 +176,7 @@ function ProjectView({
         aria-label="Project sections"
         className={`-mx-6 flex gap-1 overflow-x-auto border-b border-bd px-6 max-md:-mx-3 max-md:px-3 ${SCROLL_FADE}`}
       >
-        {PROJECT_TABS.map((t) => (
+        {projectTabs(project.kind).map(({ tab: t, label }) => (
           <NavLink
             key={t.path}
             to={`/projects/${encodeURIComponent(project.slug)}/${t.path}`}
@@ -150,7 +185,7 @@ function ProjectView({
               t === tab ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'
             }`}
           >
-            {t.label}
+            {label}
             {count(t.path) ? (
               <span
                 className={`ml-1.5 font-mono text-[11px] ${t.path === 'runs' ? 'text-green' : 'text-tx3'}`}
@@ -183,8 +218,13 @@ function ProjectView({
           <SchedulesSection project={project} />
           <EnvironmentsSection project={project} />
         </div>
+      ) : tab.path === 'runbooks' ? (
+        <RunbooksPage project={project} />
       ) : tab.path === 'chats' ? (
-        <ChatsPage project={project} chatId={runId} />
+        <div className="flex min-w-0 flex-col gap-3">
+          {project.kind === 'workshop' && !runId ? <WorkshopSummary project={project} /> : null}
+          <ChatsPage project={project} chatId={runId} />
+        </div>
       ) : tab.path === 'runs' ? (
         runId ? (
           <RunPage project={project} runId={runId} />
@@ -202,6 +242,7 @@ function ProjectHeader({ project, stats }: { project: Project; stats: ReturnType
   const client = useQueryClient();
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
+  const workshop = project.kind === 'workshop';
   const refresh = (p: Project) => {
     client.setQueryData(projectKey(p.slug), p);
     void client.invalidateQueries({ queryKey: PROJECTS_KEY });
@@ -244,30 +285,39 @@ function ProjectHeader({ project, stats }: { project: Project; stats: ReturnType
             </div>
           )}
           <StatusPill status={project.status} />
+          <KindPill kind={project.kind} />
+          <DormantPill project={project} />
           <span className="min-w-0 truncate font-mono text-[12px] text-tx3">
             {[
               project.slug,
-              `prio ${project.priority}`,
-              stats.milestone,
+              workshop ? null : `prio ${project.priority}`,
+              workshop ? null : stats.milestone,
               stats.repos === null ? null : `${stats.repos} repo${stats.repos === 1 ? '' : 's'}`,
+              workshop && project.dormant_since ? 'wakes on your next message' : null,
             ]
               .filter(Boolean)
               .join(' · ')}
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-2 max-md:w-full">
-          {(project.status === 'active' || project.status === 'paused') && (
-            <button
-              type="button"
-              onClick={() => pause.mutate()}
-              disabled={pause.isPending}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 disabled:opacity-50 max-md:flex-1 max-md:justify-center"
-            >
-              {project.status === 'paused' ? <Play size={14} /> : <Pause size={14} />}
-              {project.status === 'paused' ? 'Resume' : 'Pause'}
-            </button>
+          {workshop ? (
+            <PromoteButton project={project} onDone={refresh} />
+          ) : (
+            <>
+              {(project.status === 'active' || project.status === 'paused') && (
+                <button
+                  type="button"
+                  onClick={() => pause.mutate()}
+                  disabled={pause.isPending}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 disabled:opacity-50 max-md:flex-1 max-md:justify-center"
+                >
+                  {project.status === 'paused' ? <Play size={14} /> : <Pause size={14} />}
+                  {project.status === 'paused' ? 'Resume' : 'Pause'}
+                </button>
+              )}
+              <RunNowButton disabled={project.status !== 'active' || run.isPending} onRun={(m) => run.mutate(m)} />
+            </>
           )}
-          <RunNowButton disabled={project.status !== 'active' || run.isPending} onRun={(m) => run.mutate(m)} />
         </div>
       </div>
       {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
@@ -327,6 +377,49 @@ function RenameForm({
       </button>
       {save.error ? <p className="w-full text-[13px] text-red">{errorMessage(save.error)}</p> : null}
     </form>
+  );
+}
+
+/** "Promote to product…" (task 331, SPEC §17.34): one way — the project gets the backlog and the autonomous loop. */
+function PromoteButton({ project, onDone }: { project: Project; onDone: (p: Project) => void }) {
+  const [open, setOpen] = useState(false);
+  const promote = useMutation({
+    mutationFn: () => api.ops.promoteProject({ params: { id: project.id } }),
+    onSuccess: (p) => {
+      setOpen(false);
+      onDone(p);
+    },
+  });
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 max-md:flex-1 max-md:justify-center"
+      >
+        <ArrowUpRight size={14} aria-hidden="true" /> Promote to product…
+      </button>
+      {open ? (
+        <Dialog
+          title={`Promote “${project.name}” to a product?`}
+          onClose={() => setOpen(false)}
+          actions={
+            <>
+              <Button onClick={() => setOpen(false)}>Cancel</Button>
+              <Button kind="primary" disabled={promote.isPending} onClick={() => promote.mutate()}>
+                Promote
+              </Button>
+            </>
+          }
+        >
+          <p>
+            It becomes a product: milestones and the board drive it and the scheduler starts dev and test runs on its
+            own. Files, chats, memory and runbooks stay. This cannot be undone.
+          </p>
+          {promote.error ? <p className="mt-2 text-red">{errorMessage(promote.error)}</p> : null}
+        </Dialog>
+      ) : null}
+    </>
   );
 }
 
