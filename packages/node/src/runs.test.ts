@@ -518,7 +518,7 @@ describe('RunExecutor', () => {
       runId: TERM,
       argv: ['sleep', 'infinity'],
       cwd: agent.cwd,
-      mounts: agent.mounts.slice(0, spec.mounts.length),
+      mounts: (agent.mounts ?? []).slice(0, (spec.mounts ?? []).length),
       labels: expect.objectContaining({ 'vibem.kind': 'terminal' }),
       network: `vibem-proj-${run().project_id.toLowerCase()}`,
     });
@@ -548,7 +548,7 @@ describe('RunExecutor', () => {
     });
     const spec = runtime.started[0]!;
     // Tools, config, Nix store and the project cache mounted like a run's; PATH has the data-dir tools first.
-    const targets = spec.mounts.map((m) => m.target);
+    const targets = (spec.mounts ?? []).map((m) => m.target);
     expect(targets).toEqual(expect.arrayContaining(['/vibem/tools', '/nix', '/vibem/cache']));
     expect(spec.env.PATH).toMatch(/\/nix\//);
     // No secrets in the container config; the shell's exec gets them (the push token never).
@@ -658,7 +658,7 @@ describe('RunExecutor', () => {
     runtime.script({ hang: true });
     const a = await executor.workspaceShell(spec('01M8T0000000000000000000A1'));
     const started = runtime.started.at(-1)!;
-    expect(started.mounts.find((m) => m.target === '/vibem/account')).toMatchObject({ readonly: false });
+    expect((started.mounts ?? []).find((m) => m.target === '/vibem/account')).toMatchObject({ readonly: false });
     expect(started.env.CLAUDE_CONFIG_DIR).toMatch(/^\/vibem\/account\//);
     await expect(executor.workspaceShell(spec('01M8T0000000000000000000A2'))).rejects.toThrow(
       /account claude-max is in use by another session/,

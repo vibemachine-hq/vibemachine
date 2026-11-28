@@ -52,7 +52,7 @@ function executor(opts: { dataDir?: NodeDataDir; secrets?: Record<string, string
     image: 'vibemachine-run:dev',
     adapters: {},
     workspace: {
-      prepare: async (input) => {
+      prepare: async (input: { sessionId: string }) => {
         const dir = await mkdtemp(join(tmpdir(), 'vibem-tn-'));
         dirs.push(dir);
         return {
