@@ -68,7 +68,7 @@ describe('projects', () => {
     r.inbox.create({ project_id: project.id, type: 'question', title: 'Q?' });
     r.memory.create({ project_id: project.id, kind: 'fact', title: 'F', source: 'agent' });
     r.prompts.put({ project_id: project.id, name: 'rules', body: 'b', author: 'owner' });
-    r.schedules.create({ project_id: project.id, name: 'nightly', cron: '0 3 * * *', action: {} });
+    r.schedules.create({ project_id: project.id, name: 'nightly', cron: '0 3 * * *', action: { kind: 'event' } });
 
     expect(r.projects.delete(project.id)).toBe(true);
     for (const table of [

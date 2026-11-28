@@ -91,7 +91,7 @@ describe('repository records match the shared API schemas (strict)', () => {
     const event = r.events.append({ type: 'project.created', actor: 'owner', project_id: project.id });
     const push = r.pushSubscriptions.create({ endpoint: 'https://push.example/1', keys: { p256dh: 'k', auth: 'a' } });
     const token = r.apiTokens.create({ name: 'ci', hash: 'h', scope: 'controller:global' });
-    const schedule = r.schedules.create({ name: 'nightly', cron: '0 3 * * *', action: { kind: 'run' } });
+    const schedule = r.schedules.create({ name: 'nightly', cron: '0 3 * * *', action: { kind: 'start_run', mode: 'test' } });
     const mcp = r.mcpCatalog.upsert({ name: 'gitea', transport: 'stdio', command: 'gitea-mcp' } as never);
 
     expect(strictIssues(Prompt, prompt)).toEqual([]);

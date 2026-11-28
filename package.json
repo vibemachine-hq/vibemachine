@@ -14,7 +14,7 @@
     "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "tsc -b tsconfig.json && tsc -p tsconfig.tests.json && tsc -p e2e/tsconfig.json && pnpm --filter @vibem/web typecheck",
+    "typecheck": "tsc -b tsconfig.json && node --max-old-space-size=2560 node_modules/typescript/bin/tsc -p tsconfig.tests.json && tsc -p e2e/tsconfig.json && pnpm --filter @vibem/web typecheck",
     "clean": "pnpm -r exec rm -rf dist *.tsbuildinfo",
     "license:check": "node scripts/license-check.mjs",
     "perf": "node scripts/perf-budget.mjs",
