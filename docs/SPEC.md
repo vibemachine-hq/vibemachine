@@ -429,10 +429,16 @@ every heartbeat; without a serial a device is told apart by its USB port. The ma
 (name, current `dev_path`, connected), raises `device.connected`/`disconnected` on hotplug and keeps the owner's
 settings across replugs; new devices are not exposed.
 *Runs (task 519):* a run gets the devices its tasks require (`requirements.devices`, by label, case-insensitive) on its
-node — exposed, allowed for the run's project and plugged in, else its start fails with 409 `device_unavailable`. Exclusive devices are locked for
-the run (`lock_run_id`) until `run.exit` (an ended run's lock is stale and taken over); a held lock → 409
-`device_locked` (placement that waits instead: task 93). The node passes them as Docker `Devices` at the same path:
-`readonly` → device cgroup read-only (writes fail with EPERM), `none`/`no-format` → read-write without mknod;
+node — exposed, allowed for the run's project and plugged in, else dispatch refuses it with `device_unavailable` (the run is created
+— `201` — and ends `failed`, reason `dispatch failed: device "<label>" is not available on <node>: <why>`). Exclusive
+devices are locked for the run (`lock_run_id`) until `run.exit` (an ended run's lock is stale and taken over); a held
+lock → `device_locked`, same way (placement that waits instead: task 93). Devices come from the run's *assigned* tasks:
+a scheduler dev run without task ids gets none, and an agent that claims a device task later (`vibem task next`) works
+without it — keeping such tasks for runs on a node with the device is task 93. The node passes them as Docker `Devices` at the same path:
+`readonly` → device cgroup read-only (writes fail with EPERM), `none`/`no-format` → read-write without mknod. The
+device node keeps the host's owner and mode (`root:kvm 0660`, `root:disk`, `root:dialout`), so the run user gets the
+device's host group as a supplementary group (`GroupAdd`; the node, which sees only sysfs, looks the gid up once per 5
+minutes with a throwaway `stat` container of the run image: no network, no capabilities, 32 MB);
 `no-format` is best effort — the session's `VIBEM_DEVICES` (`label=path:protect` lines) tells the agent not to format
 or partition it. The host runtime gets no devices.
 

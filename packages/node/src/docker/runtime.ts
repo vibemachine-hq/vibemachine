@@ -171,7 +171,8 @@ export class DockerRuntime implements Runtime {
           ReadOnly: m.readonly ?? true,
         })),
         RestartPolicy: { Name: 'no' },
-        // Host devices (task 519): the device cgroup allows reads only for read-only ones; no mknod.
+        // Host devices (task 519): the device cgroup allows reads only for read-only ones; no mknod. The node is created
+        // with the host's owner and mode (root:kvm 0660, root:disk, root:dialout), so the run user joins its group.
         ...(spec.devices?.length
           ? {
               Devices: spec.devices.map((d) => ({
@@ -179,13 +180,15 @@ export class DockerRuntime implements Runtime {
                 PathInContainer: d.path,
                 CgroupPermissions: d.readonly ? 'r' : 'rw',
               })),
+              ...(deviceGroups(spec.devices, root).length ? { GroupAdd: deviceGroups(spec.devices, root) } : {}),
             }
           : {}),
       },
     };
   }
 
-  async start(spec: RuntimeSpec): Promise<RuntimeHandle> {
+  async start(input: RuntimeSpec): Promise<RuntimeHandle> {
+    const spec = await this.withDeviceGids(input);
     const name = runContainerName(spec.runId);
     // A leftover container of the same run (crashed node) is replaced.
     await this.engine.json('DELETE', `/containers/${name}?force=1`).catch(ignoreNotFound);
@@ -225,6 +228,76 @@ export class DockerRuntime implements Runtime {
       throw err;
     }
     return this.startCreated(spec, created.Id);
+  }
+
+  /** Host gid per device path, looked up by {@link withDeviceGids} (kept a few minutes: udev rarely changes it). */
+  private readonly deviceGidCache = new Map<string, { gid: number; at: number }>();
+
+  /**
+   * The spec with each device's host group (task 519). The node itself does not see the host's `/dev` (sysfs only), so a
+   * short-lived helper container of the run's image with the same devices (read-only, no network, no capabilities)
+   * stats them: Docker creates device nodes with the host's owner. A failed lookup only logs — the run then starts
+   * without the group and a non-root run cannot open the device.
+   */
+  async withDeviceGids(spec: RuntimeSpec): Promise<RuntimeSpec> {
+    const devices = spec.devices ?? [];
+    const root = spec.user !== undefined && /^(?:0|root)(?::|$)/.test(spec.user);
+    if (!devices.length || root || !spec.image) return spec;
+    const now = Date.now();
+    const known = (path: string) => {
+      const hit = this.deviceGidCache.get(path);
+      return hit && now - hit.at < DEVICE_GID_TTL_MS ? hit.gid : undefined;
+    };
+    const missing = [
+      ...new Set(devices.filter((d) => d.gid === undefined && known(d.path) === undefined).map((d) => d.path)),
+    ];
+    if (missing.length) {
+      try {
+        for (const [path, gid] of await this.statDevices(spec.image, spec.runId, missing)) {
+          this.deviceGidCache.set(path, { gid, at: now });
+        }
+      } catch (err) {
+        this.opts.log?.(
+          `run ${spec.runId}: device groups not found (${err instanceof Error ? err.message : String(err)})`,
+        );
+      }
+    }
+    return { ...spec, devices: devices.map((d) => (d.gid !== undefined ? d : { ...d, ...gidOf(known(d.path)) })) };
+  }
+
+  private async statDevices(image: string, runId: string, paths: string[]): Promise<Map<string, number>> {
+    const name = `vibem-devstat-${runId.toLowerCase()}`;
+    await this.engine.json('DELETE', `/containers/${name}?force=1`).catch(ignoreNotFound);
+    const { Id } = await this.engine.json<{ Id: string }>(
+      'POST',
+      `/containers/create?name=${encodeURIComponent(name)}`,
+      {
+        Image: image,
+        Entrypoint: ['stat'],
+        Cmd: ['-c', '%n %g', ...paths],
+        User: '65534:65534',
+        Labels: { [RUN_LABELS.createdBy]: 'system' },
+        HostConfig: {
+          Memory: 32 * MB,
+          MemorySwap: 32 * MB,
+          PidsLimit: 16,
+          NetworkMode: 'none',
+          SecurityOpt: ['no-new-privileges'],
+          CapDrop: ['ALL'],
+          RestartPolicy: { Name: 'no' },
+          Devices: paths.map((p) => ({ PathOnHost: p, PathInContainer: p, CgroupPermissions: 'r' })),
+        },
+      },
+    );
+    try {
+      await this.engine.json('POST', `/containers/${Id}/start`);
+      const res = await this.engine.json<{ StatusCode: number }>('POST', `/containers/${Id}/wait`, undefined, 30_000);
+      const out = await this.engine.logs(Id);
+      if (res.StatusCode !== 0) throw new Error(`stat exited ${res.StatusCode}: ${out.trim().slice(0, 300)}`);
+      return parseDeviceGids(out, paths);
+    } finally {
+      await this.engine.json('DELETE', `/containers/${Id}?force=1`).catch(() => undefined);
+    }
   }
 
   /**
@@ -623,3 +696,25 @@ export function secretsLine(env: Readonly<Record<string, string>>): string {
     .join('\n');
   return `${Buffer.from(script, 'utf8').toString('base64')}\n`;
 }
+
+/** How long a looked-up device gid is reused. */
+const DEVICE_GID_TTL_MS = 5 * 60_000;
+
+/** `/dev/kvm 993` lines of `stat -c '%n %g'` → path → gid (only the paths asked for). */
+export function parseDeviceGids(out: string, paths: readonly string[]): Map<string, number> {
+  const wanted = new Set(paths);
+  const found = new Map<string, number>();
+  for (const line of out.split('\n')) {
+    const m = /^(\S+) (\d+)\s*$/.exec(line.trim());
+    if (m && wanted.has(m[1]!)) found.set(m[1]!, Number(m[2]));
+  }
+  return found;
+}
+
+/** Supplementary groups for the devices' host gids (none for root runs or gid 0). */
+function deviceGroups(devices: readonly { gid?: number }[], root: boolean): string[] {
+  if (root) return [];
+  return [...new Set(devices.map((d) => d.gid).filter((g): g is number => g !== undefined && g > 0))].map(String);
+}
+
+const gidOf = (gid: number | undefined) => (gid === undefined ? {} : { gid });

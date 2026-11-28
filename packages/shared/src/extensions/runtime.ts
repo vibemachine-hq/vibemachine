@@ -52,8 +52,12 @@ export interface RuntimeSpec {
    */
   mounts?: readonly RuntimeMount[];
   limits?: RuntimeLimits;
-  /** Host device nodes passed through at the same path (task 519); `readonly` = no writes to the device. */
-  devices?: readonly { path: string; readonly: boolean }[];
+  /**
+   * Host device nodes passed through at the same path (task 519); `readonly` = no writes to the device. `gid` = the
+   * device's group on the host, added to the run user's groups so a non-root run can open it (the Docker runtime
+   * looks it up when missing).
+   */
+  devices?: readonly { path: string; readonly: boolean; gid?: number }[];
   /** Labels for ownership (`vibem.run=<id>`); listing only shows labelled instances. */
   labels?: Readonly<Record<string, string>>;
   /** User inside the container (default: the image's user, non-root in `vibemachine-run`). */

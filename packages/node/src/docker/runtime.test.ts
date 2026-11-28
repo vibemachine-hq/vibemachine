@@ -470,3 +470,86 @@ describe('DockerRuntime hard disk quota (task 256)', () => {
     expect(rt.diskQuotaSupported()).toBe(true);
   });
 });
+
+describe('DockerRuntime device groups (task 519)', () => {
+  const spec = {
+    runId: '01RUNDEV',
+    image: 'vibemachine-run:dev',
+    argv: ['x'],
+    env: {},
+    cwd: '/w',
+    devices: [
+      { path: '/dev/kvm', readonly: true },
+      { path: '/dev/ttyUSB0', readonly: false },
+    ],
+  };
+  type Body = {
+    Image?: string;
+    Entrypoint?: string[];
+    Cmd?: string[];
+    User?: string;
+    HostConfig: Record<string, unknown>;
+  };
+  const engine = (out: string, calls: { method: string; path: string; body?: Body }[], status = 0) => ({
+    json: (method: string, path: string, body?: Body) => {
+      calls.push({ method, path, ...(body ? { body } : {}) });
+      if (method === 'POST' && path.startsWith('/containers/create?name=vibem-devstat-'))
+        return Promise.resolve({ Id: 'H1' });
+      if (method === 'POST' && path === '/containers/H1/wait') return Promise.resolve({ StatusCode: status });
+      if (method === 'POST' && path.startsWith('/containers/create')) return Promise.resolve({ Id: 'C1' });
+      return Promise.resolve({});
+    },
+    logs: () => Promise.resolve(out),
+    attach: () => Promise.reject(new Error('stop here')),
+  });
+
+  it('a helper container stats the devices; the run user joins their host groups; cached per path', async () => {
+    const calls: { method: string; path: string; body?: Body }[] = [];
+    const rt = new DockerRuntime({ engine: engine('/dev/kvm 993\n/dev/ttyUSB0 20\n', calls) as never });
+    await expect(rt.start(spec)).rejects.toThrow('stop here');
+    const helper = calls.find((c) => c.path.startsWith('/containers/create?name=vibem-devstat-01rundev'))!.body!;
+    expect(helper).toMatchObject({
+      Image: 'vibemachine-run:dev',
+      Entrypoint: ['stat'],
+      Cmd: ['-c', '%n %g', '/dev/kvm', '/dev/ttyUSB0'],
+      HostConfig: { NetworkMode: 'none', CapDrop: ['ALL'], Memory: 32 * 1024 * 1024 },
+    });
+    expect((helper.HostConfig.Devices as { CgroupPermissions: string }[]).map((d) => d.CgroupPermissions)).toEqual([
+      'r',
+      'r',
+    ]);
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === '/containers/H1?force=1')).toBe(true);
+    const run = calls.find((c) => c.path.startsWith('/containers/create?name=vibem-run-'))!.body!;
+    expect(run.HostConfig.GroupAdd).toEqual(['993', '20']);
+    // A second run within the cache window: no helper.
+    calls.length = 0;
+    await expect(rt.start({ ...spec, runId: '01RUNDEV2' })).rejects.toThrow('stop here');
+    expect(calls.some((c) => c.path.includes('vibem-devstat-'))).toBe(false);
+    expect(
+      calls.find((c) => c.path.startsWith('/containers/create?name=vibem-run-'))!.body!.HostConfig.GroupAdd,
+    ).toEqual(['993', '20']);
+  });
+
+  it('root runs and runs without devices need no lookup; a failed lookup starts the run without groups', async () => {
+    const calls: { method: string; path: string; body?: Body }[] = [];
+    const logs: string[] = [];
+    const rt = new DockerRuntime({ engine: engine('stat: cannot stat', calls, 1) as never, log: (m) => logs.push(m) });
+    await expect(rt.start({ ...spec, user: '0:0' })).rejects.toThrow('stop here');
+    expect(calls.some((c) => c.path.includes('vibem-devstat-'))).toBe(false);
+    await expect(rt.start({ ...spec, devices: [] })).rejects.toThrow('stop here');
+    expect(calls.some((c) => c.path.includes('vibem-devstat-'))).toBe(false);
+    await expect(rt.start(spec)).rejects.toThrow('stop here');
+    expect(logs).toEqual([expect.stringMatching(/device groups not found \(stat exited 1/)]);
+    const run = calls.filter((c) => c.path.startsWith('/containers/create?name=vibem-run-')).at(-1)!.body!;
+    expect(run.HostConfig).not.toHaveProperty('GroupAdd');
+    // gid 0 (root-owned device) adds nothing; a gid given in the spec skips the lookup.
+    expect(
+      rt.createBody({ ...spec, devices: [{ path: '/dev/sda', readonly: true, gid: 0 }] }).HostConfig,
+    ).not.toHaveProperty('GroupAdd');
+  });
+
+  it('parses only the asked paths', async () => {
+    const { parseDeviceGids } = await import('./runtime.js');
+    expect([...parseDeviceGids('/dev/kvm 993\n/etc/passwd 0\ngarbage\n', ['/dev/kvm'])]).toEqual([['/dev/kvm', 993]]);
+  });
+});
