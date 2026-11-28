@@ -69,6 +69,9 @@ describe.skipIf(!probeDir)('bootstrap line on a systemd machine with the real pr
     tokens = new TokenService({ repos: mdb.repos });
     owner = tokens.create({ scope: 'owner' }).secret;
     process.env.VIBEM_PROBE_DIR = probeDir;
+    // The node image the master serves from the host's real Docker (task 514): a small one.
+    execFileSync('sh', ['-c', 'docker image inspect busybox:latest >/dev/null 2>&1 || docker pull -q busybox:latest']);
+    process.env.VIBEM_NODE_IMAGE = 'busybox:latest';
     app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master' }),
       logger: pino({ level: 'silent' }),
@@ -80,6 +83,7 @@ describe.skipIf(!probeDir)('bootstrap line on a systemd machine with the real pr
       }),
     });
     delete process.env.VIBEM_PROBE_DIR;
+    delete process.env.VIBEM_NODE_IMAGE;
     const port = await listenOnTestPort((p) => app.listen({ port: p, host: gateway }));
     master = `${gateway}:${port}`;
     // systemd as PID 1 needs a writable cgroup: its own namespace only (private), never the host's.
@@ -287,6 +291,16 @@ describe.skipIf(!probeDir)('bootstrap line on a systemd machine with the real pr
       expect(log).toContain('VIBEM_NODE_NAME=test-box');
       const secret = /VIBEM_JOIN_TOKEN=([A-Za-z0-9_-]+)/.exec(log)?.[1];
       expect(secret).toBeTruthy();
+      // The node image over the pinned TLS with the join token (task 514; the stub docker had the image already).
+      const image = await inBox(
+        `. /etc/vibemachine/probe.env; curl -fsS --cacert "$VIBEM_CA_FILE" -H 'Authorization: Bearer ${secret}' ` +
+          `"$VIBEM_MASTER/bootstrap/node-image/$(uname -m)" | tar -t | grep -c '^manifest.json$'`,
+      );
+      expect(image.out.trim(), image.out).toBe('1');
+      const noToken = await inBox(
+        '. /etc/vibemachine/probe.env; curl -sS -o /dev/null -w "%{http_code}" --cacert "$VIBEM_CA_FILE" "$VIBEM_MASTER/bootstrap/node-image/arm64"',
+      );
+      expect(noToken.out.trim()).toBe('401');
       // The audit shows the script's first line, never the token.
       expect(JSON.stringify(mdb.repos.events.list())).not.toContain(secret!);
       await as('POST', '/steps/s3', { status: 'done' });

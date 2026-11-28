@@ -355,7 +355,7 @@ describe('provisioning sessions (task 509)', () => {
     expect(issued.status, JSON.stringify(issued.body)).toBe(201);
     const join = issued.body as { node_name: string; image: string; script: string; ca_fingerprint: string | null };
     expect(join).toMatchObject({ node_name: 'gpu-box', image: 'vibemachine:dev' });
-    const secret = /VIBEM_JOIN_TOKEN='([^']+)'/.exec(join.script)?.[1];
+    const secret = /VIBEM_JOIN='([^']+)'/.exec(join.script)?.[1];
     expect(secret).toBeTruthy();
     expect(join.script.split('\n')[0]).not.toContain(secret!);
     expect(join.script).toContain('VIBEM_MASTER_URL="$VIBEM_MASTER"');
@@ -436,7 +436,7 @@ describe('provisioning sessions (task 509)', () => {
     ).toBe(200);
     // A failed command is not part of the recipe.
     const join = (await api('POST', `${path}/join-token`, {}, agent.secret)).body as { script: string };
-    const secret = /VIBEM_JOIN_TOKEN='([^']+)'/.exec(join.script)![1]!;
+    const secret = /VIBEM_JOIN='([^']+)'/.exec(join.script)![1]!;
     await api('POST', `${path}/exec`, { step: 's1', command: { script: join.script } }, agent.secret);
     await api('POST', `${path}/steps/s1`, { status: 'done' }, agent.secret);
     app.nodes!.join({ token: secret, name: 'gpu-box', hello: { proto: 7, vibem_version: '0.4.0', arch: 'amd64' } });

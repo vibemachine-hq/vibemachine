@@ -229,6 +229,26 @@ export class DockerEngine {
     });
   }
 
+  /** The image's platform architecture (`amd64`, `arm64`, …), or null when the daemon does not have it. */
+  async imageArch(name: string): Promise<string | null> {
+    try {
+      const img = await this.json<{ Architecture?: string }>('GET', `/images/${encodeURIComponent(name)}/json`);
+      return img?.Architecture ?? null;
+    } catch (err) {
+      if (err instanceof DockerApiError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
+  /** `docker save` of one image as a tar stream (task 514: the master serves its node image to new machines). */
+  async imageSave(name: string): Promise<Readable> {
+    const res = await this.raw('GET', `/images/get?names=${encodeURIComponent(name)}`, undefined, {}, 0);
+    if ((res.statusCode ?? 500) >= 400) {
+      throw new DockerApiError(res.statusCode ?? 500, `image save: ${(await readAll(res)).trim()}`);
+    }
+    return res;
+  }
+
   private raw(
     method: string,
     path: string,

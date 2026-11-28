@@ -169,6 +169,7 @@ import {
 } from './api/provision.js';
 import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage } from './nodes/provision-agent.js';
+import { dockerNodeImageSource, type NodeImageSource } from './nodes/node-image.js';
 import { ProvisionSessionService } from './nodes/provision-sessions.js';
 import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
@@ -249,6 +250,8 @@ export interface AppDeps {
    * (`polyglot.ts`), serves the CA at `GET /nodes/ca` and puts its fingerprint on join tokens.
    */
   nodeTls?: NodeTls;
+  /** Where `GET /bootstrap/node-image/<arch>` reads the node image (task 514); the local Docker daemon by default. */
+  nodeImageSource?: NodeImageSource;
 }
 
 declare module 'fastify' {
@@ -307,6 +310,7 @@ export async function buildApp({
   transcripts,
   toolRegistry,
   nixpkgsSource,
+  nodeImageSource,
   previewResolver,
   scheduler: schedulerEnabled = false,
   webRoot = null,
@@ -388,7 +392,7 @@ export async function buildApp({
         now,
       })
     : undefined;
-  if (provision) registerBootstrapRoutes(app, provision);
+  const nodeImageName = process.env.VIBEM_NODE_IMAGE?.trim() || 'vibemachine:dev';
   /** Provisioning probes (task 503), `app.probes`: the sessions of tasks 421/424 drive them. */
   let probeService: ProbeService | undefined;
   let provisionSessions: ProvisionSessionService | undefined;
@@ -420,6 +424,15 @@ export async function buildApp({
   const bus =
     events ?? (db ? new EventBus({ repos: db.repos, now, redactor, transaction: db.transaction }) : undefined);
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
+  if (provision) {
+    // The node image for provisioned machines without a registry (task 514).
+    registerBootstrapRoutes(app, provision, {
+      name: nodeImageName,
+      source: nodeImageSource ?? dockerNodeImageSource(),
+      joinTokenLive: (secret) => tokenService?.resolve(secret)?.grant.kind === 'join',
+      ...(bus ? { events: bus } : {}),
+    });
+  }
   const registry = registerMasterBuiltins({ env, vault: secretVault, ...(extensions ? { registry: extensions } : {}) });
   if (git) registry.register('git', git, { replace: true });
   // Git providers (decision 59, task 411): several at once, one default for new projects, each project keeps its own.
@@ -1704,7 +1717,7 @@ export async function buildApp({
                 },
               }
             : {}),
-          nodeImage: process.env.VIBEM_NODE_IMAGE?.trim() || 'vibemachine:dev',
+          nodeImage: nodeImageName,
           // The node recipe (task 511): a runbook of the global controller's project, replaced on re-provisioning.
           ...(runbooksRef && globalController
             ? {

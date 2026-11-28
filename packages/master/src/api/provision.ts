@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { normalArch, type NodeImageSource } from '../nodes/node-image.js';
 import type { ProbeService } from '../nodes/probes.js';
 import type { ProvisionService } from '../nodes/provision.js';
 import type { ProvisionSessionService } from '../nodes/provision-sessions.js';
@@ -36,8 +37,13 @@ export function registerProvisionApi(
  * internal CA the script checks against its fingerprint), `GET /bootstrap/<token>` (the script) and
  * `GET /bootstrap/<token>/probe/<arch>` (the probe build, live token only; task 504 ships the builds).
  */
-export function registerBootstrapRoutes(app: FastifyInstance, provision: ProvisionService): void {
+export function registerBootstrapRoutes(
+  app: FastifyInstance,
+  provision: ProvisionService,
+  nodeImage?: NodeImageRoute,
+): void {
   const noStore = { 'cache-control': 'no-store' };
+  if (nodeImage) registerNodeImageRoute(app, nodeImage, noStore);
   app.get('/bootstrap/ca.pem', async (_request, reply) => {
     const pem = provision.caPem();
     if (!pem) return reply.code(404).headers(noStore).type('text/plain').send('no internal TLS on this master\n');
@@ -66,6 +72,47 @@ export function registerBootstrapRoutes(app: FastifyInstance, provision: Provisi
         .send(`this master has no probe build for ${request.params.arch.slice(0, 20)}\n`);
     }
     return reply.headers(noStore).type('application/gzip').send(createReadStream(file));
+  });
+}
+
+export interface NodeImageRoute {
+  /** The image to serve (`VIBEM_NODE_IMAGE`). */
+  name: string;
+  /** Undefined: this master has no Docker daemon to read it from. */
+  source: NodeImageSource | undefined;
+  /** Whether the bearer is a live node join token (checked, not used up). */
+  joinTokenLive: (secret: string) => boolean;
+  events?: EventBus;
+}
+
+/**
+ * `GET /bootstrap/node-image/<arch>` (task 514): `docker save` of the master's node image for a machine being
+ * provisioned; bearer = its node join token. 401 without a live join token, 404 when the image or its architecture is
+ * not on this master (the script falls back to `docker pull`).
+ */
+function registerNodeImageRoute(app: FastifyInstance, route: NodeImageRoute, noStore: Record<string, string>): void {
+  app.get<{ Params: { arch: string } }>('/bootstrap/node-image/:arch', async (request, reply) => {
+    const text = (code: number, msg: string) => reply.code(code).headers(noStore).type('text/plain').send(`${msg}\n`);
+    const secret = bearerOf(request.headers.authorization);
+    if (!secret || !route.joinTokenLive(secret)) return text(401, 'a live node join token is required');
+    const want = normalArch(request.params.arch.slice(0, 20));
+    if (!route.source) return text(404, 'this master has no Docker daemon to serve the node image from');
+    const have = await route.source.arch(route.name).catch(() => null);
+    if (!have) return text(404, `this master does not have the image ${route.name}`);
+    if (normalArch(have) !== want) {
+      return text(404, `this master has ${route.name} for ${normalArch(have)} only, not ${want}: use a registry`);
+    }
+    const stream = await route.source.save(route.name);
+    route.events?.publish({
+      type: 'node.image_served',
+      actor: 'system',
+      summary: `node image ${route.name} (${want}) sent to a machine being provisioned`,
+      data: { image: route.name, arch: want },
+    });
+    return reply
+      .headers({ ...noStore, 'content-disposition': `attachment; filename="vibem-node-${want}.tar"` })
+      .type('application/x-tar')
+      .send(stream);
   });
 }
 

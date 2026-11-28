@@ -2013,8 +2013,9 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   (gate `confirm`) in the global inbox — answering *approve* approves the plan without its dangerous steps (those are
   approved one by one on the session or with `--step`), *reject* sends the note back; a revision replaces the item.
   The node joins through `POST /provisions/:id/join-token`: a single-use join token (redacted) inside a script that
-  starts the node container from `VIBEM_NODE_IMAGE` (default `vibemachine:dev`; the image must be present or pullable
-  on the machine) with the master URL from the probe's `probe.env`; the node joining with that name links the session.
+  starts the node container from `VIBEM_NODE_IMAGE` (default `vibemachine:dev`; when the machine lacks it the script
+  loads it from the master — `GET /bootstrap/node-image/<arch>`, `docker save` from the master's Docker daemon over the
+  pinned TLS, bearer = the join token, not used up; only the daemon's own architecture — else `docker pull`; task 514) with the master URL from the probe's `probe.env`; the node joining with that name links the session.
   *UI (task 512):* Nodes lists the machines being added (probe online/offline, hardware line, newest session with its
   progress, Start provisioning); `/nodes/provisions/:id` shows the plan (why/changes/rollback, danger badges, step
   states), Approve plan… (dangerous steps opt-in, each on its own — later per step), Reject with a note…, Cancel, the
