@@ -454,13 +454,15 @@ WebSocket URLs on the master), e.g. Playwright `chromium.connectOverCDP('<master
 | DELETE | /browsers/:id | O | `vibem browser close <id>` |
 
 ## Terminals (SPEC §14.1, task 480)
-PTY sessions on nodes (node protocol 21), owner only. `Terminal {id, kind (workspace|run|container), run_id, project_id,
-container, branch, node_id, node_name, cols, rows, idle_minutes, started_at, last_used_at, clients, writable,
+PTY sessions on nodes (node protocol 21), owner only. `Terminal {id, kind (workspace|run|container|node), run_id,
+project_id, container, branch, root, node_id, node_name, cols, rows, idle_minutes, started_at, last_used_at, clients, writable,
 attach_path}`. A `workspace` terminal (task 481) is a shell in a fresh checkout of the project's repos on its own branch
 `vibem/term-<id>`, in a memory-capped run-image container on a node (the master issues read + push tokens named after the
 terminal; the node fetches them with `secrets.request`); when it ends (closed, shell exited, idle) the node pushes the
 branch of every repo that got commits — uncommitted changes are lost, nothing is merged — and the master revokes the
-tokens (`terminal.closed` names the pushed branches). A `run`
+tokens (`terminal.closed` names the pushed branches). A `node` terminal (task 482) is a shell on the node host as the
+node's own user (`root` when the node runs as root), started in its home directory; a node disables it with
+`VIBEM_HOST_TERMINAL=0` (403). A `run`
 terminal is a shell in the run's container; it accepts input only while the run is taken over (§6.6, checked per
 keystroke frame, so a release makes it read-only at once). A `container` terminal is a shell in a container VibeMachine
 manages on the node (unmanaged ones only with the node label `vibem.allow-unmanaged-control=true`). A terminal ends when
@@ -474,7 +476,7 @@ attach at once; a dropped connection re-attaches with the screen intact.
 |---|---|---|---|
 | GET | /terminals + list conventions (filters `node_id, run_id, project_id, kind`) → `Terminal` from the connected nodes | O | `vibem terminal ls` |
 | GET | /terminals/:id | O | — |
-| POST | /terminals `{kind, project? (kind workspace), memory_mb? (workspace, 128–16384, default 1024), run? (kind run), container? + node? (kind container; workspace: optional node, default the first ready one), user?, cols? (80), rows? (24), idle_minutes? (1–1440, default 60)}` → `Terminal`; 409 `run_not_active` / `container_not_running` / `node_unavailable` / `node_unsupported` (protocol < 21, host-runtime runs until task 482); 403 unmanaged container | O | `vibem terminal open [-p project] [--memory-mb n] \| --run <id> \| --container <name> --node <node> [--user u] [--idle-minutes n]` |
+| POST | /terminals `{kind, project? (kind workspace), memory_mb? (workspace, 128–16384, default 1024), run? (kind run), container? + node? (kind container; workspace: optional node, default the first ready one), user?, cols? (80), rows? (24), idle_minutes? (1–1440, default 60)}` → `Terminal`; 409 `run_not_active` / `container_not_running` / `node_unavailable` / `node_unsupported` (protocol < 21, no util-linux `script` on the node); 403 unmanaged container, node shell disabled | O | `vibem terminal open [-p project] [--memory-mb n] \| --run <id> \| --container <name> --node <node> [--user u] \| --node <node> [--idle-minutes n]` |
 | DELETE | /terminals/:id (hangs the shell up) | O | `vibem terminal close <id>` |
 
 ## Environments (SPEC §17.12, task 160)

@@ -103,6 +103,9 @@ export class TerminalService {
 
   async open(req: TerminalOpenRequest, actor: string): Promise<Terminal> {
     if (req.kind === 'workspace') return this.openWorkspace(req, actor);
+    if (req.kind === 'node' && req.user) {
+      throw HttpError.badRequest('a node shell runs as the node user; `user` is not accepted');
+    }
     let node: Node;
     let runId: string | null = null;
     if (req.kind === 'run') {
@@ -111,11 +114,6 @@ export class TerminalService {
       if (!ACTIVE.has(run.status) || !run.node_id) {
         throw HttpError.conflict('the run has no live environment (it is not running on a node)', {
           reason: 'run_not_active',
-        });
-      }
-      if (run.runtime === 'host') {
-        throw HttpError.conflict('terminals into host-runtime runs come with the host terminals (task 482)', {
-          reason: 'node_unsupported',
         });
       }
       node = this.node(run.node_id);
@@ -133,6 +131,7 @@ export class TerminalService {
       kind: req.kind,
       run_id: runId,
       container: req.kind === 'container' ? req.container! : null,
+      // A node shell (kind `node`, task 482) runs as the node's own user: no other user is accepted.
       user: req.user ?? null,
       cols: req.cols ?? 80,
       rows: req.rows ?? 24,
@@ -154,7 +153,9 @@ export class TerminalService {
       summary:
         res.kind === 'workspace'
           ? `workspace terminal on ${res.branch ?? 'its branch'} on ${node.name}`
-          : `terminal in ${res.container} on ${node.name}`,
+          : res.kind === 'node'
+            ? `node shell on ${node.name}${res.root ? ' (root)' : ''}`
+            : `terminal in ${res.container} on ${node.name}`,
       data: {
         terminal_id: res.id,
         kind: res.kind,

@@ -27,7 +27,7 @@ export const terminalCommands: Command[] = [
   {
     path: ['terminal', 'open'],
     summary:
-      "open a terminal: a fresh checkout of the project on its own branch (default), a run's container (--run) or a managed container (--container --node)",
+      "open a terminal: a fresh checkout of the project on its own branch (default), a run (--run), a managed container (--container --node) or the node's own shell (--node)",
     write: true,
     options: {
       project: {
@@ -52,7 +52,8 @@ export const terminalCommands: Command[] = [
       const node = ctx.str('node');
       const user = ctx.str('user');
       if (run && container) throw new Error('give either --run or --container (with --node), not both');
-      const kind = run ? 'run' : container ? 'container' : 'workspace';
+      // --node alone: the node's own shell (audited; the node may disable it).
+      const kind = run ? 'run' : container ? 'container' : node ? 'node' : 'workspace';
       const t = await ctx.call('openTerminal', {
         body: {
           kind,

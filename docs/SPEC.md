@@ -1072,7 +1072,13 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   Workspace terminals (task 481): a fresh checkout on `vibem/term-<id>` in a run-image container (`vibem.kind=terminal`,
   1024 MB default, reaped when the node process restarts); commits are pushed to that branch when the terminal ends
   (no merge — the owner merges or opens a PR), uncommitted changes are lost. No vault secrets in the container (the
-  owner's shell; the node pushes with its own token). UI: Workbench › Terminal (task 483). Host terminals: task 482.
+  owner's shell; the node pushes with its own token). UI: Workbench › Terminal (task 483).
+  Host terminals (task 482): the node shell and terminals into host-runtime runs get their PTY from util-linux
+  `script` over pipes (no native module); resize sets the slave's size with `stty -F` (the kernel signals SIGWINCH),
+  close hangs up the shell's session. A host run's terminal runs as the run's user (`setpriv`, root node) in its
+  workspace. The node shell is on by default and is switched off on the node itself (`VIBEM_HOST_TERMINAL=0`) — a
+  master-side switch would not protect a node from a compromised master. Workspace terminals on host-runtime nodes
+  are not offered yet.
 
 ## 15. Operations
 - **Master storage**: data dir `VIBEM_DATA_DIR` (default `.data`, `/data` in the image); SQLite database

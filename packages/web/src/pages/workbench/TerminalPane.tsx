@@ -7,7 +7,7 @@
  * get the extra key row (Esc, Tab, Ctrl toggle, Alt, arrows, PgUp/PgDn, Paste). xterm.js loads only on this tab.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Project, ProjectContainers, Run, Terminal } from '@vibem/shared';
+import type { Node, Project, ProjectContainers, Run, Terminal } from '@vibem/shared';
 import { Plus, RotateCw, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
@@ -38,7 +38,10 @@ function useTerminals(project: Project) {
   return useQuery({
     queryKey: terminalsKey(project.id),
     queryFn: async () =>
-      (await api.ops.listTerminals({ query: { filter: { project_id: project.id }, limit: 50 } })).items as Terminal[],
+      // The project's terminals and the node shells (they belong to no project).
+      ((await api.ops.listTerminals({ query: { limit: 100 } })).items as Terminal[]).filter(
+        (t) => t.project_id === project.id || t.kind === 'node',
+      ),
     refetchInterval: 15_000,
     retry: false,
   });
@@ -79,6 +82,7 @@ export function TerminalPane({ project }: { project: Project }) {
                     aria-hidden="true"
                     className={`size-1.5 rounded-full ${t.writable ? 'bg-green' : 'bg-yellow'}`}
                   />
+                  {t.root ? <Pill tone="red">root</Pill> : null}
                   <span className="max-w-[260px] truncate">{tabLabel(t)}</span>
                 </button>
                 <button
@@ -117,6 +121,7 @@ export function TerminalPane({ project }: { project: Project }) {
 type Target =
   | { kind: 'workspace'; project: string }
   | { kind: 'run'; run: string }
+  | { kind: 'node'; node: string }
   | { kind: 'container'; container: string; node: string };
 
 function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Terminal) => void }) {
@@ -134,6 +139,12 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
       return [...idle!, ...running!].filter((r) => r.node_id && r.runtime !== 'host');
     },
     refetchInterval: 30_000,
+  });
+  const nodes = useQuery({
+    queryKey: ['nodes', 'terminal-targets'],
+    queryFn: async () =>
+      ((await api.ops.listNodes({ query: { limit: 100 } })).items as Node[]).filter((n) => n.status === 'ready'),
+    staleTime: 30_000,
   });
   const containers = useQuery({
     queryKey: ['projects', project.id, 'terminal-containers'],
@@ -165,8 +176,15 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
         target: { kind: 'container', container: c.name, node: c.node_id },
       });
     }
+    for (const n of nodes.data ?? []) {
+      out.push({
+        value: `node:${n.id}`,
+        label: `Node shell · ${n.name} (audited)`,
+        target: { kind: 'node', node: n.id },
+      });
+    }
     return out;
-  }, [runs.data, containers.data, project.id]);
+  }, [runs.data, containers.data, nodes.data, project.id]);
   const wanted = params.get('run')
     ? `run:${params.get('run')!.toUpperCase()}`
     : params.get('container') && params.get('node')
@@ -202,8 +220,8 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
       </label>
       <p className="text-[12px] text-tx3">
         A workspace terminal works on its own branch in the project&apos;s run image; its commits are pushed when it
-        ends (uncommitted changes are lost). Run terminals are read-only until you take the run over. Opening and
-        closing is recorded in Activity.
+        ends (uncommitted changes are lost). Run terminals are read-only until you take the run over. A node shell runs
+        on the node host. Opening and closing is recorded in Activity.
       </p>
       {open.error ? <Note tone="red">{errorMessage(open.error)}</Note> : null}
       <Button

@@ -182,6 +182,8 @@ interface ActiveRun {
   handle?: RuntimeHandle;
   /** Runs in the host runtime (task 467): no manual control (pause, live limits, kill) yet. */
   host?: boolean;
+  /** A started host run's user and workspace (terminals into it, task 482). */
+  hostShell?: { user: string; cwd: string };
   stopReason?: string;
   /** Takeover (task 81): the stop keeps the session — the exit is `idle`, the session dir stays. */
   keepSession?: boolean;
@@ -513,6 +515,11 @@ export class RunExecutor {
   }
 
   /** Accepts a run (validation only); the session runs in the background. */
+  /** User and workspace of a live host-runtime run here (terminals, task 482), else null. */
+  hostShellOf(runId: string): { user: string; cwd: string } | null {
+    return this.active.get(runId)?.hostShell ?? null;
+  }
+
   /** Runtimes this node offers runs (heartbeat `runtimes`, task 467). */
   runtimes(): ('docker' | 'host')[] {
     return this.opts.hostRuntime ? ['docker', 'host'] : ['docker'];
@@ -956,6 +963,12 @@ export class RunExecutor {
         ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
       });
       const handle = entry.handle;
+      if (entry.host) {
+        entry.hostShell = {
+          user: !run.as_root && this.opts.hostRunUser ? this.opts.hostRunUser : run.as_root ? '0:0' : ws.user,
+          cwd: ws.dir,
+        };
+      }
       channel.reportRun({
         type: 'run.status',
         run_id: run.id,

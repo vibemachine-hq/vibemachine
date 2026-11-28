@@ -7,6 +7,7 @@ import type { Terminal } from '@vibem/shared';
 /** Label of a terminal tab: what it runs in, plus `read-only` for a run that is not taken over. */
 export function tabLabel(t: Pick<Terminal, 'kind' | 'run_id' | 'container' | 'node_name' | 'writable'>): string {
   if (t.kind === 'workspace') return `workspace · ${t.node_name}`;
+  if (t.kind === 'node') return `node · ${t.node_name}`;
   if (t.kind === 'run' && t.run_id) {
     return `run ${t.run_id.slice(-6).toLowerCase()} · ${t.node_name}${t.writable ? '' : ' · read-only'}`;
   }

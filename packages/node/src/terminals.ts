@@ -4,11 +4,12 @@
  * {@link TERMINAL_SCROLLBACK_BYTES} of output; clients (tunnel streams from the master) attach and detach at will and
  * get the scrollback first, so a page reload or a dropped connection loses nothing. A terminal ends when its shell
  * exits, when it is closed, or after `idle_minutes` without any attached client.
+ * Host terminals (task 482) — the node's own shell, and shells in host-runtime runs — get their PTY from
+ * {@link startHostPty} instead (no Docker).
  *
  * Flow control: output goes to every attached client; when one has more than its window unacknowledged, the exec
  * stream is paused (the shell blocks like on a slow real terminal) until that client catches up.
  */
-import type { Duplex } from 'node:stream';
 import {
   TERMINAL_SCROLLBACK_BYTES,
   VIBEM_LABELS,
@@ -17,6 +18,7 @@ import {
 } from '@vibem/shared';
 import { DockerApiError, type DockerEngine } from './docker/engine.js';
 import { runContainerName } from './docker/runtime.js';
+import type { Pty } from './host-pty.js';
 import type { WorkspaceShell, WorkspaceShellEnd, WorkspaceShellSpec } from './runs.js';
 
 export type TerminalSpec = NodeTerminalOpenMessage['terminal'];
@@ -58,6 +60,17 @@ export interface TerminalManagerOptions {
   scrollbackBytes?: number;
   /** Checkout + container of a workspace terminal (task 481); without it kind `workspace` is `unsupported`. */
   shells?: (spec: WorkspaceShellSpec) => Promise<WorkspaceShell>;
+  /**
+   * Host terminals (task 482): a PTY on the node host. Without it kind `node` and host-run terminals are
+   * `unsupported`.
+   */
+  host?: {
+    start(spec: { cols: number; rows: number; cwd: string; env: Record<string, string>; user?: string }): Promise<Pty>;
+    /** The node's own shell: off when the node disabled it (`VIBEM_HOST_TERMINAL=0`). */
+    nodeShell: { enabled: boolean; cwd: string; root: boolean };
+    /** A live host-runtime run on this node: its user and workspace, else null. */
+    run(runId: string): { user: string; cwd: string } | null;
+  };
   log?: (msg: string) => void;
 }
 
@@ -68,10 +81,7 @@ interface Client {
 
 interface Session {
   info: Omit<NodeTerminal, 'clients' | 'last_used_at'>;
-  containerId: string;
-  user: string | undefined;
-  execId: string;
-  socket: Duplex;
+  pty: Pty;
   scrollback: Buffer[];
   scrollbackSize: number;
   clients: Set<Client>;
@@ -89,6 +99,13 @@ const shellCommand = (id: string) => [
   '/bin/sh',
   '-c',
   `echo $$ > ${pidFile(id)} 2>/dev/null; command -v bash >/dev/null 2>&1 && exec bash -l; exec sh -l`,
+];
+/** Shell environment of every terminal; PROMPT_DIRTRIM keeps bash prompts short in deep session paths. */
+const SHELL_ENV: [string, string][] = [
+  ['TERM', 'xterm-256color'],
+  ['COLORTERM', 'truecolor'],
+  ['LANG', 'C.UTF-8'],
+  ['PROMPT_DIRTRIM', '2'],
 ];
 const pidFile = (id: string) => `/tmp/.vibem-term-${id.toLowerCase()}.pid`;
 
@@ -119,6 +136,9 @@ export class TerminalManager {
   async open(spec: TerminalSpec): Promise<NodeTerminal> {
     const existing = this.sessions.get(spec.id);
     if (existing) return this.view(existing);
+    if (spec.kind === 'node' || (spec.kind === 'run' && spec.run_id && this.opts.host?.run(spec.run_id))) {
+      return this.openHost(spec);
+    }
     if (spec.kind !== 'workspace') return this.openIn(spec, undefined);
     if (!spec.workspace) throw new TerminalError('bad_request', 'a workspace terminal needs its workspace');
     if (!this.opts.shells) throw new TerminalError('unsupported', 'this node has no workspace terminals');
@@ -174,32 +194,99 @@ export class TerminalManager {
     const { execId, socket } = await this.opts.engine
       .execTty(inspect.Id, shellCommand(spec.id), {
         ...(user ? { user } : {}),
-        // PROMPT_DIRTRIM keeps bash prompts short in deep session paths.
-        env: ['TERM=xterm-256color', 'COLORTERM=truecolor', 'LANG=C.UTF-8', 'PROMPT_DIRTRIM=2'],
+        env: SHELL_ENV.map(([k, v]) => `${k}=${v}`),
         cols: spec.cols,
         rows: spec.rows,
       })
       .catch((err: Error) => {
         throw new TerminalError('failed', err.message);
       });
+    const engine = this.opts.engine;
+    const file = pidFile(spec.id);
+    const pty: Pty = {
+      socket,
+      resize: (cols, rows) => engine.resizeExec(execId, cols, rows),
+      // SIGHUP to the shell's process group (best effort), then the exec connection is dropped.
+      hangUp: async () => {
+        await engine
+          .exec(
+            inspect.Id,
+            [
+              'sh',
+              '-c',
+              `p=$(cat ${file} 2>/dev/null) && { kill -HUP -"$p" 2>/dev/null || kill -HUP "$p"; }; rm -f ${file}`,
+            ],
+            user ? { user } : {},
+          )
+          .catch(() => undefined);
+        socket.destroy();
+      },
+    };
+    return this.track(
+      spec,
+      pty,
+      {
+        run_id: runId,
+        project_id: projectLabel && ULID.test(projectLabel) ? projectLabel : null,
+        container: (inspect.Name ?? target).replace(/^\//, ''),
+        root: user === '0' || user === 'root' || (user ?? '').startsWith('0:'),
+      },
+      shell,
+    );
+  }
+
+  /** The node's own shell (kind `node`) or a shell as a host-runtime run's user in its workspace. */
+  private async openHost(spec: TerminalSpec): Promise<NodeTerminal> {
+    const host = this.opts.host;
+    if (!host) throw new TerminalError('unsupported', 'this node has no host terminals (util-linux script missing)');
+    const run = spec.kind === 'run' && spec.run_id ? host.run(spec.run_id) : null;
+    if (spec.kind === 'node' && !host.nodeShell.enabled) {
+      throw new TerminalError('forbidden', 'the node shell is disabled on this node (VIBEM_HOST_TERMINAL=0)');
+    }
+    const env: Record<string, string> = {
+      PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+      ...(process.env.HOME && !run ? { HOME: process.env.HOME } : {}),
+      ...Object.fromEntries(SHELL_ENV),
+    };
+    const pty = await host
+      .start({
+        cols: spec.cols,
+        rows: spec.rows,
+        cwd: run ? run.cwd : host.nodeShell.cwd,
+        env,
+        ...(run ? { user: run.user } : {}),
+      })
+      .catch((err: Error) => {
+        throw new TerminalError('failed', err.message);
+      });
+    return this.track(spec, pty, {
+      run_id: run ? spec.run_id : null,
+      project_id: null,
+      container: run ? `host run ${spec.run_id!.slice(-6).toLowerCase()}` : 'host',
+      root: run ? run.user.startsWith('0:') : host.nodeShell.root,
+    });
+  }
+
+  private track(
+    spec: TerminalSpec,
+    pty: Pty,
+    where: Pick<NodeTerminal, 'run_id' | 'project_id' | 'container'> & { root: boolean },
+    shell?: WorkspaceShell,
+  ): NodeTerminal {
     const now = this.now;
+    const socket = pty.socket;
     const session: Session = {
       info: {
         id: spec.id,
         kind: spec.kind,
-        run_id: runId,
-        project_id: projectLabel && ULID.test(projectLabel) ? projectLabel : null,
-        container: (inspect.Name ?? target).replace(/^\//, ''),
+        ...where,
         cols: spec.cols,
         rows: spec.rows,
         idle_minutes: spec.idle_minutes,
         started_at: new Date(now).toISOString(),
         branch: spec.workspace?.branch ?? null,
       },
-      containerId: inspect.Id,
-      user,
-      execId,
-      socket,
+      pty,
       scrollback: [],
       scrollbackSize: 0,
       clients: new Set(),
@@ -229,13 +316,13 @@ export class TerminalManager {
     for (const chunk of s.scrollback) this.send(s, client, chunk);
     return {
       input: (data) => {
-        if (!s.ended && s.clients.has(client) && data.length > 0) s.socket.write(data);
+        if (!s.ended && s.clients.has(client) && data.length > 0) s.pty.socket.write(data);
       },
       resize: (cols, rows) => {
         if (s.ended || !s.clients.has(client)) return;
         s.info.cols = cols;
         s.info.rows = rows;
-        void this.opts.engine.resizeExec(s.execId, cols, rows).catch(() => undefined);
+        void s.pty.resize(cols, rows).catch(() => undefined);
       },
       ack: (bytes) => {
         client.inflight = Math.max(0, client.inflight - bytes);
@@ -276,22 +363,10 @@ export class TerminalManager {
     for (const id of [...this.sessions.keys()]) await this.close(id);
   }
 
-  /** Sends SIGHUP to the shell's process group (best effort), then drops the exec connection. */
   private async hangUp(s: Session): Promise<void> {
     if (s.ended) return;
-    const file = pidFile(s.info.id);
-    await this.opts.engine
-      .exec(
-        s.containerId,
-        [
-          'sh',
-          '-c',
-          `p=$(cat ${file} 2>/dev/null) && { kill -HUP -"$p" 2>/dev/null || kill -HUP "$p"; }; rm -f ${file}`,
-        ],
-        s.user ? { user: s.user } : {},
-      )
-      .catch(() => undefined);
-    s.socket.destroy();
+    await s.pty.hangUp().catch(() => undefined);
+    s.pty.socket.destroy();
   }
 
   private output(s: Session, chunk: Buffer): void {
@@ -317,7 +392,7 @@ export class TerminalManager {
     client.sink.data(chunk);
     if (!s.paused && client.inflight >= (this.opts.window ?? 256 * 1024)) {
       s.paused = true;
-      s.socket.pause();
+      s.pty.socket.pause();
     }
   }
 
@@ -326,14 +401,14 @@ export class TerminalManager {
     const window = this.opts.window ?? 256 * 1024;
     for (const c of s.clients) if (c.inflight >= window) return;
     s.paused = false;
-    s.socket.resume();
+    s.pty.socket.resume();
   }
 
   private ended(s: Session): void {
     if (s.ended) return;
     s.ended = true;
     if (this.sessions.get(s.info.id) === s) this.sessions.delete(s.info.id);
-    s.socket.destroy();
+    s.pty.socket.destroy();
     for (const c of s.clients) c.sink.end();
     s.clients.clear();
     // The shell exited on its own (or was closed): push the branch, stop the container, remove the checkout.

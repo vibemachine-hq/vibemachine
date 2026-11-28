@@ -6,6 +6,8 @@
  */
 import { join } from 'node:path';
 import { BrowserManager } from './browsers.js';
+import { homedir } from 'node:os';
+import { startHostPty } from './host-pty.js';
 import { TerminalManager } from './terminals.js';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
 import type { NodeGitMergeMessage, NodeInventory, Runtime } from '@vibem/shared';
@@ -331,7 +333,21 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     runMonitor: (runId) => monitor.snapshot(runId),
     browsers,
     terminals:
-      input.terminals ?? new TerminalManager({ engine: engine(30_000), shells: (spec) => runs.workspaceShell(spec) }),
+      input.terminals ??
+      new TerminalManager({
+        engine: engine(30_000),
+        shells: (spec) => runs.workspaceShell(spec),
+        // Host terminals (task 482): the node's own shell (off with VIBEM_HOST_TERMINAL=0) and host-runtime runs.
+        host: {
+          start: startHostPty,
+          nodeShell: {
+            enabled: input.env.VIBEM_HOST_TERMINAL?.trim() !== '0',
+            cwd: homedir(),
+            root: process.getuid?.() === 0,
+          },
+          run: (runId) => runs.hostShellOf(runId),
+        },
+      }),
     files: (request) => fileBrowser.handle(request),
     // Node-side merges of generic remotes (task 333), in the same mirrors the runs use.
     gitMerge: (msg: NodeGitMergeMessage) =>

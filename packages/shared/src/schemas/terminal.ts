@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { Timestamp, Ulid } from './common.js';
 import { named } from './registry.js';
 
-export const TERMINAL_KINDS = ['run', 'container', 'workspace'] as const;
+export const TERMINAL_KINDS = ['run', 'container', 'workspace', 'node'] as const;
 export const TerminalKind = z.enum(TERMINAL_KINDS);
 export type TerminalKind = z.infer<typeof TerminalKind>;
 
@@ -40,6 +40,8 @@ export const NodeTerminal = named(
      * pushed when the terminal ends.
      */
     branch: z.string().nullable().optional(),
+    /** The shell runs as root (a node shell of a root node, a root container user; DESIGN `root` pill). */
+    root: z.boolean().optional(),
     cols: Cols,
     rows: Rows,
     idle_minutes: z.int(),
@@ -103,8 +105,13 @@ export const TerminalOpenRequest = named(
           ? r.run !== undefined
           : r.kind === 'workspace'
             ? r.project !== undefined
-            : r.container !== undefined && r.node !== undefined,
-      { message: 'kind run needs `run`; kind container needs `container` and `node`; kind workspace needs `project`' },
+            : r.kind === 'node'
+              ? r.node !== undefined
+              : r.container !== undefined && r.node !== undefined,
+      {
+        message:
+          'kind run needs `run`; kind container needs `container` and `node`; kind workspace needs `project`; kind node needs `node`',
+      },
     ),
 );
 export type TerminalOpenRequest = z.infer<typeof TerminalOpenRequest>;
