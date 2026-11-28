@@ -604,6 +604,15 @@ describe('NodeRunDispatcher git (task 269)', () => {
     await d.revokeScriptGit(project.slug, 'vibem-script-x');
     expect(account.tokens.has('vibem-script-x')).toBe(false);
     expect(account.tokens.has('vibem-runs-push')).toBe(true);
+    // A workspace terminal (task 481) gets a read and a push token named after it; both go when it ends.
+    const term = (await d.terminalGitEnv(project.id, project.slug, repos, 'vibem-term-x'))!;
+    expect(term).toMatchObject({ VIBEM_GIT_TOKEN: expect.any(String), VIBEM_GIT_PUSH_TOKEN: expect.any(String) });
+    expect(account.scopes?.get('vibem-term-x')).toBe('read');
+    expect(account.scopes?.get('vibem-term-x-push')).toBe('write');
+    await d.revokeTerminalGit(project.slug, 'vibem-term-x');
+    expect(account.tokens.has('vibem-term-x')).toBe(false);
+    expect(account.tokens.has('vibem-term-x-push')).toBe(false);
+    expect(account.tokens.has('vibem-runs-push')).toBe(true);
   });
 });
 

@@ -3,6 +3,9 @@
  * `terminal.list`); the master routes opens, closes and attaches, decides whether input is accepted, and audits.
  * A run's terminal accepts input only while the run is taken over (§6.6) — checked for every input frame, so a
  * release turns an attached terminal read-only at once. Plain container terminals are writable.
+ * A workspace terminal (task 481) gets a fresh checkout on its own branch `vibem/term-<id>` in a run-image container on
+ * a node: the master issues read + push tokens named after the terminal (fetched by the node with `secrets.request`),
+ * the node pushes the branch where it got commits when the terminal ends, and the master revokes the tokens then.
  */
 import {
   API_PREFIX,
@@ -19,13 +22,42 @@ import { ALLOW_UNMANAGED_LABEL } from '../nodes/docker-actions.js';
 import type { NodeService } from '../nodes/index.js';
 import { TERMINAL_PROTOCOL } from '../nodes/service.js';
 import type { TunnelTerminal, TunnelTerminalHandlers } from '../nodes/tunnel.js';
+import { runStartRepo } from '../runs/dispatch.js';
+
+/** Git tokens of workspace terminals (the run dispatcher in app.ts). */
+export interface TerminalGit {
+  issue(
+    projectId: string,
+    slug: string,
+    repos: ReturnType<typeof runStartRepo>[],
+    tokenName: string,
+  ): Promise<Record<string, string> | null>;
+  revoke(slug: string, tokenName: string): Promise<void>;
+}
 
 export interface TerminalServiceDeps {
-  repos: Pick<Repositories, 'nodes' | 'runs'>;
+  repos: Pick<Repositories, 'nodes' | 'runs' | 'projects' | 'repos'>;
   nodes: Pick<NodeService, 'terminal' | 'connectedNodes' | 'protocolOf' | 'tunnel'>;
   events?: Pick<EventBus, 'publish'>;
+  git?: TerminalGit;
   newId: () => string;
+  log?: (msg: string, data?: Record<string, unknown>) => void;
 }
+
+/** Default memory cap of a workspace terminal's container. */
+export const WORKSPACE_TERMINAL_MEMORY_MB = 1024;
+
+interface WorkspaceSession {
+  id: string;
+  project_id: string;
+  node_id: string;
+  slug: string;
+  tokenName: string;
+  /** Git env for the node's `secrets.request`; dropped once the terminal is open. */
+  env: Record<string, string> | null;
+}
+
+const terminalToken = (id: string) => `vibem-term-${id.toLowerCase()}`;
 
 export const attachPath = (id: string) => `${API_PREFIX}/terminals/${id}/attach`;
 
@@ -33,6 +65,7 @@ const ACTIVE = new Set(['queued', 'starting', 'running', 'idle']);
 
 export class TerminalService {
   private readonly where = new Map<string, string>();
+  private readonly workspaces = new Map<string, WorkspaceSession>();
 
   constructor(private readonly deps: TerminalServiceDeps) {}
 
@@ -57,7 +90,19 @@ export class TerminalService {
     return node;
   }
 
+  /** A workspace terminal the node may fetch the session env for (`secrets.request`), or null. */
+  sessionTarget(id: string): { id: string; project_id: string; node_id: string } | null {
+    const s = this.workspaces.get(id);
+    return s?.env ? { id: s.id, project_id: s.project_id, node_id: s.node_id } : null;
+  }
+
+  /** Git credentials of a workspace terminal that is being prepared. */
+  sessionEnv(id: string): Record<string, string> {
+    return { ...this.workspaces.get(id)?.env };
+  }
+
   async open(req: TerminalOpenRequest, actor: string): Promise<Terminal> {
+    if (req.kind === 'workspace') return this.openWorkspace(req, actor);
     let node: Node;
     let runId: string | null = null;
     if (req.kind === 'run') {
@@ -95,6 +140,10 @@ export class TerminalService {
       ...(req.kind === 'container' && node.labels[ALLOW_UNMANAGED_LABEL] === 'true' ? { allow_unmanaged: true } : {}),
     };
     const res = (await this.deps.nodes.terminal(node.id, { type: 'terminal.open', terminal })) as NodeTerminal;
+    return this.opened(node, res, actor, req.user ?? null);
+  }
+
+  private opened(node: Node, res: NodeTerminal, actor: string, user: string | null): Terminal {
     this.where.set(res.id, node.id);
     this.deps.events?.publish({
       type: 'terminal.opened',
@@ -102,10 +151,104 @@ export class TerminalService {
       ...(res.project_id ? { project_id: res.project_id } : {}),
       ...(res.run_id ? { run_id: res.run_id } : {}),
       node_id: node.id,
-      summary: `terminal in ${res.container} on ${node.name}`,
-      data: { terminal_id: res.id, kind: res.kind, container: res.container, user: req.user ?? null },
+      summary:
+        res.kind === 'workspace'
+          ? `workspace terminal on ${res.branch ?? 'its branch'} on ${node.name}`
+          : `terminal in ${res.container} on ${node.name}`,
+      data: {
+        terminal_id: res.id,
+        kind: res.kind,
+        container: res.container,
+        user,
+        ...(res.branch ? { branch: res.branch } : {}),
+      },
     });
     return this.view(node, res);
+  }
+
+  private async openWorkspace(req: TerminalOpenRequest, actor: string): Promise<Terminal> {
+    const project = this.deps.repos.projects.resolve(req.project!);
+    if (!project) throw HttpError.notFound('project not found');
+    let node: Node;
+    if (req.node) {
+      node = this.node(req.node);
+      if ((this.deps.nodes.protocolOf(node.id) ?? 0) < TERMINAL_PROTOCOL) {
+        throw HttpError.conflict(`node ${node.name} does not support terminals (protocol ${TERMINAL_PROTOCOL})`, {
+          reason: 'node_unsupported',
+        });
+      }
+    } else {
+      const ready = this.capable()
+        .filter((n) => n.status === 'ready')
+        .sort((a, b) => a.name.localeCompare(b.name));
+      if (!ready[0]) {
+        throw HttpError.conflict(`no ready node supports terminals (protocol ${TERMINAL_PROTOCOL})`, {
+          reason: 'node_unavailable',
+        });
+      }
+      node = ready[0];
+    }
+    const repos = this.deps.repos.repos.list(project.id).map(runStartRepo);
+    const id = this.deps.newId();
+    const tokenName = terminalToken(id);
+    let env: Record<string, string> = {};
+    try {
+      env = (await this.deps.git?.issue(project.id, project.slug, repos, tokenName)) ?? {};
+    } catch (err) {
+      // Best effort like runs: public repos still clone; a private one fails visibly on the node.
+      this.deps.log?.('terminal git credentials could not be issued', {
+        terminal_id: id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    const session: WorkspaceSession = {
+      id,
+      project_id: project.id,
+      node_id: node.id,
+      slug: project.slug,
+      tokenName,
+      env,
+    };
+    this.workspaces.set(id, session);
+    const terminal = {
+      id,
+      kind: 'workspace' as const,
+      run_id: null,
+      container: null,
+      user: req.user ?? null,
+      cols: req.cols ?? 80,
+      rows: req.rows ?? 24,
+      idle_minutes: req.idle_minutes ?? TERMINAL_IDLE_MINUTES,
+      workspace: {
+        project_id: project.id,
+        project_slug: project.slug,
+        branch: `vibem/term-${id.toLowerCase()}`,
+        repos,
+        memory_mb: req.memory_mb ?? WORKSPACE_TERMINAL_MEMORY_MB,
+      },
+    };
+    let res: NodeTerminal;
+    try {
+      res = (await this.deps.nodes.terminal(node.id, { type: 'terminal.open', terminal })) as NodeTerminal;
+    } catch (err) {
+      this.endWorkspace(id);
+      throw err;
+    }
+    session.env = null;
+    return this.opened(node, res, actor, req.user ?? null);
+  }
+
+  /** A workspace terminal ended: forget it and revoke its git tokens (best effort). */
+  private endWorkspace(id: string): void {
+    const s = this.workspaces.get(id);
+    if (!s) return;
+    this.workspaces.delete(id);
+    void this.deps.git?.revoke(s.slug, s.tokenName).catch((err: unknown) =>
+      this.deps.log?.('terminal git tokens could not be revoked', {
+        terminal_id: id,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
   }
 
   /** Every terminal on the connected nodes (a node that fails to answer is left out). */
@@ -116,9 +259,15 @@ export class TerminalService {
         const res = (await this.deps.nodes.terminal(node.id, { type: 'terminal.list' })) as {
           terminals?: NodeTerminal[];
         };
+        const live = new Set<string>();
         for (const t of res.terminals ?? []) {
+          live.add(t.id);
           this.where.set(t.id, node.id);
           out.push(this.view(node, t));
+        }
+        // Workspace terminals whose shell exited on its own (the node pushed and cleaned up): revoke their tokens.
+        for (const s of [...this.workspaces.values()]) {
+          if (s.node_id === node.id && s.env === null && !live.has(s.id)) this.endWorkspace(s.id);
         }
       } catch {
         // an outdated or busy node: its terminals are not listed this time
@@ -145,15 +294,25 @@ export class TerminalService {
 
   async close(id: string, actor: string): Promise<{ ok: true }> {
     const nodeId = await this.nodeOf(id);
-    const res = (await this.deps.nodes.terminal(nodeId, { type: 'terminal.close', id })) as { closed?: boolean };
+    const res = (await this.deps.nodes.terminal(nodeId, { type: 'terminal.close', id })) as {
+      closed?: boolean;
+      pushed?: { repo: string; branch: string; commits: number }[];
+      errors?: string[];
+    };
     this.where.delete(id);
+    const workspace = this.workspaces.get(id);
+    this.endWorkspace(id);
     if (!res.closed) throw HttpError.notFound('terminal not found');
+    const pushed = res.pushed ?? [];
     this.deps.events?.publish({
       type: 'terminal.closed',
       actor,
+      ...(workspace ? { project_id: workspace.project_id } : {}),
       node_id: nodeId,
-      summary: `terminal ${id} closed`,
-      data: { terminal_id: id },
+      summary: pushed.length
+        ? `terminal ${id} closed; pushed ${pushed.map((p) => `${p.branch} of ${p.repo} (${p.commits} commit${p.commits === 1 ? '' : 's'})`).join(', ')}`
+        : `terminal ${id} closed`,
+      data: { terminal_id: id, pushed, errors: res.errors ?? [] },
     });
     return { ok: true };
   }

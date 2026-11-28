@@ -330,7 +330,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       }),
     runMonitor: (runId) => monitor.snapshot(runId),
     browsers,
-    terminals: input.terminals ?? new TerminalManager({ engine: engine(30_000) }),
+    terminals:
+      input.terminals ?? new TerminalManager({ engine: engine(30_000), shells: (spec) => runs.workspaceShell(spec) }),
     files: (request) => fileBrowser.handle(request),
     // Node-side merges of generic remotes (task 333), in the same mirrors the runs use.
     gitMerge: (msg: NodeGitMergeMessage) =>

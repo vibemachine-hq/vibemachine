@@ -20,6 +20,15 @@ describe('terminal model (task 483)', () => {
     ).toBe('env-shop-db · pi');
     expect(shortContainer('vibem-run-01hzzzzzzzzzzzzzzzzzabcdef')).toBe('run-abcdef');
     expect(shortContainer('postgres')).toBe('postgres');
+    expect(
+      tabLabel({
+        kind: 'workspace',
+        run_id: null,
+        container: 'vibem-run-01hzzzzzzzzzzzzzzzzzabcdef',
+        node_name: 'pi',
+        writable: true,
+      }),
+    ).toBe('workspace · pi');
   });
 
   it('Ctrl turns letters into control codes; other keys do not apply', () => {

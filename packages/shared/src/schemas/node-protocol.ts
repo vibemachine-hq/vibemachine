@@ -466,6 +466,22 @@ export const NodeBrowserListMessage = z.object({
 });
 export type NodeBrowserListMessage = z.infer<typeof NodeBrowserListMessage>;
 
+// ── Runs (protocol 7, task 268) ───────────────────────────────────────────────
+
+/** A repo of the run's workspace as the node clones it (no credentials: those come with the session secrets). */
+export const RunStartRepo = z.object({
+  name: z.string().min(1).max(200),
+  role: z.enum(['workspace', 'code', 'reference']),
+  remote: z.string().max(4096),
+  path: z.string().max(1024),
+  default_branch: z.string().max(255),
+  merge_to: z.string().max(255),
+  readonly: z.boolean(),
+  push_allow: z.array(z.string().max(255)).max(100),
+  push_deny: z.array(z.string().max(255)).max(100),
+});
+export type RunStartRepo = z.infer<typeof RunStartRepo>;
+
 /** Master → node (protocol 21, task 480): start a terminal (a TTY `exec` of a shell in a container; result `NodeTerminal`). */
 export const NodeTerminalOpenMessage = z.object({
   type: z.literal('terminal.open'),
@@ -486,6 +502,20 @@ export const NodeTerminalOpenMessage = z.object({
       .max(24 * 60),
     /** Kind `container`: also containers VibeMachine does not manage (the master's `containers.allow_unmanaged`). */
     allow_unmanaged: z.boolean().optional(),
+    /**
+     * Kind `workspace` (task 481): the node checks the repos out on `branch` (git credentials via `secrets.request`
+     * with the terminal id), starts a memory-capped run-image container on it and opens the shell there; commits on
+     * `branch` are pushed when the terminal ends.
+     */
+    workspace: z
+      .object({
+        project_id: Ulid,
+        project_slug: z.string().min(1).max(200),
+        branch: z.string().min(1).max(255),
+        repos: z.array(RunStartRepo).max(50),
+        memory_mb: z.int().min(128).max(16_384),
+      })
+      .optional(),
   }),
 });
 export type NodeTerminalOpenMessage = z.infer<typeof NodeTerminalOpenMessage>;
@@ -502,22 +532,6 @@ export const NodeTerminalListMessage = z.object({
   request_id: z.string().min(1).max(64),
 });
 export type NodeTerminalListMessage = z.infer<typeof NodeTerminalListMessage>;
-
-// ── Runs (protocol 7, task 268) ───────────────────────────────────────────────
-
-/** A repo of the run's workspace as the node clones it (no credentials: those come with the session secrets). */
-export const RunStartRepo = z.object({
-  name: z.string().min(1).max(200),
-  role: z.enum(['workspace', 'code', 'reference']),
-  remote: z.string().max(4096),
-  path: z.string().max(1024),
-  default_branch: z.string().max(255),
-  merge_to: z.string().max(255),
-  readonly: z.boolean(),
-  push_allow: z.array(z.string().max(255)).max(100),
-  push_deny: z.array(z.string().max(255)).max(100),
-});
-export type RunStartRepo = z.infer<typeof RunStartRepo>;
 
 /** An MCP server of a run (`run.start` `mcp_servers`, task 292). */
 export const RunMcpServer = z.object({

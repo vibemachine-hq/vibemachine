@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { Timestamp, Ulid } from './common.js';
 import { named } from './registry.js';
 
-export const TERMINAL_KINDS = ['run', 'container'] as const;
+export const TERMINAL_KINDS = ['run', 'container', 'workspace'] as const;
 export const TerminalKind = z.enum(TERMINAL_KINDS);
 export type TerminalKind = z.infer<typeof TerminalKind>;
 
@@ -35,6 +35,11 @@ export const NodeTerminal = named(
     project_id: Ulid.nullable(),
     /** Container name the shell runs in. */
     container: z.string(),
+    /**
+     * Kind `workspace` (task 481): the terminal's own branch (`vibem/term-<id>`) in a fresh checkout; commits on it are
+     * pushed when the terminal ends.
+     */
+    branch: z.string().nullable().optional(),
     cols: Cols,
     rows: Rows,
     idle_minutes: z.int(),
@@ -69,8 +74,15 @@ export const TerminalOpenRequest = named(
       run: z.string().min(1).max(200).optional(),
       /** Container name or id (kind `container`): a shell in a container VibeMachine manages on `node`. */
       container: z.string().min(1).max(256).optional(),
-      /** Node name or id (kind `container`; a run's terminal opens on the run's node). */
+      /**
+       * Node name or id (kind `container`, required; kind `workspace`, default the first ready node that has
+       * terminals; a run's terminal opens on the run's node).
+       */
       node: z.string().min(1).max(200).optional(),
+      /** Project id or slug (kind `workspace`): a shell in the project's run image on a fresh checkout. */
+      project: z.string().min(1).max(200).optional(),
+      /** Memory cap of the workspace container in MB (kind `workspace`, default 1024). */
+      memory_mb: z.int().min(128).max(16_384).optional(),
       /** Container user for the shell (default: the container's own user). */
       user: z
         .string()
@@ -85,9 +97,15 @@ export const TerminalOpenRequest = named(
         .max(24 * 60)
         .optional(),
     })
-    .refine((r) => (r.kind === 'run' ? r.run !== undefined : r.container !== undefined && r.node !== undefined), {
-      message: 'kind run needs `run`; kind container needs `container` and `node`',
-    }),
+    .refine(
+      (r) =>
+        r.kind === 'run'
+          ? r.run !== undefined
+          : r.kind === 'workspace'
+            ? r.project !== undefined
+            : r.container !== undefined && r.node !== undefined,
+      { message: 'kind run needs `run`; kind container needs `container` and `node`; kind workspace needs `project`' },
+    ),
 );
 export type TerminalOpenRequest = z.infer<typeof TerminalOpenRequest>;
 

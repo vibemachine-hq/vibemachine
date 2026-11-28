@@ -75,7 +75,8 @@ export class OrphanTracker {
    */
   reason(c: Pick<InventoryContainer, 'managed' | 'run_id' | 'project_id' | 'labels'>, nodeId: string): Reason | null {
     if (!c.managed || c.labels[VIBEM_LABELS.node] !== nodeId) return null;
-    if (c.run_id) {
+    // A workspace terminal's container (task 481) carries the terminal id as its run label; the node reaps it.
+    if (c.run_id && c.labels[VIBEM_LABELS.kind] !== 'terminal') {
       const run = this.opts.repos.runs.get(c.run_id);
       if (!run) return 'run_unknown';
       if (TERMINAL_RUN_STATUSES.has(run.status)) return 'run_ended';

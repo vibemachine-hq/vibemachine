@@ -140,7 +140,9 @@ describe('pending node purges (task 454)', () => {
     svc.attach(node.id, sock);
     sock.hello(19);
     await flush();
-    expect((await svc.purgeProject(P1))[0]).toContain('protocol 19 < 20');
+    // Since protocol 21 (task 480) a protocol-19 node is outside the N-1 window and counts as offline; either way
+    // the purge waits for the node.
+    expect((await svc.purgeProject(P1))[0]).toMatch(/protocol 19 < 20|offline — purged when it reconnects/);
     await svc.purgeProject(P2);
     expect(sock.purges()).toEqual([]);
     expect(mdb.repos.nodePurges.list(node.id).map((p) => p.slug)).toEqual(['shop', 'blog']);

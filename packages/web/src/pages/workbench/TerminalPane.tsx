@@ -101,8 +101,9 @@ export function TerminalPane({ project }: { project: Project }) {
             <TerminalView key={current.id} terminal={current} onChanged={refresh} />
           ) : (
             <EmptyState title="No terminal open">
-              Open a shell in a live run&apos;s container or in one of the project&apos;s containers. Terminals live on
-              the node: closing the page keeps them running, and you come back to the same screen.
+              Open a shell in a fresh checkout of the project, in a live run&apos;s container or in one of the
+              project&apos;s containers. Terminals live on the node: closing the page keeps them running, and you come
+              back to the same screen.
             </EmptyState>
           )}
           {close.error ? <Note tone="red">{errorMessage(close.error)}</Note> : null}
@@ -113,7 +114,10 @@ export function TerminalPane({ project }: { project: Project }) {
   );
 }
 
-type Target = { kind: 'run'; run: string } | { kind: 'container'; container: string; node: string };
+type Target =
+  | { kind: 'workspace'; project: string }
+  | { kind: 'run'; run: string }
+  | { kind: 'container'; container: string; node: string };
 
 function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Terminal) => void }) {
   const qc = useQueryClient();
@@ -140,7 +144,13 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
     refetchInterval: 60_000,
   });
   const options = useMemo(() => {
-    const out: { value: string; label: string; target: Target }[] = [];
+    const out: { value: string; label: string; target: Target }[] = [
+      {
+        value: 'workspace',
+        label: 'Workspace · new branch',
+        target: { kind: 'workspace', project: project.id },
+      },
+    ];
     for (const r of runs.data ?? []) {
       out.push({
         value: `run:${r.id}`,
@@ -156,7 +166,7 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
       });
     }
     return out;
-  }, [runs.data, containers.data]);
+  }, [runs.data, containers.data, project.id]);
   const wanted = params.get('run')
     ? `run:${params.get('run')!.toUpperCase()}`
     : params.get('container') && params.get('node')
@@ -191,8 +201,9 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
         </select>
       </label>
       <p className="text-[12px] text-tx3">
-        Run terminals are read-only until you take the run over. Workspace and node shells come later (tasks 481, 482).
-        Opening and closing terminals is recorded in Activity.
+        A workspace terminal works on its own branch in the project&apos;s run image; its commits are pushed when it
+        ends (uncommitted changes are lost). Run terminals are read-only until you take the run over. Opening and
+        closing is recorded in Activity.
       </p>
       {open.error ? <Note tone="red">{errorMessage(open.error)}</Note> : null}
       <Button
@@ -466,15 +477,14 @@ function TerminalView({ terminal, onChanged }: { terminal: Terminal; onChanged: 
           </div>
         ))}
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-[#2A303A] px-3 py-1 font-mono text-[11px] text-[#8B94A1]">
-        <span className="min-w-0 truncate" title={terminal.container}>
-          {terminal.container}
+      <div className="flex items-center gap-x-3 border-t border-[#2A303A] px-3 py-1 font-mono text-[11px] text-[#8B94A1]">
+        <span className="min-w-0 flex-1 truncate" title={terminal.branch ?? terminal.container}>
+          {terminal.branch ? `branch ${terminal.branch}` : terminal.container}
         </span>
         <span>{`${size.cols}×${size.rows}`}</span>
         <ConnPill conn={conn} />
-        <span className="flex-1" />
-        <span className="max-md:hidden">Ctrl+Shift+F search</span>
-        <span className="max-md:hidden">Ctrl+Shift+C copy</span>
+        <span className="shrink-0 max-lg:hidden">Ctrl+Shift+F search</span>
+        <span className="shrink-0 max-lg:hidden">Ctrl+Shift+C copy</span>
       </div>
     </div>
   );

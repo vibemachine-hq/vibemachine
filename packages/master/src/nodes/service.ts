@@ -788,7 +788,8 @@ export class NodeService {
       nodeId,
       TERMINAL_PROTOCOL,
       'terminals',
-      30_000,
+      // A workspace terminal clones the repos and starts a container first.
+      msg.type === 'terminal.open' && msg.terminal.workspace ? BROWSER_OPEN_TIMEOUT_MS : 30_000,
       (request_id) => ({ ...msg, request_id }) as MasterToNodeMessage,
     );
     if (!res.ok) {

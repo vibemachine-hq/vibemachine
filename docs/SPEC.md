@@ -1069,7 +1069,10 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   node protocol 21 `terminal.open|close|list` and the tunnel stream `terminal.attach` (scrollback first, then output
   under the credit window; input and resize back). The node keeps the last 256 KiB per terminal and ends one after
   `idle_minutes` (default 60) without a client; a run's terminal takes input only while the run is taken over.
-  Workspace terminals (task 481), host terminals (task 482) and the UI (task 483) follow.
+  Workspace terminals (task 481): a fresh checkout on `vibem/term-<id>` in a run-image container (`vibem.kind=terminal`,
+  1024 MB default, reaped when the node process restarts); commits are pushed to that branch when the terminal ends
+  (no merge — the owner merges or opens a PR), uncommitted changes are lost. No vault secrets in the container (the
+  owner's shell; the node pushes with its own token). UI: Workbench › Terminal (task 483). Host terminals: task 482.
 
 ## 15. Operations
 - **Master storage**: data dir `VIBEM_DATA_DIR` (default `.data`, `/data` in the image); SQLite database

@@ -692,6 +692,8 @@ export async function buildApp({
   // reach them lazily.
   let automationScripts: AutomationScripts | undefined;
   let automationsRef: AutomationService | undefined;
+  // Workspace terminals (task 481) fetch git credentials like scripts; the service is built with the routes.
+  let terminalService: TerminalService | undefined;
   const nodeService =
     db && tokenService
       ? new NodeService({
@@ -707,7 +709,10 @@ export async function buildApp({
                   const sessions = new SessionSecrets({
                     repos: db.repos,
                     vault: secretVault,
-                    scripts: () => automationScripts,
+                    scripts: () => ({
+                      sessionTarget: (id: string) =>
+                        automationScripts?.sessionTarget(id) ?? terminalService?.sessionTarget(id) ?? null,
+                    }),
                     ...(bus ? { events: bus } : {}),
                     allowInsecure: env.nodeSecretsInsecure === true,
                     // Vault secrets referenced by the run's MCP servers (`{{secret:NAME}}`, task 136).
@@ -724,7 +729,7 @@ export async function buildApp({
                       // An automation script (no run row, task 356) gets only its git credentials, no run token.
                       (run: { id: string; project_id: string; node_id: string }): Record<string, string> =>
                         !db.repos.runs.get(run.id)
-                          ? (automationScripts?.sessionEnv(run.id) ?? {})
+                          ? { ...automationScripts?.sessionEnv(run.id), ...terminalService?.sessionEnv(run.id) }
                           : runDispatcher
                             ? runDispatcher.sessionEnv(run)
                             : {},
@@ -1638,7 +1643,18 @@ export async function buildApp({
         await registerTerminalRoutes(
           api,
           { repos: db.repos },
-          new TerminalService({ repos: db.repos, nodes: nodeService, newId, ...(bus ? { events: bus } : {}) }),
+          (terminalService = new TerminalService({
+            repos: db.repos,
+            nodes: nodeService,
+            newId,
+            ...(bus ? { events: bus } : {}),
+            git: {
+              issue: (projectId, slug, repos, tokenName) =>
+                runDispatcher ? runDispatcher.terminalGitEnv(projectId, slug, repos, tokenName) : Promise.resolve(null),
+              revoke: (slug, tokenName) => runDispatcher?.revokeTerminalGit(slug, tokenName) ?? Promise.resolve(),
+            },
+            log: (msg, data) => app.log.warn(data ?? {}, msg),
+          })),
         );
       }
       if (db && previewHost) registerPreviewSettingsRoutes(api, { repos: db.repos }, previewHost);

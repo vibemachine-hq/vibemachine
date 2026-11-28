@@ -235,3 +235,93 @@ describe('TerminalManager (task 480)', () => {
     expect(sent.at(-1)).toMatchObject({ type: 'tunnel.error', stream_id: 's4', code: 'unsupported' });
   });
 });
+
+describe('workspace terminals (task 481)', () => {
+  const ws = {
+    project_id: PROJECT,
+    project_slug: 'shop',
+    branch: `vibem/term-${TERM.toLowerCase()}`,
+    repos: [],
+    memory_mb: 512,
+  };
+  const wsLabels = {
+    [VIBEM_LABELS.managed]: 'true',
+    [VIBEM_LABELS.kind]: 'terminal',
+    [VIBEM_LABELS.run]: TERM.toLowerCase(),
+    [VIBEM_LABELS.project]: PROJECT,
+  };
+
+  function shells(over: { fail?: boolean } = {}) {
+    const started: unknown[] = [];
+    let closes = 0;
+    return {
+      started,
+      get closes() {
+        return closes;
+      },
+      start: async (spec: unknown) => {
+        started.push(spec);
+        if (over.fail) throw new Error('clone failed');
+        // Like RunExecutor.workspaceShell: `close` does its work once and returns the same result after.
+        let done: Promise<{ pushed: { repo: string; branch: string; commits: number }[]; errors: string[] }> | null =
+          null;
+        return {
+          container: 'cid-term',
+          user: '1000:1000',
+          dir: '/w',
+          close: () =>
+            (done ??= (async () => {
+              closes++;
+              return { pushed: [{ repo: 'workspace', branch: ws.branch, commits: 2 }], errors: [] };
+            })()),
+        };
+      },
+    };
+  }
+
+  it('prepares the checkout + container, runs the shell as the session user, pushes on close', async () => {
+    const { engine, calls } = fakeEngine({ 'cid-term': { labels: wsLabels } });
+    const sh = shells();
+    const tm = new TerminalManager({ engine, reapEveryMs: 0, shells: sh.start });
+    const t = await tm.open(spec({ kind: 'workspace', run_id: null, workspace: ws }));
+    expect(sh.started).toEqual([{ id: TERM, ...ws }]);
+    // The container's run label is the terminal id: the terminal belongs to no run (writable, not a run's terminal).
+    expect(t).toMatchObject({ kind: 'workspace', run_id: null, project_id: PROJECT, branch: ws.branch });
+    expect((calls[0]!.args[2] as { user?: string }).user).toBe('1000:1000');
+    expect(await tm.close(TERM)).toEqual({
+      closed: true,
+      pushed: [{ repo: 'workspace', branch: ws.branch, commits: 2 }],
+      errors: [],
+    });
+    expect(sh.closes).toBe(1);
+  });
+
+  it('a shell that exits on its own still pushes and cleans up; a failed checkout is an error; no shells = unsupported', async () => {
+    const { engine, execs } = fakeEngine({ 'cid-term': { labels: wsLabels } });
+    const sh = shells();
+    const tm = new TerminalManager({ engine, reapEveryMs: 0, shells: sh.start });
+    await tm.open(spec({ kind: 'workspace', run_id: null, workspace: ws }));
+    execs[0]!.exit();
+    await tick();
+    await tick();
+    expect(sh.closes).toBe(1);
+    expect(tm.list()).toEqual([]);
+    const failing = new TerminalManager({ engine, reapEveryMs: 0, shells: shells({ fail: true }).start });
+    await expect(failing.open(spec({ kind: 'workspace', run_id: null, workspace: ws }))).rejects.toMatchObject({
+      code: 'failed',
+      message: expect.stringContaining('clone failed'),
+    });
+    const none = new TerminalManager({ engine, reapEveryMs: 0 });
+    await expect(none.open(spec({ kind: 'workspace', run_id: null, workspace: ws }))).rejects.toMatchObject({
+      code: 'unsupported',
+    });
+    // The exec failing after the checkout closes the checkout again.
+    const broken = fakeEngine({});
+    const sh2 = shells();
+    const tm2 = new TerminalManager({ engine: broken.engine, reapEveryMs: 0, shells: sh2.start });
+    await expect(tm2.open(spec({ kind: 'workspace', run_id: null, workspace: ws }))).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    expect(sh2.closes).toBe(1);
+  });
+});

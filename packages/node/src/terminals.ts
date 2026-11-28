@@ -17,6 +17,7 @@ import {
 } from '@vibem/shared';
 import { DockerApiError, type DockerEngine } from './docker/engine.js';
 import { runContainerName } from './docker/runtime.js';
+import type { WorkspaceShell, WorkspaceShellEnd, WorkspaceShellSpec } from './runs.js';
 
 export type TerminalSpec = NodeTerminalOpenMessage['terminal'];
 
@@ -55,6 +56,8 @@ export interface TerminalManagerOptions {
   /** How often idle terminals are looked for (default 60 s; 0 = never, tests call {@link TerminalManager.reap}). */
   reapEveryMs?: number;
   scrollbackBytes?: number;
+  /** Checkout + container of a workspace terminal (task 481); without it kind `workspace` is `unsupported`. */
+  shells?: (spec: WorkspaceShellSpec) => Promise<WorkspaceShell>;
   log?: (msg: string) => void;
 }
 
@@ -75,6 +78,8 @@ interface Session {
   lastUsed: number;
   paused: boolean;
   ended: boolean;
+  /** A workspace terminal's checkout + container, closed when the terminal ends. */
+  shell?: WorkspaceShell;
 }
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -114,7 +119,22 @@ export class TerminalManager {
   async open(spec: TerminalSpec): Promise<NodeTerminal> {
     const existing = this.sessions.get(spec.id);
     if (existing) return this.view(existing);
-    const target = spec.kind === 'run' ? runContainerName(spec.run_id ?? '') : spec.container;
+    if (spec.kind !== 'workspace') return this.openIn(spec, undefined);
+    if (!spec.workspace) throw new TerminalError('bad_request', 'a workspace terminal needs its workspace');
+    if (!this.opts.shells) throw new TerminalError('unsupported', 'this node has no workspace terminals');
+    const shell = await this.opts.shells({ id: spec.id, ...spec.workspace }).catch((err: Error) => {
+      throw new TerminalError('failed', `the workspace could not be prepared: ${err.message}`);
+    });
+    try {
+      return await this.openIn(spec, shell);
+    } catch (err) {
+      await shell.close().catch(() => undefined);
+      throw err;
+    }
+  }
+
+  private async openIn(spec: TerminalSpec, shell: WorkspaceShell | undefined): Promise<NodeTerminal> {
+    const target = shell ? shell.container : spec.kind === 'run' ? runContainerName(spec.run_id ?? '') : spec.container;
     if (!target || (spec.kind === 'run' && !spec.run_id)) {
       throw new TerminalError('bad_request', 'a run terminal needs run_id, a container terminal a container');
     }
@@ -141,13 +161,21 @@ export class TerminalManager {
     }
     if (!inspect.State?.Running) throw new TerminalError('conflict', `container ${target} is not running`);
     const runLabel = labels[VIBEM_LABELS.run]?.toUpperCase();
-    const runId = spec.kind === 'run' ? spec.run_id : runLabel && ULID.test(runLabel) ? runLabel : null;
+    // A workspace container carries the terminal id as its run label: it belongs to no run.
+    const runId = shell
+      ? null
+      : spec.kind === 'run'
+        ? spec.run_id
+        : runLabel && ULID.test(runLabel) && labels[VIBEM_LABELS.kind] !== 'terminal'
+          ? runLabel
+          : null;
     const projectLabel = labels[VIBEM_LABELS.project]?.toUpperCase();
-    const user = spec.user ?? undefined;
+    const user = spec.user ?? shell?.user;
     const { execId, socket } = await this.opts.engine
       .execTty(inspect.Id, shellCommand(spec.id), {
         ...(user ? { user } : {}),
-        env: ['TERM=xterm-256color', 'COLORTERM=truecolor', 'LANG=C.UTF-8'],
+        // PROMPT_DIRTRIM keeps bash prompts short in deep session paths.
+        env: ['TERM=xterm-256color', 'COLORTERM=truecolor', 'LANG=C.UTF-8', 'PROMPT_DIRTRIM=2'],
         cols: spec.cols,
         rows: spec.rows,
       })
@@ -166,6 +194,7 @@ export class TerminalManager {
         rows: spec.rows,
         idle_minutes: spec.idle_minutes,
         started_at: new Date(now).toISOString(),
+        branch: spec.workspace?.branch ?? null,
       },
       containerId: inspect.Id,
       user,
@@ -177,6 +206,7 @@ export class TerminalManager {
       lastUsed: now,
       paused: false,
       ended: false,
+      ...(shell ? { shell } : {}),
     };
     this.sessions.set(spec.id, session);
     socket.on('data', (chunk: Buffer) => this.output(session, chunk));
@@ -219,12 +249,15 @@ export class TerminalManager {
     };
   }
 
-  async close(id: string): Promise<{ closed: boolean }> {
+  /** Ends a terminal; a workspace terminal also pushes its branch where it got commits (`pushed`, `errors`). */
+  async close(id: string): Promise<{ closed: boolean; pushed?: WorkspaceShellEnd['pushed']; errors?: string[] }> {
     const s = this.sessions.get(id);
     if (!s) return { closed: false };
     await this.hangUp(s);
     this.ended(s);
-    return { closed: true };
+    if (!s.shell) return { closed: true };
+    const end = await s.shell.close();
+    return { closed: true, pushed: end.pushed, errors: end.errors };
   }
 
   /** Closes terminals nobody used for their idle time; returns their ids. */
@@ -303,5 +336,13 @@ export class TerminalManager {
     s.socket.destroy();
     for (const c of s.clients) c.sink.end();
     s.clients.clear();
+    // The shell exited on its own (or was closed): push the branch, stop the container, remove the checkout.
+    void s.shell?.close().then(
+      (end) => {
+        for (const p of end.pushed) this.opts.log?.(`terminal ${s.info.id}: pushed ${p.branch} of ${p.repo}`);
+        for (const e of end.errors) this.opts.log?.(`terminal ${s.info.id}: ${e}`);
+      },
+      (err: Error) => this.opts.log?.(`terminal ${s.info.id}: closing the workspace failed: ${err.message}`),
+    );
   }
 }

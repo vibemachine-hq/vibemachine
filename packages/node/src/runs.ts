@@ -414,6 +414,104 @@ export class RunExecutor {
     }
   }
 
+  /**
+   * A workspace terminal's environment (task 481): a fresh checkout of the project's repos on `spec.branch` (git
+   * credentials from `secrets.request` with the terminal id, like a script), and a memory-capped run-image container
+   * idling on it (`vibem.kind=terminal`; a node restart reaps leftovers) for the terminal to exec its shell into.
+   * `close` pushes the branch of every repo that got commits, stops the container and removes the checkout.
+   */
+  async workspaceShell(spec: WorkspaceShellSpec): Promise<WorkspaceShell> {
+    const channel = this.channel;
+    if (!channel) throw new Error('the node channel is not ready');
+    if (this.scripts.has(spec.id) || this.active.has(spec.id)) throw new Error(`session ${spec.id} is already active`);
+    this.scripts.add(spec.id);
+    let ws: PreparedWorkspace | undefined;
+    let handle: RuntimeHandle | undefined;
+    const release = async () => {
+      if (handle) await handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+      this.scripts.delete(spec.id);
+      await this.opts.workspace
+        .release?.(spec.project_slug, spec.id, spec.repos)
+        .catch((err: Error) => this.opts.log?.(`terminal ${spec.id}: releasing the workspace failed: ${err.message}`));
+    };
+    try {
+      const secrets = await channel.requestSecrets(spec.id);
+      const credentials = gitCredentials(secrets);
+      const remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`terminal ${spec.id}: ${msg}`));
+      const ssh = sshCredentials(secrets);
+      ws = await this.opts.workspace.prepare({
+        projectSlug: spec.project_slug,
+        sessionId: spec.id,
+        branch: spec.branch,
+        repos: spec.repos,
+        ...(credentials ? { credentials } : {}),
+        ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
+        ...(ssh ? { ssh } : {}),
+      });
+      handle = await this.opts.runtime.start({
+        runId: spec.id,
+        image: this.opts.image,
+        argv: ['sleep', 'infinity'],
+        // No secrets in the container: the owner's shell needs none, and the node pushes with its own credentials.
+        env: { ...ws.env, VIBEM_TERMINAL_ID: spec.id },
+        cwd: ws.dir,
+        mounts: ws.mounts,
+        limits: { memoryMb: spec.memory_mb, cpus: 2, pids: 512 },
+        labels: managedLabels({
+          kind: 'terminal',
+          createdBy: 'owner',
+          project: spec.project_id,
+          ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
+        }),
+        user: ws.user,
+      });
+      const prepared = ws;
+      let closed: Promise<WorkspaceShellEnd> | undefined;
+      return {
+        container: handle.id,
+        user: prepared.user,
+        dir: prepared.dir,
+        close: () =>
+          (closed ??= (async () => {
+            const end: WorkspaceShellEnd = { pushed: [], errors: [] };
+            const { commits, push } = this.opts.workspace;
+            for (const p of prepared.repos) {
+              const repo = spec.repos.find((r) => r.name === p.name);
+              if (!repo || !p.branch || p.readonly || repo.role === 'reference' || !commits || !push) continue;
+              try {
+                const found = await commits.call(
+                  this.opts.workspace,
+                  spec.project_slug,
+                  spec.id,
+                  repo,
+                  p.branch,
+                  p.base,
+                );
+                if (found.length === 0) continue;
+                await push.call(
+                  this.opts.workspace,
+                  spec.project_slug,
+                  spec.id,
+                  repo,
+                  p.branch,
+                  remoteCreds[repo.name] ?? credentials,
+                  ssh,
+                );
+                end.pushed.push({ repo: repo.name, branch: p.branch, commits: found.length });
+              } catch (err) {
+                end.errors.push(`${repo.name}: ${(err as Error).message}`.slice(0, 2000));
+              }
+            }
+            await release();
+            return end;
+          })()),
+      };
+    } catch (err) {
+      await release();
+      throw err;
+    }
+  }
+
   /** Accepts a run (validation only); the session runs in the background. */
   /** Runtimes this node offers runs (heartbeat `runtimes`, task 467). */
   runtimes(): ('docker' | 'host')[] {
@@ -1044,6 +1142,32 @@ export class RunExecutor {
       ...(errors.length ? { git_errors: errors } : {}),
     };
   }
+}
+
+/** A workspace terminal's checkout + container (task 481). */
+export interface WorkspaceShellSpec {
+  id: string;
+  project_id: string;
+  project_slug: string;
+  branch: string;
+  repos: RunStart['repos'];
+  memory_mb: number;
+}
+
+export interface WorkspaceShellEnd {
+  pushed: { repo: string; branch: string; commits: number }[];
+  errors: string[];
+}
+
+export interface WorkspaceShell {
+  /** Container name to exec the shell in. */
+  container: string;
+  /** Session user (`uid:gid`) the shell runs as. */
+  user: string;
+  /** Workspace directory (the shell starts there). */
+  dir: string;
+  /** Pushes the branch where it got commits, stops the container and removes the checkout (once). */
+  close(): Promise<WorkspaceShellEnd>;
 }
 
 const AUTOCOMMIT_TIMEOUT_MS = 60_000;

@@ -8,7 +8,7 @@ const terminalLine = (t: Terminal) =>
   line(
     t.id,
     t.kind,
-    t.container,
+    t.branch ?? t.container,
     t.node_name,
     `${t.cols}x${t.rows}`,
     t.clients === 1 ? '1 client' : `${t.clients} clients`,
@@ -26,13 +26,20 @@ export const terminalCommands: Command[] = [
   },
   {
     path: ['terminal', 'open'],
-    summary: "open a terminal in a run's container (--run) or a managed container (--container --node)",
+    summary:
+      "open a terminal: a fresh checkout of the project on its own branch (default), a run's container (--run) or a managed container (--container --node)",
     write: true,
     options: {
+      project: {
+        type: 'string',
+        value: '<slug>',
+        description: 'project of a workspace terminal (default $VIBEM_PROJECT)',
+      },
       run: { type: 'string', value: '<run>', description: 'run id: a shell in its container (typing needs takeover)' },
       container: { type: 'string', value: '<name>', description: 'container name or id on --node' },
       node: { type: 'string', value: '<node>', description: 'node name or id (with --container)' },
       user: { type: 'string', value: '<user>', description: "container user (default: the container's own)" },
+      'memory-mb': { type: 'string', value: '<n>', description: 'memory cap of a workspace terminal (default 1024)' },
       'idle-minutes': {
         type: 'string',
         value: '<n>',
@@ -44,10 +51,13 @@ export const terminalCommands: Command[] = [
       const container = ctx.str('container');
       const node = ctx.str('node');
       const user = ctx.str('user');
-      if (!run === !container) throw new Error('give either --run or --container (with --node)');
+      if (run && container) throw new Error('give either --run or --container (with --node), not both');
+      const kind = run ? 'run' : container ? 'container' : 'workspace';
       const t = await ctx.call('openTerminal', {
         body: {
-          kind: run ? 'run' : 'container',
+          kind,
+          ...(kind === 'workspace' ? { project: ctx.project() } : {}),
+          ...(ctx.str('memory-mb') !== undefined ? { memory_mb: ctx.int('memory-mb', { min: 128, max: 16_384 }) } : {}),
           ...(run ? { run } : {}),
           ...(container ? { container } : {}),
           ...(node ? { node } : {}),

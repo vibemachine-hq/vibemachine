@@ -29,7 +29,7 @@ export interface SessionSecretsOptions {
   allowInsecure?: boolean;
   sources?: SessionSecretSource[];
   /**
-   * Automation scripts (task 356): a script id the node may ask for while the script runs on it. Its env is built
+   * Automation scripts (task 356) and workspace terminals (task 481): an id the node may ask for while it prepares. Its env is built
    * like a run's (project vault secrets + sources); sources tell scripts from runs by the missing run row.
    */
   scripts?: () => { sessionTarget(id: string): { id: string; project_id: string; node_id: string } | null } | undefined;
@@ -65,7 +65,7 @@ export class SessionSecrets {
       project_id: run.project_id,
       ...(script ? {} : { run_id: run.id }),
       node_id: nodeId,
-      summary: `${Object.keys(env).length} secrets delivered to ${script ? 'automation script' : 'run'} ${run.id}`,
+      summary: `${Object.keys(env).length} secrets delivered to ${script ? 'session' : 'run'} ${run.id}`,
       data: { run_id: run.id, names: Object.keys(env).sort(), unreadable, ...(script ? { script: true } : {}) },
     });
     return env;

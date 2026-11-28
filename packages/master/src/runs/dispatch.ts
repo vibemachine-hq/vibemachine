@@ -414,6 +414,27 @@ export class NodeRunDispatcher implements RunDispatcher {
     return this.issueRepoTokens(projectId, slug, repos, { read: tokenName });
   }
 
+  /**
+   * Git env of a workspace terminal (task 481): a read token and a push token of the project's machine account, both
+   * named after the terminal (the node pushes the terminal's branch with the push token when it ends).
+   */
+  async terminalGitEnv(
+    projectId: string,
+    slug: string,
+    repos: NodeRunStartMessage['run']['repos'],
+    tokenName: string,
+  ): Promise<Record<string, string> | null> {
+    return this.issueRepoTokens(projectId, slug, repos, { read: tokenName, push: `${tokenName}-push` });
+  }
+
+  /** Revokes a workspace terminal's read and push tokens (best effort). */
+  revokeTerminalGit(slug: string, tokenName: string): Promise<void> {
+    const project = this.opts.repos.projects.getBySlug(slug);
+    const git = project ? this.git(project.id) : this.opts.git;
+    if (!git) return Promise.resolve();
+    return this.gitCall(slug, () => git.revokeScopedTokens(slug, [tokenName, `${tokenName}-push`]));
+  }
+
   /** Revokes a script's token (best effort, queued behind the principal's other token calls). */
   revokeScriptGit(slug: string, tokenName: string): Promise<void> {
     const project = this.opts.repos.projects.getBySlug(slug);
