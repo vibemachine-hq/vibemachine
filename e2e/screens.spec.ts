@@ -267,6 +267,13 @@ test('node detail: devices — discovered list and the settings dialog (tasks 51
   await expect(picker.getByText('No run gets it until you pick a project.')).toBeVisible();
   await picker.getByRole('checkbox').nth(1).check();
   await expect(picker.getByText('No run gets it until you pick a project.')).toHaveCount(0);
+  // Long (Cyrillic) project names stay inside the dialog.
+  expect(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  const box = (await dialog.boundingBox())!;
+  for (const label of await picker.locator('label').all()) {
+    const b = (await label.boundingBox())!;
+    expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width + 1);
+  }
   await check(page, w, info, 'node-device-dialog');
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toHaveCount(0);

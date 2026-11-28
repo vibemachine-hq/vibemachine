@@ -1061,7 +1061,7 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
             <span className="block text-[12px] text-tx3">The run holding it locks it until it ends.</span>
           </span>
         </label>
-        <fieldset className="flex flex-col gap-1.5" aria-label="Projects">
+        <fieldset className="flex min-w-0 flex-col gap-1.5" aria-label="Projects">
           <legend className="mb-1 text-[12px] text-tx2">Projects — whose runs may use it</legend>
           <label className="flex items-start gap-2">
             <input
@@ -1073,19 +1073,19 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
             <span>All projects</span>
           </label>
           {!allProjects ? (
-            <div className="flex max-h-40 flex-col gap-1.5 overflow-y-auto pl-6">
+            <div className="flex max-h-40 min-w-0 flex-col gap-1.5 overflow-y-auto overflow-x-hidden pl-6">
               {(projects.data ?? []).map((p) => (
                 <label key={p.id} className="flex min-w-0 items-center gap-2">
                   <input
                     type="checkbox"
-                    className={box}
+                    className={`${box} shrink-0`}
                     checked={allowed.includes(p.id)}
                     onChange={(e) =>
                       setAllowed((cur) => (e.target.checked ? [...cur, p.id] : cur.filter((id) => id !== p.id)))
                     }
                   />
                   <span className="min-w-0 truncate">{p.name}</span>
-                  <span className="shrink-0 font-mono text-[11px] text-tx3">{p.slug}</span>
+                  <span className="min-w-0 max-w-[40%] shrink-0 truncate font-mono text-[11px] text-tx3">{p.slug}</span>
                 </label>
               ))}
               {projects.data && projects.data.length === 0 ? (
