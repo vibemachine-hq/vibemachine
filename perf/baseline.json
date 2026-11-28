@@ -1,17 +1,17 @@
 {
-  "measured_at": "2026-11-26T00:30:24.864Z",
+  "measured_at": "2026-11-28T13:48:46.425Z",
   "host": "arm64",
   "fast": true,
   "metrics": {
-    "cli_cold_ms": 57.3,
-    "cli_warm_median_ms": 51.2,
-    "master_rss_idle_mb": 176.9,
-    "api_health_p95_ms": 2.2,
-    "api_tasks_list_p95_ms": 5.4,
-    "api_tasks_next_p95_ms": 12.6,
-    "master_rss_load_mb": 177.8,
-    "node_rss_idle_mb": 87.2,
-    "image_vibemachine_mb": 527.3,
-    "image_vibemachine_run_mb": 1362.8
+    "cli_cold_ms": 62.8,
+    "cli_warm_median_ms": 57.4,
+    "master_rss_idle_mb": 185.8,
+    "api_health_p95_ms": 1.4,
+    "api_tasks_list_p95_ms": 4.2,
+    "api_tasks_next_p95_ms": 10.9,
+    "master_rss_load_mb": 187,
+    "node_rss_idle_mb": 100.1,
+    "image_vibemachine_mb": 720.9,
+    "image_vibemachine_run_mb": 1366.2
   }
 }
