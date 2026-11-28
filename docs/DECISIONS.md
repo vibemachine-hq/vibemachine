@@ -1021,3 +1021,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   layers like any value); plain `null` still removes. `vibem config set <path> null` sends the marker, `vibem config
   unset` removes; the UI stores the marker when a field is cleared and `null` on Reset. Chosen over per-key "off"
   strings so every nullable key works the same and consumers keep seeing plain `null`.
+- **2026-11-28 — Host runtime = transient systemd services with the container path layout (tasks 466–468).** Host runs
+  are `systemd-run --wait --pipe` services, not scopes: a service gets its own mount namespace, so `BindPaths=` keep
+  every path the executor already uses (`/vibem/*`, `/nix`, workspace paths) and the executor needed no host-specific
+  path translation. Found on the Pi: systemd expands `$VAR`/`%` in the command line (→ `--expand-environment=no`),
+  `OOMPolicy=continue` hides child OOM kills from `Result` (→ a wrapper counts the cgroup's `oom_kill`, as the run
+  image's entrypoint does), and binds to missing targets leave stubs on the host (→ `TemporaryFileSystem=` roots,
+  always for `/vibem`). A root node runs host sessions as a dedicated `vibem` user (the owner's login user would expose
+  their home) and hands read-write mounts to it; `runtime` is an owner-only security key like `run_as`; host runs
+  need network policy `full` (no egress sidecar on the host). `setup.sh` was split off (task 469) because a
+  repo-controlled script run as root on the host would let a non-root run escalate.

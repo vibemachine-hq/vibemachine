@@ -121,6 +121,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     const caps = nodeCapabilities({
       dataDir,
       env: io.env,
+      log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
       masterUrl: cfg.master,
       nodeId: cfg.node_id,
       ...(io.inventory ? { inventory: io.inventory } : {}),

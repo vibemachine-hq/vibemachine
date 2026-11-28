@@ -22,7 +22,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { createInterface } from 'node:readline';
@@ -86,6 +86,11 @@ export interface HostRuntimeOptions {
   commands?: HostCommands;
   /** `IOWeight=` of run units (default 50: below services at 100, so runs cannot starve the node). */
   ioWeight?: number;
+  /**
+   * Hand read-write mount sources to the run user when they belong to someone else (task 468; a root node, whose
+   * session dirs, account dirs and caches are its own). Off for a node that is not root (its runs are itself).
+   */
+  chownRw?: boolean;
   /** How long `start` waits for the unit to run (default 10 s). */
   startTimeoutMs?: number;
   /** Tells whether a host path exists (tests). */
@@ -107,6 +112,20 @@ export const HOST_WRAPPER = [
 ].join('\n');
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Executables every host run gets on its PATH (the run image has them in /usr/local/bin). */
+export const HOST_BIN = '/vibem/bin';
+
+/** Dead push URLs end with a readable message (task 207; the run image's `git-remote-vibem-push-denied`). */
+export const PUSH_DENIED_HELPER = `#!/bin/sh
+repo=\${2#vibem-push-denied://}
+repo=\${repo%%/*}
+echo "vibem: pushing '\${repo:-this repo}' is not allowed in this run (not in push_allow, or read-only)." >&2
+echo "vibem: commit your work on the session branch; the node pushes vibem/* branches after the run." >&2
+exit 128
+`;
+
+const DEFAULT_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 
 /** `uid:gid` (or a name) → User=/Group= values. */
 function userOf(user: string | undefined): { uid: string; gid: string } | null {
@@ -163,7 +182,9 @@ export function hostUnitArgs(
   for (const t of targets) {
     const top = `/${t.split('/').filter(Boolean)[0] ?? ''}`;
     if (top === '/' || top === '/tmp' || t.startsWith(`${HOST_HOME}/`) || t === HOST_HOME) continue;
-    if (!exists(top)) roots.add(top);
+    // `/vibem` is ours: always a private tmpfs (the first unit leaves an empty /vibem on the host, which must not make
+    // later units bind straight onto the host's directory and leave stubs there).
+    if (top === '/vibem' || !exists(top)) roots.add(top);
   }
   for (const r of [...roots].sort()) prop(`TemporaryFileSystem=${r}:ro`);
   for (const m of spec.mounts ?? []) {
@@ -173,6 +194,7 @@ export function hostUnitArgs(
   for (const f of staged.files) prop(`BindReadOnlyPaths=${f.source}:${f.target}`);
   // Environment: plain env as unit properties (root-only /run/systemd/transient), secrets through the env file.
   const env: Record<string, string> = { HOME: HOST_HOME, ...spec.env };
+  env.PATH = `${HOST_BIN}:${env.PATH || DEFAULT_PATH}`;
   for (const [k, v] of Object.entries(env)) {
     if (!ENV_NAME.test(k)) throw new Error(`invalid env name ${k}`);
     p.push('-E', `${k}=${v}`);
@@ -250,11 +272,15 @@ export class HostRuntime implements Runtime {
     await mkdir(join(dir, 'files'), { recursive: true, mode: 0o700 });
     const files: StagedFile[] = [];
     let n = 0;
-    for (const [target, content] of Object.entries(spec.files ?? {})) {
+    const builtin = { [`${HOST_BIN}/git-remote-vibem-push-denied`]: PUSH_DENIED_HELPER };
+    for (const [target, content] of Object.entries({ ...builtin, ...spec.files })) {
       const source = join(dir, 'files', String(n++));
-      await writeFile(source, content, { mode: 0o644 });
+      const mode = target.startsWith(`${HOST_BIN}/`) ? 0o755 : 0o644;
+      await writeFile(source, content, { mode });
+      await chmod(source, mode);
       files.push({ source, target });
     }
+    if (this.opts.chownRw) await this.chownRw(spec);
     let envFile: string | null = null;
     if (spec.secretEnv && Object.keys(spec.secretEnv).length > 0) {
       envFile = join(dir, 'secrets.env');
@@ -458,6 +484,20 @@ export class HostRuntime implements Runtime {
     });
     if (code !== 0) throw new Error(`exec in ${unit} failed (${code}): ${(err || out).slice(0, 500)}`);
     return out;
+  }
+
+  /** Read-write mounts the run user must write: handed over (recursively) when their top belongs to someone else. */
+  private async chownRw(spec: RuntimeSpec): Promise<void> {
+    const user = userOf(spec.user);
+    if (!user || isRoot(user) || !/^\d+$/.test(user.uid) || !/^\d+$/.test(user.gid)) return;
+    for (const m of spec.mounts ?? []) {
+      if (m.readonly !== false) continue;
+      const source = m.type === 'volume' ? this.volumeDir(m.source) : m.source;
+      const st = await stat(source).catch(() => null);
+      if (!st || (String(st.uid) === user.uid && String(st.gid) === user.gid)) continue;
+      const r = await this.cmd.run(['chown', '-R', `${user.uid}:${user.gid}`, source]);
+      if (r.code !== 0) throw new Error(`cannot hand ${source} to the run user: ${r.stderr.trim().slice(0, 300)}`);
+    }
   }
 
   async list(): Promise<RuntimeInstance[]> {

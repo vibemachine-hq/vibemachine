@@ -138,13 +138,19 @@ describe('RunExecutor', () => {
     expect(executor.runtimes()).toEqual(['docker']);
     await expect(executor.start(run({ runtime: 'host' }))).rejects.toThrow(/no host runtime/);
     const host = new FakeRuntime();
-    const ex = new RunExecutor({ ...(executor as unknown as { opts: RunExecutorOptions }).opts, hostRuntime: host });
+    const ex = new RunExecutor({
+      ...(executor as unknown as { opts: RunExecutorOptions }).opts,
+      hostRuntime: host,
+      hostRunUser: '995:995',
+    });
     ex.attach(channel);
     expect(ex.runtimes()).toEqual(['docker', 'host']);
     host.script({ output: codexFixture('recorded-tool-call'), hang: true });
     await ex.start(run({ runtime: 'host' }));
     await until(() => host.started.length === 1 && reports.some((r) => r.type === 'run.status'));
     expect(runtime.started).toHaveLength(0);
+    // The node's dedicated run user, not the session owner (task 468).
+    expect(host.started[0]!.user).toBe('995:995');
     expect(reports.find((r) => r.type === 'run.status')).toMatchObject({ image: 'host' });
     await expect(ex.control(RUN, { action: 'pause' })).rejects.toThrow(/host runs/);
     await ex.stop(RUN, 'test over');

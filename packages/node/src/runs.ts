@@ -97,6 +97,11 @@ export interface RunExecutorOptions {
   runtime: Runtime;
   /** The `host` runtime (systemd units, SPEC §3.4, task 467) for runs with `runtime: host`; absent = docker only. */
   hostRuntime?: Runtime;
+  /**
+   * `uid:gid` host runs use instead of the session owner (task 468: a root node's dedicated run user); root runs stay
+   * `0:0`. Absent: the session owner, as for containers.
+   */
+  hostRunUser?: string;
   workspace: {
     prepare(input: PrepareInput): Promise<PreparedWorkspace>;
     /** Post-run git (task 269); optional for runtimes without repos. */
@@ -837,7 +842,7 @@ export class RunExecutor {
           'vibem.mode': run.mode,
           ...(this.opts.nodeId ? { [VIBEM_LABELS.node]: this.opts.nodeId } : {}),
         },
-        user: ws.user,
+        user: entry.host && !run.as_root && this.opts.hostRunUser ? this.opts.hostRunUser : ws.user,
         ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
       });
       const handle = entry.handle;

@@ -17,6 +17,8 @@ const uid = process.env.VIBEM_IT_HOST_UID ?? '1000';
 
 afterAll(async () => {
   await rt.reapOrphans(new Set());
+  // Dirs handed to the run user (chownRw) are not ours any more.
+  await commands.run(['rm', '-rf', root]);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -89,6 +91,36 @@ describe.skipIf(!enabled)('host runtime on systemd (task 466)', () => {
       ]),
     );
     expect(await h.wait()).toEqual({ exitCode: 0, killed: false });
+  });
+
+  it('hands a read-write mount to the run user and puts the push-denied helper on PATH (task 468)', async () => {
+    const owned = new HostRuntime({ stateDir: join(root, 'state2'), commands, chownRw: true });
+    const ws = join(root, 'ws-owned');
+    mkdirSync(ws);
+    writeFileSync(join(ws, 'mine.txt'), 'node file\n');
+    const h = await owned.start({
+      runId: 'it-chown',
+      argv: [
+        'sh',
+        '-c',
+        'echo more >> mine.txt && echo appended; command -v git-remote-vibem-push-denied; ' +
+          'git-remote-vibem-push-denied origin vibem-push-denied://infra/x; echo "rc=$?"',
+      ],
+      env: {},
+      cwd: ws,
+      mounts: [{ source: ws, target: ws, readonly: false }],
+      user: `${uid}:${uid}`,
+    });
+    const out = await lines(h);
+    expect(out).toEqual(
+      expect.arrayContaining([
+        'appended',
+        '/vibem/bin/git-remote-vibem-push-denied',
+        expect.stringContaining("pushing 'infra' is not allowed"),
+        'rc=128',
+      ]),
+    );
+    expect((await h.wait()).exitCode).toBe(0);
   });
 
   it('runs as root when asked', async () => {

@@ -141,6 +141,14 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   heartbeat (older nodes: docker only); placement skips nodes without the wanted runtime. Host runs need network
   policy `full` (allowlists/`none` need the egress sidecar → 409 `runtime_network`), have no manual control (pause,
   live limits, kill) yet, report image `host`, and the UI marks them with a `host` badge (`root` for root runs).
+  Run user and files (task 468): a root node runs host sessions as `VIBEM_HOST_RUN_USER` (default the dedicated
+  system user `vibem`, created by the install — never the host's login user, whose home a run could read; `root`
+  when the owner chooses; root runs stay `0:0`); without that user the host runtime stays off and the node log says
+  how to create it. Read-write mount sources (session repos, the leased account dir, the project cache) are handed
+  to the run user (`chown -R`) when someone else owns them — a project whose modes mix `docker` and `host` pays a
+  re-chown of its cache when the runtime changes. A node that is not root (`sudo`, development) runs them as itself.
+  Every host run has `/vibem/bin` first on `PATH` with the `git-remote-vibem-push-denied` helper of the run image.
+  The per-project `setup.sh` is task 469.
 
 ### 3.2 Tech stack
 - TypeScript everywhere, Node 22, pnpm workspaces monorepo:

@@ -150,6 +150,8 @@ export interface NodeCapabilitiesInput {
   runControl?: RunControl;
   /** The host runtime (task 467); default: from `VIBEM_HOST_RUNTIME` and the host (root + systemd), null = none. */
   hostRuntime?: Runtime | null;
+  /** Startup notes (why the host runtime is off). */
+  log?: (msg: string) => void;
 }
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
@@ -164,17 +166,23 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       : undefined);
   const workspace = input.workspace ?? new WorkspaceManager(input.dataDir.path('workspaces'));
   const hostMode = input.hostRuntime === undefined ? hostRuntimeMode(input.env) : null;
+  if (hostMode && !hostMode.enabled && (input.env.VIBEM_HOST_RUNTIME?.trim() || hostMode.why.includes('run user'))) {
+    input.log?.(`host runtime off: ${hostMode.why}`);
+  }
   const hostRuntime =
     input.hostRuntime ??
     (hostMode?.enabled
       ? new HostRuntime({
           stateDir: join(input.dataDir.path('runtime'), 'host'),
           commands: hostCommands({ sudo: hostMode.sudo }),
+          chownRw: !hostMode.sudo,
         })
       : undefined);
+  const hostRunUser = hostMode?.enabled ? hostMode.user : undefined;
   const runs = new RunExecutor({
     runtime: input.runtime ?? new DockerRuntime({ engine: engine(120_000) }),
     ...(hostRuntime ? { hostRuntime } : {}),
+    ...(hostRunUser ? { hostRunUser } : {}),
     workspace,
     dataDir: input.dataDir,
     locks: new AccountLocks(input.dataDir.path('locks')),

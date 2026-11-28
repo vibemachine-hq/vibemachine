@@ -1,6 +1,6 @@
 // Host runtime (task 466) with a fake systemd: the wrapped command runs locally under /bin/sh with the unit's -E env;
 // `systemctl` answers come from a table. The real systemd behaviour is covered by scripts/host-it.sh on the Pi.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -64,7 +64,16 @@ describe('hostUnitArgs', () => {
       'BindReadOnlyPaths=/state/f/0:/tmp/vibem-mcp.json',
       'EnvironmentFile=/state/secrets.env',
     ]);
-    expect(env).toEqual([`HOME=${HOST_HOME}`, 'PATH=/vibem/tools/claude/1/bin:/usr/bin', 'A=x y']);
+    expect(env).toEqual([`HOME=${HOST_HOME}`, 'PATH=/vibem/bin:/vibem/tools/claude/1/bin:/usr/bin', 'A=x y']);
+  });
+
+  it('/vibem is always a private tmpfs, even when it exists on the host', () => {
+    const args = hostUnitArgs(
+      { ...base, mounts: [{ source: '/data/tools', target: '/vibem/tools' }] },
+      { files: [], envFile: null },
+      { exists: () => true },
+    );
+    expect(args).toContain('TemporaryFileSystem=/vibem:ro');
   });
 
   it('root runs keep privileges; a run may set its own HOME; egress and bad env names are refused', () => {
@@ -239,6 +248,49 @@ describe('HostRuntime', () => {
     const ns = fake.spawned.find((a) => a[0] === 'nsenter')!;
     expect(ns.slice(0, 9)).toEqual(['nsenter', '-t', '4242', '-m', '-S', '1000', '-G', '1000', '--wd=/work']);
     await h.wait();
+  });
+
+  it('every run gets the push-denied git helper on its PATH (task 468)', async () => {
+    const fake = fakeSystemd();
+    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands });
+    const h = await rt.start({ ...base, argv: ['sh', '-c', 'sleep 0.3'] });
+    const argv = fake.spawned[0]!;
+    const bind = argv.find((a) => a.endsWith(':/vibem/bin/git-remote-vibem-push-denied'))!;
+    const staged = bind.slice('BindReadOnlyPaths='.length).split(':')[0]!;
+    expect(statSync(staged).mode & 0o777).toBe(0o755);
+    expect(argv).toContain('PATH=/vibem/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin');
+    // The helper itself: a readable refusal, exit 128.
+    const r = spawnSync('sh', [staged, 'origin', 'vibem-push-denied://infra/not-in-push_allow'], { encoding: 'utf8' });
+    expect(r.status).toBe(128);
+    expect(r.stderr).toContain("pushing 'infra' is not allowed in this run");
+    await h.wait();
+  });
+
+  it('chownRw hands read-write mounts to the run user when someone else owns them (task 468)', async () => {
+    const fake = fakeSystemd();
+    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands, chownRw: true });
+    const me = `${process.getuid!()}:${process.getgid!()}`;
+    const h = await rt.start({
+      ...base,
+      argv: ['true'],
+      user: '4242:4242',
+      mounts: [
+        { source: dir, target: '/w', readonly: false },
+        { source: tmpdir(), target: '/ro', readonly: true },
+      ],
+    });
+    await h.wait();
+    expect(fake.calls).toContainEqual(['chown', '-R', '4242:4242', dir]);
+    expect(fake.calls.filter((c) => c[0] === 'chown')).toHaveLength(1);
+    // Already the run user's, or a root run: nothing to hand over.
+    fake.calls.length = 0;
+    await (
+      await rt.start({ ...base, argv: ['true'], user: me, mounts: [{ source: dir, target: '/w', readonly: false }] })
+    ).wait();
+    await (
+      await rt.start({ ...base, argv: ['true'], user: '0:0', mounts: [{ source: dir, target: '/w', readonly: false }] })
+    ).wait();
+    expect(fake.calls.filter((c) => c[0] === 'chown')).toEqual([]);
   });
 
   it('reapOrphans stops units of inactive runs and this node’s jobs, keeps active runs and other nodes', async () => {
