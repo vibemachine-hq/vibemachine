@@ -1578,9 +1578,18 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
   `secrets.request {run_id}`; the master answers `secrets.result {env}` only for a `starting`/`running` run placed on
   that node and only when the channel is TLS (directly or via a trusted proxy) or loopback — otherwise, and on the node
   for an `http://` non-loopback master URL, the request is refused unless the owner sets
-  `VIBEM_NODE_SECRETS_INSECURE=1` (trusted LAN/VPN). The env is the project-scoped vault secrets (global secrets such
+  `VIBEM_NODE_SECRETS_INSECURE=1` (trusted LAN/VPN; since task 260 only a fallback). The env is the project-scoped vault secrets (global secrets such
   as the Gitea admin token never leave the master) plus registered sources (account auth, task 215); each delivery is
-  audited as `secrets.delivered` with the names. The node keeps the values in memory and redacts them from the run's
+  audited as `secrets.delivered` with the names. Internal TLS (decision 44, task 260): on first start the master
+  creates its own CA in `<data>/tls/` (EC P-256, 10 years, keys 0600) and a server certificate from it (1 year, all
+  local names/addresses plus `VIBEM_PUBLIC_HOSTS`; re-issued daily when it has < 30 days left or an address is
+  missing). It speaks TLS **on its normal port** next to plain HTTP (the first byte of a connection decides), so
+  browsers keep `http://<host>:3100` and nodes use `https://<host>:3100`. Join tokens carry the CA fingerprint;
+  `vibem-node join --ca-sha256` fetches `GET /nodes/ca`, checks the fingerprint (no trust on first sight) and from
+  then on trusts only that CA (host names are not checked — the CA is the master's own). A node channel over that TLS
+  is secure, so secrets need no opt-in. Run sessions keep reaching the master's API over plain HTTP on the same port
+  (their CLI does not know the private CA). Client certificates for nodes (mTLS) are not issued yet; `VIBEM_NODE_TLS=0`
+  turns the internal TLS off. The node keeps the values in memory and redacts them from the run's
   spool before anything is written. Into the container they never go as Docker `Env` (kept in the container config on
   the node disk until removal; task 252): the docker runtime sets only `VIBEM_SECRETS_STDIN=1` and writes them as the
   first stdin line (base64 of `export NAME='value'` lines); the run image's entrypoint evaluates that line and execs

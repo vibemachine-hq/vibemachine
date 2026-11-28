@@ -5,6 +5,7 @@
  * Protocol 5 (task 214): `requestSecrets(runId)` fetches a session's env over the channel (kept in memory, redacted
  * from the run's spool) and `accounts.wipe` removes node-local logins.
  */
+import { WebSocket as PinnedWebSocket, type ClientOptions } from 'ws';
 import {
   MasterToNodeMessage,
   type LogsOpenMessage,
@@ -59,6 +60,21 @@ export const defaultWebSocketFactory: WebSocketFactory = (url, headers) =>
   new (WebSocket as unknown as new (url: string, init: { headers: Record<string, string> }) => WebSocketLike)(url, {
     headers,
   });
+
+/**
+ * The node channel to an `https://` master with the pinned internal CA (task 260): only that CA is trusted and the
+ * host name is not checked (the CA is the master's own and issues nothing else). Node's global WebSocket cannot take a
+ * CA, so this uses `ws`.
+ */
+export function pinnedWebSocketFactory(ca: string): WebSocketFactory {
+  return (url, headers) =>
+    new PinnedWebSocket(url, {
+      headers,
+      ca,
+      // Passed through to tls.connect, where `undefined` means "accept" (ws's typing says boolean).
+      checkServerIdentity: (() => undefined) as unknown as ClientOptions['checkServerIdentity'],
+    }) as unknown as WebSocketLike;
+}
 
 /** Session env keys that identify, not authenticate: never redacted from transcripts (task 273). */
 export const SESSION_PUBLIC_ENV: ReadonlySet<string> = new Set([

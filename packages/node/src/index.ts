@@ -2,6 +2,7 @@ export {
   NodeAgent,
   SecretsError,
   defaultWebSocketFactory,
+  pinnedWebSocketFactory,
   secureMasterUrl,
   type AgentState,
   type NodeAgentOptions,
@@ -40,10 +41,19 @@ export {
   type McpCheckResult,
   type McpCheckTarget,
 } from './mcp-check.js';
-export { JoinError, joinMaster, nodeChannelUrl, type JoinOptions } from './join.js';
+export {
+  JoinError,
+  joinMaster,
+  masterHttps,
+  nodeChannelUrl,
+  normalizeFingerprint,
+  pemFingerprint,
+  pinMasterCa,
+  type JoinOptions,
+} from './join.js';
 export { basicHeartbeat, MetricsCollector, realProbe, type MetricsOptions, type MetricsProbe } from './metrics.js';
 export { loadNodeConfig, saveNodeConfig, nodeConfigPath, nodeSpoolDir, type NodeConfig } from './config.js';
-export { nodeMain, type NodeMainIO } from './main.js';
+export { nodeMain, runMasterUrl, type NodeMainIO } from './main.js';
 export {
   CONTEXT_IGNORED,
   DockerCli,

@@ -1,3 +1,5 @@
+import { createHash, X509Certificate } from 'node:crypto';
+import { request as httpsRequest } from 'node:https';
 import { API_PREFIX, type NodeHelloInfo, type NodeJoined } from '@vibem/shared';
 
 export interface JoinOptions {
@@ -8,6 +10,11 @@ export interface JoinOptions {
   name: string;
   hello: NodeHelloInfo;
   fetch?: typeof fetch;
+  /**
+   * `sha256:<hex>` of the master's internal CA (task 260, printed with the join token). Required for an `https://`
+   * master: the node fetches the CA, checks it against this fingerprint and trusts only it from then on.
+   */
+  caSha256?: string;
 }
 
 /** Thrown when the master refuses the join (status + API error code). */
@@ -22,8 +29,105 @@ export class JoinError extends Error {
   }
 }
 
+/** `sha256:<hex>` normalised: lower case, no colons, with the prefix. */
+export function normalizeFingerprint(fp: string): string {
+  return `sha256:${fp
+    .trim()
+    .replace(/^sha256:/i, '')
+    .replace(/:/g, '')
+    .toLowerCase()}`;
+}
+
+/** `sha256:<hex>` of a PEM certificate's DER. */
+export function pemFingerprint(pem: string): string {
+  return `sha256:${createHash('sha256').update(new X509Certificate(pem).raw).digest('hex')}`;
+}
+
+interface HttpsResult {
+  status: number;
+  body: string;
+}
+
+/**
+ * HTTPS to the master. With `ca` only that CA is trusted and the host name is not checked (the CA is the master's own,
+ * pinned by fingerprint, and issues nothing else); without `ca` nothing is verified — only for fetching the CA, which
+ * is then checked against the fingerprint.
+ */
+export function masterHttps(
+  url: string,
+  init: { method?: string; body?: string; ca?: string; timeoutMs?: number } = {},
+): Promise<HttpsResult> {
+  return new Promise((resolve, reject) => {
+    const req = httpsRequest(
+      url,
+      {
+        method: init.method ?? 'GET',
+        headers: {
+          'user-agent': 'vibem-node',
+          ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
+        },
+        ...(init.ca ? { ca: init.ca, checkServerIdentity: () => undefined } : { rejectUnauthorized: false }),
+        timeout: init.timeoutMs ?? 30_000,
+        agent: false,
+      },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (d: string) => (body += d));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error(`${url}: timed out`)));
+    req.on('error', reject);
+    req.end(init.body);
+  });
+}
+
+/**
+ * The master's internal CA (task 260): fetched from `GET /nodes/ca` and accepted only when its fingerprint matches the
+ * one of the join token, and when the master's own certificate is issued by it. Returns the PEM.
+ */
+export async function pinMasterCa(master: string, caSha256: string): Promise<string> {
+  const base = master.replace(/\/+$/, '');
+  const res = await masterHttps(`${base}${API_PREFIX}/nodes/ca`);
+  if (res.status !== 200) throw new JoinError(res.status, 'no_ca', `the master serves no node CA (${res.status})`);
+  const pem = (JSON.parse(res.body) as { pem?: string }).pem ?? '';
+  const want = normalizeFingerprint(caSha256);
+  const got = (() => {
+    try {
+      return pemFingerprint(pem);
+    } catch {
+      return 'unreadable';
+    }
+  })();
+  if (got !== want) {
+    throw new JoinError(0, 'ca_mismatch', `the master's CA fingerprint is ${got}, the join token says ${want}`);
+  }
+  // The server we talk to must hold a certificate from that CA (checked by TLS itself).
+  await masterHttps(`${base}${API_PREFIX}/health`, { ca: pem }).catch((err: Error) => {
+    throw new JoinError(0, 'ca_mismatch', `the master's certificate is not from the pinned CA: ${err.message}`);
+  });
+  return pem;
+}
+
 /** `POST /nodes/join`: trades the join token for the node and its node token (SPEC §3.3). */
-export async function joinMaster(opts: JoinOptions): Promise<NodeJoined> {
+export async function joinMaster(opts: JoinOptions & { ca?: string }): Promise<NodeJoined> {
+  if (opts.ca) {
+    const res = await masterHttps(`${opts.master.replace(/\/+$/, '')}${API_PREFIX}/nodes/join`, {
+      method: 'POST',
+      ca: opts.ca,
+      body: JSON.stringify({ token: opts.joinToken, name: opts.name, hello: opts.hello }),
+    });
+    const body = JSON.parse(res.body || '{}') as NodeJoined & { error?: { code?: string; message?: string } };
+    if (res.status < 200 || res.status >= 300) {
+      throw new JoinError(
+        res.status,
+        body.error?.code ?? 'error',
+        body.error?.message ?? `join failed (${res.status})`,
+      );
+    }
+    return body;
+  }
   const doFetch = opts.fetch ?? fetch;
   const res = await doFetch(`${opts.master.replace(/\/+$/, '')}${API_PREFIX}/nodes/join`, {
     method: 'POST',

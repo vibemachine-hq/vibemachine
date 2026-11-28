@@ -1,7 +1,7 @@
 import { hostname } from 'node:os';
 import { parseArgs } from 'node:util';
 import type { NodeInventory } from '@vibem/shared';
-import { NodeAgent, type NodeAgentOptions, type WebSocketFactory } from './agent.js';
+import { NodeAgent, pinnedWebSocketFactory, type NodeAgentOptions, type WebSocketFactory } from './agent.js';
 import type { DockerActionHandler } from './docker/actions.js';
 import { nodeCapabilities, nodeDiskUsage, nodeRunStats } from './capabilities.js';
 import type { DiskReport } from './disk.js';
@@ -10,7 +10,7 @@ import { TranscriptSpool } from './spool.js';
 import { cliBundleSource, NodeDataDir, nodeDataDirPath } from './data-dir.js';
 import type { TunnelResolver } from './tunnel.js';
 import { nodeHello } from './hello.js';
-import { JoinError, joinMaster } from './join.js';
+import { JoinError, joinMaster, pinMasterCa } from './join.js';
 import { MetricsCollector } from './metrics.js';
 
 export interface NodeMainIO {
@@ -40,9 +40,10 @@ export interface NodeMainIO {
 const USAGE = [
   'usage: vibem-node <command> [options]',
   '',
-  '  join --master <url> [--token <join token>] [--name <name>]',
+  '  join --master <url> [--token <join token>] [--ca-sha256 <fingerprint>] [--name <name>]',
   '        join the master (token also from $VIBEM_JOIN_TOKEN); stores the node token in $VIBEM_NODE_CONFIG',
-  '        or ~/.config/vibemachine/node.json (0600)',
+  '        or ~/.config/vibemachine/node.json (0600). An https:// master needs the CA fingerprint printed with the',
+  '        join token (also $VIBEM_JOIN_CA_SHA256): the node pins that CA',
   '  run   connect to the master and send heartbeats until stopped (systemd/compose service)',
 ];
 
@@ -59,7 +60,12 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     try {
       ({ values } = parseArgs({
         args: [...rest],
-        options: { master: { type: 'string' }, token: { type: 'string' }, name: { type: 'string' } },
+        options: {
+          master: { type: 'string' },
+          token: { type: 'string' },
+          name: { type: 'string' },
+          'ca-sha256': { type: 'string' },
+        },
         strict: true,
       }));
     } catch (err) {
@@ -72,8 +78,19 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       return 2;
     }
     const name = values.name ?? hostname().split('.')[0] ?? 'node';
+    const caSha256 = values['ca-sha256'] ?? io.env.VIBEM_JOIN_CA_SHA256;
+    const https = /^https:/i.test(values.master);
+    if (https && !caSha256) {
+      io.err(
+        'vibem-node: an https:// master needs --ca-sha256 <fingerprint> (printed by `vibem node token create`); ' +
+          'the node does not trust a certificate on first sight',
+      );
+      return 2;
+    }
     try {
+      const ca = https ? await pinMasterCa(values.master, caSha256!) : undefined;
       const joined = await joinMaster({
+        ...(ca ? { ca } : {}),
         master: values.master,
         joinToken: token,
         name,
@@ -85,6 +102,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
         name: joined.node.name,
         node_id: joined.node.id,
         token: joined.token,
+        ...(ca ? { ca } : {}),
       });
       io.out(`joined ${joined.node.name}  ${joined.node.id}  (config ${configPath})`);
       return 0;
@@ -122,7 +140,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       dataDir,
       env: io.env,
       log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
-      masterUrl: cfg.master,
+      masterUrl: runMasterUrl(cfg),
       nodeId: cfg.node_id,
       ...(io.inventory ? { inventory: io.inventory } : {}),
       ...(io.dockerActions ? { dockerActions: io.dockerActions } : {}),
@@ -139,7 +157,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       // Inventory, Docker actions, tunnel (task 158), account wipes and the secrets policy (task 214) — shared with
       // the in-process node of a master+node master (task 254).
       ...caps,
-      ...(io.connect ? { connect: io.connect } : {}),
+      ...(io.connect ? { connect: io.connect } : cfg.ca ? { connect: pinnedWebSocketFactory(cfg.ca) } : {}),
       log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
       onState: (state) => io.err(`${new Date().toISOString()} state ${state}`),
     });
@@ -173,4 +191,13 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
   io.err(`vibem-node: unknown command ${cmd}`);
   for (const l of USAGE) io.err(l);
   return 2;
+}
+
+/**
+ * The master URL run sessions use (`VIBEM_API`): with the internal CA (task 260) the same port over plain HTTP — the
+ * CLI in a session does not know the private CA and may reach the master by a name outside its certificate; session
+ * secrets travel over the node channel, which is TLS. `VIBEM_RUN_MASTER_URL` still overrides it.
+ */
+export function runMasterUrl(cfg: { master: string; ca?: string }): string {
+  return cfg.ca ? cfg.master.replace(/^https:/i, 'http:') : cfg.master;
 }

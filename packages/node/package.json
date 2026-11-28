@@ -19,9 +19,13 @@
   },
   "dependencies": {
     "@vibem/shared": "workspace:*",
-    "@vibem/agent-adapters": "workspace:*"
+    "@vibem/agent-adapters": "workspace:*",
+    "ws": "^8.23.0"
   },
   "bin": {
     "vibem-node": "./dist/bin.js"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
   }
 }

@@ -298,6 +298,13 @@ importers:
       '@vibem/shared':
         specifier: workspace:*
         version: link:../shared
+      ws:
+        specifier: ^8.23.0
+        version: 8.23.0
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
 
   packages/shared:
     dependencies:

@@ -8,6 +8,8 @@ export interface NodeConfig {
   name: string;
   node_id: string;
   token: string;
+  /** The master's internal CA (PEM, task 260): the only CA trusted for an `https://` master. */
+  ca?: string;
 }
 
 /** `$VIBEM_NODE_CONFIG`, else `~/.config/vibemachine/node.json`. */

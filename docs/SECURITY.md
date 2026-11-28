@@ -332,8 +332,10 @@ session). Ordered by priority.
 - **G2 Node channel and API over plain HTTP/WS — secrets part fixed (task 214).** Session secrets are refused over
   plain `ws://` to/from non-loopback peers on both sides (node: `secureMasterUrl`, master: `request.protocol`/loopback
   check in the WS route) unless the owner sets `VIBEM_NODE_SECRETS_INSECURE=1` on master and node for a trusted
-  LAN/VPN. Still open: node tokens and join tokens travel in clear over `http://`; the session cookie is `Secure` only
-  behind HTTPS. Fix: TLS profile (task 110) earlier than M9.
+  LAN/VPN. Since task 260 the node channel has its own TLS with a CA pinned at join (`https://` master URL, same
+  port), so node tokens, join tokens and secrets travel encrypted for nodes joined that way. Still open: run sessions'
+  API calls (run tokens) and the owner's browser use plain HTTP unless a TLS proxy is in front; the session cookie is
+  `Secure` only behind HTTPS. Fix: TLS profile (task 110), TLS into run sessions (task 470).
 - **G3 Container hardening — partly fixed (task 236).** `DockerRuntime.createBody` now drops every capability
   (`CapDrop: ['ALL']`; an explicit root run keeps `CHOWN DAC_OVERRIDE FOWNER FSETID SETUID SETGID KILL`), the egress
   sidecar too, and allows only `bridge`, `none` and `vibem-*` networks (no `host`, no `container:<id>`). Tests:

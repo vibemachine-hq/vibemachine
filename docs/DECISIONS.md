@@ -1031,3 +1031,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   their home) and hands read-write mounts to it; `runtime` is an owner-only security key like `run_as`; host runs
   need network policy `full` (no egress sidecar on the host). `setup.sh` was split off (task 469) because a
   repo-controlled script run as root on the host would let a non-root run escalate.
+- **2026-11-28 — Internal TLS on the same port, CA pinned by fingerprint (task 260, decision 44).** The master speaks
+  TLS and plain HTTP on its one port (the first byte of a connection decides), so no second port has to be opened,
+  forwarded or added to the compose project, and browsers keep `http://…:3100`. Certificates are made with
+  `node:crypto` and a small DER writer instead of a dependency (EC P-256; verified with `X509Certificate` and real
+  handshakes). The node pins the CA from the join token's fingerprint and skips host name checks: the CA is the
+  master's own, so the node works under any address (VPN, NAT, renamed host). Found while building it: Node's TLS layer
+  does not notice a client hanging up during the handshake of a socket handed over this way, and the inner HTTPS
+  server has no closing state — the polyglot tracks those sockets and closes them itself. Run sessions keep plain HTTP
+  for now (their CLI does not know the private CA): task 470. Node client certificates (mTLS) are not issued yet.

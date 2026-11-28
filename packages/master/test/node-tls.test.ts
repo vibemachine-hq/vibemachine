@@ -1,7 +1,7 @@
 // Internal TLS of the node channel (task 260): the CA store (permissions, reuse, rotation) and the master serving
 // plain HTTP and TLS on one port, the CA at /nodes/ca and its fingerprint on join tokens.
 import { X509Certificate } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

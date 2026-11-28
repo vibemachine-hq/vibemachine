@@ -231,10 +231,13 @@ export const nodeCommands: Command[] = [
           ...(ttl !== undefined ? { expires_in_s: ttl } : {}),
         },
       });
+      // With the master's internal CA (task 260) the node joins over TLS and pins the CA by its fingerprint.
+      const master = created.ca_fingerprint ? ctx.settings.api.replace(/^http:/i, 'https:') : ctx.settings.api;
       ctx.print(created, () => [
         line(created.token.id, `expires ${created.token.expires_at ?? 'never'}`),
         created.secret,
-        `on the node: vibem-node join --master ${ctx.settings.api} --token <the token above>`,
+        `on the node: vibem-node join --master ${master} --token <the token above>` +
+          (created.ca_fingerprint ? ` --ca-sha256 ${created.ca_fingerprint}` : ''),
       ]);
     },
   },
