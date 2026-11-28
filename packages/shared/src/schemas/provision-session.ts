@@ -100,8 +100,11 @@ export const ProvisionSession = named(
     plan: ProvisionPlan.nullable(),
     /** The owner's note with the last rejected plan (the agent revises it). */
     rejection: z.string().nullable(),
-    /** The node it became (after join). */
+    /** The node it became (after join), and the name it joins with (from the join token, task 510). */
     node_id: Ulid.nullable(),
+    node_name: z.string().nullable(),
+    /** The inbox item asking the owner to approve the plan (open while the plan waits). */
+    inbox_id: Ulid.nullable(),
     report: z.string().nullable(),
     error: z.string().nullable(),
     created_by: z.string(),
@@ -119,8 +122,17 @@ export const ProvisionSessionDetail = named(
 );
 export type ProvisionSessionDetail = z.infer<typeof ProvisionSessionDetail>;
 
-export const ProvisionSessionCreate = named('ProvisionSessionCreate', z.object({ probe_id: Ulid }));
-export type ProvisionSessionCreate = z.infer<typeof ProvisionSessionCreate>;
+export const ProvisionSessionCreate = named(
+  'ProvisionSessionCreate',
+  z.object({
+    probe_id: Ulid,
+    /** Start the provisioning agent (a chat of the global controller's internal project, task 510); default true. */
+    agent: z.boolean().default(true),
+    /** Node the agent session runs on (default: placement). */
+    node: z.string().max(100).optional(),
+  }),
+);
+export type ProvisionSessionCreate = z.input<typeof ProvisionSessionCreate>;
 
 export const ProvisionPlanPropose = named(
   'ProvisionPlanPropose',
@@ -174,3 +186,36 @@ export const ProvisionFinish = named(
   }),
 );
 export type ProvisionFinish = z.infer<typeof ProvisionFinish>;
+
+/**
+ * `POST /provisions/:id/join-token` (task 510): a single-use node join token for the machine, with a ready script that
+ * starts the node service from the node image (run it as one `exec` inside the approved node-service step; it reads
+ * the master URL from the probe's `/etc/vibemachine/probe.env`). The token is a secret: it is in `script` only.
+ */
+export const ProvisionJoinToken = named(
+  'ProvisionJoinToken',
+  z.object({
+    node_name: z.string(),
+    expires_at: Timestamp,
+    ca_fingerprint: z.string().nullable(),
+    image: z.string(),
+    script: z.string(),
+  }),
+);
+export type ProvisionJoinToken = z.infer<typeof ProvisionJoinToken>;
+
+export const ProvisionJoinTokenRequest = named(
+  'ProvisionJoinTokenRequest',
+  z.object({
+    /** Node name (default: the probe's name as a slug). */
+    name: z
+      .string()
+      .trim()
+      .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+      .optional(),
+  }),
+);
+export type ProvisionJoinTokenRequest = z.infer<typeof ProvisionJoinTokenRequest>;
+
+export const ProvisionAgentStart = named('ProvisionAgentStart', z.object({ node: z.string().max(100).optional() }));
+export type ProvisionAgentStart = z.infer<typeof ProvisionAgentStart>;

@@ -599,6 +599,11 @@ export const provisionSessions = sqliteTable('provision_sessions', {
   node_id: text('node_id'),
   report: text('report'),
   error: text('error'),
+  /** The open inbox item asking the owner to approve the plan (task 510). */
+  inbox_id: text('inbox_id'),
+  /** The node join token issued to the session and the name the node joins with (task 510). */
+  join_token_id: text('join_token_id'),
+  node_name: text('node_name'),
   created_by: text('created_by').notNull(),
   created_at: text('created_at').notNull(),
   updated_at: text('updated_at').notNull(),

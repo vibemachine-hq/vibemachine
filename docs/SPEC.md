@@ -994,6 +994,8 @@ event's `data.placement`.
   phases: proposal → owner OK → setup), `roadmap-planning`, `project-config` (layers, explain, prompt builder),
   `inbox-triage`, `node-and-accounts` (global), `troubleshoot-runs` (stalls, limits, failures from transcripts);
   run skills — `vibem-protocol`, `ui-testing` (Playwright rules from §16), `merge-resolution`, `test-session`.
+  `node-provision` is the provisioning agent's procedure and safety rules (§17.36, task 510; carried in its first
+  message).
 - **Custom skills**: global or per project, created/edited in UI or by controllers (Claude Code `SKILL.md` format with
   frontmatter + optional files), versioned; built-ins can be overridden per project (override shown as such).
 - Delivered into runs/controllers in the run container only (task 145; never the account dir or the repo): Claude
@@ -1999,6 +2001,14 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   kernel/bootloader/drivers/modules/sysctl) only inside a step the owner approved for that danger — the plan approval
   does not cover dangerous steps, each needs its own. A `network` step must carry its rollback. The agent is the
   session's run (`run_id`); other run tokens do not see the session.
+  *Agent (task 510):* creating a session starts the agent as a chat of the global controller's internal project whose
+  first message names the session and carries the built-in skill `node-provision` (a failure — no node or account — is
+  the session's `error`; `vibem provision agent <id>` retries). A proposed plan raises an owner-only approval item
+  (gate `confirm`) in the global inbox — answering *approve* approves the plan without its dangerous steps (those are
+  approved one by one on the session or with `--step`), *reject* sends the note back; a revision replaces the item.
+  The node joins through `POST /provisions/:id/join-token`: a single-use join token (redacted) inside a script that
+  starts the node container from `VIBEM_NODE_IMAGE` (default `vibemachine:dev`; the image must be present or pullable
+  on the machine) with the master URL from the probe's `probe.env`; the node joining with that name links the session.
 - **Safety rules** (hard, enforced by the probe where possible, plus the skill): never cut remote access (SSH, VPN,
   the master link) — firewall/network/SSH changes and anything that can lock the owner out need explicit approval and
   keep a rollback; disk formatting/partitioning, kernel/bootloader/driver changes need explicit approval per step;

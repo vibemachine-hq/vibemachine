@@ -47,6 +47,7 @@ import { registerLaneRoutes } from './api/lanes.js';
 import { LaneService } from './lanes/index.js';
 import { AccountService } from './accounts/index.js';
 import {
+  ENDED_RUN_STATUSES,
   GlobalController,
   MergeService,
   mcpStamp,
@@ -167,6 +168,7 @@ import {
   registerProvisionSessionRoutes,
 } from './api/provision.js';
 import { ProbeService } from './nodes/probes.js';
+import { provisionAgentMessage } from './nodes/provision-agent.js';
 import { ProvisionSessionService } from './nodes/provision-sessions.js';
 import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
@@ -1279,6 +1281,9 @@ export async function buildApp({
         if (request.body === undefined || request.body === null || typeof request.body !== 'object') return;
         const route = request.routeOptions.url ?? '';
         if (route.startsWith('/api/v1/secrets') || route.startsWith('/api/v1/auth/')) return;
+        // A provisioning command goes to the machine, not into stored text (its audit line passes the event bus'
+        // redactor): the node join token it carries must arrive intact (task 510).
+        if (route === '/api/v1/provisions/:id/exec') return;
         request.body = redactor.redactValues(request.body);
       });
       if (authService) {
@@ -1662,14 +1667,54 @@ export async function buildApp({
           { repos: db.repos },
           (probeService ??= new ProbeService({ repos: db.repos, provision, ...(bus ? { events: bus } : {}), now })),
         );
+        const runRepos = db.repos.runs;
         provisionSessions = new ProvisionSessionService({
           repos: db.repos,
           probes: probeService,
           ...(bus ? { events: bus } : {}),
           now,
+          ...(inboxService ? { inbox: inboxService } : {}),
+          // The provisioning agent (task 510): a chat of the global controller's internal project, its first message
+          // names the session and carries the node-provision skill.
+          ...(runService && globalController
+            ? {
+                startAgent: async (session, probe, node) => {
+                  const project = await globalController.ensure();
+                  const run = await runService.startChat(
+                    project,
+                    { text: provisionAgentMessage(session, probe), ...(node ? { node } : {}) },
+                    'owner',
+                  );
+                  return run.id;
+                },
+                agentRunning: (runId) => {
+                  const run = runRepos.get(runId);
+                  return !!run && !ENDED_RUN_STATUSES.has(run.status);
+                },
+              }
+            : {}),
+          ...(nodeService
+            ? {
+                joinTokens: {
+                  create: (name) => {
+                    const t = nodeService.createJoinToken({ name });
+                    return { id: t.token.id, secret: t.secret, expires_at: t.token.expires_at };
+                  },
+                  caFingerprint: () => (nodeTls ? nodeTls.ca().fingerprint : null),
+                },
+              }
+            : {}),
+          nodeImage: process.env.VIBEM_NODE_IMAGE?.trim() || 'vibemachine:dev',
+          redact: (secret) => redactor.addSecret(secret),
+          log: (msg, data) => app.log.warn(data ?? {}, msg),
         });
         // Probe sessions live in memory: the active provisioning sessions get theirs back.
         provisionSessions.restore();
+        if (bus) {
+          const sessions = provisionSessions;
+          const off = bus.subscribe((event) => sessions.onEvent(event));
+          app.addHook('onClose', async () => off());
+        }
         registerProvisionSessionRoutes(api, { repos: db.repos }, provisionSessions);
       }
       if (db && nodeService) {

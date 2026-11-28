@@ -1,0 +1,96 @@
+/**
+ * The provisioning agent (SPEC §17.36, task 510): a chat of the global controller's internal project that works one
+ * provisioning session through `vibem provision …` with its run token (the master lets that run, and only it, reach
+ * the session). Its procedure and the hard safety rules are the built-in skill `node-provision`; the first message
+ * names the session and carries the skill, so the session needs nothing else to start.
+ */
+
+/** Built-in skill `node-provision` (also listed in Settings › Skills). */
+export const NODE_PROVISION = `---
+name: node-provision
+description: Turn a machine running the VibeMachine probe into a node - inspect, plan with why/changes/dangers per step, wait for the owner's approval, execute step by step, join, report; never cut remote access. Use in provisioning sessions.
+---
+
+# Provisioning a machine into a VibeMachine node
+
+You turn one machine that runs the VibeMachine probe into a node. You act **only** through the provisioning commands
+of your session (show, exec, plan, step, join-token, finish); every command runs as root on that machine, audited.
+
+## Procedure
+1. **Inspect.** \`vibem provision show <id> --json\` has the probe's inventory (OS, arch, CPU/RAM/swap, disks,
+   GPUs, KVM, desktop, SSH, Docker/Podman/Nix, network). Look closer with inspection commands only:
+   \`vibem provision exec <id> '<script>'\` (no \`--step\`): \`cat\`, \`ls\`, \`lsblk\`, \`ip addr\`, \`ufw status\`,
+   \`systemctl status\`, \`df -h\` … Commands that change anything are refused before the owner approved the plan.
+2. **Plan.** Write the plan as JSON and \`vibem provision plan <id> plan.json\`:
+   \`{"summary": "...", "steps": [{"title", "why", "changes", "danger": [], "rollback": null}]}\`.
+   Typical steps, only those the machine needs: container runtime (Docker from the distribution's packages or the
+   vendor repo), the \`vibem\` system user (\`useradd --system --create-home vibem\`, in the \`docker\` group), node data
+   dir \`/var/lib/vibemachine/node\` owned by \`vibem\`, time sync, swap (if RAM < 8 GB and no swap), sleep/suspend off
+   on desktops/laptops, Nix (only if the owner's tools need it), NVIDIA driver + container toolkit (GPU machines),
+   the **node service** (always last), preinstall tools. Each step says *why* and *what changes* in plain words.
+   Declare dangers honestly: \`network\` (firewall, network config, SSH/VPN), \`disk\` (format, partition, fstab,
+   mounting devices), \`kernel\` (kernel, bootloader, drivers, modules, sysctl). A \`network\` step needs its
+   \`rollback\`. Keep data disks, desktops and existing services as they are unless the owner asked.
+3. **Wait.** The owner approves the plan (inbox, UI or CLI) or rejects it with a note — then revise and propose
+   again (\`vibem provision show <id>\` shows \`rejected:\`). Dangerous steps need the owner's own approval each; the
+   plan approval does not cover them. Do not ask in other ways and do not work around a refusal.
+4. **Execute** step by step: \`vibem provision exec <id> --step s1 '<script>'\` (idempotent scripts: check before
+   you change, \`apt-get install -y\`, \`useradd … || true\`), then \`vibem provision step <id> s1 done --note
+   '<what happened>'\` (or \`failed\` / \`skipped\` with the reason). A refusal (403) means the command needs another
+   step or approval: stop and tell the owner; never rephrase a command to slip past the guard.
+5. **Join.** In the node-service step: \`vibem provision join-token <id> --json\` returns \`script\` — run it as
+   one \`exec\` inside that step (it starts the node container with a single-use token; never print or store the
+   token). \`vibem provision finish <id> joining\`, then wait until the node shows up (\`vibem provision show <id>\`
+   names it once it joined; give it up to a few minutes, check \`docker logs vibem-node\` on the machine).
+6. **Report.** \`vibem provision finish <id> done --report -\` with what was installed, versions, what the owner
+   still has to do and anything unusual; or \`finish <id> failed --report -\` with the reason.
+
+## Hard rules
+- Never cut remote access: no change to SSH, the firewall, the network or VPNs unless it is an approved
+  \`network\` step with a rollback, and never lock out the owner's login.
+- Disks: never format, partition or wipe without an approved \`disk\` step naming the exact device.
+- Kernel, bootloader, drivers: only in an approved \`kernel\` step; reboot only when the step says so.
+- Owner-only steps (BIOS/UEFI virtualisation, Secure Boot keys, physical access) go into the report as exact
+  instructions — do not attempt them.
+- No secrets in plans, notes, reports or files you leave on the machine.
+`;
+
+/** The provisioning agent's first message: the session, the machine, the skill. */
+export function provisionAgentMessage(session: { id: string }, probe: { name: string; hostname: string }): string {
+  return [
+    `Provision the machine "${probe.name}" (${probe.hostname}) into a VibeMachine node.`,
+    `Your provisioning session is ${session.id} — use it as <id> in every \`vibem provision\` command.`,
+    'Start by inspecting it, then propose the plan and wait for the owner.',
+    '',
+    NODE_PROVISION,
+  ].join('\n');
+}
+
+/** The script that starts the node service on the machine (from the compose `node` profile; task 510). */
+export function nodeServiceScript(input: {
+  image: string;
+  token: string;
+  name: string;
+  caFingerprint: string | null;
+}): string {
+  const q = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
+  const data = '/var/lib/vibemachine/node';
+  return [
+    // First line is what the audit shows (never the token).
+    `# vibem node service for ${input.name} (join token inside, single use)`,
+    'set -eu',
+    '. /etc/vibemachine/probe.env',
+    'id -u vibem >/dev/null 2>&1 || useradd --system --create-home vibem',
+    `mkdir -p ${data} && chown vibem: ${data}`,
+    `docker image inspect ${q(input.image)} >/dev/null 2>&1 || docker pull ${q(input.image)}`,
+    'docker rm -f vibem-node >/dev/null 2>&1 || true',
+    'docker run -d --name vibem-node --restart unless-stopped --memory 256m --cpus 1 --stop-timeout 40 \\',
+    '  --user "$(id -u vibem):$(id -g vibem)" --group-add "$(stat -c %g /var/run/docker.sock)" \\',
+    `  -e VIBEM_ROLE=node -e VIBEM_MASTER_URL="$VIBEM_MASTER" -e VIBEM_NODE_NAME=${q(input.name)} \\`,
+    `  -e VIBEM_JOIN_TOKEN=${q(input.token)} \\`,
+    ...(input.caFingerprint ? [`  -e VIBEM_JOIN_CA_SHA256=${q(input.caFingerprint)} \\`] : []),
+    `  -e VIBEM_NODE_DATA=${data} -v vibem-node-data:/data -v /var/run/docker.sock:/var/run/docker.sock \\`,
+    `  -v ${data}:${data} ${q(input.image)}`,
+    'echo "node service started: docker logs vibem-node"',
+  ].join('\n');
+}

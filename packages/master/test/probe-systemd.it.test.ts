@@ -2,7 +2,8 @@
 // systemd runs `curl -fsSL http://<master>/bootstrap/<token> | sh`; the real probe build (SEA, from
 // packages/node/build-probe.mjs) is installed as vibem-probe.service, registers (token used up and removed from its
 // env file), connects over HTTPS pinned to the master's CA, reports its inventory and runs `id -u` as root inside an
-// open session only. Run through scripts/probe-it.sh (builds the probe and the vibem-test-systemd:dev image).
+// open session only; a scripted provisioning agent then drives a session through the API (tasks 509/510).
+// Run through scripts/probe-it.sh (builds the probe and the vibem-test-systemd:dev image).
 //   VIBEM_IT_PROBE_DIR=<dir with vibem-probe-<arch>.gz> pnpm vitest run packages/master/test/probe-systemd.it.test.ts
 // Container: vibem-test-probe (256 MB, private cgroup namespace, default bridge network), removed afterwards.
 import { execFile, execFileSync } from 'node:child_process';
@@ -10,7 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import type { Probe } from '@vibem/shared';
+import type { Probe, ProvisionJoinToken, ProvisionSession } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -52,6 +53,7 @@ describe.skipIf(!probeDir)('bootstrap line on a systemd machine with the real pr
   let app: FastifyInstance;
   let master: string;
   let owner: string;
+  let tokens: TokenService;
 
   beforeAll(async () => {
     execFileSync('docker', ['rm', '-f', NAME], { stdio: 'ignore' });
@@ -64,7 +66,7 @@ describe.skipIf(!probeDir)('bootstrap line on a systemd machine with the real pr
     ).trim();
     dir = mkdtempSync(join(tmpdir(), 'vibem-probe-it-'));
     mdb = memoryDb();
-    const tokens = new TokenService({ repos: mdb.repos });
+    tokens = new TokenService({ repos: mdb.repos });
     owner = tokens.create({ scope: 'owner' }).secret;
     process.env.VIBEM_PROBE_DIR = probeDir;
     app = await buildApp({
@@ -121,18 +123,19 @@ describe.skipIf(!probeDir)('bootstrap line on a systemd machine with the real pr
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
-  const api = async (method: string, path: string, body?: unknown) => {
+  const call = async (method: string, path: string, body?: unknown, token = owner) => {
     const res = await fetch(`http://${master}/api/v1${path}`, {
       method,
       headers: {
-        authorization: `Bearer ${owner}`,
+        authorization: `Bearer ${token}`,
         connection: 'close',
         ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
-    return (await res.json()) as unknown;
+    return { status: res.status, body: (await res.json()) as unknown };
   };
+  const api = async (method: string, path: string, body?: unknown) => (await call(method, path, body)).body;
   const probes = async () => ((await api('GET', '/probes')) as { items: Probe[] }).items;
 
   it(
@@ -193,6 +196,111 @@ describe.skipIf(!probeDir)('bootstrap line on a systemd machine with the real pr
         30_000,
         'session after reconnect',
       );
+    },
+  );
+
+  it(
+    'a scripted provisioning agent: inspect, plan, approval, guarded root steps, node service, join (tasks 509/510)',
+    { timeout: 300_000 },
+    async () => {
+      const [probe] = await probes();
+      expect(probe?.status).toBe('connected');
+      const project = mdb.repos.projects.create({ slug: 'internal-it', name: 'Internal' });
+      const run = mdb.repos.runs.create({
+        project_id: project.id,
+        mode: 'chat',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        status: 'running',
+      });
+      const agent = tokens.create({ scope: `run:${run.id}` }).secret;
+      const created = await call('POST', '/provisions', { probe_id: probe!.id, agent: false });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const sid = (created.body as ProvisionSession).id;
+      app.provisions!.attachRun(sid, run.id);
+      const as = (method: string, path: string, body?: unknown) =>
+        call(method, `/provisions/${sid}${path}`, body, agent);
+      const exec = async (script: string, step?: string) =>
+        as('POST', '/exec', { command: { script }, ...(step ? { step } : {}) });
+
+      // Inspection (real commands as root in the box); changes are refused before approval.
+      const os = await exec('. /etc/os-release && echo $ID $VERSION_ID; id -u');
+      expect(os.body).toMatchObject({ ok: true, stdout: 'debian 12\n0\n' });
+      expect((await exec('useradd --system vibem')).status).toBe(403);
+
+      const plan = await as('POST', '/plan', {
+        summary: 'vibem user, node data dir, node service; open the node port.',
+        steps: [
+          {
+            title: 'vibem user and data dir',
+            why: 'Runs use it.',
+            changes: 'system user vibem, /var/lib/vibemachine/node',
+          },
+          {
+            title: 'Open the node port',
+            why: 'Master link.',
+            changes: 'nft rule',
+            danger: ['network'],
+            rollback: 'nft flush ruleset',
+          },
+          { title: 'Node service', why: 'Joins the master.', changes: 'vibem-node container' },
+        ],
+      });
+      expect(plan.body).toMatchObject({ status: 'awaiting_approval', inbox_id: expect.any(String) });
+      const itemId = (plan.body as ProvisionSession).inbox_id!;
+      expect((await call('POST', `/inbox/${itemId}/answer`, { option: 'approve' })).status).toBe(200);
+      await until(async () => mdb.repos.provisionSessions.get(sid)?.status === 'executing', 10_000, 'approval');
+
+      // Step 1 changes the machine for real; an SSH/firewall change inside it is refused.
+      const s1 = await exec(
+        'id -u vibem >/dev/null 2>&1 || useradd --system --create-home vibem; mkdir -p /var/lib/vibemachine/node && chown vibem: /var/lib/vibemachine/node',
+        's1',
+      );
+      expect(s1.body, JSON.stringify(s1.body)).toMatchObject({ ok: true });
+      expect((await inBox('id -u vibem >/dev/null && stat -c %U /var/lib/vibemachine/node')).out.trim()).toBe('vibem');
+      for (const script of ['systemctl stop ssh', 'nft add rule inet filter input tcp dport 22 drop']) {
+        const r = await exec(script, 's1');
+        expect(r.status, script).toBe(403);
+      }
+      await as('POST', '/steps/s1', { status: 'done' });
+      // Step 2 (network) was not approved with the plan: refused until the owner approves it.
+      expect((await exec('nft add table inet vibem', 's2')).status).toBe(403);
+      await as('POST', '/steps/s2', { status: 'skipped', note: 'no firewall on this box' });
+
+      // Step 3: the node service script (a stub docker stands in: the box has no Docker); it reads the master URL
+      // from the probe's env file and passes the single-use token to the node container.
+      const stub = await exec(
+        'printf \'#!/bin/sh\\necho \\"$@\\" >> /tmp/docker.log\\n\' > /usr/local/bin/docker && chmod +x /usr/local/bin/docker',
+        's3',
+      );
+      expect(stub.body, JSON.stringify(stub.body)).toMatchObject({ ok: true });
+      const issued = await as('POST', '/join-token', {});
+      expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+      const join = issued.body as ProvisionJoinToken;
+      expect(join.node_name).toBe('test-box');
+      const started = await exec(join.script, 's3');
+      expect(started.body, JSON.stringify(started.body)).toMatchObject({ ok: true });
+      const log = (await inBox('cat /tmp/docker.log')).out;
+      expect(log).toContain('run -d --name vibem-node');
+      expect(log).toContain(`VIBEM_MASTER_URL=https://${master}`);
+      expect(log).toContain('VIBEM_NODE_NAME=test-box');
+      const secret = /VIBEM_JOIN_TOKEN=([A-Za-z0-9_-]+)/.exec(log)?.[1];
+      expect(secret).toBeTruthy();
+      // The audit shows the script's first line, never the token.
+      expect(JSON.stringify(mdb.repos.events.list())).not.toContain(secret!);
+      await as('POST', '/steps/s3', { status: 'done' });
+      await as('POST', '/finish', { status: 'joining' });
+      // The node container would join with the token: done here directly.
+      const node = app.nodes!.join({
+        token: secret!,
+        name: 'test-box',
+        hello: { proto: 7, vibem_version: '0.4.0', arch: 'arm64' },
+      });
+      const done = await as('POST', '/finish', { status: 'done', report: 'test-box joined' });
+      expect(done.body).toMatchObject({ status: 'done', node_id: node.node.id });
+      await until(async () => (await probes())[0]!.sessions.every((x) => x !== sid), 10_000, 'session closed');
+      expect((await exec('id -u')).status).toBe(409);
     },
   );
 });

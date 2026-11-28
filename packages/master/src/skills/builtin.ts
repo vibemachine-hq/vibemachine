@@ -5,6 +5,8 @@
  * and session harness. Versioned with the release: their hash changes with the text. Bodies stay short: the
  * description is always in context, the body only when the agent opens the skill.
  */
+import { NODE_PROVISION } from '../nodes/provision-agent.js';
+
 export interface BuiltinSkill {
   name: string;
   content: string;
@@ -359,4 +361,5 @@ export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [
   { name: 'ui-testing', content: UI_TESTING },
   { name: 'merge-resolution', content: MERGE_RESOLUTION },
   { name: 'test-session', content: TEST_SESSION },
+  { name: 'node-provision', content: NODE_PROVISION },
 ];

@@ -199,6 +199,9 @@ import {
 } from '../schemas/token.js';
 import { Probe, ProbeRegistered, ProbeRegisterRequest } from '../schemas/probe.js';
 import {
+  ProvisionAgentStart,
+  ProvisionJoinToken,
+  ProvisionJoinTokenRequest,
   ProvisionApprove,
   ProvisionExec,
   ProvisionExecResult,
@@ -2788,6 +2791,28 @@ export const routes = defineRoutes({
     params: IdParams,
     body: ProvisionFinish,
     response: ProvisionSession,
+  },
+  startProvisionAgent: {
+    method: 'POST',
+    path: '/provisions/:id/agent',
+    summary: "Owner (re)starts the session's provisioning agent when it has none running (task 510)",
+    tags: ['nodes'],
+    scopes: [O],
+    params: IdParams,
+    body: ProvisionAgentStart,
+    response: ProvisionSession,
+  },
+  createProvisionJoinToken: {
+    method: 'POST',
+    path: '/provisions/:id/join-token',
+    summary:
+      'The agent gets a single-use node join token and the script that starts the node service on the machine (task 510; after approval)',
+    tags: ['nodes'],
+    scopes: [O, R],
+    params: IdParams,
+    body: ProvisionJoinTokenRequest,
+    response: ProvisionJoinToken,
+    status: 201,
   },
   cancelProvision: {
     method: 'POST',

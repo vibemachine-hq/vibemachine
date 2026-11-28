@@ -17,8 +17,11 @@ import {
   type ProbeExecResult,
   type ProvisionApprove,
   type ProvisionDanger,
+  type EventEnvelope,
+  type InboxItem,
   type ProvisionExec,
   type ProvisionFinish,
+  type ProvisionJoinToken,
   type ProvisionPlan,
   type ProvisionPlanPropose,
   type ProvisionSession,
@@ -32,14 +35,42 @@ import type { Repositories } from '../db/index.js';
 import type { ProvisionSessionRecord } from '../db/repositories/system.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import type { InboxService } from '../inbox/service.js';
+import { nodeServiceScript } from './provision-agent.js';
 import { commandDangers, mutatesMachine } from './provision-guard.js';
 import type { ProbeService } from './probes.js';
 
 export interface ProvisionSessionServiceOptions {
-  repos: Pick<Repositories, 'provisionSessions' | 'probes'>;
+  repos: Pick<Repositories, 'provisionSessions' | 'probes' | 'nodes' | 'inbox'>;
   probes: Pick<ProbeService, 'openSession' | 'closeSession' | 'exec' | 'get'>;
   events?: EventBus;
   now?: () => number;
+  /** Owner approval items for proposed plans (task 510). */
+  inbox?: Pick<InboxService, 'raiseConfirmation' | 'closeConfirmation'>;
+  /** Starts the provisioning agent for a session (a chat in the internal project); returns its run id (task 510). */
+  startAgent?: (session: ProvisionSession, probe: Probe, node?: string) => Promise<string>;
+  /** Whether a run is still active (an agent that ended can be restarted). */
+  agentRunning?: (runId: string) => boolean;
+  /** Single-use node join tokens (task 510). */
+  joinTokens?: {
+    create(name: string): { id: string; secret: string; expires_at: string | null };
+    caFingerprint(): string | null;
+  };
+  /** Image of the node service started on provisioned machines (task 510). */
+  nodeImage?: string;
+  /** Secrets kept out of transcripts and logs. */
+  redact?: (secret: string) => void;
+  log?: (msg: string, data?: Record<string, unknown>) => void;
+}
+
+/** A node name from a probe name: lower-case slug (the name a provisioned node joins with by default). */
+export function nodeNameOf(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 63);
+  return slug || 'node';
 }
 
 const ended = (s: { status: string }) => PROVISION_ENDED.includes(s.status as ProvisionStatus);
@@ -74,7 +105,9 @@ export class ProvisionSessionService {
       run_id: r.run_id,
       plan: r.plan,
       rejection: r.rejection,
-      node_id: r.node_id,
+      node_id: r.node_id ?? this.joinedNode(r),
+      node_name: r.node_name,
+      inbox_id: r.inbox_id,
       report: r.report,
       error: r.error,
       created_by: r.created_by,
@@ -135,6 +168,12 @@ export class ProvisionSessionService {
     return { ...this.shown(r), inventory: this.probe(r.probe_id)?.inventory ?? null };
   }
 
+  /** The node a session's join token created (by the name it joined with), once it exists. */
+  private joinedNode(r: ProvisionSessionRecord): string | null {
+    if (!r.node_name || !r.join_token_id) return null;
+    return this.opts.repos.nodes.getByName(r.node_name)?.id ?? null;
+  }
+
   /** Starts a session on a probe (one active session per probe) and opens the probe for its commands. */
   create(probeId: string, actor: string): ProvisionSession {
     const probe = this.probe(probeId);
@@ -155,6 +194,99 @@ export class ProvisionSessionService {
   /** The run that works on the session (task 510). */
   attachRun(id: string, runId: string): ProvisionSession {
     return this.shown(this.update(this.active(id), { run_id: runId }));
+  }
+
+  /** Whether this master can start provisioning agents. */
+  get canStartAgent(): boolean {
+    return this.opts.startAgent !== undefined;
+  }
+
+  /**
+   * Starts the session's provisioning agent (task 510): a chat whose run is the session's agent. A failure (no
+   * account, no node) is kept as the session's `error`; the owner retries with `POST /provisions/:id/agent`.
+   */
+  async startAgent(id: string, actor: string, node?: string, soft = false): Promise<ProvisionSession> {
+    const r = this.active(id);
+    if (!this.opts.startAgent) throw new HttpError(503, 'unavailable', 'this master cannot start agent sessions');
+    if (r.run_id && this.opts.agentRunning?.(r.run_id)) {
+      throw new HttpError(409, 'conflict', `the session's agent ${r.run_id} is still running`, {
+        reason: 'agent_running',
+      });
+    }
+    const probe = this.probe(r.probe_id);
+    if (!probe) throw HttpError.notFound('probe not found');
+    try {
+      const runId = await this.opts.startAgent(this.shown(r), probe, node);
+      const next = this.update(r, { run_id: runId, error: null });
+      this.publish('agent', next, actor, `provisioning agent started (run ${runId})`, { run_id: runId });
+      return this.shown(next);
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      const next = this.update(r, { error: `the agent could not start: ${why}`.slice(0, 500) });
+      this.opts.log?.('provisioning agent could not start', { provision_id: r.id, error: why });
+      if (err instanceof HttpError && !soft) throw err;
+      return this.shown(next);
+    }
+  }
+
+  /** Closes the plan's approval item (answered elsewhere, superseded or the session ended). */
+  private closeItem(r: ProvisionSessionRecord, actor: string): void {
+    if (!r.inbox_id) return;
+    const item = this.opts.repos.inbox.get(r.inbox_id);
+    if (item && item.status !== 'resolved') this.opts.inbox?.closeConfirmation(item, actor);
+  }
+
+  /** The owner's answer to a plan's approval item: approve (the plan, not its dangerous steps) or reject. */
+  onEvent(event: Pick<EventEnvelope, 'type' | 'data'>): void {
+    if (event.type !== 'inbox.answered') return;
+    const item = event.data as Partial<InboxItem>;
+    if (!item.id || !item.answer) return;
+    const r = this.opts.repos.provisionSessions.list().find((s) => s.inbox_id === item.id && !ended(s));
+    if (!r || r.status !== 'awaiting_approval') return;
+    try {
+      if (item.answer.option === 'approve') this.approve(r.id, { steps: [] }, item.answer.by ?? 'owner');
+      else if (item.answer.option === 'reject') {
+        this.reject(r.id, item.answer.text?.trim() || 'rejected in the inbox', item.answer.by ?? 'owner');
+      }
+    } catch (err) {
+      this.opts.log?.('provisioning approval from the inbox failed', {
+        provision_id: r.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  /**
+   * A single-use node join token for the machine and the script that starts the node service (task 510). Only after
+   * the plan is approved; the token goes to the redactor and only into the script.
+   */
+  joinToken(id: string, name: string | undefined, actor: string, grant?: Grant | null): ProvisionJoinToken {
+    const r = this.active(id, grant);
+    this.executing(r);
+    if (!this.opts.joinTokens) throw new HttpError(503, 'unavailable', 'this master cannot issue node join tokens');
+    const probe = this.probe(r.probe_id);
+    const nodeName = name ?? nodeNameOf(probe?.name ?? probe?.hostname ?? 'node');
+    const taken = this.opts.repos.nodes.getByName(nodeName);
+    if (taken) {
+      throw new HttpError(409, 'conflict', `a node named ${nodeName} exists already: pick another name`, {
+        reason: 'name_taken',
+      });
+    }
+    const token = this.opts.joinTokens.create(`provision ${r.id} ${nodeName}`);
+    this.opts.redact?.(token.secret);
+    const image = this.opts.nodeImage ?? 'vibemachine:dev';
+    const ca = this.opts.joinTokens.caFingerprint();
+    const next = this.update(r, { join_token_id: token.id, node_name: nodeName });
+    this.publish('join_token', next, actor, `node join token for "${nodeName}" issued to the provisioning session`, {
+      node_name: nodeName,
+    });
+    return {
+      node_name: nodeName,
+      expires_at: token.expires_at ?? this.iso(),
+      ca_fingerprint: ca,
+      image,
+      script: nodeServiceScript({ image, token: token.secret, name: nodeName, caFingerprint: ca }),
+    };
   }
 
   /** The agent proposes (or revises) the plan: the session waits for the owner; earlier approvals are dropped. */
@@ -193,8 +325,28 @@ export class ProvisionSessionService {
       approved_at: null,
       approved_by: null,
     };
-    const next = this.update(r, { plan, status: 'awaiting_approval' });
+    this.closeItem(r, actor);
+    const probeName = this.shown(r).probe_name;
     const dangerous = steps.filter((s) => s.danger.length > 0).length;
+    // The owner approves from the inbox (and notifications); dangerous steps are approved one by one in the UI/CLI.
+    const item = this.opts.inbox?.raiseConfirmation({
+      projectId: null,
+      title: `Approve the provisioning plan for "${probeName}"`,
+      context: [
+        plan.summary,
+        '',
+        ...steps.map(
+          (s) =>
+            `${s.id}. ${s.title}${s.danger.length ? ` [${s.danger.join(', ')} — needs its own approval]` : ''}\n   why: ${s.why}\n   changes: ${s.changes}`,
+        ),
+        '',
+        dangerous
+          ? `Approve here approves the plan without its ${dangerous} dangerous step(s); approve those on the session page or with \`vibem provision approve ${r.id} --step <id>\`. Reject with a note to have it revised.`
+          : 'Approve to let the agent execute it; reject with a note to have it revised.',
+      ].join('\n'),
+      actor,
+    });
+    const next = this.update(r, { plan, status: 'awaiting_approval', inbox_id: item?.id ?? null });
     this.publish(
       'plan',
       next,
@@ -229,6 +381,7 @@ export class ProvisionSessionService {
       if (s.danger.length === 0) return first ? { ...s, status: 'approved' as const } : s;
       return listed.has(s.id) ? { ...s, status: 'approved' as const, approved_at: at } : s;
     });
+    if (first) this.closeItem(r, actor);
     const next = this.update(r, {
       plan: { ...plan, steps, approved_at: plan.approved_at ?? at, approved_by: plan.approved_by ?? actor },
       status: r.status === 'awaiting_approval' ? 'executing' : r.status,
@@ -251,7 +404,8 @@ export class ProvisionSessionService {
     if (r.status !== 'awaiting_approval') {
       throw new HttpError(409, 'conflict', 'there is no plan waiting for approval', { reason: r.status });
     }
-    const next = this.update(r, { status: 'inspecting', rejection: note });
+    this.closeItem(r, actor);
+    const next = this.update(r, { status: 'inspecting', rejection: note, inbox_id: null });
     this.publish('rejected', next, actor, `provisioning plan rejected: ${note.slice(0, 200)}`);
     return this.shown(next);
   }
@@ -377,11 +531,14 @@ export class ProvisionSessionService {
     const next = this.update(r, {
       status: body.status,
       ...(body.report !== undefined ? { report: body.report } : {}),
-      ...(body.node_id ? { node_id: body.node_id } : {}),
+      ...(body.node_id || this.joinedNode(r) ? { node_id: body.node_id ?? this.joinedNode(r) } : {}),
       ...(body.status === 'failed' ? { error: body.report?.split('\n')[0]?.slice(0, 500) ?? 'failed' } : {}),
       ...(final ? { ended_at: at } : {}),
     });
-    if (final) this.opts.probes.closeSession(r.probe_id, r.id, actor);
+    if (final) {
+      this.closeItem(r, actor);
+      this.opts.probes.closeSession(r.probe_id, r.id, actor);
+    }
     this.publish(
       body.status === 'joining' ? 'joining' : 'finished',
       next,
@@ -396,6 +553,7 @@ export class ProvisionSessionService {
   /** The owner cancels; the probe stops accepting the session's commands. */
   cancel(id: string, actor: string): ProvisionSession {
     const r = this.active(id);
+    this.closeItem(r, actor);
     const next = this.update(r, { status: 'cancelled', ended_at: this.iso() });
     this.opts.probes.closeSession(r.probe_id, r.id, actor);
     this.publish('finished', next, actor, `provisioning of "${this.shown(next).probe_name}" cancelled`);

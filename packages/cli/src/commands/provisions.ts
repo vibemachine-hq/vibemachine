@@ -50,9 +50,61 @@ export const provisionCommands: Command[] = [
     path: ['provision', 'start'],
     summary: 'start a provisioning session on a probe (it may then run root commands for this session)',
     args: [{ name: 'probe-id', required: true }],
+    options: {
+      'no-agent': {
+        type: 'boolean',
+        description: 'do not start the provisioning agent (start it later: provision agent)',
+      },
+      node: { type: 'string', value: '<node>', description: 'node the agent session runs on' },
+    },
     async run(ctx) {
-      const s = await ctx.call('createProvision', { body: { probe_id: ctx.arg('probe-id')! } });
-      ctx.print(s, () => [sessionLine(s)]);
+      const s = await ctx.call('createProvision', {
+        body: {
+          probe_id: ctx.arg('probe-id')!,
+          ...(ctx.flag('no-agent') ? { agent: false } : {}),
+          ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
+        },
+      });
+      ctx.print(s, () => [
+        sessionLine(s),
+        ...(s.run_id ? [`agent run ${s.run_id}`] : []),
+        ...(s.error ? [s.error] : []),
+      ]);
+    },
+  },
+  {
+    path: ['provision', 'agent'],
+    summary: "(re)start a session's provisioning agent (when none is running)",
+    args: [{ name: 'id', required: true }],
+    options: { node: { type: 'string', value: '<node>', description: 'node the agent session runs on' } },
+    async run(ctx) {
+      const s = await ctx.call('startProvisionAgent', {
+        params: { id: ctx.arg('id')! },
+        body: ctx.str('node') ? { node: ctx.str('node') } : {},
+      });
+      ctx.print(s, () => [
+        sessionLine(s),
+        ...(s.run_id ? [`agent run ${s.run_id}`] : []),
+        ...(s.error ? [s.error] : []),
+      ]);
+    },
+  },
+  {
+    path: ['provision', 'join-token'],
+    summary:
+      'agent: a single-use node join token and the script that starts the node service (run it in the node step)',
+    args: [{ name: 'id', required: true }],
+    options: { name: { type: 'string', value: '<node-name>', description: "node name (default: the probe's name)" } },
+    async run(ctx) {
+      const t = await ctx.call('createProvisionJoinToken', {
+        params: { id: ctx.arg('id')! },
+        body: ctx.str('name') ? { name: ctx.str('name') } : {},
+      });
+      ctx.print(t, () => [
+        `node ${t.node_name}, image ${t.image}, token expires ${t.expires_at}`,
+        'run the script below as one `vibem provision exec <id> --step <node step>` (it holds the single-use token):',
+        t.script,
+      ]);
     },
   },
   {

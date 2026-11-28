@@ -106,8 +106,18 @@ export function registerProvisionSessionRoutes(
   deps: RegisterDeps,
   sessions: ProvisionSessionService,
 ): void {
-  registerRoute(api, routes.createProvision, deps, ({ body, principal }) =>
-    sessions.create(body.probe_id, actorOf(principal)),
+  registerRoute(api, routes.createProvision, deps, async ({ body, principal }) => {
+    const actor = actorOf(principal);
+    const created = sessions.create(body.probe_id, actor);
+    // The agent starts with it (task 510); a failure is kept as the session's error, the session still exists.
+    if (body.agent !== false && sessions.canStartAgent) return sessions.startAgent(created.id, actor, body.node, true);
+    return created;
+  });
+  registerRoute(api, routes.startProvisionAgent, deps, ({ params, body, principal }) =>
+    sessions.startAgent(params.id, actorOf(principal), body.node),
+  );
+  registerRoute(api, routes.createProvisionJoinToken, deps, ({ params, body, principal }) =>
+    sessions.joinToken(params.id, body.name, actorOf(principal), principal?.grant),
   );
   registerRoute(api, routes.listProvisions, deps, ({ query, principal }) =>
     pageList(sessions.list(), query, principal, {

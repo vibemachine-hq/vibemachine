@@ -18,6 +18,7 @@ describe('built-in skills', () => {
         'inbox-triage',
         'merge-resolution',
         'node-and-accounts',
+        'node-provision',
         'project-config',
         'project-setup',
         'roadmap-planning',

@@ -312,6 +312,102 @@ describe('provisioning sessions (task 509)', () => {
     probe.stop();
   });
 
+  it('agent wiring: plan approval from the inbox, join token + node link, one agent at a time (task 510)', async () => {
+    const ran: string[] = [];
+    const { probe, id: probeId } = await connectedProbe(ran);
+    const agent = runToken();
+    // Without a usable node/account the agent cannot start: the session exists anyway, with the reason.
+    const created = (await api('POST', '/provisions', { probe_id: probeId })).body as ProvisionSession;
+    expect(created.status).toBe('inspecting');
+    expect(created.error).toMatch(/the agent could not start/);
+    app.provisions!.attachRun(created.id, agent.id);
+    const path = `/provisions/${created.id}`;
+    // The agent run is still running: no second agent.
+    const again = await api('POST', `${path}/agent`, {});
+    expect(again.status).toBe(409);
+    expect(JSON.stringify(again.body)).toMatch(/agent_running/);
+    // Before approval there is no join token.
+    expect((await api('POST', `${path}/join-token`, {}, agent.secret)).status).toBe(409);
+
+    // A proposed plan raises an owner approval in the inbox; a revision replaces it.
+    const first = (await api('POST', `${path}/plan`, PLAN, agent.secret)).body as ProvisionSession;
+    expect(first.inbox_id).toBeTruthy();
+    const second = (await api('POST', `${path}/plan`, PLAN, agent.secret)).body as ProvisionSession;
+    expect(second.inbox_id).not.toBe(first.inbox_id);
+    expect(mdb.repos.inbox.get(first.inbox_id!)?.status).toBe('resolved');
+    const item = mdb.repos.inbox.get(second.inbox_id!)!;
+    expect(item).toMatchObject({ type: 'approval', gate: 'confirm', status: 'open', project_id: null });
+    expect(item.title).toBe('Approve the provisioning plan for "gpu box"');
+    expect(item.context).toMatch(/s2\. Allow the node port \[network — needs its own approval\]/);
+    // Only the owner answers it; approving approves the plan, not its dangerous steps.
+    expect((await api('POST', `/inbox/${item.id}/answer`, { option: 'approve' }, agent.secret)).status).toBe(403);
+    expect((await api('POST', `/inbox/${item.id}/answer`, { option: 'approve' })).status).toBe(200);
+    await until(() => mdb.repos.provisionSessions.get(created.id)?.status === 'executing');
+    const approved = (await api('GET', path)).body as ProvisionSessionDetail;
+    expect(approved.plan!.steps.map((x) => x.status)).toEqual(['approved', 'pending', 'pending']);
+
+    // The join token: single use, redacted, only in the script; the node joining with it links the session.
+    const issued = await api('POST', `${path}/join-token`, {}, agent.secret);
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+    const join = issued.body as { node_name: string; image: string; script: string; ca_fingerprint: string | null };
+    expect(join).toMatchObject({ node_name: 'gpu-box', image: 'vibemachine:dev' });
+    const secret = /VIBEM_JOIN_TOKEN='([^']+)'/.exec(join.script)?.[1];
+    expect(secret).toBeTruthy();
+    expect(join.script.split('\n')[0]).not.toContain(secret!);
+    expect(join.script).toContain('VIBEM_MASTER_URL="$VIBEM_MASTER"');
+    expect(JSON.stringify(mdb.repos.events.list())).not.toContain(secret!);
+    expect(((await api('GET', path)).body as ProvisionSession).node_id).toBeNull();
+    // The agent's command carrying the token reaches the machine intact (request bodies are redacted elsewhere).
+    const sent = await api('POST', `${path}/exec`, { step: 's1', command: { script: `echo ${secret}` } }, agent.secret);
+    expect(sent.status).toBe(200);
+    expect(ran.at(-1)).toBe(`echo ${secret}`);
+    const joined = app.nodes!.join({
+      token: secret!,
+      name: 'gpu-box',
+      hello: { proto: 7, vibem_version: '0.4.0', arch: 'amd64' },
+    });
+    const linked = (await api('GET', path)).body as ProvisionSession;
+    expect(linked).toMatchObject({ node_name: 'gpu-box', node_id: joined.node.id });
+    // The name is taken now.
+    expect((await api('POST', `${path}/join-token`, {}, agent.secret)).status).toBe(409);
+    const done = (await api('POST', `${path}/finish`, { status: 'done', report: 'ok' }, agent.secret))
+      .body as ProvisionSession;
+    expect(done).toMatchObject({ status: 'done', node_id: joined.node.id });
+    probe.stop();
+  });
+
+  it('rejecting from the inbox sends the plan back with the note', async () => {
+    const ran: string[] = [];
+    const { probe, id: probeId } = await connectedProbe(ran);
+    const s = (await api('POST', '/provisions', { probe_id: probeId, agent: false })).body as ProvisionSession;
+    expect(s.error).toBeNull();
+    expect(s.run_id).toBeNull();
+    // The owner starts the agent later (here a stand-in for the chat start): its run is the session's agent.
+    const stand = runToken();
+    const opts = (app.provisions as unknown as { opts: { startAgent: (...a: unknown[]) => Promise<string> } }).opts;
+    const calls: unknown[][] = [];
+    opts.startAgent = (...a) => {
+      calls.push(a);
+      return Promise.resolve(stand.id);
+    };
+    const started = (await api('POST', `/provisions/${s.id}/agent`, { node: 'pi' })).body as ProvisionSession;
+    expect(started).toMatchObject({ run_id: stand.id, error: null });
+    expect(calls[0]![2]).toBe('pi');
+    expect((calls[0]![1] as { name: string }).name).toBe('gpu box');
+    expect((await api('GET', `/provisions/${s.id}`, undefined, stand.secret)).status).toBe(200);
+    const proposed = (await api('POST', `/provisions/${s.id}/plan`, PLAN)).body as ProvisionSession;
+    expect(
+      (await api('POST', `/inbox/${proposed.inbox_id}/answer`, { option: 'reject', text: 'keep the disk' })).status,
+    ).toBe(200);
+    await until(() => mdb.repos.provisionSessions.get(s.id)?.status === 'inspecting');
+    expect(((await api('GET', `/provisions/${s.id}`)).body as ProvisionSession).rejection).toBe('keep the disk');
+    // Approving in the UI closes an open item; cancelling closes it too.
+    const again = (await api('POST', `/provisions/${s.id}/plan`, PLAN)).body as ProvisionSession;
+    await api('POST', `/provisions/${s.id}/cancel`);
+    expect(mdb.repos.inbox.get(again.inbox_id!)?.status).toBe('resolved');
+    probe.stop();
+  });
+
   it('cancel closes the probe session; a master restart re-opens the active ones', async () => {
     const ran: string[] = [];
     const { probe, id: probeId } = await connectedProbe(ran);
