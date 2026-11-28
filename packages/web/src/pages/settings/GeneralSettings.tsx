@@ -213,6 +213,14 @@ export function GeneralSettings({ rows, editing }: { rows: readonly ConfigRow[];
           <Row label="Parallel runs" hint="across all projects" path="cluster.max_parallel_runs" rows={rows}>
             <NumberKey rows={rows} editing={editing} path="cluster.max_parallel_runs" label="Parallel runs" min={1} />
           </Row>
+          <Row
+            label="Parallel lanes"
+            hint="dev runs at once per project (1 = one stream); a project may set its own"
+            path="parallel.max_lanes"
+            rows={rows}
+          >
+            <NumberKey rows={rows} editing={editing} path="parallel.max_lanes" label="Parallel lanes" min={1} max={8} />
+          </Row>
         </div>
       </Card>
       <Card>
@@ -251,23 +259,29 @@ function NumberKey({
   path,
   label,
   min,
+  max,
 }: {
   rows: readonly ConfigRow[];
   editing: ConfigEditing;
   path: string;
   label: string;
   min: number;
+  max?: number;
 }) {
   const v = configValue(rows, editing, path);
+  // One style for defaults (task 473/479): a key at its default shows the default as the placeholder.
+  const atDefault = rows.find((r) => r.path === path)?.source === 'default' && !editing.pending.has(path);
   return (
     <input
       aria-label={label}
       type="number"
       min={min}
-      value={typeof v === 'number' ? v : ''}
+      max={max}
+      value={typeof v === 'number' && !atDefault ? v : ''}
+      placeholder={typeof v === 'number' ? String(v) : undefined}
       onChange={(e) => {
         const n = Number(e.target.value);
-        if (Number.isInteger(n) && n >= min) stageValue(rows, editing, path, n);
+        if (Number.isInteger(n) && n >= min && (max === undefined || n <= max)) stageValue(rows, editing, path, n);
       }}
       className={`${field} max-w-[120px] font-mono`}
     />

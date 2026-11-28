@@ -92,6 +92,18 @@ export function LaneBadge({ lane }: { lane: Pick<LaneView, 'key'> | null }) {
   );
 }
 
+/** The "all" badge of exclusive test sessions in the runs list. */
+function AllBadge() {
+  return (
+    <span
+      className="inline-flex rounded px-1.5 text-[10px] leading-[18px] font-semibold uppercase"
+      style={{ color: MAIN_STREAM_COLOR, background: 'color-mix(in srgb, var(--gray) 15%, transparent)' }}
+    >
+      all
+    </span>
+  );
+}
+
 const ACTIVE = new Set(['queued', 'starting', 'running']);
 
 function runLabel(run: Run): string {
@@ -180,11 +192,15 @@ function LaneCard({ lane, run, onClose }: { lane: LaneView; run: Run | undefined
       className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-bd bg-s1 px-3 py-2.5"
       style={{ borderTop: `3px solid ${color}` }}
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {/* Name and Close lane on the first line, the lane's state on the second (task 479). */}
+      <div className="flex min-w-0 items-center gap-2">
         <LaneBadge lane={lane} />
         <b className="min-w-0 grow truncate font-semibold" title={lane.name}>
           {lane.name}
         </b>
+        <Button onClick={onClose}>Close lane</Button>
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {lane.paused ? (
           <Pill tone="yellow" title={lane.paused.reason}>
             paused
@@ -194,10 +210,8 @@ function LaneCard({ lane, run, onClose }: { lane: LaneView; run: Run | undefined
           <Link to={`/runs/${run.id}`}>
             <Pill tone="blue">{runLabel(run)}</Pill>
           </Link>
-        ) : (
-          <Pill tone="gray">{`${lane.progress.done}/${lane.progress.total} done`}</Pill>
-        )}
-        <Button onClick={onClose}>Close lane</Button>
+        ) : null}
+        <Pill tone="gray">{`${lane.progress.done}/${lane.progress.total} done`}</Pill>
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-1">
         <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">owns</span>
@@ -464,8 +478,18 @@ function SwimRow({
 }) {
   return (
     <>
-      <div role="rowheader" className="border-b border-s3 bg-s2 p-2.5">
+      <div role="rowheader" className="flex min-w-0 flex-col items-start gap-1 border-b border-s3 bg-s2 p-2.5">
         <LaneBadge lane={lane} />
+        {lane ? (
+          <span className="line-clamp-2 max-w-full text-[12px] break-words text-tx2" title={lane.name}>
+            {lane.name}
+          </span>
+        ) : null}
+        {lane?.paused ? (
+          <Pill tone="yellow" title={lane.paused.reason}>
+            paused
+          </Pill>
+        ) : null}
       </div>
       {SWIM_COLUMNS.map((c) => {
         const cell = tasks
@@ -523,33 +547,44 @@ export function RunsByLane({
     { label: 'all' as const, runs: work.filter((r) => r.mode === 'test') },
   ].filter((g) => g.runs.length > 0);
   if (groups.length === 0) return null;
+  const runTask = (r: Run) =>
+    r.mode === 'test' ? 'exclusive test session' : (r.task_ids.map((id) => key.get(id)).find(Boolean) ?? '—');
   return (
     <Card className="overflow-hidden">
       <div className="border-b border-bd px-3 py-2.5">
         <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Runs by lane</span>
       </div>
-      <div className="overflow-x-auto">
+      {/* Phones: one stacked row per run (lane + id + mode, then the task, status on the right; task 479). */}
+      <ul className="md:hidden" aria-label="Runs by lane">
+        {groups.flatMap((g) =>
+          g.runs.slice(0, 5).map((r) => (
+            <li
+              key={r.id}
+              className={`flex min-w-0 items-start gap-2 border-b border-s3 px-3 py-2 last:border-0 ${g.label === 'all' ? 'bg-s2' : ''}`}
+            >
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  {g.label === 'all' ? <AllBadge /> : <LaneBadge lane={g.label} />}
+                  <Link className="font-mono text-[12px] text-blue hover:underline" to={`/runs/${r.id}`}>
+                    {r.id.slice(-6)}
+                  </Link>
+                  <ModePill mode={r.mode} />
+                </div>
+                <span className="line-clamp-2 text-[13px] break-words text-tx2">{runTask(r)}</span>
+              </div>
+              <StatusPill status={r.status} />
+            </li>
+          )),
+        )}
+      </ul>
+      <div className="overflow-x-auto max-md:hidden">
         <table className="w-full min-w-[560px] border-collapse text-[13px]">
           <tbody>
             {groups.flatMap((g) =>
               g.runs.slice(0, 5).map((r, i) => (
                 <tr key={r.id} className={`border-b border-s3 last:border-0 ${g.label === 'all' ? 'bg-s2' : ''}`}>
                   <td className="w-[110px] px-3 py-1.5">
-                    {i === 0 ? (
-                      g.label === 'all' ? (
-                        <span
-                          className="inline-flex rounded px-1.5 text-[10px] leading-[18px] font-semibold uppercase"
-                          style={{
-                            color: MAIN_STREAM_COLOR,
-                            background: 'color-mix(in srgb, var(--gray) 15%, transparent)',
-                          }}
-                        >
-                          all
-                        </span>
-                      ) : (
-                        <LaneBadge lane={g.label} />
-                      )
-                    ) : null}
+                    {i === 0 ? g.label === 'all' ? <AllBadge /> : <LaneBadge lane={g.label} /> : null}
                   </td>
                   <td className="px-2 py-1.5">
                     <Link className="font-mono text-[12px] text-blue hover:underline" to={`/runs/${r.id}`}>
@@ -559,11 +594,7 @@ export function RunsByLane({
                   <td className="px-2 py-1.5">
                     <ModePill mode={r.mode} />
                   </td>
-                  <td className="max-w-[320px] truncate px-2 py-1.5 text-tx2">
-                    {r.mode === 'test'
-                      ? 'exclusive test session'
-                      : (r.task_ids.map((id) => key.get(id)).find(Boolean) ?? '—')}
-                  </td>
+                  <td className="max-w-[320px] truncate px-2 py-1.5 text-tx2">{runTask(r)}</td>
                   <td className="px-2 py-1.5 text-right">
                     <StatusPill status={r.status} />
                   </td>
