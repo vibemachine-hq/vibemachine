@@ -162,6 +162,8 @@ export interface NodeCapabilitiesInput {
 }
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
+  // Sessions of this node share a node-login account (task 486); `VIBEM_ACCOUNT_SHARING=0` keeps one session each.
+  const accountLockOpts = { shareSessions: input.env.VIBEM_ACCOUNT_SHARING?.trim() !== '0' };
   const engine = (timeoutMs: number) => new DockerEngine({ timeoutMs });
   const inventoryEngine = input.inventory ? undefined : engine(10_000);
   const monitor = new RunMonitor(input.monitorEngine ?? engine(15_000));
@@ -192,7 +194,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     ...(hostRunUser ? { hostRunUser } : {}),
     workspace,
     dataDir: input.dataDir,
-    locks: new AccountLocks(input.dataDir.path('locks')),
+    locks: new AccountLocks(input.dataDir.path('locks'), accountLockOpts),
     adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
     image: input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE,
     // Test knob (task 360 e2e): interactive sessions go idle after this many ms instead of their idle_minutes.
@@ -225,7 +227,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       runtime: input.runtime ?? new DockerRuntime({ engine: engine(CONFORMANCE_TIMEOUT_MS + 60_000) }),
       image: runImage,
       dataDir: input.dataDir,
-      locks: new AccountLocks(input.dataDir.path('locks')),
+      locks: new AccountLocks(input.dataDir.path('locks'), accountLockOpts),
       ...(nodeUser ? { user: nodeUser } : {}),
       ...(input.nodeId ? { nodeId: input.nodeId } : {}),
       models: {
@@ -255,7 +257,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
   const login = new AccountLogin({
     runtime: input.runtime ?? new DockerRuntime({ engine: engine(LOGIN_TIMEOUT_MS + 60_000) }),
     dataDir: input.dataDir,
-    locks: new AccountLocks(input.dataDir.path('locks')),
+    locks: new AccountLocks(input.dataDir.path('locks'), accountLockOpts),
     image: runImage,
     ...(nodeUser ? { user: nodeUser } : {}),
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
@@ -322,7 +324,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       return tunnelResolver(target, port);
     },
     containerLogs: input.containerLogs ?? containerLogFollower(engine(15_000)),
-    wipeAccounts: () => input.dataDir.wipeAccounts(new AccountLocks(input.dataDir.path('locks'))),
+    wipeAccounts: () => input.dataDir.wipeAccounts(new AccountLocks(input.dataDir.path('locks'), accountLockOpts)),
     purgeProject: (p) =>
       purgeProject(
         {

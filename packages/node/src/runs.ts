@@ -658,7 +658,7 @@ export class RunExecutor {
       if (spec.account?.node_login) {
         const key = await this.accountKey(spec.account);
         lease = await this.opts.locks
-          .acquire(key, spec.id, { timeoutMs: 2000, signal: this.closing.signal })
+          .acquire(key, spec.id, { timeoutMs: 2000, signal: this.closing.signal, mode: 'session' })
           .catch(() => {
             throw new Error(`account ${spec.account!.name ?? spec.account!.id} is in use by another session`);
           });
@@ -1177,6 +1177,8 @@ export class RunExecutor {
         lease = await this.opts.locks.acquire(key, run.id, {
           timeoutMs: this.opts.accountWaitMs ?? 60_000,
           signal: AbortSignal.any([entry.abort.signal, this.closing.signal]),
+          // Shared with this node's other sessions (task 486); a device login still waits for all of them.
+          mode: 'session',
         });
       }
       // MCP servers installed on nodes (task 257): their pinned versions go on the session PATH like pins.

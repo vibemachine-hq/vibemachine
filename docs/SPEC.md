@@ -1085,7 +1085,7 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   audit log shows it opened on that node and not closed) and pushes, retrying while the master is unreachable.
   An optional provider account (task 496) makes
   `claude`/`codex` usable by hand: a node login is locked for the terminal like for a run (one session per account,
-  §17.30; 409 `account_busy` while a run or another terminal holds it) and mounted read-write, a vault-backed account's
+  §17.30; shared with the node's other sessions since task 486, 409 `account_busy` while a device login holds it) and mounted read-write, a vault-backed account's
   auth goes into the shell's env. UI (task 497): New terminal offers the account and an owner-only *Root shell* toggle
   (`user: 0`); a workspace terminal shows a banner (repo changes are committed and merged, system changes vanish with
   the container) with *Add package permanently* (`POST /packages` to the project's Nix list) and *Move my commands
@@ -1519,8 +1519,12 @@ volume `vibem-node-data` in compose) that holds everything that must change with
 - **Mounting into sessions** (run/controller/chat/terminal): the data dir is mounted read-write by the node; each
   session gets `tools/*/current` on its PATH, its account directory as `HOME`-relative credential paths
   (`~/.claude`, `~/.codex` via bind mounts/symlinks) **read-write**, and `config/` + `skills/` + `mcp/`. An account dir
-  is mounted into **one session at a time** (single-writer lock in `locks/`), because OAuth CLIs rotate refresh tokens
-  on use; a second session needing the same account waits or uses another account (§9). The host user's own
+  is never shared **across nodes** (OAuth CLIs rotate refresh tokens on use: two copies of one login invalidate each
+  other). **Sessions of one node share its login** (task 486, decision 66): the provider CLIs serialise their own
+  token refresh inside the account dir (Codex `auth.json.lock`, thread-writer locks; verified 2026-11-28 with two
+  parallel Codex sessions on one account dir), so lanes, chats and terminals of a node run in parallel on one account.
+  A device login rewrites the credentials and takes the account exclusively (it waits until no session uses it; new
+  sessions wait meanwhile). `VIBEM_ACCOUNT_SHARING=0` on a node restores one session per account. The host user's own
   `~/.claude` / `~/.codex` are never mounted.
 - Implemented (task 210, `packages/node/src/data-dir.ts`): the default location is `/var/lib/vibemachine/node` for
   root and `~/.local/share/vibemachine/node` for a non-root node service, `<master data dir>/node` for the in-process
@@ -1530,7 +1534,8 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   `cache/<project id>/`, none without a project; `cache/shared/` read-only at `/vibem/cache-seed`; task 237)
   and `/vibem/account` (rw, the account dir) with `CLAUDE_CONFIG_DIR=/vibem/account/claude` or
   `CODEX_HOME=/vibem/account/codex` — env variables instead of `~` paths, so the session's uid/HOME does not matter.
-  Locks: `locks/<account>.lock` (O_EXCL, holder + node pid; a lock of a dead node process is stale and taken over),
+  Locks: `locks/<account>.lock` (exclusive: device logins, conformance checks; O_EXCL, holder + node pid; a lock of a
+  dead node process is stale and taken over) and session leases `locks/<account>.shared/<session>.json` (task 486);
   `acquire` waits FIFO up to a timeout. A mount source that is, contains or lies inside the node user's `~/.claude`,
   `~/.codex` or `~/.claude.json` is refused.
 - **vibem CLI in sessions** (task 302): the node copies its own self-contained CLI bundle (`$VIBEM_CLI_BUNDLE`, set to

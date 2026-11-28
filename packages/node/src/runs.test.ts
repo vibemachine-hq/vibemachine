@@ -675,7 +675,7 @@ describe('RunExecutor', () => {
     expect(end).toEqual({ pushed: [{ repo: 'workspace', branch, commits: 1 }], errors: [] });
   });
 
-  it('a workspace terminal with a node-login account locks and mounts it; a second session is refused (task 496)', async () => {
+  it('a workspace terminal with a node-login account leases and mounts it; sessions share it, a login keeps them out (tasks 496, 486)', async () => {
     const spec = (id: string) => ({
       id,
       project_id: PROJECT,
@@ -690,10 +690,17 @@ describe('RunExecutor', () => {
     const started = runtime.started.at(-1)!;
     expect((started.mounts ?? []).find((m) => m.target === '/vibem/account')).toMatchObject({ readonly: false });
     expect(started.env.CLAUDE_CONFIG_DIR).toMatch(/^\/vibem\/account\//);
-    await expect(executor.workspaceShell(spec('01M8T0000000000000000000A2'))).rejects.toThrow(
+    // Another session on this node shares the login (task 486).
+    runtime.script({ hang: true });
+    const shared = await executor.workspaceShell(spec('01M8T0000000000000000000A2'));
+    await shared.close();
+    await a.close();
+    // A device login holds it exclusively: sessions are refused meanwhile.
+    const login = await locks.acquire('claude-max', 'login-1');
+    await expect(executor.workspaceShell(spec('01M8T0000000000000000000A4'))).rejects.toThrow(
       /account claude-max is in use by another session/,
     );
-    await a.close();
+    await login.release();
     runtime.script({ hang: true });
     const b = await executor.workspaceShell(spec('01M8T0000000000000000000A3'));
     await b.close();

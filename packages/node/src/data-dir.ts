@@ -500,6 +500,9 @@ async function tighten(dir: string): Promise<void> {
 
 // ── account single-writer locks ───────────────────────────────────────────────────────────────────────────────────
 
+/** Lock holders are session ids (ULIDs) or `login-<ms>`-style names: safe as file names. */
+const LOCK_HOLDER = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
 export interface AccountLockInfo {
   holder: string;
   pid: number;
@@ -507,9 +510,13 @@ export interface AccountLockInfo {
 }
 
 /**
- * Single-writer locks of accounts (SPEC §17.30): a lock file `locks/<account>.lock` (O_EXCL) names the holding
+ * Account locks of a node (SPEC §17.30): an exclusive lock file `locks/<account>.lock` (O_EXCL) names the holding
  * session and the node process. A lock of a process that is gone (node restart, crash) is stale and taken over.
  * `acquire` waits (polling, FIFO within this process) until the account is free or the timeout passes.
+ * Sessions of one node may **share** a login (task 486, decision 66: the provider CLIs serialise their own token
+ * refresh in the account dir, verified with parallel Codex sessions): a `session` lease is a file
+ * `locks/<account>.shared/<holder>` and coexists with other session leases, never with an exclusive one (device
+ * logins, which rewrite the credentials). With `shareSessions: false` session leases are exclusive (single writer).
  */
 export class AccountLocks {
   private readonly waiters = new Map<string, Promise<unknown>>();
@@ -521,8 +528,55 @@ export class AccountLocks {
       isAlive?: (pid: number) => boolean;
       now?: () => Date;
       pollMs?: number;
+      /** Session leases of this node share the account (default true; `VIBEM_ACCOUNT_SHARING=0` turns it off). */
+      shareSessions?: boolean;
     } = {},
   ) {}
+
+  private sharedDir(accountId: string): string {
+    return join(this.dir, `${check(ACCOUNT, accountId, 'account id')}.shared`);
+  }
+
+  private sharedFile(accountId: string, holder: string): string {
+    return join(this.sharedDir(accountId), `${check(LOCK_HOLDER, holder, 'lock holder')}.json`);
+  }
+
+  /** Live session leases of the account (stale ones of dead processes are removed). */
+  private async sharedHolders(accountId: string): Promise<AccountLockInfo[]> {
+    const dir = this.sharedDir(accountId);
+    const out: AccountLockInfo[] = [];
+    for (const name of await readdir(dir).catch(() => [] as string[])) {
+      const path = join(dir, name);
+      try {
+        const info = JSON.parse(await readFile(path, 'utf8')) as AccountLockInfo;
+        if (typeof info.holder === 'string' && typeof info.pid === 'number' && this.alive(info.pid)) {
+          out.push(info);
+          continue;
+        }
+      } catch {
+        // unreadable: stale
+      }
+      await rm(path, { force: true });
+    }
+    return out;
+  }
+
+  /** Takes a session lease that other session leases may share; false while an exclusive holder has the account. */
+  async tryAcquireShared(accountId: string, holder: string): Promise<boolean> {
+    const exclusive = await this.read(accountId);
+    if (exclusive && this.alive(exclusive.pid)) return false;
+    const dir = this.sharedDir(accountId);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const info: AccountLockInfo = { holder, pid: this.pid, at: (this.opts.now?.() ?? new Date()).toISOString() };
+    await writeFile(this.sharedFile(accountId, holder), `${JSON.stringify(info)}\n`, { mode: 0o600 });
+    // An exclusive holder that came in meanwhile wins.
+    const again = await this.read(accountId);
+    if (again && this.alive(again.pid)) {
+      await rm(this.sharedFile(accountId, holder), { force: true });
+      return false;
+    }
+    return true;
+  }
 
   private get pid(): number {
     return this.opts.pid ?? process.pid;
@@ -532,10 +586,11 @@ export class AccountLocks {
     return join(this.dir, `${check(ACCOUNT, accountId, 'account id')}.lock`);
   }
 
-  /** Current holder (stale locks are reported as free). */
+  /** Current holder — the exclusive one, else the first session lease (stale locks are reported as free). */
   async holder(accountId: string): Promise<AccountLockInfo | undefined> {
     const info = await this.read(accountId);
-    return info && this.alive(info.pid) ? info : undefined;
+    if (info && this.alive(info.pid)) return info;
+    return (await this.sharedHolders(accountId))[0];
   }
 
   /** Takes the lock without waiting; false when another live session holds it. */
@@ -550,6 +605,11 @@ export class AccountLocks {
           await fh.writeFile(`${JSON.stringify(info)}\n`);
         } finally {
           await fh.close();
+        }
+        // Session leases sharing the account keep an exclusive holder out (task 486).
+        if ((await this.sharedHolders(accountId)).some((h) => !(h.holder === holder && h.pid === this.pid))) {
+          await rm(path, { force: true });
+          return false;
         }
         return true;
       } catch (err) {
@@ -569,16 +629,23 @@ export class AccountLocks {
   async acquire(
     accountId: string,
     holder: string,
-    opts: { timeoutMs?: number; signal?: AbortSignal } = {},
+    opts: {
+      timeoutMs?: number;
+      signal?: AbortSignal;
+      /** `session`: shared with this node's other sessions when sharing is on (task 486); default exclusive. */
+      mode?: 'session' | 'exclusive';
+    } = {},
   ): Promise<AccountLease> {
     const deadline = Date.now() + (opts.timeoutMs ?? 0);
+    const shared = opts.mode === 'session' && this.opts.shareSessions !== false;
+    const take = () => (shared ? this.tryAcquireShared(accountId, holder) : this.tryAcquire(accountId, holder));
     const prev = this.waiters.get(accountId) ?? Promise.resolve();
     const mine = prev
       .catch(() => undefined)
       .then(async () => {
         for (;;) {
           if (opts.signal?.aborted) throw new Error(`waiting for account ${accountId} aborted`);
-          if (await this.tryAcquire(accountId, holder)) {
+          if (await take()) {
             if (!opts.signal?.aborted) return;
             await this.release(accountId, holder); // aborted while taking it: give it back
             throw new Error(`waiting for account ${accountId} aborted`);
@@ -599,16 +666,24 @@ export class AccountLocks {
     return new AccountLease(accountId, holder, this, LEASE_TOKEN);
   }
 
-  /** Whether `holder` of this process holds the account's lock right now. */
+  /** Whether `holder` of this process holds the account's lock (exclusive or a session lease) right now. */
   async holds(accountId: string, holder: string): Promise<boolean> {
     const cur = await this.read(accountId);
-    return cur !== undefined && cur.holder === holder && cur.pid === this.pid;
+    if (cur !== undefined && cur.holder === holder && cur.pid === this.pid) return true;
+    if (!LOCK_HOLDER.test(holder)) return false;
+    try {
+      const info = JSON.parse(await readFile(this.sharedFile(accountId, holder), 'utf8')) as AccountLockInfo;
+      return info.holder === holder && info.pid === this.pid;
+    } catch {
+      return false;
+    }
   }
 
-  /** Releases the lock if `holder` has it. */
+  /** Releases the lock or session lease if `holder` has it. */
   async release(accountId: string, holder: string): Promise<void> {
     const cur = await this.read(accountId);
     if (cur && cur.holder === holder) await rm(this.file(accountId), { force: true });
+    if (LOCK_HOLDER.test(holder)) await rm(this.sharedFile(accountId, holder), { force: true });
   }
 
   private async read(accountId: string): Promise<AccountLockInfo | undefined> {

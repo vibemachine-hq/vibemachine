@@ -1072,3 +1072,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   re-issues the terminal's git tokens when the audit log has its `terminal.opened` on that node and no
   `terminal.closed`. The master also lists node terminals every 30 s so ended ones are merged without anyone opening
   the list.
+
+- 2026-11-28 (task 486, answering decision 66's question): **a node's sessions share its node-local login.** Verified on
+  the Pi: two parallel `codex exec` calls (0.172.0, low effort, tiny prompt) in separate run-image containers with the
+  same account dir bind-mounted both succeeded; `auth.json` stayed untouched. Codex keeps `auth.json.lock` and
+  thread-writer locks in the dir and Claude Code is used concurrently in one `~/.claude` on this host every day, so
+  each CLI serialises its own refresh. A *forced* token refresh under concurrency was **not** exercised (it would risk
+  the owner's only Codex login); if a refresh ever breaks a shared login, set `VIBEM_ACCOUNT_SHARING=0` on that node.
+  Device logins stay exclusive; a login copied across nodes stays forbidden.

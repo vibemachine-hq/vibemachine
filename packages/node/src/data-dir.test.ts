@@ -253,6 +253,43 @@ describe('AccountLocks: one session per account', () => {
   });
 });
 
+describe('AccountLocks: sessions of one node share a login (task 486)', () => {
+  it('session leases coexist; an exclusive login waits for all of them and keeps new sessions out', async () => {
+    const locks = new AccountLocks(data.path('locks'), { pollMs: 10 });
+    const a = await locks.acquire('ACC1', 'run-A', { mode: 'session' });
+    const b = await locks.acquire('ACC1', 'run-B', { mode: 'session', timeoutMs: 50 });
+    expect(await a.held()).toBe(true);
+    expect(await b.held()).toBe(true);
+    expect((await locks.holder('ACC1'))?.holder).toMatch(/^run-[AB]$/);
+    expect(await mode(join(data.path('locks'), 'ACC1.shared', 'run-A.json'))).toBe(0o600);
+    // A device login rewrites the credentials: it needs the account to itself.
+    await expect(locks.acquire('ACC1', 'login-1', { timeoutMs: 50 })).rejects.toBeInstanceOf(AccountBusyError);
+    await a.release();
+    expect(await a.held()).toBe(false);
+    await expect(locks.acquire('ACC1', 'login-1', { timeoutMs: 50 })).rejects.toBeInstanceOf(AccountBusyError);
+    await b.release();
+    const login = await locks.acquire('ACC1', 'login-1', { timeoutMs: 50 });
+    await expect(locks.acquire('ACC1', 'run-C', { mode: 'session', timeoutMs: 50 })).rejects.toBeInstanceOf(
+      AccountBusyError,
+    );
+    await login.release();
+    expect(await (await locks.acquire('ACC1', 'run-C', { mode: 'session' })).held()).toBe(true);
+  });
+
+  it('sharing off (VIBEM_ACCOUNT_SHARING=0) keeps one session per account; stale session leases are dropped', async () => {
+    const single = new AccountLocks(data.path('locks'), { pollMs: 10, shareSessions: false });
+    await single.acquire('ACC2', 'run-A', { mode: 'session' });
+    await expect(single.acquire('ACC2', 'run-B', { mode: 'session', timeoutMs: 50 })).rejects.toBeInstanceOf(
+      AccountBusyError,
+    );
+    const dead = new AccountLocks(data.path('locks'), { pid: 999_999, isAlive: () => true });
+    expect(await dead.tryAcquireShared('ACC3', 'run-old')).toBe(true);
+    const locks = new AccountLocks(data.path('locks'), { isAlive: (pid) => pid === process.pid });
+    expect(await locks.holder('ACC3')).toBeUndefined();
+    expect(await locks.tryAcquire('ACC3', 'login-2')).toBe(true);
+  });
+});
+
 describe('vibem CLI bundle for sessions (task 302)', () => {
   /** A minimal bundle like packages/cli/build.mjs writes: a bin importing ./main.mjs. */
   const bundle = async (dir: string, out: string) => {
