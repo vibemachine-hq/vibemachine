@@ -155,6 +155,13 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     const readable = await runGit(p.dir, { ...p.env, PATH: `${helperDir}:${process.env.PATH}` }, 'push');
     expect(readable.code).toBe(1);
     expect(readable.out).toContain("vibem: pushing 'workspace' is not allowed in this run");
+    // In a workspace terminal it names the terminal (task 499).
+    const fromTerminal = await runGit(
+      p.dir,
+      { ...p.env, PATH: `${helperDir}:${process.env.PATH}`, VIBEM_TERMINAL_ID: '01M8T0000000000000000000TT' },
+      'push',
+    );
+    expect(fromTerminal.out).toContain("vibem: pushing 'workspace' is not allowed from this terminal");
     const allowed = await runGit(join(p.dir, 'repo'), p.env, 'push');
     expect(allowed.code, allowed.out).toBe(0);
     expect(git(code, 'log', '--format=%s', '-1', 'vibem/run-R2')).toBe('work');

@@ -27,6 +27,7 @@ import {
   reconnectDelay,
   resizeFrame,
   shortContainer,
+  shortTabLabel,
   tabLabel,
   withCtrl,
 } from './terminal-model.js';
@@ -86,6 +87,11 @@ export function TerminalPane({ project }: { project: Project }) {
   useEffect(() => {
     shown.current = current;
   });
+  /** A terminal just opened: in the list at once and selected (not after the next refetch, task 499). */
+  const adopt = (t: Terminal) => {
+    qc.setQueryData<Terminal[]>(terminalsKey(project.id), (old) => [...(old ?? []).filter((x) => x.id !== t.id), t]);
+    setChosen(t.id);
+  };
   const forget = (id: string) => {
     dismissed.current.add(id);
     setEnded((m) => {
@@ -121,12 +127,15 @@ export function TerminalPane({ project }: { project: Project }) {
     mutationFn: async (run: string) =>
       (await api.ops.openTerminal({ body: { kind: 'run', run } as never })) as Terminal,
     onSuccess: (t, run) => {
+      // The ended tabs of that run are replaced for good (the "shown" watcher would bring them back, task 499).
+      for (const x of ended.values()) if (x.run_id === run) dismissed.current.add(x.id);
+      if (shown.current?.run_id === run) dismissed.current.add(shown.current.id);
       setEnded((m) => {
         const next = new Map(m);
         for (const [id, x] of m) if (x.run_id === run) next.delete(id);
         return next;
       });
-      setChosen(t.id);
+      adopt(t);
     },
     onSettled: () => refresh(),
   });
@@ -138,7 +147,7 @@ export function TerminalPane({ project }: { project: Project }) {
             {list.map((t) => (
               <span
                 key={t.id}
-                className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-t-md border border-b-0 pr-1 pl-2.5 text-[12px] max-md:h-10 ${
+                className={`inline-flex h-8 max-w-[240px] min-w-[112px] flex-1 basis-0 max-md:min-w-[140px] items-center gap-1.5 rounded-t-md border border-b-0 pr-1 pl-2.5 text-[12px] max-md:h-10 ${
                   t === current ? 'border-[#2A303A] bg-[#0B0D10] text-[#E7E9EC]' : 'border-bd bg-s2 text-tx2'
                 }`}
               >
@@ -147,22 +156,23 @@ export function TerminalPane({ project }: { project: Project }) {
                   role="tab"
                   aria-selected={t === current}
                   onClick={() => setChosen(t.id)}
-                  className="inline-flex items-center gap-1.5"
-                  title={t.container}
+                  className="inline-flex min-w-0 flex-1 items-center gap-1.5"
+                  title={`${tabLabel(t)} — ${t.container}`}
                 >
                   <span
                     aria-hidden="true"
-                    className={`size-1.5 rounded-full ${ended.has(t.id) ? 'bg-tx3' : t.writable ? 'bg-green' : 'bg-yellow'}`}
+                    className={`size-1.5 shrink-0 rounded-full ${ended.has(t.id) ? 'bg-tx3' : t.writable ? 'bg-green' : 'bg-yellow'}`}
                   />
                   {t.root ? <Pill tone="red">root</Pill> : null}
-                  <span className="max-w-[260px] truncate">{tabLabel(t)}</span>
+                  <span className="min-w-0 truncate max-md:hidden">{tabLabel(t)}</span>
+                  <span className="min-w-0 truncate md:hidden">{shortTabLabel(t)}</span>
                 </button>
                 <button
                   type="button"
                   aria-label={`Close terminal ${tabLabel(t)}`}
                   onClick={() => (ended.has(t.id) ? forget(t.id) : close.mutate(t.id))}
                   disabled={close.isPending}
-                  className="flex size-6 items-center justify-center rounded text-current opacity-70 hover:opacity-100 max-md:size-8"
+                  className="flex size-6 shrink-0 items-center justify-center rounded text-current opacity-70 hover:opacity-100 max-md:size-8"
                 >
                   <X size={12} aria-hidden="true" />
                 </button>
@@ -199,7 +209,7 @@ export function TerminalPane({ project }: { project: Project }) {
           )}
           {close.error ? <Note tone="red">{errorMessage(close.error)}</Note> : null}
         </section>
-        <NewTerminal project={project} onOpened={(t) => setChosen(t.id)} />
+        <NewTerminal project={project} onOpened={adopt} />
       </div>
     </div>
   );
@@ -238,7 +248,8 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
     queryKey: ['projects', project.id, 'terminal-containers'],
     queryFn: async () =>
       ((await api.ops.getProjectContainers({ params: { id: project.id } })) as ProjectContainers).containers.filter(
-        (c) => c.state === 'running' && c.kind !== 'run',
+        // Runs and terminals have their own entries (a terminal's container is not a target, task 499).
+        (c) => c.state === 'running' && c.kind !== 'run' && c.kind !== 'terminal',
       ),
     refetchInterval: 60_000,
   });

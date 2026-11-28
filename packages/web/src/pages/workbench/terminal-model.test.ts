@@ -6,6 +6,7 @@ import {
   reconnectDelay,
   resizeFrame,
   shortContainer,
+  shortTabLabel,
   tabLabel,
   withCtrl,
 } from './terminal-model.js';
@@ -29,6 +30,21 @@ describe('terminal model (task 483)', () => {
         writable: true,
       }),
     ).toBe('workspace · pi');
+    // With its id: several workspace terminals tell apart (task 499).
+    expect(
+      tabLabel({
+        id: '01HZZZZZZZZZZZZZZZZZABCDEF',
+        kind: 'workspace',
+        run_id: null,
+        container: 'vibem-run-01hzzzzzzzzzzzzzzzzzabcdef',
+        node_name: 'pi',
+        writable: true,
+      }),
+    ).toBe('workspace zzabcdef · pi');
+    expect(shortTabLabel({ id: '01HZZZZZZZZZZZZZZZZZABCDEF', kind: 'workspace', run_id: null, container: 'x' })).toBe(
+      'ws zzabcdef',
+    );
+    expect(shortTabLabel({ kind: 'node', run_id: null, container: 'host' })).toBe('node');
   });
 
   it('Ctrl turns letters into control codes; other keys do not apply', () => {

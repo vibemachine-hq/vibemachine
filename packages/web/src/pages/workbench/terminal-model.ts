@@ -5,13 +5,26 @@
 import type { Terminal } from '@vibem/shared';
 
 /** Label of a terminal tab: what it runs in, plus `read-only` for a run that is not taken over. */
-export function tabLabel(t: Pick<Terminal, 'kind' | 'run_id' | 'container' | 'node_name' | 'writable'>): string {
-  if (t.kind === 'workspace') return `workspace · ${t.node_name}`;
+export function tabLabel(
+  t: Pick<Terminal, 'kind' | 'run_id' | 'container' | 'node_name' | 'writable'> & Partial<Pick<Terminal, 'id'>>,
+): string {
+  // Several workspace terminals tell apart by their short id (= the end of their `vibem/term-<id>` branch, task 499).
+  if (t.kind === 'workspace') return `workspace${t.id ? ` ${t.id.slice(-8).toLowerCase()}` : ''} · ${t.node_name}`;
   if (t.kind === 'node') return `node · ${t.node_name}`;
   if (t.kind === 'run' && t.run_id) {
     return `run ${t.run_id.slice(-8).toLowerCase()} · ${t.node_name}${t.writable ? '' : ' · read-only'}`;
   }
   return `${shortContainer(t.container)} · ${t.node_name}`;
+}
+
+/** The phone's tab label (task 499): what tells terminals apart, without the node. */
+export function shortTabLabel(
+  t: Pick<Terminal, 'kind' | 'run_id' | 'container'> & Partial<Pick<Terminal, 'id'>>,
+): string {
+  if (t.kind === 'workspace') return t.id ? `ws ${t.id.slice(-8).toLowerCase()}` : 'workspace';
+  if (t.kind === 'node') return 'node';
+  if (t.kind === 'run' && t.run_id) return `run ${t.run_id.slice(-8).toLowerCase()}`;
+  return shortContainer(t.container);
 }
 
 /** `vibem-env-shop-db` → `env-shop-db`; run containers → `run-<last 8>` (the short run id, task 492). */
