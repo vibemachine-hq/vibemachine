@@ -1129,6 +1129,72 @@ describe('RunExecutor interactive sessions (task 359)', () => {
     expect(released).toEqual([]);
   });
 
+  describe('Codex sessions commit what a turn left (task 523)', () => {
+    const repos: PreparedWorkspace['repos'] = [
+      {
+        name: 'workspace',
+        role: 'workspace',
+        dir: '/w',
+        branch: 'vibem/chat-x',
+        base: 'b0',
+        readonly: false,
+        pushAllowed: false,
+      },
+      { name: 'ref', role: 'reference', dir: '/w/ref', branch: null, base: 'b2', readonly: true, pushAllowed: false },
+    ];
+    const codexTurn = [
+      JSON.stringify({ type: 'thread.started', thread_id: 'T1' }),
+      JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 2 } }),
+    ];
+    const codexChat = (extra: Partial<RunStart> = {}) =>
+      run({ provider: 'codex', model: 'gpt-6-luna', mode: 'chat', interactive: { idle_minutes: 5 }, ...extra });
+
+    it('after the answer: a network-less helper on the worktree commits WIP, then the session is idle', async () => {
+      const ex = make([], repos);
+      runtime.script({ output: codexTurn });
+      runtime.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT abc123\n' });
+      await ex.start(codexChat());
+      await until(() => exitReport() !== undefined, 2000);
+      expect(exitReport()).toMatchObject({ outcome: 'idle' });
+      const helper = runtime.started[1]!;
+      expect(helper).toMatchObject({ argv: ['sleep', 'infinity'], network: 'none', cwd: '/w', user: '1000:1000' });
+      expect(helper.labels?.['vibem.kind']).toBe('job');
+      expect(runtime.execs.map((e) => e.argv.slice(3))).toEqual([
+        ['vibem-autocommit', '/w', `WIP from chat ${RUN.slice(-8).toLowerCase()}`, '1', ':(exclude)ref'],
+      ]);
+    });
+
+    it('workshop chats use the per-turn auto-commit subject', async () => {
+      const ex = make([], repos);
+      runtime.script({ output: codexTurn });
+      runtime.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT none\n' });
+      await ex.start(codexChat({ autocommit: true }));
+      await until(() => exitReport() !== undefined, 2000);
+      expect(runtime.execs[0]!.argv.slice(3, 6)).toEqual(['vibem-autocommit', '/w', 'Workshop chat turn']);
+    });
+
+    it('a stop while the turn runs commits leftovers in its own container first', async () => {
+      const ex = make([], repos);
+      runtime.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT none\n' });
+      await ex.start(codexChat());
+      await until(() => reports.some((r) => r.type === 'run.status'));
+      await ex.stop(RUN, 'stopped by owner');
+      await until(() => exitReport() !== undefined, 2000);
+      expect(exitReport()).toMatchObject({ outcome: 'stopped' });
+      expect(runtime.started).toHaveLength(1);
+      expect(runtime.execs).toHaveLength(1);
+    });
+
+    it('a failing helper is logged; the session still goes idle', async () => {
+      const ex = make([], repos);
+      runtime.script({ output: codexTurn });
+      runtime.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT error index.lock exists\n' });
+      await ex.start(codexChat());
+      await until(() => exitReport() !== undefined, 2000);
+      expect(exitReport()).toMatchObject({ outcome: 'idle' });
+    });
+  });
+
   it('Codex: a failed turn still ends the session', async () => {
     const ex = make([]);
     runtime.script({ exitCode: 1, output: [JSON.stringify({ type: 'error', message: 'boom' })] });

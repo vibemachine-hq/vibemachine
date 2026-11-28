@@ -813,6 +813,44 @@ export class RunExecutor {
   }
 
   /**
+   * After an answered turn of a session without live input (Codex exec; task 523) the agent's container has exited:
+   * a short-lived, network-less run-image container on the same worktree commits what the turn left — as the
+   * workshop's per-turn auto-commit (`Workshop chat turn <n>`, task 439) or else as `WIP from chat <id> <n>`
+   * (task 501). Failures are logged; the session still goes idle.
+   */
+  private async commitAfterExit(run: RunStart, ws: PreparedWorkspace): Promise<void> {
+    if (!ws.repos.some((r) => !r.readonly && r.branch)) return;
+    const log = (msg: string) => this.opts.log?.(`run ${run.id}: ${msg}`);
+    let handle: RuntimeHandle | undefined;
+    try {
+      handle = await this.opts.runtime.start({
+        runId: `${run.id}-commit`,
+        image: this.opts.image,
+        argv: ['sleep', 'infinity'],
+        env: { ...ws.env },
+        cwd: ws.dir,
+        mounts: ws.mounts,
+        limits: { memoryMb: 256, cpus: 1, pids: 128 },
+        labels: managedLabels({
+          kind: 'job',
+          createdBy: 'system',
+          project: run.project_id,
+          run: run.id,
+          ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
+        }),
+        user: ws.user,
+        network: 'none',
+      });
+      const subject = run.autocommit ? WORKSHOP_TURN_SUBJECT : `WIP from chat ${run.id.slice(-8).toLowerCase()}`;
+      await this.commitWorktree(ws, handle, subject, log);
+    } catch (err) {
+      log(`committing the turn failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      await handle?.stop(0).catch(() => undefined);
+    }
+  }
+
+  /**
    * Data-dir mounts and env of a terminal container (task 494): tools, Nix profiles, the vibem CLI and the project
    * cache like a run of the project, without an account. A data dir that cannot provide them leaves the image's PATH.
    */
@@ -1441,6 +1479,9 @@ export class RunExecutor {
           idleMs: this.opts.interactiveIdleMs ?? run.interactive.idle_minutes * 60_000,
           wentIdle: false,
         };
+      }
+      // Leftovers of a stopped session become a WIP commit (task 501), with or without live input (task 523).
+      if (run.interactive) {
         entry.session = run;
         entry.ws = ws;
       }
@@ -1473,6 +1514,8 @@ export class RunExecutor {
       // resumable and the next message resumes it — it does not end the controller or chat.
       if (run.interactive && !entry.input && exit.outcome === 'succeeded' && !entry.keepSession) {
         exit = { ...exit, outcome: 'idle', reason: 'answered; the next message resumes the session' };
+        // Its container is gone: a helper on the worktree commits what the turn left (task 523), pushed below.
+        if (ws && !entry.host) await this.commitAfterExit(run, ws);
       }
       // Taken over (task 81): the interrupted session stays resumable in its worktree.
       if (entry.keepSession && exit.outcome === 'stopped')
@@ -1556,7 +1599,7 @@ export class RunExecutor {
       let timer: NodeJS.Timeout | undefined;
       try {
         const out = await Promise.race([
-          handle.exec!(autoCommitArgv(dir, 'Workshop chat turn', turn, excludes)),
+          handle.exec!(autoCommitArgv(dir, WORKSHOP_TURN_SUBJECT, turn, excludes)),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => reject(new Error('timed out after 60 s')), AUTOCOMMIT_TIMEOUT_MS);
             timer.unref?.();
@@ -1754,6 +1797,9 @@ if g diff --cached --quiet 2>/dev/null; then echo "VIBEM_AUTOCOMMIT none"; exit 
 files=$(g diff --cached --name-only | head -n 20)
 out=$(g -c user.name=VibeMachine -c user.email=vibemachine@localhost commit --quiet --no-verify -m "$subject" -m "$files" 2>&1) || { echo "VIBEM_AUTOCOMMIT error $out" | head -c 600; exit 0; }
 echo "VIBEM_AUTOCOMMIT $(g rev-parse HEAD)"`;
+
+/** Subject of a workshop chat's per-turn auto-commit (task 439), numbered per branch. */
+const WORKSHOP_TURN_SUBJECT = 'Workshop chat turn';
 
 /** "30 min" / "3 s": how long an interactive session waited before it went idle. */
 export function idleText(ms: number): string {

@@ -623,6 +623,78 @@ describe.skipIf(!enabled)('an interactive chat in real Docker with the mock Clau
   );
 });
 
+describe.skipIf(!enabled)('a Codex chat in real Docker with the mock Codex CLI (tasks 450, 523)', () => {
+  it(
+    'each answered message leaves it idle with the turn committed and pushed; the next message resumes the session',
+    { timeout: 300_000 },
+    async () => {
+      const dataDir = new NodeDataDir(join(tmp, 'codex-chat-node'), { homes: [join(tmp, 'home')] });
+      await dataDir.init();
+      const scenario = JSON.stringify({
+        turns: [
+          { steps: [{ shell: 'echo one > turn1.txt' }, 'answer one'] },
+          { steps: [{ shell: 'test -f turn1.txt && echo kept > turn2.txt' }, 'answer two'] },
+        ],
+      });
+      const kit = join(import.meta.dirname, '..', '..', 'agent-adapters', 'testkit', 'install.mjs');
+      const toolDir = join(dataDir.path('tools'), 'codex', 'mock');
+      await mkdir(toolDir, { recursive: true });
+      execFileSync('node', [kit, toolDir, 'codex', '--scenario', scenario]);
+      await symlink('mock', join(dataDir.path('tools'), 'codex', 'current'));
+      const t = await stack({
+        dataDir,
+        mode: { provider: 'codex', model: 'mock', effort: 'low', max_run_minutes: 5 },
+      });
+      await mkdir(join(dataDir.path('accounts'), 'codex-mock', 'codex'), { recursive: true });
+      await writeFile(join(dataDir.path('accounts'), 'codex-mock', 'codex', 'auth.json'), '{}');
+      const acc = t.db.repos.accounts.create({ provider: 'codex', name: 'codex-mock', kind: 'subscription' });
+      t.db.repos.accounts.update(acc.id, { nodes: [t.node.id] });
+      const project = t.db.repos.projects.getBySlug('demo')!;
+      const run = await t.app.runs!.start(project, {}, 'owner', { interactive: { mode: 'chat', message: 'first' } });
+      cleanups.push(() => {
+        const ids = execFileSync('docker', ['ps', '-aq', '--filter', `label=vibem.run=${run.id}`], { encoding: 'utf8' })
+          .split('\n')
+          .filter(Boolean);
+        if (ids.length) execFileSync('docker', ['rm', '-f', ...ids]);
+      });
+      const branch = `vibem/chat-${run.id}`;
+      const show = (path: string) => {
+        try {
+          return git(tmp, '--git-dir', t.bare, 'show', `${branch}:${path}`);
+        } catch {
+          return null;
+        }
+      };
+      const idle = async () =>
+        until(() => t.db.repos.runs.get(run.id)!.status === 'idle', 120_000).catch((e: Error) => {
+          const r = t.db.repos.runs.get(run.id)!;
+          throw new Error(`${e.message}: ${r.status} ${r.reason}`);
+        });
+      await idle();
+      expect(t.db.repos.runs.get(run.id)!.reason).toContain('answered');
+      expect(show('turn1.txt')).toBe('one');
+      const res = await fetch(`${t.url}/api/v1/runs/${run.id}/input`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${t.owner}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ text: 'second' }),
+      });
+      expect(res.status).toBe(200);
+      await until(() => t.db.repos.runs.get(run.id)!.status !== 'idle', 30_000);
+      await idle();
+      expect(show('turn2.txt')).toBe('kept');
+      const short = run.id.slice(-8).toLowerCase();
+      expect(git(tmp, '--git-dir', t.bare, 'log', '--format=%s', branch).split('\n').slice(0, 2)).toEqual([
+        `WIP from chat ${short} 2`,
+        `WIP from chat ${short} 1`,
+      ]);
+      // No helper container is left behind.
+      expect(
+        execFileSync('docker', ['ps', '-aq', '--filter', `label=vibem.run=${run.id}`], { encoding: 'utf8' }).trim(),
+      ).toBe('');
+    },
+  );
+});
+
 describe.skipIf(!enabled)('the project controller in real Docker with the mock Claude CLI (task 76)', () => {
   it(
     'a message starts it; inside the container vibem acts with the controller scope of its project only',
