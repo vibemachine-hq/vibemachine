@@ -201,6 +201,13 @@ for (const real of [false, true]) {
         const refreshed = await w.api<Run>('POST', '/controller/refresh');
         expect(refreshed.status, JSON.stringify(refreshed.body)).toBe(200);
         await w.waitEnded(id);
+        // The refresh summary carries the owner's messages and the controller's answers (Codex: the turns' text).
+        const internal = w.db.repos.projects.list().find((p) => p.internal)!;
+        const summary = w.db.repos.memory
+          .list(internal.id, { kind: 'run_summary', tag: 'refresh', current_only: true })
+          .find((m) => m.tags.includes(`run:${id.toLowerCase()}`));
+        expect(summary?.body).toContain(OK);
+        expect(summary?.body).toContain(done.trim().replace(/\s+/g, ' ').slice(0, 200));
         const again = await w.api<Run>('POST', '/controller', { text: RECALL });
         expect(again.status, JSON.stringify(again.body)).toBeLessThan(300);
         expect(again.body.id).not.toBe(id);

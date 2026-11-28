@@ -240,10 +240,17 @@ export class RunSummaries {
   /** The run's last result texts (oldest first). */
   private lastResults(runId: string): string[] {
     const events = (this.opts.transcriptTail?.(runId, 400) ?? []).flatMap((e) => e.events);
-    return events
-      .filter((ev) => ev.kind === 'result' && typeof ev.summary === 'string' && ev.summary.trim())
-      .map((ev) => (ev.summary as string).trim())
-      .slice(-REFRESH_ANSWERS);
+    // The result's summary (Claude), else the turn's own text before it (Codex reports no result text; task 450).
+    const answers: string[] = [];
+    let texts: string[] = [];
+    for (const ev of events) {
+      if (ev.kind === 'text' && typeof ev.text === 'string') texts.push(ev.text);
+      if (ev.kind !== 'result') continue;
+      const answer = typeof ev.summary === 'string' && ev.summary.trim() ? ev.summary : texts.join('\n');
+      if (answer.trim()) answers.push(answer.trim());
+      texts = [];
+    }
+    return answers.slice(-REFRESH_ANSWERS);
   }
 
   /** Tasks of the run (its tasks + those it changed) still unfinished without a handoff since the run started. */
