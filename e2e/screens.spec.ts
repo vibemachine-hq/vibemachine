@@ -459,6 +459,24 @@ test('command palette: actions are matched by their verb (task 400)', async ({ p
   await expect(actions.getByRole('option', { name: /Run now · Shop/ })).toBeVisible();
 });
 
+test('project header follows a pause/resume made elsewhere without a reload (task 502)', async ({ page }, info) => {
+  test.skip(info.project.name === 'phone', 'live update is viewport-independent');
+  const w = watch(page);
+  await page.goto(`${base()}/projects/shop/board`);
+  await settle(page);
+  const header = page.locator('#main');
+  await expect(header.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  try {
+    expect((await page.request.post(`${base()}/api/v1/projects/shop/pause`)).ok(), 'pause').toBe(true);
+    await expect(header.getByRole('button', { name: 'Resume', exact: true })).toBeVisible({ timeout: 5000 });
+    expect((await page.request.post(`${base()}/api/v1/projects/shop/resume`)).ok(), 'resume').toBe(true);
+    await expect(header.getByRole('button', { name: 'Pause', exact: true })).toBeVisible({ timeout: 5000 });
+  } finally {
+    await page.request.post(`${base()}/api/v1/projects/shop/resume`);
+  }
+  expect(w.problems).toEqual([]);
+});
+
 test('activity: actor and time filters (task 385)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/activity`);

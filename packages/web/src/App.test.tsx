@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { AppRoutes, makeQueryClient } from './App.js';
 import { ApiError } from './lib/api.js';
 import { LoginPage, SetupPage, loginError } from './auth/AuthGate.js';
-import { backoffMs, domainsOf, eventsUrl } from './lib/events.js';
+import { backoffMs, domainTypeOf, domainsOf, eventsUrl } from './lib/events.js';
 import { resolveTheme, storedTheme } from './lib/theme.js';
 import { badgeText, isActive, titleOf } from './shell/nav.js';
 import { defaultRail, remaining, sidebarLimit, sidebarProjects } from './shell/Shell.js';
@@ -174,6 +174,16 @@ describe('live events (task 60, 179)', () => {
     expect(domainsOf('milestone.done')).toEqual(['milestones', 'tasks', 'activity']);
     expect(domainsOf('task.updated')).toEqual(['tasks', 'milestones', 'activity']);
     expect(domainsOf('project.updated')).toEqual(['projects', 'activity']);
+    // Activity-only types (project.paused) arrive as `activity` envelopes carrying the row (task 502).
+    expect(domainTypeOf({ type: 'activity', data: { type: 'project.paused', project_id: 'beta' } })).toBe(
+      'project.paused',
+    );
+    expect(domainsOf(domainTypeOf({ type: 'activity', data: { type: 'project.resumed' } }))).toEqual([
+      'projects',
+      'activity',
+    ]);
+    expect(domainTypeOf({ type: 'activity', data: null })).toBe('activity');
+    expect(domainTypeOf({ type: 'run.started', data: { type: 'x' } })).toBe('run.started');
     expect(eventsUrl({ protocol: 'https:', host: 'vm.lan' }, 42)).toBe('wss://vm.lan/api/v1/events?since_seq=42');
     expect(eventsUrl({ protocol: 'http:', host: '10.0.1.140:3100' }, null)).toBe(
       'ws://10.0.1.140:3100/api/v1/events',

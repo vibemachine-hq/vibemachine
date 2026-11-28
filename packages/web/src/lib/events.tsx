@@ -46,6 +46,17 @@ export function domainsOf(type: string): string[] {
   return [...new Set([ROOT[domain] ?? domain, ...(extra[domain] ?? []), 'activity'])];
 }
 
+/**
+ * Domain type of an envelope: event types that are not WebSocket types (`project.paused`, `project.archived`, …) reach
+ * the socket as `activity` envelopes whose `data` is the activity row — use the row's own type so the views it changes
+ * refresh too (task 502).
+ */
+export function domainTypeOf(event: { type: string; data?: unknown }): string {
+  if (event.type !== 'activity') return event.type;
+  const inner = (event.data as { type?: unknown } | null | undefined)?.type;
+  return typeof inner === 'string' && inner !== '' ? inner : event.type;
+}
+
 export function eventsUrl(loc: Pick<Location, 'protocol' | 'host'>, sinceSeq: number | null): string {
   const scheme = loc.protocol === 'https:' ? 'wss' : 'ws';
   return `${scheme}://${loc.host}/api/v1/events${sinceSeq !== null ? `?since_seq=${sinceSeq}` : ''}`;
@@ -120,7 +131,7 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
           if (typeof event.seq === 'number') lastSeq = event.seq;
           if (typeof event.type !== 'string') return;
           for (const fn of listeners) fn(event as LiveEvent);
-          for (const d of domainsOf(event.type)) pending.add(d);
+          for (const d of domainsOf(domainTypeOf(event as LiveEvent))) pending.add(d);
           flush ??= setTimeout(() => {
             flush = undefined;
             const roots = pending;
