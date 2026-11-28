@@ -101,9 +101,8 @@ describe('ScheduleService (task 104)', () => {
     expect(db.repos.schedules.get(s.id)!.next_run_at).toBe('2026-12-03T03:00:00.000Z');
   });
 
-  // Bug task 459: app.ts onReady runs recompute() before the first tick(), which moves a past-due next_run_at to the
-  // future, so a restart drops the catch-up fire. Flip to `it` when fixed.
-  it.fails('a master restart (recompute, then tick) still fires one catch-up (task 459)', async () => {
+  // Task 459: app.ts onReady runs recompute() before the first tick(); a past-due next fire must survive it.
+  it('a master restart (recompute, then tick) still fires one catch-up (task 459)', async () => {
     const { fake, service } = setup();
     service.create(
       { project: 'shop', name: 'nightly', cron: '0 3 * * *', action: { kind: 'start_run', mode: 'test' } },
@@ -114,6 +113,9 @@ describe('ScheduleService (task 104)', () => {
     service.recompute();
     expect(await service.tick()).toBe(1);
     expect(fake.calls).toHaveLength(1);
+    expect(db.repos.schedules.list()[0]!.next_run_at).toBe('2026-12-02T03:00:00.000Z');
+    service.recompute();
+    expect(await service.tick()).toBe(0);
   });
 
   it("evaluates the expression in the owner's timezone and recomputes on a change", () => {

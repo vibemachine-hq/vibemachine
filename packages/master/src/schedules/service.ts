@@ -239,9 +239,15 @@ export class ScheduleService {
     return fired;
   }
 
-  /** Schedules that lost their next fire (e.g. an expression that never fires got a new timezone) get one again. */
+  /**
+   * Moves every next fire to the owner's current timezone (start, `config.changed`); schedules that lost their next fire
+   * get one again. A next fire that already passed is kept, so the following tick still makes the one catch-up fire
+   * for the time the master was down (task 459).
+   */
   recompute(): void {
+    const nowIso = new Date(this.now()).toISOString();
     for (const s of this.repos.schedules.list()) {
+      if (s.enabled && s.next_run_at !== null && s.next_run_at <= nowIso) continue;
       const next = this.nextRun(s.cron, s.enabled);
       if (next !== s.next_run_at) this.repos.schedules.update(s.id, { next_run_at: next });
     }
