@@ -2,14 +2,17 @@
 // merges only repos with an http(s) remote, task 52), and a git provider whose `mergeBranch` really merges in the
 // bare repo — fast-forward, else a merge commit, a conflict changes nothing (like Gitea's merge API).
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type {
+  CreateRepoInput,
   DeleteMergedBranchInput,
   DeleteMergedBranchResult,
   MergeBranchInput,
   MergeBranchResult,
+  RemoteRepo,
+  SeedInput,
 } from '@vibem/shared';
 import { FakeGitProvider } from '../../src/git/fake.js';
 import { listenOnTestPort } from '../ports.js';
@@ -86,8 +89,42 @@ export async function serveGit(root: string, host = '127.0.0.1'): Promise<{ url:
 
 /** {@link FakeGitProvider} with real merges in the bare repos under `root` (`<repo>.git`). */
 export class BareGitProvider extends FakeGitProvider {
+  /**
+   * Base URL of {@link serveGit} over `root`. When set, `createRepo` makes a real bare repo there and `seedFiles`
+   * commits into it, so projects created through the API (e.g. by a controller) get a workspace sessions can clone.
+   */
+  serverUrl: string | undefined;
+
   constructor(private readonly root: string) {
     super('scenario');
+  }
+
+  override async createRepo(input: CreateRepoInput): Promise<RemoteRepo> {
+    const repo = await super.createRepo(input);
+    if (!this.serverUrl) return repo;
+    git(this.root, 'init', '--quiet', '--bare', '-b', repo.defaultBranch, join(this.root, `${input.name}.git`));
+    const served = { ...repo, cloneUrl: `${this.serverUrl}/${input.name}.git` };
+    this.repos.set(input.name, served);
+    return { ...served };
+  }
+
+  override async seedFiles(input: SeedInput): Promise<void> {
+    await super.seedFiles(input);
+    if (!this.serverUrl) return;
+    const work = mkdtempSync(join(this.root, '.seed-'));
+    try {
+      const branch = input.branch ?? 'main';
+      git(work, 'init', '--quiet', '-b', branch);
+      for (const f of input.files) {
+        mkdirSync(dirname(join(work, f.path)), { recursive: true });
+        writeFileSync(join(work, f.path), f.content);
+      }
+      git(work, 'add', '-A');
+      git(work, '-c', 'user.name=vibem', '-c', 'user.email=v@v', 'commit', '--quiet', '-m', input.message);
+      git(work, 'push', '--quiet', join(this.root, `${input.repo}.git`), `HEAD:${branch}`);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
   }
 
   override async mergeBranch(input: MergeBranchInput): Promise<MergeBranchResult> {

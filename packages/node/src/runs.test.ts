@@ -1111,6 +1111,32 @@ describe('RunExecutor interactive sessions (task 359)', () => {
     });
   });
 
+  it('Codex (no live input, task 450): an answered message leaves the session idle and kept, not ended', async () => {
+    const released: string[] = [];
+    const ex = make(released);
+    runtime.script({
+      output: [
+        JSON.stringify({ type: 'thread.started', thread_id: 'T1' }),
+        JSON.stringify({ type: 'item.completed', item: { id: 'i0', type: 'agent_message', text: 'a proposal' } }),
+        JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 2 } }),
+      ],
+    });
+    await ex.start(
+      run({ provider: 'codex', model: 'gpt-6-luna', mode: 'controller', interactive: { idle_minutes: 5 } }),
+    );
+    await until(() => exitReport() !== undefined, 2000);
+    expect(exitReport()).toMatchObject({ outcome: 'idle', reason: 'answered; the next message resumes the session' });
+    expect(released).toEqual([]);
+  });
+
+  it('Codex: a failed turn still ends the session', async () => {
+    const ex = make([]);
+    runtime.script({ exitCode: 1, output: [JSON.stringify({ type: 'error', message: 'boom' })] });
+    await ex.start(run({ provider: 'codex', model: 'gpt-6-luna', mode: 'chat', interactive: { idle_minutes: 5 } }));
+    await until(() => exitReport() !== undefined, 2000);
+    expect(exitReport()).toMatchObject({ outcome: 'failed' });
+  });
+
   it('chats of products do not auto-commit', async () => {
     const ex = make([]);
     runtime.script({ hang: true, output: [result('hello')], echo: () => [] });

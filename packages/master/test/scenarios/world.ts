@@ -93,6 +93,11 @@ export interface WorldOptions {
    * (the docker0 gateway, reachable from run containers, not from the LAN).
    */
   real?: { provider: 'codex'; model: string; image: string; host: string; hostData: string; account: string };
+  /**
+   * Repos the git provider creates (projects made through the API, e.g. by a controller) become real bare repos served
+   * by the world's git server, so their sessions can clone them (task 450). Default: fake remotes.
+   */
+  hostRepos?: boolean;
   /** Manual run control of the node (task 184; default: none for local processes, Docker's in real mode). */
   runControl?: RunControl;
 }
@@ -170,6 +175,7 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     const gitServer = await serveGit(remotes, host);
     cleanups.push(() => gitServer.close());
     const provider = new BareGitProvider(remotes);
+    if (opts.hostRepos) provider.serverUrl = gitServer.url;
 
     // Node data dir: mock claude + codex as tool version `mock`, the vibem CLI bundle.
     const dataDir = new NodeDataDir(join(tmp, 'node'), { homes: [join(tmp, 'home')] });

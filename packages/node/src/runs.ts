@@ -1469,6 +1469,11 @@ export class RunExecutor {
       if (entry.interactive?.wentIdle && !entry.stopReason && exit.outcome !== 'limited') {
         exit = { ...exit, outcome: 'idle', reason: `idle for ${idleText(entry.interactive.idleMs)}` };
       }
+      // A provider without live input (Codex exec) answers one message per process (task 450): the session stays
+      // resumable and the next message resumes it — it does not end the controller or chat.
+      if (run.interactive && !entry.input && exit.outcome === 'succeeded' && !entry.keepSession) {
+        exit = { ...exit, outcome: 'idle', reason: 'answered; the next message resumes the session' };
+      }
       // Taken over (task 81): the interrupted session stays resumable in its worktree.
       if (entry.keepSession && exit.outcome === 'stopped')
         exit = { ...exit, outcome: 'idle', reason: entry.stopReason! };
