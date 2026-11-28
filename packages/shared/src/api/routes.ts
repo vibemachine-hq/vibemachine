@@ -36,6 +36,7 @@ import {
 } from '../schemas/packages.js';
 import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
 import { BrowserOpenRequest, BrowserSession } from '../schemas/browser.js';
+import { Terminal, TerminalOpenRequest } from '../schemas/terminal.js';
 import { Automation, AutomationCreate, AutomationExecution, AutomationPatch } from '../schemas/automation.js';
 import { Deployment, Environment, EnvironmentCreate, EnvironmentPatch } from '../schemas/environment.js';
 import { ProjectSkill, Skill, SkillCreate, SkillPatch } from '../schemas/skill.js';
@@ -1784,6 +1785,43 @@ export const routes = defineRoutes({
     path: '/browsers/:id',
     summary: 'Close a browser session',
     tags: ['browsers'],
+    scopes: [O],
+    params: z.object({ id: Ulid }),
+    response: OkResponse,
+  },
+  listTerminals: {
+    method: 'GET',
+    path: '/terminals',
+    summary: 'Terminals (PTY sessions) on the connected nodes (SPEC §14.1)',
+    tags: ['terminals'],
+    scopes: [O],
+    query: listQuery({ node_id: 'string', run_id: 'string', project_id: 'string', kind: 'string' }),
+    response: listOf(Terminal),
+  },
+  openTerminal: {
+    method: 'POST',
+    path: '/terminals',
+    summary:
+      "Open a terminal: a shell in a run's container (input only while the run is taken over) or in a managed container; attach over WebSocket at attach_path",
+    tags: ['terminals'],
+    scopes: [O],
+    body: TerminalOpenRequest,
+    response: Terminal,
+  },
+  getTerminal: {
+    method: 'GET',
+    path: '/terminals/:id',
+    summary: 'A terminal',
+    tags: ['terminals'],
+    scopes: [O],
+    params: z.object({ id: Ulid }),
+    response: Terminal,
+  },
+  closeTerminal: {
+    method: 'DELETE',
+    path: '/terminals/:id',
+    summary: 'Close a terminal (ends its shell)',
+    tags: ['terminals'],
     scopes: [O],
     params: z.object({ id: Ulid }),
     response: OkResponse,

@@ -6,6 +6,7 @@
  */
 import { join } from 'node:path';
 import { BrowserManager } from './browsers.js';
+import { TerminalManager } from './terminals.js';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
 import type { NodeGitMergeMessage, NodeInventory, Runtime } from '@vibem/shared';
 import { DockerRunControl, type RunControl } from './docker/run-control.js';
@@ -74,6 +75,7 @@ export type NodeCapabilityOptions = Required<
     | 'files'
     | 'gitMerge'
     | 'browsers'
+    | 'terminals'
     | 'accountLogin'
     | 'allowInsecureSecrets'
   >
@@ -101,6 +103,7 @@ export const NODE_CAPABILITIES = [
   'files',
   'gitMerge',
   'browsers',
+  'terminals',
   'accountLogin',
   'tools',
   'allowInsecureSecrets',
@@ -117,6 +120,8 @@ export interface NodeCapabilitiesInput {
   dockerActions?: DockerActionHandler;
   tunnel?: TunnelResolver;
   containerLogs?: NodeAgentOptions['containerLogs'];
+  /** Terminals (tests); default: TTY execs through the local Docker engine (task 480). */
+  terminals?: NonNullable<NodeAgentOptions['terminals']>;
   /** Disk access for the GC (tests); default: the host filesystem and the local Docker engine. */
   diskFs?: DiskFs;
   diskDocker?: DiskDocker;
@@ -325,6 +330,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       }),
     runMonitor: (runId) => monitor.snapshot(runId),
     browsers,
+    terminals: input.terminals ?? new TerminalManager({ engine: engine(30_000) }),
     files: (request) => fileBrowser.handle(request),
     // Node-side merges of generic remotes (task 333), in the same mirrors the runs use.
     gitMerge: (msg: NodeGitMergeMessage) =>

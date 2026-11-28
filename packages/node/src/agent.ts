@@ -37,6 +37,7 @@ import { isMutatingAction, type DockerActionHandler, type DockerActionOutcome } 
 import { nodeChannelUrl } from './join.js';
 import type { TranscriptSpool } from './spool.js';
 import type { Readable } from 'node:stream';
+import type { TerminalManager } from './terminals.js';
 import { TunnelHandler, type TunnelResolver } from './tunnel.js';
 import type { PurgeInput, PurgeResult } from './purge.js';
 import type { GcInput, GcResult } from './disk.js';
@@ -129,6 +130,8 @@ export interface NodeAgentOptions {
     close(id: string): Promise<{ closed: boolean }>;
     list(): NodeBrowserSession[];
   };
+  /** `terminal.*` (protocol 21, task 480): PTY sessions in containers; without it `unsupported`. */
+  terminals?: Pick<TerminalManager, 'open' | 'close' | 'list' | 'attach'>;
   /** `run.monitor` (protocol 6, task 183): a snapshot of what a run is doing; without it `unsupported`. */
   runMonitor?: (runId: string) => Promise<RunMonitorSnapshot>;
   /** `mcp.check` (protocol 6, task 137): starts an MCP server and lists its tools; without it `unsupported`. */
@@ -401,6 +404,18 @@ export class NodeAgent {
       void this.command(ws, msg.request_id, run, 'this node has no browser sessions');
       return;
     }
+    if (msg.type === 'terminal.open' || msg.type === 'terminal.close' || msg.type === 'terminal.list') {
+      const t = this.opts.terminals;
+      const run =
+        t &&
+        (msg.type === 'terminal.open'
+          ? () => t.open(msg.terminal)
+          : msg.type === 'terminal.close'
+            ? () => t.close(msg.id)
+            : () => Promise.resolve({ terminals: t.list() }));
+      void this.command(ws, msg.request_id, run, 'this node has no terminals');
+      return;
+    }
     if (msg.type === 'run.monitor') {
       const monitor = this.opts.runMonitor;
       const runId = msg.run_id;
@@ -545,18 +560,28 @@ export class NodeAgent {
     if (
       msg.type === 'tunnel.open' ||
       msg.type === 'logs.open' ||
+      msg.type === 'terminal.attach' ||
       msg.type === 'tunnel.data' ||
       msg.type === 'tunnel.end' ||
       msg.type === 'tunnel.ack' ||
       msg.type === 'tunnel.error'
     ) {
       const t = msg;
-      if (!this.opts.tunnel && (t.type === 'tunnel.open' || (t.type === 'logs.open' && !this.opts.containerLogs))) {
+      if (
+        (t.type === 'tunnel.open' && !this.opts.tunnel) ||
+        (t.type === 'logs.open' && !this.opts.containerLogs) ||
+        (t.type === 'terminal.attach' && !this.opts.terminals)
+      ) {
         this.send({
           type: 'tunnel.error',
           stream_id: t.stream_id,
           code: 'unsupported',
-          message: t.type === 'logs.open' ? 'this node does not follow container logs' : 'no tunnel on this node',
+          message:
+            t.type === 'logs.open'
+              ? 'this node does not follow container logs'
+              : t.type === 'terminal.attach'
+                ? 'this node has no terminals'
+                : 'no tunnel on this node',
         });
         return;
       }
@@ -564,6 +589,7 @@ export class NodeAgent {
       this.tunnel ??= new TunnelHandler({
         resolve: resolve ?? (() => Promise.reject(new Error('no tunnel on this node'))),
         ...(this.opts.containerLogs ? { logs: this.opts.containerLogs } : {}),
+        ...(this.opts.terminals ? { terminal: this.opts.terminals.attach.bind(this.opts.terminals) } : {}),
         send: (m) => {
           if (this.ws === ws) this.send(m);
         },

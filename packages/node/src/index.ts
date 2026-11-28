@@ -102,6 +102,13 @@ export {
   type DockerActionHandler,
   type DockerActionOutcome,
 } from './docker/actions.js';
+export {
+  TerminalError,
+  TerminalManager,
+  type TerminalAttachment,
+  type TerminalManagerOptions,
+  type TerminalSink,
+} from './terminals.js';
 export { TunnelHandler, type TunnelHandlerOptions, type TunnelResolver, type TunnelTarget } from './tunnel.js';
 export { dockerTunnelResolver } from './docker/tunnel-target.js';
 export {

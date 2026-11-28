@@ -1,0 +1,237 @@
+// Terminal manager (task 480) against a fake Docker engine: the exec socket is one end of a duplex pair.
+import { Duplex, PassThrough } from 'node:stream';
+import { VIBEM_LABELS } from '@vibem/shared';
+import { describe, expect, it } from 'vitest';
+import { DockerApiError } from './docker/engine.js';
+import { TerminalManager, type TerminalSpec } from './terminals.js';
+import { TunnelHandler } from './tunnel.js';
+
+const RUN = '01HZZZZZZZZZZZZZZZZZZZZZZZ';
+const PROJECT = '01HYYYYYYYYYYYYYYYYYYYYYYY';
+const TERM = '01HXXXXXXXXXXXXXXXXXXXXXXX';
+
+/** The shell's side of an exec: `typed` collects input, `print` writes output, `exit` ends it. */
+function fakeExec() {
+  const toShell = new PassThrough();
+  const fromShell = new PassThrough();
+  const socket = Duplex.from({ readable: fromShell, writable: toShell });
+  const typed: string[] = [];
+  toShell.on('data', (c: Buffer) => typed.push(c.toString()));
+  return { socket, typed, print: (s: string) => fromShell.write(s), exit: () => fromShell.end() };
+}
+
+function fakeEngine(containers: Record<string, { labels: Record<string, string>; running?: boolean }>) {
+  const execs: ReturnType<typeof fakeExec>[] = [];
+  const calls: { op: string; args: unknown[] }[] = [];
+  const engine = {
+    json: async (_m: string, path: string) => {
+      const name = decodeURIComponent(/\/containers\/([^/]+)\/json/.exec(path)![1]!);
+      const c = containers[name];
+      if (!c) throw new DockerApiError(404, 'no such container');
+      return {
+        Id: `id-${name}`,
+        Name: `/${name}`,
+        State: { Running: c.running ?? true },
+        Config: { Labels: c.labels },
+      };
+    },
+    execTty: async (id: string, cmd: readonly string[], opts: object) => {
+      calls.push({ op: 'execTty', args: [id, cmd, opts] });
+      const e = fakeExec();
+      execs.push(e);
+      return { execId: `exec-${execs.length}`, socket: e.socket };
+    },
+    resizeExec: async (...args: unknown[]) => void calls.push({ op: 'resize', args }),
+    exec: async (...args: unknown[]) => {
+      calls.push({ op: 'exec', args });
+      return '';
+    },
+  };
+  return { engine: engine as never, execs, calls };
+}
+
+const spec = (over: Partial<TerminalSpec> = {}): TerminalSpec => ({
+  id: TERM,
+  kind: 'run',
+  run_id: RUN,
+  container: null,
+  user: null,
+  cols: 80,
+  rows: 24,
+  idle_minutes: 60,
+  ...over,
+});
+
+const managed = {
+  [VIBEM_LABELS.managed]: 'true',
+  [VIBEM_LABELS.run]: RUN.toLowerCase(),
+  [VIBEM_LABELS.project]: PROJECT,
+};
+const tick = () => new Promise((r) => setImmediate(r));
+
+describe('TerminalManager (task 480)', () => {
+  it("opens a TTY shell in the run's container; clients get scrollback then live output; input and resize go through", async () => {
+    const { engine, execs, calls } = fakeEngine({ [`vibem-run-${RUN.toLowerCase()}`]: { labels: managed } });
+    const tm = new TerminalManager({ engine, reapEveryMs: 0 });
+    const t = await tm.open(spec());
+    expect(t).toMatchObject({
+      id: TERM,
+      kind: 'run',
+      run_id: RUN,
+      project_id: PROJECT,
+      container: `vibem-run-${RUN.toLowerCase()}`,
+      clients: 0,
+    });
+    const [, cmd, opts] = calls[0]!.args as [string, string[], { env: string[]; cols: number; rows: number }];
+    expect(cmd.join(' ')).toContain('exec bash -l');
+    expect(opts).toMatchObject({ cols: 80, rows: 24 });
+    expect(opts.env).toContain('TERM=xterm-256color');
+    // Re-opening the same id returns the running terminal.
+    expect((await tm.open(spec())).started_at).toBe(t.started_at);
+
+    execs[0]!.print('$ ');
+    await tick();
+    const got: string[] = [];
+    let ended = 0;
+    const a = tm.attach(TERM, { data: (c) => got.push(c.toString()), end: () => ended++ });
+    expect(got).toEqual(['$ ']);
+    expect(tm.list()[0]!.clients).toBe(1);
+    a.input(Buffer.from('ls\r'));
+    await tick();
+    expect(execs[0]!.typed).toEqual(['ls\r']);
+    execs[0]!.print('file.txt\r\n$ ');
+    await tick();
+    expect(got.join('')).toBe('$ file.txt\r\n$ ');
+    a.resize(120, 40);
+    expect(calls.find((c) => c.op === 'resize')!.args).toEqual(['exec-1', 120, 40]);
+    expect(tm.list()[0]).toMatchObject({ cols: 120, rows: 40 });
+
+    // Detach (page reload) and re-attach: the screen comes back from the scrollback.
+    a.detach();
+    a.input(Buffer.from('ignored'));
+    const again: string[] = [];
+    tm.attach(TERM, { data: (c) => again.push(c.toString()), end: () => ended++ });
+    expect(again.join('')).toBe('$ file.txt\r\n$ ');
+    // The shell exits: clients are told, the terminal is gone.
+    execs[0]!.exit();
+    await tick();
+    expect(ended).toBe(1);
+    expect(tm.list()).toEqual([]);
+    expect(() => tm.attach(TERM, { data: () => undefined, end: () => undefined })).toThrow(/not found/);
+  });
+
+  it('refuses missing, stopped and unmanaged containers; container terminals report the run they belong to', async () => {
+    const { engine } = fakeEngine({
+      stopped: { labels: { [VIBEM_LABELS.managed]: 'true' }, running: false },
+      foreign: { labels: {} },
+      runbox: { labels: managed },
+    });
+    const tm = new TerminalManager({ engine, reapEveryMs: 0 });
+    await expect(tm.open(spec())).rejects.toMatchObject({ code: 'not_found' });
+    await expect(tm.open(spec({ kind: 'container', run_id: null, container: 'stopped' }))).rejects.toMatchObject({
+      code: 'conflict',
+    });
+    await expect(tm.open(spec({ kind: 'container', run_id: null, container: 'foreign' }))).rejects.toMatchObject({
+      code: 'forbidden',
+    });
+    // The master may allow unmanaged containers (containers.allow_unmanaged).
+    const foreign = await tm.open(
+      spec({
+        id: '01HWWWWWWWWWWWWWWWWWWWWWWW',
+        kind: 'container',
+        run_id: null,
+        container: 'foreign',
+        allow_unmanaged: true,
+      }),
+    );
+    expect(foreign).toMatchObject({ run_id: null, project_id: null, container: 'foreign' });
+    const box = await tm.open(spec({ kind: 'container', run_id: null, container: 'runbox', user: 'agent' }));
+    expect(box).toMatchObject({ kind: 'container', run_id: RUN, project_id: PROJECT });
+  });
+
+  it('keeps only the last scrollback bytes; pauses the shell while a client is behind; close hangs up', async () => {
+    const { engine, execs, calls } = fakeEngine({ box: { labels: managed } });
+    const tm = new TerminalManager({ engine, reapEveryMs: 0, scrollbackBytes: 10, window: 8 });
+    await tm.open(spec({ kind: 'container', run_id: null, container: 'box', user: 'agent' }));
+    execs[0]!.print('0123456789');
+    await tick();
+    execs[0]!.print('abcdef');
+    await tick();
+    const got: Buffer[] = [];
+    const a = tm.attach(TERM, { data: (c) => got.push(c), end: () => undefined });
+    expect(Buffer.concat(got).toString()).toBe('6789abcdef');
+    // 10 bytes unacknowledged ≥ window 8: the exec stream is paused until the client acknowledges.
+    expect(execs[0]!.socket.isPaused()).toBe(true);
+    a.ack(10);
+    expect(execs[0]!.socket.isPaused()).toBe(false);
+    expect(await tm.close(TERM)).toEqual({ closed: true });
+    const hup = calls.find((c) => c.op === 'exec')!.args as [string, string[], { user?: string }];
+    expect(hup[0]).toBe('id-box');
+    expect(hup[1].join(' ')).toContain('kill -HUP');
+    expect(hup[2]).toEqual({ user: 'agent' });
+    expect(tm.list()).toEqual([]);
+    expect(await tm.close(TERM)).toEqual({ closed: false });
+  });
+
+  it('reaps terminals nobody attached to for their idle minutes', async () => {
+    let now = Date.parse('2026-11-28T10:00:00Z');
+    const { engine } = fakeEngine({ box: { labels: managed } });
+    const tm = new TerminalManager({ engine, reapEveryMs: 0, now: () => now });
+    await tm.open(spec({ kind: 'container', run_id: null, container: 'box', idle_minutes: 5 }));
+    const a = tm.attach(TERM, { data: () => undefined, end: () => undefined });
+    now += 10 * 60_000;
+    expect(await tm.reap()).toEqual([]); // attached: never idle
+    a.detach();
+    now += 4 * 60_000;
+    expect(await tm.reap()).toEqual([]);
+    now += 60_000;
+    expect(await tm.reap()).toEqual([TERM]);
+    expect(tm.list()).toEqual([]);
+  });
+
+  it('terminal.attach over the tunnel: response, scrollback and output as binary data, input/resize back, detach on end', async () => {
+    const { engine, execs, calls } = fakeEngine({ box: { labels: managed } });
+    const tm = new TerminalManager({ engine, reapEveryMs: 0 });
+    await tm.open(spec({ kind: 'container', run_id: null, container: 'box' }));
+    execs[0]!.print('hello ');
+    await tick();
+    const sent: { type: string; [k: string]: unknown }[] = [];
+    const tunnel = new TunnelHandler({
+      resolve: () => Promise.reject(new Error('none')),
+      send: (m) => sent.push(m as never),
+      terminal: (id, sink) => tm.attach(id, sink),
+    });
+    tunnel.handle({ type: 'terminal.attach', stream_id: 's1', id: TERM });
+    expect(sent.map((m) => m.type)).toEqual(['tunnel.response', 'tunnel.data']);
+    expect(sent[1]).toMatchObject({ binary: true, data: Buffer.from('hello ').toString('base64') });
+    tunnel.handle({ type: 'tunnel.data', stream_id: 's1', data: Buffer.from('id\r').toString('base64'), binary: true });
+    const ctl = Buffer.from(JSON.stringify({ cols: 100, rows: 30 })).toString('base64');
+    tunnel.handle({ type: 'tunnel.data', stream_id: 's1', data: ctl, binary: false });
+    // Out-of-range sizes are ignored.
+    const bad = Buffer.from(JSON.stringify({ cols: 100000, rows: 30 })).toString('base64');
+    tunnel.handle({ type: 'tunnel.data', stream_id: 's1', data: bad, binary: false });
+    await tick();
+    expect(execs[0]!.typed).toEqual(['id\r']);
+    expect(calls.filter((c) => c.op === 'resize').map((c) => c.args)).toEqual([['exec-1', 100, 30]]);
+    expect(tm.list()[0]!.clients).toBe(1);
+    // The master detaches (browser tab closed): the terminal lives on.
+    tunnel.handle({ type: 'tunnel.end', stream_id: 's1' });
+    expect(tm.list()[0]!.clients).toBe(0);
+    // A second attach, then the shell exits: the stream ends.
+    tunnel.handle({ type: 'terminal.attach', stream_id: 's2', id: TERM });
+    execs[0]!.exit();
+    await tick();
+    expect(sent.at(-1)).toEqual({ type: 'tunnel.end', stream_id: 's2' });
+    expect(tunnel.size).toBe(0);
+    // Unknown terminal: an error, no response head.
+    tunnel.handle({ type: 'terminal.attach', stream_id: 's3', id: TERM });
+    expect(sent.at(-1)).toMatchObject({ type: 'tunnel.error', stream_id: 's3', code: 'not_found' });
+    // A node without terminals refuses the stream.
+    const plain = new TunnelHandler({
+      resolve: () => Promise.reject(new Error('none')),
+      send: (m) => sent.push(m as never),
+    });
+    plain.handle({ type: 'terminal.attach', stream_id: 's4', id: TERM });
+    expect(sent.at(-1)).toMatchObject({ type: 'tunnel.error', stream_id: 's4', code: 'unsupported' });
+  });
+});

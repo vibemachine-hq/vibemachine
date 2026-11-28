@@ -25,6 +25,7 @@ import { Node, NodeHeartbeat } from './node.js';
 import { named } from './registry.js';
 import { RunControlAction } from './run.js';
 import { RunSkill } from './skill.js';
+import { TerminalKind } from './terminal.js';
 
 /** Heartbeat interval the master asks for (SPEC §3.3: every 10 s). */
 export const NODE_HEARTBEAT_INTERVAL_MS = 10_000;
@@ -465,6 +466,43 @@ export const NodeBrowserListMessage = z.object({
 });
 export type NodeBrowserListMessage = z.infer<typeof NodeBrowserListMessage>;
 
+/** Master → node (protocol 21, task 480): start a terminal (a TTY `exec` of a shell in a container; result `NodeTerminal`). */
+export const NodeTerminalOpenMessage = z.object({
+  type: z.literal('terminal.open'),
+  request_id: z.string().min(1).max(64),
+  terminal: z.object({
+    id: Ulid,
+    kind: TerminalKind,
+    /** Kind `run`: the node finds the run's container. */
+    run_id: Ulid.nullable(),
+    /** Kind `container`: container name or id. */
+    container: z.string().max(256).nullable(),
+    user: z.string().max(64).nullable(),
+    cols: z.int().min(10).max(500),
+    rows: z.int().min(4).max(200),
+    idle_minutes: z
+      .int()
+      .min(1)
+      .max(24 * 60),
+    /** Kind `container`: also containers VibeMachine does not manage (the master's `containers.allow_unmanaged`). */
+    allow_unmanaged: z.boolean().optional(),
+  }),
+});
+export type NodeTerminalOpenMessage = z.infer<typeof NodeTerminalOpenMessage>;
+/** Master → node (protocol 21): end a terminal (result `{closed}`). */
+export const NodeTerminalCloseMessage = z.object({
+  type: z.literal('terminal.close'),
+  request_id: z.string().min(1).max(64),
+  id: Ulid,
+});
+export type NodeTerminalCloseMessage = z.infer<typeof NodeTerminalCloseMessage>;
+/** Master → node (protocol 21): the node's terminals (result `{terminals: NodeTerminal[]}`). */
+export const NodeTerminalListMessage = z.object({
+  type: z.literal('terminal.list'),
+  request_id: z.string().min(1).max(64),
+});
+export type NodeTerminalListMessage = z.infer<typeof NodeTerminalListMessage>;
+
 // ── Runs (protocol 7, task 268) ───────────────────────────────────────────────
 
 /** A repo of the run's workspace as the node clones it (no credentials: those come with the session secrets). */
@@ -836,6 +874,20 @@ export const LogsOpenMessage = z.object({
 });
 export type LogsOpenMessage = z.infer<typeof LogsOpenMessage>;
 
+/**
+ * Master → node (protocol 21, task 480): attach to a terminal as a stream. The node answers `tunnel.response` 200,
+ * sends the scrollback and then the live output as `tunnel.data` (credit window like HTTP bodies); the master sends
+ * `tunnel.data` with `binary` true = input bytes, `binary` false = a JSON control frame `{"cols":n,"rows":n}`.
+ * `tunnel.end`/`tunnel.error` from the master detach (the terminal lives on); the node ends the stream when the
+ * terminal ends.
+ */
+export const TerminalAttachMessage = z.object({
+  type: z.literal('terminal.attach'),
+  stream_id: StreamId,
+  id: Ulid,
+});
+export type TerminalAttachMessage = z.infer<typeof TerminalAttachMessage>;
+
 /** Node → master: the target answered (`status` 101 = WebSocket open). */
 export const TunnelResponseMessage = z.object({
   type: z.literal('tunnel.response'),
@@ -933,6 +985,9 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeBrowserOpenMessage,
   NodeBrowserCloseMessage,
   NodeBrowserListMessage,
+  NodeTerminalOpenMessage,
+  NodeTerminalCloseMessage,
+  NodeTerminalListMessage,
   NodeRunStartMessage,
   NodeRunInputMessage,
   NodeRunStopMessage,
@@ -947,6 +1002,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodePackagesListMessage,
   NodePackagesGcMessage,
   LogsOpenMessage,
+  TerminalAttachMessage,
   TunnelOpenMessage,
   TunnelDataMessage,
   TunnelEndMessage,

@@ -7,6 +7,7 @@
  */
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http';
 import type { Readable } from 'node:stream';
+import type { TerminalAttachment, TerminalSink } from './terminals.js';
 import {
   TUNNEL_CHUNK,
   TUNNEL_MAX_STREAMS,
@@ -14,6 +15,7 @@ import {
   TUNNEL_WS_MAX_MESSAGE,
   type LogsOpenMessage,
   type NodeToMasterMessage,
+  type TerminalAttachMessage,
   type TunnelAckMessage,
   type TunnelDataMessage,
   type TunnelEndMessage,
@@ -57,10 +59,21 @@ export interface TunnelHandlerOptions {
    * `logs.open` is refused (`unsupported`).
    */
   logs?: (msg: LogsOpenMessage) => Promise<Readable>;
+  /**
+   * Attaches to a terminal (task 480); throws an error whose `code` is `not_found` when there is no such terminal.
+   * Without it `terminal.attach` is refused (`unsupported`).
+   */
+  terminal?: (id: string, sink: TerminalSink) => TerminalAttachment;
 }
 
 type TunnelMessage =
-  TunnelOpenMessage | LogsOpenMessage | TunnelDataMessage | TunnelEndMessage | TunnelAckMessage | TunnelErrorMessage;
+  | TunnelOpenMessage
+  | LogsOpenMessage
+  | TerminalAttachMessage
+  | TunnelDataMessage
+  | TunnelEndMessage
+  | TunnelAckMessage
+  | TunnelErrorMessage;
 
 interface HttpStream {
   kind: 'http';
@@ -79,6 +92,13 @@ interface LogsStream {
   res?: Readable;
   inflight: number;
   paused: boolean;
+  idle?: NodeJS.Timeout;
+}
+
+/** An attached terminal client (task 480): output node → master under the credit window, input and resizes back. */
+interface TerminalStream {
+  kind: 'terminal';
+  attachment?: TerminalAttachment;
   idle?: NodeJS.Timeout;
 }
 
@@ -113,7 +133,7 @@ const defaultWebSocket = (url: string, protocols: string[], headers: Record<stri
   )(url, { ...(protocols.length ? { protocols } : {}), headers });
 
 export class TunnelHandler {
-  private readonly streams = new Map<string, HttpStream | WsStream | LogsStream>();
+  private readonly streams = new Map<string, HttpStream | WsStream | LogsStream | TerminalStream>();
 
   constructor(private readonly opts: TunnelHandlerOptions) {}
 
@@ -128,6 +148,9 @@ export class TunnelHandler {
         return;
       case 'logs.open':
         this.openLogs(msg);
+        return;
+      case 'terminal.attach':
+        this.openTerminal(msg);
         return;
       case 'tunnel.data':
         this.data(msg);
@@ -220,6 +243,50 @@ export class TunnelHandler {
     );
   }
 
+  private openTerminal(msg: TerminalAttachMessage): void {
+    const id = msg.stream_id;
+    if (this.streams.has(id)) return this.fail(id, 'bad_request', 'stream id in use');
+    if (this.streams.size >= TUNNEL_MAX_STREAMS) {
+      return this.fail(id, 'limit', `more than ${TUNNEL_MAX_STREAMS} tunnel streams`, false);
+    }
+    if (!this.opts.terminal) return this.fail(id, 'unsupported', 'this node has no terminals', false);
+    const stream: TerminalStream = { kind: 'terminal' };
+    this.streams.set(id, stream);
+    // The scrollback arrives synchronously during attach: it waits until the response head went out.
+    let opened = false;
+    const early: Buffer[] = [];
+    const sendData = (chunk: Buffer) => {
+      for (let off = 0; off < chunk.length; off += TUNNEL_CHUNK) {
+        this.opts.send({
+          type: 'tunnel.data',
+          stream_id: id,
+          data: chunk.subarray(off, off + TUNNEL_CHUNK).toString('base64'),
+          binary: true,
+        });
+      }
+    };
+    try {
+      stream.attachment = this.opts.terminal(msg.id, {
+        data: (chunk) => {
+          if (this.streams.get(id) !== stream) return;
+          if (opened) sendData(chunk);
+          else early.push(chunk);
+        },
+        end: () => {
+          if (this.streams.get(id) !== stream) return;
+          this.opts.send({ type: 'tunnel.end', stream_id: id });
+          this.forget(id);
+        },
+      });
+    } catch (err) {
+      const code = (err as { code?: unknown }).code;
+      return this.fail(id, typeof code === 'string' && /^[a-z_]{1,32}$/.test(code) ? code : 'failed', String(err));
+    }
+    opened = true;
+    this.opts.send({ type: 'tunnel.response', stream_id: id, status: 200, headers: [] });
+    for (const chunk of early.splice(0)) sendData(chunk);
+  }
+
   private startHttp(msg: TunnelOpenMessage, stream: HttpStream, target: TunnelTarget, headers: Record<string, string>) {
     if (this.streams.get(msg.stream_id) !== stream) return; // aborted meanwhile
     const id = msg.stream_id;
@@ -310,6 +377,19 @@ export class TunnelHandler {
     this.touch(msg.stream_id);
     if (stream.kind === 'logs') return; // the master sends nothing on a log stream
     const buf = Buffer.from(msg.data, 'base64');
+    if (stream.kind === 'terminal') {
+      if (msg.binary) return stream.attachment?.input(buf);
+      try {
+        const ctl = JSON.parse(buf.toString('utf8')) as { cols?: unknown; rows?: unknown };
+        const ok = (v: unknown, min: number, max: number) =>
+          Number.isInteger(v) && Number(v) >= min && Number(v) <= max;
+        if (ok(ctl.cols, 10, 500) && ok(ctl.rows, 4, 200))
+          stream.attachment?.resize(Number(ctl.cols), Number(ctl.rows));
+      } catch {
+        // not a control frame
+      }
+      return;
+    }
     if (stream.kind === 'http') {
       if (!stream.req) stream.pending.push({ data: buf, ended: false });
       else this.writeBody(msg.stream_id, stream, buf, false);
@@ -323,7 +403,7 @@ export class TunnelHandler {
   private end(msg: TunnelEndMessage): void {
     const stream = this.streams.get(msg.stream_id);
     if (!stream) return;
-    if (stream.kind === 'logs') return this.abort(msg.stream_id);
+    if (stream.kind === 'logs' || stream.kind === 'terminal') return this.abort(msg.stream_id);
     if (stream.kind === 'http') {
       if (!stream.req) stream.pending.push({ data: Buffer.alloc(0), ended: true });
       else this.writeBody(msg.stream_id, stream, Buffer.alloc(0), true);
@@ -345,6 +425,7 @@ export class TunnelHandler {
   private ack(msg: TunnelAckMessage): void {
     const stream = this.streams.get(msg.stream_id);
     if (!stream || stream.kind === 'ws') return;
+    if (stream.kind === 'terminal') return stream.attachment?.ack(msg.bytes);
     stream.inflight = Math.max(0, stream.inflight - msg.bytes);
     if (stream.paused && stream.inflight < TUNNEL_WINDOW) {
       stream.paused = false;
@@ -367,6 +448,8 @@ export class TunnelHandler {
       stream.res?.destroy();
     } else if (stream.kind === 'logs') {
       stream.res?.destroy();
+    } else if (stream.kind === 'terminal') {
+      stream.attachment?.detach();
     } else {
       closeQuietly(stream.ws, 1000);
     }
@@ -381,7 +464,7 @@ export class TunnelHandler {
   private touch(id: string): void {
     const stream = this.streams.get(id);
     // A followed log may be silent for hours; it ends with the container or the master's abort.
-    if (!stream || stream.kind === 'logs') return;
+    if (!stream || stream.kind === 'logs' || stream.kind === 'terminal') return;
     if (stream.idle) clearTimeout(stream.idle);
     stream.idle = setTimeout(() => this.fail(id, 'timeout', 'tunnel stream idle'), this.opts.idleMs ?? 300_000);
     stream.idle.unref?.();

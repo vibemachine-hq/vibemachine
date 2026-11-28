@@ -163,6 +163,54 @@ export class DockerEngine {
     return Buffer.concat(out).toString('utf8');
   }
 
+  /**
+   * Starts an interactive command with a TTY in a running container (task 480): `POST /containers/{id}/exec` with
+   * `Tty: true`, then a hijacked `/exec/{id}/start`. The returned socket carries raw input one way and raw terminal
+   * output the other (no frame multiplexing with a TTY); it ends when the command exits.
+   */
+  async execTty(
+    id: string,
+    cmd: readonly string[],
+    opts: { user?: string; env?: readonly string[]; cols: number; rows: number },
+  ): Promise<{ execId: string; socket: Duplex }> {
+    const created = await this.json<{ Id: string }>('POST', `/containers/${encodeURIComponent(id)}/exec`, {
+      AttachStdin: true,
+      AttachStdout: true,
+      AttachStderr: true,
+      Tty: true,
+      Cmd: cmd,
+      ConsoleSize: [opts.rows, opts.cols],
+      ...(opts.env ? { Env: opts.env } : {}),
+      ...(opts.user ? { User: opts.user } : {}),
+    });
+    const body = JSON.stringify({ Detach: false, Tty: true, ConsoleSize: [opts.rows, opts.cols] });
+    const socket = await new Promise<Duplex>((resolve, reject) => {
+      const req = request({
+        socketPath: this.socketPath,
+        method: 'POST',
+        path: `/exec/${created.Id}/start`,
+        headers: {
+          Connection: 'Upgrade',
+          Upgrade: 'tcp',
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(body),
+        },
+      });
+      req.on('upgrade', (_res, sock) => resolve(sock));
+      req.on('response', (res: IncomingMessage) => {
+        void readAll(res).then((t) => reject(new DockerApiError(res.statusCode ?? 500, `exec start: ${t.trim()}`)));
+      });
+      req.on('error', reject);
+      req.end(body);
+    });
+    return { execId: created.Id, socket };
+  }
+
+  /** Resizes the TTY of an exec started with {@link execTty}. */
+  async resizeExec(execId: string, cols: number, rows: number): Promise<void> {
+    await this.json('POST', `/exec/${encodeURIComponent(execId)}/resize?h=${rows}&w=${cols}`);
+  }
+
   /** Hijacked attach stream (stdin + multiplexed output). Call before `start` so no output is missed. */
   attach(id: string, stdin: boolean): Promise<Duplex> {
     return new Promise((resolve, reject) => {

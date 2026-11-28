@@ -32,5 +32,6 @@ export * from './automation.js';
 export * from './environment.js';
 export * from './skill.js';
 export * from './browser.js';
+export * from './terminal.js';
 export * from './runbook.js';
 export * from './push.js';
