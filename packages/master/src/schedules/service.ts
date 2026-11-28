@@ -17,6 +17,9 @@ import {
   type ConfigOverrides,
   type Project,
   type Schedule,
+  type InboxItem,
+  type InboxOption,
+  type Runbook,
   type ScheduleAction,
   type ScheduleCreate,
   type SchedulePatch,
@@ -30,8 +33,31 @@ import { withCorrelation } from '../observability/context.js';
 
 export const SCHEDULE_TICK_MS = 30_000;
 
+/** What scheduled runbooks need (task 457), wired to RunbookService and InboxService in app.ts. */
+export interface ScheduleRunbooks {
+  get(id: string): Runbook | undefined;
+  run(id: string, inputs: Record<string, string>, actor: string): Promise<{ id: string }>;
+  /** Opens the ask-first question (non-blocking, never auto-resolves). */
+  ask(
+    projectId: string,
+    input: { title: string; context: string; options: InboxOption[] },
+    actor: string,
+  ): { id: string };
+  /** Adds a line to an open question's thread (a new fire while it is open). */
+  note(itemId: string, text: string, actor: string): void;
+}
+
+/** Options of a runbook's ask-first question (task 457). */
+export const RUNBOOK_ASK_OPTIONS: InboxOption[] = [
+  { key: 'run', label: 'Run now' },
+  { key: 'skip', label: 'Skip this time' },
+  { key: 'snooze', label: 'Ask again in 24 h' },
+];
+export const RUNBOOK_SNOOZE_MS = 24 * 60 * 60_000;
+
 export interface ScheduleServiceDeps {
-  repos: Pick<Repositories, 'schedules' | 'projects' | 'config' | 'environments'>;
+  repos: Pick<Repositories, 'schedules' | 'projects' | 'config' | 'environments' | 'inbox'>;
+  runbooks?: ScheduleRunbooks;
   actions: Pick<
     AutomationActions,
     'createTask' | 'createInbox' | 'startRun' | 'deploy' | 'reportFailure' | 'resolveFailure'
@@ -47,7 +73,7 @@ export interface ScheduleCaller {
   project: string | null;
 }
 
-const PROJECT_ACTIONS = new Set<ScheduleAction['kind']>(['create_task', 'start_run', 'deploy']);
+const PROJECT_ACTIONS = new Set<ScheduleAction['kind']>(['create_task', 'start_run', 'deploy', 'runbook']);
 
 export class ScheduleService {
   private readonly now: () => number;
@@ -103,6 +129,15 @@ export class ScheduleService {
       if (PROJECT_ACTIONS.has(action.kind)) {
         throw new HttpError(400, 'validation_failed', `a ${action.kind} schedule belongs to a project`, [
           { path: 'body.project', message: 'name the project' },
+        ]);
+      }
+      return;
+    }
+    if (action.kind === 'runbook') {
+      const rb = this.deps.runbooks?.get(action.runbook_id);
+      if (!rb || rb.project_id !== project.id) {
+        throw new HttpError(400, 'validation_failed', 'no such runbook in this project', [
+          { path: 'body.action.runbook_id', message: 'a runbook of the project (vibem runbook ls)' },
         ]);
       }
       return;
@@ -285,6 +320,95 @@ export class ScheduleService {
       }
       case 'event':
         return {};
+      case 'runbook':
+        return this.runbook(s, a, actor);
+    }
+  }
+
+  /** The open ask-first question of a schedule's runbook, if any. */
+  private openAsk(s: Schedule): InboxItem | undefined {
+    if (!s.project_id) return undefined;
+    return this.repos.inbox
+      .list({ project_id: s.project_id, status: 'open' })
+      .find((i) => i.created_by === `schedule:${s.id}` && i.options.some((o) => o.key === 'snooze'));
+  }
+
+  private async runbook(
+    s: Schedule,
+    a: Extract<ScheduleAction, { kind: 'runbook' }>,
+    actor: string,
+  ): Promise<Record<string, unknown>> {
+    const rbs = this.deps.runbooks;
+    if (!rbs) throw new Error('runbooks are not available on this master');
+    const rb = rbs.get(a.runbook_id);
+    if (!rb) throw new Error('the runbook no longer exists');
+    if (rb.policy === 'auto') {
+      const run = await rbs.run(rb.id, a.inputs ?? {}, actor);
+      return { run_id: run.id, runbook: rb.name };
+    }
+    const open = this.openAsk(s);
+    if (open) {
+      rbs.note(open.id, `The schedule fired again at ${new Date(this.now()).toISOString()} (${s.cron}).`, actor);
+      return { item_id: open.id, asked: 'again' };
+    }
+    const inputs = Object.entries(a.inputs ?? {});
+    const item = rbs.ask(
+      rb.project_id,
+      {
+        title: `Run runbook ${rb.name} now?`,
+        context: [
+          `Schedule **${s.name}** (\`${s.cron}\`) wants to run the runbook **${rb.name}**.`,
+          ...(inputs.length ? ['', 'Inputs:', ...inputs.map(([k, v]) => `- ${k} = ${v}`)] : []),
+          ...(rb.expected_result ? ['', `Expected result: ${rb.expected_result}`] : []),
+          '',
+          'Run now starts it as a chat; Skip waits for the next scheduled time; Snooze asks again in 24 hours. ' +
+            'Set the runbook to `auto` to run it without asking.',
+        ].join('\n'),
+        options: RUNBOOK_ASK_OPTIONS,
+      },
+      actor,
+    );
+    return { item_id: item.id, asked: 'yes' };
+  }
+
+  /**
+   * The answer to a runbook's ask-first question (task 457): Run starts it, Skip records the skip, Snooze moves the
+   * schedule's next fire to 24 h from now (the cron cadence resumes after it). Never throws.
+   */
+  async onInboxAnswered(item: Pick<InboxItem, 'id' | 'created_by' | 'answer' | 'options'>): Promise<void> {
+    const m = /^schedule:([0-9A-Z]{26})$/.exec(item.created_by);
+    if (!m || !item.options.some((o) => o.key === 'snooze')) return;
+    const s = this.repos.schedules.get(m[1]!);
+    if (!s || s.action.kind !== 'runbook') return;
+    const by = item.answer?.by ?? 'owner';
+    const at = new Date(this.now()).toISOString();
+    const option = item.answer?.option;
+    try {
+      if (option === 'run') {
+        const run = await this.deps.runbooks!.run(s.action.runbook_id, s.action.inputs ?? {}, `schedule:${s.id}`);
+        this.repos.schedules.update(s.id, { last_run_at: at, last_status: 'succeeded', last_error: null });
+        this.publish('schedule.fired', s, `schedule:${s.id}`, `schedule ${s.name}: runbook started (asked ${by})`, {
+          by,
+          result: { run_id: run.id },
+        });
+      } else if (option === 'snooze') {
+        const next = new Date(this.now() + RUNBOOK_SNOOZE_MS).toISOString();
+        const regular = this.nextRun(s.cron, s.enabled);
+        this.repos.schedules.update(s.id, {
+          next_run_at: s.enabled && regular && regular < next ? regular : s.enabled ? next : null,
+        });
+        this.publish('schedule.snoozed', s, by, `schedule ${s.name}: asks again at ${next.slice(0, 16)}`);
+      } else {
+        this.repos.schedules.update(s.id, { last_run_at: at, last_status: 'skipped', last_error: `skipped by ${by}` });
+        this.publish('schedule.skipped', s, by, `schedule ${s.name}: skipped by ${by}`);
+      }
+    } catch (err) {
+      const message = (err instanceof Error ? err.message : String(err)).slice(0, 2000);
+      this.repos.schedules.update(s.id, { last_run_at: at, last_status: 'failed', last_error: message });
+      this.publish('schedule.failed', s, `schedule:${s.id}`, `schedule ${s.name} failed: ${message.split('\n')[0]}`, {
+        by,
+        error: message,
+      });
     }
   }
 
@@ -314,5 +438,7 @@ function describe(action: ScheduleAction, result: Record<string, unknown>): stri
       return `deployment ${String(result.status ?? '')}`.trim();
     case 'event':
       return 'fired';
+    case 'runbook':
+      return result.run_id ? `runbook ${String(result.runbook ?? '')} started` : 'asked whether to run the runbook';
   }
 }

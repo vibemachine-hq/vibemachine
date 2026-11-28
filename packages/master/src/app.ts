@@ -1369,14 +1369,6 @@ export async function buildApp({
           actions: automationActions,
         });
         automationsRef = automations;
-        // Schedules (task 104): cron-like recurring actions through the same services, ticked every 30 s.
-        const schedules = new ScheduleService({
-          repos: db.repos,
-          actions: automationActions,
-          now,
-          ...(bus ? { events: bus } : {}),
-        });
-        registerScheduleRoutes(api, { repos: db.repos }, schedules);
         // Runbooks (task 456): run as a chat with the runbook prompt; the run's end is recorded on the runbook.
         const runbooks = new RunbookService({
           repos: db.repos,
@@ -1391,6 +1383,37 @@ export async function buildApp({
         });
         runbooksRef = runbooks;
         registerRunbookRoutes(api, { repos: db.repos }, runbooks);
+        // Schedules (task 104): cron-like recurring actions through the same services, ticked every 30 s.
+        const schedules = new ScheduleService({
+          repos: db.repos,
+          actions: automationActions,
+          // Scheduled runbooks ask first (task 457): a non-blocking question Run / Skip / Snooze.
+          runbooks: {
+            get: (id) => db.repos.runbooks.get(id),
+            run: (id, inputs, actor) => runbooks.run(id, { inputs }, actor),
+            ask: (projectId, input, actor) =>
+              inbox.create(
+                {
+                  type: 'question',
+                  project_id: projectId,
+                  title: input.title,
+                  context: input.context,
+                  options: input.options,
+                  blocking: false,
+                  urgency: 'normal',
+                },
+                null,
+                { kind: 'owner', actor },
+              ),
+            note: (itemId, text, actor) => {
+              const item = db.repos.inbox.get(itemId);
+              if (item) inbox.message(item, text, actor);
+            },
+          },
+          now,
+          ...(bus ? { events: bus } : {}),
+        });
+        registerScheduleRoutes(api, { repos: db.repos }, schedules);
         if (bus) {
           const off = bus.subscribe((event) => {
             if (event.type !== 'run.ended') return;
@@ -1414,6 +1437,9 @@ export async function buildApp({
           if (bus) {
             const off = bus.subscribe((event) => {
               if (event.type === 'config.changed') schedules.recompute();
+              if (event.type === 'inbox.answered') {
+                void schedules.onInboxAnswered(event.data as InboxItem).catch(() => undefined);
+              }
             });
             app.addHook('onClose', async () => void off());
           }

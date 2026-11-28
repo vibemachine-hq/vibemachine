@@ -5,7 +5,7 @@ import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line } from '../output.js';
 
-const KINDS = ['create_task', 'inbox', 'start_run', 'deploy', 'event'] as const;
+const KINDS = ['create_task', 'inbox', 'start_run', 'deploy', 'runbook', 'event'] as const;
 
 function actionText(a: ScheduleAction): string {
   switch (a.kind) {
@@ -19,6 +19,8 @@ function actionText(a: ScheduleAction): string {
       return `deploy to ${a.environment}`;
     case 'event':
       return 'event only';
+    case 'runbook':
+      return `runbook ${a.runbook_id}`;
   }
 }
 
@@ -37,6 +39,12 @@ const ACTION_OPTIONS: Record<string, OptionSpec> = {
   priority: { type: 'string', value: '<0-3>', description: 'create_task: priority' },
   mode: { type: 'string', value: '<mode>', description: 'start_run: dev|test|merge (default: the scheduler choice)' },
   env: { type: 'string', value: '<name>', description: 'deploy: environment of the project' },
+  runbook: {
+    type: 'string',
+    value: '<id>',
+    description: "runbook: the runbook to run (its policy: ask first or run; 'vibem runbook ls')",
+  },
+  input: { type: 'string', multiple: true, value: '<name=value>', description: 'runbook: an input value (repeatable)' },
 };
 
 function action(ctx: Context, required: boolean): ScheduleAction | undefined {
@@ -73,6 +81,17 @@ function action(ctx: Context, required: boolean): ScheduleAction | undefined {
       const environment = ctx.str('env');
       if (!environment) throw new UsageError('--do deploy needs --env', ctx.command);
       return { kind, environment };
+    }
+    case 'runbook': {
+      const runbook_id = ctx.str('runbook');
+      if (!runbook_id) throw new UsageError('--do runbook needs --runbook <id>', ctx.command);
+      const inputs: Record<string, string> = {};
+      for (const r of ctx.strs('input')) {
+        const eq = r.indexOf('=');
+        if (eq <= 0) throw new UsageError(`--input: expected name=value, got ${r}`, ctx.command);
+        inputs[r.slice(0, eq)] = r.slice(eq + 1);
+      }
+      return { kind, runbook_id, ...(Object.keys(inputs).length ? { inputs } : {}) };
     }
     default:
       return { kind: 'event' };

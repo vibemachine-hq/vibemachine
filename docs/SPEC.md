@@ -1745,8 +1745,13 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   --input k=v`, controller) opens a chat session whose first message is the prompt with the inputs filled in (defaults
   for missing ones; a required input without value or an unknown one is a 400), the needs and the expected result,
   asking for a closing one-paragraph result. The runbook keeps its newest run (`last_run_id`, `last_run_at` when it
-  ended, event `runbook.finished`); that run's summary memory carries the tags `runbook` and `runbook:<name>`. Scheduled
-  runs with ask-first: task 457; trigger "device came online": task 458 (M7, needs device discovery).
+  ended, event `runbook.finished`); that run's summary memory carries the tags `runbook` and `runbook:<name>`.
+  **Scheduled runbooks** (task 457): a schedule (§17.38) with the action `runbook {runbook_id, inputs?}`. A runbook with
+  policy `auto` runs at once; `ask` (default) opens a non-blocking inbox question "Run runbook X now?" (created by
+  `schedule:<id>`, never auto-resolved) with **Run now** (starts it), **Skip this time** (recorded on the schedule as
+  skipped) and **Ask again in 24 h** (the schedule's next fire moves to 24 h from now unless its regular time is sooner;
+  the cron cadence resumes after it). A fire while the question is still open adds a note to its thread instead of a
+  second question. Trigger "device came online": task 458 (M7, needs device discovery).
 - *Import (task 330):* `vibem project import-folder <folder> [--name] [--max-file-mb 10] [--dry-run]` builds the first
   commit from the folder with a temporary git dir (`--work-tree` = the folder, which is never written): the folder's
   `.gitignore` applies, its own `.git` and nested repositories are not imported, symlinks, files over the cap and
@@ -1821,7 +1826,8 @@ update dependencies", "every Monday at 9 ask me for the weekly review".
   `@yearly`, evaluated in the owner's timezone (`schedule.timezone`, null = the master host's). A DST gap skips the
   missing minutes; a repeated hour fires once. A timezone change recomputes every next fire.
 - **Action** (one): `create_task {title, description?, priority?}`, `inbox {title, context?}`, `start_run {mode?}`,
-  `deploy {environment}` (one of the project's environments), or `event` (nothing but the event). Project actions need a
+  `deploy {environment}` (one of the project's environments), `runbook {runbook_id, inputs?}` (ask-first by default,
+  §17.34) or `event` (nothing but the event). Project actions need a
   project schedule. Every fire publishes `schedule.fired` (`data.schedule {id, name, cron, action}`), so automation
   rules (§17.11) add scripts or webhooks on top: `when: {events: ["schedule.fired"], if: {"data.schedule.name": "nightly"}}`.
 - **Firing**: the master ticks every 30 s and fires each enabled schedule whose `next_run_at` passed **once** — fires

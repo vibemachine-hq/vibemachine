@@ -9,6 +9,7 @@ import {
   nextCronTimes,
   type Environment,
   type Project,
+  type Runbook,
   type Schedule,
   type ScheduleAction,
 } from '@vibem/shared';
@@ -30,9 +31,10 @@ const KIND_LABELS: Record<Kind, string> = {
   inbox: 'Ask in the inbox',
   start_run: 'Start a run',
   deploy: 'Deploy',
+  runbook: 'Run a runbook (asks first unless the runbook is auto)',
   event: 'Only fire the event (for automation rules)',
 };
-const PROJECT_KINDS: readonly Kind[] = ['create_task', 'start_run', 'deploy'];
+const PROJECT_KINDS: readonly Kind[] = ['create_task', 'start_run', 'deploy', 'runbook'];
 
 /** "start a test run", "create task “Update deps”". */
 export function scheduleActionText(a: ScheduleAction): string {
@@ -47,6 +49,8 @@ export function scheduleActionText(a: ScheduleAction): string {
       return `deploy ${a.environment}`;
     case 'event':
       return 'fire schedule.fired';
+    case 'runbook':
+      return 'run a runbook';
   }
 }
 
@@ -270,6 +274,21 @@ function ScheduleDialog({
   );
   const [mode, setMode] = useState(a?.kind === 'start_run' ? (a.mode ?? '') : 'test');
   const [env, setEnv] = useState(a?.kind === 'deploy' ? a.environment : '');
+  const [runbookId, setRunbookId] = useState(a?.kind === 'runbook' ? a.runbook_id : '');
+  const [inputsText, setInputsText] = useState(
+    a?.kind === 'runbook'
+      ? Object.entries(a.inputs ?? {})
+          .map(([k, v]) => `${k}=${v}`)
+          .join('\n')
+      : '',
+  );
+  const runbooks = useQuery({
+    queryKey: ['projects', project?.id ?? '', 'runbooks'],
+    queryFn: async () =>
+      (await api.ops.listRunbooks({ params: { id: project!.id }, query: { limit: 200 } as never })).items as Runbook[],
+    enabled: Boolean(project) && kind === 'runbook',
+  });
+  const inputs = parseInputs(inputsText);
   const envs = useQuery({
     queryKey: envKey(project?.id ?? ''),
     queryFn: async () =>
@@ -294,7 +313,11 @@ function ScheduleDialog({
             ? env
               ? { kind, environment: env }
               : null
-            : { kind: 'event' };
+            : kind === 'runbook'
+              ? runbookId && !inputs.error
+                ? { kind, runbook_id: runbookId, ...(inputs.value ? { inputs: inputs.value } : {}) }
+                : null
+              : { kind: 'event' };
   const problem = !name.trim()
     ? 'Give the schedule a name.'
     : cronError
@@ -302,7 +325,9 @@ function ScheduleDialog({
       : !action
         ? kind === 'deploy'
           ? 'Pick the environment to deploy.'
-          : 'Give it a title.'
+          : kind === 'runbook'
+            ? (inputs.error ?? 'Pick the runbook.')
+            : 'Give it a title.'
         : null;
   const save = useMutation({
     mutationFn: async () => {
@@ -416,6 +441,40 @@ function ScheduleDialog({
               ))}
             </select>
           </label>
+        ) : kind === 'runbook' ? (
+          <>
+            <label className="flex max-w-[420px] flex-col gap-1">
+              Runbook
+              <select
+                value={runbookId}
+                onChange={(e) => setRunbookId(e.target.value)}
+                disabled={!runbooks.data?.length}
+                className={INPUT}
+              >
+                <option value="">
+                  {runbooks.isPending ? 'Loading…' : runbooks.data?.length ? 'Pick one' : 'No runbooks yet'}
+                </option>
+                {(runbooks.data ?? []).map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {`${r.name} (${r.policy === 'auto' ? 'runs' : 'asks first'})`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1">
+              Inputs (optional, one name=value per line; defaults fill the rest)
+              <textarea
+                value={inputsText}
+                rows={2}
+                onChange={(e) => setInputsText(e.target.value)}
+                placeholder="device_ip=10.0.1.50"
+                className="min-h-[56px] w-full resize-y rounded-md border border-bd bg-bg px-3 py-2 font-mono text-[13px] text-tx"
+              />
+            </label>
+            <p className="text-tx3">
+              A runbook that asks first opens an inbox question — Run now, Skip, or ask again in 24 hours.
+            </p>
+          </>
         ) : (
           <p className="text-tx3">
             Fires <span className="font-mono">schedule.fired</span> only — add an automation rule on it for a script or
@@ -431,4 +490,19 @@ function ScheduleDialog({
       </div>
     </Dialog>
   );
+}
+
+/** `name=value` lines → runbook inputs (task 457). */
+export function parseInputs(text: string): { value: Record<string, string> | undefined; error: string | null } {
+  const out: Record<string, string> = {};
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  for (const [i, l] of lines.entries()) {
+    const m = /^([a-z][a-z0-9_]{0,39})\s*=\s*(.*)$/.exec(l);
+    if (!m) return { value: undefined, error: `Inputs line ${i + 1}: write name=value (e.g. device_ip=10.0.0.5).` };
+    out[m[1]!] = m[2]!;
+  }
+  return { value: lines.length ? out : undefined, error: null };
 }

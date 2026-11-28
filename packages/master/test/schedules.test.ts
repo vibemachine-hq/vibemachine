@@ -257,3 +257,113 @@ describe('schedules API (task 104)', () => {
     expect((await call('GET', `/schedules/${s.id}`, owner)).status).toBe(404);
   });
 });
+
+describe('scheduled runbooks (task 457)', () => {
+  const setup = (policy: 'ask' | 'auto') => {
+    const fake = fakeActions();
+    const events = new EventBus({ repos: db.repos });
+    const project = db.repos.projects.create({ slug: 'tv', name: 'TV' });
+    const rb = db.repos.runbooks.create({
+      project_id: project.id,
+      name: 'Debloat TV',
+      prompt: 'adb {{ip}}',
+      inputs: [{ name: 'ip' }],
+      policy,
+      created_by: 'owner',
+    });
+    const runs: string[] = [];
+    const notes: string[] = [];
+    const service = new ScheduleService({
+      repos: db.repos,
+      actions: fake.actions,
+      events,
+      now: () => t,
+      runbooks: {
+        get: (id) => db.repos.runbooks.get(id),
+        run: async (id, inputs, actor) => {
+          runs.push(`${id} ${JSON.stringify(inputs)} by ${actor}`);
+          return { id: 'RUN1' };
+        },
+        ask: (projectId, input, actor) =>
+          db.repos.inbox.create({
+            project_id: projectId,
+            type: 'question',
+            title: input.title,
+            context: input.context,
+            options: input.options,
+            created_by: actor,
+          } as never),
+        note: (itemId, text) => notes.push(`${itemId} ${text}`),
+      },
+    });
+    const s = service.create(
+      {
+        project: 'tv',
+        name: 'monthly',
+        cron: '0 9 1 * *',
+        action: { kind: 'runbook', runbook_id: rb.id, inputs: { ip: '10.0.0.5' } },
+      },
+      { actor: 'owner', project: null },
+    );
+    return { service, rb, s, runs, notes, project };
+  };
+  const answer = (
+    item: { id: string; created_by: string; options: { key: string; label: string }[] },
+    option: string,
+  ) => ({
+    ...item,
+    answer: { option, text: null, by: 'owner', at: new Date(t).toISOString() },
+  });
+
+  it('asks first: one open question per schedule, a repeat fire notes it; Run starts the runbook', async () => {
+    const { service, rb, s, runs, notes, project } = setup('ask');
+    expect(s.next_run_at).toBe('2026-12-01T09:00:00.000Z');
+    t = Date.parse('2026-12-01T09:00:30.000Z');
+    await service.tick();
+    const open = db.repos.inbox.list({ project_id: project.id, status: 'open' });
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({
+      title: 'Run runbook Debloat TV now?',
+      created_by: `schedule:${s.id}`,
+      blocking: false,
+    });
+    expect(open[0]!.options.map((o) => o.key)).toEqual(['run', 'skip', 'snooze']);
+    expect(open[0]!.context).toContain('- ip = 10.0.0.5');
+    expect(runs).toEqual([]);
+    await service.runNow(s.id, { actor: 'owner', project: null });
+    expect(db.repos.inbox.list({ project_id: project.id, status: 'open' })).toHaveLength(1);
+    expect(notes).toHaveLength(1);
+    await service.onInboxAnswered(answer(open[0]!, 'run'));
+    expect(runs).toEqual([`${rb.id} {"ip":"10.0.0.5"} by schedule:${s.id}`]);
+    expect(db.repos.schedules.get(s.id)!.last_status).toBe('succeeded');
+  });
+
+  it('Skip records the skip; Snooze asks again in 24 h, then the cron cadence resumes', async () => {
+    const { service, s, runs, project } = setup('ask');
+    await service.runNow(s.id, { actor: 'owner', project: null });
+    const item = db.repos.inbox.list({ project_id: project.id, status: 'open' })[0]!;
+    await service.onInboxAnswered(answer(item, 'skip'));
+    expect(db.repos.schedules.get(s.id)).toMatchObject({ last_status: 'skipped', last_error: 'skipped by owner' });
+    await service.onInboxAnswered(answer(item, 'snooze'));
+    expect(db.repos.schedules.get(s.id)!.next_run_at).toBe('2026-11-28T10:00:00.000Z');
+    expect(runs).toEqual([]);
+    // Unrelated answers are ignored.
+    await service.onInboxAnswered({ ...answer(item, 'run'), created_by: 'owner' });
+    expect(runs).toEqual([]);
+  });
+
+  it('auto runs at once; a runbook of another project is refused', async () => {
+    const { service, s, runs, project } = setup('auto');
+    await service.runNow(s.id, { actor: 'owner', project: null });
+    expect(runs).toHaveLength(1);
+    expect(db.repos.inbox.list({ project_id: project.id, status: 'open' })).toHaveLength(0);
+    const other = db.repos.projects.create({ slug: 'other', name: 'Other' });
+    const foreign = db.repos.runbooks.create({ project_id: other.id, name: 'x', prompt: 'y', created_by: 'owner' });
+    expect(() =>
+      service.create(
+        { project: 'tv', name: 'f', cron: '@daily', action: { kind: 'runbook', runbook_id: foreign.id } },
+        { actor: 'owner', project: null },
+      ),
+    ).toThrow(/no such runbook/);
+  });
+});

@@ -91,10 +91,19 @@ export const ScheduleAction = named(
     }),
     z.object({ kind: z.literal('deploy'), environment: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/) }),
     z.object({ kind: z.literal('event') }),
+    z.object({
+      /**
+       * Run one of the project's runbooks (task 457). Its `policy` decides: `ask` (default) opens an inbox question
+       * Run / Skip / Snooze first, `auto` runs it at once.
+       */
+      kind: z.literal('runbook'),
+      runbook_id: Ulid,
+      inputs: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,39}$/), z.string().max(2000)).optional(),
+    }),
   ]),
 );
 export type ScheduleAction = z.infer<typeof ScheduleAction>;
-export const SCHEDULE_ACTION_KINDS = ['create_task', 'inbox', 'start_run', 'deploy', 'event'] as const;
+export const SCHEDULE_ACTION_KINDS = ['create_task', 'inbox', 'start_run', 'deploy', 'event', 'runbook'] as const;
 
 /** Five-field cron (`0 3 * * *`) or a shortcut (`@daily`), evaluated in the owner's timezone (`schedule.timezone`). */
 export const CronText = z
