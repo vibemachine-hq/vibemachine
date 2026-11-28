@@ -111,7 +111,24 @@ services:
     mem_limit: 512m
     restart: unless-stopped
 
+  ntfy:
+    # Self-hosted ntfy for LAN/VPN-only push (task 289, decision 48): set notifications.ntfy.server to
+    # http://<this host>:${VIBEM_NTFY_PORT:-3180} and pick a topic in Settings › Notifications.
+    image: binwiederhier/ntfy:v2.11.0
+    command: serve
+    profiles: [ntfy]
+    ports:
+      - '${VIBEM_NTFY_PORT:-3180}:80'
+    volumes:
+      - vibem-ntfy-cache:/var/cache/ntfy
+    environment:
+      NTFY_CACHE_FILE: /var/cache/ntfy/cache.db
+      NTFY_BEHIND_PROXY: 'false'
+    mem_limit: 64m
+    restart: unless-stopped
+
 volumes:
   vibem-data:
   vibem-node-data:
   vibem-gitea-data:
+  vibem-ntfy-cache:
