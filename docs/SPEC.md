@@ -1992,6 +1992,13 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   user, data disk mount, NVIDIA driver + container toolkit, Nix, time sync, swap, sleep off, internal TLS, node service,
   preinstall tools from the master list); (3) after the owner's OK executes it with a live transcript; (4) joins the node,
   runs the node smoke test (mock-provider run, GPU/KVM checks) and reports.
+  *Sessions backend (task 509):* `provision_sessions` keep the plan (steps with why/changes/declared dangers/rollback),
+  the approvals and each step's progress; `vibem provision …` / `/provisions` (API.md). The master's safety guard runs
+  only inspection before the plan is approved, changing commands only inside an approved step, and commands carrying a
+  danger (`network`: firewall/network/SSH; `disk`: formatting/partitions/fstab/device mounts; `kernel`:
+  kernel/bootloader/drivers/modules/sysctl) only inside a step the owner approved for that danger — the plan approval
+  does not cover dangerous steps, each needs its own. A `network` step must carry its rollback. The agent is the
+  session's run (`run_id`); other run tokens do not see the session.
 - **Safety rules** (hard, enforced by the probe where possible, plus the skill): never cut remote access (SSH, VPN,
   the master link) — firewall/network/SSH changes and anything that can lock the owner out need explicit approval and
   keep a rollback; disk formatting/partitioning, kernel/bootloader/driver changes need explicit approval per step;

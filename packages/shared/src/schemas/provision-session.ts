@@ -1,0 +1,176 @@
+/**
+ * Provisioning sessions (SPEC §17.36, task 509): an agent session that turns a machine running the probe into a node —
+ * inspect → plan → owner approval → execute → join. The master keeps the plan, the approvals and every step's state;
+ * root commands go through the probe only for an open session, and the master's safety guard refuses commands that
+ * can lock the owner out or touch disks/kernel unless they run inside a step the owner approved for that danger.
+ */
+import { z } from 'zod';
+import { Timestamp, Ulid } from './common.js';
+import { ProbeCommand, ProbeExecResult, ProbeInventory, PROBE_EXEC_MAX_S } from './probe.js';
+import { named } from './registry.js';
+
+/**
+ * What a step may break, each needing the owner's explicit per-step approval (SPEC §17.36 safety rules):
+ * `network` = firewall, network configuration, SSH/VPN (remote access); `disk` = formatting, partitions, fstab, mounts
+ * of devices; `kernel` = kernel, bootloader, drivers, kernel modules/parameters.
+ */
+export const PROVISION_DANGERS = ['network', 'disk', 'kernel'] as const;
+export const ProvisionDanger = z.enum(PROVISION_DANGERS);
+export type ProvisionDanger = z.infer<typeof ProvisionDanger>;
+
+export const PROVISION_STATUSES = [
+  'inspecting',
+  'awaiting_approval',
+  'executing',
+  'joining',
+  'done',
+  'failed',
+  'cancelled',
+] as const;
+export const ProvisionStatus = z.enum(PROVISION_STATUSES);
+export type ProvisionStatus = z.infer<typeof ProvisionStatus>;
+export const PROVISION_ENDED: readonly ProvisionStatus[] = ['done', 'failed', 'cancelled'];
+
+export const PROVISION_STEP_STATUSES = ['pending', 'approved', 'running', 'done', 'failed', 'skipped'] as const;
+export const ProvisionStepStatus = z.enum(PROVISION_STEP_STATUSES);
+export type ProvisionStepStatus = z.infer<typeof ProvisionStepStatus>;
+
+const Text = (max: number) => z.string().trim().min(1).max(max);
+
+/** A step as the agent proposes it. */
+export const ProvisionStepInput = z.object({
+  title: Text(200),
+  /** Why the machine needs it (shown to the owner). */
+  why: Text(2000),
+  /** What changes on the machine (packages, files, services, users). */
+  changes: Text(4000),
+  /** Dangers the step's commands carry; each one needs the owner's approval of this step. */
+  danger: z.array(ProvisionDanger).max(3).default([]),
+  /** How to undo it if it goes wrong (required for `network` steps: never cut remote access). */
+  rollback: z.string().trim().max(2000).nullable().default(null),
+});
+export type ProvisionStepInput = z.input<typeof ProvisionStepInput>;
+
+export const ProvisionStep = named(
+  'ProvisionStep',
+  z.object({
+    id: z.string(),
+    title: z.string(),
+    why: z.string(),
+    changes: z.string(),
+    danger: z.array(ProvisionDanger),
+    rollback: z.string().nullable(),
+    status: ProvisionStepStatus,
+    /** When the owner approved this dangerous step (null for steps without danger: the plan approval covers them). */
+    approved_at: Timestamp.nullable(),
+    started_at: Timestamp.nullable(),
+    finished_at: Timestamp.nullable(),
+    /** The agent's note at the end (what happened, why it failed or was skipped). */
+    note: z.string().nullable(),
+    /** Number of commands run for the step. */
+    commands: z.int().min(0),
+  }),
+);
+export type ProvisionStep = z.infer<typeof ProvisionStep>;
+
+export const ProvisionPlan = named(
+  'ProvisionPlan',
+  z.object({
+    summary: z.string(),
+    steps: z.array(ProvisionStep),
+    proposed_at: Timestamp,
+    /** The owner approved the plan as a whole (dangerous steps still need their own approval). */
+    approved_at: Timestamp.nullable(),
+    approved_by: z.string().nullable(),
+  }),
+);
+export type ProvisionPlan = z.infer<typeof ProvisionPlan>;
+
+export const ProvisionSession = named(
+  'ProvisionSession',
+  z.object({
+    id: Ulid,
+    probe_id: Ulid,
+    /** The probe's name and connection (for lists). */
+    probe_name: z.string(),
+    probe_connected: z.boolean(),
+    status: ProvisionStatus,
+    /** The agent run working on it (task 510); null until it starts. */
+    run_id: Ulid.nullable(),
+    plan: ProvisionPlan.nullable(),
+    /** The owner's note with the last rejected plan (the agent revises it). */
+    rejection: z.string().nullable(),
+    /** The node it became (after join). */
+    node_id: Ulid.nullable(),
+    report: z.string().nullable(),
+    error: z.string().nullable(),
+    created_by: z.string(),
+    created_at: Timestamp,
+    updated_at: Timestamp,
+    ended_at: Timestamp.nullable(),
+  }),
+);
+export type ProvisionSession = z.infer<typeof ProvisionSession>;
+
+/** `GET /provisions/:id`: the session with the probe's latest inventory (the agent plans from it). */
+export const ProvisionSessionDetail = named(
+  'ProvisionSessionDetail',
+  ProvisionSession.extend({ inventory: ProbeInventory.nullable() }),
+);
+export type ProvisionSessionDetail = z.infer<typeof ProvisionSessionDetail>;
+
+export const ProvisionSessionCreate = named('ProvisionSessionCreate', z.object({ probe_id: Ulid }));
+export type ProvisionSessionCreate = z.infer<typeof ProvisionSessionCreate>;
+
+export const ProvisionPlanPropose = named(
+  'ProvisionPlanPropose',
+  z.object({ summary: Text(4000), steps: z.array(ProvisionStepInput).min(1).max(50) }),
+);
+export type ProvisionPlanPropose = z.input<typeof ProvisionPlanPropose>;
+
+/**
+ * The owner's approval: the plan as a whole, plus the dangerous steps they approve by id. A dangerous step that is not
+ * listed stays `pending` and cannot run; it can be approved later with another call.
+ */
+export const ProvisionApprove = named(
+  'ProvisionApprove',
+  z.object({ steps: z.array(z.string().max(20)).max(50).default([]) }),
+);
+export type ProvisionApprove = z.input<typeof ProvisionApprove>;
+
+export const ProvisionReject = named('ProvisionReject', z.object({ note: Text(4000) }));
+export type ProvisionReject = z.infer<typeof ProvisionReject>;
+
+export const ProvisionStepUpdate = named(
+  'ProvisionStepUpdate',
+  z.object({
+    status: z.enum(['running', 'done', 'failed', 'skipped']),
+    note: z.string().trim().max(4000).optional(),
+  }),
+);
+export type ProvisionStepUpdate = z.infer<typeof ProvisionStepUpdate>;
+
+/** A root command on the machine. Without `step` only during inspection (before the plan is approved). */
+export const ProvisionExec = named(
+  'ProvisionExec',
+  z.object({
+    step: z.string().max(20).optional(),
+    command: ProbeCommand,
+    timeout_s: z.int().min(1).max(PROBE_EXEC_MAX_S).default(300),
+  }),
+);
+export type ProvisionExec = z.input<typeof ProvisionExec>;
+
+/** The probe's result of the command. */
+export const ProvisionExecResult = ProbeExecResult;
+
+/** Agent: the machine is joining as a node now (`joining`), or the session ends with a report. */
+export const ProvisionFinish = named(
+  'ProvisionFinish',
+  z.object({
+    status: z.enum(['joining', 'done', 'failed']),
+    report: z.string().trim().max(20_000).optional(),
+    node_id: Ulid.optional(),
+  }),
+);
+export type ProvisionFinish = z.infer<typeof ProvisionFinish>;

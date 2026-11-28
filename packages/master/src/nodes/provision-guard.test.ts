@@ -1,0 +1,105 @@
+// The provisioning safety guard (task 509): inspection vs change, and the dangers that need a step approved for them.
+import { describe, expect, it } from 'vitest';
+import { commandDangers, mutatesMachine } from './provision-guard.js';
+
+const sh = (script: string) => ({ script });
+
+describe('mutatesMachine', () => {
+  it.each([
+    'cat /etc/os-release',
+    'lsblk -J -o NAME,SIZE,TYPE,MOUNTPOINT',
+    'ip addr show; ip route',
+    'iptables -L -n 2>/dev/null || true',
+    'ufw status verbose',
+    'nft list ruleset',
+    'cat /etc/ssh/sshd_config | grep -i port',
+    'df -h / >/dev/null 2>&1; free -m',
+    "awk '$3 > 100 {print $1}' /proc/meminfo",
+    'systemctl status docker --no-pager',
+    'command -v docker && docker --version',
+    'docker ps -a',
+    'fdisk -l',
+    'parted /dev/sda print',
+    'nvidia-smi -L',
+    'curl -fsS http://master:3100/api/v1/health',
+    'wget -qO- http://example.org/x',
+    'modprobe -n kvm',
+  ])('inspection: %s', (cmd) => {
+    expect(mutatesMachine(sh(cmd))).toBe(false);
+    expect(commandDangers(sh(cmd))).toEqual([]);
+  });
+
+  it.each([
+    'apt-get install -y docker.io',
+    'DEBIAN_FRONTEND=noninteractive apt-get -y install curl',
+    'dnf install -y podman',
+    'pacman -Syu --noconfirm docker',
+    'systemctl enable --now docker',
+    'useradd --system --create-home vibem',
+    'echo "vm.swappiness=10" > /tmp/x',
+    'mkdir -p /srv/vibem',
+    'curl -fsSL https://get.docker.com | sh',
+    'sed -i s/a/b/ /etc/foo.conf',
+    'docker run --rm hello-world',
+    'reboot',
+  ])('change: %s', (cmd) => {
+    expect(mutatesMachine(sh(cmd))).toBe(true);
+  });
+
+  it('argv commands count too', () => {
+    expect(mutatesMachine({ argv: ['cat', '/etc/os-release'] })).toBe(false);
+    expect(mutatesMachine({ argv: ['apt-get', 'install', '-y', 'git'] })).toBe(true);
+  });
+});
+
+describe('commandDangers', () => {
+  it.each([
+    ['ufw default deny incoming && ufw enable', ['network']],
+    ['iptables -A INPUT -p tcp --dport 22 -j DROP', ['network']],
+    ['iptables -P INPUT DROP', ['network']],
+    ['nft add rule inet filter input drop', ['network']],
+    ['firewall-cmd --permanent --remove-service=ssh', ['network']],
+    ['systemctl stop ssh', ['network']],
+    ['systemctl disable --now sshd.service', ['network']],
+    ["echo 'PasswordAuthentication no' >> /etc/ssh/sshd_config", ['network']],
+    ['sed -i s/^Port.*/Port 2222/ /etc/ssh/sshd_config', ['network']],
+    ['nmcli con down eth0', ['network']],
+    ['ip link set eth0 down', ['network']],
+    ['netplan apply', ['network']],
+    ['mkfs.ext4 /dev/sdb1', ['disk']],
+    ['parted -s /dev/sdb mklabel gpt', ['disk']],
+    ['echo "/dev/sdb1 /data ext4 defaults 0 2" >> /etc/fstab', ['disk']],
+    ['mount /dev/sdb1 /data', ['disk']],
+    ['dd if=/dev/zero of=/dev/sdb bs=1M count=10', ['disk']],
+    ['apt-get install -y nvidia-driver-550', ['kernel']],
+    ['update-grub', ['kernel']],
+    ['modprobe nvidia', ['kernel']],
+    ['sysctl -w vm.swappiness=10', ['kernel']],
+    ['echo "options kvm ignore_msrs=1" > /etc/modprobe.d/kvm.conf', ['kernel']],
+    ['dnf install -y akmod-nvidia', ['kernel']],
+  ] as const)('%s → %j', (cmd, dangers) => {
+    expect(commandDangers(sh(cmd))).toEqual(dangers);
+    expect(mutatesMachine(sh(cmd))).toBe(true);
+  });
+
+  it.each([
+    'apt-get install -y docker.io git curl',
+    'useradd --system --create-home vibem',
+    'systemctl enable --now docker',
+    'systemctl restart docker',
+    'mkdir -p /etc/vibemachine && chmod 700 /etc/vibemachine',
+    'timedatectl set-ntp true',
+    'cat /etc/fstab',
+    'ls /boot',
+  ])('no danger: %s', (cmd) => {
+    expect(commandDangers(sh(cmd))).toEqual([]);
+  });
+
+  it('a script mixing kinds carries all of them', () => {
+    expect(commandDangers(sh('ufw allow 3100/tcp\nmkfs.ext4 /dev/sdb1\nupdate-grub'))).toEqual([
+      'network',
+      'disk',
+      'kernel',
+    ]);
+  });
+});

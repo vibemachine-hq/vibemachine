@@ -1,0 +1,214 @@
+// Provisioning sessions (SPEC §17.36, task 509; API.md "Nodes"): the owner starts, approves, rejects and cancels; the
+// session's agent run inspects, proposes the plan, runs root commands through the probe and reports progress.
+import type { ProbeExecResult, ProvisionPlanPropose, ProvisionSession, ProvisionStep } from '@vibem/shared';
+import { UsageError, type Command } from '../command.js';
+import { detail, line } from '../output.js';
+
+function sessionLine(s: ProvisionSession): string {
+  const steps = s.plan
+    ? `${s.plan.steps.filter((x) => x.status === 'done').length}/${s.plan.steps.length} steps`
+    : 'no plan';
+  return line(s.id, s.status, `"${s.probe_name}"${s.probe_connected ? '' : ' (probe offline)'}`, steps);
+}
+
+function stepLine(s: ProvisionStep): string {
+  const danger = s.danger.length ? ` [${s.danger.join(', ')}${s.approved_at ? ' approved' : ' needs approval'}]` : '';
+  return `  ${s.id} ${s.status.padEnd(8)} ${s.title}${danger}`;
+}
+
+function sessionLines(s: ProvisionSession): string[] {
+  return [
+    ...detail([
+      ['id', s.id],
+      ['status', s.status],
+      ['probe', `${s.probe_name} (${s.probe_id})${s.probe_connected ? '' : ', offline'}`],
+      ['run', s.run_id ?? '—'],
+      ['node', s.node_id ?? '—'],
+      ['rejected', s.rejection ?? undefined],
+      ['error', s.error ?? undefined],
+    ]),
+    ...(s.plan
+      ? [
+          `plan${s.plan.approved_at ? ` (approved by ${s.plan.approved_by})` : ' (waiting for approval)'}: ${s.plan.summary}`,
+          ...s.plan.steps.map(stepLine),
+        ]
+      : []),
+    ...(s.report ? ['report:', s.report] : []),
+  ];
+}
+
+export const provisionCommands: Command[] = [
+  {
+    path: ['provision', 'ls'],
+    summary: 'list provisioning sessions (machines becoming nodes)',
+    list: true,
+    async run(ctx) {
+      await ctx.list((query) => ctx.call('listProvisions', { query: query as never }), sessionLine);
+    },
+  },
+  {
+    path: ['provision', 'start'],
+    summary: 'start a provisioning session on a probe (it may then run root commands for this session)',
+    args: [{ name: 'probe-id', required: true }],
+    async run(ctx) {
+      const s = await ctx.call('createProvision', { body: { probe_id: ctx.arg('probe-id')! } });
+      ctx.print(s, () => [sessionLine(s)]);
+    },
+  },
+  {
+    path: ['provision', 'show'],
+    summary: 'show a session: plan, step states, report (the agent: also the inventory with --json)',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const s = await ctx.call('getProvision', { params: { id: ctx.arg('id')! } });
+      ctx.print(s, () => sessionLines(s));
+    },
+  },
+  {
+    path: ['provision', 'plan'],
+    summary:
+      'agent: propose (or revise) the plan from a JSON file or - for stdin ({summary, steps:[{title, why, changes, danger?, rollback?}]})',
+    args: [
+      { name: 'id', required: true },
+      { name: 'file', required: true },
+    ],
+    async run(ctx) {
+      const file = ctx.arg('file')!;
+      const raw = file === '-' ? await ctx.io.readStdin() : await ctx.io.readFile(file);
+      let body: ProvisionPlanPropose;
+      try {
+        body = JSON.parse(raw) as ProvisionPlanPropose;
+      } catch {
+        throw new UsageError(`${file} is not valid JSON`);
+      }
+      const s = await ctx.call('proposeProvisionPlan', { params: { id: ctx.arg('id')! }, body });
+      ctx.print(s, () => sessionLines(s));
+    },
+  },
+  {
+    path: ['provision', 'approve'],
+    summary: 'approve the plan and, by id, dangerous steps (network/disk/kernel need --step each)',
+    args: [{ name: 'id', required: true }],
+    options: {
+      step: {
+        type: 'string',
+        multiple: true,
+        value: '<step-id>',
+        description: 'a dangerous step to approve (repeatable)',
+      },
+    },
+    async run(ctx) {
+      const s = await ctx.call('approveProvision', {
+        params: { id: ctx.arg('id')! },
+        body: { steps: ctx.strs('step') },
+      });
+      ctx.print(s, () => sessionLines(s));
+    },
+  },
+  {
+    path: ['provision', 'reject'],
+    summary: 'reject the proposed plan with a note (the agent revises it)',
+    args: [
+      { name: 'id', required: true },
+      { name: 'note', required: true, rest: true },
+    ],
+    async run(ctx) {
+      const note = (ctx.args.note as string[]).join(' ');
+      const s = await ctx.call('rejectProvision', { params: { id: ctx.arg('id')! }, body: { note } });
+      ctx.print(s, () => [sessionLine(s)]);
+    },
+  },
+  {
+    path: ['provision', 'exec'],
+    summary:
+      'agent: run a root command on the machine (`sh -c`); inspection needs no --step, changes run inside an approved step',
+    args: [
+      { name: 'id', required: true },
+      { name: 'script', required: true, rest: true },
+    ],
+    options: {
+      step: { type: 'string', value: '<step-id>', description: 'the approved plan step this command belongs to' },
+      timeout: { type: 'string', value: '<seconds>', description: 'kill it after this long (default 300, max 3600)' },
+    },
+    async run(ctx) {
+      const script = (ctx.args.script as string[]).join(' ');
+      const timeout = ctx.int('timeout', { min: 1, max: 3600 });
+      const r: ProbeExecResult = await ctx.call('execProvision', {
+        params: { id: ctx.arg('id')! },
+        body: {
+          command: { script },
+          ...(ctx.str('step') ? { step: ctx.str('step') } : {}),
+          ...(timeout !== undefined ? { timeout_s: timeout } : {}),
+        },
+      });
+      if (ctx.flag('json')) {
+        ctx.print(r, () => []);
+      } else {
+        if (r.stdout) ctx.out(r.stdout.replace(/\n$/, ''));
+        if (r.stderr) ctx.io.err(r.stderr.replace(/\n$/, ''));
+        if (r.error) ctx.io.err(`error: ${r.error}`);
+        if (r.timed_out) ctx.io.err('timed out');
+        if (r.truncated) ctx.io.err('(output truncated)');
+      }
+      return r.ok ? 0 : (r.exit_code ?? 1) || 1;
+    },
+  },
+  {
+    path: ['provision', 'step'],
+    summary: "agent: report a step's progress (running, done, failed, skipped)",
+    args: [
+      { name: 'id', required: true },
+      { name: 'step', required: true },
+      { name: 'status', required: true },
+    ],
+    options: { note: { type: 'string', value: '<text>', description: 'what happened' } },
+    async run(ctx) {
+      const status = ctx.arg('status')!;
+      if (!['running', 'done', 'failed', 'skipped'].includes(status)) {
+        throw new UsageError('status is one of running, done, failed, skipped');
+      }
+      const s = await ctx.call('updateProvisionStep', {
+        params: { id: ctx.arg('id')!, step: ctx.arg('step')! },
+        body: { status: status as 'running', ...(ctx.str('note') ? { note: ctx.str('note') } : {}) },
+      });
+      ctx.print(s, () => [sessionLine(s)]);
+    },
+  },
+  {
+    path: ['provision', 'finish'],
+    summary: 'agent: the machine is joining, or the session ends done/failed with a report',
+    args: [
+      { name: 'id', required: true },
+      { name: 'status', required: true },
+    ],
+    options: {
+      report: { type: 'string', value: '<text|->', description: 'the report (- reads stdin)' },
+      node: { type: 'string', value: '<node-id>', description: 'the node it became' },
+    },
+    async run(ctx) {
+      const status = ctx.arg('status')!;
+      if (!['joining', 'done', 'failed'].includes(status))
+        throw new UsageError('status is one of joining, done, failed');
+      const rep = ctx.str('report');
+      const report = rep === '-' ? (await ctx.io.readStdin()).replace(/\r?\n$/, '') : rep;
+      const s = await ctx.call('finishProvision', {
+        params: { id: ctx.arg('id')! },
+        body: {
+          status: status as 'done',
+          ...(report !== undefined ? { report } : {}),
+          ...(ctx.str('node') ? { node_id: ctx.str('node') } : {}),
+        },
+      });
+      ctx.print(s, () => [sessionLine(s)]);
+    },
+  },
+  {
+    path: ['provision', 'cancel'],
+    summary: 'cancel a provisioning session (the probe stops accepting its commands)',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const s = await ctx.call('cancelProvision', { params: { id: ctx.arg('id')! } });
+      ctx.print(s, () => [sessionLine(s)]);
+    },
+  },
+];

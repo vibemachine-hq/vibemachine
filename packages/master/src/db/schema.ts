@@ -58,6 +58,7 @@ import type {
   ProjectKind,
   ProjectStatus,
   ProbeInventory,
+  ProvisionPlan,
   PromptScope,
   Provider,
   RepoMirror,
@@ -582,6 +583,26 @@ export const probes = sqliteTable('probes', {
   inventory: json<ProbeInventory>('inventory'),
   created_at: text('created_at').notNull(),
   last_seen_at: text('last_seen_at'),
+});
+
+/**
+ * Provisioning sessions (SPEC §17.36, task 509): one machine (probe) becoming a node; the plan with its steps,
+ * approvals and progress is one JSON document.
+ */
+export const provisionSessions = sqliteTable('provision_sessions', {
+  id: text('id').primaryKey(),
+  probe_id: text('probe_id').notNull(),
+  status: text('status').notNull(),
+  run_id: text('run_id'),
+  plan: json<ProvisionPlan>('plan'),
+  rejection: text('rejection'),
+  node_id: text('node_id'),
+  report: text('report'),
+  error: text('error'),
+  created_by: text('created_by').notNull(),
+  created_at: text('created_at').notNull(),
+  updated_at: text('updated_at').notNull(),
+  ended_at: text('ended_at'),
 });
 
 /** SPEC §4.11 `api_tokens`: only the hash of the secret is stored. */

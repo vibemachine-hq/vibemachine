@@ -1,0 +1,335 @@
+// Provisioning sessions end to end (task 509): a real master and the real probe client — inspection before approval,
+// the plan with per-step approval of dangerous steps, the safety guard (no firewall/SSH/disk/kernel command outside a
+// step approved for it), step progress, the session's own agent run vs other run tokens, finish/cancel closing the
+// probe session, and restore after a master restart.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { defaultWebSocketFactory, ProbeClient, type ProbeRunFn } from '@vibem/node';
+import type { Probe, ProbeExecResult, ProvisionSession, ProvisionSessionDetail } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { NodeTls } from '../src/tls/node-tls.js';
+import { memoryDb } from './db.js';
+import { listenOnTestPort } from './ports.js';
+
+let dir: string;
+let mdb: MasterDatabase;
+let app: FastifyInstance;
+let port: number;
+let owner: string;
+let tokens: TokenService;
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'vibem-probes-'));
+  mdb = memoryDb();
+  tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db: mdb,
+    tokens,
+    nodeTls: new NodeTls({ dir: join(dir, 'tls'), local: () => ({ dns: ['localhost'], ips: ['127.0.0.1'] }) }),
+  });
+  port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
+});
+afterEach(async () => {
+  await app.close();
+  mdb.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const base = () => `http://127.0.0.1:${port}`;
+const api = async (method: string, path: string, body?: unknown, token = owner) => {
+  const res = await fetch(`${base()}/api/v1${path}`, {
+    method,
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+      connection: 'close',
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  return { status: res.status, body: (await res.json().catch(() => null)) as unknown };
+};
+
+async function until(cond: () => boolean | Promise<boolean>, ms = 5000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await cond())) {
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+const probes = async () => ((await api('GET', '/probes')).body as { items: Probe[] }).items;
+
+function client(token: string, run: ProbeRunFn) {
+  return new ProbeClient({
+    master: base(),
+    token,
+    statePath: join(dir, `state-${Math.random()}`),
+    hello: () => ({ proto: 1, version: '0.4.0', hostname: 'gpu-box', arch: 'amd64', os: 'Debian GNU/Linux 12' }),
+    host: {
+      readFile: () => Promise.resolve(null),
+      exists: () => Promise.resolve(false),
+      run: () => Promise.resolve({ code: null, stdout: '' }),
+      hostname: () => 'gpu-box',
+      arch: () => 'x64',
+      kernel: () => '6.1',
+      cpus: () => [],
+      networkInterfaces: () => ({}),
+      now: () => Date.now(),
+    },
+    connect: defaultWebSocketFactory,
+    // Plain HTTP here (the real probe pins the CA over HTTPS: bootstrap.it / task 504).
+    register: async (master, body) => {
+      const res = await fetch(`${master}/api/v1/probes/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', connection: 'close' },
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: await res.json() };
+    },
+    run,
+    initialBackoffMs: 20,
+  });
+}
+
+const ok = (stdout: string): ProbeExecResult => ({
+  ok: true,
+  exit_code: 0,
+  signal: null,
+  timed_out: false,
+  stdout,
+  stderr: '',
+  truncated: false,
+  error: null,
+});
+
+async function connectedProbe(ran: string[]): Promise<{ probe: ReturnType<typeof client>; id: string }> {
+  const created = (await api('POST', '/nodes/provision-tokens', { name: 'gpu box' })).body as { token: string };
+  const probe = client(created.token, (command) => {
+    ran.push('argv' in command ? command.argv.join(' ') : command.script);
+    return Promise.resolve(ok('done\n'));
+  });
+  expect(await probe.ensureRegistered()).toBe(true);
+  probe.start();
+  await until(async () => (await probes())[0]?.status === 'connected');
+  return { probe, id: (await probes())[0]!.id };
+}
+
+function runToken(): { id: string; secret: string } {
+  const project = mdb.repos.projects.list()[0] ?? mdb.repos.projects.create({ slug: 'internal', name: 'Internal' });
+  const run = mdb.repos.runs.create({
+    project_id: project.id,
+    mode: 'controller',
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: 'running',
+  });
+  return { id: run.id, secret: tokens.create({ scope: `run:${run.id}` }).secret };
+}
+
+const PLAN = {
+  summary: 'Docker, a vibem user and the node service; open the node port in the firewall.',
+  steps: [
+    { title: 'Install Docker', why: 'Runs need a container runtime.', changes: 'docker.io package, docker service' },
+    {
+      title: 'Allow the node port',
+      why: 'The master reaches the node on 3100.',
+      changes: 'ufw rule for 3100/tcp',
+      danger: ['network'],
+      rollback: 'ufw delete allow 3100/tcp',
+    },
+    { title: 'Format the data disk', why: 'Room for images.', changes: 'ext4 on /dev/sdb1', danger: ['disk'] },
+  ],
+};
+
+describe('provisioning sessions (task 509)', () => {
+  it('inspect → plan → approve → guarded execution → done; only its own run reaches it', async () => {
+    const ran: string[] = [];
+    const { probe, id: probeId } = await connectedProbe(ran);
+    const agent = runToken();
+    const stranger = runToken();
+
+    const created = await api('POST', '/provisions', { probe_id: probeId });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const session = created.body as ProvisionSession;
+    expect(session).toMatchObject({ status: 'inspecting', probe_name: 'gpu box', probe_connected: true, plan: null });
+    // One active session per probe.
+    expect((await api('POST', '/provisions', { probe_id: probeId })).status).toBe(409);
+    await until(async () => (await probes())[0]!.sessions.includes(session.id));
+    app.provisions!.attachRun(session.id, agent.id);
+    const sid = session.id;
+    const path = `/provisions/${sid}`;
+
+    // Run tokens: the session's own agent only; owner-only routes stay the owner's.
+    const detail = await api('GET', path, undefined, agent.secret);
+    expect(detail.status).toBe(200);
+    expect((detail.body as ProvisionSessionDetail).inventory).toMatchObject({ hostname: 'gpu-box' });
+    expect((await api('GET', path, undefined, stranger.secret)).status).toBe(404);
+    expect((await api('POST', `${path}/exec`, { command: { argv: ['id'] } }, stranger.secret)).status).toBe(404);
+    expect((await api('GET', '/provisions', undefined, agent.secret)).status).toBe(403);
+
+    // Inspection runs before approval; changes do not.
+    const looked = await api('POST', `${path}/exec`, { command: { script: 'lsblk; ufw status' } }, agent.secret);
+    expect(looked.body).toMatchObject({ ok: true, stdout: 'done\n' });
+    const early = await api(
+      'POST',
+      `${path}/exec`,
+      { command: { script: 'apt-get install -y docker.io' } },
+      agent.secret,
+    );
+    expect(early.status).toBe(403);
+    expect(JSON.stringify(early.body)).toMatch(/only inspection runs before the owner approved/);
+    expect((await api('POST', `${path}/exec`, { step: 's1', command: { argv: ['true'] } }, agent.secret)).status).toBe(
+      409,
+    );
+
+    // A network step needs its rollback.
+    const noRollback = structuredClone(PLAN);
+    delete (noRollback.steps[1] as { rollback?: string }).rollback;
+    expect((await api('POST', `${path}/plan`, noRollback, agent.secret)).status).toBe(400);
+    const proposed = await api('POST', `${path}/plan`, PLAN, agent.secret);
+    expect(proposed.status, JSON.stringify(proposed.body)).toBe(200);
+    expect(proposed.body).toMatchObject({
+      status: 'awaiting_approval',
+      plan: {
+        steps: [
+          { id: 's1', status: 'pending' },
+          { id: 's2', danger: ['network'] },
+          { id: 's3', danger: ['disk'] },
+        ],
+      },
+    });
+    // The agent cannot approve its own plan; the owner can reject it and the agent revises.
+    expect((await api('POST', `${path}/approve`, {}, agent.secret)).status).toBe(403);
+    expect((await api('POST', `${path}/reject`, { note: 'no disk formatting' })).body).toMatchObject({
+      status: 'inspecting',
+      rejection: 'no disk formatting',
+    });
+    await api('POST', `${path}/plan`, PLAN, agent.secret);
+    // The owner approves the plan and the firewall step, not the disk step.
+    const approved = await api('POST', `${path}/approve`, { steps: ['s2'] });
+    expect(approved.body).toMatchObject({
+      status: 'executing',
+      rejection: null,
+      plan: {
+        approved_by: 'owner',
+        steps: [{ status: 'approved' }, { status: 'approved', approved_at: expect.any(String) }, { status: 'pending' }],
+      },
+    });
+
+    // Step 1 runs ordinary installs; a firewall or SSH change inside it is refused (not approved for network).
+    const install = await api(
+      'POST',
+      `${path}/exec`,
+      { step: 's1', command: { script: 'apt-get install -y docker.io' } },
+      agent.secret,
+    );
+    expect(install.body).toMatchObject({ ok: true });
+    for (const script of [
+      'ufw default deny incoming',
+      'systemctl stop ssh',
+      "echo 'Port 2222' >> /etc/ssh/sshd_config",
+    ]) {
+      const r = await api('POST', `${path}/exec`, { step: 's1', command: { script } }, agent.secret);
+      expect(r.status, script).toBe(403);
+      expect(JSON.stringify(r.body), script).toMatch(/touches network/);
+    }
+    // Outside a step, changes are refused after approval too.
+    expect((await api('POST', `${path}/exec`, { command: { script: 'useradd vibem' } }, agent.secret)).status).toBe(
+      403,
+    );
+    const s1 = (await api('POST', `${path}/steps/s1`, { status: 'done', note: 'docker 26' }, agent.secret))
+      .body as ProvisionSession;
+    expect(s1.plan!.steps[0]).toMatchObject({ status: 'done', commands: 1, note: 'docker 26' });
+    // Step 2 is approved for network: the firewall rule runs; a disk command in it does not.
+    expect(
+      (await api('POST', `${path}/exec`, { step: 's2', command: { script: 'ufw allow 3100/tcp' } }, agent.secret)).body,
+    ).toMatchObject({ ok: true });
+    expect(
+      (await api('POST', `${path}/exec`, { step: 's2', command: { script: 'mkfs.ext4 /dev/sdb1' } }, agent.secret))
+        .status,
+    ).toBe(403);
+    await api('POST', `${path}/steps/s2`, { status: 'done' }, agent.secret);
+    // Step 3 (disk) waits for its own approval.
+    const waiting = await api(
+      'POST',
+      `${path}/exec`,
+      { step: 's3', command: { script: 'mkfs.ext4 /dev/sdb1' } },
+      agent.secret,
+    );
+    expect(waiting.status).toBe(403);
+    expect(JSON.stringify(waiting.body)).toMatch(/needs the owner's approval \(disk\)/);
+    expect((await api('POST', `${path}/steps/s3`, { status: 'running' }, agent.secret)).status).toBe(409);
+    expect((await api('POST', `${path}/approve`, { steps: ['s3'] })).body).toMatchObject({ status: 'executing' });
+    expect(
+      (await api('POST', `${path}/exec`, { step: 's3', command: { script: 'mkfs.ext4 /dev/sdb1' } }, agent.secret))
+        .body,
+    ).toMatchObject({ ok: true });
+    await api('POST', `${path}/steps/s3`, { status: 'done' }, agent.secret);
+    expect(ran).toEqual([
+      'lsblk; ufw status',
+      'apt-get install -y docker.io',
+      'ufw allow 3100/tcp',
+      'mkfs.ext4 /dev/sdb1',
+    ]);
+
+    // Joining, then done with a report: the probe no longer accepts the session's commands.
+    expect((await api('POST', `${path}/finish`, { status: 'joining' }, agent.secret)).body).toMatchObject({
+      status: 'joining',
+      ended_at: null,
+    });
+    const done = await api('POST', `${path}/finish`, { status: 'done', report: 'gpu-box joined' }, agent.secret);
+    expect(done.body).toMatchObject({ status: 'done', report: 'gpu-box joined', ended_at: expect.any(String) });
+    await until(async () => (await probes())[0]!.sessions.length === 0);
+    expect((await api('POST', `${path}/exec`, { command: { argv: ['id'] } })).status).toBe(409);
+    const types = mdb.repos.events
+      .list()
+      .map((e) => e.type)
+      .filter((t) => t.startsWith('provision.'));
+    expect(new Set(types)).toEqual(
+      new Set([
+        'provision.created',
+        'provision.plan',
+        'provision.rejected',
+        'provision.approved',
+        'provision.step',
+        'provision.joining',
+        'provision.finished',
+      ]),
+    );
+    const list = (await api('GET', '/provisions?filter[status]=done')).body as { items: ProvisionSession[] };
+    expect(list.items.map((s) => s.id)).toEqual([sid]);
+    probe.stop();
+  });
+
+  it('cancel closes the probe session; a master restart re-opens the active ones', async () => {
+    const ran: string[] = [];
+    const { probe, id: probeId } = await connectedProbe(ran);
+    const a = (await api('POST', '/provisions', { probe_id: probeId })).body as ProvisionSession;
+    await until(async () => (await probes())[0]!.sessions.includes(a.id));
+    // Probe sessions live in memory: simulate the restart by dropping it, then restore.
+    app.probes!.closeSession(probeId, a.id, 'test');
+    await until(async () => (await probes())[0]!.sessions.length === 0);
+    app.provisions!.restore();
+    await until(async () => (await probes())[0]!.sessions.includes(a.id));
+    expect((await api('POST', `/provisions/${a.id}/exec`, { command: { argv: ['uname'] } })).body).toMatchObject({
+      ok: true,
+    });
+    expect((await api('POST', `/provisions/${a.id}/cancel`)).body).toMatchObject({ status: 'cancelled' });
+    await until(async () => (await probes())[0]!.sessions.length === 0);
+    expect((await api('POST', `/provisions/${a.id}/cancel`)).status).toBe(409);
+    // The probe is free for a new session.
+    expect((await api('POST', '/provisions', { probe_id: probeId })).status).toBe(201);
+    probe.stop();
+  });
+});

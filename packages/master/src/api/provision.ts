@@ -6,6 +6,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { ProbeService } from '../nodes/probes.js';
 import type { ProvisionService } from '../nodes/provision.js';
+import type { ProvisionSessionService } from '../nodes/provision-sessions.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -97,4 +98,43 @@ export function registerProbeRoutes(api: FastifyInstance, deps: RegisterDeps, pr
 function bearerOf(header: string | undefined): string | undefined {
   const m = /^Bearer\s+(\S+)$/i.exec(header ?? '');
   return m?.[1];
+}
+
+/** Provisioning sessions (SPEC §17.36, task 509): owner and the session's own agent run. */
+export function registerProvisionSessionRoutes(
+  api: FastifyInstance,
+  deps: RegisterDeps,
+  sessions: ProvisionSessionService,
+): void {
+  registerRoute(api, routes.createProvision, deps, ({ body, principal }) =>
+    sessions.create(body.probe_id, actorOf(principal)),
+  );
+  registerRoute(api, routes.listProvisions, deps, ({ query, principal }) =>
+    pageList(sessions.list(), query, principal, {
+      filters: filtersOf(routes.listProvisions),
+      sort: (s) => [s.created_at, s.id],
+    }),
+  );
+  registerRoute(api, routes.getProvision, deps, ({ params, principal }) => sessions.get(params.id, principal?.grant));
+  registerRoute(api, routes.proposeProvisionPlan, deps, ({ params, body, principal }) =>
+    sessions.propose(params.id, body, actorOf(principal), principal?.grant),
+  );
+  registerRoute(api, routes.approveProvision, deps, ({ params, body, principal }) =>
+    sessions.approve(params.id, body, actorOf(principal)),
+  );
+  registerRoute(api, routes.rejectProvision, deps, ({ params, body, principal }) =>
+    sessions.reject(params.id, body.note, actorOf(principal)),
+  );
+  registerRoute(api, routes.updateProvisionStep, deps, ({ params, body, principal }) =>
+    sessions.updateStep(params.id, params.step, body, actorOf(principal), principal?.grant),
+  );
+  registerRoute(api, routes.execProvision, deps, ({ params, body, principal }) =>
+    sessions.exec(params.id, body, actorOf(principal), principal?.grant),
+  );
+  registerRoute(api, routes.finishProvision, deps, ({ params, body, principal }) =>
+    sessions.finish(params.id, body, actorOf(principal), principal?.grant),
+  );
+  registerRoute(api, routes.cancelProvision, deps, ({ params, principal }) =>
+    sessions.cancel(params.id, actorOf(principal)),
+  );
 }

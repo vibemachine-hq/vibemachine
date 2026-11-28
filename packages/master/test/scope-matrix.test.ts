@@ -174,7 +174,9 @@ function expected(who: Who, route: RouteDef): 'allow' | 401 | 403 {
 }
 
 /** `/:head/:id` routes open to confined tokens that are not project objects (Docker actions check labels, task 296). */
-const NOT_PROJECT_HEADS = ['nodes'];
+// Heads whose objects belong to no project; their service confines run tokens itself (provisions: only the session's
+// own agent run, task 509).
+const NOT_PROJECT_HEADS = ['nodes', 'provisions'];
 
 describe('route × scope matrix', () => {
   it('every :id route open to controller/run tokens resolves its project (task 407)', () => {

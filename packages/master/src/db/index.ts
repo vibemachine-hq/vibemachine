@@ -35,6 +35,7 @@ import {
   telegramMessageRepository,
   provisionTokenRepository,
   probeRepository,
+  provisionSessionRepository,
   pushSubscriptionRepository,
   secretRepository,
 } from './repositories/system.js';
@@ -92,6 +93,7 @@ export function createRepositories(base: RepoContext) {
     telegramMessages: telegramMessageRepository(ctx),
     provisionTokens: provisionTokenRepository(ctx),
     probes: probeRepository(ctx),
+    provisionSessions: provisionSessionRepository(ctx),
     apiTokens: apiTokenRepository(ctx),
     schedules: scheduleRepository(ctx),
     mcpCatalog: mcpCatalogRepository(ctx),

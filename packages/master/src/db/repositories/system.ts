@@ -9,6 +9,7 @@ import {
   outboxCursors,
   pushHeld,
   probes,
+  provisionSessions,
   provisionTokens,
   pushSubscriptions,
   secrets,
@@ -562,6 +563,56 @@ export function knownHostRepository({ db, now }: RepoContext) {
     },
     delete(host: string): boolean {
       return db.delete(knownHosts).where(eq(knownHosts.host, host)).run().changes > 0;
+    },
+  };
+}
+
+export type ProvisionSessionRecord = typeof provisionSessions.$inferSelect;
+
+/** Provisioning sessions (task 509). */
+export function provisionSessionRepository({ db, newId, now }: RepoContext) {
+  return {
+    create(input: Pick<ProvisionSessionRecord, 'probe_id' | 'created_by'>): ProvisionSessionRecord {
+      const at = now();
+      return db
+        .insert(provisionSessions)
+        .values({
+          id: newId(),
+          ...input,
+          status: 'inspecting',
+          run_id: null,
+          plan: null,
+          rejection: null,
+          node_id: null,
+          report: null,
+          error: null,
+          created_at: at,
+          updated_at: at,
+          ended_at: null,
+        })
+        .returning()
+        .get();
+    },
+    get(id: string): ProvisionSessionRecord | undefined {
+      return db.select().from(provisionSessions).where(eq(provisionSessions.id, id)).get();
+    },
+    list(): ProvisionSessionRecord[] {
+      return db
+        .select()
+        .from(provisionSessions)
+        .orderBy(desc(provisionSessions.created_at), desc(provisionSessions.id))
+        .all();
+    },
+    update(
+      id: string,
+      patch: Partial<Omit<ProvisionSessionRecord, 'id' | 'probe_id' | 'created_by' | 'created_at' | 'updated_at'>>,
+    ): ProvisionSessionRecord | undefined {
+      return db
+        .update(provisionSessions)
+        .set({ ...patch, updated_at: now() })
+        .where(eq(provisionSessions.id, id))
+        .returning()
+        .get();
     },
   };
 }

@@ -160,8 +160,14 @@ import {
   type NodeChannelInfo,
 } from './nodes/index.js';
 import { registerNodeRoutes } from './api/nodes.js';
-import { registerBootstrapRoutes, registerProbeRoutes, registerProvisionApi } from './api/provision.js';
+import {
+  registerBootstrapRoutes,
+  registerProbeRoutes,
+  registerProvisionApi,
+  registerProvisionSessionRoutes,
+} from './api/provision.js';
 import { ProbeService } from './nodes/probes.js';
+import { ProvisionSessionService } from './nodes/provision-sessions.js';
 import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
 import { polyglotServer, type PolyglotServer, type RequestHandler } from './tls/polyglot.js';
@@ -261,6 +267,8 @@ declare module 'fastify' {
     inbox: InboxService | undefined;
     /** Provisioning probes (task 503): the provisioning/diagnostic sessions open sessions and run commands here. */
     probes: ProbeService | undefined;
+    /** Provisioning sessions (task 509); undefined without node TLS / a database. */
+    provisions: ProvisionSessionService | undefined;
     /** Owner confirmations of destructive controller calls (task 147); undefined until the inbox exists. */
     confirmations?: ConfirmationService | undefined;
     /** Node registry and node channel (SPEC §3.3); undefined without a database. */
@@ -381,6 +389,7 @@ export async function buildApp({
   if (provision) registerBootstrapRoutes(app, provision);
   /** Provisioning probes (task 503), `app.probes`: the sessions of tasks 421/424 drive them. */
   let probeService: ProbeService | undefined;
+  let provisionSessions: ProvisionSessionService | undefined;
   // Root-level so `injectWS` and every WebSocket route (events, node channel) share one server.
   await app.register(websocket);
 
@@ -1653,6 +1662,15 @@ export async function buildApp({
           { repos: db.repos },
           (probeService ??= new ProbeService({ repos: db.repos, provision, ...(bus ? { events: bus } : {}), now })),
         );
+        provisionSessions = new ProvisionSessionService({
+          repos: db.repos,
+          probes: probeService,
+          ...(bus ? { events: bus } : {}),
+          now,
+        });
+        // Probe sessions live in memory: the active provisioning sessions get theirs back.
+        provisionSessions.restore();
+        registerProvisionSessionRoutes(api, { repos: db.repos }, provisionSessions);
       }
       if (db && nodeService) {
         const packageConfig = new ConfigService({ db, ...(bus ? { events: bus } : {}) });
@@ -1781,6 +1799,7 @@ export async function buildApp({
   );
   app.decorate('inbox', inboxService);
   app.decorate('probes', probeService);
+  app.decorate('provisions', provisionSessions);
   if (webRoot) registerWebUi(app, webRoot, API_PREFIX);
 
   return app;
