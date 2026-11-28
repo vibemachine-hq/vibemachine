@@ -1441,7 +1441,7 @@ export async function buildApp({
           repos: db.repos,
           ...(secretVault ? { vault: secretVault } : {}),
           ...(telegramApi ? { api: telegramApi } : {}),
-          answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }),
+          answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'telegram'),
         });
         push.telegram = telegram;
         // ntfy (task 289): signed answer links instead of a bot.
@@ -1450,7 +1450,7 @@ export async function buildApp({
           now,
           ...(secretVault ? { vault: secretVault } : {}),
           ...(ntfyTransport ? { transport: ntfyTransport } : {}),
-          answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }),
+          answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'ntfy'),
         });
         registerPushRoutes(api, { repos: db.repos }, push);
         {

@@ -86,6 +86,13 @@ export async function registerAuth(
     auth.isTrusted(request.ip) && browser.isKnownHost(request.host);
 
   api.addHook('onRequest', async (request, reply) => {
+    // Answer links (ntfy buttons, task 464) authenticate by their signed one-time token, never by a cookie, bearer
+    // token or the trusted network: they stay anonymous, so a foreign Origin (the ntfy web app) is harmless there.
+    if (isAnswerLink(request)) {
+      request.principal = null;
+      reply.header('access-control-allow-origin', '*');
+      return;
+    }
     // A bearer token wins and is never widened: a run/controller token from a trusted network stays scoped, and an
     // invalid token leaves the request anonymous. Then an explicit session (so logout/expiry are visible), then the
     // trusted-network check on the client IP (`request.ip` honours X-Forwarded-For only from trusted proxies).
@@ -247,4 +254,9 @@ function parseBody<T>(body: unknown, schema: ZodType<T>): T {
     throw new HttpError(400, 'validation_failed', 'invalid request body', issues);
   }
   return res.data;
+}
+
+/** `POST|OPTIONS /api/v1/notifications/answer/:token` — the public, token-signed answer link (task 464). */
+function isAnswerLink(request: FastifyRequest): boolean {
+  return request.routeOptions.url?.endsWith('/notifications/answer/:token') === true;
 }

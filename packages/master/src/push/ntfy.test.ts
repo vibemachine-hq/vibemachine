@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/index.js';
 import { InboxService } from '../inbox/service.js';
 import { TaskService } from '../tasks/index.js';
 import { memoryDb } from '../../test/db.js';
@@ -35,8 +36,16 @@ beforeEach(() => {
 });
 afterEach(() => db.close());
 
+const activity: { type: string; actor: string; summary: string }[] = [];
 function setup() {
-  const inbox = new InboxService({ db, tasks: new TaskService({ db }) });
+  activity.length = 0;
+  const events = new EventBus({ repos: db.repos, transaction: db.transaction });
+  const publish = events.publish.bind(events);
+  events.publish = (raw) => {
+    activity.push(raw as (typeof activity)[number]);
+    return publish(raw);
+  };
+  const inbox = new InboxService({ db, tasks: new TaskService({ db }), events });
   const transport: NtfyTransport = {
     publish: async (server, body, token) => {
       published.push({ server, body, token });
@@ -48,7 +57,7 @@ function setup() {
     vault,
     transport,
     now: () => t,
-    answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }),
+    answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'ntfy'),
   });
   const ask = (type: 'question' | 'approval' = 'question', urgency: 'normal' | 'urgent' = 'urgent') =>
     inbox.create(
@@ -98,6 +107,11 @@ describe('ntfy channel (task 289)', () => {
     const token = actions[1]!.url.split('/').pop()!;
     expect(ntfy.answerByToken(token)).toEqual({ ok: true, message: 'Answered: In-memory' });
     expect(db.repos.inbox.get(item.id)).toMatchObject({ status: 'answered', answer: { option: 'mem', by: 'owner' } });
+    // The activity tells a phone tap from a UI click (task 464).
+    expect(activity.find((e) => e.type === 'inbox.answered')).toMatchObject({
+      actor: 'owner',
+      summary: 'Pick a cache → In-memory (via ntfy)',
+    });
     expect(ntfy.answerByToken(token)).toEqual({ ok: false, message: 'Already answered.' });
   });
 

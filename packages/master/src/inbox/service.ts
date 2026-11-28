@@ -310,7 +310,8 @@ export class InboxService {
     if (item.status !== 'resolved') this.atomic(() => this.resolveSilently(item, actor, 'confirmed call done'));
   }
 
-  answer(item: InboxItem, input: InboxAnswerRequest, who: TaskActor): InboxItem {
+  /** `via` names the channel of an owner answer from outside the UI (`ntfy`, `telegram`; task 464) in the activity. */
+  answer(item: InboxItem, input: InboxAnswerRequest, who: TaskActor, via?: string): InboxItem {
     if (item.status !== 'open' && item.status !== 'expired') {
       throw new HttpError(409, 'invalid_transition', `cannot answer an item that is ${item.status}`, {
         from: item.status,
@@ -335,8 +336,8 @@ export class InboxService {
       throw new HttpError(403, 'forbidden', `only the owner can answer an approval (gate ${item.gate ?? 'none'})`);
     }
     const answer = { option: input.option ?? null, text, by: who.actor, at: this.iso() };
-    if (item.status === 'expired') return this.atomic(() => this.review(item, answer, who));
-    return this.atomic(() => this.apply(item, answer, who, false));
+    if (item.status === 'expired') return this.atomic(() => this.review(item, answer, who, via));
+    return this.atomic(() => this.apply(item, answer, who, false, via));
   }
 
   /**
@@ -360,7 +361,7 @@ export class InboxService {
   }
 
   /** Records an answer and lets linked tasks continue; `auto` = applied by auto-resolve (status `expired`). */
-  private apply(item: InboxItem, answer: InboxAnswer, who: TaskActor, auto: boolean): InboxItem {
+  private apply(item: InboxItem, answer: InboxAnswer, who: TaskActor, auto: boolean, via?: string): InboxItem {
     const text = answer.text;
     let updated = this.repos.inbox.update(item.id, { status: auto ? 'expired' : 'answered', answer }) ?? item;
     const shown = answerSummary(item, answer);
@@ -368,7 +369,7 @@ export class InboxService {
       'inbox.answered',
       updated,
       who.actor,
-      `${item.title} → ${shown.slice(0, 200)}${auto ? ' (auto-resolved default)' : ''}`,
+      `${item.title} → ${shown.slice(0, 200)}${auto ? ' (auto-resolved default)' : ''}${via ? ` (via ${via})` : ''}`,
     );
     const system: TaskActor = { kind: 'controller', actor: who.actor };
     const linked = item.task_ids.map((id) => this.repos.tasks.get(id)).filter((t) => t !== undefined);
@@ -401,12 +402,17 @@ export class InboxService {
    * The owner's answer to an auto-resolved (`expired`) item: confirming the default resolves it, anything else is
    * recorded and creates a "Revisit assumption" task (the linked tasks already continued with the default).
    */
-  private review(item: InboxItem, answer: InboxAnswer, who: TaskActor): InboxItem {
+  private review(item: InboxItem, answer: InboxAnswer, who: TaskActor, via?: string): InboxItem {
     const system: TaskActor = { kind: 'controller', actor: who.actor };
     const confirms = answer.option === item.default_option && !answer.text;
     let updated = this.repos.inbox.update(item.id, { status: 'answered', answer }) ?? item;
     const shown = answerSummary(item, answer);
-    this.publish('inbox.answered', updated, who.actor, `${item.title} → ${shown.slice(0, 200)} (review)`);
+    this.publish(
+      'inbox.answered',
+      updated,
+      who.actor,
+      `${item.title} → ${shown.slice(0, 200)} (review${via ? `, via ${via}` : ''})`,
+    );
     const linked = item.task_ids.map((id) => this.repos.tasks.get(id)).filter((t) => t !== undefined);
     if (confirms) {
       this.answerAssumptions(item, answer, linked, system, true, null);

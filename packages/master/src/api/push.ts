@@ -28,4 +28,13 @@ export function registerPushRoutes(api: FastifyInstance, deps: RegisterDeps, pus
   registerRoute(api, routes.answerByLink, deps, ({ params }) =>
     push.ntfy ? push.ntfy.answerByToken(params.token) : { ok: false, message: 'Not available.' },
   );
+  // CORS preflight for clients that send the answer with extra headers (the auth hook adds Allow-Origin: *).
+  api.options('/notifications/answer/:token', async (_request, reply) =>
+    reply
+      .header('access-control-allow-methods', 'POST')
+      .header('access-control-allow-headers', 'content-type')
+      .header('access-control-max-age', '86400')
+      .code(204)
+      .send(),
+  );
 }

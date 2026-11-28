@@ -139,6 +139,38 @@ describe('Host and Origin checks for cookie/trusted callers', () => {
     expect((await create('http://evil.example', bearer)).statusCode).toBe(201);
   });
 
+  it('answer links (ntfy buttons) work from a foreign Origin and stay anonymous (task 464)', async () => {
+    await make('10.0.1.42');
+    const res = await app!.inject({
+      method: 'POST',
+      url: '/api/v1/notifications/answer/garbage',
+      ...lan,
+      headers: { host: '10.0.1.5:3100', origin: 'https://ntfy.sh', 'content-type': 'text/plain' },
+      payload: '',
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: false, message: 'Invalid link.' });
+    expect(res.headers['access-control-allow-origin']).toBe('*');
+    const pre = await app!.inject({
+      method: 'OPTIONS',
+      url: '/api/v1/notifications/answer/garbage',
+      ...lan,
+      headers: { host: '10.0.1.5:3100', origin: 'https://ntfy.sh', 'access-control-request-method': 'POST' },
+    });
+    expect(pre.statusCode).toBe(204);
+    expect(pre.headers['access-control-allow-origin']).toBe('*');
+    expect(pre.headers['access-control-allow-methods']).toBe('POST');
+    // Other routes keep the check.
+    const other = await app!.inject({
+      method: 'POST',
+      url: '/api/v1/tokens',
+      ...lan,
+      headers: { host: '10.0.1.5:3100', origin: 'https://ntfy.sh', 'content-type': 'application/json' },
+      payload: { scope: 'owner' },
+    });
+    expect(other.statusCode).toBe(403);
+  });
+
   it('rejects logout from a foreign Origin (no body CSRF)', async () => {
     await make('');
     const res = await app!.inject({
