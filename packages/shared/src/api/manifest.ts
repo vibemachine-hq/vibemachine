@@ -165,6 +165,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   listTerminals: { operationId: 'listTerminals', method: 'GET', path: '/terminals', body: false },
   openTerminal: { operationId: 'openTerminal', method: 'POST', path: '/terminals', body: true },
   getTerminal: { operationId: 'getTerminal', method: 'GET', path: '/terminals/:id', body: false },
+  getTerminalHistory: { operationId: 'getTerminalHistory', method: 'GET', path: '/terminals/:id/history', body: false },
   closeTerminal: { operationId: 'closeTerminal', method: 'DELETE', path: '/terminals/:id', body: false },
   listAutomations: { operationId: 'listAutomations', method: 'GET', path: '/automations', body: false },
   getAutomation: { operationId: 'getAutomation', method: 'GET', path: '/automations/:id', body: false },

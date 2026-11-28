@@ -1817,6 +1817,16 @@ export const routes = defineRoutes({
     params: z.object({ id: Ulid }),
     response: Terminal,
   },
+  getTerminalHistory: {
+    method: 'GET',
+    path: '/terminals/:id/history',
+    summary:
+      "The commands typed in a terminal's shell (last 500; bash terminals) — e.g. to turn them into Dockerfile lines (task 497)",
+    tags: ['terminals'],
+    scopes: [O],
+    params: z.object({ id: Ulid }),
+    response: z.object({ lines: z.array(z.string()) }),
+  },
   closeTerminal: {
     method: 'DELETE',
     path: '/terminals/:id',

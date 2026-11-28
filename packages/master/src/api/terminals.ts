@@ -26,6 +26,7 @@ export async function registerTerminalRoutes(
   );
   registerRoute(api, routes.openTerminal, deps, ({ body, principal }) => terminals.open(body, actorOf(principal)));
   registerRoute(api, routes.getTerminal, deps, ({ params }) => terminals.get(params.id.toUpperCase()));
+  registerRoute(api, routes.getTerminalHistory, deps, ({ params }) => terminals.history(params.id.toUpperCase()));
   registerRoute(api, routes.closeTerminal, deps, ({ params, principal }) =>
     terminals.close(params.id.toUpperCase(), actorOf(principal)),
   );

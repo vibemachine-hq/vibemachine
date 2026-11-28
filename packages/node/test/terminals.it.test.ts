@@ -132,6 +132,8 @@ describe.skipIf(!enabled)('terminals against Docker (task 480)', () => {
       a.input(Buffer.from('echo "R""ESULT U=$(whoami) H=$HOME P=$PATH"\r'));
       await until(() => /RESULT U=\S+ H=\S+ P=\S+/.test(out));
       expect(out).toMatch(/RESULT U=vibem-run H=\/home\/vibem P=\/vibem\/tools\/x\/bin:/);
+      // Every command lands in the terminal's history as it runs (task 497).
+      expect((await tm.history(id)).lines).toEqual(['echo "R""ESULT U=$(whoami) H=$HOME P=$PATH"']);
       await tm.close(id);
       await new Promise((r) => setTimeout(r, 1000));
       expect(execFileSync('docker', ['exec', run, 'ps', '-eo', 'comm'], { encoding: 'utf8' })).not.toMatch(/bash/);

@@ -563,6 +563,16 @@ export const NodeTerminalListMessage = z.object({
   request_id: z.string().min(1).max(64),
 });
 export type NodeTerminalListMessage = z.infer<typeof NodeTerminalListMessage>;
+/**
+ * Master → node (task 497): the commands typed in a terminal's shell (bash appends each to the terminal's history file
+ * as it runs); result `{lines: string[]}` (last 500). Nodes without it answer an unknown-message error.
+ */
+export const NodeTerminalHistoryMessage = z.object({
+  type: z.literal('terminal.history'),
+  request_id: z.string().min(1).max(64),
+  id: Ulid,
+});
+export type NodeTerminalHistoryMessage = z.infer<typeof NodeTerminalHistoryMessage>;
 
 /** An MCP server of a run (`run.start` `mcp_servers`, task 292). */
 export const RunMcpServer = z.object({
@@ -1033,6 +1043,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeTerminalOpenMessage,
   NodeTerminalCloseMessage,
   NodeTerminalListMessage,
+  NodeTerminalHistoryMessage,
   NodeRunStartMessage,
   NodeRunInputMessage,
   NodeRunStopMessage,

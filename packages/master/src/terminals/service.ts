@@ -381,6 +381,19 @@ export class TerminalService {
     return found;
   }
 
+  /** The commands typed in a terminal's shell (task 497; bash terminals of nodes that support it, else none). */
+  async history(id: string): Promise<{ lines: string[] }> {
+    const nodeId = await this.nodeOf(id);
+    try {
+      const res = (await this.deps.nodes.terminal(nodeId, { type: 'terminal.history', id })) as { lines?: string[] };
+      return { lines: res.lines ?? [] };
+    } catch (err) {
+      if (err instanceof HttpError && err.statusCode === 404) throw err;
+      // An older node without terminal.history: no history rather than an error.
+      return { lines: [] };
+    }
+  }
+
   async close(id: string, actor: string): Promise<{ ok: true }> {
     const nodeId = await this.nodeOf(id);
     const res = (await this.deps.nodes.terminal(nodeId, { type: 'terminal.close', id })) as {

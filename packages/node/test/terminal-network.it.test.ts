@@ -25,6 +25,17 @@ const shells: WorkspaceShell[] = [];
 afterAll(async () => {
   if (!enabled) return;
   for (const s of shells) await s.close().catch(() => undefined);
+  // A test that failed before closing its terminal still leaves nothing behind.
+  const left = execFileSync(
+    'docker',
+    ['ps', '-aq', '--filter', `name=vibem-run-${ulid('').slice(0, 10).toLowerCase()}`],
+    {
+      encoding: 'utf8',
+    },
+  )
+    .split('\n')
+    .filter(Boolean);
+  if (left.length) execFileSync('docker', ['rm', '-f', ...left], { stdio: 'ignore' });
   for (const d of dirs) await rm(d, { recursive: true, force: true });
   for (const p of [projA, projB]) {
     try {

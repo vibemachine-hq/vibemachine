@@ -414,4 +414,29 @@ describe('workspace terminals (task 481)', () => {
       expect(sh.started).toEqual([{ id: TERM, ...ws, network }]);
     });
   });
+
+  describe('terminal history (task 497)', () => {
+    it("bash appends every command to the terminal's history file; history() reads it from the shell's container", async () => {
+      const { engine, calls } = fakeEngine({ [`vibem-run-${RUN.toLowerCase()}`]: { labels: managed } });
+      (engine as unknown as { exec: (...a: unknown[]) => Promise<string> }).exec = async (...args: unknown[]) => {
+        calls.push({ op: 'exec', args });
+        return 'ls -la\n#1764300000\napt-get install -y jq\n\n';
+      };
+      const tm = new TerminalManager({ engine, reapEveryMs: 0 });
+      await tm.open(spec({ user: '1000:1000' }));
+      const env = (calls[0]!.args[2] as { env: string[] }).env;
+      expect(env).toEqual(
+        expect.arrayContaining([
+          `HISTFILE=/tmp/.vibem-term-${TERM.toLowerCase()}.history`,
+          'PROMPT_COMMAND=history -a',
+        ]),
+      );
+      expect(await tm.history(TERM)).toEqual({ lines: ['ls -la', 'apt-get install -y jq'] });
+      const read = calls.find((c) => c.op === 'exec')!.args;
+      expect(read[0]).toBe(`id-vibem-run-${RUN.toLowerCase()}`);
+      expect((read[1] as string[]).at(-1)).toBe(`/tmp/.vibem-term-${TERM.toLowerCase()}.history`);
+      expect(read[2]).toEqual({ user: '1000:1000' });
+      await expect(tm.history('01HWWWWWWWWWWWWWWWWWWWWWWW')).rejects.toMatchObject({ code: 'not_found' });
+    });
+  });
 });

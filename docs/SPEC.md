@@ -1078,7 +1078,11 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   is reported with the node's next `terminal.list` (`ended`). An optional provider account (task 496) makes
   `claude`/`codex` usable by hand: a node login is locked for the terminal like for a run (one session per account,
   §17.30; 409 `account_busy` while a run or another terminal holds it) and mounted read-write, a vault-backed account's
-  auth goes into the shell's env. The container has the run environment
+  auth goes into the shell's env. UI (task 497): New terminal offers the account and an owner-only *Root shell* toggle
+  (`user: 0`); a workspace terminal shows a banner (repo changes are committed and merged, system changes vanish with
+  the container) with *Add package permanently* (`POST /packages` to the project's Nix list) and *Move my commands
+  into the Dockerfile* (the terminal's shell history, editable, sent to the project controller as a request for a
+  reviewable `.vibemachine/Dockerfile` change). The container has the run environment
   (task 494, decision 66): data-dir tools, Nix profiles, the vibem CLI and the project cache like a run (no account);
   the project's vault secrets and the read-only git token are in the **shell's exec env only** (never Docker `Env`,
   which is kept on disk; never the push token — the node pushes with it). UI: Workbench › Terminal (task 483).

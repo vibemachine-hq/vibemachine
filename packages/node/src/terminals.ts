@@ -100,6 +100,8 @@ interface Session {
   shell?: WorkspaceShell;
   /** Ended through {@link TerminalManager.close}: its caller gets the push result, nothing to report later. */
   closing?: boolean;
+  /** Container (id) and user of a Docker terminal's shell: where its history file is read (task 497). */
+  exec?: { container: string; user?: string };
 }
 
 /** What a workspace terminal pushed when it ended on its own (reported once with `terminal.list`, task 495). */
@@ -133,6 +135,10 @@ const SHELL_ENV: [string, string][] = [
   ['PROMPT_DIRTRIM', '2'],
 ];
 const pidFile = (id: string) => `/tmp/.vibem-term-${id.toLowerCase()}.pid`;
+/** The terminal's own bash history, appended after every command (task 497: commands → Dockerfile lines). */
+const historyFile = (id: string) => `/tmp/.vibem-term-${id.toLowerCase()}.history`;
+/** History lines {@link TerminalManager.history} returns at most. */
+const HISTORY_LINES = 500;
 
 export class TerminalManager {
   private readonly sessions = new Map<string, Session>();
@@ -256,7 +262,12 @@ export class TerminalManager {
     const { execId, socket } = await this.opts.engine
       .execTty(inspect.Id, shellCommand(spec.id), {
         ...(user ? { user } : {}),
-        env: [...Object.entries(shell?.env ?? {}), ...SHELL_ENV].map(([k, v]) => `${k}=${v}`),
+        env: [
+          ...Object.entries(shell?.env ?? {}),
+          ...SHELL_ENV,
+          ['HISTFILE', historyFile(spec.id)],
+          ['PROMPT_COMMAND', 'history -a'],
+        ].map(([k, v]) => `${k}=${v}`),
         cols: spec.cols,
         rows: spec.rows,
       })
@@ -288,6 +299,7 @@ export class TerminalManager {
       spec,
       pty,
       {
+        exec: { container: inspect.Id, ...(user ? { user } : {}) },
         run_id: runId,
         project_id: projectLabel && ULID.test(projectLabel) ? projectLabel : null,
         container: (inspect.Name ?? target).replace(/^\//, ''),
@@ -332,16 +344,20 @@ export class TerminalManager {
   private track(
     spec: TerminalSpec,
     pty: Pty,
-    where: Pick<NodeTerminal, 'run_id' | 'project_id' | 'container'> & { root: boolean },
+    where: Pick<NodeTerminal, 'run_id' | 'project_id' | 'container'> & {
+      root: boolean;
+      exec?: { container: string; user?: string };
+    },
     shell?: WorkspaceShell,
   ): NodeTerminal {
+    const { exec, ...place } = where;
     const now = this.now;
     const socket = pty.socket;
     const session: Session = {
       info: {
         id: spec.id,
         kind: spec.kind,
-        ...where,
+        ...place,
         cols: spec.cols,
         rows: spec.rows,
         idle_minutes: spec.idle_minutes,
@@ -357,6 +373,7 @@ export class TerminalManager {
       paused: false,
       ended: false,
       ...(shell ? { shell } : {}),
+      ...(exec ? { exec } : {}),
     };
     this.sessions.set(spec.id, session);
     socket.on('data', (chunk: Buffer) => this.output(session, chunk));
@@ -367,6 +384,27 @@ export class TerminalManager {
       this.ended(session);
     });
     return this.view(session);
+  }
+
+  /**
+   * The commands typed in a Docker terminal's shell (task 497): its bash history file (appended after every command),
+   * last {@link HISTORY_LINES} lines. Host terminals and shells without bash have none (`[]`).
+   */
+  async history(id: string): Promise<{ lines: string[] }> {
+    const s = this.sessions.get(id);
+    if (!s || s.ended) throw new TerminalError('not_found', `terminal ${id} not found`);
+    if (!s.exec) return { lines: [] };
+    const out = await this.opts.engine
+      .exec(
+        s.exec.container,
+        ['sh', '-c', `tail -n ${HISTORY_LINES} "$1" 2>/dev/null || true`, 'vibem-history', historyFile(id)],
+        s.exec.user ? { user: s.exec.user } : {},
+      )
+      .catch((err: Error) => {
+        throw new TerminalError('failed', err.message);
+      });
+    // bash writes `#<epoch>` lines when HISTTIMEFORMAT is set; they are not commands.
+    return { lines: out.split('\n').filter((l) => l.trim() !== '' && !/^#\d+$/.test(l)) };
   }
 
   /** Attaches a client: it gets the scrollback at once, then the live output. */

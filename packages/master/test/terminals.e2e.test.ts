@@ -235,6 +235,8 @@ describe('terminals (task 480)', () => {
     expect(shell.typed).toEqual(['ls\r']);
     shell.print('a.txt\r\n');
     await until(() => a.state.out.endsWith('a.txt\r\n'));
+    // The shell's history (task 497): read on the node (the fake engine has none).
+    expect((await t.api<{ lines: string[] }>('GET', `/terminals/${term.id}/history`)).body).toEqual({ lines: [] });
     // Malformed frames are ignored.
     a.ws.send('not json');
     a.ws.send(JSON.stringify({ t: 'x' }));

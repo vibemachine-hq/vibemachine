@@ -782,6 +782,7 @@ export class NodeService {
     msg:
       | { type: 'terminal.open'; terminal: NodeTerminalOpenMessage['terminal'] }
       | { type: 'terminal.close'; id: string }
+      | { type: 'terminal.history'; id: string }
       | { type: 'terminal.list' },
   ): Promise<Record<string, unknown>> {
     const res = await this.request<NodeCommandResultMessage>(

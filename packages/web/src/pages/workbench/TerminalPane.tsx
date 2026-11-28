@@ -7,7 +7,7 @@
  * get the extra key row (Esc, Tab, Ctrl toggle, Alt, arrows, PgUp/PgDn, Paste). xterm.js loads only on this tab.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Node, Project, ProjectContainers, Run, Terminal } from '@vibem/shared';
+import type { Account, Node, Project, ProjectContainers, Run, Terminal } from '@vibem/shared';
 import { Plus, RotateCw, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
@@ -18,7 +18,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { shortRun } from '../runs/model.js';
 import { Card, EmptyState, Note, Pill } from '../../ui/kit.js';
-import { Button } from '../controls.js';
+import { Button, Toggle } from '../controls.js';
 import {
   attachUrl,
   EXTRA_KEYS,
@@ -30,6 +30,7 @@ import {
   tabLabel,
   withCtrl,
 } from './terminal-model.js';
+import { WorkspaceBanner } from './WorkspaceHelpers.js';
 
 /** Run events that change which run terminals exist or accept input (task 490). */
 const RUN_STATE_EVENTS = new Set(['run.started', 'run.takeover', 'run.released', 'run.ended', 'run.idle']);
@@ -176,6 +177,7 @@ export function TerminalPane({ project }: { project: Project }) {
             <TerminalView
               key={current.id}
               terminal={current}
+              project={project}
               ended={ended.has(current.id)}
               onEnded={onEnded}
               reopen={
@@ -279,8 +281,28 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
   const [choice, setChoice] = useState<string | null>(null);
   const value = choice ?? (wanted && options.some((o) => o.value === wanted) ? wanted : (options[0]?.value ?? ''));
   const selected = options.find((o) => o.value === value) ?? null;
+  const workspace = selected?.target.kind === 'workspace';
+  // Workspace terminals (task 497): an optional provider account (locked while open) and a root shell.
+  const [account, setAccount] = useState('');
+  const [root, setRoot] = useState(false);
+  const accounts = useQuery({
+    queryKey: ['accounts', 'terminal-options'],
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
+    enabled: workspace,
+    staleTime: 60_000,
+  });
+  const usable = (accounts.data ?? []).filter(
+    (a) => a.allowed_projects.length === 0 || a.allowed_projects.includes(project.id),
+  );
   const open = useMutation({
-    mutationFn: async (target: Target) => (await api.ops.openTerminal({ body: target as never })) as Terminal,
+    mutationFn: async (target: Target) =>
+      (await api.ops.openTerminal({
+        body: {
+          ...target,
+          ...(target.kind === 'workspace' && account ? { account } : {}),
+          ...(target.kind === 'workspace' && root ? { user: '0' } : {}),
+        } as never,
+      })) as Terminal,
     onSuccess: (t) => onOpened(t),
     onSettled: () => void qc.invalidateQueries({ queryKey: ['terminals'] }),
   });
@@ -304,6 +326,33 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
           ))}
         </select>
       </label>
+      {workspace ? (
+        <>
+          <label className="flex flex-col gap-1 text-[12px]">
+            <span className="text-tx2">Provider account</span>
+            <select
+              aria-label="Provider account"
+              value={account}
+              onChange={(e) => setAccount(e.target.value)}
+              className="h-8 rounded-md border border-bd bg-s1 px-2 text-[12px] max-md:h-11"
+            >
+              <option value="">None</option>
+              {usable.map((a) => (
+                <option key={a.id} value={a.id}>{`${a.name} · ${a.provider}`}</option>
+              ))}
+            </select>
+          </label>
+          {account ? (
+            <p className="text-[12px] text-tx3">
+              The account is reserved for this terminal while it is open; runs that need it wait.
+            </p>
+          ) : null}
+          <div className="flex items-center justify-between gap-2 text-[12px]">
+            <span className="text-tx2">Root shell</span>
+            <Toggle on={root} label="Root shell" onChange={setRoot} danger />
+          </div>
+        </>
+      ) : null}
       <p className="text-[12px] text-tx3">
         A workspace terminal works on its own branch in the project&apos;s run image with its tools and secrets; when it
         ends, leftover changes are committed and the branch is merged (unless the project&apos;s terminal merge is
@@ -336,11 +385,13 @@ const loadXterm = () =>
 
 function TerminalView({
   terminal,
+  project,
   ended: endedBefore,
   onEnded,
   reopen,
 }: {
   terminal: Terminal;
+  project: Project;
   /** It ended earlier (kept as a tab): no attach, just the reason. */
   ended: boolean;
   onEnded: (t: Terminal) => void;
@@ -543,6 +594,9 @@ function TerminalView({
           ) : null}
           {reopen?.error ? <span className="w-full text-[#FF8A80]">{reopen.error}</span> : null}
         </div>
+      ) : null}
+      {terminal.kind === 'workspace' && conn !== 'ended' ? (
+        <WorkspaceBanner terminal={terminal} project={project} />
       ) : null}
       {!terminal.writable && conn !== 'ended' ? (
         <div className="border-b border-[#2A303A] px-3 py-1.5 text-[12px] text-[#E9C46A]">
