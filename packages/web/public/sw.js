@@ -1,0 +1,84 @@
+// VibeMachine service worker (task 85, SPEC §14): makes the web UI installable and gives it an offline shell.
+// - Never touches the API or the event stream: `/api/*` and non-GET requests go straight to the network.
+// - Navigations: network first; offline, the cached app shell (index.html) loads and says the master is unreachable.
+// - Hashed bundles (`/assets/*`) are immutable: cache first, kept to the newest ASSETS_MAX entries.
+// - Other static files (icons, fonts, manifest): stale while revalidate.
+// Web Push (task 86) adds its `push` / `notificationclick` handlers here.
+const VERSION = 'v1';
+const SHELL = `vibem-shell-${VERSION}`;
+const ASSETS = `vibem-assets-${VERSION}`;
+const ASSETS_MAX = 120;
+const PRECACHE = ['/', '/manifest.webmanifest', '/favicon.svg', '/icons/icon-192.png'];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches
+      .open(SHELL)
+      .then((c) => c.addAll(PRECACHE))
+      .then(() => self.skipWaiting()),
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys.filter((k) => k.startsWith('vibem-') && k !== SHELL && k !== ASSETS).map((k) => caches.delete(k)),
+        ),
+      )
+      .then(() => self.clients.claim()),
+  );
+});
+
+async function trim(cache, max) {
+  const keys = await cache.keys();
+  for (const k of keys.slice(0, Math.max(0, keys.length - max))) await cache.delete(k);
+}
+
+async function navigation(request) {
+  const cache = await caches.open(SHELL);
+  try {
+    const res = await fetch(request);
+    if (res.ok && (res.headers.get('content-type') ?? '').startsWith('text/html')) await cache.put('/', res.clone());
+    return res;
+  } catch {
+    return (await cache.match('/')) ?? Response.error();
+  }
+}
+
+async function asset(request) {
+  const cache = await caches.open(ASSETS);
+  const hit = await cache.match(request);
+  if (hit) return hit;
+  const res = await fetch(request);
+  if (res.ok) {
+    await cache.put(request, res.clone());
+    void trim(cache, ASSETS_MAX);
+  }
+  return res;
+}
+
+async function staticFile(request) {
+  const cache = await caches.open(SHELL);
+  const hit = await cache.match(request);
+  const fresh = fetch(request)
+    .then(async (res) => {
+      if (res.ok) await cache.put(request, res.clone());
+      return res;
+    })
+    .catch(() => undefined);
+  return hit ?? (await fresh) ?? Response.error();
+}
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  if (request.mode === 'navigate') return event.respondWith(navigation(request));
+  if (url.pathname.startsWith('/assets/')) return event.respondWith(asset(request));
+  if (url.pathname === '/sw.js') return;
+  event.respondWith(staticFile(request));
+});

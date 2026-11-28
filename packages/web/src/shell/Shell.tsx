@@ -7,6 +7,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Download,
   Info,
   LogOut,
   Moon,
@@ -33,6 +34,7 @@ import type { Project, Run } from '@vibem/shared';
 import { ME_KEY } from '../auth/AuthGate.js';
 import { api, errorMessage } from '../lib/api.js';
 import { useLiveState, type LiveState } from '../lib/events.js';
+import { promptInstall, useInstallState } from '../lib/pwa.js';
 import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
 import { useProjects } from '../ui/projects.js';
 import { CommandPalette } from './CommandPalette.js';
@@ -171,6 +173,7 @@ function Sidebar({
       </ul>
       <div className={`flex shrink-0 flex-col gap-0.5 border-t border-bd py-2 ${rail ? 'px-2' : 'px-2.5'}`}>
         <AboutLink rail={rail} />
+        <InstallButton rail={rail} />
         <ThemeButton rail={rail} />
         <SignOutButton rail={rail} />
         <button
@@ -400,6 +403,24 @@ function AboutLink({ rail }: { rail: boolean }) {
         </span>
       )}
     </Link>
+  );
+}
+
+/** "Install app" (task 85): only while the browser offers installing; the About page explains the other cases. */
+export function InstallButton({ rail = false, row = false }: { rail?: boolean; row?: boolean }) {
+  const state = useInstallState();
+  if (state !== 'available') return null;
+  return (
+    <button
+      type="button"
+      className={row ? MORE_ROW : navClass(false, rail)}
+      onClick={() => void promptInstall()}
+      aria-label="Install VibeMachine as an app"
+      title="Install VibeMachine as an app"
+    >
+      <Download size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
+      {!rail && <span>Install app</span>}
+    </button>
   );
 }
 

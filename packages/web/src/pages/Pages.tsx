@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { History, Info } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 import { NAV } from '../shell/nav.js';
-import { MORE_ROW, SignOutButton, ThemeButton } from '../shell/Shell.js';
+import { InstallButton, MORE_ROW, SignOutButton, ThemeButton } from '../shell/Shell.js';
 import { useQuery } from '@tanstack/react-query';
 import type { ConfigDocument, Run } from '@vibem/shared';
 import { api } from '../lib/api.js';
@@ -86,6 +86,7 @@ export function MorePage() {
           <Info size={18} strokeWidth={1.8} className="text-tx2" aria-hidden="true" />
           About
         </Link>
+        <InstallButton row />
         <ThemeButton row />
         <SignOutButton row />
       </div>

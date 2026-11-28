@@ -921,6 +921,12 @@ The UI must work over **plain HTTP on a LAN address** (`http://10.0.1.x:3100`), 
 insecure context: no secure-context-only APIs on the core path (`crypto.randomUUID` → `getRandomValues` fallback,
 `navigator.clipboard` → `execCommand` fallback or hidden). Features that need a secure context (PWA install,
 service worker, Web Push — M6) are offered only on HTTPS/localhost and say so otherwise.
+**PWA (task 85):** `manifest.webmanifest` (standalone, theme `#0D0F12`, any + maskable PNG icons, shortcuts Inbox and
+Projects) and a hand-written service worker `/sw.js` (production builds, secure contexts only): `/api/*` and non-GET
+requests are never touched; navigations are network-first with the cached app shell as the offline fallback (the app
+then shows "Cannot reach the master"); hashed `/assets/*` cache-first (newest 120 kept); other static files
+stale-while-revalidate. "Install app" appears in the sidebar footer / phone More page while the browser offers it;
+Settings › About › App explains the state (installed, available, iOS Share → Add to Home Screen, needs HTTPS).
 
 1. **Login** (only outside trusted networks).
 2. **Dashboard**: running runs (live), nodes (cpu/ram/temp), accounts & limits, inbox count, recent activity.

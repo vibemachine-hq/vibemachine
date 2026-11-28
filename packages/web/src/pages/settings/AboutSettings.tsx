@@ -5,7 +5,8 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import type { Node, VersionInfo } from '@vibem/shared';
-import { Copy } from 'lucide-react';
+import { Copy, Download } from 'lucide-react';
+import { promptInstall, useInstallState, type InstallState } from '../../lib/pwa.js';
 import { api, errorMessage } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago } from '../../ui/format.js';
@@ -74,6 +75,35 @@ function Row({ label, children, copy }: { label: string; children: React.ReactNo
   );
 }
 
+const INSTALL_TEXT: Record<InstallState, string> = {
+  installed: 'Installed — VibeMachine runs as an app on this device.',
+  available:
+    'This browser can install VibeMachine as an app: its own window, a home-screen icon and the shell offline.',
+  ios: 'On iPhone and iPad: Share → Add to Home Screen.',
+  insecure:
+    'Installing needs HTTPS (or localhost): this page is served over plain HTTP. Put the master behind HTTPS to install it and get push notifications.',
+  unavailable:
+    "Use your browser's “Install app” / “Add to Home screen” menu item; it appears once the browser considers the site installable.",
+};
+
+/** App install (task 85): what this browser can do, with the install button when it offers one. */
+function AppCard() {
+  const state = useInstallState();
+  return (
+    <Card>
+      <CardHeader title="App" right={state === 'installed' ? <Pill tone="green">installed</Pill> : null} />
+      <div className="flex min-w-0 flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
+        <p className="min-w-0 flex-1 text-tx2">{INSTALL_TEXT[state]}</p>
+        {state === 'available' ? (
+          <Button kind="primary" onClick={() => void promptInstall()}>
+            <Download size={14} aria-hidden="true" /> Install app
+          </Button>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
 export function AboutSettings() {
   const v = useVersion();
   const nodes = useNodeList();
@@ -116,6 +146,7 @@ export function AboutSettings() {
           <Row label="Master uptime">{uptime(info.uptime_s)}</Row>
         </dl>
       </Card>
+      <AppCard />
       <Card>
         <CardHeader title="Nodes" right={<span className="font-mono">{list.length || ''}</span>} />
         {nodes.error ? (
