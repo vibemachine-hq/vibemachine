@@ -63,7 +63,10 @@ function fakeEngine(containers: Record<string, Record<string, string>>) {
       const typed: string[] = [];
       toShell.on('data', (c: Buffer) => typed.push(c.toString()));
       shells.push({ typed, print: (s) => fromShell.write(s), exit: () => fromShell.end() });
-      return { execId: `exec-${shells.length}`, socket: Duplex.from({ readable: fromShell, writable: toShell }) };
+      return {
+        execId: `exec-${shells.length}`,
+        socket: Duplex.from({ readable: fromShell, writable: toShell } as unknown as Duplex),
+      };
     },
     resizeExec: async (...args: unknown[]) => void resizes.push(args),
     exec: async () => '',

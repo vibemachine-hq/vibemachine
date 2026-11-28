@@ -14,7 +14,7 @@ const TERM = '01HXXXXXXXXXXXXXXXXXXXXXXX';
 function fakeExec() {
   const toShell = new PassThrough();
   const fromShell = new PassThrough();
-  const socket = Duplex.from({ readable: fromShell, writable: toShell });
+  const socket = Duplex.from({ readable: fromShell, writable: toShell } as unknown as Duplex);
   const typed: string[] = [];
   toShell.on('data', (c: Buffer) => typed.push(c.toString()));
   return { socket, typed, print: (s: string) => fromShell.write(s), exit: () => fromShell.end() };
