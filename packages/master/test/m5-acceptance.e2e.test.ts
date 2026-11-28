@@ -214,7 +214,7 @@ for (const real of [false, true]) {
         runIds.push(again.body.id);
         const recalled = await answered(w, again.body.id, 1, turnMs);
         record.push('(refresh)', `owner: ${RECALL}`, `controller: ${recalled}`);
-        expect(recalled).toContain(project.slug);
+        expect(recalled, `${record.join('\n')}\n--- refresh summary:\n${summary?.body ?? ''}`).toContain(project.slug);
 
         // 4. The project's own controller plans through vibem in its project.
         const said = await w.api<Run>('POST', `/projects/${project.slug}/controller`, { text: PLAN });
@@ -250,3 +250,60 @@ for (const real of [false, true]) {
     );
   });
 }
+
+// Task 524: the refresh summary of the global controller lists only its internal project's open items, so a project it
+// created survives a refresh only when the model's last answer happened to name it (real Codex run, test session 56:
+// "I can't determine the project slug from the run summary provided."). Here the controller's answer does not name the
+// project; the summary outside the quoted owner messages/answers must still carry it. Remove `.fails` with the fix.
+describe('M5 refresh keeps projects the global controller created (task 524)', () => {
+  it.fails(
+    'the refresh summary names the created project even when the last answer does not',
+    { timeout: 120_000 },
+    async () => {
+      world = await createWorld({ hostRepos: true, providers: ['codex' as const] });
+      const w = world;
+      w.byMode.controller = JSON.stringify({
+        turns: [
+          {
+            match: 'converts CSV to JSON',
+            steps: ['Proposal: a small CSV to JSON CLI with one milestone. OK to create it?'],
+          },
+          {
+            match: 'go ahead',
+            steps: [
+              { shell: 'vibem project new "csv2json" --description "CLI that converts CSV to JSON"' },
+              { shell: 'vibem task add "Parse CSV" -p csv2json --acc "quoted fields are parsed"' },
+              'Done — everything is set up as proposed.',
+            ],
+          },
+        ],
+      });
+      const profile = { provider: 'codex', model: 'mock', effort: 'low', max_run_minutes: 2 };
+      w.db.repos.config.put({
+        ...((w.db.repos.config.get()?.data ?? {}) as Record<string, unknown>),
+        modes: { dev: profile, test: profile, merge: profile },
+        controller: { provider: profile.provider, model: profile.model, effort: profile.effort },
+        resources: { mem_limit_mb: 512, cpus: 1, pids: 128 },
+      } as never);
+      const started = await w.api<Run>('POST', '/controller', { text: ASK });
+      expect(started.status, JSON.stringify(started.body)).toBeLessThan(300);
+      const id = started.body.id;
+      runIds.push(id);
+      await answered(w, id, 1, 30_000);
+      expect((await w.api('POST', '/controller', { text: OK })).status).toBeLessThan(300);
+      await answered(w, id, 2, 30_000);
+      expect((await projects(w)).map((p) => p.slug)).toContain('csv2json');
+      await expect.poll(() => (w.db.repos.runs.get(id) as Run).status, { timeout: 60_000 }).toMatch(/^(running|idle)$/);
+      expect((await w.api<Run>('POST', '/controller/refresh')).status).toBe(200);
+      await w.waitEnded(id);
+      const internal = w.db.repos.projects.list().find((p) => p.internal)!;
+      const summary = w.db.repos.memory
+        .list(internal.id, { kind: 'run_summary', tag: 'refresh', current_only: true })
+        .find((m) => m.tags.includes(`run:${id.toLowerCase()}`));
+      expect(summary).toBeDefined();
+      // Drop the quoted sections (owner's messages, the controller's answers): what is left is the platform's own state.
+      const own = summary!.body.replace(/### (Owner's last messages|Your last answers)\n(- .*\n?)*/g, '');
+      expect(own).toContain('csv2json');
+    },
+  );
+});
