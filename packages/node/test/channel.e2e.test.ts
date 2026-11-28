@@ -38,12 +38,22 @@ async function master(db: MasterDatabase, tokens: TokenService, port?: number): 
     git: new FakeGitProvider(),
   });
   let p = port ?? (await freeTestPort(lastPort >= 3119 ? 3101 : lastPort + 1));
+  // A restart must come back on the same port (the node reconnects to that URL), but while it was closed another
+  // vitest worker may have taken the port for a short-lived server (gate flake EADDRINUSE 3103, test session 46):
+  // wait for it to become free again instead of failing at once.
+  const sameUntil = Date.now() + 15_000;
   for (;;) {
     try {
       await app.listen({ port: p, host: '127.0.0.1' });
       break;
     } catch (err) {
-      if (port !== undefined || (err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || p >= 3119) throw err;
+      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw err;
+      if (port !== undefined) {
+        if (Date.now() > sameUntil) throw err;
+        await new Promise((r) => setTimeout(r, 250));
+        continue;
+      }
+      if (p >= 3119) throw err;
       p = await freeTestPort(p + 1);
     }
   }
