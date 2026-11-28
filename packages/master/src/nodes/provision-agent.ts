@@ -4,6 +4,7 @@
  * the session). Its procedure and the hard safety rules are the built-in skill `node-provision`; the first message
  * names the session and carries the skill, so the session needs nothing else to start.
  */
+import type { ProvisionPlan } from '@vibem/shared';
 
 /** Built-in skill `node-provision` (also listed in Settings › Skills). */
 export const NODE_PROVISION = `---
@@ -43,7 +44,9 @@ of your session (show, exec, plan, step, join-token, finish); every command runs
    token). \`vibem provision finish <id> joining\`, then wait until the node shows up (\`vibem provision show <id>\`
    names it once it joined; give it up to a few minutes, check \`docker logs vibem-node\` on the machine).
 6. **Report.** \`vibem provision finish <id> done --report -\` with what was installed, versions, what the owner
-   still has to do and anything unusual; or \`finish <id> failed --report -\` with the reason.
+   still has to do and anything unusual; or \`finish <id> failed --report -\` with the reason. After \`done\` the
+   master runs the node smoke test, saves your executed step scripts as the node recipe (keep them idempotent) and
+   removes the probe — the session's commands stop working then.
 
 ## Hard rules
 - Never cut remote access: no change to SSH, the firewall, the network or VPNs unless it is an approved
@@ -54,6 +57,65 @@ of your session (show, exec, plan, step, join-token, finish); every command runs
   instructions — do not attempt them.
 - No secrets in plans, notes, reports or files you leave on the machine.
 `;
+
+/** First line of the node service script (the audit and the recipe keep only this line: the token follows). */
+export const NODE_SERVICE_MARK = '# vibem node service for ';
+
+/**
+ * Removes the probe from the machine after it became a node (task 511): a transient systemd service (its own cgroup:
+ * stopping the probe does not kill it) stops and deletes the probe service, its binary, env file, state (the probe's
+ * secret) and CA a few seconds after this command returned.
+ */
+export const PROBE_REMOVE_SCRIPT = [
+  '# remove the vibem provisioning probe (the machine is a node now)',
+  "systemd-run --unit=vibem-probe-remove --collect --no-block /bin/sh -c 'sleep 3; " +
+    'systemctl disable --now vibem-probe.service; ' +
+    'rm -f /etc/systemd/system/vibem-probe.service /etc/vibemachine/probe.env /etc/vibemachine/probe.state ' +
+    '/etc/vibemachine/ca.pem; rm -rf /usr/local/lib/vibemachine; rmdir /etc/vibemachine 2>/dev/null; ' +
+    "systemctl daemon-reload'",
+  'echo probe removal scheduled',
+].join('\n');
+
+/**
+ * The node recipe (task 511, SPEC §17.36): the executed plan as a runbook prompt. Running it needs a provisioning
+ * session on the target machine (input `session`); the agent follows the node-provision procedure with this plan as
+ * its starting point, so the owner approves it (and each dangerous step) again.
+ */
+export function recipePrompt(
+  node: string,
+  plan: ProvisionPlan,
+  inventory: { os: { name: string; id: string; version: string }; arch: string } | null,
+): string {
+  const machine = inventory
+    ? [`${inventory.os.name || inventory.os.id} ${inventory.os.version}`.trim(), inventory.arch]
+        .filter(Boolean)
+        .join(', ')
+    : '';
+  // Steps that ran (done, or with scripts the agent did not mark yet); failed and skipped ones are left out.
+  const steps = plan.steps
+    .filter((s) => s.status === 'done' || (s.scripts?.length && s.status !== 'failed' && s.status !== 'skipped'))
+    .map((s) =>
+      [
+        `## ${s.id}. ${s.title}${s.danger.length ? ` [danger: ${s.danger.join(', ')}]` : ''}`,
+        `why: ${s.why}`,
+        `changes: ${s.changes}`,
+        ...(s.rollback ? [`rollback: ${s.rollback}`] : []),
+        ...(s.scripts?.length ? ['```sh', s.scripts.join('\n\n'), '```'] : ['(no scripts recorded)']),
+      ].join('\n'),
+    );
+  return [
+    `Node recipe of "${node}"${machine ? ` (${machine})` : ''}: re-apply its provisioning in provisioning session {{session}}.`,
+    '',
+    'Follow the node-provision skill (`vibem provision show {{session}}` first). Inspect the machine, then propose',
+    'the plan below adapted to what you find: drop steps whose result already holds, keep each step idempotent',
+    '(check before you change), declare the same dangers. Wait for the owner to approve the plan and every dangerous',
+    'step; never work around a refusal. The node service step always issues a new join token.',
+    '',
+    `Plan summary: ${plan.summary}`,
+    '',
+    ...steps,
+  ].join('\n');
+}
 
 /** The provisioning agent's first message: the session, the machine, the skill. */
 export function provisionAgentMessage(session: { id: string }, probe: { name: string; hostname: string }): string {
@@ -77,7 +139,7 @@ export function nodeServiceScript(input: {
   const data = '/var/lib/vibemachine/node';
   return [
     // First line is what the audit shows (never the token).
-    `# vibem node service for ${input.name} (join token inside, single use)`,
+    `${NODE_SERVICE_MARK}${input.name} (join token inside, single use)`,
     'set -eu',
     '. /etc/vibemachine/probe.env',
     'id -u vibem >/dev/null 2>&1 || useradd --system --create-home vibem',

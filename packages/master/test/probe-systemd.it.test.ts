@@ -299,7 +299,29 @@ describe.skipIf(!probeDir)('bootstrap line on a systemd machine with the real pr
       });
       const done = await as('POST', '/finish', { status: 'done', report: 'test-box joined' });
       expect(done.body).toMatchObject({ status: 'done', node_id: node.node.id });
-      await until(async () => (await probes())[0]!.sessions.every((x) => x !== sid), 10_000, 'session closed');
+      // After the join (task 511): smoke test (the stub docker runs the throwaway container), the recipe, and the
+      // probe removed — its service, binary, env file and state (the secret) gone from the machine, its record from
+      // the master.
+      await app.provisions!.settled(sid);
+      const after = mdb.repos.provisionSessions.get(sid)!;
+      expect(after.smoke?.checks.find((c) => c.name === 'container')).toMatchObject({ ok: true });
+      expect(after.probe_removed_at).toBeTruthy();
+      expect(await probes()).toEqual([]);
+      await until(
+        async () => (await inBox('systemctl is-active vibem-probe.service || true')).out.trim() !== 'active',
+        30_000,
+        'probe service stopped',
+      );
+      await until(
+        async () =>
+          (
+            await inBox('ls /etc/vibemachine /usr/local/lib/vibemachine 2>&1 | grep -c "No such" || true')
+          ).out.trim() === '2',
+        30_000,
+        'probe files removed',
+      );
+      expect((await inBox('test -e /etc/systemd/system/vibem-probe.service; echo $?')).out.trim()).toBe('1');
+      expect((await inBox('systemctl is-enabled vibem-probe.service 2>&1 || true')).out).not.toMatch(/^enabled/);
       expect((await exec('id -u')).status).toBe(409);
     },
   );

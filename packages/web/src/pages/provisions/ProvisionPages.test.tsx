@@ -70,6 +70,9 @@ const session = (over: Partial<ProvisionSessionDetail> = {}): ProvisionSessionDe
   inbox_id: null,
   report: null,
   error: null,
+  smoke: null,
+  recipe_runbook_id: null,
+  probe_removed_at: null,
   created_by: 'owner',
   created_at: NOW,
   updated_at: NOW,
@@ -198,5 +201,38 @@ describe('provisioning pages', () => {
     expect(html).toContain('gpu-box joined');
     expect(html).toContain('href="/nodes/01NODE"');
     expect(html).not.toContain('>Cancel<');
+    expect(html).not.toContain('After the join');
+  });
+
+  it('after the join: smoke checks, the node recipe and the removed probe (task 511)', () => {
+    const html = render('/nodes/provisions/01PROV', (c) =>
+      c.setQueryData(
+        PROVISION_KEYS.detail('01PROV'),
+        session({
+          status: 'done',
+          node_id: '01NODE',
+          node_name: 'gpu-box',
+          ended_at: NOW,
+          probe_connected: false,
+          smoke: {
+            status: 'failed',
+            checks: [
+              { name: 'node', ok: true, detail: 'gpu-box is ready (amd64, vibem 0.4.0)' },
+              { name: 'gpu', ok: false, detail: 'nvidia-smi failed' },
+            ],
+            started_at: NOW,
+            finished_at: NOW,
+          },
+          recipe_runbook_id: '01RUNBOOK',
+          probe_removed_at: NOW,
+        }),
+      ),
+    );
+    expect(html).toContain('After the join');
+    expect(html).toContain('smoke test failed');
+    expect(html).toContain('nvidia-smi failed');
+    expect(html).toContain('vibem runbook run 01RUNBOOK --input session=&lt;id&gt;');
+    expect(html).toContain('probe removed');
+    expect(html).not.toContain('probe offline');
   });
 });

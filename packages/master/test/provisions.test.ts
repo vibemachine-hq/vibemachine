@@ -112,11 +112,15 @@ const ok = (stdout: string): ProbeExecResult => ({
   error: null,
 });
 
-async function connectedProbe(ran: string[]): Promise<{ probe: ReturnType<typeof client>; id: string }> {
+async function connectedProbe(
+  ran: string[],
+  answer: (text: string) => ProbeExecResult = () => ok('done\n'),
+): Promise<{ probe: ReturnType<typeof client>; id: string }> {
   const created = (await api('POST', '/nodes/provision-tokens', { name: 'gpu box' })).body as { token: string };
   const probe = client(created.token, (command) => {
-    ran.push('argv' in command ? command.argv.join(' ') : command.script);
-    return Promise.resolve(ok('done\n'));
+    const text = 'argv' in command ? command.argv.join(' ') : command.script;
+    ran.push(text);
+    return Promise.resolve(answer(text));
   });
   expect(await probe.ensureRegistered()).toBe(true);
   probe.start();
@@ -373,6 +377,87 @@ describe('provisioning sessions (task 509)', () => {
     const done = (await api('POST', `${path}/finish`, { status: 'done', report: 'ok' }, agent.secret))
       .body as ProvisionSession;
     expect(done).toMatchObject({ status: 'done', node_id: joined.node.id });
+
+    // After the join (task 511): smoke test through the probe, the node recipe, the probe removed, one inbox item.
+    await app.provisions!.settled(created.id);
+    const after = (await api('GET', path)).body as ProvisionSession;
+    expect(after.smoke).toMatchObject({ status: 'passed', finished_at: expect.any(String) });
+    expect(after.smoke!.checks.map((c) => [c.name, c.ok])).toEqual([
+      ['node', true],
+      ['container', true],
+    ]);
+    expect(ran.some((c) => c.startsWith('docker run --rm --memory 64m --network none'))).toBe(true);
+    expect(ran.at(-1)).toMatch(/^# remove the vibem provisioning probe[\s\S]*systemd-run --unit=vibem-probe-remove --collect --no-block/);
+    expect(after.probe_removed_at).toEqual(expect.any(String));
+    expect(after.probe_name).toBe('gpu-box');
+    expect(await probes()).toEqual([]);
+    expect(mdb.repos.probes.get(probeId)).toBeUndefined();
+    expect(after.report).toMatch(/^ok\n\nSmoke test passed:\n- ok node: gpu-box is ready/);
+    expect(after.report).toContain('The probe was removed from the machine.');
+    // The recipe: a runbook of the global controller's project with the steps' scripts (the token redacted).
+    expect(after.recipe_runbook_id).toBeTruthy();
+    const recipe = mdb.repos.runbooks.get(after.recipe_runbook_id!)!;
+    expect(recipe).toMatchObject({ name: 'node-recipe-gpu-box', policy: 'ask' });
+    expect(recipe.inputs.map((i) => i.name)).toEqual(['session']);
+    expect(recipe.prompt).toContain('provisioning session {{session}}');
+    expect(recipe.prompt).toContain('## s1. Install Docker');
+    expect(recipe.prompt).toContain('```sh\necho ');
+    expect(recipe.prompt).not.toContain(secret!);
+    expect(JSON.stringify(mdb.repos.provisionSessions.get(created.id)!.plan)).not.toContain(secret!);
+    const notice = mdb.repos.inbox.list({ status: 'open' }).find((i) => i.type === 'node')!;
+    expect(notice).toMatchObject({ title: 'Node "gpu-box" provisioned — smoke test passed', urgency: 'low' });
+    probe.stop();
+  });
+
+  it('after the join: a failing smoke check is reported; the probe is removed anyway (task 511)', async () => {
+    const ran: string[] = [];
+    const { probe, id: probeId } = await connectedProbe(ran, (text) =>
+      text.startsWith('docker run --rm')
+        ? { ...ok(''), ok: true, exit_code: 125, stderr: 'Unable to find image vibemachine:dev' }
+        : ok('done\n'),
+    );
+    const agent = runToken();
+    const created = (await api('POST', '/provisions', { probe_id: probeId, agent: false })).body as ProvisionSession;
+    app.provisions!.attachRun(created.id, agent.id);
+    const path = `/provisions/${created.id}`;
+    await api('POST', `${path}/plan`, { summary: 'node service', steps: [PLAN.steps[0]] }, agent.secret);
+    await api('POST', `${path}/approve`, {});
+    expect(
+      (
+        await api(
+          'POST',
+          `${path}/exec`,
+          { step: 's1', command: { script: 'apt-get install -y docker.io' } },
+          agent.secret,
+        )
+      ).status,
+    ).toBe(200);
+    // A failed command is not part of the recipe.
+    const join = (await api('POST', `${path}/join-token`, {}, agent.secret)).body as { script: string };
+    const secret = /VIBEM_JOIN_TOKEN='([^']+)'/.exec(join.script)![1]!;
+    await api('POST', `${path}/exec`, { step: 's1', command: { script: join.script } }, agent.secret);
+    await api('POST', `${path}/steps/s1`, { status: 'done' }, agent.secret);
+    app.nodes!.join({ token: secret, name: 'gpu-box', hello: { proto: 7, vibem_version: '0.4.0', arch: 'amd64' } });
+    await api('POST', `${path}/finish`, { status: 'done' }, agent.secret);
+    await app.provisions!.settled(created.id);
+    const after = (await api('GET', path)).body as ProvisionSession;
+    expect(after.smoke?.status).toBe('failed');
+    expect(after.smoke!.checks.find((c) => c.name === 'container')).toMatchObject({
+      ok: false,
+      detail: 'Unable to find image vibemachine:dev',
+    });
+    expect(after.report).toMatch(/^Smoke test failed:/);
+    expect(after.probe_removed_at).toBeTruthy();
+    expect(await probes()).toEqual([]);
+    const steps = mdb.repos.provisionSessions.get(created.id)!.plan!.steps;
+    expect(steps[0]!.scripts).toEqual([
+      'apt-get install -y docker.io',
+      expect.stringMatching(/^# vibem node service for gpu-box \(join token inside, single use\) — issue a new one/),
+    ]);
+    expect(mdb.repos.inbox.list({ status: 'open' }).find((i) => i.type === 'node')).toMatchObject({
+      title: 'Node "gpu-box" provisioned — smoke test failed',
+      urgency: 'normal',
+    });
     probe.stop();
   });
 

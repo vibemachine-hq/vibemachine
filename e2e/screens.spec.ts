@@ -733,6 +733,22 @@ test('screen provisioning: machines being added and a plan waiting for approval 
   expect(w.problems).toEqual([]);
 });
 
+test('screen provisioning: after the join — smoke test, node recipe, probe removed (task 511)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const sessions = await api<{ items: { id: string; probe_name: string }[] }>(page, '/provisions');
+  const old = sessions.items.find((s) => s.probe_name === 'old-box')!;
+  await page.goto(`${base()}/nodes/provisions/${old.id}`);
+  await settle(page);
+  await expect(page.getByText('After the join')).toBeVisible();
+  await expect(page.getByText('smoke test failed')).toBeVisible();
+  await expect(page.getByText('no usable /dev/kvm')).toBeVisible();
+  await expect(page.getByText('probe removed', { exact: true })).toBeVisible();
+  await check(page, w, info, 'provision-after-join');
+  expect(w.problems).toEqual([]);
+});
+
 test('provisioning: approve the plan, then the dangerous step on its own (task 512)', async ({ page }, info) => {
   test.skip(info.project.name === 'phone', 'one approval flow is enough (the screen test covers the phone layout)');
   const w = watch(page);

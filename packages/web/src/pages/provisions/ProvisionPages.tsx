@@ -210,6 +210,7 @@ export function ProvisionDetail() {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-4">
           <PlanCard session={s} />
+          {s.smoke ? <AfterJoinCard session={s} /> : null}
           {s.report ? (
             <Card>
               <CardHeader title="Report" />
@@ -225,9 +226,43 @@ export function ProvisionDetail() {
             </Card>
           ) : null}
         </div>
-        <InventoryCard inventory={s.inventory} />
+        <InventoryCard inventory={s.inventory} removed={!!s.probe_removed_at} />
       </div>
     </div>
+  );
+}
+
+/** After a machine joined (task 511): the node smoke test, the saved node recipe and the probe's removal. */
+function AfterJoinCard({ session: s }: { session: ProvisionSessionDetail }) {
+  const smoke = s.smoke!;
+  const tone: Tone = smoke.status === 'passed' ? 'green' : smoke.status === 'failed' ? 'red' : 'blue';
+  return (
+    <Card>
+      <CardHeader title="After the join" right={<Pill tone={tone}>{`smoke test ${smoke.status}`}</Pill>} />
+      <ul className="flex flex-col gap-1.5 px-4 py-3 text-[13px]">
+        {smoke.checks.map((c) => (
+          <li key={c.name} className="flex min-w-0 items-start gap-2">
+            <span className="w-[52px] shrink-0">
+              <Pill tone={c.ok ? 'green' : 'red'}>{c.ok ? 'ok' : 'failed'}</Pill>
+            </span>
+            <span className="w-[72px] shrink-0 font-[600]">{c.name}</span>
+            <span className="min-w-0 break-words font-mono text-[12px] text-tx2">{c.detail}</span>
+          </li>
+        ))}
+        {smoke.status === 'running' ? <li className="text-tx3">Checking the new node…</li> : null}
+      </ul>
+      {s.recipe_runbook_id || s.probe_removed_at ? (
+        <div className="flex flex-col gap-1 border-t border-bd px-4 py-3 text-[12px] text-tx2">
+          {s.recipe_runbook_id ? (
+            <p className="break-words">
+              Node recipe saved — re-apply it to a similar machine from a new provisioning session:{' '}
+              <span className="font-mono">{`vibem runbook run ${s.recipe_runbook_id} --input session=<id>`}</span>
+            </p>
+          ) : null}
+          {s.probe_removed_at ? <p>The probe was removed {ago(s.probe_removed_at)}.</p> : null}
+        </div>
+      ) : null}
+    </Card>
   );
 }
 
@@ -253,7 +288,11 @@ function Header({ session: s }: { session: ProvisionSessionDetail }) {
     <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <h1 className="min-w-0 truncate text-[18px] font-[650]">Provisioning {s.probe_name}</h1>
       <Pill tone={provisionTone(s.status)}>{s.status.replace(/_/g, ' ')}</Pill>
-      <Pill tone={s.probe_connected ? 'green' : 'red'}>{s.probe_connected ? 'probe online' : 'probe offline'}</Pill>
+      {s.probe_removed_at ? (
+        <Pill tone="gray">probe removed</Pill>
+      ) : (
+        <Pill tone={s.probe_connected ? 'green' : 'red'}>{s.probe_connected ? 'probe online' : 'probe offline'}</Pill>
+      )}
       {s.node_id ? (
         <Link to={`/nodes/${s.node_id}`} className="text-[13px] text-ac">
           node {s.node_name ?? s.node_id}
@@ -581,12 +620,16 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function InventoryCard({ inventory: inv }: { inventory: ProbeInventory | null }) {
+function InventoryCard({ inventory: inv, removed }: { inventory: ProbeInventory | null; removed: boolean }) {
   return (
     <Card className="h-fit">
       <CardHeader title="Machine" right={inv ? <span>{ago(inv.collected_at)}</span> : null} />
       {!inv ? (
-        <Note>No inventory yet — the probe reports it once connected.</Note>
+        <Note>
+          {removed
+            ? 'The probe was removed with its inventory; the node page shows the machine now.'
+            : 'No inventory yet — the probe reports it once connected.'}
+        </Note>
       ) : (
         <div className="px-4 py-2">
           <Row label="Host">{inv.hostname}</Row>

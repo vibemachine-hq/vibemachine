@@ -261,6 +261,23 @@ export class ProbeService {
     }
   }
 
+  /**
+   * Forgets a probe (task 511: after its machine became a node): its sessions end, its connection closes and its record
+   * — with the hash of its secret — is deleted, so the secret on the machine no longer authenticates.
+   */
+  remove(probeId: string, actor: string): boolean {
+    const rec = this.opts.repos.probes.get(probeId);
+    if (!rec) return false;
+    for (const s of [...(this.sessions.get(probeId) ?? [])]) this.closeSession(probeId, s, actor);
+    this.sessions.delete(probeId);
+    const socket = this.sockets.get(probeId);
+    this.sockets.delete(probeId);
+    socket?.close(1000, 'probe removed');
+    this.opts.repos.probes.delete(probeId);
+    this.audit('probe.removed', rec, actor, `probe "${rec.name}" removed`, {});
+    return true;
+  }
+
   /** Asks a connected probe for a fresh inventory (it answers with an `inventory` message). */
   requestInventory(probeId: string): boolean {
     return this.send(probeId, { type: 'inventory.request' });

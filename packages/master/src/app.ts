@@ -1705,7 +1705,30 @@ export async function buildApp({
               }
             : {}),
           nodeImage: process.env.VIBEM_NODE_IMAGE?.trim() || 'vibemachine:dev',
+          // The node recipe (task 511): a runbook of the global controller's project, replaced on re-provisioning.
+          ...(runbooksRef && globalController
+            ? {
+                saveRecipe: async ({ name, prompt, actor }) => {
+                  const project = await globalController.ensure();
+                  const old = db.repos.runbooks.getByName(project.id, name);
+                  if (old) runbooksRef!.delete(old.id, actor);
+                  return runbooksRef!.create(
+                    project.id,
+                    {
+                      name,
+                      prompt,
+                      inputs: [{ name: 'session', description: 'provisioning session on the target machine' }],
+                      requires: { tools: [], devices: [] },
+                      expected_result: 'the machine is a node again, smoke test passed',
+                      policy: 'ask',
+                    },
+                    actor,
+                  ).id;
+                },
+              }
+            : {}),
           redact: (secret) => redactor.addSecret(secret),
+          redactText: (text) => redactor.redactString(text),
           log: (msg, data) => app.log.warn(data ?? {}, msg),
         });
         // Probe sessions live in memory: the active provisioning sessions get theirs back.

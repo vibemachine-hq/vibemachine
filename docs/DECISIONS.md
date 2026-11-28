@@ -1108,3 +1108,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   reaches the machine (the audit line and transcripts stay redacted).
 - 2026-11-28 (task 513, owner answer): owner workspace terminals get full egress by default (`terminal.network: full`,
   owner-only); `project` restores task 491's behaviour. Run terminals and session shells follow the project policy.
+- 2026-11-28 (task 511): **the node smoke test after provisioning is master-run checks, not a mock-provider run.**
+  Production images have no mock provider (the fakes live in tests), and a real provider call would spend the owner's
+  limits. When a session ends `done` with a joined node the master checks the node is `ready` with the machine's
+  architecture, runs a throwaway container (`--network none`, 64 MB) on the machine's Docker through the probe, and
+  checks GPU (`nvidia-smi -L` / `/dev/dri`) and `/dev/kvm` when the inventory reported them. The executed step scripts
+  (successful ones, secrets redacted, the node-service script only as its first line) become the node recipe — a
+  runbook `node-recipe-<node>` of the global controller's project with input `session`, policy `ask`, replaced on
+  re-provisioning; re-applying it is a new provisioning session (same approvals). The probe is then removed from the
+  machine (a transient systemd service stops and deletes it) and from the master (its secret's hash deleted), also when
+  the smoke test failed — the machine is a node now. The periodic "re-check & update" of a node is a follow-up task.

@@ -28,8 +28,9 @@ const MUTATING: RegExp[] = [
   /\bnpm\s+(i|install|uninstall|rm)\s+(-\S+\s+)*-g\b|\bnpm\s+-g\s+(i|install)\b/,
   /\bnix-env\s+-[iue]\b|\bnix\s+profile\s+(install|remove|upgrade)\b/,
   // Anything piped into a shell or evaluated (curl … | sh, base64 -d | bash, eval "$(…)"): its text is not inspectable.
+  // Sourcing a file (`. /etc/os-release`) is not: it runs what is already on the machine.
   /\|\s*(sudo\s+(-\S+\s+)*)?(ba|z|da|k|a)?sh\b(?!\S)/,
-  /(^|[;&|\s(`])(eval|source)\s|(^|[;&|(`])\s*\.\s+\S/m,
+  /(^|[;&|\s(`])eval\s/m,
   // Services, power, users.
   /\bsystemctl\s+(--\S+\s+)*(enable|disable|start|stop|restart|reload|try-restart|mask|unmask|daemon-reload|set-default|isolate|kill|edit|link|preset|reboot|poweroff|halt|suspend|hibernate)\b/,
   /\bservice\s+\S+\s+(start|stop|restart|reload)\b/,

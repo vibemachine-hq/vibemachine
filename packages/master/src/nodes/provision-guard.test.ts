@@ -158,6 +158,7 @@ describe('task 515: changes hidden in subshells, in-place editors and inline int
     "perl -ne 'print if /Port/' /etc/ssh/sshd_config",
     'python3 -c "print(open(\'/etc/fstab\').read())"',
     'crontab -l',
+    '. /etc/os-release && echo $ID $VERSION_ID; id -u',
     "sh -c 'uname -a >/dev/null 2>&1; echo ok'",
   ])('still inspection: %s', (cmd) => {
     expect(mutatesMachine(sh(cmd))).toBe(false);

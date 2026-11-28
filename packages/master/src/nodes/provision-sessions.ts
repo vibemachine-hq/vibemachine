@@ -26,6 +26,8 @@ import {
   type ProvisionPlanPropose,
   type ProvisionSession,
   type ProvisionSessionDetail,
+  type ProvisionSmoke,
+  type ProvisionSmokeCheck,
   type ProvisionStatus,
   type ProvisionStep,
   type ProvisionStepUpdate,
@@ -36,13 +38,13 @@ import type { ProvisionSessionRecord } from '../db/repositories/system.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { InboxService } from '../inbox/service.js';
-import { nodeServiceScript } from './provision-agent.js';
-import { commandDangers, mutatesMachine } from './provision-guard.js';
+import { nodeServiceScript, NODE_SERVICE_MARK, PROBE_REMOVE_SCRIPT, recipePrompt } from './provision-agent.js';
+import { commandDangers, commandText, mutatesMachine } from './provision-guard.js';
 import type { ProbeService } from './probes.js';
 
 export interface ProvisionSessionServiceOptions {
   repos: Pick<Repositories, 'provisionSessions' | 'probes' | 'nodes' | 'inbox'>;
-  probes: Pick<ProbeService, 'openSession' | 'closeSession' | 'exec' | 'get'>;
+  probes: Pick<ProbeService, 'openSession' | 'closeSession' | 'exec' | 'get' | 'remove'>;
   events?: EventBus;
   now?: () => number;
   /** Owner approval items for proposed plans (task 510). */
@@ -58,8 +60,15 @@ export interface ProvisionSessionServiceOptions {
   };
   /** Image of the node service started on provisioned machines (task 510). */
   nodeImage?: string;
+  /**
+   * Saves (or replaces) the node recipe — a runbook of the global controller's internal project — and returns its id
+   * (task 511).
+   */
+  saveRecipe?: (input: { name: string; prompt: string; actor: string }) => Promise<string>;
   /** Secrets kept out of transcripts and logs. */
   redact?: (secret: string) => void;
+  /** Known secrets replaced in text the master keeps (recipe scripts, task 511). */
+  redactText?: (text: string) => string;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
 
@@ -73,10 +82,24 @@ export function nodeNameOf(name: string): string {
   return slug || 'node';
 }
 
+/** Scripts kept per step for the node recipe, and the size of each (task 511). */
+const MAX_STEP_SCRIPTS = 40;
+const MAX_SCRIPT_CHARS = 16_000;
+
+/** A script as the recipe keeps it: the node service script only as its first line (it carries the join token). */
+export function recipeScript(script: string): string {
+  if (script.startsWith(NODE_SERVICE_MARK)) {
+    return `${script.split('\n')[0]} — issue a new one with \`vibem provision join-token <id>\` and run its script`;
+  }
+  return script.length > MAX_SCRIPT_CHARS ? `${script.slice(0, MAX_SCRIPT_CHARS)}\n# … (cut)` : script;
+}
+
 const ended = (s: { status: string }) => PROVISION_ENDED.includes(s.status as ProvisionStatus);
 
 export class ProvisionSessionService {
   private readonly now: () => number;
+  /** The after-join work (smoke test, recipe, probe removal) of sessions that ended `done` (task 511). */
+  private readonly followUps = new Map<string, Promise<void>>();
 
   constructor(private readonly opts: ProvisionSessionServiceOptions) {
     this.now = opts.now ?? Date.now;
@@ -99,7 +122,7 @@ export class ProvisionSessionService {
     return {
       id: r.id,
       probe_id: r.probe_id,
-      probe_name: probe?.name ?? '(removed probe)',
+      probe_name: probe?.name ?? r.node_name ?? '(removed probe)',
       probe_connected: probe?.status === 'connected',
       status: r.status as ProvisionStatus,
       run_id: r.run_id,
@@ -110,6 +133,9 @@ export class ProvisionSessionService {
       inbox_id: r.inbox_id,
       report: r.report,
       error: r.error,
+      smoke: r.smoke,
+      recipe_runbook_id: r.recipe_runbook_id,
+      probe_removed_at: r.probe_removed_at,
       created_by: r.created_by,
       created_at: r.created_at,
       updated_at: r.updated_at,
@@ -150,6 +176,16 @@ export class ProvisionSessionService {
   /** Re-opens the probe sessions of the sessions still active (probe sessions live in memory; master restart). */
   restore(): void {
     for (const r of this.opts.repos.provisionSessions.list()) {
+      if (r.smoke?.status === 'running') {
+        this.update(r, {
+          smoke: {
+            ...r.smoke,
+            status: 'failed',
+            checks: [...r.smoke.checks, { name: 'smoke', ok: false, detail: 'interrupted by a master restart' }],
+            finished_at: this.iso(),
+          },
+        });
+      }
       if (ended(r)) continue;
       try {
         this.opts.probes.openSession(r.probe_id, r.id, 'system');
@@ -516,10 +552,22 @@ export class ProvisionSessionService {
         })),
       });
     }
-    return this.opts.probes.exec(r.probe_id, r.id, command, {
+    const result = await this.opts.probes.exec(r.probe_id, r.id, command, {
       timeout_s: body.timeout_s ?? 300,
       actor: body.step ? `${actor} [${r.id}/${body.step}]` : actor,
     });
+    // What a step ran successfully becomes the node recipe (task 511).
+    const fresh = body.step ? this.opts.repos.provisionSessions.get(r.id) : undefined;
+    if (fresh?.plan && result.ok && result.exit_code === 0) {
+      const script = recipeScript(this.opts.redactText?.(commandText(command)) ?? commandText(command));
+      this.update(fresh, {
+        plan: this.withStep(fresh.plan, body.step!, (s) => ({
+          ...s,
+          scripts: [...(s.scripts ?? []), script].slice(-MAX_STEP_SCRIPTS),
+        })),
+      });
+    }
+    return result;
   }
 
   /** The agent marks the machine joining, or ends the session (done/failed) with its report. */
@@ -537,7 +585,9 @@ export class ProvisionSessionService {
     });
     if (final) {
       this.closeItem(r, actor);
-      this.opts.probes.closeSession(r.probe_id, r.id, actor);
+      // A machine that joined gets its smoke test, recipe and probe removal first (task 511); they close the session.
+      if (body.status === 'done' && next.node_id) this.startFollowUp(next.id, actor);
+      else this.opts.probes.closeSession(r.probe_id, r.id, actor);
     }
     this.publish(
       body.status === 'joining' ? 'joining' : 'finished',
@@ -548,6 +598,152 @@ export class ProvisionSessionService {
         : `provisioning of "${this.shown(next).probe_name}" ${body.status}`,
     );
     return this.shown(next);
+  }
+
+  /** Resolves when the session's after-join work has ended (tests, shutdown). */
+  settled(id: string): Promise<void> {
+    return this.followUps.get(id) ?? Promise.resolve();
+  }
+
+  private startFollowUp(id: string, actor: string): void {
+    const work = this.afterJoin(id, actor)
+      .catch((err: unknown) =>
+        this.opts.log?.('provisioning follow-up failed', {
+          provision_id: id,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      )
+      .finally(() => this.followUps.delete(id));
+    this.followUps.set(id, work);
+  }
+
+  /** A probe command of the master itself (smoke test, probe removal): never throws, a failure is a result. */
+  private async run(
+    r: ProvisionSessionRecord,
+    script: string,
+    timeout_s: number,
+  ): Promise<{ ok: boolean; out: string }> {
+    try {
+      const res = await this.opts.probes.exec(r.probe_id, r.id, { script }, { timeout_s, actor: 'system' });
+      const out = (res.error ?? `${res.stdout}${res.stderr}`).trim().slice(-300);
+      return { ok: res.ok && res.exit_code === 0, out };
+    } catch (err) {
+      return { ok: false, out: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * The node smoke test (task 511): the node is connected with the machine's architecture, a throwaway container runs
+   * on the machine's Docker, and GPU/KVM work when the inventory reported them.
+   */
+  private async smokeChecks(r: ProvisionSessionRecord, probe: Probe | undefined): Promise<ProvisionSmokeCheck[]> {
+    const checks: ProvisionSmokeCheck[] = [];
+    const node = r.node_id ? this.opts.repos.nodes.get(r.node_id) : undefined;
+    checks.push(
+      !node
+        ? { name: 'node', ok: false, detail: 'the node is not registered' }
+        : node.status !== 'ready'
+          ? { name: 'node', ok: false, detail: `the node is ${node.status}` }
+          : probe && node.arch !== probe.arch
+            ? { name: 'node', ok: false, detail: `the node reports ${node.arch}, the machine is ${probe.arch}` }
+            : { name: 'node', ok: true, detail: `${node.name} is ready (${node.arch}, vibem ${node.vibem_version})` },
+    );
+    const image = this.opts.nodeImage ?? 'vibemachine:dev';
+    const q = `'${image.replace(/'/g, `'\\''`)}'`;
+    const container = await this.run(
+      r,
+      `docker run --rm --memory 64m --network none --entrypoint true ${q} && echo container ok`,
+      180,
+    );
+    checks.push({ name: 'container', ok: container.ok, detail: container.out || (container.ok ? 'ok' : 'failed') });
+    const inv = probe?.inventory;
+    if (inv?.gpus.some((g) => /nvidia/i.test(g.vendor))) {
+      const gpu = await this.run(r, 'nvidia-smi -L', 60);
+      checks.push({ name: 'gpu', ok: gpu.ok, detail: gpu.out || 'nvidia-smi failed' });
+    } else if (inv?.gpus.length) {
+      const gpu = await this.run(r, 'ls /dev/dri', 30);
+      checks.push({ name: 'gpu', ok: gpu.ok, detail: gpu.ok ? `/dev/dri: ${gpu.out}` : 'no /dev/dri' });
+    }
+    if (inv?.kvm) {
+      const kvm = await this.run(r, 'test -c /dev/kvm && test -r /dev/kvm && echo /dev/kvm ok', 30);
+      checks.push({ name: 'kvm', ok: kvm.ok, detail: kvm.ok ? '/dev/kvm is usable' : 'no usable /dev/kvm' });
+    }
+    return checks;
+  }
+
+  /**
+   * After a machine joined (task 511): smoke test, the executed plan saved as the node recipe, the probe removed from
+   * the machine and the master (its one-time credentials deleted), then one inbox item with the result.
+   */
+  private async afterJoin(id: string, actor: string): Promise<void> {
+    let r = this.opts.repos.provisionSessions.get(id)!;
+    const probe = this.probe(r.probe_id);
+    const name = r.node_name ?? probe?.name ?? 'node';
+    r = this.update(r, { smoke: { status: 'running', checks: [], started_at: this.iso(), finished_at: null } });
+    let smoke: ProvisionSmoke = r.smoke!;
+    let recipeId: string | null = null;
+    let removal: string | undefined;
+    try {
+      const checks = await this.smokeChecks(r, probe);
+      smoke = { ...smoke, checks, status: checks.every((c) => c.ok) ? 'passed' : 'failed', finished_at: this.iso() };
+      r = this.update(this.opts.repos.provisionSessions.get(id)!, { smoke });
+      this.publish('smoke', r, 'system', `smoke test of node "${name}": ${smoke.status}`, { smoke: smoke.status });
+
+      if (this.opts.saveRecipe && r.plan) {
+        try {
+          recipeId = await this.opts.saveRecipe({
+            name: `node-recipe-${nodeNameOf(name)}`,
+            prompt: recipePrompt(name, r.plan, probe?.inventory ?? null),
+            actor,
+          });
+          r = this.update(r, { recipe_runbook_id: recipeId });
+        } catch (err) {
+          this.opts.log?.('node recipe not saved', {
+            provision_id: id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+
+      // The probe leaves the machine (a transient unit stops and deletes it after this command returns).
+      const removed = await this.run(r, PROBE_REMOVE_SCRIPT, 60);
+      removal = removed.ok
+        ? 'The probe was removed from the machine.'
+        : `Removing the probe on the machine failed (${removed.out || 'no answer'}); remove it by hand: ` +
+          '`systemctl disable --now vibem-probe; rm -rf /etc/vibemachine /usr/local/lib/vibemachine ' +
+          '/etc/systemd/system/vibem-probe.service`.';
+    } finally {
+      this.opts.probes.closeSession(r.probe_id, r.id, actor);
+      this.opts.probes.remove(r.probe_id, actor);
+      r = this.update(this.opts.repos.provisionSessions.get(id)!, { probe_removed_at: this.iso() });
+    }
+    const lines = smoke.checks.map((c) => `- ${c.ok ? 'ok' : 'FAILED'} ${c.name}: ${c.detail}`);
+    const summary = [
+      `Smoke test ${smoke.status}:`,
+      ...lines,
+      recipeId
+        ? `Node recipe saved as runbook node-recipe-${nodeNameOf(name)} (re-apply it to a similar machine from a new provisioning session).`
+        : '',
+      removal,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    r = this.update(r, { report: r.report ? `${r.report}\n\n${summary}` : summary });
+    const title = `Node "${name}" provisioned — smoke test ${smoke.status}`;
+    const item = this.opts.repos.inbox.create({
+      project_id: null,
+      type: 'node',
+      title,
+      context: `${summary}\n\nSession: /nodes/provisions/${r.id}`,
+      urgency: smoke.status === 'passed' ? 'low' : 'normal',
+      created_by: 'system',
+    });
+    this.opts.events?.publish({
+      type: 'inbox.created',
+      actor: 'system',
+      summary: title,
+      data: item as unknown as Record<string, unknown>,
+    } as Parameters<EventBus['publish']>[0]);
   }
 
   /** The owner cancels; the probe stops accepting the session's commands. */

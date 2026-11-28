@@ -69,9 +69,37 @@ export const ProvisionStep = named(
     note: z.string().nullable(),
     /** Number of commands run for the step. */
     commands: z.int().min(0),
+    /**
+     * The scripts the step ran successfully, in order (task 511: the node recipe re-applies them); the node service
+     * script is kept as its first line only (it carries the single-use join token).
+     */
+    scripts: z.array(z.string()).optional(),
   }),
 );
 export type ProvisionStep = z.infer<typeof ProvisionStep>;
+
+/** One check of the node smoke test after a provisioned machine joined (task 511). */
+export const ProvisionSmokeCheck = z.object({
+  name: z.string(),
+  ok: z.boolean(),
+  detail: z.string(),
+});
+export type ProvisionSmokeCheck = z.infer<typeof ProvisionSmokeCheck>;
+
+/**
+ * The smoke test the master runs when a session ends `done` with a joined node (task 511): the node is connected, a
+ * throwaway container runs on its Docker, GPU and KVM work when the inventory has them.
+ */
+export const ProvisionSmoke = named(
+  'ProvisionSmoke',
+  z.object({
+    status: z.enum(['running', 'passed', 'failed']),
+    checks: z.array(ProvisionSmokeCheck),
+    started_at: Timestamp,
+    finished_at: Timestamp.nullable(),
+  }),
+);
+export type ProvisionSmoke = z.infer<typeof ProvisionSmoke>;
 
 export const ProvisionPlan = named(
   'ProvisionPlan',
@@ -107,6 +135,12 @@ export const ProvisionSession = named(
     inbox_id: Ulid.nullable(),
     report: z.string().nullable(),
     error: z.string().nullable(),
+    /** The node smoke test after the join (task 511); null before it ran. */
+    smoke: ProvisionSmoke.nullable(),
+    /** The node recipe saved from the executed plan: a runbook of the global controller's project (task 511). */
+    recipe_runbook_id: Ulid.nullable(),
+    /** When the probe was removed from the machine and the master (its one-time credentials deleted; task 511). */
+    probe_removed_at: Timestamp.nullable(),
     created_by: z.string(),
     created_at: Timestamp,
     updated_at: Timestamp,

@@ -195,6 +195,51 @@ for (const [name, hostname, gpu] of [
   });
 }
 
+// A finished provisioning (task 511): the machine joined, the smoke test ran, the probe is gone (no probe row).
+{
+  const done = r.provisionSessions.create({ probe_id: '01SEEDREMOVEDPROBE0000000', created_by: 'owner' });
+  const ranStep = (id, title, why, changes, scripts) => ({
+    ...planStep(id, title, why, changes),
+    status: 'done',
+    started_at: iso(50),
+    finished_at: iso(45),
+    commands: scripts.length,
+    scripts,
+  });
+  r.provisionSessions.update(done.id, {
+    status: 'done',
+    node_name: 'old-box',
+    plan: {
+      summary: 'Docker and the node service on old-box.',
+      steps: [
+        ranStep('s1', 'Install Docker', 'Runs need a container runtime.', 'docker.io package', [
+          'apt-get install -y docker.io',
+        ]),
+        ranStep('s2', 'Node service', 'Joins the master.', 'vibem-node container', [
+          '# vibem node service for old-box',
+        ]),
+      ],
+      proposed_at: iso(60),
+      approved_at: iso(55),
+      approved_by: 'owner',
+    },
+    report: 'old-box joined; Docker 24.0.5 from Debian.',
+    smoke: {
+      status: 'failed',
+      checks: [
+        { name: 'node', ok: true, detail: 'old-box is ready (amd64, vibem 0.4.0)' },
+        { name: 'container', ok: true, detail: 'container ok' },
+        { name: 'kvm', ok: false, detail: 'no usable /dev/kvm' },
+      ],
+      started_at: iso(44),
+      finished_at: iso(43),
+    },
+    recipe_runbook_id: '01SEEDRECIPERUNBOOK000000',
+    probe_removed_at: iso(43),
+    ended_at: iso(44),
+  });
+}
+
 const claude = r.accounts.create({ provider: 'claude', name: 'claude-max', kind: 'subscription', priority: 0 });
 const codex = r.accounts.create({
   provider: 'codex',

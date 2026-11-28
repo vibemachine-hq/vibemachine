@@ -59,6 +59,7 @@ import type {
   ProjectStatus,
   ProbeInventory,
   ProvisionPlan,
+  ProvisionSmoke,
   PromptScope,
   Provider,
   RepoMirror,
@@ -604,6 +605,10 @@ export const provisionSessions = sqliteTable('provision_sessions', {
   /** The node join token issued to the session and the name the node joins with (task 510). */
   join_token_id: text('join_token_id'),
   node_name: text('node_name'),
+  /** After the join (task 511): the smoke test, the node recipe runbook and when the probe was removed. */
+  smoke: json<ProvisionSmoke>('smoke'),
+  recipe_runbook_id: text('recipe_runbook_id'),
+  probe_removed_at: text('probe_removed_at'),
   created_by: text('created_by').notNull(),
   created_at: text('created_at').notNull(),
   updated_at: text('updated_at').notNull(),

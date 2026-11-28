@@ -2025,6 +2025,12 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   everything is audited; one-time credentials are deleted after provisioning.
 - **Node recipe**: the executed plan is saved as a runbook (§17.34) — re-apply to a similar machine, or periodic
   "re-check & update" of the node (drivers, runtime, OS updates) with ask-first.
+  *After the join (task 511):* when the agent finishes `done` and the node joined, the master runs the node smoke test
+  (node `ready` with the machine's arch; a throwaway container on the machine's Docker via the probe; GPU and KVM when
+  the inventory has them — no provider call), saves the steps' successful scripts as the runbook `node-recipe-<node>`
+  of the global controller's project (input `session`: re-applying is a new provisioning session with the same
+  approvals; the node-service script is kept as its first line), removes the probe from the machine and the master
+  (its credentials gone) and opens one `node` inbox item with the result; the session shows it under "After the join".
 - Owner-only steps stay owner steps (BIOS virtualisation, Secure Boot keys) — the session tells the owner exactly what to do.
 
 ### 17.37 Self-test and agent-assisted diagnostics (owner 2026-11-27)
