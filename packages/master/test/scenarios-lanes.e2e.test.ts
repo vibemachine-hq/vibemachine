@@ -70,7 +70,7 @@ async function twoLanes(warm: boolean): Promise<void> {
   const cluster = await w.api('PATCH', '/config', { cluster: { max_parallel_runs: 3 } });
   expect(cluster.status, JSON.stringify(cluster.body)).toBe(200);
   if (warm) {
-    // One run first, so the node's mirror of the repo exists before the lanes start (see task 477).
+    // One run first, so the node's mirror of the repo exists before the lanes start (task 477: fetches, not clones).
     const warmup = await w.addTask('Warm-up');
     w.director = (_s, mode) => (mode === 'dev' ? devScenario({ 'src/warm/feature.txt': 'warm' }) : undefined);
     const [first] = await w.tick();
@@ -105,32 +105,17 @@ async function twoLanes(warm: boolean): Promise<void> {
     pass,
   ).toEqual(['dev', 'dev', 'dev']);
   expect(runs.map((r) => r.lane_id ?? 'main').sort(), pass).toEqual([laneA.id, laneB.id, 'main'].sort());
-  if (!warm)
-    expect(
-      runs.map((r) => r.status),
-      pass,
-    ).toEqual(['succeeded', 'succeeded', 'succeeded']);
-  // Task 477: runs that lost the mirror race fail before their session; the next pass retries their stream.
-  const ok = runs.filter((r) => r.status === 'succeeded');
-  for (const r of runs.filter((x) => x.status !== 'succeeded')) {
-    expect(r.reason, pass).toMatch(/cannot lock ref|already exists/);
-  }
-  // (A retry pass may be a test session first: the tasks of the succeeded runs are in review.)
-  const verified: Run[] = [];
-  for (let i = 0; i < 6 && ok.length < 3; i++) {
-    const retry = await w.tick();
-    if (retry.some((r) => r.mode === 'test')) expect(retry).toHaveLength(1);
-    ok.push(...retry.filter((r) => r.mode === 'dev' && r.status === 'succeeded'));
-    verified.push(...retry.filter((r) => r.mode === 'test'));
-  }
-  expect(ok.map((r) => r.lane_id ?? 'main').sort(), pass).toEqual([laneA.id, laneB.id, 'main'].sort());
+  // Task 477: parallel runs share the node's repo mirror; none of them loses a clone/fetch race.
+  expect(
+    runs.map((r) => r.status),
+    pass,
+  ).toEqual(['succeeded', 'succeeded', 'succeeded']);
+  const ok = runs;
   const byLane = new Map(ok.map((r) => [r.lane_id ?? 'main', r]));
   expect(started.map((s) => s.lane)).toEqual(expect.arrayContaining(['A', 'B', 'main']));
 
-  // Every run took the task of its own set (done already when a retry pass verified it).
-  expect(['review', 'done']).toContain(w.task(a.key).status);
-  expect(['review', 'done']).toContain(w.task(b.key).status);
-  expect(['review', 'done']).toContain(w.task(m.key).status);
+  // Every run took the task of its own set.
+  expect([a, b, m].map((t) => w.task(t.key).status)).toEqual(['review', 'review', 'review']);
   await expect.poll(() => w.provider.merges.length, { timeout: 15_000 }).toBe(merged + 3);
   expect(w.show('main', 'src/a/feature.txt')).toBe(`lane A ${a.key}`);
   expect(w.show('main', 'src/b/feature.txt')).toBe(`lane B ${b.key}`);
@@ -169,7 +154,7 @@ async function twoLanes(warm: boolean): Promise<void> {
     ).toEqual(['test']);
     tests.push(...pass);
   }
-  expect([...verified, ...tests].every((t) => t.status === 'succeeded')).toBe(true);
+  expect(tests.every((t) => t.status === 'succeeded')).toBe(true);
   expect([a, b, m].map((t) => w.task(t.key).status)).toEqual(['done', 'done', 'done']);
 
   // Both lanes closed on their own when their task sets were done.
@@ -223,12 +208,12 @@ async function conflictInLane(): Promise<{ w: World; laneId: string; mergeKey: s
 }
 
 describe('parallel lanes on the platform (tasks 474–476)', () => {
-  // Task 477: the first two runs of a project on a node both clone the repo mirror → one fails. Remove .fails once fixed.
-  it.fails(
+  // Task 477: the first runs of a project on a node all need the repo mirror at once.
+  it(
     'two lanes + main stream on a fresh node (no mirror yet): all three parallel runs succeed (task 477)',
     { timeout: 180_000 },
     async () => {
-      // The race is timing-dependent: two fresh nodes make an accidental pass (and a flaky .fails) very unlikely.
+      // The race was timing-dependent: two fresh nodes.
       for (let i = 0; i < 2; i++) {
         await twoLanes(false);
         await world?.close();

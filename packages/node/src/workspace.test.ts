@@ -282,6 +282,57 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     await expect(stat(join(rebuilt.dir, 'wip.txt'))).rejects.toThrow();
   });
 
+  it('parallel sessions of one project share the mirror safely: fresh and warm, prepare/push/release (task 477)', async () => {
+    const ws = remote('ws', { 'a.md': 'a\n' });
+    const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws })];
+    const ids = ['L1', 'L2', 'L3', 'L4'];
+    // Fresh node: every session clones/fetches the same mirror at once.
+    const fresh = await Promise.all(
+      ids.map((id) => wm.prepare({ projectSlug: 'p', sessionId: id, branch: `vibem/run-${id}`, repos })),
+    );
+    const mirrors = join(tmp, 'nodes', 'p', 'mirrors');
+    expect(await readdir(mirrors)).toEqual(['workspace.git']);
+    for (const s of fresh) expect(await readFile(join(s.dir, 'a.md'), 'utf8')).toBe('a\n');
+    // Session ends at once: import + push + commits + changed paths + release with branch delete.
+    await Promise.all(
+      fresh.map(async (s, i) => {
+        const id = ids[i]!;
+        await writeFile(join(s.dir, `${id}.md`), `${id}\n`);
+        git(s.dir, 'add', '-A');
+        git(s.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '-qm', id);
+        await wm.push('p', id, repos[0]!, `vibem/run-${id}`);
+        expect(await wm.commits('p', id, repos[0]!, `vibem/run-${id}`, s.repos[0]!.base)).toHaveLength(1);
+        expect(await wm.changedPaths('p', id, repos[0]!, `vibem/run-${id}`, s.repos[0]!.base)).toEqual([`${id}.md`]);
+        await wm.release('p', id, repos, { branch: `vibem/run-${id}` });
+      }),
+    );
+    for (const id of ids) expect(git(ws, 'rev-parse', '--verify', `vibem/run-${id}`)).toMatch(/^[0-9a-f]{40}$/);
+    // Warm mirror while main moves: several rounds of concurrent fetches updating refs/remotes/origin/main.
+    const seed = join(remotes, 'ws-seed');
+    for (let round = 0; round < 3; round++) {
+      await writeFile(join(seed, 'a.md'), `v${round}\n`);
+      git(seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', `v${round}`);
+      git(seed, 'push', '--quiet', ws, 'main');
+      const warm = await Promise.all(
+        ids.map((id) =>
+          wm.prepare({ projectSlug: 'p', sessionId: `${id}-${round}`, branch: `w/${id}-${round}`, repos }),
+        ),
+      );
+      for (const s of warm) expect(await readFile(join(s.dir, 'a.md'), 'utf8')).toBe(`v${round}\n`);
+    }
+    expect(await readdir(mirrors)).toEqual(['workspace.git']);
+  });
+
+  it('a failed first clone leaves no mirror behind; the next prepare clones again (task 477)', async () => {
+    const missing = join(remotes, 'later.git');
+    const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: missing })];
+    await expect(wm.prepare({ projectSlug: 'p', sessionId: 'F1', branch: 'vibem/run-F1', repos })).rejects.toThrow();
+    expect(await readdir(join(tmp, 'nodes', 'p', 'mirrors'))).toEqual([]);
+    remote('later', { 'b.md': 'b\n' });
+    const ok = await wm.prepare({ projectSlug: 'p', sessionId: 'F2', branch: 'vibem/run-F2', repos });
+    expect(await readFile(join(ok.dir, 'b.md'), 'utf8')).toBe('b\n');
+  });
+
   it('attached upstream repos (workshops, task 442): the next chat session starts at the upstream head', async () => {
     const ws = remote('ws442', { 'notes.md': 'tv\n' });
     const tool = remote('debloat', { 'list.txt': 'com.tcl.ads\n' });
