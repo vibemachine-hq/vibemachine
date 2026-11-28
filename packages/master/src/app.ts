@@ -1653,6 +1653,7 @@ export async function buildApp({
                 runDispatcher ? runDispatcher.terminalGitEnv(projectId, slug, repos, tokenName) : Promise.resolve(null),
               revoke: (slug, tokenName) => runDispatcher?.revokeTerminalGit(slug, tokenName) ?? Promise.resolve(),
             },
+            merge: (t) => runDispatcher?.mergeTerminal(t),
             log: (msg, data) => app.log.warn(data ?? {}, msg),
           })),
         );

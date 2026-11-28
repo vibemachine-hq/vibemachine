@@ -25,7 +25,7 @@ import {
   type ScriptRunResult,
 } from '@vibem/shared';
 import { mkdir, stat } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import type { BrowserAttachment } from './browsers.js';
 import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
 import type { RunControl } from './docker/run-control.js';
@@ -489,6 +489,11 @@ export class RunExecutor {
           (closed ??= (async () => {
             const end: WorkspaceShellEnd = { pushed: [], errors: [] };
             const { commits, push } = this.opts.workspace;
+            // What the owner left uncommitted becomes a WIP commit first (decision 66, task 495), inside the
+            // container: the worktree is the shell's, its hooks and git config must never run on the node.
+            await this.commitLeftovers(spec, prepared, handle!).catch((err: Error) =>
+              end.errors.push(`auto-commit: ${err.message}`.slice(0, 2000)),
+            );
             for (const p of prepared.repos) {
               const repo = spec.repos.find((r) => r.name === p.name);
               if (!repo || !p.branch || p.readonly || repo.role === 'reference' || !commits || !push) continue;
@@ -539,6 +544,42 @@ export class RunExecutor {
       provider: network?.provider ?? 'claude',
       masterUrl: this.opts.masterUrl,
     });
+  }
+
+  /**
+   * Commits what a workspace terminal left uncommitted (task 495): `WIP from terminal <id> <n>` in every writable repo
+   * of the checkout, run in the terminal's container with hooks off (the workshop auto-commit script, task 439); the
+   * workspace repo excludes the nested repos. Errors are collected, the push still runs.
+   */
+  private async commitLeftovers(spec: WorkspaceShellSpec, ws: PreparedWorkspace, handle: RuntimeHandle): Promise<void> {
+    if (!handle.exec) return;
+    const errors: string[] = [];
+    const short = spec.id.slice(-8).toLowerCase();
+    for (const p of ws.repos) {
+      if (p.readonly || !p.branch) continue;
+      const excludes =
+        p.role === 'workspace' ? ws.repos.filter((r) => r !== p).map((r) => `:(exclude)${relative(p.dir, r.dir)}`) : [];
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        const out = await Promise.race([
+          handle.exec(autoCommitArgv(p.dir, `WIP from terminal ${short}`, 1, excludes)),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('timed out after 60 s')), AUTOCOMMIT_TIMEOUT_MS);
+            timer.unref?.();
+          }),
+        ]);
+        const marker = /^VIBEM_AUTOCOMMIT (\S+)(.*)$/m.exec(out);
+        if (!marker) throw new Error(out.trim().slice(-500) || 'no output');
+        if (marker[1] === 'error') throw new Error((marker[2] ?? '').trim().slice(0, 500));
+        if (marker[1] !== 'none')
+          this.opts.log?.(`terminal ${spec.id}: committed leftovers in ${p.name} as ${marker[1]}`);
+      } catch (err) {
+        errors.push(`${p.name}: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+    if (errors.length) throw new Error(errors.join('; '));
   }
 
   /**

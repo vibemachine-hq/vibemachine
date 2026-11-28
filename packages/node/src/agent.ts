@@ -131,7 +131,8 @@ export interface NodeAgentOptions {
     list(): NodeBrowserSession[];
   };
   /** `terminal.*` (protocol 21, task 480): PTY sessions in containers; without it `unsupported`. */
-  terminals?: Pick<TerminalManager, 'open' | 'close' | 'list' | 'attach'>;
+  terminals?: Pick<TerminalManager, 'open' | 'close' | 'list' | 'attach'> &
+    Partial<Pick<TerminalManager, 'drainEnded'>>;
   /** `run.monitor` (protocol 6, task 183): a snapshot of what a run is doing; without it `unsupported`. */
   runMonitor?: (runId: string) => Promise<RunMonitorSnapshot>;
   /** `mcp.check` (protocol 6, task 137): starts an MCP server and lists its tools; without it `unsupported`. */
@@ -412,7 +413,7 @@ export class NodeAgent {
           ? () => t.open(msg.terminal)
           : msg.type === 'terminal.close'
             ? () => t.close(msg.id)
-            : () => Promise.resolve({ terminals: t.list() }));
+            : () => Promise.resolve({ terminals: t.list(), ended: t.drainEnded?.() ?? [] }));
       void this.command(ws, msg.request_id, run, 'this node has no terminals');
       return;
     }

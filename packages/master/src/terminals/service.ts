@@ -26,6 +26,7 @@ import type { NodeService } from '../nodes/index.js';
 import { TERMINAL_PROTOCOL } from '../nodes/service.js';
 import type { TunnelTerminal, TunnelTerminalHandlers } from '../nodes/tunnel.js';
 import { runStartRepo } from '../runs/dispatch.js';
+import type { TerminalPush } from '../runs/merge.js';
 
 /** Git tokens of workspace terminals (the run dispatcher in app.ts). */
 export interface TerminalGit {
@@ -43,6 +44,8 @@ export interface TerminalServiceDeps {
   nodes: Pick<NodeService, 'terminal' | 'connectedNodes' | 'protocolOf' | 'tunnel'>;
   events?: Pick<EventBus, 'publish'>;
   git?: TerminalGit;
+  /** Merges what a workspace terminal pushed (task 495; `terminal.merge: auto`). */
+  merge?: (t: TerminalPush) => void;
   newId: () => string;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
@@ -320,7 +323,13 @@ export class TerminalService {
       try {
         const res = (await this.deps.nodes.terminal(node.id, { type: 'terminal.list' })) as {
           terminals?: NodeTerminal[];
+          ended?: { id: string; pushed?: TerminalPush['pushed']; errors?: string[] }[];
         };
+        // Workspace terminals that ended on their own since the last list: merge what they pushed (task 495).
+        for (const e of res.ended ?? []) {
+          const s = this.workspaces.get(e.id);
+          if (s) this.ended(s, e.pushed ?? [], e.errors ?? [], 'system');
+        }
         const live = new Set<string>();
         for (const t of res.terminals ?? []) {
           live.add(t.id);
@@ -363,20 +372,60 @@ export class TerminalService {
     };
     this.where.delete(id);
     const workspace = this.workspaces.get(id);
+    if (!res.closed) {
+      this.endWorkspace(id);
+      throw HttpError.notFound('terminal not found');
+    }
+    if (workspace) {
+      this.ended(workspace, res.pushed ?? [], res.errors ?? [], actor);
+      return { ok: true };
+    }
     this.endWorkspace(id);
-    if (!res.closed) throw HttpError.notFound('terminal not found');
-    const pushed = res.pushed ?? [];
     this.deps.events?.publish({
       type: 'terminal.closed',
       actor,
-      ...(workspace ? { project_id: workspace.project_id } : {}),
       node_id: nodeId,
-      summary: pushed.length
-        ? `terminal ${id} closed; pushed ${pushed.map((p) => `${p.branch} of ${p.repo} (${p.commits} commit${p.commits === 1 ? '' : 's'})`).join(', ')}`
-        : `terminal ${id} closed`,
-      data: { terminal_id: id, pushed, errors: res.errors ?? [] },
+      summary: `terminal ${id} closed`,
+      data: { terminal_id: id, pushed: [], errors: res.errors ?? [] },
     });
     return { ok: true };
+  }
+
+  /**
+   * A workspace terminal ended (closed, shell exited, reaped): audit what it pushed, revoke its git tokens and — with
+   * `terminal.merge: auto` (the default) — merge its branch into `merge_to` like a chat (decision 66, task 495).
+   */
+  private ended(s: WorkspaceSession, pushed: TerminalPush['pushed'], errors: string[], actor: string): void {
+    this.endWorkspace(s.id);
+    const auto = pushed.some((p) => p.commits > 0) && this.mergeMode(s.project_id) === 'auto' && this.deps.merge;
+    this.deps.events?.publish({
+      type: 'terminal.closed',
+      actor,
+      project_id: s.project_id,
+      node_id: s.node_id,
+      summary: pushed.length
+        ? `terminal ${s.id} ended; pushed ${pushed.map((p) => `${p.branch} of ${p.repo} (${p.commits} commit${p.commits === 1 ? '' : 's'})`).join(', ')}${auto ? '; merging' : ''}`
+        : `terminal ${s.id} ended`,
+      data: { terminal_id: s.id, pushed, errors, merge: auto ? 'auto' : 'manual' },
+    });
+    if (auto) {
+      try {
+        this.deps.merge!({ id: s.id, project_id: s.project_id, node_id: s.node_id, pushed });
+      } catch (err) {
+        this.deps.log?.('terminal merge failed', {
+          terminal_id: s.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  private mergeMode(projectId: string): 'auto' | 'manual' {
+    const project = this.deps.repos.projects.get(projectId);
+    return resolveConfig({
+      global: (this.deps.repos.config?.get()?.data ?? {}) as ConfigOverrides,
+      project: (project?.config_overrides ?? {}) as ConfigOverrides,
+    }).config.terminal.merge;
   }
 
   /**

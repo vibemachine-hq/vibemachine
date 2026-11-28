@@ -22,7 +22,7 @@ import type { TokenService } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import type { NodeService } from '../nodes/index.js';
-import { MERGE_RULES_PROMPT, type MergeService } from './merge.js';
+import { MERGE_RULES_PROMPT, type MergeService, type TerminalPush } from './merge.js';
 import { ENDED_RUN_STATUSES, type RunDispatcher, type RunService } from './service.js';
 import { assembleContext, taskTerms, type AssembledContext } from './context.js';
 import { stampHash } from './stamps.js';
@@ -47,7 +47,7 @@ export interface NodeRunDispatcherOptions {
     runId: string,
   ) => { task: Task | null; answers: InboxItem[] };
   /** Post-run merge into `merge_to` (task 52); without it run branches stay unmerged. */
-  merges?: Pick<MergeService, 'afterRun'>;
+  merges?: Pick<MergeService, 'afterRun'> & Partial<Pick<MergeService, 'afterTerminal'>>;
   nodes: Pick<NodeService, 'startRun' | 'stopRun'> & Partial<Pick<NodeService, 'runControl' | 'runSteer' | 'runInput'>>;
   /** The highest transcript seq stored for a run (a resumed session continues after it; task 360). */
   transcriptSeq?: (runId: string) => number;
@@ -294,6 +294,17 @@ export class NodeRunDispatcher implements RunDispatcher {
     void this.opts.merges.afterRun(run).catch((err: unknown) =>
       this.opts.log?.('run merge failed', {
         run_id: run.id,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+  }
+
+  /** Merges what a workspace terminal pushed (task 495) through the run merge queue. */
+  mergeTerminal(t: TerminalPush): void {
+    if (!this.opts.merges?.afterTerminal) return;
+    void this.opts.merges.afterTerminal(t).catch((err: unknown) =>
+      this.opts.log?.('terminal merge failed', {
+        terminal_id: t.id,
         error: err instanceof Error ? err.message : String(err),
       }),
     );

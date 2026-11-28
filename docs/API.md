@@ -460,8 +460,9 @@ attach_path}`. A `workspace` terminal (task 481) is a shell in a fresh checkout 
 `vibem/term-<id>`, in a memory-capped run-image container on a node with the run environment (data-dir tools, Nix, the
 project's vault secrets in the shell only; task 494) (the master issues read + push tokens named after the
 terminal; the node fetches them with `secrets.request`); when it ends (closed, shell exited, idle) the node pushes the
-branch of every repo that got commits — uncommitted changes are lost, nothing is merged — and the master revokes the
-tokens (`terminal.closed` names the pushed branches). A `node` terminal (task 482) is a shell on the node host as the
+branch of every repo that got commits — after committing leftovers as `WIP from terminal <id>` — the master merges it
+into `merge_to` unless `terminal.merge` is `manual` (task 495), and revokes the tokens (`terminal.closed` names the pushed
+branches and the merge mode). A `node` terminal (task 482) is a shell on the node host as the
 node's own user (`root` when the node runs as root), started in its home directory; a node disables it with
 `VIBEM_HOST_TERMINAL=0` (403). A `run`
 terminal is a shell in the run's container; it accepts input only while the run is taken over (§6.6, checked per

@@ -14,7 +14,14 @@ afterEach(() => db.close());
 
 const ID = '01M8B000000000000000000001';
 
-function setup(opts: { nodeFails?: boolean; listed?: NodeTerminal[] } = {}) {
+function setup(
+  opts: {
+    nodeFails?: boolean;
+    listed?: NodeTerminal[];
+    ended?: { id: string; pushed: { repo: string; branch: string; commits: number }[] }[];
+    merged?: unknown[];
+  } = {},
+) {
   const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' } as never);
   db.repos.nodes.update(node.id, { status: 'ready' } as never);
   const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
@@ -71,7 +78,7 @@ function setup(opts: { nodeFails?: boolean; listed?: NodeTerminal[] } = {}) {
           errors: [],
         };
       }
-      return { terminals: opts.listed ?? [] };
+      return { terminals: opts.listed ?? [], ended: (opts.ended ?? []).splice(0) };
     },
   };
   const git = {
@@ -87,6 +94,7 @@ function setup(opts: { nodeFails?: boolean; listed?: NodeTerminal[] } = {}) {
     git,
     events: { publish: (e: { type: string; summary?: string }) => events.push(e) } as never,
     newId: () => ID,
+    ...(opts.merged ? { merge: (t: unknown) => void opts.merged!.push(t) } : {}),
   });
   ref.service = service;
   return {
@@ -132,7 +140,7 @@ describe('workspace terminals on the master (task 481)', () => {
     ]);
     expect(t.events.map((e) => e.summary)).toEqual([
       `workspace terminal on vibem/term-${ID.toLowerCase()} on pi`,
-      `terminal ${ID} closed; pushed vibem/term-${ID.toLowerCase()} of workspace (2 commits)`,
+      `terminal ${ID} ended; pushed vibem/term-${ID.toLowerCase()} of workspace (2 commits)`,
     ]);
   });
 
@@ -218,5 +226,43 @@ describe('terminal networks and taken-over runs (tasks 490, 491)', () => {
     expect(t.calls).not.toContain(`close ${OTHER}`);
     expect(t.events.at(-1)).toMatchObject({ type: 'terminal.closed' });
     expect(await t.service.closeRun('01M8B0000000000000000000ZZ')).toEqual([]);
+  });
+});
+
+describe('workspace terminal merge on end (task 495)', () => {
+  const branch = `vibem/term-${ID.toLowerCase()}`;
+
+  it('auto (default): a closed terminal with commits merges its branch; manual leaves it; no commits, no merge', async () => {
+    const merged: unknown[] = [];
+    const t = setup({ merged });
+    await t.service.open({ kind: 'workspace', project: 'shop' }, 'owner');
+    await t.service.close(ID, 'owner');
+    expect(merged).toEqual([
+      {
+        id: ID,
+        project_id: t.project.id,
+        node_id: t.node.id,
+        pushed: [{ repo: 'workspace', branch, commits: 2 }],
+      },
+    ]);
+    expect(t.events.at(-1)?.summary).toMatch(/; merging$/);
+    db.repos.projects.update(t.project.id, { config_overrides: { terminal: { merge: 'manual' } } } as never);
+    await t.service.open({ kind: 'workspace', project: 'shop' }, 'owner');
+    await t.service.close(ID, 'owner');
+    expect(merged).toHaveLength(1);
+    expect(t.events.at(-1)?.summary).not.toMatch(/merging/);
+  });
+
+  it('a terminal that ended on its own is merged when the node reports it with the next list', async () => {
+    const merged: unknown[] = [];
+    const ended = [{ id: ID, pushed: [{ repo: 'workspace', branch, commits: 1 }] }];
+    const t = setup({ merged, ended });
+    await t.service.open({ kind: 'workspace', project: 'shop' }, 'owner');
+    await t.service.list();
+    expect(merged).toHaveLength(1);
+    expect(t.calls.at(-1)).toBe(`revoke shop vibem-term-${ID.toLowerCase()}`);
+    // Reported once only.
+    await t.service.list();
+    expect(merged).toHaveLength(1);
   });
 });

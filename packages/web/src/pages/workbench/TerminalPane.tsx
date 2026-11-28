@@ -305,9 +305,10 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
         </select>
       </label>
       <p className="text-[12px] text-tx3">
-        A workspace terminal works on its own branch in the project&apos;s run image; its commits are pushed when it
-        ends (uncommitted changes are lost). Run terminals are read-only until you take the run over. A node shell runs
-        on the node host. Opening and closing is recorded in Activity.
+        A workspace terminal works on its own branch in the project&apos;s run image with its tools and secrets; when it
+        ends, leftover changes are committed and the branch is merged (unless the project&apos;s terminal merge is
+        manual). Run terminals are read-only until you take the run over. A node shell runs on the node host. Opening
+        and closing is recorded in Activity.
       </p>
       {open.error ? <Note tone="red">{errorMessage(open.error)}</Note> : null}
       <Button

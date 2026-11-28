@@ -505,6 +505,7 @@ notifications: { channels: [webpush], urgent_bypass_quiet: true, digest: "08:30"
 git: { poll_minutes: 5 }   # generic remotes polled for external pushes (task 334); 0 = off
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
+terminal: { merge: auto }    # §14.1 workspace terminals (task 495): auto = commit leftovers + merge the branch on close; manual = push only
 parallel: { max_lanes: 1 }   # §17.35 parallel lanes per project; 1 = one stream; owner-only, the danger switch does not open it (decision 57)
 guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
   run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100 } },
@@ -1070,8 +1071,11 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   under the credit window; input and resize back). The node keeps the last 256 KiB per terminal and ends one after
   `idle_minutes` (default 60) without a client; a run's terminal takes input only while the run is taken over.
   Workspace terminals (task 481): a fresh checkout on `vibem/term-<id>` in a run-image container (`vibem.kind=terminal`,
-  1024 MB default, reaped when the node process restarts); commits are pushed to that branch when the terminal ends
-  (no merge — the owner merges or opens a PR), uncommitted changes are lost. The container has the run environment
+  1024 MB default, reaped when the node process restarts). When the terminal ends (closed, shell exited, idle) the
+  node commits what was left uncommitted as `WIP from terminal <id> <n>` (inside the container, hooks off; decision 66,
+  task 495), pushes the branch, and with `terminal.merge: auto` (default) the master merges it into `merge_to` like an
+  ended chat (conflicts → merge task); `manual` leaves the pushed branch to the owner. A terminal that ended on its own
+  is reported with the node's next `terminal.list` (`ended`). The container has the run environment
   (task 494, decision 66): data-dir tools, Nix profiles, the vibem CLI and the project cache like a run (no account);
   the project's vault secrets and the read-only git token are in the **shell's exec env only** (never Docker `Env`,
   which is kept on disk; never the push token — the node pushes with it). UI: Workbench › Terminal (task 483).

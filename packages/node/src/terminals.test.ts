@@ -299,6 +299,8 @@ describe('workspace terminals (task 481)', () => {
       errors: [],
     });
     expect(sh.closes).toBe(1);
+    // Closed by the master: it got the result from close, nothing to report later.
+    expect(tm.drainEnded()).toEqual([]);
   });
 
   it('a shell that exits on its own still pushes and cleans up; a failed checkout is an error; no shells = unsupported', async () => {
@@ -311,6 +313,11 @@ describe('workspace terminals (task 481)', () => {
     await tick();
     expect(sh.closes).toBe(1);
     expect(tm.list()).toEqual([]);
+    // Ended on its own: the master learns what it pushed with the next list, once (task 495).
+    expect(tm.drainEnded()).toEqual([
+      { id: TERM, pushed: [{ repo: 'workspace', branch: ws.branch, commits: 2 }], errors: [] },
+    ]);
+    expect(tm.drainEnded()).toEqual([]);
     const failing = new TerminalManager({ engine, reapEveryMs: 0, shells: shells({ fail: true }).start });
     await expect(failing.open(spec({ kind: 'workspace', run_id: null, workspace: ws }))).rejects.toMatchObject({
       code: 'failed',

@@ -559,6 +559,92 @@ describe('RunExecutor', () => {
     await shell.close();
   });
 
+  it('a closing workspace terminal commits leftovers in its container before the push (task 495)', async () => {
+    const TERM = '01M8T0000000000000000000AC';
+    const branch = `vibem/term-${TERM.toLowerCase()}`;
+    const order: string[] = [];
+    const repo = (name: string, role: 'workspace' | 'code' | 'reference') => ({
+      name,
+      role,
+      remote: `http://git/${name}.git`,
+      path: role === 'workspace' ? '.' : `libs/${name}`,
+      default_branch: 'main',
+      merge_to: 'main',
+      readonly: false,
+      push_allow: ['origin'],
+      push_deny: [],
+    });
+    const repos = [repo('workspace', 'workspace'), repo('lib', 'code'), repo('docs', 'reference')];
+    const opts = (executor as unknown as { opts: RunExecutorOptions }).opts;
+    const ex = new RunExecutor({
+      ...opts,
+      workspace: {
+        prepare: (input) =>
+          Promise.resolve({
+            sessionId: input.sessionId,
+            dir: '/w',
+            metaDir: '/m',
+            mounts: [],
+            user: '1000:1000',
+            env: {},
+            repos: [
+              {
+                name: 'workspace',
+                role: 'workspace',
+                dir: '/w',
+                branch,
+                base: 'b0',
+                readonly: false,
+                pushAllowed: true,
+              },
+              { name: 'lib', role: 'code', dir: '/w/libs/lib', branch, base: 'b1', readonly: false, pushAllowed: true },
+              {
+                name: 'docs',
+                role: 'reference',
+                dir: '/w/docs',
+                branch: null,
+                base: 'b2',
+                readonly: true,
+                pushAllowed: false,
+              },
+            ],
+          } as PreparedWorkspace),
+        commits: (_slug, _id, r) => {
+          order.push(`commits ${r.name}`);
+          return Promise.resolve(r.name === 'workspace' ? [{ sha: 'c1', message: 'WIP from terminal' }] : []);
+        },
+        push: (_slug, _id, r) => {
+          order.push(`push ${r.name}`);
+          return Promise.resolve();
+        },
+        release: () => Promise.resolve(),
+      },
+    });
+    ex.attach(channel);
+    runtime.script({
+      hang: true,
+      exec: (argv) => {
+        order.push(`exec ${argv[4]}`);
+        return 'VIBEM_AUTOCOMMIT abc123\n';
+      },
+    });
+    const shell = await ex.workspaceShell({
+      id: TERM,
+      project_id: PROJECT,
+      project_slug: 'alpha',
+      branch,
+      repos: repos as never,
+      memory_mb: 512,
+    });
+    const end = await shell.close();
+    expect(order).toEqual(['exec /w', 'exec /w/libs/lib', 'commits workspace', 'push workspace', 'commits lib']);
+    // The workspace repo's commit excludes the nested repos; the subject names the terminal.
+    const first = runtime.execs[0]!.argv;
+    expect(first[5]).toBe(`WIP from terminal ${TERM.slice(-8).toLowerCase()}`);
+    expect(first.slice(7)).toEqual([':(exclude)libs/lib', ':(exclude)docs']);
+    expect(end).toEqual({ pushed: [{ repo: 'workspace', branch, commits: 1 }], errors: [] });
+  });
+
   it('a failure before the container (account busy) ends the run failed without starting anything', async () => {
     const held = await locks.acquire('codex-pi', 'other-run');
     await executor.start(run({ account: { id: 'codex-pi', node_login: true } }));

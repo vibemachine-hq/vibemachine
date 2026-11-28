@@ -98,6 +98,15 @@ interface Session {
   ended: boolean;
   /** A workspace terminal's checkout + container, closed when the terminal ends. */
   shell?: WorkspaceShell;
+  /** Ended through {@link TerminalManager.close}: its caller gets the push result, nothing to report later. */
+  closing?: boolean;
+}
+
+/** What a workspace terminal pushed when it ended on its own (reported once with `terminal.list`, task 495). */
+export interface EndedTerminal {
+  id: string;
+  pushed: WorkspaceShellEnd['pushed'];
+  errors: string[];
 }
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -127,6 +136,8 @@ const pidFile = (id: string) => `/tmp/.vibem-term-${id.toLowerCase()}.pid`;
 
 export class TerminalManager {
   private readonly sessions = new Map<string, Session>();
+  /** Workspace terminals that ended on their own since the last {@link drainEnded}. */
+  private readonly endedOnOwn: EndedTerminal[] = [];
   private readonly timer: NodeJS.Timeout | undefined;
 
   constructor(private readonly opts: TerminalManagerOptions) {
@@ -147,6 +158,14 @@ export class TerminalManager {
 
   list(): NodeTerminal[] {
     return [...this.sessions.values()].map((s) => this.view(s));
+  }
+
+  /**
+   * Workspace terminals that ended on their own (shell exit, idle reap) since the last call, with what they pushed —
+   * the master merges those branches (task 495). Cleared by the call; at most the last 100 are kept.
+   */
+  drainEnded(): EndedTerminal[] {
+    return this.endedOnOwn.splice(0);
   }
 
   async open(spec: TerminalSpec): Promise<NodeTerminal> {
@@ -381,6 +400,7 @@ export class TerminalManager {
   async close(id: string): Promise<{ closed: boolean; pushed?: WorkspaceShellEnd['pushed']; errors?: string[] }> {
     const s = this.sessions.get(id);
     if (!s) return { closed: false };
+    s.closing = true;
     await this.hangUp(s);
     this.ended(s);
     if (!s.shell) return { closed: true };
@@ -394,7 +414,13 @@ export class TerminalManager {
     const idle = [...this.sessions.values()].filter(
       (s) => s.clients.size === 0 && now - s.lastUsed >= s.info.idle_minutes * 60_000,
     );
-    for (const s of idle) await this.close(s.info.id);
+    for (const s of idle) {
+      const end = await this.close(s.info.id);
+      // Reaped for idleness: nobody closed it, so the master learns what it pushed with the next list (task 495).
+      if (s.info.kind === 'workspace' && end.closed) {
+        this.endedOnOwn.push({ id: s.info.id, pushed: end.pushed ?? [], errors: end.errors ?? [] });
+      }
+    }
     return idle.map((s) => s.info.id);
   }
 
@@ -457,6 +483,10 @@ export class TerminalManager {
       (end) => {
         for (const p of end.pushed) this.opts.log?.(`terminal ${s.info.id}: pushed ${p.branch} of ${p.repo}`);
         for (const e of end.errors) this.opts.log?.(`terminal ${s.info.id}: ${e}`);
+        if (!s.closing && s.info.kind === 'workspace') {
+          this.endedOnOwn.push({ id: s.info.id, pushed: end.pushed, errors: end.errors });
+          if (this.endedOnOwn.length > 100) this.endedOnOwn.shift();
+        }
       },
       (err: Error) => this.opts.log?.(`terminal ${s.info.id}: closing the workspace failed: ${err.message}`),
     );

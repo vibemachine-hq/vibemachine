@@ -498,6 +498,13 @@ function build() {
       /** Days a deleted project stays restorable before it is purged. */
       retention_days: z.number().int().min(1).max(365),
     }),
+    /**
+     * Workspace terminals (SPEC §14.1, task 495): `auto` merges the terminal branch into `merge_to` when the terminal
+     * ends (like a chat; conflicts become merge tasks), `manual` leaves the pushed branch for the owner.
+     */
+    terminal: obj({
+      merge: z.enum(['auto', 'manual']),
+    }),
     /** Parallel lanes within a project (SPEC §17.35): 1 = one stream; owner-only (decision 57). */
     parallel: obj({
       max_lanes: z.number().int().min(1).max(8),
@@ -781,6 +788,7 @@ export const DEFAULT_CONFIG: Config = {
   git: { poll_minutes: 5 },
   workshop: { sleep_after_days: 14, archive_after_days: null },
   trash: { retention_days: 7 },
+  terminal: { merge: 'auto' },
   parallel: { max_lanes: 1 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' },
   guards: {

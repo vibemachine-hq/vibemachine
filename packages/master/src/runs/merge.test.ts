@@ -92,6 +92,32 @@ describe('MergeService (task 52)', () => {
     expect(mdb.repos.tasks.list(projectId).filter((t) => t.type === 'merge')).toEqual([]);
   });
 
+  it('a workspace terminal branch merges like a chat; no run link on its events; a conflict files a merge task (task 495)', async () => {
+    const T = '01M8T0000000000000000000T5';
+    const branch = `vibem/term-${T.toLowerCase()}`;
+    git.mergeOutcomes.set(`p-lib:${branch}`, { status: 'conflict', files: ['src/a.ts'] });
+    const res = await merges.afterTerminal({
+      id: T,
+      project_id: projectId,
+      node_id: 'N1',
+      pushed: [
+        { repo: 'workspace', branch, commits: 2 },
+        { repo: 'lib', branch, commits: 1 },
+        { repo: 'docs', branch, commits: 0 },
+      ],
+    });
+    expect(res.map((m) => [m.repo, m.result.status])).toEqual([
+      ['workspace', 'merged'],
+      ['lib', 'conflict'],
+    ]);
+    const merged = mdb.repos.events.list({ type: 'run.merged' })[0]!;
+    expect(merged.run_id ?? null).toBeNull();
+    expect(merged.summary).toBe(`terminal ${branch} (workspace) merged into main`);
+    const task = mdb.repos.tasks.list(projectId).find((t) => t.type === 'merge')!;
+    expect(task.description).toContain(`Workspace terminal ${T} pushed`);
+    expect(await merges.afterTerminal({ id: T, project_id: projectId, node_id: 'N1', pushed: [] })).toEqual([]);
+  });
+
   it('a conflict leaves merge_to alone and files one merge task (priority 0) plus the merge rules prompt', async () => {
     const run = endedRun('stopped', ['workspace']);
     git.mergeOutcomes.set(`p-workspace:vibem/run-${run.id}`, { status: 'conflict', files: ['src/a.ts', 'README.md'] });

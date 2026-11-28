@@ -60,10 +60,43 @@ export interface MergeServiceOptions {
   nodeMerge?: (run: Run, repo: Repo, input: Omit<MergeBranchInput, 'repo'>) => Promise<MergeBranchResult>;
 }
 
+/** What a workspace terminal pushed when it ended (task 495). */
+export interface TerminalPush {
+  id: string;
+  project_id: string;
+  node_id: string;
+  pushed: readonly { repo: string; branch: string; commits: number }[];
+}
+
 export class MergeService {
   private readonly queue = new Map<string, Promise<unknown>>();
+  /** Ids of workspace terminals being merged (not runs: no run link on their events). */
+  private readonly terminals = new Set<string>();
 
   constructor(private readonly opts: MergeServiceOptions) {}
+
+  /**
+   * Merges the branches a workspace terminal pushed (SPEC §14.1, decision 66, task 495) like an ended chat: queued with
+   * the project's run merges, fast-forward or merge commit, branch deleted, conflicts become merge tasks.
+   */
+  afterTerminal(t: TerminalPush): Promise<RepoMerge[]> {
+    const pushed = t.pushed.filter((p) => p.commits > 0);
+    if (pushed.length === 0) return Promise.resolve([]);
+    const pseudo = {
+      id: t.id,
+      project_id: t.project_id,
+      node_id: t.node_id,
+      mode: 'chat',
+      status: 'succeeded',
+      task_ids: [],
+      branches: Object.fromEntries(pushed.map((p) => [p.repo, p.branch])),
+      commits: pushed.flatMap((p) => Array.from({ length: p.commits }, () => ({ repo: p.repo, sha: '', message: '' }))),
+    } as unknown as Run;
+    this.terminals.add(t.id);
+    const done = this.afterRun(pseudo);
+    void done.finally(() => this.terminals.delete(t.id)).catch(() => undefined);
+    return done;
+  }
 
   /** Queues the merge of an ended run (one project at a time); resolves with what happened per repo. */
   afterRun(run: Run): Promise<RepoMerge[]> {
@@ -153,7 +186,9 @@ export class MergeService {
         type: 'merge',
         priority: 0,
         description:
-          `Run ${run.id} (${run.mode}${keys.length ? `, ${keys.join(', ')}` : ''}) pushed \`${branch}\` to repo ` +
+          (this.terminals.has(run.id)
+            ? `Workspace terminal ${run.id} pushed \`${branch}\` to repo `
+            : `Run ${run.id} (${run.mode}${keys.length ? `, ${keys.join(', ')}` : ''}) pushed \`${branch}\` to repo `) +
           `\`${repo.name}\`, which does not merge cleanly into \`${repo.merge_to}\`; \`${repo.merge_to}\` is unchanged.\n\n` +
           `Files the branch changes (the conflicts are among them):\n` +
           files
@@ -244,9 +279,9 @@ export class MergeService {
             : 'run.merged',
       actor: 'system',
       project_id: run.project_id,
-      run_id: run.id,
-      summary: `${m.branch} (${m.repo}) ${what}`,
-      data: m as unknown as JsonObject,
+      ...(this.terminals.has(run.id) ? {} : { run_id: run.id }),
+      summary: `${this.terminals.has(run.id) ? 'terminal ' : ''}${m.branch} (${m.repo}) ${what}`,
+      data: (this.terminals.has(run.id) ? { ...m, terminal_id: run.id } : m) as unknown as JsonObject,
     });
   }
 }
