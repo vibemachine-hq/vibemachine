@@ -17,7 +17,11 @@ import { closeTerminals, TerminalManager } from '../src/terminals.js';
 import { WorkspaceManager, type WorkspaceRepo } from '../src/workspace.js';
 
 const enabled = process.env.VIBEM_IT_DOCKER === '1';
-const tag = Math.random().toString(36).slice(2, 8).toUpperCase().replace(/[ILOU]/g, 'X');
+const tag = Math.random()
+  .toString(36)
+  .slice(2, 8)
+  .toUpperCase()
+  .replace(/[ILOU]/g, 'X');
 const node = `NODERS${tag}`;
 const rt = new DockerRuntime({ defaultLimits: { memoryMb: 256, cpus: 1, pids: 128 } });
 let tmp: string;

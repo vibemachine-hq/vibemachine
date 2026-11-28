@@ -506,7 +506,13 @@ describe('RunExecutor', () => {
     const opts = (executor as unknown as { opts: RunExecutorOptions }).opts;
     const ex = new RunExecutor({
       ...opts,
-      workspace: { ...opts.workspace, release: (_slug, id) => void released.push(id) ?? Promise.resolve() },
+      workspace: {
+        ...opts.workspace,
+        release: (_slug, id) => {
+          released.push(id);
+          return Promise.resolve();
+        },
+      },
     });
     ex.attach(channel);
     runtime.script({ hang: true });
