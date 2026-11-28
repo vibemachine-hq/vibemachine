@@ -74,7 +74,7 @@ function fakeEngine(containers: Record<string, Record<string, string>>) {
   return { engine: engine as never, shells, resizes };
 }
 
-async function setup() {
+async function setup(opts: { sessions?: ConstructorParameters<typeof TerminalManager>[0]['runSessions'] } = {}) {
   const db = memoryDb();
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner' }).secret;
@@ -108,9 +108,14 @@ async function setup() {
   const fake = fakeEngine({
     [`vibem-run-${run.id.toLowerCase()}`]: { ...managed, [VIBEM_LABELS.run]: run.id.toLowerCase() },
     'vibem-env-demo-db': managed,
+    'vibem-run-session': { ...managed, [VIBEM_LABELS.kind]: 'terminal' },
     postgres: {},
   });
-  const terminals = new TerminalManager({ engine: fake.engine, reapEveryMs: 0 });
+  const terminals = new TerminalManager({
+    engine: fake.engine,
+    reapEveryMs: 0,
+    ...(opts.sessions ? { runSessions: opts.sessions } : {}),
+  });
   const agent = new NodeAgent({
     master: url,
     token: joined.token,
@@ -156,6 +161,45 @@ async function setup() {
 }
 
 describe('terminals (task 480)', () => {
+  it("a taken-over run's terminal opens in a session shell (the agent's container is gone) and closes when the run is released (task 490)", async () => {
+    let closes = 0;
+    const started: string[] = [];
+    const t = await setup({
+      sessions: {
+        has: () => true,
+        shell: async (runId) => {
+          started.push(runId);
+          let done: Promise<{ pushed: never[]; errors: never[] }> | null = null;
+          return {
+            container: 'vibem-run-session',
+            user: '1000:1000',
+            dir: '/s/ws',
+            close: () =>
+              (done ??= (async () => {
+                closes++;
+                return { pushed: [], errors: [] };
+              })()),
+          };
+        },
+      },
+    });
+    // The takeover stopped the agent: the run is idle, taken over, and its container is gone.
+    t.db.repos.runs.update(t.run.id, { status: 'idle', takeover: true } as never);
+    const opened = await t.api<Terminal>('POST', '/terminals', { kind: 'run', run: t.run.id });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+    expect(opened.body).toMatchObject({ run_id: t.run.id, container: 'vibem-run-session', writable: true });
+    expect(started).toEqual([t.run.id]);
+    const a = await t.attach(opened.body);
+    a.send({ t: 'i', d: 'git status\r' });
+    await until(() => t.fake.shells[0]!.typed.length === 1);
+    // Release ends the run: its terminals close with it.
+    expect((await t.api('POST', `/runs/${t.run.id}/release`)).status).toBe(200);
+    await until(() => a.state.closed !== null);
+    expect(a.state.closed).toBe(1000);
+    expect(closes).toBe(1);
+    expect((await t.api('GET', `/terminals/${opened.body.id}`)).status).toBe(404);
+  });
+
   it("a run's terminal: scrollback on attach, read-only until takeover, resize, re-attach after a drop, close", async () => {
     const t = await setup();
     const opened = await t.api<Terminal>('POST', '/terminals', { kind: 'run', run: t.run.id, cols: 100, rows: 30 });
