@@ -7,6 +7,7 @@ import {
   type ConfigOverrides,
   type Effort,
   type JsonObject,
+  type Lane,
   type Config,
   type Node,
   type Project,
@@ -98,6 +99,8 @@ export interface RunServiceOptions {
   controllerRefreshSummary?: (run: Run, reason: string) => void;
   /** Called after a run ended (outside the transaction; task 54: summaries and handoffs). Errors are logged. */
   afterEnd?: (run: Run) => void;
+  /** Parallel lanes (SPEC §17.35, task 475): a lane by key/ULID (404 unknown) and the open lane holding a task. */
+  lanes?: { load(project: Project, ref: string): Lane; ofTask(task: Task): Lane | undefined };
   now?: () => number;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
@@ -229,6 +232,8 @@ export class RunService {
         /** A chat's provider/model/effort the owner chose (task 80); the model policy fills the rest. */
         profile?: { provider: Provider; model?: string | undefined; effort?: Effort | undefined };
       };
+      /** The scheduler's lane for this dev run (null = the main stream); wins over `body.lane`. */
+      lane?: Lane | null;
     } = {},
   ): Promise<Run> {
     const nodeCaps = opts.nodeCaps === true;
@@ -258,6 +263,21 @@ export class RunService {
         : (this.opts.selectMode?.(project, config) ?? { mode: 'dev', reason: 'default' });
     // No work in any mode: a manual start still runs dev (the agent picks with `vibem next` or files work).
     const mode: WorkMode = choice.mode ?? 'dev';
+    // Parallel lanes (SPEC §17.35, task 475): dev runs only; an explicit lane must be open, a task's lane is implied.
+    let lane: Lane | undefined;
+    if (!interactive) {
+      if (opts.lane !== undefined) lane = opts.lane ?? undefined;
+      else if (body.lane) {
+        if (!this.opts.lanes) throw HttpError.notFound('lane not found');
+        lane = this.opts.lanes.load(project, body.lane);
+        if (lane.status !== 'open') throw HttpError.conflict(`lane ${lane.key} is closed`, { reason: 'lane_closed' });
+        if (mode !== 'dev') {
+          throw HttpError.conflict(`lane runs are dev runs (got ${mode})`, { reason: 'lane_mode' });
+        }
+      } else if (task && mode === 'dev') lane = this.opts.lanes?.ofTask(task);
+      if (mode !== 'dev') lane = undefined;
+    }
+    if (lane?.node && !body.node) body = { ...body, node: lane.node };
     // A repo planned without a git provider has no remote: the node could not clone it (task 276).
     const noRemote = (this.opts.repos.repos?.list(project.id) ?? []).filter((r) => !r.remote.trim());
     if (noRemote.length > 0) {
@@ -306,6 +326,7 @@ export class RunService {
         mode,
         config,
         task: task ?? null,
+        ...(lane?.model ? { laneModel: { model: lane.model, lane: lane.key } } : {}),
         budgetPct: this.opts.budgetPct?.(project, config) ?? null,
         ...(this.opts.limitFallback
           ? { fallbackAllowed: (provider: Provider) => this.opts.limitFallback!(project, provider) }
@@ -345,6 +366,7 @@ export class RunService {
         model: profile.model,
         effort: profile.effort,
         task_ids: taskIds,
+        lane_id: lane?.id ?? null,
         as_root: asRoot,
         runtime,
         resources,

@@ -19,8 +19,10 @@ import {
   type Config,
   type ConfigOverrides,
   type EventEnvelope,
+  type Lane,
   type Project,
   type Run,
+  type RunStart,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { ModeChoice } from '../runs/mode.js';
@@ -40,7 +42,7 @@ const WORK_MODES = new Set(['dev', 'test', 'merge']);
 const ACTIVE_STATUSES = ['queued', 'starting', 'running'] as const;
 /** Events after which a pass may find new work or a free slot. */
 const TRIGGER =
-  /^(run\.ended|task\.|inbox\.(answered|resolved)|project\.(created|resumed|updated)|config\.changed|node\.)/;
+  /^(run\.ended|task\.|inbox\.(answered|resolved)|project\.(created|resumed|updated)|config\.changed|node\.|lane\.)/;
 
 export interface SchedulerOptions {
   repos: Pick<Repositories, 'projects' | 'runs' | 'config'>;
@@ -49,6 +51,11 @@ export interface SchedulerOptions {
   selectMode: (project: Project, config: Config) => ModeChoice;
   /** Whether any node could take a run now (connected, ready); a pass without one does nothing. */
   hasNodes?: () => boolean;
+  /**
+   * Parallel lanes (SPEC §17.35, task 475): the project's open lanes and whether a stream (a lane's ULID, null = the
+   * main stream) has a dev task now. Without it every project is one stream.
+   */
+  lanes?: { open(projectId: string): Lane[]; hasDevWork(projectId: string, lane: string | null): boolean };
   /** Cooldown end of a project (ms) after stalls (task 49); none when omitted. */
   cooldownUntil?: (project: Project) => number | null;
   now?: () => number;
@@ -72,6 +79,8 @@ interface Candidate {
   project: Project;
   lastRunAt: number;
   yields: boolean;
+  /** Runs to start for the project this pass, in order (one without lanes). */
+  starts: { body: RunStart; lane?: Lane | null }[];
 }
 
 export class Scheduler {
@@ -169,25 +178,37 @@ export class Scheduler {
       // behind the waiting projects, see the ordering below).
       return { ...result, skipped: 'full', yielded: this.yielding(active, now) };
     }
-    const busy = new Set(active.map((r) => r.project_id));
+    const activeOf = new Map<string, Run[]>();
+    for (const r of active) activeOf.set(r.project_id, [...(activeOf.get(r.project_id) ?? []), r]);
     // A run the owner took over (task 81) pauses its project's loop until release, idle or not (no slot counted).
-    for (const r of repos.runs.list({ status: 'idle' })) if (r.takeover) busy.add(r.project_id);
+    const takenOver = new Set<string>();
+    for (const r of repos.runs.list({ status: 'idle' })) if (r.takeover) takenOver.add(r.project_id);
 
     const candidates: Candidate[] = [];
     for (const project of repos.projects.list()) {
       // Workshops are chat-first: the loop never starts runs for them (SPEC §17.34, task 328).
-      if (project.status !== 'active' || project.kind === 'workshop' || busy.has(project.id)) continue;
+      if (project.status !== 'active' || project.kind === 'workshop' || takenOver.has(project.id)) continue;
+      const running = activeOf.get(project.id) ?? [];
+      const lanes = this.opts.lanes?.open(project.id) ?? [];
+      // One stream without lanes: any active work run makes the project busy.
+      if (lanes.length === 0 && running.length > 0) continue;
+      // Test sessions run exclusively (SPEC §17.35): nothing else starts beside one.
+      if (running.some((r) => r.mode === 'test')) continue;
       const config = this.projectConfig(project);
       const cooldown = this.opts.cooldownUntil?.(project) ?? null;
       if (cooldown !== null && cooldown > now) continue;
       const tz = ownerTimeZone(config.schedule.timezone);
       if (!inWorkWindows(now, config.schedule.work_windows, tz)) continue;
-      if (this.opts.selectMode(project, config).mode === null) continue;
+      const mode = this.opts.selectMode(project, config).mode;
+      if (mode === null) continue;
+      const starts = lanes.length === 0 ? [{ body: {} }] : this.laneStarts(project, config, mode, lanes, running);
+      if (starts.length === 0) continue;
       const runs = repos.runs.list({ project_id: project.id }).filter((r) => WORK_MODES.has(r.mode));
       candidates.push({
         project,
         lastRunAt: lastRunAt(runs),
         yields: streakMs(runs, now) >= config.cluster.slice_hours * 3_600_000,
+        starts,
       });
     }
     if (candidates.length === 0) return result;
@@ -201,23 +222,58 @@ export class Scheduler {
         a.project.id.localeCompare(b.project.id),
     );
     for (const c of candidates) {
-      if (free <= 0) break;
-      try {
-        const run = await this.opts.runs.start(c.project, {}, 'scheduler', { nodeCaps: true });
-        if (run.status === 'failed') throw new Error(run.reason ?? 'run failed to start');
-        free -= 1;
-        this.reported.delete(c.project.id);
-        result.started.push({ project: c.project.slug, run: run.id, mode: run.mode });
-      } catch (err) {
-        const reason = err instanceof Error ? err.message : String(err);
-        result.refused.push({ project: c.project.slug, reason });
-        if (this.reported.get(c.project.id) !== reason) {
-          this.reported.set(c.project.id, reason);
-          this.opts.log?.('scheduler could not start a run', { project: c.project.slug, reason });
+      for (const st of c.starts) {
+        if (free <= 0) break;
+        try {
+          const run = await this.opts.runs.start(c.project, st.body, 'scheduler', {
+            nodeCaps: true,
+            ...(st.lane !== undefined ? { lane: st.lane } : {}),
+          });
+          if (run.status === 'failed') throw new Error(run.reason ?? 'run failed to start');
+          free -= 1;
+          this.reported.delete(c.project.id);
+          result.started.push({ project: c.project.slug, run: run.id, mode: run.mode });
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : String(err);
+          result.refused.push({ project: c.project.slug, reason });
+          if (this.reported.get(c.project.id) !== reason) {
+            this.reported.set(c.project.id, reason);
+            this.opts.log?.('scheduler could not start a run', { project: c.project.slug, reason });
+          }
+          break; // the project's next streams would most likely be refused for the same reason
         }
       }
     }
     return result;
+  }
+
+  /**
+   * Starts for a project with open lanes (SPEC §17.35, task 475): a test session only when no other run of the project
+   * is active (it then runs alone); a merge run on the main stream; dev runs on every free stream (unpaused lanes, then
+   * the main stream) with dev work, together at most `parallel.max_lanes` dev runs of the project.
+   */
+  private laneStarts(
+    project: Project,
+    config: Config,
+    mode: 'dev' | 'test' | 'merge',
+    lanes: readonly Lane[],
+    running: readonly Run[],
+  ): Candidate['starts'] {
+    if (mode === 'test') return running.length === 0 ? [{ body: {}, lane: null }] : [];
+    const starts: Candidate['starts'] = [];
+    const mainBusy = running.some((r) => r.lane_id === null);
+    if (mode === 'merge' && !mainBusy) starts.push({ body: {}, lane: null });
+    let room = config.parallel.max_lanes - running.filter((r) => r.mode === 'dev').length;
+    const busyLanes = new Set(running.map((r) => r.lane_id).filter((id): id is string => id !== null));
+    const hasWork = (lane: string | null) => this.opts.lanes?.hasDevWork(project.id, lane) ?? false;
+    for (const lane of lanes) {
+      if (room <= 0) break;
+      if (lane.paused || busyLanes.has(lane.id) || !hasWork(lane.id)) continue;
+      starts.push({ body: { mode: 'dev' }, lane });
+      room -= 1;
+    }
+    if (mode === 'dev' && room > 0 && !mainBusy && hasWork(null)) starts.push({ body: {}, lane: null });
+    return starts;
   }
 
   /** Projects with an active run whose stretch of work reached their slice. */

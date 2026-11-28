@@ -157,6 +157,7 @@ const run = {
   transcript_ref: null,
   session_ref: null,
   takeover: false,
+  lane_id: null,
   as_root: false,
   runtime: 'docker',
   stamps: {

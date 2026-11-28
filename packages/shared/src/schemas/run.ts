@@ -255,6 +255,8 @@ export const Run = named(
     /** Provider session id, for resume. */
     session_ref: z.string().nullable(),
     takeover: z.boolean(),
+    /** Parallel lane of the run (SPEC §17.35, task 475); null = the project's main stream. */
+    lane_id: Ulid.nullable(),
     /** The run's container runs as root (config `run_as`; task 139). */
     as_root: z.boolean(),
     /** Where it runs (config `runtime`, SPEC §3.4, task 467): a container, or a systemd unit on the node. */
@@ -280,6 +282,7 @@ export const RunListQuery = listQuery(
     model: 'string',
     reason: 'string',
     task_ids: 'array',
+    lane_id: 'string',
     created_at: 'time',
     started_at: 'time',
     ended_at: 'time',
@@ -388,6 +391,8 @@ export const RunStart = named(
     mode: WorkMode.optional(),
     node: z.string().optional(),
     task: z.string().optional(),
+    /** A dev run in this open lane (key or ULID, SPEC §17.35); a task of an open lane implies its lane. */
+    lane: z.string().optional(),
   }),
 );
 export type RunStart = z.input<typeof RunStart>;

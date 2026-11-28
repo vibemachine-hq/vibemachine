@@ -33,6 +33,14 @@ export interface TaskServiceOptions {
   requirementsSatisfiable?: (task: Task, context: { runId?: string }) => boolean;
   /** Called after a task of a milestone changed (status, membership, delete): recompute its derived status. */
   milestoneTouched?: (milestoneId: string, actor: string) => void;
+  /**
+   * Parallel lanes (SPEC §17.35, task 475): dev candidates of a lane (`only`) or of the main stream (`except` = tasks
+   * of the open lanes); undefined = the project has no open lanes.
+   */
+  laneScope?: (
+    projectId: string,
+    lane: string | null,
+  ) => { only?: ReadonlySet<string>; except?: ReadonlySet<string> } | undefined;
   /** Called after a task's status changed or it was deleted (lanes close when their task set is finished, task 474). */
   taskSettled?: (projectId: string, actor: string) => void;
   /**
@@ -192,7 +200,11 @@ export class TaskService {
   next(
     projectId: string,
     mode: NextMode,
-    context: { runId?: string } = {},
+    context: {
+      runId?: string;
+      /** Dev selection for a lane (ULID) or the main stream (null); default: the run's lane, else unscoped. */
+      lane?: string | null;
+    } = {},
   ): { task: Task | null; answers: InboxItem[] } {
     const repos = this.repos;
     const depsDone = (t: Task) => t.depends_on.every((id) => repos.tasks.get(id)?.status === 'done');
@@ -215,8 +227,13 @@ export class TaskService {
         break;
       }
     }
+    // Lanes split dev work (task 475): a lane run picks from its lane, a main-stream dev run skips the lanes' tasks.
+    const lane = context.lane !== undefined ? context.lane : run && run.mode === 'dev' ? run.lane_id : undefined;
+    const scope = mode === 'dev' && lane !== undefined ? this.opts.laneScope?.(projectId, lane) : undefined;
+    const inScope = (id: string) => !scope || (scope.only ? scope.only.has(id) : !scope.except?.has(id));
     // Candidates come ranked from the database (task 295); only those looked at are loaded.
     for (const id of found ? [] : repos.tasks.nextCandidateIds(projectId, mode)) {
+      if (!inScope(id)) continue;
       const t = repos.tasks.get(id);
       if (t && depsDone(t) && placeable(t, context)) {
         found = t;

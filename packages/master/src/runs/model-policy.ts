@@ -23,6 +23,8 @@ export interface ModelPolicyInput {
   config: Pick<Config, 'modes' | 'model_policy' | 'limits'>;
   /** The run's task (none for runs that pick their task themselves). */
   task?: Pick<Task, 'type' | 'labels' | 'attempts' | 'model_override'> | null;
+  /** The lane's preferred model (SPEC §17.35, task 475): over the rules, under a task's `model_override`. */
+  laneModel?: { model: string; lane: string };
   /** Share of the daily budget spent (0–100); null without a budget. */
   budgetPct?: number | null;
   /** Whether a provider can take the run now (a usable account where the run can be placed). */
@@ -58,6 +60,7 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
       reason: rule.reason,
     };
   }
+  if (i.laneModel) c = { ...c, model: i.laneModel.model, reason: `lane ${i.laneModel.lane} model` };
   const override = i.task?.model_override?.[i.mode];
   if (override) c = { ...c, model: override, reason: `task model_override (${override})` };
   c = fitModel(c, policy);

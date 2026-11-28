@@ -109,6 +109,22 @@ export class LaneService {
     return this.openLanes(task.project_id).find((l) => this.tasksOf(l, all).some((t) => t.id === task.id));
   }
 
+  /**
+   * Dev task scope (task 475): a lane run picks only from its open lane's tasks; a main-stream run (or one whose lane
+   * closed meanwhile) skips the tasks of every open lane. Undefined when the project has no open lanes.
+   */
+  scope(
+    projectId: string,
+    lane: string | null,
+  ): { only?: ReadonlySet<string>; except?: ReadonlySet<string> } | undefined {
+    const open = this.openLanes(projectId);
+    if (open.length === 0) return undefined;
+    const all = this.repos.tasks.list(projectId);
+    const own = lane ? open.find((l) => l.id === lane) : undefined;
+    if (own) return { only: new Set(this.tasksOf(own, all).map((t) => t.id)) };
+    return { except: new Set(open.flatMap((l) => this.tasksOf(l, all).map((t) => t.id))) };
+  }
+
   /** By key (`A`, case-insensitive) or ULID within the project. */
   load(project: Project, ref: string): Lane {
     const lane =

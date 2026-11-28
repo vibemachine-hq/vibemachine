@@ -10,6 +10,7 @@ import {
   type InboxItem,
   type OpenApiDocument,
   type Project,
+  type Task,
   type Provider,
   type Repo,
   type Run,
@@ -768,6 +769,20 @@ export async function buildApp({
         })
       : undefined;
   if (nodeService) nodeService.orphans = orphans;
+  // Parallel lanes (SPEC §17.35, tasks 474/475): one service for the API, runs, next-task scopes and the scheduler.
+  const laneService = db
+    ? new LaneService({
+        db,
+        now,
+        ...(bus ? { events: bus } : {}),
+        config: (project) =>
+          resolveConfig({
+            global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+            project: (project.config_overrides ?? {}) as ConfigOverrides,
+          }).config,
+      })
+    : undefined;
+  const laneScope = (projectId: string, lane: string | null) => laneService?.scope(projectId, lane);
   // Run summaries and handoffs after every run (task 54).
   let runbooksRef: RunbookService | undefined;
   const runSummaries = db
@@ -800,6 +815,14 @@ export async function buildApp({
         db,
         repos: db.repos,
         now,
+        ...(laneService
+          ? {
+              lanes: {
+                load: (p: Project, ref: string) => laneService.load(p, ref),
+                ofTask: (t: Task) => laneService.laneOfTask(t),
+              },
+            }
+          : {}),
         ...(accountService ? { accounts: accountService } : {}),
         ...(bus ? { events: bus } : {}),
         ...(nodeService ? { connectedNodes: () => nodeService.connectedNodes() } : {}),
@@ -884,7 +907,7 @@ export async function buildApp({
       ? new NodeRunDispatcher({
           repos: db.repos,
           // The run's task in its prompt, as `vibem next` would answer the run (task 46).
-          nextTask: (projectId, mode, runId) => new TaskService({ db }).next(projectId, mode, { runId }),
+          nextTask: (projectId, mode, runId) => new TaskService({ db, laneScope }).next(projectId, mode, { runId }),
           nodes: nodeService,
           runs: runService,
           tokens: tokenService,
@@ -936,6 +959,15 @@ export async function buildApp({
     const sched = new Scheduler({
       repos: db.repos,
       runs: runService,
+      ...(laneService
+        ? {
+            lanes: {
+              open: (projectId: string) => laneService.openLanes(projectId),
+              hasDevWork: (projectId: string, lane: string | null) =>
+                new TaskService({ db, laneScope }).next(projectId, 'dev', { lane }).task !== null,
+            },
+          }
+        : {}),
       selectMode: (project, config) =>
         selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
       now,
@@ -1244,21 +1276,13 @@ export async function buildApp({
       }
       if (db) {
         const milestones = new MilestoneService({ db, now, ...(bus ? { events: bus } : {}) });
-        const lanes = new LaneService({
-          db,
-          now,
-          ...(bus ? { events: bus } : {}),
-          config: (project) =>
-            resolveConfig({
-              global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
-              project: (project.config_overrides ?? {}) as ConfigOverrides,
-            }).config,
-        });
+        const lanes = laneService!;
         const taskService = new TaskService({
           db,
           ...(bus ? { events: bus } : {}),
           milestoneTouched: (id, actor) => milestones.refresh(id, actor),
           taskSettled: (projectId, actor) => lanes.refresh(projectId, actor),
+          laneScope,
           // Effective per project (task 51): off lets a dev run's review complete the task without a test run.
           requireTestVerification: (projectId) => {
             const project = db.repos.projects.get(projectId);

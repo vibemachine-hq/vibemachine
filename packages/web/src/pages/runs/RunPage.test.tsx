@@ -30,6 +30,7 @@ const run = {
   branches: {},
   commits: [],
   takeover: false,
+  lane_id: null,
 } as unknown as Run;
 const ended = {
   ...run,

@@ -1,12 +1,13 @@
 // Scheduler (task 48): simulation with fake nodes (node records + a connected set), a real RunService without a
 // dispatcher (started runs stay queued = active) and the real mode choice over tasks.
 import { randomBytes } from 'node:crypto';
-import type { Project, Run } from '@vibem/shared';
+import { resolveConfig, type ConfigOverrides, type Project, type Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { AccountService } from '../accounts/index.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
+import { LaneService } from '../lanes/index.js';
 import { selectMode } from '../runs/mode.js';
 import { RunService } from '../runs/service.js';
 import { SecretVault } from '../secrets/vault.js';
@@ -286,5 +287,121 @@ describe('streakMs', () => {
     expect(streakMs([run(-5, -4), run(-2, -0.05)], T)).toBe(2 * HOUR);
     // Last run ended long ago: no stretch.
     expect(streakMs([run(-5, -1)], T)).toBe(0);
+  });
+});
+
+describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
+  let lanes: LaneService;
+  let p: Project;
+  const tasks: Record<string, string> = {};
+
+  const laneScope = (projectId: string, lane: string | null) => lanes.scope(projectId, lane);
+  const laneScheduler = () =>
+    scheduler({
+      lanes: {
+        open: (id) => lanes.openLanes(id),
+        hasDevWork: (id, lane) => new TaskService({ db: mdb, laneScope }).next(id, 'dev', { lane }).task !== null,
+      },
+    });
+  const active = () => mdb.repos.runs.list({ project_id: p.id }).filter((r) => !r.ended_at);
+  const laneKeyOf = (r: Run) => (r.lane_id ? mdb.repos.lanes.get(r.lane_id)!.key : 'main');
+
+  beforeEach(() => {
+    node('pi', 8);
+    setGlobal({ cluster: { max_parallel_runs: 8 } });
+    const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+    lanes = new LaneService({
+      db: mdb,
+      events,
+      config: (project) =>
+        resolveConfig({
+          global: (mdb.repos.config.get()?.data ?? {}) as ConfigOverrides,
+          project: (mdb.repos.projects.get(project.id)?.config_overrides ?? {}) as ConfigOverrides,
+        }).config,
+    });
+    // RunService knowing the lanes (like app.ts).
+    const base = runs as unknown as { opts: Record<string, unknown> };
+    base.opts.lanes = {
+      load: (pr: Project, ref: string) => lanes.load(pr, ref),
+      ofTask: (t: never) => lanes.laneOfTask(t),
+    };
+    p = project('lanes', { work: false });
+    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { max_lanes: 3 } } } as never);
+    p = mdb.repos.projects.get(p.id)!;
+    for (const name of ['web', 'node', 'docs']) {
+      tasks[name] = mdb.repos.tasks.create({ project_id: p.id, title: `${name} work`, status: 'ready' } as never).id;
+    }
+    lanes.open(
+      p,
+      { name: 'Web', tasks: [tasks.web!], owned_paths: ['packages/web/**'], justification: 'disjoint files' },
+      {
+        actor: 'owner',
+        kind: 'owner',
+      },
+    );
+    lanes.open(
+      p,
+      { name: 'Node', tasks: [tasks.node!], owned_paths: ['packages/node/**'], justification: 'disjoint files' },
+      {
+        actor: 'owner',
+        kind: 'owner',
+      },
+    );
+  });
+
+  it('one dev run per lane plus the main stream, each picking only its own tasks; busy streams wait', async () => {
+    const pass = await laneScheduler().tick();
+    expect(pass.started).toHaveLength(3);
+    expect(active().map(laneKeyOf).sort()).toEqual(['A', 'B', 'main']);
+    const next = (r: Run) => new TaskService({ db: mdb, laneScope }).next(p.id, 'dev', { runId: r.id }).task?.id;
+    const byLane = Object.fromEntries(active().map((r) => [laneKeyOf(r), next(r)]));
+    expect(byLane).toEqual({ A: tasks.web, B: tasks.node, main: tasks.docs });
+    // Everything busy: nothing more starts.
+    expect((await laneScheduler().tick()).started).toHaveLength(0);
+    expect(active().filter((r) => r.lane_id !== null)).toHaveLength(2);
+    // Manual starts: by lane (dev only), implied by a lane's task; refused for a closed lane.
+    const a = mdb.repos.lanes.getByKey(p.id, 'A')!;
+    expect((await runs.start(p, { lane: 'a' }, 'owner')).lane_id).toBe(a.id);
+    expect((await runs.start(p, { task: mdb.repos.tasks.get(tasks.node!)!.key }, 'owner')).lane_id).toBe(
+      mdb.repos.lanes.getByKey(p.id, 'B')!.id,
+    );
+    await expect(runs.start(p, { lane: 'A', mode: 'test' }, 'owner')).rejects.toMatchObject({ statusCode: 409 });
+    lanes.close(a, 'done', 'owner');
+    await expect(runs.start(p, { lane: 'A' }, 'owner')).rejects.toMatchObject({ statusCode: 409 });
+    await expect(runs.start(p, { lane: 'Z' }, 'owner')).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('parallel.max_lanes caps the dev runs of the project; paused lanes and lanes without work do not start', async () => {
+    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { max_lanes: 2 } } } as never);
+    expect((await laneScheduler().tick()).started).toHaveLength(2);
+    expect(active().map(laneKeyOf).sort()).toEqual(['A', 'B']);
+    for (const r of active()) runs.end(r, 'succeeded', 'done', 'test');
+    // Lane A paused (merge conflict), lane B's task done: only the main stream starts.
+    const a = mdb.repos.lanes.getByKey(p.id, 'A')!;
+    mdb.repos.lanes.update(a.id, { paused: { reason: 'merge conflict', task_id: null, at: new Date().toISOString() } });
+    mdb.repos.tasks.update(tasks.node!, { status: 'review' } as never);
+    setGlobal({ cluster: { max_parallel_runs: 8 }, alternation: { test_every_runs: 99, test_review_threshold: 99 } });
+    expect((await laneScheduler().tick()).started).toHaveLength(1);
+    expect(active().map(laneKeyOf)).toEqual(['main']);
+  });
+
+  it('a due test session waits until the dev lanes are done, then runs alone', async () => {
+    setGlobal({ cluster: { max_parallel_runs: 8 }, alternation: { test_every_runs: 2, test_review_threshold: 99 } });
+    expect((await laneScheduler().tick()).started).toHaveLength(3);
+    // The runs started (only started runs count for the alternation).
+    for (const r of active())
+      mdb.repos.runs.update(r.id, { status: 'running', started_at: new Date(now).toISOString() });
+    // Two dev runs end: a test is due (test_every_runs 2) — the third dev run still works, so nothing starts.
+    const [first, second] = active();
+    runs.end(first!, 'succeeded', 'done', 'test');
+    runs.end(second!, 'succeeded', 'done', 'test');
+    expect((await laneScheduler().tick()).started).toHaveLength(0);
+    runs.end(active()[0]!, 'succeeded', 'done', 'test');
+    const pass = await laneScheduler().tick();
+    expect(pass.started.map((s) => s.mode)).toEqual(['test']);
+    expect(active()).toHaveLength(1);
+    expect(active()[0]).toMatchObject({ mode: 'test', lane_id: null });
+    // While it runs, no dev lane starts.
+    expect((await laneScheduler().tick()).started).toHaveLength(0);
   });
 });
