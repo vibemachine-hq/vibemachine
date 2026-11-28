@@ -30,6 +30,7 @@ import {
   eventRepository,
   knownHostRepository,
   outboxCursorRepository,
+  pushHeldRepository,
   pushSubscriptionRepository,
   secretRepository,
 } from './repositories/system.js';
@@ -81,6 +82,7 @@ export function createRepositories(base: RepoContext) {
     secrets: secretRepository(ctx),
     events: eventRepository(ctx),
     pushSubscriptions: pushSubscriptionRepository(ctx),
+    pushHeld: pushHeldRepository(ctx),
     apiTokens: apiTokenRepository(ctx),
     schedules: scheduleRepository(ctx),
     mcpCatalog: mcpCatalogRepository(ctx),

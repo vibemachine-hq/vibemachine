@@ -1,7 +1,16 @@
 /** SPEC §4.11 system tables: global config, secrets, activity events, push subscriptions, API tokens. */
 import type { ActivityEvent, ApiToken, JsonObject, PushSubscription, Secret } from '@vibem/shared';
-import { and, asc, desc, eq, gt, gte, lt, or, sql } from 'drizzle-orm';
-import { apiTokens, config, events, knownHosts, outboxCursors, pushSubscriptions, secrets } from '../schema.js';
+import { and, asc, desc, eq, gt, gte, inArray, lt, or, sql } from 'drizzle-orm';
+import {
+  apiTokens,
+  config,
+  events,
+  knownHosts,
+  outboxCursors,
+  pushHeld,
+  pushSubscriptions,
+  secrets,
+} from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 const CONFIG_ROW_ID = 1;
@@ -281,6 +290,36 @@ export function pushSubscriptionRepository({ db, newId, now }: RepoContext) {
     /** Used when the push service reports the endpoint gone (404/410). */
     deleteByEndpoint(endpoint: string): boolean {
       return db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, endpoint)).run().changes > 0;
+    },
+  };
+}
+
+export interface HeldNotification {
+  id: string;
+  kind: string;
+  title: string;
+  url: string;
+  created_at: string;
+}
+
+/** Notifications held during quiet hours (task 87). */
+export function pushHeldRepository({ db, newId, now }: RepoContext) {
+  return {
+    add(input: { kind: string; title: string; url: string }): HeldNotification {
+      return db
+        .insert(pushHeld)
+        .values({ id: newId(), ...input, created_at: now() })
+        .returning()
+        .get();
+    },
+    list(): HeldNotification[] {
+      return db.select().from(pushHeld).orderBy(asc(pushHeld.created_at), asc(pushHeld.id)).all();
+    },
+    clear(ids: readonly string[]): void {
+      if (ids.length)
+        db.delete(pushHeld)
+          .where(inArray(pushHeld.id, [...ids]))
+          .run();
     },
   };
 }

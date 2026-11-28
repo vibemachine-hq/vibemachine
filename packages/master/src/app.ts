@@ -1423,10 +1423,23 @@ export async function buildApp({
         // Web Push (task 86): subscriptions, test sends and the notifier on the event bus.
         const push = new PushService({
           repos: db.repos,
+          now,
           ...(secretVault ? { vault: secretVault } : {}),
           ...(pushTransport ? { transport: pushTransport } : {}),
         });
         registerPushRoutes(api, { repos: db.repos }, push);
+        {
+          // The morning digest of notifications held during quiet hours (task 87).
+          let digestTimer: NodeJS.Timeout | undefined;
+          app.addHook('onReady', async () => {
+            digestTimer = setInterval(
+              () => void push.tick().catch((err: unknown) => app.log.warn({ err }, 'push digest failed')),
+              60_000,
+            );
+            digestTimer.unref();
+          });
+          app.addHook('onClose', async () => clearInterval(digestTimer));
+        }
         if (bus) {
           const off = bus.subscribe((event) => {
             void push.onEvent(event).catch((err: unknown) => app.log.warn({ err }, 'web push failed'));

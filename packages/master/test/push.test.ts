@@ -38,6 +38,8 @@ describe('web push API and notifier (task 86)', () => {
         return { status: status(url) };
       },
     };
+    // Real time: no quiet hours, so nothing is held for the digest (task 87 has its own time-mocked tests).
+    db.repos.config.put({ schedule: { quiet_hours: null } });
     const tokens = new TokenService({ repos: db.repos });
     const p = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     owner = tokens.create({ scope: 'owner' }).secret;

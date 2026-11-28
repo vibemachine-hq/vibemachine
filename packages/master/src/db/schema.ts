@@ -492,6 +492,15 @@ export const pushSubscriptions = sqliteTable('push_subscriptions', {
   failures: integer('failures').notNull().default(0),
 });
 
+/** Notifications held during quiet hours (task 87), sent as one digest later. */
+export const pushHeld = sqliteTable('push_held', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull(),
+  title: text('title').notNull(),
+  url: text('url').notNull(),
+  created_at: text('created_at').notNull(),
+});
+
 /** SPEC §4.11 `api_tokens`: only the hash of the secret is stored. */
 export const apiTokens = sqliteTable('api_tokens', {
   id: text('id').primaryKey(),

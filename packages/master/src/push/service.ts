@@ -3,10 +3,16 @@
  * as `VIBEM_VAPID_KEYS`), the owner's browser subscriptions, test sends, and the notifier that turns events into
  * pushes by `notifications.routes` — inbox items by kind (blocking/urgent, approval, question), failed runs, finished
  * milestones, invalid account logins and nodes going offline. Every push deep-links into the UI (`url`). A push
- * service answering 404/410 removes the subscription. Quiet hours and the digest come with task 87.
+ * service answering 404/410 removes the subscription. During quiet hours non-urgent notifications are held and sent as
+ * one digest at `notifications.digest` (task 87).
  */
 import {
   DEFAULT_CONFIG,
+  isQuietTime,
+  localMinuteOfDay,
+  minuteInRange,
+  ownerTimeZone,
+  parseTimeRange,
   resolveConfig,
   type ActivityEvent,
   type EventEnvelope,
@@ -46,13 +52,14 @@ export interface PushPayload {
 }
 
 export interface PushServiceDeps {
-  repos: Pick<Repositories, 'pushSubscriptions' | 'config' | 'projects' | 'nodes'>;
+  repos: Pick<Repositories, 'pushSubscriptions' | 'pushHeld' | 'config' | 'projects' | 'nodes'>;
   vault?: {
     get(name: string): unknown;
     reveal(name: string): string;
     put(input: { name: string; value: string }): unknown;
   };
   transport?: PushTransport;
+  now?: () => number;
 }
 
 const OK = new Set([200, 201, 202, 204]);
@@ -88,6 +95,14 @@ export function deviceLabel(ua: string | null | undefined): string {
   return os ? `${os} · ${browser}` : browser;
 }
 
+/** A routed notification: its kind, whether it may bypass quiet hours, and the push. */
+export interface Notification {
+  kind: NotifyEvent;
+  /** Urgent inbox items, invalid account logins and offline nodes (DESIGN routing "bypass quiet hours"). */
+  urgent: boolean;
+  payload: PushPayload;
+}
+
 /** What the notifier reads of an event: typed WS events carry their payload, the rest travel as `activity` rows. */
 export interface NotifyInput {
   type: string;
@@ -109,12 +124,39 @@ export function eventOf(e: EventEnvelope): NotifyInput {
   };
 }
 
+/** A digest time inside the quiet hours would never come while it is not quiet: the digest then goes when they end. */
+function digestWhileQuiet(digest: string, quietHours: string | null): boolean {
+  if (quietHours === null) return false;
+  try {
+    const [h, m] = digest.split(':').map(Number) as [number, number];
+    return minuteInRange(h * 60 + m, parseTimeRange(quietHours));
+  } catch {
+    return false;
+  }
+}
+
+/** One push for the notifications held overnight: a count, the first titles, a link to the inbox. */
+export function digestPayload(held: readonly { kind: string; title: string; url: string }[]): PushPayload {
+  const inbox = held.filter((h) => h.kind.startsWith('inbox_')).length;
+  const titles = held.slice(0, 4).map((h) => `• ${h.title}`);
+  if (held.length > 4) titles.push(`… and ${held.length - 4} more`);
+  return {
+    title: `While you were away: ${held.length} notification${held.length === 1 ? '' : 's'}`,
+    body: titles.join('\n').slice(0, 400),
+    url: inbox > 0 ? '/inbox' : held.length === 1 ? held[0]!.url : '/activity',
+    tag: 'vibem-digest',
+    urgency: 'normal',
+  };
+}
+
 export class PushService {
   private keys: VapidKeys | null = null;
   private readonly transport: PushTransport;
+  private readonly now: () => number;
 
   constructor(private readonly deps: PushServiceDeps) {
     this.transport = deps.transport ?? fetchTransport;
+    this.now = deps.now ?? Date.now;
   }
 
   private get repos() {
@@ -224,12 +266,7 @@ export class PushService {
   }
 
   private routes() {
-    try {
-      const global = this.repos.config.get()?.data as ConfigOverrides | undefined;
-      return resolveConfig(global ? { global } : {}).config.notifications;
-    } catch {
-      return DEFAULT_CONFIG.notifications;
-    }
+    return this.settings().notifications;
   }
 
   /** Whether an event kind goes to Web Push (`notifications.channels` and `.routes`). */
@@ -239,7 +276,7 @@ export class PushService {
   }
 
   /** The push for an event, or null when it does not notify. */
-  payloadFor(event: NotifyInput): { kind: NotifyEvent; payload: PushPayload } | null {
+  payloadFor(event: NotifyInput): Notification | null {
     const slug = event.project_id ? this.repos.projects.get(event.project_id)?.slug : undefined;
     const where = slug ? `${slug} · ` : '';
     const project = slug ? `/projects/${encodeURIComponent(slug)}` : null;
@@ -255,6 +292,7 @@ export class PushService {
               : 'inbox_question';
         return {
           kind,
+          urgent: item.urgency === 'urgent',
           payload: {
             title: `${where}${item.title}`.slice(0, 120),
             body: (item.context || (item.options.length ? item.options.map((o) => o.label).join(' · ') : ''))
@@ -271,6 +309,7 @@ export class PushService {
         if (!run || run.status !== 'failed' || run.mode === 'chat') return null;
         return {
           kind: 'run_failed',
+          urgent: false,
           payload: {
             title: `${where}${run.mode} run failed`,
             body: (run.reason ?? (event.summary || `${run.mode} run ${run.id.slice(-6)}`)).slice(0, 180),
@@ -283,6 +322,7 @@ export class PushService {
       case 'milestone.done':
         return {
           kind: 'milestone_done',
+          urgent: false,
           payload: {
             title: `${where}milestone done`,
             body: event.summary.slice(0, 180),
@@ -300,6 +340,7 @@ export class PushService {
         if (state !== 'invalid') return null;
         return {
           kind: 'account_limit',
+          urgent: true,
           payload: {
             title: `Account ${d.account?.name ?? ''} needs a new login`,
             body: (event.summary || 'Its login on a node is no longer valid.').slice(0, 180),
@@ -314,6 +355,7 @@ export class PushService {
         if (d.status !== 'unreachable') return null;
         return {
           kind: 'node_offline',
+          urgent: true,
           payload: {
             title: `Node ${d.name ?? ''} is offline`,
             body: (event.summary || 'It stopped sending heartbeats; its runs wait or move.').slice(0, 180),
@@ -332,8 +374,54 @@ export class PushService {
   async onEvent(envelope: EventEnvelope): Promise<PushSendResult | null> {
     const p = this.payloadFor(eventOf(envelope));
     if (!p || !this.routed(p.kind)) return null;
+    if (this.repos.pushSubscriptions.list().length === 0) return null;
+    // Quiet hours (task 87): hold it for the digest unless it is urgent and urgent items may bypass.
+    const { quiet, bypass } = this.quiet();
+    if (quiet && !(p.urgent && bypass)) {
+      this.repos.pushHeld.add({ kind: p.kind, title: p.payload.title, url: p.payload.url });
+      return null;
+    }
+    return this.send(this.repos.pushSubscriptions.list(), p.payload);
+  }
+
+  private settings() {
+    try {
+      const global = this.repos.config.get()?.data as ConfigOverrides | undefined;
+      return resolveConfig(global ? { global } : {}).config;
+    } catch {
+      return DEFAULT_CONFIG;
+    }
+  }
+
+  private quiet(at = this.now()): { quiet: boolean; bypass: boolean; tz: string; digest: string | null } {
+    const c = this.settings();
+    const tz = ownerTimeZone(c.schedule.timezone);
+    let quiet = false;
+    try {
+      quiet = isQuietTime(at, c.schedule.quiet_hours, tz);
+    } catch {
+      // an invalid range never silences anything
+    }
+    return { quiet, bypass: c.notifications.urgent_bypass_quiet, tz, digest: c.notifications.digest };
+  }
+
+  /**
+   * The digest (task 87, every minute): notifications held during quiet hours go out as one push once the quiet hours
+   * are over and the digest time of the day has come (`notifications.digest`, owner timezone; null = as soon as the
+   * quiet hours end). Never throws.
+   */
+  async tick(): Promise<PushSendResult | null> {
+    const held = this.repos.pushHeld.list();
+    if (held.length === 0) return null;
+    const { quiet, tz, digest } = this.quiet();
+    if (quiet) return null;
+    if (digest !== null && !digestWhileQuiet(digest, this.settings().schedule.quiet_hours)) {
+      const [h, m] = digest.split(':').map(Number) as [number, number];
+      if (localMinuteOfDay(this.now(), tz) < h * 60 + m) return null;
+    }
     const subs = this.repos.pushSubscriptions.list();
+    this.repos.pushHeld.clear(held.map((x) => x.id));
     if (subs.length === 0) return null;
-    return this.send(subs, p.payload);
+    return this.send(subs, digestPayload(held));
   }
 }
