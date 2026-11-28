@@ -102,6 +102,7 @@ const SECURITY_PATCH: Record<(typeof SECURITY_CONFIG_PATHS)[number], object> = {
   run_as: { run_as: { dev: 'root' } },
   docker_in_run: { docker_in_run: { enabled: true } },
   notifications: { notifications: { ntfy: { topic: 'attacker-reads-this' } } },
+  'terminal.network': { terminal: { network: 'project' } },
 };
 
 describe('danger switches (task 319)', () => {
