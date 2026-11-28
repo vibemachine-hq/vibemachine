@@ -757,6 +757,12 @@ cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of
   away: N notifications", first four titles, link to the inbox) once the quiet hours are over and the
   `notifications.digest` time of the day has come; with no digest time, or a digest time inside the quiet hours, it
   goes when they end.
+  *Telegram (task 88):* the owner's own bot (`notifications.telegram {bot_token_secret, chat_id, ui_url}`, channel
+  `telegram` in `notifications.channels`, routed per kind like web push, same quiet hours/digest). Inbox items arrive
+  with one inline button per option and an "Open in VibeMachine" link (`ui_url`); the master long-polls `getUpdates`
+  (no inbound webhook needed on a LAN): a button press answers the item with that option, a text reply to the item's
+  message answers it with the text — both as the owner, only from the configured chat. **Approvals are never answered
+  from Telegram** (no buttons, link only), so a hijacked Telegram account cannot grant a gated action.
 
 ## 12. Security
 - Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax; only its hash is stored). The password

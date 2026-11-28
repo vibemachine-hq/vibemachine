@@ -5,7 +5,13 @@
  * the digest live in General (task 87 applies them).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { NOTIFY_EVENTS, type NotifyEvent, type PushSendResult, type PushSubscription } from '@vibem/shared';
+import {
+  NOTIFY_EVENTS,
+  type NotifyEvent,
+  type PushSendResult,
+  type PushSubscription,
+  type Secret,
+} from '@vibem/shared';
 import { BellRing, Send, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
@@ -14,7 +20,8 @@ import type { ConfigRow } from '../../ui/config.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
-import { configValue, stageValue } from './GeneralSettings.js';
+import { configValue, stageValue, TextKey } from './GeneralSettings.js';
+import { SECRETS_KEY } from './VaultSettings.js';
 
 export const PUSH_KEY = ['push', 'subscriptions'] as const;
 
@@ -203,44 +210,50 @@ function WebPushCard() {
 
 function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
-  const pushOn = channels.includes('webpush');
+  const pushOn = channels.includes('webpush') || channels.includes('telegram');
   return (
     <Card>
       <CardHeader title="Routing · what notifies" />
       {!pushOn ? (
         <p className="border-b border-bd px-4 py-2.5 text-[12px] text-yellow">
-          Web push is not among <span className="font-mono">notifications.channels</span>, so nothing is pushed.
+          No channel is on (<span className="font-mono">notifications.channels</span>), so nothing is sent.
         </p>
       ) : null}
       <table className="w-full text-left text-[13px]" aria-label="Notification routing">
         <thead className="text-[12px] text-tx3">
           <tr className="border-b border-bd">
             <th className="px-4 py-2 font-normal">Event</th>
-            <th className="w-[96px] px-4 py-2 text-center font-normal">Web push</th>
+            <th className="w-[84px] px-2 py-2 text-center font-normal">Web push</th>
+            <th className="w-[84px] px-2 py-2 text-center font-normal">Telegram</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-bd">
           {NOTIFY_EVENTS.map((e) => {
             const path = `notifications.routes.${e}`;
             const value = (configValue(rows, editing, path) as string[] | undefined) ?? [];
-            const on = value.includes('webpush');
             return (
               <tr key={e}>
                 <td className="px-4 py-2">
                   <span className="block">{NOTIFY_LABELS[e].label}</span>
                   <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
                 </td>
-                <td className="px-4 py-2 text-center">
-                  <input
-                    type="checkbox"
-                    className="size-4 accent-[var(--ac)]"
-                    checked={on}
-                    aria-label={`${NOTIFY_LABELS[e].label}: web push`}
-                    onChange={() =>
-                      stageValue(rows, editing, path, on ? value.filter((c) => c !== 'webpush') : [...value, 'webpush'])
-                    }
-                  />
-                </td>
+                {(['webpush', 'telegram'] as const).map((ch) => {
+                  const on = value.includes(ch);
+                  const name = ch === 'webpush' ? 'web push' : 'Telegram';
+                  return (
+                    <td key={ch} className="px-2 py-2 text-center">
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-[var(--ac)]"
+                        checked={on}
+                        aria-label={`${NOTIFY_LABELS[e].label}: ${name}`}
+                        onChange={() =>
+                          stageValue(rows, editing, path, on ? value.filter((c) => c !== ch) : [...value, ch])
+                        }
+                      />
+                    </td>
+                  );
+                })}
               </tr>
             );
           })}
@@ -253,10 +266,125 @@ function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
   );
 }
 
+const TG = 'notifications.telegram';
+
+/** Telegram (task 88): channel switch, bot token secret, chat id, UI address for links, test message. */
+function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
+  const on = channels.includes('telegram');
+  const secret = configValue(rows, editing, `${TG}.bot_token_secret`) as string | null | undefined;
+  const uiUrl = configValue(rows, editing, `${TG}.ui_url`) as string | null | undefined;
+  const secrets = useQuery({
+    queryKey: SECRETS_KEY,
+    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
+  });
+  const test = useMutation({
+    mutationFn: () => api.ops.testTelegram({}) as Promise<{ ok: boolean; error: string | null }>,
+  });
+  const pending = [...editing.pending.keys()].some((k) => k.startsWith(TG) || k === 'notifications.channels');
+  const here = typeof window === 'undefined' ? '' : window.location.origin;
+  return (
+    <Card>
+      <CardHeader
+        title="Telegram"
+        right={
+          <span className="flex items-center gap-2">
+            {on ? <Pill tone="green">on</Pill> : <Pill tone="tx3">off</Pill>}
+            <Button
+              onClick={() => test.mutate()}
+              disabled={test.isPending || pending}
+              title={pending ? 'Save first' : undefined}
+            >
+              <Send size={14} aria-hidden="true" /> Send test
+            </Button>
+          </span>
+        }
+      />
+      <div className="flex flex-col gap-3 px-4 py-3 text-[12px] text-tx2">
+        <label className="flex items-center gap-2 text-[13px] text-tx">
+          <input
+            type="checkbox"
+            className="size-4 accent-[var(--ac)]"
+            checked={on}
+            onChange={() =>
+              stageValue(
+                rows,
+                editing,
+                'notifications.channels',
+                on ? channels.filter((c) => c !== 'telegram') : [...channels, 'telegram'],
+              )
+            }
+          />
+          Send notifications to Telegram
+        </label>
+        <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
+          <label className="flex min-w-0 flex-col gap-1">
+            Bot token (a secret)
+            <select
+              value={secret ?? ''}
+              onChange={(e) => stageValue(rows, editing, `${TG}.bot_token_secret`, e.target.value || null)}
+              className="h-10 w-full rounded-md border border-bd bg-bg px-3 font-mono text-[13px] text-tx"
+            >
+              <option value="">{secrets.isPending ? 'Loading…' : 'Pick a secret…'}</option>
+              {(secrets.data ?? []).map((x) => (
+                <option key={x.name} value={x.name}>
+                  {x.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex min-w-0 flex-col gap-1">
+            Chat id
+            <TextKey
+              rows={rows}
+              editing={editing}
+              path={`${TG}.chat_id`}
+              label="Telegram chat id"
+              placeholder="123456789"
+              pattern={/^-?\d{1,20}$/}
+              error="A numeric chat id."
+            />
+          </label>
+        </div>
+        <label className="flex min-w-0 flex-col gap-1">
+          VibeMachine address for “Open” links (optional)
+          <TextKey
+            rows={rows}
+            editing={editing}
+            path={`${TG}.ui_url`}
+            label="VibeMachine address"
+            placeholder="http://10.0.1.140:3100"
+            pattern={(v) => /^https?:\/\/[^\s]+$/.test(v)}
+            error="An http(s) URL."
+          />
+          {here && uiUrl !== here ? (
+            <span>
+              <Button onClick={() => stageValue(rows, editing, `${TG}.ui_url`, here)}>{`Use ${here}`}</Button>
+            </span>
+          ) : null}
+        </label>
+        <p className="text-tx3">
+          Create a bot with @BotFather, store its token under Secrets, send your bot a message, and put your chat id
+          here (@userinfobot tells it). Inbox items arrive with a button per option; replying to a message answers with
+          text. Approvals are answered in VibeMachine only.
+        </p>
+        {test.data ? (
+          <p role="status" className={test.data.ok ? 'text-green' : 'text-red'}>
+            {test.data.ok ? 'Test message sent.' : test.data.error}
+          </p>
+        ) : test.error ? (
+          <p className="text-red">{errorMessage(test.error)}</p>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
 export function NotificationsSettings({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <WebPushCard />
+      <TelegramCard rows={rows} editing={editing} />
       <RoutingCard rows={rows} editing={editing} />
     </div>
   );

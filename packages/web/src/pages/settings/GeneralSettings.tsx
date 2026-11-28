@@ -72,7 +72,7 @@ function Row({
  * A text field for a nullable string key: empty = null ("off" / host default). Shows a format error inline and
  * stages only valid values.
  */
-function TextKey({
+export function TextKey({
   rows,
   editing,
   path,
