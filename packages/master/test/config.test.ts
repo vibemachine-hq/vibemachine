@@ -88,6 +88,14 @@ describe('global config', () => {
     });
   });
 
+  it('PATCH accepts the JSON Merge Patch media type (RFC 7396, task 473)', async () => {
+    const merge = await call('PATCH', '/config', { schedule: { quiet_hours: '22:00-07:00' } }, owner, {
+      'content-type': 'application/merge-patch+json',
+    });
+    expect(merge.status, JSON.stringify(merge.body)).toBe(200);
+    expect(merge.body).toMatchObject({ data: { schedule: { quiet_hours: '22:00-07:00' } } });
+  });
+
   it('PATCH merges, validates, versions, records history and announces the changed paths', async () => {
     const res = await call('PATCH', '/config', { modes: { dev: { effort: 'high' } }, gates: ['push'] }, owner, {
       'if-match': '"0"',

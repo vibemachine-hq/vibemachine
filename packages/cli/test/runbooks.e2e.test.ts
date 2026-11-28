@@ -58,6 +58,14 @@ describe('vibem runbook', () => {
     expect(show.out).toEqual(
       expect.arrayContaining(['Inputs:', '  ip        required — address of the TV', '  packages  = com.tcl.ads']),
     );
+    // By name (task 473): with the project; without one, or an unknown name, a clear hint.
+    const byName = await vibem(['runbook', 'show', 'debloat tv', '-p', 'tv']);
+    expect(byName.code, byName.err.join('\n')).toBe(0);
+    expect(byName.out.join('\n')).toContain(id);
+    const noProject = await vibem(['runbook', 'show', 'Debloat TV']);
+    expect(noProject.err.join('\n')).toContain('give the project with -p <slug>');
+    const unknown = await vibem(['runbook', 'show', 'nope', '-p', 'tv']);
+    expect(unknown.err.join('\n')).toContain('runbook nope not found in tv');
     expect((await vibem(['runbook', 'set', id, '--policy', 'auto'])).out).toEqual(['Debloat TV: version 2']);
     const run = await vibem(['runbook', 'run', id]);
     expect(run.code).not.toBe(0);

@@ -94,8 +94,9 @@ describe('vibem schedule with a runbook action (task 465)', () => {
     expect(add.code, add.err.join('\n')).toBe(0);
     const id = /^added (\S+)/.exec(add.out[0]!)![1]!;
     expect((await vibem(['schedule', 'ls', '-p', 'tv2'])).out.join('\n')).toContain('runbook "Debloat TV"');
-    const show = await vibem(['schedule', 'show', id, '-p', 'tv2']);
+    const show = await vibem(['schedule', 'show', 'monthly', '-p', 'tv2']); // by name (task 473)
     expect(show.code, show.err.join('\n')).toBe(0);
     expect(show.out.join('\n')).toMatch(/action:\s+runbook "Debloat TV"/);
+    expect(show.out.join('\n')).toContain(id);
   });
 });

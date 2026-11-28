@@ -86,13 +86,14 @@ export function optionsOf(cmd: Command): Record<string, OptionSpec> {
     all.project = { ...project, short: 'p' };
   }
   // Commands addressed by an id (`runbook show <id>`, `schedule run <id>`) take `-p` too and ignore it: the id names
-  // the entity and its project (task 465 — agents pass `-p` habitually).
+  // the entity and its project (task 465 — agents pass `-p` habitually); runbooks and schedules also take a name
+  // with `-p` (task 473).
   if (!project && cmd.args?.[0]?.required && !Object.values(all).some((o) => o.short === 'p')) {
     all.project = {
       type: 'string',
       short: 'p',
       value: '<slug>',
-      description: 'ignored (the id names it)',
+      description: 'project, when a name is given instead of the id',
       hidden: true,
     };
   }

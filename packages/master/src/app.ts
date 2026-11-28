@@ -329,6 +329,12 @@ export async function buildApp({
       return parent.child({ ...rest, request_id: reqId, trace_id: correlationOf.get(rawReq)?.trace_id }, opts);
     },
   });
+  // PATCH bodies are JSON Merge Patches (RFC 7396): accept their own media type as JSON (task 473).
+  app.addContentTypeParser(
+    'application/merge-patch+json',
+    { parseAs: 'string' },
+    app.getDefaultJsonParser('error', 'error'),
+  );
   const metrics = createMasterMetrics({
     ...(db ? { repos: db.repos } : {}),
     outbox: () => app.outbox,

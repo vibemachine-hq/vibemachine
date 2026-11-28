@@ -2,6 +2,7 @@
 import type { Runbook, RunbookInput, RunbookPatch } from '@vibem/shared';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
+import { idOrName } from './by-name.js';
 import { detail, line } from '../output.js';
 
 const projectOpt: OptionSpec = { type: 'string', value: '<slug>', description: 'project (default $VIBEM_PROJECT)' };
@@ -98,7 +99,7 @@ export const runbookCommands: Command[] = [
     summary: 'show a runbook with its steps',
     args: [{ name: 'id', required: true }],
     async run(ctx) {
-      const r = await ctx.call('getRunbook', { params: { id: ctx.arg('id') as string } });
+      const r = await ctx.call('getRunbook', { params: { id: await idOrName(ctx, 'runbook') } });
       ctx.print(r, () => [
         ...detail([
           ['id', r.id],
@@ -166,7 +167,7 @@ export const runbookCommands: Command[] = [
       const pol = policy(ctx);
       if (pol) body.policy = pol;
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
-      const r = await ctx.call('patchRunbook', { params: { id: ctx.arg('id') as string }, body });
+      const r = await ctx.call('patchRunbook', { params: { id: await idOrName(ctx, 'runbook') }, body });
       ctx.print(r, () => [`${r.name}: version ${r.version}`]);
     },
   },
@@ -175,7 +176,7 @@ export const runbookCommands: Command[] = [
     summary: 'remove a runbook (its past runs and summaries stay)',
     args: [{ name: 'id', required: true }],
     async run(ctx) {
-      const res = await ctx.call('deleteRunbook', { params: { id: ctx.arg('id') as string } });
+      const res = await ctx.call('deleteRunbook', { params: { id: await idOrName(ctx, 'runbook') } });
       ctx.print(res, () => [`removed ${ctx.arg('id') as string}`]);
     },
   },
@@ -196,7 +197,7 @@ export const runbookCommands: Command[] = [
       }
       const node = ctx.str('node');
       const run = await ctx.call('runRunbook', {
-        params: { id: ctx.arg('id') as string },
+        params: { id: await idOrName(ctx, 'runbook') },
         body: { ...(Object.keys(values).length ? { inputs: values } : {}), ...(node ? { node } : {}) },
       });
       ctx.print(run, () => [`started chat ${run.id} (${run.status})`]);

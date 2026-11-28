@@ -102,7 +102,12 @@ export async function pinMasterCa(master: string, caSha256: string): Promise<str
     }
   })();
   if (got !== want) {
-    throw new JoinError(0, 'ca_mismatch', `the master's CA fingerprint is ${got}, the join token says ${want}`);
+    throw new JoinError(
+      0,
+      'ca_mismatch',
+      `the master's CA fingerprint is ${got}, but you gave ${want} (--ca-sha256 / VIBEM_JOIN_CA_SHA256); copy the ` +
+        'join line printed by `vibem node token create` again — or the address is not your master',
+    );
   }
   // The server we talk to must hold a certificate from that CA (checked by TLS itself).
   await masterHttps(`${base}${API_PREFIX}/health`, { ca: pem }).catch((err: Error) => {

@@ -94,14 +94,16 @@ export function TextKey({
   // An explicitly cleared key (stored null or staged) says "off" instead of the default-looking example (task 463).
   const row = rows.find((r) => r.path === path);
   const cleared = current === null && (editing.pending.get(path)?.kind === 'set' || row?.source !== 'default');
-  const shown = text ?? (typeof current === 'string' ? current : '');
+  // One style for defaults (task 473): a key at its default shows the default as the placeholder, not as typed text.
+  const atDefault = row?.source === 'default' && !editing.pending.has(path);
+  const shown = text ?? (typeof current === 'string' && !atDefault ? current : '');
   const valid = (v: string) => v === '' || (typeof pattern === 'function' ? pattern(v) : pattern.test(v));
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <input
         aria-label={label}
         value={shown}
-        placeholder={cleared ? 'off' : placeholder}
+        placeholder={cleared ? 'off' : atDefault && typeof current === 'string' ? current : placeholder}
         onChange={(e) => {
           const v = e.target.value.trim();
           setText(e.target.value);

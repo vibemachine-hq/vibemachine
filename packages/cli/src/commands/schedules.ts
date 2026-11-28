@@ -3,6 +3,7 @@
 import type { Schedule, ScheduleAction, SchedulePatch } from '@vibem/shared';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
+import { idOrName } from './by-name.js';
 import { detail, line } from '../output.js';
 
 const KINDS = ['create_task', 'inbox', 'start_run', 'deploy', 'runbook', 'event'] as const;
@@ -168,7 +169,7 @@ export const scheduleCommands: Command[] = [
     summary: 'show a schedule with its next and last fire',
     args: [{ name: 'id', required: true }],
     async run(ctx) {
-      const s = await ctx.call('getSchedule', { params: { id: ctx.arg('id') as string } });
+      const s = await ctx.call('getSchedule', { params: { id: await idOrName(ctx, 'schedule') } });
       const slug = await slugs(ctx);
       const runbooks = new Map<string, string>();
       if (!ctx.json) await runbookNames(ctx, [s], runbooks);
@@ -244,7 +245,7 @@ export const scheduleCommands: Command[] = [
       const a = action(ctx, false);
       if (a) body.action = a;
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
-      const s = await ctx.call('patchSchedule', { params: { id: ctx.arg('id') as string }, body });
+      const s = await ctx.call('patchSchedule', { params: { id: await idOrName(ctx, 'schedule') }, body });
       ctx.print(s, () => [`${s.name}: ${s.enabled ? `next ${when(s.next_run_at)}` : 'disabled'}`]);
     },
   },
@@ -253,7 +254,7 @@ export const scheduleCommands: Command[] = [
     summary: 'remove a schedule',
     args: [{ name: 'id', required: true }],
     async run(ctx) {
-      const res = await ctx.call('deleteSchedule', { params: { id: ctx.arg('id') as string } });
+      const res = await ctx.call('deleteSchedule', { params: { id: await idOrName(ctx, 'schedule') } });
       ctx.print(res, () => [`removed ${ctx.arg('id') as string}`]);
     },
   },
@@ -262,7 +263,7 @@ export const scheduleCommands: Command[] = [
     summary: 'fire a schedule now (its regular next fire stays)',
     args: [{ name: 'id', required: true }],
     async run(ctx) {
-      const s = await ctx.call('runSchedule', { params: { id: ctx.arg('id') as string } });
+      const s = await ctx.call('runSchedule', { params: { id: await idOrName(ctx, 'schedule') } });
       ctx.print(s, () => [`${s.name}: ${s.last_status ?? 'fired'}${s.last_error ? ` — ${s.last_error}` : ''}`]);
     },
   },

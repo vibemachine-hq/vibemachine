@@ -326,7 +326,11 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('aria-label="Settings sections"');
     expect(html).toContain('Owner timezone');
     expect(html).toContain('value="Europe/Lisbon"');
-    expect(html).toContain('value="23:00-08:00"');
+    // Keys at their default show it as the placeholder, like the others (task 473).
+    expect(html).toContain('placeholder="23:00-08:00"');
+    expect(html).not.toContain('value="23:00-08:00"');
+    expect(html).toContain('placeholder="08:30"');
+    expect(html).not.toContain('value="08:30"');
     expect(html).toContain('aria-label="Morning digest"');
     expect(html).toContain('Pause inbox auto-resolve countdowns during quiet hours');
     expect(html).toContain('VIBEM_TRUSTED_CIDRS');
