@@ -23,7 +23,8 @@
     "ws": "^8.23.0"
   },
   "bin": {
-    "vibem-node": "./dist/bin.js"
+    "vibem-node": "./dist/bin.js",
+    "vibem-probe": "./dist/probe-bin.js"
   },
   "devDependencies": {
     "@types/ws": "^8.18.2"

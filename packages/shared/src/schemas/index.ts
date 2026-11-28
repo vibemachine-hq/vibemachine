@@ -35,3 +35,4 @@ export * from './browser.js';
 export * from './terminal.js';
 export * from './runbook.js';
 export * from './push.js';
+export * from './probe.js';

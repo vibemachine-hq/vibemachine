@@ -8,6 +8,7 @@ import {
   knownHosts,
   outboxCursors,
   pushHeld,
+  probes,
   provisionTokens,
   pushSubscriptions,
   secrets,
@@ -372,6 +373,39 @@ export function provisionTokenRepository({ db, newId, now }: RepoContext) {
     /** Drops tokens that expired before `before` (used or not). */
     prune(before: string): number {
       return db.delete(provisionTokens).where(lt(provisionTokens.expires_at, before)).run().changes;
+    },
+  };
+}
+
+export type ProbeRecord = typeof probes.$inferSelect;
+
+/** Provisioning probes (task 503). */
+export function probeRepository({ db, newId, now }: RepoContext) {
+  return {
+    create(input: Omit<ProbeRecord, 'id' | 'created_at' | 'last_seen_at' | 'inventory'>): ProbeRecord {
+      return db
+        .insert(probes)
+        .values({ id: newId(), ...input, inventory: null, created_at: now(), last_seen_at: null })
+        .returning()
+        .get();
+    },
+    get(id: string): ProbeRecord | undefined {
+      return db.select().from(probes).where(eq(probes.id, id)).get();
+    },
+    byHash(hash: string): ProbeRecord | undefined {
+      return db.select().from(probes).where(eq(probes.hash, hash)).get();
+    },
+    list(): ProbeRecord[] {
+      return db.select().from(probes).orderBy(desc(probes.created_at), desc(probes.id)).all();
+    },
+    update(
+      id: string,
+      patch: Partial<Pick<ProbeRecord, 'inventory' | 'last_seen_at' | 'hostname' | 'os' | 'version' | 'arch'>>,
+    ): void {
+      db.update(probes).set(patch).where(eq(probes.id, id)).run();
+    },
+    delete(id: string): boolean {
+      return db.delete(probes).where(eq(probes.id, id)).run().changes > 0;
     },
   };
 }

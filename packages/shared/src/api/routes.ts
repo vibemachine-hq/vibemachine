@@ -197,6 +197,7 @@ import {
   ProvisionTokenCreate,
   ProvisionTokenCreated,
 } from '../schemas/token.js';
+import { Probe, ProbeRegistered, ProbeRegisterRequest } from '../schemas/probe.js';
 import { SearchQuery, SearchResult } from '../schemas/search.js';
 import {
   HarnessDraft,
@@ -2666,6 +2667,26 @@ export const routes = defineRoutes({
     body: ProvisionTokenCreate,
     response: ProvisionTokenCreated,
     status: 201,
+  },
+  registerProbe: {
+    method: 'POST',
+    path: '/probes/register',
+    summary: 'A provisioning probe registers with its one-time provisioning token (SPEC §17.36, task 503; secret once)',
+    tags: ['nodes'],
+    // Public: the provisioning token in the body is the credential (single use).
+    scopes: [PUBLIC],
+    body: ProbeRegisterRequest,
+    response: ProbeRegistered,
+    status: 201,
+  },
+  listProbes: {
+    method: 'GET',
+    path: '/probes',
+    summary: 'Provisioning probes: machines being added autonomously, their inventory and open sessions (task 503)',
+    tags: ['nodes'],
+    scopes: [O],
+    query: listQuery({ status: 'string', created_at: 'time' }),
+    response: listOf(Probe),
   },
   getNodeCa: {
     method: 'GET',

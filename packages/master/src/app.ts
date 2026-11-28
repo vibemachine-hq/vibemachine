@@ -160,7 +160,8 @@ import {
   type NodeChannelInfo,
 } from './nodes/index.js';
 import { registerNodeRoutes } from './api/nodes.js';
-import { registerBootstrapRoutes, registerProvisionApi } from './api/provision.js';
+import { registerBootstrapRoutes, registerProbeRoutes, registerProvisionApi } from './api/provision.js';
+import { ProbeService } from './nodes/probes.js';
 import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
 import { polyglotServer, type PolyglotServer, type RequestHandler } from './tls/polyglot.js';
@@ -258,6 +259,8 @@ declare module 'fastify' {
     jobs: JobService | undefined;
     /** Inbox service (auto-resolve sweep, SPEC §17.24); undefined without a database. */
     inbox: InboxService | undefined;
+    /** Provisioning probes (task 503): the provisioning/diagnostic sessions open sessions and run commands here. */
+    probes: ProbeService | undefined;
     /** Owner confirmations of destructive controller calls (task 147); undefined until the inbox exists. */
     confirmations?: ConfirmationService | undefined;
     /** Node registry and node channel (SPEC §3.3); undefined without a database. */
@@ -376,6 +379,8 @@ export async function buildApp({
       })
     : undefined;
   if (provision) registerBootstrapRoutes(app, provision);
+  /** Provisioning probes (task 503), `app.probes`: the sessions of tasks 421/424 drive them. */
+  let probeService: ProbeService | undefined;
   // Root-level so `injectWS` and every WebSocket route (events, node channel) share one server.
   await app.register(websocket);
 
@@ -1641,7 +1646,14 @@ export async function buildApp({
       if (db && nodeService) {
         registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs, nodeTls ? () => nodeTls.ca() : undefined);
       }
-      if (provision) registerProvisionApi(api, { repos: db!.repos }, provision, bus);
+      if (provision && db) {
+        registerProvisionApi(api, { repos: db.repos }, provision, bus);
+        registerProbeRoutes(
+          api,
+          { repos: db.repos },
+          (probeService ??= new ProbeService({ repos: db.repos, provision, ...(bus ? { events: bus } : {}), now })),
+        );
+      }
       if (db && nodeService) {
         const packageConfig = new ConfigService({ db, ...(bus ? { events: bus } : {}) });
         const packageService = new PackageService({
@@ -1768,6 +1780,7 @@ export async function buildApp({
     { prefix: API_PREFIX },
   );
   app.decorate('inbox', inboxService);
+  app.decorate('probes', probeService);
   if (webRoot) registerWebUi(app, webRoot, API_PREFIX);
 
   return app;

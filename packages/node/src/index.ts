@@ -203,3 +203,5 @@ export {
   type CatalogCategory,
   type CatalogEntry,
 } from './catalog.js';
+export { ProbeClient, runAsProbe, pinnedRegister, PROBE_EXIT_UNREGISTERED, type ProbeRunFn } from './probe/client.js';
+export { collectInventory as collectProbeInventory, realProbeHost, type ProbeHost } from './probe/inventory.js';

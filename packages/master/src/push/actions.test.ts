@@ -45,7 +45,7 @@ function setup() {
   const payloads: PushPayload[] = [];
   push.send = (_subs, payload) => {
     payloads.push(payload);
-    return Promise.resolve({ sent: 1, failed: 0, removed: 0 });
+    return Promise.resolve({ sent: 1, failed: 0, removed: 0, results: [] });
   };
   return { push, payloads, answered };
 }

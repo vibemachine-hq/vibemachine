@@ -57,6 +57,7 @@ import type {
   NodeStatus,
   ProjectKind,
   ProjectStatus,
+  ProbeInventory,
   PromptScope,
   Provider,
   RepoMirror,
@@ -563,6 +564,24 @@ export const provisionTokens = sqliteTable('provision_tokens', {
   used_at: text('used_at'),
   created_by: text('created_by').notNull(),
   created_at: text('created_at').notNull(),
+});
+
+/**
+ * Provisioning probes (SPEC §17.36, task 503): machines that ran the bootstrap line. Only the hash of a probe's secret
+ * is stored; `inventory` is the last report.
+ */
+export const probes = sqliteTable('probes', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  hostname: text('hostname').notNull(),
+  arch: text('arch').$type<'arm64' | 'amd64'>().notNull(),
+  os: text('os').notNull(),
+  version: text('version').notNull(),
+  hash: text('hash').notNull().unique(),
+  provision_token_id: text('provision_token_id').notNull(),
+  inventory: json<ProbeInventory>('inventory'),
+  created_at: text('created_at').notNull(),
+  last_seen_at: text('last_seen_at'),
 });
 
 /** SPEC §4.11 `api_tokens`: only the hash of the secret is stored. */

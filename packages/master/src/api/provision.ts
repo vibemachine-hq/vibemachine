@@ -1,9 +1,13 @@
 import { createReadStream } from 'node:fs';
-import { routes } from '@vibem/shared';
-import type { FastifyInstance } from 'fastify';
+import { filtersOf, routes } from '@vibem/shared';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { WebSocket } from 'ws';
+import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import type { ProbeService } from '../nodes/probes.js';
 import type { ProvisionService } from '../nodes/provision.js';
 import { actorOf } from './actor.js';
+import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
 /** `POST /nodes/provision-tokens` (owner; SPEC §17.36, task 420). */
@@ -62,4 +66,35 @@ export function registerBootstrapRoutes(app: FastifyInstance, provision: Provisi
     }
     return reply.headers(noStore).type('application/octet-stream').send(createReadStream(file));
   });
+}
+
+/** `POST /probes/register` (public, provisioning token), `GET /probes` (owner), WS `/probes/ws` (probe secret). */
+export function registerProbeRoutes(api: FastifyInstance, deps: RegisterDeps, probes: ProbeService): void {
+  registerRoute(api, routes.registerProbe, deps, ({ body }) => probes.register(body));
+  registerRoute(api, routes.listProbes, deps, ({ query, principal }) =>
+    pageList(probes.list(), query, principal, {
+      filters: filtersOf(routes.listProbes),
+      sort: (p) => [p.created_at, p.id],
+    }),
+  );
+  const ids = new WeakMap<FastifyRequest, string>();
+  api.get(
+    '/probes/ws',
+    {
+      websocket: true,
+      // The probe secret is not an API token (the auth hook leaves the request anonymous): checked here, before the
+      // upgrade, so failures are plain HTTP errors.
+      preValidation: async (request) => {
+        const probe = probes.authenticate(bearerOf(request.headers.authorization));
+        if (!probe) throw new HttpError(401, 'unauthorized', 'invalid probe secret');
+        ids.set(request, probe.id);
+      },
+    },
+    (socket: WebSocket, request) => probes.attach(ids.get(request) as string, socket),
+  );
+}
+
+function bearerOf(header: string | undefined): string | undefined {
+  const m = /^Bearer\s+(\S+)$/i.exec(header ?? '');
+  return m?.[1];
 }

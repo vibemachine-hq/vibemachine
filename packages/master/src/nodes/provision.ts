@@ -219,6 +219,8 @@ EnvironmentFile=/etc/vibemachine/probe.env
 ExecStart=/usr/local/lib/vibemachine/vibem-probe
 Restart=on-failure
 RestartSec=5
+# 78: its token is used or expired and it was never registered — run a new bootstrap line.
+RestartPreventExitStatus=78
 
 [Install]
 WantedBy=multi-user.target

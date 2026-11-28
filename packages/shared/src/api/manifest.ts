@@ -248,6 +248,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   patchNode: { operationId: 'patchNode', method: 'PATCH', path: '/nodes/:id', body: true },
   createNodeJoinToken: { operationId: 'createNodeJoinToken', method: 'POST', path: '/nodes/tokens', body: true },
   createProvisionToken: { operationId: 'createProvisionToken', method: 'POST', path: '/nodes/provision-tokens', body: true },
+  registerProbe: { operationId: 'registerProbe', method: 'POST', path: '/probes/register', body: true },
+  listProbes: { operationId: 'listProbes', method: 'GET', path: '/probes', body: false },
   getNodeCa: { operationId: 'getNodeCa', method: 'GET', path: '/nodes/ca', body: false },
   joinNode: { operationId: 'joinNode', method: 'POST', path: '/nodes/join', body: true },
   listAccounts: { operationId: 'listAccounts', method: 'GET', path: '/accounts', body: false },

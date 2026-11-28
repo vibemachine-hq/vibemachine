@@ -1960,6 +1960,13 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   other CPU architectures, verifies the CA with `base64 -d | sha256sum` (no openssl needed), and talks HTTPS pinned to
   that CA from then on. The plain-HTTP fetch of the script itself is trusted like the rest of the LAN setup. The probe
   build and its systemd end-to-end test are task 504.
+  *Probe (task 503):* `vibem-probe` registers once (`POST /probes/register` uses the provisioning token up; its secret
+  goes to `/etc/vibemachine/probe.state` 0600 and the token is removed from `probe.env`; a dead token without state
+  exits 78, which the unit does not restart), holds `WS /probes/ws` over the pinned CA, reports an inventory (OS,
+  kernel, CPU/RAM/swap, filesystems, block devices, GPUs + NVIDIA driver, KVM, desktop (display manager), SSH,
+  Docker/Podman/Nix, network) and runs commands as root (argv or `sh -c` script, own process group, killed at the
+  timeout, output capped at 256 KiB per stream) **only for a session the master opened on it** — refused on both sides
+  otherwise — each audited as `probe.exec`.
 - **Provisioning session**: the master starts an agent session (type `provision`, global-controller scope for that node
   only, root on the machine through the probe) that: (1) inspects OS, arch, CPU/RAM, disks, GPU, KVM, network, existing
   software, free space; (2) presents a **plan** in the UI (each step with why/what changes: container runtime, `vibem`
