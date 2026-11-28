@@ -47,6 +47,7 @@ import {
   PushSubscription,
   PushTestRequest,
   TelegramTestResult,
+  AnswerByLinkResult,
 } from '../schemas/push.js';
 import {
   HistoryDiff,
@@ -2724,6 +2725,25 @@ export const routes = defineRoutes({
     tags: ['push'],
     scopes: [O],
     response: TelegramTestResult,
+  },
+  testNtfy: {
+    method: 'POST',
+    path: '/notifications/ntfy/test',
+    summary: 'Publish a test notification to the ntfy topic (task 289): `{ok, error}`',
+    tags: ['push'],
+    scopes: [O],
+    response: TelegramTestResult,
+  },
+  answerByLink: {
+    method: 'POST',
+    path: '/notifications/answer/:token',
+    summary:
+      'Answer an inbox item from an ntfy button (task 289): the signed, expiring token names the item and option; ' +
+      'it works once (the item is answered afterwards); approvals are refused',
+    tags: ['push'],
+    scopes: [PUBLIC],
+    params: z.object({ token: z.string().max(200) }),
+    response: AnswerByLinkResult,
   },
 });
 

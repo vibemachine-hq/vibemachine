@@ -62,3 +62,7 @@ export const TelegramTestResult = named(
   z.object({ ok: z.boolean(), error: z.string().nullable() }),
 );
 export type TelegramTestResult = z.infer<typeof TelegramTestResult>;
+
+/** `POST /notifications/answer/:token` (task 289): shown by ntfy after the tap. */
+export const AnswerByLinkResult = named('AnswerByLinkResult', z.object({ ok: z.boolean(), message: z.string() }));
+export type AnswerByLinkResult = z.infer<typeof AnswerByLinkResult>;

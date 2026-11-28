@@ -273,7 +273,7 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
   const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
   const on = channels.includes('telegram');
   const secret = configValue(rows, editing, `${TG}.bot_token_secret`) as string | null | undefined;
-  const uiUrl = configValue(rows, editing, `${TG}.ui_url`) as string | null | undefined;
+  const uiUrl = configValue(rows, editing, 'notifications.ui_url') as string | null | undefined;
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
     queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
@@ -351,7 +351,7 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
           <TextKey
             rows={rows}
             editing={editing}
-            path={`${TG}.ui_url`}
+            path="notifications.ui_url"
             label="VibeMachine address"
             placeholder="http://10.0.1.140:3100"
             pattern={(v) => /^https?:\/\/[^\s]+$/.test(v)}
@@ -359,7 +359,7 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
           />
           {here && uiUrl !== here ? (
             <span>
-              <Button onClick={() => stageValue(rows, editing, `${TG}.ui_url`, here)}>{`Use ${here}`}</Button>
+              <Button onClick={() => stageValue(rows, editing, 'notifications.ui_url', here)}>{`Use ${here}`}</Button>
             </span>
           ) : null}
         </label>

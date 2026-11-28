@@ -24,7 +24,8 @@ beforeEach(() => {
   db.repos.config.put({
     notifications: {
       channels: ['webpush', 'telegram'],
-      telegram: { bot_token_secret: 'TG_BOT', chat_id: '42', ui_url: 'http://10.0.1.140:3100' },
+      telegram: { bot_token_secret: 'TG_BOT', chat_id: '42' },
+      ui_url: 'http://10.0.1.140:3100',
     },
   });
 });

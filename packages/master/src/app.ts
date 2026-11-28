@@ -92,6 +92,7 @@ import { registerRunbookRoutes } from './api/runbooks.js';
 import { registerPushRoutes } from './api/push.js';
 import { PushService } from './push/service.js';
 import { TelegramChannel, type TelegramApi } from './push/telegram.js';
+import { NtfyChannel, type NtfyTransport } from './push/ntfy.js';
 import type { PushTransport } from './push/webpush.js';
 import { RunbookService } from './runbooks/service.js';
 import { SCHEDULE_TICK_MS, ScheduleService } from './schedules/service.js';
@@ -222,6 +223,8 @@ export interface AppDeps {
   pushTransport?: PushTransport;
   /** The Telegram Bot API (task 88); fetch by default, a fake in tests. */
   telegramApi?: TelegramApi;
+  /** ntfy publishing (task 289); fetch by default, a fake in tests. */
+  ntfyTransport?: NtfyTransport;
 }
 
 declare module 'fastify' {
@@ -282,6 +285,7 @@ export async function buildApp({
   lsRemote,
   pushTransport,
   telegramApi,
+  ntfyTransport,
   redactor = vault?.redactor ?? new Redactor(),
 }: AppDeps): Promise<FastifyInstance> {
   const startedAt = now();
@@ -1440,6 +1444,14 @@ export async function buildApp({
           answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }),
         });
         push.telegram = telegram;
+        // ntfy (task 289): signed answer links instead of a bot.
+        push.ntfy = new NtfyChannel({
+          repos: db.repos,
+          now,
+          ...(secretVault ? { vault: secretVault } : {}),
+          ...(ntfyTransport ? { transport: ntfyTransport } : {}),
+          answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }),
+        });
         registerPushRoutes(api, { repos: db.repos }, push);
         {
           // The morning digest of notifications held during quiet hours (task 87).

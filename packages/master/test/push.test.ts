@@ -27,10 +27,12 @@ describe('web push API and notifier (task 86)', () => {
   let controller: string;
   let sent: { url: string; headers: Record<string, string> }[];
   let status: (url: string) => number;
+  let ntfySent: Record<string, unknown>[];
 
   beforeEach(async () => {
     db = memoryDb();
     sent = [];
+    ntfySent = [];
     status = () => 201;
     const transport: PushTransport = {
       post: async (url, headers) => {
@@ -50,6 +52,12 @@ describe('web push API and notifier (task 86)', () => {
       db,
       tokens,
       pushTransport: transport,
+      ntfyTransport: {
+        publish: async (_server, body) => {
+          ntfySent.push(body);
+          return { status: 200, body: '' };
+        },
+      },
     });
     await app.ready();
   });
@@ -138,6 +146,30 @@ describe('web push API and notifier (task 86)', () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ ok: false, error: expect.stringMatching(/not set up/) });
     expect((await call('POST', '/notifications/telegram/test', undefined, controller)).status).toBe(403);
+  });
+
+  it('the public answer link of an ntfy button answers the item once without a login (task 289)', async () => {
+    const patch = await call('PATCH', '/config', {
+      notifications: {
+        channels: ['webpush', 'ntfy'],
+        ntfy: { topic: 'vibem-test' },
+        ui_url: 'http://vibem.lan:3100',
+        routes: { inbox_blocking: ['ntfy'], inbox_question: ['ntfy'] },
+      },
+    });
+    expect(patch.status).toBe(200);
+    await call('POST', '/inbox', { type: 'question', title: 'Q', options: [{ key: 'a', label: 'A' }] });
+    await settle();
+    const action = (ntfySent[0]?.actions as { url: string }[] | undefined)?.[0];
+    expect(action?.url).toMatch(/^http:\/\/vibem\.lan:3100\/api\/v1\/notifications\/answer\//);
+    const path = new URL(action!.url).pathname;
+    const anon = async () =>
+      (await app.inject({ method: 'POST', url: path })).json() as { ok: boolean; message: string };
+    expect(await anon()).toEqual({ ok: true, message: 'Answered: A' });
+    expect(await anon()).toEqual({ ok: false, message: 'Already answered.' });
+    expect((await app.inject({ method: 'POST', url: '/api/v1/notifications/answer/bad' })).json()).toMatchObject({
+      ok: false,
+    });
   });
 
   it('labels devices from their user agent', () => {

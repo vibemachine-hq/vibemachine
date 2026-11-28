@@ -26,6 +26,7 @@ import {
   type Run,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import type { NtfyChannel } from './ntfy.js';
 import type { TelegramChannel } from './telegram.js';
 import type { PushSubscriptionRecord } from '../db/repositories/system.js';
 import { HttpError } from '../errors.js';
@@ -285,13 +286,20 @@ export class PushService {
 
   /** The Telegram channel (task 88), set by the app once the inbox can answer. */
   telegram: TelegramChannel | null = null;
+  /** The ntfy channel (task 289), set by the app likewise. */
+  ntfy: NtfyChannel | null = null;
 
   /** Where a notification goes now: web push subscriptions and/or Telegram. */
-  private targets(kind: NotifyEvent): { push: boolean; telegram: boolean } {
+  private targets(kind: NotifyEvent): { push: boolean; telegram: boolean; ntfy: boolean } {
     return {
       push: this.routed(kind, 'webpush') && this.repos.pushSubscriptions.list().length > 0,
       telegram: this.routed(kind, 'telegram') && this.telegram?.configured() != null,
+      ntfy: this.routed(kind, 'ntfy') && this.ntfy?.configured() != null,
     };
+  }
+
+  private ntfySend(p: PushPayload, item?: InboxItem): void {
+    void this.ntfy?.send(p, item).catch((err: unknown) => this.deps.onError?.(err));
   }
 
   private telegramSend(p: { title: string; body: string; url: string }, item?: InboxItem): void {
@@ -399,7 +407,7 @@ export class PushService {
     const p = this.payloadFor(eventOf(envelope));
     if (!p) return null;
     const to = this.targets(p.kind);
-    if (!to.push && !to.telegram) return null;
+    if (!to.push && !to.telegram && !to.ntfy) return null;
     // Quiet hours (task 87): hold it for the digest unless it is urgent and urgent items may bypass.
     const { quiet, bypass } = this.quiet();
     if (quiet && !(p.urgent && bypass)) {
@@ -407,6 +415,7 @@ export class PushService {
       return null;
     }
     if (to.telegram) this.telegramSend(p.payload, p.item);
+    if (to.ntfy) this.ntfySend(p.payload, p.item);
     return to.push ? this.send(this.repos.pushSubscriptions.list(), p.payload) : null;
   }
 
@@ -450,6 +459,7 @@ export class PushService {
     const digestMsg = digestPayload(held);
     // Telegram gets the digest too when any held kind is routed there.
     if (held.some((h) => this.routed(h.kind as NotifyEvent, 'telegram'))) this.telegramSend(digestMsg);
+    if (held.some((h) => this.routed(h.kind as NotifyEvent, 'ntfy'))) this.ntfySend(digestMsg);
     if (subs.length === 0) return null;
     return this.send(subs, digestMsg);
   }

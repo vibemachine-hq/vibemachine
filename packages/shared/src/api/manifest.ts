@@ -256,4 +256,6 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   deletePushSubscription: { operationId: 'deletePushSubscription', method: 'DELETE', path: '/push/subscriptions/:id', body: false },
   testPush: { operationId: 'testPush', method: 'POST', path: '/push/test', body: true },
   testTelegram: { operationId: 'testTelegram', method: 'POST', path: '/notifications/telegram/test', body: false },
+  testNtfy: { operationId: 'testNtfy', method: 'POST', path: '/notifications/ntfy/test', body: false },
+  answerByLink: { operationId: 'answerByLink', method: 'POST', path: '/notifications/answer/:token', body: false },
 };

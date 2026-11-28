@@ -5,7 +5,7 @@
  * count. Approvals are never answered from Telegram (their message links to the UI instead), so a lost phone or a
  * hijacked Telegram account cannot grant a gated action.
  *
- * Config `notifications.telegram {bot_token_secret, chat_id, ui_url}`; the channel is on while `telegram` is in
+ * Config `notifications.telegram {bot_token_secret, chat_id}` (links: `notifications.ui_url`); the channel is on while `telegram` is in
  * `notifications.channels` and both the secret and the chat id are set.
  */
 import {
@@ -86,7 +86,7 @@ export class TelegramChannel {
     if (!n.channels.includes('telegram') || !t.bot_token_secret || !t.chat_id || !this.deps.vault) return null;
     if (!this.deps.vault.get(t.bot_token_secret)) return null;
     try {
-      return { token: this.deps.vault.reveal(t.bot_token_secret), chatId: t.chat_id, uiUrl: t.ui_url };
+      return { token: this.deps.vault.reveal(t.bot_token_secret), chatId: t.chat_id, uiUrl: n.ui_url };
     } catch {
       return null;
     }

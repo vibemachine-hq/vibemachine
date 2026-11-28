@@ -22,4 +22,10 @@ export function registerPushRoutes(api: FastifyInstance, deps: RegisterDeps, pus
   registerRoute(api, routes.testTelegram, deps, async () =>
     push.telegram ? push.telegram.test() : { ok: false, error: 'Telegram is not available on this master' },
   );
+  registerRoute(api, routes.testNtfy, deps, async () =>
+    push.ntfy ? push.ntfy.test() : { ok: false, error: 'ntfy is not available on this master' },
+  );
+  registerRoute(api, routes.answerByLink, deps, ({ params }) =>
+    push.ntfy ? push.ntfy.answerByToken(params.token) : { ok: false, message: 'Not available.' },
+  );
 }

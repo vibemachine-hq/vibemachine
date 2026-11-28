@@ -13,7 +13,7 @@ export type Effort = (typeof EFFORTS)[number];
 
 /** What happens when a run hits a usage limit (SPEC §6.4). */
 export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
-export const NOTIFICATION_CHANNELS = ['webpush', 'telegram'] as const;
+export const NOTIFICATION_CHANNELS = ['webpush', 'telegram', 'ntfy'] as const;
 /**
  * What can notify (task 86, SPEC §11 routing): inbox items by kind — `inbox.blocking` (blocking questions and
  * `blocked` items, plus every urgent item), `inbox.approval` (gated actions), `inbox.question` (non-blocking) — failed
@@ -418,17 +418,38 @@ function build() {
        * with the bot). Approvals are never answered from Telegram (they link to the UI).
        */
       telegram: obj({
-        bot_token_secret: z.string().regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name').nullable(),
+        bot_token_secret: z
+          .string()
+          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
+          .nullable(),
         chat_id: z
           .string()
           .regex(/^-?\d{1,20}$/, 'a numeric chat id')
           .nullable(),
-        /** Where the owner opens VibeMachine (e.g. http://10.0.1.140:3100), for "Open" links; null = no links. */
-        ui_url: z
-          .url()
-          .refine((u) => /^https?:\/\//.test(u), 'an http(s) URL')
+      }),
+      /**
+       * ntfy (task 289, decision 48): server (public ntfy.sh or self-hosted), topic, optional access token secret.
+       * Answer buttons call the master's signed answer URL, so the phone must reach `ui_url`.
+       */
+      ntfy: obj({
+        server: z.url().refine((u) => /^https?:\/\//.test(u), 'an http(s) URL'),
+        topic: z
+          .string()
+          .regex(/^[A-Za-z0-9_-]{1,64}$/, 'letters, digits, _ and -')
+          .nullable(),
+        token_secret: z
+          .string()
+          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
           .nullable(),
       }),
+      /**
+       * Where the owner opens VibeMachine (e.g. http://10.0.1.140:3100): "Open" links in Telegram and ntfy and the
+       * address ntfy answer buttons call; null = no links or buttons.
+       */
+      ui_url: z
+        .url()
+        .refine((u) => /^https?:\/\//.test(u), 'an http(s) URL')
+        .nullable(),
       /** Channels per event kind (task 86); a channel also has to be in `channels`. */
       routes: obj({
         inbox_blocking: channelList,
@@ -724,7 +745,9 @@ export const DEFAULT_CONFIG: Config = {
     channels: ['webpush'],
     urgent_bypass_quiet: true,
     digest: '08:30',
-    telegram: { bot_token_secret: null, chat_id: null, ui_url: null },
+    telegram: { bot_token_secret: null, chat_id: null },
+    ntfy: { server: 'https://ntfy.sh', topic: null, token_secret: null },
+    ui_url: null,
     routes: {
       inbox_blocking: ['webpush'],
       inbox_approval: ['webpush'],
