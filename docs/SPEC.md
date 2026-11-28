@@ -777,7 +777,10 @@ event's `data.placement`.
   provider/model/effort/node are optional (the dev profile, or `model_policy.providers.<provider>` for the other
   provider). Every chat works on its own `vibem/chat-<run id>` branch (not only while a run is active — decision in
   DECISIONS.md) and is merged into `merge_to` like a run when it ends (also when an idle chat is stopped: the branch it
-  pushed when it went idle). Messages `POST /runs/:id/input`, end `POST /runs/:id/stop`, list
+  pushed when it went idle). Nothing an interactive session (chat, controller) leaves uncommitted is lost (task 501):
+  when it goes idle, and when it is stopped (not killed, not taken over), the node first commits the leftovers of every
+  writable repo inside its container as `WIP from chat <id> <n>` (hooks off, like terminals); post-run git pushes them
+  with the session's own commits. Messages `POST /runs/:id/input`, end `POST /runs/:id/stop`, list
   `GET /runs?project_id=…&mode=chat`. UI: Project › Chats (list + New chat dialog + the chat); CLI `vibem chat new`.
 - Chat UI renders normalised transcripts: messages, tool calls (collapsible), diffs, todo lists, images, usage.
 

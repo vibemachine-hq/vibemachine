@@ -218,6 +218,11 @@ interface ActiveRun {
   tools?: Record<string, string>;
   /** Workshop auto-commit (task 439): the chain of per-turn commits and the turns seen. */
   autocommit?: { chain: Promise<void>; turns: number };
+  /** The interactive session's run and checkout (leftover commit on idle/stop, task 501). */
+  session?: RunStart;
+  ws?: PreparedWorkspace;
+  /** The leftover commit of an interactive session once started (task 501). */
+  leftovers?: Promise<void>;
 }
 
 /** One run's reading of its events: the last result, a limit, the last error. */
@@ -737,9 +742,24 @@ export class RunExecutor {
    * workspace repo excludes the nested repos. Errors are collected, the push still runs.
    */
   private async commitLeftovers(spec: WorkspaceShellSpec, ws: PreparedWorkspace, handle: RuntimeHandle): Promise<void> {
+    await this.commitWorktree(ws, handle, `WIP from terminal ${spec.id.slice(-8).toLowerCase()}`, (msg) =>
+      this.opts.log?.(`terminal ${spec.id}: ${msg}`),
+    );
+  }
+
+  /**
+   * Commits what is uncommitted in every writable repo of a checkout as `<subject> <n>`, inside `handle`'s container
+   * (hooks off, the workshop auto-commit script); the workspace repo excludes the nested repos. Throws the collected
+   * errors after trying every repo.
+   */
+  private async commitWorktree(
+    ws: PreparedWorkspace,
+    handle: RuntimeHandle,
+    subject: string,
+    log: (msg: string) => void,
+  ): Promise<void> {
     if (!handle.exec) return;
     const errors: string[] = [];
-    const short = spec.id.slice(-8).toLowerCase();
     for (const p of ws.repos) {
       if (p.readonly || !p.branch) continue;
       const excludes =
@@ -747,7 +767,7 @@ export class RunExecutor {
       let timer: NodeJS.Timeout | undefined;
       try {
         const out = await Promise.race([
-          handle.exec(autoCommitArgv(p.dir, `WIP from terminal ${short}`, 1, excludes)),
+          handle.exec(autoCommitArgv(p.dir, subject, 1, excludes)),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => reject(new Error('timed out after 60 s')), AUTOCOMMIT_TIMEOUT_MS);
             timer.unref?.();
@@ -756,8 +776,7 @@ export class RunExecutor {
         const marker = /^VIBEM_AUTOCOMMIT (\S+)(.*)$/m.exec(out);
         if (!marker) throw new Error(out.trim().slice(-500) || 'no output');
         if (marker[1] === 'error') throw new Error((marker[2] ?? '').trim().slice(0, 500));
-        if (marker[1] !== 'none')
-          this.opts.log?.(`terminal ${spec.id}: committed leftovers in ${p.name} as ${marker[1]}`);
+        if (marker[1] !== 'none') log(`committed leftovers in ${p.name} as ${marker[1]}`);
       } catch (err) {
         errors.push(`${p.name}: ${err instanceof Error ? err.message : String(err)}`);
       } finally {
@@ -765,6 +784,23 @@ export class RunExecutor {
       }
     }
     if (errors.length) throw new Error(errors.join('; '));
+  }
+
+  /**
+   * Interactive sessions (chats, controllers; task 501): what the agent left uncommitted becomes `WIP from chat <id>
+   * <n>` on the run branch before the session lets go — when it goes idle (post-run git then pushes it and ending the
+   * idle session merges it) and when it is stopped (not killed, not taken over). At most once per session start.
+   */
+  private commitSessionLeftovers(run: RunStart, entry: ActiveRun): Promise<void> {
+    const handle = entry.handle;
+    const ws = entry.ws;
+    if (!handle?.exec || !ws || entry.host) return Promise.resolve();
+    return (entry.leftovers ??= this.commitWorktree(
+      ws,
+      handle,
+      `WIP from chat ${run.id.slice(-8).toLowerCase()}`,
+      (msg) => this.opts.log?.(`run ${run.id}: ${msg}`),
+    ).catch((err: Error) => this.opts.log?.(`run ${run.id}: committing leftovers failed: ${err.message}`)));
   }
 
   /**
@@ -932,7 +968,16 @@ export class RunExecutor {
       await this.opts.control.resume(runId).catch(() => undefined);
       entry.control.paused_at = null;
     }
-    if (entry.handle) void entry.handle.stop(kill ? 0 : (this.opts.stopGraceMs ?? 10_000)).catch(() => undefined);
+    const handle = entry.handle;
+    if (handle) {
+      // A stopped chat keeps its work (task 501): leftovers become a WIP commit before the interrupt; a kill or a
+      // takeover (which resumes the same worktree) skip it.
+      const leftovers =
+        entry.session && !kill && !entry.keepSession
+          ? this.commitSessionLeftovers(entry.session, entry)
+          : Promise.resolve();
+      void leftovers.finally(() => handle.stop(kill ? 0 : (this.opts.stopGraceMs ?? 10_000))).catch(() => undefined);
+    }
     return true;
   }
 
@@ -1049,7 +1094,9 @@ export class RunExecutor {
         if (!input.open || input.results < input.written) return;
         interactive.wentIdle = true;
         input.open = false;
-        entry.handle?.endInput?.();
+        // Leftovers first (task 501): post-run git pushes them with the session's commits.
+        const leftovers = entry.session ? this.commitSessionLeftovers(entry.session, entry) : Promise.resolve();
+        void leftovers.finally(() => entry.handle?.endInput?.());
       }, interactive.idleMs);
       interactive.idle.unref?.();
       return;
@@ -1343,6 +1390,8 @@ export class RunExecutor {
           idleMs: this.opts.interactiveIdleMs ?? run.interactive.idle_minutes * 60_000,
           wentIdle: false,
         };
+        entry.session = run;
+        entry.ws = ws;
       }
       this.arm(entry, run.max_run_minutes);
       for await (const line of handle.output()) {
@@ -1367,7 +1416,7 @@ export class RunExecutor {
       await entry.autocommit?.chain;
       exit = outcomeOf(ended, tally, entry.stopReason);
       if (entry.interactive?.wentIdle && !entry.stopReason && exit.outcome !== 'limited') {
-        exit = { ...exit, outcome: 'idle', reason: `idle for ${run.interactive!.idle_minutes} min` };
+        exit = { ...exit, outcome: 'idle', reason: `idle for ${idleText(entry.interactive.idleMs)}` };
       }
       // Taken over (task 81): the interrupted session stays resumable in its worktree.
       if (entry.keepSession && exit.outcome === 'stopped')
@@ -1636,6 +1685,11 @@ if g diff --cached --quiet 2>/dev/null; then echo "VIBEM_AUTOCOMMIT none"; exit 
 files=$(g diff --cached --name-only | head -n 20)
 out=$(g -c user.name=VibeMachine -c user.email=vibemachine@localhost commit --quiet --no-verify -m "$subject" -m "$files" 2>&1) || { echo "VIBEM_AUTOCOMMIT error $out" | head -c 600; exit 0; }
 echo "VIBEM_AUTOCOMMIT $(g rev-parse HEAD)"`;
+
+/** "30 min" / "3 s": how long an interactive session waited before it went idle. */
+export function idleText(ms: number): string {
+  return ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.max(1, Math.round(ms / 1000))} s`;
+}
 
 /** argv of the auto-commit in the container (exported for tests). */
 export function autoCommitArgv(dir: string, prefix: string, turn: number, excludes: readonly string[]): string[] {

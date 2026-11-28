@@ -924,7 +924,7 @@ describe('workshop auto-commit script (task 439)', () => {
 describe('RunExecutor interactive sessions (task 359)', () => {
   const result = (text: string) =>
     JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: 'S1' });
-  const make = (released: string[]) => {
+  const make = (released: string[], repos: PreparedWorkspace['repos'] = []) => {
     const ex = new RunExecutor({
       runtime,
       workspace: {
@@ -935,7 +935,7 @@ describe('RunExecutor interactive sessions (task 359)', () => {
             metaDir: join(tmp, 'sessions', input.sessionId, 'meta'),
             mounts: [],
             user: '1000:1000',
-            repos: [],
+            repos,
             env: {},
           }),
         release: (_slug, id) => {
@@ -980,7 +980,8 @@ describe('RunExecutor interactive sessions (task 359)', () => {
     expect(events.some((e) => e.line.includes('echo second question'))).toBe(true);
     // No input for the idle time: stdin closes, the CLI exits, outcome idle, the session dir stays.
     await until(() => exitReport() !== undefined, 2000);
-    expect(exitReport()).toMatchObject({ outcome: 'idle', reason: 'idle for 5 min' });
+    // The reason names the real wait (the test knob: 80 ms), not the configured minutes (task 501).
+    expect(exitReport()).toMatchObject({ outcome: 'idle', reason: 'idle for 1 s' });
     expect(released).toEqual([]);
     await expect(ex.input(RUN, 'too late')).rejects.toThrow(/not running/);
     // Without a node login the CLI's history lives in the kept session dir, not the container (task 404).
@@ -1032,6 +1033,82 @@ describe('RunExecutor interactive sessions (task 359)', () => {
     await until(() => exitReport() !== undefined, 2000);
     expect(exitReport()).toMatchObject({ outcome: 'idle' });
     expect(runtime.execs).toHaveLength(2);
+  });
+
+  describe('leftovers of a chat become a WIP commit (task 501)', () => {
+    const repos: PreparedWorkspace['repos'] = [
+      {
+        name: 'workspace',
+        role: 'workspace',
+        dir: '/w',
+        branch: 'vibem/chat-x',
+        base: 'b0',
+        readonly: false,
+        pushAllowed: false,
+      },
+      {
+        name: 'lib',
+        role: 'code',
+        dir: '/w/src/lib',
+        branch: 'vibem/chat-x',
+        base: 'b1',
+        readonly: false,
+        pushAllowed: false,
+      },
+      { name: 'ref', role: 'reference', dir: '/w/ref', branch: null, base: 'b2', readonly: true, pushAllowed: false },
+    ];
+    const wip = `WIP from chat ${RUN.slice(-8).toLowerCase()}`;
+    const committed = () => runtime.execs.map((e) => e.argv.slice(3));
+
+    it('on going idle: every writable repo, inside the container, before stdin closes', async () => {
+      const ex = make([], repos);
+      runtime.script({
+        hang: true,
+        output: [result('hello')],
+        echo: () => [],
+        exec: () => 'VIBEM_AUTOCOMMIT abc123\n',
+      });
+      await ex.start(claude({ interactive: { idle_minutes: 5 } }));
+      await until(() => exitReport() !== undefined, 2000);
+      expect(exitReport()).toMatchObject({ outcome: 'idle' });
+      expect(committed()).toEqual([
+        ['vibem-autocommit', '/w', wip, '1', ':(exclude)src/lib', ':(exclude)ref'],
+        ['vibem-autocommit', '/w/src/lib', wip, '1'],
+      ]);
+    });
+
+    it('on a stop of a running chat: committed before the interrupt, once', async () => {
+      const ex = make([], repos);
+      runtime.script({ hang: true, echo: () => [], exec: () => 'VIBEM_AUTOCOMMIT none\n' });
+      await ex.start(claude({ interactive: { idle_minutes: 5 } }));
+      await until(() => reports.some((r) => r.type === 'run.status'));
+      expect(await ex.stop(RUN, 'stopped by owner')).toBe(true);
+      await ex.stop(RUN, 'stopped by owner');
+      await until(() => exitReport() !== undefined, 2000);
+      expect(exitReport()).toMatchObject({ outcome: 'stopped', reason: 'stopped by owner' });
+      // The fake refuses exec once the instance exited: recorded commits ran before the stop.
+      expect(committed()).toHaveLength(2);
+    });
+
+    it('not on a kill', async () => {
+      const ex = make([], repos);
+      runtime.script({ hang: true, echo: () => [], exec: () => 'VIBEM_AUTOCOMMIT none\n' });
+      await ex.start(claude({ interactive: { idle_minutes: 5 } }));
+      await until(() => reports.some((r) => r.type === 'run.status'));
+      await ex.stop(RUN, 'killed by owner', true);
+      await until(() => exitReport() !== undefined, 2000);
+      expect(runtime.execs).toEqual([]);
+    });
+
+    it('a failing commit is logged and the stop still happens', async () => {
+      const ex = make([], repos);
+      runtime.script({ hang: true, echo: () => [], exec: () => 'VIBEM_AUTOCOMMIT error index.lock exists\n' });
+      await ex.start(claude({ interactive: { idle_minutes: 5 } }));
+      await until(() => reports.some((r) => r.type === 'run.status'));
+      await ex.stop(RUN, 'stopped by owner');
+      await until(() => exitReport() !== undefined, 2000);
+      expect(exitReport()).toMatchObject({ outcome: 'stopped' });
+    });
   });
 
   it('chats of products do not auto-commit', async () => {

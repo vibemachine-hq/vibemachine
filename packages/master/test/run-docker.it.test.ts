@@ -607,6 +607,18 @@ describe.skipIf(!enabled)('an interactive chat in real Docker with the mock Clau
         body: '{}',
       });
       expect(((await stop.json()) as { status: string }).status).toBe('stopped');
+      // Nothing the chat left uncommitted is lost (task 501): each time it went idle the node committed the leftovers
+      // as WIP on the chat branch and pushed them; ending the idle chat merges what it pushed.
+      const branch = `vibem/chat-${run.id}`;
+      expect(git(tmp, '--git-dir', t.bare, 'show', `${branch}:turn1.txt`)).toBe('one');
+      expect(git(tmp, '--git-dir', t.bare, 'show', `${branch}:turn3.txt`)).toBe('kept');
+      const short = run.id.slice(-8).toLowerCase();
+      expect(git(tmp, '--git-dir', t.bare, 'log', '--format=%s', branch).split('\n').slice(0, 2)).toEqual([
+        `WIP from chat ${short} 2`,
+        `WIP from chat ${short} 1`,
+      ]);
+      // The run records the pushed branch: that is what the merge on its end picks up (no git provider here).
+      expect(t.db.repos.runs.get(run.id)!.branches).toEqual({ workspace: branch });
     },
   );
 });
