@@ -33,7 +33,7 @@ describe('loadEnv', () => {
       port: 3100,
       host: '0.0.0.0',
       logLevel: 'info',
-      shutdownTimeoutMs: 10_000,
+      shutdownTimeoutMs: 30_000,
       scheduler: true,
       trustedCidrs: [],
       trustedProxies: [],

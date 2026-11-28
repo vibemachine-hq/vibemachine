@@ -94,7 +94,8 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
   const port = parseIntVar(env.VIBEM_PORT, DEFAULT_PORT, 'VIBEM_PORT', problems, 1, 65535);
   const shutdownTimeoutMs = parseIntVar(
     env.VIBEM_SHUTDOWN_TIMEOUT_MS,
-    10_000,
+    // Room for the in-process node to close workspace terminals (≤ 20 s, task 498).
+    30_000,
     'VIBEM_SHUTDOWN_TIMEOUT_MS',
     problems,
     0,

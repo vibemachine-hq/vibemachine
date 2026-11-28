@@ -76,6 +76,8 @@ services:
       - ${VIBEM_NODE_DATA_DIR:-/var/lib/vibemachine/node}:${VIBEM_NODE_DATA_DIR:-/var/lib/vibemachine/node}
     mem_limit: ${VIBEM_MEM_LIMIT:-512m}
     cpus: 2
+    # Room for the in-process node to close workspace terminals (commit + push) on stop (task 498).
+    stop_grace_period: 40s
 
   node:
     <<: *vibem-image
@@ -99,6 +101,8 @@ services:
       - ${VIBEM_NODE_DATA_DIR:-/var/lib/vibemachine/node}:${VIBEM_NODE_DATA_DIR:-/var/lib/vibemachine/node}
     mem_limit: ${VIBEM_NODE_MEM_LIMIT:-256m}
     cpus: 1
+    # Room to close workspace terminals (commit + push) on stop (task 498).
+    stop_grace_period: 40s
 
   gitea:
     # Stub of the bundled Gitea profile (configured in M8, task "bundled Gitea profile").
