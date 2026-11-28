@@ -75,6 +75,8 @@ describe('shell (task 60)', () => {
     expect(render('/projects/shop/board')).toContain('w-[232px]');
     expect(render('/')).toContain('w-[232px]');
     expect(render('/no/such/page')).toContain('Page not found');
+    // Signing in on a bookmarked /login goes home instead of "Page not found" (task 465).
+    expect(render('/login')).not.toContain('Page not found');
   });
 
   it('sidebar projects: live first, then priority; truncation keeps the open project (tasks 378, 391)', () => {

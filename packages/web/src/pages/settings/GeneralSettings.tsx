@@ -91,6 +91,9 @@ export function TextKey({
 }) {
   const current = configValue(rows, editing, path);
   const [text, setText] = useState<string | null>(null);
+  // An explicitly cleared key (stored null or staged) says "off" instead of the default-looking example (task 463).
+  const row = rows.find((r) => r.path === path);
+  const cleared = current === null && (editing.pending.get(path)?.kind === 'set' || row?.source !== 'default');
   const shown = text ?? (typeof current === 'string' ? current : '');
   const valid = (v: string) => v === '' || (typeof pattern === 'function' ? pattern(v) : pattern.test(v));
   return (
@@ -98,7 +101,7 @@ export function TextKey({
       <input
         aria-label={label}
         value={shown}
-        placeholder={placeholder}
+        placeholder={cleared ? 'off' : placeholder}
         onChange={(e) => {
           const v = e.target.value.trim();
           setText(e.target.value);

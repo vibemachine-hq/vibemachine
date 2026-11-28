@@ -103,10 +103,9 @@ function jobId(ctx: Context): string {
 export function completionScript(shell: string, commands: readonly Command[]): string {
   const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
   const entries = commands.map((c) => {
-    const opts = Object.entries(optionsOf(c)).flatMap(([name, o]) => [
-      `--${name}`,
-      ...(o.short ? [`-${o.short}`] : []),
-    ]);
+    const opts = Object.entries(optionsOf(c))
+      .filter(([, o]) => !o.hidden)
+      .flatMap(([name, o]) => [`--${name}`, ...(o.short ? [`-${o.short}`] : [])]);
     return quote(`${c.path.join(' ')}|${opts.join(' ')}`);
   });
   // Shared logic: the typed words (after `vibem`) either complete a command path (→ its options when the word starts

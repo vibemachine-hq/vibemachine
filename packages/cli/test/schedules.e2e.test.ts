@@ -71,3 +71,31 @@ describe('vibem schedule', () => {
     expect((await vibem(['schedule', 'ls'])).out).toHaveLength(1);
   });
 });
+
+describe('vibem schedule with a runbook action (task 465)', () => {
+  it('ls and show name the runbook; run and show accept -p', async () => {
+    m.db.repos.projects.create({ slug: 'tv2', name: 'TV2' });
+    const rb = await vibem(['runbook', 'add', 'Debloat TV', '-p', 'tv2', '--steps', 'remove ad apps']);
+    expect(rb.code, rb.err.join('\n')).toBe(0);
+    const runbookId = /^saved (\S+)/.exec(rb.out[0]!)![1]!;
+    const add = await vibem([
+      'schedule',
+      'add',
+      'monthly',
+      '-p',
+      'tv2',
+      '--cron',
+      '0 9 1 * *',
+      '--do',
+      'runbook',
+      '--runbook',
+      runbookId,
+    ]);
+    expect(add.code, add.err.join('\n')).toBe(0);
+    const id = /^added (\S+)/.exec(add.out[0]!)![1]!;
+    expect((await vibem(['schedule', 'ls', '-p', 'tv2'])).out.join('\n')).toContain('runbook "Debloat TV"');
+    const show = await vibem(['schedule', 'show', id, '-p', 'tv2']);
+    expect(show.code, show.err.join('\n')).toBe(0);
+    expect(show.out.join('\n')).toMatch(/action:\s+runbook "Debloat TV"/);
+  });
+});

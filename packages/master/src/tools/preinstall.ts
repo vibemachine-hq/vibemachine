@@ -202,13 +202,33 @@ export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
         failed(deps, node, name, message);
       }
     }
+    for (const [name, r] of Object.entries(results)) {
+      if (r.outcome === 'installed' || r.outcome === 'present') resolveFailed(deps, node, name);
+    }
     progress(100, 'done');
     return { node_id: node.id, tools: results } as unknown as JsonObject;
   };
 }
 
+const failedTitle = (name: string, node: Node) => `Tool preinstall failed: ${name} on ${node.name}`;
+
+/** A later pass installed (or found) the tool: its open failure item is resolved (task 465). */
+function resolveFailed(deps: ToolPreinstallDeps, node: Node, name: string): void {
+  const title = failedTitle(name, node);
+  for (const item of deps.repos.inbox.list({ status: 'open' }).filter((i) => i.title === title)) {
+    const updated = deps.repos.inbox.update(item.id, { status: 'resolved' }) ?? item;
+    deps.events?.publish({
+      type: 'inbox.resolved',
+      actor: 'system',
+      node_id: node.id,
+      summary: `${title} (a later preinstall succeeded)`,
+      data: updated as unknown as JsonObject,
+    });
+  }
+}
+
 function failed(deps: ToolPreinstallDeps, node: Node, name: string, why: string): void {
-  const title = `Tool preinstall failed: ${name} on ${node.name}`;
+  const title = failedTitle(name, node);
   if (deps.repos.inbox.list({ status: 'open' }).some((i) => i.title === title)) return;
   const item = deps.repos.inbox.create({
     project_id: null,

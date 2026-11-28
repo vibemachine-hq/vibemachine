@@ -11,6 +11,8 @@ export interface OptionSpec {
   description: string;
   /** The value may start with `-` (`--arg -y`): the next word is always the value (task 255). */
   dashValue?: boolean;
+  /** Accepted but not listed in help. */
+  hidden?: boolean;
 }
 
 export interface ArgSpec {
@@ -82,6 +84,17 @@ export function optionsOf(cmd: Command): Record<string, OptionSpec> {
   const project = all.project;
   if (project && !project.short && !Object.values(all).some((o) => o.short === 'p')) {
     all.project = { ...project, short: 'p' };
+  }
+  // Commands addressed by an id (`runbook show <id>`, `schedule run <id>`) take `-p` too and ignore it: the id names
+  // the entity and its project (task 465 — agents pass `-p` habitually).
+  if (!project && cmd.args?.[0]?.required && !Object.values(all).some((o) => o.short === 'p')) {
+    all.project = {
+      type: 'string',
+      short: 'p',
+      value: '<slug>',
+      description: 'ignored (the id names it)',
+      hidden: true,
+    };
   }
   return all;
 }
@@ -185,10 +198,12 @@ function columns(rows: [string, string][], min: number, max: number): string[] {
 }
 
 export function helpOf(cmd: Command): string[] {
-  const rows = Object.entries(optionsOf(cmd)).map(([name, o]): [string, string] => [
-    `${o.short ? `-${o.short}, ` : '    '}--${name}${o.value ? ` ${o.value}` : ''}`,
-    o.description,
-  ]);
+  const rows = Object.entries(optionsOf(cmd))
+    .filter(([, o]) => !o.hidden)
+    .map(([name, o]): [string, string] => [
+      `${o.short ? `-${o.short}, ` : '    '}--${name}${o.value ? ` ${o.value}` : ''}`,
+      o.description,
+    ]);
   return [`usage: ${usageOf(cmd)}`, '', cmd.summary, '', 'options:', ...columns(rows, 24, 40)];
 }
 

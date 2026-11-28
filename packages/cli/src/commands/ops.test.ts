@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { optionsOf, type Command } from '../command.js';
+import { helpOf, optionsOf, type Command } from '../command.js';
 import { COMMANDS } from './index.js';
 import { completionScript } from './ops.js';
 
@@ -40,7 +40,9 @@ describe('completion scripts', () => {
     for (const shell of ['bash', 'zsh']) {
       const script = completionScript(shell, COMMANDS);
       for (const c of COMMANDS) {
-        const opts = Object.entries(optionsOf(c)).flatMap(([n, o]) => [`--${n}`, ...(o.short ? [`-${o.short}`] : [])]);
+        const opts = Object.entries(optionsOf(c))
+          .filter(([, o]) => !o.hidden)
+          .flatMap(([n, o]) => [`--${n}`, ...(o.short ? [`-${o.short}`] : [])]);
         expect(script).toContain(`'${c.path.join(' ')}|${opts.join(' ')}'`);
       }
     }
@@ -74,6 +76,14 @@ describe('-p means --project everywhere (task 363)', () => {
     for (const path of ['browser open', 'mcp ls', 'project rm']) {
       const c = COMMANDS.find((x) => x.path.join(' ') === path)!;
       expect(optionsOf(c).project?.short, path).toBe('p');
+    }
+  });
+
+  it('id commands accept -p and ignore it, without listing it in help (task 465)', () => {
+    for (const path of ['runbook show', 'schedule run', 'task show']) {
+      const c = COMMANDS.find((x) => x.path.join(' ') === path)!;
+      expect(optionsOf(c).project, path).toMatchObject({ short: 'p', hidden: true });
+      expect(helpOf(c).join('\n'), path).not.toMatch(/--project/);
     }
   });
 });

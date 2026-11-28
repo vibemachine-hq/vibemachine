@@ -15,6 +15,16 @@ import { Card, EmptyState, Note, Pill } from '../../ui/kit.js';
 import { RunbookScheduleDialog, cronInWords, schedulesKey } from '../automations/SchedulesSection.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 
+/**
+ * One schedule on a runbook card: the cron in words, prefixed with the schedule's name when another schedule of the
+ * runbook has the same timing (task 465), "(off)" when disabled.
+ */
+export function scheduleSummary(s: Schedule, all: readonly Schedule[]): string {
+  const words = (x: Schedule) => cronInWords(x.cron) ?? x.cron;
+  const twin = all.some((o) => o.id !== s.id && words(o) === words(s));
+  return `${twin ? `${s.name}: ` : ''}${words(s)}${s.enabled ? '' : ' (off)'}`;
+}
+
 export const runbooksKey = (projectId: string) => ['projects', projectId, 'runbooks'] as const;
 
 export function useRunbookList(projectId: string) {
@@ -188,9 +198,7 @@ function RunbookCard({
           </dd>
           <dt className="text-tx3">Schedule</dt>
           <dd className="min-w-0 break-words text-tx2">
-            {schedules.length
-              ? schedules.map((s) => `${cronInWords(s.cron) ?? s.cron}${s.enabled ? '' : ' (off)'}`).join(' · ')
-              : 'on demand only'}
+            {schedules.length ? schedules.map((s) => scheduleSummary(s, schedules)).join(' · ') : 'on demand only'}
           </dd>
         </dl>
         <div className="flex flex-wrap items-center gap-2 pt-1">

@@ -3,7 +3,7 @@
  * router so tests render it inside a `MemoryRouter` / `StaticRouter`.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter, Route, Routes } from 'react-router';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { AuthGate } from './auth/AuthGate.js';
 import { EventsProvider } from './lib/events.js';
 import { ApiError } from './lib/api.js';
@@ -48,6 +48,8 @@ export function AppRoutes() {
         <Route path="/search" element={<SearchPage />} />
         <Route path="/history" element={<HistoryPage />} />
         <Route path="/more" element={<MorePage />} />
+        {/* A bookmarked or typed sign-in URL: the sign-in screen shows on any path, afterwards go home (task 465). */}
+        <Route path="/login" element={<Navigate to="/" replace />} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </Shell>

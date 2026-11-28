@@ -148,6 +148,11 @@ function WebPushCard() {
           </span>
         }
       />
+      {result || error ? (
+        <p role="status" className={`border-b border-bd px-4 py-2 text-[12px] ${error ? 'text-red' : 'text-tx2'}`}>
+          {error ? errorMessage(error) : result}
+        </p>
+      ) : null}
       {support === 'insecure' ? (
         <p className="border-b border-bd px-4 py-2.5 text-[12px] text-yellow">
           This page is served over plain HTTP, so this browser cannot receive push notifications. Open VibeMachine over
@@ -199,11 +204,6 @@ function WebPushCard() {
           ))}
         </ul>
       )}
-      {result || error ? (
-        <p role="status" className={`border-t border-bd px-4 py-2 text-[12px] ${error ? 'text-red' : 'text-tx2'}`}>
-          {error ? errorMessage(error) : result}
-        </p>
-      ) : null}
     </Card>
   );
 }
@@ -308,6 +308,13 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
         }
       />
       <div className="flex flex-col gap-3 px-4 py-3 text-[12px] text-tx2">
+        {test.data ? (
+          <p role="status" className={test.data.ok ? 'text-green' : 'text-red'}>
+            {test.data.ok ? 'Test message sent.' : test.data.error}
+          </p>
+        ) : test.error ? (
+          <p className="text-red">{errorMessage(test.error)}</p>
+        ) : null}
         <label className="flex items-center gap-2 text-[13px] text-tx">
           <input
             type="checkbox"
@@ -358,13 +365,6 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
           here (@userinfobot tells it). Inbox items arrive with a button per option; replying to a message answers with
           text. Approvals are answered in VibeMachine only.
         </p>
-        {test.data ? (
-          <p role="status" className={test.data.ok ? 'text-green' : 'text-red'}>
-            {test.data.ok ? 'Test message sent.' : test.data.error}
-          </p>
-        ) : test.error ? (
-          <p className="text-red">{errorMessage(test.error)}</p>
-        ) : null}
       </div>
     </Card>
   );
@@ -452,6 +452,13 @@ function NtfyCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
         }
       />
       <div className="flex flex-col gap-3 px-4 py-3 text-[12px] text-tx2">
+        {test.data ? (
+          <p role="status" className={test.data.ok ? 'text-green' : 'text-red'}>
+            {test.data.ok ? 'Test notification published.' : test.data.error}
+          </p>
+        ) : test.error ? (
+          <p className="text-red">{errorMessage(test.error)}</p>
+        ) : null}
         <label className="flex items-center gap-2 text-[13px] text-tx">
           <input
             type="checkbox"
@@ -527,13 +534,6 @@ function NtfyCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
           the address under Links in messages{uiUrl ? '' : ' (set it, or the buttons and links are left out)'}, so the
           phone must reach it. Approvals are answered in VibeMachine only.
         </p>
-        {test.data ? (
-          <p role="status" className={test.data.ok ? 'text-green' : 'text-red'}>
-            {test.data.ok ? 'Test notification published.' : test.data.error}
-          </p>
-        ) : test.error ? (
-          <p className="text-red">{errorMessage(test.error)}</p>
-        ) : null}
       </div>
     </Card>
   );

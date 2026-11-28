@@ -7,7 +7,7 @@ import { detail, line } from '../output.js';
 
 const KINDS = ['create_task', 'inbox', 'start_run', 'deploy', 'runbook', 'event'] as const;
 
-function actionText(a: ScheduleAction): string {
+function actionText(a: ScheduleAction, runbooks: ReadonlyMap<string, string> = new Map()): string {
   switch (a.kind) {
     case 'create_task':
       return `create task "${a.title}"`;
@@ -19,8 +19,10 @@ function actionText(a: ScheduleAction): string {
       return `deploy to ${a.environment}`;
     case 'event':
       return 'event only';
-    case 'runbook':
-      return `runbook ${a.runbook_id}`;
+    case 'runbook': {
+      const name = runbooks.get(a.runbook_id);
+      return name ? `runbook "${name}"` : `runbook ${a.runbook_id}`;
+    }
   }
 }
 
@@ -106,13 +108,35 @@ async function slugs(ctx: Context): Promise<(id: string | null) => string> {
   return (id) => (id === null ? 'global' : (by.get(id) ?? id));
 }
 
-const scheduleLine = (s: Schedule, slug: (id: string | null) => string): string =>
+/** Names of the runbooks the schedules run (task 465); a runbook that is gone keeps its id. */
+async function runbookNames(ctx: Context, schedules: readonly Schedule[], into: Map<string, string>): Promise<void> {
+  const ids = new Set(
+    schedules.flatMap((s) =>
+      s.action.kind === 'runbook' && !into.has(s.action.runbook_id) ? [s.action.runbook_id] : [],
+    ),
+  );
+  await Promise.all(
+    [...ids].map(async (id) => {
+      try {
+        into.set(id, (await ctx.call('getRunbook', { params: { id } })).name);
+      } catch {
+        // deleted or not visible: the id is shown
+      }
+    }),
+  );
+}
+
+const scheduleLine = (
+  s: Schedule,
+  slug: (id: string | null) => string,
+  runbooks: ReadonlyMap<string, string>,
+): string =>
   line(
     s.id,
     s.name,
     slug(s.project_id),
     s.cron,
-    actionText(s.action),
+    actionText(s.action, runbooks),
     s.enabled ? `next ${when(s.next_run_at)}` : 'disabled',
     s.last_status ? `last ${s.last_status}` : '',
   );
@@ -126,10 +150,16 @@ export const scheduleCommands: Command[] = [
     async run(ctx) {
       const slug = await slugs(ctx);
       const project = ctx.str('project') ?? ctx.settings.project;
+      const runbooks = new Map<string, string>();
       await ctx.list(
-        (query) =>
-          ctx.call('listSchedules', { query: { ...(query as object), ...(project ? { project } : {}) } as never }),
-        (s: Schedule) => scheduleLine(s, slug),
+        async (query) => {
+          const page = await ctx.call('listSchedules', {
+            query: { ...(query as object), ...(project ? { project } : {}) } as never,
+          });
+          if (!ctx.json) await runbookNames(ctx, page.items, runbooks);
+          return page;
+        },
+        (s: Schedule) => scheduleLine(s, slug, runbooks),
       );
     },
   },
@@ -140,13 +170,15 @@ export const scheduleCommands: Command[] = [
     async run(ctx) {
       const s = await ctx.call('getSchedule', { params: { id: ctx.arg('id') as string } });
       const slug = await slugs(ctx);
+      const runbooks = new Map<string, string>();
+      if (!ctx.json) await runbookNames(ctx, [s], runbooks);
       ctx.print(s, () =>
         detail([
           ['id', s.id],
           ['name', s.name],
           ['project', slug(s.project_id)],
           ['cron', s.cron],
-          ['action', actionText(s.action)],
+          ['action', actionText(s.action, runbooks)],
           ['enabled', s.enabled ? 'yes' : 'no'],
           ['next', when(s.next_run_at)],
           ['last', s.last_run_at ? `${when(s.last_run_at)} ${s.last_status ?? ''}`.trim() : 'never'],

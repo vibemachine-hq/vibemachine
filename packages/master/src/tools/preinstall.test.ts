@@ -71,6 +71,7 @@ describe('seed catalog in the preinstall job (task 296)', () => {
     db.repos.config.put({ tools: { preinstall: ['codex', 'ripgrep', 'mcp-context7', 'mcp-gitea'] } });
     const changed: string[] = [];
     const mcp: string[] = [];
+    let gitea = false;
     const node = { id: '01NODE0000000000000000000A', name: 'pi' };
     const runner = toolPreinstallRunner({
       nodes: {
@@ -84,7 +85,7 @@ describe('seed catalog in the preinstall job (task 296)', () => {
       repos: db.repos,
       mcpInstall: async (_n, name) => {
         mcp.push(name);
-        if (name === 'gitea') throw new Error('checksum mismatch');
+        if (name === 'gitea' && !gitea) throw new Error('checksum mismatch');
         return { version: '4.8.0', installed: true };
       },
     });
@@ -104,6 +105,18 @@ describe('seed catalog in the preinstall job (task 296)', () => {
       'mcp-gitea': 'failed',
     });
     expect(db.repos.inbox.list({ status: 'open' }).map((i) => i.title)).toEqual([
+      'Tool preinstall failed: mcp-gitea on pi',
+    ]);
+    // A later pass that installs it resolves the failure item (task 465).
+    gitea = true;
+    await runner({
+      params: { node_id: node.id },
+      log: () => {},
+      progress: () => {},
+      signal: new AbortController().signal,
+    } as never);
+    expect(db.repos.inbox.list({ status: 'open' })).toEqual([]);
+    expect(db.repos.inbox.list({ status: 'resolved' }).map((i) => i.title)).toEqual([
       'Tool preinstall failed: mcp-gitea on pi',
     ]);
     db.close();

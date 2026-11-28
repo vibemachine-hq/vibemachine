@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { projectTabs } from '../ProjectPage.js';
 import { repoNameOf, workshopName } from './NewWorkshop.js';
-import { inputsText, runbookFormProblem } from './RunbooksPage.js';
+import type { Schedule } from '@vibem/shared';
+import { inputsText, runbookFormProblem, scheduleSummary } from './RunbooksPage.js';
 
 describe('workshop UI (task 331)', () => {
   it('derives a short name from the sentence', () => {
@@ -38,5 +39,17 @@ describe('workshop UI (task 331)', () => {
     expect(ws.slice(0, 4).map((t) => t.label)).toEqual(['Chat', 'Files', 'Runbooks', 'Memory']);
     expect(ws.map((t) => t.tab.path)).not.toContain('milestones');
     expect(projectTabs('product')[0]!.label).toBe('Controller');
+  });
+});
+
+describe('runbook card schedule line (task 465)', () => {
+  const sched = (id: string, name: string, cron: string, enabled = true) => ({ id, name, cron, enabled }) as Schedule;
+  it('names schedules only when two have the same timing', () => {
+    const a = sched('1', 'monthly', '0 9 1 * *');
+    const b = sched('2', 'backup', '0 9 1 * *', false);
+    const c = sched('3', 'nightly', '0 3 * * *');
+    expect(scheduleSummary(c, [a, c])).not.toContain('nightly');
+    expect(scheduleSummary(a, [a, b, c])).toMatch(/^monthly: /);
+    expect(scheduleSummary(b, [a, b, c])).toMatch(/^backup: .*\(off\)$/);
   });
 });

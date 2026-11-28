@@ -33,6 +33,8 @@ describe('vibem runbook', () => {
       'ip:address of the TV',
       '--input',
       'packages=com.tcl.ads',
+      '--input',
+      'url=http://10.0.0.5:8080: where the TV app listens',
       '--tool',
       'adb',
       '--expect',
@@ -44,13 +46,14 @@ describe('vibem runbook', () => {
       inputs: [
         { name: 'ip', description: 'address of the TV' },
         { name: 'packages', default: 'com.tcl.ads' },
+        { name: 'url', default: 'http://10.0.0.5:8080', description: 'where the TV app listens' },
       ],
       requires: { tools: ['adb'], devices: [] },
       expected_result: 'no ad apps',
     });
     const ls = await vibem(['runbook', 'ls', '-p', 'tv']);
-    expect(ls.out).toEqual([`${id}  Debloat TV  inputs ip,packages  ask  never run`]);
-    const show = await vibem(['runbook', 'show', id]);
+    expect(ls.out).toEqual([`${id}  Debloat TV  inputs ip,packages,url  ask  never run`]);
+    const show = await vibem(['runbook', 'show', id, '-p', 'tv']);
     expect(show.out.join('\n')).toContain('adb connect {{ip}}');
     expect(show.out).toEqual(
       expect.arrayContaining(['Inputs:', '  ip        required — address of the TV', '  packages  = com.tcl.ads']),
@@ -61,5 +64,21 @@ describe('vibem runbook', () => {
     expect(run.err.join('\n')).toContain('input ip is required');
     expect((await vibem(['runbook', 'rm', id])).code).toBe(0);
     expect((await vibem(['runbook', 'ls', '-p', 'tv'])).out).toEqual([]);
+  });
+});
+
+describe('runbook --input parsing (task 465)', () => {
+  it('keeps colons in defaults unless a space follows', async () => {
+    const { parseRunbookInput } = await import('../src/commands/runbooks.js');
+    expect(parseRunbookInput('url=http://10.0.0.5:8080')).toEqual({ name: 'url', default: 'http://10.0.0.5:8080' });
+    expect(parseRunbookInput('host=10.0.0.5:5555: adb address')).toEqual({
+      name: 'host',
+      default: '10.0.0.5:5555',
+      description: 'adb address',
+    });
+    expect(parseRunbookInput('ip:the device')).toEqual({ name: 'ip', description: 'the device' });
+    expect(parseRunbookInput('flag=')).toEqual({ name: 'flag', default: '' });
+    expect(parseRunbookInput('Bad')).toBeNull();
+    expect(parseRunbookInput('ip x')).toBeNull();
   });
 });

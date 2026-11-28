@@ -15,8 +15,9 @@ const FIELD_OPTIONS: Record<string, OptionSpec> = {
   input: {
     type: 'string',
     multiple: true,
-    value: '<name[=default][:description]>',
-    description: 'an input, e.g. ip or packages=com.tcl.ads:apps to remove (repeatable; replaces all on set)',
+    value: '<name[=default][: description]>',
+    description:
+      'an input, e.g. ip, url=http://10.0.0.5:8080 or packages=com.tcl.ads: apps to remove (repeatable; replaces all on set)',
   },
   tool: { type: 'string', multiple: true, value: '<name>', description: 'a tool it needs (repeatable)' },
   device: { type: 'string', multiple: true, value: '<name>', description: 'a device it needs (repeatable)' },
@@ -31,18 +32,37 @@ async function text(ctx: Context, value: string | undefined): Promise<string | u
   return value;
 }
 
-/** `name[=default][:description]` → an input. */
+/**
+ * `name[=default][: description]` → an input. In a default, a colon starts the description only when a space follows
+ * it, so URLs and `ip:port` defaults keep their colons (task 465); without a default `name:description` works too.
+ */
+export function parseRunbookInput(r: string): RunbookInput | null {
+  const m = /^([a-z][a-z0-9_]*)(.*)$/s.exec(r);
+  if (!m) return null;
+  const [, name, rest] = m as unknown as [string, string, string];
+  let def: string | undefined;
+  let desc: string | undefined;
+  if (rest.startsWith('=')) {
+    const body = rest.slice(1);
+    const at = body.search(/:\s/);
+    def = at < 0 ? body : body.slice(0, at);
+    if (at >= 0) desc = body.slice(at + 1);
+  } else if (rest.startsWith(':')) desc = rest.slice(1);
+  else if (rest !== '') return null;
+  return {
+    name,
+    ...(def !== undefined ? { default: def } : {}),
+    ...(desc?.trim() ? { description: desc.trim() } : {}),
+  };
+}
+
 function inputs(ctx: Context): RunbookInput[] | undefined {
   const raw = ctx.strs('input');
   if (raw.length === 0) return undefined;
   return raw.map((r) => {
-    const m = /^([a-z][a-z0-9_]*)(?:=([^:]*))?(?::(.*))?$/.exec(r);
-    if (!m) throw new UsageError(`--input: expected name[=default][:description], got ${r}`, ctx.command);
-    return {
-      name: m[1]!,
-      ...(m[2] !== undefined ? { default: m[2] } : {}),
-      ...(m[3] !== undefined && m[3].trim() ? { description: m[3].trim() } : {}),
-    };
+    const parsed = parseRunbookInput(r);
+    if (!parsed) throw new UsageError(`--input: expected name[=default][: description], got ${r}`, ctx.command);
+    return parsed;
   });
 }
 
