@@ -425,7 +425,59 @@ controllerSession(shop, 'idle', 'Plan the checkout milestone: what is missing be
 controllerSession(internal, 'running', 'I want a small app that tracks my daily habits, with reminders on the phone.');
 // Manual chats (task 80): one idle, one ended, in Shop. The idle one is long (several screens) so a chat that opens
 // at its newest message is checked against measured row heights (task 538).
-controllerSession(shop, 'idle', 'Why does the checkout page reload twice after paying with a saved card?', 'chat', 12);
+const reloadChat = controllerSession(
+  shop,
+  'idle',
+  'Why does the checkout page reload twice after paying with a saved card?',
+  'chat',
+  12,
+);
+// The chat's newest turn runs several tools in a row (VM-51 groups them into one row; one call failed).
+{
+  const calls = [
+    ['Grep', { pattern: 'location.reload', path: 'src' }, 'src/checkout/pay.ts:88:    location.reload();', false],
+    ['Read', { file_path: 'src/checkout/pay.ts' }, 'export async function pay(card) {\n  …\n}', false],
+    [
+      'Bash',
+      { command: 'pnpm vitest run src/checkout' },
+      'FAIL src/checkout/pay.test.ts > reloads once\nexpected 1 call, got 2',
+      true,
+    ],
+    ['Edit', { file_path: 'src/checkout/pay.ts', old_string: '    location.reload();', new_string: '' }, 'ok', false],
+    ['Bash', { command: 'pnpm vitest run src/checkout' }, 'Test Files  4 passed (4)', false],
+  ];
+  const base = Date.now() + 60 * 60_000;
+  const turn = calls.flatMap(([name, input, out, err], i) => [
+    JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: `vm51-${i}`, name, input }] } }),
+    JSON.stringify({
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: `vm51-${i}`, content: out, is_error: err }] },
+    }),
+  ]);
+  turn.push(
+    JSON.stringify({
+      type: 'assistant',
+      message: {
+        content: [
+          {
+            type: 'text',
+            text: 'Found it: `pay()` reloaded the page itself after the redirect. Removed the extra reload; the checkout tests pass.',
+          },
+        ],
+      },
+    }),
+  );
+  const first = transcripts.lastSeq(reloadChat.id);
+  transcripts.append(
+    reloadChat.id,
+    turn.map((line, i) => ({
+      seq: first + i + 1,
+      at: new Date(base + i * 3000).toISOString(),
+      line,
+      events: new ClaudeCodeAdapter().parse(line).slice(0, 64),
+    })),
+  );
+}
 controllerSession(shop, 'stopped', 'Rename the CLI flag --dry to --dry-run and keep the old one as an alias', 'chat');
 
 // Environments and deployments (task 405): dev deployed fine, prod gated with a deploy waiting for approval.

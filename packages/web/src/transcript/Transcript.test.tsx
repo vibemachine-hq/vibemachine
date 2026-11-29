@@ -3,7 +3,7 @@
 // window of rows only.
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { buildBlocks, type Block } from './model.js';
+import { buildBlocks, groupSummary, groupTools, type Block } from './model.js';
 import { claudeFixture, codexFixture, syntheticTranscript } from './testing.js';
 import { imageSrc, TranscriptView } from './Transcript.js';
 import { INITIAL_ROWS, shiftedTop } from './VirtualList.js';
@@ -112,15 +112,18 @@ describe('transcript view (task 65)', () => {
     const { items, facts } = syntheticTranscript(5000);
     const blocks = buildBlocks(items, facts);
     expect(blocks).toHaveLength(5000);
+    // Rows are the view items: consecutive tool calls form one group row (VM-51).
+    const rows = groupTools(blocks);
+    expect(rows.length).toBeGreaterThan(INITIAL_ROWS);
     const t0 = performance.now();
     const html = render(blocks, { live: true });
     const ms = performance.now() - t0;
     expect(html.match(/data-vkey=/g)).toHaveLength(INITIAL_ROWS);
-    expect(html).toContain(`data-vkey="${blocks.at(-1)!.key}"`);
-    expect(html).not.toContain(`data-vkey="${blocks[0]!.key}"`);
+    expect(html).toContain(`data-vkey="${rows.at(-1)!.key}"`);
+    expect(html).not.toContain(`data-vkey="${rows[0]!.key}"`);
     expect(ms).toBeLessThan(1500);
     // A finished run opens at the start.
-    expect(render(blocks)).toContain(`data-vkey="${blocks[0]!.key}"`);
+    expect(render(blocks)).toContain(`data-vkey="${rows[0]!.key}"`);
   });
 
   it('empty and loading states', () => {
@@ -135,6 +138,72 @@ describe('transcript view (task 65)', () => {
     expect(imageSrc({ mediaType: 'image/png', data: 'iVBORw0KGgo=' })).toBe('data:image/png;base64,iVBORw0KGgo=');
     expect(imageSrc({ mediaType: 'image/svg+xml', data: 'PHN2Zz4=' })).toBeNull();
     expect(imageSrc({ mediaType: 'image/png', data: '"><script>' })).toBeNull();
+  });
+});
+
+describe('tool call groups (VM-51)', () => {
+  const at = (s: number) => `2026-11-29T10:00:${String(s).padStart(2, '0')}Z`;
+  const tool = (seq: number, name: string, input: Record<string, unknown>) => ({
+    seq,
+    at: at(seq),
+    events: [{ kind: 'tool', name, input }],
+  });
+  const text = (seq: number, t: string) => ({ seq, at: at(seq), events: [{ kind: 'text', text: t }] });
+  const blocks = () =>
+    buildBlocks([
+      text(1, 'Looking at the code.'),
+      tool(2, 'Bash', { command: 'ls src' }),
+      tool(3, 'Read', { file_path: 'src/a.ts' }),
+      tool(4, 'Bash', { command: 'pnpm test' }),
+      tool(14, 'Bash', { command: 'git status' }),
+      text(15, 'Done.'),
+      tool(16, 'Read', { file_path: 'README.md' }),
+    ]);
+
+  it('groups runs of consecutive tool calls; a single call stays a row', () => {
+    const items = groupTools(blocks());
+    expect(items.map((b) => (b.type === 'group' ? `group:${b.tools.length}` : b.type))).toEqual([
+      'message',
+      'group:4',
+      'message',
+      'tool',
+    ]);
+    const g = items[1]!;
+    expect(g.type === 'group' && groupSummary(g.tools)).toEqual({
+      count: 4,
+      names: 'Bash ×3, Read',
+      durationMs: 12_000,
+      failed: 0,
+    });
+  });
+
+  it('a collapsed group shows counts, names and duration; its calls stay findable (hidden until found)', () => {
+    const html = render(blocks());
+    expect(html).toContain('4 tool calls');
+    expect(html).toContain('Bash ×3, Read');
+    expect(html).toContain('12 s');
+    expect(html).toMatch(/aria-expanded="false"[^>]*>[\s\S]*4 tool calls/);
+    // The collapsed calls are in the page (hidden), not as tool rows.
+    expect(html).toMatch(/<div hidden=""[^>]*>[\s\S]*Bash ls src/);
+    expect(html).not.toContain('>pnpm test<');
+  });
+
+  it('a group with a failed call opens by itself and marks the failure', () => {
+    const b = blocks().map((x) =>
+      x.type === 'tool' && x.args.includes('pnpm test')
+        ? { ...x, result: { ok: false, text: 'FAIL src/a.test.ts', images: [], exitCode: 1 } }
+        : x,
+    );
+    const html = render(b);
+    expect(html).toContain('1 failed');
+    expect(html).toMatch(/aria-expanded="true"[^>]*>[\s\S]*4 tool calls/);
+    expect(html).toContain('exit 1');
+  });
+
+  it('a live group shows the running call in its header', () => {
+    const html = render(blocks().slice(0, 5), { live: true });
+    expect(html).toContain('aria-label="running"');
+    expect(html).toContain('Bash git status');
   });
 });
 

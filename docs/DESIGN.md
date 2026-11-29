@@ -259,6 +259,10 @@ project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px r
 - **Run · Artifacts** (`RunArtifacts`): run header + run tabs (Transcript · Artifacts · Usage & versions);
   `TestReport` card, artifacts table (name, kind, size, retention, open), screenshots `Gallery` with a large
   selected preview and "Compare with run #…" (opens `ImageCompare`).
+- **Transcript tool groups** (VM-51): two or more consecutive tool calls form one row `▸ ✓ 7 tool calls  Bash ×4,
+  Read ×2, Edit  12 s` (spinner + the running call's summary on a second line while live, red ✕ and `n failed` when a
+  call failed); collapsed by default, open when a call failed; open it lists the usual tool rows. Chip "Expand all tool
+  calls" beside the filters (remembered in localStorage). Collapsed calls stay in the DOM as `hidden="until-found"`.
 - **Run · Log** (`RunLog.tsx`, VM-55; no mockup): the run's system log as one card "System log" with Download (text);
   one row per step — start time `HH:MM:SS` (mono, tooltip full time), status dot (green ok, red failed, yellow warn,
   blue pulsing while running, gray info), step name + state, the one-line detail (own line on phones), duration

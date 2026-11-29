@@ -17,7 +17,7 @@ import {
   Paperclip,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { useEventListener } from '../lib/events.js';
 import { ago, clock, fullTime, plural, tokens, usd } from '../ui/format.js';
@@ -37,6 +37,10 @@ import {
   type Todo,
   type ToolImage,
   type ToolResult,
+  groupSummary,
+  groupTools,
+  type ToolGroup,
+  type ViewItem,
 } from './model.js';
 import { VirtualList } from './VirtualList.js';
 
@@ -154,6 +158,16 @@ export function TranscriptView({
 }) {
   const [filter, setFilter] = useState<TranscriptFilter>('all');
   const [expanded, setExpanded] = useState(() => new Set(defaultExpanded));
+  // Tool call groups (VM-51): collapsed unless a call failed or "Expand all tool calls" is on (remembered); the
+  // owner's own toggles win.
+  const [expandAll, setExpandAllState] = useState(readExpandAll);
+  const setExpandAll = (on: boolean) => {
+    setExpandAllState(on);
+    setGroupOpen(new Map());
+    writeExpandAll(on);
+  };
+  const [groupOpen, setGroupOpen] = useState(() => new Map<string, boolean>());
+  const toggleGroup = useCallback((key: string, open: boolean) => setGroupOpen((m) => new Map(m).set(key, open)), []);
   const toggle = useCallback(
     (key: string) =>
       setExpanded((s) => {
@@ -184,24 +198,42 @@ export function TranscriptView({
     return undefined;
   }, [blocks, live]);
 
-  const keyOf = useCallback((i: number) => shown[i]!.key, [shown]);
+  const items = useMemo(() => groupTools(shown), [shown]);
+  const isOpen = useCallback(
+    (g: ToolGroup) =>
+      groupOpen.get(g.key) ??
+      (expandAll || g.tools.some((t) => (t.result && !t.result.ok) || expanded.has(t.key))),
+    [groupOpen, expandAll, expanded],
+  );
+  const keyOf = useCallback((i: number) => items[i]!.key, [items]);
   const estimate = useCallback(
     (i: number) => {
-      const b = shown[i]!;
+      const b = items[i]!;
+      if (b.type === 'group') {
+        if (!isOpen(b)) return 48;
+        return 52 + b.tools.reduce((n, t) => n + estimateHeight(t) + (expanded.has(t.key) ? 160 : 0) + 4, 0);
+      }
       return expanded.has(b.key) ? estimateHeight(b) + 160 : estimateHeight(b);
     },
-    [shown, expanded],
+    [items, expanded, isOpen],
   );
   const render = useCallback(
-    (i: number) => (
-      <BlockRow
-        block={shown[i]!}
-        open={expanded.has(shown[i]!.key)}
-        onToggle={toggle}
-        running={shown[i]!.key === lastTool}
-      />
-    ),
-    [shown, expanded, toggle, lastTool],
+    (i: number) => {
+      const b: ViewItem = items[i]!;
+      return b.type === 'group' ? (
+        <ToolGroupRow
+          group={b}
+          open={isOpen(b)}
+          onToggleGroup={toggleGroup}
+          expanded={expanded}
+          onToggle={toggle}
+          running={lastTool}
+        />
+      ) : (
+        <BlockRow block={b} open={expanded.has(b.key)} onToggle={toggle} running={b.key === lastTool} />
+      );
+    },
+    [items, expanded, toggle, lastTool, isOpen, toggleGroup],
   );
 
   return (
@@ -213,6 +245,9 @@ export function TranscriptView({
               {f.label}
             </Chip>
           ))}
+          <Chip active={expandAll} onClick={() => setExpandAll(!expandAll)}>
+            Expand all tool calls
+          </Chip>
         </div>
         <p className="flex flex-wrap items-center gap-x-2 font-mono text-[12px] text-tx3">
           {live ? (
@@ -247,7 +282,7 @@ export function TranscriptView({
       ) : (
         <TranscriptBox boxed={boxed}>
           <VirtualList
-            count={shown.length}
+            count={items.length}
             keyOf={keyOf}
             estimate={estimate}
             render={render}
@@ -258,6 +293,119 @@ export function TranscriptView({
       )}
       {loading && shown.length > 0 ? <p className="text-[12px] text-tx3">Loading more…</p> : null}
     </section>
+  );
+}
+
+const EXPAND_KEY = 'vm-expand-tool-calls';
+
+function readExpandAll(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(EXPAND_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeExpandAll(on: boolean): void {
+  try {
+    globalThis.localStorage?.setItem(EXPAND_KEY, on ? '1' : '0');
+  } catch {
+    // storage disabled: the choice lasts for this view only
+  }
+}
+
+/** `12 s`, `1 min 5 s` (group headers). */
+function shortDuration(ms: number): string {
+  if (ms < 1000) return '';
+  if (ms < 60_000) return `${Math.round(ms / 1000)} s`;
+  return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
+}
+
+/**
+ * Consecutive tool calls as one row (VM-51): `7 tool calls · Bash ×4, Read ×2, Edit · 12 s`, a spinner while one
+ * runs (with that call's summary), a red mark when one failed. Open, it lists the calls as usual. Collapsed, the calls'
+ * names and arguments stay in the page as `hidden="until-found"`, so the browser's find opens the group on a match.
+ */
+function ToolGroupRow({
+  group,
+  open,
+  onToggleGroup,
+  expanded,
+  onToggle,
+  running,
+}: {
+  group: ToolGroup;
+  open: boolean;
+  onToggleGroup: (key: string, open: boolean) => void;
+  expanded: ReadonlySet<string>;
+  onToggle: (key: string) => void;
+  running: string | undefined;
+}) {
+  const s = groupSummary(group.tools);
+  const live = running ? group.tools.find((t) => t.key === running) : undefined;
+  const done = group.tools.every((t) => t.result);
+  const hiddenRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = hiddenRef.current;
+    if (!el) return;
+    el.setAttribute('hidden', 'until-found');
+    const onMatch = () => onToggleGroup(group.key, true);
+    el.addEventListener('beforematch', onMatch);
+    return () => el.removeEventListener('beforematch', onMatch);
+  }, [open, group.key, onToggleGroup]);
+  const icon = live ? (
+    <Loader2 size={14} className="animate-spin text-blue" aria-label="running" />
+  ) : s.failed ? (
+    <X size={14} className="text-red" aria-label={`${s.failed} failed`} />
+  ) : done ? (
+    <Check size={14} className="text-green" aria-label="all succeeded" />
+  ) : (
+    <Circle size={12} className="text-tx3" aria-hidden="true" />
+  );
+  const panel = `group-${group.key}`;
+  const latest = live ?? group.tools.at(-1)!;
+  return (
+    <div className="min-w-0 rounded-md border border-bd bg-s1" data-tool-group={s.count}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? panel : undefined}
+        onClick={() => onToggleGroup(group.key, !open)}
+        title={fullTime(group.at)}
+        className="flex min-h-9 w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 py-1.5 text-left hover:bg-s2 max-md:min-h-11"
+      >
+        <ChevronRight
+          size={14}
+          aria-hidden="true"
+          className={`shrink-0 text-tx3 transition-transform ${open ? 'rotate-90' : ''}`}
+        />
+        <span className="flex w-4 shrink-0 justify-center">{icon}</span>
+        <span className="shrink-0 text-[12px] font-semibold">{`${s.count} tool calls`}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-tx2">{s.names}</span>
+        {s.failed ? <span className="shrink-0 font-mono text-[11px] text-red">{`${s.failed} failed`}</span> : null}
+        {shortDuration(s.durationMs) ? (
+          <span className="shrink-0 font-mono text-[11px] text-tx3">{shortDuration(s.durationMs)}</span>
+        ) : null}
+        {live && !open ? (
+          <span className="basis-full truncate pl-[44px] font-mono text-[11px] text-tx2">
+            {`${latest.label} ${latest.args}`}
+          </span>
+        ) : null}
+      </button>
+      {open ? (
+        <div id={panel} className="flex min-w-0 flex-col gap-1 border-t border-bd p-1.5">
+          {group.tools.map((t) => (
+            <ToolRow key={t.key} block={t} open={expanded.has(t.key)} onToggle={onToggle} running={t.key === running} />
+          ))}
+        </div>
+      ) : (
+        <div ref={hiddenRef} hidden className="px-2.5 pb-1.5 font-mono text-[12px] text-tx2">
+          {group.tools.map((t) => (
+            <p key={t.key} className="truncate">{`${t.label} ${t.args}`}</p>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

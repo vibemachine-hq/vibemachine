@@ -515,3 +515,73 @@ export function appendItems(items: readonly TranscriptItem[], fresh: readonly Tr
   const add = fresh.filter((e) => e.seq > last && e.events.length > 0).sort((a, b) => a.seq - b.seq);
   return add.length ? [...items, ...add] : (items as TranscriptItem[]);
 }
+
+// ── tool call groups (VM-51) ─────────────────────────────────────────────────
+
+export type ToolBlock = Extract<Block, { type: 'tool' }>;
+
+/** Consecutive tool calls between two messages, shown as one collapsible row. */
+export interface ToolGroup {
+  type: 'group';
+  key: string;
+  seq: number;
+  at: string;
+  tools: ToolBlock[];
+}
+
+export type ViewItem = Block | ToolGroup;
+
+/** Fewest consecutive tool calls that become a group (a single call stays a plain row). */
+export const GROUP_MIN = 2;
+
+/**
+ * Runs of at least {@link GROUP_MIN} consecutive tool calls become one {@link ToolGroup}; anything else (a message, a
+ * todo list, usage, an owner note, …) ends a run. The group's key is stable while it grows (its first call's key).
+ */
+export function groupTools(blocks: readonly Block[]): ViewItem[] {
+  const out: ViewItem[] = [];
+  let run: ToolBlock[] = [];
+  const flush = () => {
+    if (run.length >= GROUP_MIN) {
+      const first = run[0]!;
+      out.push({ type: 'group', key: `g-${first.key}`, seq: first.seq, at: first.at, tools: run });
+    } else out.push(...run);
+    run = [];
+  };
+  for (const b of blocks) {
+    if (b.type === 'tool') run.push(b);
+    else {
+      flush();
+      out.push(b);
+    }
+  }
+  flush();
+  return out;
+}
+
+export interface GroupSummary {
+  count: number;
+  /** `Bash ×4, Read ×2, Edit` — by count, then first use. */
+  names: string;
+  /** First call to the last call's start (ms). */
+  durationMs: number;
+  failed: number;
+}
+
+export function groupSummary(tools: readonly ToolBlock[]): GroupSummary {
+  const counts = new Map<string, number>();
+  for (const t of tools) counts.set(t.label, (counts.get(t.label) ?? 0) + 1);
+  const names = [...counts]
+    .map(([label, n], i) => ({ label, n, i }))
+    .sort((a, b) => b.n - a.n || a.i - b.i)
+    .map(({ label, n }) => (n > 1 ? `${label} ×${n}` : label))
+    .join(', ');
+  const start = Date.parse(tools[0]?.at ?? '');
+  const end = Date.parse(tools.at(-1)?.at ?? '');
+  return {
+    count: tools.length,
+    names,
+    durationMs: Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : 0,
+    failed: tools.filter((t) => t.result && !t.result.ok).length,
+  };
+}

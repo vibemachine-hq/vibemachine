@@ -150,6 +150,53 @@ test('screen run page: transcript, live, details', async ({ page }, info) => {
   await check(page, w, info, 'run-details');
 });
 
+test('tool call groups: collapsed rows with counts, failed group open, expand all remembered (VM-51)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await page.evaluate(() => localStorage.removeItem('vm-expand-tool-calls'));
+  await page.reload();
+  await settle(page);
+  // The newest turn: 5 calls, one failed → the group is open and says so.
+  const group = page.locator('[data-tool-group="5"]').last();
+  await expect(group).toBeVisible();
+  const header = group.getByRole('button', { name: /5 tool calls/ });
+  await expect(header).toHaveAttribute('aria-expanded', 'true');
+  await expect(header).toContainText('Bash ×2, Grep, Read, Edit');
+  await expect(header).toContainText('1 failed');
+  await check(page, w, info, 'tool-group-chat');
+  await header.click();
+  await expect(header).toHaveAttribute('aria-expanded', 'false');
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'tool-group-chat-collapsed.png') });
+
+  // A run transcript (Codex: shell, MCP, patch in a row) shows the group collapsed; Expand all opens it and is remembered.
+  const long = await api<Item>(page, '/projects/kvartyrna-bukhhalteriia');
+  const lr = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${long.id}&limit=50`)).items;
+  const testRun = lr.find((r) => r.mode === 'test' && r.status === 'running')!;
+  await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/runs/${testRun.id}`);
+  await settle(page);
+  const runGroup = page.locator('[data-tool-group]').first();
+  await expect(runGroup.getByRole('button', { name: /tool calls/ })).toHaveAttribute('aria-expanded', 'false');
+  await check(page, w, info, 'tool-group-run');
+  await page.getByRole('button', { name: 'Expand all tool calls' }).click();
+  await expect(runGroup.getByRole('button', { name: /tool calls/ })).toHaveAttribute('aria-expanded', 'true');
+  await page.reload();
+  await settle(page);
+  await expect(page.getByRole('button', { name: 'Expand all tool calls' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    page
+      .locator('[data-tool-group]')
+      .first()
+      .getByRole('button', { name: /tool calls/ }),
+  ).toHaveAttribute('aria-expanded', 'true');
+  await check(page, w, info, 'tool-group-run-expanded');
+  await page.evaluate(() => localStorage.removeItem('vm-expand-tool-calls'));
+});
+
 test('screen long chat opens at its newest message above the pinned composer (task 538)', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');
