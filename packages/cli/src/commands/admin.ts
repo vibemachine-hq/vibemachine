@@ -1,6 +1,7 @@
 // Project, repo, config, token and secret commands (task 194, API.md "Projects", "Global").
 import type { ConfigDocument, DangerState, Project, Repo } from '@vibem/shared';
 import { EXPLICIT_NULL, overrideAtPath } from '@vibem/shared/light';
+import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
@@ -321,11 +322,21 @@ export const adminCommands: Command[] = [
         value: '<text|-|@file>',
         description: 'open the first chat with this message right after creating it (quick create)',
       },
+      attach: {
+        type: 'string',
+        multiple: true,
+        value: '<file>',
+        description: 'attach a file to the first chat message (with --chat; repeatable)',
+      },
     },
     async run(ctx) {
       const description = await textArg(ctx, ctx.str('description'));
       const message = await textArg(ctx, ctx.str('chat'));
       if (message !== undefined && !message.trim()) throw new UsageError('--chat needs a message', ctx.command);
+      const files = ctx.strs('attach');
+      if (files.length && message === undefined) throw new UsageError('--attach needs --chat', ctx.command);
+      // Read before anything is created: a missing file must not leave a project behind.
+      const attachments = files.length ? await readAttachments(ctx.io, files) : [];
       const name = ctx.arg('name') as string;
       // Quick create is retried after a failed first chat (task 444): reuse the hint instead of piling up `-2` copies.
       if (message !== undefined) {
@@ -350,7 +361,10 @@ export const adminCommands: Command[] = [
       }
       let chat;
       try {
-        chat = await ctx.call('startChat', { params: { id: p.id }, body: { text: message } });
+        chat = await ctx.call('startChat', {
+          params: { id: p.id },
+          body: { text: message, ...(attachments.length ? { attachments } : {}) },
+        });
       } catch (err) {
         // The project stays (API.md): say so, and how to retry the chat without creating it again.
         ctx.io.err(`created ${projectLine(p)}`);

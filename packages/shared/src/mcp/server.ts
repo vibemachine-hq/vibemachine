@@ -73,20 +73,30 @@ export interface McpHandlerOptions {
    */
   resolveCaller?: () => Promise<McpCaller | undefined>;
   version?: string;
+  /**
+   * Adjusts a listed tool for this transport (task 551: stdio `vibem-mcp` also takes local `{path}` attachments and
+   * says so in the input schema); the call still goes to the tool's operation.
+   */
+  adaptTool?: (tool: McpTool) => McpTool;
 }
 
 export class McpHandler {
   private loaded: Promise<McpTool[]> | undefined;
 
   constructor(private readonly opts: McpHandlerOptions) {
-    if (opts.filter?.caller || !opts.resolveCaller) this.loaded = Promise.resolve(mcpTools(opts.filter));
+    if (opts.filter?.caller || !opts.resolveCaller) this.loaded = Promise.resolve(this.adapt(mcpTools(opts.filter)));
+  }
+
+  private adapt(tools: McpTool[]): McpTool[] {
+    const fn = this.opts.adaptTool;
+    return fn ? tools.map((t) => fn(t)) : tools;
   }
 
   /** The tools this session lists (filtered by group/name and by the caller's scope). */
   tools(): Promise<McpTool[]> {
     this.loaded ??= this.opts.resolveCaller!()
       .catch(() => undefined)
-      .then((caller) => mcpTools({ ...this.opts.filter, ...(caller ? { caller } : {}) }));
+      .then((caller) => this.adapt(mcpTools({ ...this.opts.filter, ...(caller ? { caller } : {}) })));
     return this.loaded;
   }
 

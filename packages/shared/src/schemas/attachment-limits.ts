@@ -1,0 +1,47 @@
+/**
+ * Zod-free attachment constants (task 537; split out in task 551 so the `vibem` CLI and `vibem-mcp` read them through
+ * `@vibem/shared/light`): accepted image types, the hard count/size ceilings and the mime type of a file by its name.
+ */
+
+/** Image types sent to the providers as image input (the formats both Claude and Codex accept). */
+export const ATTACHMENT_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
+export type AttachmentImageType = (typeof ATTACHMENT_IMAGE_TYPES)[number];
+
+/** Most attachments one message may carry, whatever the config says. */
+export const ATTACHMENT_MAX_FILES = 20;
+/** Hard ceiling of all attachments of one message (MiB, decoded); config `attachments.total_max_mb` stays below it. */
+export const ATTACHMENT_TOTAL_MAX_MB = 24;
+/** Body limit of the message routes that take attachments: the total as base64 plus the JSON around it. */
+export const ATTACHMENT_BODY_LIMIT = Math.ceil(((ATTACHMENT_TOTAL_MAX_MB * 4) / 3 + 2) * 1024 * 1024);
+/** Workspace directory attachments are saved in (`attachments/<YYYY-MM-DD>/<name>`); git-excluded in sessions. */
+export const ATTACHMENTS_DIR = 'attachments';
+
+/** Mime types by file extension for clients that attach files from disk (CLI `--attach`, vibem-mcp `{path}`). */
+const MIME_BY_EXT: Readonly<Record<string, string>> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  pdf: 'application/pdf',
+  json: 'application/json',
+  xml: 'application/xml',
+  yaml: 'application/yaml',
+  yml: 'application/yaml',
+  toml: 'application/toml',
+  csv: 'text/csv',
+  html: 'text/html',
+  md: 'text/markdown',
+  txt: 'text/plain',
+  log: 'text/plain',
+};
+
+/**
+ * The mime type of a file by its extension: the provider image types, a few common document types, else
+ * `application/octet-stream` (the master decides text vs binary by the content and images by their signature).
+ */
+export function attachmentMimeOf(fileName: string): string {
+  const ext = /\.([A-Za-z0-9]+)$/.exec(fileName)?.[1]?.toLowerCase() ?? '';
+  return MIME_BY_EXT[ext] ?? 'application/octet-stream';
+}

@@ -7,20 +7,18 @@
  */
 import { z } from 'zod';
 import { Ulid } from './common.js';
+import { ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB, type AttachmentImageType } from './attachment-limits.js';
 import { named } from './registry.js';
 
-/** Image types sent to the providers as image input (the formats both Claude and Codex accept). */
-export const ATTACHMENT_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
-export type AttachmentImageType = (typeof ATTACHMENT_IMAGE_TYPES)[number];
-
-/** Most attachments one message may carry, whatever the config says. */
-export const ATTACHMENT_MAX_FILES = 20;
-/** Hard ceiling of all attachments of one message (MiB, decoded); config `attachments.total_max_mb` stays below it. */
-export const ATTACHMENT_TOTAL_MAX_MB = 24;
-/** Body limit of the message routes that take attachments: the total as base64 plus the JSON around it. */
-export const ATTACHMENT_BODY_LIMIT = Math.ceil(((ATTACHMENT_TOTAL_MAX_MB * 4) / 3 + 2) * 1024 * 1024);
-/** Workspace directory attachments are saved in (`attachments/<YYYY-MM-DD>/<name>`); git-excluded in sessions. */
-export const ATTACHMENTS_DIR = 'attachments';
+export {
+  ATTACHMENT_IMAGE_TYPES,
+  ATTACHMENT_MAX_FILES,
+  ATTACHMENT_TOTAL_MAX_MB,
+  ATTACHMENT_BODY_LIMIT,
+  ATTACHMENTS_DIR,
+  attachmentMimeOf,
+  type AttachmentImageType,
+} from './attachment-limits.js';
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 

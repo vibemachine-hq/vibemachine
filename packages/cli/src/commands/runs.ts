@@ -1,6 +1,7 @@
 // Run commands (API.md "Runs"). Task 39: `vibem run log` prints a run's transcript; task 183: `vibem run top`;
 // task 267: `vibem run start|ls|show|stop`.
-import type { Run, RunControlAction, RunMonitor, RunTranscript } from '@vibem/shared';
+import type { MessageAttachment, Run, RunControlAction, RunMonitor, RunTranscript } from '@vibem/shared';
+import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { projectOpt, textArg } from './inbox.js';
@@ -8,6 +9,30 @@ import { detail, line, oneLine } from '../output.js';
 import { taskKeys } from './slugs.js';
 
 const globalControllerOpt = { type: 'boolean', description: 'the global controller' } as const;
+
+/** `--attach <file>` (repeatable) on the commands that send a message. */
+export const attachOpt = {
+  type: 'string',
+  multiple: true,
+  value: '<file>',
+  description:
+    'attach a file to the message (repeatable): images (png, jpeg, gif, webp) reach the agent as images, other files land in its workspace under attachments/',
+} as const;
+
+/**
+ * The message of a command: its text (`-` = stdin, `@file`) plus the `--attach` files; text may be empty when files
+ * are attached.
+ */
+export async function messageOf(
+  ctx: Context,
+  value: string | undefined,
+): Promise<{ text: string; attachments?: MessageAttachment[] }> {
+  const text = ((await textArg(ctx, value)) ?? '').trim();
+  const files = ctx.strs('attach');
+  if (!text && files.length === 0) throw new UsageError('empty message', ctx.command);
+  const attachments = files.length ? await readAttachments(ctx.io, files) : [];
+  return { text, ...(attachments.length ? { attachments } : {}) };
+}
 const MODES = ['dev', 'test', 'merge'];
 
 /** `queued`, `running 3m05s`, `failed: reason`. */
@@ -375,31 +400,30 @@ export const runCommands: Command[] = [
   {
     path: ['run', 'steer'],
     summary: 'send a message into a running Claude session (no takeover); the agent sees it at its next turn',
+    options: { attach: attachOpt },
     args: [
       { name: 'id', required: true },
       { name: 'text', required: true },
     ],
     write: true,
     async run(ctx) {
-      const text = ((await textArg(ctx, ctx.arg('text'))) ?? '').trim();
-      if (!text) throw new UsageError('empty message', ctx.command);
-      const r = await ctx.call('steerRun', { params: { id: ctx.arg('id') as string }, body: { text } });
+      const body = await messageOf(ctx, ctx.arg('text'));
+      const r = await ctx.call('steerRun', { params: { id: ctx.arg('id') as string }, body });
       ctx.print(r, () => [`${r.id} message delivered (the agent sees it at its next turn)`]);
     },
   },
   {
     path: ['controller', 'say'],
-    options: { project: projectOpt, global: globalControllerOpt },
+    options: { project: projectOpt, global: globalControllerOpt, attach: attachOpt },
     summary:
       "message the project's pinned controller, or the global controller with --global (starts or resumes its session)",
     args: [{ name: 'text', required: true }],
     write: true,
     async run(ctx) {
-      const text = ((await textArg(ctx, ctx.arg('text'))) ?? '').trim();
-      if (!text) throw new UsageError('empty message', ctx.command);
+      const body = await messageOf(ctx, ctx.arg('text'));
       const r = ctx.flag('global')
-        ? await ctx.call('sayGlobalController', { body: { text } })
-        : await ctx.call('sayProjectController', { params: { id: ctx.project() }, body: { text } });
+        ? await ctx.call('sayGlobalController', { body })
+        : await ctx.call('sayProjectController', { params: { id: ctx.project() }, body });
       ctx.print(r, () => [
         `${r.id} ${r.status === 'running' ? 'message delivered' : 'controller session starting'} (vibem run log ${r.id})`,
       ]);
@@ -424,15 +448,14 @@ export const runCommands: Command[] = [
       model: { type: 'string', value: '<model>', description: 'model (default: the profile of the provider)' },
       effort: { type: 'string', value: '<effort>', description: 'low, medium, high, …' },
       node: { type: 'string', value: '<node>', description: 'run on this node' },
+      attach: attachOpt,
     },
     summary:
       'start a manual chat in the project on its own vibem/chat-<id> branch, merged when it ends; then `vibem run say|log|stop <id>`, list with `vibem run ls --mode chat`',
     args: [{ name: 'text', required: true }],
     write: true,
     async run(ctx) {
-      const text = ((await textArg(ctx, ctx.arg('text'))) ?? '').trim();
-      if (!text) throw new UsageError('empty message', ctx.command);
-      const body: Record<string, string> = { text };
+      const body: Record<string, unknown> = { ...(await messageOf(ctx, ctx.arg('text'))) };
       for (const k of ['provider', 'model', 'effort', 'node']) {
         const v = ctx.str(k);
         if (v) body[k] = v;
@@ -459,15 +482,15 @@ export const runCommands: Command[] = [
   {
     path: ['run', 'say'],
     summary: 'send a message to a controller/chat session; an idle session is resumed with it',
+    options: { attach: attachOpt },
     args: [
       { name: 'id', required: true },
       { name: 'text', required: true },
     ],
     write: true,
     async run(ctx) {
-      const text = ((await textArg(ctx, ctx.arg('text'))) ?? '').trim();
-      if (!text) throw new UsageError('empty message', ctx.command);
-      const r = await ctx.call('inputRun', { params: { id: ctx.arg('id') as string }, body: { text } });
+      const body = await messageOf(ctx, ctx.arg('text'));
+      const r = await ctx.call('inputRun', { params: { id: ctx.arg('id') as string }, body });
       ctx.print(r, () => [
         r.status === 'starting' ? `${r.id} resuming the session with your message` : `${r.id} message delivered`,
       ]);

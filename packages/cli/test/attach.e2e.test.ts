@@ -1,0 +1,133 @@
+// `--attach <file>` on the message commands (task 551): the file reaches the master's `attachments` field, the master
+// validates and stores it (artifact of the run) and hands it to the node; a missing or too large file fails before
+// anything is sent.
+import type { NodeAttachment, Run } from '@vibem/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../src/index.js';
+import { fakeIO } from './io.js';
+import { startTestMaster, type TestMaster } from './master.js';
+
+// A 1×1 PNG.
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+let m: TestMaster;
+/** What the fake node dispatcher received: [kind, text, attachments]. */
+const sent: [string, string, NodeAttachment[]][] = [];
+
+beforeAll(async () => {
+  m = await startTestMaster();
+  // A node dispatcher that records the messages instead of reaching a node.
+  m.app.runs!.setDispatcher({
+    start: () => Promise.resolve(),
+    stop: () => Promise.resolve(true),
+    input: (_run, text, attachments = []) => {
+      sent.push(['input', text, attachments]);
+      return Promise.resolve();
+    },
+    resume: (_run, text, attachments = []) => {
+      sent.push(['resume', text, attachments]);
+      return Promise.resolve();
+    },
+    steer: (_run, text, _by, attachments = []) => {
+      sent.push(['steer', text, attachments]);
+      return Promise.resolve();
+    },
+  });
+});
+afterAll(async () => {
+  await m.close();
+});
+
+async function vibem(argv: string[], files: Record<string, Uint8Array> = {}) {
+  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
+  for (const [path, data] of Object.entries(files)) io.bytes.set(path, data);
+  const code = await main(argv, io);
+  return { code, out: io.stdout, err: io.stderr };
+}
+
+function runningRun(projectId: string, mode: Run['mode']): Run {
+  const node = m.db.repos.nodes.create({
+    name: `n-${projectId.slice(-6).toLowerCase()}-${mode}`,
+    arch: 'arm64',
+    vibem_version: '0.0.0',
+  } as never);
+  const run = m.db.repos.runs.create({
+    project_id: projectId,
+    mode,
+    node_id: node.id,
+    provider: 'claude',
+    model: 'claude-haiku-5-5',
+    effort: 'low',
+  });
+  return m.db.repos.runs.update(run.id, { status: 'running' }) as Run;
+}
+
+describe('vibem --attach (task 551)', () => {
+  it('run say, run steer and controller say send the files; the master stores and delivers them', async () => {
+    const project = m.db.repos.projects.create({ slug: 'attach', name: 'Attach' });
+    const chat = runningRun(project.id, 'chat');
+    const files = { '/tmp/shot.png': PNG, 'logs/build.log': new TextEncoder().encode('npm ERR! code 1\n') };
+
+    const say = await vibem(
+      ['run', 'say', chat.id, 'Why does it fail?', '--attach', '/tmp/shot.png', '--attach', 'logs/build.log'],
+      files,
+    );
+    expect(say.code, say.err.join('\n')).toBe(0);
+    expect(say.out).toEqual([`${chat.id} message delivered`]);
+    const [kind, text, attachments] = sent.at(-1)!;
+    expect(kind).toBe('input');
+    expect(text).toContain('Why does it fail?');
+    expect(attachments.map((a) => [a.kind, a.mime, a.path.replace(/^attachments\/[\d-]+\/\d{6}-/, '')])).toEqual([
+      ['image', 'image/png', 'shot.png'],
+      ['file', 'text/plain', 'build.log'],
+    ]);
+    expect(Buffer.from(attachments[0]!.data, 'base64').equals(PNG)).toBe(true);
+    // Stored as artifacts of the run (kind `attachment`).
+    const artifacts = m.db.repos.artifacts.list({ run_id: chat.id });
+    expect(artifacts.map((a) => [a.kind, a.mime]).sort()).toEqual([
+      ['attachment', 'image/png'],
+      ['attachment', 'text/plain'],
+    ]);
+
+    // Text may be empty when files are attached.
+    const steer = await vibem(['run', 'steer', chat.id, '', '--attach', '/tmp/shot.png'], files);
+    expect(steer.code, steer.err.join('\n')).toBe(0);
+    expect(sent.at(-1)![0]).toBe('steer');
+    expect(sent.at(-1)![2].map((a) => a.kind)).toEqual(['image']);
+
+    const controller = runningRun(project.id, 'controller');
+    const ctl = await vibem(['controller', 'say', 'See this', '-p', 'attach', '--attach', '/tmp/shot.png'], files);
+    expect(ctl.code, ctl.err.join('\n')).toBe(0);
+    expect(ctl.out[0]).toMatch(new RegExp(`^${controller.id} message delivered`));
+    expect(sent.at(-1)![2].map((a) => a.mime)).toEqual(['image/png']);
+  });
+
+  it('a missing or too large file fails before anything is sent; no message and no files is a usage error', async () => {
+    const project = m.db.repos.projects.create({ slug: 'attach-err', name: 'Attach err' });
+    const chat = runningRun(project.id, 'chat');
+    const before = sent.length;
+
+    const missing = await vibem(['run', 'say', chat.id, 'hi', '--attach', 'nope.png']);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toEqual(['vibem: cannot attach nope.png: no such file']);
+
+    const big = await vibem(['run', 'say', chat.id, 'hi', '--attach', 'big.bin'], {
+      'big.bin': new Uint8Array(25 * 1024 * 1024),
+    });
+    expect(big.code).toBe(1);
+    expect(big.err.join('\n')).toMatch(/cannot attach big\.bin: 25\.0 MB is over the 24 MB limit/);
+
+    expect((await vibem(['run', 'say', chat.id, ''])).code).toBe(2);
+    expect(sent.length).toBe(before);
+
+    // Quick create reads the files first: a missing one leaves no project behind.
+    const quick = await vibem(['project', 'new', 'Fix the TV', '--workshop', '--chat', 'hi', '--attach', 'gone.txt']);
+    expect(quick.code).toBe(1);
+    expect(quick.err).toEqual(['vibem: cannot attach gone.txt: no such file']);
+    expect(m.db.repos.projects.list().some((p) => p.name === 'Fix the TV')).toBe(false);
+    expect((await vibem(['project', 'new', 'Other', '--attach', 'gone.txt'])).code).toBe(2);
+  });
+});

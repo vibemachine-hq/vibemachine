@@ -13,3 +13,9 @@ export { hideMarkers } from './format/markers.js';
 export { overrideAtPath, EXPLICIT_NULL } from './config/path.js';
 export { createClientCore as createClient } from './client/core.js';
 export { slugify, uniqueSlug, SLUG_MAX } from './format/slug.js';
+export {
+  ATTACHMENT_IMAGE_TYPES,
+  ATTACHMENT_MAX_FILES,
+  ATTACHMENT_TOTAL_MAX_MB,
+  attachmentMimeOf,
+} from './schemas/attachment-limits.js';
