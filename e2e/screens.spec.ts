@@ -240,6 +240,44 @@ test('screen global controller: composer at the bottom with a short transcript (
   expect(w.problems, 'controller-global: errors').toEqual([]);
 });
 
+test('screen global controller with a long transcript opens at the end above the pinned composer (VM-41)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // The seeded global session is short (the test above); serve it the long Shop chat's transcript instead.
+  const global = await api<Item>(page, '/controller');
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  await page.route(`**/api/v1/runs/${global.id}/transcript**`, async (r) => {
+    const response = await r.fetch({ url: r.request().url().replace(`/runs/${global.id}/`, `/runs/${chat.id}/`) });
+    await r.fulfill({ response });
+  });
+  await page.goto(`${base()}/controller`);
+  await settle(page);
+  const composer = page.getByRole('textbox', { name: 'Message' });
+  await expect(composer).toBeInViewport();
+  // Long: the page scrolls, and it opens at the end with the newest row right above the composer.
+  const main = page.locator('#main');
+  expect(await main.evaluate((m) => m.scrollHeight > m.clientHeight * 2), 'transcript several screens long').toBe(true);
+  await expect
+    .poll(() => main.evaluate((m) => m.scrollHeight - m.clientHeight - m.scrollTop), { timeout: 5000 })
+    .toBeLessThan(2);
+  const lastRow = await page.locator('[data-vkey]').last().boundingBox();
+  const box = await composer.boundingBox();
+  expect(lastRow && box && lastRow.y + lastRow.height <= box.y, 'newest row above the composer').toBe(true);
+  const view = page.viewportSize()!;
+  expect(box && view.height - (box.y + box.height), 'composer at the bottom').toBeLessThan(
+    info.project.name === 'phone' ? 160 : 90,
+  );
+  mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'controller-global-long.png') });
+  // Scrolled up: the composer stays pinned in view.
+  await main.evaluate((m) => (m.scrollTop = 0));
+  await expect(composer).toBeInViewport();
+  expect(w.problems, 'controller-global-long: errors').toEqual([]);
+});
+
 test('screen controller history: earlier sessions load above with why-it-ended dividers (VM-96)', async ({
   page,
 }, info) => {
