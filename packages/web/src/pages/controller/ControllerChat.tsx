@@ -8,7 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ActivityEvent, Node, Run } from '@vibem/shared';
 import { RotateCcw, Send, Square } from 'lucide-react';
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { buildBlocks, type Block } from '../../transcript/model.js';
@@ -117,6 +117,9 @@ export function ControllerChat({
     if (run) void qc.invalidateQueries({ queryKey: inputsKey(run.id) });
   });
   const [text, setText] = useState('');
+  // Transcript blocks shown: opening a chat starts at its end, new messages follow while the owner is at the bottom.
+  const [count, setCount] = useState(0);
+  const scroll = useChatScroll(count, run?.id ?? null);
   const say = useMutation({
     mutationFn: (t: string) => send(t),
     onSuccess: (r) => {
@@ -249,34 +252,47 @@ export function ControllerChat({
       ) : session.isPending ? (
         <Note>Loading…</Note>
       ) : run ? (
-        <ChatTranscript run={run} />
+        <ChatTranscript run={run} onCount={setCount} />
       ) : (
         <div className="px-4 py-6 text-[13px] text-tx2">{intro}</div>
       )}
-      <form className="flex items-end gap-2 border-t border-bd px-4 py-3" onSubmit={submit}>
-        <textarea
-          aria-label="Message"
-          className="min-h-[44px] flex-1 resize-y rounded-md border border-bd bg-s2 px-3 py-2 text-[13px] text-tx placeholder:text-tx3"
-          rows={2}
-          maxLength={20_000}
-          disabled={closed}
-          value={text}
-          placeholder={closed ? 'This chat ended — start a new chat to go on.' : placeholder}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={keys.onKeyDown}
-        />
-        <Button
-          type="submit"
-          kind="primary"
-          disabled={!text.trim() || say.isPending || starting || closed}
-          label="Send"
-        >
-          <Send size={14} aria-hidden="true" />
-          <span className="max-md:sr-only">Send</span>
-        </Button>
-      </form>
-      {closed ? null : <p className="-mt-2 px-4 pb-2 text-[11px] text-tx3">{keys.hint}</p>}
-      {say.error ? <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(say.error)}</p> : null}
+      {/* Task 538: the composer stays pinned to the bottom of the page while the transcript scrolls above it. */}
+      <div className="sticky bottom-0 z-10 rounded-b-lg border-t border-bd bg-s1 max-md:shadow-[0_28px_0_0_var(--bg)]">
+        {/* Live sessions follow the end in the transcript list itself (its own "Jump to latest"). */}
+        {scroll.unseen > 0 && !(run && LIVE_STATUSES.has(run.status)) ? (
+          <button
+            type="button"
+            onClick={scroll.jump}
+            className="absolute -top-10 left-1/2 -translate-x-1/2 rounded-full border border-bd bg-s1 px-3 py-1 text-[12px] font-semibold text-tx shadow-md hover:bg-s2"
+          >
+            {`↓ New messages (${scroll.unseen})`}
+          </button>
+        ) : null}
+        <form className="flex items-end gap-2 px-4 py-3" onSubmit={submit}>
+          <textarea
+            aria-label="Message"
+            className="max-h-[40dvh] min-h-[44px] flex-1 resize-none overflow-y-auto rounded-md border border-bd bg-s2 px-3 py-2 text-[13px] text-tx [field-sizing:content] placeholder:text-tx3 max-md:text-[16px]"
+            rows={2}
+            maxLength={20_000}
+            disabled={closed}
+            value={text}
+            placeholder={closed ? 'This chat ended — start a new chat to go on.' : placeholder}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={keys.onKeyDown}
+          />
+          <Button
+            type="submit"
+            kind="primary"
+            disabled={!text.trim() || say.isPending || starting || closed}
+            label="Send"
+          >
+            <Send size={14} aria-hidden="true" />
+            <span className="max-md:sr-only">Send</span>
+          </Button>
+        </form>
+        {closed ? null : <p className="-mt-2 px-4 pb-2 text-[11px] text-tx3">{keys.hint}</p>}
+        {say.error ? <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(say.error)}</p> : null}
+      </div>
     </Card>
   );
 }
@@ -331,7 +347,49 @@ export function mergeByTime(blocks: readonly Block[], owner: readonly Block[]): 
   return out;
 }
 
-function ChatTranscript({ run }: { run: Run }) {
+/**
+ * Scroll of the page's main area for a chat (task 538): jumps to the end when a chat opens (and when it switches to
+ * another session), follows new blocks while the owner is near the bottom, and otherwise counts them for the
+ * "New messages" button.
+ */
+export function useChatScroll(count: number, sessionKey: string | null) {
+  const [unseen, setUnseen] = useState(0);
+  const atBottom = useRef(true);
+  const shown = useRef(0);
+  const opened = useRef<string | null>(null);
+  const main = () => (typeof document === 'undefined' ? null : document.getElementById('main'));
+  useEffect(() => {
+    const el = main();
+    if (!el) return;
+    const onScroll = () => {
+      atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+      if (atBottom.current) setUnseen(0);
+    };
+    onScroll();
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, []);
+  useEffect(() => {
+    const el = main();
+    if (!el || count === 0) return;
+    const fresh = opened.current !== sessionKey;
+    if (fresh || atBottom.current) {
+      opened.current = sessionKey;
+      requestAnimationFrame(() => el.scrollTo({ top: el.scrollHeight }));
+      setUnseen(0);
+    } else if (count > shown.current) setUnseen((u) => u + count - shown.current);
+    shown.current = count;
+  }, [count, sessionKey]);
+  return {
+    unseen,
+    jump: () => {
+      main()?.scrollTo({ top: main()!.scrollHeight, behavior: 'smooth' });
+      setUnseen(0);
+    },
+  };
+}
+
+function ChatTranscript({ run, onCount }: { run: Run; onCount?: (n: number) => void }) {
   const live = LIVE_STATUSES.has(run.status);
   const snap = useRunTranscript(run.id, live);
   const inputs = useQuery({
@@ -343,6 +401,7 @@ function ChatTranscript({ run }: { run: Run }) {
     () => mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [])),
     [snap, inputs.data],
   );
+  useEffect(() => onCount?.(blocks.length), [blocks.length, onCount]);
   return (
     <div className="px-2 py-2">
       {blocks.length === 0 && !snap.loading ? (
