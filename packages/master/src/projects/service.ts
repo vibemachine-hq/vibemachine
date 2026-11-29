@@ -16,6 +16,7 @@ import {
   type RemoteRepo,
 } from '../git/index.js';
 import type { ProjectGit } from '../git/providers.js';
+import { parseProviderRef, resolveProviderRef } from '../git/provider-ref.js';
 import { slugify, uniqueSlug } from './slug.js';
 import { isProjectTemplate, PROJECT_TEMPLATES, templateFiles, type ProjectTemplate } from './template.js';
 
@@ -89,7 +90,7 @@ export async function refuseProviderRemote(
       'forbidden',
       'only the owner adds a repo hosted on the git provider (it may belong to another project)',
     );
-  if (/^(?:gitea|github|gitlab):/i.test(remote)) throw forbidden();
+  if (parseProviderRef(remote)) throw forbidden();
   if (!git.capabilities.repos) return;
   if (isSshRemote(remote)) {
     // SSH spellings of a provider repo (task 455): `ssh://git@host:port/owner/name.git`, `git@host:owner/name.git`.
@@ -168,7 +169,11 @@ export class ProjectService {
       name: input.git_provider ?? this.opts.git.name,
       git: this.opts.git,
     };
-    for (const r of planned) await refuseProviderRemote(r.remote, actor, provider.git);
+    for (const r of planned) {
+      await refuseProviderRemote(r.remote, actor, provider.git);
+      // Provider refs become the provider's clone URL before anything is saved (task VM-48).
+      if (r.remote) r.remote = await resolveProviderRef(r.remote, provider);
+    }
     if (input.key_prefix && projects.list().some((p) => p.key_prefix === input.key_prefix)) {
       throw HttpError.conflict(`key prefix ${input.key_prefix} is already used by another project`);
     }

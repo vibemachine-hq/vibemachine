@@ -1223,3 +1223,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   projects), scheduler seeded on. Nothing inside VibeMachine deploys prod; prod runs deploy to :3100 only (an
   environment `dev`), and docker-based deploy commands wait for task 402. Runbook: `docs/DOGFOODING.md`. Task Master →
   `vibem task bulk` export is a script in that doc (decision 55), not a product feature.
+- **2026-11-29 — Provider refs resolve on save (task VM-48).** A repo remote `<provider>:owner/repo` names the project's
+  git provider by row name (`home-gitea:agent/app`) or kind (`gitea:agent/app`). The master resolves it to the
+  provider's clone URL when the repo is saved (`POST /projects`, `POST`/`PATCH /projects/:id/repos`) and stores the
+  URL, so nodes, run tokens, merges and branch protection only see URLs. Refs resolve only to repos of the provider
+  owner (what `getRepo` finds); another provider's name, a provider without repos or a missing repo → 400
+  `provider_ref_unresolvable`. Rows saved earlier with a raw ref refuse a run start with 409 `repo_unresolved_ref`
+  (save the remote again to resolve it). Before, refs were stored as typed and reached the node as a local path.

@@ -11,6 +11,7 @@ import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { ProjectGit } from '../git/providers.js';
+import { resolveProviderRef, type RefProvider } from '../git/provider-ref.js';
 import { createProjectRemote, protectRepoBranches, RESERVED_REPO_SUFFIX, type GitProvider } from '../git/index.js';
 import {
   checkMirrorCredentials,
@@ -43,6 +44,12 @@ export class RepoService {
   /** The provider hosting a project's repos (task 411). */
   private git(projectId: string): GitProvider {
     return this.opts.gitFor?.forProject(projectId) ?? this.opts.git;
+  }
+
+  /** The project's provider as provider refs resolve against it (row name + instance, task VM-48). */
+  private refProvider(project: Project): RefProvider {
+    const git = this.git(project.id);
+    return { name: project.git_provider ?? git.name, git };
   }
 
   private get repos() {
@@ -83,6 +90,8 @@ export class RepoService {
     checkMirrorCredentials(input.mirrors, this.opts.secrets);
     const git = this.git(project.id);
     await refuseProviderRemote(input.remote, actor, git);
+    // Provider refs become the provider's clone URL before anything is saved (task VM-48).
+    if (input.remote) input = { ...input, remote: await resolveProviderRef(input.remote, this.refProvider(project)) };
     const provision = !input.remote && git.capabilities.repos;
     // Row first (name/path reserved), then the provider; a provider failure removes the row again. Provider access
     // (run tokens, provider merges) only for repos the provider provisions or the owner points at (task 414).
@@ -121,9 +130,11 @@ export class RepoService {
     });
   }
 
-  update(project: Project, repo: Repo, patch: RepoPatch, actor: string): Repo {
+  async update(project: Project, repo: Repo, patch: RepoPatch, actor: string): Promise<Repo> {
     const others = this.repos.list(project.id).filter((r) => r.id !== repo.id);
     const values = stripUndefined(patch);
+    // Provider refs become the provider's clone URL before anything is saved (task VM-48).
+    if (values.remote) values.remote = await resolveProviderRef(values.remote, this.refProvider(project));
     if (values.name !== undefined && values.name !== repo.name) this.checkName(values.name, others);
     if (values.path !== undefined && values.path !== repo.path) {
       if (repo.role === 'workspace') {

@@ -1,4 +1,5 @@
 import {
+  parseProviderRef,
   RUN_GROUP_FIELDS,
   VERSION,
   parseRunGroupBy,
@@ -324,6 +325,19 @@ export class RunService {
         `repo ${names} of ${project.slug} has no remote (no git provider configured); set one with ` +
           `\`vibem repo set ${noRemote[0]!.name} --project ${project.slug} --remote <url>\` or configure a git provider`,
         { reason: 'repo_without_remote', repos: noRemote.map((r) => r.name) },
+      );
+    }
+    // Repos saved before provider refs were resolved on save (task VM-48) would reach the node as a local path.
+    const unresolved = (this.opts.repos.repos?.list(project.id) ?? []).filter((r) => parseProviderRef(r.remote));
+    if (unresolved.length > 0) {
+      const r = unresolved[0]!;
+      throw new HttpError(
+        409,
+        'conflict',
+        `repo ${unresolved.map((x) => x.name).join(', ')} of ${project.slug} has the unresolved provider ref ` +
+          `${r.remote}; save it again (\`vibem repo set ${r.name} --project ${project.slug} --remote ${r.remote}\`) ` +
+          `to resolve it to the provider's clone URL, or set the clone URL`,
+        { reason: 'repo_unresolved_ref', repos: unresolved.map((x) => x.name) },
       );
     }
     const resources = runResources(config);

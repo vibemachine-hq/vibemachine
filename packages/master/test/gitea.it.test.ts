@@ -11,7 +11,11 @@ import { pino } from 'pino';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import { loadEnv } from '../src/env.js';
+import { ExtensionRegistry, NoGitProvider } from '@vibem/shared';
 import { createProjectRemote, GiteaProvider } from '../src/git/index.js';
+import { GitProviderService } from '../src/git/providers.js';
+import { RepoService } from '../src/projects/repos.js';
+import { ProjectService } from '../src/projects/service.js';
 import { memoryDb } from './db.js';
 
 const run = promisify(execFile);
@@ -391,6 +395,63 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
       mdb.close();
       await git.revokePrincipal('g-push').catch(() => false);
       for (const name of ['g-push-workspace', 'g-push-lib']) await git.deleteRepo(name).catch(() => false);
+    }
+  });
+
+  it('provider refs on an added (non-env) Gitea resolve to its clone URL, which a run token clones (task VM-48)', async () => {
+    const registry = new ExtensionRegistry();
+    registry.registerBuiltin('git', new NoGitProvider());
+    const db = memoryDb();
+    const providers = new GitProviderService({
+      repos: db.repos,
+      registry,
+      env: { gitProvider: 'none', giteaUrl: undefined, giteaOwner: undefined, giteaTokenSecret: 'GITEA_ADMIN_TOKEN' },
+      createGitea: (cfg) => new GiteaProvider({ url: cfg.url, owner: cfg.owner ?? undefined, token: () => token }),
+    });
+    providers.seed();
+    providers.create({ name: 'home-gitea', kind: 'gitea', url: baseUrl, owner, token_secret: 'HOME_GITEA' }, 'owner');
+    try {
+      await git.createRepo({ name: 'it-ref-ws' });
+      await git.createRepo({ name: 'it-ref-lib' });
+      const admin = (await git.gitCredential())!;
+      await push('it-ref-ws', admin.username, admin.password);
+      const projects = new ProjectService({ db, git: new NoGitProvider(), gitFor: providers });
+      const p = await projects.create(
+        {
+          name: 'It Ref',
+          git_provider: 'home-gitea',
+          repos: [
+            { name: 'workspace', role: 'workspace', remote: `gitea:${owner}/it-ref-ws` },
+            { name: 'lib', role: 'code', remote: `home-gitea:${owner}/it-ref-lib` },
+          ],
+        },
+        'owner',
+      );
+      const stored = new Map(db.repos.repos.list(p.id).map((r) => [r.name, r]));
+      expect(stored.get('workspace')).toMatchObject({ remote: `${url}/${owner}/it-ref-ws.git`, provider_access: true });
+      expect(stored.get('lib')?.remote).toBe(`${url}/${owner}/it-ref-lib.git`);
+      // What a run gets: a scoped read token for the resolved repos; git clones the stored remote with it.
+      const t = await providers.forProject(p.id).issueScopedToken({
+        principal: 'it-ref',
+        tokenName: 'run',
+        repos: [{ name: 'it-ref-ws', access: 'read' }],
+      });
+      const remote = new URL(stored.get('workspace')!.remote);
+      remote.username = t.username;
+      remote.password = t.token;
+      const out = await run('git', ['ls-remote', remote.toString(), 'main'], {
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      });
+      expect(out.stdout).toMatch(/refs\/heads\/main/);
+      // A repo the provider does not have: refused at save time.
+      const repos = new RepoService({ db, git: new NoGitProvider(), gitFor: providers });
+      await expect(
+        repos.create(p, { name: 'gone', role: 'code', remote: `gitea:${owner}/it-ref-missing` }, 'owner'),
+      ).rejects.toMatchObject({ statusCode: 400 });
+    } finally {
+      await git.revokePrincipal('it-ref').catch(() => false);
+      for (const r of ['it-ref-ws', 'it-ref-lib']) await git.deleteRepo(r).catch(() => false);
+      db.close();
     }
   });
 

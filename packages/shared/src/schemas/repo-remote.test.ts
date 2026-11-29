@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RepoCreate, repoRemoteProblem } from './repo.js';
+import { parseProviderRef, RepoCreate, repoRemoteProblem } from './repo.js';
 
 describe('repo remotes (task 235)', () => {
   it('accepts http(s)/ssh URLs, scp-like ssh and provider refs', () => {
@@ -11,6 +11,8 @@ describe('repo remotes (task 235)', () => {
       'ssh://git@gitea.example.com:2222/o/r.git',
       'git@github.com:o/r.git',
       'gitea:owner/syncmusic-internal',
+      // Named providers (task VM-48); the master resolves the ref against the project's provider on save.
+      'home-gitea:agent/app',
     ]) {
       expect(repoRemoteProblem(ok), ok).toBeUndefined();
     }
@@ -26,7 +28,8 @@ describe('repo remotes (task 235)', () => {
       'repo',
       'ftp://host/x',
       'https://user:secret@host/o/r.git',
-      'host:o/r.git',
+      'Host:o/r.git',
+      'host:o/r/x',
     ]) {
       expect(repoRemoteProblem(bad), bad).toBeTruthy();
     }
@@ -59,6 +62,14 @@ describe('repo remotes (task 235)', () => {
       'git-user@host-1.lan:o/r.git',
     ]) {
       expect(repoRemoteProblem(ok), ok).toBeUndefined();
+    }
+  });
+
+  it('parses provider refs by provider name or kind (task VM-48)', () => {
+    expect(parseProviderRef('home-gitea:agent/app')).toEqual({ provider: 'home-gitea', owner: 'agent', repo: 'app' });
+    expect(parseProviderRef('gitea:o/r.js')).toEqual({ provider: 'gitea', owner: 'o', repo: 'r.js' });
+    for (const no of ['git@host:o/r', 'https://h/o/r', 'Gitea:o/r', 'gitea:o', 'gitea:o/r/x', '1x:o/r']) {
+      expect(parseProviderRef(no), no).toBeNull();
     }
   });
 });

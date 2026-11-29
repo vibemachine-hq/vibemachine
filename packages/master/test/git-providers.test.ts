@@ -13,6 +13,7 @@ import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/fake.js';
 import { GitProviderService } from '../src/git/providers.js';
+import { RepoService } from '../src/projects/repos.js';
 import { ProjectService } from '../src/projects/service.js';
 import { memoryDb } from './db.js';
 
@@ -142,6 +143,73 @@ describe('GitProviderService (task 411)', () => {
     expect(patched).toMatchObject({ owner: 'team', version: 3 });
     // A changed row gets a fresh instance.
     expect(providers.forProject(db.repos.projects.getBySlug('on-g2')!.id)).not.toBe(first);
+  });
+
+  it('provider refs resolve against the project provider: gitea:… and <name>:… on an added Gitea (task VM-48)', async () => {
+    setup();
+    providers.create({ name: 'home-gitea', kind: 'gitea', url: 'http://gitea.lan:3000', token_secret: 'T' }, 'owner');
+    const gitea = providers.get('home-gitea') as NamedFake;
+    await gitea.createRepo({ name: 'app' });
+    await gitea.createRepo({ name: 'lib' });
+    await gitea.createRepo({ name: 'docs' });
+    const projects = new ProjectService({ db, git: builtin, gitFor: providers });
+    const p = await projects.create(
+      {
+        name: 'Refs',
+        git_provider: 'home-gitea',
+        repos: [
+          { name: 'workspace', role: 'workspace', remote: 'gitea:vibem/app' },
+          { name: 'lib', role: 'code', remote: 'home-gitea:VIBEM/lib' },
+        ],
+      },
+      'owner',
+    );
+    const stored = () => new Map(db.repos.repos.list(p.id).map((r) => [r.name, r]));
+    expect(stored().get('workspace')).toMatchObject({
+      remote: 'http://git.fake/vibem/app.git',
+      provider_access: true,
+    });
+    expect(stored().get('lib')?.remote).toBe('http://git.fake/vibem/lib.git');
+
+    const repos = new RepoService({ db, git: builtin, gitFor: providers });
+    const added = await repos.create(p, { name: 'docs', role: 'reference', remote: 'home-gitea:vibem/docs' }, 'owner');
+    expect(added).toMatchObject({ remote: 'http://git.fake/vibem/docs.git', provider_access: true });
+    const lib = stored().get('lib')!;
+    await repos.update(p, lib, { remote: 'http://other.lan/x/lib.git' }, 'owner');
+    expect((await repos.update(p, stored().get('lib')!, { remote: 'gitea:vibem/lib' }, 'owner')).remote).toBe(
+      'http://git.fake/vibem/lib.git',
+    );
+
+    // Unresolvable refs are refused at save time with a clear 400 and nothing is saved.
+    const refused = async (remote: string, message: RegExp) => {
+      const err = await repos.create(p, { name: 'x', role: 'code', remote }, 'owner').then(
+        () => null,
+        (e: unknown) => e as { statusCode: number; message: string; details?: Record<string, unknown> },
+      );
+      expect(err, remote).toMatchObject({ statusCode: 400, details: { reason: 'provider_ref_unresolvable' } });
+      expect(err!.message, remote).toMatch(message);
+      expect(stored().has('x')).toBe(false);
+    };
+    await refused('gitea:vibem/missing', /home-gitea has no repo vibem\/missing/);
+    await refused('gitea:someone/app', /has no repo someone\/app \(refs resolve to repos of the provider owner vibem/);
+    await refused('builtin:vibem/app', /"builtin" is not this project's git provider \(home-gitea\)/);
+    await refused('github:vibem/app', /"github" is not this project's git provider/);
+    await expect(repos.update(p, stored().get('lib')!, { remote: 'gitea:vibem/nope' }, 'owner')).rejects.toMatchObject({
+      statusCode: 400,
+    });
+    expect(stored().get('lib')?.remote).toBe('http://git.fake/vibem/lib.git');
+    await expect(
+      projects.create(
+        { name: 'Bad', git_provider: 'home-gitea', repos: [{ name: 'c', role: 'code', remote: 'gitea:vibem/nope' }] },
+        'owner',
+      ),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(db.repos.projects.getBySlug('bad')).toBeUndefined();
+    // A provider without repos resolves nothing.
+    const none = await projects.create({ name: 'Plain', git_provider: 'none' }, 'owner');
+    await expect(repos.create(none, { name: 'c', role: 'code', remote: 'none:vibem/app' }, 'owner')).rejects.toThrow(
+      /git provider none hosts no repos/,
+    );
   });
 });
 

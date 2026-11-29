@@ -106,4 +106,18 @@ describe('/runs', () => {
     expect(start.body.error.message).toContain('vibem repo set workspace --project alpha --remote <url>');
     expect(mdb.repos.runs.list({ project_id: alpha.id })).toHaveLength(0);
   });
+
+  it('a repo still holding a provider ref (saved before VM-48) refuses the start with a clear message', async () => {
+    mdb.repos.repos.create({ project_id: alpha.id, name: 'workspace', role: 'workspace', remote: 'gitea:agent/app' });
+    const start = await call<{ error: { message: string; details: { reason: string; repos: string[] } } }>(
+      'POST',
+      '/projects/alpha/runs',
+      owner,
+      { mode: 'dev' },
+    );
+    expect(start.status).toBe(409);
+    expect(start.body.error.details).toMatchObject({ reason: 'repo_unresolved_ref', repos: ['workspace'] });
+    expect(start.body.error.message).toContain('vibem repo set workspace --project alpha --remote gitea:agent/app');
+    expect(mdb.repos.runs.list({ project_id: alpha.id })).toHaveLength(0);
+  });
 });

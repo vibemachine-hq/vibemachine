@@ -25,8 +25,18 @@ export const BranchName = z
   .regex(/^(?![-/.])(?!.*(?:\.\.|\/\/|@\{|\/\.|\.lock$|\/$|\.$))[^\x00-\x20\x7f~^:?*[\\]+$/, 'invalid branch name');
 const RepoName = NonEmptyString.max(64);
 /**
+ * A provider ref `<provider>:owner/repo` (task VM-48): the prefix is a git provider's name (`home-gitea`) or kind
+ * (`gitea`). The master resolves it to the project's provider clone URL on save; null for anything else.
+ */
+export function parseProviderRef(remote: string): { provider: string; owner: string; repo: string } | null {
+  const m = /^([a-z][a-z0-9-]{0,39}):([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/.exec(remote);
+  return m ? { provider: m[1]!, owner: m[2]!, repo: m[3]! } : null;
+}
+
+/**
  * Why a repo remote is refused (task 235), or undefined when it is fine: http(s) URLs (no password in the URL),
- * `ssh://` and `user@host:path`, or a provider ref like `gitea:owner/repo`; never local paths, `file://` or git
+ * `ssh://` and `user@host:path`, or a provider ref like `gitea:owner/repo` /
+ * `<provider-name>:owner/repo`; never local paths, `file://` or git
  * remote helpers (`ext::…` runs commands on the node). Empty = no remote yet.
  */
 export function repoRemoteProblem(remote: string): string | undefined {
@@ -51,10 +61,11 @@ export function repoRemoteProblem(remote: string): string | undefined {
     if (u.password) return 'put credentials in the vault, not in the remote URL';
     return undefined;
   }
-  const ref = /^(?:gitea|github|gitlab):([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/.exec(remote);
+  const ref = parseProviderRef(remote);
   if (ref) {
     // Resolved to <base>/<owner>/<repo>.git: dot segments would walk the provider's paths (task 244).
-    if (ref.slice(1).some((seg) => /^\.+$/.test(seg))) return 'provider ref owner/repo must not be "." or ".."';
+    if ([ref.owner, ref.repo].some((seg) => /^\.+$/.test(seg)))
+      return 'provider ref owner/repo must not be "." or ".."';
     return undefined;
   }
   const scp = /^([A-Za-z0-9._-]+)@([A-Za-z0-9.-]+):[^:\s]+$/.exec(remote);
