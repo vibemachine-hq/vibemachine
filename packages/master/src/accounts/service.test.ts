@@ -183,6 +183,43 @@ describe('AccountService selection (SPEC §9)', () => {
   });
 });
 
+describe('AccountService rename (task VM-46)', () => {
+  it('keeps account_order, the pick and the old name working; audits the rename; names stay unique', () => {
+    const bio = svc.create({ provider: 'claude', name: 'claude-bio', kind: 'subscription' }, 'owner');
+    const spare = svc.create({ provider: 'claude', name: 'claude-spare', kind: 'subscription' }, 'owner');
+    mdb.repos.config.put({ limits: { account_order: ['claude-spare', 'claude-bio'] } });
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { limits: { account_order: ['claude-bio', 'claude-spare'] } },
+    });
+    const n = node('pi');
+    const q = { provider: 'claude' as const, projectId: project.id, nodeId: n.id };
+    mdb.repos.accounts.update(bio.id, { nodes: [n.id] } as never);
+    mdb.repos.accounts.update(spare.id, { nodes: [n.id] } as never);
+    expect(svc.select(q)?.id).toBe(bio.id);
+
+    expect(() => svc.update(svc.load('claude-bio'), { name: 'claude-spare' }, 'owner')).toThrow(/already exists/);
+    const renamed = svc.update(svc.load('claude-bio'), { name: 'claude-main' }, 'owner');
+    expect(renamed).toMatchObject({ id: bio.id, name: 'claude-main' });
+    expect(mdb.repos.config.get()?.data).toMatchObject({ limits: { account_order: ['claude-spare', 'claude-main'] } });
+    expect(mdb.repos.projects.get(project.id)?.config_overrides).toMatchObject({
+      limits: { account_order: ['claude-main', 'claude-spare'] },
+    });
+    // Runs still pick it first in this project; the other project follows the global order.
+    expect(svc.select(q)?.id).toBe(bio.id);
+    expect(svc.select({ ...q, projectId: other.id })?.id).toBe(spare.id);
+    const [ev] = mdb.repos.events.list({ type: 'account.renamed' });
+    expect(ev).toMatchObject({
+      summary: 'account renamed claude-bio → claude-main (account_order in global, alpha)',
+      data: { account_id: bio.id, from: 'claude-bio', name: 'claude-main' },
+    });
+    // The old name still finds it (callers see the new name); a reused old name wins over the alias.
+    expect(svc.load('claude-bio').id).toBe(bio.id);
+    const reused = svc.create({ provider: 'codex', name: 'claude-bio', kind: 'subscription' }, 'owner');
+    expect(svc.load('claude-bio').id).toBe(reused.id);
+    expect(() => svc.load('never-existed')).toThrow(/not found/);
+  });
+});
+
 describe('AccountService state from transcripts', () => {
   it('limit → limited (reset or +1 h), credits → exhausted, node-login auth → node invalid + one inbox item; owner resets', () => {
     const acc = svc.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' }, 'owner');

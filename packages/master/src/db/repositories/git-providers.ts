@@ -72,6 +72,20 @@ export function gitProviderRepository({ db, now }: RepoContext) {
       });
     },
 
+    /** Renames a provider (task VM-46): the row keeps its settings; projects using it follow. */
+    rename(from: string, to: string): GitProviderRow | undefined {
+      return db.transaction((tx) => {
+        const row = tx
+          .update(gitProviders)
+          .set({ name: to, updated_at: now(), ...bump() })
+          .where(eq(gitProviders.name, from))
+          .returning()
+          .get();
+        if (row) tx.update(projects).set({ git_provider: to }).where(eq(projects.git_provider, from)).run();
+        return row;
+      });
+    },
+
     delete(name: string): boolean {
       return db.delete(gitProviders).where(eq(gitProviders.name, name)).run().changes > 0;
     },

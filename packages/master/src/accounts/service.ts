@@ -80,11 +80,53 @@ export class AccountService {
     return this.opts.repos.accounts.list(filter);
   }
 
-  /** By ULID or name; 404 otherwise. */
+  /**
+   * By ULID or name; a former name (newest `account.renamed` from it, task VM-46) still finds the account — callers
+   * see the new `name` in the result. 404 otherwise.
+   */
   load(ref: string): Account {
-    const account = this.opts.repos.accounts.get(ref) ?? this.opts.repos.accounts.getByName(ref);
+    const account =
+      this.opts.repos.accounts.get(ref) ?? this.opts.repos.accounts.getByName(ref) ?? this.byFormerName(ref);
     if (!account) throw HttpError.notFound('account not found');
     return account;
+  }
+
+  private byFormerName(name: string): Account | undefined {
+    const hit = this.opts.repos.events
+      ?.list({ type: 'account.renamed', limit: 200 })
+      .find((e) => (e.data as { from?: unknown }).from === name);
+    const id = (hit?.data as { account_id?: unknown } | undefined)?.account_id;
+    return typeof id === 'string' ? this.opts.repos.accounts.get(id) : undefined;
+  }
+
+  /**
+   * Renames `from` → `to` in `limits.account_order` of the global config and every project's overrides (task VM-46);
+   * returns the layers changed (`global`, project slugs).
+   */
+  private renameInConfig(from: string, to: string): string[] {
+    const swap = (data: JsonObject | null | undefined): JsonObject | null => {
+      const limits = data?.limits as { account_order?: unknown } | undefined;
+      const order = limits?.account_order;
+      if (!Array.isArray(order) || !order.includes(from)) return null;
+      return {
+        ...data,
+        limits: { ...(limits as JsonObject), account_order: order.map((n) => (n === from ? to : n)) },
+      } as JsonObject;
+    };
+    const changed: string[] = [];
+    const config = this.opts.repos.config;
+    const global = swap(config?.get()?.data as JsonObject | undefined);
+    if (global && config) {
+      config.put(global);
+      changed.push('global');
+    }
+    for (const project of this.opts.repos.projects.list()) {
+      const next = swap(project.config_overrides as JsonObject);
+      if (!next) continue;
+      this.opts.repos.projects.update(project.id, { config_overrides: next });
+      changed.push(project.slug);
+    }
+    return changed;
   }
 
   /** Is the name taken (task 545 checks before a one-time code is spent)? */
@@ -158,6 +200,15 @@ export class AccountService {
     if (fields.length === 0) return account;
     return this.atomic(() => {
       const updated = this.opts.repos.accounts.update(account.id, values)!;
+      if (updated.name !== account.name) {
+        const config = this.renameInConfig(account.name, updated.name);
+        this.opts.events?.publish({
+          type: 'account.renamed',
+          actor,
+          summary: `account renamed ${account.name} → ${updated.name}${config.length ? ` (account_order in ${config.join(', ')})` : ''}`,
+          data: { account_id: account.id, from: account.name, name: updated.name, config },
+        });
+      }
       this.opts.events?.publish({
         type: 'account.updated',
         actor,

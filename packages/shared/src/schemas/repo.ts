@@ -359,6 +359,8 @@ export type GitProviderCreate = z.infer<typeof GitProviderCreate>;
 export const GitProviderPatch = named(
   'GitProviderPatch',
   z.object({
+    /** Rename (task VM-46): projects using it follow; the old name still resolves, with a hint. */
+    name: ProviderName.optional(),
     url: ProviderUrl.optional(),
     owner: z.string().max(100).nullable().optional(),
     /** A new `{"value"}` rotates the secret created by a pasted value; a name switches to that secret. */

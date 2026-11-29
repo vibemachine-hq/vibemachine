@@ -11,6 +11,7 @@ import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
+import { EventBus } from '../src/events/bus.js';
 import { FakeGitProvider } from '../src/git/fake.js';
 import { GitProviderService } from '../src/git/providers.js';
 import { RepoService } from '../src/projects/repos.js';
@@ -35,6 +36,7 @@ describe('GitProviderService (task 411)', () => {
   let builtin: NamedFake;
   let added: Map<string, NamedFake>;
   let providers: GitProviderService;
+  let bus: EventBus | undefined;
   const setup = (env = ENV) => {
     const registry = new ExtensionRegistry();
     registry.registerBuiltin('git', new NoGitProvider());
@@ -43,6 +45,7 @@ describe('GitProviderService (task 411)', () => {
       repos: db.repos,
       registry,
       env,
+      ...(bus ? { events: bus } : {}),
       createGitea: (cfg) => {
         const git = new NamedFake('gitea');
         added.set(cfg.url, git);
@@ -55,6 +58,7 @@ describe('GitProviderService (task 411)', () => {
     db = memoryDb();
     builtin = new NamedFake('builtin');
     added = new Map();
+    bus = undefined;
   });
   afterEach(() => db.close());
 
@@ -118,6 +122,42 @@ describe('GitProviderService (task 411)', () => {
     expect(row().last_check).toMatchObject({ ok: false, error: 'connect ECONNREFUSED', version: null });
     providers.patch('gitea-home', { owner: 'me' }, undefined, 'owner');
     expect(row().last_check).toBeNull();
+  });
+
+  it('renames an added provider: projects follow, the old name still resolves, audited; names checked (VM-46)', async () => {
+    bus = new EventBus({ repos: db.repos, transaction: db.transaction });
+    setup();
+    const projects = new ProjectService({ db, git: builtin, gitFor: providers });
+    providers.create({ name: 'home-gitea', kind: 'gitea', url: 'http://gitea.lan', token_secret: 'T' }, 'owner');
+    providers.setDefault('home-gitea', 'owner');
+    const p = await projects.create({ name: 'On home' }, 'owner');
+
+    expect(() => providers.patch('home-gitea', { name: 'builtin' }, undefined, 'o')).toThrow(/already exists/);
+    expect(() => providers.patch('home-gitea', { name: 'gitea' }, undefined, 'o')).toThrow(/reserved/);
+    expect(() => providers.patch('builtin', { name: 'mine' }, undefined, 'o')).toThrow(/environment/);
+    const renamed = providers.patch('home-gitea', { name: 'gitea-home' }, undefined, 'owner');
+    expect(renamed).toMatchObject({ name: 'gitea-home', is_default: true, projects: 1, url: 'http://gitea.lan' });
+    expect(db.repos.projects.get(p.id)?.git_provider).toBe('gitea-home');
+    expect(providers.forProject(p.id)).toBe(added.get('http://gitea.lan'));
+    expect(providers.list().map((e) => e.name)).toEqual(['none', 'builtin', 'gitea-home']);
+    const [ev] = db.repos.events.list({ type: 'git_provider.renamed' });
+    expect(ev).toMatchObject({ summary: 'git provider renamed home-gitea → gitea-home', data: { from: 'home-gitea' } });
+    // The old name still addresses it (test, set, default) until another provider takes it.
+    expect(providers.resolve('home-gitea')).toBe('gitea-home');
+    expect((await providers.check('home-gitea')).url).toBe('http://gitea.lan');
+    expect(providers.patch('home-gitea', { owner: 'me' }, undefined, 'owner')).toMatchObject({
+      name: 'gitea-home',
+      owner: 'me',
+    });
+    // A rename chain follows through; a rename plus other fields applies both.
+    expect(providers.patch('gitea-home', { name: 'g3', owner: 'org' }, undefined, 'owner')).toMatchObject({
+      name: 'g3',
+      owner: 'org',
+    });
+    expect(providers.resolve('home-gitea')).toBe('g3');
+    providers.create({ name: 'home-gitea', kind: 'gitea', url: 'http://other', token_secret: 'T' }, 'owner');
+    expect(providers.resolve('home-gitea')).toBe('home-gitea');
+    expect(providers.resolve('nope')).toBe('nope');
   });
 
   it('guards: env providers are not edited or removed; the default and used providers are not removed', async () => {

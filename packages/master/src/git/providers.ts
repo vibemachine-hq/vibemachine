@@ -29,7 +29,7 @@ export interface ProjectGit {
 const BUILTIN_KINDS = ['none', 'builtin', 'gitea'] as const;
 
 export interface GitProviderServiceDeps {
-  repos: Pick<Repositories, 'gitProviders' | 'projects'>;
+  repos: Pick<Repositories, 'gitProviders' | 'projects'> & Partial<Pick<Repositories, 'events'>>;
   registry: ExtensionRegistry;
   env: { gitProvider: string; giteaUrl: string | undefined; giteaOwner: string | undefined; giteaTokenSecret: string };
   vault?: Pick<SecretVault, 'reveal'>;
@@ -195,19 +195,44 @@ export class GitProviderService implements ProjectGit {
     return row;
   }
 
-  create(body: GitProviderCreate, actor: string): GitProviderEntry {
-    if (this.repos.get(body.name)) {
-      throw HttpError.conflict(`git provider ${body.name} already exists`, { reason: 'exists' });
+  /**
+   * The current name of a provider addressed by `name` (task VM-46): itself when it exists, else the name it was
+   * renamed to (newest `git_provider.renamed` from `name`, followed through later renames); unknown names stay as given.
+   */
+  resolve(name: string): string {
+    let current = name;
+    const seen = new Set<string>();
+    while (!this.repos.get(current) && !seen.has(current)) {
+      seen.add(current);
+      const from = current;
+      const hit = this.deps.repos.events
+        ?.list({ type: 'git_provider.renamed', limit: 200 })
+        .find((e) => (e.data as { from?: unknown }).from === from);
+      const to = (hit?.data as { name?: unknown } | undefined)?.name;
+      if (typeof to !== 'string') return name;
+      current = to;
+    }
+    return this.repos.get(current) ? current : name;
+  }
+
+  /** Validates a new name like {@link create} does (taken or reserved → 409). */
+  private checkFreeName(name: string, url: string): void {
+    if (this.repos.get(name)) {
+      throw HttpError.conflict(`git provider ${name} already exists`, { reason: 'exists', field: 'name' });
     }
     // The built-in names stay reserved even when not listed (e.g. `gitea` without VIBEM_GITEA_URL, task VM-45).
-    if ((BUILTIN_KINDS as readonly string[]).includes(body.name)) {
+    if ((BUILTIN_KINDS as readonly string[]).includes(name)) {
       const what =
-        body.name === 'gitea' ? 'the Gitea configured by the environment (VIBEM_GITEA_URL)' : 'a built-in provider';
+        name === 'gitea' ? 'the Gitea configured by the environment (VIBEM_GITEA_URL)' : 'a built-in provider';
       throw HttpError.conflict(
-        `git provider name ${body.name} is reserved for ${what}; choose another name (e.g. ${setupProviderName(body.url)})`,
+        `git provider name ${name} is reserved for ${what}; choose another name (e.g. ${setupProviderName(url)})`,
         { reason: 'reserved', field: 'name' },
       );
     }
+  }
+
+  create(body: GitProviderCreate, actor: string): GitProviderEntry {
+    this.checkFreeName(body.name, body.url);
     const url = body.url.replace(/\/+$/, '');
     // The pasted token's secret and the provider row commit together (a failed insert leaves no stray secret).
     const row = this.atomic(() => {
@@ -245,14 +270,31 @@ export class GitProviderService implements ProjectGit {
     return inline.resolve(input, { kind: 'git_provider', id: name, suggest: `GITEA_TOKEN_${host}`, current, actor });
   }
 
-  patch(name: string, body: GitProviderPatch, ifMatch: number[] | undefined, actor: string): GitProviderEntry {
+  patch(ref: string, body: GitProviderPatch, ifMatch: number[] | undefined, actor: string): GitProviderEntry {
+    let name = this.resolve(ref);
     const row = this.row(name);
     if (row.env) {
       throw HttpError.conflict(`${name} is configured by the master's environment (VIBEM_GIT_PROVIDER, VIBEM_GITEA_*)`);
     }
     checkVersion(row, ifMatch);
+    const rename = body.name !== undefined && body.name !== name ? body.name : undefined;
+    if (rename) this.checkFreeName(rename, body.url ?? row.url ?? '');
     const url = body.url !== undefined ? body.url.replace(/\/+$/, '') : undefined;
     const updated = this.atomic(() => {
+      if (rename) {
+        const from = name;
+        const renamed = this.repos.rename(from, rename)!;
+        this.deps.events?.publish({
+          type: 'git_provider.renamed',
+          actor,
+          summary: `git provider renamed ${from} → ${rename}`,
+          data: { name: rename, from, kind: renamed.kind, url: renamed.url, version: renamed.version },
+        });
+        this.added.delete(from);
+        this.checks.delete(from);
+        name = rename;
+        if (url === undefined && body.owner === undefined && body.token_secret === undefined) return renamed;
+      }
       const token =
         body.token_secret !== undefined
           ? this.tokenSecret(name, url ?? row.url ?? '', body.token_secret, row.token_secret, actor)
@@ -274,7 +316,8 @@ export class GitProviderService implements ProjectGit {
    * Removes an added provider. Its auto-created token secret is reported in `unused_secrets` when nothing else uses
    * it, and deleted with `deleteSecret` (task VM-65).
    */
-  delete(name: string, actor: string, opts: { deleteSecret?: boolean } = {}): UnusedSecrets & { ok: true } {
+  delete(ref: string, actor: string, opts: { deleteSecret?: boolean } = {}): UnusedSecrets & { ok: true } {
+    const name = this.resolve(ref);
     const row = this.row(name);
     if (row.env) throw HttpError.conflict(`${name} is a built-in or env-configured provider and cannot be removed`);
     if (row.is_default) throw HttpError.conflict(`${name} is the default provider: make another one the default first`);
@@ -292,7 +335,8 @@ export class GitProviderService implements ProjectGit {
     return { ok: true, ...result };
   }
 
-  setDefault(name: string, actor: string): GitProviderEntry {
+  setDefault(ref: string, actor: string): GitProviderEntry {
+    const name = this.resolve(ref);
     this.row(name);
     if (!this.get(name)) throw HttpError.conflict(`git provider ${name} is not available on this master`);
     const row = this.repos.setDefault(name)!;
@@ -386,7 +430,8 @@ export class GitProviderService implements ProjectGit {
   }
 
   /** The provider's status now (`GitProviderInfo` without the poll interval, which the route adds). */
-  async check(name: string) {
+  async check(ref: string) {
+    const name = this.resolve(ref);
     const row = this.row(name);
     const git = this.get(name);
     if (!git) throw HttpError.conflict(`git provider ${name} is not available on this master`);
