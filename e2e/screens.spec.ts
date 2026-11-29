@@ -2060,3 +2060,28 @@ test('model picker in policy rules, provider profiles and a task’s model overr
   await expect(drawer).toContainText("none — the mode's model");
   expect(w.problems, 'policy models: errors').toEqual([]);
 });
+
+test('node detail: rename from the header; the old name still opens it (VM-102)', async ({ page }, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: (Item & { name: string })[] }>(page, '/nodes');
+  const node = nodes.items[0]!;
+  const renamed = `${node.name}-${info.project.name}`;
+  await page.goto(`${base()}/nodes/${node.id}`);
+  await settle(page);
+  await page.getByRole('button', { name: `Rename ${node.name}` }).click();
+  const dialog = page.getByRole('dialog');
+  const input = dialog.getByRole('textbox', { name: 'New name' });
+  await input.fill(renamed);
+  await check(page, w, info, 'node-rename');
+  await dialog.getByRole('button', { name: 'Rename' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 1, name: renamed })).toBeVisible();
+  const old = await api<{ id: string; name: string }>(page, `/nodes/${node.name}`);
+  expect(old).toMatchObject({ id: node.id, name: renamed });
+  // Back to the seeded name (other screens use it).
+  await page.getByRole('button', { name: `Rename ${renamed}` }).click();
+  await page.getByRole('dialog').getByRole('textbox', { name: 'New name' }).fill(node.name);
+  await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: node.name })).toBeVisible();
+  expect(w.problems, 'node rename: errors').toEqual([]);
+});

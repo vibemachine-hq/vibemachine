@@ -87,7 +87,9 @@ export interface NodeSocket {
 }
 
 export interface NodeServiceOptions {
-  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'nodes' | 'apiTokens' | 'nodePurges'> };
+  db: Pick<MasterDatabase, 'transaction'> & {
+    repos: Pick<Repositories, 'nodes' | 'apiTokens' | 'nodePurges'> & Partial<Pick<Repositories, 'events'>>;
+  };
   tokens: TokenService;
   events?: EventBus;
   now?: () => number;
@@ -260,9 +262,21 @@ export class NodeService {
 
   /** A node by ULID or name (404 otherwise). */
   load(ref: string): Node {
-    const node = this.repos.nodes.get(ref) ?? this.repos.nodes.getByName(ref);
+    const node = this.repos.nodes.get(ref) ?? this.repos.nodes.getByName(ref) ?? this.byFormerName(ref);
     if (!node) throw HttpError.notFound('node not found');
     return node;
+  }
+
+  /**
+   * A renamed node under one of its former names (task VM-102): the newest `node.renamed` from `name`, while no other
+   * node has taken the name. The CLI prints a hint when the answer carries another name.
+   */
+  private byFormerName(name: string): Node | undefined {
+    const hit = this.repos.events
+      ?.list({ type: 'node.renamed', limit: 200 })
+      .find((e) => (e.data as { from?: unknown }).from === name);
+    const id = (hit?.data as { node_id?: unknown } | undefined)?.node_id;
+    return typeof id === 'string' ? this.repos.nodes.get(id) : undefined;
   }
 
   /** `GET /nodes/:id/inventory`: the node's last inventory report (SPEC §17.28). */
@@ -1206,7 +1220,17 @@ export class NodeService {
       }
       patch.resources = parsed.data;
     }
-    return this.repos.nodes.update(node.id, patch) ?? node;
+    const updated = this.repos.nodes.update(node.id, patch) ?? node;
+    if (patch.name !== undefined) {
+      this.opts.events?.publish({
+        type: 'node.renamed',
+        actor: 'owner',
+        node_id: node.id,
+        summary: `node renamed ${node.name} → ${updated.name}`,
+        data: { node_id: node.id, from: node.name, name: updated.name },
+      });
+    }
+    return updated;
   }
 
   /** Creates a single-use join token (`join` scope, 1 h by default). */
@@ -1234,7 +1258,8 @@ export class NodeService {
     const result = this.opts.db.transaction(() => {
       // Single use: a replayed join token fails.
       this.repos.apiTokens.delete(granted.token.id);
-      const existing = this.repos.nodes.getByName(name);
+      // A node renamed on the master still joins under the name in its own config (task VM-102): same node.
+      const existing = this.repos.nodes.getByName(name) ?? this.byFormerName(name);
       let node: Node;
       if (existing) {
         for (const t of this.repos.apiTokens.list({ scope: `node:${existing.id}` })) this.repos.apiTokens.delete(t.id);

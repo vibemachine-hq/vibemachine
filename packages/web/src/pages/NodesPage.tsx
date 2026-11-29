@@ -9,8 +9,8 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Device, Node, NodePatch } from '@vibem/shared';
-import { AlertTriangle, ArrowLeft, Plus } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Route, Routes, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
@@ -547,6 +547,7 @@ function NodeHeader({ node: n }: { node: Node }) {
     <Card className="px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 className="min-w-0 truncate text-[18px] font-[650]">{n.name}</h1>
+        <RenameNode node={n} />
         <NodeStatePill state={nodeState(n)} />
         <div className="flex flex-wrap gap-1">
           <Tag>{n.arch}</Tag>
@@ -1113,5 +1114,82 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
       </div>
       {save.error ? <Note tone="red">{errorMessage(save.error)}</Note> : null}
     </Dialog>
+  );
+}
+
+/**
+ * Rename (task VM-102): runs, logins, devices and placement use the node's id, so they keep working; the old name
+ * still finds the node (API, CLI with a hint) and a re-join under the name in the machine's own config re-registers it.
+ */
+function RenameNode({ node }: { node: Node }) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState(node.name);
+  const save = useMutation({
+    mutationFn: () =>
+      api.ops.patchNode(
+        { params: { id: node.id }, body: { name: name.trim() } },
+        { ifVersion: node.version },
+      ) as Promise<Node>,
+    onSuccess: (updated) => {
+      qc.setQueryData(NODES_KEYS.detail(node.id), updated);
+      void qc.invalidateQueries({ queryKey: ['nodes'] });
+      setOpen(false);
+    },
+  });
+  const next = name.trim();
+  const ok = next.length > 0 && next !== node.name;
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (ok && !save.isPending) save.mutate();
+  };
+  return (
+    <>
+      <Button
+        square
+        label={`Rename ${node.name}`}
+        title="Rename"
+        onClick={() => {
+          setName(node.name);
+          save.reset();
+          setOpen(true);
+        }}
+      >
+        <Pencil size={14} aria-hidden="true" />
+      </Button>
+      {open ? (
+        <Dialog
+          title={`Rename ${node.name}`}
+          onClose={() => setOpen(false)}
+          actions={
+            <>
+              <Button onClick={() => setOpen(false)}>Cancel</Button>
+              <Button kind="primary" disabled={!ok || save.isPending} onClick={() => submit()}>
+                Rename
+              </Button>
+            </>
+          }
+        >
+          <form className="flex flex-col gap-3" onSubmit={submit}>
+            <label className="flex flex-col gap-1 text-[12px] text-tx2">
+              New name
+              <input
+                className="h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx hover:border-tx3 max-md:h-11"
+                value={name}
+                autoFocus
+                maxLength={100}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <p className="text-[12px] text-tx2">
+              Runs, logins, devices and placement keep the node. The machine may keep its old name in its own config: a
+              re-join under it re-registers this node.
+            </p>
+            {save.error ? <p className="text-[13px] text-red">{errorMessage(save.error)}</p> : null}
+            <button type="submit" hidden />
+          </form>
+        </Dialog>
+      ) : null}
+    </>
   );
 }

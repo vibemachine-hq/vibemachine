@@ -111,6 +111,42 @@ async function until(cond: () => boolean | Promise<boolean>, ms = 8000): Promise
 }
 
 describe('node join and channel (task 30)', () => {
+  it('a renamed node keeps its id: the old name still finds it and a re-join under it re-registers it (VM-102)', async () => {
+    const t = await setup();
+    const join = async (name: string) =>
+      joinMaster({
+        master: t.url,
+        joinToken: (await t.call<{ secret: string }>('POST', '/nodes/tokens', {})).body.secret,
+        name,
+        hello: nodeHello(),
+      });
+    const first = await join('pi-old');
+    await join('pi-other');
+    expect((await t.call('PATCH', '/nodes/pi-old', { name: 'pi-other' })).status).toBe(409);
+    const renamed = await t.call<{ id: string; name: string }>('PATCH', '/nodes/pi-old', { name: 'pi-new' });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body).toMatchObject({ id: first.node.id, name: 'pi-new' });
+    expect(t.db.repos.events.list({ type: 'node.renamed' })[0]).toMatchObject({
+      node_id: first.node.id,
+      summary: 'node renamed pi-old → pi-new',
+      data: { from: 'pi-old', name: 'pi-new' },
+    });
+    // The old name still addresses it (the CLI hints at the new one).
+    expect((await t.call<{ id: string; name: string }>('GET', '/nodes/pi-old')).body).toMatchObject({
+      id: first.node.id,
+      name: 'pi-new',
+    });
+    // The machine's own config still says pi-old: re-joining re-registers the same node under its new name.
+    const again = await join('pi-old');
+    expect(again.node).toMatchObject({ id: first.node.id, name: 'pi-new' });
+    expect(
+      t.db.repos.nodes
+        .list()
+        .map((n) => n.name)
+        .sort(),
+    ).toEqual(['pi-new', 'pi-other']);
+  });
+
   it('joins with a single-use join token, connects, heartbeats and reconnects after a master restart', async () => {
     const t = await setup();
     const jt = await t.call<{ secret: string; token: { scope: string; expires_at: string } }>('POST', '/nodes/tokens', {

@@ -80,6 +80,7 @@ export const nodeCommands: Command[] = [
     args: [{ name: 'node', required: true }],
     async run(ctx) {
       const n = await ctx.call('getNode', { params: { id: ctx.arg('node') as string } });
+      ctx.renamedHint('node', ctx.arg('node') as string, n.name);
       const hb = n.last_heartbeat;
       ctx.print(n, () =>
         detail([
@@ -157,10 +158,11 @@ export const nodeCommands: Command[] = [
   },
   {
     path: ['node', 'set'],
-    summary: 'change node settings: resources (allocatable, reserve, per-run max), labels, taints',
+    summary: 'change node settings: name, resources (allocatable, reserve, per-run max), labels, taints',
     args: [{ name: 'node', required: true }],
     write: true,
     options: {
+      name: { type: 'string', value: '<new>', description: 'rename (runs, logins and placement keep it)' },
       allocatable: {
         type: 'string',
         value: '<k=v,…>',
@@ -184,6 +186,7 @@ export const nodeCommands: Command[] = [
     },
     async run(ctx) {
       const body: Record<string, unknown> = {};
+      if (ctx.str('name')) body.name = ctx.str('name');
       const resources: Record<string, unknown> = {};
       const alloc = resourceOpt(ctx, 'allocatable');
       const reserve = resourceOpt(ctx, 'reserve');
@@ -219,6 +222,7 @@ export const nodeCommands: Command[] = [
       else if (projects.length) Object.assign(body, { all_projects: false, allowed_projects: projects });
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const n = await ctx.call('patchNode', { params: { id: ctx.arg('node') as string }, body: body as never });
+      if (!body.name) ctx.renamedHint('node', ctx.arg('node') as string, n.name);
       ctx.print(n, () => [
         `${n.name}: max runs ${n.capacity.max_runs}; allocatable ${amounts(n.effective_resources.allocatable)}; per-run max ${amounts(n.effective_resources.limits_per_run_max)}`,
         ...n.effective_resources.warnings.map((w) => `warning: ${w}`),

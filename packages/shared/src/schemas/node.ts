@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NonEmptyString, StringMap, Timestamp, Ulid, Version } from './common.js';
+import { NonEmptyString, StringMap, TEXT_LIMITS, Timestamp, Ulid, Version } from './common.js';
 import { Device, DiscoveredDevice } from './device.js';
 import { named } from './registry.js';
 
@@ -311,7 +311,13 @@ export const NodePatch = named(
   'NodePatch',
   z
     .object({
-      name: NonEmptyString,
+      /** Rename (task VM-102): the join name rule (`NodeName`), so the machine could also join under it. */
+      name: z
+        .string()
+        .trim()
+        .min(1)
+        .max(TEXT_LIMITS.name)
+        .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, 'letters, digits, ".", "_" and "-", starting with a letter or digit'),
       labels: StringMap,
       taints: z.array(z.string()),
       capacity: NodeCapacity.partial(),
