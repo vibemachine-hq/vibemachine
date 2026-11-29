@@ -21,6 +21,8 @@ export interface DoctorDeps {
   version: string;
   /** The master data dir (`VIBEM_DATA_DIR`); null skips the file checks. */
   dataDir: string | null;
+  /** The database file (`VIBEM_DB_PATH`, default `<data dir>/vibemachine.db`; null for an in-memory database). */
+  dbPath?: string | null;
   fs?: DoctorFs;
   /** Uid the master runs as (data dir ownership). */
   uid?: number | null;
@@ -104,7 +106,7 @@ const db: DoctorCheckDef = {
           'db',
           DB_TITLE,
           `SQLite integrity check: ${integrity.slice(0, 300)}`,
-          'Stop the master, copy master.db aside and restore the newest copy from <data dir>/backups (or run `sqlite3 master.db ".recover"`).',
+          'Stop the master, move vibemachine.db aside and restore the newest copy from <data dir>/backups (or salvage it with `sqlite3 vibemachine.db ".recover"`).',
         ),
       ];
     }
@@ -161,7 +163,7 @@ const backups: DoctorCheckDef = {
     if (!dataDir || !fs) return [];
     const files = fs.list(`${dataDir}/backups`).filter((f) => /\.(db|sqlite3?)$/.test(f.name));
     const fix =
-      'Copy <data dir>/master.db somewhere safe (with the master stopped, or `sqlite3 master.db ".backup out.db"`); ' +
+      'Copy <data dir>/vibemachine.db somewhere safe (with the master stopped, or `sqlite3 vibemachine.db ".backup out.db"`); ' +
       'the master itself writes a copy before each migration.';
     if (!files.length)
       return [bad('warn', 'backups', backups.title, 'no database backup in <data dir>/backups yet', fix)];
@@ -176,15 +178,19 @@ const backups: DoctorCheckDef = {
 const permissions: DoctorCheckDef = {
   id: 'permissions',
   title: 'Data dir permissions',
-  run: ({ dataDir, fs, uid }) => {
+  run: ({ dataDir, dbPath, fs, uid }) => {
     if (!dataDir || !fs) return [];
     const problems: string[] = [];
     let worst: DoctorStatus = 'ok';
-    for (const rel of ['', '/master.db', '/secrets', '/tls', '/backups']) {
-      const path = `${dataDir}${rel}`;
+    const paths = [
+      dataDir,
+      ...(dbPath ? [dbPath] : []),
+      ...['secrets', 'tls', 'backups'].map((d) => `${dataDir}/${d}`),
+    ];
+    for (const path of paths) {
       const st = fs.stat(path);
       if (!st) {
-        if (rel === '') {
+        if (path === dataDir) {
           problems.push(`${path} does not exist`);
           worst = 'fail';
         }
@@ -197,7 +203,7 @@ const permissions: DoctorCheckDef = {
       if (st.mode & 0o007) {
         problems.push(`${path} is accessible to everyone (mode ${(st.mode & 0o777).toString(8)})`);
         worst = 'fail';
-      } else if (st.mode & 0o070 && rel !== '') {
+      } else if (st.mode & 0o070 && path !== dataDir) {
         problems.push(`${path} is accessible to its group (mode ${(st.mode & 0o777).toString(8)})`);
         if (worst === 'ok') worst = 'warn';
       }

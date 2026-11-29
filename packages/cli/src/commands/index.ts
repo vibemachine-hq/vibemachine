@@ -23,6 +23,7 @@ import { runCommands } from './runs.js';
 import { taskCommands } from './tasks.js';
 import { toolCommands } from './tools.js';
 import { usageCommands } from './usage.js';
+import { doctorCommands } from './doctor.js';
 
 /** Every CLI command (groups are added by tasks 194–197). */
 export const COMMANDS: readonly Command[] = [
@@ -51,5 +52,6 @@ export const COMMANDS: readonly Command[] = [
   ...browserCommands,
   ...terminalCommands,
   ...usageCommands,
+  ...doctorCommands,
   ...accountCommands,
 ];

@@ -34,6 +34,7 @@ function deps(over: Partial<DoctorDeps> = {}): DoctorDeps {
     now: () => NOW,
     version: '1.0.0',
     dataDir: '/data',
+    dbPath: '/data/vibemachine.db',
     fs: fakeFs(),
     uid: 1000,
     db: { integrity: () => 'ok', migrations: () => ({ applied: 50, known: 50 }) },
@@ -173,7 +174,7 @@ describe('runChecks', () => {
     const foreign = await byId(deps({ fs: fakeFs({ stat: () => ({ mode: 0o40700, uid: 0 }) }) }));
     expect(foreign.get('permissions')?.status).toBe('fail');
     const group = await byId(
-      deps({ fs: fakeFs({ stat: (p) => ({ mode: p === '/data/master.db' ? 0o100640 : 0o40700, uid: 1000 }) }) }),
+      deps({ fs: fakeFs({ stat: (p) => ({ mode: p === '/data/vibemachine.db' ? 0o100640 : 0o40700, uid: 1000 }) }) }),
     );
     expect(group.get('permissions')?.status).toBe('warn');
     const missing = await byId(deps({ fs: fakeFs({ stat: () => null }) }));

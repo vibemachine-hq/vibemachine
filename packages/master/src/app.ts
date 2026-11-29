@@ -1243,6 +1243,7 @@ export async function buildApp({
           now,
           version: VERSION,
           dataDir: env.dataDir,
+          dbPath: env.dbPath === ':memory:' ? null : env.dbPath,
           fs: nodeFs,
           uid: process.getuid?.() ?? null,
           db: sqliteFacts(db.sqlite),

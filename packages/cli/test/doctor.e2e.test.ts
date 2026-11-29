@@ -1,0 +1,48 @@
+// CLI e2e (task VM-122): `vibem doctor` against a real test master — runs the self-test, prints fixes, exit codes.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../src/index.js';
+import { fakeIO } from './io.js';
+import { startTestMaster, type TestMaster } from './master.js';
+
+let m: TestMaster;
+beforeAll(async () => {
+  m = await startTestMaster();
+});
+afterAll(async () => {
+  await m.close();
+});
+
+async function vibem(argv: string[]) {
+  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
+  const code = await main(argv, io);
+  return { code, out: io.stdout, err: io.stderr };
+}
+
+describe('vibem doctor', () => {
+  it('--last before any run says so; a run prints every check and the summary', async () => {
+    const none = await vibem(['doctor', '--last']);
+    expect(none.out).toEqual(['no self-test report yet: run `vibem doctor`']);
+    expect(none.code).toBe(0);
+    const run = await vibem(['doctor']);
+    expect(run.out.some((l) => /^ok {4}Database and migrations: integrity ok/.test(l))).toBe(true);
+    expect(run.out.at(-1)).toMatch(/^self-test (passed|passed with warnings|FAILED): \d+ failing/);
+    expect(run.code).toBe(run.out.some((l) => l.startsWith('FAIL')) ? 1 : 0);
+  });
+
+  it('a failing check prints its fix and exits 1; --problems hides ok checks; --json is the report', async () => {
+    m.db.repos.accounts.create({ provider: 'claude', name: 'broken', kind: 'subscription', state: 'invalid' });
+    const run = await vibem(['doctor', '--problems']);
+    expect(run.code).toBe(1);
+    const i = run.out.findIndex((l) => l.startsWith('FAIL  Account broken (claude)'));
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(run.out[i + 1]).toMatch(/^ {6}fix: Log in again/);
+    expect(run.out.some((l) => l.startsWith('ok  '))).toBe(false);
+    const json = await vibem(['doctor', '--last', '--json']);
+    const state = JSON.parse(json.out.join('\n')) as { report: { status: string; checks: unknown[] } };
+    expect(state.report.status).toBe('fail');
+    expect(json.code).toBe(1);
+    const node = await vibem(['doctor', '--last', '--node', 'nope']);
+    expect(node.out[0]).toBe('(no checks for node nope)');
+    expect(node.code).toBe(0);
+  });
+});

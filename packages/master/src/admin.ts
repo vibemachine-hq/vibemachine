@@ -6,12 +6,13 @@ import { TokenService } from './auth/tokens.js';
 import { createMasterDatabase, type MasterDatabase } from './db/index.js';
 import { migrationState } from './db/database.js';
 import { loadEnv } from './env.js';
+import { runLocalDoctor } from './doctor/local.js';
 import { HttpError } from './errors.js';
 
 /** Actor recorded in the activity log for local admin commands (`docker exec … vibem-master …`). */
 export const ADMIN_ACTOR = 'admin:local';
 
-export const ADMIN_COMMANDS = ['reset-password', 'token'] as const;
+export const ADMIN_COMMANDS = ['reset-password', 'token', 'doctor'] as const;
 
 export interface AdminIo {
   /** Whole stdin (the new password is its first line). */
@@ -32,7 +33,10 @@ const USAGE = `usage (local admin, run inside the master container: docker exec 
       Sets a new owner password read from stdin (first line). Signs out every browser session unless
       --keep-sessions. Works without the old password; recorded in the activity log as ${ADMIN_ACTOR}.
   vibem-master token create [--name NAME] [--scope owner] [--expires-at ISO]
-      Creates an API token and prints its secret once (stdout). Default name "admin@local", scope "owner".`;
+      Creates an API token and prints its secret once (stdout). Default name "admin@local", scope "owner".
+  vibem-master doctor [--json]
+      Self-test of the data dir without a running master: disk, backups, permissions, the database (read-only:
+      integrity, migrations, stored nodes and accounts) and TLS certificates. Exit 1 when a check fails.`;
 
 export function isAdminCommand(arg: string | undefined): boolean {
   return arg === '--help' || arg === 'help' || (ADMIN_COMMANDS as readonly string[]).includes(arg ?? '');
@@ -67,6 +71,14 @@ export async function runAdmin(argv: string[], io: AdminIo, deps: AdminDeps = {}
   }
   let db: MasterDatabase | undefined;
   try {
+    if (command === 'doctor') {
+      const unknown = rest.find((a) => a !== '--json');
+      if (unknown) {
+        io.err(`error: unknown option ${unknown}\n${USAGE}`);
+        return 64;
+      }
+      return (await runLocalDoctor(rest, { out: io.out, env: io.env })).code;
+    }
     if (command === 'reset-password') {
       const { values } = parseArgs({ args: rest, options: { 'keep-sessions': { type: 'boolean' } }, strict: true });
       const password = firstLine(await io.readStdin());
