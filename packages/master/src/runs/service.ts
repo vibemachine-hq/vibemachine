@@ -52,6 +52,11 @@ import {
 } from './attachments.js';
 
 /** Statuses after which a run is over (no stop, no dispatch). */
+/** A controller/chat session that was refreshed but has not ended yet (its stop is on the way to the node). */
+export function refreshPending(run: Pick<Run, 'status' | 'reason'>): boolean {
+  return !ENDED_RUN_STATUSES.has(run.status) && (run.reason?.startsWith('refreshed (') ?? false);
+}
+
 export const ENDED_RUN_STATUSES: ReadonlySet<Run['status']> = new Set([
   'succeeded',
   'failed',
@@ -745,6 +750,12 @@ export class RunService {
     attachments: MessageAttachment[] = [],
   ): Promise<Run> {
     let current = this.controllerOf(project);
+    // A refreshed session whose stop the node has not confirmed yet (it may even report `idle` first) takes no more
+    // messages (task VM-99): an idle one ends now, and the message starts the fresh session.
+    if (current && refreshPending(current)) {
+      if (current.status === 'idle') await this.stop(current, actor, current.reason!);
+      current = null;
+    }
     // Automatic refresh (task 78): an idle session past `controller.refresh_after_tokens` is ended with a summary and
     // the message starts a fresh one. A running session is never cut off mid-turn; it is refreshed once idle.
     if (current?.status === 'idle') {
@@ -943,6 +954,12 @@ export class RunService {
    * resumable (no end, no merge); published as `run.idle`.
    */
   idle(run: Run, reason: string, actor: string): Run {
+    // Refreshed mid-turn (task VM-99): the turn ended before the node acted on the stop — the session ends now instead
+    // of waiting idle, where the next message would resume it (and the idle reason would hide the refresh).
+    if (refreshPending(run)) {
+      void this.stop({ ...run, status: 'idle' }, actor, run.reason!).catch(() => undefined);
+      return (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+    }
     const updated = this.atomic(() => {
       const updated = this.opts.repos.runs.update(run.id, { status: 'idle', reason }) as Run;
       this.opts.events?.publish({

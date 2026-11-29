@@ -727,6 +727,49 @@ describe('interactive sessions (task 360)', () => {
     expect(t.db.repos.runs.get(opened.body.id)).toMatchObject({ mode: 'chat', project_id: t.project.id });
   }, 30_000);
 
+  it('a message right after a refresh never lands in the old session while its stop is pending (VM-99)', async () => {
+    const t = await setup({ nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '400' } });
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: { modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } },
+    } as never);
+    const claude = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' });
+    t.db.repos.accounts.update(claude.id, { nodes: [t.node.id] });
+    await until(() => t.agent.state === 'connected');
+    t.runtime.script({ hang: true, output: [init('R1'), result('first')], echo });
+    const first = await t.call('POST', '/projects/demo/controller', { text: 'hello' });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    const firstId = first.body.id as string;
+    // Refreshed mid-turn (the stop is on its way): when the node reports the turn's end, the session ends, not idles.
+    await until(() => t.db.repos.runs.get(firstId)!.status === 'running');
+    t.db.repos.runs.update(firstId, { reason: 'refreshed (by owner)' });
+    await until(() => t.db.repos.runs.get(firstId)!.status === 'stopped');
+    expect(t.db.repos.runs.get(firstId)!.reason).toBe('refreshed (by owner)');
+    expect((await t.call('GET', '/projects/demo/controller')).status).toBe(404);
+
+    t.runtime.script({ hang: true, output: [init('R1b'), result('first again')], echo });
+    const again = await t.call('POST', '/projects/demo/controller', { text: 'hello again' });
+    expect(again.body.id).not.toBe(firstId);
+    const oldId = again.body.id as string;
+    await until(() => t.db.repos.runs.get(oldId)!.status === 'idle');
+    // An idle session marked refreshed (stored before this fix): the next message does not resume it either.
+    t.db.repos.runs.update(oldId, { reason: 'refreshed (by owner)' });
+    t.runtime.script({ hang: true, output: [init('R2'), result('second')], echo });
+    const next = await t.call('POST', '/projects/demo/controller', { text: 'still there?' });
+    expect(next.status, JSON.stringify(next.body)).toBe(200);
+    expect(next.body.id).not.toBe(oldId);
+    expect(t.db.repos.runs.get(oldId)).toMatchObject({ status: 'stopped', reason: 'refreshed (by owner)' });
+    await until(() => t.runtime.started.length === 3);
+    expect(t.runtime.started[2]!.argv).not.toContain('--resume');
+    // Still running with the refresh on its way: the message starts a fresh session too.
+    const secondId = next.body.id as string;
+    await until(() => t.db.repos.runs.get(secondId)!.status === 'idle');
+    t.db.repos.runs.update(secondId, { status: 'running', reason: 'refreshed (by owner)' } as never);
+    t.runtime.script({ hang: true, output: [init('R3'), result('third')], echo });
+    const third = await t.call('POST', '/projects/demo/controller', { text: 'and now?' });
+    expect(third.status, JSON.stringify(third.body)).toBe(200);
+    expect([firstId, oldId, secondId]).not.toContain(third.body.id);
+  }, 30_000);
+
   it('controller refresh (task 78): a summary from the DB, a fresh session that gets it, automatic past refresh_after_tokens', async () => {
     const t = await setup({ nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '400' } });
     t.db.repos.projects.update(t.project.id, {
