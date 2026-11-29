@@ -61,6 +61,21 @@ describe('vibem git provider', () => {
     expect(test.out).toMatch(/^ok builtin/);
   });
 
+  it('set --name renames: the new name is listed, the old name works with a hint (VM-46)', async () => {
+    expect((await vibem(['secret', 'set', 'GITEA_R'], 'hand-made-token\n')).code).toBe(0);
+    const url = ['--url', 'http://gitea-r.lan', '--token-secret', 'GITEA_R'];
+    expect((await vibem(['git', 'provider', 'add', 'home-gitea', ...url])).code).toBe(0);
+    expect((await vibem(['git', 'provider', 'set', 'home-gitea', '--name', 'gitea'])).err).toMatch(/reserved/);
+    const r = await vibem(['git', 'provider', 'set', 'home-gitea', '--name', 'gitea-home']);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toMatch(/^renamed home-gitea → gitea-home: version \d+$/);
+    expect((await vibem(['git', 'provider', 'ls'])).out).toMatch(/ {2}gitea-home\s+gitea\s/);
+    const old = await vibem(['git', 'provider', 'set', 'home-gitea', '--owner', 'team']);
+    expect(old.code, old.err).toBe(0);
+    expect(old.out).toMatch(/^gitea-home: version/);
+    expect(old.err).toMatch(/^note: git provider home-gitea was renamed to gitea-home/);
+  });
+
   it('--token - reads the token from stdin into an auto-created secret; set rotates it; rm --delete-secret (VM-65)', async () => {
     const token = 'pasted-token-0123456789abcdef';
     // Never the value itself on the command line.

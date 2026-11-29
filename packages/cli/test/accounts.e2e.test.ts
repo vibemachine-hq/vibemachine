@@ -51,6 +51,24 @@ describe('vibem account', () => {
     expect((await run(['account', 'ls', '--json'])).out).toContain('"claude-main"');
   });
 
+  it('renames: the new name works at once, the old one with a hint; a taken name is refused (VM-46)', async () => {
+    expect((await run(['account', 'add', 'claude-bio', '--provider', 'claude'])).code).toBe(0);
+    expect((await run(['account', 'add', 'claude-other', '--provider', 'claude'])).code).toBe(0);
+    const taken = await run(['account', 'set', 'claude-bio', '--name', 'claude-other']);
+    expect(taken.code).toBe(1);
+    expect(taken.err).toMatch(/already exists/);
+    const r = await run(['account', 'set', 'claude-bio', '--name', 'claude-renamed']);
+    expect(r).toMatchObject({ code: 0, err: '' });
+    expect(r.out).toMatch(/^renamed account claude-bio → claude-renamed \(v2, ok\)$/);
+    expect((await run(['account', 'show', 'claude-renamed'])).code).toBe(0);
+    const old = await run(['account', 'show', 'claude-bio']);
+    expect(old.code).toBe(0);
+    expect(old.out).toMatch(/claude-renamed/);
+    expect(old.err).toBe(
+      'note: account claude-bio was renamed to claude-renamed; use the new name (the old one may stop working)',
+    );
+  });
+
   it('refresh: needs a node that can run the call (none connected → 409, exit 1)', async () => {
     expect((await run(['account', 'add', 'codex-r', '--provider', 'codex'])).code).toBe(0);
     const r = await run(['account', 'refresh', 'codex-r']);

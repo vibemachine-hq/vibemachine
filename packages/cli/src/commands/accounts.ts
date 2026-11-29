@@ -68,6 +68,7 @@ export const accountCommands: Command[] = [
     args: [{ name: 'account', required: true }],
     async run(ctx) {
       const a = await ctx.call('getAccount', { params: { id: ctx.arg('account') as string } });
+      ctx.renamedHint('account', ctx.arg('account') as string, a.name);
       const [slugs, nodes] = await Promise.all([
         loadProjectSlugs(ctx, a.allowed_projects.length > 0),
         nodeNames(ctx, a.nodes.length > 0 || Object.keys(a.node_states).length > 0),
@@ -296,8 +297,14 @@ export const accountCommands: Command[] = [
         ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
       };
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
-      const a = await ctx.call('updateAccount', { params: { id: ctx.arg('account') as string }, body });
-      ctx.print(a, () => [`updated account ${a.name} (v${a.version}, ${stateLabel(a)})`]);
+      const ref = ctx.arg('account') as string;
+      const a = await ctx.call('updateAccount', { params: { id: ref }, body });
+      if (!body.name) ctx.renamedHint('account', ref, a.name);
+      ctx.print(a, () => [
+        body.name && body.name !== ref
+          ? `renamed account ${ref} → ${a.name} (v${a.version}, ${stateLabel(a)})`
+          : `updated account ${a.name} (v${a.version}, ${stateLabel(a)})`,
+      ]);
     },
   },
   {

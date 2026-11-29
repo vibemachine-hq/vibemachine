@@ -115,6 +115,15 @@ export class Context {
     this.io.out(line);
   }
 
+  /**
+   * Hint on stderr when `ref` (what the user typed) is a former name of the entity the master answered with
+   * (task VM-46: renamed accounts and git providers still resolve under their old name for a while).
+   */
+  renamedHint(kind: string, ref: string, name: string | undefined): void {
+    if (!name || ref === name || /^[0-9A-HJKMNP-TV-Z]{26}$/i.test(ref)) return;
+    this.io.err(`note: ${kind} ${ref} was renamed to ${name}; use the new name (the old one may stop working)`);
+  }
+
   /** Prints `value` as JSON with --json, else the given lines. */
   print(value: unknown, lines: () => string[]): void {
     if (this.json) this.io.out(json(value));

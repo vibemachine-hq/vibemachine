@@ -789,10 +789,12 @@ export const adminCommands: Command[] = [
   },
   {
     path: ['git', 'provider', 'set'],
-    summary: 'change an added provider: --url, --owner, --token - (a new value rotates its secret), --token-secret',
+    summary:
+      'change an added provider: --name (rename; projects follow), --url, --owner, --token - (a new value rotates its secret), --token-secret',
     args: [{ name: 'name', required: true }],
     write: true,
     options: {
+      name: { type: 'string', value: '<new>', description: 'rename (projects using it follow)' },
       url: { type: 'string', value: '<url>', description: 'base URL' },
       owner: { type: 'string', value: '<org>', description: 'organisation/user ("" = the token user)' },
       token: tokenOpt,
@@ -801,14 +803,22 @@ export const adminCommands: Command[] = [
     async run(ctx) {
       const owner = ctx.str('owner');
       const token = await tokenInput(ctx);
+      const ref = ctx.arg('name') as string;
+      const rename = ctx.str('name');
       const body = {
+        ...(rename ? { name: rename } : {}),
         ...(ctx.str('url') ? { url: ctx.str('url') } : {}),
         ...(owner !== undefined ? { owner: owner === '' ? null : owner } : {}),
         ...(token ? { token_secret: token } : {}),
       };
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
-      const g = await ctx.call('patchGitProvider', { params: { name: ctx.arg('name') as string }, body });
-      ctx.print(g, () => [`${g.name}: version ${g.version}`]);
+      const g = await ctx.call('patchGitProvider', { params: { name: ref }, body });
+      if (!rename) ctx.renamedHint('git provider', ref, g.name);
+      ctx.print(g, () => [
+        rename && rename !== ref
+          ? `renamed ${ref} → ${g.name}: version ${g.version}`
+          : `${g.name}: version ${g.version}`,
+      ]);
     },
   },
   {
@@ -856,6 +866,7 @@ export const adminCommands: Command[] = [
     write: true,
     async run(ctx) {
       const g = await ctx.call('setDefaultGitProvider', { params: { name: ctx.arg('name') as string } });
+      ctx.renamedHint('git provider', ctx.arg('name') as string, g.name);
       ctx.print(g, () => [`${g.name} is the default git provider for new projects`]);
     },
   },
