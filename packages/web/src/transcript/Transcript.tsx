@@ -201,8 +201,7 @@ export function TranscriptView({
   const items = useMemo(() => groupTools(shown), [shown]);
   const isOpen = useCallback(
     (g: ToolGroup) =>
-      groupOpen.get(g.key) ??
-      (expandAll || g.tools.some((t) => (t.result && !t.result.ok) || expanded.has(t.key))),
+      groupOpen.get(g.key) ?? (expandAll || g.tools.some((t) => (t.result && !t.result.ok) || expanded.has(t.key))),
     [groupOpen, expandAll, expanded],
   );
   const keyOf = useCallback((i: number) => items[i]!.key, [items]);
