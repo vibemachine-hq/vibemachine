@@ -88,7 +88,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `ResourceMeter` | label + 6 px bar + value (CPU blue, RAM teal, temperature green→yellow→red by threshold) |
 | `Sparkline` / `BarChart` | simple bars, no axes clutter; legend chips |
 | `Switch` | 34×20 toggle (checkbox semantics) — device expose/exclusive, MCP per mode |
-| `ConfigTable` | key (mono tx2), effective value, provenance badge, overridden value struck through, Override/Reset |
+| `ConfigTable` | rows of `SettingField` (task 547): human label + help icon, key mono tx3, the typed control inline, provenance badge, overridden value struck through, Reset / Undo |
 | `ExplainPanel` | provenance chain global → project → mode → task with the effective value in orange |
 | `KPI` | label, mono 24 px value, sub line |
 | `Segmented` | on_limit policy (wait/fallback/ask), view toggles |
