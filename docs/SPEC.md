@@ -893,7 +893,10 @@ event's `data.placement`.
   context (manual, or the automatic refresh at `controller.refresh_after_tokens`), the owner's Stop (or an explicit
   `time_limit` control), or an unrecoverable error. A controller session that ends any way other than a refresh gets
   the same generated `run_summary` a refresh writes (tags `controller`, `ended`, `generated`; its own `vibem summary`
-  wins), so the next session starts with its context.
+  wins), so the next session starts with its context. The controller chat (project and global) keeps the
+  conversation readable across sessions (task VM-96): "Show earlier session" loads the project's previous ended
+  controller sessions above the current one (one per click, read-only), each closed by a divider saying why it ended
+  (Fresh context, Stopped, Error/Lost/Usage limit with the reason) and linking its `run_summary`.
 - **Runs group**: read-only transcripts under each project (live stream for running ones).
 - **Manual chats**: free sessions in the project (claude or codex), on a `vibem/chat-<id>` branch if a run is active.
   Implemented (task 80): `POST /projects/:id/chats` opens an interactive `chat` session with its first message;
