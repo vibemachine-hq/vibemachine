@@ -81,8 +81,11 @@ export function ConfigTable({
   onEdit,
   onUndo,
   errors,
+  hints,
 }: {
   rows: readonly ConfigRow[];
+  /** A line under a key's control, by path. */
+  hints?: Readonly<Record<string, ReactNode>> | undefined;
   /** Every row of the document (a model picker reads its provider from another section). */
   allRows?: readonly ConfigRow[];
   /** The layer this page edits. */
@@ -119,6 +122,7 @@ export function ConfigTable({
           onEdit={(edit) => onEdit(r.path, edit)}
           onUndo={() => onUndo(r.path)}
           ctx={ctx}
+          hint={hints?.[r.path]}
         />
       ))}
     </ul>

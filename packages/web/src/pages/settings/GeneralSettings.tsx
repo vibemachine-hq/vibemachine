@@ -1,22 +1,22 @@
 /**
- * Settings › General as typed cards (task 376, mockup GlobalSettings.dc.html): Time (owner timezone, quiet hours,
- * morning digest, pausing inbox countdowns), Inbox & scheduler, Trusted networks (read-only: set on the master) and the
- * account order. Every change is staged in the page's `ConfigEditing`, so the sticky bar saves them as one versioned
- * patch ("Save · N changes"); the raw key table lives under "All keys".
+ * Settings › General (task 548; before: typed cards, task 376): every platform setting in intent groups, Basic by
+ * default and Advanced for the rest (`SettingsGroups`), with the account order (states, manage link), the scheduler's
+ * effective state and the trusted-networks note. Every change is staged in the page's `ConfigEditing`, so the sticky
+ * bar saves them as one versioned patch. `TextKey` stays for the Notifications section.
  */
 import { useQuery } from '@tanstack/react-query';
 import type { Account } from '@vibem/shared';
 import { ArrowDown, ArrowUp } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
-import { ProvenanceBadge } from '../../ui/ConfigEditor.js';
-import { showValue, type ConfigRow } from '../../ui/config.js';
+import { SettingsGroups } from './SettingsGroups.js';
+import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Pill } from '../../ui/kit.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
 import { ACCOUNTS_KEYS, moveName, poolOrder, stateTone } from '../AccountsPage.js';
-import { Button, Segmented, Toggle } from '../controls.js';
+import { Button } from '../controls.js';
 
 const field =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
@@ -35,45 +35,6 @@ export function stageValue(rows: readonly ConfigRow[], editing: ConfigEditing, p
   const row = rows.find((r) => r.path === path);
   if (row && JSON.stringify(row.value) === JSON.stringify(value)) editing.undo(path);
   else editing.edit(path, { kind: 'set', value });
-}
-
-const TIME_RANGE = /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
-const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
-
-/** Label column + control; the key's provenance on the right. */
-function Row({
-  label,
-  hint,
-  path,
-  rows,
-  children,
-}: {
-  label: string;
-  hint?: ReactNode;
-  path?: string;
-  rows: readonly ConfigRow[];
-  children: ReactNode;
-}) {
-  const row = path ? rows.find((r) => r.path === path) : undefined;
-  const source = row?.source;
-  const env = row?.env_override;
-  return (
-    <div className="grid grid-cols-[200px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-1.5">
-      <div className="flex min-w-0 flex-col max-md:col-span-1">
-        <span className="text-[13px] text-tx">{label}</span>
-        {hint ? <span className="text-[12px] text-tx3">{hint}</span> : null}
-        {env ? (
-          <span className="text-[12px] font-semibold text-yellow">
-            {`Overridden by the environment (${env.name}): ${showValue(env.value)}`}
-          </span>
-        ) : null}
-      </div>
-      <div className="min-w-0 max-md:col-span-2 max-md:row-start-2">{children}</div>
-      <span className="justify-self-end max-md:col-start-2 max-md:row-start-1">
-        {source ? <ProvenanceBadge source={source} /> : null}
-      </span>
-    </div>
-  );
 }
 
 /**
@@ -125,132 +86,25 @@ export function TextKey({
   );
 }
 
-function validZone(z: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: z });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function GeneralSettings({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
-  const tz = configValue(rows, editing, 'schedule.timezone');
-  const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+export function GeneralSettings({
+  rows,
+  editing,
+  advancedByDefault = false,
+}: {
+  rows: readonly ConfigRow[];
+  editing: ConfigEditing;
+  /** Old "All keys" links open the Advanced view. */
+  advancedByDefault?: boolean;
+}) {
   return (
-    <div className="flex flex-col gap-3">
-      <Card>
-        <CardHeader title="Time" right={<span className="text-[12px] text-tx3 max-md:hidden">global</span>} />
-        <div className="divide-y divide-bd">
-          <Row
-            label="Owner timezone"
-            hint={tz ? undefined : 'empty = the master host’s zone'}
-            path="schedule.timezone"
-            rows={rows}
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <TextKey
-                rows={rows}
-                editing={editing}
-                path="schedule.timezone"
-                label="Owner timezone"
-                placeholder="e.g. Europe/Lisbon"
-                pattern={validZone}
-                error="Expected an IANA timezone such as Europe/Lisbon."
-              />
-              {browserZone && browserZone !== tz ? (
-                <Button onClick={() => stageValue(rows, editing, 'schedule.timezone', browserZone)}>
-                  {`Use ${browserZone}`}
-                </Button>
-              ) : null}
-            </div>
-          </Row>
-          <Row label="Quiet hours" hint="no notifications; empty = off" path="schedule.quiet_hours" rows={rows}>
-            <TextKey
-              rows={rows}
-              editing={editing}
-              path="schedule.quiet_hours"
-              label="Quiet hours"
-              placeholder="23:00-08:00"
-              pattern={TIME_RANGE}
-              error="Expected HH:MM-HH:MM."
-            />
-          </Row>
-          <Row label="Morning digest" hint="summary notification; empty = off" path="notifications.digest" rows={rows}>
-            <TextKey
-              rows={rows}
-              editing={editing}
-              path="notifications.digest"
-              label="Morning digest"
-              placeholder="08:30"
-              pattern={HHMM}
-              error="Expected HH:MM."
-            />
-          </Row>
-          <Row
-            label="Pause inbox auto-resolve countdowns during quiet hours"
-            path="inbox.pause_in_quiet_hours"
-            rows={rows}
-          >
-            <Toggle
-              label="Pause inbox auto-resolve countdowns during quiet hours"
-              on={configValue(rows, editing, 'inbox.pause_in_quiet_hours') === true}
-              onChange={(on) => stageValue(rows, editing, 'inbox.pause_in_quiet_hours', on)}
-            />
-          </Row>
-          <Row label="Urgent items bypass quiet hours" path="notifications.urgent_bypass_quiet" rows={rows}>
-            <Toggle
-              label="Urgent items bypass quiet hours"
-              on={configValue(rows, editing, 'notifications.urgent_bypass_quiet') === true}
-              onChange={(on) => stageValue(rows, editing, 'notifications.urgent_bypass_quiet', on)}
-            />
-          </Row>
-        </div>
-      </Card>
-      <Card>
-        <CardHeader title="Messages" />
-        <div className="divide-y divide-bd">
-          <Row
-            label="Send messages with"
-            hint="in every chat, controller and inbox answer; the other combination inserts a new line"
-            path="ui.send_with"
-            rows={rows}
-          >
-            <Segmented
-              label="Send messages with"
-              options={['enter', 'ctrl_enter'] as const}
-              labels={{ enter: 'Enter', ctrl_enter: 'Ctrl+Enter' }}
-              value={configValue(rows, editing, 'ui.send_with') as 'enter' | 'ctrl_enter' | undefined}
-              onChange={(v) => stageValue(rows, editing, 'ui.send_with', v)}
-            />
-          </Row>
-        </div>
-      </Card>
-      <Card>
-        <CardHeader title="Scheduler" />
-        <div className="divide-y divide-bd">
-          <Row label="Start runs automatically" hint={<SchedulerHint />} path="cluster.scheduler" rows={rows}>
-            <Segmented
-              label="Scheduler"
-              disabled={!!rows.find((r) => r.path === 'cluster.scheduler')?.env_override}
-              options={['on', 'off'] as const}
-              value={configValue(rows, editing, 'cluster.scheduler') as 'on' | 'off' | undefined}
-              onChange={(v) => stageValue(rows, editing, 'cluster.scheduler', v)}
-            />
-          </Row>
-          <Row label="Parallel runs" hint="across all projects" path="cluster.max_parallel_runs" rows={rows}>
-            <NumberKey rows={rows} editing={editing} path="cluster.max_parallel_runs" label="Parallel runs" min={1} />
-          </Row>
-          <Row
-            label="Parallel lanes"
-            hint="dev runs at once per project (1 = one stream); a project may set its own"
-            path="parallel.max_lanes"
-            rows={rows}
-          >
-            <NumberKey rows={rows} editing={editing} path="parallel.max_lanes" label="Parallel lanes" min={1} max={8} />
-          </Row>
-        </div>
-      </Card>
+    <div className="flex min-w-0 flex-col gap-3">
+      <SettingsGroups
+        rows={rows}
+        editing={editing}
+        advancedByDefault={advancedByDefault}
+        hints={{ 'cluster.scheduler': <SchedulerHint /> }}
+        extras={{ limits: <AccountOrder rows={rows} editing={editing} /> }}
+      />
       <Card>
         <CardHeader title="Trusted networks" />
         <p className="px-4 py-3 text-[13px] text-tx2">
@@ -261,7 +115,6 @@ export function GeneralSettings({ rows, editing }: { rows: readonly ConfigRow[];
           ), not here, so a settings change cannot lock you out.
         </p>
       </Card>
-      <AccountOrder rows={rows} editing={editing} />
       <p className="px-1 text-[12px] text-tx3">
         Every change is versioned — see{' '}
         <Link className="text-ac hover:underline" to="/activity">
@@ -271,48 +124,9 @@ export function GeneralSettings({ rows, editing }: { rows: readonly ConfigRow[];
         <Link className="text-ac hover:underline" to="/history">
           History &amp; undo
         </Link>
-        . Every key with its provenance:{' '}
-        <Link className="text-ac hover:underline" to="/settings?section=advanced">
-          All keys
-        </Link>
         .
       </p>
     </div>
-  );
-}
-
-function NumberKey({
-  rows,
-  editing,
-  path,
-  label,
-  min,
-  max,
-}: {
-  rows: readonly ConfigRow[];
-  editing: ConfigEditing;
-  path: string;
-  label: string;
-  min: number;
-  max?: number;
-}) {
-  const v = configValue(rows, editing, path);
-  // One style for defaults (task 473/479): a key at its default shows the default as the placeholder.
-  const atDefault = rows.find((r) => r.path === path)?.source === 'default' && !editing.pending.has(path);
-  return (
-    <input
-      aria-label={label}
-      type="number"
-      min={min}
-      max={max}
-      value={typeof v === 'number' && !atDefault ? v : ''}
-      placeholder={typeof v === 'number' ? String(v) : undefined}
-      onChange={(e) => {
-        const n = Number(e.target.value);
-        if (Number.isInteger(n) && n >= min && (max === undefined || n <= max)) stageValue(rows, editing, path, n);
-      }}
-      className={`${field} max-w-[120px] font-mono`}
-    />
   );
 }
 

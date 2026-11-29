@@ -1166,8 +1166,11 @@ export function SettingField({
   onEdit,
   onUndo,
   ctx = NO_CONTEXT,
+  hint,
 }: {
   row: ConfigRow;
+  /** A line under the control. */
+  hint?: ReactNode;
   /** The layer this page edits. */
   layer: 'global' | 'project';
   edit: SettingEdit | undefined;
@@ -1263,7 +1266,14 @@ export function SettingField({
         </span>
       ) : (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <SettingInput path={row.path} meta={meta} value={value} onChange={change} ctx={ctx} />
+          <SettingInput
+            path={row.path}
+            meta={meta}
+            value={value}
+            onChange={change}
+            ctx={ctx}
+            disabled={!!row.env_override}
+          />
           {own && !edit && lower && showValue(lower.value) !== showValue(row.value) ? (
             <span
               className="min-w-0 truncate font-mono text-[11px] text-tx3 line-through max-md:hidden"
@@ -1274,6 +1284,7 @@ export function SettingField({
           ) : null}
         </div>
       )}
+      {hint ? <p className="text-[12px] text-tx3">{hint}</p> : null}
       {row.env_override ? (
         <p className="text-[12px] font-semibold text-yellow">
           {`Overridden by the environment (${row.env_override.name}): ${showValue(row.env_override.value)} — the stored value has no effect.`}

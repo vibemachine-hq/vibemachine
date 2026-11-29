@@ -55,8 +55,7 @@ type SectionKey =
   | 'secrets'
   | 'tokens'
   | 'updates'
-  | 'about'
-  | 'advanced';
+  | 'about';
 
 /** The mockups' 14 sections (task 376), then "All keys" for every config key (DESIGN.md § Settings deviations). */
 export const SETTINGS_NAV: { key: SectionKey; label: string }[] = [
@@ -75,16 +74,17 @@ export const SETTINGS_NAV: { key: SectionKey; label: string }[] = [
   { key: 'tokens', label: 'API tokens' },
   { key: 'updates', label: 'Updates & backups' },
   { key: 'about', label: 'About' },
-  { key: 'advanced', label: 'All keys' },
 ];
 /** Old links: the Danger zone lives in Security; the former config-only sections are groups of All keys. */
 const ALIASES: Record<string, SectionKey> = {
   // `account` was the Security section's key until task 392.
   account: 'security',
   danger: 'security',
-  models: 'advanced',
-  limits: 'advanced',
-  other: 'advanced',
+  // "All keys" became General › Advanced (task 548).
+  advanced: 'general',
+  models: 'general',
+  limits: 'general',
+  other: 'general',
 };
 
 /** Sections that are not built yet: a 'Coming soon' placeholder (no roadmap jargon in the UI, task 430). */
@@ -100,7 +100,7 @@ export function useGlobalConfigExplain() {
 }
 
 /** Sections whose content is built from the config document (they wait for it). */
-const NEEDS_CONFIG: readonly SectionKey[] = ['general', 'tools', 'notifications', 'preview', 'git', 'advanced'];
+const NEEDS_CONFIG: readonly SectionKey[] = ['general', 'tools', 'notifications', 'preview', 'git'];
 
 export function GlobalSettings() {
   const [params] = useSearchParams();
@@ -149,7 +149,7 @@ export function GlobalSettings() {
         items={SETTINGS_NAV.map((n) => ({
           ...n,
           badge:
-            n.key === 'advanced' && overrides ? (
+            n.key === 'general' && overrides ? (
               <span className="font-mono text-[11px] text-tx2" title="Global overrides">
                 {overrides}
               </span>
@@ -165,7 +165,11 @@ export function GlobalSettings() {
         ) : NEEDS_CONFIG.includes(section) && !doc.data ? (
           <Note>Loading…</Note>
         ) : section === 'general' ? (
-          <GeneralSettings rows={rows} editing={editing} />
+          <GeneralSettings
+            rows={rows}
+            editing={editing}
+            advancedByDefault={!!raw && raw !== 'general' && ALIASES[raw] === 'general'}
+          />
         ) : section === 'tools' ? (
           <ToolsSettings rows={rows} editing={editing} />
         ) : section === 'preview' ? (
@@ -186,8 +190,6 @@ export function GlobalSettings() {
               exclude={['notifications.routes', 'notifications.allow_approvals_channels']}
             />
           </>
-        ) : section === 'advanced' ? (
-          <AllKeys rows={rows} editing={editing} />
         ) : section === 'mcp' ? (
           <McpSettings />
         ) : section === 'automations' ? (
@@ -250,21 +252,6 @@ function ConfigGroup({
       layer="global"
       editing={editing}
     />
-  );
-}
-
-/** Every config key, grouped (the former General, Models & policy, Limits, Network & security, Git, Other tables). */
-function AllKeys({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
-  return (
-    <>
-      <Note>
-        Every key of the global layer with its provenance. The other sections edit the common ones; trusted networks and
-        proxies are set on the master (VIBEM_TRUSTED_CIDRS / VIBEM_TRUSTED_PROXIES).
-      </Note>
-      {GLOBAL_CONFIG_SECTIONS.map((s) => (
-        <ConfigGroup key={s.key} rows={rows} editing={editing} keyName={s.key} />
-      ))}
-    </>
   );
 }
 

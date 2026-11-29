@@ -1,0 +1,272 @@
+/**
+ * Platform settings by intent (task 548, owner feedback 531): the config keys in the metadata's intent groups
+ * (`SETTING_GROUPS`: How agents work, Testing and merging cadence, Limits …), each key a `SettingField`. **Basic**
+ * (default) shows the handful of keys most owners change; **Advanced** (`?advanced=1`, so links and search can open
+ * it) shows every key. Groups can carry presets (test cadence Balanced / Thorough / Cheap) and extra cards
+ * (scheduler state, account order, trusted networks). Keys with their own section (MCP, Skills, Prompt builder) link
+ * there instead of repeating.
+ */
+import { SETTING_GROUPS, settingsIndex, type SettingGroup } from '@vibem/shared';
+import type { ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router';
+import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
+import type { ConfigRow } from '../../ui/config.js';
+import { Card, CardHeader } from '../../ui/kit.js';
+import { Segmented } from '../controls.js';
+import { configValue, stageValue } from './GeneralSettings.js';
+
+/** Keys edited in their own settings section, with where. */
+export const DEDICATED: readonly { prefix: string; section: string; label: string }[] = [
+  { prefix: 'mcp', section: 'mcp', label: 'MCP' },
+  { prefix: 'vibem_mcp', section: 'mcp', label: 'MCP' },
+  { prefix: 'skills', section: 'skills', label: 'Skills' },
+  { prefix: 'prompt_builder', section: 'prompts', label: 'Prompt builder' },
+];
+
+const under = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}.`);
+
+export interface Preset {
+  id: string;
+  label: string;
+  hint: string;
+  values: Readonly<Record<string, unknown>>;
+}
+
+/** Test cadence presets (the cadence group). Balanced = the defaults. */
+export const CADENCE_PRESETS: readonly Preset[] = [
+  {
+    id: 'balanced',
+    label: 'Balanced',
+    hint: 'test when 10 tasks wait or every 4 h',
+    values: {
+      'alternation.test_review_threshold': 10,
+      'alternation.test_max_hours': 4,
+      require_test_verification: true,
+    },
+  },
+  {
+    id: 'thorough',
+    label: 'Thorough',
+    hint: 'test when 3 tasks wait or every 2 h — faster feedback, more test runs',
+    values: {
+      'alternation.test_review_threshold': 3,
+      'alternation.test_max_hours': 2,
+      require_test_verification: true,
+    },
+  },
+  {
+    id: 'cheap',
+    label: 'Cheap',
+    hint: 'test when 20 tasks wait or every 12 h — fewer, fuller test runs',
+    values: {
+      'alternation.test_review_threshold': 20,
+      'alternation.test_max_hours': 12,
+      require_test_verification: true,
+    },
+  },
+];
+
+const GROUP_PRESETS: Partial<Record<SettingGroup, readonly Preset[]>> = { cadence: CADENCE_PRESETS };
+
+/** The preset whose values all match, or null (custom). */
+export function activePreset(presets: readonly Preset[], valueOf: (path: string) => unknown): Preset | null {
+  return (
+    presets.find((p) => Object.entries(p.values).every(([k, v]) => JSON.stringify(valueOf(k)) === JSON.stringify(v))) ??
+    null
+  );
+}
+
+/** Metadata groups → the rows shown in each (Basic or all), in registry order; dedicated keys left out. */
+export function groupRows(
+  rows: readonly ConfigRow[],
+  advanced: boolean,
+): { group: SettingGroup; shown: ConfigRow[]; hidden: number }[] {
+  const meta = new Map(settingsIndex().map((e) => [e.path, e.meta]));
+  const metaOf = (path: string) => {
+    if (meta.has(path)) return meta.get(path);
+    // Record leaves (`notifications.routes.x.y`) take their nearest indexed parent.
+    const parts = path.split('.');
+    for (let i = parts.length - 1; i > 0; i--) {
+      const m = meta.get(parts.slice(0, i).join('.'));
+      if (m) return m;
+    }
+    return undefined;
+  };
+  const by = new Map<SettingGroup, { shown: ConfigRow[]; hidden: number }>();
+  for (const r of rows) {
+    if (DEDICATED.some((d) => under(r.path, d.prefix))) continue;
+    const m = metaOf(r.path);
+    const g: SettingGroup = m?.group ?? 'advanced';
+    const slot = by.get(g) ?? { shown: [], hidden: 0 };
+    if (advanced || m?.basic) slot.shown.push(r);
+    else slot.hidden++;
+    by.set(g, slot);
+  }
+  return SETTING_GROUPS.map((g) => ({ group: g.id, ...(by.get(g.id) ?? { shown: [], hidden: 0 }) }));
+}
+
+export function SettingsGroups({
+  rows,
+  editing,
+  extras = {},
+  hints,
+  advancedByDefault = false,
+}: {
+  /** Advanced unless `?advanced=0` (old "All keys" links). */
+  advancedByDefault?: boolean;
+  rows: readonly ConfigRow[];
+  editing: ConfigEditing;
+  /** A line under a key's control (e.g. the scheduler's effective state). */
+  hints?: Readonly<Record<string, ReactNode>>;
+  /** Cards shown under a group (in both modes). */
+  extras?: Partial<Record<SettingGroup, ReactNode>>;
+}) {
+  const [params, setParams] = useSearchParams();
+  const flag = params.get('advanced');
+  const advanced = flag === '1' || (flag !== '0' && advancedByDefault);
+  const setAdvanced = (on: boolean) => {
+    const next = new URLSearchParams(params);
+    if (on) next.set('advanced', '1');
+    else if (advancedByDefault) next.set('advanced', '0');
+    else next.delete('advanced');
+    setParams(next, { replace: true });
+  };
+  const groups = groupRows(rows, advanced);
+  const shown = groups.reduce((n, g) => n + g.shown.length, 0);
+  const total = groups.reduce((n, g) => n + g.shown.length + g.hidden, 0);
+  const valueOf = (path: string) => configValue(rows, editing, path);
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <Segmented
+          label="Settings shown"
+          value={advanced ? 'advanced' : 'basic'}
+          options={['basic', 'advanced'] as const}
+          labels={{ basic: 'Basic', advanced: 'Advanced' }}
+          onChange={(v) => setAdvanced(v === 'advanced')}
+        />
+        <span className="text-[12px] text-tx3">
+          {advanced
+            ? `All ${total} settings. Global values apply to every project unless it overrides them.`
+            : `The ${shown} settings most owners change; ${total - shown} more under Advanced.`}
+        </span>
+      </div>
+      {groups.map(({ group, shown: list, hidden }) => {
+        const info = SETTING_GROUPS.find((g) => g.id === group)!;
+        const presets = GROUP_PRESETS[group];
+        const extra = extras[group];
+        const links = DEDICATED.filter(
+          (d, i, all) =>
+            all.findIndex((x) => x.section === d.section) === i &&
+            settingsIndex().some((e) => e.meta.group === group && under(e.path, d.prefix)),
+        );
+        if (list.length === 0 && hidden === 0 && !extra) return null;
+        if (list.length === 0 && !extra) {
+          return (
+            <button
+              key={group}
+              type="button"
+              onClick={() => setAdvanced(true)}
+              className="flex items-center justify-between rounded-lg border border-dashed border-bd px-4 py-2.5 text-left text-[13px] text-tx2 hover:bg-s2"
+            >
+              <span>
+                <span className="font-semibold text-tx">{info.title}</span>
+                <span className="text-tx3">{` — ${hidden} advanced setting${hidden === 1 ? '' : 's'}`}</span>
+              </span>
+              <span className="text-[12px] text-blue">Show</span>
+            </button>
+          );
+        }
+        return (
+          <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
+            <Card>
+              <CardHeader
+                title={info.title}
+                right={
+                  !advanced && hidden ? (
+                    <button
+                      type="button"
+                      className="text-[12px] text-blue hover:underline"
+                      onClick={() => setAdvanced(true)}
+                    >
+                      {`${hidden} more`}
+                    </button>
+                  ) : undefined
+                }
+              />
+              <p className="border-b border-bd px-4 py-2 text-[12px] text-tx3">
+                {info.description}
+                {links.length ? (
+                  <>
+                    {' '}
+                    Also:{' '}
+                    {links.map((l, i) => (
+                      <span key={l.section}>
+                        {i ? ', ' : ''}
+                        <Link className="text-blue hover:underline" to={`/settings/${l.section}`}>
+                          {l.label}
+                        </Link>
+                      </span>
+                    ))}
+                    .
+                  </>
+                ) : null}
+              </p>
+              {presets ? (
+                <PresetBar
+                  presets={presets}
+                  active={activePreset(presets, valueOf)}
+                  onPick={(p) => {
+                    for (const [k, v] of Object.entries(p.values)) stageValue(rows, editing, k, v);
+                  }}
+                />
+              ) : null}
+              {list.length ? (
+                <ConfigTable
+                  rows={list}
+                  allRows={rows}
+                  layer="global"
+                  pending={editing.pending}
+                  selected={null}
+                  onSelect={() => undefined}
+                  onEdit={editing.edit}
+                  onUndo={editing.undo}
+                  errors={editing.fieldErrors}
+                  hints={hints}
+                />
+              ) : null}
+            </Card>
+            {extra}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function PresetBar({
+  presets,
+  active,
+  onPick,
+}: {
+  presets: readonly Preset[];
+  active: Preset | null;
+  onPick: (p: Preset) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-bd px-4 py-2.5">
+      <span className="text-[13px] text-tx">Preset</span>
+      <Segmented
+        label="Preset"
+        value={active?.id ?? 'custom'}
+        options={[...presets.map((p) => p.id), ...(active ? [] : ['custom'])]}
+        labels={Object.fromEntries([...presets.map((p) => [p.id, p.label]), ['custom', 'Custom']])}
+        onChange={(id) => {
+          const p = presets.find((x) => x.id === id);
+          if (p) onPick(p);
+        }}
+      />
+      <span className="text-[12px] text-tx3">{active ? active.hint : 'your own values'}</span>
+    </div>
+  );
+}

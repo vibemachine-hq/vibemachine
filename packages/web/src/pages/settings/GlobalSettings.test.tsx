@@ -33,6 +33,12 @@ const doc = {
     },
     { path: 'schedule.quiet_hours', value: '23:00-08:00', source: 'default', overridden: [] },
     { path: 'notifications.digest', value: '08:30', source: 'default', overridden: [] },
+    { path: 'modes.dev.model', value: 'claude-opus-5-5', source: 'default', overridden: [] },
+    { path: 'alternation.test_review_threshold', value: 10, source: 'default', overridden: [] },
+    { path: 'alternation.test_max_hours', value: 4, source: 'default', overridden: [] },
+    { path: 'require_test_verification', value: true, source: 'default', overridden: [] },
+    { path: 'stall.cooldown_minutes', value: 60, source: 'default', overridden: [] },
+    { path: 'prompt_builder.dev.max_tasks', value: 3, source: 'default', overridden: [] },
   ],
 } as unknown as ConfigDocument;
 const secrets = [
@@ -300,7 +306,7 @@ function render(path: string) {
 }
 
 describe('global settings (task 326)', () => {
-  it("sub-nav: the mockups' 14 sections in order, then All keys (task 376)", () => {
+  it("sub-nav: the mockups' 14 sections in order; All keys became General › Advanced (tasks 376, 548)", () => {
     expect(SETTINGS_NAV.map((n) => n.label)).toEqual([
       'General',
       'Security',
@@ -317,38 +323,45 @@ describe('global settings (task 326)', () => {
       'API tokens',
       'Updates & backups',
       'About',
-      'All keys',
     ]);
   });
 
-  it('General: typed cards for time, scheduler, trusted networks and the account order (task 376)', () => {
+  it('General: Basic settings in intent groups, Advanced behind the toggle, account order, scheduler (task 548)', () => {
     const html = render('/settings');
     expect(html).toContain('aria-label="Settings sections"');
-    expect(html).toContain('Owner timezone');
-    expect(html).toContain('value="Europe/Lisbon"');
-    // Keys at their default show it as the placeholder, like the others (task 473).
-    expect(html).toContain('placeholder="23:00-08:00"');
-    expect(html).not.toContain('value="23:00-08:00"');
-    expect(html).toContain('placeholder="08:30"');
-    expect(html).not.toContain('value="08:30"');
-    expect(html).toContain('aria-label="Morning digest"');
-    expect(html).toContain('Pause inbox auto-resolve countdowns during quiet hours');
+    expect(html).toContain('aria-label="Settings shown"');
+    expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>Basic</);
+    expect(html).toContain('How agents work');
+    expect(html).toContain('Testing and merging cadence');
+    expect(html).toContain('Your timezone');
+    expect(html).toContain('schedule.timezone');
+    expect(html).toContain('notifications.digest');
+    // Basic hides the advanced keys, with a count and a way in.
+    expect(html).not.toContain('stall.cooldown_minutes');
+    expect(html).toMatch(/more under Advanced/);
+    // The cadence preset bar.
+    expect(html).toContain('aria-label="Preset"');
+    expect(html).toMatch(/aria-checked="true"[^>]*>Balanced</);
+    // Dedicated sections are linked, not repeated.
+    expect(html).not.toContain('prompt_builder.dev.max_tasks');
     expect(html).toContain('VIBEM_TRUSTED_CIDRS');
     expect(html).toContain('aria-label="Account order"');
     expect(html).toContain('aria-label="Move claude-main up"');
     expect(html).toContain('manage accounts →');
-    expect(html).not.toContain('schedule.timezone'); // the raw key table is under All keys
     expect(html).toContain('API tokens');
+    const adv = render('/settings?advanced=1');
+    expect(adv).toContain('stall.cooldown_minutes');
+    expect(adv).toMatch(/role="radio" aria-checked="true"[^>]*>Advanced</);
   });
 
   it('a path deep link opens its section (/settings/secrets, task 416)', () => {
     const html = render('/settings/secrets');
     expect(html).toContain('CLAUDE_SETUP_TOKEN');
-    expect(html).not.toContain('Owner timezone');
-    expect(render('/settings')).toContain('Owner timezone');
+    expect(html).not.toContain('Your timezone');
+    expect(render('/settings')).toContain('Your timezone');
   });
 
-  it('All keys: config rows with provenance; old section links land there', () => {
+  it('old All keys links land on General › Advanced with every key and its provenance (task 548)', () => {
     for (const path of ['/settings?section=advanced', '/settings?section=models', '/settings?section=other']) {
       const html = render(path);
       expect(html).toContain('schedule.timezone');
