@@ -7,7 +7,7 @@
  * there instead of repeating.
  */
 import { SETTING_GROUPS, settingsIndex, type SettingGroup } from '@vibem/shared';
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
@@ -111,7 +111,17 @@ export function SettingsGroups({
   extras = {},
   hints,
   advancedByDefault = false,
+  layer = 'global',
+  sectionHref = (section: string) => `/settings/${section}`,
+  dangerHref,
+  inheritHref,
 }: {
+  /** The layer this page edits (task 550: project settings use the same groups). */
+  layer?: 'global' | 'project';
+  /** Link to a dedicated settings section (MCP, Skills, Prompt builder) of this page. */
+  sectionHref?: (section: string) => string;
+  dangerHref?: string;
+  inheritHref?: (path: string) => string;
   /** Advanced unless `?advanced=0` (old "All keys" links). */
   advancedByDefault?: boolean;
   rows: readonly ConfigRow[];
@@ -123,9 +133,22 @@ export function SettingsGroups({
 }) {
   const [params, setParams] = useSearchParams();
   const flag = params.get('advanced');
-  const advanced = flag === '1' || (flag !== '0' && advancedByDefault);
+  // `?setting=<key>` (search results, "inherited from platform" links) jumps to the key, opening Advanced if needed.
+  const target = params.get('setting');
+  const targetHidden = !!target && !settingsIndex().some((e) => e.path === target && e.meta.basic);
+  const advanced = flag === '1' || (flag !== '0' && (advancedByDefault || targetHidden));
+  useEffect(() => {
+    if (!target || rows.length === 0) return;
+    const el = document.querySelector(`[data-setting="${CSS.escape(target)}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center' });
+    el.classList.remove('vm-flash');
+    void (el as HTMLElement).offsetWidth; // restart the animation on a repeated jump
+    el.classList.add('vm-flash');
+  }, [target, rows.length]);
   const setAdvanced = (on: boolean) => {
     const next = new URLSearchParams(params);
+    next.delete('setting');
     if (on) next.set('advanced', '1');
     else if (advancedByDefault) next.set('advanced', '0');
     else next.delete('advanced');
@@ -147,7 +170,9 @@ export function SettingsGroups({
         />
         <span className="text-[12px] text-tx3">
           {advanced
-            ? `All ${total} settings. Global values apply to every project unless it overrides them.`
+            ? layer === 'project'
+              ? `All ${total} settings. A value set here wins over the platform value.`
+              : `All ${total} settings. Global values apply to every project unless it overrides them.`
             : `The ${shown} settings most owners change; ${total - shown} more under Advanced.`}
         </span>
       </div>
@@ -203,7 +228,7 @@ export function SettingsGroups({
                     {links.map((l, i) => (
                       <span key={l.section}>
                         {i ? ', ' : ''}
-                        <Link className="text-blue hover:underline" to={`/settings/${l.section}`}>
+                        <Link className="text-blue hover:underline" to={sectionHref(l.section)}>
                           {l.label}
                         </Link>
                       </span>
@@ -225,7 +250,9 @@ export function SettingsGroups({
                 <ConfigTable
                   rows={list}
                   allRows={rows}
-                  layer="global"
+                  layer={layer}
+                  dangerHref={dangerHref}
+                  inheritHref={inheritHref}
                   pending={editing.pending}
                   selected={null}
                   onSelect={() => undefined}

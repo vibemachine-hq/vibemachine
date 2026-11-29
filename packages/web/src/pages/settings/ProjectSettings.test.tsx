@@ -142,29 +142,33 @@ describe('project settings (task 70)', () => {
     expect(html).not.toContain('coming soon');
   });
 
-  it('General: project facts, the override list and the sub-nav with override counts', () => {
+  it('General: project facts, overrides that jump to their key, the sub-nav with the override count (task 550)', () => {
     const html = render('/projects/shop/settings');
     expect(html).not.toContain('coming soon');
     expect(html).toContain('aria-label="Settings sections"');
-    expect(html).toContain('Modes &amp; models');
+    expect(html).not.toContain('Modes &amp; models'); // the old config sections are General's groups now
     expect(html).toContain('Danger zone');
     expect(html).toContain('SH');
-    expect(html).toContain('modes.dev.model');
+    expect(html).toContain('href="/projects/shop/settings?setting=modes.dev.model"');
     expect(html).toContain('title="Project overrides">1</span>');
   });
 
-  it('a config section: setting controls with provenance, struck-through lower value, Reset (task 547)', () => {
-    const html = render('/projects/shop/settings?section=models');
-    expect(html).toContain('modes.dev.model');
+  it('settings in intent groups: overridden here with Reset to inherited, inherited from platform links (task 550)', () => {
+    const html = render('/projects/shop/settings');
+    expect(html).toContain('How agents work');
     expect(html).toContain('Model (dev runs)');
     expect(html).toMatch(/role="combobox"[^>]*value="claude-sonnet-5-5"|value="claude-sonnet-5-5"[^>]*role="combobox"/);
     expect(html).toMatch(/line-through[^>]*>claude-opus-5-5/);
-    expect(html).toContain('>project</span>');
+    expect(html).toContain('overridden here');
     expect(html).toContain('title="Reset to inherited"');
     expect(html).toContain('data-control="effort"');
-    expect(html).not.toContain('>Override</button>');
-    expect(html).toContain('Select a key to see where its value comes from');
-    expect(html).not.toContain('budget.daily_usd');
+    expect(html).toContain('built-in default');
+    // Advanced (also what the old ?section=limits links open) shows the global budget as inherited, with a link.
+    const adv = render('/projects/shop/settings?section=limits');
+    expect(adv).toContain('budget.daily_usd');
+    expect(adv).toContain('href="/settings?setting=budget.daily_usd"');
+    expect(adv).toContain('inherited from platform');
+    expect(adv).not.toContain('mcp.dev'); // the MCP matrix has its own section
   });
 
   it('the danger zone: switches with the warning and archive', () => {

@@ -1167,7 +1167,13 @@ export function SettingField({
   onUndo,
   ctx = NO_CONTEXT,
   hint,
+  dangerHref = '/settings/security',
+  inheritHref,
 }: {
+  /** Where the Danger-zone keys are switched (platform Security or the project's Danger zone). */
+  dangerHref?: string;
+  /** Project pages: link to the platform value of a key this project inherits (task 550). */
+  inheritHref?: ((path: string) => string) | undefined;
   row: ConfigRow;
   /** A line under the control. */
   hint?: ReactNode;
@@ -1254,6 +1260,21 @@ export function SettingField({
             ) : null}
           </span>
           <span className="truncate font-mono text-[11px] text-tx3">{row.path}</span>
+          {layer === 'project' && !readOnly ? (
+            <span className="text-[11px]">
+              {source === 'project' ? (
+                <span className="text-blue">overridden here</span>
+              ) : source === 'global' && inheritHref ? (
+                <Link to={inheritHref(row.path)} className="text-tx3 hover:text-tx hover:underline">
+                  inherited from platform →
+                </Link>
+              ) : source === 'global' ? (
+                <span className="text-tx3">inherited from platform</span>
+              ) : (
+                <span className="text-tx3">{`${source === 'default' ? 'built-in default' : `from the ${source} layer`}`}</span>
+              )}
+            </span>
+          ) : null}
         </div>
         <span className="flex shrink-0 items-center gap-1.5 @2xl:col-start-3 @2xl:row-start-1 @2xl:min-h-8">
           {row.env_override ? <Pill tone="yellow">env</Pill> : null}
@@ -1270,7 +1291,7 @@ export function SettingField({
           {readOnly ? (
             <span className="flex min-h-8 items-center gap-2 text-[12px]">
               <span className="font-mono text-tx">{displayValue(row.path, row.value)}</span>
-              <Link to="/settings/security" className="text-blue hover:underline">
+              <Link to={dangerHref} className="text-blue hover:underline">
                 Danger zone
               </Link>
             </span>

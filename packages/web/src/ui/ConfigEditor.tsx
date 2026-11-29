@@ -82,7 +82,11 @@ export function ConfigTable({
   onUndo,
   errors,
   hints,
+  dangerHref,
+  inheritHref,
 }: {
+  dangerHref?: string | undefined;
+  inheritHref?: ((path: string) => string) | undefined;
   rows: readonly ConfigRow[];
   /** A line under a key's control, by path. */
   hints?: Readonly<Record<string, ReactNode>> | undefined;
@@ -123,6 +127,8 @@ export function ConfigTable({
           onUndo={() => onUndo(r.path)}
           ctx={ctx}
           hint={hints?.[r.path]}
+          {...(dangerHref ? { dangerHref } : {})}
+          inheritHref={inheritHref}
         />
       ))}
     </ul>

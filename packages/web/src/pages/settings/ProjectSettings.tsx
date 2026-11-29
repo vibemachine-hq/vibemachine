@@ -1,21 +1,24 @@
 /**
- * Project · Settings (task 70, DESIGN §5): `SettingsSubNav` (General, Modes & models, Limits & budget, Placement,
- * Gates, Other, MCP, Skills, Prompts, Secrets, Danger zone) beside the section. Config sections show the project's effective
- * config with provenance (`GET /projects/:id/config?effective=1&explain=1`), Override/Reset per key as pending edits,
- * the explain panel of the selected key, and a sticky Save that sends one merge patch with If-Match. The Danger zone
+ * Project · Settings (task 70, DESIGN §5; task 550): `SettingsSubNav` (General, MCP, Skills, Prompts, Packages,
+ * Secrets, Danger zone) beside the section. General shows the project facts, then the project's effective config
+ * (`GET /projects/:id/config?effective=1&explain=1`) in the platform's intent groups with Basic/Advanced
+ * (`SettingsGroups`): each key says "overridden here" (Reset to inherited) or "inherited from platform" (a link to the
+ * platform value); changes are pending edits sent by the sticky Save as one merge patch with If-Match. The former
+ * config sections (`?section=models|limits|placement|gates|other`) open General with Advanced on. The Danger zone
  * turns the project's danger switches on (owner password, auto-revert) / off, archives and deletes the project.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, Project } from '@vibem/shared';
 import { useState, type ReactNode } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { displayValue, PROJECT_CONFIG_SECTIONS, rowsOf, sectionRows, showValue } from '../../ui/config.js';
-import { ConfigSaveBar, ConfigSectionPanel, SettingsSubNav, useConfigEditing } from '../../ui/ConfigEditor.js';
+import { displayValue, PROJECT_CONFIG_SECTIONS, rowsOf, showValue } from '../../ui/config.js';
+import { ConfigSaveBar, SettingsSubNav, useConfigEditing, type ConfigEditing } from '../../ui/ConfigEditor.js';
+import { SettingsGroups } from './SettingsGroups.js';
 import { DangerSwitches } from '../../ui/DangerSwitches.js';
 import { DeleteProjectCard } from './DeleteProject.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, EmptyState, Note, StatusPill } from '../../ui/kit.js';
+import { Card, CardHeader, Note, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { ProjectMcp } from '../mcp/ProjectMcp.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
@@ -28,20 +31,15 @@ const MATRIX_PREFIXES = ['mcp', 'prompt_builder', 'skills'];
 
 export const projectConfigKey = (projectId: string) => ['config', 'project', projectId] as const;
 
-/** Sections still to be built (none right now; Secrets came with task 373). */
-const PLACEHOLDERS: readonly { key: string; label: string; what: string }[] = [];
-
-type SectionKey = 'general' | (typeof PROJECT_CONFIG_SECTIONS)[number]['key'] | 'mcp' | 'skills' | 'secrets' | 'danger';
+type SectionKey = 'general' | 'mcp' | 'skills' | 'prompts' | 'packages' | 'secrets' | 'danger';
 
 const NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
-  ...PROJECT_CONFIG_SECTIONS.map((s) => ({ key: s.key, label: s.label })),
   { key: 'mcp', label: 'MCP' },
   { key: 'skills', label: 'Skills' },
   { key: 'prompts', label: 'Prompts' },
   { key: 'packages', label: 'Packages' },
   { key: 'secrets', label: 'Secrets' },
-  ...PLACEHOLDERS.map((p) => ({ key: p.key, label: p.label })),
   { key: 'danger', label: 'Danger zone' },
 ];
 
@@ -60,28 +58,28 @@ export function ProjectSettings({ project }: { project: Project }) {
   const [params, setParams] = useSearchParams();
   const raw = params.get('section');
   const section: SectionKey = NAV.some((n) => n.key === raw) ? (raw as SectionKey) : 'general';
+  // The former config sections (Modes & models, Limits & budget, …) are General › Advanced now (task 550).
+  const legacy = !!raw && PROJECT_CONFIG_SECTIONS.some((s) => s.key === raw);
   const doc = useProjectConfig(project.id);
   const editing = useConfigEditing(doc.data, (body, version) =>
     api.ops.patchProjectConfig({ params: { id: project.id }, body: body as never }, { ifVersion: version }),
   );
   const go = (k: SectionKey) => {
     const next = new URLSearchParams(params);
+    next.delete('setting');
+    next.delete('advanced');
     if (k === 'general') next.delete('section');
     else next.set('section', k);
     setParams(next); // pushed, so Back returns to the previous section (task 430)
   };
   const rows = rowsOf(doc.data);
   const counts = new Map<string, number>();
-  for (const s of PROJECT_CONFIG_SECTIONS) {
-    counts.set(
-      s.key,
-      sectionRows(rows, s, PROJECT_CONFIG_SECTIONS, MATRIX_PREFIXES).filter((r) => r.source === 'project').length,
-    );
-  }
+  counts.set(
+    'general',
+    rows.filter((r) => r.source === 'project' && !MATRIX_PREFIXES.some((p) => r.path.startsWith(`${p}.`))).length,
+  );
   counts.set('mcp', rows.filter((r) => r.path.startsWith('mcp.') && r.source === 'project').length);
   counts.set('prompts', rows.filter((r) => r.path.startsWith('prompt_builder.') && r.source === 'project').length);
-  const cfgSection = PROJECT_CONFIG_SECTIONS.find((s) => s.key === section);
-  const placeholder = PLACEHOLDERS.find((p) => p.key === section);
 
   return (
     <div className="flex min-w-0 gap-5 max-md:flex-col max-md:gap-3">
@@ -99,21 +97,11 @@ export function ProjectSettings({ project }: { project: Project }) {
         }))}
       />
       <div className="flex min-w-0 flex-1 flex-col gap-3">
-        {cfgSection ? (
-          doc.error ? (
-            <Note tone="red">{errorMessage(doc.error)}</Note>
-          ) : !doc.data ? (
-            <Note>Loading…</Note>
-          ) : (
-            <ConfigSectionPanel
-              title={cfgSection.label}
-              hint="Project overrides win over global"
-              rows={sectionRows(rows, cfgSection, PROJECT_CONFIG_SECTIONS, MATRIX_PREFIXES)}
-              allRows={rows}
-              layer="project"
-              editing={editing}
-            />
-          )
+        {section === 'general' ? (
+          <>
+            <General project={project} doc={doc.data} editing={editing} advancedByDefault={legacy} />
+            {doc.error ? <Note tone="red">{errorMessage(doc.error)}</Note> : !doc.data ? <Note>Loading…</Note> : null}
+          </>
         ) : section === 'mcp' ? (
           <ProjectMcp project={project} doc={doc.data} />
         ) : section === 'skills' ? (
@@ -124,15 +112,9 @@ export function ProjectSettings({ project }: { project: Project }) {
           <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
         ) : section === 'secrets' ? (
           <Secrets project={project} />
-        ) : placeholder ? (
-          <EmptyState title={placeholder.label}>
-            {placeholder.what} <span className="text-tx3">(coming soon)</span>
-          </EmptyState>
         ) : section === 'danger' ? (
           <DangerZone project={project} doc={doc.data} />
-        ) : (
-          <General project={project} doc={doc.data} />
-        )}
+        ) : null}
         <ConfigSaveBar editing={editing} />
       </div>
     </div>
@@ -148,8 +130,23 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function General({ project, doc }: { project: Project; doc: ConfigDocument | undefined }) {
-  const overrides = rowsOf(doc).filter((r) => r.source === 'project');
+function General({
+  project,
+  doc,
+  editing,
+  advancedByDefault,
+}: {
+  project: Project;
+  doc: ConfigDocument | undefined;
+  editing: ConfigEditing;
+  advancedByDefault: boolean;
+}) {
+  const rows = rowsOf(doc);
+  // The MCP matrix, skills and prompt options count in their own sections.
+  const overrides = rows.filter(
+    (r) => r.source === 'project' && !MATRIX_PREFIXES.some((p) => r.path === p || r.path.startsWith(`${p}.`)),
+  );
+  const base = `/projects/${encodeURIComponent(project.slug)}/settings`;
   return (
     <div className="flex flex-col gap-3">
       <Card>
@@ -165,27 +162,37 @@ function General({ project, doc }: { project: Project; doc: ConfigDocument | und
           <Fact label="Created">{ago(project.created_at)}</Fact>
           {project.description ? <Fact label="Description">{project.description}</Fact> : null}
           {doc?.updated_at ? <Fact label="Config changed">{ago(doc.updated_at)}</Fact> : null}
+          <Fact label="Overridden here">
+            {overrides.length === 0 ? (
+              <span className="text-tx3">nothing — this project uses the platform settings</span>
+            ) : (
+              <span className="flex flex-wrap gap-x-3 gap-y-0.5">
+                {overrides.map((r) => (
+                  <Link
+                    key={r.path}
+                    to={`${base}?setting=${encodeURIComponent(r.path)}`}
+                    className="font-mono text-[12px] text-blue hover:underline"
+                    title={showValue(r.value)}
+                  >
+                    {`${r.path} = ${displayValue(r.path, r.value)}`}
+                  </Link>
+                ))}
+              </span>
+            )}
+          </Fact>
         </dl>
       </Card>
-      <Card>
-        <CardHeader title="Project overrides" right={<span className="font-mono">{overrides.length}</span>} />
-        {overrides.length === 0 ? (
-          <p className="px-4 py-3 text-[13px] text-tx3">
-            None — this project uses the global config. Override keys in the other sections.
-          </p>
-        ) : (
-          <ul className="flex flex-col gap-1 px-4 py-3">
-            {overrides.map((r) => (
-              <li key={r.path} className="flex min-w-0 gap-2 font-mono text-[12px]">
-                <span className="shrink-0 text-tx2">{r.path}</span>
-                <span className="min-w-0 truncate text-tx" title={showValue(r.value)}>
-                  {displayValue(r.path, r.value)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+      {doc ? (
+        <SettingsGroups
+          rows={rows}
+          editing={editing}
+          layer="project"
+          advancedByDefault={advancedByDefault}
+          sectionHref={(s) => `${base}?section=${s}`}
+          dangerHref={`${base}?section=danger`}
+          inheritHref={(path) => `/settings?setting=${encodeURIComponent(path)}`}
+        />
+      ) : null}
     </div>
   );
 }
