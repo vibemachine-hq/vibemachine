@@ -8,13 +8,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ActivityEvent, MessageAttachment, Node, Run } from '@vibem/shared';
 import { RotateCcw, Send, Square } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { buildBlocks } from '../../transcript/model.js';
 import { inputsKey, mergeByTime, ownerBlocks } from '../../transcript/owner.js';
 import { TranscriptView, useRunTranscript } from '../../transcript/Transcript.js';
-import { Card, Note, Pill, StatusPill } from '../../ui/kit.js';
+import { Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
 import { Confirmations } from './Confirmations.js';
@@ -169,8 +169,15 @@ export function ControllerChat({
   // Task 529: Enter sends by default (Settings › General › Send messages with).
   const keys = useComposerKeys(() => submit(), setText);
 
+  const fill = useFillMain<HTMLElement>();
+
   return (
-    <Card className="flex min-w-0 flex-col">
+    // Task 559: the chat fills the visible height, so the composer sits at the bottom even with a short transcript.
+    <section
+      ref={fill.ref}
+      style={fill.minHeight ? { minHeight: fill.minHeight } : undefined}
+      className="flex min-w-0 flex-col rounded-lg border border-bd bg-s1"
+    >
       <div className="border-b border-bd px-4 py-2.5">
         {/* Meta and actions on one row, what the next message does below it (task 437). */}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
@@ -259,9 +266,11 @@ export function ControllerChat({
       ) : session.isPending ? (
         <Note>Loading…</Note>
       ) : run ? (
-        <ChatTranscript run={run} onCount={setCount} />
+        <div className="flex-1">
+          <ChatTranscript run={run} onCount={setCount} />
+        </div>
       ) : (
-        <div className="px-4 py-6 text-[13px] text-tx2">{intro}</div>
+        <div className="flex-1 px-4 py-6 text-[13px] text-tx2">{intro}</div>
       )}
       {/* Task 538: the composer stays pinned to the bottom of the page while the transcript scrolls above it; its shadow
           paints the page background over main's bottom padding (phone: the bottom-nav strip), so nothing shows below it. */}
@@ -316,8 +325,37 @@ export function ControllerChat({
         )}
         {say.error ? <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(say.error)}</p> : null}
       </div>
-    </Card>
+    </section>
   );
+}
+
+/**
+ * Min height for a chat card so that it reaches the bottom of the page's main area (task 559): the card's top offset
+ * in main's content is measured, and the card grows to `main.clientHeight - offset - main's bottom padding`. A long
+ * transcript grows past it (the composer is sticky); a short one leaves the composer at the bottom of the viewport.
+ */
+export function useFillMain<T extends HTMLElement>() {
+  const ref = useRef<T | null>(null);
+  const [minHeight, setMinHeight] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const main = typeof document === 'undefined' ? null : document.getElementById('main');
+    if (!el || !main) return;
+    const measure = () => {
+      const top = el.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+      const pad = parseFloat(getComputedStyle(main).paddingBottom) || 0;
+      const h = Math.floor(main.clientHeight - top - pad);
+      setMinHeight(h > 200 ? h : null);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(main);
+    // Content above the card (confirmations, headers) moves its top.
+    if (el.parentElement) ro.observe(el.parentElement);
+    return () => ro.disconnect();
+  }, []);
+  return { ref, minHeight };
 }
 
 /** `controller.refresh_after_tokens` of an effective config document (task 78). */

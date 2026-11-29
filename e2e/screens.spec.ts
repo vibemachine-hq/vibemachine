@@ -174,6 +174,25 @@ test('screen long chat opens at its newest message above the pinned composer (ta
   expect(w.problems, 'chat-long: errors').toEqual([]);
 });
 
+test('screen global controller: composer at the bottom with a short transcript (task 559)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/controller`);
+  await settle(page);
+  const composer = page.getByRole('textbox', { name: 'Message' });
+  await expect(composer).toBeInViewport();
+  const view = page.viewportSize()!;
+  // The chat fills the visible height: the composer ends near the viewport bottom (phone: above the bottom tabs).
+  await expect
+    .poll(async () => {
+      const box = await composer.boundingBox();
+      return box ? view.height - (box.y + box.height) : 9999;
+    })
+    .toBeLessThan(info.project.name === 'phone' ? 160 : 90);
+  mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'controller-global.png') });
+  expect(w.problems, 'controller-global: errors').toEqual([]);
+});
+
 test('screen run artifacts: test report, table, screenshot compare (task 377)', async ({ page }, info) => {
   const w = watch(page);
   const music = await api<Item>(page, '/projects/sync-music');
