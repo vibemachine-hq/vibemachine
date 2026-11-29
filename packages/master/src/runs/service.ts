@@ -651,6 +651,9 @@ export class RunService {
         reason: 'not_running',
       });
     }
+    // Queued messages resuming the session (`stored`) were published when they came in (`queued`); publishing their
+    // joined text again would show them twice in the chat, with the agent's attachment notes (task 537).
+    if (stored) return this.opts.repos.runs.get(run.id) as Run;
     this.opts.events?.publish({
       type: 'run.input',
       actor,

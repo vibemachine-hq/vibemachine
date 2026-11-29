@@ -240,7 +240,8 @@ describe('RunService with attachments', () => {
         files: [expect.objectContaining({ path: 'attachments/2026-11-29/153012-x.log' })],
       }),
     ]);
-    // Stored once.
+    // Stored once, published once (as queued): the resume does not repeat it in the chat.
     expect(stored).toHaveLength(1);
+    expect(mdb.repos.events.list({ type: 'run.input' }).map((e) => e.data.queued)).toEqual([true]);
   });
 });
